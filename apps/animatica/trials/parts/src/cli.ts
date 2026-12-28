@@ -6,15 +6,23 @@ import {
   DEFAULT_CARD_STOP_PATH,
   DEFAULT_COMFY_URL,
   DEFAULT_EVIDENCE_ROOT,
+  DEFAULT_PIECE_MINUTES,
   getDefaultStageAJobs,
   runComfyJobs,
 } from "./runner.js";
+import { verifyFrozenCharacters } from "./verify-frozen.js";
 
 const DEFAULT_DESKTOP_OUT_DIR = "C:\\code\\animatica-parts-trial";
 
 async function main(args: string[]): Promise<void> {
   const cmd = args[0];
   const outDir = args[1] ?? DEFAULT_DESKTOP_OUT_DIR;
+
+  if (cmd === "verify-frozen") {
+    const res = await verifyFrozenCharacters(args[1]);
+    console.log(JSON.stringify(res, null, 2));
+    return;
+  }
 
   if (cmd === "copy-first-three") {
     const copied = copyFirstThreeFinishedPictures(
@@ -26,13 +34,18 @@ async function main(args: string[]): Promise<void> {
   }
 
   if (cmd === "run-stage-a") {
-    const retryIndex = Number(args[2] ?? "0");
+    const characterId = args[2];
+    const retryIndex = args[3] ? Number(args[3]) : 0;
     copyFirstThreeFinishedPictures(outDir, DEFAULT_EVIDENCE_ROOT);
-    const jobs = getDefaultStageAJobs(retryIndex);
+    const jobs = getDefaultStageAJobs({
+      ...(characterId ? { characterId } : {}),
+      retryIndex,
+    });
     const res = await runComfyJobs(jobs, {
       outputDir: outDir,
       comfyUrl: DEFAULT_COMFY_URL,
       cardStopPath: DEFAULT_CARD_STOP_PATH,
+      maxMinutes: DEFAULT_PIECE_MINUTES,
     });
     console.log(JSON.stringify(res, null, 2));
     return;
@@ -44,13 +57,14 @@ async function main(args: string[]): Promise<void> {
       outputDir: outDir,
       comfyUrl: DEFAULT_COMFY_URL,
       cardStopPath: DEFAULT_CARD_STOP_PATH,
+      maxMinutes: DEFAULT_PIECE_MINUTES,
     });
     console.log(JSON.stringify(res, null, 2));
     return;
   }
 
   console.error(
-    "Usage: node dist/cli.js <copy-first-three|run-stage-a|run-stage-b> [outputDir] [retryIndex]",
+    "Usage: node dist/cli.js <verify-frozen|copy-first-three|run-stage-a|run-stage-b> [outputDir] [characterId] [retryIndex]",
   );
   process.exitCode = 1;
 }

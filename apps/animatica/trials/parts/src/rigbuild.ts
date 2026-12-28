@@ -2,6 +2,19 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import sharp from "sharp";
 
+export const FIXED_RIGBUILD_OPTIONS = Object.freeze({
+  size: 1024,
+  soft: true,
+  bodyCap: 0,
+  erosionRatio: 0.6,
+  armsOrder: "front" as const,
+  fade: false,
+  besideRadius: 0,
+  poseName: "pose-1",
+  noheadName: "nohead-1",
+  headonlyName: "headonly-1",
+});
+
 export type RigBuildOptions = {
   /** Image size (width and height in pixels). Defaults to 1024. */
   size?: number;
@@ -93,6 +106,8 @@ export type RigBuildStats = {
   };
   closedInPlace: number | null;
   feet: [number, number];
+  top: number;
+  bottom: number;
   residue: Array<[number, number, number]>;
   besideFixed: number;
   backEmpty: boolean;
@@ -228,24 +243,42 @@ function parseMadeJson(path: string): unknown[] {
   return Array.isArray(parsed) ? parsed : [];
 }
 
+export type RigBuildResult =
+  | { ok: true; outputs: RigBuildOutputs }
+  | {
+      ok: false;
+      reason: "missing-arms";
+      foundArms: number;
+      neck: [number, number];
+      feet: [number, number];
+      inPlaceShift: { e: number; dx: number; dy: number };
+      figure: number;
+      top: number;
+      bottom: number;
+      parts: Record<string, Buffer>;
+      backEmpty: boolean;
+    };
+
 /**
  * Port of `f11-rigbuild-2eaad4f0.mjs` (the trial's E105 + E112 + E125 + E129 method)
  * to strict TypeScript. Rules are kept identical to the trial script.
+ * Returns `{ ok: false, reason: "missing-arms", ... }` instead of throwing when
+ * fewer than 2 arms are found, so the measurement pipeline can record the failure.
  */
-export async function buildRigFromDir(
+export async function tryBuildRigFromDir(
   inputDir: string,
-  options: RigBuildOptions = {},
-): Promise<RigBuildOutputs> {
-  const N = options.size ?? 1024;
-  const SOFT = options.soft ?? false;
+  options: RigBuildOptions = FIXED_RIGBUILD_OPTIONS,
+): Promise<RigBuildResult> {
+  const N = options.size ?? FIXED_RIGBUILD_OPTIONS.size;
+  const SOFT = options.soft ?? FIXED_RIGBUILD_OPTIONS.soft;
   const BODYCAP = options.bodyCap ?? (SOFT ? 0 : 0.35);
-  const R_RATIO = options.erosionRatio ?? 0.6;
-  const ARMS = options.armsOrder ?? "front";
-  const FADE = options.fade ?? false;
-  const BESIDE = options.besideRadius ?? 8;
-  const POSE = options.poseName ?? "pose-1";
-  const NOHEAD = options.noheadName ?? "nohead-1";
-  const HO = options.headonlyName ?? "headonly-1";
+  const R_RATIO = options.erosionRatio ?? FIXED_RIGBUILD_OPTIONS.erosionRatio;
+  const ARMS = options.armsOrder ?? FIXED_RIGBUILD_OPTIONS.armsOrder;
+  const FADE = options.fade ?? FIXED_RIGBUILD_OPTIONS.fade;
+  const BESIDE = options.besideRadius ?? FIXED_RIGBUILD_OPTIONS.besideRadius;
+  const POSE = options.poseName ?? FIXED_RIGBUILD_OPTIONS.poseName;
+  const NOHEAD = options.noheadName ?? FIXED_RIGBUILD_OPTIONS.noheadName;
+  const HO = options.headonlyName ?? FIXED_RIGBUILD_OPTIONS.headonlyName;
 
   const [O, B, Araw, Hraw, Braw] = await Promise.all([
     readRgb(join(inputDir, `${POSE}.png`), N),
@@ -340,7 +373,78 @@ export async function buildRigFromDir(
     .sort((a, b) => a.cx - b.cx);
 
   if (arms.length !== 2) {
-    throw new Error(`found ${arms.length} arms, wanted 2`);
+    let hx = 0;
+    let hc = 0;
+    let hTop = N;
+    let hBottom = 0;
+    for (let i = 0; i < n; i++) {
+      if (H[i]) {
+        const y = (i / N) | 0;
+        hTop = Math.min(hTop, y);
+        hBottom = Math.max(hBottom, y);
+        hx += i % N;
+        hc++;
+      }
+    }
+    const neckFallback: [number, number] =
+      hc > 0
+        ? [Math.round(hx / hc), Math.round(hBottom - 0.12 * (hBottom - hTop))]
+        : [Math.round(coreX), top];
+    const feetFallback: [number, number] = [Math.round(coreX), bottom - 4];
+    const partialShift = (() => {
+      let best = { e: 1e9, dx: 0, dy: 0 };
+      for (let dy = -6; dy <= 6; dy += 2) {
+        for (let dx = -6; dx <= 6; dx += 2) {
+          let e = 0;
+          let c = 0;
+          for (let y = 8; y < N - 8; y += 3) {
+            for (let x = 8; x < N - 8; x += 3) {
+              const i = y * N + x;
+              if (!core[i] || (dT[i] ?? 0) < 12) continue;
+              const j = (y + dy) * N + x + dx;
+              e +=
+                Math.abs((O[i * 3] ?? 0) - (B[j * 3] ?? 0)) +
+                Math.abs((O[i * 3 + 1] ?? 0) - (B[j * 3 + 1] ?? 0)) +
+                Math.abs((O[i * 3 + 2] ?? 0) - (B[j * 3 + 2] ?? 0));
+              c++;
+            }
+          }
+          e /= c * 3;
+          if (e < best.e) best = { e, dx, dy };
+        }
+      }
+      return best;
+    })();
+    const headBuf = Buffer.alloc(n * 4);
+    const bodyBuf = Buffer.alloc(n * 4);
+    for (let i = 0; i < n; i++) {
+      const a = A[i] ?? 0;
+      if (a <= 0) continue;
+      if (H[i]) {
+        headBuf[i * 4] = O[i * 3] ?? 0;
+        headBuf[i * 4 + 1] = O[i * 3 + 1] ?? 0;
+        headBuf[i * 4 + 2] = O[i * 3 + 2] ?? 0;
+        headBuf[i * 4 + 3] = Math.round(a * 255);
+      } else if (torso[i]) {
+        bodyBuf[i * 4] = O[i * 3] ?? 0;
+        bodyBuf[i * 4 + 1] = O[i * 3 + 1] ?? 0;
+        bodyBuf[i * 4 + 2] = O[i * 3 + 2] ?? 0;
+        bodyBuf[i * 4 + 3] = Math.round(a * 255);
+      }
+    }
+    return {
+      ok: false,
+      reason: "missing-arms",
+      foundArms: arms.length,
+      neck: neckFallback,
+      feet: feetFallback,
+      inPlaceShift: partialShift,
+      figure,
+      top,
+      bottom,
+      parts: { head: headBuf, body: bodyBuf },
+      backEmpty: true,
+    };
   }
 
   const limbs: LimbBuild[] = arms.map((c, k) => {
@@ -883,6 +987,8 @@ export async function buildRigFromDir(
     neckInfo,
     closedInPlace: closed,
     feet,
+    top,
+    bottom,
     residue: found
       .filter((c) => c.area > 500)
       .map((c) => [c.area, Math.round(c.cx), Math.round(c.cy)]),
@@ -890,7 +996,21 @@ export async function buildRigFromDir(
     backEmpty,
   };
 
-  return { original, parts, headSwaps, rig, stats };
+  return {
+    ok: true,
+    outputs: { original, parts, headSwaps, rig, stats },
+  };
+}
+
+export async function buildRigFromDir(
+  inputDir: string,
+  options: RigBuildOptions = FIXED_RIGBUILD_OPTIONS,
+): Promise<RigBuildOutputs> {
+  const res = await tryBuildRigFromDir(inputDir, options);
+  if (!res.ok) {
+    throw new Error(`found ${res.foundArms} arms, wanted 2`);
+  }
+  return res.outputs;
 }
 
 /**

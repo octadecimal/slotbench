@@ -1,50 +1,125 @@
-import { existsSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
-import { buildRigFromDir } from "./rigbuild.js";
+import { FIXED_RIGBUILD_OPTIONS, tryBuildRigFromDir } from "./rigbuild.js";
 
-const PARTS_2_ROOT = "C:\\code\\animatica-character-parts-2";
-
-async function readRgba(path: string): Promise<Uint8Array> {
-  const buf = await sharp(path).ensureAlpha().raw().toBuffer();
-  return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+async function saveSyntheticMask(
+  dir: string,
+  name: string,
+  N: number,
+  pred: (x: number, y: number) => boolean,
+  rgb = false,
+): Promise<void> {
+  const ch = rgb ? 3 : 1;
+  const buf = Buffer.alloc(N * N * ch);
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      if (pred(x, y)) {
+        const i = (y * N + x) * ch;
+        buf[i] = 255;
+        if (rgb) {
+          buf[i + 1] = 180;
+          buf[i + 2] = 120;
+        }
+      }
+    }
+  }
+  await sharp(buf, { raw: { width: N, height: N, channels: ch } })
+    .png()
+    .toFile(join(dir, name));
 }
 
-describe("rigbuild TypeScript port", () => {
-  it.each(["frog-soft2", "raccoon-soft2"] as const)(
-    "matches %s pixel-for-pixel and rig.json-for-rig.json",
-    async (character) => {
-      const dir = join(PARTS_2_ROOT, character);
-      expect(existsSync(dir)).toBe(true);
+describe("rigbuild TypeScript port (in-code fixtures)", () => {
+  it("freezes FIXED_RIGBUILD_OPTIONS with soft=true and besideRadius=0", () => {
+    expect(Object.isFrozen(FIXED_RIGBUILD_OPTIONS)).toBe(true);
+    expect(FIXED_RIGBUILD_OPTIONS.soft).toBe(true);
+    expect(FIXED_RIGBUILD_OPTIONS.besideRadius).toBe(0);
+    expect(FIXED_RIGBUILD_OPTIONS.bodyCap).toBe(0);
+  });
 
-      const outputs = await buildRigFromDir(dir, {
-        soft: true,
-        besideRadius: 0,
+  it("builds parts for a synthetic upright character and omits empty body-back (< 50 px)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rigbuild-ok-"));
+    try {
+      const N = 128;
+      const inHead = (x: number, y: number) => Math.hypot(x - 64, y - 28) <= 16;
+      const inBody = (x: number, y: number) =>
+        x >= 44 && x <= 84 && y >= 44 && y <= 112;
+      const inLeft = (x: number, y: number) =>
+        x >= 12 && x < 44 && y >= 48 && y <= 62;
+      const inRight = (x: number, y: number) =>
+        x > 84 && x <= 116 && y >= 48 && y <= 62;
+      const inFig = (x: number, y: number) =>
+        inHead(x, y) || inBody(x, y) || inLeft(x, y) || inRight(x, y);
+
+      await Promise.all([
+        saveSyntheticMask(dir, "pose-1.png", N, inFig, true),
+        saveSyntheticMask(
+          dir,
+          "nohead-1.png",
+          N,
+          (x, y) => inBody(x, y) || inLeft(x, y) || inRight(x, y),
+          true,
+        ),
+        saveSyntheticMask(dir, "outline.png", N, inFig),
+        saveSyntheticMask(dir, "find-head.png", N, inHead),
+        saveSyntheticMask(
+          dir,
+          "nohead-1-outline.png",
+          N,
+          (x, y) => inBody(x, y) || inLeft(x, y) || inRight(x, y),
+        ),
+      ]);
+      writeFileSync(join(dir, "made.json"), "[]");
+
+      const res = await tryBuildRigFromDir(dir, {
+        ...FIXED_RIGBUILD_OPTIONS,
+        size: N,
       });
-
-      const expectedRig: unknown = JSON.parse(
-        readFileSync(join(dir, "rig.json"), "utf8"),
-      );
-      expect(outputs.rig).toEqual(expectedRig);
-
-      const expectedOriginal = await readRgba(join(dir, "original.png"));
-      expect(Buffer.compare(outputs.original, expectedOriginal)).toBe(0);
-
-      for (const [partId, buf] of Object.entries(outputs.parts)) {
-        const expectedPart = await readRgba(
-          join(dir, "parts", `${partId}.png`),
-        );
-        expect(Buffer.compare(buf, expectedPart)).toBe(0);
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.outputs.stats.backEmpty).toBe(true);
+        expect(res.outputs.rig.parts.map((p) => p.id)).toEqual([
+          "head",
+          "body",
+          "left-arm",
+          "right-arm",
+        ]);
       }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
-      for (const [swapId, buf] of Object.entries(outputs.headSwaps)) {
-        const expectedSwap = await readRgba(
-          join(dir, `parts-head-${swapId}.png`),
-        );
-        expect(Buffer.compare(buf, expectedSwap)).toBe(0);
+  it("returns structured missing-arms result instead of throwing when < 2 arms found", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rigbuild-noarms-"));
+    try {
+      const N = 128;
+      const inHead = (x: number, y: number) => Math.hypot(x - 64, y - 28) <= 16;
+      const inBody = (x: number, y: number) =>
+        x >= 44 && x <= 84 && y >= 44 && y <= 112;
+      const inFig = (x: number, y: number) => inHead(x, y) || inBody(x, y);
+
+      await Promise.all([
+        saveSyntheticMask(dir, "pose-1.png", N, inFig, true),
+        saveSyntheticMask(dir, "nohead-1.png", N, inBody, true),
+        saveSyntheticMask(dir, "outline.png", N, inFig),
+        saveSyntheticMask(dir, "find-head.png", N, inHead),
+        saveSyntheticMask(dir, "nohead-1-outline.png", N, inBody),
+      ]);
+
+      const res = await tryBuildRigFromDir(dir, {
+        ...FIXED_RIGBUILD_OPTIONS,
+        size: N,
+      });
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.reason).toBe("missing-arms");
+        expect(res.foundArms).toBe(0);
       }
-    },
-    30_000,
-  );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

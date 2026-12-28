@@ -15,6 +15,8 @@ export type CharacterDef = {
   number: number;
   id: string;
   name: string;
+  /** Subject noun used in `scripts/rigrun.mjs` prompts ("what"). */
+  rigWhat: string;
   kind: CharacterKind;
   style: CharacterStyle;
   hardBecause: string;
@@ -24,10 +26,20 @@ export type CharacterDef = {
   retrySeedStep: number;
   existingFinished?: ExistingFinishedRef;
   stageAPrompt?: string;
+  /** Plain checkable sentence: change the color of one named thing or detail. */
+  changedColorPrompt: string;
+  /** Plain checkable sentence: change the pose or shape. */
+  changedPosePrompt: string;
 };
 
 export const BASE_SEED_OFFSET = 27120100;
 export const RETRY_SEED_STEP = 100;
+
+export const LIMBS_WORD: Readonly<Record<CharacterKind, string>> = {
+  upright: "arms",
+  bird: "wings",
+  "four-legs": "front legs",
+};
 
 export const STYLE_PROMPT_SUFFIX: Readonly<Record<CharacterStyle, string>> = {
   "painted-glossy":
@@ -45,6 +57,7 @@ export const TWELVE_CHARACTERS: readonly CharacterDef[] = [
     number: 1,
     id: "01-fox-wizard",
     name: "Fox wizard",
+    rigWhat: "fox wizard",
     kind: "upright",
     style: "painted-glossy",
     hardBecause: "crossed arms, a wide robe, a tail beside it",
@@ -59,11 +72,16 @@ export const TWELVE_CHARACTERS: readonly CharacterDef[] = [
       width: 768,
       height: 768,
     },
+    changedColorPrompt:
+      "Change the fox wizard's deep indigo tunic to emerald green while keeping the gold trim, face, and pose.",
+    changedPosePrompt:
+      "Uncross the fox wizard's arms so the right hand holds the glowing jewel raised beside his shoulder.",
   },
   {
     number: 2,
     id: "02-brass-robot",
     name: "Brass robot",
+    rigWhat: "brass robot",
     kind: "upright",
     style: "painted-glossy",
     hardBecause: "thin arms, round shoulders, gaps",
@@ -78,11 +96,16 @@ export const TWELVE_CHARACTERS: readonly CharacterDef[] = [
       width: 768,
       height: 768,
     },
+    changedColorPrompt:
+      "Change the brass robot's teal enamel shoulder caps and eye to crimson red while keeping the brass body.",
+    changedPosePrompt:
+      "Lower both of the brass robot's arms straight down beside its waist and tilt its head to the viewer's left.",
   },
   {
     number: 3,
     id: "03-pirate-parrot",
     name: "Pirate parrot",
+    rigWhat: "pirate parrot",
     kind: "bird",
     style: "painted-glossy",
     hardBecause: "wings in sleeves, a hat, a vest",
@@ -97,11 +120,16 @@ export const TWELVE_CHARACTERS: readonly CharacterDef[] = [
       width: 768,
       height: 768,
     },
+    changedColorPrompt:
+      "Change the pirate parrot's umber leather vest to navy blue while keeping its feathers, hat, and pose.",
+    changedPosePrompt:
+      "Raise the pirate parrot's left wing outward in a greeting gesture while keeping both feet planted.",
   },
   {
     number: 4,
     id: "04-rabbit-cook",
     name: "Rabbit cook",
+    rigWhat: "rabbit cook",
     kind: "upright",
     style: "flat-cartoon",
     hardBecause: "a prop, long ears, an outline that the cut opens",
@@ -110,11 +138,16 @@ export const TWELVE_CHARACTERS: readonly CharacterDef[] = [
     baseSeed: BASE_SEED_OFFSET + 4,
     retrySeedStep: RETRY_SEED_STEP,
     stageAPrompt: `Full-body character design of a cheerful rabbit cook wearing a chef's apron and holding a wooden spoon in one hand, ${STYLE_PROMPT_SUFFIX["flat-cartoon"]}`,
+    changedColorPrompt:
+      "Change the rabbit cook's apron from white to bright sky blue while keeping the wooden spoon and ears.",
+    changedPosePrompt:
+      "Lift the hand holding the wooden spoon higher above the rabbit cook's shoulder and droop the left ear slightly.",
   },
   {
     number: 5,
     id: "05-short-viking",
     name: "Short viking",
+    rigWhat: "short viking",
     kind: "upright",
     style: "flat-cartoon",
     hardBecause: "the beard hides neck and collar",
@@ -123,11 +156,16 @@ export const TWELVE_CHARACTERS: readonly CharacterDef[] = [
     baseSeed: BASE_SEED_OFFSET + 5,
     retrySeedStep: RETRY_SEED_STEP,
     stageAPrompt: `Full-body character design of a stout short viking with a long braided beard down to the belt and bare muscular arms, horned helmet and tunic, ${STYLE_PROMPT_SUFFIX["flat-cartoon"]}`,
+    changedColorPrompt:
+      "Change the short viking's tunic from its original color to deep forest green while keeping the beard and helmet.",
+    changedPosePrompt:
+      "Raise the short viking's right fist up beside his helmet while keeping his feet planted apart.",
   },
   {
     number: 6,
     id: "06-tabby-cat",
     name: "Tabby cat",
+    rigWhat: "tabby cat",
     kind: "four-legs",
     style: "flat-cartoon",
     hardBecause: "no arms, legs behind each other, a tail",
@@ -136,11 +174,16 @@ export const TWELVE_CHARACTERS: readonly CharacterDef[] = [
     baseSeed: BASE_SEED_OFFSET + 6,
     retrySeedStep: RETRY_SEED_STEP,
     stageAPrompt: `Full-body character design of a striped tabby cat standing on four legs, seen from the side with tail raised up, ${STYLE_PROMPT_SUFFIX["flat-cartoon"]}`,
+    changedColorPrompt:
+      "Change the tabby cat's fur to pale ginger orange with darker orange stripes while keeping the side pose.",
+    changedPosePrompt:
+      "Curl the tabby cat's raised tail forward over its back and lift one front paw slightly off the ground.",
   },
   {
     number: 7,
     id: "07-gardener-woman",
     name: "Old gardener woman",
+    rigWhat: "old gardener woman",
     kind: "upright",
     style: "soft-watercolor",
     hardBecause: "a prop that hangs, pale edges",
@@ -149,11 +192,16 @@ export const TWELVE_CHARACTERS: readonly CharacterDef[] = [
     baseSeed: BASE_SEED_OFFSET + 7,
     retrySeedStep: RETRY_SEED_STEP,
     stageAPrompt: `Full-body character design of an old gardener woman in a long coat and sun hat, holding a hanging lantern in one hand, ${STYLE_PROMPT_SUFFIX["soft-watercolor"]}`,
+    changedColorPrompt:
+      "Change the old gardener woman's long coat to soft lavender purple while keeping her sun hat and lantern.",
+    changedPosePrompt:
+      "Have the old gardener woman hold the hanging lantern out farther to the side with her arm bent at the elbow.",
   },
   {
     number: 8,
     id: "08-mouse-waistcoat",
     name: "Mouse in waistcoat",
+    rigWhat: "mouse in a waistcoat",
     kind: "upright",
     style: "soft-watercolor",
     hardBecause: "a tail as thin as a line, whiskers",
@@ -162,11 +210,16 @@ export const TWELVE_CHARACTERS: readonly CharacterDef[] = [
     baseSeed: BASE_SEED_OFFSET + 8,
     retrySeedStep: RETRY_SEED_STEP,
     stageAPrompt: `Full-body character design of a small mouse wearing a tailored waistcoat, long thin tail and delicate whiskers visible, ${STYLE_PROMPT_SUFFIX["soft-watercolor"]}`,
+    changedColorPrompt:
+      "Change the mouse's tailored waistcoat to warm burgundy red while keeping the whiskers and thin tail.",
+    changedPosePrompt:
+      "Curl the mouse's long thin tail upward into a higher S-curve and place both paws on its hips.",
   },
   {
     number: 9,
     id: "09-puffin-scarf",
     name: "Puffin with scarf",
+    rigWhat: "puffin",
     kind: "bird",
     style: "soft-watercolor",
     hardBecause: "short wings, no neck",
@@ -175,11 +228,16 @@ export const TWELVE_CHARACTERS: readonly CharacterDef[] = [
     baseSeed: BASE_SEED_OFFSET + 9,
     retrySeedStep: RETRY_SEED_STEP,
     stageAPrompt: `Full-body character design of a plump puffin wearing a knitted scarf, short wings held slightly away from the body, ${STYLE_PROMPT_SUFFIX["soft-watercolor"]}`,
+    changedColorPrompt:
+      "Change the puffin's knitted scarf to golden mustard yellow while keeping its feathers and beak.",
+    changedPosePrompt:
+      "Lift both of the puffin's short wings higher out to the sides and tilt its head toward the viewer's right.",
   },
   {
     number: 10,
     id: "10-yeti",
     name: "Yeti",
+    rigWhat: "yeti",
     kind: "upright",
     style: "modelled-clay",
     hardBecause: "no neck, fur over every joint",
@@ -188,11 +246,16 @@ export const TWELVE_CHARACTERS: readonly CharacterDef[] = [
     baseSeed: BASE_SEED_OFFSET + 10,
     retrySeedStep: RETRY_SEED_STEP,
     stageAPrompt: `Full-body character design of a friendly yeti covered in thick shaggy white fur with no clothes and no visible neck, ${STYLE_PROMPT_SUFFIX["modelled-clay"]}`,
+    changedColorPrompt:
+      "Tint the yeti's shaggy fur to pale ice-blue while keeping its face and clay texture.",
+    changedPosePrompt:
+      "Raise the yeti's left arm into a friendly wave and widen its stance slightly.",
   },
   {
     number: 11,
     id: "11-astronaut",
     name: "Astronaut",
+    rigWhat: "astronaut",
     kind: "upright",
     style: "modelled-clay",
     hardBecause: "a head as wide as the shoulders, thick arms",
@@ -201,11 +264,16 @@ export const TWELVE_CHARACTERS: readonly CharacterDef[] = [
     baseSeed: BASE_SEED_OFFSET + 11,
     retrySeedStep: RETRY_SEED_STEP,
     stageAPrompt: `Full-body character design of a chunky astronaut wearing a large round space helmet as wide as the shoulders and thick padded arms, ${STYLE_PROMPT_SUFFIX["modelled-clay"]}`,
+    changedColorPrompt:
+      "Change the astronaut's chest stripe and cuff bands to bright tangerine orange while keeping the white suit.",
+    changedPosePrompt:
+      "Bend the astronaut's right arm up to give a thumbs-up beside the round helmet.",
   },
   {
     number: 12,
     id: "12-triceratops",
     name: "Triceratops",
+    rigWhat: "triceratops",
     kind: "four-legs",
     style: "modelled-clay",
     hardBecause: "a frill over the neck, a heavy tail",
@@ -214,22 +282,61 @@ export const TWELVE_CHARACTERS: readonly CharacterDef[] = [
     baseSeed: BASE_SEED_OFFSET + 12,
     retrySeedStep: RETRY_SEED_STEP,
     stageAPrompt: `Full-body character design of a friendly triceratops dinosaur standing on four legs, seen from the side with a wide neck frill and heavy tail, ${STYLE_PROMPT_SUFFIX["modelled-clay"]}`,
+    changedColorPrompt:
+      "Change the triceratops's neck frill edge to warm terracotta orange while keeping its body color and side pose.",
+    changedPosePrompt:
+      "Lower the triceratops's head slightly forward and swing its heavy tail higher off the ground.",
   },
 ];
+
+const RIGRUN_SAME =
+  " The same character: same face, same clothes, same colors, same proportions, same painting style and lighting.";
+const RIGRUN_KEEP =
+  " Keep everything else exactly as it is, in the same place and at the same size, with the same colors and lighting, on the same plain flat dark background. Do not add anything.";
+
+export function buildRigrunCuttingPrompt(ch: CharacterDef): string {
+  const what = ch.rigWhat;
+  const limbs = LIMBS_WORD[ch.kind];
+  return `Change only the pose. Show this same ${what} standing straight, facing the viewer, with both ${limbs} held straight out to the sides, away from its body, and clearly visible. The ${limbs} do not touch the body or each other. Mouth closed, calm face.${RIGRUN_SAME} Full body with both feet, large in the picture, on a plain flat dark background. Nothing else in the picture.`;
+}
+
+export function buildRigrunNoheadPrompt(ch: CharacterDef): string {
+  const what = ch.rigWhat;
+  const limbs = LIMBS_WORD[ch.kind];
+  return `Remove the ${what}'s head completely. Where it was, show what was behind it: the empty collar or the top of the neck and shoulders, with the dark background above. Keep both ${limbs}.${RIGRUN_KEEP}`;
+}
+
+export function buildRigrunHeadonlyPrompt(ch: CharacterDef): string {
+  const what = ch.rigWhat;
+  const limbs = LIMBS_WORD[ch.kind];
+  return `Remove the body, the clothes, both ${limbs}, the legs and the feet completely. Keep only the ${what}'s head, exactly as it is, in the same place and at the same size, with the same colors and lighting. Complete the bottom of the head with its chin and a short neck. Plain flat dark background everywhere else. Do not add anything.`;
+}
 
 export type StageAJobSpec = {
   jobId: string;
   stage: "A";
+  kind: "finished";
   character: CharacterDef;
   seed: number;
   prompt: string;
+  requiredInputs: readonly string[];
   outputRelPath: string;
   width: 1024;
   height: 1024;
+  expectedSeconds: number;
 };
 
 export type StageBJobKind =
-  "redraw-1" | "redraw-2" | "cutting-pose-1" | "cutting-pose-2";
+  | "cutting-pose"
+  | "outline"
+  | "find-head"
+  | "nohead"
+  | "nohead-outline"
+  | "headonly"
+  | "find-tail"
+  | "changed-color"
+  | "changed-pose"
+  | "find-parts";
 
 export type StageBJobSpec = {
   jobId: string;
@@ -238,74 +345,225 @@ export type StageBJobSpec = {
   character: CharacterDef;
   seed: number;
   prompt: string;
+  requiredInputs: readonly string[];
   inputRelPath: string;
   outputRelPath: string;
+  expectedSeconds: number;
 };
 
 /**
  * Stage A generates the 9 new finished pictures (characters 4..12).
- * Characters 1..3 are copied from `C:\code\animatica-trial\evidence` and verified.
+ * Point 21: `retryIndex` applies to ONE named character (`characterId`), never to all nine,
+ * and keeps the first finished picture on disk as `finished.png`.
  */
-export function buildStageAJobs(retryIndex = 0): StageAJobSpec[] {
+export function buildStageAJobs(options?: {
+  characterId?: string;
+  retryIndex?: number;
+}): StageAJobSpec[] {
+  const retryIndex = options?.retryIndex ?? 0;
+  const targetId = options?.characterId;
+  if (retryIndex > 0 && !targetId) {
+    throw new Error(
+      "retryIndex > 0 requires a specific characterId so other characters are not re-run",
+    );
+  }
+
   const jobs: StageAJobSpec[] = [];
   for (const ch of TWELVE_CHARACTERS) {
     if (ch.existingFinished || !ch.stageAPrompt) continue;
+    if (targetId && ch.id !== targetId) continue;
+    const outputRelPath =
+      retryIndex > 0
+        ? `stage-a/${ch.id}/finished-retry-${retryIndex}.png`
+        : `stage-a/${ch.id}/finished.png`;
     jobs.push({
-      jobId: `stage-a-${ch.id}-try${retryIndex}`,
+      jobId:
+        retryIndex > 0
+          ? `stage-a-${ch.id}-retry-${retryIndex}`
+          : `stage-a-${ch.id}`,
       stage: "A",
+      kind: "finished",
       character: ch,
       seed: ch.baseSeed + retryIndex * ch.retrySeedStep,
       prompt: ch.stageAPrompt,
-      outputRelPath: `stage-a/${ch.id}/finished.png`,
+      requiredInputs: [],
+      outputRelPath,
       width: 1024,
       height: 1024,
+      expectedSeconds: 40,
     });
   }
   return jobs;
 }
 
 /**
- * Stage B produces 24 changed pictures (2 redraws per character) and 24 pictures
- * made for cutting (1 cutting pose per redraw, or 2 per character).
+ * Stage B jobs per character (Point 19):
+ * - Outline of the finished picture (12)
+ * - Two changed pictures from the finished picture (24) + their outlines (24)
+ * - Two cutting poses, BOTH from the finished picture, with two fixed seeds (24)
+ * - For each of the 24 cutting poses: outline, find-head, nohead-1, nohead-1-outline,
+ *   headonly-1, optional find-tail (when hasTail), and Slice 9 find-parts.
  */
 export function buildStageBJobs(): StageBJobSpec[] {
   const jobs: StageBJobSpec[] = [];
+
   for (const ch of TWELVE_CHARACTERS) {
+    const finishedPath = `stage-a/${ch.id}/finished.png`;
+
+    jobs.push({
+      jobId: `stage-b-${ch.id}-finished-outline`,
+      stage: "B",
+      kind: "outline",
+      character: ch,
+      seed: 0,
+      prompt: "outline",
+      requiredInputs: [finishedPath],
+      inputRelPath: finishedPath,
+      outputRelPath: `stage-a/${ch.id}/outline.png`,
+      expectedSeconds: 6,
+    });
+
     for (const redrawIdx of [1, 2] as const) {
-      const redrawPrompt =
-        redrawIdx === 1
-          ? `Redraw ${ch.name} in the same style with a slightly brighter outfit accent and a subtle pose shift, keeping the whole character centered on a plain background`
-          : `Redraw ${ch.name} in the same style with a slightly different expression and small prop or clothing detail change, keeping the whole character centered on a plain background`;
-
-      const cuttingPrompt =
-        ch.kind === "bird"
-          ? `Change only the pose of ${ch.name}: standing straight facing front, both wings spread out clearly away from the body, plain background`
-          : ch.kind === "four-legs"
-            ? `Change only the pose of ${ch.name}: standing cleanly in side profile with legs separated and tail clear of the body, plain background`
-            : `Change only the pose of ${ch.name}: standing straight facing front, both arms held straight out to the sides away from the body, hands visible, plain background`;
-
+      const redrawDir = `stage-b/${ch.id}/redraw-${redrawIdx}`;
+      const changedPath = `${redrawDir}/changed.png`;
       jobs.push({
         jobId: `stage-b-${ch.id}-redraw-${redrawIdx}`,
         stage: "B",
-        kind: redrawIdx === 1 ? "redraw-1" : "redraw-2",
+        kind: redrawIdx === 1 ? "changed-color" : "changed-pose",
         character: ch,
-        seed: ch.baseSeed + redrawIdx * 1000,
-        prompt: redrawPrompt,
-        inputRelPath: `stage-a/${ch.id}/finished.png`,
-        outputRelPath: `stage-b/${ch.id}/redraw-${redrawIdx}/changed.png`,
+        seed: ch.baseSeed + redrawIdx * 10_000,
+        prompt: redrawIdx === 1 ? ch.changedColorPrompt : ch.changedPosePrompt,
+        requiredInputs: [finishedPath],
+        inputRelPath: finishedPath,
+        outputRelPath: changedPath,
+        expectedSeconds: 40,
+      });
+      jobs.push({
+        jobId: `stage-b-${ch.id}-redraw-${redrawIdx}-outline`,
+        stage: "B",
+        kind: "outline",
+        character: ch,
+        seed: 0,
+        prompt: "outline",
+        requiredInputs: [changedPath],
+        inputRelPath: changedPath,
+        outputRelPath: `${redrawDir}/outline.png`,
+        expectedSeconds: 6,
+      });
+    }
+
+    for (const cutIdx of [1, 2] as const) {
+      const cutDir = `stage-b/${ch.id}/cut-${cutIdx}`;
+      const posePath = `${cutDir}/pose-1.png`;
+      const noheadPath = `${cutDir}/nohead-1.png`;
+
+      jobs.push({
+        jobId: `stage-b-${ch.id}-cut-${cutIdx}-pose`,
+        stage: "B",
+        kind: "cutting-pose",
+        character: ch,
+        seed: ch.baseSeed + cutIdx * 1000,
+        prompt: buildRigrunCuttingPrompt(ch),
+        requiredInputs: [finishedPath],
+        inputRelPath: finishedPath,
+        outputRelPath: posePath,
+        expectedSeconds: 40,
       });
 
       jobs.push({
-        jobId: `stage-b-${ch.id}-cutting-${redrawIdx}`,
+        jobId: `stage-b-${ch.id}-cut-${cutIdx}-outline`,
         stage: "B",
-        kind: redrawIdx === 1 ? "cutting-pose-1" : "cutting-pose-2",
+        kind: "outline",
         character: ch,
-        seed: ch.baseSeed + redrawIdx * 1000 + 50,
-        prompt: cuttingPrompt,
-        inputRelPath: `stage-b/${ch.id}/redraw-${redrawIdx}/changed.png`,
-        outputRelPath: `stage-b/${ch.id}/redraw-${redrawIdx}/pose-1.png`,
+        seed: 0,
+        prompt: "outline",
+        requiredInputs: [posePath],
+        inputRelPath: posePath,
+        outputRelPath: `${cutDir}/outline.png`,
+        expectedSeconds: 6,
+      });
+
+      jobs.push({
+        jobId: `stage-b-${ch.id}-cut-${cutIdx}-find-head`,
+        stage: "B",
+        kind: "find-head",
+        character: ch,
+        seed: 0,
+        prompt: "head",
+        requiredInputs: [posePath],
+        inputRelPath: posePath,
+        outputRelPath: `${cutDir}/find-head.png`,
+        expectedSeconds: 5,
+      });
+
+      jobs.push({
+        jobId: `stage-b-${ch.id}-cut-${cutIdx}-nohead`,
+        stage: "B",
+        kind: "nohead",
+        character: ch,
+        seed: ch.baseSeed + cutIdx * 1000 + 100,
+        prompt: buildRigrunNoheadPrompt(ch),
+        requiredInputs: [posePath],
+        inputRelPath: posePath,
+        outputRelPath: noheadPath,
+        expectedSeconds: 40,
+      });
+
+      jobs.push({
+        jobId: `stage-b-${ch.id}-cut-${cutIdx}-nohead-outline`,
+        stage: "B",
+        kind: "nohead-outline",
+        character: ch,
+        seed: 0,
+        prompt: "outline",
+        requiredInputs: [noheadPath],
+        inputRelPath: noheadPath,
+        outputRelPath: `${cutDir}/nohead-1-outline.png`,
+        expectedSeconds: 6,
+      });
+
+      jobs.push({
+        jobId: `stage-b-${ch.id}-cut-${cutIdx}-headonly`,
+        stage: "B",
+        kind: "headonly",
+        character: ch,
+        seed: ch.baseSeed + cutIdx * 1000 + 200,
+        prompt: buildRigrunHeadonlyPrompt(ch),
+        requiredInputs: [posePath],
+        inputRelPath: posePath,
+        outputRelPath: `${cutDir}/headonly-1.png`,
+        expectedSeconds: 40,
+      });
+
+      if (ch.hasTail) {
+        jobs.push({
+          jobId: `stage-b-${ch.id}-cut-${cutIdx}-find-tail`,
+          stage: "B",
+          kind: "find-tail",
+          character: ch,
+          seed: 0,
+          prompt: "tail",
+          requiredInputs: [posePath],
+          inputRelPath: posePath,
+          outputRelPath: `${cutDir}/find-tail.png`,
+          expectedSeconds: 5,
+        });
+      }
+
+      jobs.push({
+        jobId: `stage-b-${ch.id}-cut-${cutIdx}-find-parts`,
+        stage: "B",
+        kind: "find-parts",
+        character: ch,
+        seed: 0,
+        prompt: "find-parts",
+        requiredInputs: [posePath, `${cutDir}/slice10-joints.json`],
+        inputRelPath: posePath,
+        outputRelPath: `${cutDir}/find-parts.json`,
+        expectedSeconds: 10,
       });
     }
   }
+
   return jobs;
 }

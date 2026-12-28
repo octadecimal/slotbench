@@ -4,12 +4,13 @@ Reproducible TypeScript implementation for `animatica-foundation/11` ("Prove par
 
 ## What is in this project
 
-- `src/rigbuild.ts`: Clean strict-TypeScript port of `f11-rigbuild-2eaad4f0.mjs` (E105 + E112 + E125 + E129), verified pixel-for-pixel and `rig.json`-for-`rig.json` against `C:\code\animatica-character-parts-2\frog-soft2` and `raccoon-soft2`.
-- `src/measurements.ts`: Exact calculations for the Slice 11 plan table (`partsMissed`, `leftRightSwapped`, `wrongPartShare` outside the 12 px marked seam band with 3% look flag, `correctionCount`, `jointErrors` as a share of character height, `isBodyBackEmpty`, `measureInPlaceDiff`).
-- `src/joints.ts`: Both ways to place joints — shapes-only (`placeJointsByShapes`) and Slice 10's `Qwen4-35B-A3B` via `llama.cpp` (`placeJointsByModel`).
-- `src/refit.ts`: Refit number (`computeRefitNumber`) and `refitCharacterRig` delegating to `@slotbench/motion/build`'s `refitRig`.
-- `src/fixed-set.ts`: The 12 characters, styles, base seeds (`27120100 + number`), retry step (`+100`), Stage A prompts, and Stage B job definitions.
-- `src/runner.ts` & `src/cli.ts`: Resumable runner for Stages A and B. Never starts automatically on import, checks `C:\code\animatica-briefs\card-stop.txt` before each job, checks ComfyUI `/queue` is empty before submitting, and copies/verifies the first three finished pictures from `C:\code\animatica-trial\evidence`.
+- `src/rigbuild.ts`: Clean strict-TypeScript port of `f11-rigbuild-2eaad4f0.mjs` (E105 + E112 + E125 + E129) with `FIXED_RIGBUILD_OPTIONS`.
+- `src/verify-frozen.ts`: Standalone Windows command comparing `rigbuild.ts` against `C:\code\animatica-character-parts-2\frog-soft2` and `raccoon-soft2` (kept out of `vitest` so Linux CI tests use only in-code fixtures).
+- `src/measurements.ts` & `src/gaps.ts`: Exact calculations for every row of the Slice 11 plan table (`rest-difference`, `unclaimed-pixels`, `parts-missed`, `left-right-swapped`, `wrong-part-share` along the 12 px marked **seam**, `gaps` via 5° `soft-joint` turns, `in-place` `< 5.0`, `joint-errors`, `corrections`) and `evaluateWholePicture`.
+- `src/joints.ts`: Both ways to place joints — shapes-only (`placeJointsByShapes` with `FIXED_RIGBUILD_OPTIONS`) and Slice 10's `Qwen4-35B-A3B` via `llama.cpp` (`placeJointsByModel` with exact `buildJointsPrompt`, `jointsJsonSchema`, and 768×768 / 3,072-token settings).
+- `src/refit.ts`: Plan's refit number (outline-rectangle aligned and unaligned visible-pixel symmetric difference), `moveJointsByOutlineRect` vs `placeJointsByModel`, `evaluateRefitBadness`, and `deriveRefitLimit`.
+- `src/fixed-set.ts`: The 12 characters, styles, base seeds (`27120100 + number`), single-character `retryIndex` (`+100`), Stage A prompts, and Stage B job definitions (2 cutting poses from `finished.png` + 2 changed pictures from `finished.png` per character, outlines, `find-head`, `nohead`, `headonly`, optional `find-tail`, and Slice 9 `find-parts`).
+- `src/runner.ts` & `src/cli.ts`: Resumable runner using `@slotbench/image-host` (`defineImageHostJob`) and `@slotbench/pictures` (`buildFindPartsJob`), checking `card-stop.txt`, empty `/queue`, 15-minute piece budget, and missing inputs before each job.
 - `src/marks.ts`: 64 px labeled grid picture generator, Zod-validated hand-marks schema with SHA-256 checksum, and overlay renderer.
 
 ## Running on Windows (Desktop)
@@ -22,21 +23,35 @@ Reproducible TypeScript implementation for `animatica-foundation/11` ("Prove par
    corepack pnpm exec nx run animatica-parts-trial:build
    ```
 
-2. **Copy and verify the first three finished pictures** (output folder `C:\code\animatica-parts-trial`):
+2. **Verify against frozen `frog-soft2` and `raccoon-soft2` on Windows:**
+
+   ```powershell
+   node apps/animatica/trials/parts/dist/cli.js verify-frozen
+   ```
+
+   Recorded result on Strix (`C:\code\animatica-character-parts-2`): `frog-soft2` (5 parts, 2 swaps, `rigEqual: true, pixelEqual: true`) and `raccoon-soft2` (6 parts, 2 swaps, `rigEqual: true, pixelEqual: true`).
+
+3. **Copy and verify the first three finished pictures** (output folder `C:\code\animatica-parts-trial`):
 
    ```powershell
    node apps/animatica/trials/parts/dist/cli.js copy-first-three C:\code\animatica-parts-trial
    ```
 
-3. **Run Stage A (9 new finished pictures, ~15 minutes on Desktop GPU)** — only after the owner says `"your turn"` and ComfyUI (`http://127.0.0.1:8188`) is running with an empty queue:
+4. **Run Stage A (9 new finished pictures, ~15 minutes on Desktop GPU)** — only after the coordinator says `"your turn"` and ComfyUI (`http://127.0.0.1:8188`) is running with an empty queue:
 
    ```powershell
    node apps/animatica/trials/parts/dist/cli.js run-stage-a C:\code\animatica-parts-trial
    ```
 
-   If stopped via `C:\code\animatica-briefs\card-stop.txt`, re-run the same command after removing `card-stop.txt` to resume from `C:\code\animatica-parts-trial\manifest.json`.
+   To retry one specific character (keeping `finished.png` on disk):
 
-4. **Run Stage B (24 changed pictures + 24 cutting poses)** — only after Stage A is approved:
+   ```powershell
+   node apps/animatica/trials/parts/dist/cli.js run-stage-a C:\code\animatica-parts-trial 04-rabbit-cook 1
+   ```
+
+   If stopped via `C:\code\animatica-briefs\card-stop.txt` or the 15-minute piece limit, re-run the same command to resume from `C:\code\animatica-parts-trial\manifest.json`.
+
+5. **Run Stage B (24 cutting poses from `finished.png` + 24 changed pictures from `finished.png`)** — only after Stage A is approved:
    ```powershell
    node apps/animatica/trials/parts/dist/cli.js run-stage-b C:\code\animatica-parts-trial
    ```
@@ -44,7 +59,7 @@ Reproducible TypeScript implementation for `animatica-foundation/11` ("Prove par
 ## What is left
 
 - On Desktop (with GPU / ComfyUI): generate the 9 new finished pictures for characters 4–12 (about 15 minutes), build the Stage A preview page of the 12 finished pictures, and hand off for owner review before Stage B.
-- Stage B: hand-mark the 24 cutting poses and 24 changed pictures, run both part/joint methods, and compute refits.
+- Stage B: hand-mark the 12 finished pictures, 24 cutting poses, and 24 changed pictures; run both part/joint methods; and compute refits.
 - Stage C: compile results and build the responsive review page.
 
 ## Notes on `rigbuild` (documented without changing rules)
@@ -52,4 +67,4 @@ Reproducible TypeScript implementation for `animatica-foundation/11` ("Prove par
 1. `original` is passed through `makePart` (running `bleed` and `clean` on it) rather than just premultiplying/saving `Araw` directly.
 2. `body-back` is still saved to `parts/body-back.png` even when `backEmpty` omits it from `rig.json`'s `parts` list.
 3. `headonly` samples pixel `(10, 0)` (`P[30..32]`) assuming it is background.
-4. `arms.length !== 2` throws an error instead of returning a structured failure for birds or four-legged characters (to be handled in Stage B when both ways of finding parts are evaluated).
+4. `arms.length !== 2` is handled via `tryBuildRigFromDir` returning `{ ok: false, reason: "missing-arms", ... }` so measurements record the failure without throwing.
