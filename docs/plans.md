@@ -88,6 +88,7 @@ Read the plan for the work and its explicit dependencies. Follow the repository'
 | --- | --- |
 | [Mechanaria engine](plans/mechanaria-engine.md) | Building or changing Mechanaria, the slot game engine: its module contract, game document, orchestrations, play-money backend, stage, first module library or the Pocket Lines demo round. Also when a later Mechanaria plan needs the settled architecture or the approved editor shell study |
 | [Mechanaria studio](plans/mechanaria-studio.md) | Building or changing Mechanaria's editor: opening, previewing, tuning and saving a game, its commands and undo, the rail, inspector and round scrubber, or the views of problems, the mode map, groups, orchestrations and sounds. Also when a later editor plan needs its shared interfaces |
+| [Mechanaria: play a finished game for real](plans/mechanaria-play-a-game.md) | Opening another game than Pocket Lines, a game's folder outside the repository, the six-symbol math, or turning a folder of finished pictures into a game that plays |
 
 ## Scenaria
 

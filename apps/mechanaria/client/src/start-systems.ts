@@ -1,4 +1,4 @@
-import pocketTable from "@slotbench/scene/fixtures/pocket-table.json" with { type: "json" };
+import pocketTable from "mechanaria-pocket-lines/scene/scene.json" with { type: "json" };
 import { mustPass, check } from "mechanaria-engine-core/contract";
 import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
 import type {
