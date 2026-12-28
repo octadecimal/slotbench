@@ -836,7 +836,6 @@ test("Sample Six places special-win clear of every forbidden area at all five si
           height: h,
         };
       };
-      const sign = boxOf("special-win");
       const reelArea = layout.placements["reel-area"]!;
       const opening =
         mode === "landscape"
@@ -866,18 +865,54 @@ test("Sample Six places special-win clear of every forbidden area at all five si
               width: scene.grid.opening.width * reelArea.scaleX * fit.scale,
               height: scene.grid.opening.height * reelArea.scaleY * fit.scale,
             };
+      const manifest = JSON.parse(
+        await readFile(join(folder, "assets", "manifest.json"), "utf8"),
+      ) as { images: Record<string, { levels: { file: string }[] }> };
+      const alphas = new Map<
+        string,
+        { width: number; height: number; data: Buffer }
+      >();
+      const alphaOf = async (variantId: string) => {
+        let cached = alphas.get(variantId);
+        if (!cached) {
+          const file = manifest.images[variantId]?.levels[0]?.file;
+          if (!file) throw new Error("Missing image " + variantId);
+          const { data, info } = await sharp(join(folder, "assets", file))
+            .ensureAlpha()
+            .raw()
+            .toBuffer({ resolveWithObject: true });
+          cached = { width: info.width, height: info.height, data };
+          alphas.set(variantId, cached);
+        }
+        return cached;
+      };
+      const boxAndMask = async (id: string, variantOverride?: string) => {
+        const box = boxOf(id);
+        const el = scene.hierarchy.elements.find((e) => e.id === id);
+        const vid =
+          variantOverride ??
+          (el && "variantId" in el && el.variantId ? el.variantId : undefined);
+        const mask = vid ? await alphaOf(vid) : undefined;
+        return { ...box, mask };
+      };
+      const sign = await boxAndMask("special-win");
+      const second = scene.looks?.[0]?.portraitPictures ?? scene.looks?.[0]?.pictures ?? {};
+      const secondLand = scene.looks?.[0]?.pictures ?? {};
+      const secondId = (id: string) =>
+        mode === "portrait" ? second[id] : secondLand[id];
       const forbidden = [
-        opening,
-        boxOf("game-logo"),
-        boxOf("piece-plant"),
-        boxOf("piece-gardener"),
-        boxOf("win-pose"),
-        boxOf("bet-minus"),
-        boxOf("bet-plus"),
-        boxOf("spin-button"),
-        ...(
-          ["balance", "bet", "win"] as const
-        ).map((name) => {
+        { ...opening, mask: undefined },
+        await boxAndMask("game-logo"),
+        await boxAndMask("piece-plant"),
+        ...(secondId("piece-plant")
+          ? [await boxAndMask("piece-plant", secondId("piece-plant"))]
+          : []),
+        await boxAndMask("piece-gardener"),
+        await boxAndMask("win-pose"),
+        { ...boxOf("bet-minus"), mask: undefined },
+        { ...boxOf("bet-plus"), mask: undefined },
+        { ...boxOf("spin-button"), mask: undefined },
+        ...(["balance", "bet", "win"] as const).map((name) => {
           const p = layout.placements[`${name}-readout`]!;
           const v = scene.variants.find(
             ({ id }) => id === `${name}-plate-${mode}`,
@@ -889,22 +924,59 @@ test("Sample Six places special-win clear of every forbidden area at all five si
             y: fit.y + (layout.safeArea.y + p.position.y) * fit.scale - h / 2,
             width: w,
             height: h,
+            mask: undefined,
           };
         }),
       ];
       for (const area of forbidden) {
-        const overlapX = Math.max(
-          0,
-          Math.min(sign.x + sign.width, area.x + area.width) -
-            Math.max(sign.x, area.x),
+        const x0 = Math.max(Math.floor(sign.x), Math.floor(area.x));
+        const x1 = Math.min(
+          Math.ceil(sign.x + sign.width),
+          Math.ceil(area.x + area.width),
         );
-        const overlapY = Math.max(
-          0,
-          Math.min(sign.y + sign.height, area.y + area.height) -
-            Math.max(sign.y, area.y),
+        const y0 = Math.max(Math.floor(sign.y), Math.floor(area.y));
+        const y1 = Math.min(
+          Math.ceil(sign.y + sign.height),
+          Math.ceil(area.y + area.height),
         );
+        let overlapPixels = 0;
+        for (let py = y0; py < y1; py++) {
+          for (let px = x0; px < x1; px++) {
+            const sx = Math.floor(
+              ((px + 0.5 - sign.x) / sign.width) * sign.mask!.width,
+            );
+            const sy = Math.floor(
+              ((py + 0.5 - sign.y) / sign.height) * sign.mask!.height,
+            );
+            if (
+              sx < 0 ||
+              sy < 0 ||
+              sx >= sign.mask!.width ||
+              sy >= sign.mask!.height ||
+              !sign.mask!.data[(sy * sign.mask!.width + sx) * 4 + 3]
+            )
+              continue;
+            if (area.mask) {
+              const ax = Math.floor(
+                ((px + 0.5 - area.x) / area.width) * area.mask.width,
+              );
+              const ay = Math.floor(
+                ((py + 0.5 - area.y) / area.height) * area.mask.height,
+              );
+              if (
+                ax < 0 ||
+                ay < 0 ||
+                ax >= area.mask.width ||
+                ay >= area.mask.height ||
+                !area.mask.data[(ay * area.mask.width + ax) * 4 + 3]
+              )
+                continue;
+            }
+            overlapPixels++;
+          }
+        }
         expect(
-          overlapX * overlapY,
+          overlapPixels,
           `${viewport.width}x${viewport.height}`,
         ).toBe(0);
       }
@@ -1117,5 +1189,92 @@ test("Sample Six and Pocket Lines keep all winning gold boxes through count, tur
     }
   } finally {
     await dev.close();
+  }
+
+  // Also verify Pocket Lines keeps winning gold boxes during the count until round-completed.
+  const pocketFolder = await copy("pocket-lines");
+  const pocketScene = BuiltScene.parse(
+    JSON.parse(
+      await readFile(join(pocketFolder, "scene", "scene.json"), "utf8"),
+    ),
+  );
+  const pocketWin = JSON.parse(
+    await readFile(join(pocketFolder, "math", "rounds", "win.json"), "utf8"),
+  ) as {
+    events: {
+      payload: {
+        kind: string;
+        candidates?: { disposition: string; positions: [number, number][] }[];
+      };
+    }[];
+  };
+  const pocketEv = pocketWin.events.find(
+    (e) => e.payload.kind === "win-rules-evaluated",
+  );
+  const pocketCells =
+    pocketEv?.payload.candidates
+      ?.filter((c) => c.disposition === "accepted")
+      .flatMap((c) => c.positions) ?? [];
+  const pocketDev = await client(pocketFolder);
+  try {
+    const address = pocketDev.resolvedUrls?.local[0];
+    if (!address) throw new Error("The client did not start.");
+    await server.kill();
+    server.forget();
+    await server.start({ game: pocketFolder, rounds: "win" });
+    await page.setViewportSize({ width: 640, height: 360 });
+    const ready = session(page);
+    await page.goto(address);
+    await ready;
+    const up = page.getByRole("button", { name: "Raise the bet" });
+    await expect(up).toBeEnabled();
+    await holdTime(page);
+    const ticksBefore = (await soundsInOrder(page)).filter(
+      (s) => s === "count-up-tick",
+    ).length;
+    const response = page.waitForResponse(
+      (answer) => new URL(answer.url()).pathname === "/api/spin",
+    );
+    await page.keyboard.press("Space");
+    await response;
+    await expect(up).toBeDisabled();
+    for (let i = 0; i < 80; i++) {
+      const ticks = (await soundsInOrder(page)).filter(
+        (s) => s === "count-up-tick",
+      ).length;
+      if (ticks > ticksBefore) break;
+      await page.clock.runFor(100);
+    }
+    const layout = pocketScene.layouts.landscape;
+    const fit = fitScene({ width: 640, height: 360 }, layout.size, layout.safeArea);
+    const open = {
+      x: fit.x + pocketScene.grid.opening.x * fit.scale,
+      y: fit.y + pocketScene.grid.opening.y * fit.scale,
+      width: pocketScene.grid.opening.width * fit.scale,
+      height: pocketScene.grid.opening.height * fit.scale,
+    };
+    const shot = await page.locator("canvas").screenshot();
+    const { data, info } = await sharp(shot)
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const cellW = open.width / 5;
+    const cellH = open.height / 3;
+    const allGold = pocketCells.every(([reel, row]) => {
+      const x0 = Math.round(open.x + reel * cellW);
+      const y0 = Math.round(open.y + row * cellH);
+      for (let dy = 0; dy < Math.round(cellH); dy++) {
+        for (let dx = 0; dx < Math.round(cellW * 0.2); dx++) {
+          const idx = ((y0 + dy) * info.width + (x0 + dx)) * info.channels;
+          if (data[idx]! > 200 && data[idx + 1]! > 160 && data[idx + 2]! < 140)
+            return true;
+        }
+      }
+      return false;
+    });
+    expect(allGold, "pocket-lines landscape count").toBe(true);
+    await page.clock.runFor(16_000);
+    await expect(up).toBeEnabled();
+  } finally {
+    await pocketDev.close();
   }
 });

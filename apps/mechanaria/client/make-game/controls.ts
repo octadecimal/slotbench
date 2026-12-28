@@ -52,7 +52,8 @@ function bandsIn(
   const bottom = y + height + clearance;
   return obstacles
     .flatMap((piece) => {
-      if (piece.y >= bottom || piece.y + piece.height <= top) return [];
+      if (piece.y >= bottom - 1e-9 || piece.y + piece.height <= top + 1e-9)
+        return [];
       const span = piece.across ? piece.across(top, bottom) : piece;
       return span ? [{ ...span, id: piece.id }] : [];
     })
@@ -414,7 +415,10 @@ export function placeSpecialWin(
     return best;
   };
 
-  const above = bestIn(safe.y, opening.y - clearance);
+  const logoAbove = blocked
+    .filter((o) => o.id === "logo" && o.y + o.height <= opening.y + 1e-6)
+    .reduce((max, o) => Math.max(max, o.y + o.height + clearance), safe.y);
+  const above = bestIn(logoAbove, opening.y - clearance);
   const below = bestIn(
     opening.y + opening.height + clearance,
     safe.y + safe.height,
@@ -432,14 +436,15 @@ export function placeSpecialWin(
       `${name}/special-win: only ${cssHeight.toFixed(1)} CSS px tall (minimum 28 CSS px).`,
     );
   }
+  const scale = Math.max(winner.scale, 1e-4);
   return {
     side,
     scale: winner.scale,
     cssHeight,
     placement: {
       position: { x: winner.cx - safe.x, y: winner.cy - safe.y },
-      scaleX: winner.scale,
-      scaleY: winner.scale,
+      scaleX: scale,
+      scaleY: scale,
       visible: false,
       opacity: 1,
       rotation: 0,
