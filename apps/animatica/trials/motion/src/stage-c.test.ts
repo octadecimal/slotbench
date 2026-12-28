@@ -366,6 +366,30 @@ describe("Stage C report and judging page", () => {
       expect(reloadRes.answers[firstId]?.keptSlots).toEqual([]);
       expect(reloadRes.answers[firstId]?.revision).toBe(2);
 
+      // Tab 2 validation & 405 checks
+      const badJointRes = await fetch(`${url}/api/tab2/joints`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          subjectId: "gen-scarab",
+          markedJoints: [{ id: "root", name: "root", x: 9999, y: 100 }],
+        }),
+      });
+      expect(badJointRes.status).toBe(400);
+
+      const unknownSubjRes = await fetch(`${url}/api/tab2/joints`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          subjectId: "no-such-subject",
+          markedJoints: [{ id: "root", name: "root", x: 100, y: 100 }],
+        }),
+      });
+      expect(unknownSubjRes.status).toBe(404);
+
+      const delJudgeRes = await fetch(`${url}/api/judge`, { method: "DELETE" });
+      expect(delJudgeRes.status).toBe(405);
+
       const tab2Res = z
         .object({
           subjects: z.array(z.unknown()),
@@ -495,9 +519,6 @@ describe("Stage C report and judging page", () => {
       ["gen-scarab", "gen-scarab.json", "win"],
       ["gen-scarab", "gen-scarab.json", "land"],
       ["gen-scarab", "gen-scarab.json", "idle"],
-      ["gen-lantern", "gen-lantern.json", "idle"],
-      ["gen-lantern", "gen-lantern.json", "win"],
-      ["gen-lantern", "gen-lantern.json", "land"],
       ["gen-palm", "gen-palm.json", "idle"],
       ["gen-palm", "gen-palm.json", "win"],
     ];

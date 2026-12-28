@@ -110,6 +110,7 @@ export async function mountVersionPlayer(
   rig: Rig,
   clip: Movement,
   imageUrls: Record<string, string>,
+  fitFactor = JUDGE_CANVAS_FIT_FACTOR,
 ): Promise<ActivePlayer> {
   const dpr = Math.min(
     typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1,
@@ -139,8 +140,8 @@ export async function mountVersionPlayer(
   }
 
   const rootStage = new Container();
-  const scale = (JUDGE_CANVAS_SIZE / 768) * JUDGE_CANVAS_FIT_FACTOR;
-  const offset = (JUDGE_CANVAS_SIZE * (1 - JUDGE_CANVAS_FIT_FACTOR)) / 2;
+  const scale = (JUDGE_CANVAS_SIZE / 768) * fitFactor;
+  const offset = (JUDGE_CANVAS_SIZE * (1 - fitFactor)) / 2;
   rootStage.position.set(offset, offset);
   rootStage.scale.set(scale, scale);
   app.stage.addChild(rootStage);

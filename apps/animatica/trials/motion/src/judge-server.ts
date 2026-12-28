@@ -13,7 +13,12 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import sharp from "sharp";
 import { z } from "zod";
-import type { Movement, Rig } from "@slotbench/motion";
+import {
+  momentAt,
+  readMotion,
+  type Movement,
+  type Rig,
+} from "@slotbench/motion";
 import { buildRig, type PixelPicture } from "@slotbench/motion/build";
 import { FIXED_CASES, PICTURE_PAIRS } from "./fixed-set.js";
 import { extractRequestFromPrompt } from "./prompts.js";
@@ -44,6 +49,7 @@ export type PublicJudgeItem = {
   request: string;
   rig: Rig;
   imageUrls: Record<string, string>;
+  fitFactor: number;
   versions: { slotId: string; clip: Movement | null }[];
 };
 
@@ -189,8 +195,33 @@ const TrialRigFileSchema = z.object({
 
 const TRIAL_BONE_MAP: Record<string, string> = {
   crown: "canopy",
-  case: "housing",
 };
+
+export function computeItemFitFactor(
+  rig: Rig,
+  clips: readonly (Movement | null)[],
+): number {
+  let maxDev = 0;
+  for (const clip of clips) {
+    if (!clip) continue;
+    const doc = readMotion({ schemaVersion: 1, rigs: [rig], clips: [clip] });
+    const dur = Math.max(400, clip.length + clip.hold);
+    for (let m = 0; m < 40; m++) {
+      const t = (m / 39) * dur;
+      const mom = momentAt(doc, clip, t);
+      if (!mom || mom.kind !== "movement") continue;
+      for (const p of mom.parts) {
+        for (const [x, y] of p.points) {
+          const dev = Math.max(Math.abs(x - 384), Math.abs(y - 384));
+          if (dev > maxDev) maxDev = dev;
+        }
+      }
+    }
+  }
+  if (maxDev <= 0) return 0.95;
+  const raw = Math.floor((384 / maxDev) * 100) / 100;
+  return Math.max(0.55, Math.min(0.95, raw));
+}
 
 export function mapTrialBoneId(boneId: string): string {
   return TRIAL_BONE_MAP[boneId] ?? boneId;
@@ -302,21 +333,12 @@ function makeTrialRigControls(round: "a" | "b"): RawGroup[] {
             loop: false,
           },
           {
-            subjectId: "gen-lantern",
-            file: "gen-lantern.json",
-            clipName: "idle",
-            caseId: "case-16",
-            loop: true,
-          },
-          {
             subjectId: "gen-palm",
             file: "gen-palm.json",
             clipName: "idle",
             caseId: "case-22",
             loop: true,
           },
-        ]
-      : [
           {
             subjectId: "gen-palm",
             file: "gen-palm.json",
@@ -324,13 +346,8 @@ function makeTrialRigControls(round: "a" | "b"): RawGroup[] {
             caseId: "case-24",
             loop: false,
           },
-          {
-            subjectId: "gen-lantern",
-            file: "gen-lantern.json",
-            clipName: "win",
-            caseId: "case-18",
-            loop: false,
-          },
+        ]
+      : [
           {
             subjectId: "gen-scarab",
             file: "gen-scarab.json",
@@ -339,10 +356,24 @@ function makeTrialRigControls(round: "a" | "b"): RawGroup[] {
             loop: true,
           },
           {
-            subjectId: "gen-lantern",
-            file: "gen-lantern.json",
-            clipName: "land",
-            caseId: "case-17",
+            subjectId: "gen-scarab",
+            file: "gen-scarab.json",
+            clipName: "win",
+            caseId: "case-02",
+            loop: false,
+          },
+          {
+            subjectId: "gen-palm",
+            file: "gen-palm.json",
+            clipName: "idle",
+            caseId: "case-22",
+            loop: true,
+          },
+          {
+            subjectId: "gen-palm",
+            file: "gen-palm.json",
+            clipName: "win",
+            caseId: "case-24",
             loop: false,
           },
         ];
@@ -697,12 +728,17 @@ export async function prepareJudgeData(options: {
           ...(entry.taskId ? { taskId: entry.taskId } : {}),
         };
       });
+      const fitFactor = computeItemFitFactor(
+        g.rig,
+        versions.map((v) => v.clip),
+      );
       items.push({
         itemId,
         subjectName: g.subjectName,
         request: g.request,
         rig: g.rig,
         imageUrls: g.imageUrls,
+        fitFactor,
         versions,
       });
       keyEntries.push({
@@ -1290,55 +1326,112 @@ export async function startJudgeServer(options: {
     }
 
     if (req.method === "POST" && urlPath === "/api/tab2/joints") {
-      let body = "";
-      req.on("data", (c) => (body += c));
+      const MAX_BODY_BYTES = 16_384;
+      let size = 0;
+      let tooLarge = false;
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => {
+        size += c.length;
+        if (size > MAX_BODY_BYTES) {
+          tooLarge = true;
+          return;
+        }
+        chunks.push(c);
+      });
       req.on("end", () => {
+        if (tooLarge) {
+          res.writeHead(413, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Body too large" }));
+          return;
+        }
         try {
           const parsed = z
-            .object({
-              subjectId: z.string(),
-              markedJoints: z.array(
-                z.object({
-                  id: z.string(),
-                  name: z.string(),
-                  x: z.number(),
-                  y: z.number(),
-                }),
-              ),
+            .strictObject({
+              subjectId: z.string().min(1),
+              markedJoints: z
+                .array(
+                  z.strictObject({
+                    id: z.string().trim().min(1).max(64),
+                    name: z.string().trim().min(1).max(64),
+                    x: z.number().finite().min(0).max(768),
+                    y: z.number().finite().min(0).max(768),
+                  }),
+                )
+                .min(1)
+                .max(20),
             })
-            .parse(JSON.parse(body));
+            .parse(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+          if (!SUBJECTS.some((s) => s.id === parsed.subjectId)) {
+            res.writeHead(404, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "Unknown subjectId" }));
+            return;
+          }
           const overrides = loadTab2();
           overrides.joints[parsed.subjectId] = parsed.markedJoints;
-          writeFileSync(tab2Path, JSON.stringify(overrides, null, 2), "utf8");
+          const tmpPath = `${tab2Path}.tmp.${process.pid}.${Date.now()}`;
+          writeFileSync(tmpPath, JSON.stringify(overrides, null, 2), "utf8");
+          if (existsSync(tab2Path)) copyFileSync(tab2Path, `${tab2Path}.bak`);
+          renameSync(tmpPath, tab2Path);
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ ok: true }));
         } catch (err) {
-          res.writeHead(400);
-          res.end(err instanceof Error ? err.message : "Bad request");
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              error: err instanceof Error ? err.message : "Bad request",
+            }),
+          );
         }
       });
       return;
     }
 
     if (req.method === "POST" && urlPath === "/api/tab2/pairs") {
-      let body = "";
-      req.on("data", (c) => (body += c));
+      const MAX_BODY_BYTES = 16_384;
+      let size = 0;
+      let tooLarge = false;
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => {
+        size += c.length;
+        if (size > MAX_BODY_BYTES) {
+          tooLarge = true;
+          return;
+        }
+        chunks.push(c);
+      });
       req.on("end", () => {
+        if (tooLarge) {
+          res.writeHead(413, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Body too large" }));
+          return;
+        }
         try {
           const parsed = z
-            .object({
-              pairId: z.string(),
-              listedChanges: z.array(z.string()),
+            .strictObject({
+              pairId: z.string().min(1),
+              listedChanges: z.array(z.string().trim().min(1).max(300)).max(20),
             })
-            .parse(JSON.parse(body));
+            .parse(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+          if (!PICTURE_PAIRS.some((p) => p.id === parsed.pairId)) {
+            res.writeHead(404, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "Unknown pairId" }));
+            return;
+          }
           const overrides = loadTab2();
           overrides.pairs[parsed.pairId] = parsed.listedChanges;
-          writeFileSync(tab2Path, JSON.stringify(overrides, null, 2), "utf8");
+          const tmpPath = `${tab2Path}.tmp.${process.pid}.${Date.now()}`;
+          writeFileSync(tmpPath, JSON.stringify(overrides, null, 2), "utf8");
+          if (existsSync(tab2Path)) copyFileSync(tab2Path, `${tab2Path}.bak`);
+          renameSync(tmpPath, tab2Path);
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ ok: true }));
         } catch (err) {
-          res.writeHead(400);
-          res.end(err instanceof Error ? err.message : "Bad request");
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              error: err instanceof Error ? err.message : "Bad request",
+            }),
+          );
         }
       });
       return;
@@ -1366,6 +1459,21 @@ export async function startJudgeServer(options: {
           : "application/octet-stream";
       res.writeHead(200, { "Content-Type": ct });
       res.end(readFileSync(absPath));
+      return;
+    }
+
+    if (
+      urlPath === "/" ||
+      urlPath === "/judge-client.js" ||
+      urlPath === "/api/cases" ||
+      urlPath === "/api/judge" ||
+      urlPath === "/api/tab2" ||
+      urlPath === "/api/tab2/joints" ||
+      urlPath === "/api/tab2/pairs" ||
+      urlPath.startsWith("/assets/")
+    ) {
+      res.writeHead(405);
+      res.end();
       return;
     }
 

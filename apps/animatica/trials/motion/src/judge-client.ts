@@ -11,6 +11,7 @@ type JudgeCase = {
   request: string;
   rig: Rig;
   imageUrls: Record<string, string>;
+  fitFactor?: number;
   versions: VersionItem[];
 };
 
@@ -70,6 +71,10 @@ let lastFailedSave: {
   keptSlots: string[];
   none: boolean;
 } | null = null;
+const itemEpochs = new Map<string, number>();
+const itemTailQueues = new Map<string, Promise<void>>();
+const itemInFlightCount = new Map<string, number>();
+let stepInFlight = false;
 
 function isJudged(ans: SavedAnswer | undefined): boolean {
   return Boolean(ans && (ans.none || ans.keptSlots.length > 0));
@@ -145,8 +150,12 @@ async function performSaveJudgment(
   itemId: string,
   keptSlots: string[],
   none: boolean,
+  epochAtEnqueue: number,
 ): Promise<boolean> {
   if (!casesData) return false;
+  if ((itemEpochs.get(itemId) ?? 0) !== epochAtEnqueue) {
+    return false;
+  }
   const expectedRevision = casesData.answers[itemId]?.revision ?? 0;
   try {
     const res = await fetch("/api/judge", {
@@ -169,13 +178,15 @@ async function performSaveJudgment(
             .nullable(),
         })
         .parse(await res.json());
+      // Drop all waiting saves of this item
+      itemEpochs.set(itemId, (itemEpochs.get(itemId) ?? 0) + 1);
       if (conflict.current) {
         casesData.answers[itemId] = conflict.current;
       } else {
         delete casesData.answers[itemId];
       }
       pendingChoices.delete(itemId);
-      lastFailedSave = null;
+      if (lastFailedSave?.itemId === itemId) lastFailedSave = null;
       showSaveError(
         "Saved from another window — showing the latest answer.",
         false,
@@ -207,7 +218,7 @@ async function performSaveJudgment(
     ) {
       pendingChoices.delete(itemId);
     }
-    lastFailedSave = null;
+    if (lastFailedSave?.itemId === itemId) lastFailedSave = null;
     showSaveError(null);
     renderCurrentCaseControls();
     return true;
@@ -226,16 +237,40 @@ function enqueueSaveJudgment(
   keptSlots: string[],
   none: boolean,
 ): Promise<boolean> {
+  const epochAtEnqueue = itemEpochs.get(itemId) ?? 0;
   pendingChoices.set(itemId, { keptSlots: [...keptSlots], none });
+  if (lastFailedSave?.itemId === itemId) lastFailedSave = null;
   renderCurrentCaseControls();
-  const next = saveQueue.then(() =>
-    performSaveJudgment(itemId, keptSlots, none),
-  );
-  saveQueue = next.then(
+
+  const prevCount = itemInFlightCount.get(itemId) ?? 0;
+  itemInFlightCount.set(itemId, prevCount + 1);
+
+  const prevItemQueue = itemTailQueues.get(itemId) ?? Promise.resolve();
+  const next = saveQueue
+    .then(() => prevItemQueue)
+    .then(() => performSaveJudgment(itemId, keptSlots, none, epochAtEnqueue))
+    .finally(() => {
+      const c = (itemInFlightCount.get(itemId) ?? 1) - 1;
+      if (c <= 0) itemInFlightCount.delete(itemId);
+      else itemInFlightCount.set(itemId, c);
+    });
+  const settled = next.then(
     () => undefined,
     () => undefined,
   );
+  saveQueue = settled;
+  itemTailQueues.set(itemId, settled);
   return next;
+}
+
+async function flushCurrentItemSaves(): Promise<boolean> {
+  const item = currentRoundItems()[currentIndex];
+  if (!item) return true;
+  const tail = itemTailQueues.get(item.itemId);
+  if (tail) await tail;
+  if (lastFailedSave?.itemId === item.itemId) return false;
+  if (pendingChoices.has(item.itemId)) return false;
+  return true;
 }
 
 function currentRoundItems(): JudgeCase[] {
@@ -433,7 +468,13 @@ async function renderCase(index: number) {
           h.v.clip !== null,
       )
       .map(({ host, v }) =>
-        mountVersionPlayer(host, item.rig, v.clip, item.imageUrls),
+        mountVersionPlayer(
+          host,
+          item.rig,
+          v.clip,
+          item.imageUrls,
+          item.fitFactor,
+        ),
       ),
   );
   activePlayers = players;
@@ -622,55 +663,139 @@ async function init() {
     startAnimationLoop();
   });
 
-  const advanceOrDone = () => {
+  const advanceOrDone = async () => {
     const items = currentRoundItems();
     if (currentIndex + 1 < items.length) {
-      void renderCase(currentIndex + 1);
-    } else {
-      renderDoneScreen();
+      await renderCase(currentIndex + 1);
+      return;
     }
+    try {
+      const freshRes = await fetch("/api/cases");
+      if (freshRes.ok && casesData) {
+        const fresh = z
+          .object({
+            rounds: z.array(z.custom<JudgeRound>()),
+            answers: z.record(z.string(), z.custom<SavedAnswer>()),
+          })
+          .parse(await freshRes.json());
+        casesData.answers = fresh.answers;
+        const freshItems = currentRoundItems();
+        const firstMissing = freshItems.findIndex(
+          (it) => !isJudged(casesData?.answers[it.itemId]),
+        );
+        if (firstMissing >= 0) {
+          await renderCase(firstMissing);
+          return;
+        }
+      }
+    } catch {
+      showSaveError(
+        "Could not confirm saved answers with the server. Try again.",
+        true,
+      );
+      return;
+    }
+    renderDoneScreen();
   };
 
   document.getElementById("btn-none")?.addEventListener("click", () => {
     const item = currentRoundItems()[currentIndex];
-    if (!item) return;
-    void enqueueSaveJudgment(item.itemId, [], true).then((ok) => {
-      if (ok) {
-        advanceOrDone();
+    if (
+      !item ||
+      stepInFlight ||
+      (itemInFlightCount.get(item.itemId) ?? 0) > 0
+    ) {
+      return;
+    }
+    stepInFlight = true;
+    void (async () => {
+      try {
+        const ok = await enqueueSaveJudgment(item.itemId, [], true);
+        if (ok && currentRoundItems()[currentIndex]?.itemId === item.itemId) {
+          await advanceOrDone();
+        }
+      } finally {
+        stepInFlight = false;
       }
-    });
+    })();
   });
 
   document.getElementById("btn-retry-save")?.addEventListener("click", () => {
-    if (!lastFailedSave) return;
+    if (!lastFailedSave || stepInFlight) return;
     const { itemId, keptSlots, none } = lastFailedSave;
     void enqueueSaveJudgment(itemId, keptSlots, none);
   });
 
   document.getElementById("btn-round-1")?.addEventListener("click", () => {
-    if (!casesData) return;
-    currentRoundIndex = 0;
-    const firstUnjudged = currentRoundItems().findIndex(
-      (it) => !isJudged(casesData?.answers[it.itemId]),
-    );
-    void renderCase(firstUnjudged >= 0 ? firstUnjudged : 0);
+    if (!casesData || stepInFlight) return;
+    stepInFlight = true;
+    void (async () => {
+      try {
+        const ok = await flushCurrentItemSaves();
+        if (!ok) return;
+        currentRoundIndex = 0;
+        const firstUnjudged = currentRoundItems().findIndex(
+          (it) => !isJudged(casesData?.answers[it.itemId]),
+        );
+        await renderCase(firstUnjudged >= 0 ? firstUnjudged : 0);
+      } finally {
+        stepInFlight = false;
+      }
+    })();
   });
 
   document.getElementById("btn-round-2")?.addEventListener("click", () => {
-    if (!casesData || casesData.rounds.length < 2) return;
-    currentRoundIndex = 1;
-    const firstUnjudged = currentRoundItems().findIndex(
-      (it) => !isJudged(casesData?.answers[it.itemId]),
-    );
-    void renderCase(firstUnjudged >= 0 ? firstUnjudged : 0);
+    if (!casesData || casesData.rounds.length < 2 || stepInFlight) return;
+    stepInFlight = true;
+    void (async () => {
+      try {
+        const ok = await flushCurrentItemSaves();
+        if (!ok) return;
+        currentRoundIndex = 1;
+        const firstUnjudged = currentRoundItems().findIndex(
+          (it) => !isJudged(casesData?.answers[it.itemId]),
+        );
+        await renderCase(firstUnjudged >= 0 ? firstUnjudged : 0);
+      } finally {
+        stepInFlight = false;
+      }
+    })();
   });
 
   document.getElementById("btn-prev")?.addEventListener("click", () => {
-    void renderCase(currentIndex - 1);
+    if (stepInFlight) return;
+    stepInFlight = true;
+    void (async () => {
+      try {
+        const ok = await flushCurrentItemSaves();
+        if (!ok) return;
+        await renderCase(currentIndex - 1);
+      } finally {
+        stepInFlight = false;
+      }
+    })();
   });
 
   document.getElementById("btn-next")?.addEventListener("click", () => {
-    advanceOrDone();
+    const item = currentRoundItems()[currentIndex];
+    if (
+      !item ||
+      stepInFlight ||
+      (itemInFlightCount.get(item.itemId) ?? 0) > 0
+    ) {
+      return;
+    }
+    stepInFlight = true;
+    void (async () => {
+      try {
+        const ok = await flushCurrentItemSaves();
+        if (ok && currentRoundItems()[currentIndex]?.itemId === item.itemId) {
+          await advanceOrDone();
+        }
+      } finally {
+        stepInFlight = false;
+      }
+    })();
   });
 
   document.getElementById("btn-start")?.addEventListener("click", () => {
