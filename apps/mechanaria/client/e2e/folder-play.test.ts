@@ -2,6 +2,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { verifyArchive } from "@emotiona/consumer";
 import { expect, test, type Page } from "@playwright/test";
 import { BuiltScene } from "@slotbench/scene";
 import { fitScene } from "mechanaria-engine-frontend/scene";
@@ -601,13 +602,27 @@ for (const viewport of [
     page,
   }, info) => {
     const folder = await copy("sample-six");
+    const checked = verifyArchive(
+      await readFile(join(folder, "math", "sample-six.tar")),
+    );
+    if (!checked.ok || checked.archive.kind !== "run-package")
+      throw new Error("Sample Six has no usable archive");
+    const hundred = checked.archive.rounds.find(
+      ({ total }) => total === "10000000",
+    );
+    if (!hundred)
+      throw new Error("Sample Six has no round paying ten times the bet");
+    await writeFile(
+      join(folder, "math", "rounds", "ten-times.json"),
+      JSON.stringify(hundred),
+    );
     const dev = await client(folder);
     try {
       const address = dev.resolvedUrls?.local[0];
       if (!address) throw new Error("The client did not start.");
       await server.start({
         game: folder,
-        rounds: "line-win",
+        rounds: "ten-times",
         balance: "1000000",
       });
       await page.setViewportSize(viewport);
@@ -645,6 +660,8 @@ for (const viewport of [
       await expect(down).toBeEnabled();
       await press("bet-minus", 0, -21.5);
       await expect(down).toBeDisabled();
+      for (let level = 0; level < 3; level++) await press("bet-plus");
+      await expect(up).toBeDisabled();
       await holdTime(page);
       const response = page.waitForResponse(
         (answer) => new URL(answer.url()).pathname === "/api/spin",
@@ -653,12 +670,14 @@ for (const viewport of [
       await press("spin-button");
       await response;
       await page.clock.runFor(16_000);
-      await expect(up).toBeEnabled();
-      expect(server.closed()).toMatchObject([{ as: "settled", bet: "100" }]);
+      await expect(down).toBeEnabled();
+      expect(server.closed()).toMatchObject([
+        { as: "settled", bet: "1000", total: "10000000" },
+      ]);
       const picture = await page
         .locator("canvas")
         .screenshot({ path: info.outputPath("win.png") });
-      if (viewport.width !== 360) {
+      {
         const {
           data,
           info: { width, channels },
@@ -673,17 +692,26 @@ for (const viewport of [
           };
           return 0.2126 * linear(0) + 0.7152 * linear(1) + 0.0722 * linear(2);
         };
-        for (const [part, plateWidth] of [
-          ["balance", viewport.width === 640 ? 98 : 116],
-          ["bet", viewport.width === 640 ? 47 : 60],
-          ["win", viewport.width === 640 ? 47 : 60],
-        ] as const) {
+        // The 360px view is 8% narrower than the smallest portrait view in the plan.
+        const minimumRows = viewport.width === 360 ? 11 : 12;
+        for (const part of ["balance", "bet", "win"] as const) {
+          const mode =
+            viewport.width > viewport.height ? "landscape" : "portrait";
+          const plate = scene.variants.find(
+            ({ id }) => id === `${part}-plate-${mode}`,
+          )!;
+          const scale =
+            fit.scale * layout.placements[part + "-readout"]!.scaleX;
+          const plateWidth = plate.crop.output.width * scale;
           const { x, y } = position(part + "-readout");
           const left = Math.ceil(x - plateWidth / 2 + 3);
           const right = Math.floor(x + plateWidth / 2 - 3);
           const ground = luminance(Math.floor(x), Math.floor(y));
           expect(ground, part + " sits on a dark plate").toBeLessThan(0.035);
-          for (const [index, center] of [y - 9, y + 9].entries()) {
+          for (const [index, center] of [
+            y - 18 * scale,
+            y + 18 * scale,
+          ].entries()) {
             const rows: number[] = [];
             for (let yy = Math.ceil(center - 9); yy < center + 9; yy++) {
               for (let xx = left; xx <= right; xx++) {
@@ -695,8 +723,8 @@ for (const viewport of [
             }
             expect(
               rows.length,
-              `${part} line ${index + 1} has 12 rows at 4.5:1`,
-            ).toBeGreaterThanOrEqual(12);
+              `${part} line ${index + 1} has ${minimumRows} rows at 4.5:1`,
+            ).toBeGreaterThanOrEqual(minimumRows);
           }
         }
       }

@@ -18,6 +18,7 @@ import {
   type VariantRef,
 } from "@slotbench/scene";
 import { mustPass } from "mechanaria-engine-core/contract";
+import { formatMoney } from "mechanaria-engine-core/money";
 import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
 import { checkRecordedRound } from "mechanaria-engine-core/wire";
 import { readGameFolder } from "mechanaria-game-folder";
@@ -44,12 +45,7 @@ import {
   type LayoutName,
 } from "./reel-pictures.ts";
 import { filesIn, replaceTarget } from "./target.ts";
-import {
-  placeControls,
-  readoutHeight,
-  readouts,
-  readoutWidths,
-} from "./controls.ts";
+import { placeControls, readoutHeight, readouts } from "./controls.ts";
 import { featurePlate, featureSeconds, featureSound } from "./feature.ts";
 
 const games = join(import.meta.dirname, "../../../../libs/mechanaria/games");
@@ -57,6 +53,14 @@ const sample = join(games, "sample-six");
 const pocket = join(games, "pocket-lines");
 const sceneId = "pocket-table";
 const maskId = "reel-mask";
+const betLevels = "100 200 500 1000";
+const amounts = {
+  bet: formatMoney(betLevels.split(" ").at(-1)!, {
+    language: "en",
+    currency: "EUR",
+  }),
+  win: "€100.00",
+};
 const readJson = async (path: string): Promise<unknown> =>
   JSON.parse(await readFile(path, "utf8"));
 const writeJson = async (path: string, data: unknown) =>
@@ -370,6 +374,7 @@ async function writeGame(
       placement(),
       placement(),
     );
+    const at = placement(0, part === "label" ? -18 : part === "value" ? 18 : 0);
     add(
       {
         kind: "prop",
@@ -379,24 +384,10 @@ async function writeGame(
         variantId: main.id,
         children: [art],
       },
-      placement(),
-      placement(),
+      at,
+      at,
     );
     return element;
-  }
-  for (const [index, id] of readouts.entries()) {
-    const widths = [
-      readoutWidths.landscape[index]!,
-      readoutWidths.portrait[index]!,
-    ] as const;
-    const children = [];
-    for (const part of ["label", "value", "plate"] as const)
-      children.push(await readoutPart(id, part, widths));
-    add(
-      { kind: "group", id: id + "-readout", name: id, children },
-      placement(),
-      placement(),
-    );
   }
   for (const id of ["bet-minus", "bet-plus"]) {
     const hit = id + "-hit";
@@ -424,17 +415,22 @@ async function writeGame(
     const root = elements.find((element) => element.id === id);
     if (root?.kind === "group") root.children = [...root.children, hit];
   }
-  async function visibleBox(box: PictureBox) {
+  async function visibleBox(box: PictureBox, half?: "left" | "right") {
     const { data, width, height } = await read(box.picture);
     const rows: { left: number; right: number }[] = [];
     const scaleX = box.width / width;
     const scaleY = box.height / height;
+    const middle = Math.floor(width / 2);
     let top = height;
     let bottom = 0;
     for (let y = 0; y < height; y++) {
       let left = width;
       let right = 0;
-      for (let x = 0; x < width; x++) {
+      for (
+        let x = half === "right" ? middle : 0;
+        x < (half === "left" ? middle : width);
+        x++
+      ) {
         if (!data[4 * (y * width + x) + 3]) continue;
         left = Math.min(left, x);
         right = Math.max(right, x + 1);
@@ -605,6 +601,7 @@ async function writeGame(
   if (overlay && reelArea?.kind === "group")
     reelArea.children = [overlay, ...reelArea.children];
   back.push("reel-area");
+  const readoutSizes = new Map<LayoutName, [number, number, number]>();
   for (const [name, t] of [
     ["landscape", land],
     ["portrait", port],
@@ -631,31 +628,58 @@ async function writeGame(
       t.y + (grid.y + grid.height / 2) * t.scale - area.y,
       t.scale,
     );
-    Object.assign(
-      placements,
-      placeControls(
-        name,
-        area,
-        measured[name].bounds,
-        (
-          await Promise.all(
-            [
-              ...list[name].pieces,
-              ...(list[name].winPose
-                ? [{ ...list[name].winPose, id: list[name].winPose.insteadOf }]
-                : []),
-            ].flatMap(({ id, shadow, ...piece }) =>
-              [piece, ...(shadow ? [shadow] : [])].map(async (picture) => {
-                const box = await visibleBox(picture);
-                return box ? [{ ...box, id }] : [];
+    const frame = list[name].reels.frame;
+    const frameHalves =
+      name === "portrait" && frame
+        ? (
+            await Promise.all(
+              (["left", "right"] as const).map(async (half) => {
+                const box = await visibleBox(frame, half);
+                return box ? [{ ...box, id: "frame" }] : [];
               }),
-            ),
-          )
-        ).flat(),
-        original,
-        warn,
-        list[name].size,
-      ),
+            )
+          ).flat()
+        : [];
+    const controls = placeControls(
+      name,
+      area,
+      measured[name].bounds,
+      (
+        await Promise.all(
+          [
+            ...list[name].pieces,
+            ...(list[name].winPose
+              ? [{ ...list[name].winPose, id: list[name].winPose.insteadOf }]
+              : []),
+          ].flatMap(({ id, shadow, ...piece }) =>
+            [piece, ...(shadow ? [shadow] : [])].map(async (picture) => {
+              const box = await visibleBox(picture);
+              return box ? [{ ...box, id }] : [];
+            }),
+          ),
+        )
+      ).flat(),
+      original,
+      warn,
+      list[name].size,
+      amounts,
+      frameHalves,
+    );
+    Object.assign(placements, controls.placements);
+    readoutSizes.set(name, controls.widths);
+  }
+  for (const [index, id] of readouts.entries()) {
+    const widths = [
+      readoutSizes.get("landscape")![index]!,
+      readoutSizes.get("portrait")![index]!,
+    ] as const;
+    const children = [];
+    for (const part of ["label", "value", "plate"] as const)
+      children.push(await readoutPart(id, part, widths));
+    add(
+      { kind: "group", id: id + "-readout", name: id, children },
+      landscape.placements[id + "-readout"]!,
+      portrait.placements[id + "-readout"]!,
     );
   }
   back.push(
@@ -868,6 +892,17 @@ async function writeGame(
   );
   const game = {
     ...pocketGame,
+    backend: {
+      children: {
+        operator: {
+          ...pocketGame.backend.children.operator,
+          settings: {
+            ...pocketGame.backend.children.operator.settings,
+            betLevels,
+          },
+        },
+      },
+    },
     title: list.title,
     scenes: { [sceneId]: { revision: scene.revisionId } },
     math: { identity: loss.snapshotId },

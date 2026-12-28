@@ -153,6 +153,56 @@
         "children": ["reel-overlay", "reel-cells"]
       },
       { "id": "reel-cells", "name": "cells", "kind": "reels" },
+      { "id": "bet-minus-hit-art", "name": "artwork", "kind": "artwork" },
+      {
+        "id": "bet-minus-hit",
+        "name": "hit box",
+        "kind": "prop",
+        "assetId": "bet-minus-hit",
+        "variantId": "bet-minus-hit",
+        "children": ["bet-minus-hit-art"]
+      },
+      { "id": "bet-plus-hit-art", "name": "artwork", "kind": "artwork" },
+      {
+        "id": "bet-plus-hit",
+        "name": "hit box",
+        "kind": "prop",
+        "assetId": "bet-plus-hit",
+        "variantId": "bet-plus-hit",
+        "children": ["bet-plus-hit-art"]
+      },
+      {
+        "id": "game-background",
+        "name": "game-background",
+        "kind": "background",
+        "assetId": "game-background",
+        "variantId": "game-background-1"
+      },
+      { "id": "art-piece-plant", "name": "artwork", "kind": "artwork" },
+      {
+        "id": "piece-plant",
+        "name": "piece-plant",
+        "kind": "prop",
+        "assetId": "piece-plant",
+        "variantId": "piece-plant-1",
+        "children": ["art-piece-plant"]
+      },
+      { "id": "art-reel-board", "name": "artwork", "kind": "artwork" },
+      {
+        "id": "reel-board",
+        "name": "reel-board",
+        "kind": "prop",
+        "assetId": "reel-board",
+        "variantId": "reel-board-1",
+        "children": ["art-reel-board"]
+      },
+      {
+        "id": "reel-overlay",
+        "name": "reel-overlay",
+        "kind": "overlay",
+        "assetId": "reel-overlay",
+        "variantId": "reel-overlay-1"
+      },
       { "id": "balance-label-art", "name": "artwork", "kind": "artwork" },
       {
         "id": "balance-label",
@@ -251,56 +301,6 @@
         "name": "win",
         "kind": "group",
         "children": ["win-label", "win-value", "win-plate"]
-      },
-      { "id": "bet-minus-hit-art", "name": "artwork", "kind": "artwork" },
-      {
-        "id": "bet-minus-hit",
-        "name": "hit box",
-        "kind": "prop",
-        "assetId": "bet-minus-hit",
-        "variantId": "bet-minus-hit",
-        "children": ["bet-minus-hit-art"]
-      },
-      { "id": "bet-plus-hit-art", "name": "artwork", "kind": "artwork" },
-      {
-        "id": "bet-plus-hit",
-        "name": "hit box",
-        "kind": "prop",
-        "assetId": "bet-plus-hit",
-        "variantId": "bet-plus-hit",
-        "children": ["bet-plus-hit-art"]
-      },
-      {
-        "id": "game-background",
-        "name": "game-background",
-        "kind": "background",
-        "assetId": "game-background",
-        "variantId": "game-background-1"
-      },
-      { "id": "art-piece-plant", "name": "artwork", "kind": "artwork" },
-      {
-        "id": "piece-plant",
-        "name": "piece-plant",
-        "kind": "prop",
-        "assetId": "piece-plant",
-        "variantId": "piece-plant-1",
-        "children": ["art-piece-plant"]
-      },
-      { "id": "art-reel-board", "name": "artwork", "kind": "artwork" },
-      {
-        "id": "reel-board",
-        "name": "reel-board",
-        "kind": "prop",
-        "assetId": "reel-board",
-        "variantId": "reel-board-1",
-        "children": ["art-reel-board"]
-      },
-      {
-        "id": "reel-overlay",
-        "name": "reel-overlay",
-        "kind": "overlay",
-        "assetId": "reel-overlay",
-        "variantId": "reel-overlay-1"
       },
       {
         "id": "reel-frame",
@@ -409,7 +409,7 @@
           "opacity": 1
         },
         "spin-button": {
-          "position": { "x": 831.875, "y": 593.75 },
+          "position": { "x": 863.75, "y": 593.75 },
           "scaleX": 0.515625,
           "scaleY": 0.515625,
           "rotation": 0,
@@ -449,7 +449,7 @@
           "opacity": 0.5
         },
         "bet-minus": {
-          "position": { "x": 475.625, "y": 593.75 },
+          "position": { "x": 443.75, "y": 593.75 },
           "scaleX": 1.1458333333333333,
           "scaleY": 1.1458333333333333,
           "rotation": 0,
@@ -489,7 +489,7 @@
           "opacity": 0.5
         },
         "bet-plus": {
-          "position": { "x": 653.75, "y": 593.75 },
+          "position": { "x": 644.375, "y": 593.75 },
           "scaleX": 1.1458333333333333,
           "scaleY": 1.1458333333333333,
           "rotation": 0,
@@ -540,174 +540,6 @@
           "position": { "x": 0, "y": 0 },
           "scaleX": 1,
           "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "balance-label-art": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "balance-label": {
-          "position": { "x": 0, "y": -18 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "balance-value-art": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "balance-value": {
-          "position": { "x": 0, "y": 18 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "balance-plate-art": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "balance-plate": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "balance-readout": {
-          "position": { "x": 338.75, "y": 593.75 },
-          "scaleX": 0.9375,
-          "scaleY": 0.9375,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "bet-label-art": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "bet-label": {
-          "position": { "x": 0, "y": -18 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "bet-value-art": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "bet-value": {
-          "position": { "x": 0, "y": 18 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "bet-plate-art": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "bet-plate": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "bet-readout": {
-          "position": { "x": 564.6875, "y": 593.75 },
-          "scaleX": 0.9375,
-          "scaleY": 0.9375,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "win-label-art": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "win-label": {
-          "position": { "x": 0, "y": -18 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "win-value-art": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "win-value": {
-          "position": { "x": 0, "y": 18 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "win-plate-art": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "win-plate": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "win-readout": {
-          "position": { "x": 742.8125, "y": 593.75 },
-          "scaleX": 0.9375,
-          "scaleY": 0.9375,
           "rotation": 0,
           "visible": true,
           "opacity": 1
@@ -786,6 +618,174 @@
         },
         "reel-overlay": {
           "position": { "x": 80, "y": 40 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "balance-readout": {
+          "position": { "x": 306.875, "y": 593.75 },
+          "scaleX": 0.9375,
+          "scaleY": 0.9375,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-readout": {
+          "position": { "x": 544.0625, "y": 593.75 },
+          "scaleX": 0.9375,
+          "scaleY": 0.9375,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "win-readout": {
+          "position": { "x": 754.0625, "y": 593.75 },
+          "scaleX": 0.9375,
+          "scaleY": 0.9375,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "balance-label-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "balance-label": {
+          "position": { "x": 0, "y": -18 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "balance-value-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "balance-value": {
+          "position": { "x": 0, "y": 18 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "balance-plate-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "balance-plate": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-label-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-label": {
+          "position": { "x": 0, "y": -18 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-value-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-value": {
+          "position": { "x": 0, "y": 18 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-plate-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-plate": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "win-label-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "win-label": {
+          "position": { "x": 0, "y": -18 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "win-value-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "win-value": {
+          "position": { "x": 0, "y": 18 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "win-plate-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "win-plate": {
+          "position": { "x": 0, "y": 0 },
           "scaleX": 1,
           "scaleY": 1,
           "rotation": 0,
@@ -967,7 +967,7 @@
           "opacity": 0.5
         },
         "bet-minus": {
-          "position": { "x": 185.4457831325301, "y": 640.7804819277108 },
+          "position": { "x": 180.02409638554215, "y": 641.0240963855422 },
           "scaleX": 0.8032128514056225,
           "scaleY": 0.8032128514056225,
           "rotation": 0,
@@ -1007,7 +1007,7 @@
           "opacity": 0.5
         },
         "bet-plus": {
-          "position": { "x": 330.0240963855422, "y": 640.7804819277108 },
+          "position": { "x": 324.6024096385542, "y": 641.0240963855422 },
           "scaleX": 0.8032128514056225,
           "scaleY": 0.8032128514056225,
           "rotation": 0,
@@ -1058,174 +1058,6 @@
           "position": { "x": 0, "y": 0 },
           "scaleX": 1,
           "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "balance-label-art": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "balance-label": {
-          "position": { "x": 0, "y": -18 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "balance-value-art": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "balance-value": {
-          "position": { "x": 0, "y": 18 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "balance-plate-art": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "balance-plate": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "balance-readout": {
-          "position": { "x": 79.42168674698794, "y": 640.7804819277108 },
-          "scaleX": 0.6024096385542169,
-          "scaleY": 0.6024096385542169,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "bet-label-art": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "bet-label": {
-          "position": { "x": 0, "y": -18 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "bet-value-art": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "bet-value": {
-          "position": { "x": 0, "y": 18 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "bet-plate-art": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "bet-plate": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "bet-readout": {
-          "position": { "x": 257.73493975903614, "y": 640.7804819277108 },
-          "scaleX": 0.6024096385542169,
-          "scaleY": 0.6024096385542169,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "win-label-art": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "win-label": {
-          "position": { "x": 0, "y": -18 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "win-value-art": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "win-value": {
-          "position": { "x": 0, "y": 18 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "win-plate-art": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "win-plate": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "win-readout": {
-          "position": { "x": 402.31325301204816, "y": 640.7804819277108 },
-          "scaleX": 0.6024096385542169,
-          "scaleY": 0.6024096385542169,
           "rotation": 0,
           "visible": true,
           "opacity": 1
@@ -1304,6 +1136,174 @@
         },
         "reel-overlay": {
           "position": { "x": 80, "y": 40 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "balance-readout": {
+          "position": { "x": 74, "y": 641.0240963855422 },
+          "scaleX": 0.6024096385542169,
+          "scaleY": 0.6024096385542169,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-readout": {
+          "position": { "x": 252.31325301204816, "y": 641.0240963855422 },
+          "scaleX": 0.6024096385542169,
+          "scaleY": 0.6024096385542169,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "win-readout": {
+          "position": { "x": 402.3132530120482, "y": 641.0240963855422 },
+          "scaleX": 0.6024096385542169,
+          "scaleY": 0.6024096385542169,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "balance-label-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "balance-label": {
+          "position": { "x": 0, "y": -18 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "balance-value-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "balance-value": {
+          "position": { "x": 0, "y": 18 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "balance-plate-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "balance-plate": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-label-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-label": {
+          "position": { "x": 0, "y": -18 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-value-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-value": {
+          "position": { "x": 0, "y": 18 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-plate-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "bet-plate": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "win-label-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "win-label": {
+          "position": { "x": 0, "y": -18 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "win-value-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "win-value": {
+          "position": { "x": 0, "y": 18 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "win-plate-art": {
+          "position": { "x": 0, "y": 0 },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "win-plate": {
+          "position": { "x": 0, "y": 0 },
           "scaleX": 1,
           "scaleY": 1,
           "rotation": 0,
@@ -1400,6 +1400,7 @@
         }
       },
       "pictures": {
+        "game-background": "game-background-2",
         "balance-label": "balance-label-portrait",
         "balance-value": "balance-value-portrait",
         "balance-plate": "balance-plate-portrait",
@@ -1408,8 +1409,7 @@
         "bet-plate": "bet-plate-portrait",
         "win-label": "win-label-portrait",
         "win-value": "win-value-portrait",
-        "win-plate": "win-plate-portrait",
-        "game-background": "game-background-2"
+        "win-plate": "win-plate-portrait"
       }
     }
   },
@@ -1472,204 +1472,6 @@
       },
       "pivot": { "x": 0.5, "y": 0.5 },
       "effects": { "shadow": "clear-mask", "glow": "clear-mask" }
-    },
-    {
-      "id": "balance-label-landscape",
-      "assetId": "balance-label",
-      "sourceId": "balance-label-landscape",
-      "crop": {
-        "source": { "width": 196, "height": 40 },
-        "region": { "width": 196, "height": 40, "x": 0, "y": 0 },
-        "output": { "width": 1, "height": 1 }
-      },
-      "pivot": { "x": 0.5, "y": 0.5 }
-    },
-    {
-      "id": "balance-label-portrait",
-      "assetId": "balance-label",
-      "sourceId": "balance-label-portrait",
-      "crop": {
-        "source": { "width": 232, "height": 40 },
-        "region": { "width": 232, "height": 40, "x": 0, "y": 0 },
-        "output": { "width": 1, "height": 1 }
-      },
-      "pivot": { "x": 0.5, "y": 0.5 }
-    },
-    {
-      "id": "balance-value-landscape",
-      "assetId": "balance-value",
-      "sourceId": "balance-value-landscape",
-      "crop": {
-        "source": { "width": 212, "height": 40 },
-        "region": { "width": 212, "height": 40, "x": 0, "y": 0 },
-        "output": { "width": 1, "height": 1 }
-      },
-      "pivot": { "x": 0.5, "y": 0.5 }
-    },
-    {
-      "id": "balance-value-portrait",
-      "assetId": "balance-value",
-      "sourceId": "balance-value-portrait",
-      "crop": {
-        "source": { "width": 248, "height": 40 },
-        "region": { "width": 248, "height": 40, "x": 0, "y": 0 },
-        "output": { "width": 1, "height": 1 }
-      },
-      "pivot": { "x": 0.5, "y": 0.5 }
-    },
-    {
-      "id": "balance-plate-landscape",
-      "assetId": "balance-plate",
-      "sourceId": "balance-plate-landscape",
-      "crop": {
-        "source": { "width": 196, "height": 80 },
-        "region": { "width": 196, "height": 80, "x": 0, "y": 0 },
-        "output": { "width": 196, "height": 80 }
-      },
-      "pivot": { "x": 98, "y": 40 }
-    },
-    {
-      "id": "balance-plate-portrait",
-      "assetId": "balance-plate",
-      "sourceId": "balance-plate-portrait",
-      "crop": {
-        "source": { "width": 232, "height": 76 },
-        "region": { "width": 232, "height": 76, "x": 0, "y": 0 },
-        "output": { "width": 232, "height": 76 }
-      },
-      "pivot": { "x": 116, "y": 38 }
-    },
-    {
-      "id": "bet-label-landscape",
-      "assetId": "bet-label",
-      "sourceId": "bet-label-landscape",
-      "crop": {
-        "source": { "width": 94, "height": 40 },
-        "region": { "width": 94, "height": 40, "x": 0, "y": 0 },
-        "output": { "width": 1, "height": 1 }
-      },
-      "pivot": { "x": 0.5, "y": 0.5 }
-    },
-    {
-      "id": "bet-label-portrait",
-      "assetId": "bet-label",
-      "sourceId": "bet-label-portrait",
-      "crop": {
-        "source": { "width": 120, "height": 40 },
-        "region": { "width": 120, "height": 40, "x": 0, "y": 0 },
-        "output": { "width": 1, "height": 1 }
-      },
-      "pivot": { "x": 0.5, "y": 0.5 }
-    },
-    {
-      "id": "bet-value-landscape",
-      "assetId": "bet-value",
-      "sourceId": "bet-value-landscape",
-      "crop": {
-        "source": { "width": 110, "height": 40 },
-        "region": { "width": 110, "height": 40, "x": 0, "y": 0 },
-        "output": { "width": 1, "height": 1 }
-      },
-      "pivot": { "x": 0.5, "y": 0.5 }
-    },
-    {
-      "id": "bet-value-portrait",
-      "assetId": "bet-value",
-      "sourceId": "bet-value-portrait",
-      "crop": {
-        "source": { "width": 136, "height": 40 },
-        "region": { "width": 136, "height": 40, "x": 0, "y": 0 },
-        "output": { "width": 1, "height": 1 }
-      },
-      "pivot": { "x": 0.5, "y": 0.5 }
-    },
-    {
-      "id": "bet-plate-landscape",
-      "assetId": "bet-plate",
-      "sourceId": "bet-plate-landscape",
-      "crop": {
-        "source": { "width": 94, "height": 80 },
-        "region": { "width": 94, "height": 80, "x": 0, "y": 0 },
-        "output": { "width": 94, "height": 80 }
-      },
-      "pivot": { "x": 47, "y": 40 }
-    },
-    {
-      "id": "bet-plate-portrait",
-      "assetId": "bet-plate",
-      "sourceId": "bet-plate-portrait",
-      "crop": {
-        "source": { "width": 120, "height": 76 },
-        "region": { "width": 120, "height": 76, "x": 0, "y": 0 },
-        "output": { "width": 120, "height": 76 }
-      },
-      "pivot": { "x": 60, "y": 38 }
-    },
-    {
-      "id": "win-label-landscape",
-      "assetId": "win-label",
-      "sourceId": "win-label-landscape",
-      "crop": {
-        "source": { "width": 94, "height": 40 },
-        "region": { "width": 94, "height": 40, "x": 0, "y": 0 },
-        "output": { "width": 1, "height": 1 }
-      },
-      "pivot": { "x": 0.5, "y": 0.5 }
-    },
-    {
-      "id": "win-label-portrait",
-      "assetId": "win-label",
-      "sourceId": "win-label-portrait",
-      "crop": {
-        "source": { "width": 120, "height": 40 },
-        "region": { "width": 120, "height": 40, "x": 0, "y": 0 },
-        "output": { "width": 1, "height": 1 }
-      },
-      "pivot": { "x": 0.5, "y": 0.5 }
-    },
-    {
-      "id": "win-value-landscape",
-      "assetId": "win-value",
-      "sourceId": "win-value-landscape",
-      "crop": {
-        "source": { "width": 110, "height": 40 },
-        "region": { "width": 110, "height": 40, "x": 0, "y": 0 },
-        "output": { "width": 1, "height": 1 }
-      },
-      "pivot": { "x": 0.5, "y": 0.5 }
-    },
-    {
-      "id": "win-value-portrait",
-      "assetId": "win-value",
-      "sourceId": "win-value-portrait",
-      "crop": {
-        "source": { "width": 136, "height": 40 },
-        "region": { "width": 136, "height": 40, "x": 0, "y": 0 },
-        "output": { "width": 1, "height": 1 }
-      },
-      "pivot": { "x": 0.5, "y": 0.5 }
-    },
-    {
-      "id": "win-plate-landscape",
-      "assetId": "win-plate",
-      "sourceId": "win-plate-landscape",
-      "crop": {
-        "source": { "width": 94, "height": 80 },
-        "region": { "width": 94, "height": 80, "x": 0, "y": 0 },
-        "output": { "width": 94, "height": 80 }
-      },
-      "pivot": { "x": 47, "y": 40 }
-    },
-    {
-      "id": "win-plate-portrait",
-      "assetId": "win-plate",
-      "sourceId": "win-plate-portrait",
-      "crop": {
-        "source": { "width": 120, "height": 76 },
-        "region": { "width": 120, "height": 76, "x": 0, "y": 0 },
-        "output": { "width": 120, "height": 76 }
-      },
-      "pivot": { "x": 60, "y": 38 }
     },
     {
       "id": "bet-minus-hit",
@@ -1747,6 +1549,204 @@
         "output": { "width": 960, "height": 450 }
       },
       "pivot": { "x": 0, "y": 0 }
+    },
+    {
+      "id": "balance-label-landscape",
+      "assetId": "balance-label",
+      "sourceId": "balance-label-landscape",
+      "crop": {
+        "source": { "width": 196, "height": 40 },
+        "region": { "width": 196, "height": 40, "x": 0, "y": 0 },
+        "output": { "width": 1, "height": 1 }
+      },
+      "pivot": { "x": 0.5, "y": 0.5 }
+    },
+    {
+      "id": "balance-label-portrait",
+      "assetId": "balance-label",
+      "sourceId": "balance-label-portrait",
+      "crop": {
+        "source": { "width": 232, "height": 40 },
+        "region": { "width": 232, "height": 40, "x": 0, "y": 0 },
+        "output": { "width": 1, "height": 1 }
+      },
+      "pivot": { "x": 0.5, "y": 0.5 }
+    },
+    {
+      "id": "balance-value-landscape",
+      "assetId": "balance-value",
+      "sourceId": "balance-value-landscape",
+      "crop": {
+        "source": { "width": 212, "height": 40 },
+        "region": { "width": 212, "height": 40, "x": 0, "y": 0 },
+        "output": { "width": 1, "height": 1 }
+      },
+      "pivot": { "x": 0.5, "y": 0.5 }
+    },
+    {
+      "id": "balance-value-portrait",
+      "assetId": "balance-value",
+      "sourceId": "balance-value-portrait",
+      "crop": {
+        "source": { "width": 248, "height": 40 },
+        "region": { "width": 248, "height": 40, "x": 0, "y": 0 },
+        "output": { "width": 1, "height": 1 }
+      },
+      "pivot": { "x": 0.5, "y": 0.5 }
+    },
+    {
+      "id": "balance-plate-landscape",
+      "assetId": "balance-plate",
+      "sourceId": "balance-plate-landscape",
+      "crop": {
+        "source": { "width": 196, "height": 80 },
+        "region": { "width": 196, "height": 80, "x": 0, "y": 0 },
+        "output": { "width": 196, "height": 80 }
+      },
+      "pivot": { "x": 98, "y": 40 }
+    },
+    {
+      "id": "balance-plate-portrait",
+      "assetId": "balance-plate",
+      "sourceId": "balance-plate-portrait",
+      "crop": {
+        "source": { "width": 232, "height": 76 },
+        "region": { "width": 232, "height": 76, "x": 0, "y": 0 },
+        "output": { "width": 232, "height": 76 }
+      },
+      "pivot": { "x": 116, "y": 38 }
+    },
+    {
+      "id": "bet-label-landscape",
+      "assetId": "bet-label",
+      "sourceId": "bet-label-landscape",
+      "crop": {
+        "source": { "width": 118, "height": 40 },
+        "region": { "width": 118, "height": 40, "x": 0, "y": 0 },
+        "output": { "width": 1, "height": 1 }
+      },
+      "pivot": { "x": 0.5, "y": 0.5 }
+    },
+    {
+      "id": "bet-label-portrait",
+      "assetId": "bet-label",
+      "sourceId": "bet-label-portrait",
+      "crop": {
+        "source": { "width": 120, "height": 40 },
+        "region": { "width": 120, "height": 40, "x": 0, "y": 0 },
+        "output": { "width": 1, "height": 1 }
+      },
+      "pivot": { "x": 0.5, "y": 0.5 }
+    },
+    {
+      "id": "bet-value-landscape",
+      "assetId": "bet-value",
+      "sourceId": "bet-value-landscape",
+      "crop": {
+        "source": { "width": 134, "height": 40 },
+        "region": { "width": 134, "height": 40, "x": 0, "y": 0 },
+        "output": { "width": 1, "height": 1 }
+      },
+      "pivot": { "x": 0.5, "y": 0.5 }
+    },
+    {
+      "id": "bet-value-portrait",
+      "assetId": "bet-value",
+      "sourceId": "bet-value-portrait",
+      "crop": {
+        "source": { "width": 136, "height": 40 },
+        "region": { "width": 136, "height": 40, "x": 0, "y": 0 },
+        "output": { "width": 1, "height": 1 }
+      },
+      "pivot": { "x": 0.5, "y": 0.5 }
+    },
+    {
+      "id": "bet-plate-landscape",
+      "assetId": "bet-plate",
+      "sourceId": "bet-plate-landscape",
+      "crop": {
+        "source": { "width": 118, "height": 80 },
+        "region": { "width": 118, "height": 80, "x": 0, "y": 0 },
+        "output": { "width": 118, "height": 80 }
+      },
+      "pivot": { "x": 59, "y": 40 }
+    },
+    {
+      "id": "bet-plate-portrait",
+      "assetId": "bet-plate",
+      "sourceId": "bet-plate-portrait",
+      "crop": {
+        "source": { "width": 120, "height": 76 },
+        "region": { "width": 120, "height": 76, "x": 0, "y": 0 },
+        "output": { "width": 120, "height": 76 }
+      },
+      "pivot": { "x": 60, "y": 38 }
+    },
+    {
+      "id": "win-label-landscape",
+      "assetId": "win-label",
+      "sourceId": "win-label-landscape",
+      "crop": {
+        "source": { "width": 138, "height": 40 },
+        "region": { "width": 138, "height": 40, "x": 0, "y": 0 },
+        "output": { "width": 1, "height": 1 }
+      },
+      "pivot": { "x": 0.5, "y": 0.5 }
+    },
+    {
+      "id": "win-label-portrait",
+      "assetId": "win-label",
+      "sourceId": "win-label-portrait",
+      "crop": {
+        "source": { "width": 138, "height": 40 },
+        "region": { "width": 138, "height": 40, "x": 0, "y": 0 },
+        "output": { "width": 1, "height": 1 }
+      },
+      "pivot": { "x": 0.5, "y": 0.5 }
+    },
+    {
+      "id": "win-value-landscape",
+      "assetId": "win-value",
+      "sourceId": "win-value-landscape",
+      "crop": {
+        "source": { "width": 154, "height": 40 },
+        "region": { "width": 154, "height": 40, "x": 0, "y": 0 },
+        "output": { "width": 1, "height": 1 }
+      },
+      "pivot": { "x": 0.5, "y": 0.5 }
+    },
+    {
+      "id": "win-value-portrait",
+      "assetId": "win-value",
+      "sourceId": "win-value-portrait",
+      "crop": {
+        "source": { "width": 154, "height": 40 },
+        "region": { "width": 154, "height": 40, "x": 0, "y": 0 },
+        "output": { "width": 1, "height": 1 }
+      },
+      "pivot": { "x": 0.5, "y": 0.5 }
+    },
+    {
+      "id": "win-plate-landscape",
+      "assetId": "win-plate",
+      "sourceId": "win-plate-landscape",
+      "crop": {
+        "source": { "width": 138, "height": 80 },
+        "region": { "width": 138, "height": 80, "x": 0, "y": 0 },
+        "output": { "width": 138, "height": 80 }
+      },
+      "pivot": { "x": 69, "y": 40 }
+    },
+    {
+      "id": "win-plate-portrait",
+      "assetId": "win-plate",
+      "sourceId": "win-plate-portrait",
+      "crop": {
+        "source": { "width": 138, "height": 76 },
+        "region": { "width": 138, "height": 76, "x": 0, "y": 0 },
+        "output": { "width": 138, "height": 76 }
+      },
+      "pivot": { "x": 69, "y": 38 }
     },
     {
       "id": "reel-frame-1",
