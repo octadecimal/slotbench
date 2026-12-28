@@ -3,9 +3,9 @@ import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { hash } from '@node-rs/argon2';
-import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
+import { openDatabase, type Snapshot, type Transaction } from '../../../libs/scenaria/persistence/src/index.ts';
 import { createProject, insertAccount } from '../../../libs/scenaria/projects/index.ts';
 import { initialize } from '../../../libs/scenaria/revisions/index.ts';
 import { seedArtwork } from './revision-fixture.ts';
@@ -16,17 +16,17 @@ import { z } from 'zod';
 
 const { createApi } = await import('../api/http.ts');
 
-void test('the session owner alone can read the scene, edit and access history', async t => {
+async function checkSceneAccess(t: TestContext, wholeGame: boolean) {
   const dir = mkdtempSync(join(tmpdir(), 'revision-api-'));
   const db = openDatabase(join(dir, 'test.sqlite'));
-  const origin = 'https://studio.example';
-  const app = await createApi({ db, origin, key: randomBytes(32) });
+  const origin = 'http://127.0.0.1:4180';
+  const app = await createApi({ db, origin, key: randomBytes(32), wholeGame, artworkRoot: join(dir, 'art') });
   t.after(async () => {
     await app.close();
     db.close();
     rmSync(dir, { recursive: true, force: true });
   });
-  const password = 'synthetic only';
+  const password = 'test';
   const digest = await hash(password);
   const ownerId = db.write(tx => insertAccount(tx, 'artist', digest));
   db.write(tx => insertAccount(tx, 'stranger', digest));
@@ -69,8 +69,37 @@ void test('the session owner alone can read the scene, edit and access history',
   const unknown = await post('/commands', { command: choose });
   assert.equal(unknown.statusCode, 409);
   assert.deepEqual(bodyOf(unknown, ConflictBody).saved, first);
-  const supplied = await post('/commands', { command: { ...choose, edit: { ...select, variant: foreign.alternate } } });
-  assert.equal(supplied.statusCode, 404);
+  const payload = { command: { ...choose, edit: { ...select, variant: foreign.alternate } } };
+  assert.equal((await post('/commands', payload)).statusCode, 404);
+  const { read, write } = db;
+  const reads: string[] = [];
+  const tracked = (tx: Snapshot): Snapshot => ({
+    ...tx,
+    get(sql, ...values) {
+      reads.push(sql);
+      return tx.get(sql, ...values);
+    },
+  });
+  const trackReads = t.mock.method(db, 'read', <T>(work: (tx: Snapshot) => T) => read(tx => work(tracked(tx))));
+  const trackWrites = t.mock.method(db, 'write', <T>(work: (tx: Transaction) => T) =>
+    write(tx => work({ ...tx, ...tracked(tx) })));
+  const look = { command: { ...edit, target: 'bg', edit: { type: 'SetLook',
+    look: { id: 'bonus', name: 'Bonus', pictures: { left: foreign.alternate.id } },
+    variants: [foreign.alternate, first.variants[0]] } } };
+  const windows = { command: { ...edit, target: 'reels', edit: { type: 'SetReelWindows', maskId: 'plate-1' } } };
+  for (const body of [payload, look, windows]) {
+    const denied = await post('/commands', body, stranger);
+    const missing = await app.inject({ method: 'POST', url: '/projects/missing/scene/commands', payload: body, headers: stranger });
+    assert.equal(denied.statusCode, 404);
+    assert.equal(missing.statusCode, 404);
+    assert.equal(denied.body, missing.body);
+  }
+  assert.ok(reads.every(sql => !/\b(refinements|scene_revisions|artwork_files)\b/i.test(sql)));
+  // The owner's synthetic color plate reaches mask validation only when enabled.
+  assert.equal((await post('/commands', windows)).statusCode, wholeGame ? 400 : 403);
+  assert.equal(reads.some(sql => /\bartwork_files\b/i.test(sql)), wholeGame);
+  trackReads.mock.restore();
+  trackWrites.mock.restore();
   assert.equal((await app.inject({ url: url + '/history/' + forest.revisionId, headers: artist })).statusCode, 404);
   assert.equal((await post('/restore', { commandId: 'foreign', expectedRevision,
     revisionId: forest.revisionId })).statusCode, 404);
@@ -121,4 +150,9 @@ void test('the session owner alone can read the scene, edit and access history',
     assert.equal((await post(path, {})).statusCode, 401);
   }
   assert.equal(writes.mock.callCount(), 0);
-});
+}
+
+for (const wholeGame of [false, true]) {
+  void test(`the session owner alone can read the scene, edit and access history (wholeGame=${wholeGame})`,
+    t => checkSceneAccess(t, wholeGame));
+}

@@ -1,5 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { JobSnapshot } from '../../../../libs/scenaria/contracts/index.ts';
+import type { BuiltScene, JobSnapshot } from '../../../../libs/scenaria/contracts/index.ts';
 import { ErrorState } from '../../../../libs/scenaria/ui/index.tsx';
 import type { Pictures } from '../home/Artwork.tsx';
 import { OpenScene } from '../home/Editor.tsx';
@@ -15,9 +15,10 @@ type Props = Access & {
   offline: boolean; refresh: () => Promise<void>; sceneUpdates: SceneUpdates;
   snapshot: JobSnapshot; current: Concepts['current']; status: ReactNode;
   tours?: ReactNode; accountControls?: ReactNode | { bar: ReactNode; menu: ReactNode }; chat: ReactNode;
-  projectInfo: (action: ReactNode, includeComparisons?: boolean) => ReactNode; editPlan: ReactNode;
+  projectInfo: (action: ReactNode, includeComparisons?: boolean, scene?: BuiltScene) => ReactNode; editPlan: ReactNode;
   loadMethods: LiveSceneProps['loadMethods'];
   onNewProject?: LiveSceneProps['onNewProject'];
+  localV5: LiveSceneProps['localV5'];
   pictures: Pictures;
 };
 
@@ -74,7 +75,7 @@ export function Live(props: Props) {
   }, [document, controller, update, signal, expire, attempt]);
 
   if (controller) return <LiveScene {...props} controller={controller} document={document}
-    info={projectInfo(editPlan, false)} conceptId={current?.frozen.approval.conceptId} />;
+    info={scene => projectInfo(editPlan, false, scene)} conceptId={current?.frozen.approval.conceptId} />;
 
   return <BuildProgress {...{ snapshot, current, status, projectInfo, editPlan, chat, pictures }}
     notice={error && <ErrorState title="Scene unavailable." onRetry={() => retry(attempt + 1)} retryLabel="Try again" />} />;

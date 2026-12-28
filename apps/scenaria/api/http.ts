@@ -25,6 +25,9 @@ import { splitController } from './splits.ts';
 import type { LocalDesign } from '../../../libs/scenaria/refinements/index.ts';
 import type { CheckModels } from '../../../libs/scenaria/splits/models.ts';
 import { refinementController } from './refinements.ts';
+import { triesController } from './tries.ts';
+import { planningController } from './planning.ts';
+import { ideaPlanner, type PlanSources } from '../../../libs/scenaria/planning/service.ts';
 import { hostedSignInKey, privateDevGenerationWrites, privateDevWrites, servePrivateDev } from './private-dev.ts';
 
 declare module '@fastify/secure-session' {
@@ -85,8 +88,13 @@ interface ApiOptions {
   /** Grants concept splitting without local model checks (for the hosted private-dev API). */
   splitConcepts?: boolean;
   wholeGame?: boolean;
+  planSources?: PlanSources;
+  localStop?: AbortSignal;
   /** Opt-in: pins new concept jobs to flux-concept/v2 with the grid guide. Defaults to off everywhere. */
   guidedConcepts?: boolean;
+  localConceptWorkflow?: (requestId: string) => import('../../../libs/scenaria/contracts/index.ts').Workflow | undefined;
+  /** The workflow of every new concept job in a local app. It wins over `guidedConcepts`. */
+  localConceptDefault?: import('../../../libs/scenaria/contracts/index.ts').Workflow;
   privateDevRoot?: string;
   privateDevGenerationUser?: string | undefined;
   buildEnabled?: boolean;
@@ -99,7 +107,8 @@ interface ApiOptions {
 export async function createApi({
   db, origin, key, artworkRoot, buildEnabled = false, privateDevRoot, privateDevGenerationUser,
   localDesign, localComparison = false, localControl = false, localMaterialRouting = false,
-  checkModels, splitConcepts, wholeGame = false, guidedConcepts = false,
+  checkModels, splitConcepts, wholeGame = false, guidedConcepts = false, planSources, localStop, localConceptWorkflow,
+  localConceptDefault,
 }: ApiOptions) {
   const privateDev = privateDevRoot !== undefined;
   if (wholeGame && privateDev) {
@@ -137,6 +146,9 @@ export async function createApi({
   if (localMaterialRouting && (privateDev || url.hostname !== '127.0.0.1')) {
     throw new Error('Material routing requires a local API');
   }
+  if ((localConceptWorkflow || localConceptDefault) && (privateDev || url.hostname !== '127.0.0.1')) {
+    throw new Error('Concept workflow overrides require a local API');
+  }
   if (checkModels && (privateDev || url.hostname !== '127.0.0.1')) throw new Error('Splitting a concept requires a local API');
   if (wholeGame && (privateDev || url.hostname !== '127.0.0.1')) {
     throw new Error('SCENARIA_WHOLE_GAME is only supported on a local API');
@@ -154,6 +166,10 @@ export async function createApi({
   // Cover 8192 escaped UTF-16 units and 32 bounded reference IDs.
   // Keep the smaller default limit for sessions and other commands.
   server.addHook('onRoute', route => {
+    if (route.method === 'POST' && route.url === '/plan-idea') {
+      // A full plan and 64 supplied symbols may both contain escaped Unicode.
+      route.bodyLimit = 512 * 1024;
+    }
     if (route.method === 'POST' && ['/projects/:project/refinements', '/projects/:project/splits/repairs'].includes(route.url)) {
       route.bodyLimit = 1024 * 1024;
     }
@@ -255,11 +271,17 @@ export async function createApi({
   }
 
   @Module({ controllers: [
-    SessionController, ProjectsController, revisionController(db, requireAccount, wholeGame),
-    jobController(db, artworkRoot, requireCreativeAccount, localDesign, trial, localMaterialRouting, wholeGame, guidedConcepts),
-    conceptController(db, privateDev ? generationUser !== undefined : buildEnabled, requireCreativeAccount, checkModels, splits, canSplit, artworkRoot, guidedConcepts),
+    SessionController, ProjectsController, revisionController(db, requireAccount, wholeGame, artworkRoot),
+    jobController(db, artworkRoot, requireCreativeAccount, localDesign, trial, localMaterialRouting, wholeGame, guidedConcepts,
+      localConceptDefault),
+    conceptController(db, privateDev ? generationUser !== undefined : buildEnabled, requireCreativeAccount, checkModels, splits, canSplit, artworkRoot, guidedConcepts,
+      localConceptWorkflow, localConceptDefault),
     splitController(db, artworkRoot, requireCreativeAccount, checkModels, splits),
     refinementController(db, requireCreativeAccount, localDesign, trial, localMaterialRouting),
+    ...(wholeGame ? [
+      triesController(db, requireCreativeAccount, wholeGame),
+      planningController(req => db.read(tx => { requireAccount(tx, req); }), ideaPlanner(planSources, localStop)),
+    ] : []),
   ] })
   class ApiModule {}
 

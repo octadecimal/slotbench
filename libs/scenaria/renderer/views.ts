@@ -14,7 +14,7 @@ export type View = {
 // Keep registration in scene pixels, including when showing just one subtree.
 // `offset` moves the reels down by that many cells.
 export function sceneView(scene: BuiltScene, isolate?: string, offset = 0, options?: DrawSceneOptions): View {
-  const { nodes, sprites, cells, smooth } = drawScene(scene, offset, options);
+  const { nodes, sprites, cells, smooth } = drawScene(scene, offset, isolate === undefined ? options : { ...options, lighting: false });
   if (isolate !== undefined && !nodes.has(isolate)) throw new RangeError('Unknown layer ' + isolate);
   const parents = new Map<string, string>();
   for (const node of scene.hierarchy.elements) {
@@ -27,7 +27,7 @@ export function sceneView(scene: BuiltScene, isolate?: string, offset = 0, optio
     reelName: scene.hierarchy.elements.find(node => node.kind === 'reels')!.name,
   };
   if (isolate !== undefined) {
-    view.sprites = sprites.filter(sprite => layerPath(view, sprite.elementId).includes(isolate));
+    view.sprites = sprites.filter(sprite => sprite.kind !== 'lightEffect' && layerPath(view, sprite.elementId).includes(isolate));
   }
   return view;
 }

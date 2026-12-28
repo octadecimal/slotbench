@@ -528,3 +528,40 @@ it("computes exact cells when reels are rotated by 30 degrees inside a moved and
     close({ x: 30, y: 10, width: 30, height: 30 }),
   );
 });
+
+it("refuses both forms of scene light by name until Mechanaria draws them", () => {
+  const scene = document();
+  const lamp = {
+    id: "lamp",
+    name: "Lantern",
+    kind: "light",
+    tint: "#ffb254",
+    reach: 75,
+    height: 18,
+  };
+  const sun = {
+    id: "sun",
+    name: "Daylight",
+    kind: "light",
+    sun: { direction: 0, rise: 45 },
+  };
+  expect(() =>
+    readScene({
+      ...scene,
+      hierarchy: {
+        roots: ["lamp", "sun", ...scene.hierarchy.roots],
+        elements: [...scene.hierarchy.elements, lamp, sun],
+      },
+      layouts: {
+        landscape: {
+          ...scene.layouts.landscape,
+          placements: {
+            ...scene.layouts.landscape.placements,
+            lamp: place(1, 2),
+            sun: place(0, 0),
+          },
+        },
+      },
+    }),
+  ).toThrow(/scene light "lamp", "sun"/);
+});

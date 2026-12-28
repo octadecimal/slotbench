@@ -69,7 +69,7 @@ function Boards({ scenes, artwork, spinning, onDraw }: {
     paint.current();
   }, [renderers, scenes, artwork, onDraw]);
   useEffect(() => () => onDraw(undefined), [onDraw]);
-  useSpin({ turn, paint, spinning, length: reelLength(scenes[0]!.scene.grid) });
+  useSpin({ turn, paint, spinning, length: reelLength(scenes[0]!.scene.grid, scenes[0]!.scene.symbols) });
   return <div className="split-boards">
     {scenes.map(({ label }, i) => <figure key={i} aria-label={label}>
       <figcaption>{label}</figcaption>
@@ -79,12 +79,12 @@ function Boards({ scenes, artwork, spinning, onDraw }: {
   </div>;
 }
 
-function Ask({ load, inUse, start, cancel }: {
-  load: Load; inUse: SplitMethod | undefined; start: (method: SplitMethod) => Promise<string | undefined>; cancel: () => void;
+function Ask({ load, inUse, localV5, start, cancel }: {
+  load: Load; inUse: SplitMethod | undefined; localV5: boolean | undefined; start: (method: SplitMethod) => Promise<string | undefined>; cancel: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const id = useId();
-  const splits = { load, again: inUse };
+  const splits = { load, again: inUse, localV5 };
   const choice = useSplitChoice(splits);
   const [refused, refuse] = useState('');
   const [busy, wait] = useState(false);
@@ -120,9 +120,9 @@ function Ask({ load, inUse, start, cancel }: {
 }
 
 /** Splitting a finished scene's picture again, correcting an edge, and comparing any of the results with the scene. */
-export function useSplits({ scene, controller, document, snapshot, entries, ready, load, open, show, close, applying: leaving, tell, signal, expire, refresh }: {
+export function useSplits({ scene, controller, document, snapshot, entries, ready, load, localV5, open, show, close, applying: leaving, tell, signal, expire, refresh }: {
   scene: BuiltScene; controller: SceneController; document: DocumentSession; snapshot: JobSnapshot;
-  entries: JobSnapshot['chat']['entries']; ready: boolean; load: Load | undefined;
+  entries: JobSnapshot['chat']['entries']; ready: boolean; load: Load | undefined; localV5: boolean | undefined;
   open: boolean; show: () => void; close: () => void; applying: () => void; tell: (problem: string) => void;
   signal: AbortSignal; expire: () => void; refresh: () => Promise<void>;
 }) {
@@ -153,7 +153,6 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
   const { size } = scene.layouts.landscape;
   const { maskId } = scene.grid;
   const isSplit = !!shownSplit(scene, {});
-  const offered = !!load && isSplit;
   const repairs = isSplit ? snapshot.jobs.flatMap(({ result }) => result?.kind === 'repair' ? [result] : [])
     .sort((a, b) => a.repaired.createdAt.localeCompare(b.repaired.createdAt)) : [];
   const saved = isSplit ? snapshot.jobs.flatMap(({ result }) => result && 'split' in result && result.split ? [result.split] : [])
@@ -161,6 +160,7 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
   // A scene that uses a corrected edge still belongs to the split it corrects.
   const shown = shownLayers(maskId, saved, repairs);
   const inUse = saved.find(split => split.id === shown?.of);
+  const offered = !!load && !!inUse;
   const refined = !!inUse && shown?.shown !== inUse;
   /** The corrected edges of one layer that this scene can use, oldest first. */
   const repairsOf = (layer: RepairLayer) => repairs.filter(repair => repair.of === inUse?.id && repair.layer === layer);
@@ -358,7 +358,7 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
         onClick={() => ask(true)}>Split again</Button>
       {saved.length > 1 && <Button aria-pressed={comparing} disabled={comparing} onClick={() => compare()}>Compare splits</Button>}
     </>,
-    dialog: asking && load && <Ask load={load} inUse={inUse?.method} start={start} cancel={() => ask(false)} />,
+    dialog: asking && load && <Ask load={load} inUse={inUse?.method} localV5={localV5} start={start} cancel={() => ask(false)} />,
     note: load && !maskId && <p>This scene’s layers were painted from words, so its picture can’t be split again. A new project can use the new build.</p>,
   };
 }

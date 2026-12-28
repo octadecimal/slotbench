@@ -1,13 +1,16 @@
+import { drawLight, sceneLight, sceneSun } from "./light.js";
 import { propContact } from "./contact.js";
 import {
   Grid,
   type CropTransform,
   type Dimensions,
-  type Point,
+  Point,
   type Region,
 } from "./geometry.js";
 import {
   BuiltScene,
+  isLamp,
+  isSun,
   type Element,
   type Look,
   type Placement,
@@ -26,13 +29,17 @@ export type Matrix = {
 };
 export type Sprite = {
   elementId: string;
-  kind: Exclude<Element["kind"], "group" | "prop"> | "symbolShadow";
+  kind:
+    | Exclude<Element["kind"], "group" | "prop" | "light">
+    | "symbolShadow"
+    | "lightEffect";
   imageId: string;
   size: Dimensions;
   transform: Matrix;
   opacity: number;
   tint: string;
   clip?: Clip;
+  blend?: "screen" | "multiply";
   /** A symbol above or below the reel's cells. */
   extra?: true;
   /** A symbol drawn from a stored picture rather than a provisional shape. */
@@ -45,6 +52,8 @@ export type SceneNode = { world: Matrix; opacity: number; visible: boolean };
 export type DrawSceneOptions = {
   layout?: "landscape" | "portrait" | undefined;
   look?: string | undefined;
+  lighting?: false;
+  sun?: { direction: number; rise: number };
 };
 
 export type DrawnCell = {
@@ -588,7 +597,25 @@ export function drawScene(
   offset = 0,
   options?: DrawSceneOptions,
 ) {
+  return drawValidatedScene(BuiltScene.parse(input), offset, options);
+}
+
+/** Parse once for a sequence of poses. The interactive caller supplies positions in the selected layout. */
+export function prepareSceneDrawing(input: BuiltScene) {
   const parsed = BuiltScene.parse(input);
+  return (
+    offset = 0,
+    options?: DrawSceneOptions,
+    positions?: ReadonlyMap<string, Point>,
+  ) => drawValidatedScene(parsed, offset, options, positions);
+}
+
+function drawValidatedScene(
+  parsed: BuiltScene,
+  offset: number,
+  options?: DrawSceneOptions,
+  positions?: ReadonlyMap<string, Point>,
+) {
   const { hierarchy, layouts, variants, grid, symbols, looks } = parsed;
   const layoutName = options?.layout ?? "landscape";
   if (layoutName === "portrait" && !layouts.portrait) {
@@ -603,10 +630,12 @@ export function drawScene(
       throw new RangeError(`Unknown look "${options.look}"`);
     }
   }
+  const hasLight = hierarchy.elements.some((e) => e.kind === "light");
   const smooth =
     layouts.portrait !== undefined ||
     symbols !== undefined ||
-    looks !== undefined;
+    looks !== undefined ||
+    hasLight;
 
   const { placements, safeArea } = layout;
   const portraitPictures =
@@ -617,6 +646,16 @@ export function drawScene(
   const artwork = new Map(variants.map((v) => [v.id, v]));
   const nodes = new Map<string, SceneNode>();
   const sprites: Sprite[] = [];
+  const litPieces: {
+    sprite: Sprite;
+    foot: Point;
+    elementId: string;
+    amount: number;
+  }[] = [];
+  const litFrames = new Set<string>();
+  const shadowOwners = new Map<Sprite, Element | undefined>();
+  let lighting: ReturnType<typeof sceneLight>;
+  let daylight: ReturnType<typeof sceneSun>;
   const cells: DrawnCell[] = [];
   const root = {
     world: translation(safeArea.x, safeArea.y),
@@ -633,7 +672,14 @@ export function drawScene(
   while (pending.length) {
     const { id, parent, prop } = pending.pop()!;
     const element = elements.get(id)!;
-    const node = inherit(parent, own(placements, id)!);
+    const placement = own(placements, id)!;
+    const position = positions?.get(id);
+    const node = inherit(
+      parent,
+      position === undefined
+        ? placement
+        : { ...placement, position: Point.parse(position) },
+    );
     nodes.set(id, node);
     const { visible, world, opacity } = node;
     if ("children" in element) {
@@ -643,6 +689,23 @@ export function drawScene(
             ? { id: child, parent: node, prop: element }
             : { id: child, parent: node },
         );
+      }
+      continue;
+    }
+    if (element.kind === "light") {
+      if (options?.lighting !== false) {
+        if (isLamp(element))
+          lighting = sceneLight(element, node, layout, look, parent, placement);
+        if (isSun(element))
+          daylight = sceneSun(
+            element,
+            node,
+            layout,
+            look,
+            parent,
+            placement,
+            options?.sun,
+          );
       }
       continue;
     }
@@ -675,7 +738,9 @@ export function drawScene(
       }
       continue;
     }
-    if (!visible) continue;
+    const frameLight =
+      hasLight && element.kind === "frame" ? element.lit : undefined;
+    if (!visible && !frameLight) continue;
     const owner = "variantId" in element ? element : prop!;
     const resolved = resolveElementPicture(
       owner.id,
@@ -684,6 +749,9 @@ export function drawScene(
       portraitPictures,
       look,
     );
+    const foot = own(frameLight?.feet, resolved.variantId);
+    if (foot) litFrames.add(id);
+    if (!visible) continue;
     const variant = artwork.get(resolved.variantId)!;
     const pivot =
       owner.pivots && Object.hasOwn(owner.pivots, variant.id)
@@ -706,7 +774,7 @@ export function drawScene(
         : resolved.fromLook
           ? "#ffffff"
           : (own(look?.tints, owner.id) ?? "#ffffff");
-    sprites.push({
+    const sprite: Sprite = {
       elementId: id,
       kind: element.kind,
       size: output,
@@ -721,9 +789,52 @@ export function drawScene(
         ty: -pivot.y * sy,
       }),
       tint,
-    });
+    };
+    sprites.push(sprite);
+    if (hasLight && prop?.lit && element.kind === "artwork" && opacity > 0) {
+      const { tx: x, ty: y } = world;
+      litPieces.push({
+        sprite,
+        foot: { x, y },
+        elementId: prop.id,
+        amount: prop.lit.amount,
+      });
+    }
+    if (frameLight && foot && opacity > 0) {
+      litPieces.push({
+        sprite,
+        foot: transformPoint(sprite.transform, foot),
+        elementId: id,
+        amount: frameLight.amount,
+      });
+    }
+    if (hasLight && element.kind === "shadow") {
+      shadowOwners.set(
+        sprite,
+        prop ??
+          ("castBy" in element && element.castBy
+            ? elements.get(element.castBy)
+            : undefined),
+      );
+    }
   }
-  return { nodes, sprites, cells, smooth };
+  if (!lighting && !daylight) return { nodes, sprites, cells, smooth };
+  const effects = drawLight(lighting, litPieces, daylight);
+  const drawn: Sprite[] = [];
+  if (!sprites.some((s) => s.kind === "background"))
+    drawn.push(...effects.ground);
+  for (const sprite of sprites) {
+    const owner = shadowOwners.get(sprite);
+    if (
+      (owner?.kind === "prop" && owner.lit) ||
+      (owner && litFrames.has(owner.id))
+    )
+      continue;
+    drawn.push(sprite);
+    if (sprite.kind === "background") drawn.push(...effects.ground);
+  }
+  if (effects.halo) drawn.push(effects.halo);
+  return { nodes, sprites: drawn, cells, smooth };
 }
 
 /** Lists non-fatal warnings about a scene's upright layout and looks. */

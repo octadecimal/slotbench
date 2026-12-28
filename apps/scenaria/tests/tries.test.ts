@@ -904,14 +904,14 @@ void test('regression: reelArea refusal records failed try, step checkpoints/pla
   db.write(tx => {
     publishResult(tx, projectId, firstConcept.id, {
       kind: 'tries', step: 'concept', firstJobId: firstConcept.id, tries: [],
-      pick: { requestId: 'pick-empty-2', choice: choiceB, replaces: choice, pickedAt: new Date().toISOString() },
+      pick: { requestId: 'pick-empty-2', choice: choiceB, replaces: choice, replacesRequestId: 'pick-empty-1', pickedAt: new Date().toISOString() },
     });
     appendChat(tx, projectId, firstConcept.id, {
       kind: 'action', action: { kind: 'pickTry', requestId: 'pick-empty-2', firstJobId: firstConcept.id, choice: choiceB },
     });
     publishResult(tx, projectId, firstConcept.id, {
       kind: 'tries', step: 'concept', firstJobId: firstConcept.id, tries: [],
-      pick: { requestId: 'pick-empty-3', choice: choiceA2, replaces: choiceB, pickedAt: new Date().toISOString() },
+      pick: { requestId: 'pick-empty-3', choice: choiceA2, replaces: choiceB, replacesRequestId: 'pick-empty-2', pickedAt: new Date().toISOString() },
     });
     appendChat(tx, projectId, firstConcept.id, {
       kind: 'action', action: { kind: 'pickTry', requestId: 'pick-empty-3', firstJobId: firstConcept.id, choice: choiceA2 },
@@ -922,7 +922,7 @@ void test('regression: reelArea refusal records failed try, step checkpoints/pla
   db.write(tx => {
     publishResult(tx, projectId, firstConcept.id, {
       kind: 'tries', step: 'concept', firstJobId: firstConcept.id, tries: [],
-      pick: { requestId: 'pick-empty-2', choice: choiceB, replaces: choice, pickedAt: new Date(Date.now() + 1000).toISOString() },
+      pick: { requestId: 'pick-empty-2', choice: choiceB, replaces: choice, replacesRequestId: 'pick-empty-1', pickedAt: new Date(Date.now() + 1000).toISOString() },
     });
     appendChat(tx, projectId, firstConcept.id, {
       kind: 'action', action: { kind: 'pickTry', requestId: 'pick-empty-2', firstJobId: firstConcept.id, choice: choiceB },
@@ -1260,13 +1260,15 @@ void test('today concept jobs are still stored and retried up to 3 attempts on r
   assert.equal(db.read(tx => readJob(tx, projectId, job.id)).state, 'completed');
 });
 
-void test('GamePlan with artStyle, colors, and conceptSymbols stores, backs up, and restores with wholeGame off', async t => {
+void test('GamePlan with art fields, reel columns, and verbatim idea backs up and restores with wholeGame off', async t => {
   const { dir, db, artRoot, ownerId, projectId, sceneId } = setupDb(t);
   const fullPlan = GamePlan.parse({
     ...samplePlan,
     artStyle: 'Crisp storybook watercolor',
     colors: 'Midnight teal and copper',
     conceptSymbols: ['sym.lotus', 'sym_koi'],
+    windows: 'columns',
+    idea: '  Lotus et koi\nau crépuscule  ',
   });
   const worker = creativeWorker(db, artRoot, { wholeGame: true });
   const provider = fakeProvider(async (_input, i) => pngWithWorkflowChunk(64, 64, [i * 30, 110, 180, 255], 'wf'));

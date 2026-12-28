@@ -81,7 +81,11 @@ void test('no edit command of today can add a new part', () => {
   const layers = layerScene({ frame: true, panel: true });
   const swap = layers.variants.map(v => ({ ...v }));
 
-  type LegacyEditType = Exclude<Edit['type'], 'SetPortraitLayout' | 'RemovePortraitLayout' | 'SetLook' | 'RemoveLook'>;
+  type LegacyEditType = Exclude<
+    Edit['type'],
+    'SetPortraitLayout' | 'RemovePortraitLayout' | 'SetLook' | 'RemoveLook' | 'SetSymbols' | 'SetSymbolPicture' | 'SetReelWindows'
+      | 'SetPiecePictures' | 'SetPieceEffects' | 'SetProp'
+  >;
   const cases: Record<LegacyEditType, () => BuiltScene> = {
     MoveElement: () => applyEdit(base, {
       commandId: 'c1', expectedRevision: base.revisionId, target: 'left',
@@ -134,7 +138,7 @@ void test('no edit command of today can add a new part', () => {
     }, { actor: 'artist', revisionId: 'r-swap' }).scene,
   };
 
-  assert.equal(Object.keys(cases).length, Edit.options.length - 4);
+  assert.equal(Object.keys(cases).length, Edit.options.length - 10);
   for (const [name, run] of Object.entries(cases)) {
     const edited = run();
     assert.doesNotThrow(() => FrozenBuiltScene.parse(edited), `${name} must stay valid for frozen schema`);

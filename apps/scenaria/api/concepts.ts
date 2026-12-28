@@ -1,8 +1,8 @@
 import { BadRequestException, ConflictException, Controller, Get, NotFoundException, Param, Post, Req, UnauthorizedException } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import { artworkStore, DamagedFile, UnknownFile } from '../../../libs/scenaria/artwork/index.ts';
-import { concepts, confirm, editPlan, newProjectFromConcept, NoFrameRailSpace, saveDraft, SplitRefused, startConcept } from '../../../libs/scenaria/concepts/index.ts';
-import { ConceptDraft, ConceptProject, ConfirmPlan, EditPlan, Id, SubmitJob } from '../../../libs/scenaria/contracts/index.ts';
+import { concepts, conceptWorkflow, confirm, editPlan, newProjectFromConcept, NoFrameRailSpace, saveDraft, SplitRefused, startConcept } from '../../../libs/scenaria/concepts/index.ts';
+import { ConceptDraft, ConceptProject, ConfirmPlan, EditPlan, Id, SubmitJob, type Workflow } from '../../../libs/scenaria/contracts/index.ts';
 import { MissingReference } from '../../../libs/scenaria/jobs/index.ts';
 import type { openDatabase, Snapshot, Transaction } from '../../../libs/scenaria/persistence/src/index.ts';
 import { ownedProject, RequestConflict, type Project } from '../../../libs/scenaria/projects/index.ts';
@@ -15,7 +15,8 @@ export function conceptController(
   db: ReturnType<typeof openDatabase>, buildEnabled: boolean,
   requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string; username: string }, checkModels?: CheckModels,
   splits = !!checkModels, canSplit: (username: string) => boolean = () => splits,
-  artworkRoot?: string, guidedConcepts = false,
+  artworkRoot?: string, guidedConcepts = false, localConceptWorkflow?: (requestId: string) => Workflow | undefined,
+  localConceptDefault?: Workflow,
 ) {
   const store = artworkRoot ? artworkStore(db, artworkRoot) : undefined;
   const inflight = new Map<string, {
@@ -40,12 +41,19 @@ export function conceptController(
     create(@Req() req: FastifyRequest) {
       db.read(tx => requireAccount(tx, req));
       const input = parse(SubmitJob, req.body);
-      return command(() => db.write(tx => startConcept(tx, requireAccount(tx, req).id, input, guidedConcepts)));
+      return command(() => db.write(tx => startConcept(tx, requireAccount(tx, req).id, input, guidedConcepts,
+        localConceptWorkflow?.(input.requestId) ?? localConceptDefault)));
     }
 
     @Get('projects/:project/concepts')
     list(@Req() req: FastifyRequest, @Param('project') id: string) {
-      return db.read(tx => concepts(tx, project(tx, req, id).projectId));
+      return db.read(tx => {
+        const state = concepts(tx, project(tx, req, id).projectId);
+        // Only a local app checks models. Its page treats version 5 concepts apart.
+        const localV5 = checkModels ? state.directions.filter(({ jobId }) => conceptWorkflow(tx, jobId).version === 'v5')
+          .map(({ plan }) => plan.conceptId) : [];
+        return localV5.length ? { ...state, localV5 } : state;
+      });
     }
 
     @Post('projects/:project/concepts/draft')

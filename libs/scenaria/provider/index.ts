@@ -19,8 +19,10 @@ import {
 } from '../contracts/index.ts';
 import { prepareLayer, readLayerSource, type LayerResolver } from './layers.ts';
 import {
+  conceptGuideKind,
   conceptGuideSpec,
   conceptGuideSvg,
+  isGuidedConcept,
   lookup,
   lookupConceptLayerStage,
   lookupLayer,
@@ -35,15 +37,16 @@ export { ReelAreaRefused } from './layers.ts';
 export { chooseKeyColor, findReelArea, keyColors, reelAreaLimits,
   type KeyColor, type ReelArea, type ReelAreaRefusal } from './reel-area.ts';
 export {
-  conceptGuideSpec, conceptGuideSvg, conceptInstructions, ConceptProvenance, guidedConceptWorkflow, ProviderError,
-  selectConceptWorkflow, selectLayerWorkflow, selectRepairWorkflow, type ConceptGuideSpec,
+  conceptGuideKind, conceptGuideSpec, conceptGuideSpecFor, conceptGuideSvg, conceptInstructions, ConceptProvenance,
+  guidedConceptWorkflow, isGuidedConcept, ProviderError, selectConceptWorkflow, selectLayerWorkflow, selectRepairWorkflow,
+  type ConceptGuideSpec,
 } from './workflows.ts';
 
-export async function conceptGuidePng(dimensions?: Dimensions) {
+export async function conceptGuidePng(dimensions?: Dimensions, kind: 'cells' | 'strips' = 'cells') {
   if (dimensions && (dimensions.width !== conceptGuideSpec.width || dimensions.height !== conceptGuideSpec.height)) {
     throw new ProviderError('failed', `Concept guide requires ${conceptGuideSpec.width}x${conceptGuideSpec.height} dimensions`);
   }
-  return sharp(Buffer.from(conceptGuideSvg())).png().toBuffer();
+  return sharp(Buffer.from(conceptGuideSvg(kind))).png().toBuffer();
 }
 
 const SCENARIA_PREFIX = 'scenaria_';
@@ -59,11 +62,14 @@ function asBuffer(bytes: Uint8Array): Buffer {
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
+export type CaptureOperation = (input: OperationInput, pictures: readonly Buffer[],
+  upload: Uint8Array | undefined) => Promise<void>;
+
 /** Worker configuration only. Never accept a service address from an operation. */
 export function createComfyProvider(endpoint: string, {
-  timeoutMs, resolve, localRedesign = false, localConceptLayers = false,
+  timeoutMs, resolve, localRedesign = false, localConceptLayers = false, capture,
 }: { timeoutMs?: number; resolve?: LayerResolver; localRedesign?: boolean | 'control';
-  localConceptLayers?: boolean } = {}) {
+  localConceptLayers?: boolean; capture?: CaptureOperation } = {}) {
   const host = createImageHost(endpoint, timeoutMs !== undefined ? { timeoutMs } : {});
 
   /** A workflow without its grant is treated as one that doesn't exist. */
@@ -138,8 +144,8 @@ export function createComfyProvider(endpoint: string, {
     const { requestId, provider, model, workflow, dimensions } = provenance;
     const entry = lookup(workflow);
     if (!entry) throw new ProviderError('unavailable', 'Recorded workflow unavailable. Choose latest explicitly to upgrade.');
-    const upload = workflow.id === 'flux-concept' && workflow.version === 'v2'
-      ? { bytes: await conceptGuidePng(dimensions) }
+    const upload = isGuidedConcept(workflow)
+      ? { bytes: await conceptGuidePng(dimensions, conceptGuideKind(workflow)) }
       : undefined;
     const { first: { rgba, png } } = await execute(
       workflowRequirements(entry),
@@ -150,6 +156,7 @@ export function createComfyProvider(endpoint: string, {
       upload,
       report,
     );
+    if (capture) await capture(OperationInput.parse(raw), [png], upload?.bytes);
     const result = OperationResult.parse({ requestId, provider, model, workflow, dimensions, rgba, png, provenance });
     return { result, provenance, png };
   }
@@ -177,6 +184,7 @@ export function createComfyProvider(endpoint: string, {
       signal,
       job.upload,
     );
+    if (capture) await capture(OperationInput.parse(raw), [png], job.upload?.bytes);
     try {
       const layer = await job.finish(rgba);
       signal.throwIfAborted();
@@ -232,6 +240,7 @@ export function createComfyProvider(endpoint: string, {
       stage.pictures,
       stage.timeoutMs,
     );
+    if (capture) await capture(input, [first.png, ...remaining.map(picture => picture.png)], bytes);
     return OperationResult.parse({ requestId, workflow, provider: 'comfyui', model: stage.model, dimensions, rgba: first.rgba,
       layer: { operation, original: first.png, seed, settings: stage.settings, processing: workflow.id + '-' + workflow.version,
         ...(remaining.length && { additionalPictures: remaining }) } });

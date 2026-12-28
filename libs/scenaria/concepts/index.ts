@@ -11,7 +11,7 @@ import {
 import { appendChat, MissingReference, publishResult, readJob, requestMessage, submitJob } from '../jobs/index.ts';
 import { appendEvent, type Migration, type openDatabase, type Snapshot, type Transaction } from '../persistence/src/index.ts';
 import { createProject, ownedProject, Project, RequestConflict } from '../projects/index.ts';
-import { conceptGuideSpec, guidedConceptWorkflow, selectConceptWorkflow } from '../provider/workflows.ts';
+import { conceptGuideSpec, guidedConceptWorkflow, isGuidedConcept, selectConceptWorkflow } from '../provider/workflows.ts';
 import { shownSplit } from '../scene/index.ts';
 import { isSplitPlan, startProgress } from '../splits/index.ts';
 import { currentClaim, enqueueCompleted, getJob, InvalidTransition, jobByRequest, projectJobs, type Job } from '../queue/index.ts';
@@ -38,13 +38,14 @@ export const conceptMigrations: readonly Migration[] = [{
   `,
 }];
 
-export function submitConcept(tx: Transaction, project: string, input: z.infer<typeof SubmitJob>, initial = false, guided = false) {
+export function submitConcept(tx: Transaction, project: string, input: z.infer<typeof SubmitJob>, initial = false, guided = false,
+  pinned = guided ? guidedConceptWorkflow : selectConceptWorkflow()) {
   const { requestId, payload } = input;
   if (tx.get('SELECT 1 FROM concept_approvals WHERE project = ? AND request = ?', project, requestId)) {
     throw new InvalidTransition();
   }
   const prior = jobByRequest(tx, project, requestId);
-  if (!prior && guided && (payload.dimensions.width !== conceptGuideSpec.width || payload.dimensions.height !== conceptGuideSpec.height)) {
+  if (!prior && isGuidedConcept(pinned) && (payload.dimensions.width !== conceptGuideSpec.width || payload.dimensions.height !== conceptGuideSpec.height)) {
     throw new z.ZodError([{
       code: 'custom', path: ['payload', 'dimensions'],
       message: `Guided concepts require ${conceptGuideSpec.width}x${conceptGuideSpec.height} dimensions`,
@@ -52,7 +53,7 @@ export function submitConcept(tx: Transaction, project: string, input: z.infer<t
   }
   const job = submitJob(tx, project, requestId, payload);
   if (!prior) tx.run('INSERT INTO concept_requests VALUES (?, ?, ?)',
-    job.id, JSON.stringify(guided ? guidedConceptWorkflow : selectConceptWorkflow()), initial ? project : null);
+    job.id, JSON.stringify(pinned), initial ? project : null);
   return job;
 }
 
@@ -68,14 +69,14 @@ function projectName(prompt: string) {
     .slice(0, 160).replace(/[\uD800-\uDBFF]$/, '').trim() || 'New project';
 }
 
-export function startConcept(tx: Transaction, owner: string, input: z.infer<typeof SubmitJob>, guided = false) {
+export function startConcept(tx: Transaction, owner: string, input: z.infer<typeof SubmitJob>, guided = false, pinned?: Workflow) {
   const { requestId, payload } = input;
   const { project, created } = createProject(tx, owner, { name: projectName(payload.prompt), requestId });
   const { projectId } = project;
   if (!created && !tx.get('SELECT 1 FROM concept_requests WHERE initial_project = ?', projectId)) {
     throw new InvalidTransition();
   }
-  return { project, job: submitConcept(tx, projectId, input, created, guided) };
+  return { project, job: submitConcept(tx, projectId, input, created, guided, pinned) };
 }
 
 export function publishDirection(tx: Transaction, draft: ConceptDraft) {
@@ -258,7 +259,10 @@ export function splitAgain(tx: Transaction, { projectId, sceneId }: Project, { r
   }
   if (!jobByRequest(tx, projectId, requestId)) {
     const row = tx.get('SELECT document FROM scene_revisions WHERE scene = ? ORDER BY seq DESC LIMIT 1', sceneId);
-    if (row && !shownSplit(BuiltScene.parse(JSON.parse(String(row.document))), {})) {
+    const scene = row && BuiltScene.parse(JSON.parse(String(row.document)));
+    const lights = scene?.hierarchy.elements.filter(e => e.kind === 'light');
+    if (lights?.length) throw new SplitRefused(`This scene has a light (${lights.map(e => e.id).join(', ')}), so its concept can’t be split again.`);
+    if (scene && !shownSplit(scene, {})) {
       throw new SplitRefused('This scene has parts made for the layers on screen, so its concept can’t be split again.');
     }
     if (projectJobs(tx, projectId).some(job =>

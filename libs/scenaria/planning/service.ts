@@ -1,0 +1,69 @@
+import { ideaData, readProposal, type IdeaReply, type IdeaRequest } from './idea.ts';
+
+export const defaultSubscriptionModel = 'gemini-4-neon-low';
+
+export type PlanningIssue = 'disabled' | 'missing' | 'signed_out' | 'allowance' | 'timeout' | 'busy'
+  | 'no_key' | 'key_refused' | 'no_credit' | 'model_missing' | 'bad_reply' | 'failed' | 'cleanup';
+
+export class PlanningError extends Error {
+  readonly code: PlanningIssue;
+
+  constructor(code: PlanningIssue) {
+    super(code);
+    this.code = code;
+  }
+}
+
+export interface PlanProvider {
+  model: string;
+  ask(data: string, signal: AbortSignal): Promise<string>;
+}
+
+export interface PlanSources {
+  subscription: PlanProvider & { enabled: boolean; installed(): boolean };
+  openrouter: PlanProvider & { hasKey(): boolean; estimatedCostUsd: number };
+}
+
+export function ideaPlanner(sources?: PlanSources, stop?: AbortSignal) {
+  let busy = false;
+  return {
+    status() {
+      return {
+        subscription: {
+          enabled: sources?.subscription.enabled ?? false,
+          installed: sources?.subscription.installed() ?? false,
+          model: sources?.subscription.model ?? defaultSubscriptionModel,
+        },
+        openrouter: {
+          hasKey: sources?.openrouter.hasKey() ?? false,
+          model: sources?.openrouter.model ?? 'openai/gpt-6.1-terra',
+          estimatedCostUsd: sources?.openrouter.estimatedCostUsd ?? 0.001,
+        },
+      };
+    },
+    async plan(input: IdeaRequest, disconnect: AbortSignal): Promise<IdeaReply> {
+      if (busy) throw new PlanningError('busy');
+      if (!sources) throw new PlanningError(input.source === 'subscription' ? 'disabled' : 'no_key');
+      const provider = sources[input.source];
+      const signal = AbortSignal.any([disconnect, AbortSignal.timeout(60_000), ...(stop ? [stop] : [])]);
+      busy = true;
+      try {
+        let feedback: string[] | undefined;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          signal.throwIfAborted();
+          const response = await provider.ask(ideaData(input, feedback), signal);
+          signal.throwIfAborted();
+          const result = readProposal(input, response);
+          if (!Array.isArray(result)) return result;
+          feedback = result;
+        }
+        throw new PlanningError('bad_reply');
+      } catch (error) {
+        if (signal.aborted) throw new PlanningError('timeout');
+        throw error instanceof PlanningError ? error : new PlanningError('failed');
+      } finally {
+        busy = false;
+      }
+    },
+  };
+}

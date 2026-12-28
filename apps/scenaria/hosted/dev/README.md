@@ -154,6 +154,11 @@ painting from words). Existing scenes stay valid.
 
 ### Enable or roll back guided concepts (`flux-concept/v2`)
 
+**Do not enable this switch yet.** It still brings `v2`. The version taken is
+`v5`, which the local app uses, and no new concept is to be made with `v2`. Before
+the switch is turned on, a later change must make it bring `v5`, and the live
+worker must know `v5`.
+
 `SCENARIA_DEV_GUIDED_CONCEPTS` (API) defaults to off at merge, keeping new
 hosted concepts on `flux-concept/v1`. An older worker does not know `v2`, so
 always update the worker first before enabling the API switch:

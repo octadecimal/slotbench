@@ -3,13 +3,16 @@ import {
 } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { artworkStore, hasFile } from '../../../libs/scenaria/artwork/index.ts';
 import type { openDatabase, Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
+import { ownedProject } from '../../../libs/scenaria/projects/index.ts';
 import {
-  compareRevision, editScene, history, openScene, restore, RestoreCommand,
+  compareRevision, editScene, history, openRevision, openScene, restore, RestoreCommand,
   RevisionConflict, RevisionMissing, snapshot, SnapshotCommand, WholeGameDisabled,
 } from '../../../libs/scenaria/revisions/index.ts';
+import { verifiedReelMask } from '../../../libs/scenaria/revisions/mask.ts';
 import {
-  EditCommand, LockError, lookVariantIds, portraitVariantIds,
+  EditCommand, editVariantIds, LockError,
 } from '../../../libs/scenaria/scene/index.ts';
 
 // Only the candidate endpoint may supply a computed registration. Manual
@@ -23,15 +26,30 @@ function respond<T>(operation: () => T) {
   } catch (error) {
     if (error instanceof RevisionMissing) throw new NotFoundException();
     if (error instanceof WholeGameDisabled) throw new ForbiddenException(error.message);
-    if (error instanceof RevisionConflict) throw new ConflictException({ code: 'conflict', saved: error.saved });
+    if (error instanceof RevisionConflict) {
+      throw new ConflictException({
+        code: 'conflict',
+        saved: error.saved,
+        ...(error.reason !== undefined && { reason: error.reason }),
+      });
+    }
     if (error instanceof LockError) throw new ConflictException({ code: 'locked', confirmation: error.confirmation });
     if (error instanceof z.ZodError) throw new BadRequestException();
     throw error;
   }
 }
 
+async function verifySolidGrayMask(db: ReturnType<typeof openDatabase>, artworkRoot: string, projectId: string, maskId: string) {
+  const exists = db.read(tx => hasFile(tx, projectId, maskId));
+  if (!exists) return;
+  if (!await verifiedReelMask(artworkStore(db, artworkRoot), projectId, maskId)) {
+    throw new BadRequestException('Reel mask must be a solid gray picture');
+  }
+  return maskId;
+}
+
 export function revisionController(db: ReturnType<typeof openDatabase>,
-  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, wholeGame = false) {
+  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, wholeGame = false, artworkRoot?: string) {
   function scope(tx: Snapshot, req: FastifyRequest, projectId: string) {
     return { ownerId: requireAccount(tx, req).id, projectId };
   }
@@ -44,25 +62,40 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
     }
 
     @Post('commands')
-    edit(@Req() req: FastifyRequest, @Param('projectId') project: string) {
+    async edit(@Req() req: FastifyRequest, @Param('projectId') project: string) {
       // Reject invalid sessions before parsing or taking the writer lock.
       // scope rechecks the session in the protected transaction.
       db.read(tx => requireAccount(tx, req));
+      const { command, confirmation } = respond(() => manual.parse(req.body));
+      function commandOwner(tx: Snapshot) {
+        const owner = scope(tx, req, project);
+        if (!ownedProject(tx, owner.ownerId, project)) throw new RevisionMissing();
+        return owner;
+      }
+      let verifiedMaskId: string | undefined;
+      if (wholeGame && artworkRoot && command.edit.type === 'SetReelWindows' && command.edit.maskId) {
+        respond(() => db.read(commandOwner));
+        verifiedMaskId = await verifySolidGrayMask(db, artworkRoot, project, command.edit.maskId);
+      }
       return respond(() => {
-        const { command, confirmation } = manual.parse(req.body);
         return db.write(tx => {
-          const owner = scope(tx, req, project);
+          const owner = commandOwner(tx);
           // Only Apply may introduce pending artwork into the scene. Later
           // manual switches reference a variant already registered by ID.
           const { edit } = command;
           if (edit.type === 'SelectVariant' && edit.variant && tx.get(
             'SELECT 1 FROM refinements WHERE project=? AND candidate=?', project, edit.variant.id,
           )) throw new RevisionMissing();
-          if ((edit.type === 'SetPortraitLayout' || edit.type === 'SetLook') && edit.variants?.length) {
-            const used = new Set(
-              edit.type === 'SetPortraitLayout' ? portraitVariantIds(edit.layout) : lookVariantIds(edit.look),
-            );
-            if (edit.variants.some(v => !used.has(v.id))) {
+          if ((edit.type === 'SetPortraitLayout' || edit.type === 'SetLook' || edit.type === 'SetSymbols'
+            || edit.type === 'SetSymbolPicture' || edit.type === 'SetReelWindows') && edit.variants?.length) {
+            const used = new Set(editVariantIds(edit));
+            const usedAssets = new Set(edit.variants.filter(v => used.has(v.id)).map(v => v.assetId));
+            const companions = edit.variants.filter(v => !used.has(v.id));
+            if (companions.some(v => !usedAssets.has(v.assetId) || !tx.get(
+              `SELECT 1 FROM scene_revisions sr JOIN scenes s ON s.id=sr.scene, json_each(sr.document, '$.variants') j
+               WHERE s.project_id=? AND json_extract(j.value, '$.id')=? LIMIT 1`,
+              project, v.id,
+            ))) {
               throw new BadRequestException('Every supplied variant must be referenced by the edit');
             }
             const ids = JSON.stringify(edit.variants.map(v => v.id));
@@ -75,7 +108,8 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
               project, ids,
             )) throw new RevisionMissing();
           }
-          return editScene(tx, owner, command, { actor: 'artist', confirmation }, { wholeGame });
+          return editScene(tx, owner, command, { actor: 'artist', confirmation },
+            { wholeGame, ...(verifiedMaskId !== undefined && { verifiedMaskId }) });
         });
       });
     }
@@ -98,10 +132,18 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
     }
 
     @Post('restore')
-    restore(@Req() req: FastifyRequest, @Param('projectId') project: string) {
+    async restore(@Req() req: FastifyRequest, @Param('projectId') project: string) {
       db.read(tx => requireAccount(tx, req));
       const input = respond(() => RestoreCommand.parse(req.body));
-      return respond(() => db.write(tx => restore(tx, scope(tx, req, project), input, { wholeGame })));
+      let verifiedMaskId: string | undefined;
+      if (wholeGame && artworkRoot) {
+        const targetMask = respond(() => db.read(tx => openRevision(tx, scope(tx, req, project), input.revisionId).grid.maskId));
+        if (targetMask) {
+          verifiedMaskId = await verifySolidGrayMask(db, artworkRoot, project, targetMask);
+        }
+      }
+      return respond(() => db.write(tx => restore(tx, scope(tx, req, project), input,
+        { wholeGame, ...(verifiedMaskId !== undefined && { verifiedMaskId }) })));
     }
   }
   return RevisionController;

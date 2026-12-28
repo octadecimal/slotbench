@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scene light measurements</title>
+  <style>
+    :root { color-scheme: dark; font: 1rem/1.5 system-ui, sans-serif; }
+    body { margin: 0 auto; padding: 1rem; max-width: 58rem; background: #171928; }
+    h1 { font-size: 1.5rem; }
+    canvas { display: block; width: 100%; height: auto; }
+    dl { display: grid; grid-template-columns: auto 1fr; column-gap: 1rem; font-variant-numeric: tabular-nums; }
+    dd { margin: 0; }
+  </style>
+</head>
+<body>
+  <h1>Scene light measurements</h1>
+  <nav aria-label="Light type"><a href="./">Lamp</a> · <a href="?sun">Sun and frame</a></nav>
+  <canvas aria-label="Animated lighting on synthetic artwork"></canvas>
+  <dl>
+    <dt>Frame with light</dt><dd id="lit">Measuring</dd>
+    <dt>Frame without light</dt><dd id="unlit">Measuring</dd>
+    <dt>Light delta</dt><dd id="delta">Measuring</dd>
+    <dt>Picture preparation</dt><dd id="preparation">Measuring</dd>
+  </dl>
+  <p id="last">Last frame pair is warming up.</p>
+  <p id="peak">Worst frame and light delta are warming up.</p>
+  <p>Frame times include drawing and waiting for the GPU. The readings above average 12 paired frames.</p>
+  <button id="toggle" type="button" aria-pressed="true">Show light</button>
+  <p id="error" role="alert"></p>
+  <script type="module" src="./measure.ts"></script>
+</body>
+</html>

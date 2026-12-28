@@ -8,7 +8,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import sharp from 'sharp';
 import { z } from 'zod';
 import { artworkStore, UnknownFile } from '../../../libs/scenaria/artwork/index.ts';
-import { Id, JobControl, JobPayload, SubmitJob, WholeGameDisabled } from '../../../libs/scenaria/contracts/index.ts';
+import { Id, JobControl, JobPayload, SubmitJob, WholeGameDisabled, type Workflow } from '../../../libs/scenaria/contracts/index.ts';
 import { submitConcept } from '../../../libs/scenaria/concepts/index.ts';
 import {
   changeJob, chatHistory, MissingReference, readJob, replay, snapshot,
@@ -45,7 +45,7 @@ export function command<T>(work: () => T) {
 export function jobController(
   db: ReturnType<typeof openDatabase>, artworkRoot: string | undefined,
   requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, local?: LocalDesign, trial?: Trial,
-  defaultMaterialRouting = false, wholeGame = false, guidedConcepts = false,
+  defaultMaterialRouting = false, wholeGame = false, guidedConcepts = false, localConceptDefault?: Workflow,
 ) {
   const store = artworkRoot && artworkStore(db, artworkRoot);
   const streams = new Set<() => void>();
@@ -67,7 +67,7 @@ export function jobController(
       const input = parse(SubmitJob, req.body);
       return command(() => db.write(tx => {
         authorize(tx, req, project);
-        return submitConcept(tx, project, input, false, guidedConcepts);
+        return submitConcept(tx, project, input, false, guidedConcepts, localConceptDefault);
       }));
     }
 

@@ -54,7 +54,7 @@ function refreshDrag(drag: Drag, scene: BuiltScene): Drag | undefined {
 
 function bounds(view: View, crop = { x: 0, y: 0, ...view.size }) {
   // Partial symbols past the grid don't change the box that resizing uses.
-  const corners = view.sprites.filter(sprite => !sprite.extra).flatMap(({ transform, size }) =>
+  const corners = view.sprites.filter(sprite => !sprite.extra && sprite.kind !== 'lightEffect').flatMap(({ transform, size }) =>
     [0, size.width].flatMap(x => [0, size.height].map(y => transformPoint(transform, { x, y }))));
   if (!corners.length) return;
   const xs = corners.map(p => p.x);
@@ -142,7 +142,8 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     }
   }, [drag, editable, scene, selected, error]);
   const display = drag?.change ? {
-    ...scene, layouts: { landscape: { ...layout, placements: { ...layout.placements, [drag.target]: drag.pose } } },
+    ...scene,
+    layouts: { ...scene.layouts, landscape: { ...layout, placements: { ...layout.placements, [drag.target]: drag.pose } } },
   } : scene;
   const isolate = solo && !before && layout.placements[selected] ? selected : undefined;
   useEffect(() => {
@@ -188,7 +189,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     };
     paint.current();
   }, [renderer, display, isolate, before, split, artwork, inspection, still]);
-  useSpin({ turn, paint, spinning, still, length: reelLength(scene.grid) });
+  useSpin({ turn, paint, spinning, still, length: reelLength(scene.grid, scene.symbols) });
 
   function point(event: { clientX: number; clientY: number }) {
     const rect = host.current!.getBoundingClientRect();

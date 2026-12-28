@@ -221,12 +221,28 @@ Before anything writes a scene with the new shared-scene parts (`layouts.portrai
 `grid.symbolScale`, `symbols`, `looks`, `animation`, `overlay`, own-picture
 `shadow`/`glow`, or a `prop` without a plain shadow and glow) or stores any
 whole-game job, try, pick, chat action, or piece initialization record (`step`
-jobs with `GamePlan` (including `artStyle`, `colors`, and `conceptSymbols`) and areas, `tries` results with measures and `pick`,
+jobs with `GamePlan` (including `artStyle`, `colors`, `conceptSymbols`, optional `idea`
+and the `columns` window kind) and areas, `tries` results with measures and `pick` (including `pick.replacesRequestId`),
 `step` and `pickTry` chat actions, and `InitializeFromPieces` receipts), all of
 the following must run the release that includes Slices 1 to 4 of the shared
-scene format and Slices 4 to 8 of the whole-game plan (or a later one):
+scene format and Slices 4 to 8, 8a and 13 of the whole-game plan (or a later one):
 
 - the hosted app;
 - the hosted worker, which runs from its own copy that no deployment replaces
   (updating it is a server step that requires the owner's approval);
 - each local Scenaria installation and its worker.
+
+A stored scene with a lamp, a sun, a piece marked lit, or a ground setting
+requires shared scene format Slices 9 and 9b and Scenaria whole-game Slice 6a
+on the hosted app, the separately installed worker, and every local app and
+worker that reads it. This is also the rollback floor for backups containing
+those records. Use the measurement page before clearing the phone check in
+Slice 6a. From the repository root, run
+the following and open <http://127.0.0.1:4320/>. The server uses synthetic pictures.
+
+```sh
+corepack pnpm --filter scenaria exec vite build tools/scene-light --outDir ../../dist/scene-light
+corepack pnpm --filter scenaria exec vite preview tools/scene-light --outDir ../../dist/scene-light --host 127.0.0.1 --port 4320 --strictPort
+```
+
+The page opens in lamp mode. Select **Sun and frame** to measure six pieces and a frame under a turning sun.

@@ -1,3 +1,4 @@
+import { isLamp, isSun } from '@slotbench/scene';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -16,10 +17,11 @@ import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
 import { appendEvent, openDatabase, type Transaction } from '../../../libs/scenaria/persistence/src/index.ts';
 type Db = ReturnType<typeof openDatabase>;
 import { createProject, insertAccount, projectMigrations } from '../../../libs/scenaria/projects/index.ts';
-import { compareRevision, editScene, openScene, restore, RevisionConflict } from '../../../libs/scenaria/revisions/index.ts';
+import { compareRevision, editScene, openScene, restore, RevisionConflict, validateHistory } from '../../../libs/scenaria/revisions/index.ts';
 import { restorable, restoreScene, sameJson } from '../../../libs/scenaria/revisions/changes.ts';
 import { SceneConflict, type Edit } from '../../../libs/scenaria/scene/index.ts';
-import { layerScene } from '../../../libs/scenaria/testing/index.ts';
+import { approval as legacyApproval, layerScene } from '../../../libs/scenaria/testing/index.ts';
+import { syntheticScene, withDaylight } from '../tools/scene-light/synthetic.ts';
 import { backupPoint, restorePoint, validateInventory, type PrivateStore } from '../hosted/recovery.ts';
 
 function wholeGameFixture(): BuiltScene {
@@ -45,7 +47,7 @@ function memoryStore(): PrivateStore {
   };
 }
 
-async function seedWholeGameDb(t: TestContext) {
+async function seedWholeGameDb(t: TestContext, scene = wholeGameFixture()) {
   const dir = mkdtempSync(join(tmpdir(), 'whole-game-storage-'));
   const db = openDatabase(join(dir, 'scenaria.sqlite'));
   db.migrate(projectMigrations);
@@ -57,10 +59,9 @@ async function seedWholeGameDb(t: TestContext) {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  const scene = wholeGameFixture();
   scene.projectId = projectId;
   scene.sceneId = sceneId;
-  scene.animation = { ...scene.animation!, pictures: ['does-not-exist-in-art'] };
+  if (scene.animation) scene.animation = { ...scene.animation, pictures: ['does-not-exist-in-art'] };
 
   const store = artworkStore(db, join(dir, 'art'));
   const seenFiles = new Set<string>();
@@ -287,7 +288,10 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
     'layouts.landscape.placements.*.visible': { kind: 'restored', mutate: t => { t.layouts.landscape.placements.overlay!.visible = false; } },
     'layouts.landscape.placements.*.opacity': { kind: 'restored', mutate: t => { t.layouts.landscape.placements['frame-shadow']!.opacity = 0.4; } },
 
-    'layouts.portrait': { kind: 'restored', mutate: t => { delete t.layouts.portrait; } },
+    'layouts.portrait': { kind: 'restored', mutate: t => {
+      delete t.layouts.portrait;
+      for (const look of t.looks ?? []) delete look.portraitPictures;
+    } },
     'layouts.portrait.size': { kind: 'covered-by-parent' },
     'layouts.portrait.size.width': { kind: 'restored', mutate: t => { t.layouts.portrait!.size.width += 10; } },
     'layouts.portrait.size.height': { kind: 'restored', mutate: t => { t.layouts.portrait!.size.height += 10; } },
@@ -309,16 +313,22 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
     'layouts.portrait.pictures': { kind: 'restored', mutate: t => { t.layouts.portrait!.pictures!.bg = 'bg-land-1'; } },
 
     grid: { kind: 'covered-by-parent' },
-    'grid.columns': { kind: 'refused', mutate: t => { t.grid.columns = 4; } },
-    'grid.rows': { kind: 'refused', mutate: t => { t.grid.rows = 4; } },
+    'grid.columns': { kind: 'restored', mutate: t => {
+      t.grid.columns = 4;
+      t.grid.symbols = Array.from({ length: 12 }, (_, i) => t.grid.symbols[i % t.grid.symbols.length]!);
+    } },
+    'grid.rows': { kind: 'restored', mutate: t => {
+      t.grid.rows = 4;
+      t.grid.symbols = Array.from({ length: 12 }, (_, i) => t.grid.symbols[i % t.grid.symbols.length]!);
+    } },
     'grid.opening': { kind: 'covered-by-parent' },
     'grid.opening.x': { kind: 'restored', mutate: t => { t.grid.opening.x += 2; } },
     'grid.opening.y': { kind: 'restored', mutate: t => { t.grid.opening.y += 2; } },
     'grid.opening.width': { kind: 'restored', mutate: t => { t.grid.opening.width -= 2; } },
     'grid.opening.height': { kind: 'restored', mutate: t => { t.grid.opening.height -= 2; } },
-    'grid.symbols': { kind: 'refused', mutate: t => { t.grid.symbols[0] = t.grid.symbols[1]!; } },
-    'grid.maskId': { kind: 'refused', mutate: t => { delete t.grid.maskId; } },
-    'grid.symbolScale': { kind: 'refused', mutate: t => { t.grid.symbolScale = 0.75; } },
+    'grid.symbols': { kind: 'restored', mutate: t => { t.grid.symbols[0] = t.grid.symbols[1]!; } },
+    'grid.maskId': { kind: 'restored', mutate: t => { delete t.grid.maskId; } },
+    'grid.symbolScale': { kind: 'restored', mutate: t => { t.grid.symbolScale = 0.75; } },
 
     variants: { kind: 'covered-by-parent' },
     'variants[].id': { kind: 'refused', mutate: t => { t.variants.push({ ...t.variants[0]!, id: 'extra-v' }); } },
@@ -344,15 +354,56 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
     'variants[].effects.shadow': { kind: 'refused', mutate: t => { t.variants.find(v => v.effects)!.effects!.shadow = 'other-sh'; } },
     'variants[].effects.glow': { kind: 'refused', mutate: t => { t.variants.find(v => v.effects)!.effects!.glow = 'other-gl'; } },
 
-    symbols: { kind: 'refused', mutate: t => { delete t.symbols; } },
-    'symbols[].id': { kind: 'refused', mutate: t => { t.symbols![0]!.id = 'other_sym'; } },
-    'symbols[].name': { kind: 'refused', mutate: t => { t.symbols![0]!.name = 'Other'; } },
-    'symbols[].assetId': { kind: 'refused', mutate: t => { t.symbols![0]!.assetId = 'other-asset'; } },
-    'symbols[].variantId': { kind: 'refused', mutate: t => { t.symbols![0]!.variantId = 'other-var'; } },
-    'symbols[].shadow': { kind: 'refused', mutate: t => { delete t.symbols![0]!.shadow; } },
-    'symbols[].shadow.assetId': { kind: 'refused', mutate: t => { t.symbols![0]!.shadow!.assetId = 'other-sh'; } },
-    'symbols[].shadow.variantId': { kind: 'refused', mutate: t => { t.symbols![0]!.shadow!.variantId = 'other-sh-v'; } },
-    'symbols[].scale': { kind: 'refused', mutate: t => { t.symbols![0]!.scale = 0.5; } },
+    symbols: { kind: 'restored', mutate: t => {
+      delete t.symbols;
+      t.grid.symbols = Array.from({ length: t.grid.columns * t.grid.rows }, () => 'sun');
+      for (const look of t.looks ?? []) delete look.symbols;
+      const usedAssets = new Set(t.hierarchy.elements.filter(e => 'variantId' in e).map(e => e.assetId));
+      t.variants = t.variants.filter(v => usedAssets.has(v.assetId));
+    } },
+    'symbols[].id': { kind: 'restored', mutate: t => {
+      const oldId = t.symbols![0]!.id;
+      const newId = 'other_sym';
+      t.symbols![0]!.id = newId;
+      t.grid.symbols = t.grid.symbols.map(id => (id === oldId ? newId : id));
+      for (const look of t.looks ?? []) {
+        for (const entry of look.symbols ?? []) if (entry.id === oldId) entry.id = newId;
+      }
+    } },
+    'symbols[].name': { kind: 'restored', mutate: t => { t.symbols![0]!.name = 'Other'; } },
+    'symbols[].assetId': { kind: 'refused', mutate: t => {
+      const oldAsset = t.symbols![0]!.assetId;
+      const newAsset = 'other-asset';
+      t.symbols![0]!.assetId = newAsset;
+      for (const v of t.variants) if (v.assetId === oldAsset) v.assetId = newAsset;
+    } },
+    'symbols[].variantId': { kind: 'restored', mutate: t => {
+      const sym = t.symbols![0]!;
+      const base = t.variants.find(v => v.id === sym.variantId)!;
+      t.variants.push({ ...structuredClone(base), id: 'other-var' });
+      sym.variantId = 'other-var';
+    } },
+    'symbols[].shadow': { kind: 'restored', mutate: t => {
+      const shAsset = t.symbols![0]!.shadow!.assetId;
+      delete t.symbols![0]!.shadow;
+      t.variants = t.variants.filter(v => v.assetId !== shAsset);
+      for (const look of t.looks ?? []) {
+        for (const entry of look.symbols ?? []) delete entry.shadowVariantId;
+      }
+    } },
+    'symbols[].shadow.assetId': { kind: 'refused', mutate: t => {
+      const oldAsset = t.symbols![0]!.shadow!.assetId;
+      const newAsset = 'other-sh';
+      t.symbols![0]!.shadow!.assetId = newAsset;
+      for (const v of t.variants) if (v.assetId === oldAsset) v.assetId = newAsset;
+    } },
+    'symbols[].shadow.variantId': { kind: 'restored', mutate: t => {
+      const sh = t.symbols![0]!.shadow!;
+      const base = t.variants.find(v => v.id === sh.variantId)!;
+      t.variants.push({ ...structuredClone(base), id: 'other-sh-v' });
+      sh.variantId = 'other-sh-v';
+    } },
+    'symbols[].scale': { kind: 'restored', mutate: t => { t.symbols![0]!.scale = 0.5; } },
 
     looks: { kind: 'restored', mutate: t => { delete t.looks; } },
     'looks[].id': { kind: 'restored', mutate: t => { t.looks![0]!.id = 'other-look'; } },
@@ -368,6 +419,28 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
     'looks[].symbols[].tint': { kind: 'restored', mutate: t => { t.looks![0]!.symbols![1]!.tint = '#112233'; } },
 
     animation: { kind: 'kept-animation', mutate: t => { delete t.animation; } },
+    'hierarchy.elements[].lit': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].lit.amount': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].lit.feet': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].lit.feet.*': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].lit.feet.*.x': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].lit.feet.*.y': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].reach': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].height': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].sun': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].sun.direction': { kind: 'covered-by-parent' },
+    'hierarchy.elements[].sun.rise': { kind: 'covered-by-parent' },
+    'layouts.landscape.ground': { kind: 'covered-by-parent' },
+    'layouts.landscape.ground.top': { kind: 'covered-by-parent' },
+    'layouts.landscape.ground.depth': { kind: 'covered-by-parent' },
+    'layouts.portrait.ground': { kind: 'covered-by-parent' },
+    'layouts.portrait.ground.top': { kind: 'covered-by-parent' },
+    'layouts.portrait.ground.depth': { kind: 'covered-by-parent' },
+    'looks[].light': { kind: 'covered-by-parent' },
+    'looks[].light.strength': { kind: 'covered-by-parent' },
+    'looks[].light.tint': { kind: 'covered-by-parent' },
+    'looks[].sun': { kind: 'covered-by-parent' },
+    'looks[].sun.strength': { kind: 'covered-by-parent' },
     'animation.motion': { kind: 'kept-animation', mutate: t => { t.animation!.motion = 'c'.repeat(64); } },
     'animation.pictures': { kind: 'kept-animation', mutate: t => { t.animation!.pictures.push('p2'); } },
     'animation.fitted': { kind: 'kept-animation', mutate: t => { t.animation!.fitted = []; } },
@@ -441,8 +514,6 @@ void test('Row 4: compare and restore refuse every new-part difference except an
   // Now test every non-restorable new-part difference
   const base = wholeGameFixture();
   const nonRestorable: Array<[string, (s: BuiltScene) => void]> = [
-    ['grid.symbolScale changed', s => { s.grid.symbolScale = 0.8; }],
-    ['symbols changed', s => { s.symbols![0]!.scale = 0.9; }],
     ['castBy changed', s => {
       const sh = s.hierarchy.elements.find(e => e.id === 'frame-shadow')!;
       if ('castBy' in sh) sh.castBy = 'bg';
@@ -457,14 +528,6 @@ void test('Row 4: compare and restore refuse every new-part difference except an
       s.layouts.portrait!.placements['host-glow-plain'] = structuredClone(s.layouts.portrait!.placements['host-shadow']!);
       s.layouts.landscape.placements['host-glow-plain'] = structuredClone(s.layouts.landscape.placements['host-shadow']!);
       s.variants.find(v => v.id === 'host-1')!.effects = { shadow: 's', glow: 'g' };
-    }],
-    ['overlay added/removed', s => {
-      const g = s.hierarchy.elements.find(e => e.id === 'reels-group')!;
-      if (g.kind === 'group') g.children = g.children.filter(id => id !== 'overlay');
-      s.hierarchy.elements = s.hierarchy.elements.filter(e => e.id !== 'overlay');
-      delete s.layouts.landscape.placements['overlay'];
-      delete s.layouts.portrait!.placements['overlay'];
-      s.variants = s.variants.filter(v => v.id !== 'overlay-1');
     }],
     ['SelectVariant on piece with portrait/look picture', s => {
       const v = structuredClone(s.variants.find(x => x.id === 'bg-land-1')!);
@@ -503,7 +566,8 @@ void test('Row 4: compare and restore refuse every new-part difference except an
   // Verify DB compareRevision and restore refuse a stored non-restorable revision without mutating DB
   const badTarget = structuredClone(restored.scene);
   badTarget.revisionId = 'bad-db-target';
-  badTarget.grid.symbolScale = 0.5;
+  const sh = badTarget.hierarchy.elements.find(e => e.id === 'frame-shadow')!;
+  if ('castBy' in sh) sh.castBy = 'bg';
   db.write(tx => {
     tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)',
       project.sceneId, badTarget.revisionId, JSON.stringify(badTarget));
@@ -578,6 +642,22 @@ void test('Existing scenes without new parts are stored byte-for-byte in the dat
   });
 
   const before = FrozenBuiltScene.parse({ ...layerScene(), projectId, sceneId });
+  function initialReceipt(tx: Transaction, document: BuiltScene, owner: string) {
+    const { projectId, sceneId, revisionId } = document;
+    const approval = { ...legacyApproval, projectId, sceneId };
+    const command = { type: 'InitializeScene', commandId: 'start', approvalId: approval.approvalId,
+      planRevision: approval.planRevision, document };
+    tx.run('INSERT INTO scene_receipts(scene, command, revision, account, request, point) VALUES (?, ?, ?, ?, ?, ?)',
+      sceneId, 'start', revisionId, owner, JSON.stringify({ approval, command, promptId: 'init' }),
+      JSON.stringify({ commandId: 'start', revisionId, actor: 'director', at: 1, kind: 'prompt', promptId: 'init', changes: [] }));
+  }
+  function checkLegacyHistory(db: Db, projectId: string) {
+    db.read(tx => {
+      const projects = new Map(tx.all('SELECT id FROM scene_revisions').map(row => [String(row.id), projectId]));
+      validateHistory(tx, projects);
+      assert.equal(tx.get("SELECT 1 FROM scene_receipts WHERE inverse ->> '$.expected.type' = 'SceneParts'"), undefined);
+    });
+  }
   const store = artworkStore(db, join(dir, 'art'));
   const seen = new Set<string>();
   const altBg = { ...before.variants.find(v => v.id === 'scenery-1')!, id: 'scenery-2' };
@@ -612,6 +692,7 @@ void test('Existing scenes without new parts are stored byte-for-byte in the dat
 
   db.write((tx: Transaction) => {
     tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)', sceneId, before.revisionId, JSON.stringify(before));
+    initialReceipt(tx, before, ownerId);
   });
   const scope = { ownerId, projectId };
   let headRev = before.revisionId;
@@ -776,6 +857,7 @@ void test('Existing scenes without new parts are stored byte-for-byte in the dat
   }
   masklessDb.write((tx: Transaction) => {
     tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)', mlProj.sceneId, mlBase.revisionId, JSON.stringify(mlBase));
+    initialReceipt(tx, mlBase, mlOwner);
   });
   const mlScope = { ownerId: mlOwner, projectId: mlProj.projectId };
   let mlHead = mlBase.revisionId;
@@ -796,4 +878,117 @@ void test('Existing scenes without new parts are stored byte-for-byte in the dat
   };
   runMlEdit('SelectVariant', 'prop', { type: 'SelectVariant', variantId: 'prop-2' });
   runMlEdit('AdjustEffect', 'prop-sh', { type: 'AdjustEffect', opacity: 0.6, tint: '#203040' });
+  checkLegacyHistory(db, projectId);
+  checkLegacyHistory(masklessDb, mlProj.projectId);
+});
+
+void test('restore refuses orphan portrait pictures and removes them before dropping the layout', () => {
+  const scene = wholeGameFixture();
+  const target = structuredClone(scene);
+  delete target.layouts.portrait;
+  assert.equal(restorable(scene, target, sameJson), null);
+  assert.throws(() => restoreScene(scene, target, sameJson, 'restore', randomUUID), SceneConflict);
+  for (const look of target.looks ?? []) delete look.portraitPictures;
+  const restored = restoreScene(scene, target, sameJson, 'restore', randomUUID);
+  assert.deepEqual(restored.scene, { ...target, revisionId: restored.scene.revisionId });
+  assert.ok(restored.changes.findIndex(c => c.edit.type === 'RemoveLook')
+    < restored.changes.findIndex(c => c.edit.type === 'RemovePortraitLayout'));
+});
+
+void test('scene light survives move, restore, prop removal and undo, backup and recovery', async t => {
+  const { db, dir, scope, initial } = await seedWholeGameDb(t, withDaylight(syntheticScene(), 1, true));
+  const run = (commandId: string, expectedRevision: string, target: string, edit: Edit, wholeGame = true) =>
+    db.write(tx => editScene(tx, scope, { commandId, expectedRevision, target, edit }, { actor: 'artist' }, { wholeGame }));
+  assert.throws(() => run('reorder-off', initial.revisionId, 'piece-3-art', {
+    type: 'ReorderElement', siblings: ['lamp', 'piece-3-art'],
+  }, false), /wholeGame.*light/);
+  const move: Edit = { type: 'MoveElement', position: { x: 11, y: 18 } };
+  assert.throws(() => run('off', initial.revisionId, 'lamp', move, false), /wholeGame.*light/);
+  assert.throws(() => run('sun-off', initial.revisionId, 'sun', move, false), /wholeGame.*light/);
+  assert.throws(() => run('carrier-off', initial.revisionId, 'piece-3', move, false), /wholeGame.*light/);
+  const layout = { ...initial.layouts.portrait!, ground: { top: 0, depth: 0.5 } };
+  assert.throws(() => run('new-ground', initial.revisionId, 'plate', { type: 'SetPortraitLayout', layout }), /ground/);
+  assert.throws(() => run('sun-color', initial.revisionId, 'sun', { type: 'AdjustEffect', tint: '#ff0000' }), /sun.*color/i);
+  assert.throws(() => run('sun-strength-off', initial.revisionId, 'sun', { type: 'AdjustEffect', opacity: 0.25 }, false), /wholeGame.*light/);
+  const moved = run('move-light', initial.revisionId, 'lamp', move).scene;
+  const dimmed = run('dim-sun', moved.revisionId, 'sun', { type: 'AdjustEffect', opacity: 0.25 }).scene;
+  assert.equal(dimmed.layouts.landscape.placements.sun!.opacity, 0.25);
+  const portrait = run('dim-upright-sun', dimmed.revisionId, 'sun', { type: 'AdjustEffect', opacity: 0.25, layout: 'portrait' }).scene;
+  const comparison = db.read(tx => compareRevision(tx, scope, dimmed.revisionId, { wholeGame: true }));
+  assert.deepEqual(comparison.changes?.map(({ target, edit }) => ({ target, edit })), [
+    { target: 'sun', edit: { type: 'AdjustEffect', opacity: 1, layout: 'portrait' } },
+  ]);
+  const original = db.write(tx => restore(tx, scope, {
+    commandId: 'restore-light', expectedRevision: portrait.revisionId, revisionId: initial.revisionId,
+  }, { wholeGame: true })).scene;
+  assert.deepEqual(original, { ...initial, revisionId: original.revisionId });
+
+  const removed = run('remove-carrier', original.revisionId, 'piece-3', { type: 'SetProp', nodes: null });
+  assert.ok(!removed.scene.hierarchy.elements.some(isLamp));
+  assert.deepEqual(removed.scene.hierarchy.elements.find(isSun), initial.hierarchy.elements.find(isSun));
+  assert.deepEqual(removed.scene.looks!.map(look => look.sun), initial.looks!.map(look => look.sun));
+  assert.equal(removed.scene.looks![0]!.light, undefined);
+  assert.ok(removed.inverse);
+  const restored = db.write(tx => editScene(tx, scope, {
+    ...removed.inverse!, commandId: 'undo-remove-carrier', expectedRevision: removed.scene.revisionId,
+  }, { actor: 'artist' }, { wholeGame: true })).scene;
+  assert.deepEqual(restored.looks, initial.looks);
+  assert.deepEqual(restored.hierarchy.elements.find(isLamp), initial.hierarchy.elements.find(isLamp));
+  assert.deepEqual(restored.layouts.landscape.placements.lamp, initial.layouts.landscape.placements.lamp);
+  const remote = memoryStore();
+  const point = await backupPoint(dir, remote);
+  const recovered = mkdtempSync(join(tmpdir(), 'light-recovered-'));
+  t.after(() => rmSync(recovered, { recursive: true, force: true }));
+  await restorePoint(point, recovered, remote);
+  const recoveredDb = openDatabase(join(recovered, 'scenaria.sqlite'));
+  try {
+    assert.deepEqual(recoveredDb.read(tx => openScene(tx, scope)).scene, restored);
+  } finally {
+    recoveredDb.close();
+  }
+});
+
+void test('restores of changed light fields are refused by name with wholeGame on and off', async t => {
+  const { db, scope, project, initial } = await seedWholeGameDb(t, withDaylight(syntheticScene(), 1, true));
+  const cases: { field: string; change: (scene: BuiltScene) => void }[] = [
+    { field: 'reach', change: s => { s.hierarchy.elements.find(isLamp)!.reach++; } },
+    { field: 'height', change: s => { s.hierarchy.elements.find(isLamp)!.height++; } },
+    { field: 'lit', change: s => {
+      const prop = s.hierarchy.elements.find(e => e.kind === 'prop' && e.lit)!;
+      if (prop.kind === 'prop') delete prop.lit;
+    } },
+    { field: 'ground', change: s => { s.layouts.landscape.ground!.top++; } },
+    { field: 'ground', change: s => { s.layouts.portrait!.ground!.depth = 0.6; } },
+    { field: 'light in look', change: s => { s.looks![0]!.light = { strength: 0 }; } },
+    { field: 'direction or rise on sun', change: s => { s.hierarchy.elements.find(isSun)!.sun.direction++; } },
+    { field: 'direction or rise on sun', change: s => { s.hierarchy.elements.find(isSun)!.sun.rise++; } },
+    { field: 'sun in look', change: s => { s.looks![0]!.sun = { strength: 0 }; } },
+    { field: 'lit setting on gate', change: s => {
+      const frame = s.hierarchy.elements.find(e => e.kind === 'frame')!;
+      frame.lit!.feet['gate-1']!.y--;
+    } },
+  ];
+  db.write(tx => {
+    for (const [i, { change }] of cases.entries()) {
+      const doc = structuredClone(initial);
+      doc.revisionId = 'changed-' + i;
+      change(doc);
+      tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)',
+        project.sceneId, doc.revisionId, JSON.stringify(BuiltScene.parse(doc)));
+    }
+    tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)',
+      project.sceneId, 'head', JSON.stringify({ ...initial, revisionId: 'head' }));
+  });
+  const before = dbState(db, project.projectId, project.sceneId);
+  for (const [i, { field }] of cases.entries()) {
+    for (const wholeGame of [true, false]) {
+      assert.throws(() => db.write(tx => restore(tx, scope, {
+        commandId: 'restore-' + i, expectedRevision: 'head', revisionId: 'changed-' + i,
+      }, { wholeGame })), new RegExp(field));
+      assertUnchanged(db, project.projectId, project.sceneId, before, field);
+    }
+  }
+  assert.throws(() => db.write(tx => restore(tx, scope, {
+    commandId: 'restore-matching-off', expectedRevision: 'head', revisionId: initial.revisionId,
+  })), /wholeGame is disabled/);
 });

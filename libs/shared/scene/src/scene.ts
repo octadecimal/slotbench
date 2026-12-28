@@ -131,20 +131,28 @@ const binding = {
   variantId: Id,
   pivots: z.record(Id, Point).optional(),
 };
+const amount = z.number().min(0).max(1);
 
 const todayElements = z.discriminatedUnion("kind", [
   group.extend(instance),
   reels.extend(instance),
   z.strictObject({
     ...instance,
-    kind: z.enum(["background", "frame", "foreground", "panel", "overlay"]),
+    kind: z.enum(["background", "foreground", "panel", "overlay"]),
     ...binding,
+  }),
+  z.strictObject({
+    ...instance,
+    kind: z.literal("frame"),
+    ...binding,
+    lit: z.strictObject({ amount, feet: z.record(Id, Point) }).optional(),
   }),
   z.strictObject({
     ...instance,
     kind: z.literal("prop"),
     ...binding,
     children,
+    lit: z.strictObject({ amount }).optional(),
   }),
   z.strictObject({ ...instance, kind: z.literal("artwork") }),
   z.strictObject({
@@ -162,8 +170,33 @@ const ownPictureEffect = z.strictObject({
   castBy: Id.optional(),
 });
 
-export const Element = z.union([todayElements, ownPictureEffect]);
+const light = z.strictObject({
+  ...instance,
+  kind: z.literal("light"),
+  tint: Color,
+  reach: z.number().positive(),
+  height: z.number().positive(),
+});
+
+const sun = z.strictObject({
+  ...instance,
+  kind: z.literal("light"),
+  sun: z.strictObject({
+    direction: z.number().min(0).lt(360),
+    rise: z.number().min(15).max(80),
+  }),
+});
+
+export const Element = z.union([todayElements, ownPictureEffect, light, sun]);
 export type Element = z.infer<typeof Element>;
+
+export function isLamp(element: Element): element is z.infer<typeof light> {
+  return element.kind === "light" && "reach" in element;
+}
+
+export function isSun(element: Element): element is z.infer<typeof sun> {
+  return element.kind === "light" && "sun" in element;
+}
 
 export const Hierarchy = z
   .strictObject({ roots: children, elements: z.array(Element) })
@@ -194,7 +227,7 @@ export const Hierarchy = z
         } else if (child.kind === "glow") {
           glows++;
           if (!("variantId" in child)) plainGlows++;
-        } else {
+        } else if (child.kind !== "light") {
           return false;
         }
       }
@@ -214,6 +247,39 @@ export const Hierarchy = z
     for (const e of elements) {
       if (e.kind === "prop") {
         for (const childId of e.children) propChildren.add(childId);
+      }
+    }
+    const lamps = elements.filter(isLamp);
+    const suns = elements.filter(isSun);
+    for (const [kind, lights] of [
+      ["lamp", lamps],
+      ["sun", suns],
+    ] as const) {
+      if (lights.length > 1) {
+        ctx.addIssue({
+          code: "custom",
+          message: `Expected one ${kind} at most: ${lights.map((l) => l.id).join(", ")}`,
+        });
+      }
+    }
+    for (const sun of suns) {
+      if (propChildren.has(sun.id)) {
+        ctx.addIssue({
+          code: "custom",
+          message: `Sun ${sun.id} cannot belong to a prop`,
+        });
+      }
+    }
+    for (const e of elements) {
+      if (
+        e.kind === "prop" &&
+        e.lit &&
+        lamps.some((l) => e.children.includes(l.id))
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          message: `Lit prop ${e.id} cannot carry a light`,
+        });
       }
     }
     const castableKinds = new Set([
@@ -256,15 +322,33 @@ const layoutBase = z.strictObject({
 const safeAreaFits = (layout: z.infer<typeof layoutBase>) =>
   contains(layout.size, layout.safeArea);
 
-export const Layout = layoutBase.refine(
-  safeAreaFits,
-  "Safe area exceeds layout",
-);
+const ground = z
+  .strictObject({
+    top: z.number().min(0),
+    depth: z.number().min(0.1).max(1),
+  })
+  .optional();
+const groundFits = (layout: {
+  size: Dimensions;
+  ground?: z.infer<typeof ground>;
+}) => layout.ground === undefined || layout.ground.top <= layout.size.height;
+
+export const Layout = layoutBase
+  .extend({ ground })
+  .refine(safeAreaFits, "Safe area exceeds layout")
+  .refine(groundFits, {
+    path: ["ground", "top"],
+    message: "Ground top exceeds layout height",
+  });
 export type Layout = z.infer<typeof Layout>;
 
 export const PortraitLayout = layoutBase
-  .extend({ pictures: Pictures.optional() })
-  .refine(safeAreaFits, "Safe area exceeds layout");
+  .extend({ pictures: Pictures.optional(), ground })
+  .refine(safeAreaFits, "Safe area exceeds layout")
+  .refine(groundFits, {
+    path: ["ground", "top"],
+    message: "Ground top exceeds layout height",
+  });
 export type PortraitLayout = z.infer<typeof PortraitLayout>;
 
 export const SceneSymbol = z.strictObject({
@@ -293,6 +377,17 @@ export const Look = z.strictObject({
       }),
     )
     .optional(),
+  light: z
+    .strictObject({
+      strength: z.number().min(0).max(1).optional(),
+      tint: Color.optional(),
+    })
+    .refine(
+      (l) => l.strength !== undefined || l.tint !== undefined,
+      "Expected light strength or tint",
+    )
+    .optional(),
+  sun: z.strictObject({ strength: amount }).optional(),
 });
 export type Look = z.infer<typeof Look>;
 
@@ -424,6 +519,23 @@ export const BuiltScene = SceneIdentity.extend({
       const fail = (message: string) =>
         ctx.addIssue({ code: "custom", message });
 
+      for (const frame of hierarchy.elements) {
+        if (frame.kind !== "frame" || !frame.lit) continue;
+        for (const [id, foot] of Object.entries(frame.lit.feet)) {
+          const variant = byId.get(id);
+          if (
+            variant?.assetId !== frame.assetId ||
+            foot.x < 0 ||
+            foot.y < 0 ||
+            foot.x > variant.crop.output.width ||
+            foot.y > variant.crop.output.height
+          ) {
+            fail(
+              `Frame ${frame.id} foot is outside picture ${id} or belongs to another asset`,
+            );
+          }
+        }
+      }
       const symbolsById = new Map<string, SceneSymbol>();
       if (symbols !== undefined) {
         for (const sym of symbols) {
@@ -479,6 +591,12 @@ export const BuiltScene = SceneIdentity.extend({
             continue;
           }
           lookIds.add(look.id);
+          if (look.light && !hierarchy.elements.some(isLamp)) {
+            fail(`Look ${look.id} needs a scene light (lamp)`);
+          }
+          if (look.sun && !hierarchy.elements.some(isSun)) {
+            fail(`Look ${look.id} needs a sun`);
+          }
           checkPictures(look.pictures, `Look ${look.id} picture`);
           checkPictures(
             look.portraitPictures,

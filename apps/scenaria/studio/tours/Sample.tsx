@@ -22,7 +22,7 @@ export function SampleJobs({ snapshot: { jobs }, client, production }: {
 export function SampleScene({ sample, status }: { sample: Sample; status: ReactNode }) {
   const snapshot = useSyncExternalStore(sample.subscribe, sample.snapshot);
   const { client, project } = sample;
-  const info = <div className="project-info">
+  const info = () => <div className="project-info">
     <strong>{project.name}</strong>
     <SampleJobs snapshot={snapshot} client={client} production />
   </div>;

@@ -98,7 +98,7 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
     UNION ALL SELECT id FROM worker_jobs WHERE job ->> '$.payload.kind' IN ('retryElement','splitAgain','repairSplit','step')
   `).map(row => String(row.job)));
   const latest = new Map<string, string>();
-  const stepPicks = new Map<string, PickChoice | null>();
+  const stepPicks = new Map<string, { requestId: string; choice: PickChoice } | null>();
   const publishedPicks = new Map<string, PickChoice>();
   const chatPicks = new Map<string, PickChoice>();
   const publishedPickOrder = new Map<string, { requestId: string; choice: PickChoice }[]>();
@@ -147,10 +147,20 @@ export function validateJournal(tx: Snapshot, projects: Index, revisions: Index)
             if (publishedPicks.has(pickKey)) {
               throw new RecoveryError('Duplicate pick request ID');
             }
-            if (!isDeepStrictEqual(event.result.pick.replaces, stepPicks.get(event.jobId) ?? null)) {
+            const priorPick = stepPicks.get(event.jobId) ?? null;
+            if (!isDeepStrictEqual(event.result.pick.replaces, priorPick?.choice ?? null)) {
               throw new RecoveryError('Pick replacement does not match prior pick');
             }
-            stepPicks.set(event.jobId, event.result.pick.choice);
+            if (event.result.pick.replaces === null) {
+              if (event.result.pick.replacesRequestId !== undefined) {
+                throw new RecoveryError('Initial pick must not set replacesRequestId');
+              }
+            } else if (event.result.pick.replacesRequestId !== undefined) {
+              if (!priorPick || event.result.pick.replacesRequestId !== priorPick.requestId) {
+                throw new RecoveryError('Pick replacement request ID does not match prior pick');
+              }
+            }
+            stepPicks.set(event.jobId, { requestId: event.result.pick.requestId, choice: event.result.pick.choice });
             publishedPicks.set(pickKey, event.result.pick.choice);
             const list = publishedPickOrder.get(event.jobId) ?? [];
             list.push({ requestId: event.result.pick.requestId, choice: event.result.pick.choice });

@@ -41,7 +41,7 @@ export async function renderBuild(store: Pick<Store, 'read'>, scene: BuiltScene,
       images.set(clip.imageId, (await readImage(store, scene.projectId, clip.imageId)).rgba);
     }
     // Built-in shapes are generated; stored symbols, symbol shadows, and all other elements are read from the store.
-    if ((kind !== 'reels' || stored) && !images.has(imageId)) {
+    if (kind !== 'lightEffect' && (kind !== 'reels' || stored) && !images.has(imageId)) {
       images.set(imageId, (await readImage(store, scene.projectId, imageId)).rgba);
     }
   }

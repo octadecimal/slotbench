@@ -1,5 +1,6 @@
 import { Brand } from '../BrandMark.tsx';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { shownSplit } from '../../../../libs/scenaria/scene/index.ts';
 import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import { Workbench, WorkbenchIcon, WorkbenchSection, type PaneDestination } from '../Workbench.tsx';
 import '../workspace.css';
@@ -43,7 +44,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   const { scene, conflict, error, dirty, offline, owner } = controller;
   const elements = scene.hierarchy.elements;
   const element = elements.find(e => e.id === selected);
-  const reels = scene.grid.maskId && elements.find(e => e.kind === 'reels');
+  const reels = shownSplit(scene, {}) && elements.find(e => e.kind === 'reels');
   const mask = reels && scene.grid.maskId ? artwork(scene).get(scene.grid.maskId) : undefined;
   const gridKey = mask ? JSON.stringify(scene.grid) : '';
   const { size } = scene.layouts.landscape;

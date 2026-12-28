@@ -29,6 +29,8 @@ a { color: inherit; text-decoration: none; }
 .brand img { width: 34px; height: 34px; }
 .brand svg { height: 19px; width: auto; }
 .link { margin-left: auto; color: var(--soft); font-size: 15px; }
+.link + .link { margin-left: 8px; }
+.link[aria-current] { color: var(--cream); }
 .link:hover, .signin summary:hover, .signin[open] summary { color: var(--cream); }
 .acts { display: flex; align-items: center; gap: 12px; }
 .btn { display: inline-flex; align-items: center; justify-content: center; height: 40px; padding: 0 18px; border-radius: 999px; background: var(--cream); color: var(--ink-text); font-weight: 600; font-size: 15px; white-space: nowrap; }
@@ -251,6 +253,19 @@ footer { padding: 24px 0 28px; font-size: 14.5px; color: var(--faint); border-to
 footer .wrap { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: center; justify-content: space-between; }
 footer .links { display: flex; gap: 8px 22px; flex-wrap: wrap; }
 footer a:hover { color: var(--cream); }
+@media (max-width: 699.98px) {
+  footer .copyright { flex-basis: 100%; text-align: center; }
+}
+@media (max-width: 539.98px) {
+  html:not([data-product]) footer .links {
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    width: 100%;
+    gap: clamp(2px, .75vw, 6px);
+    font-size: clamp(10.5px, calc(1.818vw + 4.682px), 14.5px);
+    white-space: nowrap;
+  }
+}
 
 /* ==== Moving between pages ====
    Browsers without this simply load the next page. main.js puts the kind of move on

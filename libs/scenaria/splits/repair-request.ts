@@ -22,18 +22,26 @@ export const nothingHidden = 'Nothing hidden is marked. Mark a part of the layer
 type Scope = { ownerId: string; projectId: string };
 
 const splitNotKept = 'This scene has parts made for the layers on screen, so its layers can’t be corrected.';
+function refuseLight(scene: BuiltScene) {
+  const lights = scene.hierarchy.elements.filter(e => e.kind === 'light');
+  if (lights.length) throw new RepairRefused(`This scene has a light (${lights.map(e => e.id).join(', ')}), so its split can’t be corrected.`);
+}
+
 const notASplit = 'This scene wasn’t made by splitting its concept.';
 
 function hasUnkeptSplitParts(scene: BuiltScene): boolean {
-  return scene.layouts.portrait !== undefined
+  return scene.layouts.landscape.ground !== undefined
+    || scene.layouts.portrait !== undefined
     || Boolean(scene.looks?.length)
     || scene.hierarchy.elements.some(e =>
-      e.kind === 'overlay' || ((e.kind === 'shadow' || e.kind === 'glow') && 'variantId' in e));
+      e.kind === 'overlay' || (e.kind === 'frame' && e.lit)
+      || ((e.kind === 'shadow' || e.kind === 'glow') && 'variantId' in e));
 }
 
 /** The split that a revision belongs to, the layers it shows, and its scene. */
 export function markedLayers(tx: Snapshot, scope: Scope, { revisionId, layer }: Pick<RepairSplit, 'revisionId' | 'layer'>) {
   const scene = openRevision(tx, scope, revisionId);
+  refuseLight(scene);
   const found = shownSplit(scene, {}) && shownLayers(scene.grid.maskId, savedSplits(tx, scope.projectId), savedRepairs(tx, scope.projectId));
   if (!found) {
     throw new RepairRefused(scene.grid.maskId && hasUnkeptSplitParts(scene) ? splitNotKept : notASplit);
@@ -47,6 +55,7 @@ function openLayers(tx: Snapshot, scope: Scope, asked: Pick<RepairSplit, 'revisi
   const { scene } = openScene(tx, scope);
   if (scene.state !== 'built') throw new RevisionMissing();
   if (scene.grid.maskId !== openRevision(tx, scope, asked.revisionId).grid.maskId) throw new RevisionConflict(scene);
+  refuseLight(scene);
   if (!shownSplit(scene, {})) {
     throw new RepairRefused(scene.grid.maskId && hasUnkeptSplitParts(scene) ? splitNotKept : notASplit);
   }
