@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
+import pocketTable from "mechanaria-pocket-lines/scene/scene.json" with { type: "json" };
 import { colorsAt, compare } from "./pictures.ts";
 
 const reference = readFileSync(
@@ -11,8 +12,30 @@ const opening = { x: 400, y: 130, width: 800, height: 480 };
 test("the scene without its game looks as Scenaria draws it", async ({
   page,
 }) => {
+  const changed = structuredClone(pocketTable);
+  changed.layouts.landscape.placements.table.visible = false;
+  let gameSceneLoads = 0;
+  await page.route("**/pocket-lines/scene/scene.json*", async (route) => {
+    gameSceneLoads += 1;
+    await route.fulfill({
+      contentType: "text/javascript",
+      body: `export default ${JSON.stringify(changed)};`,
+    });
+  });
+  await page.goto("/");
+  await expect(page.getByRole("progressbar")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(gameSceneLoads).toBe(1);
+  const gamePixel = await colorsAt(page, [[20, 20]]);
+
+  await page.route(
+    (url) => url.pathname.startsWith("/images/"),
+    (route) => route.abort(),
+  );
   await page.goto("/e2e/pages/scene.html");
   await expect(page.getByRole("progressbar")).toHaveCount(0);
+  expect(gameSceneLoads).toBe(1);
+  expect(await colorsAt(page, [[20, 20]])).not.toEqual(gamePixel);
   const difference = await compare(
     page,
     await page.screenshot(),

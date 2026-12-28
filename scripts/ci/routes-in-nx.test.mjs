@@ -498,6 +498,9 @@ const cases = {
   "a push of Scenaria's theme colors": {
     event: 'push', changes: { 'libs/scenaria/ui/scenaria.css': edit }, version: 'uncounted', runs: scenaria, ships: true,
   },
+  'a push of the Pocket Lines scene': {
+    event: 'push', changes: { 'libs/mechanaria/games/pocket-lines/scene/scene.json': edit }, runs: mechanaria, ships: false,
+  },
   "a push of Scenaria's packages": {
     event: 'push', changes: { 'pnpm-lock.yaml': updatePackage('fastify') }, version: 'uncounted',
     runs: everything.filter((job) => job !== 'release'), ships: false,

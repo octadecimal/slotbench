@@ -1,9 +1,12 @@
 # The Pocket Lines scene
 
-The demo's scene (`pocket-table.json`) and its reference picture (`reference.png`) live in [`libs/shared/scene/fixtures`](../../../../shared/scene/fixtures), shared by Scenaria and Mechanaria. Both products draw the scene in CI and compare it with `reference.png` outside the reel area.
+The client and studio open this game's `scene.json` and use the pictures in its asset manifest. Every picture named by the scene must be in that manifest.
+
+Scenaria and Mechanaria compare the independent [shared fixture](../../../../shared/scene/fixtures) with `reference.png` outside the reel area. That comparison uses the fixture's scene and pictures.
 
 | File                      | Holds                                                                      |
 | ------------------------- | -------------------------------------------------------------------------- |
+| `scene.json`              | The scene that Pocket Lines plays                                          |
 | `art/*.svg`               | The source of each image                                                   |
 | `../assets/images/*.png`  | The images, drawn from the SVG files at their own size                     |
 | `../assets/manifest.json` | Which file holds each image and sound. The client loads only what it lists |
