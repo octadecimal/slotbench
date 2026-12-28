@@ -62,11 +62,14 @@ function asBuffer(bytes: Uint8Array): Buffer {
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
+export type CaptureOperation = (input: OperationInput, pictures: readonly Buffer[],
+  upload: Uint8Array | undefined) => Promise<void>;
+
 /** Worker configuration only. Never accept a service address from an operation. */
 export function createComfyProvider(endpoint: string, {
-  timeoutMs, resolve, localRedesign = false, localConceptLayers = false,
+  timeoutMs, resolve, localRedesign = false, localConceptLayers = false, capture,
 }: { timeoutMs?: number; resolve?: LayerResolver; localRedesign?: boolean | 'control';
-  localConceptLayers?: boolean } = {}) {
+  localConceptLayers?: boolean; capture?: CaptureOperation } = {}) {
   const host = createImageHost(endpoint, timeoutMs !== undefined ? { timeoutMs } : {});
 
   /** A workflow without its grant is treated as one that doesn't exist. */
@@ -153,6 +156,7 @@ export function createComfyProvider(endpoint: string, {
       upload,
       report,
     );
+    if (capture) await capture(OperationInput.parse(raw), [png], upload?.bytes);
     const result = OperationResult.parse({ requestId, provider, model, workflow, dimensions, rgba, png, provenance });
     return { result, provenance, png };
   }
@@ -180,6 +184,7 @@ export function createComfyProvider(endpoint: string, {
       signal,
       job.upload,
     );
+    if (capture) await capture(OperationInput.parse(raw), [png], job.upload?.bytes);
     try {
       const layer = await job.finish(rgba);
       signal.throwIfAborted();
@@ -235,6 +240,7 @@ export function createComfyProvider(endpoint: string, {
       stage.pictures,
       stage.timeoutMs,
     );
+    if (capture) await capture(input, [first.png, ...remaining.map(picture => picture.png)], bytes);
     return OperationResult.parse({ requestId, workflow, provider: 'comfyui', model: stage.model, dimensions, rgba: first.rgba,
       layer: { operation, original: first.png, seed, settings: stage.settings, processing: workflow.id + '-' + workflow.version,
         ...(remaining.length && { additionalPictures: remaining }) } });

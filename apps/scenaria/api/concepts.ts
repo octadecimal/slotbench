@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Controller, Get, NotFoundExcept
 import type { FastifyRequest } from 'fastify';
 import { artworkStore, DamagedFile, UnknownFile } from '../../../libs/scenaria/artwork/index.ts';
 import { concepts, confirm, editPlan, newProjectFromConcept, NoFrameRailSpace, saveDraft, SplitRefused, startConcept } from '../../../libs/scenaria/concepts/index.ts';
-import { ConceptDraft, ConceptProject, ConfirmPlan, EditPlan, Id, SubmitJob } from '../../../libs/scenaria/contracts/index.ts';
+import { ConceptDraft, ConceptProject, ConfirmPlan, EditPlan, Id, SubmitJob, type Workflow } from '../../../libs/scenaria/contracts/index.ts';
 import { MissingReference } from '../../../libs/scenaria/jobs/index.ts';
 import type { openDatabase, Snapshot, Transaction } from '../../../libs/scenaria/persistence/src/index.ts';
 import { ownedProject, RequestConflict, type Project } from '../../../libs/scenaria/projects/index.ts';
@@ -15,7 +15,7 @@ export function conceptController(
   db: ReturnType<typeof openDatabase>, buildEnabled: boolean,
   requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string; username: string }, checkModels?: CheckModels,
   splits = !!checkModels, canSplit: (username: string) => boolean = () => splits,
-  artworkRoot?: string, guidedConcepts = false,
+  artworkRoot?: string, guidedConcepts = false, localConceptWorkflow?: (requestId: string) => Workflow | undefined,
 ) {
   const store = artworkRoot ? artworkStore(db, artworkRoot) : undefined;
   const inflight = new Map<string, {
@@ -40,7 +40,8 @@ export function conceptController(
     create(@Req() req: FastifyRequest) {
       db.read(tx => requireAccount(tx, req));
       const input = parse(SubmitJob, req.body);
-      return command(() => db.write(tx => startConcept(tx, requireAccount(tx, req).id, input, guidedConcepts)));
+      return command(() => db.write(tx => startConcept(tx, requireAccount(tx, req).id, input, guidedConcepts,
+        localConceptWorkflow?.(input.requestId))));
     }
 
     @Get('projects/:project/concepts')
