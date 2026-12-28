@@ -238,9 +238,11 @@ on the hosted app, the separately installed worker, and every local app and
 worker that reads it. This is also the rollback floor for backups containing
 lighting edits or those scene records. The lighting editor is enabled in the
 isolated demonstration only. The hosted and regular local app keep lighting
-writes disabled pending the reader rollout. Use the measurement page before clearing the phone check in
-Slice 6a. From the repository root, run
-the following and open <http://127.0.0.1:4320/>. The server uses synthetic pictures.
+writes disabled pending the reader rollout. The check on a physical phone belongs
+to Slice 10 of the
+[shared scene format](../../../docs/plans/shared-scene-format.md#slice-10-mechanaria-shows-the-light),
+before a player sees a light. Use the measurement page for it. From the repository
+root, run the following and open <http://127.0.0.1:4320/>. The server uses synthetic pictures.
 
 ```sh
 corepack pnpm --filter scenaria exec vite build tools/scene-light --outDir ../../dist/scene-light
