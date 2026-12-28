@@ -2,7 +2,6 @@ import { expect, test, type Page } from "@playwright/test";
 import { engineFields } from "mechanaria-engine-core/engine";
 import type {} from "./pages/round-turn.ts";
 import { compare } from "./pictures.ts";
-import { givePocketLinesPortrait } from "./portrait.test-support.ts";
 import { createServer } from "./server.ts";
 import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
 import { holdTime } from "./time.ts";
@@ -15,7 +14,6 @@ const picture = (page: Page, path?: string) =>
 
 async function open(page: Page, size = wide) {
   await page.setViewportSize(size);
-  await givePocketLinesPortrait(page);
   await listenToSpeakers(page);
   await page.route(
     (url) => url.pathname === "/src/index.ts",
@@ -70,10 +68,10 @@ test("turning at each part of a recorded win leaves the round, model, journal an
       const turn = async (size: typeof wide) => {
         if (turns) {
           await page.setViewportSize(size);
-          // The spin button is at 1250 in one layout and at 230 in the other.
+          // The spin button is at 1250 in landscape and at 540 in portrait.
           await expect
             .poll(async () => (await fromButton()) - atRest)
-            .toBe(size === tall ? 1020 : 0);
+            .toBe(size === tall ? 630 : 0);
         }
         await picture(page);
       };
@@ -196,7 +194,7 @@ test("the game at rest matches each opening, and a held press checks its release
     }
 
     expect(await read(page, "chosen.bet")).toBe("100");
-    await page.mouse.move(287.5, 192.5);
+    await page.mouse.move(304.3, 299.1);
     await page.mouse.down();
     await page.setViewportSize(wide);
     await picture(page);
@@ -208,9 +206,9 @@ test("the game at rest matches each opening, and a held press checks its release
     await picture(page);
     await page.mouse.click(197.75, 192.5);
     expect(await read(page, "chosen.bet")).toBe("200");
-    await page.mouse.click(287.5, 192.5);
+    await page.mouse.click(304.3, 299.1);
     await expect.poll(() => read(page, "chosen.bet")).toBe("500");
-    await page.mouse.move(287.5, 192.5);
+    await page.mouse.move(304.3, 299.1);
     await page.mouse.down();
     await page.setViewportSize(wide);
     await picture(page);

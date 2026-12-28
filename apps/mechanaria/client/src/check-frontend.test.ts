@@ -19,7 +19,7 @@ it("refuses the game with other math, another scene or an event without an answe
     "math/identity",
   ]);
   expect(
-    errorsOf({ scenes: { "pocket-table": { revision: "2", plays: [] } } }),
+    errorsOf({ scenes: { "pocket-table": { revision: "3", plays: [] } } }),
   ).toEqual(["scenes/pocket-table/revision"]);
   const { drawn, ...others } = game.frontend.orchestrations;
   expect(drawn).toBeDefined();
