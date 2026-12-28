@@ -37,7 +37,7 @@ You write your idea in a sentence and choose the grid. An agent turns it into a 
 | 6 Reel windows and overlay | Slices 9 and 22. The check in motion is Mechanaria's, in [Slice 6 of the format plan](shared-scene-format.md#slice-6-symbol-pictures-on-moving-reels) |
 | 7 Wins | Slice 28 makes the pictures. Showing them needs a later Mechanaria plan |
 | 8 Bonus look | Slice 26 |
-| 9 Motion | [Animatica](animatica-studio.md), which you resumed on Dec 28 |
+| 9 Motion | [Animatica](animatica-studio.md) |
 | 10 It plays in Mechanaria | Slices 5 to 8 of the [format plan](shared-scene-format.md#slices), tried with a new game in Slice 31 |
 | 11 Right to ship | Slice 11 lists what each picture came from. Slices 3, 3a and 12, which look for models that may be sold with, are parked |
 
