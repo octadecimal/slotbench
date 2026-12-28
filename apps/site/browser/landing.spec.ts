@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
-import type { Locator, Page } from "@playwright/test";
+import type { Locator } from "@playwright/test";
 import { localD1 } from "../scripts/local-database.ts";
+import { paths, watch } from "./support.ts";
 
-const paths = ["/", "/emotiona", "/scenaria", "/animatica", "/mechanaria"];
 const SUCCESS = "Thanks. You’re on the list.";
 const INVALID = "Enter a valid email address.";
 const RETRY = "That didn’t go through. Please try again.";
@@ -10,23 +10,6 @@ const RETRY = "That didn’t go through. Please try again.";
 function storedEmails(): string[] {
   const output = localD1(["raw"], ["--sql", "SELECT email FROM signups ORDER BY email"]);
   return [...output.matchAll(/[^"\s]+@[^"\s]+/g)].map(([email]) => email);
-}
-
-/** Collects everything that should never happen on this page. */
-function watch(page: Page, baseURL: string) {
-  const problems: string[] = [];
-  page.on("console", (message) => {
-    if (message.type() === "error") problems.push(`console: ${message.text()}`);
-  });
-  page.on("pageerror", (error) => problems.push(`error: ${error.message}`));
-  page.on("requestfailed", (request) => problems.push(`failed: ${request.url()}`));
-  page.on("response", (response) => {
-    if (response.status() >= 400) problems.push(`${response.status()}: ${response.url()}`);
-  });
-  page.on("request", (request) => {
-    if (new URL(request.url()).origin !== baseURL) problems.push(`third party: ${request.url()}`);
-  });
-  return problems;
 }
 
 const centre = async (locator: Locator) => {
@@ -215,7 +198,7 @@ test("old anchors, metadata, product statuses and link targets", async ({ page }
     await expect(page.locator('meta[name="robots"]')).toHaveCount(0);
     const links = await page.locator("a").evaluateAll((anchors) => anchors.map((a) => a.getAttribute("href")));
     for (const link of links) {
-      expect([...paths, ...external, "#suite", "#access"]).toContain(link);
+      expect([...paths, ...external, "/blog", "#suite", "#access"]).toContain(link);
     }
     await page.locator(".signin summary").click();
     await expect(page.locator(".signin a")).toHaveCount(2);

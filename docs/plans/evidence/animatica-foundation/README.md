@@ -18,6 +18,12 @@ A feasibility trial on Dec 26, 2026. The [foundation plan](../../animatica-found
 | [sheen.webp](sheen.webp) | A sheen drawn live over a picture |
 | [own-player-beside-spine.webp](own-player-beside-spine.webp) | Our player beside Spine's runtime |
 | [small-mesh-worst-frame.webp](small-mesh-worst-frame.webp) | The worst difference between a dense mesh and one with 178 points |
+| [pictures-runs.md](pictures-runs.md) | Not from the trial: the real runs of Slice 9's picture jobs, with times, memory, sizes and limits |
+| [pictures-redraw-fox.webp](pictures-redraw-fox.webp) | The fox and its two redraws |
+| [pictures-parts-fox.webp](pictures-parts-fox.webp) | Parts found by words beside parts found by points |
+| [pictures-paint-fox.webp](pictures-paint-fox.webp) | Paint in behind a cut: before, mask and after |
+| [pictures-burst.webp](pictures-burst.webp) | The 16 frames of a burst |
+| [pictures-coin.webp](pictures-coin.webp) | The 12 frames of a turning coin |
 
 The pictures are smaller WebP copies. The record is unchanged, so its links to `evidence/` and `site/` do not work here. They point into the trial's own folder.
 

@@ -3,9 +3,9 @@ import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { hash } from '@node-rs/argon2';
-import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
+import { openDatabase, type Transaction } from '../../../libs/scenaria/persistence/src/index.ts';
 import { createProject, insertAccount } from '../../../libs/scenaria/projects/index.ts';
 import { initialize } from '../../../libs/scenaria/revisions/index.ts';
 import { seedArtwork } from './revision-fixture.ts';
@@ -16,17 +16,17 @@ import { z } from 'zod';
 
 const { createApi } = await import('../api/http.ts');
 
-void test('the session owner alone can read the scene, edit and access history', async t => {
+async function checkSceneAccess(t: TestContext, wholeGame: boolean) {
   const dir = mkdtempSync(join(tmpdir(), 'revision-api-'));
   const db = openDatabase(join(dir, 'test.sqlite'));
-  const origin = 'https://studio.example';
-  const app = await createApi({ db, origin, key: randomBytes(32) });
+  const origin = 'http://127.0.0.1:4180';
+  const app = await createApi({ db, origin, key: randomBytes(32), wholeGame });
   t.after(async () => {
     await app.close();
     db.close();
     rmSync(dir, { recursive: true, force: true });
   });
-  const password = 'synthetic only';
+  const password = 'test';
   const digest = await hash(password);
   const ownerId = db.write(tx => insertAccount(tx, 'artist', digest));
   db.write(tx => insertAccount(tx, 'stranger', digest));
@@ -69,8 +69,23 @@ void test('the session owner alone can read the scene, edit and access history',
   const unknown = await post('/commands', { command: choose });
   assert.equal(unknown.statusCode, 409);
   assert.deepEqual(bodyOf(unknown, ConflictBody).saved, first);
-  const supplied = await post('/commands', { command: { ...choose, edit: { ...select, variant: foreign.alternate } } });
-  assert.equal(supplied.statusCode, 404);
+  const payload = { command: { ...choose, edit: { ...select, variant: foreign.alternate } } };
+  assert.equal((await post('/commands', payload)).statusCode, 404);
+  const write = db.write;
+  const reads: string[] = [];
+  const trackReads = t.mock.method(db, 'write', <T>(work: (tx: Transaction) => T) => write(tx => work({
+    ...tx,
+    get(sql, ...values) {
+      reads.push(sql);
+      return tx.get(sql, ...values);
+    },
+  })));
+  const denied = await post('/commands', payload, stranger);
+  const missing = await app.inject({ method: 'POST', url: '/projects/missing/scene/commands', payload, headers: stranger });
+  trackReads.mock.restore();
+  assert.equal(denied.statusCode, 404);
+  assert.equal(denied.body, missing.body);
+  assert.ok(reads.every(sql => !/\brefinements\b/i.test(sql)), 'an inaccessible scene must skip candidate reads');
   assert.equal((await app.inject({ url: url + '/history/' + forest.revisionId, headers: artist })).statusCode, 404);
   assert.equal((await post('/restore', { commandId: 'foreign', expectedRevision,
     revisionId: forest.revisionId })).statusCode, 404);
@@ -121,4 +136,9 @@ void test('the session owner alone can read the scene, edit and access history',
     assert.equal((await post(path, {})).statusCode, 401);
   }
   assert.equal(writes.mock.callCount(), 0);
-});
+}
+
+for (const wholeGame of [false, true]) {
+  void test(`the session owner alone can read the scene, edit and access history (wholeGame=${wholeGame})`,
+    t => checkSceneAccess(t, wholeGame));
+}
