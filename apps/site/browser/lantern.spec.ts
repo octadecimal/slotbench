@@ -98,6 +98,21 @@ test("the graveyard symbols switch between paint and shape", async ({ page }) =>
   expect(Math.max(...paint.map((value, i) => Math.abs(value - (relief[i] ?? 0))))).toBeGreaterThan(20);
 });
 
+test("the shadows switch off and on, by mouse and by keyboard", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(post);
+  const scene = page.locator('[data-light="feet"]');
+  await scene.scrollIntoViewIfNeeded();
+  await expect(scene).toHaveAttribute("data-look", "shadows");
+  await scene.click({ position: { x: 40, y: 200 } });
+  await expect(scene).toHaveAttribute("data-look", "paint");
+  const without = await look(scene);
+  await scene.getByRole("button", { name: "Switch the shadows of the penguin on or off" }).press("Enter");
+  await expect(scene).toHaveAttribute("data-look", "shadows");
+  const shaded = await look(scene);
+  expect(Math.max(...without.map((value, i) => value - (shaded[i] ?? 0)))).toBeGreaterThan(20);
+});
+
 test("letting go after carrying the lamp does not switch the symbols", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(post);

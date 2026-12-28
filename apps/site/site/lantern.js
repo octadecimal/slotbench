@@ -7,8 +7,8 @@ import { light } from './light.js';
 /** @typedef {import('./light.js').Triple} Triple */
 /**
  * `route` is where the lamp goes by itself, `rest` is how high its flame is when it stands on the ground, and `back` is as far
- * away as it can go. A scene with a `day` starts in the sun. `relief` is how rounded the symbols look, and `fades` lets it come and go.
- * @typedef {{ name: string, scene: Scene, route: Triple[], pace: number, rest: number, back: number, day?: boolean, relief?: number, fades?: boolean }} Act
+ * away as it can go. A scene with a `day` starts in the sun. `relief` is how rounded the symbols look, and `fades` is what a visitor can switch.
+ * @typedef {{ name: string, scene: Scene, route: Triple[], pace: number, rest: number, back: number, day?: boolean, relief?: number, fades?: 'relief' | 'shadows' }} Act
  */
 
 const files = '/blog/lantern/';
@@ -19,7 +19,7 @@ const symbols = (scene) => [0, 1, 2, 3, 4, 5].map((i) => `${files}${scene}/sym-$
 /** @type {Scene} */
 const arctic = {
   size: [1152, 672], ground: 672, slant: 0.32, horizon: 470, reach: 260, lift: 230, flakes: 90, pale: 0.35,
-  plate: `${files}arctic/plate.webp`, disc: [172, 112, 44, 0.9], warm: [1.05, 0.68, 0.34], night: [0.05, 0.085, 0.2],
+  plate: `${files}arctic/plate.webp`, disc: [172, 112, 44, 0.9], sun: [-160, 1000, 760], warm: [1.05, 0.68, 0.34], night: [0.05, 0.085, 0.2],
   pieces: [
     { file: `${files}arctic/frame`, x: 189, y: 99, w: 801, h: 437, wall: true },
     { file: `${files}arctic/left`, x: 96, y: 402, w: 159, h: 196, foot: 0.55 },
@@ -42,7 +42,7 @@ const cabin = {
 
 /** @type {Scene} */
 const graveyard = {
-  ...arctic, plate: `${files}graveyard/plate.webp`, disc: [580, 65, 29, 1.2], horizon: 520, flakes: 0, pale: 0, lift: 200,
+  ...arctic, sun: undefined, plate: `${files}graveyard/plate.webp`, disc: [580, 65, 29, 1.2], horizon: 520, flakes: 0, pale: 0, lift: 200,
   warm: [2.1, 1.05, 0.4], night: [0.42, 0.52, 0.62],
   pieces: [
     { file: `${files}graveyard/frame`, x: 190, y: 54, w: 756, h: 523, base: 0.955, wall: true, glow: 0.8 },
@@ -69,17 +69,17 @@ export const acts = {
     route: [[995, 135, 280], [995, 135, 280], [900, 150, 270], [760, 60, 230], [540, 40, 200], [320, 40, 220], [205, 40, 290], [90, 45, 300], [60, 40, 170], [190, 40, 90], [360, 120, 200], [440, 250, 290], [600, 330, 296], [760, 250, 290], [900, 190, 285]],
   },
   feet: {
-    name: 'penguin', scene: { ...arctic, view: [24, 366, 560, 280], flakes: 0 }, rest: 45, back: 415, pace: 2.4,
+    name: 'penguin', scene: { ...arctic, view: [24, 366, 560, 280], flakes: 0 }, fades: 'shadows', rest: 45, back: 415, pace: 2.4,
     route: [[330, 45, 330], [390, 45, 240], [360, 45, 120], [240, 45, 70], [110, 45, 90], [50, 45, 200], [60, 45, 330], [190, 45, 390]],
   },
   symbols: {
-    name: 'graveyard symbols', scene: { ...graveyard, view: [306, 166, 540, 340] }, relief: RELIEF, fades: true, rest: 40, back: 296, pace: 2.4,
+    name: 'graveyard symbols', scene: { ...graveyard, view: [306, 166, 540, 340] }, relief: RELIEF, fades: 'relief', rest: 40, back: 296, pace: 2.4,
     route: [[330, 300, 280], [480, 400, 280], [700, 380, 280], [830, 300, 280], [720, 170, 280], [560, 260, 280], [420, 170, 280]],
   },
 };
 
 // How long the sun takes to set before the lamp starts to move.
-const SUNSET = 4;
+const SUNSET = 5;
 
 /** A smooth way through every point, and back to the first. @param {Triple[]} route @param {number} at @returns {Triple} */
 function along(route, at) {
@@ -98,7 +98,7 @@ function along(route, at) {
 const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
 /** @param {HTMLElement} stage @param {Act} act */
-async function carry(stage, { name, scene, route, pace, rest, back, day = false, relief = 0, fades = false }) {
+async function carry(stage, { name, scene, route, pace, rest, back, day = false, relief = 0, fades }) {
   const canvas = document.createElement('canvas');
   const listening = new AbortController();
   const { signal } = listening;
@@ -115,8 +115,9 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
   let night = sun ? 0 : 1;
   let power = 0;
   let round = relief;
-  let rounded = relief > 0;
-  // Set once a visitor changes the sun or the relief.
+  let shadows = 1;
+  let switched = true;
+  // Set once a visitor changes the sun or the switch.
   let chosen = false;
   let held = false;
   let dragging = false;
@@ -157,11 +158,11 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
   const control = run(stage, name, {
     alive: true,
     auto(time) {
-      if (intro && !chosen) shine(time < 1.5);
+      if (intro && !chosen) shine(time < 2.5);
       // In daylight the lamp stays where it is.
       if (!sun) goal = along(route, Math.max(0, time - intro) / pace);
       if (!scene.view && Math.floor((time - intro) / 9) > spins) spin();
-      if (fades && !chosen) rounded = time % 8 < 4;
+      if (fades && !chosen) switched = time % 8 < 5;
     },
     draw(delta, _unit, time, moving) {
       fit(delta);
@@ -173,8 +174,9 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
       lamp = [lamp[0] + (goal[0] - lamp[0]) * follow, lamp[1] + (goal[1] - lamp[1]) * follow, lamp[2] + (goal[2] - lamp[2]) * follow];
       night = settle ? sun ? 0 : 1 : clamp(night + Math.sign((sun ? 0 : 1) - night) * delta / 1.8);
       power += ((night > 0.55 ? 1 : 0) - power) * share(5);
-      round += ((rounded ? relief : 0) - round) * share(4);
-      if (fades) stage.dataset.look = rounded ? 'relief' : 'paint';
+      round += ((switched || fades !== 'relief' ? relief : 0) - round) * share(4);
+      shadows += ((switched || fades !== 'shadows' ? 1 : 0) - shadows) * share(4);
+      if (fades) stage.dataset.look = switched ? fades : 'paint';
       if (settle) swing = turning = 0;
       else {
         const lean = Math.max(-0.45, Math.min(0.45, (lamp[0] - before) / Math.max(delta, 0.001) * 0.0007));
@@ -188,7 +190,7 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
       if (moving) drift(time, delta);
       const flicker = moving ? 1 + 0.05 * Math.sin(time * 9.1) * Math.sin(time * 5.3) + 0.035 * Math.sin(time * 23.7) * Math.sin(time * 3.1) : 1;
       draw({
-        lamp, night: ease(night), power: power * flicker, swing, relief: round,
+        lamp, night: ease(night), power: power * flicker, swing, relief: round, shadows,
         spin: reels.map(({ from, to, time: at }) => from + (to - from) * (1 - (1 - at) ** 3)),
       });
     },
@@ -235,11 +237,12 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
   function act() {
     if (fades) {
       chosen = true;
-      rounded = !rounded;
+      switched = !switched;
     } else spin();
     control.take();
   }
-  const [reelsLeft, reelsTop, reelsWidth, reelsHeight] = scene.reels.box;
+  // A switch is as large as the picture. Otherwise only the reels react.
+  const [reelsLeft, reelsTop, reelsWidth, reelsHeight] = fades ? [left, top, width, height] : scene.reels.box;
   if (!scene.view || fades) {
     stage.addEventListener('click', (event) => {
       const [x = 0, y = 0] = pressed;
@@ -257,7 +260,7 @@ async function carry(stage, { name, scene, route, pace, rest, back, day = false,
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'key';
-    button.setAttribute('aria-label', fades ? `Switch the ${name} between paint and shape` : `Spin the reels in the ${name}`);
+    button.setAttribute('aria-label', fades ? `Switch the ${fades === 'relief' ? 'shape' : fades} of the ${name} on or off` : `Spin the reels in the ${name}`);
     button.style.cssText = `left:${(reelsLeft - left) / width * 100}%;top:${(reelsTop - top) / height * 100}%;width:${reelsWidth / width * 100}%;height:${reelsHeight / height * 100}%`;
     button.addEventListener('click', () => { act(); control.give(4000); });
     stage.append(button);

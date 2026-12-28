@@ -201,6 +201,8 @@
 .sun::before { content: ''; position: absolute; inset: 14px; border-radius: 50%; background: var(--cream); box-shadow: 0 -9px 0 -5px var(--cream), 0 9px 0 -5px var(--cream), 9px 0 0 -5px var(--cream), -9px 0 0 -5px var(--cream), 6.4px 6.4px 0 -5px var(--cream), -6.4px 6.4px 0 -5px var(--cream), 6.4px -6.4px 0 -5px var(--cream), -6.4px -6.4px 0 -5px var(--cream); }
 .lit[data-look]::after { content: 'As painted'; position: absolute; left: 14px; bottom: 14px; padding: 7px 14px; border-radius: 99px; background: rgb(12 12 16 / .6); font-size: 15px; font-weight: 600; color: var(--cream); pointer-events: none; }
 .lit[data-look='relief']::after { content: 'With shape'; }
+.lit[data-look='shadows']::after { content: 'With shadows'; }
+.lit[data-light='feet'][data-look='paint']::after { content: 'Without shadows'; }
 @media (max-width: 699.98px) {
   .sun { right: 40px; bottom: 4px; scale: .7; }
   .lit :is(.sun, .hold)::after { content: ''; position: absolute; inset: -14px -5px; }
