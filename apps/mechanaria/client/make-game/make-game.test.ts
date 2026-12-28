@@ -217,6 +217,42 @@ it.each([
   },
 );
 
+it("refuses a wider hole in a second frame when the board ends at the hole", async () => {
+  const root = await mkdtemp(join(tmpdir(), "second-frame-"));
+  try {
+    await samplePictures(root);
+    const list = picturesSchema.parse(
+      JSON.parse(await readFile(join(root, "pictures.json"), "utf8")),
+    );
+    const { frame, board, cells } = list.landscape.reels;
+    const hole = { x: frame.x + 232, y: cells.y, width: 496, height: 270 };
+    await sharp(join(root, board.picture))
+      .resize(hole.width, hole.height)
+      .png()
+      .toFile(join(root, "tight.png"));
+    Object.assign(board, hole, { picture: "tight.png" });
+    await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+    await makeGame(root, join(root, "same-hole"));
+
+    const {
+      data,
+      info: { width, height },
+    } = await sharp(join(root, "frame-evening.png"))
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    for (let y = 110; y < 310; y++) data[(y * width + 231) * 4 + 3] = 0;
+    await sharp(data, { raw: { width, height, channels: 4 } })
+      .png()
+      .toFile(join(root, "frame-evening.png"));
+    await expect(makeGame(root, join(root, "wider-hole"))).rejects.toThrow(
+      /landscape\/reels\/frame\/secondPicture.*opening.*\(231, 110\)/s,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 it("refuses a second front piece picture that covers the opening", async () => {
   const root = await mkdtemp(join(tmpdir(), "second-piece-"));
   try {

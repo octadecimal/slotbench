@@ -1,0 +1,78 @@
+{
+  "$schema": "../../../../node_modules/nx/schemas/project-schema.json",
+  "name": "animatica-motion-trial",
+  "tags": ["product:animatica"],
+  "namedInputs": {
+    "trialWorkspace": [
+      "{workspaceRoot}/package.json",
+      "{workspaceRoot}/pnpm-workspace.yaml",
+      "{workspaceRoot}/.nvmrc",
+      {
+        "runtime": "node -v"
+      },
+      "{workspaceRoot}/pnpm-lock.yaml"
+    ],
+    "trialSources": [
+      "{projectRoot}/src/**/*",
+      "{projectRoot}/*.json",
+      "{projectRoot}/*.ts",
+      "{projectRoot}/*.mjs"
+    ],
+    "trialCheck": ["trialWorkspace", "trialSources"]
+  },
+  "targets": {
+    "format": {
+      "command": "prettier --check .",
+      "cache": true,
+      "inputs": ["trialCheck"],
+      "outputs": [],
+      "options": {
+        "cwd": "apps/animatica/trials/motion"
+      }
+    },
+    "lint": {
+      "command": "eslint .",
+      "cache": true,
+      "inputs": [
+        "trialCheck",
+        "{workspaceRoot}/libs/shared/lint/**/*",
+        "^default"
+      ],
+      "outputs": [],
+      "options": {
+        "cwd": "apps/animatica/trials/motion"
+      },
+      "dependsOn": ["^build"]
+    },
+    "typecheck": {
+      "command": "tsc --noEmit",
+      "cache": true,
+      "inputs": ["trialCheck", "^default"],
+      "outputs": [],
+      "options": {
+        "cwd": "apps/animatica/trials/motion"
+      },
+      "dependsOn": ["^build"]
+    },
+    "test": {
+      "command": "vitest run",
+      "cache": true,
+      "inputs": ["trialCheck", "^default"],
+      "outputs": [],
+      "options": {
+        "cwd": "apps/animatica/trials/motion"
+      },
+      "dependsOn": ["build", "^build"]
+    },
+    "build": {
+      "command": "tsc -p tsconfig.build.json && node bundle-judge-client.mjs",
+      "cache": true,
+      "inputs": ["trialCheck", "^default"],
+      "outputs": ["{projectRoot}/dist"],
+      "options": {
+        "cwd": "apps/animatica/trials/motion"
+      },
+      "dependsOn": ["^build"]
+    }
+  }
+}
