@@ -148,3 +148,29 @@ test("a missing piece leaves the still picture in place", async ({ page }) => {
   await expect(stage.locator("img")).toBeVisible();
   await expect(stage).not.toHaveClass(/ready/);
 });
+
+test("a tapped fairground piece comes back, and the fair plays on", async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ baseURL: baseURL ?? "", viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  const stage = await display(page, "fair");
+  const box = await stage.boundingBox();
+  if (!box) throw new Error("Missing picture");
+  await page.touchscreen.tap(box.x + box.width * 0.1, box.y + box.height * 0.7);
+  await expect.poll(async () => (await place(stage, "fair-ringmaster")).right).toBeLessThan(0);
+  await expect.poll(async () => (await place(stage, "fair-ringmaster")).left, { timeout: 8000 }).toBeCloseTo(9 / 1152, 2);
+  await expect.poll(async () => (await place(stage, "fair-tent")).bottom, { timeout: 12_000 }).toBeLessThan(0);
+  await context.close();
+});
+
+test("a paused fairground stays as it is, and starts again on request", async ({ page }) => {
+  const stage = await display(page, "fair");
+  await expect.poll(async () => (await place(stage, "fair-tent")).bottom, { timeout: 9000 }).toBeLessThan(0);
+  await stage.getByRole("button", { name: "Pause the fairground" }).focus();
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(500);
+  await page.mouse.move(2, 2);
+  await page.waitForTimeout(1500);
+  expect((await place(stage, "fair-tent")).bottom).toBeLessThan(0);
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await place(stage, "fair-tent")).bottom, { timeout: 14_000 }).toBeCloseTo(570 / 672, 2);
+});

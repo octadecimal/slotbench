@@ -52,16 +52,19 @@ function load(files) {
 /**
  * Plays `auto` until a visitor points at the picture, then hands them control.
  * @param {HTMLElement} stage
+ * @param {string} name
  * @param {{ auto: (time: number) => void, draw: (delta: number, unit: number, time: number) => void, release: () => number }} act
  */
-function run(stage, act) {
+function run(stage, name, act) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'hold';
   stage.append(button);
   let paused = still.matches;
   let held = false;
+  let inView = false;
   let seen = false;
+  let quiet = 0;
   let time = 0;
   let last = 0;
   let frame = 0;
@@ -70,43 +73,65 @@ function run(stage, act) {
 
   function label() {
     button.classList.toggle('on', !paused);
-    button.setAttribute('aria-label', paused ? 'Play' : 'Pause');
+    button.setAttribute('aria-label', `${paused ? 'Play' : 'Pause'} the ${name}`);
   }
   /** @param {number} now */
   function loop(now) {
     const delta = Math.min(0.05, (now - last) / 1000);
     last = now;
-    if (!paused && !held) {
+    const playing = seen && !paused && !held;
+    if (playing) {
       time += delta;
       act.auto(time);
     }
     act.draw(still.matches ? 1 : delta, stage.clientWidth / W, now / 1000);
-    frame = seen && !document.hidden ? requestAnimationFrame(loop) : 0;
+    // Everything a visitor starts has settled well within this time.
+    quiet = playing ? 0 : quiet + delta;
+    frame = inView && !document.hidden && quiet < 6 ? requestAnimationFrame(loop) : 0;
   }
   function wake() {
-    if (frame || !seen || document.hidden) return;
+    quiet = 0;
+    if (frame || !inView || document.hidden) return;
     last = performance.now();
     frame = requestAnimationFrame(loop);
   }
-  new IntersectionObserver(([entry]) => {
-    seen = entry?.isIntersecting ?? false;
+  function resume() {
+    clearTimeout(letGo);
+    held = false;
+    time = act.release();
     wake();
-  }, { threshold: 0.35 }).observe(stage);
+  }
+  new IntersectionObserver((entries) => {
+    const entry = entries.at(-1);
+    inView = entry?.isIntersecting ?? false;
+    seen = (entry?.intersectionRatio ?? 0) >= 0.35;
+    wake();
+  }, { threshold: [0, 0.35] }).observe(stage);
+  addEventListener('resize', wake);
   document.addEventListener('visibilitychange', wake);
-  still.addEventListener('change', () => { paused = still.matches; label(); });
-  button.addEventListener('click', () => { paused = !paused; label(); });
+  still.addEventListener('change', () => { paused = still.matches; label(); wake(); });
+  button.addEventListener('click', () => {
+    paused = !paused;
+    label();
+    if (!paused && held) resume();
+    wake();
+  });
   label();
+  // Lay the pieces out before they replace the still.
+  act.draw(1, stage.clientWidth / W, performance.now() / 1000);
 
   return {
     take() {
       clearTimeout(letGo);
       held = true;
+      wake();
     },
-    /** @param {number} wait */
+    /** Hands control back after `wait` ms, if the visitor has it. @param {number} wait */
     give(wait) {
-      if (!held) return;
+      if (!held) return false;
       clearTimeout(letGo);
-      letGo = setTimeout(() => { held = false; time = act.release(); }, wait);
+      letGo = setTimeout(resume, wait);
+      return true;
     },
   };
 }
@@ -117,6 +142,7 @@ async function west(stage) {
   const scene = '/blog/one-picture/west-2-1152.webp';
   await load([scene, ...['board', 'board-shadow', 'cowboy', 'cowboy-shadow', 'crates', 'crates-shadow', 'symbols'].map((name) => `${path}${name}.webp`)]);
   const world = layer(stage, 'world', [0, 0, W, H]);
+  world.setAttribute('aria-hidden', 'true');
   const ground = piece(world, scene, [0, 0, W, H]);
   const cowboyShadow = piece(world, `${path}cowboy-shadow.webp`, [66, 305, 196, 309]);
   const cratesShadow = piece(world, `${path}crates-shadow.webp`, [922, 430, 226, 195]);
@@ -130,7 +156,7 @@ async function west(stage) {
   // open: how far the layers stand apart. gone: how far the pieces have left the street.
   const now = { open: 0, gone: 0, lean: 0 };
   const goal = { open: 0, gone: 0, lean: 0 };
-  const control = run(stage, {
+  const control = run(stage, 'wild west game', {
     auto(time) {
       const t = time % 14;
       goal.open = between(t, 1.4, 3.6) - between(t, 6.2, 8.4);
@@ -175,7 +201,7 @@ async function west(stage) {
     control.take();
     goal.open = between(x, 0.06, 0.42) - between(x, 0.58, 0.9);
     goal.gone = between(x, 0.56, 0.94);
-    goal.lean = (event.clientY - box.top) / box.height * 2 - 1;
+    goal.lean = clamp((event.clientY - box.top) / box.height) * 2 - 1;
   }
   stage.addEventListener('pointerdown', steer);
   stage.addEventListener('pointermove', steer);
@@ -196,6 +222,7 @@ async function fair(stage) {
   const path = '/blog/one-picture/play/fair-';
   await load(['scene', 'back', 'tent', 'tent-shadow', 'ringmaster', 'ringmaster-shadow', 'cart', 'cart-shadow', 'symbols'].map((name) => `${path}${name}.webp`));
   const world = layer(stage, 'world', [0, 0, W, H]);
+  world.setAttribute('aria-hidden', 'true');
   const ground = piece(world, `${path}scene.webp`, [0, 0, W, H]);
   const manShadow = piece(world, `${path}ringmaster-shadow.webp`, [7, 384, 298, 225]);
   const cartShadow = piece(world, `${path}cart-shadow.webp`, [883, 339, 253, 277]);
@@ -228,6 +255,7 @@ async function fair(stage) {
     return reel.from + (reel.to - reel.from) * (1 + 1.5 * (t - 1) ** 3 + 0.5 * (t - 1) ** 2);
   };
   function spin() {
+    clock = performance.now() / 1000;
     const last = reels.at(-1);
     if (last && clock < last.start + last.length * 0.7) return;
     reels.forEach((reel, column) => {
@@ -238,7 +266,7 @@ async function fair(stage) {
     });
   }
 
-  const control = run(stage, {
+  const control = run(stage, 'fairground', {
     auto(time) {
       const t = time % LOOP;
       goal.tent = between(t, 4.4, 6) - between(t, 14, 15.6);
@@ -248,7 +276,7 @@ async function fair(stage) {
       const next = Math.floor(time / LOOP) * 2 + (t > 6.2 ? 1 : t > 0.8 ? 0 : -1);
       if (next > turn) { turn = next; spin(); }
     },
-    release: () => { turn = 1; return LOOP - 0.8; },
+    release: () => { settle(); turn = 1; return LOOP - 0.8; },
     draw(delta, u, time) {
       clock = time;
       const follow = 1 - Math.exp(-delta * 8);
@@ -274,6 +302,8 @@ async function fair(stage) {
     },
   });
 
+  let touch = false;
+  stage.addEventListener('pointerdown', (event) => { touch = event.pointerType !== 'mouse'; });
   /** @param {string} name @param {Box} box @param {() => void} over */
   function zone(name, box, over) {
     const button = document.createElement('button');
@@ -281,18 +311,18 @@ async function fair(stage) {
     button.setAttribute('aria-label', name);
     put(stage, button, 'zone', box);
     const enter = () => { control.take(); settle(); over(); };
-    button.addEventListener('pointerenter', enter);
+    button.addEventListener('pointerenter', (event) => { if (event.pointerType === 'mouse') enter(); });
     button.addEventListener('focus', () => { if (button.matches(':focus-visible')) enter(); });
-    button.addEventListener('click', enter);
-    button.addEventListener('blur', () => { settle(); control.give(300); });
+    // A tap has no end of its own, so it lasts a moment. A click from the keyboard has no detail.
+    button.addEventListener('click', (event) => { enter(); if (touch && event.detail) control.give(3000); });
+    button.addEventListener('blur', () => { if (control.give(300)) settle(); });
   }
   zone('Lift the tent', [224, 18, 704, 552], () => { goal.tent = 1; });
   zone('Spin the reels', [313, 206, 529, 290], spin);
   zone('Move the ringmaster', [9, 316, 235, 280], () => { goal.man = 1; });
   zone('Move the popcorn cart', [944, 309, 183, 299], () => { goal.cart = 1; });
   stage.addEventListener('pointerleave', (event) => {
-    if (event.pointerType === 'mouse') settle();
-    control.give(event.pointerType === 'mouse' ? 500 : 3000);
+    if (event.pointerType === 'mouse' && control.give(500)) settle();
   });
 }
 

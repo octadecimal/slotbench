@@ -46,9 +46,9 @@
 .post .about { margin-top: 34px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 16px; color: var(--faint); }
 
 .play { margin: 30px 0 40px; }
-.stage { position: relative; aspect-ratio: 1152 / 672; overflow: hidden; border-radius: 18px; background: radial-gradient(80% 80% at 50% 45%, #2c2c38, #131319); touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.stage { position: relative; aspect-ratio: 1152 / 672; overflow: hidden; border-radius: 18px; background: radial-gradient(80% 80% at 50% 45%, #2c2c38, #131319); touch-action: pan-y pinch-zoom; user-select: none; -webkit-user-select: none; }
 .stage > img { display: block; width: 100%; height: auto; }
-.stage.ready > img { visibility: hidden; }
+.stage.ready > img { opacity: 0; }
 .world, .piece, .reelstrip, .zone { position: absolute; }
 .world { transform-style: preserve-3d; }
 .stage:not(.ready) .world { visibility: hidden; }
