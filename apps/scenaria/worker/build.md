@@ -43,12 +43,8 @@ again.
 - **Left behind.** `filledSides` looks at the split's Foreground. A named object
   is taken off only when little of the Foreground stands on its side of the
   picture's lower half. Something else there, such as a pillar, also counts, and
-  the object then stays in the background. When `hasForegroundBoard` sees that
-  the split returned a reel board in Foreground (whole, shifted, disconnected
-  into columns or cells, or sharing a layer with side objects), named side
-  removals still run so overlapping objects keep their pixels when the board is
-  cleared. The edit gets the concept itself, because the split can hold a part
-  of the object already.
+  the object then stays in the background. The edit gets the concept itself, because
+  the split can hold a part of the object already.
 - **What a removal takes.** `removeLeftover` takes only what changed on the object's
   own side, and leaves a change higher up there alone. What else the edit changed
   doesn't matter for the size an object needs. The Foreground gets the part that looks
@@ -64,19 +60,10 @@ again.
   between the copies and the real pieces of the [saved splits](../../../docs/scenaria/journey-verification.md#cleaner-layers-for-combined--26-december-2026).
 - **Scenery in the opening.** Once the reel area is known, `clearOpening` moves
   solid pieces of the Foreground that lie wholly inside it to the background, where
-  they can't cut the symbols. When a split returns a reel board in Foreground
-  (whole, shifted, disconnected into columns or cells, or asymmetric, spanning
-  most of the available opening after protecting outside artwork and removed
-  objects), `clearOpening` moves only the board's pixels inside the opening and
-  any attached board sliver behind the reels while keeping non-board art outside
-  the opening, overlapping objects continuing from outside the opening (in both
-  One pass and Combined), and unblurred removed-object overlaps (including
-  low-contrast overlaps, while clearing adjacent soft board illumination) in
-  Foreground. Splits without such a board behave identically to before: what
-  reaches over the edge stays, however little, and so does what fills a side
-  where a named object stands or what a removal took off. A named object that
-  stands in front of the opening in the concept is meant to cover part of a
-  symbol there.
+  they can't cut the symbols. What reaches over the edge stays, however little. So does
+  what fills a side where a named object stands, and what a removal took off, even in
+  part. A named object that stands in front of the opening in the concept is meant to
+  cover part of a symbol there.
 - **Older builds.** A checkpoint without `planned` began before these rules.
   It keeps the words it was read with then, runs no extra removal and keeps its
   copies, so it ends as it would have ended.

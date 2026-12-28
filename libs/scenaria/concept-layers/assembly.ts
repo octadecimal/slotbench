@@ -45,42 +45,20 @@ export function blur(plane: Float32Array, { width, height }: Dimensions, sigma: 
   const kernel = Float32Array.from({ length: radius + 1 }, (_, i) => Math.exp(-i * i / (2 * sigma * sigma)));
   const total = kernel.reduce((sum, value, i) => sum + (i ? 2 : 1) * value, 0);
   kernel.forEach((value, i) => { kernel[i] = value / total; });
-  const k0 = kernel[0]!;
   const pass = (from: Float32Array, length: number, lines: number, step: number, next: number) => {
     const to = new Float32Array(from.length);
     const mirror = (i: number) => {
       const at = i < 0 ? -i : i >= length ? 2 * length - 2 - i : i;
       return Math.min(length - 1, Math.max(0, at));
     };
-    const safeStart = Math.min(radius, length);
-    const safeEnd = Math.max(safeStart, length - radius);
-    for (let line = 0; line < lines; line++) {
+    for (let line = 0; line < lines; line++) for (let i = 0; i < length; i++) {
       const base = line * next;
-      for (let i = 0; i < safeStart; i++) {
-        let sum = from[base + i * step]! * k0;
-        for (let k = 1; k <= radius; k++) {
-          const a = i >= k ? i - k : mirror(i - k), b = i + k < length ? i + k : mirror(i + k);
-          sum += (from[base + a * step]! + from[base + b * step]!) * kernel[k]!;
-        }
-        to[base + i * step] = sum;
+      let sum = from[base + i * step]! * kernel[0]!;
+      for (let k = 1; k <= radius; k++) {
+        const a = i >= k ? i - k : mirror(i - k), b = i + k < length ? i + k : mirror(i + k);
+        sum += (from[base + a * step]! + from[base + b * step]!) * kernel[k]!;
       }
-      for (let i = safeStart; i < safeEnd; i++) {
-        const at = base + i * step;
-        let sum = from[at]! * k0;
-        for (let k = 1; k <= radius; k++) {
-          const off = k * step;
-          sum += (from[at - off]! + from[at + off]!) * kernel[k]!;
-        }
-        to[at] = sum;
-      }
-      for (let i = safeEnd; i < length; i++) {
-        let sum = from[base + i * step]! * k0;
-        for (let k = 1; k <= radius; k++) {
-          const a = i >= k ? i - k : mirror(i - k), b = i + k < length ? i + k : mirror(i + k);
-          sum += (from[base + a * step]! + from[base + b * step]!) * kernel[k]!;
-        }
-        to[base + i * step] = sum;
-      }
+      to[base + i * step] = sum;
     }
     return to;
   };
@@ -92,31 +70,21 @@ const linear = Float32Array.from({ length: 256 }, (_, i) => i <= 10 ? i / 255 / 
 /** Lab planes of a blurred picture, with lightness from 0 to 255 like the two color planes. */
 function lab(rgba: Rgba, size: Dimensions, sigma: number) {
   const count = size.width * size.height;
-  let rPlane = new Float32Array(count), gPlane = new Float32Array(count), bPlane = new Float32Array(count);
-  for (let i = 0; i < count; i++) {
-    const p = i * 4;
-    rPlane[i] = rgba[p]!;
-    gPlane[i] = rgba[p + 1]!;
-    bPlane[i] = rgba[p + 2]!;
-  }
-  if (sigma) {
-    rPlane = blur(rPlane, size, sigma);
-    gPlane = blur(gPlane, size, sigma);
-    bPlane = blur(bPlane, size, sigma);
-  }
-  const l0 = new Float32Array(count), l1 = new Float32Array(count), l2 = new Float32Array(count);
+  const rgb = [0, 1, 2].map(c => {
+    const plane = Float32Array.from({ length: count }, (_, i) => rgba[i * 4 + c]!);
+    return sigma ? blur(plane, size, sigma) : plane;
+  });
+  const planes = [new Float32Array(count), new Float32Array(count), new Float32Array(count)];
   const curve = (t: number) => t > .008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
   for (let i = 0; i < count; i++) {
-    const r = linear[Math.min(255, Math.max(0, Math.round(rPlane[i]!)))]!;
-    const g = linear[Math.min(255, Math.max(0, Math.round(gPlane[i]!)))]!;
-    const b = linear[Math.min(255, Math.max(0, Math.round(bPlane[i]!)))]!;
-    const x = curve((.412453 * r + .35758 * g + .180423 * b) / .950456), y = curve(.212671 * r + .71516 * g + .072169 * b);
-    const z = curve((.019334 * r + .119193 * g + .950227 * b) / 1.088754);
-    l0[i] = (116 * y - 16) * 2.55;
-    l1[i] = 500 * (x - y);
-    l2[i] = 200 * (y - z);
+    const [r, g, b] = rgb.map(plane => linear[Math.min(255, Math.max(0, Math.round(plane[i]!)))]!);
+    const x = curve((.412453 * r! + .35758 * g! + .180423 * b!) / .950456), y = curve(.212671 * r! + .71516 * g! + .072169 * b!);
+    const z = curve((.019334 * r! + .119193 * g! + .950227 * b!) / 1.088754);
+    planes[0]![i] = (116 * y - 16) * 2.55;
+    planes[1]![i] = 500 * (x - y);
+    planes[2]![i] = 200 * (y - z);
   }
-  return [l0, l1, l2] as const;
+  return planes;
 }
 
 const middle = (values: Float32Array, share = .5) => values.length ? values.sort()[Math.floor((values.length - 1) * share)]! : 0;
@@ -509,17 +477,8 @@ export function applyRemoval(concept: Rgba, size: Dimensions, before: { bare: Rg
  * shows inside the Frame's cover, and the background shows it outside.
  */
 export function removeLeftover(size: Dimensions, split: Split, concept: Rgba, edited: Rgba, side: 'left' | 'right'): Split {
-  return applyLeftover(size, split, concept, edited, side, false).split;
-}
-
-/** Same as `removeLeftover`, also returning the unblurred object mask (excluding soft board illumination) when requested. */
-export function removeLeftoverWithMask(size: Dimensions, split: Split, concept: Rgba, edited: Rgba, side: 'left' | 'right', withMask = true) {
-  return applyLeftover(size, split, concept, edited, side, withMask);
-}
-
-function applyLeftover(size: Dimensions, split: Split, concept: Rgba, edited: Rgba, side: 'left' | 'right', withMask: boolean): { split: Split; taken?: Mask } {
   const { gone, matched } = removed(concept, edited, size, side);
-  if (!gone.includes(1)) return { split };
+  if (!gone.includes(1)) return split;
   const full = (part: Picture, channels: 1 | 4) => scale(part, size, channels).slice();
   const foreground = full(split.foreground, 1), background = full(split.background, 4);
   const coverage = split.frame && full(split.frame.coverage, 1), fill = split.frame && full(split.frame.fill, 4);
@@ -549,9 +508,8 @@ function applyLeftover(size: Dimensions, split: Split, concept: Rgba, edited: Rg
       if (share > 0) scenery(i).forEach((color, c) => { background[i * 4 + c] = Math.round(background[i * 4 + c]! * (1 - share) + color * share); });
     });
   }
-  const next: Split = { ...split, foreground: picture(size, foreground), background: picture(size, background),
+  return { ...split, foreground: picture(size, foreground), background: picture(size, background),
     ...(coverage && fill && { frame: { coverage: picture(size, coverage), fill: picture(size, fill) } }) };
-  return withMask ? { split: next, taken: extractObjectMask(concept, matched, gone, size, coverage) } : { split: next };
 }
 
 /**
@@ -603,30 +561,14 @@ function uncovered(coverage: Uint8Array, gone: Mask, edited: Rgba, size: Dimensi
   });
   if (!asked.length || !known.length) return new Uint8Array(frame.length);
   const found = frame.slice();
-  const [p0, p1, p2] = planes;
-  const nKnown = known.length;
-  const kx = new Float64Array(nKnown), ky = new Float64Array(nKnown);
-  const kl = new Float32Array(nKnown), ka = new Float32Array(nKnown), kb = new Float32Array(nKnown);
-  const kf = new Uint8Array(nKnown);
-  for (let j = 0; j < nKnown; j++) {
-    const { at, framed } = known[j]!;
-    kx[j] = at % width;
-    ky[j] = Math.floor(at / width);
-    kl[j] = p0[at]!;
-    ka[j] = p1[at]!;
-    kb[j] = p2[at]!;
-    kf[j] = framed ? 1 : 0;
-  }
   for (const i of asked) {
-    const ix = i % width, iy = Math.floor(i / width);
-    const il = p0[i]!, ia = p1[i]!, ib = p2[i]!;
     let best = Infinity;
-    for (let j = 0; j < nKnown; j++) {
+    for (const { at, framed } of known) {
       // A near sample says more than a far one, so four pixels count as one level of color.
-      const across = (ix - kx[j]!) / 4, down = (iy - ky[j]!) / 4;
-      const dl = il - kl[j]!, da = ia - ka[j]!, db = ib - kb[j]!;
-      const far = across * across + down * down + dl * dl + da * da + db * db;
-      if (far < best) { best = far; found[i] = kf[j]!; }
+      const across = (i % width - at % width) / 4, down = (Math.floor(i / width) - Math.floor(at / width)) / 4;
+      let far = across * across + down * down;
+      for (const plane of planes) far += (plane[i]! - plane[at]!) ** 2;
+      if (far < best) { best = far; found[i] = framed ? 1 : 0; }
     }
   }
   const joined = connectedTo(opened(closed(found, size, 2), size, 5).map((value, i) => value || frame[i] ? 1 : 0), frame, size);
@@ -672,568 +614,20 @@ export function dropCopies(concept: Rgba, size: Dimensions, foreground: Picture,
   return picture(size, coverage.map((value, i) => toCopy[i]! < toReal[i]! ? 0 : value));
 }
 
-// A +16 RGB illumination shift has unblurred Lab distance <= 21.91 across the whole RGB cube;
-// strong object pixels exceed 25, while lower-contrast parts of an object are recovered by
-// color continuity in `concept` from its strong core without crossing into adjacent illumination.
-const objectDelta = 25;
-const colorStep = 12;
-const colorDrift = 24;
-
-/**
- * Grow from `seeds` within `allowed` across 4-connected neighbors whose unblurred Lab color
- * in `planes` changes smoothly (`<= maxStep` per step and `<= maxDrift` from the entering seed).
- */
-function growColorContinuous(
-  allowed: Mask,
-  seeds: Mask,
-  planes: readonly [Float32Array, Float32Array, Float32Array],
-  { width, height }: Dimensions,
-  maxStep: number,
-  maxDrift: number,
-): Mask {
-  const [l0, l1, l2] = planes;
-  const reached = new Uint8Array(allowed.length);
-  const origin = new Int32Array(allowed.length).fill(-1);
-  const queue = new Int32Array(allowed.length);
-  let head = 0, tail = 0;
-  for (let i = 0; i < seeds.length; i++) {
-    if (seeds[i] && allowed[i]) {
-      reached[i] = 1;
-      origin[i] = i;
-      queue[tail++] = i;
-    }
-  }
-  const stepSq = maxStep * maxStep;
-  const driftSq = maxDrift * maxDrift;
-  const tryVisit = (from: number, to: number) => {
-    if (!allowed[to] || reached[to]) return;
-    const dl = l0[to]! - l0[from]!, da = l1[to]! - l1[from]!, db = l2[to]! - l2[from]!;
-    if (dl * dl + da * da + db * db > stepSq) return;
-    const src = origin[from]!;
-    const sl = l0[to]! - l0[src]!, sa = l1[to]! - l1[src]!, sb = l2[to]! - l2[src]!;
-    if (sl * sl + sa * sa + sb * sb > driftSq) return;
-    reached[to] = 1;
-    origin[to] = src;
-    queue[tail++] = to;
-  };
-  while (head < tail) {
-    const i = queue[head++]!;
-    const x = i % width;
-    if (x > 0) tryVisit(i, i - 1);
-    if (x < width - 1) tryVisit(i, i + 1);
-    if (i >= width) tryVisit(i, i - width);
-    if (i < width * (height - 1)) tryVisit(i, i + width);
-  }
-  return reached;
-}
-
-/** Fast separable rectangular dilation of `mask` by `(rx, ry)` pixels. */
-function growBox(mask: Mask, { width, height }: Dimensions, rx: number, ry: number): Mask {
-  const horiz = new Uint8Array(mask.length);
-  for (let y = 0; y < height; y++) {
-    const row = y * width;
-    let sum = 0;
-    for (let x = 0; x <= Math.min(rx, width - 1); x++) sum += mask[row + x]!;
-    for (let x = 0; x < width; x++) {
-      if (sum > 0) horiz[row + x] = 1;
-      const drop = x - rx;
-      if (drop >= 0) sum -= mask[row + drop]!;
-      const add = x + rx + 1;
-      if (add < width) sum += mask[row + add]!;
-    }
-  }
-  const out = new Uint8Array(mask.length);
-  for (let x = 0; x < width; x++) {
-    let sum = 0;
-    for (let y = 0; y <= Math.min(ry, height - 1); y++) sum += horiz[y * width + x]!;
-    for (let y = 0; y < height; y++) {
-      if (sum > 0) out[y * width + x] = 1;
-      const drop = y - ry;
-      if (drop >= 0) sum -= horiz[drop * width + x]!;
-      const add = y + ry + 1;
-      if (add < height) sum += horiz[add * width + x]!;
-    }
-  }
-  return out;
-}
-
-/**
- * Margin around `opening` wide enough to enclose shifted boards, board rings, and slightly
- * inset reel masks without reaching exterior side props or hanging ornaments.
- */
-function boardMarginZone(opening: Mask, size: Dimensions): Mask {
-  const rx = Math.max(10, Math.round(size.width * .05));
-  const ry = Math.max(10, Math.round(size.height * .05));
-  return growBox(opening, size, rx, ry);
-}
-
-const fineStep = 10;
-const coarseStep = 20;
-
-function packBin(l: number, a: number, b: number, step: number) {
-  const bl = Math.max(0, Math.min(63, Math.round(l / step)));
-  const ba = Math.max(0, Math.min(63, Math.round((a + 160) / step)));
-  const bb = Math.max(0, Math.min(63, Math.round((b + 160) / step)));
-  return (bl << 12) | (ba << 6) | bb;
-}
-
-function hasNearFineBin(set: ReadonlySet<number>, l: number, a: number, b: number) {
-  const bl = Math.max(0, Math.min(63, Math.round(l / fineStep)));
-  const ba = Math.max(0, Math.min(63, Math.round((a + 160) / fineStep)));
-  const bb = Math.max(0, Math.min(63, Math.round((b + 160) / fineStep)));
-  const center = (bl << 12) | (ba << 6) | bb;
-  if (set.has(center)) return true;
-  if (bl > 0 && set.has(((bl - 1) << 12) | (ba << 6) | bb)) return true;
-  if (bl < 63 && set.has(((bl + 1) << 12) | (ba << 6) | bb)) return true;
-  if (ba > 0 && set.has((bl << 12) | ((ba - 1) << 6) | bb)) return true;
-  if (ba < 63 && set.has((bl << 12) | ((ba + 1) << 6) | bb)) return true;
-  if (bb > 0 && set.has((bl << 12) | (ba << 6) | (bb - 1))) return true;
-  if (bb < 63 && set.has((bl << 12) | (ba << 6) | (bb + 1))) return true;
-  return false;
-}
-
-function addCoarseNeighbors(set: Set<number>, key: number) {
-  const bl = (key >> 12) & 63, ba = (key >> 6) & 63, bb = key & 63;
-  for (let dl = -1; dl <= 1; dl++) {
-    const nl = bl + dl;
-    if (nl < 0 || nl > 63) continue;
-    for (let da = -1; da <= 1; da++) {
-      const na = ba + da;
-      if (na < 0 || na > 63) continue;
-      for (let db = -1; db <= 1; db++) {
-        const nb = bb + db;
-        if (nb < 0 || nb > 63) continue;
-        set.add((nl << 12) | (na << 6) | nb);
-      }
-    }
-  }
-}
-
-/**
- * Grow from `seeds` within `allowed` across 4-connected neighbors whose adjacent pixel Lab
- * step is smooth (`<= maxStep`), without a total drift cap so continuous gradients stay whole.
- */
-function growSmooth(
-  allowed: Mask,
-  seeds: Mask,
-  planes: readonly [Float32Array, Float32Array, Float32Array],
-  { width, height }: Dimensions,
-  maxStep: number,
-): Mask {
-  const [l0, l1, l2] = planes;
-  const reached = new Uint8Array(allowed.length);
-  const queue = new Int32Array(allowed.length);
-  let head = 0, tail = 0;
-  for (let i = 0; i < seeds.length; i++) {
-    if (seeds[i] && allowed[i]) {
-      reached[i] = 1;
-      queue[tail++] = i;
-    }
-  }
-  const stepSq = maxStep * maxStep;
-  const tryVisit = (from: number, to: number) => {
-    if (!allowed[to] || reached[to]) return;
-    const dl = l0[to]! - l0[from]!, da = l1[to]! - l1[from]!, db = l2[to]! - l2[from]!;
-    if (dl * dl + da * da + db * db > stepSq) return;
-    reached[to] = 1;
-    queue[tail++] = to;
-  };
-  while (head < tail) {
-    const i = queue[head++]!;
-    const x = i % width;
-    if (x > 0) tryVisit(i, i - 1);
-    if (x < width - 1) tryVisit(i, i + 1);
-    if (i >= width) tryVisit(i, i - width);
-    if (i < width * (height - 1)) tryVisit(i, i + width);
-  }
-  return reached;
-}
-
-/**
- * Foreground pixels belonging to exterior artwork (either anchored beyond `boardZone` or
- * distinct non-board/non-background art crossing the `opening` edge) and their full
- * continuation into `opening`, preserving gradients, stripes, and contrasting tips while
- * stopping at the board surface inside the opening.
- */
-function outsideExtensions(
-  fgSolid: Mask,
-  opening: Mask,
-  planes: readonly [Float32Array, Float32Array, Float32Array],
-  size: Dimensions,
-  zone?: Mask,
-  behindCheck?: (i: number) => boolean,
-): Mask {
-  const { width, height } = size;
-  let hasOutsideOpening = false;
-  for (let i = 0; i < fgSolid.length; i++) {
-    if (fgSolid[i] && !opening[i]) {
-      hasOutsideOpening = true;
-      break;
-    }
-  }
-  if (!hasOutsideOpening) return new Uint8Array(fgSolid.length);
-
-  const boardZone = zone ?? boardMarginZone(opening, size);
-  const farOutside = new Uint8Array(fgSolid.length);
-  let farCount = 0;
-  for (let i = 0; i < fgSolid.length; i++) {
-    if (fgSolid[i] && !boardZone[i]) {
-      farOutside[i] = 1;
-      farCount++;
-    }
-  }
-
-  const [l0, l1, l2] = planes;
-  const smoothExt = farCount > 0 ? growSmooth(fgSolid, farOutside, planes, size, 10) : undefined;
-  const extPalettes = new Map<number, Set<number>>();
-  const extCoarse = new Map<number, number>();
-  let labels: Int32Array | undefined;
-  if (farCount > 0) {
-    const comp = parts(fgSolid, size);
-    labels = comp.labels;
-    const reachesOpening = new Uint8Array(comp.sizes.length);
-    for (let i = 0; i < opening.length; i++) {
-      if (opening[i] && labels[i]) reachesOpening[labels[i]!] = 1;
-    }
-    for (let i = 0; i < farOutside.length; i++) {
-      if (!farOutside[i]) continue;
-      const cKey = packBin(l0[i]!, l1[i]!, l2[i]!, coarseStep);
-      extCoarse.set(cKey, (extCoarse.get(cKey) ?? 0) + 1);
-      const label = labels[i]!;
-      if (!reachesOpening[label]) continue;
-      let pal = extPalettes.get(label);
-      if (!pal) {
-        pal = new Set<number>();
-        extPalettes.set(label, pal);
-      }
-      pal.add(packBin(l0[i]!, l1[i]!, l2[i]!, fineStep));
-    }
-  }
-
-  // Opening central core (away from overlap margins) to identify any dominant board surface.
-  let ox0 = width, ox1 = -1, oy0 = height, oy1 = -1;
-  for (let i = 0; i < opening.length; i++) {
-    if (!opening[i]) continue;
-    const x = i % width, y = (i - x) / width;
-    if (x < ox0) ox0 = x;
-    if (x > ox1) ox1 = x;
-    if (y < oy0) oy0 = y;
-    if (y > oy1) oy1 = y;
-  }
-  const boardSurface = new Uint8Array(fgSolid.length);
-  if (ox1 >= ox0 && oy1 >= oy0) {
-    const insetX = Math.floor((ox1 - ox0 + 1) * .15);
-    const insetY = Math.floor((oy1 - oy0 + 1) * .08);
-    const cx0 = ox0 + insetX, cx1 = ox1 - insetX;
-    const cy0 = oy0 + insetY, cy1 = oy1 - insetY;
-
-    const allCoreCoarse = new Map<number, number>();
-    let coreTotal = 0, fgCoreTotal = 0;
-    for (let y = cy0; y <= cy1; y++) {
-      const row = y * width;
-      for (let x = cx0; x <= cx1; x++) {
-        const i = row + x;
-        if (!opening[i]) continue;
-        coreTotal++;
-        if (!fgSolid[i]) continue;
-        fgCoreTotal++;
-        const cKey = packBin(l0[i]!, l1[i]!, l2[i]!, coarseStep);
-        allCoreCoarse.set(cKey, (allCoreCoarse.get(cKey) ?? 0) + 1);
-      }
-    }
-    const coreOverridesExt = new Set<number>();
-    if (fgCoreTotal > 0 && farCount > 0) {
-      for (const [cKey, count] of allCoreCoarse) {
-        if (count >= .3 * fgCoreTotal && (extCoarse.get(cKey) ?? 0) < .1 * farCount) {
-          coreOverridesExt.add(cKey);
-        }
-      }
-    }
-
-    const isExteriorKnown = (i: number) => {
-      if (smoothExt?.[i]) return true;
-      if (!labels) return false;
-      const pal = extPalettes.get(labels[i]!);
-      if (!pal || !hasNearFineBin(pal, l0[i]!, l1[i]!, l2[i]!)) return false;
-      return !coreOverridesExt.has(packBin(l0[i]!, l1[i]!, l2[i]!, coarseStep));
-    };
-
-    const nonExtCoarse = new Map<number, number>();
-    let nonExtCore = 0;
-    for (let y = cy0; y <= cy1; y++) {
-      const row = y * width;
-      for (let x = cx0; x <= cx1; x++) {
-        const i = row + x;
-        if (!opening[i] || !fgSolid[i] || isExteriorKnown(i)) continue;
-        nonExtCore++;
-        const cKey = packBin(l0[i]!, l1[i]!, l2[i]!, coarseStep);
-        nonExtCoarse.set(cKey, (nonExtCoarse.get(cKey) ?? 0) + 1);
-      }
-    }
-
-    if (coreTotal > 0 && nonExtCore >= .25 * coreTotal) {
-      const dominantBins = new Set<number>();
-      const minDom = Math.max(50, .1 * nonExtCore);
-      for (const [key] of nonExtCoarse) {
-        const bl = (key >> 12) & 63, ba = (key >> 6) & 63, bb = key & 63;
-        let nb = 0;
-        for (let dl = -1; dl <= 1; dl++) {
-          const nl = bl + dl;
-          if (nl < 0 || nl > 63) continue;
-          for (let da = -1; da <= 1; da++) {
-            const na = ba + da;
-            if (na < 0 || na > 63) continue;
-            for (let db = -1; db <= 1; db++) {
-              const nbIdx = bb + db;
-              if (nbIdx < 0 || nbIdx > 63) continue;
-              nb += nonExtCoarse.get((nl << 12) | (na << 6) | nbIdx) ?? 0;
-            }
-          }
-        }
-        if (nb >= minDom) addCoarseNeighbors(dominantBins, key);
-      }
-
-      const boardAllowed = new Uint8Array(fgSolid.length);
-      const boardSeed = new Uint8Array(fgSolid.length);
-      let hasBoardSeed = false;
-      for (let i = 0; i < fgSolid.length; i++) {
-        if (!fgSolid[i] || !boardZone[i] || isExteriorKnown(i)) continue;
-        boardAllowed[i] = 1;
-        if (dominantBins.has(packBin(l0[i]!, l1[i]!, l2[i]!, coarseStep))) {
-          boardSeed[i] = 1;
-          hasBoardSeed = true;
-        }
-      }
-      if (hasBoardSeed) {
-        boardSurface.set(growColorContinuous(boardAllowed, boardSeed, planes, size, colorStep, colorDrift));
-      }
-      if (behindCheck) {
-        for (let i = 0; i < fgSolid.length; i++) {
-          if (fgSolid[i] && boardZone[i] && !opening[i] && !isExteriorKnown(i) && behindCheck(i)) {
-            boardSurface[i] = 1;
-          }
-        }
-      }
-    }
-  }
-
-  // Flood-fill from all exterior anchors (distant art outside `boardZone`, plus distinct
-  // non-board/non-background art immediately outside `opening`) through `fgSolid && !boardSurface`.
-  const reached = new Uint8Array(fgSolid.length);
-  const queue = new Int32Array(fgSolid.length);
-  let head = 0, tail = 0;
-  for (let i = 0; i < fgSolid.length; i++) {
-    if (!fgSolid[i] || opening[i]) continue;
-    if (farOutside[i] || (!boardSurface[i] && !behindCheck?.(i))) {
-      reached[i] = 1;
-      queue[tail++] = i;
-    }
-  }
-  const visit = (to: number) => {
-    if (!fgSolid[to] || boardSurface[to] || reached[to]) return;
-    reached[to] = 1;
-    queue[tail++] = to;
-  };
-  while (head < tail) {
-    const i = queue[head++]!;
-    const x = i % width;
-    if (x > 0) visit(i - 1);
-    if (x < width - 1) visit(i + 1);
-    if (i >= width) visit(i - width);
-    if (i < width * (height - 1)) visit(i + width);
-  }
-  return reached;
-}
-
-/**
- * Geometric fallback when `concept` is unavailable: marks connected foreground components
- * that extend past the board-margin zone around `opening` (side objects, hanging ornaments)
- * so they are never mistaken for a reel board, while shifted boards and inset masks stay board.
- */
-function geometricOutsideObjects(fgSolid: Mask, opening: Mask, size: Dimensions, zone?: Mask): Mask {
-  const boardZone = zone ?? boardMarginZone(opening, size);
-  const { labels, sizes } = parts(fgSolid, size);
-  const isOutside = new Uint8Array(sizes.length);
-  for (let i = 0; i < labels.length; i++) {
-    const label = labels[i]!;
-    if (label && !boardZone[i]) isOutside[label] = 1;
-  }
-  return Uint8Array.from(labels, label => isOutside[label]!);
-}
-
-/**
- * Whether unprotected foreground pixels inside `opening` form a reel board (whole, shifted,
- * disconnected into columns or 15 cells, or asymmetric two-piece) spanning most of the opening.
- */
-function openingHasBoard(
-  fgSolid: Mask,
-  opening: Mask,
-  protectedMask: Mask | undefined,
-  { width, height }: Dimensions,
-): boolean {
-  let ox0 = width, ox1 = -1, oy0 = height, oy1 = -1, openingCount = 0;
-  for (let i = 0; i < opening.length; i++) {
-    if (!opening[i]) continue;
-    openingCount++;
-    const x = i % width, y = (i - x) / width;
-    if (x < ox0) ox0 = x;
-    if (x > ox1) ox1 = x;
-    if (y < oy0) oy0 = y;
-    if (y > oy1) oy1 = y;
-  }
-  if (!openingCount || ox1 < ox0 || oy1 < oy0) return false;
-  const midX = (ox0 + ox1) / 2;
-  let available = 0, boardCount = 0;
-  let leftAvail = 0, leftBoard = 0, rightAvail = 0, rightBoard = 0;
-  let ax0 = width, ax1 = -1, ay0 = height, ay1 = -1;
-  let bx0 = width, bx1 = -1, by0 = height, by1 = -1;
-  for (let i = 0; i < opening.length; i++) {
-    if (!opening[i] || protectedMask?.[i]) continue;
-    const x = i % width, y = (i - x) / width;
-    available++;
-    if (x < ax0) ax0 = x;
-    if (x > ax1) ax1 = x;
-    if (y < ay0) ay0 = y;
-    if (y > ay1) ay1 = y;
-    const isBoard = fgSolid[i] === 1;
-    if (isBoard) {
-      boardCount++;
-      if (x < bx0) bx0 = x;
-      if (x > bx1) bx1 = x;
-      if (y < by0) by0 = y;
-      if (y > by1) by1 = y;
-    }
-    if (x <= midX) {
-      leftAvail++;
-      if (isBoard) leftBoard++;
-    } else {
-      rightAvail++;
-      if (isBoard) rightBoard++;
-    }
-  }
-  if (available < .25 * openingCount || !boardCount) return false;
-  const availW = ax1 - ax0 + 1, availH = ay1 - ay0 + 1;
-  const boardW = bx1 - bx0 + 1, boardH = by1 - by0 + 1;
-  return boardCount >= .5 * available
-    && boardW >= .75 * availW && boardH >= .7 * availH
-    && (leftAvail === 0 || leftBoard >= .2 * leftAvail)
-    && (rightAvail === 0 || rightBoard >= .2 * rightAvail);
-}
-
-function extractObjectMask(concept: Rgba, matched: Rgba, gone: Mask, size: Dimensions, coverage: Uint8Array | undefined): Mask {
-  const before = lab(concept, size, 0), after = lab(matched, size, 0);
-  const [b0, b1, b2] = before, [a0, a1, a2] = after;
-  const own = new Uint8Array(gone.length);
-  const core = new Uint8Array(gone.length);
-  const deltaSq = objectDelta * objectDelta;
-  for (let i = 0; i < gone.length; i++) {
-    if (!gone[i]) continue;
-    if (gap(concept, matched, i) > visible) own[i] = 1;
-    const dl = b0[i]! - a0[i]!, da = b1[i]! - a1[i]!, db = b2[i]! - a2[i]!;
-    if (dl * dl + da * da + db * db >= deltaSq) core[i] = 1;
-  }
-  const recovered = growColorContinuous(own, core, before, size, colorStep, colorDrift);
-  const combined = new Uint8Array(gone.length);
-  for (let i = 0; i < gone.length; i++) combined[i] = core[i] || recovered[i] ? 1 : 0;
-  const seen = parts(combined, size);
-  const filled = fillHoles(Uint8Array.from(seen.labels, label => label && seen.sizes[label]! >= 60 ? 1 : 0), size);
-  const clear = openHoles(filled.map((value, i) => value && !seen.labels[i] ? 1 : 0), size, i => gap(concept, matched, i), coverage);
-  return filled.map((value, i) => value && !clear[i] ? 1 : 0);
-}
-
-/** The unblurred pixel mask of the object removed on `side` between `concept` and `edited`, excluding soft board illumination. */
-export function objectRemovalMask(concept: Rgba, edited: Rgba, size: Dimensions, side: 'left' | 'right', frameCoverage?: Picture): Mask {
-  const { gone, matched } = removed(concept, edited, size, side);
-  if (!gone.includes(1)) return new Uint8Array(gone.length);
-  return extractObjectMask(concept, matched, gone, size, frameCoverage && scale(frameCoverage, size, 1));
-}
-
-/** Whether the split's foreground carries a reel board (whole, shifted, disconnected, or sharing a layer with side objects). */
-export function hasForegroundBoard(split: Split, concept?: Rgba): boolean {
-  const size = { width: split.foreground.width, height: split.foreground.height };
-  const { width, height } = size;
-  const fg = split.foreground.pixels;
-  const fgSolid = fg.map(value => value >= 128 ? 1 : 0);
-  const planes = concept && concept.length === width * height * 4 ? lab(concept, size, 0) : undefined;
-  const background = planes && scale(split.background, size, 4);
-  const frameCov = split.frame && scale(split.frame.coverage, size, 1);
-  const frameFill = planes && split.frame && scale(split.frame.fill, size, 4);
-  const matchesBehind = planes && concept && background
-    ? (i: number) => {
-        const behind = frameCov && frameCov[i]! >= 128 && frameFill ? frameFill : background;
-        return gap(concept, behind, i) <= visible;
-      }
-    : undefined;
-  const opening = frameCov && frameOpening(frameCov, size);
-  if (opening) {
-    const protectedMask = planes
-      ? outsideExtensions(fgSolid, opening, planes, size, undefined, matchesBehind)
-      : geometricOutsideObjects(fgSolid, opening, size);
-    return openingHasBoard(fgSolid, opening, protectedMask, size);
-  }
-  // Without a separate frame, check the central board zone while protecting side objects
-  // and hanging ornaments extending beyond the far border (18%-82% width, 14%-86% height).
-  const farZone = new Uint8Array(width * height);
-  const fx0 = Math.round(width * .18), fx1 = Math.round(width * .82);
-  const fy0 = Math.round(height * .14), fy1 = Math.round(height * .86);
-  for (let y = fy0; y < fy1; y++) {
-    const row = y * width;
-    for (let x = fx0; x < fx1; x++) farZone[row + x] = 1;
-  }
-  const protectedMask = planes
-    ? outsideExtensions(fgSolid, farZone, planes, size, farZone, matchesBehind)
-    : geometricOutsideObjects(fgSolid, farZone, size, farZone);
-  const x0 = Math.round(width * .28), x1 = Math.round(width * .72);
-  const bandH = Math.max(1, Math.round(height * .42));
-  const yStart = Math.round(height * .15), yEnd = Math.min(height, Math.round(height * .85));
-  if (x1 <= x0 || yEnd - yStart < bandH) return false;
-  const prefix = new Int32Array(height + 1);
-  for (let y = yStart; y < yEnd; y++) {
-    let count = 0;
-    const row = y * width;
-    for (let x = x0; x < x1; x++) if (fgSolid[row + x] && !protectedMask[row + x]) count++;
-    prefix[y + 1] = prefix[y]! + count;
-  }
-  let bestY = yStart, bestCount = -1;
-  for (let y = yStart; y + bandH <= yEnd; y++) {
-    const count = prefix[y + bandH]! - prefix[y]!;
-    if (count > bestCount) { bestCount = count; bestY = y; }
-  }
-  if (bestCount <= 0) return false;
-  const candidate = new Uint8Array(width * height);
-  for (let y = bestY; y < bestY + bandH; y++) {
-    const row = y * width;
-    for (let x = x0; x < x1; x++) candidate[row + x] = 1;
-  }
-  return openingHasBoard(fgSolid, candidate, protectedMask, size);
-}
-
 /**
  * The split with scenery seen through the opening back in the background, where it
  * can't cut the symbols: solid pieces of the foreground that lie completely inside the
  * opening, away from its edge and from what reaches over it. A piece that fills a side
  * where a named object stands stays, and so does one that a removal took off, even in part:
- * there the picture without the foreground differs `before` the removals and `after` them,
- * or `taken` preserves the unblurred removal masks directly. When the foreground carries a
- * separate reel board (whole, disconnected, or sharing a layer with side objects), the board
- * moves behind the reels while non-board art, overlapping objects continuing from outside
- * the opening, and removed object overlaps stay in Foreground. Splits without such a board
- * behave identically to before.
+ * there the picture without the foreground differs `before` the removals and `after` them.
  */
-export function clearOpening(split: Split, concept: Rgba, size: Dimensions, reel: Uint8Array,
-  removals?: { before: Rgba; after: Rgba }, taken?: Uint8Array): Split {
+export function clearOpening(split: Split, concept: Rgba, size: Dimensions, reel: Uint8Array, removals?: { before: Rgba; after: Rgba }): Split {
   const foreground = scale(split.foreground, size, 1);
   // A tip of straw or a leaf can come loose from the rest, so what is close belongs together.
   const { labels, sizes } = parts(grow(foreground.map(value => value ? 1 : 0), size, rim), size);
-  const reelMask = reel.map(value => value >= 128 ? 1 : 0);
-  const inside = shrink(reelMask, size, rim);
+  const inside = shrink(reel.map(value => value >= 128 ? 1 : 0), size, rim);
   const pieces = sizes.map(() => ({ count: 0, solid: 0, edge: 0, out: 0, left: 0, right: 0, taken: 0 }));
-  let reelCount = 0, fgInReel = 0;
   foreground.forEach((value, i) => {
-    if (reelMask[i]) {
-      reelCount++;
-      if (value >= 128) fgInReel++;
-    }
     const piece = value && pieces[labels[i]!];
     if (!piece) return;
     piece.count++;
@@ -1247,80 +641,14 @@ export function clearOpening(split: Split, concept: Rgba, size: Dimensions, reel
   const filled = filledSides({ ...size, pixels: foreground });
   const stands = (piece: (typeof pieces)[number]) => filled.some(side => piece[side] >= Math.min(piece.count / 2, fills * labels.length));
   const scenery = pieces.map(piece => piece.solid > 0 && !piece.out && piece.edge <= .01 * piece.count && piece.taken <= .01 * piece.count && !stands(piece));
-
-  const background = scale(split.background, size, 4);
-  const frameCov = split.frame && scale(split.frame.coverage, size, 1);
-  const frameFill = split.frame && scale(split.frame.fill, size, 4);
-  let hasBoard = false;
-  let protectedMask: Mask | undefined;
-  let fgSolid: Mask | undefined;
-  let conceptPlanes: readonly [Float32Array, Float32Array, Float32Array] | undefined;
-  if (reelCount > 0 && (taken !== undefined || fgInReel >= .25 * reelCount)) {
-    fgSolid = foreground.map(value => value >= 128 ? 1 : 0);
-    conceptPlanes = lab(concept, size, 0);
-    const matchesBehind = (i: number) => {
-      const behind = frameCov && frameCov[i]! >= 128 && frameFill ? frameFill : background;
-      return gap(concept, behind, i) <= visible;
-    };
-    const outsideArt = outsideExtensions(fgSolid, reelMask, conceptPlanes, size, undefined, matchesBehind);
-    let takenMask: Mask | undefined;
-    if (taken) {
-      takenMask = taken;
-    } else if (removals) {
-      const { gone, matched } = removed(removals.before, removals.after, size);
-      if (gone.includes(1)) {
-        takenMask = extractObjectMask(removals.before, matched, gone, size, split.frame && scale(split.frame.coverage, size, 1));
-      }
-    }
-    protectedMask = new Uint8Array(fgSolid.length);
-    for (let i = 0; i < protectedMask.length; i++) {
-      if (outsideArt[i] || (takenMask && takenMask[i]! >= 1)) protectedMask[i] = 1;
-    }
-    hasBoard = openingHasBoard(fgSolid, reelMask, protectedMask, size);
-  }
-  if (!scenery.includes(true) && !hasBoard) return split;
-
-  const outBg = background.slice(), left = foreground.slice();
-  let clearBoard: Mask | undefined;
-  if (hasBoard && fgSolid && protectedMask && conceptPlanes) {
-    const clearedInside = new Uint8Array(fgSolid.length);
-    for (let i = 0; i < clearedInside.length; i++) {
-      if (foreground[i] && reelMask[i] && !protectedMask[i]) clearedInside[i] = 1;
-    }
-    // Only clear a thin board sliver outside `reelMask` if it is directly attached to the
-    // cleared board (never a separate ornament outside the opening) and either matches the
-    // frame/background behind it or continues the board's own color.
-    const nearReel = grow(reelMask, size, 8);
-    const bulk = fgSolid.map((value, i) => value && !reelMask[i] && !nearReel[i] ? 1 : 0);
-    const keepOutside = grow(bulk, size, 9);
-    const ringColor = growColorContinuous(
-      fgSolid.map((value, i) => (clearedInside[i] || (value && nearReel[i] && !reelMask[i] && !keepOutside[i])) ? 1 : 0),
-      clearedInside,
-      conceptPlanes,
-      size,
-      colorStep,
-      colorDrift,
-    );
-    const ringEligible = new Uint8Array(fgSolid.length);
-    for (let i = 0; i < ringEligible.length; i++) {
-      if (clearedInside[i]) {
-        ringEligible[i] = 1;
-        continue;
-      }
-      if (!foreground[i] || reelMask[i] || !nearReel[i] || keepOutside[i] || protectedMask[i]) continue;
-      if (taken && taken[i]! >= 1) continue;
-      const behind = frameCov && frameCov[i]! >= 128 && frameFill ? frameFill : outBg;
-      if (ringColor[i] || gap(concept, behind, i) <= visible) ringEligible[i] = 1;
-    }
-    clearBoard = connectedTo(ringEligible, clearedInside, size);
-  }
+  if (!scenery.includes(true)) return split;
+  const background = scale(split.background, size, 4).slice(), left = foreground.slice();
   labels.forEach((label, i) => {
-    if (!foreground[i]) return;
-    if (!scenery[label] && !clearBoard?.[i]) return;
+    if (!foreground[i] || !scenery[label]) return;
     left[i] = 0;
-    outBg.set(concept.subarray(i * 4, i * 4 + 4), i * 4);
+    background.set(concept.subarray(i * 4, i * 4 + 4), i * 4);
   });
-  return { ...split, foreground: picture(size, left), background: picture(size, outBg) };
+  return { ...split, foreground: picture(size, left), background: picture(size, background) };
 }
 
 /** Whether a pixel lies where the app asks for an object: at the lower part of either side. */
@@ -1365,44 +693,30 @@ function central(mask: Mask, { width, height }: Dimensions) {
   return share > .07 && share < .75 && count > .6 * (x1 - x0 + 1) * (y1 - y0 + 1) && Math.abs(sum / count - width / 2) < .15 * width ? count : 0;
 }
 
-function holeMask(solid: Mask, size: Dimensions, openBottom: boolean) {
+/** The clear area that a layer encloses. */
+function holeIn(alpha: Uint8Array, size: Dimensions, openBottom: boolean) {
+  const solid = closed(alpha.map(value => value > 110 ? 1 : 0), size, 2);
   if (!openBottom) {
     const inside = fillHoles(solid, size);
-    return largest(opened(inside.map((value, i) => value && !solid[i] ? 1 : 0), size, 5), size);
+    return central(largest(opened(inside.map((value, i) => value && !solid[i] ? 1 : 0), size, 5), size), size);
   }
   // Close a frame that misses its bottom rail level with the shorter side rail.
   const { width } = size;
   let count = 0, x0 = width, x1 = -1;
   solid.forEach((value, i) => { if (value) { count++; x0 = Math.min(x0, i % width); x1 = Math.max(x1, i % width); } });
-  if (count < .003 * solid.length) return undefined;
+  if (count < .003 * solid.length) return 0;
   const wide = Math.max(5, Math.floor((x1 - x0) / 8));
   const foot = (from: number) => solid.findLastIndex((value, i) => !!value && i % width >= from && i % width < from + wide);
   const end = Math.floor(Math.min(foot(x0), foot(x1 - wide + 1)) / width);
   const shut = solid.slice();
   for (let x = x0; x <= x1; x++) shut[end * width + x] = 1;
   const inside = fillHoles(shut, size);
-  return largest(opened(inside.map((value, i) => value && !shut[i] ? 1 : 0), size, 8), size);
-}
-
-function frameOpening(coverage: Uint8Array, size: Dimensions): Mask | undefined {
-  const solid = closed(coverage.map(value => value >= 128 ? 1 : 0), size, 2);
-  for (const openBottom of [false, true]) {
-    const hole = holeMask(solid, size, openBottom);
-    if (hole && central(hole, size)) return hole;
-  }
-  return undefined;
-}
-
-/** The clear area that a layer encloses. */
-function holeIn(alpha: Uint8Array, size: Dimensions, openBottom: boolean) {
-  const solid = closed(alpha.map(value => value > 110 ? 1 : 0), size, 2);
-  const hole = holeMask(solid, size, openBottom);
-  return hole ? central(hole, size) : 0;
+  return central(largest(opened(inside.map((value, i) => value && !shut[i] ? 1 : 0), size, 8), size), size);
 }
 
 /** The large plain area in the middle of a solid layer. */
 function panelIn(rgba: Rgba, size: Dimensions) {
-  const light = lab(rgba, size, 0)[0], smooth = blur(light, size, 4);
+  const light = lab(rgba, size, 0)[0]!, smooth = blur(light, size, 4);
   const solid = shrink(channel(rgba, 3).map(value => value > 128 ? 1 : 0), size, 3);
   const plain = opened(solid.map((value, i) => value && Math.abs(light[i]! - smooth[i]!) < 2.2 ? 1 : 0), size, 7);
   return central(closed(fillHoles(largest(plain, size), size), size, 5), size);
