@@ -806,6 +806,46 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@24.19.5)(jsdom@31.3.0)(vite@8.4.2(@types/node@24.19.5)(jiti@2.7.0)(yaml@2.9.0))
 
+  libs/mechanaria/engine/game-folder:
+    dependencies:
+      '@slotbench/scene':
+        specifier: workspace:*
+        version: link:../../../shared/scene
+      mechanaria-engine-core:
+        specifier: workspace:*
+        version: link:../core
+      mechanaria-engine-frontend:
+        specifier: workspace:*
+        version: link:../frontend
+      mechanaria-round-picker-backend:
+        specifier: workspace:*
+        version: link:../../modules/round-picker/backend
+      sharp:
+        specifier: 0.35.6
+        version: 0.35.6(@types/node@24.19.5)
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: 24.19.5
+        version: 24.19.5
+      eslint:
+        specifier: 10.17.0
+        version: 10.17.0(jiti@2.7.0)(supports-color@7.2.0)
+      mechanaria-tools:
+        specifier: workspace:*
+        version: link:../../tools
+      prettier:
+        specifier: 3.10.3
+        version: 3.10.3
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@24.19.5)(jsdom@31.3.0)(vite@8.4.2(@types/node@24.19.5)(jiti@2.7.0)(yaml@2.9.0))
+
   libs/mechanaria/games/pocket-lines:
     dependencies:
       mechanaria-engine-core:

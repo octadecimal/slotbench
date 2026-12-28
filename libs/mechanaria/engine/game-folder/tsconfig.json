@@ -1,0 +1,10 @@
+{
+  "extends": [
+    "../../../../tsconfig.base.json",
+    "mechanaria-tools/tsconfig/backend.json"
+  ],
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["src"]
+}
