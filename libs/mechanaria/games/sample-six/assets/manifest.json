@@ -25,14 +25,14 @@
     "piece-gardener-1": {
       "levels": [{ "file": "images/pictures/gardener.png" }]
     },
-    "piece-gardener-shadow-1": {
+    "shadow-piece-gardener-1": {
       "levels": [{ "file": "images/pictures/ground-shadow.png" }]
     },
     "game-logo-1": { "levels": [{ "file": "images/pictures/logo.png" }] },
     "win-pose-1": {
       "levels": [{ "file": "images/pictures/gardener-cheers.png" }]
     },
-    "win-pose-shadow-1": {
+    "shadow-win-pose-1": {
       "levels": [{ "file": "images/pictures/ground-shadow.png" }]
     },
     "game-background-second": {

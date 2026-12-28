@@ -126,38 +126,27 @@
         "phase": "before",
         "do": [
           {
-            "block": "if",
-            "condition": {
-              "left": { "from": "pose.shown" },
-              "is": "equal",
-              "right": { "value": false }
-            },
-            "then": [
-              {
-                "block": "call",
-                "target": "stage",
-                "trigger": "hide",
-                "with": {
-                  "element": {
-                    "value": {
-                      "scene": "pocket-table",
-                      "element": "piece-gardener"
-                    }
-                  }
+            "block": "call",
+            "target": "stage",
+            "trigger": "hide",
+            "with": {
+              "element": {
+                "value": {
+                  "scene": "pocket-table",
+                  "element": "piece-gardener"
                 }
-              },
-              {
-                "block": "call",
-                "target": "stage",
-                "trigger": "show",
-                "with": {
-                  "element": {
-                    "value": { "scene": "pocket-table", "element": "win-pose" }
-                  }
-                }
-              },
-              { "block": "set", "field": "pose.shown", "to": { "value": true } }
-            ]
+              }
+            }
+          },
+          {
+            "block": "call",
+            "target": "stage",
+            "trigger": "show",
+            "with": {
+              "element": {
+                "value": { "scene": "pocket-table", "element": "win-pose" }
+              }
+            }
           }
         ]
       },
@@ -188,12 +177,10 @@
                 }
               }
             }
-          },
-          { "block": "set", "field": "pose.shown", "to": { "value": false } }
+          }
         ]
       }
-    },
-    "fields": { "pose.shown": { "type": "boolean", "start": false } }
+    }
   },
   "backend": {
     "children": {

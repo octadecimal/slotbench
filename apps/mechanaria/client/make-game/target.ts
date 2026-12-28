@@ -45,7 +45,7 @@ const inventory = z.strictObject({
     z
       .string()
       .regex(
-        /^(?:[a-zA-Z0-9_-][a-zA-Z0-9._-]*\/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/,
+        /^(?:game\.json|made\.json|(?:assets|scene|math)\/(?:[a-zA-Z0-9_-][a-zA-Z0-9._-]*\/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*)$/,
       ),
   ),
 });
@@ -68,6 +68,7 @@ export async function replaceTarget(
       if (dirname(folder) === folder) break;
     }
   }
+  const roots = ["assets", "scene", "game.json", "made.json"];
   const before = async () => {
     const old = await entry(join(target, "made.json"));
     if (old && !old.isFile())
@@ -77,7 +78,6 @@ export async function replaceTarget(
           JSON.parse(await readFile(join(target, "made.json"), "utf8")),
         ).files
       : [];
-    const roots = ["assets", "scene", "game.json", "made.json"];
     if (
       inSample &&
       files.some((file) => !roots.includes(file.split("/")[0]!))
@@ -116,14 +116,28 @@ export async function replaceTarget(
   let locked = false;
   try {
     await write(next, inSample);
-    await mkdir(lock);
+    try {
+      await mkdir(lock);
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "EEXIST")
+        throw new Error(
+          `Destination lock exists at ${lock}. Wait for the other maker, or remove the lock after confirming it stopped.`,
+          { cause: error },
+        );
+      throw error;
+    }
     locked = true;
     await before();
     if (inSample) {
+      const staged = await readdir(next);
+      for (const root of staged) {
+        if (!roots.includes(root))
+          throw new Error(`Sample Six output cannot replace ${root}.`);
+      }
       const moved: string[] = [];
       const installed: string[] = [];
       try {
-        for (const root of await readdir(next)) {
+        for (const root of staged) {
           if (await entry(join(target, root))) {
             await rename(join(target, root), join(scratch, `old-${root}`));
             moved.push(root);
@@ -133,10 +147,19 @@ export async function replaceTarget(
         }
       } catch (error) {
         backup = moved.length > 0;
-        for (const root of installed.reverse())
-          await rename(join(target, root), join(next, root));
-        for (const root of moved.reverse())
-          await rename(join(scratch, `old-${root}`), join(target, root));
+        try {
+          for (const root of installed.reverse())
+            await rename(join(target, root), join(next, root));
+          for (const root of moved.reverse())
+            await rename(join(scratch, `old-${root}`), join(target, root));
+        } catch (restoreError) {
+          if (backup)
+            throw new AggregateError(
+              [error, restoreError],
+              `Could not restore Sample Six. Its backup files are in ${scratch}.`,
+            );
+          throw restoreError;
+        }
         backup = false;
         throw error;
       }
@@ -148,7 +171,16 @@ export async function replaceTarget(
       try {
         await rename(next, target);
       } catch (error) {
-        if (backup) await rename(old, target);
+        if (backup) {
+          try {
+            await rename(old, target);
+          } catch (restoreError) {
+            throw new AggregateError(
+              [error, restoreError],
+              `Could not restore the old game. It is in ${old}.`,
+            );
+          }
+        }
         backup = false;
         throw error;
       }

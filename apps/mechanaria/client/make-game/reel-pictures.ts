@@ -206,27 +206,62 @@ export async function measureLayout(
         `column ${index + 1} at ${expected}px is ${difference}px from its strip center (limit 2px).`,
       );
   }
+  const front = [
+    { part: layout.logo, place: "logo" },
+    { part: layout.winPose, place: "winPose" },
+    { part: layout.winPose?.shadow, place: "winPose/shadow" },
+  ];
   for (const piece of layout.pieces) {
-    for (const part of [piece, piece.shadow]) {
-      if (!part) continue;
-      const art = await read(part.picture);
-      const seen = field(
-        size,
-        (x, y) =>
-          alpha(art, part, x, y) >= 128 &&
-          (piece.stands === "in front"
-            ? opening(x, y)
-            : frameAlpha(x, y) < 255),
-      );
-      const first = seen.indexOf(1);
-      if (piece.stands === "in front" && first >= 0)
-        fail(
-          "pieces/" + piece.id,
-          `covers the opening at ${first % size.width},${Math.floor(first / size.width)} (${seen.reduce((a, b) => a + b)} pixels, limit 0).`,
-        );
-      if (piece.stands === "behind" && first < 0 && part === piece)
+    if (piece.stands === "in front") {
+      front.push({ part: piece, place: "pieces/" + piece.id });
+      front.push({
+        part: piece.shadow,
+        place: "pieces/" + piece.id + "/shadow",
+      });
+    } else {
+      const art = await read(piece.picture);
+      if (
+        !field(
+          size,
+          (x, y) => alpha(art, piece, x, y) >= 128 && frameAlpha(x, y) < 255,
+        ).includes(1)
+      )
         warn(`${name}/pieces/${piece.id}: the frame fully covers the piece.`);
     }
+  }
+  for (const { part, place } of front) {
+    if (!part) continue;
+    const art = await read(part.picture);
+    const seen = field(
+      size,
+      (x, y) => alpha(art, part, x, y) >= 128 && opening(x, y),
+    );
+    const first = seen.indexOf(1);
+    if (first >= 0)
+      fail(
+        place,
+        `covers the opening at ${first % size.width},${Math.floor(first / size.width)} (${seen.reduce((a, b) => a + b)} pixels, limit 0).`,
+      );
+  }
+  // An enclosed cutout elsewhere in the frame can intentionally show the background.
+  for (const hole of components(
+    size,
+    field(size, (x, y) => frameAlpha(x, y) < 128),
+  )) {
+    if (
+      hole.x === 0 ||
+      hole.y === 0 ||
+      hole.x + hole.width === size.width ||
+      hole.y + hole.height === size.height ||
+      (hole.x < right &&
+        hole.x + hole.width > left &&
+        hole.y < bottom &&
+        hole.y + hole.height > top)
+    )
+      continue;
+    warn(
+      `${name}/reels/frame: background shows through a hole at ${hole.x},${hole.y} (${hole.width} × ${hole.height}).`,
+    );
   }
   return { opening, frameAlpha, strips, bounds, area };
 }
@@ -358,43 +393,66 @@ export async function checkRest(
   const images = new Map([[scene.grid.maskId!, rgba]]);
   for (const layout of layouts) {
     const layer = measured[layout];
-    const { sprites } = drawScene(scene, 0, { layout });
-    for (const sprite of sprites) {
-      if (!sprite.stored || sprite.kind !== "reels" || !sprite.clip) continue;
-      const id = scene.symbols?.find(
-        (symbol) => symbol.variantId === sprite.imageId,
-      )?.id;
-      if (!id) throw new Error("Unlisted symbol picture " + sprite.imageId);
-      const { a, d, tx: x, ty: y } = sprite.transform;
-      const box = {
-        x,
-        y,
-        width: sprite.size.width * a,
-        height: sprite.size.height * d,
-      };
-      const coverage = clipCoverage(sprite.clip, images);
-      const extra = sprite.extra ? await readSymbol(id) : undefined;
-      let lost = 0;
-      let first: Point | undefined;
-      for (let v = Math.ceil(y - 0.5); v + 0.5 < y + box.height; v++) {
-        for (let u = Math.ceil(x - 0.5); u + 0.5 < x + box.width; u++) {
-          const point = { x: u + 0.5, y: v + 0.5 };
-          const shown =
-            layer.opening(point.x, point.y) &&
-            layer.frameAlpha(point.x, point.y) < 128 &&
-            coverage(point) > 0;
-          const problem = extra
-            ? shown && alpha(extra, box, point.x, point.y) > 0
-            : !shown;
-          if (!problem) continue;
-          first ??= { x: u, y: v };
-          lost++;
+    for (const symbol of scene.symbols ?? []) {
+      const otherVariants = new Set(
+        scene.symbols
+          ?.filter(({ id }) => id !== symbol.id)
+          .flatMap(({ variantId, shadow }) => [variantId, shadow?.variantId]),
+      );
+      const { sprites } = drawScene(
+        {
+          ...scene,
+          grid: {
+            ...scene.grid,
+            symbols: scene.grid.symbols.map(() => symbol.id),
+          },
+          symbols: [symbol],
+          variants: scene.variants.filter(({ id }) => !otherVariants.has(id)),
+        },
+        0,
+        { layout },
+      );
+      const art = await readSymbol(symbol.id);
+      sprites.sort(
+        (a, b) => Number(Boolean(a.extra)) - Number(Boolean(b.extra)),
+      );
+      for (const sprite of sprites) {
+        if (!sprite.stored || sprite.kind !== "reels" || !sprite.clip) continue;
+        const id = scene.symbols?.find(
+          (symbol) => symbol.variantId === sprite.imageId,
+        )?.id;
+        if (id !== symbol.id) continue;
+        const { a, d, tx: x, ty: y } = sprite.transform;
+        const box = {
+          x,
+          y,
+          width: sprite.size.width * a,
+          height: sprite.size.height * d,
+        };
+        const coverage = clipCoverage(sprite.clip, images);
+        const extra = sprite.extra;
+        let lost = 0;
+        let first: Point | undefined;
+        for (let v = Math.ceil(y - 0.5); v + 0.5 < y + box.height; v++) {
+          for (let u = Math.ceil(x - 0.5); u + 0.5 < x + box.width; u++) {
+            const point = { x: u + 0.5, y: v + 0.5 };
+            const shown =
+              layer.opening(point.x, point.y) &&
+              layer.frameAlpha(point.x, point.y) < 128 &&
+              coverage(point) > 0;
+            const problem = extra
+              ? shown && alpha(art, box, point.x, point.y) > 0
+              : !shown;
+            if (!problem) continue;
+            first ??= { x: u, y: v };
+            lost++;
+          }
         }
+        if (first)
+          throw new Error(
+            `${layout}/reels/symbols: ${id} ${extra ? "shows from a further row" : "is cut at rest"} at ${first.x},${first.y} (${lost} pixels, limit 0).`,
+          );
       }
-      if (first)
-        throw new Error(
-          `${layout}/reels/symbols: ${id} ${extra ? "shows from a further row" : "is cut at rest"} at ${first.x},${first.y} (${lost} pixels, limit 0).`,
-        );
     }
   }
 }

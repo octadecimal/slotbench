@@ -65,9 +65,16 @@ export function placeControls(
     );
   };
   if (rowWidth > safe.width) fail("readouts", rowWidth - safe.width);
-  if (rowTop < safe.y) fail("readouts", safe.y - rowTop);
+  if (rowTop < safe.y)
+    fail(
+      !portrait && rowHeight === spinSize ? "spin-button" : "readouts",
+      safe.y - rowTop,
+    );
   if (!portrait && rowTop < opening.y + opening.height && yBottom > opening.y)
-    fail("readouts", opening.y + opening.height - rowTop);
+    fail(
+      rowHeight === spinSize ? "spin-button" : "readouts",
+      opening.y + opening.height - rowTop,
+    );
   const rowBottom = rowTop + rowHeight;
   if (portrait && rowBottom + gap > yBottom - spinSize)
     fail("spin-button", rowBottom + gap - (yBottom - spinSize));

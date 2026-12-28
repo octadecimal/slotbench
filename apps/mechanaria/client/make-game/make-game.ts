@@ -266,7 +266,8 @@ async function writeGame(
         )
         .join("/");
       file = "images/pictures/" + portable;
-      if (files.has(file.toLowerCase())) file = `images/imported/${id}.png`;
+      if (file.length > 120 || files.has(file.toLowerCase()))
+        file = `images/imported/${id}.png`;
       files.add(file.toLowerCase());
       copied.set(path, file);
       await mkdir(dirname(join(folder, "assets", file)), { recursive: true });
@@ -360,7 +361,7 @@ async function writeGame(
     visible = true,
   ) {
     const { binding, main, upright } = await bind(id, l, p);
-    const art = id + "-art";
+    const art = "art-" + id;
     const children = [art];
     add(
       { kind: "artwork", name: "artwork", id: art },
@@ -368,7 +369,7 @@ async function writeGame(
       placement(),
     );
     if (l?.shadow || p?.shadow) {
-      const sid = id + "-shadow";
+      const sid = "shadow-" + id;
       const s = await bind(sid, l?.shadow, p?.shadow);
       const shadowPlacement = (
         box: typeof l,
@@ -592,11 +593,6 @@ async function writeGame(
     trigger,
     with: { element: { value: { scene: sceneId, element } } },
   });
-  const poseShown = (value: boolean) => ({
-    block: "set",
-    field: "pose.shown",
-    to: { value },
-  });
   const orchestrations = pose
     ? {
         poseOnWin: {
@@ -604,19 +600,8 @@ async function writeGame(
           on: { round: "award-applied" },
           phase: "before",
           do: [
-            {
-              block: "if",
-              condition: {
-                left: { from: "pose.shown" },
-                is: "equal",
-                right: { value: false },
-              },
-              then: [
-                call("hide", "piece-" + pose.insteadOf),
-                call("show", "win-pose"),
-                poseShown(true),
-              ],
-            },
+            call("hide", "piece-" + pose.insteadOf),
+            call("show", "win-pose"),
           ],
         },
         poseAtStart: {
@@ -626,7 +611,6 @@ async function writeGame(
           do: [
             call("hide", "win-pose"),
             call("show", "piece-" + pose.insteadOf),
-            poseShown(false),
           ],
         },
       }
@@ -637,9 +621,6 @@ async function writeGame(
     math: { identity: loss.snapshotId },
     frontend: {
       ...pocketGame.frontend,
-      ...(pose
-        ? { fields: { "pose.shown": { type: "boolean", start: false } } }
-        : {}),
       orchestrations: {
         ...pocketGame.frontend.orchestrations,
         ...orchestrations,

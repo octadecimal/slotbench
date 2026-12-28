@@ -1,9 +1,11 @@
 import {
   copyFile,
+  cp,
   mkdir,
   mkdtemp,
   readFile,
   readdir,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -18,14 +20,16 @@ import {
   transformPoint,
 } from "@slotbench/scene";
 import { UstarReader } from "@emotiona/consumer";
+import { gameCheck } from "mechanaria-engine-core/game-check";
 import sharp from "sharp";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { compose, readMadeScene } from "./capture.ts";
 import { placeControls } from "./controls.ts";
 import { makeGame } from "./make-game.ts";
 import { picturesSchema, type PicturesList } from "./pictures.ts";
-import { makeMask } from "./reel-pictures.ts";
+import { checkRest, makeMask } from "./reel-pictures.ts";
+import type { Raster, LayoutName } from "./reel-pictures.ts";
 import { sampleOpening, samplePictures } from "./sample-pictures.ts";
 import { filesIn, replaceTarget } from "./target.ts";
 
@@ -33,6 +37,20 @@ const sample = join(
   import.meta.dirname,
   "../../../../libs/mechanaria/games/sample-six",
 );
+
+vi.mock("node:fs/promises", async (original) => {
+  const actual = await original<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    rename: vi.fn(actual.rename),
+    readFile: vi.fn(actual.readFile),
+  };
+});
+vi.mock("mechanaria-engine-core/game-check", async (original) => {
+  const actual =
+    await original<typeof import("mechanaria-engine-core/game-check")>();
+  return { ...actual, gameCheck: vi.fn(actual.gameCheck) };
+});
 
 async function pictures(folder: string): Promise<PicturesList> {
   const svg = (width: number, height: number, content: string) =>
@@ -159,10 +177,152 @@ it("refuses a resting symbol larger than its own strip", async () => {
     list.symbols["low-1"].scale = 1.5;
     await writeFile(join(root, "pictures.json"), JSON.stringify(list));
     await expect(makeGame(root, join(root, "game"))).rejects.toThrow(
-      /landscape\/reels\/symbols.*low-1.*limit 0/,
+      /landscape\/reels\/symbols.*low-1 is cut at rest at .*limit 0/,
     );
     expect(await readdir(root)).not.toContain("game");
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("checks every symbol at the carved corners, even where it does not land at rest", async () => {
+  const root = await mkdtemp(join(tmpdir(), "carved-symbol-"));
+  try {
+    const input = join(root, "pictures");
+    await cp(join(sample, "pictures"), input, { recursive: true });
+    const path = join(input, "pictures.json");
+    const list = picturesSchema.parse(JSON.parse(await readFile(path, "utf8")));
+    list.symbols["low-1"].scale = 1.15;
+    await writeFile(path, JSON.stringify(list));
+    await expect(makeGame(input, join(root, "game"))).rejects.toThrow(
+      /landscape\/reels\/symbols: low-1 is cut at rest at \d+,\d+ \(\d+ pixels, limit 0\)/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it.each(["logo", "winPose", "winPose/shadow", "pieces/host/shadow"] as const)(
+  "refuses %s over the opening",
+  async (place) => {
+    const root = await mkdtemp(join(tmpdir(), "covers-reels-"));
+    try {
+      const list = await pictures(root);
+      const art = { picture: "top.png", x: 165, y: 120, width: 40, height: 40 };
+      const side = { ...art, x: 10, y: 20 };
+      if (place === "logo") list.landscape.logo = art;
+      else {
+        for (const layout of [list.landscape, list.portrait])
+          layout.pieces.push({ ...side, id: "host", stands: "in front" });
+        if (place === "pieces/host/shadow")
+          list.landscape.pieces[0]!.shadow = art;
+        else {
+          list.landscape.winPose = {
+            ...(place === "winPose" ? art : side),
+            insteadOf: "host",
+            ...(place === "winPose/shadow" ? { shadow: art } : {}),
+          };
+          list.portrait.winPose = { ...side, insteadOf: "host" };
+        }
+      }
+      await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+      await expect(makeGame(root, join(root, "game"))).rejects.toThrow(
+        `landscape/${place}: covers the opening at 181,122 (1020 pixels, limit 0).`,
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it("keeps independent layout props and shadows, fallback tints and noncolliding IDs", async () => {
+  const root = await mkdtemp(join(tmpdir(), "layout-props-"));
+  try {
+    const list = await pictures(root);
+    const art = { picture: "top.png", x: 20, y: 10, width: 40, height: 40 };
+    list.landscape.pieces = [
+      { ...art, id: "plant", stands: "in front", shadow: art },
+      { ...art, id: "plant-art", stands: "in front" },
+      { ...art, id: "plant-shadow", stands: "in front" },
+      {
+        ...art,
+        x: 245,
+        y: 82,
+        width: 10,
+        height: 10,
+        id: "hidden",
+        stands: "behind",
+      },
+    ];
+    list.portrait.pieces.push({ ...art, id: "upright", stands: "in front" });
+    list.portrait.reels.shadow = { ...art, x: 50, y: 10 };
+    await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+    const target = join(root, "game");
+    const warn = vi.fn();
+    await makeGame(root, target, warn);
+    expect(warn).toHaveBeenCalledWith(
+      "landscape/pieces/hidden: the frame fully covers the piece.",
+    );
+    const { document } = await readMadeScene(target);
+    const wide = drawScene(document, 0, { look: "second" });
+    const tall = drawScene(document, 0, { layout: "portrait", look: "second" });
+    expect(wide.nodes.get("piece-upright")?.visible).toBe(false);
+    expect(wide.nodes.get("piece-plant")?.visible).toBe(true);
+    expect(tall.nodes.get("piece-upright")?.visible).toBe(true);
+    expect(tall.nodes.get("piece-plant")?.visible).toBe(false);
+    expect(wide.nodes.get("reel-overlay")?.visible).toBe(false);
+    expect(tall.nodes.get("reel-overlay")?.visible).toBe(true);
+    expect(
+      wide.sprites.find(({ elementId }) => elementId === "game-background")
+        ?.tint,
+    ).toBe("#879acb");
+    expect(
+      tall.sprites.find(({ elementId }) => elementId === "art-reel-board")
+        ?.tint,
+    ).toBe("#a4b5df");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("refuses graph errors and a grid missing one of the six symbols", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bad-game-"));
+  try {
+    const list = await pictures(root);
+    await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+    const target = join(root, "game");
+    vi.mocked(gameCheck).mockReturnValueOnce({
+      errors: [
+        {
+          rule: 51,
+          at: "frontend/orchestrations",
+          message: "test graph error",
+        },
+      ],
+      warnings: [],
+    });
+    await expect(makeGame(root, target)).rejects.toThrow(
+      "frontend/orchestrations: test graph error",
+    );
+    const actual =
+      await vi.importActual<typeof import("node:fs/promises")>(
+        "node:fs/promises",
+      );
+    vi.mocked(readFile).mockImplementation(
+      async (...args: Parameters<typeof readFile>) => {
+        const value = await actual.readFile(...args);
+        return typeof value === "string" &&
+          String(args[0]).endsWith("loss.json")
+          ? value.replaceAll('"top"', '"low-1"')
+          : value;
+      },
+    );
+    await expect(makeGame(root, target)).rejects.toThrow(
+      "The losing grid must show all six symbols.",
+    );
+    expect(await readdir(root)).not.toContain("game");
+  } finally {
+    vi.mocked(readFile).mockReset();
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -179,12 +339,14 @@ it.each(["directory", "worktree", "junction"])(
       if (kind === "worktree")
         await writeFile(join(repository, ".git"), "gitdir: elsewhere");
       else await mkdir(join(repository, ".git"));
+      const sub = join(repository, "sub", "deep");
+      await mkdir(sub, { recursive: true });
       const alias = join(root, "alias");
-      if (kind === "junction") await symlink(repository, alias, "junction");
+      if (kind === "junction") await symlink(sub, alias, "junction");
       await expect(
-        makeGame(root, join(kind === "junction" ? alias : repository, "game")),
+        makeGame(root, join(kind === "junction" ? alias : sub, "game")),
       ).rejects.toThrow("inside a Git repository");
-      expect(await readdir(repository)).toEqual([".git"]);
+      expect(await readdir(sub)).toEqual([]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -209,6 +371,35 @@ it("regenerates Sample Six from its carved frame, including both looks", async (
       width: 500,
       height: 270,
     });
+    const game = z
+      .object({
+        frontend: z.object({
+          orchestrations: z.record(z.string(), z.unknown()),
+        }),
+      })
+      .parse(JSON.parse(await readFile(join(target, "game.json"), "utf8")));
+    expect(game.frontend.orchestrations["poseOnWin"]).toMatchObject({
+      on: { round: "award-applied" },
+      do: [
+        {
+          block: "call",
+          trigger: "hide",
+          with: { element: { value: { element: "piece-gardener" } } },
+        },
+        {
+          block: "call",
+          trigger: "show",
+          with: { element: { value: { element: "win-pose" } } },
+        },
+      ],
+    });
+    expect(game.frontend.orchestrations["poseAtStart"]).toMatchObject({
+      on: { round: "round-started" },
+      do: [
+        { block: "call", trigger: "hide" },
+        { block: "call", trigger: "show" },
+      ],
+    });
     const assets = await filesIn(pictures);
     const sizes = await Promise.all(
       assets.map(async (file) => (await readFile(join(pictures, file))).length),
@@ -222,6 +413,9 @@ it("regenerates Sample Six from its carved frame, including both looks", async (
     for (const path of await filesIn(pictures)) {
       await equalFile(join(pictures, path), join(sample, "pictures", path));
     }
+    expect(await filesIn(join(target, "math"))).toEqual(
+      await filesIn(join(sample, "math")),
+    );
     for (const path of await filesIn(target)) {
       if (path === "made.json") continue;
       await equalFile(join(target, path), join(sample, path));
@@ -253,14 +447,14 @@ it.each(["landscape", "portrait"] as const)(
       const { sprites, nodes } = drawScene(document, 0, { layout, look });
       const expected = [
         ["game-background", { x: 0, y: 0, ...picked.size }],
-        ["reel-board-art", picked.reels.board],
+        ["art-reel-board", picked.reels.board],
         ["reel-frame", picked.reels.frame],
         ["reel-overlay", picked.reels.shadow!],
-        ["game-logo-art", picked.logo!],
+        ["art-game-logo", picked.logo!],
         ...picked.pieces.map(
-          (piece) => [`piece-${piece.id}-art`, piece] as const,
+          (piece) => [`art-piece-${piece.id}`, piece] as const,
         ),
-        ["piece-gardener-shadow", picked.pieces[1]!.shadow!],
+        ["shadow-piece-gardener", picked.pieces[1]!.shadow!],
       ] as const;
       expect(nodes.get("win-pose")?.visible).toBe(false);
       for (const [id, box] of expected) {
@@ -294,7 +488,7 @@ it.each([
   ["safe area", /landscape\/reels\/opening.*20px.*limit 0px/],
   ["centers", /landscape\/reels\/cells.*5px.*limit 2px/],
   ["front piece", /landscape\/pieces\/in-way.*limit 0/],
-  ["controls", /landscape\/controls\/readouts.*more CSS px/],
+  ["controls", /landscape\/controls\/spin-button.*more CSS px/],
   ["frame mismatch", /landscape\/reels\/frame.*beyond 2px/],
   [
     "wrong strip count",
@@ -381,6 +575,30 @@ it("refuses a three-pixel mask extension that reaches past a one-pixel lip", () 
       { landscape: rest, portrait: rest },
     ),
   ).toThrow(/landscape\/reels\/mask.*7,7.*limit 0/);
+  const translucent = { ...layer, frameAlpha: () => 128 };
+  expect(() =>
+    makeMask(
+      { width: 60, height: 50 },
+      { landscape: translucent, portrait: translucent },
+      { landscape: rest, portrait: rest },
+    ),
+  ).toThrow(/landscape\/reels\/mask: uncovered mask at 7,7/);
+  for (const [bounds, side] of [
+    [{ ...layer.bounds, y: 11, height: 29 }, "top"],
+    [{ ...layer.bounds, height: 31 }, "bottom"],
+  ] as const) {
+    expect(() =>
+      makeMask(
+        { width: 60, height: 50 },
+        { landscape: layer, portrait: { ...layer, bounds } },
+        { landscape: rest, portrait: rest },
+      ),
+    ).toThrow(
+      new RegExp(
+        `portrait/reels/opening: ${side} differs by 1px \\(limit 0\\.[45]`,
+      ),
+    );
+  }
   expect(() =>
     makeMask(
       { width: 60, height: 50 },
@@ -411,6 +629,194 @@ it("refuses a three-pixel mask extension that reaches past a one-pixel lip", () 
       { landscape: rest, portrait: rest },
     ),
   ).toThrow(/portrait\/reels\/mask.*7,17.*limit 0/);
+});
+
+it("finds a further row independently of a clipped resting symbol", async () => {
+  const { document, images } = await readMadeScene(sample);
+  const layer = {
+    opening: () => true,
+    frameAlpha: () => 0,
+    strips: [],
+    bounds: document.grid.opening,
+    area: document.layouts.landscape.safeArea,
+  };
+  const measured = { landscape: layer, portrait: layer };
+  const { width, height } = document.layouts.landscape.size;
+  const mask = await sharp(Buffer.alloc(width * height, 255), {
+    raw: { width, height, channels: 1 },
+  })
+    .png()
+    .toBuffer();
+  await expect(
+    checkRest(document, measured, mask, (id) =>
+      Promise.resolve(images.get("symbol-" + id)!),
+    ),
+  ).rejects.toThrow(
+    /landscape\/reels\/symbols: low-1 shows from a further row at \d+,\d+ \(\d+ pixels, limit 0\)/,
+  );
+});
+
+it("names the exact 2px limits and rounds the bottom of the safe area inward", async () => {
+  const root = await mkdtemp(join(tmpdir(), "reel-limits-"));
+  try {
+    const list = await pictures(root);
+    const target = join(root, "game");
+    const path = join(root, "pictures.json");
+    const cut = async (delta: number) => {
+      const strips = [0, 1, 2, 3, 4]
+        .map((i) => `M${152 + i * 100} ${100 + delta}h96v${240 - delta}h-96Z`)
+        .join("");
+      await sharp(
+        Buffer.from(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="450"><path fill="white" d="${strips}"/></svg>`,
+        ),
+      )
+        .png()
+        .toFile(join(root, list.landscape.reels.opening));
+    };
+    list.landscape.reels.cells.x = 152;
+    await writeFile(path, JSON.stringify(list));
+    await cut(2);
+    await makeGame(root, target);
+    await cut(3);
+    await expect(makeGame(root, target)).rejects.toThrow(
+      "landscape/reels/frame: hole differs from the opening beyond 2px at 152,100",
+    );
+    await cut(0);
+    list.landscape.reels.cells.x = 153;
+    await writeFile(path, JSON.stringify(list));
+    await expect(makeGame(root, target)).rejects.toThrow(
+      "landscape/reels/cells: column 1 at 203px is 3px from its strip center (limit 2px).",
+    );
+    list.landscape.reels.cells.x = 150;
+    list.landscape.safeArea = { x: 0, y: 0, width: 800, height: 339.9 };
+    await writeFile(path, JSON.stringify(list));
+    await expect(makeGame(root, target)).rejects.toThrow(
+      "landscape/reels/opening: opening exceeds the safe area by 1px (limit 0px) at 152,100.",
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("uses 90% of the narrower upright strip for a wide symbol and shortens long picture names", async () => {
+  const root = await mkdtemp(join(tmpdir(), "wide-symbol-"));
+  try {
+    const list = await pictures(root);
+    const upright = list.portrait;
+    const strips = [0, 1, 2, 3, 4]
+      .map(
+        (i) =>
+          `M${32 + 100 * i + (i === 2 ? 2 : 0)} 20h${i === 2 ? 92 : 96}v240h-${i === 2 ? 92 : 96}Z`,
+      )
+      .join("");
+    const image = (name: string, width: number, height: number, body: string) =>
+      sharp(
+        Buffer.from(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${body}</svg>`,
+        ),
+      )
+        .png()
+        .toFile(join(root, name));
+    upright.reels.frame.picture = "upright-frame.png";
+    await image(
+      upright.reels.frame.picture,
+      560,
+      280,
+      `<path fill="navy" fill-rule="evenodd" d="M0 0H560V280H0Z ${strips}"/>`,
+    );
+    await image(
+      upright.reels.opening,
+      540,
+      800,
+      `<path fill="white" d="${strips}" transform="translate(-10,80)"/>`,
+    );
+    const long = "wide-".repeat(28) + ".png";
+    list.symbols["low-2"].picture = long;
+    await image(long, 80, 20, '<rect width="80" height="20" fill="orange"/>');
+    await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+    const target = join(root, "game");
+    await makeGame(root, target);
+    const { document } = await readMadeScene(target);
+    const stored = drawScene(document).sprites.find(
+      (sprite) => sprite.imageId === "symbol-low-2" && !sprite.extra,
+    )!;
+    expect(stored.transform.a * stored.size.width).toBeCloseTo(82.8);
+    expect(
+      await readFile(join(target, "assets/images/imported/symbol-low-2.png")),
+    ).toEqual(await readFile(join(root, long)));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("warns about an enclosed frame cutout that shows the background", async () => {
+  const root = await mkdtemp(join(tmpdir(), "frame-cutout-"));
+  try {
+    const list = await pictures(root);
+    const frame = join(root, "frame.png");
+    const { data, info } = await sharp(frame)
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    for (let y = 10; y < 15; y++) {
+      for (let x = 10; x < 15; x++) data[(y * info.width + x) * 4 + 3] = 0;
+    }
+    list.landscape.reels.frame.picture = "cutout.png";
+    await sharp(data, { raw: info }).png().toFile(join(root, "cutout.png"));
+    list.landscape.reels.board = {
+      ...list.landscape.reels.board,
+      x: 140,
+      y: 90,
+      width: 520,
+      height: 260,
+    };
+    await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+    const warn = vi.fn();
+    await makeGame(root, join(root, "game"), warn);
+    expect(warn).toHaveBeenCalledWith(
+      "landscape/reels/frame: background shows through a hole at 130,90 (5 × 5).",
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("refuses wide readouts and separates the upright controls from each other and piece shadows", async () => {
+  const pocket = BuiltScene.parse(
+    JSON.parse(
+      await readFile(join(sample, "../pocket-lines/scene/scene.json"), "utf8"),
+    ),
+  );
+  const opening = { x: 40, y: 50, width: 300, height: 170 };
+  expect(() =>
+    placeControls(
+      "landscape",
+      { x: 0, y: 0, width: 400, height: 360 },
+      opening,
+      [],
+      pocket,
+    ),
+  ).toThrow("landscape/controls/readouts: needs 134.00 more CSS px");
+  expect(() =>
+    placeControls(
+      "portrait",
+      { x: 0, y: 0, width: 390, height: 300 },
+      opening,
+      [],
+      pocket,
+    ),
+  ).toThrow(/portrait\/controls\/spin-button: needs .* more CSS px/);
+  const safe = { x: 0, y: 0, width: 390, height: 664 };
+  const art = { picture: "side.png", x: 0, y: 0, width: 25, height: 25 };
+  const controls = placeControls(
+    "portrait",
+    safe,
+    opening,
+    [{ ...art, id: "plant", stands: "behind", shadow: { ...art, y: 630 } }],
+    pocket,
+  );
+  expect(controls["spin-button"]?.position.x).toBe(207.5);
 });
 
 it.each([
@@ -509,12 +915,126 @@ it("keeps the prior game intact when a copy fails after another file was staged"
         await mkdir(staging);
         await writeFile(join(staging, "game.json"), "new game");
       }),
-    ).rejects.toThrow("EEXIST");
+    ).rejects.toThrow(
+      /Destination lock exists.*\.game\.make-game-lock.*confirming it stopped/,
+    );
     expect(await readFile(join(target, "game.json"), "utf8")).toBe("old game");
     expect((await readdir(root)).sort()).toEqual([
       ".game.make-game-lock",
       "game",
     ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("rechecks ownership and restores the old game when the second rename fails", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rename-game-"));
+  const target = join(root, "game");
+  const actual =
+    await vi.importActual<typeof import("node:fs/promises")>(
+      "node:fs/promises",
+    );
+  const stage = async (folder: string) => {
+    await mkdir(folder);
+    await writeFile(join(folder, "game.json"), "new game");
+  };
+  try {
+    await mkdir(target);
+    await writeFile(
+      join(target, "made.json"),
+      '{"files":["made.json","game.json"]}',
+    );
+    await writeFile(join(target, "game.json"), "old game");
+    await expect(
+      replaceTarget(target, sample, async (folder) => {
+        await stage(folder);
+        await writeFile(join(target, "new-note.txt"), "added during staging");
+      }),
+    ).rejects.toThrow("Target contains an unowned file: new-note.txt");
+    expect(await readFile(join(target, "new-note.txt"), "utf8")).toBe(
+      "added during staging",
+    );
+    await rm(join(target, "new-note.txt"));
+    const installError = new Error("cannot install staged game");
+    vi.mocked(rename)
+      .mockImplementationOnce(actual.rename)
+      .mockRejectedValueOnce(installError);
+    await expect(replaceTarget(target, sample, stage)).rejects.toThrow(
+      "cannot install staged game",
+    );
+    expect(await readFile(join(target, "game.json"), "utf8")).toBe("old game");
+    vi.mocked(rename)
+      .mockImplementationOnce(actual.rename)
+      .mockRejectedValueOnce(installError)
+      .mockRejectedValueOnce(new Error("cannot restore"));
+    await expect(replaceTarget(target, sample, stage)).rejects.toThrow(
+      /Could not restore the old game. It is in .*old/,
+    );
+    const scratch = (await readdir(root)).find((name) =>
+      name.startsWith(".make-game-"),
+    )!;
+    expect(await readFile(join(root, scratch, "old/game.json"), "utf8")).toBe(
+      "old game",
+    );
+  } finally {
+    vi.mocked(rename).mockReset();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("protects Sample Six library files and rejects invented ownership in every target", async () => {
+  const root = await mkdtemp(join(tmpdir(), "sample-destination-"));
+  const target = join(root, "sample");
+  const scratch = join(root, "other");
+  try {
+    await mkdir(join(root, ".git"));
+    await mkdir(join(target, "math"), { recursive: true });
+    await mkdir(join(target, "src"));
+    for (const path of ["package.json", "src/index.ts", "math/keep"])
+      await writeFile(join(target, path), path);
+    const stage = async (folder: string, inSample: boolean) => {
+      expect(inSample).toBe(true);
+      await mkdir(folder);
+      await writeFile(join(folder, "game.json"), "made");
+      await writeFile(
+        join(folder, "made.json"),
+        '{"files":["game.json","made.json"]}',
+      );
+    };
+    await replaceTarget(target, target, stage);
+    await replaceTarget(target, target, stage);
+    for (const path of ["package.json", "src/index.ts", "math/keep"])
+      expect(await readFile(join(target, path), "utf8")).toBe(path);
+    await expect(
+      replaceTarget(target, target, async (folder, inSample) => {
+        await stage(folder, inSample);
+        await writeFile(join(folder, "package.json"), "replace");
+      }),
+    ).rejects.toThrow("Sample Six output cannot replace package.json");
+    await mkdir(join(target, "assets"));
+    await writeFile(join(target, "assets/note"), "keep");
+    await expect(replaceTarget(target, target, stage)).rejects.toThrow(
+      "Target contains an unowned file: assets/note",
+    );
+    await writeFile(
+      join(target, "made.json"),
+      '{"files":["game.json","made.json","math/keep"]}',
+    );
+    await expect(replaceTarget(target, target, stage)).rejects.toThrow(
+      "Sample Six made.json names a file outside its generated output.",
+    );
+    await rm(join(root, ".git"), { recursive: true });
+    await mkdir(scratch);
+    await writeFile(join(scratch, "letter.txt"), "mine");
+    await writeFile(
+      join(scratch, "made.json"),
+      '{"files":["made.json","letter.txt"]}',
+    );
+    await expect(replaceTarget(scratch, target, stage)).rejects.toThrow(
+      /letter|Invalid string/,
+    );
+    expect(await readFile(join(scratch, "letter.txt"), "utf8")).toBe("mine");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -607,164 +1127,207 @@ it.each([
       `<svg xmlns="http://www.w3.org/2000/svg" width="${size.width}" height="${size.height}">${sampleOpening(x, y, scale)}</svg>`,
     );
     const truth = await sharp(svg).ensureAlpha().raw().toBuffer();
-    const frame = drawn.sprites.filter(({ kind }) => kind === "frame");
-    const framePixels = compose(size, frame, images);
-    const restClip = clipCoverage(
-      firstArt.clip!,
-      new Map([...images].map(([id, { data }]) => [id, data])),
-    );
-    const opens = (u: number, v: number) =>
-      truth[(v * size.width + u) * 4 + 3] ?? 0;
-    const show = (u: number, v: number) =>
-      255 - framePixels[(v * size.width + u) * 4 + 3]!;
-    function gapOrLip(u: number, v: number, actual: number) {
-      const neighbors = [-2, -1, 0, 1, 2].flatMap((dy) =>
-        [-2, -1, 0, 1, 2].map((dx) => opens(u + dx, v + dy)),
-      );
-      if (actual === 255 && neighbors.every((alpha) => alpha === 0)) return "1";
-      if (actual === 0 && neighbors.every((alpha) => alpha === 255)) return "2";
-      return undefined;
-    }
-    const opening = (u: number, v: number) =>
-      show(u, v) * restClip({ x: u + 0.5, y: v + 0.5 });
-    const bounds = {
-      left: Math.floor(x + 227 * scale),
-      right: Math.ceil(x + 733 * scale),
-      top: Math.floor(y + 77 * scale),
-      bottom: Math.ceil(y + 353 * scale),
-    };
-    for (let v = bounds.top; v < bounds.bottom; v++) {
-      for (let u = bounds.left; u < bounds.right; u++) {
-        const failure = gapOrLip(u, v, opening(u, v));
-        if (failure)
-          throw new Error(
-            `Measure ${failure}: ${layout} at ${u},${v} exceeds 2px.`,
-          );
-      }
-    }
-    for (const art of drawn.sprites.filter(
-      (sprite) => sprite.kind === "reels" && !sprite.extra,
-    )) {
-      const { tx, ty, a, d } = art.transform;
-      for (
-        let v = Math.ceil(ty - 0.5);
-        v + 0.5 < ty + art.size.height * d;
-        v++
-      ) {
-        for (
-          let u = Math.ceil(tx - 0.5);
-          u + 0.5 < tx + art.size.width * a;
-          u++
-        ) {
-          if (opens(u, v) < 128 || opening(u, v) < 128)
-            throw new Error(
-              `Measure 4: ${layout} at ${u},${v} cuts a resting symbol (limit 0px).`,
-            );
-        }
-      }
-    }
-    // Cutouts that exceed the tolerance are independent of the maker's refusal code.
-    const carved = {
-      u: Math.floor(x + 231.75 * scale),
-      v: Math.floor(y + 80.75 * scale),
-    };
-    expect(gapOrLip(carved.u, carved.v, 255)).toBe("1");
-    const lip = {
-      u: Math.floor(x + 380 * scale),
-      v: Math.floor(y + 75 * scale),
-    };
-    expect(gapOrLip(lip.u, lip.v, 255)).toBe("1");
-    const early = {
-      u: Math.floor(x + 380 * scale),
-      v: Math.floor(y + 84 * scale),
-    };
-    expect(gapOrLip(early.u, early.v, 0)).toBe("2");
+    expect(
+      measureScene(document, images, layout, truth, scale),
+    ).toBeUndefined();
 
-    const still = drawn.sprites.filter(
-      ({ kind }) => kind !== "reels" && kind !== "symbolShadow",
+    const maskId = document.grid.maskId!;
+    const mask = images.get(maskId)!;
+    const leak = Buffer.from(mask.data);
+    for (let v = 95; v < 140; v++) {
+      for (let u = 430; u < 455; u++)
+        leak.fill(255, 4 * (v * mask.width + u), 4 * (v * mask.width + u + 1));
+    }
+    expect(
+      measureScene(
+        document,
+        new Map(images).set(maskId, { ...mask, data: leak }),
+        layout,
+        truth,
+        scale,
+      ),
+    ).toMatch(new RegExp("Measure 1: " + layout + " at "));
+
+    const frameId = drawn.sprites.find(({ kind }) => kind === "frame")!.imageId;
+    const frame = images.get(frameId)!;
+    const closed = Buffer.from(frame.data);
+    for (let v = 80; v < 89; v++) {
+      for (let u = 350; u < 420; u++)
+        closed[4 * (v * frame.width + u) + 3] = 255;
+    }
+    expect(
+      measureScene(
+        document,
+        new Map(images).set(frameId, { ...frame, data: closed }),
+        layout,
+        truth,
+        scale,
+      ),
+    ).toMatch(new RegExp("Measure 2: " + layout + " at "));
+
+    const brokenTile = { width: 1, height: 1, data: Buffer.alloc(4) };
+    expect(
+      measureScene(
+        document,
+        new Map(images).set("solid-test-tile", brokenTile),
+        layout,
+        truth,
+        scale,
+      ),
+    ).toMatch(new RegExp("Measure 3: " + layout + " at .*step 0"));
+
+    const oversized = {
+      ...document,
+      grid: { ...document.grid, symbolScale: 1.5 },
+    };
+    expect(measureScene(oversized, images, layout, truth, scale)).toMatch(
+      new RegExp("Measure 4: " + layout + " at .*cuts a resting symbol"),
     );
-    const protectedArt = still.filter(
-      ({ kind, elementId }) =>
-        kind === "frame" || elementId === "piece-gardener-art",
+  },
+  30_000,
+);
+
+function measureScene(
+  document: BuiltScene,
+  images: ReadonlyMap<string, Raster>,
+  layout: LayoutName,
+  truth: Buffer,
+  scale: number,
+) {
+  const { size } = document.layouts[layout]!;
+  const drawn = drawScene(document, 0, { layout });
+  const firstArt = drawn.sprites.find(({ kind }) => kind === "reels")!;
+  const frame = drawn.sprites.filter(({ kind }) => kind === "frame");
+  const framePixels = compose(size, frame, images);
+  const restClip = clipCoverage(
+    firstArt.clip!,
+    new Map([...images].map(([id, { data }]) => [id, data])),
+  );
+  const opens = (u: number, v: number) =>
+    truth[(v * size.width + u) * 4 + 3] ?? 0;
+  const show = (u: number, v: number) =>
+    255 - framePixels[(v * size.width + u) * 4 + 3]!;
+  function gapOrLip(u: number, v: number, actual: number) {
+    if (actual !== 0 && actual !== 255) return undefined;
+    const neighbors = [-2, -1, 0, 1, 2].flatMap((dy) =>
+      [-2, -1, 0, 1, 2].map((dx) => opens(u + dx, v + dy)),
     );
-    const protectedPixels = compose(size, protectedArt, images);
-    const baseline = compose(size, still, images);
-    const tileColor = Buffer.from([251, 23, 201, 255]);
-    const tileImage = "solid-test-tile";
-    const largestShadow = Math.ceil(
-      Math.max(
-        ...drawn.sprites
-          .filter(({ kind }) => kind === "symbolShadow")
-          .map(({ size, transform }) =>
-            Math.max(size.width * transform.a, size.height * transform.d),
-          ),
-      ) / scale,
-    );
-    expect(largestShadow).toBe(117);
-    for (const dimensions of [
-      { width: 100, height: 90 },
-      { width: largestShadow, height: largestShadow },
-    ]) {
-      const tile = {
-        id: tileImage,
-        assetId: tileImage,
-        sourceId: tileImage,
-        crop: {
-          source: dimensions,
-          region: { ...dimensions, x: 0, y: 0 },
-          output: dimensions,
+    if (actual === 255 && neighbors.every((alpha) => alpha === 0)) return "1";
+    if (actual === 0 && neighbors.every((alpha) => alpha === 255)) return "2";
+    return undefined;
+  }
+  const opening = (u: number, v: number) =>
+    show(u, v) * restClip({ x: u + 0.5, y: v + 0.5 });
+  for (let v = 0; v < size.height; v++) {
+    for (let u = 0; u < size.width; u++) {
+      const actual = opening(u, v);
+      if (actual === opens(u, v)) continue;
+      const failure = gapOrLip(u, v, actual);
+      if (failure)
+        return `Measure ${failure}: ${layout} at ${u},${v} exceeds 2px.`;
+    }
+  }
+  for (const art of drawn.sprites.filter(
+    (sprite) => sprite.kind === "reels" && !sprite.extra,
+  )) {
+    const { tx, ty, a, d } = art.transform;
+    for (let v = Math.ceil(ty - 0.5); v + 0.5 < ty + art.size.height * d; v++) {
+      for (
+        let u = Math.ceil(tx - 0.5);
+        u + 0.5 < tx + art.size.width * a;
+        u++
+      ) {
+        if (opens(u, v) < 128 || opening(u, v) < 128)
+          return `Measure 4: ${layout} at ${u},${v} cuts a resting symbol (limit 0px).`;
+      }
+    }
+  }
+  const still = drawn.sprites.filter(
+    ({ kind }) => kind !== "reels" && kind !== "symbolShadow",
+  );
+  const protectedArt = still.filter(
+    ({ kind, elementId }) =>
+      kind === "frame" || elementId === "art-piece-gardener",
+  );
+  const protectedPixels = compose(size, protectedArt, images);
+  const baseline = compose(size, still, images);
+  const tileColor = Buffer.from([251, 23, 201, 255]);
+  const tileImage = "solid-test-tile";
+  const largestShadow = Math.ceil(
+    Math.max(
+      ...drawn.sprites
+        .filter(({ kind }) => kind === "symbolShadow")
+        .map(({ size, transform }) =>
+          Math.max(size.width * transform.a, size.height * transform.d),
+        ),
+    ) / scale,
+  );
+
+  for (const dimensions of [
+    { width: 100, height: 90 },
+    { width: largestShadow, height: largestShadow },
+  ]) {
+    const tile = {
+      id: tileImage,
+      assetId: tileImage,
+      sourceId: tileImage,
+      crop: {
+        source: dimensions,
+        region: { ...dimensions, x: 0, y: 0 },
+        output: dimensions,
+      },
+      pivot: { x: dimensions.width / 2, y: dimensions.height / 2 },
+    };
+    const tiles: BuiltScene = {
+      ...document,
+      grid: {
+        ...document.grid,
+        symbols: Array.from({ length: 15 }, () => "tile"),
+      },
+      symbols: [
+        {
+          id: "tile",
+          name: "Tile",
+          assetId: tileImage,
+          variantId: tileImage,
+          scale: 1 / Math.min(100 / dimensions.width, 90 / dimensions.height),
         },
-        pivot: { x: dimensions.width / 2, y: dimensions.height / 2 },
-      };
-      const tiles: BuiltScene = {
-        ...document,
-        grid: {
-          ...document.grid,
-          symbols: Array.from({ length: 15 }, () => "tile"),
-        },
-        symbols: [
-          {
-            id: "tile",
-            name: "Tile",
-            assetId: tileImage,
-            variantId: tileImage,
-            scale: 1 / Math.min(100 / dimensions.width, 90 / dimensions.height),
-          },
-        ],
-        variants: [
-          ...document.variants.filter(({ id }) => !id.startsWith("symbol-")),
-          tile,
-        ],
-      };
-      images.set(tileImage, {
+      ],
+      variants: [
+        ...document.variants.filter(({ id }) => !id.startsWith("symbol-")),
+        tile,
+      ],
+    };
+    const tileImages = new Map(images);
+    tileImages.set(
+      tileImage,
+      images.get(tileImage) ?? {
         ...dimensions,
         data: Buffer.alloc(dimensions.width * dimensions.height * 4).fill(
           tileColor,
         ),
-      });
-      for (let step = 0; step <= 10; step++) {
-        const { sprites } = drawScene(tiles, step / 10, { layout });
-        const composed = compose(size, sprites, images);
-        for (let v = 0; v < size.height; v++) {
-          for (let u = 0; u < size.width; u++) {
-            const at = (v * size.width + u) * 4;
-            const fullyOpen =
-              opens(u, v) === 255 && protectedPixels[at + 3] === 0;
-            const unchanged =
-              protectedPixels[at + 3] === 255 ||
-              restClip({ x: u + 0.5, y: v + 0.5 }) === 0;
-            const changed =
-              composed[at] !== baseline[at] ||
-              composed[at + 1] !== baseline[at + 1] ||
-              composed[at + 2] !== baseline[at + 2];
-            if ((fullyOpen && !changed) || (unchanged && changed))
-              throw new Error(
-                `Measure 3: ${layout} at ${u},${v}, step ${step}, tile height ${dimensions.height} (limit 0 uncovered or changed protected pixels).`,
-              );
-          }
+      },
+    );
+    for (let step = 0; step <= 10; step++) {
+      const { sprites } = drawScene(tiles, step / 10, { layout });
+      const composed = compose(size, sprites, tileImages);
+      for (let v = 0; v < size.height; v++) {
+        for (let u = 0; u < size.width; u++) {
+          const at = (v * size.width + u) * 4;
+          const fullyOpen =
+            opens(u, v) === 255 && protectedPixels[at + 3] === 0;
+          const unchanged =
+            protectedPixels[at + 3] === 255 ||
+            restClip({ x: u + 0.5, y: v + 0.5 }) === 0;
+          const changed =
+            composed[at] !== baseline[at] ||
+            composed[at + 1] !== baseline[at + 1] ||
+            composed[at + 2] !== baseline[at + 2];
+          if ((fullyOpen && !changed) || (unchanged && changed))
+            return `Measure 3: ${layout} at ${u},${v}, step ${step}, tile height ${dimensions.height} (limit 0 uncovered or changed protected pixels).`;
         }
       }
     }
-  },
-  30_000,
-);
+  }
+  return undefined;
+}
