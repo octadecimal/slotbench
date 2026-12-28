@@ -26,6 +26,8 @@ import type { LocalDesign } from '../../../libs/scenaria/refinements/index.ts';
 import type { CheckModels } from '../../../libs/scenaria/splits/models.ts';
 import { refinementController } from './refinements.ts';
 import { triesController } from './tries.ts';
+import { planningController } from './planning.ts';
+import { ideaPlanner, type PlanSources } from '../../../libs/scenaria/planning/service.ts';
 import { hostedSignInKey, privateDevGenerationWrites, privateDevWrites, servePrivateDev } from './private-dev.ts';
 
 declare module '@fastify/secure-session' {
@@ -86,6 +88,8 @@ interface ApiOptions {
   /** Grants concept splitting without local model checks (for the hosted private-dev API). */
   splitConcepts?: boolean;
   wholeGame?: boolean;
+  planSources?: PlanSources;
+  localStop?: AbortSignal;
   /** Opt-in: pins new concept jobs to flux-concept/v2 with the grid guide. Defaults to off everywhere. */
   guidedConcepts?: boolean;
   localConceptWorkflow?: (requestId: string) => import('../../../libs/scenaria/contracts/index.ts').Workflow | undefined;
@@ -101,7 +105,7 @@ interface ApiOptions {
 export async function createApi({
   db, origin, key, artworkRoot, buildEnabled = false, privateDevRoot, privateDevGenerationUser,
   localDesign, localComparison = false, localControl = false, localMaterialRouting = false,
-  checkModels, splitConcepts, wholeGame = false, guidedConcepts = false, localConceptWorkflow,
+  checkModels, splitConcepts, wholeGame = false, guidedConcepts = false, planSources, localStop, localConceptWorkflow,
 }: ApiOptions) {
   const privateDev = privateDevRoot !== undefined;
   if (wholeGame && privateDev) {
@@ -159,6 +163,10 @@ export async function createApi({
   // Cover 8192 escaped UTF-16 units and 32 bounded reference IDs.
   // Keep the smaller default limit for sessions and other commands.
   server.addHook('onRoute', route => {
+    if (route.method === 'POST' && route.url === '/plan-idea') {
+      // A full plan and 64 supplied symbols may both contain escaped Unicode.
+      route.bodyLimit = 512 * 1024;
+    }
     if (route.method === 'POST' && ['/projects/:project/refinements', '/projects/:project/splits/repairs'].includes(route.url)) {
       route.bodyLimit = 1024 * 1024;
     }
@@ -266,7 +274,10 @@ export async function createApi({
       localConceptWorkflow),
     splitController(db, artworkRoot, requireCreativeAccount, checkModels, splits),
     refinementController(db, requireCreativeAccount, localDesign, trial, localMaterialRouting),
-    ...(wholeGame ? [triesController(db, requireCreativeAccount, wholeGame)] : []),
+    ...(wholeGame ? [
+      triesController(db, requireCreativeAccount, wholeGame),
+      planningController(req => db.read(tx => { requireAccount(tx, req); }), ideaPlanner(planSources, localStop)),
+    ] : []),
   ] })
   class ApiModule {}
 
