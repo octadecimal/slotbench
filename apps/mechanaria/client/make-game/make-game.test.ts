@@ -1,4 +1,5 @@
 import type * as FsPromises from "node:fs/promises";
+import { createHash } from "node:crypto";
 import type * as GameCheckModule from "mechanaria-engine-core/game-check";
 import {
   copyFile,
@@ -139,6 +140,265 @@ async function pictures(folder: string): Promise<PicturesList> {
     portrait: await layout("portrait", 540, 800, -130),
   };
 }
+
+it("refuses a second frame with different open pixels and names their place", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mechanaria-second-frame-"));
+  try {
+    const input = join(root, "pictures");
+    await samplePictures(input);
+    const original = picturesSchema.parse(
+      JSON.parse(await readFile(join(input, "pictures.json"), "utf8")),
+    );
+    const list = {
+      ...original,
+      portrait: {
+        ...original.portrait,
+        reels: {
+          ...original.portrait.reels,
+          frame: {
+            ...original.portrait.reels.frame,
+            secondPicture: "blocked.png",
+          },
+        },
+      },
+    };
+    await sharp({
+      create: { width: 960, height: 450, channels: 4, background: "#440088" },
+    })
+      .png()
+      .toFile(join(input, "blocked.png"));
+    await writeFile(join(input, "pictures.json"), JSON.stringify(list));
+    await expect(makeGame(input, join(root, "game"))).rejects.toThrow(
+      /portrait\/reels\/frame\/secondPicture.*blocked\.png.*opening.*\(\d+, \d+\)/s,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  ["closes a faint pixel in the hole", 300, 100, 1, 255, false],
+  ["opens a faint pixel beside the hole", 330, 100, 255, 1, false],
+  ["adds an ornament outside the board", 0, 0, 0, 255, true],
+] as const)(
+  "checks a second frame that %s",
+  async (_name, x, y, first, second, allowed) => {
+    const root = await mkdtemp(join(tmpdir(), "second-frame-"));
+    try {
+      await samplePictures(root);
+      const {
+        data,
+        info: { width, height },
+      } = await sharp(join(root, "frame.png"))
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      const edge = allowed ? 6 : 1;
+      const writeAlpha = async (file: string, value: number) => {
+        for (let row = y; row < y + edge; row++) {
+          for (let col = x; col < x + edge; col++)
+            data[(row * width + col) * 4 + 3] = value;
+        }
+        await sharp(data, { raw: { width, height, channels: 4 } })
+          .png()
+          .toFile(join(root, file));
+      };
+      await writeAlpha("frame.png", first);
+      await writeAlpha("frame-evening.png", second);
+      const made = makeGame(root, join(root, "game"));
+      if (allowed) await made;
+      else
+        await expect(made).rejects.toThrow(
+          /landscape\/reels\/frame\/secondPicture.*frame-evening\.png.*opening/s,
+        );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it("refuses a wider hole in a second frame when the board ends at the hole", async () => {
+  const root = await mkdtemp(join(tmpdir(), "second-frame-"));
+  try {
+    await samplePictures(root);
+    const list = picturesSchema.parse(
+      JSON.parse(await readFile(join(root, "pictures.json"), "utf8")),
+    );
+    const { frame, board, cells } = list.landscape.reels;
+    const hole = { x: frame.x + 232, y: cells.y, width: 496, height: 270 };
+    await sharp(join(root, board.picture))
+      .resize(hole.width, hole.height)
+      .png()
+      .toFile(join(root, "tight.png"));
+    Object.assign(board, hole, { picture: "tight.png" });
+    await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+    await makeGame(root, join(root, "same-hole"));
+
+    const {
+      data,
+      info: { width, height },
+    } = await sharp(join(root, "frame-evening.png"))
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    for (let y = 110; y < 310; y++) data[(y * width + 231) * 4 + 3] = 0;
+    await sharp(data, { raw: { width, height, channels: 4 } })
+      .png()
+      .toFile(join(root, "frame-evening.png"));
+    await expect(makeGame(root, join(root, "wider-hole"))).rejects.toThrow(
+      /landscape\/reels\/frame\/secondPicture.*opening.*\(231, 110\)/s,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("refuses a second front piece picture that covers the opening", async () => {
+  const root = await mkdtemp(join(tmpdir(), "second-piece-"));
+  try {
+    const list = await pictures(root);
+    const { x, y, width, height } = list.landscape.reels.frame;
+    for (const [name, color] of [
+      ["blank.png", "#ffffff00"],
+      ["solid.png", "#ffffffff"],
+    ] as const) {
+      await sharp({ create: { width, height, channels: 4, background: color } })
+        .png()
+        .toFile(join(root, name));
+    }
+    list.landscape.pieces = [
+      {
+        id: "cover",
+        picture: "blank.png",
+        secondPicture: "solid.png",
+        x,
+        y,
+        width,
+        height,
+        stands: "in front",
+      },
+    ];
+    await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+    await expect(makeGame(root, join(root, "game"))).rejects.toThrow(
+      /landscape\/pieces\/cover\/secondPicture.*solid\.png.*covers the opening/s,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  [
+    "keeps the original pixel size",
+    /landscape\/reels\/frame\/secondPicture.*280 × 140.*560 × 280/s,
+  ],
+  [
+    "requires a PNG",
+    /landscape\/reels\/frame\/secondPicture.*expected a valid PNG/s,
+  ],
+  [
+    "requires a transparent PNG",
+    /landscape\/reels\/frame\/secondPicture.*can hold transparency/s,
+  ],
+] as const)("a second picture %s", async (rule, failure) => {
+  const root = await mkdtemp(join(tmpdir(), "second-picture-file-"));
+  try {
+    const list = await pictures(root);
+    const path = join(root, "second.png");
+    if (rule === "requires a PNG") await writeFile(path, "not a PNG");
+    else if (rule === "requires a transparent PNG") {
+      await sharp(join(root, "frame.png")).removeAlpha().png().toFile(path);
+    } else {
+      await sharp(join(root, "frame.png")).resize(280, 140).png().toFile(path);
+    }
+    list.landscape.reels.frame.secondPicture = "second.png";
+    await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+    await expect(makeGame(root, join(root, "game"))).rejects.toThrow(failure);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it.each(["frame", "piece"] as const)(
+  "a landscape second %s leaves the upright picture and other colors alone",
+  async (part) => {
+    const root = await mkdtemp(join(tmpdir(), "second-picture-layout-"));
+    try {
+      await samplePictures(root);
+      const path = join(root, "pictures.json");
+      const list = picturesSchema.parse(
+        JSON.parse(await readFile(path, "utf8")),
+      );
+      for (const layout of [list.landscape, list.portrait]) {
+        delete layout.secondBackground;
+        if (part !== "frame" || layout === list.portrait)
+          delete layout.reels.frame.secondPicture;
+        if (part !== "piece" || layout === list.portrait)
+          for (const piece of layout.pieces) delete piece.secondPicture;
+      }
+      await writeFile(path, JSON.stringify(list));
+      const target = join(root, "game");
+      await makeGame(root, target);
+      const { document } = await readMadeScene(target);
+      const id = part === "frame" ? "reel-frame" : "art-piece-plant";
+      const image = (layout: LayoutName, look?: string) =>
+        drawScene(document, 0, { layout, look }).sprites.find(
+          ({ elementId }) => elementId === id,
+        )?.imageId;
+      expect(image("landscape", "second")).toBe(
+        part === "frame" ? "reel-frame-second" : "piece-plant-second",
+      );
+      expect(image("portrait", "second")).toBe(
+        part === "frame" ? "reel-frame-1" : "piece-plant-1",
+      );
+      expect(document.looks?.[0]?.tints).toBeUndefined();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+it("places the upright controls below an ornament on the second frame", async () => {
+  const root = await mkdtemp(join(tmpdir(), "second-frame-controls-"));
+  try {
+    const list = await pictures(root);
+    const frame = list.portrait.reels.frame;
+    const normal = await sharp(join(root, frame.picture))
+      .extend({
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 100,
+        background: "#00000000",
+      })
+      .png()
+      .toBuffer();
+    const ornament = await sharp({
+      create: { width: 560, height: 60, channels: 4, background: "#683047" },
+    })
+      .png()
+      .toBuffer();
+    await writeFile(join(root, "tall-frame.png"), normal);
+    await sharp(normal)
+      .composite([{ input: ornament, left: 0, top: 280 }])
+      .png()
+      .toFile(join(root, "tall-second.png"));
+    frame.picture = "tall-frame.png";
+    frame.height += 100;
+    frame.secondPicture = "tall-second.png";
+    await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+    const target = join(root, "game");
+    await makeGame(root, target);
+    const { document } = await readMadeScene(target);
+    const layout = document.layouts.portrait!;
+    const center =
+      layout.placements["balance-readout"]!.position.y + layout.safeArea.y;
+    const height = 38 / (390 / list.portrait.size.width);
+    expect(center - height / 2).toBeGreaterThanOrEqual(frame.y + 340);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 it("makes a deterministic game and refuses an unowned file before replacing it", async () => {
   const root = await mkdtemp(join(tmpdir(), "make-game-"));
@@ -442,6 +702,19 @@ it("regenerates Sample Six from its carved frame, including both looks", async (
       JSON.parse(await readFile(join(target, "scene/scene.json"), "utf8")),
     );
     expect(made.looks?.map(({ id }) => id)).toEqual(["second"]);
+    for (const layout of ["landscape", "portrait"] as const) {
+      const normal = drawScene(made, 0, { layout }).sprites;
+      const bonus = drawScene(made, 0, { layout, look: "second" }).sprites;
+      const picture = (sprites: typeof normal, id: string) =>
+        sprites.find(({ elementId }) => elementId === id);
+      expect(picture(bonus, "reel-frame")?.imageId).toBe("reel-frame-second");
+      expect(picture(bonus, "art-piece-plant")?.imageId).toBe(
+        "piece-plant-second",
+      );
+      expect(picture(bonus, "art-piece-gardener")).toEqual(
+        picture(normal, "art-piece-gardener"),
+      );
+    }
     expect(made.layouts.portrait?.placements["reel-area"]?.scaleX).toBe(0.75);
     expect(made.grid.opening).toEqual({
       x: 350,
@@ -511,6 +784,40 @@ it("regenerates Sample Six from its carved frame, including both looks", async (
     await rm(root, { recursive: true, force: true });
   }
 }, 30_000);
+
+it("keeps the earlier background-only scene and assets byte for byte", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mechanaria-legacy-look-"));
+  try {
+    const input = join(root, "pictures");
+    await samplePictures(input);
+    const path = join(input, "pictures.json");
+    const list = picturesSchema.parse(JSON.parse(await readFile(path, "utf8")));
+    for (const layout of [list.landscape, list.portrait]) {
+      delete layout.reels.frame.secondPicture;
+      for (const piece of layout.pieces) delete piece.secondPicture;
+    }
+    await writeFile(path, JSON.stringify(list));
+    const game = join(root, "game");
+    await makeGame(input, game);
+    // These trees were made before Slice 7, with the final control placement from Slice 3a.
+    for (const [dir, expected] of Object.entries({
+      scene: "f3cd092b757aba62110feb5aa41b9e389540c4b026ec721e11361cb73c3fef58",
+      assets:
+        "041129ca60b59df38f4052266413db43c496844671ae0005037ee277f18eadab",
+    })) {
+      const hash = createHash("sha256");
+      for (const file of (await filesIn(join(game, dir))).sort()) {
+        hash
+          .update(`${dir}/${file}\0`)
+          .update(await readFile(join(game, dir, file)))
+          .update("\0");
+      }
+      expect(hash.digest("hex"), dir).toBe(expected);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 it.each(["landscape", "portrait"] as const)(
   "puts the %s pictures at their authored boxes",
@@ -1004,6 +1311,22 @@ it("measures a raised arm only if it reaches the controls", async () => {
     ]);
     warnings.length = 0;
     list.landscape.winPose.y = 398;
+    await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+    await makeGame(root, join(root, "game"), (message: string) =>
+      warnings.push(message),
+    );
+    expect(warnings).toContain(
+      'landscape/controls: too little room beside piece "figure".',
+    );
+
+    warnings.length = 0;
+    delete list.landscape.winPose;
+    delete list.portrait.winPose;
+    list.landscape.pieces[0] = {
+      ...figure,
+      y: 398,
+      secondPicture: "cheering.png",
+    };
     await writeFile(join(root, "pictures.json"), JSON.stringify(list));
     await makeGame(root, join(root, "game"), (message: string) =>
       warnings.push(message),

@@ -16,6 +16,9 @@
       "levels": [{ "file": "images/pictures/portrait-background.png" }]
     },
     "piece-plant-1": { "levels": [{ "file": "images/pictures/plant.png" }] },
+    "piece-plant-second": {
+      "levels": [{ "file": "images/pictures/plant-evening.png" }]
+    },
     "reel-board-1": { "levels": [{ "file": "images/pictures/board.png" }] },
     "reel-overlay-1": {
       "levels": [{ "file": "images/pictures/frame-shadow.png" }]
@@ -51,6 +54,9 @@
       "levels": [{ "file": "images/win-plate-portrait.png" }]
     },
     "reel-frame-1": { "levels": [{ "file": "images/pictures/frame.png" }] },
+    "reel-frame-second": {
+      "levels": [{ "file": "images/pictures/frame-evening.png" }]
+    },
     "piece-gardener-1": {
       "levels": [{ "file": "images/pictures/gardener.png" }]
     },

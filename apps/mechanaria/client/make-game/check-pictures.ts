@@ -217,11 +217,21 @@ function collectRequirements(list: PicturesList): PictureRequirement[] {
     });
     addBox(`${name}/reels/board`, layout.reels.board, false);
     addBox(`${name}/reels/frame`, layout.reels.frame);
+    const second = (at: string, path: string | undefined) => {
+      if (path)
+        requirements.push({
+          at: `${at}/secondPicture`,
+          path,
+          needsTransparency: true,
+        });
+    };
+    second(`${name}/reels/frame`, layout.reels.frame.secondPicture);
     if (layout.reels.shadow) {
       addBox(`${name}/reels/shadow`, layout.reels.shadow);
     }
     for (const [index, piece] of layout.pieces.entries()) {
       addBox(`${name}/pieces/${index}`, piece);
+      second(`${name}/pieces/${index}`, piece.secondPicture);
       if (piece.shadow) addBox(`${name}/pieces/${index}/shadow`, piece.shadow);
     }
     if (layout.logo) addBox(`${name}/logo`, layout.logo);

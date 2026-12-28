@@ -78,6 +78,8 @@ export interface Graph {
   readonly warnings: readonly Problem[];
   /** The model fields that the answers to the recorded round may set. */
   readonly fieldsSetByRound: readonly string[];
+  /** Remembers the display state that a jump can replay from the start of a round. */
+  rememberDisplay(): () => void;
   /**
    * What answers a recorded event, and how many of those that follow it claims. The
    * amounts in the events are already in minor units.
@@ -261,6 +263,14 @@ function runGraph(
     scope,
     warnings,
     fieldsSetByRound: fieldsSetByRound(top),
+    rememberDisplay() {
+      const restore = drawn.flatMap(({ replay }) =>
+        replay ? [replay.remember()] : [],
+      );
+      return () => {
+        for (const one of restore) one();
+      };
+    },
     answersTo: (event, following = []) => answersTo(event, following, owned),
     start,
     snap: (first) => runner.snap(drawn, first),

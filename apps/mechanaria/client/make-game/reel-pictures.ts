@@ -120,6 +120,46 @@ function components(size: Size, data: Uint8Array) {
 const within = (box: Box, x: number, y: number) =>
   x >= box.x && y >= box.y && x < box.x + box.width && y < box.y + box.height;
 
+const isOpen = (alpha: number) => alpha < 128;
+
+/**
+ * The board tells a hole from the clear pixels outside the rim. A board may end up to 2px
+ * inside the hole, so a pixel within 3px of the hole counts as well.
+ */
+export function changedFrameHole(
+  normal: Raster,
+  alternate: Raster,
+  frame: Box,
+  board: Box,
+) {
+  const { width, height } = normal;
+  const open = ({ data }: Raster, x: number, y: number) =>
+    isOpen(data[4 * (y * width + x) + 3]!);
+  const onBoard = (x: number, y: number) =>
+    within(
+      board,
+      frame.x + ((x + 0.5) * frame.width) / width,
+      frame.y + ((y + 0.5) * frame.height) / height,
+    );
+  const inHole = (x: number, y: number) =>
+    x >= 0 &&
+    y >= 0 &&
+    x < width &&
+    y < height &&
+    onBoard(x, y) &&
+    open(normal, x, y);
+  const reach = Math.ceil((3 * width) / frame.width);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (
+        open(normal, x, y) !== open(alternate, x, y) &&
+        (onBoard(x, y) || near(inHole, x, y, reach))
+      )
+        return { x, y };
+    }
+  }
+}
+
 function near(
   test: (x: number, y: number) => boolean,
   x: number,
@@ -178,7 +218,7 @@ export async function measureLayout(
   const boardInterior = (x: number, y: number) =>
     within(reels.board, x, y) &&
     within(reels.frame, x, y) &&
-    frameAlpha(x, y) < 128;
+    isOpen(frameAlpha(x, y));
   const difference = field(size, (x, y) => {
     const inList = opening(x, y);
     const inFrame = boardInterior(x, y);
@@ -214,6 +254,11 @@ export async function measureLayout(
   for (const piece of layout.pieces) {
     if (piece.stands === "in front") {
       front.push({ part: piece, place: "pieces/" + piece.id });
+      if (piece.secondPicture)
+        front.push({
+          part: { ...piece, picture: piece.secondPicture },
+          place: `pieces/${piece.id}/secondPicture (${piece.secondPicture})`,
+        });
       front.push({
         part: piece.shadow,
         place: "pieces/" + piece.id + "/shadow",

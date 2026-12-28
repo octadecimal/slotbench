@@ -2,10 +2,12 @@ import {
   BuiltScene,
   drawScene,
   gridSprites,
+  sceneWarnings,
   type Clip,
   type DrawnCell,
   type Element,
   type Matrix,
+  type Look,
   type Placement,
   type SceneNode,
   type Sprite,
@@ -91,6 +93,11 @@ export interface SceneLayout {
 
 export interface Scene extends SceneLayout {
   readonly portrait?: SceneLayout;
+  readonly looks?: ReadonlyMap<
+    string,
+    { readonly landscape: SceneLayout; readonly portrait?: SceneLayout }
+  >;
+  readonly warnings?: ReturnType<typeof sceneWarnings>;
 }
 
 /** Reads a scene document through `@slotbench/scene`. Throws when it cannot be drawn. */
@@ -102,18 +109,30 @@ export function readScene(json: unknown): Scene {
       `Mechanaria cannot draw scene light ${lights.map((e) => `"${e.id}"`).join(", ")}`,
     );
   const { landscape: wide, portrait: upright } = document.layouts;
-  const symbols = readSymbols(document);
-  const landscape = readLayout(document, "landscape", wide, symbols);
-  return upright
-    ? {
-        ...landscape,
-        portrait: readLayout(document, "portrait", upright, symbols),
-      }
-    : landscape;
+  const forLook = (look?: Look) => {
+    const symbols = readSymbols(document, look);
+    return {
+      landscape: readLayout(document, "landscape", wide, symbols, look),
+      ...(upright && {
+        portrait: readLayout(document, "portrait", upright, symbols, look),
+      }),
+    };
+  };
+  const { landscape, portrait } = forLook();
+  const warnings = sceneWarnings(document);
+  return {
+    ...landscape,
+    ...(portrait && { portrait }),
+    ...(document.looks?.length && {
+      looks: new Map(document.looks.map((look) => [look.id, forLook(look)])),
+    }),
+    ...(warnings.length && { warnings }),
+  };
 }
 
 function readSymbols(
   document: BuiltScene,
+  look?: Look,
 ): ReadonlyMap<string, SceneSymbolLook> {
   const { hierarchy, layouts, grid, variants, symbols } = document;
   if (!symbols || symbols.length === 0) return new Map();
@@ -146,7 +165,7 @@ function readSymbols(
       0,
       { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
       1,
-      { symbols, variants },
+      { symbols, variants, ...(look && { look }) },
     );
     const symbolSprite = sprites.find((s) => s.kind === "reels" && !s.extra);
     if (!symbolSprite) continue;
@@ -167,10 +186,12 @@ function readLayout(
   name: "landscape" | "portrait",
   layout: BuiltScene["layouts"]["landscape"],
   symbols: ReadonlyMap<string, SceneSymbolLook>,
+  look?: Look,
 ): SceneLayout {
   const { hierarchy, layouts, grid } = document;
   const { size, safeArea, placements } = layout;
-  const drawn = drawScene(document, 0, { layout: name });
+  const options = { layout: name, ...(look && { look: look.id }) };
+  const drawn = drawScene(document, 0, options);
 
   const elementSprites = new Map<string, Sprite>();
   for (const sprite of drawn.sprites) {
@@ -203,7 +224,7 @@ function readLayout(
         },
       },
       0,
-      { layout: name },
+      options,
     );
     for (const sprite of allVisible.sprites) {
       if (

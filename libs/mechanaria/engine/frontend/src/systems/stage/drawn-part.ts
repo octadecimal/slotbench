@@ -49,7 +49,8 @@ export type CanvasCorners = readonly [
 export class DrawnPart implements StagePart {
   readonly container: Container;
   readonly #changed: () => void;
-  readonly #symbols: ReadonlyMap<string, SymbolLook>;
+  readonly #symbols: () => ReadonlyMap<string, SymbolLook>;
+  readonly #symbolNodes = new Set<() => void>();
   readonly #shadowContainer: Container | undefined;
   #rest: Box;
   #atRest: Pose = { x: 0, y: 0, opacity: 1, visible: true };
@@ -62,7 +63,7 @@ export class DrawnPart implements StagePart {
     container: Container,
     rest: Box,
     changed: () => void,
-    symbols: ReadonlyMap<string, SymbolLook> = new Map(),
+    symbols: () => ReadonlyMap<string, SymbolLook>,
     shadowContainer?: Container,
   ) {
     this.container = container;
@@ -95,6 +96,9 @@ export class DrawnPart implements StagePart {
     for (const listener of [...this.#listeners]) {
       if (this.#listeners.has(listener)) listener();
     }
+  }
+  lookChanged() {
+    for (const refresh of this.#symbolNodes) refresh();
   }
 
   move(x: number, y: number) {
@@ -199,6 +203,7 @@ export class DrawnPart implements StagePart {
       this.#attached.addChild(slot);
     }
     let isRemoved = false;
+    let shown: string | undefined;
     const place = (sprite: Sprite, look: SymbolImageLook) => {
       sprite.texture = look.texture;
       sprite.tint = look.tint;
@@ -214,27 +219,32 @@ export class DrawnPart implements StagePart {
       );
       sprite.visible = true;
     };
-    return {
-      show: (id) => {
-        if (isRemoved) throw removed("symbol");
-        if (id === undefined) {
-          symbolSprite.visible = false;
-          shadowSprite.visible = false;
-          this.#changed();
-          return;
-        }
-        const look = this.#symbols.get(id);
-        if (!look) {
-          throw new Error(`The scene has no picture for symbol "${id}".`);
-        }
+    const refresh = () => {
+      if (shown === undefined) {
+        symbolSprite.visible = false;
+        shadowSprite.visible = false;
+      } else {
+        const look = this.#symbols().get(shown)!;
         place(symbolSprite, look.symbol);
         if (look.shadow) place(shadowSprite, look.shadow);
         else shadowSprite.visible = false;
+      }
+    };
+    this.#symbolNodes.add(refresh);
+    return {
+      show: (id) => {
+        if (isRemoved) throw removed("symbol");
+        if (id !== undefined && !this.#symbols().has(id)) {
+          throw new Error(`The scene has no picture for symbol "${id}".`);
+        }
+        shown = id;
+        refresh();
         this.#changed();
       },
       remove: () => {
         if (isRemoved) return;
         isRemoved = true;
+        this.#symbolNodes.delete(refresh);
         if (slot) slot.destroy({ children: true });
         else {
           symbolSprite.destroy();
@@ -303,7 +313,7 @@ export class DrawnElement extends DrawnPart implements StageElement {
     grid: ReelGrid,
     reels: readonly DrawnPart[],
     pickable: boolean,
-    symbols: ReadonlyMap<string, SymbolLook> = new Map(),
+    symbols: () => ReadonlyMap<string, SymbolLook>,
   ) {
     super(container, rest, changed, symbols);
     this.#id = id;
@@ -317,6 +327,10 @@ export class DrawnElement extends DrawnPart implements StageElement {
   override layoutChanged() {
     super.layoutChanged();
     for (const reel of this.#reels) reel.layoutChanged();
+  }
+  override lookChanged() {
+    super.lookChanged();
+    for (const reel of this.#reels) reel.lookChanged();
   }
 }
 

@@ -31,10 +31,12 @@ import {
   symbolIds,
   type Box,
   type PictureBox,
+  type PictureWithSecond,
   type PicturesList,
   type Size,
 } from "./pictures.ts";
 import {
+  changedFrameHole,
   checkRest,
   makeMask,
   measureLayout,
@@ -197,6 +199,42 @@ async function writeGame(
     }
     return image;
   };
+  async function checkSecond(box: PictureWithSecond, at: string, board?: Box) {
+    const second = box.secondPicture;
+    if (!second) return;
+    const [normal, alternate] = await Promise.all([
+      read(box.picture),
+      read(second),
+    ]);
+    if (
+      normal.width !== alternate.width ||
+      normal.height !== alternate.height
+    ) {
+      throw new Error(
+        `${at}: "${second}" is ${alternate.width} × ${alternate.height} px, while "${box.picture}" is ${normal.width} × ${normal.height} px. Both use the ${box.width} × ${box.height} box at (${box.x}, ${box.y}). Export the second picture at the first picture's pixel size.`,
+      );
+    }
+    const changed = board && changedFrameHole(normal, alternate, box, board);
+    if (changed) {
+      throw new Error(
+        `${at}: "${second}" has a different opening from "${box.picture}" at picture pixel (${changed.x}, ${changed.y}). Copy the first frame's cutout into the second.`,
+      );
+    }
+  }
+  for (const name of ["landscape", "portrait"] as const) {
+    const { reels, pieces } = list[name];
+    await checkSecond(
+      reels.frame,
+      `${name}/reels/frame/secondPicture`,
+      reels.board,
+    );
+    for (const [index, piece] of pieces.entries()) {
+      await checkSecond(
+        piece,
+        `${name}/pieces/${index}/secondPicture (${piece.id})`,
+      );
+    }
+  }
   const measured = {
     landscape: await measureLayout(
       "landscape",
@@ -465,10 +503,11 @@ async function writeGame(
       },
     };
   }
+  const look: Look = { id: "second", name: "Second" };
   async function bind(
     id: string,
-    l: PictureBox | undefined,
-    p: PictureBox | undefined,
+    l: PictureWithSecond | undefined,
+    p: PictureWithSecond | undefined,
   ) {
     const defaultBox = l ?? p;
     if (!defaultBox) throw new Error("Missing picture for " + id);
@@ -478,6 +517,18 @@ async function writeGame(
         ? await picture(p.picture, id + "-2", id)
         : main;
     if (main !== upright) portrait.pictures[id] = upright.id;
+    const wideSecond =
+      l?.secondPicture && (await picture(l.secondPicture, id + "-second", id));
+    const tallSecond =
+      p?.secondPicture &&
+      ((p.secondPicture === l?.secondPicture && wideSecond) ||
+        (await picture(p.secondPicture, id + "-second-upright", id)));
+    if (wideSecond) (look.pictures ??= {})[id] = wideSecond.id;
+    if (tallSecond || (wideSecond && p)) {
+      (look.portraitPictures ??= {})[id] = tallSecond
+        ? tallSecond.id
+        : upright.id;
+    }
     return { main, upright, binding: { assetId: id, variantId: main.id } };
   }
   const place = (
@@ -629,14 +680,20 @@ async function writeGame(
       t.scale,
     );
     const frame = list[name].reels.frame;
+    const bothPictures = (box: PictureWithSecond) => [
+      box,
+      ...(box.secondPicture ? [{ ...box, picture: box.secondPicture }] : []),
+    ];
     const frameHalves =
       name === "portrait" && frame
         ? (
             await Promise.all(
-              (["left", "right"] as const).map(async (half) => {
-                const box = await visibleBox(frame, half);
-                return box ? [{ ...box, id: "frame" }] : [];
-              }),
+              bothPictures(frame).flatMap((picture) =>
+                (["left", "right"] as const).map(async (half) => {
+                  const box = await visibleBox(picture, half);
+                  return box ? [{ ...box, id: "frame" }] : [];
+                }),
+              ),
             )
           ).flat()
         : [];
@@ -655,10 +712,12 @@ async function writeGame(
               ? [{ ...list[name].winPose, id: list[name].winPose.insteadOf }]
               : []),
           ].flatMap(({ id, shadow, ...piece }) =>
-            [piece, ...(shadow ? [shadow] : [])].map(async (picture) => {
-              const box = await visibleBox(picture);
-              return box ? [{ ...box, id }] : [];
-            }),
+            [...bothPictures(piece), ...(shadow ? [shadow] : [])].map(
+              async (picture) => {
+                const box = await visibleBox(picture);
+                return box ? [{ ...box, id }] : [];
+              },
+            ),
           ),
         )
       ).flat(),
@@ -708,7 +767,6 @@ async function writeGame(
         false,
       ),
     );
-  const look: Look = { id: "second", name: "Second" };
   if (list.landscape.secondBackground && list.portrait.secondBackground) {
     const main = variants.find(({ id }) => id === "game-background-1")!;
     const upright =
@@ -726,9 +784,11 @@ async function writeGame(
     );
     l.crop = { ...main.crop, output: l.crop.output };
     p.crop = { ...upright.crop, output: p.crop.output };
-    look.pictures = { "game-background": l.id };
-    look.portraitPictures = { "game-background": p.id };
-  } else look.tints = { "game-background": "#879acb", "reel-board": "#a4b5df" };
+    (look.pictures ??= {})["game-background"] = l.id;
+    (look.portraitPictures ??= {})["game-background"] = p.id;
+  } else if (!look.pictures && !look.portraitPictures) {
+    look.tints = { "game-background": "#879acb", "reel-board": "#a4b5df" };
+  }
   const symbols: SceneSymbol[] = [];
   const strip = Math.min(
     ...measured.landscape.strips.map(({ width }) => width),
@@ -845,6 +905,13 @@ async function writeGame(
     trigger,
     with: { element: { value: { scene: sceneId, element } } },
   });
+  const switchLook = (look?: string) => ({
+    block: "call",
+    target: "stage",
+    trigger: "setLook",
+    with: { scene: { value: sceneId }, ...(look && { look: { value: look } }) },
+  });
+  const secondLook = scene.looks?.[0]?.id;
   const orchestrations = pose
     ? {
         poseOnWin: {
@@ -958,6 +1025,7 @@ async function writeGame(
                       },
                       then: [
                         call("show", feature),
+                        ...(secondLook ? [switchLook(secondLook)] : []),
                         {
                           block: "set",
                           field: "specialWin.pending",
@@ -1004,7 +1072,7 @@ async function writeGame(
           title: "Take the announcement away",
           on: { round: "round-completed" },
           phase: "after",
-          do: [call("hide", feature)],
+          do: [call("hide", feature), ...(secondLook ? [switchLook()] : [])],
         },
       },
     },

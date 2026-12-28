@@ -3,8 +3,8 @@ import type { Steps } from "../orchestration/index.ts";
 
 /**
  * Goes through steps in no time, for a jump. Fields are set, and what a group's own
- * trigger sets is too. Nothing is called and nothing is waited for, so no event ever
- * carries anything.
+ * trigger sets is too. Replayable display changes are applied without events.
+ * Nothing is waited for, so no event ever carries anything.
  */
 export function goThrough(
   steps: Steps,
@@ -17,6 +17,7 @@ export function goThrough(
         break;
       case "call":
         if (step.inside) goThrough(step.inside.steps(), write);
+        else step.running.replay?.apply(step.trigger, step.data);
         break;
       case "together":
         for (const branch of step.branches) goThrough(branch, write);

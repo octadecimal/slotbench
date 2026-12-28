@@ -12,6 +12,31 @@ const place = (x: number, y: number, more: object = {}) => ({
   ...more,
 });
 
+it("prepares each layout's bonus art, including untinted replacement symbols", () => {
+  const scene = readScene(wholeGame);
+  const bonus = scene.looks?.get("bonus");
+  expect(bonus?.landscape.elementSprites.get("bg")?.imageId).toBe("bg-bonus-1");
+  expect(bonus?.portrait?.elementSprites.get("bg")).toMatchObject({
+    imageId: "bg-port-1",
+    tint: "#b0c8ff",
+  });
+  expect(bonus?.portrait?.elementSprites.get("host-shadow")?.imageId).toBe(
+    "host-shadow-port-bonus-1",
+  );
+  expect(bonus?.landscape.symbols.get("sym.dot")?.symbol).toMatchObject({
+    id: "sym-dot-bonus-1",
+    tint: "#ffffff",
+  });
+  expect(bonus?.landscape.symbols.get("sym_tall")?.symbol.tint).toBe("#80d0ff");
+  expect(bonus?.landscape.symbols.get("sym-big")?.symbol.tint).toBe("#ffe8b0");
+  expect(scene.warnings).toEqual([
+    expect.objectContaining({
+      kind: "missing-portrait-look-picture",
+      elementId: "bg",
+    }),
+  ]);
+});
+
 it("reads each layout's pictures when only the portrait layout hides one", () => {
   const fixture = structuredClone(wholeGame);
   fixture.layouts.portrait.placements["host-shadow"].visible = false;

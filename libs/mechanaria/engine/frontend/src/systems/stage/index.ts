@@ -24,6 +24,8 @@ export interface StageOptions {
   readonly scenes: Readonly<Record<string, Scene>>;
   /** The scenes that are on stage from the start, front first. */
   readonly onStage: readonly string[];
+  /** A scene's starting look, when it starts away from normal. */
+  readonly initialLooks?: ReadonlyMap<string, string>;
   /** Called after the stage renders, including on resize and context restoration. */
   readonly afterDraw?: () => void;
 }
@@ -79,7 +81,15 @@ export async function createStage(options: StageOptions): Promise<PageStage> {
 
 /** Adds how to let go of each thing to `taken`, as soon as it has the thing. */
 async function openStage(
-  { canvas, clock, assets, scenes, onStage, afterDraw }: StageOptions,
+  {
+    canvas,
+    clock,
+    assets,
+    scenes,
+    onStage,
+    initialLooks,
+    afterDraw,
+  }: StageOptions,
   taken: (() => void)[],
 ): Promise<Omit<PageStage, "stop">> {
   const { textures, reelMasks, close } = await loadTextures(
@@ -178,6 +188,19 @@ async function openStage(
     clock,
     scenes: Object.keys(scenes),
     onStage,
+    ...(initialLooks && { initialLooks }),
+    looks: new Map(
+      Object.entries(scenes).map(([id, scene]) => [
+        id,
+        new Set(scene.looks?.keys()),
+      ]),
+    ),
+    showLook(id, look) {
+      built.get(id)?.built.setLook(look);
+    },
+    report(failure) {
+      console.error(failure);
+    },
     arrange(ids) {
       root.removeChildren();
       for (const id of ids.toReversed()) {
