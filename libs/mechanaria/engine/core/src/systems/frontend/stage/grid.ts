@@ -1,4 +1,4 @@
-import type { Box, ReelGrid } from "./contract.ts";
+import type { Box, ReelFrame, ReelGrid, ReelPart } from "./contract.ts";
 
 /** Divides the opening of a reel area into its cells. */
 export function reelGrid(
@@ -32,4 +32,21 @@ export function reelBoxes({ opening, cells }: ReelGrid): Box[] {
   return cells.flatMap(([top]) =>
     top ? [{ ...top, height: opening.height }] : [],
   );
+}
+
+/** Shares a reel's position with its attachments when its mover places a frame. */
+export function reelTravel(
+  move: (y: number) => void,
+): Pick<ReelPart, "roll" | "onRoll"> {
+  const listeners = new Set<(frame: ReelFrame | undefined) => void>();
+  return {
+    roll(y, frame) {
+      move(y);
+      for (const listener of listeners) listener(frame);
+    },
+    onRoll(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+  };
 }

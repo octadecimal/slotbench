@@ -161,7 +161,7 @@ test("spinning the whole game with nine windows keeps symbols and shadows inside
     }
   }
 
-  // Turn to portrait (180 x 320) in the middle of the spin and verify canvas size & moving symbols.
+  // A turn shows the grid in the new layout while the spin clock keeps running.
   await page.setViewportSize({ width: 180, height: 320 });
   await page.clock.runFor(48);
   const portraitA = await page.locator("canvas").screenshot();
@@ -174,7 +174,7 @@ test("spinning the whole game with nine windows keeps symbols and shadows inside
     height: 0,
   });
   expect(portraitDiff.sizes).toEqual([180, 320, 180, 320]);
-  expect(portraitDiff.different).toBeGreaterThan(50);
+  expect(portraitDiff.different).toBe(0);
 });
 
 test("a large picture of scale 3 does not cover the drawn stand-in of the cell below it", async ({

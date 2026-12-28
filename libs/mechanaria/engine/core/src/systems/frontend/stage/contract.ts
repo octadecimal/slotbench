@@ -54,7 +54,20 @@ export interface StageElement extends StagePart {
    * It has the same coordinates as that element. The opening of the reel area hides
    * what is outside, and an element's own attachments are in front of all reels.
    */
-  reel(column: number): StagePart;
+  reel(column: number): ReelPart;
+}
+
+export interface ReelFrame {
+  /** Distance from the start of this spin, in cells, without wrapping. */
+  readonly distance: number;
+  /** The distance at which the result is aligned with the grid. */
+  readonly landsAt?: number;
+}
+
+export interface ReelPart extends StagePart {
+  /** A reel's pixel offset and strip position for one frame. Omit the frame at rest. */
+  roll(y: number, frame?: ReelFrame): void;
+  onRoll(listener: (frame: ReelFrame | undefined) => void): () => void;
 }
 
 export interface ReelGrid {
@@ -67,6 +80,8 @@ export interface ReelGrid {
   readonly symbols: ReadonlySet<string>;
   /** The scene's grid at rest: a list for each reel, from the top. */
   readonly rest: readonly (readonly string[])[];
+  /** Extra strip rows needed above and below the opening for pictures and shadows. */
+  readonly stripPadding?: { readonly above: number; readonly below: number };
 }
 
 export interface TextLook {

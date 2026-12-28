@@ -100,12 +100,21 @@ const libraries = [reels, symbols, reelSet];
 /** 160 by 160 for each cell. */
 const opening = { x: 0, y: 0, width: 800, height: 480 };
 
-function play() {
+function play(ids: readonly string[] = [], upright = false) {
   const clock = createStandInClock();
   const stage = createStandInStage(clock.system, {
     table: {
       elements: { "reel-area": opening, "reel-cells": opening },
-      reels: { element: "reel-cells", opening, columns: 5, rows: 3 },
+      portrait: {
+        elements: { "reel-area": opening, "reel-cells": { ...opening, x: 32 } },
+      },
+      reels: {
+        element: "reel-cells",
+        opening,
+        columns: 5,
+        rows: 3,
+        symbols: ids,
+      },
     },
   });
   const reported: unknown[] = [];
@@ -124,7 +133,30 @@ function play() {
   );
   const read = (field: string) => graph.model.reader.read(field);
   const area = stage.system.element({ scene: "table", element: "reel-cells" });
+  stage.turn(upright);
   const parts = [0, 1, 2, 3, 4].map((column) => area.reel(column));
+  const visible = () =>
+    parts.map((part) =>
+      stage.attached(part).flatMap((node) => {
+        const symbol =
+          "symbol" in node
+            ? node.symbol
+            : "text" in node
+              ? node.text
+              : undefined;
+        if (!symbol) return [];
+        const center =
+          "center" in node
+            ? node.center.y
+            : "look" in node
+              ? (node.look.within as Box).y +
+                (node.look.within as Box).height / 2
+              : 0;
+        const row = (center + part.pose.y - area.grid.opening.y) / 160;
+        return row > -0.4 && row < 3.4 ? [{ symbol, row }] : [];
+      }),
+    );
+  const nodes = () => parts.map((part) => stage.attached(part).length);
   /** The symbols that a player sees when the reels are at rest, from the top. */
   const seen = () =>
     parts.map((part, column) => {
@@ -173,6 +205,9 @@ function play() {
     frame,
     until,
     isMoving: () => parts.some(({ pose }) => pose.y !== 0),
+    visible,
+    nodes,
+    turn: (upright: boolean) => stage.turn(upright),
   };
 }
 
@@ -365,3 +400,161 @@ it("reports a grid that does not fit the scene, and goes on", async () => {
   expect(isMoving()).toBe(false);
   expect(seen()).toEqual(empty);
 });
+
+const oldGrid = Array.from({ length: 5 }, () => ["old-0", "old-1", "old-2"]);
+const pictureIds = (count: number) =>
+  Array.from({ length: count }, (_, i) => `art-${i}`);
+const idsOn = (visible: ReturnType<ReturnType<typeof play>["visible"]>) =>
+  visible.map((reel) =>
+    reel.filter(({ row }) => row > 0 && row < 3).map(({ symbol }) => symbol),
+  );
+
+describe.each([false, true])("listed reels (upright: %s)", (upright) => {
+  it.each([1, 2, 6, 12])(
+    "moves each visible symbol down and introduces all %i pictures from above",
+    async (count) => {
+      const ids = pictureIds(count);
+      const game = play(ids, upright);
+      const { graph, running, frame, visible, nodes, heard } = game;
+      graph.model.write("shown.grid", oldGrid);
+      const countAtStart = nodes();
+      let previous = visible();
+      expect(idsOn(previous)).toEqual(oldGrid);
+      const entered: string[][] = Array.from({ length: 5 }, () => []);
+      void running.call("spin");
+      for (let step = 1; step <= 60; step++) {
+        await frame();
+        const now = visible();
+        const distance = (ms: number) =>
+          ms < 250 ? (0.028 * ms * ms) / 500 : 0.028 * (ms - 125);
+        const down = distance(step * 16) - distance((step - 1) * 16);
+        for (const [column, reel] of now.entries()) {
+          expect(reel.length).toBeGreaterThanOrEqual(3);
+          for (const { symbol, row } of reel) {
+            const wasAt = row - down;
+            if (wasAt <= -0.4 + 1e-9) entered[column]?.push(symbol);
+            else
+              expect(
+                previous[column]?.find(
+                  (one) => Math.abs(one.row - wasAt) < 1e-9,
+                )?.symbol,
+              ).toBe(symbol);
+          }
+        }
+        previous = now;
+        if (step === 20) {
+          graph.model.write("shown.grid", gridOf("win"));
+          expect(visible()).toEqual(now);
+        }
+      }
+      for (const [column, symbols] of entered.entries()) {
+        expect(symbols.length).toBeGreaterThan(count);
+        expect(symbols).toEqual(
+          symbols.map((_, i) => ids[(column + i) % count]),
+        );
+      }
+      expect(nodes()).toEqual(countAtStart);
+      expect(heard).toEqual(["spinning"]);
+      game.turn(!upright);
+      expect(idsOn(visible())).toEqual(gridOf("win"));
+      await frame();
+      expect(idsOn(visible())).toEqual(gridOf("win"));
+    },
+  );
+});
+
+it.each([1, 2, 6, 12])(
+  "lands continuously with %i pictures and the legacy event times",
+  async (count) => {
+    const collect = async (
+      name: keyof typeof rounds,
+      ids: readonly string[],
+      upright = false,
+    ) => {
+      const { graph, running, visible, frame, heard, reported } = play(
+        ids,
+        upright,
+      );
+      const times: [string, number][] = [];
+      let time = 0;
+      running.listen((event) => void times.push([event, time]));
+      graph.model.write("shown.grid", oldGrid);
+      void running.call("spin");
+      const before = [];
+      while (time < 256) {
+        time += 16;
+        await frame();
+        before.push(visible());
+        if (time === 128) {
+          graph.model.write("shown.grid", gridOf(name));
+          if (ids.length) expect(visible()).toEqual(before.at(-1));
+          void running.call("stop");
+        }
+      }
+      expect(before[0]?.[0]?.map(({ symbol }) => symbol)).toEqual(oldGrid[0]);
+      if (ids.length)
+        expect(
+          before
+            .at(-1)
+            ?.flat()
+            .some(({ symbol }) => symbol.startsWith("art-")),
+        ).toBe(true);
+      const grid = gridOf(name);
+      const landingDistance = (elapsed: number, column: number) => {
+        const landsIn = 3 / 0.028 + column * 120;
+        const target = [7, 10, 13, 17, 20][column]!;
+        if (elapsed < landsIn)
+          return 3.668 + ((target - 3.668) * elapsed) / landsIn;
+        if (elapsed < landsIn + 180)
+          return (
+            target + 0.12 * Math.sin((Math.PI * (elapsed - landsIn)) / 180)
+          );
+        return target;
+      };
+      const bounced = new Set<number>();
+      while (!heard.includes("stopped") && time < 1500) {
+        const previous = visible();
+        time += 16;
+        await frame();
+        if (!ids.length) continue;
+        const elapsed = time - 256;
+        for (const [column, reel] of visible().entries()) {
+          const landsIn = 3 / 0.028 + column * 120;
+          const distance = landingDistance(elapsed, column);
+          const down = distance - landingDistance(elapsed - 16, column);
+          expect(reel.length).toBeGreaterThanOrEqual(3);
+          for (const { symbol, row } of reel) {
+            if (row - down > -0.4 + 1e-9)
+              expect(
+                previous[column]?.find(
+                  (one) => Math.abs(one.row - (row - down)) < 1e-9,
+                )?.symbol,
+              ).toBe(symbol);
+            if (elapsed >= landsIn && elapsed < landsIn + 180 && row < 0) {
+              expect(ids).toContain(symbol);
+              bounced.add(column);
+            }
+          }
+        }
+      }
+      if (ids.length) expect(bounced.size).toBe(5);
+      expect(idsOn(visible())).toEqual(grid);
+      expect(reported).toEqual([]);
+      return { before, times };
+    };
+    const win = await collect("win", pictureIds(count));
+    const loss = await collect("loss", pictureIds(count), true);
+    expect(win.before).toEqual(loss.before);
+    expect(win.times).toEqual(loss.times);
+    expect(win.times).toEqual((await collect("win", [])).times);
+    expect(win.times).toEqual([
+      ["spinning", 256],
+      ["reelStopped", 544],
+      ["reelStopped", 672],
+      ["reelStopped", 784],
+      ["reelStopped", 912],
+      ["reelStopped", 1024],
+      ["stopped", 1024],
+    ]);
+  },
+);

@@ -211,12 +211,12 @@ it("mixes pictured and unpictured symbols in one grid, attaches top down, and us
   // While loading or waiting for an unresolved round, shows empty cells rather than the rest grid.
   expect(words(0)).toEqual({});
   expect(pictures(0).every(({ symbol }) => symbol === undefined)).toBe(true);
-  expect(shapes(0)).toHaveLength(6);
+  expect(shapes(0)).toHaveLength(3);
 
   model.write("lifecycle", "waiting");
   expect(words(0)).toEqual({});
   expect(pictures(0).every(({ symbol }) => symbol === undefined)).toBe(true);
-  expect(shapes(0)).toHaveLength(6);
+  expect(shapes(0)).toHaveLength(3);
 
   // A grid with a problem never shows the rest grid before throwing.
   model.write("lifecycle", "idle");
@@ -227,22 +227,20 @@ it("mixes pictured and unpictured symbols in one grid, attaches top down, and us
 
   // When a session starts without a prior round (idle with empty grid), shows the rest grid.
   expect(pictures(0)).toEqual([
-    { y: -320, symbol: "cherry" },
-    { y: -240, symbol: undefined },
-    { y: -160, symbol: "cherry" },
+    { y: -160, symbol: undefined },
     { y: -80, symbol: "cherry" },
     { y: 0, symbol: undefined },
     { y: 80, symbol: "cherry" },
   ]);
-  expect(words(0)).toEqual({ [-2]: "lemon", 1: "lemon" });
-  expect(shapes(0)).toHaveLength(2);
+  expect(words(0)).toEqual({ 1: "lemon" });
+  expect(shapes(0)).toHaveLength(1);
 
   // Each cell's drawing sits beside its own picture and word from top down.
   const order = attached(0).map((one) =>
     "shapes" in one ? "drawing" : "symbol" in one ? "symbol" : "text",
   );
   expect(order).toEqual(
-    Array.from({ length: 6 }, () => ["drawing", "symbol", "text"]).flat(),
+    Array.from({ length: 4 }, () => ["drawing", "symbol", "text"]).flat(),
   );
 
   // The first round keeps the rest grid until its own grid is known.
@@ -250,7 +248,7 @@ it("mixes pictured and unpictured symbols in one grid, attaches top down, and us
   for (const lifecycle of ["waiting", "presenting"]) {
     model.write("lifecycle", lifecycle);
     expect(pictures(0)).toEqual(resting);
-    expect(words(0)).toEqual({ [-2]: "lemon", 1: "lemon" });
+    expect(words(0)).toEqual({ 1: "lemon" });
   }
 
   // A round that is taken up again is idle for a moment, and is then drawn afresh.
@@ -265,13 +263,11 @@ it("mixes pictured and unpictured symbols in one grid, attaches top down, and us
     ["lemon", "cherry", "lemon"],
   ]);
   expect(pictures(0).map(({ symbol }) => symbol)).toEqual([
-    "cherry",
-    undefined,
     undefined,
     "cherry",
     undefined,
     undefined,
   ]);
-  expect(words(0)).toEqual({ [-1]: "bell", 2: "bell" });
-  expect(shapes(0)).toHaveLength(4);
+  expect(words(0)).toEqual({ 2: "bell" });
+  expect(shapes(0)).toHaveLength(2);
 });

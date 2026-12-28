@@ -3,6 +3,7 @@ import { clock as clockSystem } from "mechanaria-engine-core/systems/clock";
 import { audio as audioSystem } from "mechanaria-engine-core/systems/frontend/audio";
 import {
   stage,
+  type ReelFrame,
   type StageElement,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import descriptor from "./descriptor.json" with { type: "json" };
@@ -18,7 +19,11 @@ interface Spin {
   /** The `stop` triggers that wait for the end. It stops when there is one. */
   readonly stops: (() => void)[];
   /** Where the reels were when they began to stop, and when that was. */
-  landing?: { readonly from: number; readonly since: number };
+  landing?: {
+    readonly from: number;
+    readonly distance: number;
+    readonly since: number;
+  };
   readonly callOffFrames: () => void;
 }
 
@@ -36,6 +41,9 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
   };
   const stagger = setting("stagger");
   const bounce = setting("bounce");
+  const listed = (cells?.grid.symbols.size ?? 0) > 0;
+  const travel = { ...strip, length: Infinity };
+  const overhang = (cells?.grid.stripPadding?.above ?? 1) - 1;
 
   return createRunning(descriptor, (announce) => {
     let spin: Spin | undefined;
@@ -60,20 +68,34 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
       if (!landing) {
         const ms = now - since;
         const from = spinning(strip, ms);
-        for (const part of parts) part.place(from);
+        const distance = listed ? spinning(travel, ms) : from;
+        const frame = listed ? { distance } : undefined;
+        for (const part of parts) part.place(from, frame);
         if (ms < speedUpMs) return;
         mine.isFull = true;
         settle(mine.spins);
-        if (mine.stops.length > 0) mine.landing = { from, since: now };
+        if (mine.stops.length > 0)
+          mine.landing = { from, distance, since: now };
         return;
       }
       for (const [reel, part] of parts.entries()) {
         if (part.isAtRest()) continue;
         const landsIn = strip.length / strip.speed + reel * stagger;
-        const { from } = landing;
-        part.place(
-          stopping(strip, { from, landsIn, bounce }, now - landing.since),
-        );
+        const { from, distance } = landing;
+        const ms = now - landing.since;
+        const offset = stopping(strip, { from, landsIn, bounce }, ms);
+        if (listed && offset !== undefined) {
+          // Leave enough room for the whole result to enter from above the mask.
+          const landsAt = Math.max(
+            Math.ceil(distance + strip.length + overhang),
+            Math.round(distance + strip.speed * landsIn),
+          );
+          const traveled =
+            ms < landsIn
+              ? distance + ((landsAt - distance) * ms) / landsIn
+              : landsAt + offset;
+          part.place(offset, { distance: traveled, landsAt });
+        } else part.place(offset);
         if (!part.isAtRest()) continue;
         stopSound?.play();
         announce("reelStopped", { reel });
@@ -153,17 +175,30 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
 
 /** The reels of an area, each placed by how many cells it is below rest. */
 function reelsOf(area: StageElement) {
-  const { cells, opening, rows } = area.grid;
+  const { cells, opening, rows, symbols } = area.grid;
   const height = opening.height / rows;
   return cells.map((_, column) => {
     const part = area.reel(column);
     let atRest = true;
+    let turned = false;
+    if (symbols.size > 0)
+      part.onLayout(() => {
+        if (atRest) return;
+        turned = true;
+        part.roll(0);
+      });
     return {
       isAtRest: () => atRest,
       /** Undefined puts it at rest. */
-      place(cells: number | undefined) {
+      place(cells: number | undefined, frame?: ReelFrame) {
         atRest = cells === undefined;
-        part.move(0, (cells ?? 0) * height);
+        if (symbols.size === 0) part.move(0, (cells ?? 0) * height);
+        else if (atRest) {
+          turned = false;
+          part.roll(0);
+        } else if (!turned && frame) {
+          part.roll((frame.distance % 1) * height, frame);
+        }
       },
     };
   });
