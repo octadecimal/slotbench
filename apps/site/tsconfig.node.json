@@ -6,6 +6,6 @@
     "allowJs": true,
     "checkJs": true
   },
-  "include": ["*.config.ts", "eslint.config.js", "database.ts", "browser", "scripts", "site/main.js", "site/blog.js"],
+  "include": ["*.config.ts", "eslint.config.js", "database.ts", "browser", "scripts", "site/main.js", "site/blog.js", "site/light.js", "site/lantern.js"],
   "exclude": ["cloudflare.config.ts"]
 }

@@ -1,13 +1,13 @@
 // The two pictures in the first post that come apart. Without this script each one stays a still.
 const W = 1152;
 const H = 672;
-const still = matchMedia('(prefers-reduced-motion: reduce)');
+export const still = matchMedia('(prefers-reduced-motion: reduce)');
 /** @typedef {[x: number, y: number, width: number, height: number]} Box */
 
 /** @param {number} value */
-const clamp = (value) => Math.max(0, Math.min(1, value));
+export const clamp = (value) => Math.max(0, Math.min(1, value));
 /** @param {number} value */
-const ease = (value) => { const t = clamp(value); return t * t * (3 - 2 * t); };
+export const ease = (value) => { const t = clamp(value); return t * t * (3 - 2 * t); };
 /** How far `value` is from `from` to `to`, eased. @param {number} value @param {number} from @param {number} to */
 const between = (value, from, to) => ease((value - from) / (to - from));
 
@@ -50,12 +50,12 @@ function load(files) {
 }
 
 /**
- * Plays `auto` until a visitor points at the picture, then hands them control.
+ * Plays `auto` until a visitor points at the picture, then hands them control. A picture that is `alive` never settles.
  * @param {HTMLElement} stage
  * @param {string} name
- * @param {{ auto: (time: number) => void, draw: (delta: number, unit: number, time: number) => void, release: () => number }} act
+ * @param {{ auto: (time: number) => void, draw: (delta: number, unit: number, time: number, moving: boolean) => void, release: () => number, alive?: boolean }} act
  */
-function run(stage, name, act) {
+export function run(stage, name, act) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'hold';
@@ -84,9 +84,9 @@ function run(stage, name, act) {
       time += delta;
       act.auto(time);
     }
-    act.draw(still.matches ? 1 : delta, stage.clientWidth / W, now / 1000);
+    act.draw(still.matches ? 1 : delta, stage.clientWidth / W, now / 1000, !paused);
     // Everything a visitor starts has settled well within this time.
-    quiet = playing ? 0 : quiet + delta;
+    quiet = playing || (act.alive && !paused) ? 0 : quiet + delta;
     frame = inView && !document.hidden && quiet < 6 ? requestAnimationFrame(loop) : 0;
   }
   function wake() {
@@ -118,7 +118,7 @@ function run(stage, name, act) {
   });
   label();
   // Lay the pieces out before they replace the still.
-  act.draw(1, stage.clientWidth / W, performance.now() / 1000);
+  act.draw(1, stage.clientWidth / W, performance.now() / 1000, false);
 
   return {
     take() {
