@@ -116,7 +116,9 @@ test('whole-game editor protects redesigns including saved history, retains port
     expect(afterDrag.layouts.portrait).toEqual(beforeLogo.layouts.portrait);
     expect(afterDrag.layouts.landscape.placements.logo!.position.x).not.toBe(beforeLogo.layouts.landscape.placements.logo!.position.x);
 
-    // Plain props offer redesign.
+    // Plain props offer redesign and candidate-issue comparison.
+    await expect(button(page, 'Inspect Logo')).toBeVisible();
+    await expect(button(page, 'Compare Logo · Check the logo edge.')).toBeVisible();
     await expect(inspector.getByLabel('Artwork variant')).toHaveValue('logo-1');
     await expect(chat.getByLabel('Refinement prompt')).toBeVisible();
     await expect(button(page, 'Generate variant')).toBeVisible();
@@ -142,7 +144,7 @@ test('whole-game editor protects redesigns including saved history, retains port
     await expect(inspector.getByRole('button', { name: /Kontext · In scene/ })).toBeDisabled();
 
     await expect(chat.getByLabel('Refinement prompt')).toHaveCount(0);
-    for (const action of ['Generate variant', 'Draw the change', 'Compare both', 'Refine cutout', 'Use latest workflow', 'Try again', 'Edit the drawing', 'Resume', 'Retry anyway', 'Compare Host']) {
+    for (const action of ['Generate variant', 'Draw the change', 'Compare both', 'Refine cutout', 'Use latest workflow', 'Try again', 'Edit the drawing', 'Resume', 'Retry anyway', 'Compare Host · Check the host edge.']) {
       await expect(button(page, action)).toHaveCount(0);
     }
     await expect(chat).toContainText('Host · Check the host edge.');
@@ -210,46 +212,43 @@ test('spin preview runs the full eleven-cell cycle for whole-game symbols', asyn
     const restFrame = await picture();
     expect(meanChannelDiff(restFrame, composite(size, drawScene(scene, 0).sprites, rawImages))).toBeLessThan(1.5);
 
+    // Pause the clock so no real time advances between samples.
+    await page.clock.pauseAt(await page.evaluate(() => Date.now()));
     await button(page, 'Spin').click();
-    const matchRange = (frame: Uint8Array, minOffset: number, maxOffset: number, step = 0.02) => {
-      let bestOffset = minOffset;
-      let bestMean = Infinity;
-      for (let off = minOffset; off <= maxOffset + 1e-6; off += step) {
-        const expected = composite(size, drawScene(scene, off).sprites, rawImages);
-        const mean = meanChannelDiff(frame, expected);
-        if (mean < bestMean) {
-          bestMean = mean;
-          bestOffset = off;
-        }
-      }
-      return { bestOffset, bestMean };
-    };
-
-    // Advance until the reels pass offset 9 into [9.2, 9.8] of the 11-cell cycle.
+    // First rAF initializes `last` with offset = 0; record its exact timestamp.
     await page.clock.runFor(16);
-    let m1 = { bestOffset: 0, bestMean: Infinity };
-    let frame1 = restFrame;
-    for (let i = 0; i < 70; i++) {
-      await page.clock.runFor(16);
-      frame1 = await picture();
-      m1 = matchRange(frame1, 9.2, 9.8);
-      if (m1.bestMean < 1.5) break;
-    }
-    expect(m1.bestMean).toBeLessThan(1.5);
-    expect(largestDifference(frame1, composite(size, drawScene(scene, m1.bestOffset % 9).sprites, rawImages))).toBeGreaterThan(100);
+    const t0 = await page.evaluate(() => performance.now());
 
-    // Continue advancing into [10.1, 10.8], still matching the 11-cell strip beyond m1.
-    let m2 = { bestOffset: 0, bestMean: Infinity };
-    let frame2 = frame1;
-    for (let i = 0; i < 30; i++) {
-      await page.clock.runFor(16);
-      frame2 = await picture();
-      m2 = matchRange(frame2, 10.1, 10.8);
-      if (m2.bestMean < 1.5) break;
-    }
-    expect(m2.bestMean).toBeLessThan(1.5);
-    expect(m2.bestOffset).toBeGreaterThan(m1.bestOffset);
-    expect(largestDifference(frame2, composite(size, drawScene(scene, m2.bestOffset % 9).sprites, rawImages))).toBeGreaterThan(100);
+    // Advance 55 * 16ms = 880ms -> exact offset = 9.68 cells (beyond 9).
+    for (let i = 0; i < 55; i++) await page.clock.runFor(16);
+    const t1 = await page.evaluate(() => performance.now());
+    const offset1 = ((t1 - t0) / 1000 * 11) % 11;
+    expect(offset1).toBeGreaterThan(9.0);
+    expect(offset1).toBeLessThan(10.2);
+
+    const frame1 = await picture();
+    expect(meanChannelDiff(frame1, composite(size, drawScene(scene, offset1).sprites, rawImages))).toBeLessThan(1.5);
+    // Negative controls: neither the old 9-cell wrap nor 5.2 matches frame1.
+    const wrap1 = composite(size, drawScene(scene, offset1 % 9).sprites, rawImages);
+    const neg52 = composite(size, drawScene(scene, 5.2).sprites, rawImages);
+    expect(meanChannelDiff(frame1, wrap1)).toBeGreaterThan(5);
+    expect(largestDifference(frame1, wrap1)).toBeGreaterThan(100);
+    expect(meanChannelDiff(frame1, neg52)).toBeGreaterThan(5);
+    expect(largestDifference(frame1, neg52)).toBeGreaterThan(100);
+
+    // Advance 5 * 16ms = +80ms -> exact offset = 10.56 cells (still beyond 9).
+    for (let i = 0; i < 5; i++) await page.clock.runFor(16);
+    const t2 = await page.evaluate(() => performance.now());
+    const offset2 = ((t2 - t0) / 1000 * 11) % 11;
+    expect(offset2).toBeGreaterThan(offset1);
+    expect(offset2).toBeLessThan(10.95);
+
+    const frame2 = await picture();
+    expect(meanChannelDiff(frame2, composite(size, drawScene(scene, offset2).sprites, rawImages))).toBeLessThan(1.5);
+    const wrap2 = composite(size, drawScene(scene, offset2 % 9).sprites, rawImages);
+    expect(meanChannelDiff(frame2, wrap2)).toBeGreaterThan(5);
+    expect(largestDifference(frame2, wrap2)).toBeGreaterThan(100);
+    expect(meanChannelDiff(frame2, neg52)).toBeGreaterThan(5);
 
     // Stop and advance until the reels decelerate back to rest.
     await button(page, 'Stop').click();
@@ -258,6 +257,64 @@ test('spin preview runs the full eleven-cell cycle for whole-game symbols', asyn
     }
     expect(largestDifference(await picture(), restFrame)).toBe(0);
   });
+});
+
+test('delayed and failed scene responses suppress comparison restart controls before the editor opens', async ({ page }) => {
+  const server = fork('tests/whole-game-preview.ts', ['0'], { execArgv: ['--import', 'tsx'] });
+  try {
+    const url: unknown = (await Promise.race([
+      once(server, 'message'),
+      once(server, 'exit').then(() => { throw new Error('Whole-game preview failed'); }),
+    ]))[0];
+    if (typeof url !== 'string') throw new Error('Expected a preview URL');
+    await page.setViewportSize({ width: 1500, height: 900 });
+
+    const gate = Promise.withResolvers<void>();
+    let failNext = false;
+    await page.route('**/projects/*/scene', async route => {
+      if (failNext) {
+        await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: 'Scene load failed' }) });
+        return;
+      }
+      await gate.promise;
+      await route.continue();
+    });
+
+    await page.goto(url);
+    await page.getByLabel('Username', { exact: true }).fill('test');
+    await page.getByLabel('Password', { exact: true }).fill('test');
+    await page.getByLabel('Password', { exact: true }).press('Enter');
+    await page.getByRole('button', { name: /^Whole Game Landscape/ }).click();
+
+    // While /scene is delayed, BuildProgress renders Opening scene with comparison jobs suppressed.
+    await expect(page.getByRole('heading', { name: 'Opening scene' })).toBeVisible();
+    for (const action of ['Resume', 'Retry anyway', 'Cancel job', 'Dismiss']) {
+      await expect(button(page, action)).toHaveCount(0);
+    }
+
+    // Releasing the scene response opens the protected editor controls.
+    gate.resolve();
+    await expect(page.locator('.scene-board canvas')).toBeVisible();
+    await expect(button(page, 'Cancel job')).toBeVisible();
+    await expect(button(page, 'Dismiss')).toBeVisible();
+    await expect(button(page, 'Resume')).toHaveCount(0);
+    await expect(button(page, 'Retry anyway')).toHaveCount(0);
+
+    // When /scene fails, comparison restart controls remain suppressed.
+    failNext = true;
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Opening scene' })).toBeVisible();
+    for (const action of ['Resume', 'Retry anyway', 'Cancel job', 'Dismiss']) {
+      await expect(button(page, action)).toHaveCount(0);
+    }
+  } finally {
+    await page.close();
+    if (server.connected) {
+      const exit = once(server, 'exit');
+      server.disconnect();
+      await exit;
+    }
+  }
 });
 
 test('Fit grid is hidden on masked whole-game scenes', async ({ page }) => {

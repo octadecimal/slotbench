@@ -125,6 +125,20 @@ async function seedWholeGameProject(name: string, customize?: (scene: BuiltScene
       references: [],
       derivatives: [],
     }, [{ id: oldHost.id, bytes: await rawPng('host-1') }]);
+
+    const logoVariant = scene.variants.find(v => v.id === 'logo-1')!;
+    const oldLogo = { ...logoVariant, id: 'logo-old', sourceId: 'logo-1' };
+    scene.variants.push(oldLogo);
+    await store.publish(projectId, {
+      variant: oldLogo,
+      prompt: 'Original logo',
+      provider: 'fixture',
+      model: 'test',
+      workflow: { id: 'test', version: '1' },
+      settings: {},
+      references: [],
+      derivatives: [],
+    }, [{ id: oldLogo.id, bytes: await rawPng('logo-1') }]);
   }
 
   db.write(tx => {
@@ -147,6 +161,8 @@ async function seedWholeGameProject(name: string, customize?: (scene: BuiltScene
       priorScene.revisionId = 'wg-0';
       const priorHost = priorScene.hierarchy.elements.find(e => e.id === 'host');
       if (priorHost && 'variantId' in priorHost) priorHost.variantId = 'host-old';
+      const priorLogo = priorScene.hierarchy.elements.find(e => e.id === 'logo');
+      if (priorLogo && 'variantId' in priorLogo) priorLogo.variantId = 'logo-old';
       tx.run('INSERT INTO scene_revisions(scene, id, document) VALUES (?, ?, ?)',
         sceneId, priorScene.revisionId, JSON.stringify(priorScene));
     }
@@ -247,6 +263,22 @@ async function seedWholeGameProject(name: string, customize?: (scene: BuiltScene
           });
           reportIssue(tx, projectId, candidateIssueJob.id, {
             elementId: 'host', text: 'Check the host edge.',
+          });
+        },
+      }, now);
+
+      const logoCandidateIssueJob = submitJob(tx, projectId, 'req-cand-issue-logo', {
+        kind: 'refine', revisionId: 'wg-0', elementId: 'logo', variantId: 'logo-old',
+        change: { kind: 'prompt', prompt: 'Brighten the logo' },
+      });
+      settle(tx, claimNext(tx, now)!, { kind: 'advance', progress: 1, checkpoint: null }, {
+        canPublish: () => true,
+        publish(tx) {
+          publishResult(tx, projectId, logoCandidateIssueJob.id, {
+            kind: 'candidate', elementId: 'logo', variantId: 'logo-old',
+          });
+          reportIssue(tx, projectId, logoCandidateIssueJob.id, {
+            elementId: 'logo', text: 'Check the logo edge.',
           });
         },
       }, now);

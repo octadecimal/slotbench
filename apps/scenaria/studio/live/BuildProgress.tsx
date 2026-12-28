@@ -17,7 +17,7 @@ function nextLayer(plan: ApprovedBreakdown, staged: number) {
 
 /** What a project shows from the approval of its plan until its first scene opens. */
 export function BuildProgress({ snapshot, current, status, projectInfo, editPlan, chat, pictures, notice }: {
-  snapshot: JobSnapshot; current: Concepts['current']; status: ReactNode; projectInfo: (action: ReactNode) => ReactNode;
+  snapshot: JobSnapshot; current: Concepts['current']; status: ReactNode; projectInfo: (action: ReactNode, includeComparisons?: boolean) => ReactNode;
   editPlan?: ReactNode; chat: ReactNode; pictures: Pictures; notice?: ReactNode;
 }) {
   const [preview, inspect] = useState('');
@@ -51,7 +51,7 @@ export function BuildProgress({ snapshot, current, status, projectInfo, editPlan
     }
   })();
   return <Frame status={status}>
-    <Workspace project={projectInfo(stopped ? null : editPlan)} hierarchy={<div className="panel-copy">{plan?.elements.map(e =>
+    <Workspace project={projectInfo(stopped ? null : editPlan, false)} hierarchy={<div className="panel-copy">{plan?.elements.map(e =>
       <p key={e.id}>{e.name}</p>)}</div>} chat={<div className="chat-content">{chat}</div>}
       toolbar={<div className="live-build-status">
         <div role="status">
