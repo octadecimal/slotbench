@@ -678,7 +678,7 @@ test.describe("Studio Slice 12 review findings", () => {
     await page.locator(".seq-strip .blk").first().click();
     for (let i = 0; i < 6; i++) {
       const isAddFocused = await page.evaluate(
-        () => document.activeElement?.textContent?.trim() === "Add clip",
+        () => document.activeElement?.textContent.trim() === "Add clip",
       );
       if (isAddFocused) break;
       await page.keyboard.press("Shift+Tab");
