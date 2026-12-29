@@ -35,9 +35,13 @@ merges.
 
 Scene lighting is optional in the local lighting demo. Add a lamp or sun from
 the Layers panel, then choose which pieces take their shadows from it. A prop
-can carry the lamp. A standalone lamp moves on the canvas, and the sun turns
-with the Direction dial. Select Background to adjust the ground line and
-flatness. Each drag makes one undoable edit.
+can carry the lamp, and the user can tie or untie a lamp and prop at any time
+using **Moves with**, **Untie**, **Tie them together** (when the flame lies
+on a visible prop), or **Tie the lamp to it**. A tied lamp keeps its canvas
+mark and moves together with its prop on pointer drag, touch drag, or arrow
+keys, while a standalone lamp moves on its own and the sun turns with the
+Direction dial. Select Background to adjust the ground line and flatness. Each
+drag or tie/untie makes one undoable edit.
 
 After building Scenaria, run `node --import tsx tests/whole-game-preview.ts 4326 --scene-lighting`
 from `apps/scenaria` to open a temporary demo. See the
@@ -162,6 +166,12 @@ later preserves the original scene and its artwork.
 **D46 · Provisional reel symbols.** The first batch uses the same predefined
 symbol set in concept review and on the editable canvas. Keep the exact reel
 geometry from D33. Defer symbol generation and dedicated editing tools.
+
+*Slice 21a (29 December 2026).* In the local app (`wholeGame`), scenes split
+from a concept can paint six symbols on sheets in the scene's style, inspect
+three sets on the reels, swap individual symbols or reassign pieces, and apply
+them to the scene with one undoable `SetSymbols` edit. The hosted app keeps
+the provisional stand-ins until Slice 30.
 
 **D47 · Validate two independent themes.** Run the complete creative loop
 with a familiar reference theme, then repeat it with a fresh prompt the

@@ -331,8 +331,16 @@ test("interrupting land or win with a spin puts the cell back inside the mask im
 
       const trace = await page.evaluate(
         ({ clip, interruptAt, stepMs }) => {
-          const { stage, cell, moveReel, advance, draw, pixelAt, redBounds } =
-            window.symbolMotionProof;
+          const {
+            stage,
+            cell,
+            stopSpin,
+            moveReel,
+            advance,
+            draw,
+            pixelAt,
+            redBounds,
+          } = window.symbolMotionProof;
           const speed = 28 / 1000;
           const speedUpMs = 250;
           const travelPx = (ms: number) =>
@@ -347,8 +355,7 @@ test("interrupting land or win with a spin puts the cell back inside the mask im
           draw();
           const beforeCol1 = redBounds(220, 320, 80, 180)!;
           // Interrupt both with spin start (cell returns inside mask on the same frame).
-          cell(0, 0).stopClips();
-          cell(1, 0).stopClips();
+          stopSpin([0, 1]);
           draw();
 
           const playingAfterStop = stage.running.read("playing");
@@ -443,4 +450,50 @@ test("interrupting land or win with a spin puts the cell back inside the mask im
     }
   }
   expect(errors).toEqual([]);
+});
+
+test("playing a game-placed clip without a position through a real scene refuses it and emits exactly one warning", async ({
+  page,
+}) => {
+  const warnings: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "warning" && !msg.text().startsWith("[.WebGL-")) {
+      warnings.push(msg.text());
+    }
+  });
+  await page.goto("/e2e/pages/symbol-motion.html");
+  await expect(page).toHaveTitle("Ready");
+
+  const results = await page.evaluate(async () => {
+    const { stage, advance } = window.symbolMotionProof;
+    const withPos = stage.running.call("playSceneClip", {
+      scene: "sym-proof",
+      clip: "game-sparkle",
+      position: { column: 0, row: 0 },
+    });
+    advance(400);
+    const okRes = await withPos;
+
+    const miss1 = stage.running.call("playSceneClip", {
+      scene: "sym-proof",
+      clip: "game-sparkle",
+    });
+    const miss2 = stage.running.call("playSceneClip", {
+      scene: "sym-proof",
+      clip: "game-sparkle",
+    });
+    return {
+      okRes,
+      miss1: await miss1,
+      miss2: await miss2,
+    };
+  });
+
+  expect(results.okRes).toMatchObject({ reason: "finished" });
+  expect(results.miss1).toMatchObject({ reason: "refused" });
+  expect(results.miss2).toMatchObject({ reason: "refused" });
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]).toContain("sym-proof");
+  expect(warnings[0]).toContain("game-sparkle");
+  expect(warnings[0]).toMatch(/position/i);
 });

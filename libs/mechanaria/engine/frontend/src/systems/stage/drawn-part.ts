@@ -20,6 +20,7 @@ import {
   type TextNode,
   type TextRoom,
 } from "mechanaria-engine-core/systems/frontend/stage";
+import { BoxLayer } from "./draw-boxes.ts";
 import {
   CanvasTextMetrics,
   Container,
@@ -285,15 +286,21 @@ export class DrawnPart implements StagePart {
   }
 
   attachDrawing(): DrawingNode {
-    const graphics = new Graphics();
+    const layer = new BoxLayer(drawShape);
+    this.#attached.addChild(layer.container);
+    let destroyed = false;
     return {
       draw: (shapes) => {
-        if (graphics.destroyed) throw removed("drawing");
-        graphics.clear();
-        for (const shape of shapes) drawShape(graphics, shape);
+        if (destroyed) throw removed("drawing");
+        layer.draw(shapes);
         this.#changed();
       },
-      remove: this.#attach(graphics),
+      remove: () => {
+        if (destroyed) return;
+        destroyed = true;
+        layer.destroy();
+        this.#changed();
+      },
     };
   }
 
@@ -458,14 +465,6 @@ export class DrawnPart implements StagePart {
       },
       remove: () => {
         if (isRemoved) return;
-        if (position) {
-          this.#symbolHost()?.stopSymbolClips(
-            this.#sceneId,
-            position,
-            undefined,
-            true,
-          );
-        }
         isRemoved = true;
         this.#symbolNodes.delete(refresh);
         unregisterCell?.();
@@ -637,11 +636,21 @@ function drawShape(graphics: Graphics, shape: Shape) {
     }
     case "polygon":
       graphics.poly(shape.points.map(({ x, y }) => ({ x, y })));
+      break;
+    case "corners":
+    case "stamp":
+      return;
   }
-  if (fill) graphics.fill({ color: fill, alpha: opacity });
-  if (line) graphics.stroke({ color: line, width: lineWidth, alpha: opacity });
+  if (typeof fill === "string") graphics.fill({ color: fill, alpha: opacity });
+  if (typeof line === "string")
+    graphics.stroke({ color: line, width: lineWidth, alpha: opacity });
   if (shape.shape === "rectangle" && shape.openings && shape.openings.length) {
-    drawOpenings(graphics, shape.openings, fill, opacity);
+    drawOpenings(
+      graphics,
+      shape.openings,
+      typeof fill === "string" ? fill : undefined,
+      opacity,
+    );
   }
 }
 

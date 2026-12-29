@@ -1,5 +1,6 @@
 export { Clip } from "./clip.js";
 export { clipEnd } from "./clip-end.js";
+export { clipSubject, type ClipSubject } from "./clip-subject.js";
 export { MotionDocument, motionChecksum, readMotion } from "./document.js";
 export {
   LiveEffect,

@@ -1,4 +1,5 @@
 import {
+  clipSubject,
   targetKey,
   type Clip,
   type MotionDocument,
@@ -285,8 +286,10 @@ export function computeSizes(
   const elements: Record<string, ElementSizeEntry> = {};
 
   if (motion) {
-    const clipTargetOf = (clip: Clip): string =>
-      clip.kind === "movement" ? targetKey(clip.target) : "scene";
+    const clipTargetOf = (clip: Clip): string => {
+      const subject = clipSubject(clip);
+      return subject.kind === "scene" ? "scene" : targetKey(subject);
+    };
 
     const rigsByTarget = new Map<string, Rig[]>();
     const targetKeys = new Set<string>();

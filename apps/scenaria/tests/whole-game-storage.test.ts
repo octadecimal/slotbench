@@ -8,9 +8,11 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
+import { z } from 'zod';
 import { BuiltScene as FrozenBuiltScene } from '../../../libs/shared/scene/test-support/frozen-schema.ts';
 import { artworkStore } from '../../../libs/scenaria/artwork/index.ts';
 import { BuiltScene } from '../../../libs/scenaria/contracts/index.ts';
+import { tieSceneLight } from '../../../libs/scenaria/scene/lights.ts';
 import { publishResult, submitJob } from '../../../libs/scenaria/jobs/index.ts';
 import { claimNext } from '../../../libs/scenaria/queue/index.ts';
 import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
@@ -1076,4 +1078,215 @@ void test('adding a standalone lamp conflicts with a concurrent sun insertion', 
       element: { id: 'sun', kind: 'light', name: 'Sun', sun: { direction: 20, rise: 45 } },
     } },
   }, undefined, options)), RevisionConflict);
+});
+
+void test('tying a lamp to a lit prop persists, conflicts with concurrent prop move, and is refused with lighting off', async t => {
+  const { db, scope, initial } = await seedWholeGameDb(t);
+  const options = { wholeGame: true, sceneLighting: true };
+  const placement = { position: { x: 5, y: 8 }, rotation: 0, scaleX: 1, scaleY: 1, opacity: 0.6, visible: true };
+  const common = { index: 0, landscape: placement, portrait: placement };
+  const added = db.write(tx => editScene(tx, scope, {
+    target: 'lamp', commandId: 'add-lamp', expectedRevision: initial.revisionId,
+    edit: { type: 'SetSceneLight', lightKind: 'lamp', light: { ...common,
+      element: { id: 'lamp', kind: 'light', name: 'Lamp', reach: 100, height: 10, tint: '#ffb254' },
+    } },
+  }, undefined, options));
+  const lit = db.write(tx => editScene(tx, scope, {
+    target: 'host', commandId: 'lit-host', expectedRevision: added.scene.revisionId,
+    edit: { type: 'SetLightShadows', pieces: [{ id: 'host', amount: 0.5 }] },
+  }, undefined, options));
+  const tie = tieSceneLight(lit.scene, 'lamp', 'host');
+  assert.equal(tie.ok, true);
+  if (!tie.ok) return;
+
+  // Refused when wholeGame / sceneLighting is off.
+  assert.throws(() => db.write(tx => editScene(tx, scope, {
+    target: 'lamp', commandId: 'tie-off', expectedRevision: lit.scene.revisionId, edit: tie.edit,
+  }, undefined, { wholeGame: false, sceneLighting: false })), WholeGameDisabled);
+
+  // Persists when enabled, and conflicts with a concurrent MoveElement on host.
+  const tied = db.write(tx => editScene(tx, scope, {
+    target: 'lamp', commandId: 'tie-host', expectedRevision: lit.scene.revisionId, edit: tie.edit,
+  }, undefined, options));
+  const tiedHost = tied.scene.hierarchy.elements.find(e => e.id === 'host');
+  assert.ok(tiedHost?.kind === 'prop' && tiedHost.children.includes('lamp') && !tiedHost.lit);
+  assert.throws(() => db.write(tx => editScene(tx, scope, {
+    target: 'host', commandId: 'concurrent-move', expectedRevision: lit.scene.revisionId,
+    edit: { type: 'MoveElement', position: { x: 40, y: 50 } },
+  }, undefined, options)), RevisionConflict);
+});
+
+void test('non-reparent 6a lamp add, same-parent edit and remove on grouped prop keep 6a projection and recover through backup', async t => {
+  const custom = wholeGameFixture();
+  const host = custom.hierarchy.elements.find(e => e.id === 'host');
+  assert.ok(host?.kind === 'prop');
+  const hostArt = custom.hierarchy.elements.find(e => e.id === host.children[0]);
+  assert.ok(hostArt?.kind === 'artwork');
+  const lanternArt = { ...hostArt, id: 'lantern-art', name: 'Lantern art' };
+  const second = { ...host, id: 'lantern-prop', name: 'Lantern prop', children: ['lantern-art'] };
+  const group = { kind: 'group' as const, id: 'prop-group', name: 'Prop group', children: ['lantern-prop'] };
+  custom.hierarchy.elements.push(lanternArt, second, group);
+  custom.hierarchy.roots.push('prop-group');
+  const p = { position: { x: 10, y: 12 }, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1, visible: true };
+  custom.layouts.landscape.placements['prop-group'] = p;
+  custom.layouts.landscape.placements['lantern-prop'] = p;
+  custom.layouts.landscape.placements['lantern-art'] = custom.layouts.landscape.placements[hostArt.id]!;
+  custom.layouts.portrait!.placements['prop-group'] = p;
+  custom.layouts.portrait!.placements['lantern-prop'] = p;
+  custom.layouts.portrait!.placements['lantern-art'] = custom.layouts.portrait!.placements[hostArt.id]!;
+
+  const { db, dir, scope, initial } = await seedWholeGameDb(t, custom);
+  const options = { wholeGame: true, sceneLighting: true };
+  const placement = { position: { x: 5, y: 8 }, rotation: 0, scaleX: 1, scaleY: 1, opacity: 0.6, visible: true };
+  const lampDef = { id: 'lamp', kind: 'light' as const, name: 'Lamp', reach: 100, height: 10, tint: '#ffb254' };
+  const addRes = db.write(tx => editScene(tx, scope, {
+    target: 'lamp', commandId: 'add-grouped-lamp', expectedRevision: initial.revisionId,
+    edit: { type: 'SetSceneLight', lightKind: 'lamp', light: {
+      element: lampDef, parent: 'lantern-prop', index: 1, landscape: placement, portrait: placement,
+    } },
+  }, undefined, options));
+  const tweakRes = db.write(tx => editScene(tx, scope, {
+    target: 'lamp', commandId: 'tweak-grouped-lamp', expectedRevision: addRes.scene.revisionId,
+    edit: { type: 'SetSceneLight', lightKind: 'lamp', light: {
+      element: { ...lampDef, reach: 120 }, parent: 'lantern-prop', index: 1, landscape: placement, portrait: placement,
+    } },
+  }, undefined, options));
+  const removeRes = db.write(tx => editScene(tx, scope, {
+    target: 'lamp', commandId: 'remove-grouped-lamp', expectedRevision: tweakRes.scene.revisionId,
+    edit: { type: 'SetSceneLight', lightKind: 'lamp', light: null },
+  }, undefined, options));
+
+  for (const res of [addRes, tweakRes, removeRes]) {
+    const expected = res.inverse?.expected;
+    assert.ok(expected?.type === 'SceneParts');
+    assert.equal(JSON.stringify(expected).includes('carrier ancestor '), false);
+  }
+
+  // Backup and recovery pass validateReplay on all 6a grouped-prop receipts.
+  const remote = memoryStore();
+  const point = await backupPoint(dir, remote);
+  const recovered = mkdtempSync(join(tmpdir(), 'wg-6a-backup-'));
+  t.after(() => rmSync(recovered, { recursive: true, force: true }));
+  await restorePoint(point, recovered, remote);
+  const recoveredDb = openDatabase(join(recovered, 'scenaria.sqlite'));
+  try {
+    assert.deepEqual(recoveredDb.read(tx => openScene(tx, scope)).scene, removeRes.scene);
+  } finally {
+    recoveredDb.close();
+  }
+});
+
+void test('legacy 6a grouped reparent receipt missing carrier ancestor parts recovers through backup', async t => {
+  const custom = wholeGameFixture();
+  const host = custom.hierarchy.elements.find(e => e.id === 'host');
+  assert.ok(host?.kind === 'prop');
+  const hostArt = custom.hierarchy.elements.find(e => e.id === host.children[0]);
+  assert.ok(hostArt?.kind === 'artwork');
+  const lanternArt = { ...hostArt, id: 'lantern-art', name: 'Lantern art' };
+  const second = { ...host, id: 'lantern-prop', name: 'Lantern prop', children: ['lantern-art'] };
+  const group = { kind: 'group' as const, id: 'prop-group', name: 'Prop group', children: ['lantern-prop'] };
+  custom.hierarchy.elements.push(lanternArt, second, group);
+  custom.hierarchy.roots.push('prop-group');
+  const p = { position: { x: 10, y: 12 }, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1, visible: true };
+  custom.layouts.landscape.placements['prop-group'] = p;
+  custom.layouts.landscape.placements['lantern-prop'] = p;
+  custom.layouts.landscape.placements['lantern-art'] = custom.layouts.landscape.placements[hostArt.id]!;
+  custom.layouts.portrait!.placements['prop-group'] = p;
+  custom.layouts.portrait!.placements['lantern-prop'] = p;
+  custom.layouts.portrait!.placements['lantern-art'] = custom.layouts.portrait!.placements[hostArt.id]!;
+
+  const { db, dir, scope, initial } = await seedWholeGameDb(t, custom);
+  const options = { wholeGame: true, sceneLighting: true };
+  const placement = { position: { x: 5, y: 8 }, rotation: 0, scaleX: 1, scaleY: 1, opacity: 0.6, visible: true };
+  const lampDef = { id: 'lamp', kind: 'light' as const, name: 'Lamp', reach: 100, height: 10, tint: '#ffb254' };
+  const added = db.write(tx => editScene(tx, scope, {
+    target: 'lamp', commandId: 'add-lamp', expectedRevision: initial.revisionId,
+    edit: { type: 'SetSceneLight', lightKind: 'lamp', light: {
+      element: lampDef, landscape: placement, portrait: placement,
+    } },
+  }, undefined, options));
+  const tie = tieSceneLight(added.scene, 'lamp', 'lantern-prop');
+  assert.equal(tie.ok, true);
+  if (!tie.ok) return;
+  const tied = db.write(tx => editScene(tx, scope, {
+    target: 'lamp', commandId: 'tie-grouped', expectedRevision: added.scene.revisionId, edit: tie.edit,
+  }, undefined, options));
+  const untied = db.write(tx => editScene(tx, scope, {
+    ...tied.inverse!, commandId: 'untie-grouped-undo', expectedRevision: tied.scene.revisionId,
+  }, undefined, options));
+  const retied = db.write(tx => editScene(tx, scope, {
+    ...untied.inverse!, commandId: 'retie-grouped-redo', expectedRevision: untied.scene.revisionId,
+  }, undefined, options));
+
+  // Simulate historical 6a tie, undo and redo receipts whose request.expected and inverse.expected lack 'carrier ancestor ...'.
+  db.write(tx => {
+    const stripAncestors = (parts: Record<string, string>) => {
+      for (const key of Object.keys(parts)) {
+        if (key.startsWith('carrier ancestor ')) delete parts[key];
+      }
+    };
+    for (const cmdId of ['tie-grouped', 'untie-grouped-undo', 'retie-grouped-redo']) {
+      const row = z.object({ seq: z.number(), request: z.string(), inverse: z.string() }).parse(
+        tx.get('SELECT seq, request, inverse FROM scene_receipts WHERE command=?', cmdId),
+      );
+      const req = z.object({
+        kind: z.literal('manual'),
+        actor: z.string(),
+        command: z.object({
+          target: z.string(),
+          commandId: z.string(),
+          expectedRevision: z.string(),
+          edit: z.unknown(),
+          expected: z.object({ type: z.literal('SceneParts'), parts: z.record(z.string(), z.string()) }).optional(),
+        }),
+      }).parse(JSON.parse(row.request));
+      if (req.command.expected) stripAncestors(req.command.expected.parts);
+      const inv = z.object({
+        target: z.string(),
+        edit: z.unknown(),
+        expected: z.object({ type: z.literal('SceneParts'), parts: z.record(z.string(), z.string()) }),
+      }).parse(JSON.parse(row.inverse));
+      stripAncestors(inv.expected.parts);
+      tx.run('UPDATE scene_receipts SET request=?, inverse=? WHERE seq=?', JSON.stringify(req), JSON.stringify(inv), row.seq);
+    }
+  });
+
+  const remote = memoryStore();
+  const point = await backupPoint(dir, remote);
+  const recovered = mkdtempSync(join(tmpdir(), 'wg-6a-reparent-'));
+  t.after(() => rmSync(recovered, { recursive: true, force: true }));
+  await restorePoint(point, recovered, remote);
+  const recoveredDb = openDatabase(join(recovered, 'scenaria.sqlite'));
+  try {
+    assert.deepEqual(recoveredDb.read(tx => openScene(tx, scope)).scene, retied.scene);
+  } finally {
+    recoveredDb.close();
+  }
+
+  // Tampering with an unrelated part in request.command.expected must still fail recovery.
+  db.write(tx => {
+    const row = z.object({ seq: z.number(), request: z.string() }).parse(
+      tx.get('SELECT seq, request FROM scene_receipts WHERE command=?', 'untie-grouped-undo'),
+    );
+    const req = z.object({
+      kind: z.literal('manual'),
+      actor: z.string(),
+      command: z.object({
+        target: z.string(),
+        commandId: z.string(),
+        expectedRevision: z.string(),
+        edit: z.unknown(),
+        expected: z.object({ type: z.literal('SceneParts'), parts: z.record(z.string(), z.string()) }),
+      }),
+    }).parse(JSON.parse(row.request));
+    req.command.expected.parts['tampered'] = 'bad';
+    tx.run('UPDATE scene_receipts SET request=? WHERE seq=?', JSON.stringify(req), row.seq);
+  });
+  const tamperedRemote = memoryStore();
+  const tamperedRecovered = mkdtempSync(join(tmpdir(), 'wg-6a-tamper-'));
+  t.after(() => rmSync(tamperedRecovered, { recursive: true, force: true }));
+  await assert.rejects(async () => {
+    const tamperedPoint = await backupPoint(dir, tamperedRemote);
+    await restorePoint(tamperedPoint, tamperedRecovered, tamperedRemote);
+  });
 });

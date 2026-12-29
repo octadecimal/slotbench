@@ -11,6 +11,7 @@ export const Session = z.strictObject({
   localMaterialRouting: z.literal(true).optional(),
   splitMethods: z.literal(true).optional(),
   tighterEdge: z.literal(true).optional(),
+  wholeGame: z.literal(true).optional(),
   sceneLighting: z.literal(true).optional(),
 });
 export type Session = z.infer<typeof Session>;

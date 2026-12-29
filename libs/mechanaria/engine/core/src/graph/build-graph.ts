@@ -164,6 +164,15 @@ function runGraph(
     };
     syncMotion();
     listening.add(model.reader.subscribe(["lifecycle"], syncMotion));
+    if (own(model.fields, "round.events")) {
+      listening.add(
+        model.reader.subscribe(["round.events"], () => {
+          if (model.reader.read("lifecycle") === "presenting") {
+            stageRun.holdReducedMotion(true);
+          }
+        }),
+      );
+    }
     listening.add(() => stageRun.holdReducedMotion(false));
   }
 
@@ -272,14 +281,18 @@ function runGraph(
   };
 
   const { scope, everything } = runInside(top);
-  const start = (phases: Phases) =>
+  const runPhases = (phases: Phases) =>
     runner.startSteps(stepsOfAnswers(phases, model));
+  const start = (phases: Phases) => {
+    stageRun?.resumeWalk?.();
+    return runPhases(phases);
+  };
   for (const [running, answered] of eventsOutsideTheRound(owned)) {
     const stop = running.listen((event, data) => {
       const answering = answered.get(event);
       if (!answering || stopped) return;
       const phases = inPhases(answering, () => ({ event: data }));
-      start(phases).done.catch(report);
+      runPhases(phases).done.catch(report);
     });
     listening.add(stop);
   }

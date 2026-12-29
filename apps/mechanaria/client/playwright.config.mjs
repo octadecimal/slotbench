@@ -15,6 +15,9 @@ const withServer = [
 // Each of these starts a page and a server of its own, on per-worker ports.
 const folderTests = ["**/folder-play.test.ts"];
 const winTests = ["**/win-sizes.test.ts"];
+const boxTests = ["**/win-boxes.test.ts"];
+// The same file has the tests that skip a win. They are a group of their own, so that both stay short in CI.
+const skipTests = /skips cleanly at/;
 const url = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
@@ -38,11 +41,18 @@ export default defineConfig({
   projects: [
     {
       name: "pages",
-      testIgnore: [...withServer, ...folderTests, ...winTests],
+      testIgnore: [...withServer, ...folderTests, ...winTests, ...boxTests],
     },
     { name: "server", testMatch: withServer, workers: 1 },
     { name: "folder", testMatch: folderTests, workers: 2 },
     { name: "wins", testMatch: winTests, workers: 1, timeout: 180_000 },
+    {
+      name: "boxes",
+      testMatch: boxTests,
+      grepInvert: skipTests,
+      workers: 1,
+    },
+    { name: "skips", testMatch: boxTests, grep: skipTests, workers: 1 },
   ],
   webServer: {
     command: "vite",

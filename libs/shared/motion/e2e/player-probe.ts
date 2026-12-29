@@ -1063,11 +1063,11 @@ export function wholePieceShadow() {
     y: currentShadow.position.y,
   };
   groupPlayer.stop(rightPlay, 500);
-  groupPlayer.draw(500);
+  groupPlayer.draw(620);
   const afterEnd = snapshot(currentShadow);
 
-  groupPlayer.play("Hop", 600, { target: { kind: "element", id: "hero" } });
-  groupPlayer.draw(600);
+  groupPlayer.play("Hop", 700, { target: { kind: "element", id: "hero" } });
+  groupPlayer.draw(700);
   // Replace container before update()
   const oldShadow = currentShadow;
   currentShadow = shadowGroup.addChild(new Container());
@@ -1075,7 +1075,7 @@ export function wholePieceShadow() {
   currentShadow.scale.set(-1, 1);
   groupPlayer.update(groupMotion);
   const oldRestored = snapshot(oldShadow);
-  groupPlayer.draw(600);
+  groupPlayer.draw(700);
   groupPlayer.destroy();
   const newRestored = snapshot(currentShadow);
 

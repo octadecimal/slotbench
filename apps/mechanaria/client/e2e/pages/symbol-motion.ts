@@ -18,6 +18,7 @@ declare global {
     symbolMotionProof: {
       readonly stage: PageStage;
       readonly cell: (col: number, row: number) => SymbolNode;
+      readonly stopSpin: (columns: readonly number[]) => void;
       readonly moveReel: (col: number, dy: number) => void;
       readonly advance: (ms: number) => void;
       readonly draw: () => void;
@@ -170,6 +171,31 @@ const motionDoc: MotionDocument = {
         { at: 1, pose: [0, 0, 0, 1, 1] },
       ],
       bones: [],
+    },
+    {
+      kind: "effect",
+      id: "game-sparkle",
+      name: "game-sparkle",
+      length: 300,
+      place: { kind: "game" },
+      recipe: {
+        kind: "particles",
+        emission: { kind: "burst", count: 4 },
+        life: [150, 200],
+        speed: [10, 20],
+        angle: [0, 6.28],
+        spread: [4, 4],
+        drag: 0,
+        gravity: 0,
+        spin: [0, 0],
+        size: [[0, 6]],
+        opacity: [
+          [0, 1],
+          [1, 0],
+        ],
+        color: [[0, 0xffffff]],
+        sprite: { kind: "picture", pictureId: "cherry-1" },
+      },
     },
   ],
 };
@@ -359,6 +385,9 @@ function measureRedBounds(
 window.symbolMotionProof = {
   stage,
   cell: (col, row) => cells[col]![row]!,
+  stopSpin(columns) {
+    area.stopSymbolClips({ columns });
+  },
   moveReel(col, dy) {
     area.reel(col).move(0, dy);
   },

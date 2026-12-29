@@ -302,7 +302,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [checks, client pages, client server, client folder, client wins]
+        part: [checks, client pages, client server, client folder, client wins, client boxes, client skips]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -632,10 +632,15 @@ jobs:
           retention-days: 14
 
   animatica:
+    name: animatica (${{ matrix.part }})
     needs: hygiene
     if: fromJSON(needs.hygiene.outputs.route).jobs.animatica
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [checks, browser 1, browser 2, browser 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -649,30 +654,37 @@ jobs:
       - name: Install dependencies
         run: corepack pnpm install --frozen-lockfile
       - name: Check and build the affected projects
+        if: matrix.part == 'checks'
         env:
           PROJECTS: ${{ fromJSON(needs.hygiene.outputs.route).projects.animatica }}
         run: corepack pnpm check --projects="$PROJECTS"
       - name: Install Chromium for the Animatica browser tests
         if: >-
+          startsWith(matrix.part, 'browser ') && (
           contains(format(',{0},', fromJSON(needs.hygiene.outputs.route).projects.animatica), ',animatica,') ||
-          fromJSON(needs.hygiene.outputs.route).projects.animatica == 'tag:product:animatica'
+          fromJSON(needs.hygiene.outputs.route).projects.animatica == 'tag:product:animatica')
         working-directory: apps/animatica
         timeout-minutes: 4
         run: bash "$GITHUB_WORKSPACE/scripts/ci/install-playwright.sh" --only-shell chromium
       - name: Test Animatica in a browser
         if: >-
+          startsWith(matrix.part, 'browser ') && (
           contains(format(',{0},', fromJSON(needs.hygiene.outputs.route).projects.animatica), ',animatica,') ||
-          fromJSON(needs.hygiene.outputs.route).projects.animatica == 'tag:product:animatica'
-        run: corepack pnpm exec nx run animatica:e2e
+          fromJSON(needs.hygiene.outputs.route).projects.animatica == 'tag:product:animatica')
+        env:
+          PART: ${{ matrix.part }}
+        run: corepack pnpm exec nx run animatica:e2e -- --shard="${PART#browser }/3"
       - name: Build Mechanaria reader prerequisites for Animatica integration
         if: >-
+          matrix.part == 'checks' && (
           contains(format(',{0},', fromJSON(needs.hygiene.outputs.route).projects.animatica), ',animatica,') ||
-          fromJSON(needs.hygiene.outputs.route).projects.animatica == 'tag:product:animatica'
+          fromJSON(needs.hygiene.outputs.route).projects.animatica == 'tag:product:animatica')
         run: corepack pnpm exec nx run-many --projects=emotiona-consumer,shared-scene,shared-motion,animatica-document --targets=build
       - name: Verify Mechanaria reads Animatica saves
         if: >-
+          matrix.part == 'checks' && (
           contains(format(',{0},', fromJSON(needs.hygiene.outputs.route).projects.animatica), ',animatica,') ||
-          fromJSON(needs.hygiene.outputs.route).projects.animatica == 'tag:product:animatica'
+          fromJSON(needs.hygiene.outputs.route).projects.animatica == 'tag:product:animatica')
         run: node --test scripts/ci/animatica-mechanaria.test.mjs
 
   # Every affected project whose product has no job of its own, and shared libraries.
@@ -848,6 +860,7 @@ jobs:
           fromJSON(needs.hygiene.outputs.route).jobs.workspace_trusted ||
           fromJSON(needs.hygiene.outputs.route).jobs.browser ||
           fromJSON(needs.hygiene.outputs.route).jobs.mechanaria ||
+          fromJSON(needs.hygiene.outputs.route).jobs.animatica ||
           fromJSON(needs.hygiene.outputs.route).jobs.scenaria_browser
         shell: bash
         env:
