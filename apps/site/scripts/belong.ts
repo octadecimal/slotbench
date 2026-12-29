@@ -167,7 +167,7 @@ export function belong(scenariaCard: string) {
   </div>
   <p>So we worked on wood, glass and metal, until you could almost smell the gunpowder.</p>
   <div class="shots s1">
-    <figure>${row("things", "A wooden rocket, a wooden firework wheel, a round blue bomb, a green flask, leather goggles and a purple potion bottle")}<figcaption>Much better. Please keep away from children.</figcaption></figure>
+    <figure>${row("things", "A wooden rocket, a wooden firework wheel, a round blue bomb, a green flask, leather goggles and a purple potion bottle")}<figcaption>Much better. Now you actually need the goggles.</figcaption></figure>
   </div>
   <p>Then we put them in their game.</p>
   <div class="shots s1">
