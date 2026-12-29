@@ -1379,14 +1379,15 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
       ).toBe(true);
       await holdTime(page);
       await startRound(page);
-      // Advance through spin, two line highlights (2x line-win), counter, and two win-flourish
-      // sequences whose `chime` markers each start `button-click` (2x button-click).
+      // Advance through spin, two line highlights (2x line-win), one combined counter count
+      // (which claims consecutive award-applied events), and its win-flourish sequence
+      // whose `chime` marker starts `button-click` (1x button-click).
       for (let i = 0; i < 160 && !(await up.isEnabled()); i += 1) {
         await page.clock.runFor(100);
       }
       await expect(up).toBeEnabled();
       const sounds = await soundsInOrder(page);
-      expect(sounds.filter((id) => id === "button-click")).toHaveLength(2);
+      expect(sounds.filter((id) => id === "button-click")).toHaveLength(1);
       expect(server.closed()).toHaveLength(1);
     } finally {
       await dev.close();

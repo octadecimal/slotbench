@@ -940,8 +940,9 @@ test.describe("wins in three sizes", () => {
     await startVerifiedSpin(page, srv);
     await page.clock.runFor(spinEndMs + 400);
     await page.setViewportSize({ width: 480, height: 800 });
-    await page.clock.runFor(3400);
+    await page.clock.runFor(3000);
     await expect(up).toBeEnabled();
+    await page.clock.runFor(800);
     await page.setViewportSize(compact);
     await page.clock.runFor(100);
     const naturalBigAmount = cropRect(await grabRaw(page), compactWinRect);
@@ -1001,8 +1002,9 @@ test.describe("wins in three sizes", () => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await holdTime(page);
     await startVerifiedSpin(page, srv);
-    await page.clock.runFor(spinEndMs + 3600);
+    await page.clock.runFor(spinEndMs + 3200);
     await expect(up).toBeEnabled();
+    await page.clock.runFor(800);
     const naturalBigAmount = cropRect(await grabRaw(page), compactWinRect);
     expect(
       afterReloadAmount.equals(naturalBigAmount),
