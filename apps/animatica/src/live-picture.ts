@@ -55,9 +55,12 @@ export interface LivePictureStats {
   readonly drawCount: number;
   readonly clockMs: number;
   readonly playing: boolean;
+  readonly activeInstances: number;
   readonly frameIntervalsMs: readonly number[];
   readonly drawDurationsMs: readonly number[];
 }
+
+let activeLivePictureInstances = 0;
 
 export interface LivePictureController {
   setPlaying(playing: boolean): void;
@@ -358,6 +361,7 @@ export async function createLivePicture(
     backgroundAlpha: 0,
     preserveDrawingBuffer: options.preserveDrawingBuffer ?? true,
   });
+  activeLivePictureInstances += 1;
 
   // Stop Pixi's internal ticker completely so only our single rAF clock draws.
   app.ticker.stop();
@@ -971,6 +975,7 @@ export async function createLivePicture(
         drawCount,
         clockMs,
         playing,
+        activeInstances: activeLivePictureInstances,
         frameIntervalsMs: [...frameIntervalsMs],
         drawDurationsMs: [...drawDurationsMs],
       };
@@ -988,6 +993,7 @@ export async function createLivePicture(
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      activeLivePictureInstances = Math.max(0, activeLivePictureInstances - 1);
       stopLoop();
       resizeObserver.disconnect();
       document.removeEventListener("visibilitychange", onVisibilityChange);

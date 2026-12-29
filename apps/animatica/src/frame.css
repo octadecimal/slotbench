@@ -528,11 +528,32 @@ body {
   box-shadow:
     0 0 0 2px var(--color-mark),
     0 0 0 5px #0c0c0e88;
-  z-index: 3;
 }
 
-.hit:focus-visible {
+.hit .tag {
+  position: absolute;
+  left: 0;
+  top: 0;
   z-index: 4;
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  width: max-content;
+  max-width: calc(100cqw - 8px);
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: #0c0c0ee0;
+  color: #fff;
+  font: 550 11px/1 var(--font-sans);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.hit.sel .tag,
+.hit:hover .tag,
+.hit:focus-visible .tag {
+  z-index: 6;
 }
 
 .hit .pin {
@@ -546,56 +567,45 @@ body {
   box-shadow: 0 0 0 2px #0c0c0e;
 }
 
+.hit:not([data-kind="symbol"]) .pin {
+  z-index: 3;
+}
+
+.hit[data-kind="overlay"] .pin {
+  left: 6px;
+  right: auto;
+  top: 6px;
+}
+
+.hit[data-kind="panel"] .pin {
+  left: 6px;
+  right: auto;
+  top: auto;
+  bottom: 6px;
+}
+
 .hit .pin.off {
   background:
     linear-gradient(#fff, #fff) center/8px 2px no-repeat,
     #0c0c0e;
 }
 
-.hit .tag {
-  position: absolute;
+.hit .pin.pin-hidden {
+  opacity: 0;
+}
+
+.hit .tag-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hit .tag-meta,
+.hit .tag-warn {
+  flex: none;
   display: inline-flex;
-  gap: 5px;
   align-items: center;
-  height: 20px;
-  padding: 0 7px;
-  border-radius: 999px;
-  background: #0c0c0ee0;
-  color: #fff;
-  font: 550 11px/1 var(--font-sans);
-  white-space: nowrap;
-}
-
-.hit .tag.anchor-top-center {
-  left: 50%;
-  top: 4px;
-  transform: translateX(-50%);
-}
-
-.hit .tag.anchor-top-left {
-  left: 6px;
-  top: 4px;
-}
-
-.hit .tag.anchor-top-right {
-  right: 6px;
-  top: 4px;
-}
-
-.hit .tag.anchor-bottom-center {
-  left: 50%;
-  bottom: 4px;
-  transform: translateX(-50%);
-}
-
-.hit .tag.anchor-bottom-left {
-  left: 6px;
-  bottom: 4px;
-}
-
-.hit .tag.anchor-bottom-right {
-  right: 6px;
-  bottom: 4px;
+  gap: 4px;
 }
 
 .hit .tag .mark.off {
@@ -955,6 +965,10 @@ body {
     display: none;
   }
 
+  .selection-crumb {
+    display: none;
+  }
+
   .rail-filter.ui-segmented {
     width: auto;
   }
@@ -1034,6 +1048,16 @@ body {
     height: 8px;
     right: 3px;
     top: 3px;
+  }
+
+  .hit[data-kind="overlay"] .pin {
+    left: 3px;
+    top: 3px;
+  }
+
+  .hit[data-kind="panel"] .pin {
+    left: 3px;
+    bottom: 3px;
   }
 
   .hit .pin.off {

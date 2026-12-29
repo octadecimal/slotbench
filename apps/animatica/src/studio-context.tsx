@@ -48,6 +48,7 @@ declare global {
 }
 
 export interface StudioContextValue {
+  readonly sceneGeneration: number;
   readonly docState: DocumentState;
   readonly analysis: SceneAnalysis;
   readonly layout: LayoutName;
@@ -376,6 +377,7 @@ export function StudioProvider({
   const value = useMemo<StudioContextValue | null>(() => {
     if (!docState || !analysis) return null;
     return {
+      sceneGeneration: currentGeneration,
       docState,
       analysis,
       layout: analysis.layout,
@@ -396,6 +398,7 @@ export function StudioProvider({
     };
   }, [
     analysis,
+    currentGeneration,
     docState,
     loadPicture,
     onSelectItem,

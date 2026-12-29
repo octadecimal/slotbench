@@ -32,6 +32,7 @@ export function DetailsPanel() {
 
   if (!selectedItem) {
     const noneAnimated =
+      !analysis.motionUnusable &&
       analysis.movingCount === 0 &&
       !analysis.hasAnyPlayableIdle &&
       analysis.brokenClips.length === 0;
@@ -42,9 +43,11 @@ export function DetailsPanel() {
             <h2>{docState.title}</h2>
           </div>
           <p className="panel-sub">
-            {noneAnimated
-              ? "Nothing in this scene is animated yet."
-              : "Nothing is selected. Click something in the scene or the list."}
+            {analysis.motionUnusable
+              ? "The scene is shown at rest."
+              : noneAnimated
+                ? "Nothing in this scene is animated yet."
+                : "Nothing is selected. Click something in the scene or the list."}
           </p>
         </div>
         <div className="panel-body">

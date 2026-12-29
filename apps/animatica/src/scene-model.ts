@@ -76,6 +76,408 @@ export interface BrokenClipSummary {
   readonly status: ClipStatus;
 }
 
+export interface DisplayNameEntry {
+  readonly key: string;
+  readonly rawName: string;
+  /** Parent group names from nearest enclosing group outward. */
+  readonly ancestors: readonly string[];
+}
+
+function normalizeName(name: string): string {
+  return name.trim().toLowerCase();
+}
+
+function capitalizeLeading(part: string): string {
+  const trimmed = part.trim();
+  if (!trimmed) return "";
+  const first = trimmed.charAt(0);
+  const upper = first.toUpperCase();
+  return first === upper ? trimmed : `${upper}${trimmed.slice(1)}`;
+}
+
+/**
+ * Single display-name resolver used by the list, stage labels, details panel,
+ * toolbar crumb, and screen-reader text. Display only: unique stored names stay
+ * unchanged; duplicate names are prefixed with the distinguishing parent part
+ * from the scene hierarchy ("Spin button, face"), or numbered in list order
+ * ("face 1", "face 2") when the hierarchy cannot tell them apart.
+ */
+export function resolveDisplayNames(
+  entries: readonly DisplayNameEntry[],
+): Map<string, string> {
+  const result = new Map<string, string>();
+  const rawCounts = new Map<string, number>();
+  for (const entry of entries) {
+    const key = normalizeName(entry.rawName);
+    rawCounts.set(key, (rawCounts.get(key) ?? 0) + 1);
+  }
+
+  interface Candidate {
+    readonly entry: DisplayNameEntry;
+    readonly parts: string[];
+    label: string;
+    nextDepth: number;
+  }
+
+  const formatLabel = (parts: readonly string[], rawName: string): string => {
+    if (parts.length === 0) return rawName;
+    const [first, ...rest] = parts;
+    const head = capitalizeLeading(first ?? "");
+    return [...(head ? [head] : []), ...rest, rawName].join(", ");
+  };
+
+  const candidates: Candidate[] = entries.map((entry) => ({
+    entry,
+    parts: [],
+    label: entry.rawName,
+    nextDepth: 0,
+  }));
+
+  // Track already-finalized normalized labels so numbered fallbacks never collide.
+  const takenLabels = new Set<string>();
+  for (const c of candidates) {
+    if ((rawCounts.get(normalizeName(c.entry.rawName)) ?? 0) === 1) {
+      result.set(c.entry.key, c.entry.rawName);
+      takenLabels.add(normalizeName(c.entry.rawName));
+    }
+  }
+
+  let unresolved = candidates.filter((c) => !result.has(c.entry.key));
+  while (unresolved.length > 0) {
+    const groups = new Map<string, Candidate[]>();
+    for (const c of unresolved) {
+      const k = normalizeName(c.label);
+      const list = groups.get(k);
+      if (list) list.push(c);
+      else groups.set(k, [c]);
+    }
+
+    const nextUnresolved: Candidate[] = [];
+    for (const group of groups.values()) {
+      if (group.length === 1) {
+        const only = group[0];
+        if (only) {
+          const norm = normalizeName(only.label);
+          if (!takenLabels.has(norm)) {
+            result.set(only.entry.key, only.label);
+            takenLabels.add(norm);
+            continue;
+          }
+        }
+      }
+
+      // Look for the nearest ancestor depth that actually distinguishes items in this colliding group.
+      const startDepth = Math.min(...group.map((c) => c.nextDepth));
+      const maxAncestors = Math.max(
+        ...group.map((c) => c.entry.ancestors.length),
+      );
+      let distinguishingDepth = -1;
+      for (let d = startDepth; d < maxAncestors; d++) {
+        const distinct = new Set<string>();
+        for (const c of group) {
+          const anc = c.entry.ancestors[d]?.trim() ?? "";
+          distinct.add(normalizeName(anc));
+        }
+        if (distinct.size > 1) {
+          distinguishingDepth = d;
+          break;
+        }
+      }
+
+      if (distinguishingDepth !== -1) {
+        for (const c of group) {
+          const anc = c.entry.ancestors[distinguishingDepth]?.trim();
+          if (anc) {
+            c.parts.unshift(anc);
+            c.label = formatLabel(c.parts, c.entry.rawName);
+          }
+          c.nextDepth = distinguishingDepth + 1;
+          nextUnresolved.push(c);
+        }
+      } else {
+        // Hierarchy has no distinguishing part: number in list order.
+        let n = 1;
+        for (const c of group) {
+          let numbered = `${c.label} ${n.toString()}`;
+          while (takenLabels.has(normalizeName(numbered))) {
+            n += 1;
+            numbered = `${c.label} ${n.toString()}`;
+          }
+          result.set(c.entry.key, numbered);
+          takenLabels.add(normalizeName(numbered));
+          n += 1;
+        }
+      }
+    }
+
+    unresolved = nextUnresolved;
+  }
+
+  return result;
+}
+
+export interface Rect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface TagPlacementInput {
+  readonly key: string;
+  readonly elementKind: SceneItem["elementKind"];
+  readonly elementRect: Rect;
+  readonly tagSize: { readonly width: number; readonly height: number };
+  readonly priority: number;
+}
+
+function overlapArea(a: Rect, b: Rect): number {
+  const ox = Math.max(
+    0,
+    Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x),
+  );
+  const oy = Math.max(
+    0,
+    Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y),
+  );
+  return ox * oy;
+}
+
+function rectsCollideWithGap(a: Rect, b: Rect, gap: number): boolean {
+  return (
+    a.x < b.x + b.width + gap &&
+    a.x + a.width + gap > b.x &&
+    a.y < b.y + b.height + gap &&
+    a.y + a.height + gap > b.y
+  );
+}
+
+function rectDistance(a: Rect, b: Rect): number {
+  const dx = Math.max(0, b.x - (a.x + a.width), a.x - (b.x + b.width));
+  const dy = Math.max(0, b.y - (a.y + a.height), a.y - (b.y + b.height));
+  return Math.hypot(dx, dy);
+}
+
+/**
+ * Places visible stage tags inside the scene box so no two tags overlap,
+ * none leaves the scene, tags sit outside their element's picture where there
+ * is room, and tags avoid covering any prop's figure/face.
+ */
+export function placeTagRects(
+  stage: { readonly width: number; readonly height: number },
+  tags: readonly TagPlacementInput[],
+  figureObstacles: readonly { readonly key: string; readonly rect: Rect }[],
+): Map<string, { readonly x: number; readonly y: number }> {
+  const placements = new Map<
+    string,
+    { readonly x: number; readonly y: number }
+  >();
+  if (stage.width <= 0 || stage.height <= 0 || tags.length === 0) {
+    return placements;
+  }
+
+  const ordered = [...tags].sort((a, b) => {
+    if (b.priority !== a.priority) return b.priority - a.priority;
+    const areaA = a.elementRect.width * a.elementRect.height;
+    const areaB = b.elementRect.width * b.elementRect.height;
+    if (Math.abs(areaA - areaB) > 1) return areaA - areaB;
+    if (Math.abs(a.elementRect.y - b.elementRect.y) > 1) {
+      return a.elementRect.y - b.elementRect.y;
+    }
+    return a.elementRect.x - b.elementRect.x;
+  });
+
+  const placedRects: Rect[] = [];
+  const gap = 4;
+
+  for (const tag of ordered) {
+    const tw = Math.min(tag.tagSize.width, Math.max(1, stage.width - 2));
+    const th = Math.min(tag.tagSize.height, Math.max(1, stage.height - 2));
+    const padX = Math.min(4, Math.max(0, (stage.width - tw) / 2));
+    const padY = Math.min(4, Math.max(0, (stage.height - th) / 2));
+    const maxX = Math.max(padX, stage.width - padX - tw);
+    const maxY = Math.max(padY, stage.height - padY - th);
+    const clampX = (x: number) => Math.max(padX, Math.min(maxX, x));
+    const clampY = (y: number) => Math.max(padY, Math.min(maxY, y));
+
+    const el = tag.elementRect;
+    const elCenterX = el.x + (el.width - tw) / 2;
+    const elCenterY = el.y + (el.height - th) / 2;
+
+    const candidates: Rect[] = [];
+    const seen = new Set<string>();
+    const addCandidate = (x: number, y: number) => {
+      const cx = clampX(x);
+      const cy = clampY(y);
+      const id = `${Math.round(cx).toString()},${Math.round(cy).toString()}`;
+      if (seen.has(id)) return;
+      seen.add(id);
+      candidates.push({ x: cx, y: cy, width: tw, height: th });
+    };
+
+    // 1. Outside top edge
+    const aboveY = el.y - th - gap;
+    if (aboveY >= padY) {
+      addCandidate(elCenterX, aboveY);
+      addCandidate(el.x, aboveY);
+      addCandidate(el.x + el.width - tw, aboveY);
+    }
+
+    // 2. Outside bottom edge
+    const belowY = el.y + el.height + gap;
+    if (belowY + th <= stage.height - padY) {
+      addCandidate(elCenterX, belowY);
+      addCandidate(el.x, belowY);
+      addCandidate(el.x + el.width - tw, belowY);
+    }
+
+    // 3. Outside left edge
+    const leftX = el.x - tw - gap;
+    if (leftX >= padX) {
+      addCandidate(leftX, el.y);
+      addCandidate(leftX, elCenterY);
+      addCandidate(leftX, el.y + el.height - th);
+    }
+
+    // 4. Outside right edge
+    const rightX = el.x + el.width + gap;
+    if (rightX + tw <= stage.width - padX) {
+      addCandidate(rightX, el.y);
+      addCandidate(rightX, elCenterY);
+      addCandidate(rightX, el.y + el.height - th);
+    }
+
+    // 5. Inside edges (fallback when the element touches scene bounds, e.g. background/foreground)
+    if (tag.elementKind === "background") {
+      addCandidate(maxX, padY);
+      addCandidate(padX, padY);
+      addCandidate(maxX, maxY);
+      addCandidate(padX, maxY);
+    } else if (tag.elementKind === "prop") {
+      addCandidate(elCenterX, el.y + el.height - th - 4);
+      addCandidate(el.x + 4, el.y + el.height - th - 4);
+      addCandidate(el.x + el.width - tw - 4, el.y + el.height - th - 4);
+      addCandidate(elCenterX, el.y + 4);
+    } else {
+      addCandidate(elCenterX, el.y + 4);
+      addCandidate(el.x + 6, el.y + 4);
+      addCandidate(el.x + el.width - tw - 6, el.y + 4);
+      addCandidate(elCenterX, el.y + el.height - th - 4);
+      addCandidate(el.x + 6, el.y + el.height - th - 4);
+      addCandidate(el.x + el.width - tw - 6, el.y + el.height - th - 4);
+    }
+
+    const ownFaceRect: Rect | undefined =
+      tag.elementKind === "prop"
+        ? { x: el.x, y: el.y, width: el.width, height: el.height * 0.72 }
+        : undefined;
+
+    const scoreCandidate = (cand: Rect): number => {
+      const ownOverlap =
+        tag.elementKind === "background" ? 0 : overlapArea(cand, el);
+      const ownFaceOverlap = ownFaceRect ? overlapArea(cand, ownFaceRect) : 0;
+      let otherPropOverlap = 0;
+      for (const obs of figureObstacles) {
+        if (obs.key === tag.key) continue;
+        otherPropOverlap += overlapArea(cand, obs.rect);
+      }
+      const edgeDist = rectDistance(cand, el);
+      const centerDist = Math.hypot(
+        cand.x + cand.width / 2 - (el.x + el.width / 2),
+        cand.y + cand.height / 2 - (el.y + el.height / 2),
+      );
+      return (
+        ownFaceOverlap * 5000 +
+        otherPropOverlap * 2000 +
+        ownOverlap * 50 +
+        edgeDist * 2 +
+        centerDist * 0.05
+      );
+    };
+
+    const pickBest = (
+      pool: readonly Rect[],
+      requiredGap: number,
+    ): Rect | undefined => {
+      let best: Rect | undefined;
+      let bestScore = Infinity;
+      for (const cand of pool) {
+        if (
+          placedRects.some((p) => rectsCollideWithGap(cand, p, requiredGap))
+        ) {
+          continue;
+        }
+        const s = scoreCandidate(cand);
+        if (s < bestScore) {
+          bestScore = s;
+          best = cand;
+        }
+      }
+      return best;
+    };
+
+    let chosen = pickBest(candidates, gap);
+
+    // 6. If direct edge slots collide with placed tags, search nudged bands & stage grid.
+    if (!chosen) {
+      const extra: Rect[] = [];
+      const addExtra = (x: number, y: number) => {
+        const cx = clampX(x);
+        const cy = clampY(y);
+        const id = `${Math.round(cx).toString()},${Math.round(cy).toString()}`;
+        if (seen.has(id)) return;
+        seen.add(id);
+        extra.push({ x: cx, y: cy, width: tw, height: th });
+      };
+
+      const stepX = Math.max(16, Math.min(48, tw * 0.45));
+      const stepY = Math.max(12, th + gap);
+
+      // Slide along horizontal bands above & below element
+      for (const bandY of [aboveY, belowY, el.y, el.y + el.height - th]) {
+        if (bandY < padY || bandY > maxY) continue;
+        for (let x = padX; x <= maxX; x += stepX) {
+          addExtra(x, bandY);
+        }
+        addExtra(maxX, bandY);
+      }
+
+      // Slide along vertical bands left & right of element
+      for (const bandX of [leftX, rightX]) {
+        if (bandX < padX || bandX > maxX) continue;
+        for (let y = padY; y <= maxY; y += stepY) {
+          addExtra(bandX, y);
+        }
+        addExtra(bandX, maxY);
+      }
+
+      // Full stage grid fallback so crowded scenes still guarantee zero overlap
+      for (let y = padY; y <= maxY; y += stepY) {
+        for (let x = padX; x <= maxX; x += stepX) {
+          addExtra(x, y);
+        }
+        addExtra(maxX, y);
+      }
+
+      chosen =
+        pickBest(extra, gap) ??
+        pickBest([...candidates, ...extra], 1) ??
+        pickBest([...candidates, ...extra], 0);
+    }
+
+    const finalRect = chosen ?? {
+      x: clampX(elCenterX),
+      y: clampY(aboveY >= padY ? aboveY : belowY <= maxY ? belowY : padY),
+      width: tw,
+      height: th,
+    };
+    placedRects.push(finalRect);
+    placements.set(tag.key, { x: finalRect.x, y: finalRect.y });
+  }
+
+  return placements;
+}
+
 export interface StageHitBox {
   readonly key: string;
   readonly item: SceneItem;
@@ -83,19 +485,11 @@ export interface StageHitBox {
   readonly topPct: number;
   readonly widthPct: number;
   readonly heightPct: number;
-  /** For symbols, pin only on each cell; for elements, pill tag. */
+  /** For symbols, pin only on each cell; for elements, pill tag or still pin. */
   readonly isSymbolCell: boolean;
   readonly cell?: { readonly column: number; readonly row: number };
   /** True for the primary copy of a symbol (gets keyboard focus & primary outline). */
   readonly isPrimaryCopy: boolean;
-  /** Tag placement hints so overlapping boxes remain reachable and readable. */
-  readonly tagAnchor:
-    | "top-center"
-    | "top-left"
-    | "top-right"
-    | "bottom-center"
-    | "bottom-left"
-    | "bottom-right";
   /** True when showing the longer "can't play" words on phone would overlap the reels. */
   readonly compactWarnOnPhone: boolean;
 }
@@ -486,72 +880,94 @@ export function analyzeScene(
     };
   };
 
-  const railEntries: RailEntry[] = [];
-  const items: SceneItem[] = [];
-  const realItems: SceneItem[] = [];
-  const itemsMap = new Map<string, SceneItem>();
+  interface RawItemSpec {
+    readonly target: SelectionTarget;
+    readonly key: string;
+    readonly rawName: string;
+    readonly ancestors: readonly string[];
+    readonly kindLabel: string;
+    readonly elementKind: SceneItem["elementKind"];
+    readonly thumbnailId: string | undefined;
+    readonly thumbnailProvisional?: string | undefined;
+    readonly indented: boolean;
+    readonly inLayout: boolean;
+    readonly copiesInView: number;
+    readonly isReal: boolean;
+  }
 
-  const registerItem = (item: SceneItem, isReal: boolean) => {
-    items.push(item);
-    if (isReal) realItems.push(item);
-    itemsMap.set(item.key, item);
-    railEntries.push({ kind: "item", item });
+  type RawRailEntry =
+    | { readonly kind: "header"; readonly id: string; readonly label: string }
+    | { readonly kind: "item"; readonly spec: RawItemSpec };
+
+  const rawEntries: RawRailEntry[] = [];
+  const rawSpecs: RawItemSpec[] = [];
+
+  const registerSpec = (params: Omit<RawItemSpec, "key">) => {
+    const spec: RawItemSpec = {
+      ...params,
+      key: selectionKey(params.target),
+    };
+    rawSpecs.push(spec);
+    rawEntries.push({ kind: "item", spec });
   };
 
   // 1. "The scene" always comes first.
-  registerItem(
-    makeItem({
-      target: { kind: "scene" },
-      name: "The scene",
-      kindLabel: "Scene",
-      elementKind: "scene",
-      thumbnailId: undefined,
-      indented: false,
-      inLayout: true,
-      copiesInView: 0,
-    }),
-    false,
-  );
+  registerSpec({
+    target: { kind: "scene" },
+    rawName: "The scene",
+    ancestors: [],
+    kindLabel: "Scene",
+    elementKind: "scene",
+    thumbnailId: undefined,
+    indented: false,
+    inLayout: true,
+    copiesInView: 0,
+    isReal: false,
+  });
 
   // Build symbol list (either scene.symbols or unique grid.symbols for provisional scenes).
-  const buildSymbolItems = (indented: boolean): SceneItem[] => {
+  const registerSymbolItems = (
+    indented: boolean,
+    ancestors: readonly string[],
+  ) => {
     if (scene.symbols && scene.symbols.length > 0) {
-      return scene.symbols.map((sym) => {
+      for (const sym of scene.symbols) {
         const copies = cellsBySymbol.get(sym.id)?.length ?? 0;
-        return makeItem({
+        registerSpec({
           target: { kind: "symbol", id: sym.id },
-          name: sym.name,
+          rawName: sym.name,
+          ancestors,
           kindLabel: "Symbol",
           elementKind: "symbol",
           thumbnailId: shownPictures.get(`symbol:${sym.id}`) ?? sym.variantId,
           indented,
           inLayout: reelsVisible && copies > 0,
           copiesInView: copies,
+          isReal: true,
         });
-      });
+      }
+      return;
     }
     const seen = new Set<string>();
-    const out: SceneItem[] = [];
     for (const symId of scene.grid.symbols) {
       if (seen.has(symId)) continue;
       seen.add(symId);
       const copies = cellsBySymbol.get(symId)?.length ?? 0;
       const label = symId.charAt(0).toUpperCase() + symId.slice(1);
-      out.push(
-        makeItem({
-          target: { kind: "symbol", id: symId },
-          name: label,
-          kindLabel: "Symbol",
-          elementKind: "symbol",
-          thumbnailId: undefined,
-          thumbnailProvisional: symId,
-          indented,
-          inLayout: reelsVisible && copies > 0,
-          copiesInView: copies,
-        }),
-      );
+      registerSpec({
+        target: { kind: "symbol", id: symId },
+        rawName: label,
+        ancestors,
+        kindLabel: "Symbol",
+        elementKind: "symbol",
+        thumbnailId: undefined,
+        thumbnailProvisional: symId,
+        indented,
+        inLayout: reelsVisible && copies > 0,
+        copiesInView: copies,
+        isReal: true,
+      });
     }
-    return out;
   };
 
   // Helper: check if a subtree contains the reels element.
@@ -570,7 +986,7 @@ export function analyzeScene(
   const ensureElementsHeader = () => {
     if (!emittedElementsHeader) {
       emittedElementsHeader = true;
-      railEntries.push({
+      rawEntries.push({
         kind: "header",
         id: "hdr-elements",
         label: "Elements",
@@ -578,7 +994,11 @@ export function analyzeScene(
     }
   };
 
-  const addElementItem = (el: Element, indented: boolean) => {
+  const addElementItem = (
+    el: Element,
+    indented: boolean,
+    ancestors: readonly string[],
+  ) => {
     if (!SELECTABLE_ELEMENT_KINDS.has(el.kind)) return;
     const key = `element:${el.id}`;
     const thumb =
@@ -586,46 +1006,48 @@ export function analyzeScene(
       landscapePictures.get(key) ??
       ("variantId" in el ? el.variantId : undefined);
     const inLayout = primarySpriteByElement.has(el.id);
-    registerItem(
-      makeItem({
-        target: { kind: "element", id: el.id },
-        name: el.name,
-        kindLabel: elementKindLabel(el.kind),
-        elementKind: el.kind,
-        thumbnailId: thumb,
-        indented,
-        inLayout,
-        copiesInView: 0,
-      }),
-      true,
-    );
+    registerSpec({
+      target: { kind: "element", id: el.id },
+      rawName: el.name,
+      ancestors,
+      kindLabel: elementKindLabel(el.kind),
+      elementKind: el.kind,
+      thumbnailId: thumb,
+      indented,
+      inLayout,
+      copiesInView: 0,
+      isReal: true,
+    });
   };
 
-  const walkElement = (id: string, insideReelsGroup: boolean) => {
+  const walkElement = (
+    id: string,
+    insideReelsGroup: boolean,
+    ancestors: readonly string[],
+  ) => {
     const el = elementsById.get(id);
     if (!el) return;
     if (el.kind === "reels") {
       if (!insideReelsGroup) {
-        railEntries.push({ kind: "header", id: "hdr-reels", label: "Reels" });
+        rawEntries.push({ kind: "header", id: "hdr-reels", label: "Reels" });
       }
-      for (const symItem of buildSymbolItems(true)) {
-        registerItem(symItem, true);
-      }
+      registerSymbolItems(true, ["Reels", ...ancestors]);
       return;
     }
     if (el.kind === "group") {
+      const nextAncestors = [el.name, ...ancestors];
       if (containsReels(el.id)) {
-        railEntries.push({
+        rawEntries.push({
           kind: "header",
           id: `hdr-${el.id}`,
           label: "Reels",
         });
         for (const childId of el.children) {
-          walkElement(childId, true);
+          walkElement(childId, true, nextAncestors);
         }
       } else {
         for (const childId of el.children) {
-          walkElement(childId, insideReelsGroup);
+          walkElement(childId, insideReelsGroup, nextAncestors);
         }
       }
       return;
@@ -634,12 +1056,49 @@ export function analyzeScene(
       if (!insideReelsGroup && el.kind !== "background") {
         ensureElementsHeader();
       }
-      addElementItem(el, insideReelsGroup);
+      addElementItem(el, insideReelsGroup, ancestors);
     }
   };
 
   for (const rootId of scene.hierarchy.roots) {
-    walkElement(rootId, false);
+    walkElement(rootId, false, []);
+  }
+
+  // Resolve display names once for the entire studio (list, stage, panel, screen reader).
+  const displayNames = resolveDisplayNames(
+    rawSpecs.map((spec) => ({
+      key: spec.key,
+      rawName: spec.rawName,
+      ancestors: spec.ancestors,
+    })),
+  );
+
+  const railEntries: RailEntry[] = [];
+  const items: SceneItem[] = [];
+  const realItems: SceneItem[] = [];
+  const itemsMap = new Map<string, SceneItem>();
+
+  for (const entry of rawEntries) {
+    if (entry.kind === "header") {
+      railEntries.push(entry);
+      continue;
+    }
+    const { spec } = entry;
+    const item = makeItem({
+      target: spec.target,
+      name: displayNames.get(spec.key) ?? spec.rawName,
+      kindLabel: spec.kindLabel,
+      elementKind: spec.elementKind,
+      thumbnailId: spec.thumbnailId,
+      thumbnailProvisional: spec.thumbnailProvisional,
+      indented: spec.indented,
+      inLayout: spec.inLayout,
+      copiesInView: spec.copiesInView,
+    });
+    items.push(item);
+    if (spec.isReal) realItems.push(item);
+    itemsMap.set(item.key, item);
+    railEntries.push({ kind: "item", item });
   }
 
   // Compute counts & broken clip summaries from realItems + scene.
@@ -697,28 +1156,20 @@ export function analyzeScene(
         sceneSize.height,
       );
       if (!clamped) return undefined;
-      let tagAnchor: StageHitBox["tagAnchor"] = "top-center";
-      if (item.elementKind === "background") tagAnchor = "top-right";
-      else if (item.elementKind === "frame") tagAnchor = "bottom-center";
-      else if (item.elementKind === "overlay") tagAnchor = "top-left";
-      else if (item.elementKind === "panel") tagAnchor = "bottom-left";
-      else if (item.elementKind === "foreground") tagAnchor = "bottom-center";
-
       // Check whether a wider "can't play" tag on a phone would encroach on the reels.
       let compactWarnOnPhone = false;
-      if (
-        item.hasBrokenClip &&
-        reelsBox &&
-        item.elementKind === "prop" &&
-        !boxesOverlap(clamped, reelsBox)
-      ) {
+      if (item.hasBrokenClip && reelsBox && item.elementKind === "prop") {
         const nearReelsHorizontally =
-          clamped.x >= reelsBox.x + reelsBox.width - sceneSize.width * 0.08 ||
-          clamped.x + clamped.width <= reelsBox.x + sceneSize.width * 0.08;
+          clamped.x >= reelsBox.x + reelsBox.width - sceneSize.width * 0.12 ||
+          clamped.x + clamped.width <= reelsBox.x + sceneSize.width * 0.12;
         const overlapsReelsVertically =
           clamped.y < reelsBox.y + reelsBox.height &&
           clamped.y + clamped.height > reelsBox.y;
-        compactWarnOnPhone = nearReelsHorizontally && overlapsReelsVertically;
+        compactWarnOnPhone =
+          (!boxesOverlap(clamped, reelsBox) &&
+            nearReelsHorizontally &&
+            overlapsReelsVertically) ||
+          clamped.width < sceneSize.width * 0.32;
       }
 
       return {
@@ -729,7 +1180,6 @@ export function analyzeScene(
           ...toPctBox(clamped),
           isSymbolCell: false,
           isPrimaryCopy: true,
-          tagAnchor,
           compactWarnOnPhone,
         } satisfies StageHitBox,
       };
@@ -757,7 +1207,6 @@ export function analyzeScene(
         isSymbolCell: true,
         cell: { column: cell.column, row: cell.row },
         isPrimaryCopy: index === 0,
-        tagAnchor: "top-center",
         compactWarnOnPhone: false,
       });
     });
