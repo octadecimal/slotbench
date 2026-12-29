@@ -8,7 +8,7 @@ import { openSceneFolder } from "./scene-folder.ts";
 import { makePng, makePocketLinesRepo } from "./studio.test-support.ts";
 
 interface FileOpEvent {
-  readonly op: "write" | "flush" | "rename";
+  readonly op: "write" | "flush" | "rename" | "link";
   readonly path: string;
   readonly to?: string;
 }
@@ -46,6 +46,17 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       recordedOps.push({
         op: "rename",
         path: String(oldPath),
+        to: String(newPath),
+      });
+    },
+    async link(
+      existingPath: Parameters<typeof actual.link>[0],
+      newPath: Parameters<typeof actual.link>[1],
+    ): Promise<void> {
+      await actual.link(existingPath, newPath);
+      recordedOps.push({
+        op: "link",
+        path: String(existingPath),
         to: String(newPath),
       });
     },
@@ -105,18 +116,18 @@ describe("Finding 9: atomic file write -> flush -> rename ordering", () => {
     });
     expect(replaced.ok).toBe(true);
 
-    // Filter renames targeting files inside the game folder.
-    const gameRenames = recordedOps
+    // Filter commits (link for new files, rename for replaced files) targeting files inside the game folder.
+    const gameCommits = recordedOps
       .map((event, index) => ({ event, index }))
       .filter(
         ({ event }) =>
-          event.op === "rename" &&
+          (event.op === "rename" || event.op === "link") &&
           event.to !== undefined &&
           isInside(realGame, event.to),
       );
 
     // Must have covered stored PNG, delivery PNG, manifest.json, motion-*.json, and scene.json!
-    const targets = gameRenames.map(({ event }) =>
+    const targets = gameCommits.map(({ event }) =>
       relative(realGame, event.to ?? "").replaceAll("\\", "/"),
     );
     expect(targets.some((t) => t.startsWith("scene/art/"))).toBe(true);
@@ -125,17 +136,17 @@ describe("Finding 9: atomic file write -> flush -> rename ordering", () => {
     expect(targets.some((t) => /^scene\/motion-.*\.json$/.test(t))).toBe(true);
     expect(targets).toContain("scene/scene.json");
 
-    // For EVERY SINGLE renamed file, prove strict order: write(tmp) -> flush(tmp) -> rename(tmp -> target)!
-    for (const { event, index: renameIdx } of gameRenames) {
+    // For EVERY SINGLE committed file, prove strict order: write(tmp) -> flush(tmp) -> link/rename(tmp -> target)!
+    for (const { event, index: commitIdx } of gameCommits) {
       const tmpPath = event.path;
       const targetPath = event.to ?? "";
       expect(dirname(tmpPath)).toBe(dirname(targetPath));
 
       const writeIdx = recordedOps.findIndex(
-        (op, i) => i < renameIdx && op.op === "write" && op.path === tmpPath,
+        (op, i) => i < commitIdx && op.op === "write" && op.path === tmpPath,
       );
       const flushIdx = recordedOps.findIndex(
-        (op, i) => i < renameIdx && op.op === "flush" && op.path === tmpPath,
+        (op, i) => i < commitIdx && op.op === "flush" && op.path === tmpPath,
       );
       expect(
         writeIdx,
@@ -145,8 +156,8 @@ describe("Finding 9: atomic file write -> flush -> rename ordering", () => {
         writeIdx,
       );
       expect(
-        renameIdx,
-        `rename before flush for ${targetPath}`,
+        commitIdx,
+        `${event.op} before flush for ${targetPath}`,
       ).toBeGreaterThan(flushIdx);
     }
   });

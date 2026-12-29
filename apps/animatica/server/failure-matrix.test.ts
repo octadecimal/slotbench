@@ -3,6 +3,7 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { openDocument } from "@slotbench/animatica-document";
 import type { Clip, MotionDocument } from "@slotbench/motion";
+import sharp from "sharp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { renameWaits } from "./json-file.ts";
@@ -127,6 +128,38 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         if (makeErr) throw makeErr();
       }
       await actual.rename(oldPath, newPath);
+      if (
+        activeFault &&
+        (!activeFault.triggered || activeFault.persistent) &&
+        activeFault.op === "rename-after" &&
+        activeFault.pathMatch(normalized, targetName)
+      ) {
+        activeFault.triggered = true;
+        activeFault.attempts += 1;
+        const makeErr = activeFault.makeError;
+        await activeFault.onTrigger?.(activeFault.attempts);
+        if (makeErr) throw makeErr();
+      }
+    },
+    async link(
+      existingPath: Parameters<typeof actual.link>[0],
+      newPath: Parameters<typeof actual.link>[1],
+    ): Promise<void> {
+      const normalized = normPath(String(newPath));
+      const targetName = basename(normalized);
+      if (
+        activeFault &&
+        (!activeFault.triggered || activeFault.persistent) &&
+        activeFault.op === "rename" &&
+        activeFault.pathMatch(normalized, targetName)
+      ) {
+        activeFault.triggered = true;
+        activeFault.attempts += 1;
+        const makeErr = activeFault.makeError;
+        await activeFault.onTrigger?.(activeFault.attempts);
+        if (makeErr) throw makeErr();
+      }
+      await actual.link(existingPath, newPath);
       if (
         activeFault &&
         (!activeFault.triggered || activeFault.persistent) &&
@@ -294,6 +327,32 @@ describe("Rule B & Rule C: every step, every failure kind (including post-rename
         clips: [glowClip("c1", "Retry Me")],
       };
 
+      const expectDecodedDeliveryPixelsEqual = async (
+        deliveryPath: string,
+        expectedPng: Buffer,
+        label: string,
+      ) => {
+        const [actualDecoded, expectedDecoded] = await Promise.all([
+          sharp(await readFile(deliveryPath))
+            .ensureAlpha()
+            .raw()
+            .toBuffer({ resolveWithObject: true }),
+          sharp(expectedPng)
+            .ensureAlpha()
+            .raw()
+            .toBuffer({ resolveWithObject: true }),
+        ]);
+        expect(actualDecoded.info.width, `${label}: delivery width`).toBe(
+          expectedDecoded.info.width,
+        );
+        expect(actualDecoded.info.height, `${label}: delivery height`).toBe(
+          expectedDecoded.info.height,
+        );
+        expect(actualDecoded.data, `${label}: delivery RGBA pixels`).toEqual(
+          expectedDecoded.data,
+        );
+      };
+
       const verifyIntendedResultOnReopen = async (
         repository: string,
         gameFolder: string,
@@ -318,6 +377,11 @@ describe("Rule B & Rule C: every step, every failure kind (including post-rename
             Object.hasOwn(reopened.pictureFiles, addedId),
             `${label}: delivery picture file`,
           ).toBe(true);
+          await expectDecodedDeliveryPixelsEqual(
+            join(gameFolder, "assets", "images", `${addedId}.png`),
+            png64,
+            label,
+          );
         } else {
           const currentCherry = reopened.scene.symbols?.find(
             (s) => s.id === "cherry",
@@ -332,6 +396,11 @@ describe("Rule B & Rule C: every step, every failure kind (including post-rename
             ),
             `${label}: replaced cherry bytes`,
           ).toEqual(cherryPng);
+          await expectDecodedDeliveryPixelsEqual(
+            join(gameFolder, "assets", "images", `${currentCherry}.png`),
+            cherryPng,
+            label,
+          );
         }
       };
 
@@ -780,6 +849,92 @@ describe("Rule B & Rule C: every step, every failure kind (including post-rename
       expect(verified.motion?.clips.map((c) => c.id)).toEqual([
         "external-clip",
       ]);
+    },
+  );
+
+  it(
+    "Optional 1 (review 4): exception right after a successful manifest rollback rename returns ordinary refusal with original revision standing",
+    { timeout: 20_000 },
+    async () => {
+      const png64 = await makePng(64, 64, { r: 20, g: 140, b: 220 });
+      const cherryPng = await makePng(320, 320, { r: 220, g: 40, b: 60 });
+
+      for (const opName of ["addPictures", "replacePicture"] as const) {
+        const { repository, gameFolder } = await makePocketLinesRepo();
+        let armed = true;
+        let rollbackThrew = false;
+
+        const store = await openSceneFolder(repository, gameFolder, {
+          afterStep: (step) => {
+            if (armed && step === "write-manifest-add") {
+              // Fail the next write (scene.json) so manifest rollback runs, then throw right after rollback's rename!
+              activeFault = {
+                pathMatch: (_p, n) => n === "scene.json",
+                op: "write-before",
+                makeError: () => makeErrno("ENOSPC", "disk full at swap"),
+                onTrigger: () => {
+                  activeFault = {
+                    pathMatch: (_p, n) => n === "manifest.json",
+                    op: "rename-after",
+                    makeError: () => {
+                      rollbackThrew = true;
+                      return makeErrno(
+                        "EIO",
+                        "injected right after rollback rename",
+                      );
+                    },
+                    triggered: false,
+                    attempts: 0,
+                  };
+                },
+                triggered: false,
+                attempts: 0,
+              };
+            }
+          },
+        });
+
+        const opened = await store.open();
+        const runOp = (rev: string) =>
+          opName === "addPictures"
+            ? store.addPictures({
+                revision: rev,
+                pictures: [{ subject: { kind: "scene" }, png: png64 }],
+              })
+            : store.replacePicture({
+                revision: rev,
+                target: { kind: "symbol", id: "cherry" },
+                expectedPictureId: "cherry-1",
+                png: cherryPng,
+              });
+
+        const first = await runOp(opened.revision);
+        armed = false;
+        activeFault = undefined;
+
+        expect(rollbackThrew, `${opName}: rollback rename-after threw`).toBe(
+          true,
+        );
+        expect(
+          first,
+          `${opName}: ordinary refusal, not changed-on-disk`,
+        ).toMatchObject({
+          ok: false,
+          why: "refused",
+        });
+        if (!first.ok) {
+          expect(
+            first.revision,
+            `${opName}: old revision stands`,
+          ).toBeUndefined();
+        }
+        await verifyFolderConsistency(repository, gameFolder);
+
+        // Immediate retry with the original revision succeeds!
+        const retry = await runOp(opened.revision);
+        expect(retry.ok, `${opName}: immediate retry succeeded`).toBe(true);
+        await verifyFolderConsistency(repository, gameFolder);
+      }
     },
   );
 });

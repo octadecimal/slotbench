@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { open, readFile, realpath, rename, rm } from "node:fs/promises";
+import { link, open, readFile, realpath, rename, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { format, resolveConfig } from "prettier";
@@ -177,6 +177,62 @@ export async function atomicReplaceFile(
         await rename(temporary, targetPath);
         return "written";
       } catch (error) {
+        if (!hasCode(error, "EPERM", "EBUSY", "EACCES")) throw error;
+        if (wait !== undefined) await setTimeout(wait);
+      }
+    }
+    await cleanUpTemp(temporary);
+    return "in-use";
+  } catch (error) {
+    await cleanUpTemp(temporary);
+    throw error;
+  }
+}
+
+/**
+ * Creates a brand-new file atomically without ever replacing an existing file at `targetPath`.
+ * Writes and flushes a temporary file in the same directory, checks `beforeCommit`, then hard-links
+ * it into place (failing with EEXIST on both Windows and Linux if the name is already taken).
+ */
+export async function atomicCreateFile(
+  targetPath: string,
+  content: Buffer,
+  options?: {
+    readonly beforeCommit?: () => Promise<"proceed" | "abort">;
+  },
+): Promise<"created" | "exists-same" | "exists-other" | "aborted" | "in-use"> {
+  const folder = dirname(targetPath);
+  await expectInPlace(folder);
+  const temporary = join(folder, `.${basename(targetPath)}.${randomUUID()}`);
+  try {
+    const handle = await open(temporary, "wx");
+    try {
+      await handle.writeFile(content);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    for (const wait of [...renameWaits, undefined]) {
+      try {
+        await expectInPlace(folder);
+        if (options?.beforeCommit) {
+          const decision = await options.beforeCommit();
+          if (decision === "abort") {
+            await cleanUpTemp(temporary);
+            return "aborted";
+          }
+        }
+        await link(temporary, targetPath);
+        await cleanUpTemp(temporary);
+        return "created";
+      } catch (error) {
+        if (hasCode(error, "EEXIST")) {
+          await cleanUpTemp(temporary);
+          const existing = await readIfThere(targetPath);
+          return existing !== undefined && existing.equals(content)
+            ? "exists-same"
+            : "exists-other";
+        }
         if (!hasCode(error, "EPERM", "EBUSY", "EACCES")) throw error;
         if (wait !== undefined) await setTimeout(wait);
       }

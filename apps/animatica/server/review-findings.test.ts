@@ -301,7 +301,9 @@ describe("review findings tests", () => {
           expectedPictureId: r1.pictureId,
           png: png2,
         });
-        expect(r2.ok).toBe(true);
+        // Rule D: external interference before cleanup stops cleanup and returns changed-on-disk without revision.
+        expect(r2).toMatchObject({ ok: false, why: "changed-on-disk" });
+        if (!r2.ok) expect(r2.revision).toBeUndefined();
         // External manifest edit MUST NOT have been overwritten by cleanup!
         const manifestAfter = manifestJsonSchema.parse(
           JSON.parse(await readFile(manifestPath, "utf8")),

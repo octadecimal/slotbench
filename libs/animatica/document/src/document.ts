@@ -966,12 +966,19 @@ function createDocumentFromOpened(
           };
         }
 
-        const beforePng = copyBytes(await store.readPicture(expectedPictureId));
+        let beforePng: Uint8Array | undefined;
+        let readError: unknown;
+        const cached = knownPictures.get(expectedPictureId);
+        if (cached !== undefined) {
+          beforePng = cached.png;
+        } else {
+          try {
+            beforePng = copyBytes(await store.readPicture(expectedPictureId));
+          } catch (error) {
+            readError = error;
+          }
+        }
         const newPng = copyBytes(request.png);
-        knownPictures.set(expectedPictureId, {
-          variant: cloneVariant(beforeVariant),
-          png: beforePng,
-        });
 
         const result = await store.replacePicture({
           revision: diskRevision,
@@ -989,6 +996,16 @@ function createDocumentFromOpened(
           saveFailure = { why: result.why, message: result.message };
           return result;
         }
+
+        if (beforePng === undefined) {
+          throw readError instanceof Error
+            ? readError
+            : new Error(`Could not read picture "${expectedPictureId}".`);
+        }
+        knownPictures.set(expectedPictureId, {
+          variant: cloneVariant(beforeVariant),
+          png: beforePng,
+        });
 
         knownPictures.set(result.pictureId, {
           variant: cloneVariant(result.variant),

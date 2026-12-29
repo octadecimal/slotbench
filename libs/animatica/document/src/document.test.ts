@@ -1380,4 +1380,38 @@ describe("saving concurrency, conflicts, and picture undo", () => {
     expect(doc.read().motionChecksum).toBe(realChecksum);
     expect(doc.read().scene.animation?.motion).toBe(realChecksum);
   });
+
+  it("Optional 2 (review 4): replacePicture returns the store refusal when the current picture is missing on disk", async () => {
+    const scene = loadCleanScene();
+    const sym = firstSymbol(scene);
+    const mem = createMemoryStore(scene);
+    const storeMessage = `Picture "${sym.variantId}" is missing from disk. Save the scene again in Scenaria, or put the file back.`;
+    const wrappedStore: SceneStore = {
+      ...mem.store,
+      readPicture: () => Promise.reject(new Error("file missing")),
+      replacePicture: () =>
+        Promise.resolve({
+          ok: false,
+          why: "refused",
+          message: storeMessage,
+        }),
+    };
+
+    const doc = await openDocument(wrappedStore);
+    const res = await doc.replacePicture({
+      target: { kind: "symbol", id: sym.id },
+      png: new Uint8Array([1, 2, 3, 4]),
+    });
+
+    expect(res).toEqual({
+      ok: false,
+      why: "refused",
+      message: storeMessage,
+    });
+    expect(doc.read().saveState).toEqual({
+      status: "not-saved",
+      why: "refused",
+      message: storeMessage,
+    });
+  });
 });
