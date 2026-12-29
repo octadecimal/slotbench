@@ -55,7 +55,11 @@ export function frameDrawing(source: Texture, sheet: Sheet) {
   };
 }
 
+const shapeTextures = new Map<"circle" | "star" | "coin", Texture>();
+
 function shapeTexture(shape: "circle" | "star" | "coin") {
+  const cached = shapeTextures.get(shape);
+  if (cached && !cached.destroyed) return cached;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 128;
   const context = canvas.getContext("2d")!;
@@ -98,6 +102,7 @@ function shapeTexture(shape: "circle" | "star" | "coin") {
   }
   const texture = Texture.from(canvas, true);
   texture.source.autoGenerateMipmaps = true;
+  shapeTextures.set(shape, texture);
   return texture;
 }
 
@@ -154,7 +159,6 @@ export function particleDrawing(
     destroy() {
       if (!view.destroyed) view.destroy({ children: true });
       frames?.destroy();
-      if (sprite.kind === "shape") texture.destroy(true);
       pool.length = 0;
     },
   };

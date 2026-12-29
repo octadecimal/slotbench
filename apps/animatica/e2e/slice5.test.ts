@@ -941,7 +941,12 @@ test.describe("Slice 5: one element and what everything costs", () => {
           const duringImg = await snapCanvas();
           expect(duringImg).not.toBe(restImg);
           playedCount += 1;
-          if (await page.locator(".fx-panel").isVisible().catch(() => false)) {
+          if (
+            await page
+              .locator(".fx-panel")
+              .isVisible()
+              .catch(() => false)
+          ) {
             await page.locator(".panel-back").click();
           }
         }

@@ -41,7 +41,14 @@ const pixiDrawing = {
 };
 
 export default defineConfig(
-  globalIgnores(["dist/", "dist-bench/", "bench/", "playwright-report/", "test-results/", "trials/"]),
+  globalIgnores([
+    "dist/",
+    "dist-bench/",
+    "bench/",
+    "playwright-report/",
+    "test-results/",
+    "trials/",
+  ]),
   productBoundaries("animatica"),
   {
     files: ["**/*.{ts,mts,cts,tsx,js,mjs,cjs,jsx}"],

@@ -20,7 +20,11 @@ import {
   type RefObject,
 } from "react";
 import { StudioIcon, type IconName } from "../../icons.tsx";
-import type { AnyClipLike, SceneItem } from "../../scene-model.ts";
+import {
+  chooseInitialPicturePlace,
+  type AnyClipLike,
+  type SceneItem,
+} from "../../scene-model.ts";
 import { useStudio } from "../../studio-context.tsx";
 import { formatClipRowKb, formatSeconds } from "./format-sizes.ts";
 
@@ -221,9 +225,8 @@ export function ClipList({
 
   useEffect(() => {
     if (!newOpen) return;
-    const first = newDialogRef.current?.querySelector<HTMLButtonElement>(
-      ".addb button",
-    );
+    const first =
+      newDialogRef.current?.querySelector<HTMLButtonElement>(".addb button");
     first?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -471,21 +474,20 @@ export function ClipList({
     let clip = createReadyEffect(kind, id, name);
     if (kind === "glow" || kind === "sheen") {
       if (selectedItem.target.kind === "element") {
-        clip = { ...clip, place: { kind: "element", id: selectedItem.target.id } };
+        clip = {
+          ...clip,
+          place: { kind: "element", id: selectedItem.target.id },
+        };
+      } else if (studio) {
+        clip = {
+          ...clip,
+          place: chooseInitialPicturePlace(
+            studio.docState.scene,
+            studio.layout,
+          ),
+        };
       } else {
-        const frontElement = studio?.analysis.realItems.find(
-          (item) =>
-            item.target.kind === "element" &&
-            item.thumbnailId !== undefined,
-        );
-        if (frontElement?.target.kind === "element") {
-          clip = {
-            ...clip,
-            place: { kind: "element", id: frontElement.target.id },
-          };
-        } else {
-          clip = { ...clip, place: { kind: "reel", column: 0, row: 0 } };
-        }
+        clip = { ...clip, place: { kind: "reel", column: 0, row: 0 } };
       }
     }
     setNewOpen(false);

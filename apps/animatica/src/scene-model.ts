@@ -90,6 +90,9 @@ export function clipCertainlyStill(
   if ((clip.kind === "frames" || clip.kind === "effect") && "place" in clip) {
     const place = placeOverride ?? clip.place;
     if (place.kind === "game") return false;
+    if (place.kind === "element" && !drawnElementIds.has(place.id)) {
+      return true;
+    }
     return (
       resolvePlace(drawableScene, place, undefined, layout, look).kind !==
       "placed"
@@ -616,6 +619,7 @@ export interface SceneAnalysis {
   readonly unattachedProblems: readonly DocumentProblem[];
   readonly playableClipIds: ReadonlySet<string>;
   readonly playableIdleClipIds: ReadonlySet<string>;
+  readonly drawnElementIds: ReadonlySet<string>;
   readonly hasAnyPlayableIdle: boolean;
   readonly pictureLabels: ReadonlyMap<string, string>;
   readonly hitBoxes: readonly StageHitBox[];
@@ -937,6 +941,21 @@ export function analyzeScene(
   const drawnElementIds = new Set<string>(primarySpriteByElement.keys());
   for (const sprite of drawn.sprites) {
     drawnElementIds.add(sprite.elementId);
+  }
+  const parentGroupOf = new Map<string, string>();
+  for (const el of scene.hierarchy.elements) {
+    if (el.kind === "group") {
+      for (const childId of el.children) {
+        parentGroupOf.set(childId, el.id);
+      }
+    }
+  }
+  for (const id of [...drawnElementIds]) {
+    let parentId = parentGroupOf.get(id);
+    while (parentId !== undefined) {
+      drawnElementIds.add(parentId);
+      parentId = parentGroupOf.get(parentId);
+    }
   }
 
   // Group clips by target key.
@@ -1418,9 +1437,148 @@ export function analyzeScene(
     unattachedProblems,
     playableClipIds,
     playableIdleClipIds,
+    drawnElementIds,
     hasAnyPlayableIdle: playableIdleClipIds.size > 0,
     pictureLabels,
     hitBoxes,
     itemByKey: (key) => itemsMap.get(key),
   };
+}
+
+function collectPrimaryElementBoxes(
+  scene: BuiltScene,
+  layout: LayoutName,
+): {
+  readonly orderFrontToBack: readonly string[];
+  readonly boxes: ReadonlyMap<string, Box>;
+  readonly size: { readonly width: number; readonly height: number };
+} {
+  const drawableScene = sceneForDrawing(scene);
+  const resolvedLayout: LayoutName =
+    layout === "portrait" && scene.layouts.portrait ? "portrait" : "landscape";
+  const size =
+    resolvedLayout === "portrait" && scene.layouts.portrait
+      ? scene.layouts.portrait.size
+      : scene.layouts.landscape.size;
+  const drawn = drawScene(drawableScene, 0, {
+    layout: resolvedLayout,
+    lighting: false,
+  });
+  const propOwnerByChild = new Map<string, string>();
+  for (const el of scene.hierarchy.elements) {
+    if (el.kind === "prop") {
+      for (const childId of el.children) propOwnerByChild.set(childId, el.id);
+    }
+  }
+  const boxes = new Map<string, Box>();
+  const backToFront: string[] = [];
+  for (const sprite of drawn.sprites) {
+    if (
+      sprite.kind === "reels" ||
+      sprite.kind === "symbolShadow" ||
+      sprite.kind === "lightEffect" ||
+      sprite.kind === "shadow" ||
+      sprite.kind === "glow"
+    ) {
+      continue;
+    }
+    const ownerId =
+      sprite.kind === "artwork"
+        ? (propOwnerByChild.get(sprite.elementId) ?? sprite.elementId)
+        : sprite.elementId;
+    const box = spriteBox(sprite);
+    const prev = boxes.get(ownerId);
+    if (prev) {
+      const minX = Math.min(prev.x, box.x);
+      const minY = Math.min(prev.y, box.y);
+      const maxX = Math.max(prev.x + prev.width, box.x + box.width);
+      const maxY = Math.max(prev.y + prev.height, box.y + box.height);
+      boxes.set(ownerId, {
+        x: minX,
+        y: minY,
+        width: maxX - minX,
+        height: maxY - minY,
+      });
+    } else {
+      boxes.set(ownerId, box);
+    }
+    backToFront.push(ownerId);
+  }
+  const seen = new Set<string>();
+  const orderFrontToBack: string[] = [];
+  for (let i = backToFront.length - 1; i >= 0; i -= 1) {
+    const id = backToFront[i];
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      orderFrontToBack.push(id);
+    }
+  }
+  return { orderFrontToBack, boxes, size };
+}
+
+function boxInsideScene(
+  box: Box | undefined,
+  size: { readonly width: number; readonly height: number },
+): boolean {
+  if (!box || box.width <= 0 || box.height <= 0) return false;
+  const tol = 1;
+  return (
+    box.x >= -tol &&
+    box.y >= -tol &&
+    box.x + box.width <= size.width + tol &&
+    box.y + box.height <= size.height + tol
+  );
+}
+
+/**
+ * Picks the initial place for a new glow or sheen when no element is selected:
+ * 1. The front-most prop (`kind === "prop"`) shown whole in both layouts.
+ * 2. Else the front-most non-background element with a picture lying inside the scene.
+ * 3. Else any element with a picture lying inside the scene.
+ * 4. Else the first place of the reels (`column: 0, row: 0`).
+ */
+export function chooseInitialPicturePlace(
+  scene: BuiltScene,
+  layout: LayoutName,
+): Place {
+  const elementsById = new Map(scene.hierarchy.elements.map((e) => [e.id, e]));
+  const active = collectPrimaryElementBoxes(scene, layout);
+  const landscape =
+    layout === "landscape"
+      ? active
+      : collectPrimaryElementBoxes(scene, "landscape");
+  const portrait = scene.layouts.portrait
+    ? layout === "portrait"
+      ? active
+      : collectPrimaryElementBoxes(scene, "portrait")
+    : undefined;
+
+  for (const id of active.orderFrontToBack) {
+    const el = elementsById.get(id);
+    if (el?.kind !== "prop") continue;
+    if (!boxInsideScene(landscape.boxes.get(id), landscape.size)) continue;
+    if (portrait && !boxInsideScene(portrait.boxes.get(id), portrait.size)) {
+      continue;
+    }
+    return { kind: "element", id };
+  }
+
+  for (const id of active.orderFrontToBack) {
+    const el = elementsById.get(id);
+    if (!el || !SELECTABLE_ELEMENT_KINDS.has(el.kind)) continue;
+    if (el.kind === "background") continue;
+    if (boxInsideScene(active.boxes.get(id), active.size)) {
+      return { kind: "element", id };
+    }
+  }
+
+  for (const id of active.orderFrontToBack) {
+    const el = elementsById.get(id);
+    if (!el || !SELECTABLE_ELEMENT_KINDS.has(el.kind)) continue;
+    if (boxInsideScene(active.boxes.get(id), active.size)) {
+      return { kind: "element", id };
+    }
+  }
+
+  return { kind: "reel", column: 0, row: 0 };
 }

@@ -1,17 +1,8 @@
-import type {
-  LiveEffect,
-  ParticleRecipe,
-  Place,
-} from "@slotbench/motion";
+import type { LiveEffect, ParticleRecipe, Place } from "@slotbench/motion";
 
 export const PARTICLE_LIMIT = 400;
 
-export type ReadyEffectKind =
-  | "coins"
-  | "sparkle"
-  | "embers"
-  | "sheen"
-  | "glow";
+export type ReadyEffectKind = "coins" | "sparkle" | "embers" | "sheen" | "glow";
 
 export interface ReadyEffectMeta {
   readonly kind: ReadyEffectKind;
@@ -62,10 +53,11 @@ export const READY_EFFECTS: readonly ReadyEffectMeta[] = [
  * - SPREAD_SCREEN_PX (1000 px): Standard horizontal emission width on the whole screen at 100% Width.
  * - SPREAD_LOCAL_PX (120 px): Standard emission width on an element or reel cell at 100% Width.
  * - SPIN_RAD_PER_SEC (6 rad/s): Standard angular speed magnitude at 100% Spin.
- * - SIZE_COIN_PX (36 px): Standard peak particle size for coins, frames, and pictures at 100% Size.
+ * - SIZE_COIN_PX (48 px): Standard peak particle size for coins, frames, and pictures at 100% Size.
  * - SIZE_SPARKLE_PX (24 px): Standard peak particle size for stars at 100% Size.
  * - SIZE_EMBER_PX (10 px): Standard peak particle size for circles at 100% Size.
  * - DEFAULT_LASTS_MS (3000 ms): Fallback length when turning "Keeps going" off without a prior length.
+ * - MIN_STREAM_EMIT_MS (100 ms): Minimum emission window before pieces finish fading out at clip end.
  */
 export const EFFECT_STANDARDS = {
   FALL_LIFE_MS: 1700,
@@ -78,6 +70,7 @@ export const EFFECT_STANDARDS = {
   SIZE_SPARKLE_PX: 24,
   SIZE_EMBER_PX: 10,
   DEFAULT_LASTS_MS: 3000,
+  MIN_STREAM_EMIT_MS: 100,
 } as const;
 
 export const EFFECT_COLORS: readonly {
@@ -115,7 +108,7 @@ function rgbOf(color: number): [number, number, number] {
 }
 
 function packRgb(r: number, g: number, b: number): number {
-  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+  const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
   return (clamp(r) << 16) | (clamp(g) << 8) | clamp(b);
 }
 
@@ -159,51 +152,114 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
   ];
 }
 
-/** Picks the strongest (most vibrant/bright) color from a color ramp. */
+/**
+ * Strength score for choosing a ramp's representative color.
+ * Chroma dominates; darker tones break equal-chroma ties so pure black beats light gray.
+ */
+function colorStrength(color: number): number {
+  const [r, g, b] = rgbOf(color);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const chroma = (max - min) / 255;
+  const lightness = (max + min) / 510;
+  return chroma * 4 + (1 - lightness);
+}
+
+function strongestColorIndex(
+  ramp: readonly (readonly [number, number])[],
+): number {
+  let bestIdx = 0;
+  let bestScore = -1;
+  for (let i = 0; i < ramp.length; i += 1) {
+    const stop = ramp[i];
+    if (!stop) continue;
+    const score = colorStrength(stop[1]);
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+/** Returns the strongest color in a ramp (highest chroma, breaking ties toward darker). */
 export function strongestColorFromRamp(
   ramp: readonly (readonly [number, number])[],
 ): number {
-  let best = ramp[0]?.[1] ?? 0xffffff;
-  let bestScore = -1;
-  for (const [, c] of ramp) {
-    const [r, g, b] = rgbOf(c);
-    const max = Math.max(r, g, b);
-    const min = Math.min(r, g, b);
-    const chroma = max - min;
-    const score = chroma + max * 2;
-    if (score > bestScore) {
-      bestScore = score;
-      best = c;
-    }
-  }
-  return best;
+  const idx = strongestColorIndex(ramp);
+  return ramp[idx]?.[1] ?? 0xffc53a;
 }
 
-/** Shifts every stop in a color ramp so its strongest color becomes `targetColor` while preserving relative lightness. */
+/**
+ * Shifts every stop in a color ramp so its strongest stop becomes `targetColor`
+ * while preserving lighter/darker ordering and guaranteeing `targetColor` stays
+ * the strongest stop of the resulting ramp.
+ */
 export function shiftColorRamp(
   ramp: readonly (readonly [number, number])[],
   targetColor: number,
 ): [number, number][] {
   if (ramp.length <= 1) return [[ramp[0]?.[0] ?? 0, targetColor]];
-  const baseColor = strongestColorFromRamp(ramp);
+  const baseIdx = strongestColorIndex(ramp);
+  const baseColor = ramp[baseIdx]?.[1] ?? targetColor;
   const [br, bg, bb] = rgbOf(baseColor);
   const [tr, tg, tb] = rgbOf(targetColor);
   const [bh, bs, bl] = rgbToHsl(br, bg, bb);
   const [th, ts, tl] = rgbToHsl(tr, tg, tb);
-  return ramp.map(([at, c]) => {
-    if (c === baseColor) return [at, targetColor];
+  const targetScore = colorStrength(targetColor);
+
+  return ramp.map(([at, c], idx) => {
+    if (idx === baseIdx || c === baseColor) return [at, targetColor];
     const [r, g, b] = rgbOf(c);
     const [h, s, l] = rgbToHsl(r, g, b);
     const nh = (h + (th - bh) + 1) % 1;
-    const ns = bs > 0.001 ? Math.min(1, s * (ts / bs)) : ts;
+    let ns = bs > 0.001 ? Math.min(1, s * (ts / bs)) : ts;
     let nl = tl;
     if (bl > 0.001 && l < bl) {
       nl = l * (tl / bl);
     } else if (bl < 0.999 && l > bl) {
       nl = tl + (l - bl) * ((1 - tl) / (1 - bl));
     }
-    const [nr, ng, nb] = hslToRgb(nh, ns, Math.max(0, Math.min(1, nl)));
-    return [at, packRgb(nr, ng, nb)];
+    nl = Math.max(0, Math.min(1, nl));
+    let candidate = packRgb(...hslToRgb(nh, ns, nl));
+
+    // Guarantee targetColor stays strictly stronger than every other stop so reading back always returns targetColor.
+    if (colorStrength(candidate) >= targetScore - 1e-6) {
+      if (targetScore <= 1e-6) {
+        candidate = targetColor;
+      } else {
+        // First reduce saturation while keeping relative lightness intact.
+        for (
+          let step = 0;
+          step < 12 && colorStrength(candidate) >= targetScore - 1e-4;
+          step += 1
+        ) {
+          ns *= 0.6;
+          if (step >= 6) {
+            nl = nl + (tl - nl) * 0.45;
+          }
+          candidate = packRgb(
+            ...hslToRgb(nh, ns, Math.max(0, Math.min(1, nl))),
+          );
+        }
+        if (colorStrength(candidate) >= targetScore - 1e-6) {
+          // Move toward white slightly if lighter, or blend toward targetColor while staying weaker.
+          const [cr, cg, cb] = rgbOf(candidate);
+          for (let alpha = 0.25; alpha <= 1; alpha += 0.25) {
+            const blend = packRgb(
+              cr + (tr - cr) * alpha,
+              cg + (tg - cg) * alpha,
+              cb + (tb - cb) * alpha,
+            );
+            if (colorStrength(blend) < targetScore - 1e-6 || alpha === 1) {
+              candidate = blend;
+              break;
+            }
+          }
+        }
+      }
+    }
+    return [at, candidate];
   });
 }
 
@@ -217,6 +273,50 @@ export function freeEffectName(
     const candidate = `${baseName} ${i.toString()}`;
     if (!taken.has(candidate.toLowerCase())) return candidate;
   }
+}
+
+function clonePlace(place: Place): Place {
+  switch (place.kind) {
+    case "screen":
+      return { kind: "screen" };
+    case "game":
+      return { kind: "game" };
+    case "element":
+      return { kind: "element", id: place.id };
+    case "reel":
+      return { kind: "reel", column: place.column, row: place.row };
+  }
+}
+
+function cloneRecipe(recipe: LiveEffect["recipe"]): LiveEffect["recipe"] {
+  if (recipe.kind === "sheen") return { ...recipe };
+  if (recipe.kind === "glow") return { ...recipe };
+  return {
+    ...recipe,
+    emission: { ...recipe.emission },
+    life: [recipe.life[0], recipe.life[1]],
+    speed: [recipe.speed[0], recipe.speed[1]],
+    angle: [recipe.angle[0], recipe.angle[1]],
+    spin: [recipe.spin[0], recipe.spin[1]],
+    ...(recipe.spread !== undefined
+      ? { spread: [recipe.spread[0], recipe.spread[1]] as [number, number] }
+      : {}),
+    size: recipe.size.map(([t, v]): [number, number] => [t, v]),
+    opacity: recipe.opacity.map(([t, v]): [number, number] => [t, v]),
+    color: recipe.color.map(([t, v]): [number, number] => [t, v]),
+    sprite: { ...recipe.sprite },
+  };
+}
+
+function cloneEffect(clip: LiveEffect): LiveEffect {
+  return {
+    kind: "effect",
+    id: clip.id,
+    name: clip.name,
+    place: clonePlace(clip.place),
+    length: clip.length,
+    recipe: cloneRecipe(clip.recipe),
+  };
 }
 
 export function createReadyEffect(
@@ -234,8 +334,8 @@ export function createReadyEffect(
         length: 3600,
         recipe: {
           kind: "particles",
-          emission: { kind: "stream", rate: 34, duration: 1900 },
-          life: [1700, 1700],
+          emission: { kind: "stream", rate: 34, duration: 1600 },
+          life: [1400, 2000],
           speed: [60, 140],
           angle: [Math.PI / 2 - 0.36, Math.PI / 2 + 0.36],
           drag: 0.25,
@@ -358,11 +458,27 @@ export function createReadyEffect(
   }
 }
 
+/**
+ * Determines whether particles rise or fall from the vertical displacement of a
+ * middle-life particle at the end of its life. This displacement is invariant
+ * under speed scaling (life/f, speed*f, drag*f, gravity*f^2).
+ */
 export function isRisingParticles(recipe: ParticleRecipe): boolean {
-  if (recipe.gravity < -1) return true;
-  if (recipe.gravity > 1) return false;
+  const midLife = (recipe.life[0] + recipe.life[1]) / 2;
+  const seconds = midLife / 1000;
+  const friction = recipe.drag * seconds;
+  const travel =
+    friction < 1e-5
+      ? seconds * (1 - friction / 2)
+      : -Math.expm1(-friction) / recipe.drag;
+  const fall =
+    friction < 1e-5
+      ? seconds ** 2 * (0.5 - friction / 6)
+      : (seconds - travel) / recipe.drag;
+  const midSpeed = (recipe.speed[0] + recipe.speed[1]) / 2;
   const midAngle = (recipe.angle[0] + recipe.angle[1]) / 2;
-  return Math.sin(midAngle) < -0.2;
+  const endY = midSpeed * Math.sin(midAngle) * travel + recipe.gravity * fall;
+  return endY < 0;
 }
 
 export function standardLifeForParticles(recipe: ParticleRecipe): number {
@@ -390,14 +506,55 @@ export function standardSpreadForPlace(place: Place): number {
     : EFFECT_STANDARDS.SPREAD_LOCAL_PX;
 }
 
+/**
+ * Maximum stream rate that stays within the 400-piece limit for the recipe's
+ * longest particle life.
+ */
 export function maxStreamRateForRecipe(recipe: ParticleRecipe): number {
   if (recipe.emission.kind !== "stream") return PARTICLE_LIMIT;
-  const windowMs = Math.min(
-    recipe.life[1],
-    recipe.emission.duration ?? Infinity,
-  );
-  if (windowMs <= 0) return 80;
-  return Math.floor((PARTICLE_LIMIT * 1000) / windowMs);
+  const maxLifeMs = recipe.life[1];
+  if (maxLifeMs <= 0) return 80;
+  return Math.floor((PARTICLE_LIMIT * 1000) / maxLifeMs);
+}
+
+/** Minimum finite clip length so every piece finishes its life and fades out before the end. */
+export function minLastsMsForRecipe(recipe: LiveEffect["recipe"]): number {
+  if (recipe.kind === "sheen" || recipe.kind === "glow") return 400;
+  if (recipe.emission.kind === "burst") {
+    return Math.ceil((recipe.emission.duration ?? 0) + recipe.life[1]);
+  }
+  return Math.ceil(recipe.life[1]) + EFFECT_STANDARDS.MIN_STREAM_EMIT_MS;
+}
+
+function hasIndependentStreamDuration(clip: LiveEffect): boolean {
+  if (
+    clip.recipe.kind !== "particles" ||
+    clip.recipe.emission.kind !== "stream"
+  ) {
+    return false;
+  }
+  const dur = clip.recipe.emission.duration;
+  if (clip.length === null) {
+    return dur !== undefined;
+  }
+  if (dur === undefined) return true;
+  return Math.abs(dur - (clip.length - clip.recipe.life[1])) > 2;
+}
+
+function hasUnscalableSpin(recipe: ParticleRecipe): boolean {
+  return Math.abs(recipe.spin[0] + recipe.spin[1]) > 1e-4;
+}
+
+function hasUnscalableDirection(recipe: ParticleRecipe, place: Place): boolean {
+  if (place.kind === "screen") return false;
+  const span = recipe.angle[1] - recipe.angle[0];
+  if (span <= 1e-4 || span >= 6.2) return false;
+  const spread = recipe.spread;
+  const cur = spread ? Math.max(spread[0], spread[1]) : 0;
+  if (cur <= 0) return true;
+  const stdSpread = standardSpreadForPlace(place);
+  const maxTarget = 1.2 * stdSpread;
+  return (span / 2) * (maxTarget / cur) > Math.PI + 1e-6;
 }
 
 export function effectUsesAppearsAt(clip: LiveEffect): boolean {
@@ -420,6 +577,7 @@ export interface ParticleControls {
   readonly color: number;
   readonly keepsGoing: boolean;
   readonly lastsSec: number;
+  readonly minLastsSec: number;
   readonly disabled: Readonly<Partial<Record<string, string>>>;
 }
 
@@ -432,6 +590,7 @@ export interface SheenControls {
   readonly color: number;
   readonly keepsGoing: boolean;
   readonly lastsSec: number;
+  readonly minLastsSec: number;
   readonly disabled: Readonly<Partial<Record<string, string>>>;
 }
 
@@ -442,17 +601,37 @@ export interface GlowControls {
   readonly color: number;
   readonly keepsGoing: boolean;
   readonly lastsSec: number;
+  readonly minLastsSec: number;
   readonly disabled: Readonly<Partial<Record<string, string>>>;
 }
 
 export type EffectControls = ParticleControls | SheenControls | GlowControls;
 
+export interface EffectBase {
+  readonly clip: LiveEffect;
+  readonly controls: EffectControls;
+}
+
+export function createEffectBase(clip: LiveEffect): EffectBase {
+  const cloned = cloneEffect(clip);
+  return {
+    clip: cloned,
+    controls: readEffectControls(cloned),
+  };
+}
+
 export function readEffectControls(clip: LiveEffect): EffectControls {
   const keepsGoing = clip.length === null;
+  const minLastsMs = minLastsMsForRecipe(clip.recipe);
+  const minLastsSec = Number((Math.ceil(minLastsMs / 100) / 10).toFixed(1));
   const lastsSec =
     clip.length !== null
       ? Number((clip.length / 1000).toFixed(1))
-      : EFFECT_STANDARDS.DEFAULT_LASTS_MS / 1000;
+      : Number(
+          (
+            Math.max(EFFECT_STANDARDS.DEFAULT_LASTS_MS, minLastsMs) / 1000
+          ).toFixed(1),
+        );
 
   if (clip.recipe.kind === "sheen") {
     const disabled: Record<string, string> = {};
@@ -481,6 +660,7 @@ export function readEffectControls(clip: LiveEffect): EffectControls {
       color: clip.recipe.color,
       keepsGoing,
       lastsSec,
+      minLastsSec,
       disabled,
     };
   }
@@ -502,6 +682,7 @@ export function readEffectControls(clip: LiveEffect): EffectControls {
       color: clip.recipe.color,
       keepsGoing,
       lastsSec,
+      minLastsSec,
       disabled,
     };
   }
@@ -516,14 +697,16 @@ export function readEffectControls(clip: LiveEffect): EffectControls {
   const curSpread = recipe.spread
     ? Math.max(recipe.spread[0], recipe.spread[1])
     : 0;
-  const widthPct = Math.round((curSpread / stdSpread) * 100);
+  const widthPct = Math.round(
+    Number(((curSpread / stdSpread) * 100).toFixed(6)),
+  );
   const curSpin = Math.max(Math.abs(recipe.spin[0]), Math.abs(recipe.spin[1]));
   const spinPct = Math.round(
     (curSpin / EFFECT_STANDARDS.SPIN_RAD_PER_SEC) * 100,
   );
   const stdSize = standardSizeForSprite(recipe.sprite);
   const curSize = Math.max(...recipe.size.map(([, v]) => v));
-  const sizePct = Math.round((curSize / stdSize) * 100);
+  const sizePct = Math.round(Number(((curSize / stdSize) * 100).toFixed(6)));
 
   const amount =
     recipe.emission.kind === "stream"
@@ -548,23 +731,26 @@ export function readEffectControls(clip: LiveEffect): EffectControls {
   }
   if (widthPct > 120) {
     disabled.width = `Stored width (${widthPct.toString()}%) is above 120%.`;
+  } else if (hasUnscalableDirection(recipe, clip.place)) {
+    disabled.width =
+      "This direction range cannot scale evenly with Width without losing it.";
   }
   if (spinPct > 200) {
     disabled.spin = `Stored spin (${spinPct.toString()}%) is above 200%.`;
+  } else if (hasUnscalableSpin(recipe)) {
+    disabled.spin =
+      "Stored spin is asymmetric, so Spin cannot scale it evenly without losing its direction.";
   }
   if (sizePct < 40 || sizePct > 200) {
     disabled.size = `Stored size (${sizePct.toString()}%) is outside 40% to 200%.`;
   }
-  if (
-    recipe.emission.kind === "stream" &&
-    keepsGoing &&
-    recipe.emission.duration !== undefined
-  ) {
+  if (hasIndependentStreamDuration(clip)) {
     disabled.keepsGoing =
-      "This stream stops early on its own, so Keeps going cannot be changed.";
-  }
-  if (!keepsGoing && (lastsSec < 0.4 || lastsSec > 8)) {
-    disabled.lasts = `Stored length (${lastsSec.toString()} s) is outside 0.4 to 8 s.`;
+      "This stream stops on its own schedule, so Keeps going cannot be changed without losing it.";
+    disabled.lasts =
+      "This stream stops on its own schedule, so Lasts cannot be changed without losing it.";
+  } else if (!keepsGoing && lastsSec > Math.max(8, minLastsSec)) {
+    disabled.lasts = `Stored length (${lastsSec.toString()} s) is above ${Math.max(8, minLastsSec).toString()} s.`;
   }
 
   return {
@@ -581,6 +767,7 @@ export function readEffectControls(clip: LiveEffect): EffectControls {
     color: strongestColorFromRamp(recipe.color),
     keepsGoing,
     lastsSec,
+    minLastsSec,
     disabled,
   };
 }
@@ -592,7 +779,11 @@ export type EffectControlChange =
   | { readonly kind: "spin"; readonly value: number }
   | { readonly kind: "size"; readonly value: number }
   | { readonly kind: "color"; readonly color: number }
-  | { readonly kind: "keeps-going"; readonly value: boolean; readonly restoreLengthMs?: number }
+  | {
+      readonly kind: "keeps-going";
+      readonly value: boolean;
+      readonly restoreLengthMs?: number;
+    }
   | { readonly kind: "lasts"; readonly seconds: number }
   | { readonly kind: "angle"; readonly degrees: number }
   | { readonly kind: "sheen-width"; readonly percent: number }
@@ -601,215 +792,435 @@ export type EffectControlChange =
   | { readonly kind: "reach"; readonly px: number }
   | { readonly kind: "sprite"; readonly sprite: ParticleRecipe["sprite"] };
 
+export interface EffectControlValues {
+  readonly amount?: number;
+  readonly speedPct?: number;
+  readonly widthPct?: number;
+  readonly spinPct?: number;
+  readonly sizePct?: number;
+  readonly color?: number;
+  readonly keepsGoing?: boolean;
+  readonly lastsMs?: number;
+  readonly angleDeg?: number;
+  readonly sheenWidthPct?: number;
+  readonly strengthPct?: number;
+  readonly everySec?: number;
+  readonly reachPx?: number;
+  readonly sprite?: ParticleRecipe["sprite"];
+}
+
+/**
+ * Recomputes a clip when its place changes, preserving the shown Width percentage
+ * against the new place's standard spread. Never mutates `clip`.
+ */
+export function changeEffectPlace(
+  clip: LiveEffect,
+  nextPlace: Place,
+): LiveEffect {
+  const cloned = cloneEffect(clip);
+  const place = clonePlace(nextPlace);
+  if (cloned.recipe.kind !== "particles") {
+    return { ...cloned, place };
+  }
+  const oldStd = standardSpreadForPlace(cloned.place);
+  const newStd = standardSpreadForPlace(place);
+  if (oldStd === newStd || !cloned.recipe.spread) {
+    return { ...cloned, place };
+  }
+  const ratio = newStd / oldStd;
+  const clean = (v: number) => Math.round(v * 1e4) / 1e4;
+  return {
+    ...cloned,
+    place,
+    recipe: {
+      ...cloned.recipe,
+      spread: [
+        clean(cloned.recipe.spread[0] * ratio),
+        clean(cloned.recipe.spread[1] * ratio),
+      ],
+    },
+  };
+}
+
+/**
+ * Recomputes a particle clip when its picture/shape changes, preserving the shown
+ * Size percentage against the new sprite's standard size. Never mutates `clip`.
+ */
+export function changeEffectSprite(
+  clip: LiveEffect,
+  nextSprite: ParticleRecipe["sprite"],
+): LiveEffect {
+  const cloned = cloneEffect(clip);
+  if (cloned.recipe.kind !== "particles") return cloned;
+  const oldStd = standardSizeForSprite(cloned.recipe.sprite);
+  const newStd = standardSizeForSprite(nextSprite);
+  const ratio = oldStd > 0 ? newStd / oldStd : 1;
+  return {
+    ...cloned,
+    recipe: {
+      ...cloned.recipe,
+      sprite: { ...nextSprite },
+      size: cloned.recipe.size.map(([t, v]): [number, number] => [
+        t,
+        v * ratio,
+      ]),
+    },
+  };
+}
+
+/**
+ * Works out the entire effect clip cleanly from an immutable `base` and the current
+ * set of modified control values. Returning any value back to its base value gives
+ * the exact base field back with zero cumulative drift. Never mutates `base`.
+ */
+export function buildEffectFromBase(
+  base: EffectBase,
+  values: EffectControlValues,
+): LiveEffect {
+  const baseClip = base.clip;
+  const baseCtl = base.controls;
+
+  if (baseClip.recipe.kind === "sheen" && baseCtl.kind === "sheen") {
+    const angle =
+      values.angleDeg !== undefined && values.angleDeg !== baseCtl.angleDeg
+        ? (values.angleDeg * Math.PI) / 180
+        : baseClip.recipe.angle;
+    const width =
+      values.sheenWidthPct !== undefined &&
+      values.sheenWidthPct !== baseCtl.widthPct
+        ? Math.max(0.01, Math.min(1, values.sheenWidthPct / 100))
+        : baseClip.recipe.width;
+    const opacity =
+      values.strengthPct !== undefined &&
+      values.strengthPct !== baseCtl.strengthPct
+        ? Math.max(0, Math.min(1, values.strengthPct / 100))
+        : baseClip.recipe.opacity;
+    const period =
+      values.everySec !== undefined && values.everySec !== baseCtl.everySec
+        ? Math.max(100, Math.round(values.everySec * 1000))
+        : baseClip.recipe.period;
+    const color =
+      values.color !== undefined && values.color !== baseCtl.color
+        ? values.color
+        : baseClip.recipe.color;
+    const keepsGoing = values.keepsGoing ?? baseCtl.keepsGoing;
+    const length = keepsGoing
+      ? null
+      : values.lastsMs !== undefined
+        ? Math.max(400, Math.round(values.lastsMs))
+        : (baseClip.length ?? EFFECT_STANDARDS.DEFAULT_LASTS_MS);
+    return {
+      kind: "effect",
+      id: baseClip.id,
+      name: baseClip.name,
+      place: clonePlace(baseClip.place),
+      length,
+      recipe: {
+        kind: "sheen",
+        angle,
+        width,
+        color,
+        opacity,
+        period,
+      },
+    };
+  }
+
+  if (baseClip.recipe.kind === "glow" && baseCtl.kind === "glow") {
+    const radius =
+      values.reachPx !== undefined && values.reachPx !== baseCtl.reachPx
+        ? Math.max(1, values.reachPx)
+        : baseClip.recipe.radius;
+    const opacity =
+      values.strengthPct !== undefined &&
+      values.strengthPct !== baseCtl.strengthPct
+        ? Math.max(0, Math.min(1, values.strengthPct / 100))
+        : baseClip.recipe.opacity;
+    const color =
+      values.color !== undefined && values.color !== baseCtl.color
+        ? values.color
+        : baseClip.recipe.color;
+    const keepsGoing = values.keepsGoing ?? baseCtl.keepsGoing;
+    const length = keepsGoing
+      ? null
+      : values.lastsMs !== undefined
+        ? Math.max(400, Math.round(values.lastsMs))
+        : (baseClip.length ?? EFFECT_STANDARDS.DEFAULT_LASTS_MS);
+    return {
+      kind: "effect",
+      id: baseClip.id,
+      name: baseClip.name,
+      place: clonePlace(baseClip.place),
+      length,
+      recipe: {
+        kind: "glow",
+        color,
+        opacity,
+        radius,
+      },
+    };
+  }
+
+  if (baseClip.recipe.kind !== "particles" || baseCtl.kind !== "particles") {
+    return cloneEffect(baseClip);
+  }
+
+  const baseRecipe = baseClip.recipe;
+  const independentDuration = hasIndependentStreamDuration(baseClip);
+
+  // 1. Sprite (changing sprite keeps Size % constant against the new sprite standard).
+  const sprite = values.sprite
+    ? { ...values.sprite }
+    : { ...baseRecipe.sprite };
+  const baseSpriteStd = standardSizeForSprite(baseRecipe.sprite);
+  const nextSpriteStd = standardSizeForSprite(sprite);
+
+  // 2. Speed (scales life by 1/f, speed by f, drag by f, gravity by f^2).
+  const speedChanged =
+    values.speedPct !== undefined && values.speedPct !== baseCtl.speedPct;
+  let life: [number, number] = [baseRecipe.life[0], baseRecipe.life[1]];
+  let speed: [number, number] = [baseRecipe.speed[0], baseRecipe.speed[1]];
+  let drag = baseRecipe.drag;
+  let gravity = baseRecipe.gravity;
+  if (speedChanged) {
+    const stdLife = standardLifeForParticles(baseRecipe);
+    const oldMid = (baseRecipe.life[0] + baseRecipe.life[1]) / 2;
+    const newMid = stdLife / Math.max(0.05, values.speedPct / 100);
+    const f = oldMid / newMid;
+    life = [
+      Math.max(1, baseRecipe.life[0] / f),
+      Math.max(1, baseRecipe.life[1] / f),
+    ];
+    speed = [baseRecipe.speed[0] * f, baseRecipe.speed[1] * f];
+    drag = baseRecipe.drag * f;
+    gravity = baseRecipe.gravity * f * f;
+  }
+
+  // 3. Width (spread, plus angle cone on non-screen places when scalable).
+  const widthChanged =
+    values.widthPct !== undefined && values.widthPct !== baseCtl.widthPct;
+  let spread: [number, number] | undefined = baseRecipe.spread
+    ? [baseRecipe.spread[0], baseRecipe.spread[1]]
+    : undefined;
+  let angle: [number, number] = [baseRecipe.angle[0], baseRecipe.angle[1]];
+  if (widthChanged && !baseCtl.disabled.width) {
+    const stdSpread = standardSpreadForPlace(baseClip.place);
+    const target = (Math.max(0, values.widthPct) / 100) * stdSpread;
+    const cur = baseRecipe.spread
+      ? Math.max(baseRecipe.spread[0], baseRecipe.spread[1])
+      : 0;
+    spread =
+      baseRecipe.spread && cur > 0
+        ? [
+            baseRecipe.spread[0] * (target / cur),
+            baseRecipe.spread[1] * (target / cur),
+          ]
+        : [
+            target,
+            baseRecipe.emission.kind === "burst"
+              ? target
+              : Math.round(target * 0.04),
+          ];
+    if (baseClip.place.kind !== "screen" && cur > 0) {
+      const span = baseRecipe.angle[1] - baseRecipe.angle[0];
+      if (span > 1e-4 && span < 6.2) {
+        const mid = (baseRecipe.angle[0] + baseRecipe.angle[1]) / 2;
+        const half = Math.min(Math.PI, (span / 2) * (target / cur));
+        angle = [mid - half, mid + half];
+      }
+    }
+  }
+
+  // 4. Spin (computed from base so 100 -> 0 -> 100 restores base exactly).
+  const spinChanged =
+    values.spinPct !== undefined && values.spinPct !== baseCtl.spinPct;
+  let spin: [number, number] = [baseRecipe.spin[0], baseRecipe.spin[1]];
+  if (spinChanged && !baseCtl.disabled.spin) {
+    const target =
+      (Math.max(0, values.spinPct) / 100) * EFFECT_STANDARDS.SPIN_RAD_PER_SEC;
+    if (target === 0) {
+      spin = [0, 0];
+    } else {
+      const cur = Math.max(
+        Math.abs(baseRecipe.spin[0]),
+        Math.abs(baseRecipe.spin[1]),
+      );
+      spin =
+        cur > 0
+          ? [
+              baseRecipe.spin[0] * (target / cur),
+              baseRecipe.spin[1] * (target / cur),
+            ]
+          : [-target, target];
+    }
+  }
+
+  // 5. Size (computed from base, also adjusting for sprite standard changes).
+  const sizeChanged =
+    values.sizePct !== undefined && values.sizePct !== baseCtl.sizePct;
+  const spriteStdRatio = baseSpriteStd > 0 ? nextSpriteStd / baseSpriteStd : 1;
+  let size: [number, number][];
+  if (sizeChanged) {
+    const target = (Math.max(1, values.sizePct) / 100) * nextSpriteStd;
+    const cur = Math.max(...baseRecipe.size.map(([, v]) => v));
+    size =
+      cur > 0
+        ? baseRecipe.size.map(([t, v]): [number, number] => [
+            t,
+            v * (target / cur),
+          ])
+        : [
+            [0, target],
+            [1, target],
+          ];
+  } else {
+    size = baseRecipe.size.map(([t, v]): [number, number] => [
+      t,
+      v * spriteStdRatio,
+    ]);
+  }
+
+  // 6. Color (shifted from base ramp).
+  const colorChanged =
+    values.color !== undefined && values.color !== baseCtl.color;
+  const color: [number, number][] = colorChanged
+    ? shiftColorRamp(baseRecipe.color, values.color)
+    : baseRecipe.color.map(([t, v]): [number, number] => [t, v]);
+
+  // 7. Keeps going, Lasts, and Emission (never mutating baseRecipe.emission).
+  const keepsGoing =
+    independentDuration || baseCtl.disabled.keepsGoing
+      ? baseCtl.keepsGoing
+      : (values.keepsGoing ?? baseCtl.keepsGoing);
+
+  const minLengthMs =
+    baseRecipe.emission.kind === "burst"
+      ? Math.ceil((baseRecipe.emission.duration ?? 0) + life[1])
+      : independentDuration
+        ? Math.ceil((baseRecipe.emission.duration ?? 0) + life[1])
+        : Math.ceil(life[1]) + EFFECT_STANDARDS.MIN_STREAM_EMIT_MS;
+
+  let length: number | null;
+  if (keepsGoing) {
+    length = null;
+  } else if (values.lastsMs !== undefined && !independentDuration) {
+    length = Math.max(minLengthMs, Math.round(values.lastsMs));
+  } else if (baseClip.length !== null) {
+    // Only pull Lasts up if slower speed made life longer than the clip's length.
+    length =
+      speedChanged && baseClip.length < minLengthMs
+        ? minLengthMs
+        : baseClip.length;
+  } else {
+    length = Math.max(minLengthMs, EFFECT_STANDARDS.DEFAULT_LASTS_MS);
+  }
+
+  let emission: ParticleRecipe["emission"];
+  if (baseRecipe.emission.kind === "burst") {
+    const count =
+      values.amount !== undefined && values.amount !== baseCtl.amount
+        ? Math.max(1, Math.min(PARTICLE_LIMIT, Math.round(values.amount)))
+        : baseRecipe.emission.count;
+    emission = {
+      kind: "burst",
+      count,
+      ...(baseRecipe.emission.duration !== undefined
+        ? { duration: baseRecipe.emission.duration }
+        : {}),
+    };
+  } else {
+    const maxRate = Math.floor((PARTICLE_LIMIT * 1000) / Math.max(1, life[1]));
+    const requestedRate =
+      values.amount !== undefined && values.amount !== baseCtl.amount
+        ? Math.max(1, Math.round(values.amount))
+        : baseRecipe.emission.rate;
+    const rate = Math.min(requestedRate, maxRate);
+    if (independentDuration) {
+      emission = {
+        kind: "stream",
+        rate,
+        ...(baseRecipe.emission.duration !== undefined
+          ? { duration: baseRecipe.emission.duration }
+          : {}),
+      };
+    } else if (length === null) {
+      emission = { kind: "stream", rate };
+    } else {
+      const duration = Math.max(
+        EFFECT_STANDARDS.MIN_STREAM_EMIT_MS,
+        length - life[1],
+      );
+      emission = { kind: "stream", rate, duration };
+    }
+  }
+
+  return {
+    kind: "effect",
+    id: baseClip.id,
+    name: baseClip.name,
+    place: clonePlace(baseClip.place),
+    length,
+    recipe: {
+      kind: "particles",
+      emission,
+      life,
+      speed,
+      angle,
+      drag,
+      gravity,
+      spin,
+      ...(spread !== undefined ? { spread } : {}),
+      size,
+      opacity: baseRecipe.opacity.map(([t, v]): [number, number] => [t, v]),
+      color,
+      sprite,
+    },
+  };
+}
+
+/** Convenience single-change helper built on top of `createEffectBase` + `buildEffectFromBase`. */
 export function applyEffectControl(
   clip: LiveEffect,
   change: EffectControlChange,
 ): LiveEffect {
-  if (change.kind === "color") {
-    if (clip.recipe.kind === "particles") {
-      return {
-        ...clip,
-        recipe: {
-          ...clip.recipe,
-          color: shiftColorRamp(clip.recipe.color, change.color),
-        },
-      };
-    }
-    return { ...clip, recipe: { ...clip.recipe, color: change.color } };
+  if (change.kind === "sprite") {
+    return changeEffectSprite(clip, change.sprite);
   }
-
-  if (change.kind === "keeps-going") {
-    const nextLength = change.value
-      ? null
-      : Math.max(100, change.restoreLengthMs ?? EFFECT_STANDARDS.DEFAULT_LASTS_MS);
-    if (clip.recipe.kind === "particles" && clip.recipe.emission.kind === "stream") {
-      const emission = change.value
-        ? { kind: "stream" as const, rate: clip.recipe.emission.rate }
-        : {
-            kind: "stream" as const,
-            rate: clip.recipe.emission.rate,
-            duration: Math.max(100, (nextLength ?? 3000) - clip.recipe.life[1]),
-          };
-      const nextRecipe: ParticleRecipe = { ...clip.recipe, emission };
-      const maxRate = maxStreamRateForRecipe(nextRecipe);
-      if (emission.rate > maxRate) {
-        emission.rate = maxRate;
-      }
-      return { ...clip, length: nextLength, recipe: nextRecipe };
-    }
-    return { ...clip, length: nextLength };
-  }
-
-  if (change.kind === "lasts") {
-    const nextLength = Math.max(100, Math.round(change.seconds * 1000));
-    if (clip.recipe.kind === "particles" && clip.recipe.emission.kind === "stream") {
-      const duration = Math.max(100, nextLength - clip.recipe.life[1]);
-      const nextRecipe: ParticleRecipe = {
-        ...clip.recipe,
-        emission: { ...clip.recipe.emission, duration },
-      };
-      const maxRate = maxStreamRateForRecipe(nextRecipe);
-      if (nextRecipe.emission.kind === "stream" && nextRecipe.emission.rate > maxRate) {
-        nextRecipe.emission.rate = maxRate;
-      }
-      return { ...clip, length: nextLength, recipe: nextRecipe };
-    }
-    return { ...clip, length: nextLength };
-  }
-
-  if (clip.recipe.kind === "sheen") {
-    if (change.kind === "angle") {
-      return {
-        ...clip,
-        recipe: { ...clip.recipe, angle: (change.degrees * Math.PI) / 180 },
-      };
-    }
-    if (change.kind === "sheen-width") {
-      return {
-        ...clip,
-        recipe: { ...clip.recipe, width: Math.max(0.01, Math.min(1, change.percent / 100)) },
-      };
-    }
-    if (change.kind === "strength") {
-      return {
-        ...clip,
-        recipe: { ...clip.recipe, opacity: Math.max(0, Math.min(1, change.percent / 100)) },
-      };
-    }
-    if (change.kind === "every") {
-      return {
-        ...clip,
-        recipe: { ...clip.recipe, period: Math.max(100, Math.round(change.seconds * 1000)) },
-      };
-    }
-    return clip;
-  }
-
-  if (clip.recipe.kind === "glow") {
-    if (change.kind === "reach") {
-      return {
-        ...clip,
-        recipe: { ...clip.recipe, radius: Math.max(1, change.px) },
-      };
-    }
-    if (change.kind === "strength") {
-      return {
-        ...clip,
-        recipe: { ...clip.recipe, opacity: Math.max(0, Math.min(1, change.percent / 100)) },
-      };
-    }
-    return clip;
-  }
-
-  const recipe = clip.recipe;
-  switch (change.kind) {
-    case "sprite":
-      return { ...clip, recipe: { ...recipe, sprite: change.sprite } };
-    case "amount": {
-      if (recipe.emission.kind === "burst") {
+  const base = createEffectBase(clip);
+  const values: EffectControlValues = (() => {
+    switch (change.kind) {
+      case "amount":
+        return { amount: change.value };
+      case "speed":
+        return { speedPct: change.value };
+      case "width":
+        return { widthPct: change.value };
+      case "spin":
+        return { spinPct: change.value };
+      case "size":
+        return { sizePct: change.value };
+      case "color":
+        return { color: change.color };
+      case "keeps-going":
         return {
-          ...clip,
-          recipe: {
-            ...recipe,
-            emission: {
-              ...recipe.emission,
-              count: Math.max(1, Math.min(PARTICLE_LIMIT, Math.round(change.value))),
-            },
-          },
+          keepsGoing: change.value,
+          ...(change.restoreLengthMs !== undefined
+            ? { lastsMs: change.restoreLengthMs }
+            : {}),
         };
-      }
-      const maxRate = maxStreamRateForRecipe(recipe);
-      const rate = Math.max(1, Math.min(maxRate, Math.round(change.value)));
-      return {
-        ...clip,
-        recipe: {
-          ...recipe,
-          emission: { ...recipe.emission, rate },
-        },
-      };
+      case "lasts":
+        return { lastsMs: Math.round(change.seconds * 1000) };
+      case "angle":
+        return { angleDeg: change.degrees };
+      case "sheen-width":
+        return { sheenWidthPct: change.percent };
+      case "strength":
+        return { strengthPct: change.percent };
+      case "every":
+        return { everySec: change.seconds };
+      case "reach":
+        return { reachPx: change.px };
     }
-    case "speed": {
-      const stdLife = standardLifeForParticles(recipe);
-      const oldMid = (recipe.life[0] + recipe.life[1]) / 2;
-      const newMid = stdLife / Math.max(0.05, change.value / 100);
-      const f = oldMid / newMid;
-      const nextLife: [number, number] = [
-        Math.max(1, recipe.life[0] / f),
-        Math.max(1, recipe.life[1] / f),
-      ];
-      let emission = recipe.emission;
-      if (emission.kind === "stream" && clip.length !== null) {
-        emission = {
-          ...emission,
-          duration: Math.max(100, clip.length - nextLife[1]),
-        };
-      }
-      const nextRecipe: ParticleRecipe = {
-        ...recipe,
-        life: nextLife,
-        speed: [recipe.speed[0] * f, recipe.speed[1] * f],
-        drag: recipe.drag * f,
-        gravity: recipe.gravity * f * f,
-        emission,
-      };
-      if (nextRecipe.emission.kind === "stream") {
-        const maxRate = maxStreamRateForRecipe(nextRecipe);
-        if (nextRecipe.emission.rate > maxRate) {
-          nextRecipe.emission.rate = maxRate;
-        }
-      }
-      return { ...clip, recipe: nextRecipe };
-    }
-    case "width": {
-      const stdSpread = standardSpreadForPlace(clip.place);
-      const target = (Math.max(0, change.value) / 100) * stdSpread;
-      const spread = recipe.spread;
-      const cur = spread ? Math.max(spread[0], spread[1]) : 0;
-      const nextSpread: [number, number] =
-        spread && cur > 0
-          ? [spread[0] * (target / cur), spread[1] * (target / cur)]
-          : [
-              target,
-              recipe.emission.kind === "burst" ? target : Math.round(target * 0.04),
-            ];
-      let nextAngle = recipe.angle;
-      if (clip.place.kind !== "screen" && cur > 0) {
-        const span = recipe.angle[1] - recipe.angle[0];
-        if (span > 0 && span < 6.2) {
-          const mid = (recipe.angle[0] + recipe.angle[1]) / 2;
-          const half = Math.min(Math.PI, (span / 2) * (target / cur));
-          nextAngle = [mid - half, mid + half];
-        }
-      }
-      return {
-        ...clip,
-        recipe: { ...recipe, spread: nextSpread, angle: nextAngle },
-      };
-    }
-    case "spin": {
-      const target =
-        (Math.max(0, change.value) / 100) * EFFECT_STANDARDS.SPIN_RAD_PER_SEC;
-      const cur = Math.max(Math.abs(recipe.spin[0]), Math.abs(recipe.spin[1]));
-      const nextSpin: [number, number] =
-        cur > 0
-          ? [recipe.spin[0] * (target / cur), recipe.spin[1] * (target / cur)]
-          : [-target, target];
-      return { ...clip, recipe: { ...recipe, spin: nextSpin } };
-    }
-    case "size": {
-      const stdSize = standardSizeForSprite(recipe.sprite);
-      const target = (Math.max(1, change.value) / 100) * stdSize;
-      const cur = Math.max(...recipe.size.map(([, v]) => v));
-      const nextSize: [number, number][] =
-        cur > 0
-          ? recipe.size.map(([t, v]) => [t, v * (target / cur)])
-          : [
-              [0, target],
-              [1, target],
-            ];
-      return { ...clip, recipe: { ...recipe, size: nextSize } };
-    }
-    default:
-      return clip;
-  }
+  })();
+  return buildEffectFromBase(base, values);
 }

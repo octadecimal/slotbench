@@ -188,7 +188,10 @@ async function createBenchHarness(host: HTMLElement): Promise<BenchHarness> {
   app.stage.addChild(sceneRoot);
 
   const cellRests = new Map<string, Container>();
-  const cellBoxes = new Map<string, { x: number; y: number; width: number; height: number }>();
+  const cellBoxes = new Map<
+    string,
+    { x: number; y: number; width: number; height: number }
+  >();
   const cellCenters = drawn.cells.map((cell) => {
     const center = transformPoint(cell.transform, {
       x: cell.size.width / 2,
@@ -479,7 +482,10 @@ export function BenchPage() {
     const runLoop = (
       durationMs: number,
       drawEachFrame: boolean,
-    ): Promise<{ readonly stamps: readonly number[]; readonly drawn: number }> =>
+    ): Promise<{
+      readonly stamps: readonly number[];
+      readonly drawn: number;
+    }> =>
       new Promise((resolve) => {
         const stamps: number[] = [];
         const start = performance.now();
@@ -665,8 +671,8 @@ export function BenchPage() {
               fontSize: "14px",
             }}
           >
-            The tab was hidden during the run, so no numbers were recorded.
-            Keep this tab visible and run again.
+            The tab was hidden during the run, so no numbers were recorded. Keep
+            this tab visible and run again.
           </p>
         ) : null}
 

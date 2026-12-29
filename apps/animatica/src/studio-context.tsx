@@ -7,7 +7,7 @@ import {
   type SceneStore,
   type SequenceUsage,
 } from "@slotbench/animatica-document";
-import type { ReelPosition } from "@slotbench/motion";
+import type { Place, ReelPosition } from "@slotbench/motion";
 import { showToast, dismissToast } from "@slotbench/ui/toast";
 import {
   createContext,
@@ -38,6 +38,7 @@ import {
 } from "./scene-model.ts";
 import {
   loadExamplePosition,
+  readStoredExamplePosition,
   removeExamplePosition,
   saveExamplePosition,
   sceneStore,
@@ -79,7 +80,10 @@ export interface StudioContextValue {
   readonly pickingMode: "place" | "example" | null;
   readonly setPickingMode: (mode: "place" | "example" | null) => void;
   readonly examplePositionFor: (clipId: string) => ReelPosition;
-  readonly setExamplePositionFor: (clipId: string, position: ReelPosition) => void;
+  readonly setExamplePositionFor: (
+    clipId: string,
+    position: ReelPosition,
+  ) => void;
   readonly playOrToggleClip: (clipId: string) => void;
   readonly reportActiveClipChange: (clipId: string | null) => void;
   readonly checkCommand: (command: DocumentCommand) => CommandResult;
@@ -110,6 +114,11 @@ export interface StudioContextValue {
   readonly registerLivePicture: (
     controller: LivePictureController | null,
   ) => void;
+  readonly pickPlaceAt: (
+    sceneX: number,
+    sceneY: number,
+    mode: "place" | "example",
+  ) => Place | null;
   readonly reportLiveStatus: (status: LivePictureStatus) => void;
   readonly reportParticleCount: (count: number) => void;
   readonly subscribeParticleCount: (
@@ -184,6 +193,7 @@ export function StudioProvider({
   const [examplePositions, setExamplePositions] = useState<
     Readonly<Record<string, ReelPosition>>
   >({});
+  const [liveVersion, setLiveVersion] = useState(0);
   const [showMarks, setShowMarks] = useState(true);
   const [playing, setPlaying] = useState(false);
   const [liveStatus, setLiveStatus] = useState<LivePictureStatus>({
@@ -209,6 +219,18 @@ export function StudioProvider({
   const downloadSectionRef = useRef<HTMLElement | null>(null);
   const particleListenersRef = useRef<Set<(count: number) => void>>(new Set());
   const lastParticleCountRef = useRef(0);
+  const openEffectIdRef = useRef<string | null>(null);
+  openEffectIdRef.current = openEffectId;
+  const playingRef = useRef(false);
+  playingRef.current = playing;
+  const examplePositionsRef = useRef<Readonly<Record<string, ReelPosition>>>(
+    {},
+  );
+  examplePositionsRef.current = examplePositions;
+  const removedExamplesRef = useRef<Map<string, ReelPosition>>(new Map());
+  const exampleLifecycleGenRef = useRef<number>(-1);
+  const prevClipIdsRef = useRef<Set<string>>(new Set());
+  const prevOpenEffectForPlayRef = useRef<string | null>(null);
 
   const revokeThumbUrls = useCallback(() => {
     for (const url of activeThumbUrlsRef.current.splice(0)) {
@@ -408,6 +430,112 @@ export function StudioProvider({
     };
   }, [loadPicture, revokeThumbUrls, thumbIdsKey]);
 
+  // Single lifecycle owner for per-clip example positions: goes and comes with the clip.
+  useEffect(() => {
+    if (!docState) return;
+    const currentIds = new Set(
+      (docState.motion?.clips ?? []).map((clip) => clip.id),
+    );
+    if (exampleLifecycleGenRef.current !== currentGeneration) {
+      exampleLifecycleGenRef.current = currentGeneration;
+      prevClipIdsRef.current = currentIds;
+      removedExamplesRef.current.clear();
+      const loaded: Record<string, ReelPosition> = {};
+      for (const id of currentIds) {
+        const stored = readStoredExamplePosition(
+          docState.title,
+          id,
+          docState.scene.grid,
+        );
+        if (stored) loaded[id] = stored;
+      }
+      setExamplePositions(loaded);
+      return;
+    }
+    const prevIds = prevClipIdsRef.current;
+    const removedIds = new Set<string>();
+    const restoredEntries: Array<[string, ReelPosition]> = [];
+    for (const id of prevIds) {
+      if (!currentIds.has(id)) {
+        const pos =
+          examplePositionsRef.current[id] ??
+          readStoredExamplePosition(docState.title, id, docState.scene.grid);
+        if (pos) {
+          removedExamplesRef.current.set(id, pos);
+        }
+        removeExamplePosition(docState.title, id);
+        if (id in examplePositionsRef.current) {
+          removedIds.add(id);
+        }
+      }
+    }
+    for (const id of currentIds) {
+      if (!prevIds.has(id)) {
+        const restored = removedExamplesRef.current.get(id);
+        if (restored) {
+          removedExamplesRef.current.delete(id);
+          saveExamplePosition(docState.title, id, restored);
+          restoredEntries.push([id, restored]);
+        }
+      }
+    }
+    prevClipIdsRef.current = currentIds;
+    if (removedIds.size > 0 || restoredEntries.length > 0) {
+      const nextEntries = Object.entries(examplePositionsRef.current).filter(
+        ([k]) => !removedIds.has(k),
+      );
+      for (const entry of restoredEntries) {
+        nextEntries.push(entry);
+      }
+      setExamplePositions(Object.fromEntries(nextEntries));
+    }
+  }, [currentGeneration, docState]);
+
+  // Single place syncing what plays from what is open and playable.
+  useEffect(() => {
+    const prevOpen = prevOpenEffectForPlayRef.current;
+    prevOpenEffectForPlayRef.current = openEffectId;
+    const live = liveRef.current;
+    if (!live || !docState || !analysis) return;
+
+    if (openEffectId === null) {
+      if (prevOpen !== null) {
+        live.stopClip();
+        setActiveClipId(null);
+      }
+      return;
+    }
+
+    const pos =
+      examplePositionsRef.current[openEffectId] ??
+      loadExamplePosition(docState.title, openEffectId, docState.scene.grid);
+    live.setExamplePosition(pos);
+
+    const clipStatus = analysis
+      .itemByKey("scene")
+      ?.clips.find((c) => c.clip.id === openEffectId);
+    const canPlayOpen =
+      clipStatus !== undefined &&
+      clipStatus.playable &&
+      !clipStatus.stillInLayout &&
+      analysis.playableClipIds.has(openEffectId);
+
+    if (canPlayOpen) {
+      if (live.getActiveSoloClipId() !== openEffectId) {
+        const started = live.playClip(openEffectId, {
+          loop: true,
+          keepPaused: !playingRef.current,
+        });
+        if (started) {
+          setActiveClipId(openEffectId);
+        }
+      }
+    } else if (live.getActiveSoloClipId() === openEffectId) {
+      live.stopClip();
+      setActiveClipId(null);
+    }
+  }, [analysis, docState, examplePositions, liveVersion, openEffectId]);
+
   const select = useCallback(
     (next: SelectionTarget | null) => {
       setPickingMode(null);
@@ -439,13 +567,8 @@ export function StudioProvider({
       );
       setOpenEffectId(clipId);
       setActiveClipId(clipId);
+      playingRef.current = true;
       setPlaying(true);
-      const st = docRef.current?.read();
-      if (st) {
-        const pos = loadExamplePosition(st.title, clipId, st.scene.grid);
-        liveRef.current?.setExamplePosition(pos);
-      }
-      liveRef.current?.playClip(clipId, { loop: true });
       onSelectItem?.();
     },
     [onSelectItem],
@@ -470,7 +593,6 @@ export function StudioProvider({
         target instanceof HTMLElement &&
         ((target instanceof HTMLInputElement && target.type !== "range") ||
           target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
           target.isContentEditable)
       ) {
         return;
@@ -565,7 +687,12 @@ export function StudioProvider({
   const reportActiveClipChange = useCallback(
     (clipId: string | null) => {
       setActiveClipId(clipId);
-      if (clipId === null && analysis && !analysis.hasAnyPlayableIdle) {
+      if (
+        clipId === null &&
+        openEffectIdRef.current === null &&
+        analysis &&
+        !analysis.hasAnyPlayableIdle
+      ) {
         setPlaying(false);
       }
     },
@@ -578,7 +705,7 @@ export function StudioProvider({
       if (!doc) return { ok: false, message: "No scene is open." };
       return doc.checkCommand(command);
     },
-    [openEffectId],
+    [],
   );
 
   const runCommand = useCallback(
@@ -590,7 +717,7 @@ export function StudioProvider({
       if (!doc) return { ok: false, message: "No scene is open." };
       return doc.run(command, options);
     },
-    [openEffectId],
+    [],
   );
 
   const endGesture = useCallback(() => {
@@ -627,9 +754,7 @@ export function StudioProvider({
         suppressToastDismissRef.current = false;
       }
       if (result.ok && result.changed) {
-        const st = doc.read();
-        removeExamplePosition(st.title, clipId);
-        if (openEffectId === clipId) {
+        if (openEffectIdRef.current === clipId) {
           setOpenEffectId(null);
           setPickingMode(null);
         }
@@ -650,7 +775,7 @@ export function StudioProvider({
       }
       return result;
     },
-    [openEffectId],
+    [],
   );
 
   const sequencesUsingClip = useCallback(
@@ -658,7 +783,7 @@ export function StudioProvider({
       const doc = docRef.current;
       return doc ? doc.sequencesUsingClip(clipId) : [];
     },
-    [openEffectId],
+    [],
   );
 
   const scrollToDownload = useCallback(() => {
@@ -744,8 +869,17 @@ export function StudioProvider({
   const registerLivePicture = useCallback(
     (controller: LivePictureController | null) => {
       liveRef.current = controller;
+      if (controller !== null) {
+        setLiveVersion((v) => v + 1);
+      }
     },
-    [openEffectId],
+    [],
+  );
+
+  const pickPlaceAt = useCallback(
+    (sceneX: number, sceneY: number, mode: "place" | "example"): Place | null =>
+      liveRef.current?.pickPlaceAt(sceneX, sceneY, mode) ?? null,
+    [],
   );
 
   const reportLiveStatus = useCallback((next: LivePictureStatus) => {
@@ -884,6 +1018,7 @@ export function StudioProvider({
       thumbnailUrl,
       loadPicture,
       registerLivePicture,
+      pickPlaceAt,
       reportLiveStatus,
       reportParticleCount,
       subscribeParticleCount,
@@ -909,6 +1044,7 @@ export function StudioProvider({
     onSelectItem,
     openEffect,
     openEffectId,
+    pickPlaceAt,
     pickingMode,
     playOrToggleClip,
     playing,

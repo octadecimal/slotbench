@@ -1,18 +1,25 @@
 import {
-  applyEffectControl,
+  buildEffectFromBase,
+  changeEffectPlace,
+  changeEffectSprite,
   colorName,
+  createEffectBase,
   EFFECT_COLORS,
   effectUsesAppearsAt,
   formatHexColor,
   parseHexColor,
   readEffectControls,
-  type EffectControlChange,
+  type EffectBase,
+  type EffectControlValues,
 } from "@slotbench/animatica-document";
-import { resolvePlace, type LiveEffect, type ParticleRecipe, type Place } from "@slotbench/motion";
+import {
+  type LiveEffect,
+  type ParticleRecipe,
+  type Place,
+} from "@slotbench/motion";
 import { Button, IconButton } from "@slotbench/ui/button";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { StudioIcon } from "../../icons.tsx";
-import { sceneForDrawing } from "../../scene-model.ts";
 import { useStudio } from "../../studio-context.tsx";
 import { formatClipRowKb, formatSeconds } from "./format-sizes.ts";
 
@@ -55,6 +62,7 @@ function EffectSlider({
   step,
   unit,
   display,
+  stretchRange = true,
   disabledReason,
   onChange,
   onEndGesture,
@@ -67,6 +75,7 @@ function EffectSlider({
   readonly step: number;
   readonly unit: string;
   readonly display?: string;
+  readonly stretchRange?: boolean;
   readonly disabledReason?: string | undefined;
   readonly onChange: (next: number) => void;
   readonly onEndGesture: () => void;
@@ -75,9 +84,16 @@ function EffectSlider({
     min: Math.min(min, value),
     max: Math.max(max, value),
   });
-  const effectiveMin = Math.min(min, seenRange.min, value);
-  const effectiveMax = Math.max(max, seenRange.max, value);
-  if (effectiveMin < seenRange.min || effectiveMax > seenRange.max) {
+  const effectiveMin = stretchRange
+    ? Math.min(min, seenRange.min, value)
+    : Math.min(min, value);
+  const effectiveMax = stretchRange
+    ? Math.max(max, seenRange.max, value)
+    : Math.max(max, value);
+  if (
+    stretchRange &&
+    (effectiveMin < seenRange.min || effectiveMax > seenRange.max)
+  ) {
     setSeenRange({ min: effectiveMin, max: effectiveMax });
   }
   const out = `${display ?? value.toString()}${unit}`;
@@ -104,7 +120,11 @@ function EffectSlider({
               e.key === "ArrowLeft" ||
               e.key === "ArrowRight" ||
               e.key === "ArrowUp" ||
-              e.key === "ArrowDown"
+              e.key === "ArrowDown" ||
+              e.key === "Home" ||
+              e.key === "End" ||
+              e.key === "PageUp" ||
+              e.key === "PageDown"
             ) {
               onEndGesture();
             }
@@ -170,12 +190,32 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
   const particleCountRef = useRef<HTMLElement | null>(null);
   const rememberedLengthRef = useRef<number>(clip.length ?? 3000);
   const [rememberedClipId, setRememberedClipId] = useState(clip.id);
+  const baseSessionRef = useRef<{
+    clipId: string;
+    base: EffectBase;
+    values: EffectControlValues;
+    lastEmittedJson: string;
+  } | null>(null);
 
   if (rememberedClipId !== clip.id) {
     setRememberedClipId(clip.id);
     rememberedLengthRef.current = clip.length ?? 3000;
   } else if (clip.length !== null) {
     rememberedLengthRef.current = clip.length;
+  }
+
+  const clipJson = useMemo(() => JSON.stringify(clip), [clip]);
+  if (
+    baseSessionRef.current === null ||
+    baseSessionRef.current.clipId !== clip.id ||
+    baseSessionRef.current.lastEmittedJson !== clipJson
+  ) {
+    baseSessionRef.current = {
+      clipId: clip.id,
+      base: createEffectBase(clip),
+      values: {},
+      lastEmittedJson: clipJson,
+    };
   }
 
   useEffect(() => {
@@ -198,7 +238,6 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
   const {
     docState,
     analysis,
-    layout,
     closeEffect,
     pickingMode,
     setPickingMode,
@@ -211,27 +250,26 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
 
   const { scene, motion, sizes } = docState;
   const examplePos = examplePositionFor(clip.id);
-  const drawableScene = sceneForDrawing(scene);
-  const resolvedPlace = resolvePlace(
-    drawableScene,
-    clip.place,
-    clip.place.kind === "game" ? examplePos : undefined,
-    layout,
-  );
   const placeHiddenInLayout =
-    clip.place.kind !== "game" && resolvedPlace.kind !== "placed";
+    clip.place.kind === "element" &&
+    !analysis.drawnElementIds.has(clip.place.id);
 
   const sizeEntry = sizes.clips.find((c) => c.clipId === clip.id);
   const sizeBadge =
     !sizeEntry || sizeEntry.bytes === "not-known"
       ? "not known"
       : formatClipRowKb(sizeEntry.bytes).text;
+  const recipeBadge = !sizeEntry
+    ? "not known"
+    : formatClipRowKb(sizeEntry.recipeBytes).text;
 
-  const applyChange = (
-    change: EffectControlChange,
-    gestureKey?: string,
-  ) => {
-    const nextClip = applyEffectControl(clip, change);
+  const applyValues = (patch: EffectControlValues, gestureKey?: string) => {
+    const session = baseSessionRef.current;
+    if (!session) return;
+    const nextValues: EffectControlValues = { ...session.values, ...patch };
+    const nextClip = buildEffectFromBase(session.base, nextValues);
+    session.values = nextValues;
+    session.lastEmittedJson = JSON.stringify(nextClip);
     runCommand(
       { kind: "change-clip", clipId: clip.id, clip: nextClip },
       gestureKey ? { gesture: `effect:${clip.id}:${gestureKey}` } : undefined,
@@ -240,10 +278,20 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
 
   const changePlace = (nextPlace: Place) => {
     setPickingMode(null);
+    const nextClip = changeEffectPlace(clip, nextPlace);
     runCommand({
       kind: "change-clip",
       clipId: clip.id,
-      clip: { ...clip, place: nextPlace },
+      clip: nextClip,
+    });
+  };
+
+  const changeSprite = (nextSprite: ParticleRecipe["sprite"]) => {
+    const nextClip = changeEffectSprite(clip, nextSprite);
+    runCommand({
+      kind: "change-clip",
+      clipId: clip.id,
+      clip: nextClip,
     });
   };
 
@@ -329,9 +377,9 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
     }
   }
 
-  const clipStatus = analysis.itemByKey("scene")?.clips.find(
-    (s) => s.clip.id === clip.id,
-  );
+  const clipStatus = analysis
+    .itemByKey("scene")
+    ?.clips.find((s) => s.clip.id === clip.id);
   const missingPictureProblem = clipStatus?.problems.find(
     (p) => p.code === "missing-picture",
   );
@@ -386,8 +434,8 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
           </span>
         </div>
         <p className="panel-sub">
-          The scene · Live effect. Many small pictures or light, worked out as it
-          plays.
+          The scene · Live effect. Many small pictures or light, worked out as
+          it plays.
         </p>
       </div>
 
@@ -533,12 +581,17 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 label="Amount"
                 value={controls.amount}
                 min={5}
-                max={controls.emissionKind === "stream" ? Math.max(5, controls.amountMax) : 60}
+                max={
+                  controls.emissionKind === "stream"
+                    ? Math.max(5, controls.amountMax)
+                    : 60
+                }
                 step={1}
                 unit={controls.emissionKind === "stream" ? " a sec." : ""}
+                stretchRange={false}
                 disabledReason={controls.disabled.amount}
                 onChange={(v) => {
-                  applyChange({ kind: "amount", value: v }, "amount");
+                  applyValues({ amount: v }, "amount");
                 }}
                 onEndGesture={endGesture}
               />
@@ -560,7 +613,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                   unit="%"
                   disabledReason={controls.disabled.speed}
                   onChange={(v) => {
-                    applyChange({ kind: "speed", value: v }, "speed");
+                    applyValues({ speedPct: v }, "speed");
                   }}
                   onEndGesture={endGesture}
                 />
@@ -576,7 +629,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 unit="%"
                 disabledReason={controls.disabled.width}
                 onChange={(v) => {
-                  applyChange({ kind: "width", value: v }, "width");
+                  applyValues({ widthPct: v }, "width");
                 }}
                 onEndGesture={endGesture}
               />
@@ -592,7 +645,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                   unit="%"
                   disabledReason={controls.disabled.spin}
                   onChange={(v) => {
-                    applyChange({ kind: "spin", value: v }, "spin");
+                    applyValues({ spinPct: v }, "spin");
                   }}
                   onEndGesture={endGesture}
                 />
@@ -608,7 +661,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 unit="%"
                 disabledReason={controls.disabled.size}
                 onChange={(v) => {
-                  applyChange({ kind: "size", value: v }, "size");
+                  applyValues({ sizePct: v }, "size");
                 }}
                 onEndGesture={endGesture}
               />
@@ -617,7 +670,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 <ColorRow
                   color={controls.color}
                   onSelect={(nextColor) => {
-                    applyChange({ kind: "color", color: nextColor });
+                    applyValues({ color: nextColor });
                   }}
                 />
               ) : null}
@@ -636,7 +689,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 unit="°"
                 disabledReason={controls.disabled.angle}
                 onChange={(v) => {
-                  applyChange({ kind: "angle", degrees: v }, "angle");
+                  applyValues({ angleDeg: v }, "angle");
                 }}
                 onEndGesture={endGesture}
               />
@@ -650,7 +703,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 unit="%"
                 disabledReason={controls.disabled.width}
                 onChange={(v) => {
-                  applyChange({ kind: "sheen-width", percent: v }, "sheen-width");
+                  applyValues({ sheenWidthPct: v }, "sheen-width");
                 }}
                 onEndGesture={endGesture}
               />
@@ -663,7 +716,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 step={5}
                 unit="%"
                 onChange={(v) => {
-                  applyChange({ kind: "strength", percent: v }, "strength");
+                  applyValues({ strengthPct: v }, "strength");
                 }}
                 onEndGesture={endGesture}
               />
@@ -678,14 +731,14 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 display={controls.everySec.toFixed(1)}
                 disabledReason={controls.disabled.every}
                 onChange={(v) => {
-                  applyChange({ kind: "every", seconds: v }, "every");
+                  applyValues({ everySec: v }, "every");
                 }}
                 onEndGesture={endGesture}
               />
               <ColorRow
                 color={controls.color}
                 onSelect={(nextColor) => {
-                  applyChange({ kind: "color", color: nextColor });
+                  applyValues({ color: nextColor });
                 }}
               />
             </>
@@ -703,7 +756,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 unit=" px"
                 disabledReason={controls.disabled.reach}
                 onChange={(v) => {
-                  applyChange({ kind: "reach", px: v }, "reach");
+                  applyValues({ reachPx: v }, "reach");
                 }}
                 onEndGesture={endGesture}
               />
@@ -716,14 +769,14 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 step={5}
                 unit="%"
                 onChange={(v) => {
-                  applyChange({ kind: "strength", percent: v }, "strength");
+                  applyValues({ strengthPct: v }, "strength");
                 }}
                 onEndGesture={endGesture}
               />
               <ColorRow
                 color={controls.color}
                 onSelect={(nextColor) => {
-                  applyChange({ kind: "color", color: nextColor });
+                  applyValues({ color: nextColor });
                 }}
               />
             </>
@@ -746,11 +799,15 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 disabled={controls.disabled.keepsGoing !== undefined}
                 title={controls.disabled.keepsGoing}
                 onClick={() => {
-                  applyChange({
-                    kind: "keeps-going",
-                    value: !controls.keepsGoing,
-                    restoreLengthMs: rememberedLengthRef.current,
-                  });
+                  const nextKeepsGoing = !controls.keepsGoing;
+                  applyValues(
+                    nextKeepsGoing
+                      ? { keepsGoing: true }
+                      : {
+                          keepsGoing: false,
+                          lastsMs: rememberedLengthRef.current,
+                        },
+                  );
                 }}
               />
             </div>
@@ -764,18 +821,25 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
               id="fx-lasts"
               label="Lasts"
               value={controls.lastsSec}
-              min={controls.kind === "particles" && controls.emissionKind === "burst" ? 0.4 : 1}
-              max={8}
-              step={controls.kind === "particles" && !controls.rising && controls.emissionKind === "stream" ? 0.2 : 0.1}
+              min={controls.minLastsSec}
+              max={Math.max(8, controls.minLastsSec)}
+              step={
+                controls.kind === "particles" &&
+                !controls.rising &&
+                controls.emissionKind === "stream"
+                  ? 0.2
+                  : 0.1
+              }
               unit=" s"
               display={
                 clip.length !== null
                   ? formatSeconds(clip.length).replace(" s", "")
                   : controls.lastsSec.toFixed(1)
               }
+              stretchRange={false}
               disabledReason={controls.disabled.lasts}
               onChange={(v) => {
-                applyChange({ kind: "lasts", seconds: v }, "lasts");
+                applyValues({ lastsMs: Math.round(v * 1000) }, "lasts");
               }}
               onEndGesture={endGesture}
             />
@@ -790,7 +854,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
 
           {!showPictureSection ? (
             <p className="note fx-size-note" style={{ marginTop: "6px" }}>
-              <b className="fx-size-lead">Adds {sizeBadge}.</b>{" "}
+              <b className="fx-size-lead">Adds {recipeBadge}.</b>{" "}
               {controls.kind === "glow"
                 ? "The glow is drawn live, so there are no pictures to send."
                 : controls.kind === "sheen"
@@ -817,10 +881,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                     type="button"
                     aria-pressed={active}
                     onClick={() => {
-                      applyChange({
-                        kind: "sprite",
-                        sprite: { kind: "shape", shape },
-                      });
+                      changeSprite({ kind: "shape", shape });
                     }}
                   >
                     {shape}
@@ -833,7 +894,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                   type="button"
                   aria-pressed={pic.active}
                   onClick={() => {
-                    applyChange({ kind: "sprite", sprite: pic.sprite });
+                    changeSprite(pic.sprite);
                   }}
                 >
                   {pic.label}
@@ -844,20 +905,20 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
             <ColorRow
               color={controls.kind === "particles" ? controls.color : 0xffc53a}
               onSelect={(nextColor) => {
-                applyChange({ kind: "color", color: nextColor });
+                applyValues({ color: nextColor });
               }}
             />
             <p className="note fx-size-note" style={{ marginTop: "6px" }}>
               {clip.recipe.sprite.kind === "shape" ? (
                 <>
-                  <b className="fx-size-lead">Adds {sizeBadge}.</b>{" "}
+                  <b className="fx-size-lead">Adds {recipeBadge}.</b>{" "}
                   {clip.recipe.sprite.shape === "coin"
                     ? "The coins are drawn live, so there are no pictures to send."
                     : "Circles and stars are drawn live, so there are no pictures to send."}
                 </>
               ) : (
                 <>
-                  <b className="fx-size-lead">The recipe adds {sizeBadge}.</b>{" "}
+                  <b className="fx-size-lead">The recipe adds {recipeBadge}.</b>{" "}
                   {sizeEntry?.sharesPicture
                     ? "The pictures are sent once, however many pieces fall."
                     : "Sent once."}

@@ -96,8 +96,17 @@ export interface LivePictureController {
   setLayout(layout: LayoutName): void;
   setSoloTarget(target: SoloTarget): void;
   setExamplePosition(position: ReelPosition | undefined): void;
-  playClip(clipId: string, options?: { readonly loop?: boolean }): boolean;
+  playClip(
+    clipId: string,
+    options?: { readonly loop?: boolean; readonly keepPaused?: boolean },
+  ): boolean;
   stopClip(): void;
+  getActiveSoloClipId(): string | null;
+  pickPlaceAt(
+    sceneX: number,
+    sceneY: number,
+    mode: "place" | "example",
+  ): Place | null;
   update(
     motion: MotionDocument | undefined,
     playableClipIds: ReadonlySet<string>,
@@ -133,10 +142,55 @@ interface IdleScheduleEntry {
 interface ActiveSoloClip {
   clip: Clip;
   readonly targetKey: string;
-  readonly startAt: number;
+  startAt: number;
   endAt: number;
   readonly loop: boolean;
   readonly activeIds: number[];
+}
+
+interface AlphaMap {
+  readonly width: number;
+  readonly height: number;
+  readonly alpha: Uint8Array;
+}
+
+interface PickSpriteEntry {
+  readonly kind: "element" | "reel";
+  readonly place: Place;
+  readonly imageId: string;
+  readonly stored: boolean;
+  readonly opacity: number;
+  readonly size: { readonly width: number; readonly height: number };
+  readonly transform: SceneSprite["transform"];
+  readonly clip?: SceneClip | undefined;
+}
+
+const SOLO_LOOP_PAUSE_MS = 500;
+const PICK_ALPHA_THRESHOLD = 16;
+
+const PICKABLE_ELEMENT_KINDS = new Set([
+  "background",
+  "foreground",
+  "frame",
+  "panel",
+  "overlay",
+  "prop",
+]);
+
+function inverseTransformPoint(
+  transform: SceneSprite["transform"],
+  x: number,
+  y: number,
+): { readonly u: number; readonly v: number } | undefined {
+  const { a, b, c, d, tx, ty } = transform;
+  const det = a * d - b * c;
+  if (Math.abs(det) < 1e-9) return undefined;
+  const dx = x - tx;
+  const dy = y - ty;
+  return {
+    u: (d * dx - c * dy) / det,
+    v: (-b * dx + a * dy) / det,
+  };
 }
 
 interface Box {
@@ -365,10 +419,66 @@ export async function createLivePicture(
   // Track owned GPU/bitmap resources so destroy() releases every single one.
   const textures = new Map<string, Texture>();
   const bitmaps: ImageBitmap[] = [];
+  const bitmapByImageId = new Map<string, ImageBitmap>();
+  const alphaCache = new Map<string, AlphaMap>();
+  const maskAlphaCache = new Map<string, AlphaMap>();
   const rawBytesCache = new Map<string, Uint8Array>();
   const rawRgbaCache = new Map<string, Uint8Array>();
   const maskTextures = new Map<string, Texture>();
   const generatedTextures = new Map<string, Texture>();
+  let pickCanvas: HTMLCanvasElement | undefined;
+
+  const extractAlphaFromRgba = (
+    width: number,
+    height: number,
+    rgba: Uint8Array,
+  ): AlphaMap => {
+    const alpha = new Uint8Array(width * height);
+    for (let i = 0; i < alpha.length; i += 1) {
+      alpha[i] = rgba[i * 4 + 3] ?? 0;
+    }
+    return { width, height, alpha };
+  };
+
+  const alphaForImage = (
+    imageId: string,
+    stored: boolean,
+  ): AlphaMap | undefined => {
+    const key = stored ? imageId : `:provisional:${imageId}`;
+    const cached = alphaCache.get(key);
+    if (cached) return cached;
+    if (!stored) {
+      try {
+        const { width, height, rgba } = symbolImage(imageId);
+        const map = extractAlphaFromRgba(width, height, rgba);
+        alphaCache.set(key, map);
+        return map;
+      } catch {
+        return undefined;
+      }
+    }
+    const bmp = bitmapByImageId.get(imageId);
+    if (!bmp) return undefined;
+    try {
+      if (!pickCanvas) pickCanvas = document.createElement("canvas");
+      pickCanvas.width = bmp.width;
+      pickCanvas.height = bmp.height;
+      const ctx = pickCanvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return undefined;
+      ctx.clearRect(0, 0, bmp.width, bmp.height);
+      ctx.drawImage(bmp, 0, 0);
+      const { data } = ctx.getImageData(0, 0, bmp.width, bmp.height);
+      const alpha = new Uint8Array(bmp.width * bmp.height);
+      for (let i = 0; i < alpha.length; i += 1) {
+        alpha[i] = data[i * 4 + 3] ?? 0;
+      }
+      const map: AlphaMap = { width: bmp.width, height: bmp.height, alpha };
+      alphaCache.set(key, map);
+      return map;
+    } catch {
+      return undefined;
+    }
+  };
 
   const releaseAllTextures = () => {
     for (const tex of textures.values()) tex.destroy(true);
@@ -378,8 +488,12 @@ export async function createLivePicture(
     for (const tex of generatedTextures.values()) tex.destroy(true);
     generatedTextures.clear();
     for (const bmp of bitmaps.splice(0)) bmp.close();
+    bitmapByImageId.clear();
+    alphaCache.clear();
+    maskAlphaCache.clear();
     rawBytesCache.clear();
     rawRgbaCache.clear();
+    pickCanvas = undefined;
   };
 
   // Load every referenced picture once; one bad picture costs only itself and is recorded.
@@ -403,6 +517,7 @@ export async function createLivePicture(
             expectedVariantSize.get(id),
           );
           textures.set(id, texture);
+          bitmapByImageId.set(id, bitmap);
           bitmaps.push(bitmap);
         } catch {
           recordPictureError(id);
@@ -428,6 +543,16 @@ export async function createLivePicture(
           };
           const maskTex = await buildMaskTexture(clip, maskBytes);
           maskTextures.set(maskId, maskTex);
+          const decodedMask = await decodeRawRgba(maskBytes);
+          const cov = coveragePicture(
+            { ...clip, transform: IDENTITY_MATRIX },
+            clip.size,
+            new Map([[maskId, decodedMask.rgba]]),
+          );
+          maskAlphaCache.set(
+            maskId,
+            extractAlphaFromRgba(clip.size.width, clip.size.height, cov),
+          );
         } catch {
           recordPictureError(maskId);
         }
@@ -569,6 +694,12 @@ export async function createLivePicture(
   let idleSchedule: IdleScheduleEntry[] = [];
   let drawnCells: readonly { column: number; row: number; symbol: string }[] =
     [];
+  let pickEntries: PickSpriteEntry[] = [];
+  let pickReelCells: readonly {
+    readonly column: number;
+    readonly row: number;
+    readonly box: Box;
+  }[] = [];
   let clockMs = 0;
   let lastFrameAt: number | undefined;
   let rafId: number | undefined;
@@ -638,6 +769,13 @@ export async function createLivePicture(
     reelsBandInfo = undefined;
     elementBounds = new Map<string, Box>();
     symbolPrimaryBounds = new Map<string, Box>();
+    const pickBackToFront: PickSpriteEntry[] = [];
+    const nextPickReelCells: {
+      readonly column: number;
+      readonly row: number;
+      readonly box: Box;
+    }[] = [];
+    const layoutSize = activeLayoutSize(scene, layout);
     const drawnWrappers: { order: number; container: Container }[] = [];
     const recordDrawn = (elId: string, container: Container) => {
       drawnElementIds.add(elId);
@@ -805,6 +943,25 @@ export async function createLivePicture(
                 symbolPrimaryBounds.set(matchedCell.symbol, cellBox);
               }
               artworkByKey.set(`reel:${key}`, cellRest);
+              nextPickReelCells.push({
+                column: matchedCell.column,
+                row: matchedCell.row,
+                box: cellBox,
+              });
+              pickBackToFront.push({
+                kind: "reel",
+                place: {
+                  kind: "reel",
+                  column: matchedCell.column,
+                  row: matchedCell.row,
+                },
+                imageId: item.imageId,
+                stored: Boolean(item.stored),
+                opacity: item.opacity,
+                size: item.size,
+                transform: item.transform,
+                clip: item.clip,
+              });
             }
           } else {
             maskedBand.addChild(display);
@@ -873,6 +1030,16 @@ export async function createLivePicture(
                 computeSpriteBox(sprite.size, sprite.transform),
               ),
             );
+            pickBackToFront.push({
+              kind: "element",
+              place: { kind: "element", id: propId },
+              imageId: sprite.imageId,
+              stored: true,
+              opacity: sprite.opacity,
+              size: sprite.size,
+              transform: sprite.transform,
+              clip: sprite.clip,
+            });
           }
         }
         index += 1;
@@ -906,13 +1073,28 @@ export async function createLivePicture(
           },
         ],
       });
-      elementBounds.set(
-        elId,
-        unionBox(
-          elementBounds.get(elId),
-          computeSpriteBox(sprite.size, sprite.transform),
-        ),
-      );
+      const spriteBounds = computeSpriteBox(sprite.size, sprite.transform);
+      elementBounds.set(elId, unionBox(elementBounds.get(elId), spriteBounds));
+      if (rawEl && PICKABLE_ELEMENT_KINDS.has(rawEl.kind)) {
+        const coversWholeScene =
+          rawEl.kind === "background" &&
+          spriteBounds.x <= 1 &&
+          spriteBounds.y <= 1 &&
+          spriteBounds.x + spriteBounds.width >= layoutSize.width - 1 &&
+          spriteBounds.y + spriteBounds.height >= layoutSize.height - 1;
+        pickBackToFront.push({
+          kind: "element",
+          place: coversWholeScene
+            ? { kind: "screen" }
+            : { kind: "element", id: elId },
+          imageId: sprite.imageId,
+          stored: true,
+          opacity: sprite.opacity,
+          size: sprite.size,
+          transform: sprite.transform,
+          clip: sprite.clip,
+        });
+      }
       registerFront(elId, front);
       artworkByKey.set(`element:${elId}`, rest);
       index += 1;
@@ -942,6 +1124,8 @@ export async function createLivePicture(
       frontByElement.set(el.id, groupFront);
     }
 
+    pickEntries = pickBackToFront.reverse();
+    pickReelCells = nextPickReelCells;
     sceneRoot.addChild(screenFront);
     applySoloVisibility();
     applyScale();
@@ -1274,6 +1458,101 @@ export async function createLivePicture(
     if (notify) onActiveClipChange?.(null);
   }
 
+  function isInsideClip(
+    clip: SceneClip,
+    sceneX: number,
+    sceneY: number,
+  ): boolean {
+    const local = inverseTransformPoint(clip.transform, sceneX, sceneY);
+    if (!local) return false;
+    if (
+      local.u < 0 ||
+      local.v < 0 ||
+      local.u >= clip.size.width ||
+      local.v >= clip.size.height
+    ) {
+      return false;
+    }
+    if (clip.imageId) {
+      const mask = maskAlphaCache.get(clip.imageId);
+      if (mask) {
+        const mx = Math.min(
+          mask.width - 1,
+          Math.max(0, Math.floor((local.u / clip.size.width) * mask.width)),
+        );
+        const my = Math.min(
+          mask.height - 1,
+          Math.max(0, Math.floor((local.v / clip.size.height) * mask.height)),
+        );
+        if ((mask.alpha[my * mask.width + mx] ?? 0) < PICK_ALPHA_THRESHOLD) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  function pickPlaceAt(
+    sceneX: number,
+    sceneY: number,
+    mode: "place" | "example",
+  ): Place | null {
+    const layoutSize = activeLayoutSize(scene, currentLayout);
+    if (
+      sceneX < 0 ||
+      sceneY < 0 ||
+      sceneX > layoutSize.width ||
+      sceneY > layoutSize.height
+    ) {
+      return null;
+    }
+    for (const entry of pickEntries) {
+      if (mode === "example" && entry.kind !== "reel") continue;
+      if (entry.clip && !isInsideClip(entry.clip, sceneX, sceneY)) continue;
+      const local = inverseTransformPoint(entry.transform, sceneX, sceneY);
+      if (!local) continue;
+      if (
+        local.u < 0 ||
+        local.v < 0 ||
+        local.u >= entry.size.width ||
+        local.v >= entry.size.height
+      ) {
+        continue;
+      }
+      const alphaMap = alphaForImage(entry.imageId, entry.stored);
+      if (!alphaMap) continue;
+      const px = Math.min(
+        alphaMap.width - 1,
+        Math.max(0, Math.floor((local.u / entry.size.width) * alphaMap.width)),
+      );
+      const py = Math.min(
+        alphaMap.height - 1,
+        Math.max(
+          0,
+          Math.floor((local.v / entry.size.height) * alphaMap.height),
+        ),
+      );
+      const a = alphaMap.alpha[py * alphaMap.width + px] ?? 0;
+      if (a * entry.opacity >= PICK_ALPHA_THRESHOLD) {
+        return entry.place;
+      }
+    }
+    if (mode === "example") {
+      for (const cell of pickReelCells) {
+        if (
+          sceneX >= cell.box.x &&
+          sceneX <= cell.box.x + cell.box.width &&
+          sceneY >= cell.box.y &&
+          sceneY <= cell.box.y + cell.box.height
+        ) {
+          return { kind: "reel", column: cell.column, row: cell.row };
+        }
+      }
+      return null;
+    }
+    return { kind: "screen" };
+  }
+
   function startSoloClipOnPlayer(
     clip: Clip,
     startAt: number = clockMs,
@@ -1284,8 +1563,20 @@ export async function createLivePicture(
     if (isClipCertainlyStill(currentMotion, clip)) return false;
     const duration = clipEnd(clip);
     if (duration <= 0) return false;
-    const endAt = Number.isFinite(duration) ? startAt + duration : Infinity;
-    if (Number.isFinite(endAt) && clockMs >= endAt) return false;
+    let effectiveStartAt = startAt;
+    if (loop && Number.isFinite(duration)) {
+      const cycle = duration + SOLO_LOOP_PAUSE_MS;
+      if (clockMs >= effectiveStartAt + cycle) {
+        effectiveStartAt +=
+          Math.floor((clockMs - effectiveStartAt) / cycle) * cycle;
+      } else if (clockMs < effectiveStartAt) {
+        effectiveStartAt = Math.floor(clockMs / cycle) * cycle;
+      }
+    }
+    const endAt = Number.isFinite(duration)
+      ? effectiveStartAt + duration
+      : Infinity;
+    if (!loop && Number.isFinite(endAt) && clockMs >= endAt) return false;
 
     clearActiveSoloClip(false);
     const tKey =
@@ -1307,12 +1598,14 @@ export async function createLivePicture(
     };
     if (clip.kind === "movement") {
       if (clip.target.kind === "element") {
-        const id = player.play(clip.name, startAt, { target: clip.target });
+        const id = player.play(clip.name, effectiveStartAt, {
+          target: clip.target,
+        });
         if (id !== undefined) activeIds.push(id);
       } else {
         for (const cell of drawnCells) {
           if (cell.symbol !== clip.target.id) continue;
-          const id = player.play(clip.name, startAt, {
+          const id = player.play(clip.name, effectiveStartAt, {
             target: clip.target,
             position: { column: cell.column, row: cell.row },
           });
@@ -1320,7 +1613,9 @@ export async function createLivePicture(
         }
       }
     } else {
-      const id = player.play(clip.name, startAt, { position: middleOfReels });
+      const id = player.play(clip.name, effectiveStartAt, {
+        position: middleOfReels,
+      });
       if (id !== undefined) activeIds.push(id);
     }
 
@@ -1328,7 +1623,7 @@ export async function createLivePicture(
     activeSoloClip = {
       clip,
       targetKey: tKey,
-      startAt,
+      startAt: effectiveStartAt,
       endAt,
       loop,
       activeIds,
@@ -1418,8 +1713,12 @@ export async function createLivePicture(
     const t0 = recordDuration ? performance.now() : 0;
     if (activeSoloClip && Number.isFinite(activeSoloClip.endAt)) {
       if (activeSoloClip.loop) {
-        if (clockMs >= activeSoloClip.endAt + 500) {
-          startSoloClipOnPlayer(activeSoloClip.clip, clockMs, true);
+        if (
+          clockMs >= activeSoloClip.endAt + SOLO_LOOP_PAUSE_MS ||
+          clockMs < activeSoloClip.startAt
+        ) {
+          const nextStart = clockMs < activeSoloClip.startAt ? 0 : clockMs;
+          startSoloClipOnPlayer(activeSoloClip.clip, nextStart, true);
         }
       } else if (clockMs >= activeSoloClip.endAt) {
         clearActiveSoloClip(true);
@@ -1621,7 +1920,7 @@ export async function createLivePicture(
       const nextMotionScene = buildSceneGraph(currentLayout);
       mountPlayer(nextMotionScene);
       syncRendererSize();
-      requestDraw();
+      renderNow(false);
       emitStatus();
       if (shouldRun()) scheduleNext();
       else stopLoop();
@@ -1675,10 +1974,12 @@ export async function createLivePicture(
       if (!startSoloClipOnPlayer(clip, clockMs, playOptions?.loop ?? false)) {
         return false;
       }
-      playing = true;
+      if (!playOptions?.keepPaused) {
+        playing = true;
+      }
       requestDraw();
       emitStatus();
-      scheduleNext();
+      if (shouldRun()) scheduleNext();
       return true;
     },
 
@@ -1691,54 +1992,81 @@ export async function createLivePicture(
       if (!shouldRun()) stopLoop();
     },
 
+    getActiveSoloClipId() {
+      return activeSoloClip?.clip.id ?? null;
+    },
+
+    pickPlaceAt,
+
     update(nextMotion, nextPlayableClipIds, nextPlayableIdleIds) {
       if (destroyed) return;
       currentMotion = nextMotion;
       currentPlayableClipIds = new Set(nextPlayableClipIds);
       currentPlayableIdleIds = new Set(nextPlayableIdleIds);
-      if (player && nextMotion && currentPlayableClipIds.size > 0) {
-        const safeMotion = sanitizeMotionForPlayer(
-          nextMotion,
-          currentPlayableClipIds,
-        );
-        for (const entry of idleSchedule) {
-          if (entry.activeId !== undefined) {
-            player.stop(entry.activeId);
-            entry.activeId = undefined;
-          }
-        }
-        player.update(safeMotion);
-        if (activeSoloClip) {
-          const updated = safeMotion.clips.find(
-            (c) => c.id === activeSoloClip?.clip.id,
+      const applyUpdate = () => {
+        if (destroyed) return;
+        if (player && currentMotion && currentPlayableClipIds.size > 0) {
+          const safeMotion = sanitizeMotionForPlayer(
+            currentMotion,
+            currentPlayableClipIds,
           );
-          if (!updated || isClipCertainlyStill(safeMotion, updated)) {
-            clearActiveSoloClip(true);
-          } else {
-            activeSoloClip.clip = updated;
-            const dur = clipEnd(updated);
-            activeSoloClip.endAt = Number.isFinite(dur)
-              ? activeSoloClip.startAt + dur
-              : Infinity;
+          for (const entry of idleSchedule) {
+            if (entry.activeId !== undefined) {
+              player.stop(entry.activeId);
+              entry.activeId = undefined;
+            }
+          }
+          player.update(safeMotion);
+          if (activeSoloClip) {
+            const updated = safeMotion.clips.find(
+              (c) => c.id === activeSoloClip?.clip.id,
+            );
+            if (!updated || isClipCertainlyStill(safeMotion, updated)) {
+              clearActiveSoloClip(true);
+            } else {
+              activeSoloClip.clip = updated;
+              const dur = clipEnd(updated);
+              activeSoloClip.endAt = Number.isFinite(dur)
+                ? activeSoloClip.startAt + dur
+                : Infinity;
+            }
+          }
+          idleSchedule = buildIdleSchedule(safeMotion, currentPlayableIdleIds);
+          syncIdlesAt(clockMs);
+        } else if (currentMotion && currentPlayableClipIds.size > 0) {
+          const nextMotionScene = buildSceneGraph(currentLayout);
+          mountPlayer(nextMotionScene);
+        } else {
+          clearActiveSoloClip(true);
+          if (player) {
+            player.destroy();
+            player = undefined;
+            idleSchedule = [];
           }
         }
-        idleSchedule = buildIdleSchedule(safeMotion, currentPlayableIdleIds);
-        syncIdlesAt(clockMs);
-      } else if (nextMotion && currentPlayableClipIds.size > 0) {
-        const nextMotionScene = buildSceneGraph(currentLayout);
-        mountPlayer(nextMotionScene);
-      } else {
-        clearActiveSoloClip(true);
-        if (player) {
-          player.destroy();
-          player = undefined;
-          idleSchedule = [];
+        requestDraw();
+        emitStatus();
+        if (shouldRun()) scheduleNext();
+        else stopLoop();
+      };
+
+      // If newly playable clips reference pictures not decoded yet (e.g. after repair), load them.
+      if (nextMotion) {
+        const needed = collectRequiredPictureIds(scene, nextMotion);
+        let hasUnloaded = false;
+        for (const id of needed) {
+          if (!textures.has(id) && id !== scene.grid.maskId) {
+            pictureErrors.delete(id);
+            hasUnloaded = true;
+          }
+        }
+        if (hasUnloaded) {
+          void ensurePicturesLoaded(nextMotion).then(() => {
+            applyUpdate();
+          });
         }
       }
-      requestDraw();
-      emitStatus();
-      if (shouldRun()) scheduleNext();
-      else stopLoop();
+      applyUpdate();
     },
 
     seek(timeMs) {

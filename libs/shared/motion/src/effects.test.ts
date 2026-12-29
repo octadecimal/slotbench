@@ -505,171 +505,177 @@ describe("frames", () => {
     const origFrom = Texture.from;
     vi.spyOn(Texture, "from").mockImplementation(() => Texture.EMPTY);
     try {
-    const art = new Container();
-    const front = new Container();
-    const demoScene = {
-      projectId: "t",
-      sceneId: "t",
-      state: "built" as const,
-      schemaVersion: 1 as const,
-      revisionId: "1",
-      layouts: {
-        landscape: {
-          size: { width: 800, height: 600 },
-          safeArea: { x: 0, y: 0, width: 800, height: 600 },
-          placements: {
-            bg: {
-              position: { x: 0, y: 0 },
-              scaleX: 1,
-              scaleY: 1,
-              rotation: 0,
-              visible: true,
-              opacity: 1,
-            },
-            reels: {
-              position: { x: 100, y: 100 },
-              scaleX: 1,
-              scaleY: 1,
-              rotation: 0,
-              visible: true,
-              opacity: 1,
+      const art = new Container();
+      const front = new Container();
+      const demoScene = {
+        projectId: "t",
+        sceneId: "t",
+        state: "built" as const,
+        schemaVersion: 1 as const,
+        revisionId: "1",
+        layouts: {
+          landscape: {
+            size: { width: 800, height: 600 },
+            safeArea: { x: 0, y: 0, width: 800, height: 600 },
+            placements: {
+              bg: {
+                position: { x: 0, y: 0 },
+                scaleX: 1,
+                scaleY: 1,
+                rotation: 0,
+                visible: true,
+                opacity: 1,
+              },
+              reels: {
+                position: { x: 100, y: 100 },
+                scaleX: 1,
+                scaleY: 1,
+                rotation: 0,
+                visible: true,
+                opacity: 1,
+              },
             },
           },
         },
-      },
-      grid: {
-        columns: 1,
-        rows: 1,
-        opening: { x: 100, y: 100, width: 100, height: 100 },
-        symbols: ["s"],
-      },
-      variants: [
-        {
-          id: "v",
-          assetId: "v",
-          sourceId: "v",
-          crop: {
-            source: { width: 64, height: 64 },
-            region: { x: 0, y: 0, width: 64, height: 64 },
-            output: { width: 64, height: 64 },
-          },
-          pivot: { x: 32, y: 32 },
+        grid: {
+          columns: 1,
+          rows: 1,
+          opening: { x: 100, y: 100, width: 100, height: 100 },
+          symbols: ["s"],
         },
-      ],
-      symbols: [{ id: "s", name: "S", assetId: "v", variantId: "v" }],
-      hierarchy: {
-        roots: ["bg", "reels"],
-        elements: [
+        variants: [
           {
-            id: "bg",
-            kind: "background" as const,
-            name: "BG",
+            id: "v",
             assetId: "v",
-            variantId: "v",
+            sourceId: "v",
+            crop: {
+              source: { width: 64, height: 64 },
+              region: { x: 0, y: 0, width: 64, height: 64 },
+              output: { width: 64, height: 64 },
+            },
+            pivot: { x: 32, y: 32 },
           },
-          { id: "reels", kind: "reels" as const, name: "Reels" },
         ],
-      },
-    };
+        symbols: [{ id: "s", name: "S", assetId: "v", variantId: "v" }],
+        hierarchy: {
+          roots: ["bg", "reels"],
+          elements: [
+            {
+              id: "bg",
+              kind: "background" as const,
+              name: "BG",
+              assetId: "v",
+              variantId: "v",
+            },
+            { id: "reels", kind: "reels" as const, name: "Reels" },
+          ],
+        },
+      };
 
-    const coinEffect: LiveEffect = {
-      ...coins,
-      id: "fx-coin",
-      name: "fx-coin",
-      recipe: {
-        ...recipe,
-        sprite: { kind: "shape", shape: "coin" },
-      },
-    };
-    const sparkleEffect: LiveEffect = {
-      ...coins,
-      id: "fx-sparkle",
-      name: "fx-sparkle",
-      recipe: {
-        ...recipe,
-        emission: { kind: "burst", count: 10 },
-        sprite: { kind: "shape", shape: "star" },
-      },
-    };
-    const emberEffect: LiveEffect = {
-      ...embers,
-      id: "fx-ember",
-      name: "fx-ember",
-      recipe: {
-        ...recipe,
-        sprite: { kind: "shape", shape: "circle" },
-      },
-    };
-    const glowEffect: LiveEffect = {
-      kind: "effect",
-      id: "fx-glow",
-      name: "fx-glow",
-      place: { kind: "element", id: "bg" },
-      length: 1000,
-      recipe: { kind: "glow", color: 0xffc53a, opacity: 0.6, radius: 40 },
-    };
-    const sheenEffect: LiveEffect = {
-      kind: "effect",
-      id: "fx-sheen",
-      name: "fx-sheen",
-      place: { kind: "element", id: "bg" },
-      length: 1000,
-      recipe: {
-        kind: "sheen",
-        angle: 0.35,
-        width: 0.15,
-        color: 0xfff4e6,
-        opacity: 0.6,
-        period: 1000,
-      },
-    };
+      const coinEffect: LiveEffect = {
+        ...coins,
+        id: "fx-coin",
+        name: "fx-coin",
+        recipe: {
+          ...recipe,
+          sprite: { kind: "shape", shape: "coin" },
+        },
+      };
+      const sparkleEffect: LiveEffect = {
+        ...coins,
+        id: "fx-sparkle",
+        name: "fx-sparkle",
+        recipe: {
+          ...recipe,
+          emission: { kind: "burst", count: 10 },
+          sprite: { kind: "shape", shape: "star" },
+        },
+      };
+      const emberEffect: LiveEffect = {
+        ...embers,
+        id: "fx-ember",
+        name: "fx-ember",
+        recipe: {
+          ...recipe,
+          sprite: { kind: "shape", shape: "circle" },
+        },
+      };
+      const glowEffect: LiveEffect = {
+        kind: "effect",
+        id: "fx-glow",
+        name: "fx-glow",
+        place: { kind: "element", id: "bg" },
+        length: 1000,
+        recipe: { kind: "glow", color: 0xffc53a, opacity: 0.6, radius: 40 },
+      };
+      const sheenEffect: LiveEffect = {
+        kind: "effect",
+        id: "fx-sheen",
+        name: "fx-sheen",
+        place: { kind: "element", id: "bg" },
+        length: 1000,
+        recipe: {
+          kind: "sheen",
+          angle: 0.35,
+          width: 0.15,
+          color: 0xfff4e6,
+          opacity: 0.6,
+          period: 1000,
+        },
+      };
 
-    const doc = {
-      schemaVersion: 1 as const,
-      rigs: [],
-      clips: [coinEffect, sparkleEffect, emberEffect, glowEffect, sheenEffect],
-    };
+      const doc = {
+        schemaVersion: 1 as const,
+        rigs: [],
+        clips: [
+          coinEffect,
+          sparkleEffect,
+          emberEffect,
+          glowEffect,
+          sheenEffect,
+        ],
+      };
 
-    const player = playMotion(
-      {
-        layout: demoScene,
-        pictures: new Map([["v", Texture.EMPTY]]),
-        shownPictures: new Map(),
-        view: { layout: "landscape" },
-        front: () => front,
-        artwork: () => art,
-        rig: () => undefined,
-      },
-      doc,
-    );
+      const player = playMotion(
+        {
+          layout: demoScene,
+          pictures: new Map([["v", Texture.EMPTY]]),
+          shownPictures: new Map(),
+          view: { layout: "landscape" },
+          front: () => front,
+          artwork: () => art,
+          rig: () => undefined,
+        },
+        doc,
+      );
 
-    // Particle effects: no filters anywhere
-    for (const name of ["fx-coin", "fx-sparkle", "fx-ember"]) {
-      const id = player.play(name, 0);
-      expect(id).toBeDefined();
-      player.draw(200);
-      expect(art.filters ?? []).toHaveLength(0);
-      for (const child of front.children) {
-        expect(child.filters ?? []).toHaveLength(0);
+      // Particle effects: no filters anywhere
+      for (const name of ["fx-coin", "fx-sparkle", "fx-ember"]) {
+        const id = player.play(name, 0);
+        expect(id).toBeDefined();
+        player.draw(200);
+        expect(art.filters ?? []).toHaveLength(0);
+        for (const child of front.children) {
+          expect(child.filters ?? []).toHaveLength(0);
+        }
+        if (id !== undefined) player.stop(id);
       }
-      if (id !== undefined) player.stop(id);
-    }
 
-    // Glow and sheen: exactly 1 outline filter each while playing (no BlurFilter), and 0 left after end/stop
-    for (const name of ["fx-glow", "fx-sheen"]) {
-      const id = player.play(name, 0);
-      expect(id).toBeDefined();
-      player.draw(200);
-      expect(art.filters ?? []).toHaveLength(1);
-      expect(art.filters?.[0]).not.toBeInstanceOf(BlurFilter);
-      player.draw(1200);
-      expect(art.filters ?? []).toHaveLength(0);
-      if (id !== undefined) player.stop(id);
-      expect(art.filters ?? []).toHaveLength(0);
-    }
+      // Glow and sheen: exactly 1 outline filter each while playing (no BlurFilter), and 0 left after end/stop
+      for (const name of ["fx-glow", "fx-sheen"]) {
+        const id = player.play(name, 0);
+        expect(id).toBeDefined();
+        player.draw(200);
+        expect(art.filters ?? []).toHaveLength(1);
+        expect(art.filters?.[0]).not.toBeInstanceOf(BlurFilter);
+        player.draw(1200);
+        expect(art.filters ?? []).toHaveLength(0);
+        if (id !== undefined) player.stop(id);
+        expect(art.filters ?? []).toHaveLength(0);
+      }
 
-    player.destroy();
-    expect(art.filters ?? []).toHaveLength(0);
+      player.destroy();
+      expect(art.filters ?? []).toHaveLength(0);
     } finally {
       vi.restoreAllMocks();
       vi.unstubAllGlobals();

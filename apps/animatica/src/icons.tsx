@@ -40,11 +40,7 @@ export function StudioIcon({
   const base = filled ? "frame-icon fill" : "frame-icon";
   const classes = className === "frame-icon" ? base : `${base} ${className}`;
   return (
-    <svg
-      className={classes}
-      viewBox="0 0 16 16"
-      aria-hidden="true"
-    >
+    <svg className={classes} viewBox="0 0 16 16" aria-hidden="true">
       <path d={ICON_PATHS[name]} />
     </svg>
   );

@@ -44,28 +44,36 @@ function getLocalStorage(): LocalStorageLike | undefined {
   return g.localStorage;
 }
 
+export function readStoredExamplePosition(
+  gameKey: string,
+  clipId: string,
+  grid: { readonly columns: number; readonly rows: number },
+): ReelPosition | undefined {
+  try {
+    const store = getLocalStorage();
+    if (!store) return undefined;
+    const raw = store.getItem(exampleKey(gameKey, clipId));
+    if (!raw) return undefined;
+    const parsed = examplePosSchema.safeParse(JSON.parse(raw));
+    if (!parsed.success) return undefined;
+    if (parsed.data.column >= grid.columns || parsed.data.row >= grid.rows) {
+      return undefined;
+    }
+    return parsed.data;
+  } catch {
+    return undefined;
+  }
+}
+
 export function loadExamplePosition(
   gameKey: string,
   clipId: string,
   grid: { readonly columns: number; readonly rows: number },
 ): ReelPosition {
-  try {
-    const store = getLocalStorage();
-    if (!store) return defaultExamplePosition(grid);
-    const raw = store.getItem(exampleKey(gameKey, clipId));
-    if (!raw) return defaultExamplePosition(grid);
-    const parsed = examplePosSchema.safeParse(JSON.parse(raw));
-    if (!parsed.success) return defaultExamplePosition(grid);
-    if (
-      parsed.data.column >= grid.columns ||
-      parsed.data.row >= grid.rows
-    ) {
-      return defaultExamplePosition(grid);
-    }
-    return parsed.data;
-  } catch {
-    return defaultExamplePosition(grid);
-  }
+  return (
+    readStoredExamplePosition(gameKey, clipId, grid) ??
+    defaultExamplePosition(grid)
+  );
 }
 
 export function saveExamplePosition(
