@@ -854,8 +854,37 @@ test.describe("Slice 10: live effects", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
 
-    const readCanvasRgba = () =>
-      page.evaluate(() => {
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await page.evaluate(() => {
+      window.__animatica?.seek(0);
+      const src = document.querySelector<HTMLCanvasElement>(
+        ".stage-canvas canvas",
+      );
+      if (!src) throw new Error("no canvas");
+      const off = document.createElement("canvas");
+      off.width = src.width;
+      off.height = src.height;
+      const ctx = off.getContext("2d");
+      if (!ctx) throw new Error("no 2d ctx");
+      ctx.drawImage(src, 0, 0);
+      const img = ctx.getImageData(0, 0, off.width, off.height);
+      Object.defineProperty(window, "__restCoinFrame", {
+        value: img,
+        configurable: true,
+      });
+    });
+
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    await page.locator(".clips .clip", { hasText: "turn-coin" }).click();
+    await page.getByRole("button", { name: "Pause everything" }).click();
+
+    const measureCoinSpan = async (ms: number) =>
+      page.evaluate((t) => {
+        window.__animatica?.seek(0);
+        window.__animatica?.seek(t);
         const src = document.querySelector<HTMLCanvasElement>(
           ".stage-canvas canvas",
         );
@@ -866,49 +895,33 @@ test.describe("Slice 10: live effects", () => {
         const ctx = off.getContext("2d");
         if (!ctx) throw new Error("no 2d ctx");
         ctx.drawImage(src, 0, 0);
-        return {
-          w: off.width,
-          h: off.height,
-          data: Array.from(ctx.getImageData(0, 0, off.width, off.height).data),
-        };
-      });
-
-    // Capture resting canvas without the coin
-    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
-    await page.evaluate(() => window.__animatica?.seek(0));
-    const rest = await readCanvasRgba();
-
-    await page
-      .getByRole("navigation", { name: "Scene elements" })
-      .getByRole("button", { name: /^The scene/ })
-      .click();
-    await page.locator(".clips .clip", { hasText: "turn-coin" }).click();
-    await page.getByRole("button", { name: "Pause everything" }).click();
-
-    const measureCoinSpan = async (ms: number) => {
-      await page.evaluate((t) => {
-        window.__animatica?.seek(0);
-        window.__animatica?.seek(t);
-      }, ms);
-      const cur = await readCanvasRgba();
-      let minX = cur.w;
-      let maxX = -1;
-      let diffPixels = 0;
-      for (let y = 0; y < cur.h; y += 2) {
-        for (let x = 0; x < cur.w; x += 2) {
-          const i = (y * cur.w + x) * 4;
-          const dr = Math.abs((cur.data[i] ?? 0) - (rest.data[i] ?? 0));
-          const dg = Math.abs((cur.data[i + 1] ?? 0) - (rest.data[i + 1] ?? 0));
-          const db = Math.abs((cur.data[i + 2] ?? 0) - (rest.data[i + 2] ?? 0));
-          if (dr + dg + db > 40) {
-            diffPixels += 1;
-            if (x < minX) minX = x;
-            if (x > maxX) maxX = x;
+        const cur = ctx.getImageData(0, 0, off.width, off.height);
+        const restImg: unknown = Reflect.get(window, "__restCoinFrame");
+        if (!(restImg instanceof ImageData)) {
+          throw new Error("missing rest frame");
+        }
+        let minX = cur.width;
+        let maxX = -1;
+        let diffPixels = 0;
+        for (let y = 0; y < cur.height; y += 2) {
+          for (let x = 0; x < cur.width; x += 2) {
+            const i = (y * cur.width + x) * 4;
+            const dr = Math.abs((cur.data[i] ?? 0) - (restImg.data[i] ?? 0));
+            const dg = Math.abs(
+              (cur.data[i + 1] ?? 0) - (restImg.data[i + 1] ?? 0),
+            );
+            const db = Math.abs(
+              (cur.data[i + 2] ?? 0) - (restImg.data[i + 2] ?? 0),
+            );
+            if (dr + dg + db > 40) {
+              diffPixels += 1;
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+            }
           }
         }
-      }
-      return { width: maxX >= minX ? maxX - minX : 0, diffPixels };
-    };
+        return { width: maxX >= minX ? maxX - minX : 0, diffPixels };
+      }, ms);
 
     const faceOn = await measureCoinSpan(20);
     const turned = await measureCoinSpan(250);
@@ -922,18 +935,26 @@ test.describe("Slice 10: live effects", () => {
     expect(turned.width).toBeGreaterThan(edgeOn.width);
 
     // Changing Gold -> Rose visibly changes the coin color
+    const canvasDataUrl = () =>
+      page.evaluate(() => {
+        const c = document.querySelector<HTMLCanvasElement>(
+          ".stage-canvas canvas",
+        );
+        if (!c) throw new Error("no canvas");
+        return c.toDataURL("image/png");
+      });
     await page.evaluate(() => {
       window.__animatica?.seek(0);
       window.__animatica?.seek(20);
     });
-    const goldShot = await page.locator(".stage-canvas canvas").screenshot();
+    const goldShot = await canvasDataUrl();
     await page.getByRole("radio", { name: "Rose" }).click();
     await page.evaluate(() => {
       window.__animatica?.seek(0);
       window.__animatica?.seek(20);
     });
-    const roseShot = await page.locator(".stage-canvas canvas").screenshot();
-    expect(goldShot.equals(roseShot)).toBe(false);
+    const roseShot = await canvasDataUrl();
+    expect(goldShot).not.toBe(roseShot);
   });
 
   test("normal build contains no measuring tool code or Pocket Lines files", () => {
@@ -1221,24 +1242,25 @@ test.describe("Slice 10: live effects", () => {
       ["Pocket Lines", pocketRoot, true],
     ] as const) {
       const bundle = loadBundle(root, strip);
+      await mountMockStore(page, { ...bundle, title });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto("/");
+      await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+      const canvasDataUrl = () =>
+        page.evaluate(() => {
+          const c = document.querySelector<HTMLCanvasElement>(
+            ".stage-canvas canvas",
+          );
+          if (!c) throw new Error("no canvas");
+          return c.toDataURL("image/png");
+        });
+
       for (const layoutLabel of ["Landscape", "Portrait"] as const) {
-        await mountMockStore(page, { ...bundle, title });
-        await page.setViewportSize({ width: 1440, height: 900 });
-        await page.goto("/");
         await page.getByRole("radio", { name: layoutLabel }).click();
         const pauseBtn = page.getByRole("button", { name: "Pause everything" });
         if (await pauseBtn.isVisible().catch(() => false)) {
           await pauseBtn.click();
         }
-        const canvasDataUrl = () =>
-          page.evaluate(() => {
-            const c = document.querySelector<HTMLCanvasElement>(
-              ".stage-canvas canvas",
-            );
-            if (!c) throw new Error("no canvas");
-            return c.toDataURL("image/png");
-          });
-        await expect(page.locator(".stage-canvas canvas")).toBeVisible();
         await page.evaluate(() => window.__animatica?.seek(0));
         const restShot = await canvasDataUrl();
 
