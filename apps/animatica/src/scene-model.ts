@@ -1,6 +1,7 @@
-import type {
-  DocumentProblem,
-  DocumentState,
+import {
+  walkSequenceLeafBlocks,
+  type DocumentProblem,
+  type DocumentState,
 } from "@slotbench/animatica-document";
 import { clipPictureIds, rigPictureIds } from "@slotbench/animatica-document";
 import {
@@ -96,12 +97,11 @@ export function clipCertainlyStill(
     );
   }
   if (clip.kind === "sequence" && "blocks" in clip) {
-    const clipsById = new Map(motion.clips.map((c) => [c.id, c]));
-    return clip.blocks.every((block) => {
-      const child = clipsById.get(block.clipId);
-      return (
-        !child ||
-        clipCertainlyStill(
+    let anyMoving = false;
+    walkSequenceLeafBlocks(motion, clip, ({ block, clip: child }) => {
+      if (anyMoving) return;
+      if (
+        !clipCertainlyStill(
           drawableScene,
           layout,
           look,
@@ -111,8 +111,11 @@ export function clipCertainlyStill(
           child,
           block.place,
         )
-      );
+      ) {
+        anyMoving = true;
+      }
     });
+    return !anyMoving;
   }
   return false;
 }

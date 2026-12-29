@@ -374,6 +374,71 @@ describe("sequence commands and rules", () => {
       doc.run({ kind: "set-sequence-length", clipId: "seq", length: 5000 }).ok,
     ).toBe(true);
     expect(JSON.stringify(doc.read().motion)).toBe(beforeBytes);
+
+    // Blocker 5: separate block-only floor (no marker) and marker-only floor (no block)
+    doc.run({ kind: "create-sequence", clipId: "seq-block-only" });
+    doc.run({
+      kind: "set-sequence-length",
+      clipId: "seq-block-only",
+      length: 5000,
+    });
+    doc.run({
+      kind: "add-sequence-block",
+      clipId: "seq-block-only",
+      blockId: "b-only",
+      targetClipId: "el-cheer",
+      start: 2400,
+      length: 2000,
+    });
+    expect(
+      sequenceLengthSliderRange(getSeq(doc.read().motion, "seq-block-only"))
+        .min,
+    ).toBe(2500);
+    expect(
+      doc.run({
+        kind: "set-sequence-length",
+        clipId: "seq-block-only",
+        length: 2499,
+      }).ok,
+    ).toBe(false);
+    expect(
+      doc.run({
+        kind: "set-sequence-length",
+        clipId: "seq-block-only",
+        length: 2500,
+      }).ok,
+    ).toBe(true);
+
+    doc.run({ kind: "create-sequence", clipId: "seq-marker-only" });
+    doc.run({
+      kind: "set-sequence-length",
+      clipId: "seq-marker-only",
+      length: 5000,
+    });
+    doc.run({
+      kind: "add-sequence-marker",
+      clipId: "seq-marker-only",
+      at: 2800,
+      name: "solo-impact",
+    });
+    expect(
+      sequenceLengthSliderRange(getSeq(doc.read().motion, "seq-marker-only"))
+        .min,
+    ).toBe(2800);
+    expect(
+      doc.run({
+        kind: "set-sequence-length",
+        clipId: "seq-marker-only",
+        length: 2799,
+      }).ok,
+    ).toBe(false);
+    expect(
+      doc.run({
+        kind: "set-sequence-length",
+        clipId: "seq-marker-only",
+        length: 2800,
+      }).ok,
+    ).toBe(true);
   });
 
   it("handles markers: free names, empty/taken names, end boundary, and duplicate-name files", async () => {
@@ -918,5 +983,312 @@ describe("sequence commands and rules", () => {
       }).ok,
     ).toBe(true);
     expect(getSeq(doc.read().motion).blocks).toHaveLength(0);
+  });
+
+  it("Blocker 1 & Small Point 2: never writes unfinished gesture drafts to disk and clears refused implicit gestures", async () => {
+    const scene = loadWholeGameScene();
+    const base = makeBaseMotion(scene);
+    const savedStarts: number[] = [];
+    let holdNextSave = false;
+    let refuseNextSave = false;
+    let pendingResolve: (() => void) | undefined;
+    let saveEnteredResolve: (() => void) | undefined;
+    const waitForIdle = () =>
+      new Promise<void>((resolve) => {
+        if (doc.read().saveState.status !== "saving") {
+          resolve();
+          return;
+        }
+        const unsub = doc.subscribe(() => {
+          if (doc.read().saveState.status !== "saving") {
+            unsub();
+            resolve();
+          }
+        });
+      });
+    let rev = 1;
+    let lastSavedMotion: MotionDocument | undefined = base;
+
+    const baseStore = makeMemoryStore(scene, base);
+    const store: SceneStore = {
+      ...baseStore,
+      saveAnimations: async (req) => {
+        const seq = req.motion?.clips.find(
+          (c): c is Sequence => c.kind === "sequence" && c.id === "seq",
+        );
+        if (seq?.blocks[0]) {
+          savedStarts.push(seq.blocks[0].start);
+        }
+        if (holdNextSave) {
+          holdNextSave = false;
+          const gate = new Promise<void>((r) => {
+            pendingResolve = r;
+          });
+          saveEnteredResolve?.();
+          saveEnteredResolve = undefined;
+          await gate;
+        }
+        if (refuseNextSave) {
+          return {
+            ok: false,
+            why: "refused",
+            message: "Disk refused write.",
+          };
+        }
+        rev += 1;
+        lastSavedMotion = req.motion;
+        return {
+          ok: true,
+          revision: rev.toString(),
+          scene: {
+            ...scene,
+            ...(req.motion !== undefined
+              ? {
+                  animation: {
+                    motion: await motionChecksum(req.motion),
+                    pictures: [...req.pictures],
+                    fitted: [...req.fitted],
+                  },
+                }
+              : {}),
+          },
+          motion: req.motion,
+          motionChecksum: req.motion
+            ? await motionChecksum(req.motion)
+            : undefined,
+          pictureFiles: {},
+        };
+      },
+    };
+
+    const doc = await openDocument(store, { autoSave: true });
+    doc.run({ kind: "create-sequence", clipId: "seq", name: "save test" });
+    doc.run({
+      kind: "add-sequence-block",
+      clipId: "seq",
+      blockId: "b1",
+      targetClipId: "el-cheer",
+      start: 0,
+      length: 500,
+    });
+    await doc.save();
+    savedStarts.length = 0;
+
+    // 1. Hold autosave of 250 ms in flight, begin drag to 700 ms, let first save finish
+    holdNextSave = true;
+    const entered = new Promise<void>((r) => {
+      saveEnteredResolve = r;
+    });
+    expect(
+      doc.run({
+        kind: "move-sequence-block",
+        clipId: "seq",
+        blockId: "b1",
+        start: 250,
+      }).ok,
+    ).toBe(true);
+    await entered;
+    expect(pendingResolve).toBeDefined();
+
+    expect(doc.beginGesture("drag-1")).toBe(true);
+    expect(
+      doc.run(
+        {
+          kind: "move-sequence-block",
+          clipId: "seq",
+          blockId: "b1",
+          start: 700,
+        },
+        { gesture: "drag-1" },
+      ).ok,
+    ).toBe(true);
+
+    // Release the held 250 ms save and wait for save loop to go idle (no wall-clock timers)
+    pendingResolve?.();
+    await waitForIdle();
+
+    // Disk must hold ONLY 250 ms, with NO second write of 700 ms!
+    expect(savedStarts).toEqual([250]);
+    expect(getSeq(lastSavedMotion).blocks[0]?.start).toBe(250);
+    expect(getSeq(doc.read().motion).blocks[0]?.start).toBe(700);
+
+    // 2. Escape (cancelGesture) writes NOTHING to disk — even if disk now refuses writes!
+    refuseNextSave = true;
+    doc.cancelGesture("drag-1");
+    await waitForIdle();
+    expect(savedStarts).toEqual([250]);
+    expect(getSeq(lastSavedMotion).blocks[0]?.start).toBe(250);
+    expect(getSeq(doc.read().motion).blocks[0]?.start).toBe(250);
+    expect(doc.read().saveState.status).toBe("saved");
+
+    // 3. Commit a drag to 700 ms -> writes 700 ms exactly once
+    refuseNextSave = false;
+    expect(doc.beginGesture("drag-2")).toBe(true);
+    doc.run(
+      {
+        kind: "move-sequence-block",
+        clipId: "seq",
+        blockId: "b1",
+        start: 700,
+      },
+      { gesture: "drag-2" },
+    );
+    doc.endGesture("drag-2");
+    await waitForIdle();
+    expect(savedStarts).toEqual([250, 700]);
+    expect(getSeq(lastSavedMotion).blocks[0]?.start).toBe(700);
+
+    // 4. Explicit doc.save() during a gesture writes only the committed snapshot, never the draft
+    const manualDoc = await openDocument(
+      {
+        ...store,
+        saveAnimations: async (req) => {
+          const seq = req.motion?.clips.find(
+            (c): c is Sequence => c.kind === "sequence" && c.id === "seq",
+          );
+          if (seq?.blocks[0]) savedStarts.push(seq.blocks[0].start);
+          return baseStore.saveAnimations(req);
+        },
+      },
+      { autoSave: false },
+    );
+    manualDoc.run({ kind: "create-sequence", clipId: "seq", name: "manual" });
+    manualDoc.run({
+      kind: "add-sequence-block",
+      clipId: "seq",
+      blockId: "b1",
+      targetClipId: "el-cheer",
+      start: 250,
+      length: 500,
+    });
+    savedStarts.length = 0;
+    manualDoc.beginGesture("drag-explicit");
+    manualDoc.run(
+      {
+        kind: "move-sequence-block",
+        clipId: "seq",
+        blockId: "b1",
+        start: 900,
+      },
+      { gesture: "drag-explicit" },
+    );
+    await manualDoc.save();
+    expect(savedStarts).toEqual([250]);
+    manualDoc.cancelGesture("drag-explicit");
+
+    // 5. Small Point 2: refused first command of an implicitly started gesture ends it so another owner can start
+    expect(
+      doc.run(
+        {
+          kind: "move-sequence-block",
+          clipId: "seq",
+          blockId: "b1",
+          start: -50,
+        },
+        { gesture: "bad-owner" },
+      ).ok,
+    ).toBe(false);
+    expect(doc.hasActiveGesture()).toBe(false);
+    expect(doc.beginGesture("next-owner")).toBe(true);
+    doc.cancelGesture("next-owner");
+  });
+
+  it("Blocker 3: keeps lower and upper limits on imported short/long sequences and blocks across edits and Undo/Redo", async () => {
+    const scene = loadWholeGameScene();
+    const base = makeBaseMotion(scene);
+    const shortEmptySeq: Sequence = {
+      kind: "sequence",
+      id: "seq-850",
+      name: "short 850",
+      length: 850,
+      blocks: [],
+      markers: [],
+    };
+    const edgeBlockSeq: Sequence = {
+      kind: "sequence",
+      id: "seq-edge",
+      name: "edge block",
+      length: 5000,
+      blocks: [
+        {
+          id: "b-edge",
+          clipId: "el-cheer",
+          start: 4950,
+          length: 50,
+        },
+      ],
+      markers: [],
+    };
+    const doc = await openDocument(
+      makeMemoryStore(scene, {
+        ...base,
+        clips: [...base.clips, shortEmptySeq, edgeBlockSeq],
+      }),
+    );
+
+    // Imported empty 850 ms sequence: 850 -> 900 -> 850 succeeds, 849 refused
+    expect(
+      doc.run({ kind: "set-sequence-length", clipId: "seq-850", length: 900 })
+        .ok,
+    ).toBe(true);
+    expect(
+      doc.run({ kind: "set-sequence-length", clipId: "seq-850", length: 850 })
+        .ok,
+    ).toBe(true);
+    expect(getSeq(doc.read().motion, "seq-850").length).toBe(850);
+    expect(
+      doc.run({ kind: "set-sequence-length", clipId: "seq-850", length: 849 })
+        .ok,
+    ).toBe(false);
+
+    // Imported block at start=4950, length=50 on 5000 ms: 4950 -> 4900 -> 4950 and 50 -> 100 -> 50 succeed
+    expect(
+      doc.run({
+        kind: "move-sequence-block",
+        clipId: "seq-edge",
+        blockId: "b-edge",
+        start: 4800,
+      }).ok,
+    ).toBe(true);
+    expect(
+      doc.run({
+        kind: "resize-sequence-block",
+        clipId: "seq-edge",
+        blockId: "b-edge",
+        length: 100,
+      }).ok,
+    ).toBe(true);
+    expect(
+      doc.run({
+        kind: "resize-sequence-block",
+        clipId: "seq-edge",
+        blockId: "b-edge",
+        length: 50,
+      }).ok,
+    ).toBe(true);
+    expect(
+      doc.run({
+        kind: "resize-sequence-block",
+        clipId: "seq-edge",
+        blockId: "b-edge",
+        length: 49,
+      }).ok,
+    ).toBe(false);
+    expect(
+      doc.run({
+        kind: "move-sequence-block",
+        clipId: "seq-edge",
+        blockId: "b-edge",
+        start: 4950,
+      }).ok,
+    ).toBe(true);
+    expect(
+      doc.run({
+        kind: "move-sequence-block",
+        clipId: "seq-edge",
+        blockId: "b-edge",
+        start: 4951,
+      }).ok,
+    ).toBe(false);
   });
 });

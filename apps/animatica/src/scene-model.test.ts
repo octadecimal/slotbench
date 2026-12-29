@@ -458,6 +458,95 @@ describe("scene-model", () => {
       ),
     ).toBe(false);
   });
+
+  test("Blocker 2: clipCertainlyStill does not overflow the stack on self-referencing or mutually cyclic sequences", async () => {
+    const state = await loadSampleState();
+    const drawable = {
+      ...state.scene,
+      variants: state.scene.variants.map((v) => ({
+        ...v,
+        crop: { ...v.crop },
+      })),
+    };
+    const baseMotion = state.motion ?? {
+      schemaVersion: 1 as const,
+      rigs: [],
+      clips: [],
+    };
+    const selfSeq = {
+      kind: "sequence" as const,
+      id: "big-win",
+      name: "big win",
+      length: 2600,
+      blocks: [
+        { id: "b-self", clipId: "big-win", start: 0, length: 500 },
+        { id: "b-ok", clipId: "guardian-cheer", start: 200, length: 900 },
+      ],
+      markers: [],
+    };
+    const seqA = {
+      kind: "sequence" as const,
+      id: "seq-a",
+      name: "seq a",
+      length: 2600,
+      blocks: [
+        { id: "ba-1", clipId: "seq-b", start: 0, length: 500 },
+        { id: "ba-2", clipId: "guardian-cheer", start: 200, length: 900 },
+      ],
+      markers: [],
+    };
+    const seqB = {
+      kind: "sequence" as const,
+      id: "seq-b",
+      name: "seq b",
+      length: 2600,
+      blocks: [{ id: "bb-1", clipId: "seq-a", start: 0, length: 500 }],
+      markers: [],
+    };
+    const cyclicMotion = {
+      ...baseMotion,
+      clips: [
+        ...baseMotion.clips.filter((c) => c.id !== "big-win"),
+        selfSeq,
+        seqA,
+        seqB,
+      ],
+    };
+    const drawnEls = new Set(["guardian"]);
+    expect(
+      clipCertainlyStill(
+        drawable,
+        "landscape",
+        undefined,
+        drawnEls,
+        [],
+        cyclicMotion,
+        selfSeq,
+      ),
+    ).toBe(false);
+    expect(
+      clipCertainlyStill(
+        drawable,
+        "landscape",
+        undefined,
+        drawnEls,
+        [],
+        cyclicMotion,
+        seqA,
+      ),
+    ).toBe(false);
+    expect(
+      clipCertainlyStill(
+        drawable,
+        "landscape",
+        undefined,
+        drawnEls,
+        [],
+        cyclicMotion,
+        seqB,
+      ),
+    ).toBe(false);
+  });
 });
 
 describe("lint boundary for pixi.js and @slotbench/motion/pixi", () => {

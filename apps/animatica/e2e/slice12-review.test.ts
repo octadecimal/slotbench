@@ -320,10 +320,16 @@ test.describe("Studio Slice 12 review findings", () => {
       await page.evaluate(
         ({ t }) => {
           window.__animatica?.seek(t);
+          return new Promise<void>((r) => {
+            requestAnimationFrame(() => {
+              requestAnimationFrame(() => {
+                r();
+              });
+            });
+          });
         },
         { t: timeMs },
       );
-      await page.waitForTimeout(60);
       // Sample pixels inside reel 2 row 1 hit box (col=1, row=0) and a neighbor cell (col=0, row=0)
       const data = await page.evaluate(() => {
         const canvas = document.querySelector<HTMLCanvasElement>(
@@ -417,7 +423,9 @@ test.describe("Studio Slice 12 review findings", () => {
     // Pause at 1000ms
     await page.getByRole("button", { name: "Pause everything" }).click();
     await page.evaluate(() => window.__animatica?.seekSequence(1000));
-    await page.waitForTimeout(50);
+    await expect
+      .poll(() => page.evaluate(() => window.__animatica?.getSequenceTimeMs()))
+      .toBe(1000);
 
     // Remove the only block
     await page.locator(".seq-strip .blk").first().click();
@@ -443,7 +451,20 @@ test.describe("Studio Slice 12 review findings", () => {
 
     // Click Play: clock, playhead line, AND canvas pixels must advance!
     await page.getByRole("button", { name: "Play everything" }).click();
-    await page.waitForTimeout(350);
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const ph = document.querySelector<HTMLElement>(".seq-strip .play");
+          return {
+            transform: ph?.style.transform ?? "",
+            t: window.__animatica?.getSequenceTimeMs() ?? null,
+          };
+        }),
+      )
+      .not.toEqual({
+        transform: beforePlay.transform,
+        t: beforePlay.t,
+      });
     const afterPlay = await page.evaluate(() => {
       const c = document.querySelector<HTMLCanvasElement>(
         ".stage-canvas canvas",
@@ -640,7 +661,6 @@ test.describe("Studio Slice 12 review findings", () => {
     // Finding 6: pause at 1300ms -> Time slider value is 1300, ArrowRight moves to 1350! (Shift+Tab from first block, no script focus!)
     await page.getByRole("button", { name: "Pause everything" }).click();
     await page.evaluate(() => window.__animatica?.seekSequence(1300));
-    await page.waitForTimeout(80);
     const timeSlider = page.locator(".seq-time-slider");
     await expect(timeSlider).toHaveValue("1300");
     await page.locator(".seq-strip .blk").first().click();
@@ -725,7 +745,7 @@ test.describe("Studio Slice 12 review findings", () => {
     );
   });
 
-  test("Finding 7: short block >=24px with outside grip, long name ellipsis, and real 1px width sweep 360..1440", async ({
+  test("Blocker 4 & Small Point 1: elementFromPoint + real drag for short blocks (0s, 51.50s, 59.90s), close markers (10.00/10.05/10.10s) at 360/390/768/1440, 1px sweep, and backdrop focus", async ({
     page,
   }) => {
     const veryLongName =
@@ -738,48 +758,327 @@ test.describe("Studio Slice 12 review findings", () => {
         length: 60000,
         blocks: [
           {
-            id: "b-tiny-end",
+            id: "b-start",
+            clipId: "guardian-cheer",
+            start: 0,
+            length: 100,
+          },
+          {
+            id: "b-mid",
+            clipId: "guardian-cheer",
+            start: 51500,
+            length: 100,
+          },
+          {
+            id: "b-end",
             clipId: "guardian-cheer",
             start: 59900,
             length: 100,
           },
         ],
-        markers: [],
+        markers: [
+          { name: "m-a", at: 10000 },
+          { name: "m-b", at: 10050 },
+          { name: "m-c", at: 10100 },
+        ],
       };
       return { ...m, clips: [...m.clips, seq] };
     });
 
-    await page.setViewportSize({ width: 390, height: 844 });
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
-    await page.getByRole("button", { name: "Elements" }).click();
     await page.locator(".rail-row", { hasText: "The scene" }).first().click();
     await page.locator(".crow .clip", { hasText: "extremely long" }).click();
     await expect(page.locator(".seq-strip")).toBeVisible();
+    await page.getByRole("button", { name: "Pause everything" }).click();
 
-    // Short 100ms block at end of 60s sequence at 390px: >=24px wide, inside lane, grip outside left edge
-    const tinyBlk = page.locator(".seq-strip .blk").first();
-    await tinyBlk.click();
-    const geom = await page.evaluate(() => {
-      const lane = document.querySelector(".seq-strip .lane");
-      const blk = document.querySelector(".seq-strip .blk");
-      const grip = document.querySelector(".seq-strip .grip");
-      if (!lane || !blk || !grip) return null;
-      const lr = lane.getBoundingClientRect();
-      const br = blk.getBoundingClientRect();
-      const gr = grip.getBoundingClientRect();
-      return {
-        blkWidth: br.width,
-        blkInsideLane: br.left >= lr.left - 1 && br.right <= lr.right + 1,
-        gripOutLeft: grip.classList.contains("grip-out-left"),
-        gripLeftOfBlk: gr.right <= br.left + 2,
-      };
-    });
-    expect(geom).not.toBeNull();
-    expect(geom?.blkWidth).toBeGreaterThanOrEqual(24);
-    expect(geom?.blkInsideLane).toBe(true);
-    expect(geom?.gripOutLeft).toBe(true);
-    expect(geom?.gripLeftOfBlk).toBe(true);
+    for (const width of [360, 390, 768, 1440]) {
+      const height = width <= 760 ? 844 : 900;
+      await page.setViewportSize({ width, height });
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              document
+                .querySelector(".seq-strip .ruler")
+                ?.getBoundingClientRect().width ?? 0,
+          ),
+        )
+        .toBeGreaterThan(50);
+
+      // 1. Check all 3 short blocks (start=0s, mid=51.50s, end=59.90s):
+      //    elementFromPoint over ENTIRE block hits block (never grip);
+      //    elementFromPoint over ENTIRE grip hits grip, width >= 20px, inside lane, 0 overlap with block!
+      for (const blockId of ["b-start", "b-mid", "b-end"]) {
+        const blkLoc = page.locator(
+          `.seq-strip .blk[data-block-id="${blockId}"]`,
+        );
+        await blkLoc.click();
+        await expect(blkLoc).toHaveAttribute("aria-pressed", "true");
+        const check = await page.evaluate((id) => {
+          const blk = document.querySelector<HTMLElement>(
+            `.seq-strip .blk[data-block-id="${id}"]`,
+          );
+          const lane = blk?.closest<HTMLElement>(".lane");
+          const grip = lane?.querySelector<HTMLElement>(".grip");
+          if (!blk || !lane || !grip) return { error: "missing elements" };
+          const lr = lane.getBoundingClientRect();
+          const br = blk.getBoundingClientRect();
+          const gr = grip.getBoundingClientRect();
+          const blkMidY = br.top + br.height / 2;
+          const gripMidY = gr.top + gr.height / 2;
+
+          const blkMisses: string[] = [];
+          for (let x = br.left + 1; x <= br.right - 1; x += 2) {
+            const hit = document.elementFromPoint(x, blkMidY);
+            if (!hit || !blk.contains(hit)) {
+              blkMisses.push(
+                `x=${x.toFixed(1)} hit=${hit?.className ?? "null"}`,
+              );
+            }
+          }
+          const gripMisses: string[] = [];
+          for (let x = gr.left + 1; x <= gr.right - 1; x += 2) {
+            const hit = document.elementFromPoint(x, gripMidY);
+            if (!hit || !grip.contains(hit)) {
+              gripMisses.push(
+                `x=${x.toFixed(1)} hit=${hit?.className ?? "null"}`,
+              );
+            }
+          }
+          const overlapsBlock = !(
+            gr.right <= br.left + 0.5 || gr.left >= br.right - 0.5
+          );
+          return {
+            blkW: br.width,
+            gripW: gr.width,
+            blkInsideLane: br.left >= lr.left - 1 && br.right <= lr.right + 1,
+            gripInsideLane: gr.left >= lr.left - 1 && gr.right <= lr.right + 1,
+            overlapsBlock,
+            blkMisses,
+            gripMisses,
+          };
+        }, blockId);
+
+        expect(check.error, `w=${width.toString()} ${blockId}`).toBeUndefined();
+        expect(
+          check.blkW,
+          `w=${width.toString()} ${blockId} blkW`,
+        ).toBeGreaterThanOrEqual(24);
+        expect(
+          check.gripW,
+          `w=${width.toString()} ${blockId} gripW`,
+        ).toBeGreaterThanOrEqual(20);
+        expect(
+          check.blkInsideLane,
+          `w=${width.toString()} ${blockId} blkInsideLane`,
+        ).toBe(true);
+        expect(
+          check.gripInsideLane,
+          `w=${width.toString()} ${blockId} gripInsideLane`,
+        ).toBe(true);
+        expect(
+          check.overlapsBlock,
+          `w=${width.toString()} ${blockId} overlapsBlock`,
+        ).toBe(false);
+        expect(
+          check.blkMisses,
+          `w=${width.toString()} ${blockId} blkMisses`,
+        ).toEqual([]);
+        expect(
+          check.gripMisses,
+          `w=${width.toString()} ${blockId} gripMisses`,
+        ).toEqual([]);
+      }
+
+      // 2. Check close markers (10.00, 10.05, 10.10 s):
+      //    each flag has its own uncovered hit area (>= 24px phone, >= 12px desktop),
+      //    elementFromPoint over each flag hits that exact marker button, dashed lines stay at exact times!
+      const minFlagW = width <= 760 ? 24 : 12;
+      const markerCheck = await page.evaluate(
+        ({ minW }) => {
+          const overl =
+            document.querySelector<HTMLElement>(".seq-strip .overl");
+          const marks = Array.from(
+            document.querySelectorAll<HTMLElement>(".seq-strip .mark"),
+          );
+          if (!overl || marks.length !== 3)
+            return { error: "expected 3 marks" };
+          const or = overl.getBoundingClientRect();
+          const expectedAt = [10000, 10050, 10100];
+          const problems: string[] = [];
+          const rects: { left: number; right: number; width: number }[] = [];
+          for (let i = 0; i < marks.length; i++) {
+            const m = marks[i];
+            const btn = m?.querySelector<HTMLButtonElement>("button");
+            if (!m || !btn) {
+              problems.push(`missing mark ${i.toString()}`);
+              continue;
+            }
+            const mr = m.getBoundingClientRect();
+            const br = btn.getBoundingClientRect();
+            const expectedX =
+              or.left + ((expectedAt[i] ?? 0) / 60000) * or.width;
+            if (Math.abs(mr.left - expectedX) > 2) {
+              problems.push(
+                `mark ${i.toString()} dashed line at ${mr.left.toFixed(1)}, expected ${expectedX.toFixed(1)}`,
+              );
+            }
+            if (br.width < minW - 0.5) {
+              problems.push(
+                `mark ${i.toString()} width ${br.width.toFixed(1)} < ${minW.toString()}`,
+              );
+            }
+            if (br.left < or.left - 1 || br.right > or.right + 1) {
+              problems.push(
+                `mark ${i.toString()} outside lane [${br.left.toFixed(1)},${br.right.toFixed(1)}] vs [${or.left.toFixed(1)},${or.right.toFixed(1)}]`,
+              );
+            }
+            const midY = br.top + br.height / 2;
+            for (let x = br.left + 2; x <= br.right - 2; x += 3) {
+              const hit = document.elementFromPoint(x, midY);
+              if (!hit || !btn.contains(hit)) {
+                problems.push(
+                  `mark ${i.toString()} covered at x=${x.toFixed(1)} by ${hit?.getAttribute("aria-label") ?? hit?.className ?? "null"}`,
+                );
+                break;
+              }
+            }
+            rects.push({ left: br.left, right: br.right, width: br.width });
+          }
+          // Verify side-by-side in time order with no overlap
+          for (let i = 1; i < rects.length; i++) {
+            const prev = rects[i - 1];
+            const cur = rects[i];
+            if (prev && cur && cur.left < prev.right - 0.5) {
+              problems.push(
+                `mark ${i.toString()} overlaps mark ${(i - 1).toString()}: prevRight=${prev.right.toFixed(1)} curLeft=${cur.left.toFixed(1)}`,
+              );
+            }
+          }
+          return { problems, rects };
+        },
+        { minW: minFlagW },
+      );
+      expect(
+        markerCheck.error,
+        `w=${width.toString()} markers`,
+      ).toBeUndefined();
+      expect(
+        markerCheck.problems,
+        `w=${width.toString()} marker problems`,
+      ).toEqual([]);
+
+      // 3. Real drags at 390 and 1440 verifying WHICH item changed and BY HOW MUCH
+      if (width === 390 || width === 1440) {
+        // Drag b-end from its left-inside edge (must move b-end start, NOT resize)
+        const endBlk = page.locator('.seq-strip .blk[data-block-id="b-end"]');
+        await endBlk.click();
+        const endBox = await endBlk.boundingBox();
+        const trackBox = await page.locator(".seq-strip .ruler").boundingBox();
+        expect(endBox).not.toBeNull();
+        expect(trackBox).not.toBeNull();
+        if (!endBox || !trackBox) return;
+
+        await page.mouse.move(endBox.x + 4, endBox.y + endBox.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(endBox.x + 4 - 40, endBox.y + endBox.height / 2, {
+          steps: 4,
+        });
+        await page.mouse.up();
+        const movedStart = Number.parseFloat(
+          (await page.locator('output[for="s-b-at"]').textContent()) ?? "0",
+        );
+        const expectedDeltaSec = (40 / trackBox.width) * 60;
+        expect(59.9 - movedStart).toBeGreaterThan(expectedDeltaSec * 0.6);
+        await expect(page.locator('output[for="s-b-len"]')).toHaveText("0.1 s");
+        await page.keyboard.press("Control+z");
+        await expect(page.locator('output[for="s-b-at"]')).toHaveText(
+          "59.90 s",
+        );
+
+        // Drag b-mid's grip (must resize b-mid Lasts, NOT change Starts!)
+        const midBlk = page.locator('.seq-strip .blk[data-block-id="b-mid"]');
+        await midBlk.click();
+        const midGrip = page.locator(".seq-strip .grip").first();
+        const gBox = await midGrip.boundingBox();
+        expect(gBox).not.toBeNull();
+        if (!gBox) return;
+        await page.mouse.move(
+          gBox.x + gBox.width / 2,
+          gBox.y + gBox.height / 2,
+        );
+        await page.mouse.down();
+        await page.mouse.move(
+          gBox.x + gBox.width / 2 + 25,
+          gBox.y + gBox.height / 2,
+          { steps: 4 },
+        );
+        await page.mouse.up();
+        await expect(page.locator('output[for="s-b-at"]')).toHaveText(
+          "51.50 s",
+        );
+        const resizedLen = Number.parseFloat(
+          (await page.locator('output[for="s-b-len"]').textContent()) ?? "0",
+        );
+        expect(resizedLen).toBeGreaterThan(0.5);
+        await page.keyboard.press("Control+z");
+        await expect(page.locator('output[for="s-b-len"]')).toHaveText("0.1 s");
+
+        // Drag middle close marker m-b (10.05 s) RIGHT by 30 px:
+        // ONLY m-b changes by ~(30 / trackW * 60) s with NO jump; m-a stays 10.00 s, m-c stays 10.10 s!
+        const mbBtn = page.getByRole("button", { name: /Marker m-b at/ });
+        const mbBox = await mbBtn.boundingBox();
+        expect(mbBox).not.toBeNull();
+        if (!mbBox) return;
+        await page.mouse.move(
+          mbBox.x + mbBox.width / 2,
+          mbBox.y + mbBox.height / 2,
+        );
+        await page.mouse.down();
+        await page.mouse.move(
+          mbBox.x + mbBox.width / 2 + 30,
+          mbBox.y + mbBox.height / 2,
+          { steps: 4 },
+        );
+        await page.mouse.up();
+        const maLabel = await page
+          .getByRole("button", { name: /Marker m-a at/ })
+          .getAttribute("aria-label");
+        const mbLabel = await page
+          .getByRole("button", { name: /Marker m-b at/ })
+          .getAttribute("aria-label");
+        const mcLabel = await page
+          .getByRole("button", { name: /Marker m-c at/ })
+          .getAttribute("aria-label");
+        expect(maLabel).toContain("at 10.00 seconds");
+        expect(mcLabel).toContain("at 10.10 seconds");
+        const mbSec = Number.parseFloat(
+          mbLabel?.match(/at ([0-9.]+) seconds/)?.[1] ?? "0",
+        );
+        const expectedMbSec = 10.05 + (30 / trackBox.width) * 60;
+        expect(Math.abs(mbSec - expectedMbSec)).toBeLessThan(0.35);
+        await page.keyboard.press("Control+z");
+        await expect(
+          page.getByRole("button", { name: /Marker m-b at 10\.05 seconds/ }),
+        ).toHaveCount(1);
+      }
+    }
+
+    // Small Point 1: clicking the Add clip backdrop returns focus to "Add clip"
+    const addClipBtn = page.getByRole("button", { name: "Add clip" });
+    await addClipBtn.click();
+    await expect(
+      page.getByRole("dialog", { name: "Add a clip" }),
+    ).toBeVisible();
+    await page
+      .locator(".seq-add .addscr")
+      .click({ position: { x: 10, y: 10 } });
+    await expect(page.getByRole("dialog", { name: "Add a clip" })).toHaveCount(
+      0,
+    );
+    await expect(addClipBtn).toBeFocused();
 
     // Real 1-px width sweep across 360..760 (phone) and 761..1440 (desktop):
     // verifies Add clip button is NEVER cut off or hidden and long name truncates with ellipsis at every single 1px width!
@@ -788,7 +1087,6 @@ test.describe("Studio Slice 12 review findings", () => {
       { vpW: 1440, vpH: 900, start: 761, end: 1440 },
     ]) {
       await page.setViewportSize({ width: band.vpW, height: band.vpH });
-      await page.waitForTimeout(50);
       const failures = await page.evaluate(
         ({ start, end }) => {
           const frame = document.querySelector<HTMLElement>(".studio-frame");
@@ -916,5 +1214,272 @@ test.describe("Studio Slice 12 review findings", () => {
       server.close();
       rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  test("Blocker 2: self-referencing and mutually cyclic sequences stay open, play valid blocks, allow removing faulty row, and Undo", async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await mountSampleStore(page, (m) => {
+      const selfSeq: Sequence = {
+        kind: "sequence",
+        id: "big-win",
+        name: "Big win",
+        length: 4000,
+        blocks: [
+          { id: "b-self", clipId: "big-win", start: 0, length: 1000 },
+          { id: "b-valid", clipId: "guardian-cheer", start: 400, length: 1500 },
+        ],
+        markers: [],
+      };
+      const seqA: Sequence = {
+        kind: "sequence",
+        id: "seq-a",
+        name: "Cycle A",
+        length: 3000,
+        blocks: [
+          { id: "b-to-b", clipId: "seq-b", start: 0, length: 1000 },
+          { id: "b-a-ok", clipId: "guardian-cheer", start: 200, length: 1200 },
+        ],
+        markers: [],
+      };
+      const seqB: Sequence = {
+        kind: "sequence",
+        id: "seq-b",
+        name: "Cycle B",
+        length: 3000,
+        blocks: [{ id: "b-to-a", clipId: "seq-a", start: 0, length: 1000 }],
+        markers: [],
+      };
+      return {
+        ...m,
+        clips: [
+          ...m.clips.filter((c) => c.id !== "big-win"),
+          selfSeq,
+          seqA,
+          seqB,
+        ],
+      };
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+    await page.locator(".rail-row", { hasText: "The scene" }).first().click();
+
+    for (const item of [
+      { name: "Big win", faultyId: "b-self" },
+      { name: "Cycle A", faultyId: "b-to-b" },
+    ]) {
+      await page.locator(".rail-row", { hasText: "The scene" }).first().click();
+      await page.locator(".crow .clip", { hasText: item.name }).click();
+      await expect(page.locator(".seq-strip")).toBeVisible();
+      await expect(page.locator(".seq-strip .blk")).toHaveCount(2);
+      await expect(
+        page.locator(
+          `.seq-strip .blk.blk-warn[data-block-id="${item.faultyId}"]`,
+        ),
+      ).toBeVisible();
+
+      // Valid block plays (sequence time advances cleanly with zero page errors)
+      const t0 = await page.evaluate(
+        () => window.__animatica?.getSequenceTimeMs() ?? null,
+      );
+      expect(t0).not.toBeNull();
+      await expect
+        .poll(() =>
+          page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? null),
+        )
+        .not.toBe(t0);
+
+      // Select faulty block, confirm warning copy, remove it, and Undo
+      await page
+        .locator(`.seq-strip .blk[data-block-id="${item.faultyId}"]`)
+        .click();
+      await expect(page.locator(".warnbox")).toHaveText(
+        "A sequence cannot contain another sequence.",
+      );
+      await page.getByRole("button", { name: "Remove", exact: true }).click();
+      await expect(page.locator(".seq-strip .blk")).toHaveCount(1);
+
+      await page.keyboard.press("Control+z");
+      await expect(page.locator(".seq-strip .blk")).toHaveCount(2);
+      await expect(
+        page.locator(
+          `.seq-strip .blk.blk-warn[data-block-id="${item.faultyId}"]`,
+        ),
+      ).toBeVisible();
+      expect(pageErrors).toEqual([]);
+    }
+  });
+
+  test("Blocker 3 & Small Point 3: slider lower/upper limits stay reachable with arrows and Home/End across edits & Undo, and lostpointercapture cancels while ordinary release commits", async ({
+    page,
+  }) => {
+    await mountSampleStore(page, (m) => {
+      const shortEmpty: Sequence = {
+        kind: "sequence",
+        id: "short-empty",
+        name: "Short empty",
+        length: 850,
+        blocks: [],
+        markers: [],
+      };
+      const long60s: Sequence = {
+        kind: "sequence",
+        id: "long-60s",
+        name: "Long 60s",
+        length: 60000,
+        blocks: [],
+        markers: [],
+      };
+      const blockEdge: Sequence = {
+        kind: "sequence",
+        id: "block-edge",
+        name: "Block edge",
+        length: 5000,
+        blocks: [
+          {
+            id: "b-start-edge",
+            clipId: "guardian-cheer",
+            start: 4950,
+            length: 50,
+          },
+          {
+            id: "b-len-edge",
+            clipId: "guardian-cheer",
+            start: 1000,
+            length: 50,
+          },
+        ],
+        markers: [],
+      };
+      return { ...m, clips: [...m.clips, shortEmpty, long60s, blockEdge] };
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+    await page.locator(".rail-row", { hasText: "The scene" }).first().click();
+
+    // 1. Imported 850 ms empty sequence: 850 -> 900 -> 850 with arrows and Home
+    await page.locator(".crow .clip", { hasText: "Short empty" }).click();
+    const seqLenSlider = page.locator("#s-q-len");
+    await expect(seqLenSlider).toHaveValue("850");
+    await seqLenSlider.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(seqLenSlider).toHaveValue("900");
+    await page.keyboard.press("ArrowLeft");
+    await expect(seqLenSlider).toHaveValue("850");
+    await page.keyboard.press("ArrowRight");
+    await expect(seqLenSlider).toHaveValue("900");
+    await page.keyboard.press("Home");
+    await expect(seqLenSlider).toHaveValue("850");
+
+    // 2. Imported 60000 ms sequence: 60000 -> 59950 -> 60000 with arrows and End
+    await page.locator(".rail-row", { hasText: "The scene" }).first().click();
+    await page.locator(".crow .clip", { hasText: "Long 60s" }).click();
+    await expect(seqLenSlider).toHaveValue("60000");
+    await seqLenSlider.focus();
+    await page.keyboard.press("ArrowLeft");
+    await expect(seqLenSlider).toHaveValue("59950");
+    await page.keyboard.press("ArrowRight");
+    await expect(seqLenSlider).toHaveValue("60000");
+    await page.keyboard.press("ArrowLeft");
+    await expect(seqLenSlider).toHaveValue("59950");
+    await page.keyboard.press("End");
+    await expect(seqLenSlider).toHaveValue("60000");
+
+    // 3. Imported blocks: Starts upper end (4950) + Lasts lower end (50) & upper end (4000) + Undo/Redo
+    await page.locator(".rail-row", { hasText: "The scene" }).first().click();
+    await page.locator(".crow .clip", { hasText: "Block edge" }).click();
+    await page.locator('.seq-strip .blk[data-block-id="b-start-edge"]').click();
+    const bAtSlider = page.locator("#s-b-at");
+    const bLenSlider = page.locator("#s-b-len");
+
+    await expect(bAtSlider).toHaveValue("4950");
+    await bAtSlider.focus();
+    await page.keyboard.press("ArrowLeft");
+    await expect(bAtSlider).toHaveValue("4900");
+    await page.keyboard.press("ArrowRight");
+    await expect(bAtSlider).toHaveValue("4950");
+    await page.keyboard.press("ArrowLeft");
+    await expect(bAtSlider).toHaveValue("4900");
+    await page.keyboard.press("End");
+    await expect(bAtSlider).toHaveValue("4950");
+
+    // Select b-len-edge (start 1000, length 50): Lasts lower end 50 -> 100 -> 50 with arrows & Home, upper end 4000 -> 3950 -> 4000 with End
+    await page.locator('.seq-strip .blk[data-block-id="b-len-edge"]').click();
+    await expect(bLenSlider).toHaveValue("50");
+    await bLenSlider.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(bLenSlider).toHaveValue("100");
+    await page.keyboard.press("ArrowLeft");
+    await expect(bLenSlider).toHaveValue("50");
+    await page.keyboard.press("ArrowRight");
+    await expect(bLenSlider).toHaveValue("100");
+    await page.keyboard.press("Home");
+    await expect(bLenSlider).toHaveValue("50");
+    await page.keyboard.press("End");
+    await expect(bLenSlider).toHaveValue("4000");
+    await page.keyboard.press("ArrowLeft");
+    await expect(bLenSlider).toHaveValue("3950");
+    await page.keyboard.press("End");
+    await expect(bLenSlider).toHaveValue("4000");
+
+    // Undo keeps lower bound widened so Home still returns to 50
+    await page.keyboard.press("Control+z");
+    await expect(bLenSlider).toHaveValue("3950");
+    await page.keyboard.press("Home");
+    await expect(bLenSlider).toHaveValue("50");
+
+    // 4. Small Point 3: slider lostpointercapture without pointerup cancels; ordinary pointer drag commits
+    await page.locator('.seq-strip .blk[data-block-id="b-start-edge"]').click();
+    await expect(bAtSlider).toHaveValue("4950");
+    await bAtSlider.evaluate((el) => {
+      if (!(el instanceof HTMLInputElement)) return;
+      el.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          pointerId: 7,
+          pointerType: "mouse",
+        }),
+      );
+      const desc = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      );
+      desc?.set?.call(el, "2000");
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(
+        new PointerEvent("lostpointercapture", {
+          bubbles: true,
+          pointerId: 7,
+          pointerType: "mouse",
+        }),
+      );
+    });
+    await expect(bAtSlider).toHaveValue("4950");
+    await expect(page.locator('output[for="s-b-at"]')).toHaveText("4.95 s");
+
+    // Ordinary mouse drag on #s-b-at commits even though lostpointercapture fires on release
+    const box = await bAtSlider.boundingBox();
+    expect(box).not.toBeNull();
+    if (!box) return;
+    await page.mouse.move(box.x + box.width * 0.85, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.4, box.y + box.height / 2, {
+      steps: 4,
+    });
+    await page.mouse.up();
+    const afterDrag = Number(await bAtSlider.inputValue());
+    expect(afterDrag).toBeLessThan(3500);
+    // And Undo cleanly restores 4950
+    await page.keyboard.press("Control+z");
+    await expect(bAtSlider).toHaveValue("4950");
   });
 });

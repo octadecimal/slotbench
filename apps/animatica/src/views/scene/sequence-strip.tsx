@@ -17,6 +17,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -35,37 +36,113 @@ function measureMarkerLabelPx(name: string): number {
   }
   if (measureCtx) {
     measureCtx.font = "700 11px Inter, sans-serif";
-    return Math.ceil(measureCtx.measureText(name).width) + 12;
+    return Math.max(28, Math.ceil(measureCtx.measureText(name).width) + 16);
   }
-  return Math.ceil(name.length * 7) + 12;
+  return Math.max(28, Math.ceil(name.length * 7.2) + 16);
 }
 
-function computeCompactMarkerIndices(
+interface PlacedMarker {
+  readonly idx: number;
+  readonly exactX: number;
+  readonly flip: boolean;
+  readonly compact: boolean;
+  readonly displaced: boolean;
+  readonly left: number;
+  readonly width: number;
+}
+
+function computeMarkerLayout(
   markers: Sequence["markers"],
   sequenceLengthMs: number,
   trackWidthPx: number,
-): ReadonlySet<number> {
-  if (markers.length <= 1 || trackWidthPx <= 0 || sequenceLengthMs <= 0) {
-    return new Set();
+  compactHitWidthPx: number,
+): ReadonlyMap<number, PlacedMarker> {
+  const result = new Map<number, PlacedMarker>();
+  if (markers.length === 0 || trackWidthPx <= 0 || sequenceLengthMs <= 0) {
+    return result;
   }
   const sorted = markers
     .map((m, idx) => ({ m, idx }))
     .sort((a, b) => a.m.at - b.m.at || a.idx - b.idx);
-  const compact = new Set<number>();
-  let lastRight = -Infinity;
+
+  const items: {
+    idx: number;
+    exactX: number;
+    flip: boolean;
+    compact: boolean;
+    displaced: boolean;
+    left: number;
+    right: number;
+    width: number;
+  }[] = [];
+
   for (const { m, idx } of sorted) {
-    const x = (m.at / sequenceLengthMs) * trackWidthPx;
-    const width = measureMarkerLabelPx(m.name);
+    const exactX = (m.at / sequenceLengthMs) * trackWidthPx;
     const flip = m.at / sequenceLengthMs > 0.9;
-    const left = flip ? x - width : x;
-    const right = flip ? x : x + width;
-    if (left < lastRight + 2) {
-      compact.add(idx);
+    const fullW = measureMarkerLabelPx(m.name);
+    const naturalLeft = flip ? exactX - fullW : exactX;
+    const naturalRight = flip ? exactX : exactX + fullW;
+    const prev = items[items.length - 1];
+    if (prev && naturalLeft < prev.right + 2) {
+      const width = compactHitWidthPx;
+      const left = Math.max(exactX, prev.right);
+      const right = left + width;
+      items.push({
+        idx,
+        exactX,
+        flip,
+        compact: true,
+        displaced: true,
+        left,
+        right,
+        width,
+      });
     } else {
-      lastRight = right;
+      items.push({
+        idx,
+        exactX,
+        flip,
+        compact: false,
+        displaced: false,
+        left: naturalLeft,
+        right: naturalRight,
+        width: fullW,
+      });
     }
   }
-  return compact;
+
+  // If the rightmost marker(s) would leave the lane, shift the touching group left.
+  const last = items[items.length - 1];
+  if (last && last.right > trackWidthPx) {
+    const shift = Math.min(last.right - trackWidthPx, last.left);
+    last.left -= shift;
+    last.right -= shift;
+    last.displaced = true;
+    for (let i = items.length - 2; i >= 0; i -= 1) {
+      const cur = items[i];
+      const next = items[i + 1];
+      if (!cur || !next) continue;
+      if (cur.right > next.left) {
+        const pull = Math.min(cur.right - next.left, cur.left);
+        cur.left -= pull;
+        cur.right -= pull;
+        cur.displaced = true;
+      }
+    }
+  }
+
+  for (const item of items) {
+    result.set(item.idx, {
+      idx: item.idx,
+      exactX: item.exactX,
+      flip: item.flip,
+      compact: item.compact,
+      displaced: item.displaced,
+      left: item.left,
+      width: item.width,
+    });
+  }
+  return result;
 }
 
 function pickRulerStepSec(lengthMs: number, widthPx: number): number {
@@ -120,6 +197,12 @@ export function SequenceStrip() {
 
   const [addOpenAtMs, setAddOpenAtMs] = useState<number | null>(null);
   const [rulerWidth, setRulerWidth] = useState(600);
+  const [compactHitWidthPx, setCompactHitWidthPx] = useState(() =>
+    typeof window !== "undefined" &&
+    (window.innerWidth <= 760 || window.matchMedia("(pointer: coarse)").matches)
+      ? 24
+      : 12,
+  );
   const [hoveredMarkerIdx, setHoveredMarkerIdx] = useState<number | null>(null);
   const [focusedMarkerIdx, setFocusedMarkerIdx] = useState<number | null>(null);
   const [draggingMarkerIdx, setDraggingMarkerIdx] = useState<number | null>(
@@ -141,15 +224,35 @@ export function SequenceStrip() {
   const suppressedClickElRef = useRef<HTMLElement | null>(null);
   const pendingFocusBlockIdRef = useRef<string | null>(null);
 
+  const closeAddDialog = () => {
+    setAddOpenAtMs(null);
+    addButtonRef.current?.focus();
+  };
+
+  useEffect(() => {
+    const updateHitWidth = () => {
+      const wide =
+        window.innerWidth <= 760 ||
+        window.matchMedia("(pointer: coarse)").matches;
+      setCompactHitWidthPx(wide ? 24 : 12);
+    };
+    updateHitWidth();
+    window.addEventListener("resize", updateHitWidth);
+    return () => {
+      window.removeEventListener("resize", updateHitWidth);
+    };
+  }, []);
+
   const seqLengthMs = sequence?.length ?? 5000;
-  const compactMarkerIndices = useMemo(
+  const markerLayout = useMemo(
     () =>
-      computeCompactMarkerIndices(
+      computeMarkerLayout(
         sequence?.markers ?? [],
         seqLengthMs,
         rulerWidth,
+        compactHitWidthPx,
       ),
-    [sequence?.markers, seqLengthMs, rulerWidth],
+    [sequence?.markers, seqLengthMs, rulerWidth, compactHitWidthPx],
   );
 
   // Measure ruler width so tick labels never overlap.
@@ -213,8 +316,7 @@ export function SequenceStrip() {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        setAddOpenAtMs(null);
-        addButtonRef.current?.focus();
+        closeAddDialog();
         return;
       }
       if (e.key === "Tab" && addDialogRef.current) {
@@ -838,9 +940,11 @@ export function SequenceStrip() {
           ) : (
             sequence.blocks.map((block) => {
               const targetClip = clipById.get(block.clipId);
-              const meta = targetClip
-                ? clipKindMeta(targetClip.kind)
-                : { label: "Missing", icon: "warn" as const };
+              const isFaultyTarget =
+                !targetClip || targetClip.kind === "sequence";
+              const meta = isFaultyTarget
+                ? { label: "Faulty", icon: "warn" as const }
+                : clipKindMeta(targetClip.kind);
               const subjectLabel = !targetClip
                 ? "The scene"
                 : targetClip.kind === "movement"
@@ -865,8 +969,11 @@ export function SequenceStrip() {
               );
               const drawnRightPx = drawnLeftPx + drawnWidthPx;
               const isNarrow = drawnWidthPx < 40;
-              const gripOutLeft = isNarrow && drawnRightPx + 16 > trackW;
-              const gripOutRight = isNarrow && !gripOutLeft;
+              const outsideGripW = 20;
+              const canFitRight = drawnRightPx + outsideGripW <= trackW;
+              const canFitLeft = drawnLeftPx >= outsideGripW;
+              const gripOutRight = isNarrow && (canFitRight || !canFitLeft);
+              const gripOutLeft = isNarrow && !gripOutRight;
               const isSelected = selectedBlockId === block.id;
 
               return (
@@ -879,7 +986,7 @@ export function SequenceStrip() {
                     <button
                       type="button"
                       data-block-id={block.id}
-                      className={targetClip ? "blk" : "blk blk-warn"}
+                      className={isFaultyTarget ? "blk blk-warn" : "blk"}
                       aria-pressed={isSelected}
                       aria-label={`${subjectLabel}, ${clipLabel}, starts at ${(block.start / 1000).toFixed(2)} seconds. Arrow keys move it`}
                       style={{
@@ -972,12 +1079,13 @@ export function SequenceStrip() {
         <div className="overl" ref={trackRef}>
           {sequence.markers.map((marker, idx) => {
             const pct = (marker.at / sequence.length) * 100;
-            const flip = marker.at / sequence.length > 0.9;
+            const placed = markerLayout.get(idx);
+            const flip = placed?.flip ?? marker.at / sequence.length > 0.9;
             const isActive =
               hoveredMarkerIdx === idx ||
               focusedMarkerIdx === idx ||
               draggingMarkerIdx === idx;
-            const isCompact = !isActive && compactMarkerIndices.has(idx);
+            const isCompact = !isActive && (placed?.compact ?? false);
             const classes = [
               "mark",
               flip ? "flip" : undefined,
@@ -986,6 +1094,19 @@ export function SequenceStrip() {
             ]
               .filter(Boolean)
               .join(" ");
+            const btnStyle: CSSProperties | undefined =
+              isCompact && placed
+                ? {
+                    left: `${(placed.left - placed.exactX).toFixed(2)}px`,
+                    right: "auto",
+                    width: `${placed.width.toString()}px`,
+                  }
+                : placed?.displaced
+                  ? {
+                      left: `${(placed.left - placed.exactX).toFixed(2)}px`,
+                      right: "auto",
+                    }
+                  : undefined;
             return (
               <div
                 key={`${idx.toString()}:${marker.name}`}
@@ -994,6 +1115,7 @@ export function SequenceStrip() {
               >
                 <button
                   type="button"
+                  style={btnStyle}
                   aria-label={`Marker ${marker.name} at ${(marker.at / 1000).toFixed(2)} seconds. Arrow keys move it`}
                   onPointerEnter={(e) => {
                     if (e.pointerType !== "touch") setHoveredMarkerIdx(idx);
@@ -1024,6 +1146,7 @@ export function SequenceStrip() {
                   }}
                   onKeyUp={finishKeyGesture}
                 >
+                  <span className="mk-flag" aria-hidden="true" />
                   <span className="mk-lbl">{marker.name}</span>
                 </button>
               </div>
@@ -1035,12 +1158,7 @@ export function SequenceStrip() {
 
       {addOpenAtMs !== null ? (
         <div className="seq-add">
-          <div
-            className="addscr"
-            onClick={() => {
-              setAddOpenAtMs(null);
-            }}
-          />
+          <div className="addscr" onClick={closeAddDialog} />
           <div
             ref={addDialogRef}
             className="addl"
@@ -1056,10 +1174,7 @@ export function SequenceStrip() {
                 type="button"
                 size="small"
                 label="Close"
-                onClick={() => {
-                  setAddOpenAtMs(null);
-                  addButtonRef.current?.focus();
-                }}
+                onClick={closeAddDialog}
               >
                 <StudioIcon name="x" />
               </IconButton>

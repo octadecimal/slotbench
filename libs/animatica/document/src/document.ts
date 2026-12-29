@@ -17,8 +17,14 @@ import {
   shouldCollapseEmptyMotion,
   type CommandResult,
   type DocumentCommand,
+  type SequenceCommandBounds,
   type SequenceUsage,
 } from "./commands.js";
+import {
+  BLOCK_MIN_LENGTH_MS,
+  BLOCK_MIN_START_FROM_END_MS,
+  SEQUENCE_MIN_LENGTH_MS,
+} from "./sequence-rules.js";
 import {
   addedClipDifference,
   computeSizes,
@@ -437,6 +443,57 @@ function createDocumentFromOpened(
   let activeGesture: ActiveGesture | undefined;
   const knownPictures = new Map<string, KnownPicture>();
   const knownChecksums = new Map<string, string>();
+  const minSequenceLengthById = new Map<string, number>();
+  const maxBlockStartByKey = new Map<string, number>();
+  const minBlockLengthByKey = new Map<string, number>();
+
+  const recordSequenceBoundsFromMotion = (
+    motion: MotionDocument | undefined,
+  ) => {
+    if (!motion) return;
+    for (const clip of motion.clips) {
+      if (clip.kind !== "sequence") continue;
+      if (clip.length < SEQUENCE_MIN_LENGTH_MS) {
+        const prev = minSequenceLengthById.get(clip.id);
+        minSequenceLengthById.set(
+          clip.id,
+          prev === undefined ? clip.length : Math.min(prev, clip.length),
+        );
+      }
+      const naturalMaxStart = Math.max(
+        0,
+        clip.length - BLOCK_MIN_START_FROM_END_MS,
+      );
+      for (const block of clip.blocks) {
+        const key = `${clip.id}:${block.id}`;
+        if (block.start > naturalMaxStart) {
+          const prevStart = maxBlockStartByKey.get(key);
+          maxBlockStartByKey.set(
+            key,
+            prevStart === undefined
+              ? block.start
+              : Math.max(prevStart, block.start),
+          );
+        }
+        if (block.length < BLOCK_MIN_LENGTH_MS) {
+          const prevLen = minBlockLengthByKey.get(key);
+          minBlockLengthByKey.set(
+            key,
+            prevLen === undefined
+              ? block.length
+              : Math.min(prevLen, block.length),
+          );
+        }
+      }
+    }
+  };
+  recordSequenceBoundsFromMotion(initial.motion);
+
+  const sequenceBounds: SequenceCommandBounds = {
+    minSequenceLengthById,
+    maxBlockStartByKey,
+    minBlockLengthByKey,
+  };
 
   const recordKnownChecksum = (
     motion: MotionDocument | undefined,
@@ -480,9 +537,16 @@ function createDocumentFromOpened(
 
   const listeners = new Set<() => void>();
 
-  const isSyncedWithDisk = (): boolean =>
-    semanticSignature(current.scene, current.motion) ===
-    semanticSignature(diskScene, diskMotion);
+  const committedSnapshot = (): Snapshot =>
+    activeGesture !== undefined ? activeGesture.savedCurrent : current;
+
+  const isSyncedWithDisk = (): boolean => {
+    const committed = committedSnapshot();
+    return (
+      semanticSignature(committed.scene, committed.motion) ===
+      semanticSignature(diskScene, diskMotion)
+    );
+  };
 
   const computeSaveState = (): SaveState => {
     if (inFlightCount > 0) return { status: "saving" };
@@ -564,6 +628,7 @@ function createDocumentFromOpened(
         if (isAnimaticaPictureId(v.id)) ids.add(v.id);
       }
     };
+    scanSnapshot(committedSnapshot());
     scanSnapshot(current);
     for (const entry of undoStack) {
       scanSnapshot(entry.before);
@@ -586,16 +651,17 @@ function createDocumentFromOpened(
     return result;
   };
 
-  /** Reconciles disk state toward live `current` one atomic store write at a time. */
+  /** Reconciles disk state toward the committed snapshot one atomic store write at a time. */
   const reconcileDiskToCurrent = async (): Promise<boolean> => {
     for (;;) {
+      const target = committedSnapshot();
       const keepPictures = collectKeepPictures();
-      const diff = findDifferingPictureTarget(diskScene, current.scene);
+      const diff = findDifferingPictureTarget(diskScene, target.scene);
       if (diff !== undefined) {
         const known = knownPictures.get(diff.desiredPictureId);
         const variant =
           known?.variant ??
-          current.scene.variants.find((v) => v.id === diff.desiredPictureId);
+          target.scene.variants.find((v) => v.id === diff.desiredPictureId);
         if (!variant) {
           saveFailure = {
             why: "refused",
@@ -626,14 +692,27 @@ function createDocumentFromOpened(
           ...current,
           pictureFiles: { ...res.pictureFiles },
         };
+        if (activeGesture !== undefined) {
+          activeGesture = {
+            ...activeGesture,
+            savedCurrent: {
+              ...activeGesture.savedCurrent,
+              pictureFiles: { ...res.pictureFiles },
+            },
+          };
+        }
         continue;
       }
 
-      const snapshotBeforeSave = current;
+      if (activeGesture !== undefined && isSyncedWithDisk()) {
+        return true;
+      }
+
+      const snapshotBeforeSave = target;
       saveRequested = false;
-      const targetMotion = cloneMotion(current.motion);
-      const targetPictures = [...(current.scene.animation?.pictures ?? [])];
-      const targetFitted = [...(current.scene.animation?.fitted ?? [])];
+      const targetMotion = cloneMotion(target.motion);
+      const targetPictures = [...(target.scene.animation?.pictures ?? [])];
+      const targetFitted = [...(target.scene.animation?.fitted ?? [])];
       const realChecksum =
         targetMotion !== undefined
           ? await computeMotionChecksum(targetMotion)
@@ -661,58 +740,68 @@ function createDocumentFromOpened(
       diskMotionError = undefined;
       saveFailure = undefined;
 
-      // Update checksum, animation block (if untouched during await), variants order,
-      // and pictureFiles on live `current` without clobbering edits made during await.
-      const unchangedDuringAwait = current === snapshotBeforeSave;
-      const stillMatchesSentMotion =
-        JSON.stringify(current.motion ?? null) ===
-        JSON.stringify(targetMotion ?? null);
-      const targetsMatchDisk =
-        findDifferingPictureTarget(diskScene, current.scene) === undefined;
-      let syncedCurrentScene = current.scene;
-      if (targetsMatchDisk) {
-        syncedCurrentScene = {
-          ...syncedCurrentScene,
-          variants: cloneScene(diskScene).variants,
-        };
-      }
-      if (unchangedDuringAwait) {
-        if (diskScene.animation !== undefined) {
-          syncedCurrentScene = {
-            ...syncedCurrentScene,
-            animation: cloneScene(diskScene).animation,
+      const syncSnapshotMetadata = (snap: Snapshot): Snapshot => {
+        const unchanged = snap === snapshotBeforeSave;
+        const stillMatchesSentMotion =
+          JSON.stringify(snap.motion ?? null) ===
+          JSON.stringify(targetMotion ?? null);
+        const targetsMatchDisk =
+          findDifferingPictureTarget(diskScene, snap.scene) === undefined;
+        let syncedScene = snap.scene;
+        if (targetsMatchDisk) {
+          syncedScene = {
+            ...syncedScene,
+            variants: cloneScene(diskScene).variants,
           };
-        } else {
-          const withoutAnimation: BuiltScene = { ...syncedCurrentScene };
-          delete withoutAnimation.animation;
-          syncedCurrentScene = withoutAnimation;
         }
-      } else if (
-        stillMatchesSentMotion &&
-        realChecksum !== undefined &&
-        syncedCurrentScene.animation !== undefined
-      ) {
-        syncedCurrentScene = {
-          ...syncedCurrentScene,
-          animation: {
-            ...syncedCurrentScene.animation,
-            motion: realChecksum,
-          },
+        if (unchanged) {
+          if (diskScene.animation !== undefined) {
+            syncedScene = {
+              ...syncedScene,
+              animation: cloneScene(diskScene).animation,
+            };
+          } else {
+            const withoutAnimation: BuiltScene = { ...syncedScene };
+            delete withoutAnimation.animation;
+            syncedScene = withoutAnimation;
+          }
+        } else if (
+          stillMatchesSentMotion &&
+          realChecksum !== undefined &&
+          syncedScene.animation !== undefined
+        ) {
+          syncedScene = {
+            ...syncedScene,
+            animation: {
+              ...syncedScene.animation,
+              motion: realChecksum,
+            },
+          };
+        }
+        return {
+          ...snap,
+          scene: syncedScene,
+          motionChecksum: stillMatchesSentMotion
+            ? (res.motionChecksum ?? realChecksum)
+            : snap.motionChecksum,
+          pictureFiles: { ...res.pictureFiles },
+        };
+      };
+
+      const committedAfterSave = committedSnapshot();
+      const unchangedDuringAwait = committedAfterSave === snapshotBeforeSave;
+      current = syncSnapshotMetadata(current);
+      if (activeGesture !== undefined) {
+        activeGesture = {
+          ...activeGesture,
+          savedCurrent: syncSnapshotMetadata(activeGesture.savedCurrent),
         };
       }
-      current = {
-        ...current,
-        scene: syncedCurrentScene,
-        motionChecksum: stillMatchesSentMotion
-          ? (res.motionChecksum ?? realChecksum)
-          : current.motionChecksum,
-        pictureFiles: { ...res.pictureFiles },
-      };
 
       if (unchangedDuringAwait || isSyncedWithDisk()) {
         return true;
       }
-      // Live `current` changed while saveAnimations was in flight -> loop and save again.
+      // Committed snapshot changed while saveAnimations was in flight -> loop and save again.
     }
   };
 
@@ -782,6 +871,7 @@ function createDocumentFromOpened(
       collapseEmptyToUndefined: false,
       pictureFiles: current.pictureFiles,
       grid: current.scene.grid,
+      sequenceBounds,
       ...(subjectName !== undefined ? { subjectName } : {}),
     });
     if (!outcome.ok) return outcome;
@@ -809,11 +899,11 @@ function createDocumentFromOpened(
     current = hydrateSnapshotChecksum(cloneSnapshot(saved.savedCurrent));
     undoStack = [...saved.savedUndoStack];
     redoStack = [...saved.savedRedoStack];
-    if (saveFailure?.why !== "changed-on-disk") {
+    if (isSyncedWithDisk() && saveFailure?.why !== "changed-on-disk") {
       saveFailure = undefined;
     }
     publish();
-    if (!isSyncedWithDisk()) {
+    if (!isSyncedWithDisk() && saveFailure === undefined) {
       triggerAutoSave();
     }
   };
@@ -847,12 +937,14 @@ function createDocumentFromOpened(
     runOptions?: { readonly gesture?: string },
   ): CommandResult => {
     const gestureOwner = runOptions?.gesture;
+    let startedImplicitly = false;
     if (gestureOwner !== undefined) {
       if (activeGesture !== undefined && activeGesture.owner !== gestureOwner) {
         return { ok: true, changed: false };
       }
       if (activeGesture === undefined) {
         beginGesture(gestureOwner);
+        startedImplicitly = true;
       }
     } else if (activeGesture !== undefined) {
       cancelGesture();
@@ -867,9 +959,15 @@ function createDocumentFromOpened(
       collapseEmptyToUndefined: false,
       pictureFiles: current.pictureFiles,
       grid: current.scene.grid,
+      sequenceBounds,
       ...(subjectName !== undefined ? { subjectName } : {}),
     });
-    if (!outcome.ok) return outcome;
+    if (!outcome.ok) {
+      if (startedImplicitly) {
+        activeGesture = undefined;
+      }
+      return outcome;
+    }
     if (!outcome.changed) return { ok: true, changed: false };
 
     const nextMotion = shouldCollapseEmptyMotion(
@@ -924,6 +1022,7 @@ function createDocumentFromOpened(
     undoStack = undoStack.slice(0, -1);
     redoStack = [...redoStack, entry];
     current = hydrateSnapshotChecksum(cloneSnapshot(entry.before));
+    recordSequenceBoundsFromMotion(current.motion);
     if (saveFailure?.why !== "changed-on-disk") {
       saveFailure = undefined;
     }
@@ -941,6 +1040,7 @@ function createDocumentFromOpened(
     redoStack = redoStack.slice(0, -1);
     undoStack = [...undoStack, entry];
     current = hydrateSnapshotChecksum(cloneSnapshot(entry.after));
+    recordSequenceBoundsFromMotion(current.motion);
     if (saveFailure?.why !== "changed-on-disk") {
       saveFailure = undefined;
     }
@@ -952,6 +1052,9 @@ function createDocumentFromOpened(
   const addPictures = async (
     pictures: readonly NewPicture[],
   ): Promise<AddPicturesResult> => {
+    if (activeGesture !== undefined) {
+      cancelGesture();
+    }
     inFlightCount += 1;
     publish();
     try {
@@ -1050,6 +1153,9 @@ function createDocumentFromOpened(
     readonly target: ReplaceTarget;
     readonly png: Uint8Array;
   }): Promise<ReplacePictureResult> => {
+    if (activeGesture !== undefined) {
+      cancelGesture();
+    }
     inFlightCount += 1;
     publish();
     try {
@@ -1206,6 +1312,10 @@ function createDocumentFromOpened(
         undoStack = [];
         redoStack = [];
         activeGesture = undefined;
+        minSequenceLengthById.clear();
+        maxBlockStartByKey.clear();
+        minBlockLengthByKey.clear();
+        recordSequenceBoundsFromMotion(reopened.motion);
       });
     } catch (error) {
       saveFailure = { why: "error", message: errorMessage(error) };

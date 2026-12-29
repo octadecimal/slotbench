@@ -222,6 +222,12 @@ function checkPicturesExist(
   return undefined;
 }
 
+export interface SequenceCommandBounds {
+  readonly minSequenceLengthById?: ReadonlyMap<string, number>;
+  readonly maxBlockStartByKey?: ReadonlyMap<string, number>;
+  readonly minBlockLengthByKey?: ReadonlyMap<string, number>;
+}
+
 /**
  * Applies a single command to the motion document, validating every clip and rig
  * through @slotbench/motion schemas and shared problems() rules.
@@ -234,6 +240,7 @@ export function applyCommand(
     readonly pictureFiles?: Readonly<Record<string, PictureFile>>;
     readonly subjectName?: string;
     readonly grid?: { readonly columns: number; readonly rows: number };
+    readonly sequenceBounds?: SequenceCommandBounds;
   },
 ): ApplyOutcome {
   const base = current ?? emptyMotion();
@@ -513,7 +520,10 @@ export function applyCommand(
           message: "Sequence length must be whole milliseconds.",
         };
       }
-      const minLength = minSequenceLengthMs(seq);
+      const floorMinMs = options?.sequenceBounds?.minSequenceLengthById?.get(
+        seq.id,
+      );
+      const minLength = minSequenceLengthMs(seq, floorMinMs);
       if (command.length < minLength) {
         const contentFloor = Math.max(
           0,
@@ -608,13 +618,26 @@ export function applyCommand(
       if (!found.ok) return found;
       const { seq, index } = found;
       const blockIndex = seq.blocks.findIndex((b) => b.id === command.blockId);
-      if (blockIndex === -1) {
+      const block = seq.blocks[blockIndex];
+      if (blockIndex === -1 || !block) {
         return {
           ok: false,
           message: `Block "${command.blockId}" was not found.`,
         };
       }
-      const maxStart = seq.length - BLOCK_MIN_START_FROM_END_MS;
+      const openedMaxStart =
+        options?.sequenceBounds?.maxBlockStartByKey?.get(
+          `${seq.id}:${block.id}`,
+        ) ?? 0;
+      const maxStart = Math.min(
+        seq.length,
+        Math.max(
+          0,
+          seq.length - BLOCK_MIN_START_FROM_END_MS,
+          block.start,
+          openedMaxStart,
+        ),
+      );
       if (!Number.isInteger(command.start)) {
         return {
           ok: false,
@@ -650,13 +673,21 @@ export function applyCommand(
         };
       }
       const maxLength = seq.length - block.start;
+      const openedMinLength =
+        options?.sequenceBounds?.minBlockLengthByKey?.get(
+          `${seq.id}:${block.id}`,
+        ) ?? BLOCK_MIN_LENGTH_MS;
+      const minLength = Math.max(
+        1,
+        Math.min(BLOCK_MIN_LENGTH_MS, block.length, openedMinLength),
+      );
       if (!Number.isInteger(command.length)) {
         return {
           ok: false,
           message: "Block length must be whole milliseconds.",
         };
       }
-      if (command.length < BLOCK_MIN_LENGTH_MS || command.length > maxLength) {
+      if (command.length < minLength || command.length > maxLength) {
         return {
           ok: false,
           message:

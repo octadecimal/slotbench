@@ -2,7 +2,10 @@ import {
   BLOCK_MIN_LENGTH_MS,
   BLOCK_MIN_START_FROM_END_MS,
   SEQUENCE_MAX_LENGTH_MS,
+  SEQUENCE_MIN_LENGTH_MS,
   SEQUENCE_STEP_MS,
+  blockLengthSliderRange,
+  blockStartSliderRange,
   clipNeedsBlockPlace,
   roundToSequenceStepMs,
   sequenceLengthSliderRange,
@@ -192,11 +195,18 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
 
   const [openedSliderRange, setOpenedSliderRange] = useState<{
     readonly seqId: string;
+    readonly minMs: number;
     readonly maxMs: number;
   }>(() => ({
     seqId: sequence.id,
+    minMs: Math.min(SEQUENCE_MIN_LENGTH_MS, sequence.length),
     maxMs: Math.max(SEQUENCE_MAX_LENGTH_MS, sequence.length),
   }));
+
+  const effectiveOpenedMinMs =
+    openedSliderRange.seqId === sequence.id
+      ? Math.min(openedSliderRange.minMs, sequence.length)
+      : Math.min(SEQUENCE_MIN_LENGTH_MS, sequence.length);
 
   const effectiveOpenedMaxMs =
     openedSliderRange.seqId === sequence.id
@@ -208,15 +218,107 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
       if (prev.seqId !== sequence.id) {
         return {
           seqId: sequence.id,
+          minMs: Math.min(SEQUENCE_MIN_LENGTH_MS, sequence.length),
           maxMs: Math.max(SEQUENCE_MAX_LENGTH_MS, sequence.length),
         };
       }
-      if (sequence.length > prev.maxMs) {
-        return { seqId: sequence.id, maxMs: sequence.length };
+      const nextMin = Math.min(prev.minMs, sequence.length);
+      const nextMax = Math.max(prev.maxMs, sequence.length);
+      if (nextMin !== prev.minMs || nextMax !== prev.maxMs) {
+        return { seqId: sequence.id, minMs: nextMin, maxMs: nextMax };
       }
       return prev;
     });
   }, [sequence.id, sequence.length]);
+
+  const currentSelectedBlock = studio?.selectedBlockId
+    ? sequence.blocks.find((b) => b.id === studio.selectedBlockId)
+    : undefined;
+  const selectedBlockKey = currentSelectedBlock
+    ? `${sequence.id}:${currentSelectedBlock.id}`
+    : null;
+
+  const [openedBlockRange, setOpenedBlockRange] = useState<{
+    readonly key: string | null;
+    readonly startMinMs: number;
+    readonly startMaxMs: number;
+    readonly lenMinMs: number;
+    readonly lenMaxMs: number;
+  }>(() => ({
+    key: selectedBlockKey,
+    startMinMs: 0,
+    startMaxMs: currentSelectedBlock
+      ? Math.max(
+          0,
+          sequence.length - BLOCK_MIN_START_FROM_END_MS,
+          currentSelectedBlock.start,
+        )
+      : Math.max(0, sequence.length - BLOCK_MIN_START_FROM_END_MS),
+    lenMinMs: currentSelectedBlock
+      ? Math.min(BLOCK_MIN_LENGTH_MS, currentSelectedBlock.length)
+      : BLOCK_MIN_LENGTH_MS,
+    lenMaxMs: currentSelectedBlock
+      ? Math.max(
+          BLOCK_MIN_LENGTH_MS,
+          sequence.length - currentSelectedBlock.start,
+        )
+      : sequence.length,
+  }));
+
+  useEffect(() => {
+    if (!currentSelectedBlock || !selectedBlockKey) {
+      setOpenedBlockRange((prev) =>
+        prev.key === null ? prev : { ...prev, key: null },
+      );
+      return;
+    }
+    const naturalStartMax = Math.max(
+      0,
+      sequence.length - BLOCK_MIN_START_FROM_END_MS,
+      currentSelectedBlock.start,
+    );
+    const naturalLenMin = Math.min(
+      BLOCK_MIN_LENGTH_MS,
+      currentSelectedBlock.length,
+    );
+    const naturalLenMax = Math.max(
+      naturalLenMin,
+      sequence.length - currentSelectedBlock.start,
+    );
+    setOpenedBlockRange((prev) => {
+      if (prev.key !== selectedBlockKey) {
+        return {
+          key: selectedBlockKey,
+          startMinMs: 0,
+          startMaxMs: naturalStartMax,
+          lenMinMs: naturalLenMin,
+          lenMaxMs: naturalLenMax,
+        };
+      }
+      const nextStartMin = Math.min(
+        prev.startMinMs,
+        currentSelectedBlock.start,
+      );
+      const nextStartMax = Math.max(prev.startMaxMs, naturalStartMax);
+      const nextLenMin = Math.min(prev.lenMinMs, naturalLenMin);
+      const nextLenMax = Math.max(prev.lenMaxMs, naturalLenMax);
+      if (
+        nextStartMin !== prev.startMinMs ||
+        nextStartMax !== prev.startMaxMs ||
+        nextLenMin !== prev.lenMinMs ||
+        nextLenMax !== prev.lenMaxMs
+      ) {
+        return {
+          key: selectedBlockKey,
+          startMinMs: nextStartMin,
+          startMaxMs: nextStartMax,
+          lenMinMs: nextLenMin,
+          lenMaxMs: nextLenMax,
+        };
+      }
+      return prev;
+    });
+  }, [currentSelectedBlock, selectedBlockKey, sequence.length]);
 
   const sliderGestureRef = useRef<{
     readonly owner: string;
@@ -240,11 +342,11 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
       sliderGestureRef.current = null;
       studio.cancelGesture(g.owner);
     };
-    window.addEventListener("pointerup", onPointerUp);
-    window.addEventListener("pointercancel", onPointerCancel);
+    window.addEventListener("pointerup", onPointerUp, true);
+    window.addEventListener("pointercancel", onPointerCancel, true);
     return () => {
-      window.removeEventListener("pointerup", onPointerUp);
-      window.removeEventListener("pointercancel", onPointerCancel);
+      window.removeEventListener("pointerup", onPointerUp, true);
+      window.removeEventListener("pointercancel", onPointerCancel, true);
     };
   }, [studio]);
 
@@ -262,6 +364,7 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
     hasActiveGesture,
     runGestureCommand,
     endGesture,
+    cancelGesture,
     selectBlock,
     openBlockOwnClip,
     getSequenceTimeMs,
@@ -297,6 +400,38 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
         mode: "pointer",
         pointerId: e.pointerId,
       };
+    }
+  };
+
+  const handleSliderPointerUp = (
+    sliderId: string,
+    e: ReactPointerEvent<HTMLInputElement>,
+  ) => {
+    const g = sliderGestureRef.current;
+    if (
+      g &&
+      g.mode === "pointer" &&
+      g.sliderId === sliderId &&
+      g.pointerId === e.pointerId
+    ) {
+      sliderGestureRef.current = null;
+      endGesture(g.owner);
+    }
+  };
+
+  const handleSliderLostPointerCapture = (
+    sliderId: string,
+    e: ReactPointerEvent<HTMLInputElement>,
+  ) => {
+    const g = sliderGestureRef.current;
+    if (
+      g &&
+      g.mode === "pointer" &&
+      g.sliderId === sliderId &&
+      g.pointerId === e.pointerId
+    ) {
+      sliderGestureRef.current = null;
+      cancelGesture(g.owner);
     }
   };
 
@@ -487,11 +622,40 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
     }
   };
 
-  const lengthRange = sequenceLengthSliderRange(sequence, effectiveOpenedMaxMs);
-  const maxStartMs = Math.max(0, sequence.length - BLOCK_MIN_START_FROM_END_MS);
-  const maxBlockLenMs = selectedBlock
-    ? Math.max(BLOCK_MIN_LENGTH_MS, sequence.length - selectedBlock.start)
-    : sequence.length;
+  const lengthRange = sequenceLengthSliderRange(sequence, {
+    minMs: effectiveOpenedMinMs,
+    maxMs: effectiveOpenedMaxMs,
+  });
+  const activeBlockBounds =
+    selectedBlock &&
+    openedBlockRange.key === `${sequence.id}:${selectedBlock.id}`
+      ? openedBlockRange
+      : undefined;
+  const blockStartRange = selectedBlock
+    ? blockStartSliderRange(sequence, selectedBlock, {
+        ...(activeBlockBounds !== undefined
+          ? {
+              minMs: activeBlockBounds.startMinMs,
+              maxMs: activeBlockBounds.startMaxMs,
+            }
+          : {}),
+      })
+    : {
+        min: 0,
+        max: Math.max(0, sequence.length - BLOCK_MIN_START_FROM_END_MS),
+      };
+  const blockLenRange = selectedBlock
+    ? blockLengthSliderRange(sequence, selectedBlock, {
+        ...(activeBlockBounds !== undefined
+          ? {
+              minMs: activeBlockBounds.lenMinMs,
+              maxMs: activeBlockBounds.lenMaxMs,
+            }
+          : {}),
+      })
+    : { min: BLOCK_MIN_LENGTH_MS, max: sequence.length };
+  const maxStartMs = blockStartRange.max;
+  const maxBlockLenMs = blockLenRange.max;
 
   const blockMeta = targetClip ? clipKindMeta(targetClip.kind) : undefined;
   const subjectInfo = selectedBlock
@@ -593,7 +757,7 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
                   Remove
                 </Button>
               </div>
-              {targetClip && blockMeta ? (
+              {targetClip && targetClip.kind !== "sequence" && blockMeta ? (
                 <button
                   type="button"
                   className="clip"
@@ -620,6 +784,20 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
                     </small>
                   </span>
                 </button>
+              ) : targetClip?.kind === "sequence" ? (
+                <div className="clip clip-warn">
+                  <span className="pic att" aria-hidden="true">
+                    <StudioIcon name="warn" className="clip-warn-icon" />
+                  </span>
+                  <span className="tx">
+                    <b>{targetClip.name}</b>
+                    <small>
+                      <span className="clip-meta-text">
+                        A sequence cannot contain another sequence.
+                      </span>
+                    </small>
+                  </span>
+                </div>
               ) : (
                 <div className="clip clip-warn">
                   <span className="pic att" aria-hidden="true">
@@ -641,12 +819,21 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
                 <input
                   type="range"
                   id="s-b-at"
-                  min={0}
+                  min={blockStartRange.min}
                   max={maxStartMs}
                   step={SEQUENCE_STEP_MS}
                   value={Math.min(selectedBlock.start, maxStartMs)}
                   onPointerDown={(e) => {
                     handleSliderPointerDown(`s-b-at-${selectedBlock.id}`, e);
+                  }}
+                  onPointerUp={(e) => {
+                    handleSliderPointerUp(`s-b-at-${selectedBlock.id}`, e);
+                  }}
+                  onLostPointerCapture={(e) => {
+                    handleSliderLostPointerCapture(
+                      `s-b-at-${selectedBlock.id}`,
+                      e,
+                    );
                   }}
                   onKeyDown={(e) => {
                     handleSliderKeyDown(`s-b-at-${selectedBlock.id}`, e);
@@ -675,12 +862,21 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
                 <input
                   type="range"
                   id="s-b-len"
-                  min={BLOCK_MIN_LENGTH_MS}
+                  min={blockLenRange.min}
                   max={maxBlockLenMs}
                   step={SEQUENCE_STEP_MS}
                   value={Math.min(selectedBlock.length, maxBlockLenMs)}
                   onPointerDown={(e) => {
                     handleSliderPointerDown(`s-b-len-${selectedBlock.id}`, e);
+                  }}
+                  onPointerUp={(e) => {
+                    handleSliderPointerUp(`s-b-len-${selectedBlock.id}`, e);
+                  }}
+                  onLostPointerCapture={(e) => {
+                    handleSliderLostPointerCapture(
+                      `s-b-len-${selectedBlock.id}`,
+                      e,
+                    );
                   }}
                   onKeyDown={(e) => {
                     handleSliderKeyDown(`s-b-len-${selectedBlock.id}`, e);
@@ -767,6 +963,12 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
                   value={sequence.length}
                   onPointerDown={(e) => {
                     handleSliderPointerDown(`s-q-len-${sequence.id}`, e);
+                  }}
+                  onPointerUp={(e) => {
+                    handleSliderPointerUp(`s-q-len-${sequence.id}`, e);
+                  }}
+                  onLostPointerCapture={(e) => {
+                    handleSliderLostPointerCapture(`s-q-len-${sequence.id}`, e);
                   }}
                   onKeyDown={(e) => {
                     handleSliderKeyDown(`s-q-len-${sequence.id}`, e);

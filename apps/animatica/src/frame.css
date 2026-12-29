@@ -2257,10 +2257,27 @@ body {
   white-space: nowrap;
 }
 
+.seq-strip .mark button .mk-flag {
+  display: none;
+}
+
 .seq-strip .mark.compact button {
-  width: 8px;
   padding: 0;
   overflow: hidden;
+  background: transparent;
+  border-radius: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.seq-strip .mark.compact button .mk-flag {
+  display: block;
+  width: 8px;
+  height: 18px;
+  border-radius: 0 4px 4px 0;
+  background: var(--color-warning);
+  flex: none;
 }
 
 .seq-strip .mark.compact button .mk-lbl {
@@ -2294,11 +2311,28 @@ body {
 }
 
 .seq-strip .grip.grip-out-right {
+  width: 20px;
   margin-left: 0;
 }
 
 .seq-strip .grip.grip-out-left {
-  margin-left: -12px;
+  width: 20px;
+  margin-left: -20px;
+}
+
+.seq-strip .grip.grip-out-right::before {
+  left: 4px;
+  right: auto;
+}
+
+.seq-strip .grip.grip-out-left::before {
+  right: 4px;
+  left: auto;
+}
+
+.seq-strip .grip.grip-out-right::after,
+.seq-strip .grip.grip-out-left::after {
+  inset: 0;
 }
 
 .seq-strip .grip::before {
@@ -2679,10 +2713,12 @@ body {
   }
 
   .seq-strip .grip.grip-out-right {
+    width: 20px;
     margin-left: 0;
   }
 
   .seq-strip .grip.grip-out-left {
+    width: 20px;
     margin-left: -20px;
   }
 
@@ -2693,6 +2729,11 @@ body {
 
   .seq-strip .grip::after {
     inset: -6px -12px -6px 0;
+  }
+
+  .seq-strip .grip.grip-out-right::after,
+  .seq-strip .grip.grip-out-left::after {
+    inset: -6px 0;
   }
 
   .seq-panel .f {

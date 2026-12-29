@@ -147,6 +147,35 @@ async function mountSampleStore(page: Page) {
   };
 }
 
+async function tabTo(
+  page: Page,
+  target: ReturnType<Page["locator"]>,
+  maxSteps = 160,
+): Promise<void> {
+  await target.waitFor({ state: "visible" });
+  const handle = await target.elementHandle();
+  try {
+    const initial = await handle.evaluate((el) => {
+      const active = document.activeElement;
+      if (el === active) return "focused";
+      if (!active || active === document.body) return "forward";
+      const pos = active.compareDocumentPosition(el);
+      return pos & Node.DOCUMENT_POSITION_PRECEDING ? "backward" : "forward";
+    });
+    if (initial === "focused") return;
+    const key = initial === "backward" ? "Shift+Tab" : "Tab";
+    for (let i = 0; i < maxSteps; i++) {
+      await page.keyboard.press(key);
+      if (await handle.evaluate((el) => el === document.activeElement)) return;
+    }
+    throw new Error(
+      `Could not reach target via ${key} within ${maxSteps.toString()} steps`,
+    );
+  } finally {
+    await handle.dispose();
+  }
+}
+
 test.describe("Studio Slice 12 full sequence suite", () => {
   test("keyboard-only path: create, name, add 3 clips, move, resize, add/rename/remove marker, clip-and-back", async ({
     page,
@@ -154,13 +183,18 @@ test.describe("Studio Slice 12 full sequence suite", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const store = await mountSampleStore(page);
     await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
 
-    // Open The scene and create a new sequence using real clicks & page.keyboard (no script focus)
-    await page
+    // 100% keyboard-only journey: ZERO .click() calls, ZERO script .focus() calls
+    const theSceneBtn = page
       .getByRole("button", { name: /The scene/i })
-      .first()
-      .click();
-    await page.getByRole("button", { name: "New sequence" }).click();
+      .first();
+    await tabTo(page, theSceneBtn);
+    await page.keyboard.press("Enter");
+
+    const newSeqBtn = page.getByRole("button", { name: "New sequence" });
+    await tabTo(page, newSeqBtn);
+    await page.keyboard.press("Enter");
 
     const renameInput = page.locator("#ren");
     await expect(renameInput).toBeFocused();
@@ -168,9 +202,11 @@ test.describe("Studio Slice 12 full sequence suite", () => {
     await page.keyboard.press("Enter");
     await expect(page.locator(".details h2")).toHaveText("celebration win");
 
-    // Add 3 clips by keyboard (dialog auto-focuses first option; Tab moves to nth option)
+    // Add 3 clips by keyboard only
+    const addClipBtn = page.getByRole("button", { name: "Add clip" });
     for (let i = 0; i < 3; i++) {
-      await page.getByRole("button", { name: "Add clip" }).click();
+      await tabTo(page, addClipBtn);
+      await page.keyboard.press("Enter");
       const dialog = page.getByRole("dialog", { name: "Add a clip" });
       await expect(dialog).toBeVisible();
       for (let t = 0; t < i; t++) {
@@ -181,9 +217,11 @@ test.describe("Studio Slice 12 full sequence suite", () => {
     }
     await expect(page.locator(".blk")).toHaveCount(3);
 
-    // Move first block by real page.keyboard presses
+    // Move first block by real page.keyboard presses (Tab to block, Space/Enter to select, ArrowRight x2)
     const blk0 = page.locator(".blk").nth(0);
-    await blk0.click();
+    await tabTo(page, blk0);
+    await page.keyboard.press("Enter");
+    await expect(blk0).toHaveAttribute("aria-pressed", "true");
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("ArrowRight");
     await expect(page.locator("output[for='s-b-at']")).toHaveText("0.10 s");
@@ -199,12 +237,21 @@ test.describe("Studio Slice 12 full sequence suite", () => {
     );
     expect(Math.round((lenBeforeResize - lenAfterResize) * 1000)).toBe(50);
 
-    // Add marker, rename it, remove it
-    await page.getByRole("button", { name: "Add", exact: true }).click();
+    // Add marker, rename it, remove it — strictly by keyboard
+    const addMarkerBtn = page.getByRole("button", {
+      name: "Add",
+      exact: true,
+    });
+    await tabTo(page, addMarkerBtn);
+    await page.keyboard.press("Enter");
     await expect(page.locator(".overl .mark")).toHaveCount(1);
 
-    await page.getByRole("button", { name: "More for marker 1" }).click();
-    await page.getByRole("menuitem", { name: "Rename" }).click();
+    const moreMarker1 = page.getByRole("button", { name: "More for marker 1" });
+    await tabTo(page, moreMarker1);
+    await page.keyboard.press("Enter");
+    const renameMenuItem = page.getByRole("menuitem", { name: "Rename" });
+    await expect(renameMenuItem).toBeFocused();
+    await page.keyboard.press("Enter");
     const mren = page.locator("#mren");
     await expect(mren).toBeFocused();
     await page.keyboard.press("Control+a");
@@ -214,27 +261,46 @@ test.describe("Studio Slice 12 full sequence suite", () => {
       "impact",
     );
 
-    // Show the clip itself and back
-    await page.getByRole("button", { name: /Show the clip itself/i }).click();
-    await expect(
-      page.getByRole("button", { name: /Back to celebration win/i }),
-    ).toBeVisible();
-    await page
-      .getByRole("button", { name: /Back to celebration win/i })
-      .click();
+    // Show the clip itself and back — strictly by keyboard
+    const showClipBtn = page.getByRole("button", {
+      name: /Show the clip itself/i,
+    });
+    await tabTo(page, showClipBtn);
+    await page.keyboard.press("Enter");
+    const backBtn = page.getByRole("button", {
+      name: /Back to celebration win/i,
+    });
+    await expect(backBtn).toBeVisible();
+    await tabTo(page, backBtn);
+    await page.keyboard.press("Enter");
     await expect(page.locator(".details h2")).toHaveText("celebration win");
     await expect(page.locator(".blk").nth(0)).toHaveAttribute(
       "aria-pressed",
       "true",
     );
 
-    // Remove marker
-    await page.getByRole("button", { name: "More for impact" }).click();
-    await page.getByRole("menuitem", { name: "Remove" }).click();
+    // Remove marker — strictly by keyboard (Enter opens menu -> ArrowDown to Remove -> Enter)
+    const moreImpact = page.getByRole("button", { name: "More for impact" });
+    await tabTo(page, moreImpact);
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("menuitem", { name: "Remove" })).toBeFocused();
+    await page.keyboard.press("Enter");
     await expect(page.locator(".overl .mark")).toHaveCount(0);
 
-    // Save check + Mechanaria reader problems()
-    await page.waitForTimeout(300);
+    // Save check + Mechanaria reader problems() (no wall-clock timer)
+    await expect
+      .poll(() => {
+        const seq = store
+          .getSaved()
+          .motion?.clips.find(
+            (c) => c.kind === "sequence" && c.name === "celebration win",
+          );
+        return seq?.kind === "sequence"
+          ? { blocks: seq.blocks.length, markers: seq.markers.length }
+          : null;
+      })
+      .toEqual({ blocks: 3, markers: 0 });
     const saved = store.getSaved();
     expect(saved.motion).toBeDefined();
     const parsed = readMotion(JSON.parse(JSON.stringify(saved.motion)));
@@ -437,24 +503,28 @@ test.describe("Studio Slice 12 full sequence suite", () => {
     for (const width of [1440, 1024, 800, 390, 360]) {
       const height = width <= 760 ? 844 : 900;
       await page.setViewportSize({ width, height });
-      await page.waitForTimeout(80);
-      const layoutCheck = await page.evaluate(() => {
-        const overflowX =
-          document.documentElement.scrollWidth > window.innerWidth;
-        const addBtn = document.querySelector(".sh button");
-        const addVisible =
-          addBtn instanceof HTMLElement &&
-          addBtn.getBoundingClientRect().width > 0;
-        const strip = document.querySelector(".time-strip");
-        const stripRect = strip?.getBoundingClientRect();
-        const stripFits =
-          !stripRect ||
-          (stripRect.left >= 0 && stripRect.right <= window.innerWidth + 1);
-        return { overflowX, addVisible, stripFits };
-      });
-      expect(layoutCheck.overflowX).toBe(false);
-      expect(layoutCheck.addVisible).toBe(true);
-      expect(layoutCheck.stripFits).toBe(true);
+      await expect
+        .poll(() =>
+          page.evaluate(() => ({
+            innerW: window.innerWidth,
+            overflowX: document.documentElement.scrollWidth > window.innerWidth,
+            addVisible:
+              (document.querySelector(".sh button")?.getBoundingClientRect()
+                .width ?? 0) > 0,
+            stripFits: (() => {
+              const r = document
+                .querySelector(".time-strip")
+                ?.getBoundingClientRect();
+              return !r || (r.left >= 0 && r.right <= window.innerWidth + 1);
+            })(),
+          })),
+        )
+        .toEqual({
+          innerW: width,
+          overflowX: false,
+          addVisible: true,
+          stripFits: true,
+        });
     }
 
     // 4x CPU slowdown at phone size (390x844) with 7 blocks
@@ -464,7 +534,13 @@ test.describe("Studio Slice 12 full sequence suite", () => {
     await page.evaluate(() => {
       window.__animatica?.resetLiveStats();
     });
-    await page.waitForTimeout(500);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => window.__animatica?.getLiveStats()?.drawDurationsMs.length ?? 0,
+        ),
+      )
+      .toBeGreaterThanOrEqual(5);
     const stats = await page.evaluate(() => window.__animatica?.getLiveStats());
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
     expect(stats?.drawDurationsMs.length ?? 0).toBeGreaterThan(0);
@@ -658,7 +734,9 @@ test.describe("Studio Slice 12 full sequence suite", () => {
     for (const width of [1440, 390]) {
       const height = width <= 760 ? 844 : 900;
       await page.setViewportSize({ width, height });
-      await page.waitForTimeout(80);
+      await expect
+        .poll(() => page.evaluate(() => window.innerWidth))
+        .toBe(width);
 
       // All three names remain readable in the panel
       for (const name of ["m-close-1", "m-close-2", "m-close-3"]) {
@@ -674,11 +752,15 @@ test.describe("Studio Slice 12 full sequence suite", () => {
         );
         return marks.map((m) => {
           const btn = m.querySelector("button");
+          const flag = m.querySelector<HTMLElement>(".mk-flag");
           const cs = getComputedStyle(m);
           return {
             label: btn?.getAttribute("aria-label") ?? "",
             compact: m.classList.contains("compact"),
             btnWidth: btn ? Math.round(btn.getBoundingClientRect().width) : 0,
+            flagWidth: flag
+              ? Math.round(flag.getBoundingClientRect().width)
+              : 0,
             dashed:
               cs.borderLeftStyle === "dashed" ||
               cs.borderRightStyle === "dashed",
@@ -686,6 +768,7 @@ test.describe("Studio Slice 12 full sequence suite", () => {
         });
       });
 
+      const minHitW = width <= 760 ? 24 : 12;
       const m1 = before.find((x) => x.label.includes("m-close-1"));
       const m2 = before.find((x) => x.label.includes("m-close-2"));
       const m3 = before.find((x) => x.label.includes("m-close-3"));
@@ -694,9 +777,11 @@ test.describe("Studio Slice 12 full sequence suite", () => {
       expect(m3?.dashed).toBe(true);
       expect(m1?.compact).toBe(false);
       expect(m2?.compact).toBe(true);
-      expect(m2?.btnWidth).toBe(8);
+      expect(m2?.flagWidth).toBe(8);
+      expect(m2?.btnWidth).toBeGreaterThanOrEqual(minHitW);
       expect(m3?.compact).toBe(true);
-      expect(m3?.btnWidth).toBe(8);
+      expect(m3?.flagWidth).toBe(8);
+      expect(m3?.btnWidth).toBeGreaterThanOrEqual(minHitW);
 
       // Tabbing from m-close-1 to m-close-2 reveals m-close-2's full label above the others (real keyboard, no script focus)
       const m1Btn = page.getByRole("button", { name: /Marker m-close-1 at/ });

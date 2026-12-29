@@ -2,6 +2,7 @@ import {
   clipPictureIds,
   motionPictureIds,
   sceneArtworkPictureIds,
+  walkSequenceLeafBlocks,
 } from "@slotbench/animatica-document";
 import {
   clipEnd,
@@ -1167,18 +1168,22 @@ export async function createLivePicture(
       column: Math.floor(scene.grid.columns / 2),
       row: Math.floor(scene.grid.rows / 2),
     };
-    for (const block of seq.blocks) {
-      const bEnd = Math.min(block.start + block.length, seq.length);
-      if (seqElapsed < block.start || seqElapsed >= bEnd) continue;
-      const targetClip = currentMotion.clips.find((c) => c.id === block.clipId);
-      if (
-        targetClip?.kind === "movement" &&
-        targetClip.target.kind === "symbol"
-      ) {
-        const pos = block.place?.kind === "reel" ? block.place : middleOfReels;
-        occupied.add(`${pos.column.toString()},${pos.row.toString()}`);
-      }
-    }
+    walkSequenceLeafBlocks(
+      currentMotion,
+      seq,
+      ({ block, clip: targetClip, effectivePlace }) => {
+        const bEnd = Math.min(block.start + block.length, seq.length);
+        if (seqElapsed < block.start || seqElapsed >= bEnd) return;
+        if (
+          targetClip.kind === "movement" &&
+          targetClip.target.kind === "symbol"
+        ) {
+          const pos =
+            effectivePlace?.kind === "reel" ? effectivePlace : middleOfReels;
+          occupied.add(`${pos.column.toString()},${pos.row.toString()}`);
+        }
+      },
+    );
     return occupied;
   }
 
@@ -1263,22 +1268,16 @@ export async function createLivePicture(
     };
   }
 
-  function clipNeedsGamePosition(
-    clip: Clip,
-    motion: MotionDocument,
-    visited: Set<string> = new Set(),
-  ): boolean {
-    if (visited.has(clip.id)) return false;
-    visited.add(clip.id);
+  function clipNeedsGamePosition(clip: Clip, motion: MotionDocument): boolean {
     if (clip.kind === "effect" || clip.kind === "frames") {
       return clip.place.kind === "game";
     }
     if (clip.kind === "sequence") {
-      return clip.blocks.some((block) => {
-        if (block.place?.kind === "game") return true;
-        const child = motion.clips.find((c) => c.id === block.clipId);
-        return child ? clipNeedsGamePosition(child, motion, visited) : false;
+      let needs = false;
+      walkSequenceLeafBlocks(motion, clip, ({ effectivePlace }) => {
+        if (effectivePlace?.kind === "game") needs = true;
       });
+      return needs;
     }
     return false;
   }
@@ -1313,14 +1312,26 @@ export async function createLivePicture(
   ): boolean {
     if (!player || !currentMotion) return false;
     const isSequence = clip.kind === "sequence";
+    let clipForStillnessCheck: Clip = clip;
     if (isSequence) {
-      if (!clip.blocks.some((b) => currentPlayableClipIds.has(b.clipId))) {
+      const validBlocks = clip.blocks.filter((b) => {
+        const child = currentMotion?.clips.find((c) => c.id === b.clipId);
+        return (
+          child !== undefined &&
+          child.kind !== "sequence" &&
+          currentPlayableClipIds.has(child.id)
+        );
+      });
+      if (validBlocks.length === 0) {
         return false;
       }
+      clipForStillnessCheck = { ...clip, blocks: validBlocks };
     } else if (!currentPlayableClipIds.has(clip.id)) {
       return false;
     }
-    if (isClipCertainlyStill(currentMotion, clip)) return false;
+    if (isClipCertainlyStill(currentMotion, clipForStillnessCheck)) {
+      return false;
+    }
     const duration = isSequence ? Infinity : clipEnd(clip);
     if (duration <= 0) return false;
     const endAt = Number.isFinite(duration) ? startAt + duration : Infinity;

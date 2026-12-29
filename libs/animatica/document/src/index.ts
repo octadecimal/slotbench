@@ -35,6 +35,8 @@ export {
   SEQUENCE_SNAP_PX,
   SEQUENCE_SNAP_SECONDS,
   SEQUENCE_STEP_MS,
+  blockLengthSliderRange,
+  blockStartSliderRange,
   clampBlockStartMs,
   clipNeedsBlockPlace,
   defaultBlockPlace,
@@ -47,6 +49,9 @@ export {
   minSequenceLengthMs,
   roundToSequenceStepMs,
   sequenceLengthSliderRange,
+  walkSequenceLeafBlocks,
+  type SequenceLeafBlockVisit,
+  type SliderRangeBounds,
 } from "./sequence-rules.js";
 export {
   ANIMATICA_PICTURE_ID_PATTERN,
