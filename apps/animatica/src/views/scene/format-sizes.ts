@@ -8,6 +8,17 @@ export function formatKb(bytes: number): string {
   return `${k < 10 ? k.toFixed(1) : Math.round(k).toString()} KB`;
 }
 
+export function formatClipRowKb(bytes: number): {
+  readonly text: string;
+  readonly ariaLabel?: string;
+} {
+  const k = bytes / 1000;
+  if (k < 0.05) {
+    return { text: "< 0.1 KB", ariaLabel: "under 0.1 KB" };
+  }
+  return { text: formatKb(bytes) };
+}
+
 export function formatMb(bytes: number): string {
   return (bytes / 1_000_000).toFixed(2);
 }

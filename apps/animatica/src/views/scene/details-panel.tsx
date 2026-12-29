@@ -126,7 +126,7 @@ export function DetailsPanel() {
                         <StudioIcon name="warn" className="clip-warn-icon" />
                       </span>
                       <span className="tx">
-                        <b>
+                        <b title={`${item.name} · ${status.clip.name}`}>
                           {item.name} · {status.clip.name}
                         </b>
                         <small>This clip can’t be played</small>

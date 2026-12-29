@@ -33,18 +33,16 @@ export function DownloadMeter() {
       aria-label={ariaLabel}
       onClick={studio.scrollToDownload}
     >
-      <span className="w">Download</span>{" "}
+      <span className="w">Download</span>
       <span className="bar" aria-hidden="true">
         <i className="b-art" style={{ width: `${artPct.toFixed(2)}%` }} />
         <i className="b-ply" style={{ width: `${clientPct.toFixed(2)}%` }} />
         <i className="b-ani" style={{ width: `${aniPct.toFixed(2)}%` }} />
-      </span>{" "}
-      {isOver ? <StudioIcon name="warn" className="ic" /> : null}
-      <b>{totalLabel}</b>{" "}
-      <span className="meter-muted">
-        of {budgetText} MB{" "}
-        <span className="w">· animation {animationLabel}</span>
       </span>
+      {isOver ? <StudioIcon name="warn" className="ic" /> : null}
+      <b>{totalLabel}</b>
+      <span className="meter-muted">of {budgetText} MB</span>
+      <span className="meter-muted w">· animation {animationLabel}</span>
     </button>
   );
 }

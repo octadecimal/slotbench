@@ -17,7 +17,7 @@ import {
 } from "react";
 import { StudioIcon, type IconName } from "../../icons.tsx";
 import type { AnyClipLike, SceneItem } from "../../scene-model.ts";
-import { formatKb, formatSeconds } from "./format-sizes.ts";
+import { formatClipRowKb, formatSeconds } from "./format-sizes.ts";
 
 interface KindMeta {
   readonly label: string;
@@ -383,10 +383,11 @@ export function ClipList({
             const isPlayingThis = activeClipId === clip.id && playing;
             const meta = clipKindMeta(clip.kind);
             const sizeEntry = clipSizeById.get(clip.id);
-            const sizeText =
-              sizeEntry === undefined || sizeEntry.bytes === "not-known"
-                ? "not known"
-                : formatKb(sizeEntry.bytes);
+            const isUnknownSize =
+              sizeEntry === undefined || sizeEntry.bytes === "not-known";
+            const sizeInfo = isUnknownSize
+              ? { text: "not known" }
+              : formatClipRowKb(sizeEntry.bytes);
             const canClickPlay = status.playable && !status.stillInLayout;
             const detail = clipSubtext(clip);
 
@@ -482,7 +483,7 @@ export function ClipList({
                 >
                   {thumb}
                   <span className="tx">
-                    <b>{clip.name}</b>
+                    <b title={clip.name}>{clip.name}</b>
                     <small>
                       {!status.playable ? (
                         <span className="clip-meta-text">
@@ -504,7 +505,12 @@ export function ClipList({
                       )}
                     </small>
                   </span>
-                  <span className="kb">{sizeText}</span>
+                  <span
+                    className={isUnknownSize ? "kb kb-unknown" : "kb"}
+                    aria-label={sizeInfo.ariaLabel}
+                  >
+                    {sizeInfo.text}
+                  </span>
                 </button>
                 <IconButton
                   ref={(node) => {

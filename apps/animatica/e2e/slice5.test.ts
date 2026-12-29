@@ -1,11 +1,16 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { once } from "node:events";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { extname, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { expect, test, type Page } from "@playwright/test";
 import { computeSizes } from "@slotbench/animatica-document";
 import { MotionDocument, readMotion } from "@slotbench/motion";
 import { BuiltScene } from "@slotbench/scene";
 import { z } from "zod";
+import { endpoint } from "../server/endpoint.ts";
+import { openSceneFolder } from "../server/scene-folder.ts";
 
 declare global {
   interface Window {
@@ -289,8 +294,9 @@ test.describe("Slice 5: one element and what everything costs", () => {
     const expectedTotal =
       artworkBytes + expectedClientWithPlayer + expectedAnimation;
 
-    await expect(page.locator(".meter")).toContainText(
-      `${formatMb(expectedTotal)} of 4.00 MB`,
+    await expect(page.locator(".meter b")).toHaveText(formatMb(expectedTotal));
+    await expect(page.locator(".meter .meter-muted").first()).toHaveText(
+      "of 4.00 MB",
     );
     await expect(page.locator(".details")).toContainText(
       `Game code and player${formatKb(expectedClientWithPlayer)}`,
@@ -1177,7 +1183,244 @@ test.describe("Slice 5: one element and what everything costs", () => {
     );
   });
 
-  test("Group 3a: Solo and clip chosen during loading hold once stage loads, and Solo of a still element draws zero frames", async ({
+  test("Point 3: real server writes and reads copied folder on disk across remove, reopen before Undo, and Undo", async ({
+    browser,
+  }) => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "animatica-real-disk-"));
+    const copyDir = join(tmpDir, "starlight-meadow");
+    cpSync(sampleRoot, copyDir, { recursive: true });
+
+    const distDir = resolve(import.meta.dirname, "../dist");
+    const mimeByExt: Readonly<Record<string, string>> = {
+      ".html": "text/html; charset=utf-8",
+      ".js": "text/javascript; charset=utf-8",
+      ".css": "text/css; charset=utf-8",
+      ".svg": "image/svg+xml",
+      ".png": "image/png",
+      ".json": "application/json; charset=utf-8",
+      ".woff2": "font/woff2",
+    };
+
+    const store = await openSceneFolder(tmpDir, copyDir, {
+      clientSizeFile: clientSizePath,
+    });
+    const storeMiddleware = endpoint(store, (error) => {
+      throw error;
+    });
+    const server = createServer((req, res) => {
+      storeMiddleware(req, res, () => {
+        const rawPath = (req.url ?? "/").split("?")[0] ?? "/";
+        const rel =
+          rawPath === "/" ? "index.html" : rawPath.replace(/^\/+/, "");
+        const filePath = resolve(distDir, rel);
+        if (!filePath.startsWith(distDir) || !existsSync(filePath)) {
+          res.writeHead(404).end("Not found");
+          return;
+        }
+        const contentType =
+          mimeByExt[extname(filePath)] ?? "application/octet-stream";
+        res.writeHead(200, { "content-type": contentType });
+        res.end(readFileSync(filePath));
+      });
+    });
+
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    const baseUrl = `http://127.0.0.1:${port.toString()}`;
+
+    const readDiskState = () => {
+      const scene = BuiltScene.parse(
+        JSON.parse(readFileSync(join(copyDir, "scene/scene.json"), "utf8")),
+      );
+      const sha = scene.animation?.motion;
+      const motion = sha
+        ? readMotion(
+            JSON.parse(
+              readFileSync(
+                join(copyDir, `scene/motion-${sha.slice(0, 8)}.json`),
+                "utf8",
+              ),
+            ),
+          )
+        : undefined;
+      return { scene, motion };
+    };
+
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+    });
+    const page = await context.newPage();
+    try {
+      const initialDisk = readDiskState();
+      const coinClip = initialDisk.motion?.clips.find(
+        (c) => c.kind === "frames" && c.id === "coin-spin",
+      );
+      expect(coinClip?.kind).toBe("frames");
+      if (coinClip?.kind !== "frames") return;
+      const coinSheetId = coinClip.sheet;
+      expect(initialDisk.scene.animation?.pictures.includes(coinSheetId)).toBe(
+        true,
+      );
+
+      await page.goto(baseUrl);
+      await expect(page.locator(".meter")).toBeVisible();
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+
+      // Remove coin spin through the UI -> wait for auto-save to hit disk.
+      await page.locator(".rail-row", { hasText: "The scene" }).click();
+      await page.getByRole("button", { name: "More for coin spin" }).click();
+      await page.getByRole("menuitem", { name: "Remove" }).click();
+      await page.getByRole("button", { name: "Remove from both" }).click();
+
+      await expect
+        .poll(() => {
+          const d = readDiskState();
+          return {
+            hasClip: d.motion?.clips.some((c) => c.id === "coin-spin") ?? false,
+            hasSheet:
+              d.scene.animation?.pictures.includes(coinSheetId) ?? false,
+          };
+        })
+        .toEqual({ hasClip: false, hasSheet: false });
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+
+      // Open a fresh page BEFORE Undo to verify disk state and reduced meter persist on reopen.
+      const diskBeforeUndo = readDiskState();
+      const motionBeforeUndoBytes = diskBeforeUndo.motion
+        ? gzipSync(JSON.stringify(diskBeforeUndo.motion), { level: 9 })
+            .byteLength
+        : 0;
+      const reopenPage = await context.newPage();
+      await reopenPage.goto(baseUrl);
+      await expect(reopenPage.locator(".meter")).toBeVisible();
+      await expect(reopenPage.locator(".details")).toContainText(
+        `Animation${formatKb(motionBeforeUndoBytes)}`,
+      );
+      await reopenPage.locator(".rail-row", { hasText: "The scene" }).click();
+      await expect(
+        reopenPage.locator(".crow .clip", { hasText: "coin spin" }),
+      ).toHaveCount(0);
+      await reopenPage.close();
+
+      // Now Undo on page 1 -> wait for auto-save -> verify disk restored clip & picture list!
+      await page.getByRole("button", { name: "Undo" }).first().click();
+      await expect
+        .poll(() => {
+          const d = readDiskState();
+          return {
+            hasClip: d.motion?.clips.some((c) => c.id === "coin-spin") ?? false,
+            hasSheet:
+              d.scene.animation?.pictures.includes(coinSheetId) ?? false,
+          };
+        })
+        .toEqual({ hasClip: true, hasSheet: true });
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+
+      // Reopen after Undo -> coin spin and sheet bytes are back in UI.
+      await page.reload();
+      await page.locator(".rail-row", { hasText: "The scene" }).click();
+      await expect(
+        page.locator(".crow .clip", { hasText: "coin spin" }),
+      ).toBeVisible();
+    } finally {
+      await context.close();
+      server.close();
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("Point 3: continuous Undo history brings coin spin 2 and the shared-picture note back on the second Undo", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const clientSize = readRealClientSize();
+    await mountMockStore(page, {
+      ...bundle,
+      clientSize,
+      title: "Starlight Meadow",
+    });
+
+    const coinClip = bundle.motion.clips.find(
+      (c) => c.kind === "frames" && c.id === "coin-spin",
+    );
+    expect(coinClip?.kind).toBe("frames");
+    if (coinClip?.kind !== "frames") return;
+    const sheetSize = bundle.pictureFiles[coinClip.sheet]?.bytes ?? 0;
+    expect(sheetSize).toBeGreaterThan(1000);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await page.locator(".rail-row", { hasText: "The scene" }).click();
+    await expect(
+      page.locator(".crow .clip", { hasText: "coin spin" }),
+    ).toContainText(formatKb(sheetSize));
+
+    // Step 1: add coin spin 2 sharing coin-spin's sheet.
+    const sharedClip = {
+      ...coinClip,
+      id: "coin-spin-2",
+      name: "coin spin 2",
+    };
+    await page.evaluate((clip) => {
+      window.__animatica?.runCommand({ kind: "add-clip", clip });
+    }, sharedClip);
+    await expect(
+      page.locator(".crow .clip", { hasText: "coin spin 2" }),
+    ).toBeVisible();
+    await expect(page.locator(".details")).toContainText(
+      "Some pictures are shared with other clips",
+    );
+    await expect(
+      page.locator(".crow .clip", { hasText: /^coin spin\b/ }).first(),
+    ).not.toContainText(formatKb(sheetSize));
+
+    // Step 2: remove coin spin 2 -> coin spin is sole owner again, shared note disappears.
+    await page.getByRole("button", { name: "More for coin spin 2" }).click();
+    await page.getByRole("menuitem", { name: "Remove" }).click();
+    await expect(
+      page.locator(".crow .clip", { hasText: "coin spin 2" }),
+    ).toHaveCount(0);
+    await expect(page.locator(".details")).not.toContainText(
+      "Some pictures are shared with other clips",
+    );
+    await expect(
+      page.locator(".crow .clip", { hasText: "coin spin" }),
+    ).toContainText(formatKb(sheetSize));
+
+    // Step 3: remove coin spin (from both) -> neither coin clip remains.
+    await page.getByRole("button", { name: "More for coin spin" }).click();
+    await page.getByRole("menuitem", { name: "Remove" }).click();
+    await page.getByRole("button", { name: "Remove from both" }).click();
+    await expect(
+      page.locator(".crow .clip", { hasText: "coin spin" }),
+    ).toHaveCount(0);
+
+    // Undo 1: restores coin spin as sole owner (full sheet size, no shared note).
+    const undoBtn = page.getByRole("button", { name: "Undo" }).first();
+    await undoBtn.click();
+    await expect(
+      page.locator(".crow .clip", { hasText: "coin spin" }),
+    ).toContainText(formatKb(sheetSize));
+    await expect(page.locator(".details")).not.toContainText(
+      "Some pictures are shared with other clips",
+    );
+
+    // Undo 2: restores coin spin 2 AND the shared-picture note (no reload in between).
+    await undoBtn.click();
+    await expect(
+      page.locator(".crow .clip", { hasText: "coin spin 2" }),
+    ).toBeVisible();
+    await expect(page.locator(".details")).toContainText(
+      "Some pictures are shared with other clips",
+    );
+    await expect(
+      page.locator(".crow .clip", { hasText: /^coin spin\b/ }).first(),
+    ).not.toContainText(formatKb(sheetSize));
+  });
+
+  test("Group 3a: Solo and non-idle clip chosen during loading hold once stage loads and differ from idle pose at same held time; Solo of a still element draws zero frames", async ({
     page,
   }) => {
     const bundle = loadBundle(sampleRoot);
@@ -1208,25 +1451,28 @@ test.describe("Slice 5: one element and what everything costs", () => {
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
-    // Prove loading is still in progress when we click Solo AND a clip.
+    // Prove loading is still in progress when we click Solo AND a non-idle clip ("win" on Golden crown).
     await expect(page.locator(".stage canvas")).toHaveCount(0);
 
-    await page.locator(".rail-row", { hasText: "Hanging lantern" }).click();
+    await page.locator(".rail-row", { hasText: "Golden crown" }).click();
     await page
       .locator(".details")
       .getByRole("button", { name: "Solo" })
       .click();
-    const lanternIdleBtn = page.locator(".crow .clip", { hasText: "idle" });
-    await lanternIdleBtn.click();
+    const crownWinBtn = page.locator(".crow .clip", { hasText: "win" });
+    await crownWinBtn.click();
     await expect(page.locator(".stage canvas")).toHaveCount(0);
 
     releaseDelayedPic();
     await page.waitForSelector(".stage canvas");
-    await page.waitForTimeout(200);
 
-    // Clip chosen during loading is actually playing, and Solo isolated the lantern (transparent corners + center pixels).
-    await expect(lanternIdleBtn).toHaveAttribute("aria-pressed", "true");
-    const soloCheck = await page.evaluate(() => {
+    // Pause immediately at held time 300ms while win is active, and verify Solo corners + canvas pose.
+    const winSnap = await page.evaluate(() => {
+      const pauseBtn = document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Pause everything"]',
+      );
+      if (pauseBtn && !pauseBtn.disabled) pauseBtn.click();
+      window.__animatica?.seek(300);
       const c = document.querySelector<HTMLCanvasElement>(".stage canvas");
       if (!c || c.width === 0 || c.height === 0) return null;
       const tmp = document.createElement("canvas");
@@ -1240,6 +1486,7 @@ test.describe("Slice 5: one element and what everything costs", () => {
       const alphaAt = (x: number, y: number) => d[(y * w + x) * 4 + 3] ?? 0;
       const m = Math.min(8, Math.floor(Math.min(w, h) / 4));
       return {
+        dataUrl: c.toDataURL(),
         cornersTransparent: [
           alphaAt(m, m),
           alphaAt(w - 1 - m, m),
@@ -1248,7 +1495,26 @@ test.describe("Slice 5: one element and what everything costs", () => {
         ].every((a) => a === 0),
       };
     });
-    expect(soloCheck?.cornersTransparent).toBe(true);
+    expect(winSnap?.cornersTransparent).toBe(true);
+
+    // Stop win via Escape, re-enter Solo on Golden crown at the EXACT same held time 300ms (idle only), and compare pixels!
+    await page.keyboard.press("Escape");
+    await page.locator(".rail-row", { hasText: "Golden crown" }).click();
+    await page
+      .locator(".details")
+      .getByRole("button", { name: "Solo" })
+      .click();
+    const idleAt300 = await page.evaluate(() => {
+      const pauseBtn = document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Pause everything"]',
+      );
+      if (pauseBtn && !pauseBtn.disabled) pauseBtn.click();
+      window.__animatica?.seek(300);
+      const c = document.querySelector<HTMLCanvasElement>(".stage canvas");
+      return c ? c.toDataURL() : "";
+    });
+    expect(winSnap?.dataUrl).toBeTruthy();
+    expect(winSnap?.dataUrl).not.toBe(idleAt300);
 
     // Solo of a still element emits ZERO draws even when the scene is playing.
     const playBtn = page.getByRole("button", {
@@ -1454,6 +1720,634 @@ test.describe("Slice 5: one element and what everything costs", () => {
     const seqAt300 = await snapCanvas();
     expect(seqAt300).not.toBe(restAt300);
   });
+
+  test("Point 1a: Starlight Meadow details panel never overflows across 1440..360 with long names, big sheets, missing pictures, and phone dialog", async ({
+    page,
+  }) => {
+    const sample = loadBundle(sampleRoot);
+    const clientSize = readRealClientSize();
+    const longName =
+      "SpinVictoryCelebrationWhenThePrizeCounterStopsAtTheJackpot";
+
+    const coinClip = sample.motion.clips.find(
+      (c) => c.kind === "frames" && c.id === "coin-spin",
+    );
+    expect(coinClip?.kind).toBe("frames");
+    if (coinClip?.kind !== "frames") return;
+
+    const customPictureFiles = {
+      ...sample.pictureFiles,
+      [coinClip.sheet]: {
+        file: sample.pictureFiles[coinClip.sheet]?.file ?? "images/coin.png",
+        bytes: 12_766_000,
+      },
+    };
+    const customMotion: MotionDocument = {
+      ...sample.motion,
+      clips: [
+        ...sample.motion.clips,
+        {
+          ...coinClip,
+          id: "long-named-big-sheet",
+          name: longName,
+        },
+        {
+          ...coinClip,
+          id: "missing-sheet-clip",
+          name: "broken-sheet-clip",
+          sheet: "missing_picture_999",
+        },
+      ],
+    };
+
+    const assertNoOverflow = async (
+      label: string,
+      opts: { readonly expectMore: boolean },
+    ) => {
+      const check = await page.evaluate(
+        ({ expectMore }) => {
+          const panel = document.querySelector<HTMLElement>(".details");
+          if (!panel) return { ok: false, reason: "missing .details" };
+          const panelRect = panel.getBoundingClientRect();
+          if (panel.scrollWidth > panel.clientWidth + 0.5) {
+            return {
+              ok: false,
+              reason: `panel scrollWidth ${panel.scrollWidth.toString()} > clientWidth ${panel.clientWidth.toString()}`,
+            };
+          }
+          const body = panel.querySelector<HTMLElement>(".panel-body");
+          if (body && body.scrollWidth > body.clientWidth + 0.5) {
+            return {
+              ok: false,
+              reason: `panel-body scrollWidth ${body.scrollWidth.toString()} > clientWidth ${body.clientWidth.toString()}`,
+            };
+          }
+          for (const sec of panel.querySelectorAll<HTMLElement>(".panel-sec")) {
+            if (sec.scrollWidth > sec.clientWidth + 0.5) {
+              return {
+                ok: false,
+                reason: `panel-sec scrollWidth ${sec.scrollWidth.toString()} > clientWidth ${sec.clientWidth.toString()}`,
+              };
+            }
+          }
+          const doc = document.documentElement;
+          if (doc.scrollWidth > doc.clientWidth + 0.5) {
+            return {
+              ok: false,
+              reason: `page scrollWidth ${doc.scrollWidth.toString()} > clientWidth ${doc.clientWidth.toString()}`,
+            };
+          }
+          const rows = [...panel.querySelectorAll<HTMLElement>(".crow")];
+          if (expectMore && rows.length === 0) {
+            return { ok: false, reason: "expected at least one .crow" };
+          }
+          for (const row of rows) {
+            const btn = row.querySelector<HTMLElement>(".more");
+            if (!btn) continue;
+            const r = btn.getBoundingClientRect();
+            const marginRight = panelRect.right - r.right;
+            if (
+              r.left < panelRect.left - 0.5 ||
+              r.right > panelRect.right + 0.5
+            ) {
+              return {
+                ok: false,
+                reason: `more btn "${btn.getAttribute("aria-label") ?? ""}" outside panel (marginRight=${marginRight.toFixed(1)})`,
+              };
+            }
+            if (marginRight < 11.5) {
+              return {
+                ok: false,
+                reason: `more btn "${btn.getAttribute("aria-label") ?? ""}" right gap ${marginRight.toFixed(1)}px < 12px`,
+              };
+            }
+            const kb = row.querySelector<HTMLElement>(".kb");
+            if (kb) {
+              const kr = kb.getBoundingClientRect();
+              if (
+                kr.right > r.left + 0.5 ||
+                kb.scrollWidth > kb.clientWidth + 0.5
+              ) {
+                return {
+                  ok: false,
+                  reason: `kb "${kb.textContent}" overlaps more or clipped`,
+                };
+              }
+            }
+            const meta = row.querySelector<HTMLElement>(".clip-meta-text");
+            if (meta && meta.scrollWidth > meta.clientWidth + 0.5) {
+              return {
+                ok: false,
+                reason: `meta "${meta.textContent}" overflows (${meta.scrollWidth.toString()} > ${meta.clientWidth.toString()})`,
+              };
+            }
+          }
+          for (const kv of panel.querySelectorAll<HTMLElement>(".kv")) {
+            const price = kv.querySelector<HTMLElement>(":scope > b");
+            if (price) {
+              const pr = price.getBoundingClientRect();
+              if (
+                pr.right > panelRect.right + 0.5 ||
+                price.scrollWidth > price.clientWidth + 0.5
+              ) {
+                return {
+                  ok: false,
+                  reason: `kv price "${price.textContent}" clipped or outside panel`,
+                };
+              }
+            }
+          }
+          return { ok: true, reason: "" };
+        },
+        { expectMore: opts.expectMore },
+      );
+      expect(check, label).toEqual({ ok: true, reason: "" });
+    };
+
+    // 1. Starlight Meadow stress scene (one page across all 6 widths in one loop).
+    await mountMockStore(page, {
+      ...sample,
+      motion: customMotion,
+      pictureFiles: customPictureFiles,
+      clientSize,
+      title: "Starlight Meadow",
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await page.waitForSelector(".details");
+    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+    if (await pauseBtn.isVisible()) {
+      await pauseBtn.click();
+    }
+
+    const openItem = async (width: number, name: string) => {
+      if (width <= 760) {
+        const rail = page.locator(".scene-rail");
+        if ((await rail.getAttribute("data-open")) !== "true") {
+          await page.getByRole("button", { name: "Elements" }).click();
+        }
+      }
+      await page.locator(".rail-row", { hasText: name }).click();
+    };
+
+    for (const width of [1440, 1200, 1024, 800, 390, 360]) {
+      await page.setViewportSize({ width, height: 844 });
+
+      // Unselected: "Largest animation parts" contains longName with "..." and visible price.
+      if (width <= 760) {
+        const back = page.locator(".panel-back");
+        if (await back.isVisible()) await back.click();
+      } else {
+        await page.locator(".meter").click();
+      }
+      await expect(page.locator(".details")).toContainText(longName);
+      await assertNoOverflow(`sample unselected @${width.toString()}`, {
+        expectMore: false,
+      });
+
+      // Hanging lantern (idle < 50 B): row shows "< 0.1 KB" with aria-label "under 0.1 KB", Adds to the download keeps "under 0.1 KB".
+      await openItem(width, "Hanging lantern");
+      const lanternKb = page
+        .locator(".crow .clip", { hasText: "idle" })
+        .locator(".kb");
+      await expect(lanternKb).toHaveText("< 0.1 KB");
+      await expect(lanternKb).toHaveAttribute("aria-label", "under 0.1 KB");
+      await expect(page.locator(".details")).toContainText("under 0.1 KB");
+      await assertNoOverflow(`sample Hanging lantern @${width.toString()}`, {
+        expectMore: true,
+      });
+
+      // Golden crown + phone confirmation dialog at 390 & 360
+      await openItem(width, "Golden crown");
+      await assertNoOverflow(`sample Golden crown @${width.toString()}`, {
+        expectMore: true,
+      });
+      if (width <= 390) {
+        await page.getByRole("button", { name: "More for win" }).click();
+        await page.getByRole("menuitem", { name: "Remove" }).click();
+        await expect(page.getByRole("alertdialog")).toBeVisible();
+        await assertNoOverflow(
+          `sample Golden crown dialog @${width.toString()}`,
+          { expectMore: true },
+        );
+        await page.getByRole("button", { name: "Keep" }).click();
+        await expect(page.getByRole("alertdialog")).toBeHidden();
+      }
+
+      // The scene: coin spin (12,766 KB), longName (with title), missing-sheet-clip ("not known"), duplicate rename to longName.
+      await openItem(width, "The scene");
+      await expect(
+        page.locator(".crow .clip .tx b", { hasText: longName }),
+      ).toHaveAttribute("title", longName);
+      await assertNoOverflow(`sample The scene @${width.toString()}`, {
+        expectMore: true,
+      });
+
+      // Trigger duplicate rename to longName on coin spin -> error sentence wraps inside row.
+      await page.getByRole("button", { name: "More for coin spin" }).click();
+      await page.getByRole("menuitem", { name: "Rename" }).click();
+      const renInput = page.locator(".ren input");
+      await renInput.fill(longName);
+      await expect(page.locator(".ren small.bad")).toContainText(longName);
+      await assertNoOverflow(
+        `sample The scene duplicate rename @${width.toString()}`,
+        { expectMore: true },
+      );
+      await renInput.press("Escape");
+      await expect(page.locator(".ren input")).toHaveCount(0);
+    }
+  });
+
+  test("Point 1b: Pocket Lines details panel never overflows across 1440..360", async ({
+    page,
+  }) => {
+    const pocket = loadBundle(pocketRoot);
+    const clientSize = readRealClientSize();
+    await mountMockStore(page, {
+      ...pocket,
+      clientSize,
+      title: "Pocket Lines",
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await page.waitForSelector(".details");
+
+    const openItem = async (width: number, name: string) => {
+      if (width <= 760) {
+        const rail = page.locator(".scene-rail");
+        if ((await rail.getAttribute("data-open")) !== "true") {
+          await page.getByRole("button", { name: "Elements" }).click();
+        }
+      }
+      await page.locator(".rail-row", { hasText: name }).click();
+    };
+
+    for (const width of [1440, 1200, 1024, 800, 390, 360]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const stage of ["unselected", "Cherry"] as const) {
+        if (stage === "Cherry") await openItem(width, "Cherry");
+        const check = await page.evaluate((expectMore) => {
+          const panel = document.querySelector<HTMLElement>(".details");
+          if (!panel) return { ok: false, reason: "missing .details" };
+          const panelRect = panel.getBoundingClientRect();
+          if (panel.scrollWidth > panel.clientWidth + 0.5) {
+            return { ok: false, reason: "panel overflow" };
+          }
+          const body = panel.querySelector<HTMLElement>(".panel-body");
+          if (body && body.scrollWidth > body.clientWidth + 0.5) {
+            return { ok: false, reason: "panel-body overflow" };
+          }
+          const doc = document.documentElement;
+          if (doc.scrollWidth > doc.clientWidth + 0.5) {
+            return { ok: false, reason: "page overflow" };
+          }
+          const moreBtns = [
+            ...panel.querySelectorAll<HTMLElement>(".crow .more"),
+          ];
+          if (expectMore && moreBtns.length === 0) {
+            return { ok: false, reason: "no more btns" };
+          }
+          for (const btn of moreBtns) {
+            const r = btn.getBoundingClientRect();
+            if (panelRect.right - r.right < 11.5) {
+              return { ok: false, reason: "more gap < 12px" };
+            }
+          }
+          return { ok: true, reason: "" };
+        }, stage === "Cherry");
+        expect(check, `pocket ${stage} @${width.toString()}`).toEqual({
+          ok: true,
+          reason: "",
+        });
+      }
+      if (width <= 760) {
+        await page.locator(".panel-back").click();
+      } else {
+        await page.locator(".meter").click();
+      }
+    }
+  });
+
+  for (const hasPortrait of [true, false]) {
+    test(`Point 2 (${hasPortrait ? "with portrait" : "without portrait"}): bar sweep in 1px steps across 240..1100 (desktop) and 360..760 (phone) for selection and Solo`, async ({
+      page,
+    }) => {
+      const bundle = loadBundle(sampleRoot);
+      const clientSize = readRealClientSize();
+
+      const sweepRange = async (opts: {
+        readonly minW: number;
+        readonly maxW: number;
+        readonly isPhone: boolean;
+        readonly hasPortrait: boolean;
+        readonly hasSelection: boolean;
+        readonly isSolo: boolean;
+      }) =>
+        page.evaluate(
+          ({
+            minW,
+            maxW,
+            isPhone,
+            hasPortrait: portrait,
+            hasSelection,
+            isSolo,
+          }) => {
+            const bar = document.querySelector<HTMLElement>(".scene-toolbar");
+            if (!bar) return ["missing .scene-toolbar"];
+            const prevWidth = bar.style.width;
+            const prevMinWidth = bar.style.minWidth;
+            const prevMaxWidth = bar.style.maxWidth;
+            const prevBoxSizing = bar.style.boxSizing;
+            bar.style.boxSizing = "border-box";
+
+            const isVis = (el: Element | null): el is HTMLElement => {
+              if (!(el instanceof HTMLElement)) return false;
+              const s = getComputedStyle(el);
+              if (s.display === "none" || s.visibility === "hidden")
+                return false;
+              const r = el.getBoundingClientRect();
+              return r.width > 0 && r.height > 0;
+            };
+
+            const failures: string[] = [];
+            try {
+              for (let w = minW; w <= maxW; w += 1) {
+                bar.style.width = `${w.toString()}px`;
+                bar.style.minWidth = `${w.toString()}px`;
+                bar.style.maxWidth = `${w.toString()}px`;
+
+                const barRect = bar.getBoundingClientRect();
+                if (bar.scrollWidth > bar.clientWidth + 0.5) {
+                  failures.push(
+                    `w=${w.toString()}: scrollWidth ${bar.scrollWidth.toString()} > clientWidth ${bar.clientWidth.toString()}`,
+                  );
+                  continue;
+                }
+
+                const elementsEl = bar.querySelector(".elements-toggle");
+                const viewEl = bar.querySelector(".view-switch");
+                const marksEl = bar.querySelector(".marks-toggle");
+                const layoutEl = bar.querySelector(".layout-switch");
+                const crumbEl = bar.querySelector(".selection-crumb");
+                const clearEl = bar.querySelector(".selection-clear");
+
+                if (isVis(elementsEl) !== isPhone) {
+                  failures.push(
+                    `w=${w.toString()}: elements vis=${String(isVis(elementsEl))} expected ${String(isPhone)}`,
+                  );
+                  continue;
+                }
+                if (!isVis(viewEl)) {
+                  failures.push(`w=${w.toString()}: view-switch not visible`);
+                  continue;
+                }
+                if (isVis(marksEl) !== !isSolo) {
+                  failures.push(
+                    `w=${w.toString()}: marks-toggle vis=${String(isVis(marksEl))} expected ${String(!isSolo)}`,
+                  );
+                  continue;
+                }
+                if (isVis(layoutEl) !== portrait) {
+                  failures.push(
+                    `w=${w.toString()}: layout-switch vis=${String(isVis(layoutEl))} expected ${String(portrait)}`,
+                  );
+                  continue;
+                }
+
+                const crumbVis = isVis(crumbEl);
+                const clearVis = isVis(clearEl);
+                if (isPhone) {
+                  if (crumbVis || clearVis) {
+                    failures.push(
+                      `w=${w.toString()}: crumb/clear must be hidden on phone`,
+                    );
+                    continue;
+                  }
+                } else if (hasSelection) {
+                  if (crumbVis !== clearVis) {
+                    failures.push(
+                      `w=${w.toString()}: crumbVis=${String(crumbVis)} != clearVis=${String(clearVis)}`,
+                    );
+                    continue;
+                  }
+                  if (crumbVis && crumbEl instanceof HTMLElement) {
+                    const cw = crumbEl.getBoundingClientRect().width;
+                    const fullFits =
+                      crumbEl.scrollWidth <= crumbEl.clientWidth + 0.5;
+                    if (cw < 79.5 && !fullFits) {
+                      failures.push(
+                        `w=${w.toString()}: crumb width ${cw.toFixed(1)}px < 80px and clipped (${crumbEl.scrollWidth.toString()})`,
+                      );
+                      continue;
+                    }
+                  }
+                } else if (crumbVis || clearVis) {
+                  failures.push(
+                    `w=${w.toString()}: crumb/clear visible without selection`,
+                  );
+                  continue;
+                }
+
+                const btns = [...bar.querySelectorAll("button")].filter(isVis);
+                for (const b of btns) {
+                  const r = b.getBoundingClientRect();
+                  const fs = parseFloat(getComputedStyle(b).fontSize);
+                  if (fs < 12) {
+                    failures.push(
+                      `w=${w.toString()}: btn "${b.textContent.trim()}" fs=${fs.toString()} < 12`,
+                    );
+                    break;
+                  }
+                  if (r.height > 44) {
+                    failures.push(
+                      `w=${w.toString()}: btn "${b.textContent.trim()}" height=${r.height.toFixed(1)} > 44`,
+                    );
+                    break;
+                  }
+                  if (b.scrollWidth > b.clientWidth + 0.5) {
+                    failures.push(
+                      `w=${w.toString()}: btn "${b.textContent.trim()}" clipped ${b.scrollWidth.toString()} > ${b.clientWidth.toString()}`,
+                    );
+                    break;
+                  }
+                  if (
+                    r.left < barRect.left - 0.5 ||
+                    r.right > barRect.right + 0.5 ||
+                    r.top < barRect.top - 0.5 ||
+                    r.bottom > barRect.bottom + 0.5
+                  ) {
+                    failures.push(
+                      `w=${w.toString()}: btn "${b.textContent.trim()}" outside bar`,
+                    );
+                    break;
+                  }
+                }
+              }
+            } finally {
+              bar.style.width = prevWidth;
+              bar.style.minWidth = prevMinWidth;
+              bar.style.maxWidth = prevMaxWidth;
+              bar.style.boxSizing = prevBoxSizing;
+            }
+            return failures;
+          },
+          opts,
+        );
+
+      const customScene = structuredClone(bundle.scene);
+      if (!hasPortrait) {
+        delete customScene.layouts.portrait;
+      }
+      await mountMockStore(page, {
+        ...bundle,
+        scene: customScene,
+        clientSize,
+        title: "Starlight Meadow",
+      });
+      await page.setViewportSize({ width: 1440, height: 844 });
+      await page.goto("/");
+      await page.waitForSelector(".scene-toolbar");
+
+      const d0 = await sweepRange({
+        minW: 240,
+        maxW: 1100,
+        isPhone: false,
+        hasPortrait,
+        hasSelection: false,
+        isSolo: false,
+      });
+      expect(
+        d0.slice(0, 10),
+        `desktop portrait=${String(hasPortrait)} sel=false solo=false (${d0.length.toString()} fails)`,
+      ).toEqual([]);
+
+      await page.locator(".rail-row", { hasText: "Hanging lantern" }).click();
+      const d1 = await sweepRange({
+        minW: 240,
+        maxW: 1100,
+        isPhone: false,
+        hasPortrait,
+        hasSelection: true,
+        isSolo: false,
+      });
+      expect(
+        d1.slice(0, 10),
+        `desktop portrait=${String(hasPortrait)} sel=true solo=false (${d1.length.toString()} fails)`,
+      ).toEqual([]);
+
+      await page
+        .locator(".details")
+        .getByRole("button", { name: "Solo" })
+        .click();
+      const d2 = await sweepRange({
+        minW: 240,
+        maxW: 1100,
+        isPhone: false,
+        hasPortrait,
+        hasSelection: true,
+        isSolo: true,
+      });
+      expect(
+        d2.slice(0, 10),
+        `desktop portrait=${String(hasPortrait)} sel=true solo=true (${d2.length.toString()} fails)`,
+      ).toEqual([]);
+
+      await page
+        .locator(".details")
+        .getByRole("button", { name: "Solo" })
+        .click();
+      await page.locator(".meter").click();
+      await page.setViewportSize({ width: 760, height: 844 });
+
+      const p0 = await sweepRange({
+        minW: 390,
+        maxW: 760,
+        isPhone: true,
+        hasPortrait,
+        hasSelection: false,
+        isSolo: false,
+      });
+      expect(
+        p0.slice(0, 10),
+        `phone(>=390) portrait=${String(hasPortrait)} sel=false solo=false (${p0.length.toString()} fails)`,
+      ).toEqual([]);
+
+      await page.setViewportSize({ width: 389, height: 844 });
+      const p0s = await sweepRange({
+        minW: 360,
+        maxW: 389,
+        isPhone: true,
+        hasPortrait,
+        hasSelection: false,
+        isSolo: false,
+      });
+      expect(
+        p0s.slice(0, 10),
+        `phone(<390) portrait=${String(hasPortrait)} sel=false solo=false (${p0s.length.toString()} fails)`,
+      ).toEqual([]);
+
+      await page.setViewportSize({ width: 760, height: 844 });
+      await page.getByRole("button", { name: "Elements" }).click();
+      await page.locator(".rail-row", { hasText: "Hanging lantern" }).click();
+      const p1 = await sweepRange({
+        minW: 390,
+        maxW: 760,
+        isPhone: true,
+        hasPortrait,
+        hasSelection: true,
+        isSolo: false,
+      });
+      expect(
+        p1.slice(0, 10),
+        `phone(>=390) portrait=${String(hasPortrait)} sel=true solo=false (${p1.length.toString()} fails)`,
+      ).toEqual([]);
+
+      await page.setViewportSize({ width: 389, height: 844 });
+      const p1s = await sweepRange({
+        minW: 360,
+        maxW: 389,
+        isPhone: true,
+        hasPortrait,
+        hasSelection: true,
+        isSolo: false,
+      });
+      expect(
+        p1s.slice(0, 10),
+        `phone(<390) portrait=${String(hasPortrait)} sel=true solo=false (${p1s.length.toString()} fails)`,
+      ).toEqual([]);
+
+      await page
+        .locator(".details")
+        .getByRole("button", { name: "Solo" })
+        .click();
+      const p2s = await sweepRange({
+        minW: 360,
+        maxW: 389,
+        isPhone: true,
+        hasPortrait,
+        hasSelection: true,
+        isSolo: true,
+      });
+      expect(
+        p2s.slice(0, 10),
+        `phone(<390) portrait=${String(hasPortrait)} sel=true solo=true (${p2s.length.toString()} fails)`,
+      ).toEqual([]);
+
+      await page.setViewportSize({ width: 760, height: 844 });
+      const p2 = await sweepRange({
+        minW: 390,
+        maxW: 760,
+        isPhone: true,
+        hasPortrait,
+        hasSelection: true,
+        isSolo: true,
+      });
+      expect(
+        p2.slice(0, 10),
+        `phone(>=390) portrait=${String(hasPortrait)} sel=true solo=true (${p2.length.toString()} fails)`,
+      ).toEqual([]);
+    });
+  }
 
   test("B.1: bar fits and passes hit-test at 360/390/600/800/1024/1440 reached by resizing (with and without portrait and selection)", async ({
     page,
@@ -1680,7 +2574,7 @@ test.describe("Slice 5: one element and what everything costs", () => {
     }
   });
 
-  test("B.2: bar fits and passes hit-test when opened fresh at 360/390/600/800/1024/1440 (with portrait)", async ({
+  test("B.2: bar fits, shows all required controls, and passes hit-test when opened fresh at 360/390/600/800/1024/1440 (with portrait)", async ({
     page,
   }) => {
     const bundle = loadBundle(sampleRoot);
@@ -1695,31 +2589,57 @@ test.describe("Slice 5: one element and what everything costs", () => {
       await page.setViewportSize({ width, height: 844 });
       await page.goto("/");
       await page.waitForSelector(".scene-toolbar");
-      const ok = await page.evaluate(() => {
+      const check = await page.evaluate((w) => {
         const bar = document.querySelector<HTMLElement>(".scene-toolbar");
-        if (!bar) return false;
-        if (bar.scrollWidth > bar.clientWidth + 1) return false;
+        if (!bar) return { ok: false, reason: "missing bar" };
+        if (bar.scrollWidth > bar.clientWidth + 1) {
+          return { ok: false, reason: "bar overflow" };
+        }
+        const isVis = (el: Element | null) => {
+          if (!(el instanceof HTMLElement)) return false;
+          const s = getComputedStyle(el);
+          if (s.display === "none" || s.visibility === "hidden") return false;
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        };
+        const isPhone = w <= 760;
+        if (isVis(bar.querySelector(".elements-toggle")) !== isPhone) {
+          return { ok: false, reason: "elements-toggle visibility mismatch" };
+        }
+        if (!isVis(bar.querySelector(".view-switch"))) {
+          return { ok: false, reason: "view-switch missing" };
+        }
+        if (!isVis(bar.querySelector(".marks-toggle"))) {
+          return { ok: false, reason: "marks-toggle (What moves) missing" };
+        }
+        if (!isVis(bar.querySelector(".layout-switch"))) {
+          return { ok: false, reason: "layout-switch missing" };
+        }
         const barRect = bar.getBoundingClientRect();
         for (const b of bar.querySelectorAll("button")) {
-          const s = getComputedStyle(b);
-          if (s.display === "none") continue;
+          if (!isVis(b)) continue;
           const r = b.getBoundingClientRect();
-          if (r.width === 0 || r.height === 0) continue;
-          if (r.left < barRect.left - 0.5 || r.right > barRect.right + 0.5)
-            return false;
+          if (r.left < barRect.left - 0.5 || r.right > barRect.right + 0.5) {
+            return { ok: false, reason: `btn outside bar: ${b.className}` };
+          }
           const hit = document.elementFromPoint(
             r.left + r.width / 2,
             r.top + r.height / 2,
           );
-          if (!hit || !b.contains(hit)) return false;
+          if (!hit || !b.contains(hit)) {
+            return { ok: false, reason: `btn not hit: ${b.className}` };
+          }
         }
-        return true;
+        return { ok: true, reason: "" };
+      }, width);
+      expect(check, `fresh portrait width=${width.toString()}`).toEqual({
+        ok: true,
+        reason: "",
       });
-      expect(ok, `fresh portrait width=${width.toString()}`).toBe(true);
     }
   });
 
-  test("B.3: bar fits and passes hit-test when opened fresh at 360/390/600/800/1024/1440 (without portrait)", async ({
+  test("B.3: bar fits, shows all required controls, and passes hit-test when opened fresh at 360/390/600/800/1024/1440 (without portrait)", async ({
     page,
   }) => {
     const bundle = loadBundle(sampleRoot);
@@ -1737,27 +2657,53 @@ test.describe("Slice 5: one element and what everything costs", () => {
       await page.setViewportSize({ width, height: 844 });
       await page.goto("/");
       await page.waitForSelector(".scene-toolbar");
-      const ok = await page.evaluate(() => {
+      const check = await page.evaluate((w) => {
         const bar = document.querySelector<HTMLElement>(".scene-toolbar");
-        if (!bar) return false;
-        if (bar.scrollWidth > bar.clientWidth + 1) return false;
+        if (!bar) return { ok: false, reason: "missing bar" };
+        if (bar.scrollWidth > bar.clientWidth + 1) {
+          return { ok: false, reason: "bar overflow" };
+        }
+        const isVis = (el: Element | null) => {
+          if (!(el instanceof HTMLElement)) return false;
+          const s = getComputedStyle(el);
+          if (s.display === "none" || s.visibility === "hidden") return false;
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        };
+        const isPhone = w <= 760;
+        if (isVis(bar.querySelector(".elements-toggle")) !== isPhone) {
+          return { ok: false, reason: "elements-toggle visibility mismatch" };
+        }
+        if (!isVis(bar.querySelector(".view-switch"))) {
+          return { ok: false, reason: "view-switch missing" };
+        }
+        if (!isVis(bar.querySelector(".marks-toggle"))) {
+          return { ok: false, reason: "marks-toggle (What moves) missing" };
+        }
+        if (isVis(bar.querySelector(".layout-switch"))) {
+          return { ok: false, reason: "layout-switch should be absent" };
+        }
         const barRect = bar.getBoundingClientRect();
         for (const b of bar.querySelectorAll("button")) {
-          const s = getComputedStyle(b);
-          if (s.display === "none") continue;
+          if (!isVis(b)) continue;
           const r = b.getBoundingClientRect();
-          if (r.width === 0 || r.height === 0) continue;
-          if (r.left < barRect.left - 0.5 || r.right > barRect.right + 0.5)
-            return false;
+          if (r.left < barRect.left - 0.5 || r.right > barRect.right + 0.5) {
+            return { ok: false, reason: `btn outside bar: ${b.className}` };
+          }
           const hit = document.elementFromPoint(
             r.left + r.width / 2,
             r.top + r.height / 2,
           );
-          if (!hit || !b.contains(hit)) return false;
+          if (!hit || !b.contains(hit)) {
+            return { ok: false, reason: `btn not hit: ${b.className}` };
+          }
         }
-        return true;
+        return { ok: true, reason: "" };
+      }, width);
+      expect(check, `fresh nolay width=${width.toString()}`).toEqual({
+        ok: true,
+        reason: "",
       });
-      expect(ok, `fresh nolay width=${width.toString()}`).toBe(true);
     }
   });
 
@@ -1914,7 +2860,8 @@ test.describe("Slice 5: one element and what everything costs", () => {
     // Click outside backdrop returns focus to "More for win".
     await moreWin.click();
     await page.getByRole("menuitem", { name: "Remove" }).click();
-    await page.mouse.click(10, 10);
+    await expect(page.getByRole("alertdialog")).toBeVisible();
+    await page.locator(".ui-scrim").click({ position: { x: 10, y: 10 } });
     await expect(page.getByRole("alertdialog")).toBeHidden();
     await expect(moreWin).toBeFocused();
 
@@ -1947,11 +2894,19 @@ test.describe("Slice 5: one element and what everything costs", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     await page.waitForSelector(".meter");
-    const meterMutedColor = await page.evaluate(() => {
-      const el = document.querySelector(".meter .meter-muted");
-      return el ? getComputedStyle(el).color : null;
+    const meterCheck = await page.evaluate(() => {
+      const meter = document.querySelector(".meter");
+      const muted = meter?.querySelector(".meter-muted");
+      const anim = meter?.querySelector(":scope > .meter-muted.w");
+      return {
+        color: muted ? getComputedStyle(muted).color : null,
+        animIsDirectFlexChild: anim !== null,
+      };
     });
-    expect(meterMutedColor).toBe("rgb(173, 172, 165)");
+    expect(meterCheck).toEqual({
+      color: "rgb(173, 172, 165)",
+      animIsDirectFlexChild: true,
+    });
 
     // Scene clips: coin spin shows sprite-sheet <img> and length; repeating fireflies effect says "loops".
     await page.locator(".rail-row", { hasText: "The scene" }).click();

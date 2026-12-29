@@ -876,6 +876,7 @@ body {
   padding: 12px 14px 10px;
   border-bottom: 1px solid var(--color-line);
   flex: none;
+  min-width: 0;
 }
 
 .panel-title {
@@ -885,11 +886,14 @@ body {
   font: 700 15px/20px var(--font-sans);
   letter-spacing: -0.1px;
   min-height: 24px;
+  min-width: 0;
 }
 
 .panel-title h2 {
   font: inherit;
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .panel-back {
@@ -901,11 +905,13 @@ body {
   color: var(--color-muted);
   font-size: 12px;
   line-height: 16px;
+  overflow-wrap: anywhere;
 }
 
 .panel-body {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   overflow: auto;
   display: flex;
   flex-direction: column;
@@ -915,6 +921,7 @@ body {
   padding: 12px 14px;
   border-bottom: 1px solid var(--color-line);
   flex: none;
+  min-width: 0;
 }
 
 .panel-sec-h {
@@ -924,6 +931,7 @@ body {
   margin-bottom: 8px;
   font: 550 12px/16px var(--font-sans);
   color: var(--color-muted);
+  min-width: 0;
 }
 
 .panel-sec-h h3 {
@@ -935,6 +943,8 @@ body {
 .panel-count {
   color: var(--color-foreground);
   font-weight: 700;
+  flex: none;
+  white-space: nowrap;
 }
 
 .panel-note {
@@ -942,11 +952,14 @@ body {
   font-size: 12px;
   line-height: 16px;
   color: var(--color-muted);
+  overflow-wrap: anywhere;
 }
 
 .panel-warns {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+  min-width: 0;
 }
 
 .warnbox {
@@ -957,11 +970,15 @@ body {
   font-size: 12px;
   line-height: 17px;
   color: #ffe3c6;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .clips {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+  min-width: 0;
 }
 
 .clip {
@@ -1021,7 +1038,7 @@ body {
 
 .clip .tx {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 0;
 }
 
 .clip .tx b {
@@ -1108,6 +1125,7 @@ body {
   min-height: 24px;
   align-items: center;
   font-size: 12px;
+  min-width: 0;
 }
 
 .kv > span:first-child {
@@ -1116,6 +1134,19 @@ body {
   gap: 6px;
   align-items: center;
   min-width: 0;
+  flex: 1 1 0;
+}
+
+.kv .kv-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv > b {
+  flex: none;
+  white-space: nowrap;
 }
 
 .kv .ic {
@@ -1140,6 +1171,14 @@ body {
   font: 550 12px/16px var(--font-sans);
   color: var(--color-secondary);
   white-space: nowrap;
+  flex: none;
+  text-align: right;
+}
+
+.kb.kb-unknown {
+  white-space: normal;
+  flex: 0 1 auto;
+  overflow-wrap: break-word;
 }
 
 .scene-toolbar .sht {
@@ -1148,6 +1187,7 @@ body {
 
 .crow {
   position: relative;
+  min-width: 0;
 }
 
 .crow .clip {
@@ -1199,21 +1239,22 @@ body {
   color: var(--color-muted);
   display: flex;
   gap: 4px;
-  align-items: center;
-  white-space: nowrap;
+  align-items: flex-start;
+  white-space: normal;
   min-width: 0;
 }
 
 .clip .clip-meta-text {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  flex: 1 1 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .clip .tx small .ic {
   width: 13px;
   height: 13px;
+  margin-top: 2px;
   flex: none;
   fill: none;
   stroke: currentColor;
@@ -1287,10 +1328,13 @@ body {
 
 .ren {
   border-color: var(--color-line-strong);
+  min-width: 0;
 }
 
 .ren input {
   width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   height: 28px;
   padding: 0 8px;
   border: 1px solid var(--color-line-strong);
@@ -1312,6 +1356,9 @@ body {
 .ren small {
   margin-top: 3px;
   display: block;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .ren small.bad {
@@ -1322,6 +1369,15 @@ body {
   padding: 16px;
   gap: 6px;
   border-radius: 12px;
+  box-sizing: border-box;
+  max-width: 100vw;
+  overflow-wrap: anywhere;
+}
+
+.remove-confirm-dialog .ui-dialog-title,
+.remove-confirm-dialog .ui-dialog-description {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .remove-confirm-dialog .ui-dialog-actions {
@@ -1439,18 +1495,11 @@ body {
     z-index: 11;
   }
 
-  @media (max-width: 375px) {
-    .scene-toolbar {
-      padding: 0 6px;
-      gap: 6px;
-    }
-  }
-
   .elements-toggle,
   .marks-toggle {
     height: 36px;
     min-height: 36px;
-    padding: 0 9px;
+    padding: 0 8px;
     font-size: 12px;
   }
 
@@ -1461,7 +1510,7 @@ body {
   .view-switch.ui-segmented.ui-segmented > button {
     height: 38px;
     min-height: 38px;
-    padding: 0 9px;
+    padding: 4px 10px;
     font-size: 12px;
   }
 
@@ -1469,9 +1518,42 @@ body {
     min-width: 40px;
     height: 38px;
     min-height: 38px;
-    padding: 0 6px;
+    padding: 4px 10px;
+    font-size: 12px;
     display: grid;
     place-items: center;
+  }
+
+  @media (max-width: 389px) {
+    .scene-toolbar {
+      padding: 0 6px;
+      gap: 6px;
+    }
+
+    .scene-toolbar .view-switch .lng,
+    .scene-toolbar .marks-toggle .lng {
+      display: none;
+    }
+
+    .scene-toolbar .view-switch .sht {
+      display: inline;
+    }
+
+    .scene-toolbar .marks-toggle {
+      width: 36px;
+      padding: 0;
+      justify-content: center;
+    }
+
+    .scene-toolbar .view-switch.ui-segmented.ui-segmented > button {
+      padding: 0 8px;
+      font-size: 12px;
+    }
+
+    .scene-toolbar .layout-switch.ui-segmented.ui-segmented > button {
+      min-width: 36px;
+      padding: 0 4px;
+    }
   }
 
   .scene-toolbar .spacer,
@@ -1701,77 +1783,188 @@ body {
   }
 }
 
-/* Container-driven bar compaction: the bar's own content width decides, never below 12px type. */
-@container sbar (max-width: 540px) {
-  .layout-switch .layout-icon {
-    display: block;
+/* Container-driven bar compaction: switch points derive from measured control widths + reserve. */
+@media (min-width: 761px) {
+  /* With portrait + selection: collapse layout to icons below 595px content width (needs ~572px full). */
+  @container sbar (max-width: 595px) {
+    .layout-switch:where(:has(~ .selection-crumb)) .layout-icon {
+      display: block;
+    }
+
+    .layout-switch:where(:has(~ .selection-crumb)) .layout-word {
+      display: none;
+    }
+
+    .layout-switch:where(:has(~ .selection-crumb)).ui-segmented.ui-segmented
+      > button {
+      min-width: 40px;
+      padding: 4px 6px;
+      display: grid;
+      place-items: center;
+    }
   }
 
-  .layout-switch .layout-word {
-    display: none;
+  /* With portrait + selection: shorten View + What moves below 525px content width (needs ~505px with layout icons). */
+  @container sbar (max-width: 525px) {
+    .view-switch:where(:has(~ .layout-switch):has(~ .selection-crumb)) .lng,
+    .marks-toggle:where(:has(~ .layout-switch):has(~ .selection-crumb)) .lng {
+      display: none;
+    }
+
+    .view-switch:where(:has(~ .layout-switch):has(~ .selection-crumb)) .sht {
+      display: inline;
+    }
+
+    .marks-toggle:where(:has(~ .layout-switch):has(~ .selection-crumb)) {
+      width: 36px;
+      padding: 0;
+      justify-content: center;
+    }
   }
 
-  .layout-switch.ui-segmented.ui-segmented > button {
-    min-width: 40px;
-    padding: 4px 6px;
-    display: grid;
-    place-items: center;
+  /* With portrait (no selection): collapse layout to icons below 455px content width (needs ~432px full). */
+  @container sbar (max-width: 455px) {
+    .layout-switch .layout-icon {
+      display: block;
+    }
+
+    .layout-switch .layout-word {
+      display: none;
+    }
+
+    .layout-switch.ui-segmented.ui-segmented > button {
+      min-width: 40px;
+      padding: 4px 6px;
+      display: grid;
+      place-items: center;
+    }
+  }
+
+  /* Without portrait + selection: shorten View + What moves below 425px content width (needs ~409px full). */
+  @container sbar (max-width: 425px) {
+    .view-switch:where(:has(~ .selection-crumb)) .lng,
+    .marks-toggle:where(:has(~ .selection-crumb)) .lng {
+      display: none;
+    }
+
+    .view-switch:where(:has(~ .selection-crumb)) .sht {
+      display: inline;
+    }
+
+    .marks-toggle:where(:has(~ .selection-crumb)) {
+      width: 36px;
+      padding: 0;
+      justify-content: center;
+    }
+  }
+
+  /* With portrait + selection: hide crumb + clear below 405px content width (needs ~386px for >= 80px crumb). */
+  @container sbar (max-width: 405px) {
+    .layout-switch ~ .spacer,
+    .layout-switch ~ .selection-crumb,
+    .layout-switch ~ .selection-clear {
+      display: none;
+    }
+  }
+
+  /* With portrait (no selection): shorten View + What moves below 385px content width (needs ~365px). */
+  @container sbar (max-width: 385px) {
+    .view-switch:where(:has(~ .layout-switch)) .lng,
+    .marks-toggle:where(:has(~ .layout-switch)) .lng {
+      display: none;
+    }
+
+    .view-switch:where(:has(~ .layout-switch)) .sht {
+      display: inline;
+    }
+
+    .marks-toggle:where(:has(~ .layout-switch)) {
+      width: 36px;
+      padding: 0;
+      justify-content: center;
+    }
+  }
+
+  /* Without portrait + selection: hide crumb + clear below 310px content width (needs ~290px for >= 80px crumb). */
+  @container sbar (max-width: 310px) {
+    .spacer,
+    .selection-crumb,
+    .selection-clear {
+      display: none;
+    }
+  }
+
+  /* Without portrait (no selection): shorten View + What moves below 285px content width (needs ~269px). */
+  @container sbar (max-width: 285px) {
+    .view-switch .lng,
+    .marks-toggle .lng {
+      display: none;
+    }
+
+    .view-switch .sht {
+      display: inline;
+    }
+
+    .marks-toggle {
+      width: 36px;
+      padding: 0;
+      justify-content: center;
+    }
+  }
+
+  /* Ultra-compact desktop bar (240..285px border-box -> 220..265px content width). */
+  @container sbar (max-width: 265px) {
+    .view-switch.ui-segmented.ui-segmented > button {
+      padding: 4px 5px;
+    }
+
+    .marks-toggle {
+      width: 30px;
+      min-width: 30px;
+      padding: 0;
+    }
+
+    .layout-switch.ui-segmented.ui-segmented > button {
+      min-width: 32px;
+      padding: 4px 4px;
+    }
   }
 }
 
-@container sbar (max-width: 460px) {
-  .marks-toggle:has(~ .layout-switch) {
-    width: 36px;
-    padding: 0;
-    justify-content: center;
+@media (max-width: 760px) {
+  /* Phone with portrait: full labels fit above 485px content width (~462px needed); below 485px use short Scene + eye. */
+  @container sbar (max-width: 485px) {
+    .marks-toggle:where(:has(~ .layout-switch)) {
+      width: 36px;
+      padding: 0;
+      justify-content: center;
+    }
+
+    .view-switch:where(:has(~ .layout-switch)) .lng,
+    .marks-toggle:where(:has(~ .layout-switch)) .lng {
+      display: none;
+    }
+
+    .view-switch:where(:has(~ .layout-switch)) .sht {
+      display: inline;
+    }
   }
 
-  .view-switch:has(~ .layout-switch) .lng,
-  .marks-toggle:has(~ .layout-switch) .lng {
-    display: none;
-  }
+  /* Phone without portrait: full labels fit at 390px (370px content width); shorten only if narrower. */
+  @container sbar (max-width: 365px) {
+    .view-switch .lng,
+    .marks-toggle .lng {
+      display: none;
+    }
 
-  .view-switch:has(~ .layout-switch) .sht {
-    display: inline;
-  }
-}
+    .view-switch .sht {
+      display: inline;
+    }
 
-@container sbar (max-width: 355px) {
-  .view-switch .lng,
-  .marks-toggle .lng {
-    display: none;
-  }
-
-  .view-switch .sht {
-    display: inline;
-  }
-
-  .marks-toggle {
-    width: 36px;
-    padding: 0;
-    justify-content: center;
-  }
-
-  .elements-toggle {
-    padding: 0 8px;
-    font-size: 12px;
-  }
-
-  .view-switch.ui-segmented.ui-segmented > button {
-    padding: 0 8px;
-    font-size: 12px;
-  }
-
-  .layout-switch.ui-segmented.ui-segmented > button {
-    min-width: 36px;
-    padding: 0 4px;
-  }
-}
-
-@container sbar (max-width: 320px) {
-  .spacer,
-  .selection-crumb,
-  .selection-clear {
-    display: none;
+    .marks-toggle {
+      width: 36px;
+      padding: 0;
+      justify-content: center;
+    }
   }
 }

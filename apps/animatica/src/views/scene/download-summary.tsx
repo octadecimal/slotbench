@@ -116,11 +116,12 @@ export function SceneDownloadSummary({
             const ownerName =
               analysis.itemByKey(entry.targetKey)?.name ?? entry.targetKey;
             const meta = clipKindMeta(entry.kind);
+            const label = `${ownerName} · ${entry.name}`;
             return (
               <div className="kv" key={entry.clipId}>
-                <span>
+                <span title={label}>
                   <StudioIcon name={meta.icon} className="ic" />
-                  {ownerName} · {entry.name}
+                  <span className="kv-name">{label}</span>
                 </span>
                 <b>
                   {entry.bytes === "not-known"
