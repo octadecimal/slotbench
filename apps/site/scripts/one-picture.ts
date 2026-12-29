@@ -169,8 +169,8 @@ export function onePicture(scenariaCard: string) {
   <h2>What still isn’t good</h2>
   <p><strong>Tall screens.</strong> Even with posts, the board can look like it’s hanging in the air. The characters look small on all that floor.</p>
   <div class="shots s2 tall">
-    <figure>${image("tall-west", "An upright wild west game with a small cowboy below the board", 672, 1152, 400, "(max-width: 699.98px) 45vw, 330px")}</figure>
-    <figure>${image("tall-masq", "An upright masquerade game with a small masked woman and a clock below the board", 672, 1152, 400, "(max-width: 699.98px) 45vw, 330px")}</figure>
+    <figure>${image("tall-west", "A portrait wild west game with a small cowboy below the board", 672, 1152, 400, "(max-width: 699.98px) 45vw, 330px")}</figure>
+    <figure>${image("tall-masq", "A portrait masquerade game with a small masked woman and a clock below the board", 672, 1152, 400, "(max-width: 699.98px) 45vw, 330px")}</figure>
   </div>
   <p><strong>Small symbols.</strong> If a symbol was tiny in the painting, it goes soft when we enlarge it.</p>
   <p><strong>Luck.</strong> About seven paintings in ten are usable. We make four, and a person picks one. Some batches are worse than others:</p>

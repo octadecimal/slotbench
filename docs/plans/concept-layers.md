@@ -802,7 +802,7 @@ unchanged.
   It needs the layer-splitting model on the computer
   that runs the hosted app's ComfyUI, or a build that offers only Step by step.
 - **Portrait.** Now
-  [Slice 25 of a whole game from one concept](scenaria-whole-game.md#slice-25-make-the-upright-layout).
+  [Slice 25 of a whole game from one concept](scenaria-whole-game.md#slice-25-make-the-portrait-layout).
   In the exploration, one more staged-removal edit
   repainted the background tall and a fixed rule refitted the reels and
   foreground. 7 of 8 looked right, though the rule placed them roughly.
