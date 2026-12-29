@@ -63,7 +63,9 @@ export function DetailsPanel() {
                 {pictureErrors.length > 1
                   ? ` (${(pictureErrors.length - 1).toString()} more.)`
                   : ""}{" "}
-                The rest of the scene plays.
+                {studio.canPlay
+                  ? "The rest of the scene plays."
+                  : "The scene is shown at rest."}
               </div>
             </section>
           ) : null}

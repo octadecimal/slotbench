@@ -4,11 +4,15 @@ import {
 } from "@slotbench/animatica-document";
 import {
   clipEnd,
+  resolvePlace,
   scenePictures,
+  targetKey,
   type Clip,
   type MotionDocument,
+  type Place,
   type ReelPosition,
   type Rig,
+  type RigTarget,
 } from "@slotbench/motion";
 import {
   playMotion,
@@ -459,6 +463,7 @@ export async function createLivePicture(
   // Scene graph & player state.
   let sceneRoot: Container | undefined;
   let player: MotionPlayer | undefined;
+  let currentMotionScene: MotionScene | undefined;
   let idleSchedule: IdleScheduleEntry[] = [];
   let drawnCells: readonly { column: number; row: number; symbol: string }[] =
     [];
@@ -471,11 +476,16 @@ export async function createLivePicture(
   let lastMeasuredFrameAt: number | undefined;
 
   const propOwnerOfChild = new Map<string, string>();
+  const parentGroupOf = new Map<string, string>();
   const elementsById = new Map(scene.hierarchy.elements.map((e) => [e.id, e]));
   for (const el of scene.hierarchy.elements) {
     if (el.kind === "prop") {
       for (const childId of el.children) {
         propOwnerOfChild.set(childId, el.id);
+      }
+    } else if (el.kind === "group") {
+      for (const childId of el.children) {
+        parentGroupOf.set(childId, el.id);
       }
     }
   }
@@ -510,6 +520,14 @@ export async function createLivePicture(
     const elementSlots = new Map<string, ElementSlot>();
     const artworkByKey = new Map<string, Container>();
     const frontByElement = new Map<string, Container>();
+    const registerFront = (elId: string, front: Container) => {
+      frontByElement.set(elId, front);
+      let parentId = parentGroupOf.get(elId);
+      while (parentId !== undefined) {
+        frontByElement.set(parentId, front);
+        parentId = parentGroupOf.get(parentId);
+      }
+    };
     const reelCellSlots = new Map<
       string,
       { parent: Container; rest: Container; layers: RigLayer[] }
@@ -558,7 +576,7 @@ export async function createLivePicture(
         bandGroup.addChild(maskedBand);
         const frontSlot = new Container();
         bandGroup.addChild(frontSlot);
-        frontByElement.set(reelsElId, frontSlot);
+        registerFront(reelsElId, frontSlot);
         sceneRoot.addChild(bandGroup);
 
         const cellCenters = drawn.cells.map((cell) => {
@@ -658,7 +676,7 @@ export async function createLivePicture(
           sceneRoot.addChild(wrapper);
           slot = { parent, rest, front, layers: [] };
           elementSlots.set(propId, slot);
-          frontByElement.set(propId, front);
+          registerFront(propId, front);
           artworkByKey.set(`element:${propId}`, rest);
         }
         const tex = textures.get(sprite.imageId);
@@ -707,7 +725,7 @@ export async function createLivePicture(
           },
         ],
       });
-      frontByElement.set(elId, front);
+      registerFront(elId, front);
       artworkByKey.set(`element:${elId}`, rest);
       index += 1;
     }
@@ -715,8 +733,8 @@ export async function createLivePicture(
     sceneRoot.addChild(screenFront);
     applyScale();
 
-    return {
-      layout: scene,
+    const builtMotionScene: MotionScene = {
+      layout: drawableScene,
       pictures: textures,
       shownPictures: scenePictures(drawableScene, layout, currentLook),
       view: {
@@ -725,7 +743,7 @@ export async function createLivePicture(
       },
       front(elementId) {
         if (elementId === undefined) return screenFront;
-        return frontByElement.get(elementId) ?? screenFront;
+        return frontByElement.get(elementId);
       },
       artwork(place) {
         if (place.kind === "element") {
@@ -752,6 +770,8 @@ export async function createLivePicture(
         return undefined;
       },
     };
+    currentMotionScene = builtMotionScene;
+    return builtMotionScene;
   }
 
   function applyScale() {
@@ -762,16 +782,116 @@ export async function createLivePicture(
     sceneRoot.scale.set(cssW / size.width, cssH / size.height);
   }
 
+  function findBoundRig(
+    motionScene: MotionScene,
+    motion: MotionDocument,
+    target: RigTarget,
+  ): Rig | undefined {
+    const key = targetKey(target);
+    const candidates = motion.rigs.filter((r) => targetKey(r.target) === key);
+    if (motionScene.shownPictures) {
+      const variantId = motionScene.shownPictures.get(key);
+      if (variantId === undefined) return undefined;
+      const matching = candidates.filter((r) => r.variant.id === variantId);
+      return matching.length === 1 ? matching[0] : undefined;
+    }
+    return candidates.length === 1 ? candidates[0] : undefined;
+  }
+
+  function placedAtForArtwork(
+    place: Place,
+    position?: ReelPosition,
+  ): Parameters<MotionScene["artwork"]>[0] | undefined {
+    if (place.kind === "element" || place.kind === "reel") return place;
+    if (place.kind === "game" && position) {
+      return { kind: "reel", column: position.column, row: position.row };
+    }
+    return undefined;
+  }
+
+  /**
+   * Single source of truth for whether a clip has at least one drawn target in
+   * the currently active layout, matching `@slotbench/motion/pixi`'s own rules
+   * across movements (element & symbol), frames, effects, and sequences.
+   */
+  function clipHasDrawnTarget(
+    motionScene: MotionScene,
+    motion: MotionDocument,
+    clip: Clip,
+    layout: LayoutName,
+    placeOverride?: Place,
+    position?: ReelPosition,
+    visited?: ReadonlySet<string>,
+  ): boolean {
+    if (clip.kind === "movement") {
+      const rig = findBoundRig(motionScene, motion, clip.target);
+      if (!rig) return false;
+      if (clip.target.kind === "element") {
+        return motionScene.rig(rig) !== undefined;
+      }
+      if (position) {
+        return motionScene.rig(rig, position) !== undefined;
+      }
+      return drawnCells.some(
+        (cell) =>
+          cell.symbol === clip.target.id &&
+          motionScene.rig(rig, { column: cell.column, row: cell.row }) !==
+            undefined,
+      );
+    }
+
+    if (clip.kind === "frames" || clip.kind === "effect") {
+      const place = placeOverride ?? clip.place;
+      const resolved = resolvePlace(
+        drawableScene,
+        place,
+        position,
+        layout,
+        currentLook,
+      );
+      if (resolved.kind !== "placed") return false;
+      if (clip.kind === "effect" && clip.recipe.kind !== "particles") {
+        const artPlace = placedAtForArtwork(place, position);
+        return (
+          artPlace !== undefined && motionScene.artwork(artPlace) !== undefined
+        );
+      }
+      return motionScene.front(resolved.elementId) !== undefined;
+    }
+
+    const seen = visited ? new Set(visited) : new Set<string>();
+    if (seen.has(clip.id)) return false;
+    seen.add(clip.id);
+    const clipsById = new Map(motion.clips.map((c) => [c.id, c]));
+    return clip.blocks.some((block) => {
+      const child = clipsById.get(block.clipId);
+      if (!child) return false;
+      return clipHasDrawnTarget(
+        motionScene,
+        motion,
+        child,
+        layout,
+        block.place,
+        position,
+        seen,
+      );
+    });
+  }
+
   function buildIdleSchedule(
+    motionScene: MotionScene | undefined,
     motion: MotionDocument | undefined,
     playableIdleIds: ReadonlySet<string>,
   ): IdleScheduleEntry[] {
-    if (!motion) return [];
+    if (!motionScene || !motion) return [];
     const entries: IdleScheduleEntry[] = [];
     for (const clip of motion.clips) {
       if (!playableIdleIds.has(clip.id)) continue;
       const duration = clipEnd(clip);
       if (duration <= 0) continue;
+      if (!clipHasDrawnTarget(motionScene, motion, clip, currentLayout)) {
+        continue;
+      }
       if (clip.kind === "movement") {
         if (clip.target.kind === "element") {
           entries.push({
@@ -782,13 +902,17 @@ export async function createLivePicture(
             activeId: undefined,
           });
         } else {
+          const rig = findBoundRig(motionScene, motion, clip.target);
+          if (!rig) continue;
           for (const cell of drawnCells) {
             if (cell.symbol !== clip.target.id) continue;
+            const pos = { column: cell.column, row: cell.row };
+            if (!motionScene.rig(rig, pos)) continue;
             entries.push({
               clip,
               duration,
               target: clip.target,
-              position: { column: cell.column, row: cell.row },
+              position: pos,
               nextStartMs: 0,
               activeId: undefined,
             });
@@ -934,7 +1058,11 @@ export async function createLivePicture(
       );
       if (safeMotion.clips.length > 0) {
         player = playMotion(motionScene, safeMotion);
-        idleSchedule = buildIdleSchedule(safeMotion, currentPlayableIdleIds);
+        idleSchedule = buildIdleSchedule(
+          motionScene,
+          safeMotion,
+          currentPlayableIdleIds,
+        );
         syncIdlesAt(clockMs);
       }
     }
@@ -1155,7 +1283,11 @@ export async function createLivePicture(
           }
         }
         player.update(safeMotion);
-        idleSchedule = buildIdleSchedule(safeMotion, currentPlayableIdleIds);
+        idleSchedule = buildIdleSchedule(
+          currentMotionScene,
+          safeMotion,
+          currentPlayableIdleIds,
+        );
         syncIdlesAt(clockMs);
       } else if (nextMotion && currentPlayableClipIds.size > 0) {
         const nextMotionScene = buildSceneGraph(currentLayout);

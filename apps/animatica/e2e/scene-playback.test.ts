@@ -133,6 +133,31 @@ test("selects every kind of element both ways, compares list with document, high
     "Night meadow",
   ]);
 
+  // While playback is actively running, verify both a list selection and a stage selection work live.
+  await expect(
+    page.getByRole("button", { name: "Pause everything" }),
+  ).toBeEnabled();
+  await page
+    .locator(".rail-list button.rail-row", { hasText: "Pip the fox" })
+    .first()
+    .click();
+  await expect(page.locator(".details .panel-head h2")).toHaveText(
+    "Pip the fox",
+  );
+  await expect(
+    page.locator('.hit.sel[data-target="element:guardian"]'),
+  ).toHaveCount(1);
+  await page.locator('.hit[data-target="element:lantern"] .tag').click();
+  await expect(page.locator(".details .panel-head h2")).toHaveText(
+    "Hanging lantern",
+  );
+  await expect(
+    page.locator('.rail-list button.rail-row[aria-current="true"] .rail-name'),
+  ).toHaveText("Hanging lantern");
+
+  // Pause before the 25-click full-kind sweep so software WebGL doesn't starve the main thread.
+  await page.getByRole("button", { name: "Pause everything" }).click();
+
   // Select every kind via the rail list, then verify details panel & scene highlight.
   const cases: readonly [string, string, string, boolean][] = [
     ["The scene", "scene", "Scene", false],
@@ -765,6 +790,7 @@ test("fewer labels on stage: still elements show dash pin until hover/focus/sele
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await page.waitForSelector(".stage-canvas canvas");
+  await page.getByRole("button", { name: "Pause everything" }).click();
 
   // Only moving non-symbol elements (Pip the fox, Hanging lantern) carry .tag initially.
   await expect(page.locator(".stage-hits .hit .tag")).toHaveCount(2);
@@ -1595,4 +1621,264 @@ test("at 390px with a selection nothing in the toolbar is cut off, hiding crumb 
   );
   await expect(page.locator(".scene-toolbar .selection-clear")).toBeVisible();
   await assertBarFits();
+});
+
+test("layout with no visible moving elements rests with Play disabled and zero draws, preserves play/pause choice across switches, and keeps sequence with one visible block playing", async ({
+  page,
+}) => {
+  const bundle = loadSampleBundle();
+
+  // 1. Only lantern-idle is idle, and lantern is hidden in Portrait.
+  const lanternOnlyMotion = structuredClone(bundle.motion);
+  lanternOnlyMotion.clips = lanternOnlyMotion.clips.filter(
+    (c) => c.id === "lantern-idle",
+  );
+  const sha1 = await motionChecksum(lanternOnlyMotion);
+  const hiddenLanternScene = structuredClone(bundle.scene);
+  if (hiddenLanternScene.layouts.portrait?.placements.lantern) {
+    hiddenLanternScene.layouts.portrait.placements.lantern.visible = false;
+  }
+  hiddenLanternScene.animation = {
+    ...(hiddenLanternScene.animation ?? {
+      motion: sha1,
+      pictures: [],
+      fitted: [],
+    }),
+    motion: sha1,
+  };
+
+  await mountMockStore(page, {
+    ...bundle,
+    scene: hiddenLanternScene,
+    motion: lanternOnlyMotion,
+    motionChecksum: sha1,
+    title: "Starlight Meadow",
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+
+  // Playing in Landscape.
+  await expect(
+    page.getByRole("button", { name: "Pause everything" }),
+  ).toBeEnabled();
+  await page.waitForTimeout(220);
+  const landStats1 = await page.evaluate(() =>
+    window.__animatica?.getLiveStats(),
+  );
+  expect(landStats1?.clockMs ?? 0).toBeGreaterThan(50);
+
+  // Switch to Portrait while playing: Play must be disabled and zero draws happen after layout switch.
+  await page.getByRole("radio", { name: "Portrait" }).click();
+  await expect(
+    page.getByRole("button", { name: "Play everything" }),
+  ).toBeDisabled();
+  await page.waitForTimeout(80);
+  const portStart = await page.evaluate(() =>
+    window.__animatica?.getLiveStats(),
+  );
+  const portShot1 = await page.locator(".stage-canvas canvas").screenshot();
+  await page.waitForTimeout(450);
+  const portEnd = await page.evaluate(() => window.__animatica?.getLiveStats());
+  const portShot2 = await page.locator(".stage-canvas canvas").screenshot();
+  expect(portEnd?.drawCount).toBe(portStart?.drawCount);
+  expect(portEnd?.clockMs).toBe(portStart?.clockMs);
+  expect(Buffer.compare(portShot1, portShot2)).toBe(0);
+
+  // Switch back to Landscape: resumes playing from where clock stopped.
+  await page.getByRole("radio", { name: "Landscape" }).click();
+  await expect(
+    page.getByRole("button", { name: "Pause everything" }),
+  ).toBeEnabled();
+  const backPlayingStart = await page.evaluate(() =>
+    window.__animatica?.getLiveStats(),
+  );
+  expect(backPlayingStart?.clockMs ?? -1).toBeGreaterThanOrEqual(
+    (portEnd?.clockMs ?? 0) - 1,
+  );
+  await page.waitForTimeout(250);
+  const backPlayingAfter = await page.evaluate(() =>
+    window.__animatica?.getLiveStats(),
+  );
+  expect(backPlayingAfter?.drawCount ?? 0).toBeGreaterThan(
+    backPlayingStart?.drawCount ?? 0,
+  );
+  expect(backPlayingAfter?.clockMs ?? 0).toBeGreaterThan(
+    backPlayingStart?.clockMs ?? 0,
+  );
+
+  // Now pause in Landscape, switch to Portrait and back: stays paused at exact clock with zero extra draws.
+  await page.getByRole("button", { name: "Pause everything" }).click();
+  await expect(
+    page.getByRole("button", { name: "Play everything" }),
+  ).toBeEnabled();
+  const pausedClock = await page.evaluate(
+    () => window.__animatica?.getLiveStats()?.clockMs ?? -1,
+  );
+  await page.getByRole("radio", { name: "Portrait" }).click();
+  await expect(
+    page.getByRole("button", { name: "Play everything" }),
+  ).toBeDisabled();
+  await page.waitForTimeout(80);
+  const portPausedStart = await page.evaluate(() =>
+    window.__animatica?.getLiveStats(),
+  );
+  await page.waitForTimeout(300);
+  const portPausedEnd = await page.evaluate(() =>
+    window.__animatica?.getLiveStats(),
+  );
+  expect(portPausedEnd?.drawCount).toBe(portPausedStart?.drawCount);
+
+  await page.getByRole("radio", { name: "Landscape" }).click();
+  await expect(
+    page.getByRole("button", { name: "Play everything" }),
+  ).toBeEnabled();
+  await page.waitForTimeout(80);
+  const landPausedStart = await page.evaluate(() =>
+    window.__animatica?.getLiveStats(),
+  );
+  await page.waitForTimeout(300);
+  const landPausedEnd = await page.evaluate(() =>
+    window.__animatica?.getLiveStats(),
+  );
+  expect(landPausedEnd?.drawCount).toBe(landPausedStart?.drawCount);
+  expect(landPausedEnd?.clockMs).toBe(pausedClock);
+
+  // 2. Sequence idle with one hidden block (lantern) and one visible block (guardian) keeps playing in Portrait.
+  const seqMotion = structuredClone(bundle.motion);
+  const lanternClip = seqMotion.clips.find((c) => c.id === "lantern-idle");
+  const guardianClip = seqMotion.clips.find((c) => c.id === "guardian-idle");
+  expect(lanternClip && guardianClip).toBeTruthy();
+  if (!lanternClip || !guardianClip) return;
+  lanternClip.name = "lantern-step";
+  guardianClip.name = "guardian-step";
+  seqMotion.clips = [
+    lanternClip,
+    guardianClip,
+    {
+      kind: "sequence",
+      id: "mixed-seq-idle",
+      name: "idle",
+      length: 2400,
+      blocks: [
+        { id: "b-lantern", clipId: lanternClip.id, start: 0, length: 2400 },
+        { id: "b-guardian", clipId: guardianClip.id, start: 0, length: 2400 },
+      ],
+      markers: [],
+    },
+  ];
+  const sha2 = await motionChecksum(seqMotion);
+  const seqScene = structuredClone(hiddenLanternScene);
+  seqScene.animation = {
+    ...(seqScene.animation ?? { motion: sha2, pictures: [], fitted: [] }),
+    motion: sha2,
+  };
+  await page.unrouteAll();
+  await mountMockStore(page, {
+    ...bundle,
+    scene: seqScene,
+    motion: seqMotion,
+    motionChecksum: sha2,
+    title: "Starlight Meadow",
+  });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await page.getByRole("radio", { name: "Portrait" }).click();
+  await expect(
+    page.getByRole("button", { name: "Pause everything" }),
+  ).toBeEnabled();
+  const seqDraws1 = await page.evaluate(
+    () => window.__animatica?.getLiveStats()?.drawCount ?? 0,
+  );
+  await page.waitForTimeout(250);
+  const seqDraws2 = await page.evaluate(
+    () => window.__animatica?.getLiveStats()?.drawCount ?? 0,
+  );
+  expect(seqDraws2).toBeGreaterThan(seqDraws1);
+  await page.getByRole("button", { name: "Pause everything" }).click();
+  await page.evaluate(() => window.__animatica?.seek(100));
+  const seqShotA = await page.locator(".stage-canvas canvas").screenshot();
+  await page.evaluate(() => window.__animatica?.seek(900));
+  const seqShotB = await page.locator(".stage-canvas canvas").screenshot();
+  expect(Buffer.compare(seqShotA, seqShotB)).not.toBe(0);
+});
+
+test("picture read warning says 'The scene is shown at rest.' when nothing else can play and updates across layout switches", async ({
+  page,
+}) => {
+  const bundle = loadSampleBundle();
+
+  // 1. Only idle clip is lantern-idle and lantern-1 picture is broken -> Play disabled & "The scene is shown at rest."
+  const lanternOnlyMotion = structuredClone(bundle.motion);
+  lanternOnlyMotion.clips = lanternOnlyMotion.clips.filter(
+    (c) => c.id === "lantern-idle",
+  );
+  const sha = await motionChecksum(lanternOnlyMotion);
+  const scene = structuredClone(bundle.scene);
+  if (scene.layouts.portrait?.placements.lantern) {
+    scene.layouts.portrait.placements.lantern.visible = false;
+  }
+  scene.animation = {
+    ...(scene.animation ?? { motion: sha, pictures: [], fitted: [] }),
+    motion: sha,
+  };
+
+  const brokenLanternBytes = new Map(bundle.pictureBytes);
+  brokenLanternBytes.delete("lantern-1");
+  await mountMockStore(page, {
+    ...bundle,
+    scene,
+    motion: lanternOnlyMotion,
+    motionChecksum: sha,
+    pictureBytes: brokenLanternBytes,
+    title: "Starlight Meadow",
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await expect(
+    page.getByRole("button", { name: "Play everything" }),
+  ).toBeDisabled();
+  const warn1 = page.locator(".details .warnbox").first();
+  await expect(warn1).toContainText("Hanging lantern can’t be read.");
+  await expect(warn1).toContainText("The scene is shown at rest.");
+  await expect(warn1).not.toContainText("The rest of the scene plays.");
+
+  // 2. Break still signpost-1 while lantern-idle works in Landscape but is hidden in Portrait:
+  // banner flips between "The rest of the scene plays." and "The scene is shown at rest." with the layout.
+  const brokenSignpostBytes = new Map(bundle.pictureBytes);
+  brokenSignpostBytes.delete("signpost-1");
+  await page.unrouteAll();
+  await mountMockStore(page, {
+    ...bundle,
+    scene,
+    motion: lanternOnlyMotion,
+    motionChecksum: sha,
+    pictureBytes: brokenSignpostBytes,
+    title: "Starlight Meadow",
+  });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await expect(
+    page.getByRole("button", { name: "Pause everything" }),
+  ).toBeEnabled();
+  await expect(page.locator(".details .warnbox").first()).toContainText(
+    "Stone signpost can’t be read. The rest of the scene plays.",
+  );
+
+  await page.getByRole("radio", { name: "Portrait" }).click();
+  await expect(
+    page.getByRole("button", { name: "Play everything" }),
+  ).toBeDisabled();
+  await expect(page.locator(".details .warnbox").first()).toContainText(
+    "Stone signpost can’t be read. The scene is shown at rest.",
+  );
+
+  await page.getByRole("radio", { name: "Landscape" }).click();
+  await expect(
+    page.getByRole("button", { name: "Pause everything" }),
+  ).toBeEnabled();
+  await expect(page.locator(".details .warnbox").first()).toContainText(
+    "Stone signpost can’t be read. The rest of the scene plays.",
+  );
 });
