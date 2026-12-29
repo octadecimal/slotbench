@@ -118,29 +118,37 @@ async function openStage(
 
   let stageMotion: StageMotion | undefined;
   let waiting = false;
+  let cancelDraw: (() => void) | undefined;
   const draw = () => {
     waiting = false;
+    cancelDraw?.();
+    cancelDraw = undefined;
     if (stopped) return;
     stageMotion?.drawNow();
     renderer.render(root);
     if (afterDraw && !renderer.context.isLost) afterDraw();
   };
-  // Hold drawing back until all microtasks triggered in this turn (such as an
-  // orchestration reacting to a clip marker or end with `hide` then `show`) have run,
-  // without counting microtasks, and still draw once when nothing plays.
-  const channel = new MessageChannel();
-  channel.port1.onmessage = () => {
+  const flushDraw = () => {
+    cancelDraw = undefined;
     if (waiting) draw();
   };
   taken.push(() => {
-    channel.port1.onmessage = null;
-    channel.port1.close();
-    channel.port2.close();
+    cancelDraw?.();
+    cancelDraw = undefined;
   });
+  // Draw once per frame, in the same frame after `eachFrame` listeners and all of their
+  // microtasks have run, and before the browser paints. Changes outside a frame coalesce
+  // into one microtask so they draw once before the next paint (and without needing time
+  // to advance when tests hold the clock).
   const changed = () => {
     if (waiting || stopped) return;
     waiting = true;
-    channel.port2.postMessage(undefined);
+    const cancel = clock.afterFrame?.(flushDraw);
+    if (cancel) {
+      cancelDraw = cancel;
+    } else {
+      queueMicrotask(flushDraw);
+    }
   };
 
   // The browser may take the graphics away for a while, and phones often do. What it
@@ -183,7 +191,7 @@ async function openStage(
     taken.push(() => stageMotion?.destroy());
   }
 
-  const fit = () => {
+  const fit = (drawNow: boolean) => {
     const { clientWidth: width, clientHeight: height } = canvas;
     // A canvas that is not shown has no size, and WebGL needs one.
     renderer.resize(Math.max(1, width), Math.max(1, height), devicePixelRatio);
@@ -215,11 +223,21 @@ async function openStage(
       container.scale.set(scale);
       container.position.set(x, y);
     }
-    changed();
-    for (const { built } of turned) built.layoutChanged();
+    if (drawNow) {
+      // `renderer.resize` clears the canvas; draw synchronously inside the ResizeObserver
+      // callback so the browser never paints an empty frame on resize or turn.
+      try {
+        for (const { built } of turned) built.layoutChanged();
+      } finally {
+        draw();
+      }
+    } else {
+      changed();
+      for (const { built } of turned) built.layoutChanged();
+    }
   };
-  fit();
-  const resizes = new ResizeObserver(fit);
+  fit(false);
+  const resizes = new ResizeObserver(() => fit(true));
   taken.push(() => resizes.disconnect());
   resizes.observe(canvas);
 

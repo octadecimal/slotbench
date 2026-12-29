@@ -18,19 +18,44 @@ export interface PageClock extends RunningSystem<Clock> {
 export function createClock(): PageClock {
   const now = () => performance.timeOrigin + performance.now();
   const listeners = new Set<(now: number) => void>();
+  const afters = new Set<() => void>();
   const timers = new Set<Timer>();
   let stopped = false;
+  let inFrame = false;
   let asked: number | undefined;
-  // One request for all, so that whatever they change is drawn once.
+  let afterAsked: number | undefined;
+
+  const cancelFrame = () => {
+    if (asked !== undefined) cancelAnimationFrame(asked);
+    if (afterAsked !== undefined) cancelAnimationFrame(afterAsked);
+    asked = undefined;
+    afterAsked = undefined;
+  };
+  // Ask for two callbacks in a row: the browser runs both in the same animation frame in
+  // order and drains microtasks between them, before painting. So whatever `eachFrame`
+  // listeners or their microtasks change is drawn once in the same frame.
   const ask = () => {
-    if (asked !== undefined || listeners.size === 0) return;
+    if (stopped || asked !== undefined || afterAsked !== undefined) return;
+    if (listeners.size === 0) return;
     asked = requestAnimationFrame(frame);
+    afterAsked = requestAnimationFrame(after);
   };
   const frame = () => {
     asked = undefined;
-    ask();
+    inFrame = true;
     const time = now();
     for (const run of [...listeners]) if (listeners.has(run)) run(time);
+  };
+  const after = () => {
+    afterAsked = undefined;
+    inFrame = false;
+    const pending = [...afters];
+    afters.clear();
+    for (const run of pending) {
+      if (stopped) break;
+      run();
+    }
+    ask();
   };
   return {
     contract: clock,
@@ -59,7 +84,15 @@ export function createClock(): PageClock {
         const listener = (time: number) => run(time);
         listeners.add(listener);
         ask();
-        return () => listeners.delete(listener);
+        return () => {
+          listeners.delete(listener);
+          if (asked !== undefined && listeners.size === 0) cancelFrame();
+        };
+      },
+      afterFrame(run) {
+        if (stopped || !inFrame) return undefined;
+        afters.add(run);
+        return () => void afters.delete(run);
       },
     },
     running: createRunning(clock.descriptor, () => ({
@@ -68,11 +101,12 @@ export function createClock(): PageClock {
     })),
     stop() {
       stopped = true;
+      inFrame = false;
       for (const timer of timers) clearTimeout(timer);
       timers.clear();
       listeners.clear();
-      if (asked !== undefined) cancelAnimationFrame(asked);
-      asked = undefined;
+      afters.clear();
+      cancelFrame();
     },
   };
 }

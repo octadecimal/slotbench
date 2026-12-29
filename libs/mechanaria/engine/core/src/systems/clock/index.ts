@@ -12,6 +12,12 @@ export interface Clock {
   after(ms: number, run: () => void): () => void;
   /** Runs before each picture is drawn, until the returned function is called. */
   eachFrame(run: (now: number) => void): () => void;
+  /**
+   * When a frame of the clock is running (between `eachFrame` listeners and the end-of-frame
+   * paint slot), queues `run` to execute once in the same frame after all microtasks drain,
+   * and returns the function that calls it off. Returns `undefined` outside a frame.
+   */
+  afterFrame?(run: () => void): (() => void) | undefined;
 }
 
 export const clock: SystemContract<Clock> = {

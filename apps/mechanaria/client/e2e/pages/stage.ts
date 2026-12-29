@@ -1,7 +1,13 @@
 // The demo scene twice, under two ids, and once with its reel area moved and at half
 // its size. The test drives the stage from outside.
 import pocketTable from "mechanaria-pocket-lines/scene/scene.json" with { type: "json" };
+import {
+  loadSceneMotion,
+  motionChecksum,
+  type MotionDocument,
+} from "mechanaria-engine-frontend/motion";
 import { readScene } from "mechanaria-engine-frontend/scene";
+import type { Clock } from "mechanaria-engine-core/systems/clock";
 import type { Assets } from "mechanaria-engine-core/systems/frontend/assets";
 import { createAssets } from "mechanaria-engine-frontend/systems/assets";
 import { createClock } from "mechanaria-engine-frontend/systems/clock";
@@ -15,11 +21,16 @@ import manifest from "mechanaria-pocket-lines/assets/manifest.json" with { type:
 declare global {
   interface Window {
     stage: PageStage;
+    clock: Clock;
     stageDraws: number;
     openStage: (
       canvas: HTMLCanvasElement,
       change?: Partial<StageOptions>,
     ) => Promise<PageStage>;
+    openMarkerStage: (
+      canvas: HTMLCanvasElement,
+      afterDraw: () => void,
+    ) => Promise<{ readonly stage: PageStage; readonly stop: () => void }>;
     images: Assets;
   }
 }
@@ -83,7 +94,50 @@ const stageAssets: Assets = {
   sound: (id) => assets.system.sound(id),
 };
 
+window.clock = clock;
 window.images = stageAssets;
+window.openMarkerStage = async (targetCanvas, afterDraw) => {
+  const localClock = createClock();
+  const motionDoc: MotionDocument = {
+    schemaVersion: 1,
+    rigs: [],
+    clips: [
+      {
+        kind: "sequence",
+        id: "swap-seq",
+        name: "swap",
+        length: 600,
+        markers: [{ name: "takeoff", at: 30 }],
+        blocks: [],
+      },
+    ],
+  };
+  const checksum = await motionChecksum(motionDoc);
+  const animatedDoc = structuredClone(pocketTable);
+  animatedDoc.layouts.landscape.placements["bet-minus"].visible = false;
+  const animatedScene = await loadSceneMotion(
+    readScene({
+      ...animatedDoc,
+      animation: { motion: checksum, pictures: [], fitted: [] },
+    }),
+    motionDoc,
+  );
+  const localStage = await createStage({
+    canvas: targetCanvas,
+    clock: localClock.system,
+    assets: stageAssets,
+    scenes: { first: animatedScene },
+    onStage: ["first"],
+    afterDraw,
+  });
+  return {
+    stage: localStage,
+    stop() {
+      localStage.stop();
+      localClock.stop();
+    },
+  };
+};
 window.openStage = (canvas, change) =>
   createStage({
     canvas,

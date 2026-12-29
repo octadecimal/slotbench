@@ -74,12 +74,17 @@ export function buildsIn({
         ...createStandInAssets({}),
         system: files,
       };
+      const idle = new Map<string, Readonly<Record<string, string | null>>>();
+      for (const [id, entry] of Object.entries(game.scenes)) {
+        if (entry.idle) idle.set(id, entry.idle);
+      }
       const stage = await createStage({
         canvas,
         clock: clock.system,
         assets: files,
         scenes,
         onStage: game.stage,
+        ...(idle.size > 0 && { idle }),
         afterDraw: () => tools?.refresh(),
       });
       taken.push(stage.stop);

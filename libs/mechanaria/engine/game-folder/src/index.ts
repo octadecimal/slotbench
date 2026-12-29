@@ -11,6 +11,10 @@ import {
   checkRecordedRound,
   type RecordedRound,
 } from "mechanaria-engine-core/wire";
+import {
+  loadSceneMotion,
+  motionFileName,
+} from "mechanaria-engine-frontend/motion";
 import { readScene } from "mechanaria-engine-frontend/scene";
 import { readMathPackage } from "mechanaria-round-picker-backend";
 import sharp from "sharp";
@@ -99,7 +103,63 @@ export async function readGameFolder(folder: string) {
     checked(sceneFile, () =>
       mustPass("The scene", check(BuiltScene, parse(sceneBytes))),
     );
-  const scene = built && checked(sceneFile, () => readScene(built));
+  let scene = built && checked(sceneFile, () => readScene(built));
+  if (built?.animation && scene) {
+    const motionFile = motionFileName(built.animation.motion);
+    let motionBytes: Buffer | undefined;
+    let motionReadProblem: string | undefined;
+    try {
+      const path = await inside(root, motionFile);
+      if (!(await stat(path)).isFile()) {
+        motionReadProblem = "This must be a file.";
+      } else {
+        motionBytes = await readFile(path);
+        files.set(motionFile, motionBytes);
+      }
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "ENOENT"
+      ) {
+        motionReadProblem = "The scene's animation file is missing.";
+      } else {
+        const message = reason(error);
+        if (
+          message.includes("outside the game folder") ||
+          message.includes("link to another path")
+        ) {
+          problem(motionFile, message);
+        } else {
+          motionReadProblem = message;
+        }
+      }
+    }
+    if (motionBytes) {
+      let parsedMotion: unknown;
+      try {
+        parsedMotion = parse(motionBytes);
+      } catch (error) {
+        motionReadProblem = reason(error);
+      }
+      scene =
+        motionReadProblem !== undefined
+          ? await loadSceneMotion(
+              scene,
+              undefined,
+              motionFile,
+              motionReadProblem,
+            )
+          : await loadSceneMotion(scene, parsedMotion, motionFile);
+    } else {
+      scene = await loadSceneMotion(
+        scene,
+        undefined,
+        motionFile,
+        motionReadProblem,
+      );
+    }
+  }
   if (game && scene) {
     const sceneNames = Object.keys(game.scenes);
     const declared = sceneNames.includes(scene.id)
@@ -258,6 +318,7 @@ export async function readGameFolder(folder: string) {
     faults.length ||
     !game ||
     !scene ||
+    !sceneBytes ||
     !manifest ||
     !math ||
     !facts ||
@@ -275,6 +336,7 @@ export async function readGameFolder(folder: string) {
     facts,
     rounds,
     files,
+    warnings: scene.warnings ?? [],
     fingerprint: fingerprint([gameBytes, sceneBytes, identityBytes]),
   };
 }

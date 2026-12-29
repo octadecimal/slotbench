@@ -105,3 +105,48 @@ it("waits longer than a timer of the page can", () => {
   vi.advanceTimersByTime(month - 1);
   expect(vi.getTimerCount()).toBe(1);
 });
+
+it("runs afterFrame in the same frame after eachFrame listeners and microtasks", async () => {
+  const queue: (() => void)[] = [];
+  vi.stubGlobal("requestAnimationFrame", (run: () => void) => {
+    queue.push(run);
+    return queue.length;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+    queue[id - 1] = () => {};
+  });
+  const { system } = createClock();
+  const order: string[] = [];
+  expect(system.afterFrame?.(() => order.push("outside"))).toBeUndefined();
+
+  system.eachFrame(() => {
+    order.push("listener");
+    system.afterFrame?.(() => order.push("draw"));
+    void (async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      order.push("after-10-awaits");
+      // Still in the same frame while microtasks drain before the second rAF.
+      expect(system.afterFrame?.(() => order.push("late"))).toBeDefined();
+    })();
+  });
+  // A callback requested after the clock's two runs in the same frame after drawing.
+  requestAnimationFrame(() => order.push("observer"));
+
+  // Run one browser frame: each queued callback in order, draining microtasks after each.
+  const frame = queue.splice(0);
+  for (const run of frame) {
+    run();
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+  }
+  expect(order).toEqual([
+    "listener",
+    "after-10-awaits",
+    "draw",
+    "late",
+    "observer",
+  ]);
+  // Outside the frame again after the second callback ran.
+  expect(
+    system.afterFrame?.(() => order.push("outside-after")),
+  ).toBeUndefined();
+});

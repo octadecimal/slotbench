@@ -20,6 +20,8 @@ import type {
   SceneWarning,
 } from "../scene/index.ts";
 
+export { motionChecksum, type MotionDocument };
+
 /** Expected path of a scene's motion file inside a game folder. */
 export function motionFileName(checksum: string): string {
   return `scene/motion-${checksum.slice(0, 8)}.json`;

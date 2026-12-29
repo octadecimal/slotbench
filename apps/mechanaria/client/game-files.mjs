@@ -136,6 +136,17 @@ async function builtFiles(out) {
     check(assetManifestSchema, JSON.parse(await read("assets/manifest.json"))),
   );
   const paths = new Set(publicDocs);
+  const sceneJson = JSON.parse(await read("scene/scene.json"));
+  const motionHash = sceneJson?.animation?.motion;
+  if (typeof motionHash === "string" && /^[0-9a-f]{64}$/.test(motionHash)) {
+    const motionFile = `scene/motion-${motionHash.slice(0, 8)}.json`;
+    try {
+      await read(motionFile);
+      paths.add(motionFile);
+    } catch (error) {
+      if (!(error instanceof Error && error.code === "ENOENT")) throw error;
+    }
+  }
   for (const { levels } of [
     ...Object.values(manifest.images),
     ...Object.values(manifest.sounds),
@@ -172,7 +183,13 @@ export async function gameFiles({ folder, preview }) {
     },
     transformIndexHtml(_html, { path }) {
       if (!opened || path.startsWith("/e2e/")) return;
-      const preload = publicDocs.map((file) => ({
+      const preloaded = [
+        ...publicDocs,
+        ...[...opened.files.keys()].filter((file) =>
+          /^scene\/motion-[0-9a-f]{8}\.json$/.test(file),
+        ),
+      ];
+      const preload = preloaded.map((file) => ({
         tag: "link",
         attrs: {
           rel: "preload",

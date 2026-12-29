@@ -23,7 +23,7 @@ Mechanaria is the slot game engine. Its design is in the [engine plan](../../doc
 
 - A side is `frontend` or `backend`, and neither imports the other. Two halves of one feature are two libraries that meet only in wire messages.
 - Only an app's Node code may import `mechanaria-game-folder`. The reader's shared side lets it check files using both sides' readers before either app starts.
-- Only `engine/frontend` imports `pixi.js`. No frontend file imports `@emotiona/consumer`, except a test.
+- Only `engine/frontend` imports `pixi.js` or `@slotbench/motion/pixi`. No frontend file imports `@emotiona/consumer`, except a test.
 - The core uses no browser and no Node API. Its tests may use Node.
 - A test ends in `.test.ts`, or `.test.tsx` where there is React, and its helpers in `.test-support.ts`. No other file imports either.
 - An app keeps its browser tests in `e2e`, with a `tsconfig.json` that the layout check compares.
@@ -76,6 +76,7 @@ A system has a folder in `engine/core/src/systems` with its contract and its sta
 - `snap()` draws from the model at once and cuts every running trigger short. It works at any moment (25c).
 - Every trigger names the event that means it finished. `createRunning` announces it when the trigger's function is done (25d).
 - The scene owns depth and rest positions. A module moves things relative to rest, and never sets depth (25e).
+- An effect placed at an element is drawn directly in front of that element, behind whatever the scene draws in front of it, and may reach past its rectangle. An effect on the screen is in front of everything.
 - The default orchestrations of a module are in its descriptor, and are copied when it is added (25f).
 - Backend groups are locked. Their settings are open (25g).
 - What crosses between the apps is plain JSON with a schema (25h).

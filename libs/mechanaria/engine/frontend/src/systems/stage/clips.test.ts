@@ -26,9 +26,6 @@ const settle = async () => {
   for (let i = 0; i < 20; i += 1) await Promise.resolve();
 };
 
-const flushMacrotask = () =>
-  new Promise<void>((resolve) => setTimeout(resolve, 0));
-
 const place = (x: number, y: number, more: object = {}) => ({
   position: { x, y },
   scaleX: 1,
@@ -569,15 +566,13 @@ function openRealStage(
   const clock = createStandInClock();
   let draws = 0;
   let waiting = false;
+  let afterDrawTask: (() => void) | undefined;
   const draw = () => {
     waiting = false;
+    afterDrawTask = undefined;
     stageMotion.drawNow();
     draws += 1;
     options?.onDraw?.();
-  };
-  const channel = new MessageChannel();
-  channel.port1.onmessage = () => {
-    if (waiting) draw();
   };
   const changed = () => {
     if (waiting) return;
@@ -587,8 +582,16 @@ function openRealStage(
         if (waiting) draw();
       });
     } else {
-      channel.port2.postMessage(undefined);
+      afterDrawTask = () => {
+        if (waiting) draw();
+      };
     }
+  };
+  /** Advances the clock, drains all microtasks, then runs the end-of-frame draw slot. */
+  const stepFrame = async (ms: number) => {
+    clock.advance(ms);
+    await settle();
+    afterDrawTask?.();
   };
   const built = buildScene(scene, textures, changed);
   const builtMap = new Map([[scene.id, { built }]]);
@@ -628,9 +631,7 @@ function openRealStage(
   const dispose = () => {
     stage.dispose?.();
     stageMotion?.destroy();
-    channel.port1.onmessage = null;
-    channel.port1.close();
-    channel.port2.close();
+    afterDrawTask = undefined;
   };
   return {
     clock,
@@ -638,6 +639,7 @@ function openRealStage(
     built,
     turn,
     draw,
+    stepFrame,
     draws: () => draws,
     dispose,
   };
@@ -1008,10 +1010,9 @@ describe("real Pixi stage motion behavior", () => {
           scene: "arena",
           clip: "win-big",
         });
-        await flushMacrotask();
+        await opened.stepFrame(0);
         for (let elapsed = 0; elapsed < 600; elapsed += stepMs) {
-          opened.clock.advance(stepMs);
-          await flushMacrotask();
+          await opened.stepFrame(stepMs);
         }
         // By t=600 ms, hero-air is visible AND already at its mid-air height (was animated while hidden!).
         expect(opened.built.elements.get("hero-a")!.container.visible).toBe(
@@ -1068,9 +1069,9 @@ describe("real Pixi stage motion behavior", () => {
         scene: "arena",
         clip: "win-big",
       });
-      await flushMacrotask();
+      await settle();
       opened.clock.advance(300);
-      await flushMacrotask();
+      await settle();
       expect(seenVisibility).toContainEqual([false, false]);
     } finally {
       opened.dispose();

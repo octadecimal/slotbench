@@ -13,8 +13,16 @@ import { scenesOf } from "./game-parts.ts";
 /** What a page needs of a game besides its files. */
 interface Given {
   readonly bank?: SoundBank;
-  /** What each scene plays while it is on stage. */
-  readonly plays?: SceneSounds;
+  /** What each scene plays while it is on stage, and its idle clip overrides. */
+  readonly plays?: Readonly<
+    Record<
+      string,
+      {
+        readonly plays: readonly string[];
+        readonly idle?: Readonly<Record<string, string | null>> | undefined;
+      }
+    >
+  >;
   /** Front first. Every scene, unless it is given. */
   readonly onStage?: readonly string[];
 }
@@ -48,16 +56,22 @@ export async function startSystems(
   });
   try {
     await assets.load();
+    const idle = new Map<string, Readonly<Record<string, string | null>>>();
+    for (const [id, entry] of Object.entries(plays)) {
+      if (entry.idle) idle.set(id, entry.idle);
+    }
     const stage = await createStage({
       canvas,
       clock: clock.system,
       assets: assets.system,
       scenes: scenesOf({ scene }),
       onStage,
+      ...(idle.size > 0 && { idle }),
     });
+    const sceneSounds: SceneSounds = plays;
     const audio = await createAudio({
       bank,
-      scenes: plays,
+      scenes: sceneSounds,
       page,
       assets: assets.system,
       stage,

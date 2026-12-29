@@ -344,3 +344,23 @@ function readLayout(
     ...(reelClip?.imageId !== undefined && { reelClip }),
   };
 }
+
+/**
+ * Lazily loads `@slotbench/motion` only when a scene declares `animation`, reads the
+ * motion document returned by `fetchMotion`, validates it, and attaches it to `scene`.
+ * A scene without `animation` returns immediately without loading any motion code.
+ */
+export async function attachSceneMotion(
+  scene: Scene,
+  fetchMotion: (motionFile: string) => Promise<{
+    readonly raw?: unknown;
+    readonly readProblem?: string;
+  }>,
+): Promise<Scene> {
+  const checksum = scene.document.animation?.motion;
+  if (checksum === undefined) return scene;
+  const motionFile = `scene/motion-${checksum.slice(0, 8)}.json`;
+  const { raw, readProblem } = await fetchMotion(motionFile);
+  const { loadSceneMotion } = await import("../motion/index.ts");
+  return loadSceneMotion(scene, raw, motionFile, readProblem);
+}
