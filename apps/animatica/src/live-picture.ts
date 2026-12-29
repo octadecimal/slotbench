@@ -756,8 +756,15 @@ export async function createLivePicture(
     }
 
     // Keep each group's scene-order front slot even when all of its children are hidden.
-    for (const el of scene.hierarchy.elements) {
-      if (el.kind !== "group" || frontByElement.has(el.id)) continue;
+    // Insert in ascending backToFrontOrder so nested/sibling empty groups keep their order among themselves.
+    const emptyGroups = scene.hierarchy.elements
+      .filter((el) => el.kind === "group" && !frontByElement.has(el.id))
+      .sort(
+        (a, b) =>
+          (backToFrontOrder.get(a.id) ?? Infinity) -
+          (backToFrontOrder.get(b.id) ?? Infinity),
+      );
+    for (const el of emptyGroups) {
       const groupOrder = backToFrontOrder.get(el.id) ?? Infinity;
       const groupFront = new Container();
       const before = drawnWrappers.find((w) => w.order > groupOrder);

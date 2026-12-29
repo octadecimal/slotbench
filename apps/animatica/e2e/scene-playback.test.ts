@@ -2152,3 +2152,174 @@ test("sole idle particles from a broken frames sheet disables Play, emits zero d
   await expect(warn).toContainText("The scene is shown at rest.");
   await expect(warn).not.toContainText("The rest of the scene plays.");
 });
+
+test("nested empty groups draw outer group in front of inner group regardless of element record order", async ({
+  page,
+}) => {
+  const bundle = loadSampleBundle();
+  const sharpMod = await import("sharp");
+  const sharp = sharpMod.default;
+  const makeSolidPng = async (r: number, g: number, b: number) =>
+    sharp({
+      create: {
+        width: 64,
+        height: 64,
+        channels: 4,
+        background: { r, g, b, alpha: 1 },
+      },
+    })
+      .png()
+      .toBuffer();
+
+  const cyanPng = await makeSolidPng(0, 255, 255);
+  const magentaPng = await makeSolidPng(255, 0, 255);
+
+  const runWithOrder = async (outerFirst: boolean) => {
+    const scene = structuredClone(bundle.scene);
+    for (const childId of [
+      "reel-frame",
+      "reel-overlay",
+      "reel-cells",
+      "reel-panel",
+    ]) {
+      const p = scene.layouts.landscape.placements[childId];
+      if (p) p.visible = false;
+    }
+    scene.hierarchy.roots = scene.hierarchy.roots.map((id) =>
+      id === "reels-group" ? "outer-reels-group" : id,
+    );
+    const defaultPlacement = {
+      position: { x: 0, y: 0 },
+      scaleX: 1,
+      scaleY: 1,
+      rotation: 0,
+      opacity: 1,
+      visible: true,
+    };
+    scene.layouts.landscape.placements["outer-reels-group"] = {
+      ...defaultPlacement,
+    };
+    if (scene.layouts.portrait) {
+      scene.layouts.portrait.placements["outer-reels-group"] = {
+        ...defaultPlacement,
+      };
+    }
+    const outerRecord = {
+      id: "outer-reels-group",
+      name: "Outer reels",
+      kind: "group" as const,
+      children: ["reels-group"],
+    };
+    const innerIdx = scene.hierarchy.elements.findIndex(
+      (e) => e.id === "reels-group",
+    );
+    expect(innerIdx).toBeGreaterThanOrEqual(0);
+    if (outerFirst) {
+      scene.hierarchy.elements.splice(innerIdx, 0, outerRecord);
+    } else {
+      scene.hierarchy.elements.splice(innerIdx + 1, 0, outerRecord);
+    }
+
+    const motion: MotionDocument = {
+      schemaVersion: 1,
+      rigs: [],
+      clips: [
+        {
+          kind: "frames",
+          id: "outer-frames",
+          name: "outer",
+          place: { kind: "element", id: "outer-reels-group" },
+          length: 1000,
+          sheet: "solid-cyan",
+          count: 1,
+          columns: 1,
+          fps: 1,
+          repeat: true,
+        },
+        {
+          kind: "frames",
+          id: "inner-frames",
+          name: "inner",
+          place: { kind: "element", id: "reels-group" },
+          length: 1000,
+          sheet: "solid-magenta",
+          count: 1,
+          columns: 1,
+          fps: 1,
+          repeat: true,
+        },
+        {
+          kind: "sequence",
+          id: "nested-empty-seq",
+          name: "idle",
+          length: 1000,
+          blocks: [
+            { id: "b-outer", clipId: "outer-frames", start: 0, length: 1000 },
+            { id: "b-inner", clipId: "inner-frames", start: 0, length: 1000 },
+          ],
+          markers: [],
+        },
+      ],
+    };
+    const sha = await motionChecksum(motion);
+    scene.animation = {
+      motion: sha,
+      pictures: ["solid-cyan", "solid-magenta"],
+      fitted: [],
+    };
+    const pictureBytes = new Map(bundle.pictureBytes);
+    pictureBytes.set("solid-cyan", cyanPng);
+    pictureBytes.set("solid-magenta", magentaPng);
+    const pictureFiles = {
+      ...bundle.pictureFiles,
+      "solid-cyan": {
+        file: "images/solid-cyan.png",
+        bytes: cyanPng.byteLength,
+      },
+      "solid-magenta": {
+        file: "images/solid-magenta.png",
+        bytes: magentaPng.byteLength,
+      },
+    };
+
+    await page.unrouteAll();
+    await mountMockStore(page, {
+      scene,
+      motion,
+      motionChecksum: sha,
+      pictureFiles,
+      pictureBytes,
+      title: "Starlight Meadow",
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+    await page.getByRole("button", { name: "Pause everything" }).click();
+    await page.getByRole("button", { name: "What moves" }).click();
+    await page.evaluate(() => window.__animatica?.seek(100));
+    const png = await page.locator(".stage-canvas canvas").screenshot();
+    const { data, info } = await sharp(png)
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    // Center of reels-group (roughly canvas center).
+    const cx = Math.floor(info.width / 2);
+    const cy = Math.floor(info.height / 2);
+    const offset = (cy * info.width + cx) * 4;
+    return {
+      png,
+      centerRgb: [data[offset], data[offset + 1], data[offset + 2]],
+    };
+  };
+
+  const innerFirst = await runWithOrder(false);
+  const outerFirst = await runWithOrder(true);
+
+  expect(innerFirst.centerRgb[0] ?? 255).toBeLessThan(30);
+  expect(innerFirst.centerRgb[1] ?? 0).toBeGreaterThan(220);
+  expect(innerFirst.centerRgb[2] ?? 0).toBeGreaterThan(220);
+  expect(outerFirst.centerRgb[0] ?? 255).toBeLessThan(30);
+  expect(outerFirst.centerRgb[1] ?? 0).toBeGreaterThan(220);
+  expect(outerFirst.centerRgb[2] ?? 0).toBeGreaterThan(220);
+  expect(Buffer.compare(innerFirst.png, outerFirst.png)).toBe(0);
+});
