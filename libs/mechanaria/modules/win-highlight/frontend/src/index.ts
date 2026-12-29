@@ -56,9 +56,28 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   let roundStrength = stageSystem.reducedMotion ? 0 : configuredStrength;
   let sheetStart: number | undefined;
   let sheetTarget = 0;
+  type SheetOpening = {
+    readonly previous: readonly Position[];
+    readonly start: number;
+    readonly duration: number;
+  };
+  let sheetOpening: SheetOpening | undefined;
   type CellFade = { from: number; to: number; start: number; duration: number };
   const cellFades = new Map<string, CellFade>();
   let holdTimer: (() => void) | undefined;
+
+  const openingStateAt = (at: number) => {
+    if (!sheetOpening || sheetOpening.duration <= 0) return undefined;
+    const share = Math.min(
+      1,
+      Math.max(0, (at - sheetOpening.start) / sheetOpening.duration),
+    );
+    if (share >= 1) return undefined;
+    return {
+      previous: sheetOpening.previous,
+      progress: easeInOut(share),
+    };
+  };
 
   const cellKey = (reel: number, row: number) => `${reel},${row}`;
 
@@ -115,6 +134,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   };
 
   const anyCellFading = (at: number): boolean => {
+    if (openingStateAt(at) !== undefined) return true;
     if (roundStrength === 0) return false;
     for (const fade of cellFades.values()) {
       if (fade.duration > 0 && at - fade.start < fade.duration) return true;
@@ -125,6 +145,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   let lastLifecycle = model.read("lifecycle");
   model.subscribe(["lifecycle"], () => {
     const next = model.read("lifecycle");
+    // Read reducedMotion at each new start (including a replay from rest), and keep it fixed within a running round.
     if (
       next !== lastLifecycle &&
       (next === "waiting" ||
@@ -182,18 +203,15 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     const shapes: Shape[] = [];
 
     if (sheetAlpha > 0 && cells) {
-      const firstCell = grid[0]?.[0];
-      const corner = firstCell
-        ? 2 * Math.min(firstCell.width, firstCell.height) * 0.05
-        : 0;
-      const openings = mergedOpenings(grid, positions, corner);
-      shapes.push({
-        shape: "rectangle",
-        ...cells.scene,
-        fill: "#000000",
-        opacity: sheetAlpha,
-        openings,
-      });
+      shapes.push(
+        ...sheetShapes(
+          cells.scene,
+          grid,
+          positions,
+          sheetAlpha,
+          openingStateAt(at),
+        ),
+      );
     }
 
     for (const [reel, row] of positions) {
@@ -332,6 +350,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     const start = timer.now();
     const leavingPositions = [...kept];
     const startSheetAlpha = currentSheetOpacity(start);
+    const leavingOpening = openingStateAt(start);
     const startOpacities = new Map(
       leavingPositions.map(([r, c]) => {
         const key = cellKey(r, c);
@@ -342,6 +361,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     held = false;
     sheetTarget = 0;
     sheetStart = undefined;
+    sheetOpening = undefined;
     cellFades.clear();
     if (leavingPositions.length === 0 && startSheetAlpha <= 0) {
       drawing?.draw([]);
@@ -355,17 +375,15 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       const shapes: Shape[] = [];
       const sheetAlpha = startSheetAlpha * factor;
       if (sheetAlpha > 0 && cells) {
-        const firstCell = grid[0]?.[0];
-        const corner = firstCell
-          ? 2 * Math.min(firstCell.width, firstCell.height) * 0.05
-          : 0;
-        shapes.push({
-          shape: "rectangle",
-          ...cells.scene,
-          fill: "#000000",
-          opacity: sheetAlpha,
-          openings: mergedOpenings(grid, leavingPositions, corner),
-        });
+        shapes.push(
+          ...sheetShapes(
+            cells.scene,
+            grid,
+            leavingPositions,
+            sheetAlpha,
+            leavingOpening,
+          ),
+        );
       }
       for (const [reel, row] of leavingPositions) {
         const cell = grid[reel]?.[row];
@@ -402,6 +420,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     held = false;
     sheetTarget = 0;
     sheetStart = undefined;
+    sheetOpening = undefined;
     cellFades.clear();
     drawing?.draw([]);
   };
@@ -432,9 +451,24 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
             sheetStart = timer.now();
             sheetTarget = targetSheetForRound();
           }
+          const previousKept = kept.length > 0 ? [...kept] : [];
+          const hasNewCell =
+            previousKept.length > 0 &&
+            list.some(
+              ([reel, row]) =>
+                !previousKept.some(([r, c]) => r === reel && c === row),
+            );
           addKept(list);
           const lineCount = acceptedLinesInRound();
           const duration = Math.min(time, maxTime / lineCount);
+          sheetOpening =
+            hasNewCell && duration > 0
+              ? {
+                  previous: previousKept,
+                  start: timer.now(),
+                  duration: Math.min(cellFadeMs, duration),
+                }
+              : undefined;
           if (duration > 0) await mark(list, duration);
           else {
             snapCellTargets(dimOpacity);
@@ -466,6 +500,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         stopHoldTimer();
         marking?.stop();
         sound?.stop();
+        sheetOpening = undefined;
         if (replayed) {
           replayed = false;
           showHeld(true);
@@ -489,12 +524,14 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           held = previousHeld;
           sheetTarget = previousSheet;
           sheetStart = undefined;
+          sheetOpening = undefined;
           cellFades.clear();
           showHeld(true);
         };
       },
       apply(trigger, data) {
         replayed = true;
+        sheetOpening = undefined;
         if (trigger === "mark") {
           held = false;
           sheetTarget = targetSheetForRound();
@@ -518,6 +555,61 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     },
   };
 });
+
+/**
+ * Builds dark sheet shapes over `scene`, easing newly opened cells from full
+ * darkness to open with two seam-free sheets while `opening` progresses.
+ */
+function sheetShapes(
+  scene: Box,
+  grid: readonly (readonly Box[])[],
+  positions: readonly Position[],
+  sheetAlpha: number,
+  opening?: {
+    readonly previous: readonly Position[];
+    readonly progress: number;
+  },
+): Shape[] {
+  if (sheetAlpha <= 0) return [];
+  const firstCell = grid[0]?.[0];
+  const corner = firstCell
+    ? 2 * Math.min(firstCell.width, firstCell.height) * 0.05
+    : 0;
+  if (!opening || opening.progress >= 1 || opening.previous.length === 0) {
+    return [
+      {
+        shape: "rectangle",
+        ...scene,
+        fill: "#000000",
+        opacity: sheetAlpha,
+        openings: mergedOpenings(grid, positions, corner),
+      },
+    ];
+  }
+  const p = Math.max(0, opening.progress);
+  const b = sheetAlpha * (1 - p);
+  const a = b >= 1 ? 0 : 1 - (1 - sheetAlpha) / (1 - b);
+  const result: Shape[] = [];
+  if (a > 0) {
+    result.push({
+      shape: "rectangle",
+      ...scene,
+      fill: "#000000",
+      opacity: a,
+      openings: mergedOpenings(grid, positions, corner),
+    });
+  }
+  if (b > 0) {
+    result.push({
+      shape: "rectangle",
+      ...scene,
+      fill: "#000000",
+      opacity: b,
+      openings: mergedOpenings(grid, opening.previous, corner),
+    });
+  }
+  return result;
+}
 
 /** A line just inside a cell. */
 function outline(cell: Box, opacity: number): Shape {

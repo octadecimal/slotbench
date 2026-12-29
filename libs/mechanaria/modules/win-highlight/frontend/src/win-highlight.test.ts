@@ -607,4 +607,86 @@ describe("win sizes, dark sheet, and soft leaving", () => {
     clock.advance(112);
     expect(box(0, 0)?.opacity).toBe(1);
   });
+
+  it("eases new cells open in the dark sheet over 160 ms without changing old or losing cells", async () => {
+    const { model, mark, shapes, clock, running } = open({
+      time: 600,
+      maxTime: 1200,
+      withEngineFields: true,
+    });
+    model.write("settled.winMultiple", { numerator: "3", denominator: "1" });
+    const sheets = () =>
+      shapes().filter(
+        (s) => s.shape === "rectangle" && "fill" in s && s.fill === "#000000",
+      );
+
+    // Line 1: [0, 2]
+    void mark([0, 2]);
+    clock.advance(600);
+    await settle();
+    expect(sheets()).toHaveLength(1);
+    expect(sheets()[0]!.opacity).toBeCloseTo(0.22, 5);
+
+    // Line 2: [0, 1] joins; at 80 ms (midpoint of 160 ms), two sheets keep losing cells at 0.22
+    // and ease the new cell smoothly from 0.22 toward 0.
+    void mark([0, 1]);
+    clock.advance(80);
+    const mid = sheets();
+    expect(mid).toHaveLength(2);
+    const a = mid[0]!.opacity ?? 0;
+    const b = mid[1]!.opacity ?? 0;
+    expect(1 - (1 - a) * (1 - b)).toBeCloseTo(0.22, 5);
+    expect(b).toBeGreaterThan(0.05);
+    expect(b).toBeLessThan(0.18);
+
+    // After 160 ms, back to a single sheet with all cells open.
+    clock.advance(96);
+    expect(sheets()).toHaveLength(1);
+    expect(sheets()[0]!.opacity).toBeCloseTo(0.22, 5);
+
+    // Leaving in the middle of a third-line opening fades smoothly without jumping.
+    void mark([0, 0]);
+    clock.advance(80);
+    const beforeLeave = sheets();
+    expect(beforeLeave).toHaveLength(2);
+    await running.call("clear", { soft: true });
+    const atLeaveStart = sheets();
+    expect(atLeaveStart).toHaveLength(2);
+    expect(atLeaveStart[1]!.opacity).toBeCloseTo(beforeLeave[1]!.opacity!, 5);
+    clock.advance(716);
+    expect(sheets()).toHaveLength(0);
+  });
+
+  it("handles second-line opening while first sheet arrives, on turn, and on jump", async () => {
+    const { model, stage, mark, shapes, clock, running } = open({
+      time: 200,
+      maxTime: 1200,
+      withEngineFields: true,
+    });
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    const sheets = () =>
+      shapes().filter(
+        (s) => s.shape === "rectangle" && "fill" in s && s.fill === "#000000",
+      );
+
+    // Line 1 lasts 200 ms, so the 350 ms first sheet is still arriving when line 2 begins.
+    void mark([0, 2]);
+    clock.advance(200);
+    await settle();
+    void mark([0, 1]);
+    clock.advance(80);
+    const during = sheets();
+    expect(during).toHaveLength(2);
+    // Turning the stage mid-opening keeps both sheets drawn at the current progress.
+    stage.turn(true);
+    const afterTurn = sheets();
+    expect(afterTurn).toHaveLength(2);
+    expect(afterTurn[0]!.opacity).toBeCloseTo(during[0]!.opacity!, 5);
+    expect(afterTurn[1]!.opacity).toBeCloseTo(during[1]!.opacity!, 5);
+
+    // A jump (replay.apply) shows the finished single-sheet state immediately.
+    running.replay!.apply("mark", { positions: [[0, 0]] });
+    expect(sheets()).toHaveLength(1);
+    expect(sheets()[0]!.opacity).toBeCloseTo(0.46, 5);
+  });
 });
