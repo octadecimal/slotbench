@@ -502,7 +502,7 @@ describe("scene and animation checks (animatica-foundation/7a)", () => {
     ]);
   });
 
-  it("resolves a place on a cell in the upright (portrait) layout", () => {
+  it("resolves a place on a cell in the portrait layout", () => {
     const scene = BuiltScene.parse(wholeGameFixture);
     const landscapeCell = resolvePlace(
       scene,
@@ -718,6 +718,9 @@ describe("scene and animation checks (animatica-foundation/7a)", () => {
       ["missing-layout", "scene", ["animation", "fitted", 0, "layout"]],
       ["missing-look", "scene", ["animation", "fitted", 1, "look"]],
     ]);
+    expect(
+      missingDocIssues.find((i) => i.code === "missing-layout")?.message,
+    ).toBe("The scene has no portrait layout.");
   });
 
   it("prefers an undecided matching-view entry over a kept entry regardless of order", async () => {

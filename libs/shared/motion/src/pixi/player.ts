@@ -5,6 +5,8 @@ import type { Clip } from "../clip.js";
 import type { MotionDocument } from "../document.js";
 import {
   blendMs,
+  checkBlend,
+  checkStrength,
   chooseRig,
   clipIndex,
   drawMovement,
@@ -54,7 +56,10 @@ export type MotionScene = {
     | undefined;
 };
 
-export type PlayOptions = Pick<MomentOptions, "position" | "seed"> & {
+export type PlayOptions = Pick<
+  MomentOptions,
+  "position" | "seed" | "blend" | "strength"
+> & {
   target?: RigTarget;
 };
 
@@ -80,6 +85,8 @@ type Started = {
   end: number;
   position?: ReelPosition;
   seed?: number;
+  blend?: number;
+  strength?: number;
   visuals: Map<string, Visual>;
 };
 type Follower = {
@@ -326,15 +333,25 @@ export function playMotion(
     boxes.clear();
   }
 
+  function longestBlend() {
+    let longest = blendMs;
+    for (const play of plays.values()) {
+      if (play.blend !== undefined && play.blend > longest)
+        longest = play.blend;
+    }
+    return longest;
+  }
+
   function draw(time: number) {
     if (destroyed) return;
     checkTime(time);
     lastTime = time;
 
+    const keepBlend = longestBlend();
     const starts = movementStarts(
       clips,
       [...plays.values()].filter(
-        ({ start, end }) => start <= time && end + blendMs > time,
+        ({ start, end }) => start <= time && end + keepBlend > time,
       ),
     );
     for (const { clip, start, end, position } of starts) {
@@ -466,6 +483,8 @@ export function playMotion(
       const seed = options.seed ?? 0;
       if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)
         throw new RangeError("Invalid motion seed");
+      const blend = checkBlend(options.blend);
+      const strength = checkStrength(options.strength);
       const target = options.target && targetKey(options.target);
       const [clip, duplicate] = motion.clips.filter(
         (clip) =>
@@ -483,6 +502,8 @@ export function playMotion(
         visuals: new Map(),
       };
       if (options.seed !== undefined) play.seed = seed;
+      if (options.blend !== undefined) play.blend = blend;
+      if (options.strength !== undefined) play.strength = strength;
       if (options.position) play.position = { ...options.position };
       plays.set(id, play);
       return id;
@@ -503,10 +524,11 @@ export function playMotion(
     },
     forget(time) {
       checkTime(time);
+      const keepBlend = longestBlend();
       for (const [id, play] of plays) {
         const blend =
           play.clip.kind === "movement" || play.clip.kind === "sequence"
-            ? blendMs
+            ? keepBlend
             : 0;
         if (play.end + blend > time) continue;
         release(play);
