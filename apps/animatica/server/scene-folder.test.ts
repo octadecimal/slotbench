@@ -1,0 +1,462 @@
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { join } from "node:path";
+import {
+  isAnimaticaPictureId,
+  openDocument,
+} from "@slotbench/animatica-document";
+import type { Clip, MotionDocument } from "@slotbench/motion";
+import sharp from "sharp";
+import { describe, expect, it } from "vitest";
+import { openSceneFolder } from "./scene-folder.ts";
+import {
+  makePng,
+  makePocketLinesRepo,
+  temporaryFolder,
+  verifyFolderConsistency,
+} from "./studio.test-support.ts";
+
+function effectClip(id: string, name: string, pictureId?: string): Clip {
+  return {
+    kind: "effect",
+    id,
+    name,
+    place: { kind: "screen" },
+    length: 1200,
+    recipe: {
+      kind: "particles",
+      emission: { kind: "burst", count: 10 },
+      life: [300, 700],
+      speed: [40, 120],
+      angle: [-1, 1],
+      drag: 0.1,
+      gravity: 100,
+      spin: [-1, 1],
+      size: [[0, 20]],
+      opacity: [
+        [0, 1],
+        [1, 0],
+      ],
+      color: [[0, 0xffd700]],
+      sprite:
+        pictureId !== undefined
+          ? { kind: "picture", pictureId }
+          : { kind: "shape", shape: "star" },
+    },
+  };
+}
+
+async function snapshotAllFiles(folder: string): Promise<Map<string, Buffer>> {
+  const result = new Map<string, Buffer>();
+  const walk = async (dir: string, prefix: string) => {
+    const entries = await readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(full, rel);
+      } else if (entry.isFile()) {
+        result.set(rel, await readFile(full));
+      }
+    }
+  };
+  await walk(folder, "");
+  return result;
+}
+
+describe("scene-folder store", () => {
+  it.each([
+    ["LF", "\n"],
+    ["CRLF", "\r\n"],
+  ] as const)(
+    "opening and saving Pocket Lines without a change leaves every byte untouched (%s)",
+    async (_label, lineEnding) => {
+      const { repository, gameFolder } = await makePocketLinesRepo({
+        lineEnding,
+      });
+      const before = await snapshotAllFiles(gameFolder);
+      const store = await openSceneFolder(repository, gameFolder);
+      const opened = await store.open();
+
+      const saved = await store.saveAnimations({
+        revision: opened.revision,
+        motion: opened.motion,
+        pictures: opened.scene.animation?.pictures ?? [],
+        fitted: opened.scene.animation?.fitted ?? [],
+      });
+      expect(saved).toMatchObject({ ok: true, revision: opened.revision });
+
+      const after = await snapshotAllFiles(gameFolder);
+      expect([...after.keys()].sort()).toEqual([...before.keys()].sort());
+      for (const [rel, bytes] of before) {
+        expect(after.get(rel), rel).toEqual(bytes);
+      }
+    },
+  );
+
+  it("saves motion documents under content-addressed names, cleans up old ones, and preserves revisionId and game.json", async () => {
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const gameBefore = await readFile(join(gameFolder, "game.json"));
+    const store = await openSceneFolder(repository, gameFolder);
+    const opened = await store.open();
+    const originalRevId = opened.scene.revisionId;
+
+    const motion1: MotionDocument = {
+      schemaVersion: 1,
+      rigs: [],
+      clips: [effectClip("sparkle", "Sparkle")],
+    };
+    const save1 = await store.saveAnimations({
+      revision: opened.revision,
+      motion: motion1,
+      pictures: [],
+      fitted: [],
+    });
+    expect(save1.ok).toBe(true);
+    if (!save1.ok) return;
+    expect(save1.scene.revisionId).toBe(originalRevId);
+    expect(await readFile(join(gameFolder, "game.json"))).toEqual(gameBefore);
+
+    const anim1 = save1.scene.animation;
+    expect(anim1).toBeDefined();
+    if (!anim1) return;
+    const motionFile1 = `motion-${anim1.motion.slice(0, 8)}.json`;
+    expect(await readdir(join(gameFolder, "scene"))).toContain(motionFile1);
+
+    const motion2: MotionDocument = {
+      schemaVersion: 1,
+      rigs: [],
+      clips: [effectClip("sparkle", "Bright sparkle")],
+    };
+    const save2 = await store.saveAnimations({
+      revision: save1.revision,
+      motion: motion2,
+      pictures: [],
+      fitted: [],
+    });
+    expect(save2.ok).toBe(true);
+    if (!save2.ok) return;
+
+    const anim2 = save2.scene.animation;
+    expect(anim2).toBeDefined();
+    if (!anim2) return;
+    const motionFile2 = `motion-${anim2.motion.slice(0, 8)}.json`;
+    expect(motionFile2).not.toBe(motionFile1);
+    const sceneEntries = await readdir(join(gameFolder, "scene"));
+    expect(sceneEntries).toContain(motionFile2);
+    expect(sceneEntries).not.toContain(motionFile1);
+
+    await verifyFolderConsistency(repository, gameFolder);
+  });
+
+  it("adds valid PNG pictures, validates non-PNG/size limits, and never lets external input choose filenames", async () => {
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const store = await openSceneFolder(repository, gameFolder);
+    const opened = await store.open();
+
+    // Non-PNG bytes are refused and change nothing.
+    const notPng = await store.addPictures({
+      revision: opened.revision,
+      pictures: [
+        {
+          subject: { kind: "scene" },
+          png: Buffer.from("not a png at all"),
+        },
+      ],
+    });
+    expect(notPng).toMatchObject({ ok: false, why: "refused" });
+
+    // JPEG bytes are refused (must be real PNG).
+    const jpeg = await sharp({
+      create: {
+        width: 32,
+        height: 32,
+        channels: 3,
+        background: { r: 255, g: 0, b: 0 },
+      },
+    })
+      .jpeg()
+      .toBuffer();
+    const wrongFormat = await store.addPictures({
+      revision: opened.revision,
+      pictures: [{ subject: { kind: "scene" }, png: jpeg }],
+    });
+    expect(wrongFormat).toMatchObject({ ok: false, why: "refused" });
+
+    // Wrong expected dimensions are refused.
+    const png64 = await makePng(64, 64);
+    const wrongDim = await store.addPictures({
+      revision: opened.revision,
+      pictures: [
+        {
+          subject: { kind: "element", id: "spin-face" },
+          png: png64,
+          expectedSize: { width: 160, height: 160 },
+        },
+      ],
+    });
+    expect(wrongDim).toMatchObject({ ok: false, why: "refused" });
+
+    // Valid PNG succeeds; stored original matches incoming bytes and delivery is lossless PNG.
+    const added = await store.addPictures({
+      revision: opened.revision,
+      pictures: [
+        {
+          subject: { kind: "symbol", id: "cherry" },
+          png: png64,
+          expectedSize: { width: 64, height: 64 },
+        },
+      ],
+    });
+    expect(added.ok).toBe(true);
+    if (!added.ok) return;
+    const pic = added.added[0];
+    expect(pic).toBeDefined();
+    if (!pic) return;
+    expect(isAnimaticaPictureId(pic.id)).toBe(true);
+    expect(pic.id).toMatch(/^animatica-cherry-[0-9a-f]{8}$/);
+
+    const stored = await readFile(
+      join(gameFolder, "scene", "art", `${pic.id}.png`),
+    );
+    expect(stored).toEqual(png64);
+    const delivery = await readFile(
+      join(gameFolder, "assets", "images", `${pic.id}.png`),
+    );
+    const meta = await sharp(delivery).metadata();
+    expect(meta.format).toBe("png");
+    expect(meta.width).toBe(64);
+    expect(meta.height).toBe(64);
+
+    await verifyFolderConsistency(repository, gameFolder);
+  });
+
+  it("replaces a symbol or prop picture, refuses wrong expected picture/size/layer, and restores bytes on undo", async () => {
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const store = await openSceneFolder(repository, gameFolder);
+    const opened = await store.open();
+
+    // Refuses layer (background).
+    const bgPng = await makePng(1600, 900);
+    const layerRefused = await store.replacePicture({
+      revision: opened.revision,
+      target: { kind: "element", id: "table" },
+      expectedPictureId: "table-1",
+      png: bgPng,
+    });
+    expect(layerRefused).toMatchObject({ ok: false, why: "refused" });
+
+    // Refuses wrong expectedPictureId.
+    const cherryPng1 = await makePng(320, 320, { r: 240, g: 20, b: 40 });
+    const wrongExpected = await store.replacePicture({
+      revision: opened.revision,
+      target: { kind: "symbol", id: "cherry" },
+      expectedPictureId: "cherry-999",
+      png: cherryPng1,
+    });
+    expect(wrongExpected).toMatchObject({ ok: false, why: "picture-changed" });
+
+    // Refuses wrong dimensions for cherry (expects 320x320).
+    const wrongSizePng = await makePng(100, 100);
+    const wrongSize = await store.replacePicture({
+      revision: opened.revision,
+      target: { kind: "symbol", id: "cherry" },
+      expectedPictureId: "cherry-1",
+      png: wrongSizePng,
+    });
+    expect(wrongSize).toMatchObject({ ok: false, why: "refused" });
+
+    // Drive replace -> replace -> undo -> undo through openDocument!
+    const doc = await openDocument(store);
+    const r1 = await doc.replacePicture({
+      target: { kind: "symbol", id: "cherry" },
+      png: cherryPng1,
+    });
+    expect(r1.ok).toBe(true);
+    if (!r1.ok) return;
+    const id1 = r1.pictureId;
+    expect(id1).toMatch(/^animatica-cherry-[0-9a-f]{8}$/);
+
+    const cherryPng2 = await makePng(320, 320, { r: 20, g: 200, b: 60 });
+    const r2 = await doc.replacePicture({
+      target: { kind: "symbol", id: "cherry" },
+      png: cherryPng2,
+    });
+    expect(r2.ok).toBe(true);
+    if (!r2.ok) return;
+    const id2 = r2.pictureId;
+    expect(id2).not.toBe(id1);
+
+    // Undo brings back id1 and its exact bytes!
+    expect(doc.undo()).toBe(true);
+    expect(await doc.save()).toEqual({ status: "saved" });
+    expect(
+      doc.read().scene.symbols?.find((s) => s.id === "cherry")?.variantId,
+    ).toBe(id1);
+    expect(await store.readPicture(id1)).toEqual(new Uint8Array(cherryPng1));
+    // While document is open, id2 stays on disk because redo can bring it back!
+    expect(await readdir(join(gameFolder, "scene", "art"))).toContain(
+      `${id2}.png`,
+    );
+
+    // Undo again brings back original cherry-1!
+    expect(doc.undo()).toBe(true);
+    expect(await doc.save()).toEqual({ status: "saved" });
+    expect(
+      doc.read().scene.symbols?.find((s) => s.id === "cherry")?.variantId,
+    ).toBe("cherry-1");
+    // Original cherry.svg and cherry.png were never touched or deleted.
+    expect(await readdir(join(gameFolder, "scene", "art"))).toContain(
+      "cherry.svg",
+    );
+    expect(await readdir(join(gameFolder, "assets", "images"))).toContain(
+      "cherry.png",
+    );
+
+    // Simulate closing the document and reopening fresh: next save cleans up unused id1 & id2!
+    const reopenedDoc = await openDocument(store);
+    expect(await reopenedDoc.save()).toEqual({ status: "saved" });
+    const artAfterClose = await readdir(join(gameFolder, "scene", "art"));
+    const imagesAfterClose = await readdir(
+      join(gameFolder, "assets", "images"),
+    );
+    expect(artAfterClose).not.toContain(`${id1}.png`);
+    expect(artAfterClose).not.toContain(`${id2}.png`);
+    expect(imagesAfterClose).not.toContain(`${id1}.png`);
+    expect(imagesAfterClose).not.toContain(`${id2}.png`);
+    // Pre-existing files remain untouched!
+    expect(artAfterClose).toContain("cherry.svg");
+    expect(imagesAfterClose).toContain("cherry.png");
+
+    await verifyFolderConsistency(repository, gameFolder);
+  });
+
+  it("keeps shared variant arrow-1 when replacing only bet-minus-face", async () => {
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const store = await openSceneFolder(repository, gameFolder);
+    const opened = await store.open();
+    const arrowVariant = opened.scene.variants.find((v) => v.id === "arrow-1");
+    expect(arrowVariant).toBeDefined();
+    if (!arrowVariant) return;
+
+    const arrowPng = await makePng(
+      arrowVariant.crop.output.width,
+      arrowVariant.crop.output.height,
+      { r: 50, g: 120, b: 250 },
+    );
+    const replaced = await store.replacePicture({
+      revision: opened.revision,
+      target: { kind: "element", id: "bet-minus-face" },
+      expectedPictureId: "arrow-1",
+      png: arrowPng,
+    });
+    expect(replaced.ok).toBe(true);
+    if (!replaced.ok) return;
+    expect(replaced.scene.variants.some((v) => v.id === "arrow-1")).toBe(true);
+    await verifyFolderConsistency(repository, gameFolder);
+  });
+
+  it("refuses files outside the repository or reached through symlinks", async () => {
+    const { repository } = await makePocketLinesRepo();
+    const outside = await makePocketLinesRepo();
+    await expect(
+      openSceneFolder(repository, outside.gameFolder),
+    ).rejects.toThrow("outside the repository");
+
+    const linked = join(repository, "linked-game");
+    await symlink(outside.gameFolder, linked, "junction");
+    await expect(openSceneFolder(repository, linked)).rejects.toThrow(
+      "outside the repository",
+    );
+
+    // Symlink inside the game folder pointing outside (assets/images replaced by junction).
+    const { repository: r2, gameFolder: g2 } = await makePocketLinesRepo();
+    const externalImages = await temporaryFolder();
+    await mkdir(externalImages, { recursive: true });
+    await rename(
+      join(g2, "assets", "images"),
+      join(g2, "assets", "images-old"),
+    );
+    await symlink(externalImages, join(g2, "assets", "images"), "junction");
+    await expect(openSceneFolder(r2, g2)).rejects.toThrow("has moved");
+  });
+
+  it.each([
+    ["a needless decimal zero", '"scaleX": 1,', '"scaleX": 1.0,'],
+    ["a needless plus in exponent", '"scaleX": 1,', '"scaleX": 1e+21,'],
+    [
+      "a needless escape",
+      '"projectId": "pocket-lines"',
+      '"projectId": "\\u0070ocket-lines"',
+    ],
+    [
+      "a duplicate key",
+      '"revisionId": "2",',
+      '"revisionId": "1", "revisionId": "2",',
+    ],
+  ])("refuses scene.json with %s", async (_label, find, replaceWith) => {
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const scenePath = join(gameFolder, "scene", "scene.json");
+    const raw = await readFile(scenePath, "utf8");
+    expect(raw).toContain(find);
+    await writeFile(scenePath, raw.replace(find, replaceWith), "utf8");
+    await expect(openSceneFolder(repository, gameFolder)).rejects.toThrow(
+      "save would change",
+    );
+  });
+
+  it("refuses invalid UTF-8 and BOM in scene.json", async () => {
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const scenePath = join(gameFolder, "scene", "scene.json");
+    const raw = await readFile(scenePath);
+    await writeFile(scenePath, Buffer.concat([Buffer.from("\uFEFF"), raw]));
+    await expect(openSceneFolder(repository, gameFolder)).rejects.toThrow(
+      "broken",
+    );
+
+    await writeFile(scenePath, Buffer.concat([raw, Buffer.from([0xff])]));
+    await expect(openSceneFolder(repository, gameFolder)).rejects.toThrow(
+      "not valid UTF-8",
+    );
+  });
+
+  it("serializes two concurrent saves so one succeeds and the second gets changed-on-disk", async () => {
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const store = await openSceneFolder(repository, gameFolder);
+    const opened = await store.open();
+
+    const [first, second] = await Promise.all([
+      store.saveAnimations({
+        revision: opened.revision,
+        motion: {
+          schemaVersion: 1,
+          rigs: [],
+          clips: [effectClip("one", "One")],
+        },
+        pictures: [],
+        fitted: [],
+      }),
+      store.saveAnimations({
+        revision: opened.revision,
+        motion: {
+          schemaVersion: 1,
+          rigs: [],
+          clips: [effectClip("two", "Two")],
+        },
+        pictures: [],
+        fitted: [],
+      }),
+    ]);
+
+    expect(first.ok).toBe(true);
+    expect(second).toMatchObject({ ok: false, why: "changed-on-disk" });
+    const reopened = await store.open();
+    expect(reopened.motion?.clips[0]?.id).toBe("one");
+  });
+});

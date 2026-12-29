@@ -1,0 +1,73 @@
+{
+  "$schema": "../../../node_modules/nx/schemas/project-schema.json",
+  "name": "animatica-document",
+  "tags": ["product:animatica"],
+  "namedInputs": {
+    "documentWorkspace": [
+      "{workspaceRoot}/package.json",
+      "{workspaceRoot}/pnpm-workspace.yaml",
+      "{workspaceRoot}/.nvmrc",
+      {
+        "runtime": "node -v"
+      },
+      "{workspaceRoot}/pnpm-lock.yaml"
+    ],
+    "documentSources": ["{projectRoot}/**/*", "!{projectRoot}/dist/**/*"],
+    "documentCheck": ["documentWorkspace", "documentSources"]
+  },
+  "targets": {
+    "format": {
+      "command": "prettier --check --end-of-line auto .",
+      "cache": true,
+      "inputs": ["documentCheck"],
+      "outputs": [],
+      "options": {
+        "cwd": "libs/animatica/document"
+      }
+    },
+    "lint": {
+      "command": "eslint .",
+      "cache": true,
+      "inputs": [
+        "documentCheck",
+        "{workspaceRoot}/libs/shared/lint/**/*",
+        "^default"
+      ],
+      "outputs": [],
+      "options": {
+        "cwd": "libs/animatica/document"
+      },
+      "dependsOn": ["^build"]
+    },
+    "typecheck": {
+      "command": "tsc --noEmit && tsc -p tsconfig.build.json --noEmit",
+      "cache": true,
+      "inputs": ["documentCheck", "^default"],
+      "outputs": [],
+      "options": {
+        "cwd": "libs/animatica/document"
+      },
+      "dependsOn": ["^build"]
+    },
+    "test": {
+      "command": "vitest run",
+      "cache": true,
+      "inputs": ["documentCheck", "^default"],
+      "outputs": [],
+      "options": {
+        "cwd": "libs/animatica/document"
+      },
+      "dependsOn": ["build"]
+    },
+    "build": {
+      "command": "tsc -p tsconfig.build.json",
+      "cache": true,
+      "inputs": ["documentCheck", "^default"],
+      "outputs": ["{projectRoot}/dist"],
+      "options": {
+        "cwd": "libs/animatica/document"
+      },
+      "dependsOn": ["^build"]
+    }
+  }
+}

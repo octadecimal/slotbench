@@ -1,0 +1,1122 @@
+import {
+  MotionDocument,
+  motionChecksum as computeMotionChecksum,
+  problems as motionProblems,
+  rigPictureKey,
+  scenePictures,
+  targetKey,
+  type CheckedMotion,
+  type Clip,
+  type MotionProblem,
+} from "@slotbench/motion";
+import { BuiltScene, VariantRef } from "@slotbench/scene";
+import {
+  applyCommand,
+  type CommandResult,
+  type DocumentCommand,
+} from "./commands.js";
+import {
+  addedClipDifference,
+  computeSizes,
+  DEFAULT_BUDGET_BYTES,
+  type ClipDifference,
+  type DocumentSizes,
+} from "./sizes.js";
+import {
+  currentTargetPictureId,
+  isAnimaticaPictureId,
+  replaceTargetVariant,
+  type AddPicturesResult,
+  type FittedEntry,
+  type NewPicture,
+  type OpenedScene,
+  type PictureFile,
+  type ReplacePictureResult,
+  type ReplaceTarget,
+  type SceneStore,
+  type StoreRefusalReason,
+} from "./store.js";
+
+export type SaveState =
+  | { readonly status: "saved" }
+  | { readonly status: "saving" }
+  | {
+      readonly status: "not-saved";
+      readonly why: "unsaved" | StoreRefusalReason | "error";
+      readonly message: string;
+    };
+
+export type StoreProblem = {
+  readonly code: "missing-picture" | "unreadable-motion";
+  readonly source: "store";
+  readonly path: (string | number)[];
+  readonly message: string;
+};
+
+export type DocumentProblem = MotionProblem | StoreProblem;
+
+export interface DocumentState {
+  readonly scene: BuiltScene;
+  readonly motion: MotionDocument | undefined;
+  /** Real SHA-256 hex when known (saved/opened), `"not-known"` for unsaved drafts, or undefined when there is no motion. */
+  readonly motionChecksum: string | undefined;
+  readonly revision: string;
+  readonly title: string;
+  readonly saveState: SaveState;
+  readonly canUndo: boolean;
+  readonly canRedo: boolean;
+  readonly sizes: DocumentSizes;
+  readonly problems: readonly DocumentProblem[];
+}
+
+export interface OpenDocumentOptions {
+  readonly autoSave?: boolean;
+  readonly budgetBytes?: number;
+}
+
+export interface AnimaticaDocument {
+  read(): DocumentState;
+  subscribe(listener: () => void): () => void;
+  run(
+    command: DocumentCommand,
+    options?: { readonly gesture?: string },
+  ): CommandResult;
+  endGesture(): void;
+  undo(): boolean;
+  redo(): boolean;
+  save(): Promise<SaveState>;
+  addPictures(pictures: readonly NewPicture[]): Promise<AddPicturesResult>;
+  replacePicture(request: {
+    readonly target: ReplaceTarget;
+    readonly png: Uint8Array;
+  }): Promise<ReplacePictureResult>;
+  clipDifference(
+    clip: Clip,
+    extraPictureFiles?: Readonly<Record<string, PictureFile>>,
+  ): ClipDifference;
+  reload(): Promise<SaveState>;
+  keepPictures(): readonly string[];
+}
+
+interface Snapshot {
+  readonly scene: BuiltScene;
+  readonly motion: MotionDocument | undefined;
+  readonly motionChecksum: string | undefined;
+  readonly pictureFiles: Readonly<Record<string, PictureFile>>;
+}
+
+interface HistoryEntry {
+  readonly before: Snapshot;
+  readonly after: Snapshot;
+  readonly gesture?: string;
+}
+
+interface KnownPicture {
+  readonly variant: VariantRef;
+  readonly png: Uint8Array;
+}
+
+const UNKNOWN_CHECKSUM = "not-known" as const;
+
+function cloneScene(scene: BuiltScene): BuiltScene {
+  if (scene.animation?.motion === UNKNOWN_CHECKSUM) {
+    const { animation, ...rest } = scene;
+    const base = BuiltScene.parse(JSON.parse(JSON.stringify(rest)));
+    return {
+      ...base,
+      animation: {
+        motion: UNKNOWN_CHECKSUM,
+        pictures: [...animation.pictures],
+        fitted: animation.fitted.map((entry) => ({
+          ...entry,
+          target: { ...entry.target },
+        })),
+      },
+    };
+  }
+  return BuiltScene.parse(JSON.parse(JSON.stringify(scene)));
+}
+
+function cloneMotion(
+  motion: MotionDocument | undefined,
+): MotionDocument | undefined {
+  if (motion === undefined) return undefined;
+  return MotionDocument.parse(JSON.parse(JSON.stringify(motion)));
+}
+
+function cloneVariant(variant: VariantRef): VariantRef {
+  return VariantRef.parse(JSON.parse(JSON.stringify(variant)));
+}
+
+function cloneSnapshot(snapshot: Snapshot): Snapshot {
+  return {
+    scene: cloneScene(snapshot.scene),
+    motion: cloneMotion(snapshot.motion),
+    motionChecksum: snapshot.motionChecksum,
+    pictureFiles: { ...snapshot.pictureFiles },
+  };
+}
+
+function copyBytes(bytes: Uint8Array): Uint8Array {
+  const out = new Uint8Array(bytes.byteLength);
+  out.set(bytes);
+  return out;
+}
+
+/** Builds a fitted entry matching the layout/look where the scene displays `variantId`. */
+function fittedEntryForRig(
+  scene: BuiltScene,
+  target: FittedEntry["target"],
+  variantId: string,
+): FittedEntry {
+  const sceneForLookup: BuiltScene = { ...scene };
+  delete sceneForLookup.animation;
+  const key = targetKey(target);
+  const layouts: readonly ("landscape" | "portrait")[] = scene.layouts.portrait
+    ? ["landscape", "portrait"]
+    : ["landscape"];
+  const looks: readonly (string | undefined)[] = [
+    undefined,
+    ...(scene.looks?.map((l) => l.id) ?? []),
+  ];
+  for (const look of looks) {
+    for (const layout of layouts) {
+      const shown = scenePictures(sceneForLookup, layout, look).get(key);
+      if (shown === variantId) {
+        return {
+          target,
+          ...(look !== undefined ? { look } : {}),
+          ...(layout === "portrait" ? { layout: "portrait" as const } : {}),
+          variant: variantId,
+        };
+      }
+    }
+  }
+  return { target, variant: variantId };
+}
+
+/** Keeps `scene.animation.fitted` aligned with `motion.rigs` in the same edit step. */
+function syncFittedWithRigs(
+  scene: BuiltScene,
+  motion: MotionDocument,
+): FittedEntry[] {
+  const rigKeys = new Set(
+    motion.rigs.map((rig) => rigPictureKey(rig.target, rig.variant.id)),
+  );
+  const kept: FittedEntry[] = [];
+  const covered = new Set<string>();
+  for (const entry of scene.animation?.fitted ?? []) {
+    const key = rigPictureKey(entry.target, entry.variant);
+    if (rigKeys.has(key)) {
+      kept.push(entry);
+      covered.add(key);
+    }
+  }
+  for (const rig of motion.rigs) {
+    const key = rigPictureKey(rig.target, rig.variant.id);
+    if (!covered.has(key)) {
+      kept.push(fittedEntryForRig(scene, rig.target, rig.variant.id));
+      covered.add(key);
+    }
+  }
+  return kept;
+}
+
+function syncSceneWithMotion(
+  scene: BuiltScene,
+  motion: MotionDocument | undefined,
+  options?: {
+    readonly syncFitted?: boolean;
+    readonly checksum?: string;
+  },
+): {
+  readonly scene: BuiltScene;
+  readonly motionChecksum: string | undefined;
+} {
+  if (!motion) {
+    const rest: BuiltScene = { ...scene };
+    delete rest.animation;
+    return { scene: rest, motionChecksum: undefined };
+  }
+  const checksum = options?.checksum ?? UNKNOWN_CHECKSUM;
+  const fitted = options?.syncFitted
+    ? syncFittedWithRigs(scene, motion)
+    : [...(scene.animation?.fitted ?? [])];
+  const nextScene: BuiltScene = {
+    ...scene,
+    animation: {
+      motion: checksum,
+      pictures: [...(scene.animation?.pictures ?? [])],
+      fitted,
+    },
+  };
+  return { scene: nextScene, motionChecksum: checksum };
+}
+
+/** Semantic signature of the document (compares contents, ignoring unknown/known checksum differences). */
+function semanticSignature(
+  scene: BuiltScene,
+  motion: MotionDocument | undefined,
+): string {
+  const normalizedScene = scene.animation
+    ? {
+        ...scene,
+        animation: {
+          ...scene.animation,
+          motion: "",
+        },
+      }
+    : scene;
+  return JSON.stringify([normalizedScene, motion ?? null]);
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function findDifferingPictureTarget(
+  diskScene: BuiltScene,
+  desiredScene: BuiltScene,
+):
+  | {
+      readonly target: ReplaceTarget;
+      readonly diskPictureId: string;
+      readonly desiredPictureId: string;
+    }
+  | undefined {
+  for (const el of desiredScene.hierarchy.elements) {
+    if (el.kind !== "prop") continue;
+    const diskId = currentTargetPictureId(diskScene, {
+      kind: "element",
+      id: el.id,
+    });
+    if (diskId !== undefined && diskId !== el.variantId) {
+      return {
+        target: { kind: "element", id: el.id },
+        diskPictureId: diskId,
+        desiredPictureId: el.variantId,
+      };
+    }
+  }
+  for (const sym of desiredScene.symbols ?? []) {
+    const diskId = currentTargetPictureId(diskScene, {
+      kind: "symbol",
+      id: sym.id,
+    });
+    if (diskId !== undefined && diskId !== sym.variantId) {
+      return {
+        target: { kind: "symbol", id: sym.id },
+        diskPictureId: diskId,
+        desiredPictureId: sym.variantId,
+      };
+    }
+  }
+  return undefined;
+}
+
+function buildProblems(
+  scene: BuiltScene,
+  motion: MotionDocument | undefined,
+  checksum: string | undefined,
+  sizes: DocumentSizes,
+  motionError: string | undefined,
+): readonly DocumentProblem[] {
+  // `@slotbench/motion#problems` invokes `scenePictures` -> `drawScene` -> `BuiltScene.parse`,
+  // which requires a 64-hex string in `scene.animation.motion`. For an unsaved draft whose
+  // checksum is `"not-known"`, adapt transiently for schema validation without storing any
+  // synthetic checksum on the document or scene.
+  const isDraftUnknown =
+    checksum === UNKNOWN_CHECKSUM &&
+    scene.animation?.motion === UNKNOWN_CHECKSUM;
+  const validationToken = "0".repeat(64);
+  const sceneForProblems: BuiltScene =
+    isDraftUnknown && scene.animation !== undefined
+      ? {
+          ...scene,
+          animation: {
+            ...scene.animation,
+            motion: validationToken,
+          },
+        }
+      : scene;
+  const checked: CheckedMotion | undefined =
+    motion !== undefined && checksum !== undefined
+      ? {
+          document: motion,
+          checksum: isDraftUnknown ? validationToken : checksum,
+        }
+      : undefined;
+  const issues: DocumentProblem[] = [
+    ...motionProblems(sceneForProblems, checked),
+  ];
+  if (motionError !== undefined) {
+    issues.push({
+      code: "unreadable-motion",
+      source: "store",
+      path: ["animation", "motion"],
+      message: motionError,
+    });
+  }
+  for (const id of sizes.missingPictures) {
+    issues.push({
+      code: "missing-picture",
+      source: "store",
+      path: ["animation", "pictures", id],
+      message: `Picture "${id}" is missing from disk.`,
+    });
+  }
+  return issues;
+}
+
+export async function openDocument(
+  store: SceneStore,
+  options?: OpenDocumentOptions,
+): Promise<AnimaticaDocument> {
+  const opened = await store.open();
+  return createDocumentFromOpened(store, opened, options);
+}
+
+function createDocumentFromOpened(
+  store: SceneStore,
+  initial: OpenedScene,
+  options?: OpenDocumentOptions,
+): AnimaticaDocument {
+  const autoSave = options?.autoSave ?? false;
+  const budgetBytes = options?.budgetBytes ?? DEFAULT_BUDGET_BYTES;
+
+  let current: Snapshot = {
+    scene: cloneScene(initial.scene),
+    motion: cloneMotion(initial.motion),
+    motionChecksum: initial.motionChecksum,
+    pictureFiles: { ...initial.pictureFiles },
+  };
+
+  // Authoritative last-known disk state; "saved" is true ONLY when current matches disk.
+  let diskScene = cloneScene(initial.scene);
+  let diskMotion = cloneMotion(initial.motion);
+  let diskRevision = initial.revision;
+  let diskMotionError = initial.motionError;
+
+  const clientBytes = initial.clientBytes;
+  const title = initial.title ?? initial.scene.sceneId;
+
+  let saveFailure:
+    | {
+        readonly why: StoreRefusalReason | "error";
+        readonly message: string;
+      }
+    | undefined;
+  let inFlightCount = 0;
+  let storeQueue: Promise<void> = Promise.resolve();
+  let saveLoop: Promise<SaveState> | undefined;
+  let saveRequested = false;
+
+  let undoStack: HistoryEntry[] = [];
+  let redoStack: HistoryEntry[] = [];
+  let activeGesture: string | undefined;
+  const knownPictures = new Map<string, KnownPicture>();
+  const knownChecksums = new Map<string, string>();
+
+  const recordKnownChecksum = (
+    motion: MotionDocument | undefined,
+    checksum: string | undefined,
+  ) => {
+    if (motion !== undefined && checksum !== undefined) {
+      knownChecksums.set(JSON.stringify(motion), checksum);
+    }
+  };
+  recordKnownChecksum(initial.motion, initial.motionChecksum);
+
+  const checksumForMotion = (
+    motion: MotionDocument | undefined,
+  ): string | undefined => {
+    if (motion === undefined) return undefined;
+    return knownChecksums.get(JSON.stringify(motion)) ?? UNKNOWN_CHECKSUM;
+  };
+
+  /** Restores real known checksum when replaying a draft snapshot from undo/redo history. */
+  const hydrateSnapshotChecksum = (snap: Snapshot): Snapshot => {
+    if (snap.motion === undefined || snap.motionChecksum !== UNKNOWN_CHECKSUM) {
+      return snap;
+    }
+    const known = knownChecksums.get(JSON.stringify(snap.motion));
+    if (known === undefined) return snap;
+    return {
+      ...snap,
+      motionChecksum: known,
+      scene:
+        snap.scene.animation !== undefined
+          ? {
+              ...snap.scene,
+              animation: {
+                ...snap.scene.animation,
+                motion: known,
+              },
+            }
+          : snap.scene,
+    };
+  };
+
+  const listeners = new Set<() => void>();
+
+  const isSyncedWithDisk = (): boolean =>
+    semanticSignature(current.scene, current.motion) ===
+    semanticSignature(diskScene, diskMotion);
+
+  const computeSaveState = (): SaveState => {
+    if (inFlightCount > 0) return { status: "saving" };
+    if (saveFailure !== undefined) {
+      return {
+        status: "not-saved",
+        why: saveFailure.why,
+        message: saveFailure.message,
+      };
+    }
+    if (!isSyncedWithDisk()) {
+      return {
+        status: "not-saved",
+        why: "unsaved",
+        message: "Unsaved changes.",
+      };
+    }
+    return { status: "saved" };
+  };
+
+  const buildState = (): DocumentState => {
+    const snap = current;
+    const rev = diskRevision;
+    const saveState = computeSaveState();
+    const canUndo = undoStack.length > 0;
+    const canRedo = redoStack.length > 0;
+    const mError = diskMotionError;
+    let cachedSizes: DocumentSizes | undefined;
+    let cachedProblems: readonly DocumentProblem[] | undefined;
+    const getSizes = () => {
+      cachedSizes ??= computeSizes(snap.scene, snap.motion, snap.pictureFiles, {
+        ...(clientBytes !== undefined ? { clientBytes } : {}),
+        budgetBytes,
+      });
+      return cachedSizes;
+    };
+    return {
+      scene: snap.scene,
+      motion: snap.motion,
+      motionChecksum: snap.motionChecksum,
+      revision: rev,
+      title,
+      saveState,
+      canUndo,
+      canRedo,
+      get sizes(): DocumentSizes {
+        return getSizes();
+      },
+      get problems(): readonly DocumentProblem[] {
+        cachedProblems ??= buildProblems(
+          snap.scene,
+          snap.motion,
+          snap.motionChecksum,
+          getSizes(),
+          mError,
+        );
+        return cachedProblems;
+      },
+    };
+  };
+
+  let cachedState = buildState();
+
+  const publish = () => {
+    cachedState = buildState();
+    for (const listener of listeners) listener();
+  };
+
+  const collectKeepPictures = (): string[] => {
+    const ids = new Set<string>();
+    const scanSnapshot = (snap: Snapshot) => {
+      for (const id of snap.scene.animation?.pictures ?? []) {
+        if (isAnimaticaPictureId(id)) ids.add(id);
+      }
+      for (const v of snap.scene.variants) {
+        if (isAnimaticaPictureId(v.id)) ids.add(v.id);
+      }
+    };
+    scanSnapshot(current);
+    for (const entry of undoStack) {
+      scanSnapshot(entry.before);
+      scanSnapshot(entry.after);
+    }
+    for (const entry of redoStack) {
+      scanSnapshot(entry.before);
+      scanSnapshot(entry.after);
+    }
+    return [...ids].sort();
+  };
+
+  /** Serializes every network/store write so undo, redo, save and picture ops never overlap. */
+  const enqueueStore = <T>(work: () => Promise<T>): Promise<T> => {
+    const result = storeQueue.then(work, work);
+    storeQueue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  };
+
+  /** Reconciles disk state toward live `current` one atomic store write at a time. */
+  const reconcileDiskToCurrent = async (): Promise<boolean> => {
+    for (;;) {
+      const keepPictures = collectKeepPictures();
+      const diff = findDifferingPictureTarget(diskScene, current.scene);
+      if (diff !== undefined) {
+        const known = knownPictures.get(diff.desiredPictureId);
+        const variant =
+          known?.variant ??
+          current.scene.variants.find((v) => v.id === diff.desiredPictureId);
+        if (!variant) {
+          saveFailure = {
+            why: "refused",
+            message: `Variant "${diff.desiredPictureId}" is missing from history.`,
+          };
+          return false;
+        }
+        const res = await store.replacePicture({
+          revision: diskRevision,
+          target: diff.target,
+          expectedPictureId: diff.diskPictureId,
+          restore: {
+            variant: cloneVariant(variant),
+            ...(known !== undefined ? { png: copyBytes(known.png) } : {}),
+          },
+          keepPictures,
+        });
+        if (!res.ok) {
+          if (res.why === "refused" && res.revision !== undefined) {
+            diskRevision = res.revision;
+          }
+          saveFailure = { why: res.why, message: res.message };
+          return false;
+        }
+        diskRevision = res.revision;
+        diskScene = cloneScene(res.scene);
+        current = {
+          ...current,
+          pictureFiles: { ...res.pictureFiles },
+        };
+        continue;
+      }
+
+      const snapshotBeforeSave = current;
+      saveRequested = false;
+      const targetMotion = cloneMotion(current.motion);
+      const targetPictures = [...(current.scene.animation?.pictures ?? [])];
+      const targetFitted = [...(current.scene.animation?.fitted ?? [])];
+      const realChecksum =
+        targetMotion !== undefined
+          ? await computeMotionChecksum(targetMotion)
+          : undefined;
+      recordKnownChecksum(targetMotion, realChecksum);
+
+      const res = await store.saveAnimations({
+        revision: diskRevision,
+        motion: targetMotion,
+        pictures: targetPictures,
+        fitted: targetFitted,
+        keepPictures,
+      });
+      if (!res.ok) {
+        if (res.why === "refused" && res.revision !== undefined) {
+          diskRevision = res.revision;
+        }
+        saveFailure = { why: res.why, message: res.message };
+        return false;
+      }
+      diskRevision = res.revision;
+      diskScene = cloneScene(res.scene);
+      diskMotion = cloneMotion(res.motion);
+      recordKnownChecksum(res.motion, res.motionChecksum);
+      diskMotionError = undefined;
+      saveFailure = undefined;
+
+      // Update checksum, animation block (if untouched during await), variants order,
+      // and pictureFiles on live `current` without clobbering edits made during await.
+      const unchangedDuringAwait = current === snapshotBeforeSave;
+      const stillMatchesSentMotion =
+        JSON.stringify(current.motion ?? null) ===
+        JSON.stringify(targetMotion ?? null);
+      const targetsMatchDisk =
+        findDifferingPictureTarget(diskScene, current.scene) === undefined;
+      let syncedCurrentScene = current.scene;
+      if (targetsMatchDisk) {
+        syncedCurrentScene = {
+          ...syncedCurrentScene,
+          variants: cloneScene(diskScene).variants,
+        };
+      }
+      if (unchangedDuringAwait) {
+        if (diskScene.animation !== undefined) {
+          syncedCurrentScene = {
+            ...syncedCurrentScene,
+            animation: cloneScene(diskScene).animation,
+          };
+        } else {
+          const withoutAnimation: BuiltScene = { ...syncedCurrentScene };
+          delete withoutAnimation.animation;
+          syncedCurrentScene = withoutAnimation;
+        }
+      } else if (
+        stillMatchesSentMotion &&
+        realChecksum !== undefined &&
+        syncedCurrentScene.animation !== undefined
+      ) {
+        syncedCurrentScene = {
+          ...syncedCurrentScene,
+          animation: {
+            ...syncedCurrentScene.animation,
+            motion: realChecksum,
+          },
+        };
+      }
+      current = {
+        ...current,
+        scene: syncedCurrentScene,
+        motionChecksum: stillMatchesSentMotion
+          ? (res.motionChecksum ?? realChecksum)
+          : current.motionChecksum,
+        pictureFiles: { ...res.pictureFiles },
+      };
+
+      if (unchangedDuringAwait || isSyncedWithDisk()) {
+        return true;
+      }
+      // Live `current` changed while saveAnimations was in flight -> loop and save again.
+    }
+  };
+
+  const save = (): Promise<SaveState> => {
+    saveRequested = true;
+    if (saveLoop) return saveLoop;
+
+    const runLoop = async (): Promise<SaveState> => {
+      inFlightCount += 1;
+      publish();
+      try {
+        await enqueueStore(async () => {
+          while (saveRequested) {
+            saveRequested = false;
+            const ok = await reconcileDiskToCurrent();
+            if (!ok) break;
+            if (!isSyncedWithDisk()) {
+              saveRequested = true;
+            }
+          }
+        });
+      } catch (error) {
+        saveFailure = { why: "error", message: errorMessage(error) };
+      } finally {
+        inFlightCount -= 1;
+        saveLoop = undefined;
+        publish();
+      }
+      return cachedState.saveState;
+    };
+
+    saveLoop = runLoop();
+    return saveLoop;
+  };
+
+  const triggerAutoSave = () => {
+    if (autoSave) {
+      void save();
+    }
+  };
+
+  const run = (
+    command: DocumentCommand,
+    runOptions?: { readonly gesture?: string },
+  ): CommandResult => {
+    const modifiesRigs =
+      command.kind === "set-rig" ||
+      command.kind === "remove-rig" ||
+      (command.kind === "add-clip" && command.rig !== undefined);
+    const collapseEmptyToUndefined =
+      current.scene.animation === undefined ||
+      (current.scene.animation.pictures.length === 0 &&
+        (modifiesRigs || current.scene.animation.fitted.length === 0));
+    const outcome = applyCommand(current.motion, command, {
+      collapseEmptyToUndefined,
+      pictureFiles: current.pictureFiles,
+    });
+    if (!outcome.ok) return outcome;
+    if (!outcome.changed) return { ok: true, changed: false };
+
+    const synced = syncSceneWithMotion(current.scene, outcome.motion, {
+      syncFitted: modifiesRigs,
+      ...(outcome.motion !== undefined
+        ? { checksum: checksumForMotion(outcome.motion) ?? UNKNOWN_CHECKSUM }
+        : {}),
+    });
+    const nextSnapshot: Snapshot = {
+      scene: synced.scene,
+      motion: outcome.motion,
+      motionChecksum: synced.motionChecksum,
+      pictureFiles: current.pictureFiles,
+    };
+
+    const gesture = runOptions?.gesture;
+    const top = undoStack.at(-1);
+    if (
+      gesture !== undefined &&
+      gesture === activeGesture &&
+      top !== undefined
+    ) {
+      undoStack = [
+        ...undoStack.slice(0, -1),
+        { before: top.before, after: nextSnapshot, gesture },
+      ];
+    } else {
+      undoStack = [
+        ...undoStack,
+        {
+          before: current,
+          after: nextSnapshot,
+          ...(gesture !== undefined ? { gesture } : {}),
+        },
+      ];
+    }
+    activeGesture = gesture;
+    redoStack = [];
+    current = nextSnapshot;
+    if (saveFailure?.why !== "changed-on-disk") {
+      saveFailure = undefined;
+    }
+    publish();
+    triggerAutoSave();
+    return { ok: true, changed: true };
+  };
+
+  const undo = (): boolean => {
+    const entry = undoStack.at(-1);
+    if (!entry) return false;
+    activeGesture = undefined;
+    undoStack = undoStack.slice(0, -1);
+    redoStack = [...redoStack, entry];
+    current = hydrateSnapshotChecksum(cloneSnapshot(entry.before));
+    if (saveFailure?.why !== "changed-on-disk") {
+      saveFailure = undefined;
+    }
+    publish();
+    triggerAutoSave();
+    return true;
+  };
+
+  const redo = (): boolean => {
+    const entry = redoStack.at(-1);
+    if (!entry) return false;
+    activeGesture = undefined;
+    redoStack = redoStack.slice(0, -1);
+    undoStack = [...undoStack, entry];
+    current = hydrateSnapshotChecksum(cloneSnapshot(entry.after));
+    if (saveFailure?.why !== "changed-on-disk") {
+      saveFailure = undefined;
+    }
+    publish();
+    triggerAutoSave();
+    return true;
+  };
+
+  const addPictures = async (
+    pictures: readonly NewPicture[],
+  ): Promise<AddPicturesResult> => {
+    inFlightCount += 1;
+    publish();
+    try {
+      return await enqueueStore(async () => {
+        if (!isSyncedWithDisk()) {
+          const ok = await reconcileDiskToCurrent();
+          if (!ok) {
+            return {
+              ok: false,
+              why:
+                saveFailure?.why === "changed-on-disk" ||
+                saveFailure?.why === "picture-changed"
+                  ? saveFailure.why
+                  : "refused",
+              message: saveFailure?.message ?? "Save failed.",
+            };
+          }
+        }
+
+        const result = await store.addPictures({
+          revision: diskRevision,
+          pictures,
+          motion: diskMotion,
+          fitted: diskScene.animation?.fitted ?? [],
+          keepPictures: collectKeepPictures(),
+        });
+        if (!result.ok) {
+          if (result.why === "refused" && result.revision !== undefined) {
+            diskRevision = result.revision;
+          }
+          saveFailure = { why: result.why, message: result.message };
+          return result;
+        }
+
+        diskRevision = result.revision;
+        diskScene = cloneScene(result.scene);
+        diskMotion = cloneMotion(result.motion);
+        recordKnownChecksum(result.motion, result.motionChecksum);
+        diskMotionError = undefined;
+        saveFailure = undefined;
+
+        // Rebase newly added pictures onto LIVE `current` (preserving edits made while awaiting!).
+        const beforeApply = current;
+        const addedIds = result.added.map((a) => a.id);
+        const liveMotion: MotionDocument = current.motion ?? {
+          schemaVersion: 1,
+          rigs: [],
+          clips: [],
+        };
+        const mergedPictures = [
+          ...new Set([
+            ...(current.scene.animation?.pictures ?? []),
+            ...addedIds,
+          ]),
+        ];
+        const liveChecksum = checksumForMotion(liveMotion) ?? UNKNOWN_CHECKSUM;
+        const nextScene: BuiltScene = {
+          ...current.scene,
+          animation: {
+            motion: liveChecksum,
+            pictures: mergedPictures,
+            fitted: [...(current.scene.animation?.fitted ?? [])],
+          },
+        };
+        const nextSnapshot: Snapshot = {
+          scene: nextScene,
+          motion: cloneMotion(liveMotion),
+          motionChecksum: liveChecksum,
+          pictureFiles: { ...current.pictureFiles, ...result.pictureFiles },
+        };
+        current = nextSnapshot;
+        activeGesture = undefined;
+        undoStack = [
+          ...undoStack,
+          { before: beforeApply, after: nextSnapshot },
+        ];
+        redoStack = [];
+
+        // If edits occurred while addPictures was in flight, flush them so disk matches memory!
+        if (!isSyncedWithDisk()) {
+          await reconcileDiskToCurrent();
+        }
+        return result;
+      });
+    } catch (error) {
+      const message = errorMessage(error);
+      saveFailure = { why: "error", message };
+      return { ok: false, why: "refused", message };
+    } finally {
+      inFlightCount -= 1;
+      publish();
+    }
+  };
+
+  const replacePicture = async (request: {
+    readonly target: ReplaceTarget;
+    readonly png: Uint8Array;
+  }): Promise<ReplacePictureResult> => {
+    inFlightCount += 1;
+    publish();
+    try {
+      return await enqueueStore(async () => {
+        if (!isSyncedWithDisk()) {
+          const ok = await reconcileDiskToCurrent();
+          if (!ok) {
+            return {
+              ok: false,
+              why:
+                saveFailure?.why === "changed-on-disk" ||
+                saveFailure?.why === "picture-changed"
+                  ? saveFailure.why
+                  : "refused",
+              message: saveFailure?.message ?? "Save failed.",
+            };
+          }
+        }
+
+        const expectedPictureId = currentTargetPictureId(
+          diskScene,
+          request.target,
+        );
+        if (expectedPictureId === undefined) {
+          return {
+            ok: false,
+            why: "refused",
+            message: `Target "${request.target.id}" has no picture to replace.`,
+          };
+        }
+        const beforeVariant = diskScene.variants.find(
+          (v) => v.id === expectedPictureId,
+        );
+        if (!beforeVariant) {
+          return {
+            ok: false,
+            why: "refused",
+            message: `Variant "${expectedPictureId}" is missing from the scene.`,
+          };
+        }
+
+        let beforePng: Uint8Array | undefined;
+        let readError: unknown;
+        const cached = knownPictures.get(expectedPictureId);
+        if (cached !== undefined) {
+          beforePng = cached.png;
+        } else {
+          try {
+            beforePng = copyBytes(await store.readPicture(expectedPictureId));
+          } catch (error) {
+            readError = error;
+          }
+        }
+        const newPng = copyBytes(request.png);
+
+        const result = await store.replacePicture({
+          revision: diskRevision,
+          target: request.target,
+          expectedPictureId,
+          png: newPng,
+          keepPictures: [
+            ...new Set([...collectKeepPictures(), expectedPictureId]),
+          ],
+        });
+        if (!result.ok) {
+          if (result.why === "refused" && result.revision !== undefined) {
+            diskRevision = result.revision;
+          }
+          saveFailure = { why: result.why, message: result.message };
+          return result;
+        }
+
+        if (beforePng === undefined) {
+          throw readError instanceof Error
+            ? readError
+            : new Error(`Could not read picture "${expectedPictureId}".`);
+        }
+        knownPictures.set(expectedPictureId, {
+          variant: cloneVariant(beforeVariant),
+          png: beforePng,
+        });
+
+        knownPictures.set(result.pictureId, {
+          variant: cloneVariant(result.variant),
+          png: newPng,
+        });
+
+        diskRevision = result.revision;
+        diskScene = cloneScene(result.scene);
+        saveFailure = undefined;
+
+        // Rebase ONLY this target's picture swap onto LIVE `current` (preserving concurrent edits!).
+        const beforeApply = current;
+        let rebasedScene = replaceTargetVariant(
+          current.scene,
+          request.target,
+          result.variant,
+        );
+        if (findDifferingPictureTarget(diskScene, rebasedScene) === undefined) {
+          rebasedScene = {
+            ...rebasedScene,
+            variants: cloneScene(diskScene).variants,
+          };
+        }
+        const nextSnapshot: Snapshot = {
+          scene: rebasedScene,
+          motion: current.motion,
+          motionChecksum: current.motionChecksum,
+          pictureFiles: { ...current.pictureFiles, ...result.pictureFiles },
+        };
+        current = nextSnapshot;
+        activeGesture = undefined;
+        undoStack = [
+          ...undoStack,
+          { before: beforeApply, after: nextSnapshot },
+        ];
+        redoStack = [];
+
+        // If edits occurred while replacePicture was in flight, flush them so disk matches memory!
+        if (!isSyncedWithDisk()) {
+          await reconcileDiskToCurrent();
+        }
+        return result;
+      });
+    } catch (error) {
+      const message = errorMessage(error);
+      saveFailure = { why: "error", message };
+      return { ok: false, why: "refused", message };
+    } finally {
+      inFlightCount -= 1;
+      publish();
+    }
+  };
+
+  const reload = async (): Promise<SaveState> => {
+    inFlightCount += 1;
+    publish();
+    try {
+      await enqueueStore(async () => {
+        const reopened = await store.open();
+        current = {
+          scene: cloneScene(reopened.scene),
+          motion: cloneMotion(reopened.motion),
+          motionChecksum: reopened.motionChecksum,
+          pictureFiles: { ...reopened.pictureFiles },
+        };
+        diskScene = cloneScene(reopened.scene);
+        diskMotion = cloneMotion(reopened.motion);
+        diskRevision = reopened.revision;
+        diskMotionError = reopened.motionError;
+        recordKnownChecksum(reopened.motion, reopened.motionChecksum);
+        saveFailure = undefined;
+        undoStack = [];
+        redoStack = [];
+        activeGesture = undefined;
+      });
+    } catch (error) {
+      saveFailure = { why: "error", message: errorMessage(error) };
+    } finally {
+      inFlightCount -= 1;
+      publish();
+    }
+    return cachedState.saveState;
+  };
+
+  return {
+    read: () => cachedState,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    run,
+    endGesture() {
+      activeGesture = undefined;
+    },
+    undo,
+    redo,
+    save,
+    addPictures,
+    replacePicture,
+    clipDifference(clip, extraPictureFiles) {
+      return addedClipDifference(
+        current.scene,
+        current.motion,
+        current.pictureFiles,
+        clip,
+        extraPictureFiles,
+      );
+    },
+    reload,
+    keepPictures: collectKeepPictures,
+  };
+}

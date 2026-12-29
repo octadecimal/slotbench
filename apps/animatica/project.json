@@ -6,6 +6,7 @@
     "studio": [
       "{projectRoot}/**/*",
       "!{projectRoot}/trials/**/*",
+      "!{projectRoot}/.copy/**/*",
       "!{projectRoot}/dist/**/*",
       "!{projectRoot}/playwright-report/**/*",
       "!{projectRoot}/test-results/**/*",
@@ -18,7 +19,7 @@
   },
   "targets": {
     "format": {
-      "command": "prettier --check --end-of-line auto . \"!trials/**\"",
+      "command": "prettier --check --end-of-line auto . \"!trials/**\" \"!.copy/**\"",
       "cache": true,
       "inputs": ["studio"],
       "outputs": [],
@@ -33,25 +34,28 @@
       "outputs": [],
       "options": {
         "cwd": "{projectRoot}"
-      }
+      },
+      "dependsOn": ["^build"]
     },
     "typecheck": {
-      "command": "tsc",
+      "command": "tsc && tsc --project server/tsconfig.json",
       "cache": true,
       "inputs": ["studio", "^library"],
       "outputs": [],
       "options": {
         "cwd": "{projectRoot}"
-      }
+      },
+      "dependsOn": ["^build"]
     },
     "test": {
-      "command": "vitest run --dir src",
+      "command": "vitest run --dir src && vitest run --dir server",
       "cache": true,
       "inputs": ["studio", "^library"],
       "outputs": [],
       "options": {
         "cwd": "{projectRoot}"
-      }
+      },
+      "dependsOn": ["^build"]
     },
     "build": {
       "command": "vite build",
@@ -60,7 +64,8 @@
       "outputs": ["{projectRoot}/dist"],
       "options": {
         "cwd": "{projectRoot}"
-      }
+      },
+      "dependsOn": ["^build"]
     },
     "dev": {
       "command": "vite",
@@ -68,7 +73,17 @@
       "continuous": true,
       "options": {
         "cwd": "{projectRoot}"
-      }
+      },
+      "dependsOn": ["^build"]
+    },
+    "edit": {
+      "command": "vite --mode edit",
+      "cache": false,
+      "continuous": true,
+      "options": {
+        "cwd": "{projectRoot}"
+      },
+      "dependsOn": ["^build"]
     },
     "e2e": {
       "command": "playwright test",
