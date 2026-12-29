@@ -1,7 +1,7 @@
 const pictures = "/blog/calm-or-wild";
 const two = "(max-width: 699.98px) calc(100vw - 40px), 512px";
 const headline = "Same 96%, very different night";
-const date = '<time datetime="2026-12-29">December 29, 2026</time>';
+const date = '<time datetime="2026-12-28">December 28, 2026</time>';
 
 export const calmOrWildMetadata = {
   path: "blog/same-96-percent-very-different-night",

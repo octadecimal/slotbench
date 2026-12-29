@@ -245,8 +245,8 @@ function blog() {
   <div class="posts wrap">
     <h1>Notes from the bench</h1>
     <p class="lede">${blogDescription}</p>
-    ${calmOrWildEntry()}
     ${belongEntry()}
+    ${calmOrWildEntry()}
     ${onePictureEntry()}
     ${breedEntry()}
   </div>
