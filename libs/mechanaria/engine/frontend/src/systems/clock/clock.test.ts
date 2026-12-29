@@ -180,3 +180,90 @@ it("gives afterFrame the exact time sampled for that frame even if time advances
   }
   expect(drawTime).toBe(frameTime);
 });
+
+it("A5: includes microtask work queued after afterFrame when observed, and skips 3rd rAF without observers", async () => {
+  const queue: ((t: number) => void)[] = [];
+  let fakeNow = 1000;
+  vi.stubGlobal("requestAnimationFrame", (run: (t: number) => void) => {
+    queue.push(run);
+    return queue.length;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+    queue[id - 1] = () => {};
+  });
+  vi.spyOn(performance, "now").mockImplementation(() => fakeNow);
+
+  const { system, stop } = createClock();
+  // Without observers: only 2 rAF callbacks queued.
+  const stopListen = system.eachFrame(() => {});
+  expect(queue).toHaveLength(2);
+  stopListen();
+  queue.length = 0;
+
+  // With a frame observer: 3rd rAF callback runs after microtasks of afterFrame.
+  const observed: { startMs: number; endMs: number }[] = [];
+  const stopObserve = system.observeFrames?.((f) =>
+    observed.push({ startMs: f.startMs, endMs: f.endMs }),
+  );
+  system.eachFrame(() => {
+    system.afterFrame?.(() => {
+      fakeNow += 2; // drawing took 2 ms
+      void Promise.resolve().then(() => {
+        fakeNow += 20; // post-draw microtask took 20 ms
+      });
+    });
+  });
+  expect(queue).toHaveLength(3);
+
+  const batch = queue.splice(0);
+  for (const run of batch) {
+    run(fakeNow);
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+  }
+  expect(observed).toHaveLength(1);
+  expect(observed[0]!.endMs - observed[0]!.startMs).toBe(22);
+  stopObserve?.();
+  stop();
+});
+
+it("limits frame listeners and afterFrame to maxFrameRate on a 144 Hz screen", () => {
+  const screenStep = 1000 / 144;
+  let screenTick = 0;
+  const queue: ((t: number) => void)[] = [];
+  vi.stubGlobal("requestAnimationFrame", (run: (t: number) => void) => {
+    queue.push(run);
+    return queue.length;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+    queue[id - 1] = () => {};
+  });
+
+  const { system, stop } = createClock({ maxFrameRate: 60 });
+  const runTicks: number[] = [];
+  const afterTicks: number[] = [];
+  system.eachFrame(() => {
+    runTicks.push(screenTick);
+    system.afterFrame?.(() => afterTicks.push(screenTick));
+  });
+
+  // Simulate 3 seconds at 144 Hz.
+  for (let i = 0; i < 432; i++) {
+    screenTick = i;
+    const t = i * screenStep;
+    const frame = queue.splice(0);
+    for (const run of frame) run(t);
+  }
+  stop();
+
+  expect(afterTicks).toEqual(runTicks);
+  for (let sec = 0; sec < 3; sec++) {
+    const startTick = Math.round((sec * 1000) / screenStep);
+    const endTick = Math.round(((sec + 1) * 1000) / screenStep);
+    const count = runTicks.filter((k) => k >= startTick && k < endTick).length;
+    expect(count).toBeGreaterThanOrEqual(59);
+    expect(count).toBeLessThanOrEqual(60);
+  }
+  for (let i = 1; i < runTicks.length; i++) {
+    expect(runTicks[i]! - runTicks[i - 1]!).toBeLessThanOrEqual(3);
+  }
+});

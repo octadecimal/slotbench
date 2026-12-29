@@ -2,7 +2,39 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {
-    "fingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+    "fingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "check": {
+      "description": "Present only when this answering side hands out recorded rounds for a speed check.",
+      "type": "object",
+      "properties": {
+        "moments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "round": { "type": "string", "minLength": 1 }
+            },
+            "required": ["name", "round"],
+            "additionalProperties": false
+          }
+        },
+        "omitted": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "reason": { "type": "string", "minLength": 1 }
+            },
+            "required": ["name", "reason"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["moments", "omitted"],
+      "additionalProperties": false
+    }
   },
   "required": ["fingerprint"],
   "additionalProperties": false,

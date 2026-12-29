@@ -1,5 +1,9 @@
 import type { ReferenceTarget } from "mechanaria-engine-core/contract";
-import type { Clock } from "mechanaria-engine-core/systems/clock";
+import {
+  createFrameMeter,
+  type Clock,
+  type FrameMeter,
+} from "mechanaria-engine-core/systems/clock";
 import type { Assets } from "mechanaria-engine-core/systems/frontend/assets";
 import {
   elementFinder,
@@ -12,9 +16,14 @@ import { fitScene, type Scene } from "../../scene/index.ts";
 import { buildScene } from "./build-scene.ts";
 import type { CanvasCorners } from "./drawn-part.ts";
 import type { StageMotion } from "./motion.ts";
+import {
+  computeResolution,
+  createSharpnessController,
+  type MaxSharpness,
+} from "./sharpness.ts";
 import { loadTextures } from "./textures.ts";
 
-export type { CanvasCorners };
+export type { CanvasCorners, MaxSharpness };
 
 export interface StageOptions {
   /** The stage fills it, at the size that the page gives it. */
@@ -34,6 +43,10 @@ export interface StageOptions {
   readonly idle?: ReadonlyMap<string, Readonly<Record<string, string | null>>>;
   /** Called after the stage renders, including on resize and context restoration. */
   readonly afterDraw?: () => void;
+  /** Optional frame rate limit, used as the baseline for sharpness stepping. */
+  readonly maxFrameRate?: number | undefined;
+  /** Optional sharpness limits per device class. */
+  readonly maxSharpness?: MaxSharpness | undefined;
 }
 
 export interface PageStage extends StageRun {
@@ -53,6 +66,14 @@ export interface PageStage extends StageRun {
    * nothing once it was stopped.
    */
   readonly draw: () => void;
+  /** Current canvas pixels per scene pixel. */
+  readonly sharpness: () => number;
+  /** Optional frame rate limit configured for this stage. */
+  readonly maxFrameRate: number | undefined;
+  /** Locks or unlocks adaptive sharpness stepping (used by Part 2 measurements). */
+  readonly setSharpnessLocked: (locked: boolean) => void;
+  /** Shared movement and draw meter for `?fps`, `?check`, and speed checks. */
+  readonly meter: FrameMeter;
   /**
    * Draws nothing more, and lets go of the images and the canvas. The browser does not
    * draw on that canvas again, so the next stage needs a new one.
@@ -97,6 +118,8 @@ async function openStage(
     initialLooks,
     idle,
     afterDraw,
+    maxFrameRate,
+    maxSharpness,
   }: StageOptions,
   taken: (() => void)[],
 ): Promise<Omit<PageStage, "stop">> {
@@ -122,11 +145,86 @@ async function openStage(
   let stageMotion: StageMotion | undefined;
   let waiting = false;
   let drawing = false;
+  let dirtyWhileHidden = false;
   let stepTime: number | undefined;
   let cancelDraw: (() => void) | undefined;
   let lastWidth = -1;
   let lastHeight = -1;
   let lastDpr = -1;
+  let currentFitScale = 1;
+  let currentResolution = devicePixelRatio;
+  let sharpnessLocked = false;
+  // Read once at stage creation; a tablet gaining a mouse mid-session is left as-is.
+  const coarsePointer =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches;
+  const sharpnessController = createSharpnessController(
+    maxFrameRate !== undefined ? { maxFrameRate } : undefined,
+  );
+  const isHidden = () =>
+    typeof document !== "undefined" && document.hidden === true;
+  const meter = createFrameMeter(() => clock.now());
+  if (isHidden()) {
+    meter.onHiddenChange(true, clock.now());
+  }
+  if (clock.observeMoving) {
+    taken.push(
+      clock.observeMoving((isMoving, atMs) => {
+        meter.onMovingChange(isMoving, atMs);
+        if (!isMoving) sharpnessController.onMoveEnd();
+      }),
+    );
+  }
+  if (clock.observeFrames) {
+    taken.push(
+      clock.observeFrames((frame) => {
+        meter.onClockFrame(frame);
+      }),
+    );
+  }
+  const applyResolutionForStep = () => {
+    if (stopped || lastWidth <= 0 || lastHeight <= 0) return;
+    currentResolution = computeResolution({
+      width: lastWidth,
+      height: lastHeight,
+      dpr: lastDpr,
+      fitScale: currentFitScale,
+      coarsePointer,
+      maxSharpness,
+      step: sharpnessLocked ? 0 : sharpnessController.step(),
+    });
+    // `renderer.resize` clears the WebGL canvas; draw immediately in the same
+    // frame so the player never sees a blank frame after a sharpness step.
+    renderer.resize(
+      Math.max(1, lastWidth),
+      Math.max(1, lastHeight),
+      currentResolution,
+    );
+    renderer.render(root);
+  };
+  taken.push(
+    meter.subscribeFrame((sample) => {
+      if (
+        stopped ||
+        sharpnessLocked ||
+        isHidden() ||
+        lastWidth <= 0 ||
+        lastHeight <= 0
+      ) {
+        return;
+      }
+      if (
+        sharpnessController.onMoveFrame(
+          sample,
+          currentResolution,
+          Math.min(1, lastDpr > 0 ? lastDpr : devicePixelRatio),
+        )
+      ) {
+        applyResolutionForStep();
+      }
+    }),
+  );
   const sizeChanged = () =>
     canvas.clientWidth !== lastWidth ||
     canvas.clientHeight !== lastHeight ||
@@ -139,23 +237,32 @@ async function openStage(
     const drawTime = time ?? stepTime;
     stepTime = undefined;
     if (stopped) return;
+    if (isHidden()) {
+      dirtyWhileHidden = true;
+      return;
+    }
+    dirtyWhileHidden = false;
     drawing = true;
+    const renderTime = drawTime ?? clock.now();
     try {
       if (sizeChanged()) {
         try {
           applyFit();
         } finally {
-          stageMotion?.drawNow(drawTime ?? clock.now());
+          stageMotion?.drawNow(renderTime);
           renderer.render(root);
         }
       } else {
-        stageMotion?.drawNow(drawTime ?? clock.now());
+        stageMotion?.drawNow(renderTime);
         renderer.render(root);
       }
     } finally {
       drawing = false;
     }
-    if (afterDraw && !renderer.context.isLost) afterDraw();
+    if (!renderer.context.isLost) {
+      meter.onStageDraw();
+      afterDraw?.();
+    }
   };
   const flushDraw = (frameTime?: number) => {
     cancelDraw = undefined;
@@ -172,6 +279,10 @@ async function openStage(
   const changed = (at?: number) => {
     if (stopped || drawing) return;
     if (at !== undefined) stepTime = at;
+    if (isHidden()) {
+      dirtyWhileHidden = true;
+      return;
+    }
     if (waiting) return;
     waiting = true;
     const cancel = clock.afterFrame?.(flushDraw);
@@ -181,6 +292,22 @@ async function openStage(
       queueMicrotask(() => flushDraw());
     }
   };
+
+  if (typeof document !== "undefined") {
+    const onVisibilityChange = () => {
+      const hidden = isHidden();
+      meter.onHiddenChange(hidden, clock.now());
+      if (hidden) {
+        sharpnessController.onMoveEnd();
+      } else if (!stopped && dirtyWhileHidden) {
+        draw();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    taken.push(() =>
+      document.removeEventListener("visibilitychange", onVisibilityChange),
+    );
+  }
 
   // The browser may take the graphics away for a while, and phones often do. What it
   // gives back is blank. Pixi listens first, so it is ready to draw again by now.
@@ -268,9 +395,10 @@ async function openStage(
     lastWidth = width;
     lastHeight = height;
     lastDpr = dpr;
-    // A canvas that is not shown has no size, and WebGL needs one.
-    renderer.resize(Math.max(1, width), Math.max(1, height), dpr);
-    if (width === 0 || height === 0) return;
+    if (width === 0 || height === 0) {
+      renderer.resize(1, 1, dpr);
+      return;
+    }
     const turned: {
       readonly id: string;
       readonly built: ReturnType<typeof buildScene>;
@@ -287,6 +415,7 @@ async function openStage(
         }
       }
     }
+    let primaryFitScale: number | undefined;
     for (const { fillsSafeArea, built: scene } of built.values()) {
       const { size, safeArea } = scene.layout;
       const { scale, x, y } = fitScene(
@@ -294,10 +423,24 @@ async function openStage(
         size,
         fillsSafeArea ? safeArea : undefined,
       );
+      primaryFitScale ??= scale;
       const { container } = scene;
       container.scale.set(scale);
       container.position.set(x, y);
     }
+    currentFitScale = primaryFitScale ?? 1;
+    sharpnessController.reset(clock.now());
+    currentResolution = computeResolution({
+      width,
+      height,
+      dpr,
+      fitScale: currentFitScale,
+      coarsePointer,
+      maxSharpness,
+      step: 0,
+    });
+    // A canvas that is not shown has no size, and WebGL needs one.
+    renderer.resize(Math.max(1, width), Math.max(1, height), currentResolution);
     for (const { built } of turned) built.layoutChanged();
   };
   applyFit();
@@ -378,6 +521,16 @@ async function openStage(
         throw new Error("The browser has taken the graphics context away.");
       }
     },
+    sharpness: () => currentResolution * currentFitScale,
+    maxFrameRate,
+    setSharpnessLocked(locked) {
+      sharpnessLocked = locked;
+      if (locked && sharpnessController.step() !== 0) {
+        sharpnessController.reset(clock.now());
+        applyResolutionForStep();
+      }
+    },
+    meter,
     corners(reference) {
       if (stopped || !("element" in reference)) return undefined;
       return built

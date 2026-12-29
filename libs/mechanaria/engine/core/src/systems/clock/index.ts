@@ -4,6 +4,17 @@ import {
   type SystemContract,
 } from "../../contract/index.ts";
 
+export * from "./frame-meter.ts";
+
+/** Whole-frame timing emitted when a clock frame completes. */
+export interface ClockFrame {
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly moving: boolean;
+  /** Browser `requestAnimationFrame` timestamp for this frame, when available. */
+  readonly rafTime?: number;
+}
+
 /** Time for the engine and the modules. Both sides have a clock. */
 export interface Clock {
   /** Milliseconds since the start of 1970. It never goes back. */
@@ -19,6 +30,10 @@ export interface Clock {
    * it off. Returns `undefined` outside a frame.
    */
   afterFrame?(run: (now: number) => void): (() => void) | undefined;
+  /** Observes completed clock frames (from `eachFrame` start through `afterFrame` end). */
+  observeFrames?(run: (frame: ClockFrame) => void): () => void;
+  /** Observes transitions into and out of continuous movement (`eachFrame` listeners active). */
+  observeMoving?(run: (moving: boolean, atMs: number) => void): () => void;
 }
 
 export const clock: SystemContract<Clock> = {
