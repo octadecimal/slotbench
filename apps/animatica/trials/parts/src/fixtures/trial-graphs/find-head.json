@@ -1,0 +1,62 @@
+{
+  "file": "rig/frog/find-head.png",
+  "pictures": ["rig/frog/find-head.png"],
+  "prompt": "head",
+  "seed": 0,
+  "size": {
+    "width": 1152,
+    "height": 672
+  },
+  "graphId": "sam3-detect/trial",
+  "model": "sam3.1_multiplex_fp16.safetensors",
+  "picture": "rig/frog/find-head.png",
+  "batchIndex": 0,
+  "promptId": "76829f44-6112-481e-ab81-e8575806ef52",
+  "graph": {
+    "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+        "ckpt_name": "sam3.1_multiplex_fp16.safetensors"
+      }
+    },
+    "2": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": "scenaria_fit_trial_dfef6c88-e3f5-4e79-84ef-b73593824639.png"
+      }
+    },
+    "3": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+        "text": "head",
+        "clip": ["1", 1]
+      }
+    },
+    "4": {
+      "class_type": "SAM3_Detect",
+      "inputs": {
+        "model": ["1", 0],
+        "image": ["2", 0],
+        "threshold": 0.5,
+        "refine_iterations": 2,
+        "individual_masks": false,
+        "conditioning": ["3", 0]
+      }
+    },
+    "5": {
+      "class_type": "MaskToImage",
+      "inputs": {
+        "mask": ["4", 0]
+      }
+    },
+    "8": {
+      "class_type": "SaveImage",
+      "inputs": {
+        "images": ["5", 0],
+        "filename_prefix": "scenaria_fit_trial_dfef6c88-e3f5-4e79-84ef-b73593824639"
+      }
+    }
+  },
+  "settings": {},
+  "seconds": 3.653
+}
