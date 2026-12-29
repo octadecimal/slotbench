@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { colorsAt, compare } from "./pictures.ts";
 import { listenToSpeakers, loudness, startedSounds } from "./speakers.ts";
+import { holdTime } from "./time.ts";
 
 const library = "mechanaria-win-presentation-frontend";
 const on = (element: string) => ({ scene: "pocket-table", element });
@@ -65,22 +66,33 @@ const goldCells = async (page: Page) => {
 test("the sample win is marked, counted and heard, and a snap ends it", async ({
   page,
 }) => {
-  // A picture can take seconds on a busy machine, and each win has to outlast a few.
+  // A picture can take seconds on a busy machine, so time passes only between them.
+  await page.clock.install();
   const { latest, next, snap, whole } = await open(page, {
-    timeForEachWin: 10_000,
+    timeForEachWin: 500,
     "counter.countUpTime": 60_000,
   });
+  await holdTime(page);
   const rest = await picture(page);
 
   await whole.click();
+  await page.clock.runFor(100);
   await expect(latest).toContainText("win-rules-evaluated");
-  await expect.poll(() => goldCells(page)).toBe("0,0 1,0 2,0 3,0");
-  await expect.poll(() => startedSounds(page)).toBeGreaterThan(0);
-  await expect.poll(() => goldCells(page)).toBe("0,1 1,1 2,1");
+  expect(await goldCells(page)).toBe("0,0 1,0 2,0 3,0");
+  expect(await startedSounds(page)).toBeGreaterThan(0);
+  await page.clock.runFor(500);
+  expect(await goldCells(page)).toBe("0,1 1,1 2,1");
+  await page.clock.runFor(500);
   await expect(latest).toContainText("award-applied");
-  await expect.poll(() => goldCells(page)).toBe("0,0 0,1 1,0 1,1 2,0 2,1 3,0");
-  await expect.poll(() => changed(page, rest)).toBeGreaterThan(50);
-  await expect.poll(() => loudness(page)).toBeGreaterThan(0.02);
+  expect(await goldCells(page)).toBe("0,0 0,1 1,0 1,1 2,0 2,1 3,0");
+  expect(await changed(page, rest)).toBeGreaterThan(50);
+  // The speakers play in real time, and the count gives them more to play as time passes.
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(100);
+      return loudness(page);
+    })
+    .toBeGreaterThan(0.02);
 
   await snap.click();
   // Snapping in the workbench stops the held marks as well as the count.
