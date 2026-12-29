@@ -807,23 +807,27 @@ test.describe("wins in three sizes", () => {
     expect(maxStep).toBeGreaterThan(0);
 
     // Also verify Line 1 box (bottom row) dimmed smoothly from 1.0 to 0.55 and Line 2 box (middle row) arrived smoothly.
-    const line1Pt = findGoldPixel(
-      beforeLine2,
-      {
-        x: 96,
-        y: 144,
-        width: 280,
-        height: 48,
-      },
-      restRaw,
-    );
-    const line1RestR = pixelAt(restRaw, line1Pt.x, line1Pt.y)[0];
-    const line1FullR = pixelAt(beforeLine2, line1Pt.x, line1Pt.y)[0];
-    const line1Span = line1FullR - line1RestR;
-    expect(line1Span).toBeGreaterThan(80);
-    const line1Fracs = frames.map(
-      (f) => (pixelAt(f, line1Pt.x, line1Pt.y)[0] - line1RestR) / line1Span,
-    );
+    // Sample all gold outline pixels in Line 1 and take the median fraction so the passing running light on individual pixels does not mask smooth dimming.
+    const line1Rect = { x: 96, y: 144, width: 280, height: 48 };
+    const line1Pts: { x: number; y: number; restR: number; span: number }[] =
+      [];
+    for (let y = line1Rect.y; y < line1Rect.y + line1Rect.height; y++) {
+      for (let x = line1Rect.x; x < line1Rect.x + line1Rect.width; x++) {
+        const [r, g, b] = pixelAt(beforeLine2, x, y);
+        const restR = pixelAt(restRaw, x, y)[0];
+        const span = r - restR;
+        if (r > 200 && g > 175 && r - b > 35 && span > 80) {
+          line1Pts.push({ x, y, restR, span });
+        }
+      }
+    }
+    expect(line1Pts.length).toBeGreaterThan(10);
+    const line1Fracs = frames.map((f) => {
+      const vals = line1Pts
+        .map((p) => (pixelAt(f, p.x, p.y)[0] - p.restR) / p.span)
+        .sort((a, b) => a - b);
+      return vals[Math.floor(vals.length / 2)]!;
+    });
     for (let i = 1; i < line1Fracs.length; i++) {
       expect(
         Math.abs(line1Fracs[i]! - line1Fracs[i - 1]!),
