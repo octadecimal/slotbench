@@ -11,9 +11,7 @@ export interface SpeedProbeApi {
   readonly snapshotMeter: () => MeterSnapshot;
   readonly playRound: (timeoutMs: number) => Promise<MeterSnapshot>;
   readonly measureRest: (durationMs: number) => Promise<MeterSnapshot>;
-  readonly measureContinuousRest: (
-    durationMs: number,
-  ) => Promise<{
+  readonly measureContinuousRest: (durationMs: number) => Promise<{
     readonly frames: number;
     readonly elapsedMs: number;
     readonly fps: number;
