@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { gzipSync } from "node:zlib";
 import { expect, test, type Page } from "@playwright/test";
-import { computeSizes, motionGzipBytes } from "@slotbench/animatica-document";
+import { computeSizes } from "@slotbench/animatica-document";
 import { MotionDocument, readMotion } from "@slotbench/motion";
 import { BuiltScene } from "@slotbench/scene";
 import { z } from "zod";
@@ -260,7 +261,9 @@ test.describe("Slice 5: one element and what everything costs", () => {
         animPicBytes += pf.bytes;
       }
     }
-    const motionBytes = motionGzipBytes(bundle.motion);
+    const independentGzip = (m: MotionDocument | undefined) =>
+      m ? gzipSync(JSON.stringify(m), { level: 9 }).byteLength : 0;
+    const motionBytes = independentGzip(bundle.motion);
     const expectedAnimation = motionBytes + animPicBytes;
     const expectedClientWithPlayer =
       clientSize.baseBytes + clientSize.motionPlayerBytes;
@@ -273,6 +276,91 @@ test.describe("Slice 5: one element and what everything costs", () => {
     await expect(page.locator(".details")).toContainText(
       `Game code and player${formatKb(expectedClientWithPlayer)}`,
     );
+
+    // Add a second frames clip sharing coin-spin's sheet -> shared sheet not double-counted,
+    // neither clip row charges the sheet; removing one gives the sheet back to the other;
+    // removing both drops the sheet from Animation; Undo of each reverses it.
+    const coinClip = bundle.motion.clips.find(
+      (c) => c.kind === "frames" && c.id === "coin-spin",
+    );
+    expect(coinClip).toBeDefined();
+    if (coinClip?.kind === "frames") {
+      const sheetSize = bundle.pictureFiles[coinClip.sheet]?.bytes ?? 0;
+      expect(sheetSize).toBeGreaterThan(1000);
+      await page.locator(".rail-row", { hasText: "The scene" }).click();
+      await expect(
+        page.locator(".crow .clip", { hasText: "coin spin" }),
+      ).toContainText(formatKb(sheetSize));
+
+      const sharedClip = {
+        ...coinClip,
+        id: "coin-spin-2",
+        name: "coin spin 2",
+      };
+      await page.evaluate((clip) => {
+        window.__animatica?.runCommand({ kind: "add-clip", clip });
+      }, sharedClip);
+
+      // Shared -> coin spin row no longer includes the sheet's bytes, shared note appears.
+      await expect(
+        page.locator(".crow .clip", { hasText: "coin spin 2" }),
+      ).toBeVisible();
+      await expect(
+        page.locator(".crow .clip", { hasText: /^coin spin\b/ }).first(),
+      ).not.toContainText(formatKb(sheetSize));
+      await expect(page.locator(".details")).toContainText(
+        "Some pictures are shared with other clips",
+      );
+
+      // Remove coin-spin-2 -> coin-spin is sole owner again and shows sheetSize.
+      await page.getByRole("button", { name: "More for coin spin 2" }).click();
+      await page.getByRole("menuitem", { name: "Remove" }).click();
+      await expect(
+        page.locator(".crow .clip", { hasText: "coin spin" }),
+      ).toContainText(formatKb(sheetSize));
+
+      // Remove coin-spin (also in big win) -> Animation drops by sheetSize + coin-spin's gzip motion delta.
+      await page.getByRole("button", { name: "More for coin spin" }).click();
+      await page.getByRole("menuitem", { name: "Remove" }).click();
+      await page.getByRole("button", { name: "Remove from both" }).click();
+      await page.locator(".meter").click();
+      const motionWithoutCoin: MotionDocument = {
+        ...bundle.motion,
+        clips: bundle.motion.clips
+          .filter((c) => c.id !== "coin-spin")
+          .map((c) =>
+            c.kind === "sequence"
+              ? {
+                  ...c,
+                  blocks: c.blocks.filter((b) => b.clipId !== "coin-spin"),
+                }
+              : c,
+          ),
+      };
+      const expectedAnimWithoutCoin =
+        independentGzip(motionWithoutCoin) + (animPicBytes - sheetSize);
+      await expect(page.locator(".details")).toContainText(
+        `Animation${formatKb(expectedAnimWithoutCoin)}`,
+      );
+
+      // Undo removing coin-spin -> sheet comes back in Animation.
+      await page.getByRole("button", { name: "Undo" }).first().click();
+      await expect(page.locator(".details")).toContainText(
+        `Animation${formatKb(expectedAnimation)}`,
+      );
+
+      // Undo removing coin-spin-2 -> shared again.
+      await page.getByRole("button", { name: "Undo" }).first().click();
+      await page.locator(".rail-row", { hasText: "The scene" }).click();
+      await expect(
+        page.locator(".crow .clip", { hasText: "coin spin 2" }),
+      ).toBeVisible();
+      await expect(page.locator(".details")).toContainText(
+        "Some pictures are shared with other clips",
+      );
+      // Clean up added clip before removing all clips.
+      await page.getByRole("button", { name: "Undo" }).first().click();
+    }
 
     // Click meter when an item is selected -> clears selection & shows breakdown.
     await page.locator(".rail-row", { hasText: "Hanging lantern" }).click();
@@ -437,12 +525,72 @@ test.describe("Slice 5: one element and what everything costs", () => {
     await page.goto("/");
     await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
-    const snapCanvas = () =>
+    const inspectCanvas = () =>
       page.evaluate(() => {
         const canvas = document.querySelector<HTMLCanvasElement>(
           ".stage-canvas canvas",
         );
-        return canvas ? canvas.toDataURL() : "";
+        if (!canvas || canvas.width === 0 || canvas.height === 0) {
+          return {
+            dataUrl: "",
+            cornerAlphas: [0, 0, 0, 0],
+            opaqueFraction: 0,
+            centerHasPixels: false,
+          };
+        }
+        const tmp = document.createElement("canvas");
+        tmp.width = canvas.width;
+        tmp.height = canvas.height;
+        const ctx = tmp.getContext("2d");
+        if (!ctx) {
+          return {
+            dataUrl: canvas.toDataURL(),
+            cornerAlphas: [0, 0, 0, 0],
+            opaqueFraction: 0,
+            centerHasPixels: false,
+          };
+        }
+        ctx.drawImage(canvas, 0, 0);
+        const w = tmp.width;
+        const h = tmp.height;
+        const data = ctx.getImageData(0, 0, w, h).data;
+        const alphaAt = (x: number, y: number) =>
+          data[(y * w + x) * 4 + 3] ?? 0;
+        const m = Math.min(8, Math.floor(Math.min(w, h) / 4));
+        const cornerAlphas = [
+          alphaAt(m, m),
+          alphaAt(w - 1 - m, m),
+          alphaAt(m, h - 1 - m),
+          alphaAt(w - 1 - m, h - 1 - m),
+        ];
+        let opaque = 0;
+        let sampled = 0;
+        const step = Math.max(1, Math.floor(Math.min(w, h) / 64));
+        for (let y = 0; y < h; y += step) {
+          for (let x = 0; x < w; x += step) {
+            sampled += 1;
+            if (alphaAt(x, y) > 10) opaque += 1;
+          }
+        }
+        let centerHasPixels = false;
+        const cx0 = Math.floor(w * 0.35);
+        const cx1 = Math.floor(w * 0.65);
+        const cy0 = Math.floor(h * 0.25);
+        const cy1 = Math.floor(h * 0.75);
+        for (let y = cy0; y < cy1 && !centerHasPixels; y += step) {
+          for (let x = cx0; x < cx1; x += step) {
+            if (alphaAt(x, y) > 10) {
+              centerHasPixels = true;
+              break;
+            }
+          }
+        }
+        return {
+          dataUrl: canvas.toDataURL(),
+          cornerAlphas,
+          opaqueFraction: sampled > 0 ? opaque / sampled : 0,
+          centerHasPixels,
+        };
       });
 
     // Select Hanging lantern and play its idle clip.
@@ -454,28 +602,60 @@ test.describe("Slice 5: one element and what everything costs", () => {
     await idleBtn.click();
     await expect(idleBtn).toHaveAttribute("aria-pressed", "false");
 
-    // Solo mode hides other elements and returns cleanly to Whole scene.
-    const wholeShot = await snapCanvas();
+    // Hold clock still at 500ms so Solo comparison cannot pass by background animation alone.
+    const playBtn = page.getByRole("button", {
+      name: /^(Play|Pause) everything$/,
+    });
+    if ((await playBtn.getAttribute("aria-label")) === "Pause everything") {
+      await playBtn.click();
+    }
+    await page.evaluate(() => window.__animatica?.seek(500));
+    const wholeShot = await inspectCanvas();
+    expect(wholeShot.cornerAlphas.every((a) => a > 200)).toBe(true);
+    expect(wholeShot.opaqueFraction).toBeGreaterThan(0.9);
+
+    // Solo mode hides other elements (transparent corners, isolated lantern in center).
     await page
       .locator(".details")
       .getByRole("button", { name: "Solo" })
       .click();
     await expect(page.locator(".studio-frame")).toHaveClass(/solo/);
     await page.waitForTimeout(100);
-    const soloShot = await snapCanvas();
-    expect(soloShot).not.toBe(wholeShot);
+    await page.evaluate(() => window.__animatica?.seek(500));
+    const soloShot = await inspectCanvas();
+    expect(soloShot.dataUrl).not.toBe(wholeShot.dataUrl);
+    expect(soloShot.cornerAlphas.every((a) => a === 0)).toBe(true);
+    expect(soloShot.opaqueFraction).toBeLessThan(0.6);
+    expect(soloShot.centerHasPixels).toBe(true);
 
-    // Switch to Portrait while in Solo -> still Solo.
+    // Switch to Portrait while in Solo -> still Solo (transparent corners, lantern drawn).
     await page.getByRole("radio", { name: "Portrait" }).click();
     await expect(page.locator(".studio-frame")).toHaveAttribute(
       "data-layout",
       "portrait",
     );
     await expect(page.locator(".studio-frame")).toHaveClass(/solo/);
+    await page.waitForTimeout(100);
+    await page.evaluate(() => window.__animatica?.seek(500));
+    const soloPortraitShot = await inspectCanvas();
+    expect(soloPortraitShot.cornerAlphas.every((a) => a === 0)).toBe(true);
+    expect(soloPortraitShot.opaqueFraction).toBeLessThan(0.6);
+    expect(soloPortraitShot.centerHasPixels).toBe(true);
 
-    // Back to Whole scene.
     await page.getByRole("radio", { name: "Whole scene" }).click();
     await expect(page.locator(".studio-frame")).not.toHaveClass(/solo/);
+    await page.waitForTimeout(100);
+    await page.evaluate(() => window.__animatica?.seek(500));
+    const wholePortraitShot = await inspectCanvas();
+    expect(wholePortraitShot.cornerAlphas.every((a) => a > 200)).toBe(true);
+    expect(soloPortraitShot.dataUrl).not.toBe(wholePortraitShot.dataUrl);
+
+    // Back to Landscape Whole scene at 500ms -> identical to initial wholeShot.
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await page.waitForTimeout(100);
+    await page.evaluate(() => window.__animatica?.seek(500));
+    const backShot = await inspectCanvas();
+    expect(backShot.dataUrl).toBe(wholeShot.dataUrl);
   });
 
   test("Phone bar fits at 390 and 360 wide, portrait height changes on selection, and rename stays in view with 420px viewport", async ({
@@ -526,10 +706,58 @@ test.describe("Slice 5: one element and what everything costs", () => {
       expect(hSelected).toBeCloseTo(844 * 0.4, -1);
     }
 
-    // Rename row stays in view when viewport height is 420.
-    await page.setViewportSize({ width: 390, height: 420 });
-    await page.getByRole("button", { name: "More for idle" }).click();
+    // Rename row stays in view when ONLY visualViewport shrinks to 420 while page stays 844 high.
+    await page.addInitScript(() => {
+      const listeners = new Map<
+        string,
+        Set<EventListenerOrEventListenerObject>
+      >();
+      const mockVv = {
+        height: window.innerHeight,
+        width: window.innerWidth,
+        offsetTop: 0,
+        offsetLeft: 0,
+        pageTop: 0,
+        pageLeft: 0,
+        scale: 1,
+        addEventListener(type: string, fn: EventListenerOrEventListenerObject) {
+          let set = listeners.get(type);
+          if (!set) {
+            set = new Set();
+            listeners.set(type, set);
+          }
+          set.add(fn);
+        },
+        removeEventListener(
+          type: string,
+          fn: EventListenerOrEventListenerObject,
+        ) {
+          listeners.get(type)?.delete(fn);
+        },
+      };
+      Object.defineProperty(window, "visualViewport", {
+        configurable: true,
+        get: () => mockVv,
+      });
+      window.__setMockVVHeight = (h: number) => {
+        mockVv.height = h;
+        const ev = new Event("resize");
+        for (const fn of listeners.get("resize") ?? []) {
+          if (typeof fn === "function") fn(ev);
+          else fn.handleEvent(ev);
+        }
+      };
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await page.getByRole("button", { name: "Elements" }).click();
+    await page.locator(".rail-row", { hasText: "Golden crown" }).click();
+    await page.getByRole("button", { name: "More for win" }).click();
     await page.getByRole("menuitem", { name: "Rename" }).click();
+    await page.evaluate(() => {
+      window.__setMockVVHeight?.(420);
+    });
+    await page.waitForTimeout(100);
     const renBox = await page.locator(".ren").boundingBox();
     expect(renBox).not.toBeNull();
     if (renBox) {
@@ -549,19 +777,63 @@ test.describe("Slice 5: one element and what everything costs", () => {
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await expect(page.locator(".rail-row").first()).toBeVisible();
 
-    // Click through items that have clips and verify each playable clip can be clicked.
-    const itemsWithClips = await page
-      .locator(".rail-row")
-      .filter({ hasText: /clip/ })
-      .all();
-    expect(itemsWithClips.length).toBeGreaterThan(0);
-    for (const row of itemsWithClips) {
-      await row.click();
-      const clipBtns = await page.locator(".crow .clip:not(:disabled)").all();
-      for (const btn of clipBtns) {
-        await btn.click();
+    const snapCanvas = () =>
+      page.evaluate(() => {
+        const c = document.querySelector<HTMLCanvasElement>(
+          ".stage-canvas canvas",
+        );
+        return c ? c.toDataURL() : "";
+      });
+    const playBtn = page.getByRole("button", {
+      name: /^(Play|Pause) everything$/,
+    });
+
+    const layouts: readonly ("Landscape" | "Portrait")[] =
+      bundle.scene.layouts.portrait !== undefined
+        ? ["Landscape", "Portrait"]
+        : ["Landscape"];
+
+    for (const layoutLabel of layouts) {
+      if (layouts.length > 1) {
+        await page.getByRole("radio", { name: layoutLabel }).click();
+        await page.waitForTimeout(100);
       }
+      if ((await playBtn.getAttribute("aria-label")) === "Pause everything") {
+        await playBtn.click();
+      }
+      await page.evaluate(() => window.__animatica?.seek(0));
+      const restImg = await snapCanvas();
+
+      // Wait for rows before counting and assert each playable clip actually changes canvas pixels.
+      const itemsWithClips = await page
+        .locator(".rail-row")
+        .filter({ hasText: /clip/ })
+        .all();
+      expect(itemsWithClips.length).toBeGreaterThan(0);
+
+      let playedCount = 0;
+      for (const row of itemsWithClips) {
+        await row.click();
+        const clipBtns = await page.locator(".crow .clip:not(:disabled)").all();
+        for (const btn of clipBtns) {
+          await page.evaluate(() => window.__animatica?.seek(0));
+          await btn.click();
+          await expect(btn).toHaveAttribute("aria-pressed", "true");
+          if (
+            (await playBtn.getAttribute("aria-label")) === "Pause everything"
+          ) {
+            await playBtn.click();
+          }
+          await page.evaluate(() => window.__animatica?.seek(150));
+          const duringImg = await snapCanvas();
+          expect(duringImg).not.toBe(restImg);
+          playedCount += 1;
+        }
+      }
+      expect(playedCount).toBeGreaterThan(0);
     }
   });
 
