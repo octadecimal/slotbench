@@ -12,7 +12,7 @@ import sharp from "sharp";
 import { createServer as vite, type ViteDevServer } from "vite";
 import { copyGame, session } from "./game-folder.ts";
 import { compare } from "./pictures.ts";
-import { createServer } from "./server.ts";
+import { createServer, freePort } from "./server.ts";
 import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
 import { drawLess, holdTime, startRound } from "./time.ts";
 
@@ -39,15 +39,6 @@ let s6Folder: string;
 let s6ArFolder: string;
 let plFolder: string;
 const devServers = new Map<string, ViteDevServer>();
-
-async function freePort() {
-  const socket = createSocket().listen(0, "127.0.0.1");
-  await once(socket, "listening");
-  const address = socket.address();
-  if (!address || typeof address === "string") throw new Error("No free port.");
-  await new Promise((resolve) => socket.close(resolve));
-  return String(address.port);
-}
 
 async function startClient(folder: string, cacheKey: string) {
   const previous = process.env.MECHANARIA_GAME;
@@ -206,10 +197,19 @@ async function preparePocketLinesRounds(folder: string) {
   const medium = rounds.find(
     (r) => Number(r.total) / Number(r.wager) >= 3 && acceptedCount(r) === 1,
   );
-  if (!small || !medium) throw new Error("Missing pocket-lines rounds");
+  const multi2 = rounds.find(
+    (r) =>
+      Number(r.total) / Number(r.wager) >= 3 &&
+      Number(r.total) / Number(r.wager) < 8 &&
+      acceptedCount(r) === 2,
+  );
+  if (!small || !medium || !multi2) {
+    throw new Error("Missing pocket-lines rounds");
+  }
   await Promise.all([
     writeFile(join(folder, "math/rounds/small.json"), JSON.stringify(small)),
     writeFile(join(folder, "math/rounds/medium.json"), JSON.stringify(medium)),
+    writeFile(join(folder, "math/rounds/multi2.json"), JSON.stringify(multi2)),
   ]);
 }
 
@@ -242,6 +242,21 @@ async function grabRaw(page: Page, clip?: Rect): Promise<RawImage> {
 function pixelAt(img: RawImage, x: number, y: number) {
   const i = (y * img.info.width + x) * img.info.channels;
   return [img.data[i]!, img.data[i + 1]!, img.data[i + 2]!] as const;
+}
+
+function countDiffPixels(a: RawImage, b: RawImage, tolerance = 0): number {
+  let diff = 0;
+  const ch = a.info.channels;
+  for (let i = 0; i < a.data.length; i += ch) {
+    if (
+      Math.abs(a.data[i]! - b.data[i]!) > tolerance ||
+      Math.abs(a.data[i + 1]! - b.data[i + 1]!) > tolerance ||
+      Math.abs(a.data[i + 2]! - b.data[i + 2]!) > tolerance
+    ) {
+      diff++;
+    }
+  }
+  return diff;
 }
 
 async function samplePixel(page: Page, x: number, y: number) {
@@ -1364,6 +1379,347 @@ test.describe("wins in three sizes", () => {
     expect(plMed.h).toBeGreaterThan(plSmall.h);
     expect(plMed.w).toBeGreaterThan(plSmall.w);
     assertAllSettled(srv, 2);
+  });
+
+  test("Sample Six default bet 100 keeps small, medium, and big win sizes and lengths", async ({
+    page,
+  }) => {
+    const srv = await startGameServer(s6Folder, "small,medium,big");
+    const url = await clientUrl(s6Folder, "s6");
+    const up = await openGame(page, url, compact, { listenSpeakers: true });
+    const down = page.getByRole("button", { name: "Lower the bet" });
+    await expect(down).toBeDisabled();
+
+    const bgPoint = { x: 27, y: 80 };
+    const restRaw = await grabRaw(page);
+    const restBg = pixelAt(restRaw, bgPoint.x, bgPoint.y);
+    const lineWinCount = async () =>
+      (await soundsInOrder(page)).filter((id) => id === "line-win").length;
+
+    await holdTime(page);
+    for (const [roundName, expectedMs, expectedSheet, steps] of [
+      ["small", 1300, 0, 2],
+      ["medium", 2200, 0.22, 2],
+      ["big", 2700, 0.46, 2],
+    ] as const) {
+      const beforeLines = await lineWinCount();
+      await startVerifiedSpin(page, srv);
+      await page.clock.runFor(1040);
+      for (let i = 0; i < 20 && (await lineWinCount()) === beforeLines; i++) {
+        await page.clock.runFor(16);
+      }
+      expect(
+        await lineWinCount(),
+        `default-bet ${roundName} line-win`,
+      ).toBeGreaterThan(beforeLines);
+      const winStart = await page.evaluate(() => Date.now());
+      await expect(up).toBeDisabled();
+
+      await page.clock.runFor(368);
+      const bg = await samplePixel(page, bgPoint.x, bgPoint.y);
+      const expectedBlue = Math.round(restBg[2] * (1 - expectedSheet));
+      expect(
+        Math.abs(bg[2] - expectedBlue),
+        `default-bet ${roundName} sheet blue ${bg[2]} vs ${expectedBlue}`,
+      ).toBeLessThanOrEqual(6);
+
+      const elapsed = (await page.evaluate(() => Date.now())) - winStart;
+      await page.clock.runFor(expectedMs - elapsed - 16);
+      await expect(up).toBeDisabled();
+      let finishedAt = -1;
+      for (let i = 0; i < steps + 4; i++) {
+        await page.clock.runFor(16);
+        if (await up.isEnabled()) {
+          finishedAt = (await page.evaluate(() => Date.now())) - winStart;
+          break;
+        }
+      }
+      expect(
+        finishedAt,
+        `default-bet ${roundName} finished`,
+      ).toBeGreaterThanOrEqual(expectedMs);
+      expect(
+        finishedAt,
+        `default-bet ${roundName} frame budget`,
+      ).toBeLessThanOrEqual(expectedMs + steps * 16);
+      // Wait for leaving sheet to clear cleanly before next round's rest check.
+      await page.clock.runFor(750);
+    }
+    const closed = assertAllSettled(srv, 3);
+    expect(closed.map((r) => r.bet)).toEqual(["100", "100", "100"]);
+  });
+
+  test("Pocket Lines win lengths match 1.3 s, 2.2 s, and 2.8 s without waiting on the flourish", async ({
+    page,
+  }) => {
+    const srv = await startGameServer(plFolder, "small,medium,multi2");
+    const url = await clientUrl(plFolder, "pl");
+    const up = await openGame(page, url, compact, { listenSpeakers: true });
+    const lineWinCount = async () =>
+      (await soundsInOrder(page)).filter((id) => id === "line-win").length;
+
+    await holdTime(page);
+    for (const [roundName, expectedMs, steps] of [
+      ["small", 1300, 2],
+      ["medium", 2200, 2],
+      ["multi2", 2800, 3],
+    ] as const) {
+      const beforeLines = await lineWinCount();
+      await startVerifiedSpin(page, srv);
+      await page.clock.runFor(1040);
+      for (let i = 0; i < 20 && (await lineWinCount()) === beforeLines; i++) {
+        await page.clock.runFor(16);
+      }
+      expect(
+        await lineWinCount(),
+        `pocket-lines ${roundName} line-win`,
+      ).toBeGreaterThan(beforeLines);
+      const winStart = await page.evaluate(() => Date.now());
+      await expect(up).toBeDisabled();
+
+      await page.clock.runFor(expectedMs - 16);
+      await expect(up).toBeDisabled();
+      let finishedAt = -1;
+      for (let i = 0; i < steps + 4; i++) {
+        await page.clock.runFor(16);
+        if (await up.isEnabled()) {
+          finishedAt = (await page.evaluate(() => Date.now())) - winStart;
+          break;
+        }
+      }
+      expect(
+        finishedAt,
+        `pocket-lines ${roundName} finished`,
+      ).toBeGreaterThanOrEqual(expectedMs);
+      expect(
+        finishedAt,
+        `pocket-lines ${roundName} frame budget`,
+      ).toBeLessThanOrEqual(expectedMs + steps * 16);
+      await page.clock.runFor(750);
+    }
+    assertAllSettled(srv, 3);
+  });
+
+  test("Pocket Lines flourish nod and chime finish when idle, stop on next spin, and settle cleanly on skip", async ({
+    page,
+  }) => {
+    const srv = await startGameServer(plFolder, "small,small,loss,medium");
+    const url = await clientUrl(plFolder, "pl");
+    const up = await openGame(page, url, compact, { listenSpeakers: true });
+    // Pocket Lines landscape (1600x900 scaled 0.5 to 800x450): safeArea (80,45) + hud (0,713) +
+    // spin-button (1250,0) = (1330,758) -> (665, 379), opaque circle radius 30.5 px.
+    const spinClip: Rect = { x: 625, y: 338, width: 80, height: 82 };
+    const countSounds = async (id: string) =>
+      (await soundsInOrder(page)).filter((s) => s === id).length;
+
+    await holdTime(page);
+    const restSpin = await grabRaw(page, spinClip);
+
+    // 1. When nobody presses, the nod runs to its end and the chime sounds once.
+    await startVerifiedSpin(page, srv);
+    await page.clock.runFor(1040);
+    for (let i = 0; i < 20 && (await countSounds("line-win")) === 0; i++) {
+      await page.clock.runFor(16);
+    }
+    await page.clock.runFor(1300);
+    for (let i = 0; i < 8 && !(await up.isEnabled()); i++) {
+      await page.clock.runFor(16);
+    }
+    await expect(up).toBeEnabled();
+    const clicksAtFree = await countSounds("button-click");
+    // Advance 128 ms into the 520 ms nod (peak at 130 ms): Spin button visibly moves.
+    await page.clock.runFor(128);
+    const duringNod = await grabRaw(page, spinClip);
+    expect(
+      countDiffPixels(restSpin, duringNod, 12),
+      "nod visibly moves Spin button",
+    ).toBeGreaterThan(20);
+    // Advance past 620 ms flourish end: chime fires once and Spin button returns to rest.
+    await page.clock.runFor(620);
+    expect(
+      (await countSounds("button-click")) - clicksAtFree,
+      "chime sounds once when idle",
+    ).toBe(1);
+    const afterNod = await grabRaw(page, spinClip);
+    expect(
+      countDiffPixels(restSpin, afterNod, 6),
+      "Spin button returns to rest after nod",
+    ).toBe(0);
+
+    // 2. Press during the nod (at 48 ms, before the 180 ms chime): next spin starts at once,
+    //    nod stops without hanging over, and no late chime fires.
+    const linesBefore2 = await countSounds("line-win");
+    await startVerifiedSpin(page, srv);
+    await page.clock.runFor(1040);
+    for (
+      let i = 0;
+      i < 20 && (await countSounds("line-win")) === linesBefore2;
+      i++
+    ) {
+      await page.clock.runFor(16);
+    }
+    await page.clock.runFor(1300);
+    for (let i = 0; i < 8 && !(await up.isEnabled()); i++) {
+      await page.clock.runFor(16);
+    }
+    await expect(up).toBeEnabled();
+    await page.clock.runFor(48);
+    const clicksBeforePress = await countSounds("button-click");
+    await startVerifiedSpin(page, srv);
+    await expect(up).toBeDisabled();
+    // Advance across the old nod's 180 ms chime and 620 ms end during the loss spin.
+    await page.clock.runFor(160);
+    const spinMidNextA = await grabRaw(page, spinClip);
+    await page.clock.runFor(160);
+    const spinMidNextB = await grabRaw(page, spinClip);
+    expect(
+      countDiffPixels(spinMidNextA, spinMidNextB, 6),
+      "nod does not hang over into next spin",
+    ).toBe(0);
+    await page.clock.runFor(1200);
+    await expect(up).toBeEnabled();
+    // Only the next spin's Space press did not play a chime; no chime fired at all.
+    expect(
+      (await countSounds("button-click")) - clicksBeforePress,
+      "no late chime fires after pressing during the nod",
+    ).toBe(0);
+
+    // 3. Skip during the count leaves the round settled cleanly with no late chime.
+    const clicksBeforeSkip = await countSounds("button-click");
+    await startVerifiedSpin(page, srv);
+    await page.clock.runFor(spinEndMs + 800);
+    await expect(up).toBeDisabled();
+    await page.keyboard.press("Space");
+    await expect(up).toBeEnabled();
+    await page.clock.runFor(800);
+    expect(
+      (await countSounds("button-click")) - clicksBeforeSkip,
+      "no late chime after skip during count",
+    ).toBe(0);
+    assertAllSettled(srv, 4);
+  });
+
+  test("Pocket Lines reduced motion stills stars and flourish nod while keeping the chime", async ({
+    page,
+  }) => {
+    const url = await clientUrl(plFolder, "pl");
+    // Pocket Lines landscape (1600x900 scaled 0.5 to 800x450):
+    // reel opening (400,130,800,480) -> (200,65,400,240);
+    // spin-button center = (80+1250, 45+713)*0.5 = (665, 379), opaque circle radius 30.5 px.
+    const reelsClip: Rect = { x: 200, y: 65, width: 400, height: 240 };
+
+    const measureMotion = async (reducedMotion: boolean) => {
+      const srv = await startGameServer(plFolder, "multi2");
+      await page.emulateMedia({
+        reducedMotion: reducedMotion ? "reduce" : "no-preference",
+      });
+      const up = await openGame(page, url, compact, {
+        listenSpeakers: true,
+        reducedMotion,
+      });
+      // Inscribed 38x38 square strictly inside spin-1's opaque circle (center 665,379, r=30.5)
+      // so no transparent margin pixel touches the fading dark sheet behind the button.
+      const spinClip: Rect = { x: 646, y: 360, width: 38, height: 38 };
+      const countSounds = async (id: string) =>
+        (await soundsInOrder(page)).filter((s) => s === id).length;
+
+      await holdTime(page);
+      await startVerifiedSpin(page, srv);
+      await page.clock.runFor(1040);
+      for (let i = 0; i < 20 && (await countSounds("line-win")) === 0; i++) {
+        await page.clock.runFor(16);
+      }
+      // After both lines' boxes have arrived (1200 ms) and win-sparkle is active (1200..2200 ms):
+      // compare two reels pictures 200 ms apart.
+      await page.clock.runFor(1400);
+      const reelsA = await grabRaw(page, reelsClip);
+      await page.clock.runFor(200);
+      const reelsB = await grabRaw(page, reelsClip);
+      const reelsDiff = countDiffPixels(reelsA, reelsB, 0);
+
+      // Advance until count finishes (2800 ms) and win-flourish starts while count stands still.
+      await page.clock.runFor(1200);
+      for (let i = 0; i < 8 && !(await up.isEnabled()); i++) {
+        await page.clock.runFor(16);
+      }
+      const clicksBeforeFlourish = await countSounds("button-click");
+      // Compare two Spin button pictures 200 ms apart during win-flourish (+80 ms and +280 ms).
+      await page.clock.runFor(80);
+      const spinA = await grabRaw(page, spinClip);
+      await page.clock.runFor(200);
+      const spinB = await grabRaw(page, spinClip);
+      const spinDiff = countDiffPixels(spinA, spinB, 0);
+
+      await page.clock.runFor(500);
+      const chimes = (await countSounds("button-click")) - clicksBeforeFlourish;
+      assertAllSettled(srv, 1);
+      return { reelsDiff, spinDiff, chimes };
+    };
+
+    const reduced = await measureMotion(true);
+    expect(
+      reduced.reelsDiff,
+      "Pocket Lines reels stay completely still with reduced motion",
+    ).toBe(0);
+    expect(
+      reduced.spinDiff,
+      "Pocket Lines Spin button stays completely still with reduced motion",
+    ).toBe(0);
+    expect(
+      reduced.chimes,
+      "flourish chime still sounds with reduced motion",
+    ).toBe(1);
+
+    const normal = await measureMotion(false);
+    expect(
+      normal.reelsDiff,
+      "Pocket Lines reels animate with stars without reduced motion",
+    ).toBeGreaterThan(50);
+    expect(
+      normal.spinDiff,
+      "Pocket Lines Spin button nods without reduced motion",
+    ).toBeGreaterThan(20);
+  });
+
+  test("freePort assigns disjoint per-worker ranges and skips occupied ports", async () => {
+    const base = 24_000;
+    const stride = 20;
+    const w0 = new Set<number>();
+    const w1 = new Set<number>();
+    for (let i = 0; i < 8; i++) {
+      const p0 = Number(await freePort(0, { base, stride, startOffset: i }));
+      const p1 = Number(await freePort(1, { base, stride, startOffset: i }));
+      expect(p0).toBeGreaterThanOrEqual(base);
+      expect(p0).toBeLessThan(base + stride);
+      expect(p1).toBeGreaterThanOrEqual(base + stride);
+      expect(p1).toBeLessThan(base + stride * 2);
+      expect(p0).toBeLessThan(32_768);
+      expect(p1).toBeLessThan(32_768);
+      w0.add(p0);
+      w1.add(p1);
+    }
+    for (const p of w0) expect(w1.has(p)).toBe(false);
+
+    // Occupy the exact starting port in worker 2's range and confirm freePort skips it.
+    const occupiedPort = Number(
+      await freePort(2, { base, stride, startOffset: 0 }),
+    );
+    const blocker = createSocket().listen(occupiedPort, "127.0.0.1");
+    await once(blocker, "listening");
+    try {
+      const skipped = Number(
+        await freePort(2, {
+          base,
+          stride,
+          startOffset: occupiedPort - (base + 2 * stride),
+        }),
+      );
+      expect(skipped).not.toBe(occupiedPort);
+      expect(skipped).toBeGreaterThanOrEqual(base + 2 * stride);
+      expect(skipped).toBeLessThan(base + 3 * stride);
+    } finally {
+      await new Promise((resolve) => blocker.close(resolve));
+    }
   });
 
   if (process.env["CAPTURES_OUT"]) {

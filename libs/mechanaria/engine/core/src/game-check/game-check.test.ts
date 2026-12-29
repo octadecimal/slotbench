@@ -269,7 +269,11 @@ describe("the mode map", () => {
       [
         "spin-started",
         "answered",
-        ["main: Spin the reels", "before: Clear the last marks"],
+        [
+          "before: Stop the win flourish on the next spin",
+          "main: Spin the reels",
+          "before: Clear the last marks",
+        ],
       ],
       ["drawn", "nothing", []],
       ["grid-revealed", "answered", ["main: Stop on the grid"]],

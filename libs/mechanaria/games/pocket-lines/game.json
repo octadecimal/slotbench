@@ -246,7 +246,29 @@
             "block": "call",
             "target": "stage",
             "trigger": "playSceneClip",
-            "wait": true,
+            "wait": false,
+            "with": {
+              "scene": {
+                "value": "pocket-table"
+              },
+              "clip": {
+                "value": "win-flourish"
+              }
+            }
+          }
+        ]
+      },
+      "stopWinFlourish": {
+        "title": "Stop the win flourish on the next spin",
+        "on": {
+          "round": "spin-started"
+        },
+        "phase": "before",
+        "do": [
+          {
+            "block": "call",
+            "target": "stage",
+            "trigger": "stopClip",
             "with": {
               "scene": {
                 "value": "pocket-table"
@@ -278,14 +300,28 @@
             },
             "then": [
               {
-                "block": "call",
-                "target": "audio",
-                "trigger": "play",
-                "with": {
-                  "sound": {
-                    "value": "button-click"
+                "block": "if",
+                "condition": {
+                  "left": {
+                    "from": "lifecycle"
+                  },
+                  "is": "equal",
+                  "right": {
+                    "value": "idle"
                   }
-                }
+                },
+                "then": [
+                  {
+                    "block": "call",
+                    "target": "audio",
+                    "trigger": "play",
+                    "with": {
+                      "sound": {
+                        "value": "button-click"
+                      }
+                    }
+                  }
+                ]
               }
             ]
           }
