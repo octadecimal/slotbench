@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import {
-  JobPayload, JobResult, MoreTriesInput, PickTryInput, ProjectEvent, StepJob, TriesResult,
+  defaultSymbolSettings, JobPayload, JobResult, MoreTriesInput, PickTryInput, ProjectEvent, StepJob, TriesResult,
   WholeGameDisabled, type GamePlan, type JobState, type StepArea, type TryEntry, type TryPick,
 } from '../contracts/index.ts';
 import {
@@ -204,6 +204,14 @@ export function requestMoreTries(
   const { firstJob, firstPayload } = resolveStep(tx, project, jobId);
   if (firstPayload.operation.kind === 'enlargeBoard') {
     throw new InvalidTransition('Deterministic single-try step cannot request more tries');
+  }
+  const isOldSymbolSheet = firstPayload.operation.kind === 'symbolSheet'
+    && firstPayload.operation.promptVersion !== defaultSymbolSettings.version;
+  const isOldNamedConcept = firstPayload.operation.kind === 'concept'
+    && (firstPayload.step === 'symbol-concept' || firstPayload.look !== undefined || firstPayload.settingsVersion !== undefined)
+    && firstPayload.settingsVersion !== defaultSymbolSettings.version;
+  if (isOldSymbolSheet || isOldNamedConcept) {
+    throw new InvalidTransition('This symbol step uses an older prompt version and cannot request more tries. Please start it again.');
   }
 
   const nextPayload: StepJob = {

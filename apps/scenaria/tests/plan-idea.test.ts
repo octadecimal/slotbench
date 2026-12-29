@@ -424,3 +424,132 @@ void test('a killed allowance probe reports a timeout and safe process diagnosti
     await assert.rejects(unavailable.ask(data, signal), { message: 'missing' });
   }
 });
+
+void test('Slice 13b: agent rules include shape, autofill stays off by default, and candidate behavior protects userShapes/userFields/suggestAgain', async () => {
+  assert.match(rules, /\*\*The shape of a symbol \(`shape`\), from Slice 13b:\*\*/);
+
+  // 1. Default autofill off: symbolShapes in reply are not applied
+  const offResult = readProposal(IdeaRequest.parse(initial), JSON.stringify({
+    ...proposal,
+    symbolShapes: { [symbols[0]!]: 'a wide spiral shell' },
+  }));
+  assert.ok(!Array.isArray(offResult));
+  assert.equal(offResult.plan.symbols[0]?.shape, undefined);
+
+  // 2. Candidate autofill (autofillShapes: true) fills shape by name for agent symbols
+  const onResult = readProposal(IdeaRequest.parse(initial), JSON.stringify({
+    ...proposal,
+    symbolShapes: { [symbols[0]!]: 'a wide spiral shell' },
+  }), { autofillShapes: true });
+  assert.ok(!Array.isArray(onResult));
+  assert.equal(onResult.plan.symbols[0]?.shape, 'a wide spiral shell');
+  assert.equal(onResult.plan.symbols[1]?.shape, undefined);
+
+  // 3. User-supplied symbols: filled by ID, preserving user-written shape and userShapes (removed shape)
+  const userList = [
+    { id: 's1', name: 'gold ingot', shape: 'a heavy bar' },
+    { id: 's2', name: 'red bow' }, // removed by user -> in userShapes
+    { id: 's3', name: 'brass horn' },
+  ];
+  const userReq = IdeaRequest.parse({ ...initial, symbols: userList, userShapes: ['s1', 's2'] });
+  const userReply = readProposal(userReq, JSON.stringify({
+    ...art,
+    symbols: null,
+    conceptSymbols: ['s1', 's2', 's3'],
+    symbolShapes: {
+      s1: 'should not overwrite',
+      s2: 'should stay removed',
+      s3: 'a curved tube',
+    },
+  }), { autofillShapes: true });
+  assert.ok(!Array.isArray(userReply));
+  assert.equal(userReply.plan.symbols.find(s => s.id === 's1')?.shape, 'a heavy bar');
+  assert.equal(userReply.plan.symbols.find(s => s.id === 's2')?.shape, undefined);
+  assert.equal(userReply.plan.symbols.find(s => s.id === 's3')?.shape, 'a curved tube');
+
+  // 4. Targeted validation retry on unknown symbol, >120 chars, and disallowed punctuation
+  let attempts = 0;
+  let capturedFeedback: string[] | undefined;
+  const candidatePlanner = ideaPlanner(standIns(data => {
+    attempts++;
+    const parsed = z.object({ feedback: z.array(z.string()).optional() }).parse(JSON.parse(data));
+    capturedFeedback = parsed.feedback;
+    if (attempts === 1) {
+      return Promise.resolve(JSON.stringify({
+        ...proposal,
+        symbolShapes: {
+          'nonexistent-thing': 'a round ball',
+          [symbols[0]!]: 'too, many, commas',
+          [symbols[1]!]: 'a'.repeat(121),
+        },
+      }));
+    }
+    return Promise.resolve(JSON.stringify({
+      ...proposal,
+      symbolShapes: { [symbols[0]!]: 'a wide spiral shell' },
+    }));
+  }), undefined, { autofillShapes: true });
+  const retried = await candidatePlanner.plan(IdeaRequest.parse(initial), signal);
+  assert.equal(attempts, 2);
+  assert.ok(capturedFeedback?.some(f => f.includes('nonexistent-thing')));
+  assert.ok(capturedFeedback?.some(f => f.includes(symbols[0]!)));
+  assert.ok(capturedFeedback?.some(f => f.includes(symbols[1]!)));
+  assert.equal(retried.plan.symbols[0]?.shape, 'a wide spiral shell');
+
+  // 5. userFields: ['symbols'] and suggestAgain: 'frame' preserve symbols and shapes
+  const lockedSymbolsReq = IdeaRequest.parse({
+    ...initial,
+    plan: onResult.plan,
+    userFields: ['symbols'],
+  });
+  const lockedRes = readProposal(lockedSymbolsReq, JSON.stringify({
+    ...art,
+    frame: 'carved coral surround',
+    symbols: null,
+    conceptSymbols: onResult.plan.symbols.slice(0, 6).map(s => s.id),
+    symbolShapes: { [onResult.plan.symbols[1]!.id]: 'should not be added' },
+  }), { autofillShapes: true });
+  assert.ok(!Array.isArray(lockedRes));
+  assert.equal(lockedRes.plan.symbols[0]?.shape, 'a wide spiral shell');
+  assert.equal(lockedRes.plan.symbols[1]?.shape, undefined);
+
+  const suggestFrameReq = IdeaRequest.parse({
+    ...initial,
+    plan: onResult.plan,
+    suggestAgain: 'frame',
+  });
+  const suggestFrameRes = readProposal(suggestFrameReq, JSON.stringify({
+    ...art,
+    frame: 'carved coral surround',
+    symbols: null,
+    conceptSymbols: onResult.plan.symbols.slice(0, 6).map(s => s.id),
+    symbolShapes: { [onResult.plan.symbols[1]!.id]: 'should not be added' },
+  }), { autofillShapes: true });
+  assert.ok(!Array.isArray(suggestFrameRes));
+  assert.equal(suggestFrameRes.plan.frame, 'carved coral surround');
+  assert.equal(suggestFrameRes.plan.symbols[0]?.shape, 'a wide spiral shell');
+  assert.equal(suggestFrameRes.plan.symbols[1]?.shape, undefined);
+
+  // 6. suggestAgain: 'symbols' is refused while userShapes names one, and otherwise replaces names + shapes
+  assert.equal(IdeaRequest.safeParse({
+    ...initial,
+    plan: onResult.plan,
+    userShapes: [onResult.plan.symbols[0].id],
+    suggestAgain: 'symbols',
+  }).success, false);
+  const newNames = symbols.map(s => `new ${s}`);
+  const suggestSymsRes = readProposal(IdeaRequest.parse({
+    ...initial,
+    plan: onResult.plan,
+    suggestAgain: 'symbols',
+  }), JSON.stringify({
+    ...art,
+    symbols: newNames,
+    conceptSymbols: newNames.slice(0, 6),
+    symbolShapes: { [newNames[2]!]: 'a tall tapered bottle' },
+  }), { autofillShapes: true });
+  assert.ok(!Array.isArray(suggestSymsRes));
+  assert.equal(suggestSymsRes.plan.symbols[0]?.name, newNames[0]);
+  assert.equal(suggestSymsRes.plan.symbols[0]?.shape, undefined);
+  assert.equal(suggestSymsRes.plan.symbols[2]?.shape, 'a tall tapered bottle');
+});

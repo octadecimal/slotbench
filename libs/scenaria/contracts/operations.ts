@@ -103,6 +103,10 @@ export const ShapeDrawing = z.strictObject({ room: Region, ops: z.array(ShapeOp)
   }, 'Drawing lies outside its room');
 export type ShapeDrawing = z.infer<typeof ShapeDrawing>;
 
+const symbolShapeInput = z.string().refine(
+  raw => !/[\r\n]/.test(raw) && raw.trim().length >= 1 && raw.trim().length <= 120 && !/[,;:.]/.test(raw.trim()),
+  'Invalid symbol shape',
+).transform(raw => raw.trim());
 export const Workflow = z.strictObject({ id: Id, version: Id });
 export type Workflow = z.infer<typeof Workflow>;
 
@@ -142,6 +146,7 @@ const Operation = z.discriminatedUnion('kind', [
     prompt,
     look: SymbolLook,
     symbolNames: z.array(z.string().trim().min(1).max(240)).length(6),
+    symbolShapes: z.array(z.union([symbolShapeInput, z.null(), z.undefined()])).length(6).optional(),
     boardState: z.enum(['with_symbols', 'empty_reels']),
     hasFigure: z.boolean().default(true),
   }),

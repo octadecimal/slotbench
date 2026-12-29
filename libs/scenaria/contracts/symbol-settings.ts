@@ -1,7 +1,7 @@
 import { Region } from '@slotbench/scene';
 import { z } from 'zod';
 
-export const SYMBOL_SETTINGS_VERSION = 'v1';
+export const SYMBOL_SETTINGS_VERSION = 'v2';
 export const CONCEPT_MAX_FILE_BYTES = 8 * 1024 * 1024;
 
 const lookText = z.string().trim().min(1, 'Required').max(240);
@@ -72,6 +72,7 @@ export const DEFAULT_SYMBOL_FINISH: SymbolFinishMode = 'matched';
 
 export interface SheetPromptInput {
   readonly symbolNames: readonly string[];
+  readonly symbolShapes?: readonly (string | null | undefined)[] | undefined;
   readonly look: SymbolLook;
   readonly boardState: 'with_symbols' | 'empty_reels';
   readonly hasFigure?: boolean;
@@ -85,8 +86,13 @@ export interface SymbolConceptPlanInput {
   readonly sidePiece?: string | undefined;
   readonly frame?: string | undefined;
   readonly grid: { readonly columns: number; readonly rows: number };
-  readonly symbols: readonly { readonly id: string; readonly name: string }[];
+  readonly symbols: readonly { readonly id: string; readonly name: string; readonly shape?: string | undefined }[];
   readonly conceptSymbols?: readonly string[] | undefined;
+}
+
+function formatSymbolWithShape(name: string, shape?: string | null): string {
+  const trimmed = shape?.trim();
+  return trimmed ? `${name} shaped like ${trimmed}` : name;
 }
 
 export function formatSymbolSheetPrompt(input: SheetPromptInput): string {
@@ -98,8 +104,9 @@ export function formatSymbolSheetPrompt(input: SheetPromptInput): string {
   const follow = input.boardState === 'with_symbols'
     ? (hasFigure ? 'the symbols and the character' : 'the symbols and the frame')
     : (hasFigure ? 'the character' : 'the frame');
+  const formattedNames = input.symbolNames.map((name, i) => formatSymbolWithShape(name, input.symbolShapes?.[i]));
 
-  return `A sheet of six large game symbols in two rows of three on a plain flat dark ground, evenly spaced and not touching: ${input.symbolNames.join(', ')}. `
+  return `A sheet of six large game symbols in two rows of three on a plain flat dark ground, evenly spaced and not touching: ${formattedNames.join(', ')}. `
     + `Draw them in exactly the same ${look.style} as ${follow} in this picture: ${look.form}, ${look.material}, ${look.light}, and ${look.line}. `
     + 'Each symbol is large and complete. No frame, no board, no scenery, no text.';
 }
@@ -121,9 +128,9 @@ export function buildSymbolConceptInstructions(plan: SymbolConceptPlanInput, loo
   if (!plan.sidePiece?.trim()) {
     throw new Error('GamePlan.sidePiece is required for symbol concept instructions');
   }
-  const symbolById = new Map(plan.symbols.map(s => [s.id, s.name]));
+  const symbolById = new Map(plan.symbols.map(s => [s.id, s]));
   const conceptIds = plan.conceptSymbols ?? plan.symbols.slice(0, 6).map(s => s.id);
-  const distinctNames = new Set(conceptIds.map(id => (symbolById.get(id) ?? id).trim().toLowerCase()));
+  const distinctNames = new Set(conceptIds.map(id => (symbolById.get(id)?.name ?? id).trim().toLowerCase()));
   if (conceptIds.length !== 6 || distinctNames.size !== 6) {
     throw new Error('Expected 6 distinct concept symbols for symbol concept instructions');
   }
@@ -134,7 +141,10 @@ export function buildSymbolConceptInstructions(plan: SymbolConceptPlanInput, loo
   const frame = rawFrame.toLowerCase().startsWith('the ') ? rawFrame.slice(4) : rawFrame;
   const columnsWord = countWord(plan.grid.columns);
   const rowsWord = countWord(plan.grid.rows);
-  const sixKinds = conceptIds.map(id => symbolById.get(id) ?? id).join(', ');
+  const sixKinds = conceptIds.map(id => {
+    const sym = symbolById.get(id);
+    return sym ? formatSymbolWithShape(sym.name, sym.shape) : id;
+  }).join(', ');
   const target = 'the character';
 
   return `${prefix}. Straight-on landscape slot game illustration. `
@@ -187,6 +197,7 @@ export interface ExecutableSymbolSheetCheck {
   readonly promptVersion: string;
   readonly prompt: string;
   readonly symbolNames: readonly string[];
+  readonly symbolShapes?: readonly (string | null | undefined)[] | undefined;
   readonly look: SymbolLook;
   readonly boardState: 'with_symbols' | 'empty_reels';
   readonly hasFigure?: boolean;

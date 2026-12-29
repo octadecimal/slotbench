@@ -545,7 +545,7 @@ export async function runSymbolsCli(
         state: finalJob.state,
         blockedReason: finalJob.blockedReason,
         ...(blockedMessage && { blockedMessage }),
-        settingsVersion: SYMBOL_SETTINGS_VERSION,
+        settingsVersion: symbolSettings.version,
         look,
         instructions,
         result,
@@ -588,12 +588,20 @@ export async function runSymbolsCli(
     }, [{ id: conceptId, bytes: conceptBytes }]);
 
     if (values.mode === 'sheet') {
-      const symbolById = new Map(plan.symbols.map(s => [s.id, s.name]));
+      const symbolById = new Map(plan.symbols.map(s => [s.id, s]));
       const ids = plan.conceptSymbols ?? plan.symbols.slice(0, 6).map(s => s.id);
-      const symbolNames = ids.map(id => symbolById.get(id) ?? id);
+      const symbolNames = ids.map(id => symbolById.get(id)?.name ?? id);
+      const symbolShapes = ids.map(id => symbolById.get(id)?.shape ?? null);
+      const hasShapes = symbolShapes.some(Boolean);
       const boardState = spec.boardState ?? 'empty_reels';
       const hasFigure = spec.hasFigure ?? Boolean(plan.host);
-      const prompt = symbolSettings.sheetPrompt({ symbolNames, look, boardState, hasFigure });
+      const prompt = symbolSettings.sheetPrompt({
+        symbolNames,
+        ...(hasShapes && { symbolShapes }),
+        look,
+        boardState,
+        hasFigure,
+      });
       const refRegion = values['ref-region'] ? parseRegion(values['ref-region']) : undefined;
 
       const job = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
@@ -611,6 +619,7 @@ export async function runSymbolsCli(
           prompt,
           look,
           symbolNames,
+          ...(hasShapes && { symbolShapes }),
           boardState,
           hasFigure,
         },
