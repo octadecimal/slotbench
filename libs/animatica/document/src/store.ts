@@ -248,3 +248,99 @@ export function currentTargetPictureId(
   const sym = scene.symbols?.find((s) => s.id === target.id);
   return sym?.variantId;
 }
+
+/** True if any element, symbol, portrait layout override, or look still references `variantId`. */
+export function isVariantStillReferenced(
+  scene: BuiltScene,
+  variantId: string,
+): boolean {
+  for (const el of scene.hierarchy.elements) {
+    if ("variantId" in el && el.variantId === variantId) return true;
+  }
+  for (const sym of scene.symbols ?? []) {
+    if (sym.variantId === variantId || sym.shadow?.variantId === variantId) {
+      return true;
+    }
+  }
+  const portraitPics = scene.layouts.portrait?.pictures;
+  if (portraitPics && Object.values(portraitPics).includes(variantId)) {
+    return true;
+  }
+  for (const look of scene.looks ?? []) {
+    if (look.pictures && Object.values(look.pictures).includes(variantId)) {
+      return true;
+    }
+    if (
+      look.portraitPictures &&
+      Object.values(look.portraitPictures).includes(variantId)
+    ) {
+      return true;
+    }
+    for (const entry of look.symbols ?? []) {
+      if (
+        entry.variantId === variantId ||
+        entry.shadowVariantId === variantId
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Replaces a single prop element or symbol target's variant in a scene,
+ * keeping the old variant in `scene.variants` if anything else still references it.
+ */
+export function replaceTargetVariant(
+  scene: BuiltScene,
+  target: ReplaceTarget,
+  nextVariant: VariantRef,
+): BuiltScene {
+  const oldVariantId = currentTargetPictureId(scene, target);
+  let updated: BuiltScene;
+  if (target.kind === "element") {
+    updated = {
+      ...scene,
+      hierarchy: {
+        ...scene.hierarchy,
+        elements: scene.hierarchy.elements.map((el) =>
+          el.id === target.id && "variantId" in el
+            ? { ...el, variantId: nextVariant.id }
+            : el,
+        ),
+      },
+    };
+  } else {
+    updated = {
+      ...scene,
+      symbols: scene.symbols?.map((s) =>
+        s.id === target.id ? { ...s, variantId: nextVariant.id } : s,
+      ),
+    };
+  }
+
+  const keepOld =
+    oldVariantId !== undefined &&
+    isVariantStillReferenced(updated, oldVariantId);
+  const alreadyHasNext = scene.variants.some((v) => v.id === nextVariant.id);
+  const nextVariants: VariantRef[] = [];
+  for (const v of scene.variants) {
+    if (v.id === oldVariantId) {
+      if (keepOld) {
+        nextVariants.push(v);
+        if (!alreadyHasNext) nextVariants.push(nextVariant);
+      } else if (!alreadyHasNext) {
+        nextVariants.push(nextVariant);
+      }
+    } else if (v.id === nextVariant.id) {
+      nextVariants.push(nextVariant);
+    } else {
+      nextVariants.push(v);
+    }
+  }
+  if (!alreadyHasNext && !nextVariants.some((v) => v.id === nextVariant.id)) {
+    nextVariants.push(nextVariant);
+  }
+  return { ...updated, variants: nextVariants };
+}

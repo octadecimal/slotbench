@@ -18,8 +18,8 @@ import {
   makePictureId,
   motionGzipBytes,
   openDocument,
+  replaceTargetVariant,
   sceneArtworkPictureIds,
-  utf8Bytes,
   type AddPicturesRequest,
   type AddPicturesResult,
   type DocumentCommand,
@@ -427,19 +427,9 @@ function createMemoryStore(
             message: "No picture provided.",
           };
         }
-        const variants = [
-          ...scene.variants.filter(
-            (v) => v.id !== sym.variantId && v.id !== nextVariant.id,
-          ),
-          nextVariant,
-        ];
-        scene = BuiltScene.parse({
-          ...scene,
-          variants,
-          symbols: scene.symbols?.map((s) =>
-            s.id === sym.id ? { ...s, variantId: nextVariant.id } : s,
-          ),
-        });
+        scene = BuiltScene.parse(
+          replaceTargetVariant(scene, request.target, nextVariant),
+        );
         revCounter += 1;
         revision = `rev-${revCounter.toString()}`;
         return {
@@ -506,7 +496,7 @@ describe("gzip parity and picture IDs", () => {
       ],
     });
     const compact = JSON.stringify(doc);
-    const compressed = gzip(utf8Bytes(compact), { level: 9 });
+    const compressed = gzip(compact, { level: 9 });
     expect(gunzipSync(compressed).toString("utf8")).toBe(compact);
     expect(motionGzipBytes(doc)).toBe(compressed.byteLength);
     // Real gzip level 9 stays within a few bytes of Node's zlib level 9.
@@ -1348,5 +1338,46 @@ describe("saving concurrency, conflicts, and picture undo", () => {
       { target: rig.target, variant: rig.variant.id },
     ]);
     expect(doc.read().problems).toEqual([]);
+  });
+
+  it("Finding 7 (review 2): never holds a made-up checksum; undo and redo restore the real checksum or not-known", async () => {
+    const scene = loadCleanScene();
+    const mem = createMemoryStore(scene);
+    const doc = await openDocument(mem.store);
+
+    // Unsaved clip -> checksum is "not-known", never all-zeros.
+    expect(
+      doc.run({ kind: "add-clip", clip: makeEffectClip("c1", "Sparkle") }),
+    ).toEqual({ ok: true, changed: true });
+    expect(doc.read().motionChecksum).toBe("not-known");
+    expect(doc.read().motionChecksum).not.toBe("0".repeat(64));
+    expect(doc.read().scene.animation?.motion).toBe("not-known");
+    expect(doc.read().saveState).toMatchObject({
+      status: "not-saved",
+      why: "unsaved",
+    });
+
+    // Save -> real SHA-256 checksum matching disk.
+    expect(await doc.save()).toEqual({ status: "saved" });
+    const savedMotion = doc.read().motion;
+    expect(savedMotion).toBeDefined();
+    if (!savedMotion) return;
+    const realChecksum = await motionChecksum(savedMotion);
+    expect(doc.read().motionChecksum).toBe(realChecksum);
+    expect(doc.read().scene.animation?.motion).toBe(realChecksum);
+
+    // Undo -> no animation, unsaved relative to disk.
+    expect(doc.undo()).toBe(true);
+    expect(doc.read().motionChecksum).toBeUndefined();
+    expect(doc.read().saveState).toMatchObject({
+      status: "not-saved",
+      why: "unsaved",
+    });
+
+    // Redo -> contents match disk AND checksum is the REAL checksum (never all-zeros!).
+    expect(doc.redo()).toBe(true);
+    expect(doc.read().saveState).toEqual({ status: "saved" });
+    expect(doc.read().motionChecksum).toBe(realChecksum);
+    expect(doc.read().scene.animation?.motion).toBe(realChecksum);
   });
 });

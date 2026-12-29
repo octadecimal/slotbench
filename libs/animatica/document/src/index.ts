@@ -13,7 +13,6 @@ export {
   type SaveState,
   type StoreProblem,
 } from "./document.js";
-export { utf8Bytes } from "./hash.js";
 export {
   addedClipDifference,
   computeSizes,
@@ -28,9 +27,11 @@ export {
   clipPictureIds,
   currentTargetPictureId,
   isAnimaticaPictureId,
+  isVariantStillReferenced,
   makePictureId,
   motionPictureIds,
   referencedPictureIds,
+  replaceTargetVariant,
   rigPictureIds,
   sceneArtworkPictureIds,
   type AddedPicture,

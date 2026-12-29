@@ -1,7 +1,6 @@
 import type { Clip, MotionDocument } from "@slotbench/motion";
 import type { BuiltScene } from "@slotbench/scene";
 import { gzip } from "pako";
-import { utf8Bytes } from "./hash.js";
 import {
   clipPictureIds,
   motionPictureIds,
@@ -58,8 +57,7 @@ export interface DocumentSizes {
 /** Real gzip level-9 byte length of the compact motion document JSON. */
 export function motionGzipBytes(motion: MotionDocument | undefined): number {
   if (!motion) return 0;
-  const compact = JSON.stringify(motion);
-  return gzip(utf8Bytes(compact), { level: 9 }).byteLength;
+  return gzip(JSON.stringify(motion), { level: 9 }).byteLength;
 }
 
 function uniqueDeliveryBytes(

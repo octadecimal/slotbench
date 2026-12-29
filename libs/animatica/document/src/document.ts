@@ -25,6 +25,7 @@ import {
 import {
   currentTargetPictureId,
   isAnimaticaPictureId,
+  replaceTargetVariant,
   type AddPicturesResult,
   type FittedEntry,
   type NewPicture,
@@ -57,6 +58,7 @@ export type DocumentProblem = MotionProblem | StoreProblem;
 export interface DocumentState {
   readonly scene: BuiltScene;
   readonly motion: MotionDocument | undefined;
+  /** Real SHA-256 hex when known (saved/opened), `"not-known"` for unsaved drafts, or undefined when there is no motion. */
   readonly motionChecksum: string | undefined;
   readonly revision: string;
   readonly title: string;
@@ -114,9 +116,24 @@ interface KnownPicture {
   readonly png: Uint8Array;
 }
 
-const DRAFT_CHECKSUM = "0".repeat(64);
+const UNKNOWN_CHECKSUM = "not-known" as const;
 
 function cloneScene(scene: BuiltScene): BuiltScene {
+  if (scene.animation?.motion === UNKNOWN_CHECKSUM) {
+    const { animation, ...rest } = scene;
+    const base = BuiltScene.parse(JSON.parse(JSON.stringify(rest)));
+    return {
+      ...base,
+      animation: {
+        motion: UNKNOWN_CHECKSUM,
+        pictures: [...animation.pictures],
+        fitted: animation.fitted.map((entry) => ({
+          ...entry,
+          target: { ...entry.target },
+        })),
+      },
+    };
+  }
   return BuiltScene.parse(JSON.parse(JSON.stringify(scene)));
 }
 
@@ -146,50 +163,14 @@ function copyBytes(bytes: Uint8Array): Uint8Array {
   return out;
 }
 
-function isVariantStillReferenced(
-  scene: BuiltScene,
-  variantId: string,
-): boolean {
-  for (const el of scene.hierarchy.elements) {
-    if ("variantId" in el && el.variantId === variantId) return true;
-  }
-  for (const sym of scene.symbols ?? []) {
-    if (sym.variantId === variantId || sym.shadow?.variantId === variantId) {
-      return true;
-    }
-  }
-  const portraitPics = scene.layouts.portrait?.pictures;
-  if (portraitPics && Object.values(portraitPics).includes(variantId)) {
-    return true;
-  }
-  for (const look of scene.looks ?? []) {
-    if (look.pictures && Object.values(look.pictures).includes(variantId)) {
-      return true;
-    }
-    if (
-      look.portraitPictures &&
-      Object.values(look.portraitPictures).includes(variantId)
-    ) {
-      return true;
-    }
-    for (const entry of look.symbols ?? []) {
-      if (
-        entry.variantId === variantId ||
-        entry.shadowVariantId === variantId
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
 /** Builds a fitted entry matching the layout/look where the scene displays `variantId`. */
 function fittedEntryForRig(
   scene: BuiltScene,
   target: FittedEntry["target"],
   variantId: string,
 ): FittedEntry {
+  const sceneForLookup: BuiltScene = { ...scene };
+  delete sceneForLookup.animation;
   const key = targetKey(target);
   const layouts: readonly ("landscape" | "portrait")[] = scene.layouts.portrait
     ? ["landscape", "portrait"]
@@ -200,7 +181,7 @@ function fittedEntryForRig(
   ];
   for (const look of looks) {
     for (const layout of layouts) {
-      const shown = scenePictures(scene, layout, look).get(key);
+      const shown = scenePictures(sceneForLookup, layout, look).get(key);
       if (shown === variantId) {
         return {
           target,
@@ -244,7 +225,10 @@ function syncFittedWithRigs(
 function syncSceneWithMotion(
   scene: BuiltScene,
   motion: MotionDocument | undefined,
-  options?: { readonly syncFitted?: boolean; readonly checksum?: string },
+  options?: {
+    readonly syncFitted?: boolean;
+    readonly checksum?: string;
+  },
 ): {
   readonly scene: BuiltScene;
   readonly motionChecksum: string | undefined;
@@ -254,8 +238,7 @@ function syncSceneWithMotion(
     delete rest.animation;
     return { scene: rest, motionChecksum: undefined };
   }
-  const checksum =
-    options?.checksum ?? scene.animation?.motion ?? DRAFT_CHECKSUM;
+  const checksum = options?.checksum ?? UNKNOWN_CHECKSUM;
   const fitted = options?.syncFitted
     ? syncFittedWithRigs(scene, motion)
     : [...(scene.animation?.fitted ?? [])];
@@ -270,61 +253,7 @@ function syncSceneWithMotion(
   return { scene: nextScene, motionChecksum: checksum };
 }
 
-/** Applies a single target picture replacement onto a live scene without clobbering animation edits. */
-function applyTargetPictureToScene(
-  scene: BuiltScene,
-  target: ReplaceTarget,
-  nextVariant: VariantRef,
-): BuiltScene {
-  const oldVariantId = currentTargetPictureId(scene, target);
-  let updated: BuiltScene;
-  if (target.kind === "element") {
-    updated = {
-      ...scene,
-      hierarchy: {
-        ...scene.hierarchy,
-        elements: scene.hierarchy.elements.map((el) =>
-          el.id === target.id && "variantId" in el
-            ? { ...el, variantId: nextVariant.id }
-            : el,
-        ),
-      },
-    };
-  } else {
-    updated = {
-      ...scene,
-      symbols: scene.symbols?.map((s) =>
-        s.id === target.id ? { ...s, variantId: nextVariant.id } : s,
-      ),
-    };
-  }
-
-  const keepOld =
-    oldVariantId !== undefined &&
-    isVariantStillReferenced(updated, oldVariantId);
-  const alreadyHasNext = scene.variants.some((v) => v.id === nextVariant.id);
-  const nextVariants: VariantRef[] = [];
-  for (const v of scene.variants) {
-    if (v.id === oldVariantId) {
-      if (keepOld) {
-        nextVariants.push(v);
-        if (!alreadyHasNext) nextVariants.push(nextVariant);
-      } else if (!alreadyHasNext) {
-        nextVariants.push(nextVariant);
-      }
-    } else if (v.id === nextVariant.id) {
-      nextVariants.push(nextVariant);
-    } else {
-      nextVariants.push(v);
-    }
-  }
-  if (!alreadyHasNext && !nextVariants.some((v) => v.id === nextVariant.id)) {
-    nextVariants.push(nextVariant);
-  }
-  return BuiltScene.parse({ ...updated, variants: nextVariants });
-}
-
-/** Semantic signature of the document (ignores draft checksum placeholder differences). */
+/** Semantic signature of the document (compares contents, ignoring unknown/known checksum differences). */
 function semanticSignature(
   scene: BuiltScene,
   motion: MotionDocument | undefined,
@@ -392,11 +321,34 @@ function buildProblems(
   sizes: DocumentSizes,
   motionError: string | undefined,
 ): readonly DocumentProblem[] {
+  // `@slotbench/motion#problems` invokes `scenePictures` -> `drawScene` -> `BuiltScene.parse`,
+  // which requires a 64-hex string in `scene.animation.motion`. For an unsaved draft whose
+  // checksum is `"not-known"`, adapt transiently for schema validation without storing any
+  // synthetic checksum on the document or scene.
+  const isDraftUnknown =
+    checksum === UNKNOWN_CHECKSUM &&
+    scene.animation?.motion === UNKNOWN_CHECKSUM;
+  const validationToken = "0".repeat(64);
+  const sceneForProblems: BuiltScene =
+    isDraftUnknown && scene.animation !== undefined
+      ? {
+          ...scene,
+          animation: {
+            ...scene.animation,
+            motion: validationToken,
+          },
+        }
+      : scene;
   const checked: CheckedMotion | undefined =
     motion !== undefined && checksum !== undefined
-      ? { document: motion, checksum }
+      ? {
+          document: motion,
+          checksum: isDraftUnknown ? validationToken : checksum,
+        }
       : undefined;
-  const issues: DocumentProblem[] = [...motionProblems(scene, checked)];
+  const issues: DocumentProblem[] = [
+    ...motionProblems(sceneForProblems, checked),
+  ];
   if (motionError !== undefined) {
     issues.push({
       code: "unreadable-motion",
@@ -463,6 +415,47 @@ function createDocumentFromOpened(
   let redoStack: HistoryEntry[] = [];
   let activeGesture: string | undefined;
   const knownPictures = new Map<string, KnownPicture>();
+  const knownChecksums = new Map<string, string>();
+
+  const recordKnownChecksum = (
+    motion: MotionDocument | undefined,
+    checksum: string | undefined,
+  ) => {
+    if (motion !== undefined && checksum !== undefined) {
+      knownChecksums.set(JSON.stringify(motion), checksum);
+    }
+  };
+  recordKnownChecksum(initial.motion, initial.motionChecksum);
+
+  const checksumForMotion = (
+    motion: MotionDocument | undefined,
+  ): string | undefined => {
+    if (motion === undefined) return undefined;
+    return knownChecksums.get(JSON.stringify(motion)) ?? UNKNOWN_CHECKSUM;
+  };
+
+  /** Restores real known checksum when replaying a draft snapshot from undo/redo history. */
+  const hydrateSnapshotChecksum = (snap: Snapshot): Snapshot => {
+    if (snap.motion === undefined || snap.motionChecksum !== UNKNOWN_CHECKSUM) {
+      return snap;
+    }
+    const known = knownChecksums.get(JSON.stringify(snap.motion));
+    if (known === undefined) return snap;
+    return {
+      ...snap,
+      motionChecksum: known,
+      scene:
+        snap.scene.animation !== undefined
+          ? {
+              ...snap.scene,
+              animation: {
+                ...snap.scene.animation,
+                motion: known,
+              },
+            }
+          : snap.scene,
+    };
+  };
 
   const listeners = new Set<() => void>();
 
@@ -597,7 +590,9 @@ function createDocumentFromOpened(
           keepPictures,
         });
         if (!res.ok) {
-          if (res.revision !== undefined) diskRevision = res.revision;
+          if (res.why === "refused" && res.revision !== undefined) {
+            diskRevision = res.revision;
+          }
           saveFailure = { why: res.why, message: res.message };
           return false;
         }
@@ -619,6 +614,7 @@ function createDocumentFromOpened(
         targetMotion !== undefined
           ? await computeMotionChecksum(targetMotion)
           : undefined;
+      recordKnownChecksum(targetMotion, realChecksum);
 
       const res = await store.saveAnimations({
         revision: diskRevision,
@@ -628,13 +624,16 @@ function createDocumentFromOpened(
         keepPictures,
       });
       if (!res.ok) {
-        if (res.revision !== undefined) diskRevision = res.revision;
+        if (res.why === "refused" && res.revision !== undefined) {
+          diskRevision = res.revision;
+        }
         saveFailure = { why: res.why, message: res.message };
         return false;
       }
       diskRevision = res.revision;
       diskScene = cloneScene(res.scene);
       diskMotion = cloneMotion(res.motion);
+      recordKnownChecksum(res.motion, res.motionChecksum);
       diskMotionError = undefined;
       saveFailure = undefined;
 
@@ -752,7 +751,9 @@ function createDocumentFromOpened(
 
     const synced = syncSceneWithMotion(current.scene, outcome.motion, {
       syncFitted: modifiesRigs,
-      checksum: DRAFT_CHECKSUM,
+      ...(outcome.motion !== undefined
+        ? { checksum: checksumForMotion(outcome.motion) ?? UNKNOWN_CHECKSUM }
+        : {}),
     });
     const nextSnapshot: Snapshot = {
       scene: synced.scene,
@@ -799,7 +800,7 @@ function createDocumentFromOpened(
     activeGesture = undefined;
     undoStack = undoStack.slice(0, -1);
     redoStack = [...redoStack, entry];
-    current = cloneSnapshot(entry.before);
+    current = hydrateSnapshotChecksum(cloneSnapshot(entry.before));
     if (saveFailure?.why !== "changed-on-disk") {
       saveFailure = undefined;
     }
@@ -814,7 +815,7 @@ function createDocumentFromOpened(
     activeGesture = undefined;
     redoStack = redoStack.slice(0, -1);
     undoStack = [...undoStack, entry];
-    current = cloneSnapshot(entry.after);
+    current = hydrateSnapshotChecksum(cloneSnapshot(entry.after));
     if (saveFailure?.why !== "changed-on-disk") {
       saveFailure = undefined;
     }
@@ -853,7 +854,9 @@ function createDocumentFromOpened(
           keepPictures: collectKeepPictures(),
         });
         if (!result.ok) {
-          if (result.revision !== undefined) diskRevision = result.revision;
+          if (result.why === "refused" && result.revision !== undefined) {
+            diskRevision = result.revision;
+          }
           saveFailure = { why: result.why, message: result.message };
           return result;
         }
@@ -861,6 +864,7 @@ function createDocumentFromOpened(
         diskRevision = result.revision;
         diskScene = cloneScene(result.scene);
         diskMotion = cloneMotion(result.motion);
+        recordKnownChecksum(result.motion, result.motionChecksum);
         diskMotionError = undefined;
         saveFailure = undefined;
 
@@ -878,19 +882,15 @@ function createDocumentFromOpened(
             ...addedIds,
           ]),
         ];
-        const liveMatchesDiskMotion =
-          JSON.stringify(liveMotion) === JSON.stringify(diskMotion ?? null);
-        const liveChecksum = liveMatchesDiskMotion
-          ? result.motionChecksum
-          : DRAFT_CHECKSUM;
-        const nextScene = BuiltScene.parse({
+        const liveChecksum = checksumForMotion(liveMotion) ?? UNKNOWN_CHECKSUM;
+        const nextScene: BuiltScene = {
           ...current.scene,
           animation: {
-            motion: liveChecksum ?? DRAFT_CHECKSUM,
+            motion: liveChecksum,
             pictures: mergedPictures,
             fitted: [...(current.scene.animation?.fitted ?? [])],
           },
-        });
+        };
         const nextSnapshot: Snapshot = {
           scene: nextScene,
           motion: cloneMotion(liveMotion),
@@ -983,7 +983,9 @@ function createDocumentFromOpened(
           ],
         });
         if (!result.ok) {
-          if (result.revision !== undefined) diskRevision = result.revision;
+          if (result.why === "refused" && result.revision !== undefined) {
+            diskRevision = result.revision;
+          }
           saveFailure = { why: result.why, message: result.message };
           return result;
         }
@@ -999,7 +1001,7 @@ function createDocumentFromOpened(
 
         // Rebase ONLY this target's picture swap onto LIVE `current` (preserving concurrent edits!).
         const beforeApply = current;
-        let rebasedScene = applyTargetPictureToScene(
+        let rebasedScene = replaceTargetVariant(
           current.scene,
           request.target,
           result.variant,
@@ -1056,6 +1058,7 @@ function createDocumentFromOpened(
         diskMotion = cloneMotion(reopened.motion);
         diskRevision = reopened.revision;
         diskMotionError = reopened.motionError;
+        recordKnownChecksum(reopened.motion, reopened.motionChecksum);
         saveFailure = undefined;
         undoStack = [];
         redoStack = [];
