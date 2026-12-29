@@ -2190,4 +2190,378 @@ test.describe("Studio Slice 12 review findings", () => {
     await page.clock.fastForward(16);
     expect(await sampleJarCell()).toBe(noSeqPortrait576);
   });
+
+  test("Review-5 Blocker 1a: two crowns stopping at 1100 ms where one is at rest and one eases returns jar immediately at 0, 60, 119, 120 ms without an empty cell", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.clock.install();
+    await mountSampleStore(page, (m) => ({
+      ...m,
+      clips: [
+        ...m.clips,
+        {
+          kind: "sequence",
+          id: "two-crowns",
+          name: "two crowns",
+          length: 2600,
+          blocks: [
+            {
+              id: "b-rest",
+              clipId: "crown-win",
+              start: 0,
+              length: 1200,
+              place: { kind: "reel", column: 1, row: 0 },
+            },
+            {
+              id: "b-ease",
+              clipId: "crown-win",
+              start: 600,
+              length: 1000,
+              place: { kind: "reel", column: 0, row: 0 },
+            },
+          ],
+          markers: [],
+        },
+      ],
+    }));
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+    await page.clock.pauseAt(Date.now() + 1000);
+    await page.clock.runFor(64);
+
+    const sampleCell = (ariaLabelPart: string) =>
+      page.evaluate((labelPart) => {
+        const canvas = document.querySelector<HTMLCanvasElement>(
+          ".stage-canvas canvas",
+        );
+        const targetBtn = document.querySelector<HTMLElement>(
+          `button[aria-label*="${labelPart}"]`,
+        );
+        if (!canvas || !targetBtn) return null;
+        const cr = canvas.getBoundingClientRect();
+        const er = targetBtn.getBoundingClientRect();
+        const sx = Math.max(
+          0,
+          Math.floor(((er.left - cr.left) / cr.width) * canvas.width),
+        );
+        const sy = Math.max(
+          0,
+          Math.floor(((er.top - cr.top) / cr.height) * canvas.height),
+        );
+        const sw = Math.max(
+          1,
+          Math.floor((er.width / cr.width) * canvas.width),
+        );
+        const sh = Math.max(
+          1,
+          Math.floor((er.height / cr.height) * canvas.height),
+        );
+        const tmp = document.createElement("canvas");
+        tmp.width = sw;
+        tmp.height = sh;
+        const ctx2 = tmp.getContext("2d");
+        ctx2?.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+        return tmp.toDataURL();
+      }, ariaLabelPart);
+
+    // Record the idle-only picture of reel 2 row 1 (jar) at 1100, 1160, 1219, 1220 ms
+    // and reel 1 row 1 (acorn) at 1220 ms
+    const idleJar: Record<number, string | null> = {};
+    for (const t of [1100, 1160, 1219, 1220]) {
+      await page.evaluate((ms) => window.__animatica?.seek(ms), t);
+      idleJar[t] = await sampleCell("reel 2 row 1");
+    }
+    const idleAcorn1220 = await sampleCell("reel 1 row 1");
+
+    const advanceTo1100AndStop = async (mode: "back" | "escape") => {
+      await page.evaluate(() => window.__animatica?.seek(0));
+      if (
+        (await page
+          .locator(".crow .clip", { hasText: "two crowns" })
+          .count()) === 0
+      ) {
+        await page
+          .locator(".rail-row", { hasText: "The scene" })
+          .first()
+          .click();
+      }
+      await page.locator(".crow .clip", { hasText: "two crowns" }).click();
+      await expect(page.locator(".seq-strip")).toBeVisible();
+      await page.evaluate(() => window.__animatica?.seek(1000));
+      await page.clock.fastForward(100);
+      if (mode === "escape") {
+        await page.keyboard.press("Escape");
+      } else {
+        await page.getByRole("button", { name: "Back", exact: true }).click();
+      }
+      await expect(page.locator(".seq-strip")).toBeHidden();
+    };
+
+    const expectCellMatches = async (
+      actual: string | null,
+      expected: string | null,
+      label: string,
+    ) => {
+      expect(actual, `${label}: actual`).not.toBeNull();
+      expect(expected, `${label}: expected`).not.toBeNull();
+      const diff = await page.evaluate(
+        async ({ a, b }) => {
+          const load = (src: string) =>
+            new Promise<HTMLImageElement>((res) => {
+              const img = new Image();
+              img.onload = () => {
+                res(img);
+              };
+              img.src = src;
+            });
+          const [ia, ib] = await Promise.all([load(a), load(b)]);
+          const read = (img: HTMLImageElement) => {
+            const c = document.createElement("canvas");
+            c.width = img.width;
+            c.height = img.height;
+            const ctx2 = c.getContext("2d");
+            ctx2?.drawImage(img, 0, 0);
+            return ctx2?.getImageData(0, 0, img.width, img.height).data;
+          };
+          const da = read(ia);
+          const db = read(ib);
+          if (!da || !db || da.length !== db.length) {
+            return { diffOver2: -1, maxDiff: 255 };
+          }
+          let diffOver2 = 0;
+          let maxDiff = 0;
+          for (let i = 0; i < da.length; i += 4) {
+            const d = Math.max(
+              Math.abs((da[i] ?? 0) - (db[i] ?? 0)),
+              Math.abs((da[i + 1] ?? 0) - (db[i + 1] ?? 0)),
+              Math.abs((da[i + 2] ?? 0) - (db[i + 2] ?? 0)),
+            );
+            if (d > maxDiff) maxDiff = d;
+            if (d > 2) diffOver2 += 1;
+          }
+          return { diffOver2, maxDiff };
+        },
+        { a: actual ?? "", b: expected ?? "" },
+      );
+      expect(
+        diff.diffOver2,
+        `${label} (maxDiff=${diff.maxDiff.toString()})`,
+      ).toBe(0);
+    };
+
+    for (const mode of ["back", "escape"] as const) {
+      await advanceTo1100AndStop(mode);
+      // 0 ms after stop: jar at reel 2 row 1 must ALREADY match idle (never empty!)
+      await expectCellMatches(
+        await sampleCell("reel 2 row 1"),
+        idleJar[1100] ?? null,
+        `${mode} at 0 ms: jar must match idle immediately`,
+      );
+
+      await page.clock.fastForward(60);
+      await expectCellMatches(
+        await sampleCell("reel 2 row 1"),
+        idleJar[1160] ?? null,
+        `${mode} at 60 ms: jar must match idle`,
+      );
+
+      await page.clock.fastForward(59);
+      await expectCellMatches(
+        await sampleCell("reel 2 row 1"),
+        idleJar[1219] ?? null,
+        `${mode} at 119 ms: jar must match idle`,
+      );
+
+      // Fresh run hitting exact 120 ms (1100 -> 1160 -> 1220) by natural forward rAF
+      await advanceTo1100AndStop(mode);
+      await page.clock.fastForward(60);
+      await page.clock.fastForward(60);
+      await expectCellMatches(
+        await sampleCell("reel 2 row 1"),
+        idleJar[1220] ?? null,
+        `${mode} at 120 ms: jar must match idle`,
+      );
+      await expectCellMatches(
+        await sampleCell("reel 1 row 1"),
+        idleAcorn1220,
+        `${mode} at 120 ms: acorn must match idle`,
+      );
+    }
+  });
+
+  test("Review-5 Blocker 1b: three staggered symbol blocks stopped at six moments across all exit paths always draw exactly 1 symbol in every one of the 15 cells at 0, 60, and 119 ms", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.clock.install();
+    await mountSampleStore(page, (m) => ({
+      ...m,
+      clips: [
+        ...m.clips,
+        {
+          kind: "sequence",
+          id: "three-staggered",
+          name: "three staggered",
+          length: 2600,
+          blocks: [
+            {
+              id: "b-1",
+              clipId: "crown-win",
+              start: 0,
+              length: 1200,
+              place: { kind: "reel", column: 1, row: 0 },
+            },
+            {
+              id: "b-2",
+              clipId: "crown-win",
+              start: 600,
+              length: 1000,
+              place: { kind: "reel", column: 0, row: 0 },
+            },
+            {
+              id: "b-3",
+              clipId: "crown-win",
+              start: 900,
+              length: 1100,
+              place: { kind: "reel", column: 2, row: 1 },
+            },
+          ],
+          markers: [],
+        },
+        {
+          kind: "sequence",
+          id: "second-seq",
+          name: "second seq",
+          length: 1800,
+          blocks: [
+            {
+              id: "b-s2-a",
+              clipId: "crown-win",
+              start: 0,
+              length: 1200,
+              place: { kind: "reel", column: 0, row: 0 },
+            },
+            {
+              id: "b-s2-b",
+              clipId: "crown-win",
+              start: 50,
+              length: 1200,
+              place: { kind: "reel", column: 2, row: 1 },
+            },
+          ],
+          markers: [],
+        },
+      ],
+    }));
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+    await page.clock.pauseAt(Date.now() + 1000);
+    await page.clock.runFor(64);
+
+    const assertEveryCellHasOneSymbol = async (label: string) => {
+      const counts = await page.evaluate(
+        () => window.__animatica?.getLiveStats()?.reelCellDrawnCount ?? {},
+      );
+      const entries = Object.entries(counts);
+      expect(entries.length, `${label}: expected 15 reel cells`).toBe(15);
+      const bad = entries.filter(([, count]) => count !== 1);
+      expect(bad, `${label}: every cell must draw exactly 1 symbol`).toEqual(
+        [],
+      );
+    };
+
+    const cases: readonly {
+      readonly stopMs: number;
+      readonly exit:
+        "back" | "escape" | "other-clip" | "second-seq" | "portrait" | "seek";
+    }[] = [
+      { stopMs: 200, exit: "back" },
+      { stopMs: 500, exit: "escape" },
+      { stopMs: 800, exit: "other-clip" },
+      { stopMs: 1100, exit: "back" },
+      { stopMs: 1400, exit: "second-seq" },
+      { stopMs: 1750, exit: "portrait" },
+    ];
+
+    for (const c of cases) {
+      // Ensure Landscape before starting
+      const landRadio = page.getByRole("radio", { name: "Landscape" });
+      if ((await landRadio.getAttribute("aria-checked")) !== "true") {
+        await landRadio.click();
+      }
+      await page.evaluate(() => window.__animatica?.seek(0));
+      if (
+        (await page
+          .locator(".crow .clip", { hasText: "three staggered" })
+          .count()) === 0
+      ) {
+        await page
+          .locator(".rail-row", { hasText: "The scene" })
+          .first()
+          .click();
+      }
+      await page.locator(".crow .clip", { hasText: "three staggered" }).click();
+      await expect(page.locator(".seq-strip")).toBeVisible();
+
+      if (c.stopMs > 100) {
+        await page.evaluate(
+          (ms) => window.__animatica?.seek(ms),
+          c.stopMs - 100,
+        );
+      }
+      await page.clock.fastForward(Math.min(100, c.stopMs));
+
+      if (c.exit === "back") {
+        await page.getByRole("button", { name: "Back", exact: true }).click();
+      } else if (c.exit === "escape") {
+        await page.keyboard.press("Escape");
+      } else if (c.exit === "other-clip") {
+        await page
+          .locator(".rail-row", { hasText: "Pip the fox" })
+          .first()
+          .click();
+        await page.locator(".crow .clip", { hasText: "cheer" }).first().click();
+      } else if (c.exit === "second-seq") {
+        await page
+          .locator(".rail-row", { hasText: "The scene" })
+          .first()
+          .click();
+        await page.locator(".crow .clip", { hasText: "second seq" }).click();
+      } else if (c.exit === "portrait") {
+        await page.getByRole("button", { name: "Back", exact: true }).click();
+        await page.getByRole("radio", { name: "Portrait" }).click();
+      }
+
+      await assertEveryCellHasOneSymbol(
+        `${c.exit}@${c.stopMs.toString()} +0ms`,
+      );
+      await page.clock.fastForward(60);
+      await assertEveryCellHasOneSymbol(
+        `${c.exit}@${c.stopMs.toString()} +60ms`,
+      );
+      if (c.stopMs === 200) {
+        await page.evaluate(() => window.__animatica?.seek(260));
+        await assertEveryCellHasOneSymbol("seek@200 +60ms");
+      }
+      await page.clock.fastForward(59);
+      await assertEveryCellHasOneSymbol(
+        `${c.exit}@${c.stopMs.toString()} +119ms`,
+      );
+    }
+
+    // Also verify Undo while playing mid-sequence settles all 15 cells cleanly to 1 symbol
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await page.evaluate(() => window.__animatica?.seek(0));
+    await page.locator(".rail-row", { hasText: "The scene" }).first().click();
+    await page.locator(".crow .clip", { hasText: "three staggered" }).click();
+    await page.locator('.seq-strip .blk[data-block-id="b-1"]').click();
+    await page.keyboard.press("ArrowRight");
+    await page.evaluate(() => window.__animatica?.seek(1000));
+    await page.clock.fastForward(100);
+    await page.keyboard.press("Control+z");
+    await assertEveryCellHasOneSymbol("undo@1100 +0ms");
+    await page.clock.fastForward(60);
+    await assertEveryCellHasOneSymbol("undo@1100 +60ms");
+  });
 });

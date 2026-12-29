@@ -96,6 +96,7 @@ export interface LivePictureStats {
   readonly elementMeshX: Readonly<
     Record<string, { readonly atRest: boolean; readonly x: number | null }>
   >;
+  readonly reelCellDrawnCount: Readonly<Record<string, number>>;
 }
 
 let activeLivePictureInstances = 0;
@@ -359,7 +360,7 @@ export async function createLivePicture(
     readonly target: RigTarget;
     readonly position?: ReelPosition;
   }[] = [];
-  const easingOccupiedCells = new Map<string, number>();
+  const easingOccupiedCells = new Set<string>();
   let forgottenAt: number | undefined;
   let currentElementSlots = new Map<string, ElementSlot>();
   let currentFronts: readonly Container[] = [];
@@ -1208,18 +1209,50 @@ export async function createLivePicture(
     return occupied;
   }
 
+  function countVisibleRigsAtCell(key: string): number {
+    const slot = currentReelCellSlots.get(key);
+    if (!slot) return 0;
+    let count = 0;
+    for (const child of slot.parent.children) {
+      if (
+        child !== slot.rest &&
+        !child.destroyed &&
+        child.visible &&
+        child.renderable
+      ) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
   function occupiedSymbolCellsAt(timeMs: number): ReadonlySet<string> {
     const occupied = sequenceOccupiedCellsAt(activeSoloClip, timeMs);
-    for (const [key, until] of easingOccupiedCells) {
-      if (timeMs < until) {
-        occupied.add(key);
-      }
+    for (const key of easingOccupiedCells) {
+      occupied.add(key);
     }
     return occupied;
   }
 
   function syncIdlesAt(timeMs: number) {
     if (!player) return;
+    if (easingOccupiedCells.size > 0) {
+      const activeSeqCells = sequenceOccupiedCellsAt(activeSoloClip, timeMs);
+      for (const key of activeSeqCells) {
+        if (!easingOccupiedCells.has(key)) continue;
+        easingOccupiedCells.delete(key);
+        for (const item of openEaseTargets) {
+          if (
+            item.target.kind === "symbol" &&
+            item.position !== undefined &&
+            `${item.position.column.toString()},${item.position.row.toString()}` ===
+              key
+          ) {
+            player.cut(item.target, timeMs, item.position, false);
+          }
+        }
+      }
+    }
     const occupiedCells = occupiedSymbolCellsAt(timeMs);
     if (occupiedCells.size > 0) {
       for (const cell of drawnCells) {
@@ -1522,7 +1555,7 @@ export async function createLivePicture(
     for (const key of outgoingCells) {
       if (nextCells?.has(key)) continue;
       heldCells.push(key);
-      easingOccupiedCells.set(key, Infinity);
+      easingOccupiedCells.add(key);
     }
     if (nextCells && nextCells.size > 0 && prev.clip.kind === "sequence") {
       for (const item of clipEaseTargets(prev.clip)) {
@@ -1540,26 +1573,21 @@ export async function createLivePicture(
     if (syncIdles) {
       syncIdlesAt(at);
     }
-    let maxUntil: number | undefined;
     for (const id of prev.activeIds) {
-      const until = player.stop(id, at, false);
-      recordEase(until, prev.clip);
-      if (until !== undefined && (maxUntil === undefined || until > maxUntil)) {
-        maxUntil = until;
-      }
+      recordEase(player.stop(id, at, false), prev.clip);
     }
     if (heldCells.length > 0) {
-      if (maxUntil !== undefined && maxUntil > at) {
-        for (const key of heldCells) {
-          easingOccupiedCells.set(key, maxUntil);
-        }
-      } else {
-        for (const key of heldCells) {
+      // Ask the player itself which outgoing cells are really still drawn after the stop.
+      player.draw(at);
+      let released = false;
+      for (const key of heldCells) {
+        if (countVisibleRigsAtCell(key) === 0) {
           easingOccupiedCells.delete(key);
+          released = true;
         }
-        if (syncIdles) {
-          syncIdlesAt(at);
-        }
+      }
+      if (released && syncIdles) {
+        syncIdlesAt(at);
       }
     }
   }
@@ -1692,7 +1720,7 @@ export async function createLivePicture(
         startAt,
         shouldEase,
         nextCells,
-        prevSolo.targetKey !== tKey,
+        prevSolo.targetKey !== tKey || prevSolo.clip.kind === "sequence",
       );
     }
     forgetAt(startAt);
@@ -1794,6 +1822,19 @@ export async function createLivePicture(
     if (player) {
       syncIdlesAt(clockMs);
       player.draw(clockMs);
+      if (easingOccupiedCells.size > 0) {
+        let released = false;
+        for (const key of [...easingOccupiedCells]) {
+          if (countVisibleRigsAtCell(key) === 0) {
+            easingOccupiedCells.delete(key);
+            released = true;
+          }
+        }
+        if (released) {
+          syncIdlesAt(clockMs);
+          player.draw(clockMs);
+        }
+      }
       const occupiedCells = occupiedSymbolCellsAt(clockMs);
       for (const key of occupiedCells) {
         const slot = currentReelCellSlots.get(key);
@@ -2116,7 +2157,8 @@ export async function createLivePicture(
       if (isSequence && activeSoloClip) {
         activeSoloClip.startAt = 0;
       }
-      const hadOpenEase = openEaseUntil !== undefined;
+      const hadOpenEase =
+        openEaseUntil !== undefined || easingOccupiedCells.size > 0;
       const needsSettle =
         isSequence ||
         hadOpenEase ||
@@ -2193,6 +2235,14 @@ export async function createLivePicture(
       for (const front of currentFronts) {
         if (!front.destroyed) frontChildren += front.children.length;
       }
+      const reelCellDrawnCount: Record<string, number> = {};
+      for (const [key, slot] of currentReelCellSlots) {
+        const restDrawn =
+          !slot.rest.destroyed && slot.rest.visible && slot.rest.renderable
+            ? 1
+            : 0;
+        reelCellDrawnCount[key] = restDrawn + countVisibleRigsAtCell(key);
+      }
       return {
         drawCount,
         clockMs,
@@ -2203,6 +2253,7 @@ export async function createLivePicture(
         drawDurationsMs: [...drawDurationsMs],
         frontChildren,
         elementMeshX,
+        reelCellDrawnCount,
       };
     },
 
