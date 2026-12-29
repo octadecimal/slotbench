@@ -383,4 +383,14 @@ describe("settled.winMultiple", () => {
       denominator: "1",
     });
   });
+
+  it("writes settled.win and settled.winMultiple together so subscribers see both updated", () => {
+    const stage = play(frontend, options);
+    const seen: unknown[] = [];
+    stage.graph.model.reader.subscribe(["settled.win"], () => {
+      seen.push([stage.read("settled.win"), stage.read("settled.winMultiple")]);
+    });
+    stage.engine.present(answer(rounds.win));
+    expect(seen).toEqual([["600", { numerator: "3", denominator: "1" }]]);
+  });
 });

@@ -12,7 +12,11 @@ const withServer = [
   "**/round-symbols.test.ts",
 ];
 // Each of these starts a page and a server of its own, on free ports.
-const withOwnPage = ["**/folder-play.test.ts", "**/win-boxes.test.ts"];
+const withOwnPage = [
+  "**/folder-play.test.ts",
+  "**/win-sizes.test.ts",
+  "**/win-boxes.test.ts",
+];
 const url = `http://127.0.0.1:${port}`;
 
 export default defineConfig({

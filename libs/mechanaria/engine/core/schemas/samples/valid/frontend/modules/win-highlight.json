@@ -2,7 +2,7 @@
   "name": "mechanaria-win-highlight-frontend",
   "version": "0.1.0",
   "title": "Win highlight",
-  "about": "Marks the cells of a win for a time and holds them in view.",
+  "about": "Marks the cells of a win for a time and holds them in view. Reads lifecycle, settled.winMultiple, round.events, and round.cursor.",
   "settings": {
     "time": {
       "type": "number",
@@ -33,6 +33,7 @@
     "strength": {
       "type": "number",
       "title": "Movement strength",
+      "about": "Scales box movement. At 0, boxes appear and leave without fading, while the dark sheet keeps its full darkness and still fades in and out.",
       "default": 1,
       "min": 0,
       "max": 1

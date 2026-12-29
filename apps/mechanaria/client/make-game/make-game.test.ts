@@ -757,6 +757,15 @@ it("regenerates Sample Six from its carved frame, including both looks", async (
         },
         {
           block: "call",
+          trigger: "fade",
+          with: {
+            element: { value: { element: "piece-gardener" } },
+            to: { value: 0 },
+            ms: { value: 150 },
+          },
+        },
+        {
+          block: "call",
           trigger: "hide",
           with: { element: { value: { element: "piece-gardener" } } },
         },
@@ -771,7 +780,7 @@ it("regenerates Sample Six from its carved frame, including both looks", async (
           trigger: "fade",
           with: {
             element: { value: { element: "piece-gardener" } },
-            to: { value: 1 },
+            to: { value: 0 },
           },
         },
         {
@@ -782,10 +791,21 @@ it("regenerates Sample Six from its carved frame, including both looks", async (
         {
           block: "call",
           trigger: "fade",
+          wait: false,
+          with: {
+            element: { value: { element: "piece-gardener" } },
+            to: { value: 1 },
+            ms: { value: 100 },
+          },
+        },
+        {
+          block: "call",
+          trigger: "fade",
+          wait: false,
           with: {
             element: { value: { element: "win-pose" } },
             to: { value: 0 },
-            ms: { value: 150 },
+            ms: { value: 300 },
           },
         },
       ],

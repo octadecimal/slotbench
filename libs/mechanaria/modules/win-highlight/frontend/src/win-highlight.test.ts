@@ -25,7 +25,7 @@ function open({
   kind = "plain",
   color = "#ffe9b0",
   references = { cells, sound: chime },
-  withEngineFields = false,
+  withEngineFields = true,
 }: {
   time?: number;
   maxTime?: number;
@@ -155,7 +155,7 @@ describe("a mark", () => {
     expect(clock.waiting()).toBe(0);
   });
 
-  it("moves the outline to the upright cells before another frame or sound", () => {
+  it("moves the outline to the portrait cells before another frame or sound", () => {
     const { mark, marked, turn, clock, started, shapes } = open();
     void mark([1, 1]);
     clock.advance(16);
@@ -221,6 +221,7 @@ describe("a mark", () => {
     expect(clock.waiting()).toBe(0);
     expect(started()).toEqual([]);
     await running.call("hold");
+    clock.advance(160);
     expect(marked()).toEqual([]);
     void mark([1, 1]);
     clock.advance(48);
@@ -292,6 +293,7 @@ describe("hold and replay", () => {
     ]);
 
     await running.call("hold");
+    clock.advance(160);
     expect(marked()).toEqual([
       [0, 0],
       [1, 0],
@@ -318,6 +320,7 @@ describe("hold and replay", () => {
     clock.advance(112);
     await settle();
     await running.call("hold");
+    clock.advance(160);
     expect(marked()).toEqual([[0, 0]]);
 
     running.snap();
@@ -400,7 +403,7 @@ describe("win sizes, dark sheet, and soft leaving", () => {
     clock.advance(200);
     await settle();
     void mark([0, 1]);
-    clock.advance(100);
+    clock.advance(160);
     const opacities = outlines().map((s) => s.opacity ?? 0);
     // [0, 0] and [1, 0] are dimmer, [0, 1] is brighter (1).
     expect(opacities).toEqual([0.55, 0.55, 1]);
@@ -473,6 +476,92 @@ describe("win sizes, dark sheet, and soft leaving", () => {
     void mark([1, 0]);
     clock.advance(16);
     expect(outlines()[0]?.opacity).toBeLessThan(1);
+  });
+
+  it("throws when created without the required engine fields", () => {
+    expect(() => open({ withEngineFields: false })).toThrow();
+  });
+
+  it("does not remember a soft-cleared win into the next round", async () => {
+    const { model, mark, marked, sheet, running, clock } = open({
+      time: 600,
+    });
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    void mark([0, 0]);
+    clock.advance(600);
+    await settle();
+    await running.call("hold");
+    await running.call("clear", { soft: true });
+    // Soft leave is still running at 100 ms when the next round starts and remembers state.
+    clock.advance(100);
+    const restore = running.replay!.remember();
+    restore();
+    expect(marked()).toEqual([]);
+    expect(sheet()).toBeUndefined();
+  });
+
+  it("keeps shared cells lit and eases brightness transitions instead of snapping", async () => {
+    const { mark, outlines, clock, running } = open({ time: 600 });
+    const box = (reel: number, row: number) =>
+      outlines().find(
+        (s) =>
+          s.shape === "rectangle" &&
+          Math.abs(s.x - (reel * 100 - 245)) < 1 &&
+          Math.abs(s.y - (row * 100 - 145)) < 1,
+      );
+
+    void mark([0, 0], [1, 0]);
+    clock.advance(300);
+    expect(box(0, 0)?.opacity).toBe(1);
+    expect(box(1, 0)?.opacity).toBe(1);
+
+    // Overtake with a second line sharing [1, 0]: [1, 0] must not drop to 0, and [0, 0] eases down.
+    void mark([1, 0], [1, 1]);
+    expect(box(1, 0)?.opacity).toBeGreaterThanOrEqual(0.55);
+    clock.advance(16);
+    expect(box(1, 0)?.opacity).toBeGreaterThanOrEqual(0.55);
+    expect(box(0, 0)?.opacity).toBeLessThan(1);
+    expect(box(0, 0)?.opacity).toBeGreaterThan(0.55);
+
+    clock.advance(200);
+    expect(box(0, 0)?.opacity).toBeCloseTo(0.55, 5);
+    expect(box(1, 0)?.opacity).toBe(1);
+
+    // Finish second mark, then hold: dimmer cells ease up to 1 over 160 ms.
+    clock.advance(400);
+    await settle();
+    expect(box(0, 0)?.opacity).toBeCloseTo(0.55, 5);
+    await running.call("hold");
+    clock.advance(16);
+    expect(box(0, 0)?.opacity).toBeGreaterThan(0.55);
+    expect(box(0, 0)?.opacity).toBeLessThan(1);
+    clock.advance(160);
+    expect(box(0, 0)?.opacity).toBe(1);
+  });
+
+  it("cuts the outer ring and keeps the middle island dark for the 8 outer cells of 3x3", async () => {
+    const { model, mark, sheet, clock } = open({ time: 600 });
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    void mark([0, 0], [1, 0], [2, 0], [0, 1], [2, 1], [0, 2], [1, 2], [2, 2]);
+    clock.advance(600);
+    await settle();
+    const sheetShape = sheet();
+    const openings =
+      sheetShape?.shape === "rectangle" ? (sheetShape.openings ?? []) : [];
+    expect(openings).toHaveLength(2);
+    const areas = openings.map((o) => {
+      if (o.shape !== "polygon") return 0;
+      let sum = 0;
+      for (let i = 0; i < o.points.length; i++) {
+        const a = o.points[i]!;
+        const b = o.points[(i + 1) % o.points.length]!;
+        sum += a.x * b.y - b.x * a.y;
+      }
+      return sum / 2;
+    });
+    // One positive-area outer opening (~80,000) and one negative-area inner island (~-10,000).
+    expect(areas.some((a: number) => a > 70000)).toBe(true);
+    expect(areas.some((a: number) => a < -9000)).toBe(true);
   });
 });
 
@@ -563,14 +652,16 @@ describe("gilded and corners boxes", () => {
     // At t=600, sheen is active (phase 600 < 620).
     expect(
       shapes().some(
-        (s) => s.shape === "rectangle" && s.blend === "add" && s.clip !== undefined,
+        (s) =>
+          s.shape === "rectangle" && s.blend === "add" && s.clip !== undefined,
       ),
     ).toBe(true);
     // At t=800, sheen is off until 1500.
     clock.advance(200);
     expect(
       shapes().some(
-        (s) => s.shape === "rectangle" && s.blend === "add" && s.clip !== undefined,
+        (s) =>
+          s.shape === "rectangle" && s.blend === "add" && s.clip !== undefined,
       ),
     ).toBe(false);
   });
@@ -614,5 +705,89 @@ describe("gilded and corners boxes", () => {
     }
     moving.clock.advance(366);
     expect(moving.shapes()).toEqual([]);
+  });
+
+  it("does not bring back a leaving big win when the next spin starts 200 ms later and jumps", async () => {
+    const { clock, model, stage, mark, running, shapes } = open({
+      kind: "gilded",
+      time: 600,
+      references: { cells, glow: glowRef, sound: chime },
+      withEngineFields: true,
+    });
+    const reelsElement = stage.system.element(glowRef);
+    const glowShapes = () => {
+      const [first] = stage.attached(reelsElement);
+      return first && "shapes" in first ? first.shapes : [];
+    };
+
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    void mark([0, 1], [1, 1], [2, 1], [3, 1], [4, 1]);
+    clock.advance(600);
+    await settle();
+    await running.call("hold");
+    await running.call("clear", { soft: true });
+
+    // 200 ms into the 700 ms leave: still fading out, then next spin clears and snaps/jumps.
+    clock.advance(200);
+    expect(shapes().length).toBeGreaterThan(0);
+    expect(glowShapes().length).toBeGreaterThan(0);
+
+    if (!running.replay) throw new Error("Expected replay.");
+    const restore = running.replay.remember();
+    await running.call("clear");
+    expect(shapes()).toEqual([]);
+    expect(glowShapes()).toEqual([]);
+
+    // Jumping back to an empty step leaves no old boxes or glow.
+    restore();
+    running.snap();
+    expect(shapes()).toEqual([]);
+    expect(glowShapes()).toEqual([]);
+  });
+
+  it("eases an existing cell back to full brightness over 160 ms even when three lines share 1,200 ms", async () => {
+    const { clock, model, mark, shapes } = open({
+      kind: "gilded",
+      time: 600,
+      maxTime: 1200,
+      withEngineFields: true,
+    });
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    model.write("round.events", [
+      {
+        payload: {
+          kind: "win-rules-evaluated",
+          candidates: [
+            { disposition: "accepted" },
+            { disposition: "accepted" },
+            { disposition: "accepted" },
+          ],
+        },
+      },
+    ]);
+    const stampOpacity = () => {
+      const first = shapes().find((s) => s.shape === "stamp");
+      return first && first.shape === "stamp" ? (first.opacity ?? 1) : 0;
+    };
+
+    // Line 1 (duration 1200 / 3 = 400 ms): [0, 1] starts arriving.
+    void mark([0, 1]);
+    clock.advance(400);
+    await settle();
+
+    // Line 2 (duration 400 ms): [1, 1] only; by 800 ms [0, 1] is settled as a stamp at dim opacity 0.55.
+    void mark([1, 1]);
+    clock.advance(400);
+    await settle();
+    expect(stampOpacity()).toBeCloseTo(0.55, 2);
+
+    // Line 3 (duration 400 ms -> fadeShare * 400 = 60 ms): [0, 1] returns to 1.
+    // Because it already has a box, it must still take 160 ms (not 60 ms), so at 60 ms it is < 0.9.
+    void mark([0, 1]);
+    clock.advance(60);
+    expect(stampOpacity()).toBeGreaterThan(0.55);
+    expect(stampOpacity()).toBeLessThan(0.9);
+    clock.advance(100);
+    expect(stampOpacity()).toBeCloseTo(1, 2);
   });
 });

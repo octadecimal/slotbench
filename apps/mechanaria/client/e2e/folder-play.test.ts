@@ -439,7 +439,20 @@ for (const start of [
             .toBuffer({ resolveWithObject: true });
           let pixels = 0;
           for (let i = 0; i < data.length; i += channels) {
-            if (data[i] === 46 && data[i + 1] === 64 && data[i + 2] === 94)
+            const r = data[i]!;
+            const g = data[i + 1]!;
+            const b = data[i + 2]!;
+            // Second background is (46, 64, 94), or darkened by the win sheet (up to 46%).
+            if (
+              r >= 22 &&
+              r <= 48 &&
+              g >= 32 &&
+              g <= 66 &&
+              b >= 48 &&
+              b <= 96 &&
+              b - g >= 12 &&
+              g - r >= 8
+            )
               pixels++;
           }
           return pixels > 1_000;
@@ -506,7 +519,7 @@ for (const start of [
           expect(lineAt).toBeGreaterThanOrEqual(2400);
           expect(lineAt).toBeLessThanOrEqual(2550);
           expect(await soundCount("620 ms")).toBe(0);
-          await page.clock.runFor(200);
+          await page.clock.runFor(350);
           expect(await figure(await picture())).toEqual(restingFigure);
           expect(server.closed().map(({ as, total }) => [as, total])).toEqual([
             ["settled", "0"],
@@ -1125,13 +1138,22 @@ test("Sample Six and Pocket Lines keep all winning gold boxes through count, tur
         const x0 = Math.round(open.x + reel * cellW);
         const y0 = Math.round(open.y + row * cellH);
         let hasBox = false;
-        for (let dy = 0; dy < Math.round(cellH) && !hasBox; dy++) {
-          for (let dx = 0; dx < Math.round(cellW * 0.2) && !hasBox; dx++) {
+        for (
+          let dy = Math.round(cellH * 0.15);
+          dy < Math.round(cellH * 0.85) && !hasBox;
+          dy++
+        ) {
+          for (
+            let dx = Math.round(cellW * 0.03);
+            dx < Math.ceil(cellW * 0.1) && !hasBox;
+            dx++
+          ) {
             const idx = ((y0 + dy) * info.width + (x0 + dx)) * info.channels;
             if (
-              data[idx]! > 200 &&
-              data[idx + 1]! > 160 &&
-              data[idx + 2]! < 140
+              data[idx]! > 145 &&
+              data[idx + 1]! > 130 &&
+              data[idx + 2]! < 135 &&
+              data[idx]! - data[idx + 2]! > 32
             ) {
               hasBox = true;
             }
@@ -1196,6 +1218,8 @@ test("Sample Six and Pocket Lines keep all winning gold boxes through count, tur
         if (ticks > countTicksBefore) break;
         await page.clock.runFor(100);
       }
+      // Allow the 160 ms cell-dim ease to settle when hold begins.
+      await page.clock.runFor(200);
       expect(
         await markedCells(scene, { width: 640, height: 360 }),
         `${name} landscape count`,

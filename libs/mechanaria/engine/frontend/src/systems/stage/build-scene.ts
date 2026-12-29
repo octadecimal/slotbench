@@ -243,6 +243,7 @@ export function buildScene(
         // The reels and their mask keep their own landscape coordinates.
         part.grid = kind === "reels" ? reelGrid : grid;
         part.setRest(kind === "reels" ? first.own : own, rest, sceneBox);
+        for (const reel of reels) reel.setRest(reel.rest, rest, sceneBox);
       };
     };
     updates.landscape.push(prepare(landscape, element));

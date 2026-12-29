@@ -300,6 +300,10 @@ function open(cheer = false) {
     screen,
     pass,
     read,
+    scale: () => {
+      const amount = attached("amount");
+      return amount && "scale" in amount ? (amount.scale ?? 1) : 1;
+    },
     turn: stage.turn.bind(stage),
     layoutListeners: () => layoutListeners,
     started: audio.started,
@@ -544,4 +548,38 @@ it("stop in the marks, in the count, and after the last count leaves nothing and
     turn(true);
     expect(screen().marked).toBe("");
   }
+});
+
+it("counts each paying spin to its own running total instead of jumping to the round total", async () => {
+  const shift = BigInt(win.total);
+  const twoPayingSpins = madeUp([
+    ...win.events.slice(0, -1),
+    ...win.events.slice(1, -1).map((e) => ({
+      ...e,
+      runningTotal: String(BigInt(e.runningTotal) + shift),
+    })),
+    {
+      ...win.events.at(-1)!,
+      runningTotal: String(shift * 2n),
+    },
+  ]);
+  const { present, pass, screen, reported } = open();
+  present(twoPayingSpins);
+  // First spin's win-rules-evaluated (60ms * 2) + first award-applied countUp (80ms)
+  await pass(250);
+  expect(screen().amount).toBe("$6.00");
+  await pass(300);
+  expect(screen().amount).toBe("$12.00");
+  expect(reported).toEqual([]);
+});
+
+it("preserves the grown amount size when jumping to an award-applied step", async () => {
+  const awardStep =
+    win.events.findIndex((e) => e.payload.kind === "award-applied") + 1;
+  const { present, pass, engine, scale, read } = open();
+  present(win);
+  await pass(50);
+  engine.jumpTo(awardStep);
+  expect(read("shown.win")).toBe("600");
+  expect(scale()).toBeGreaterThan(1.05);
 });

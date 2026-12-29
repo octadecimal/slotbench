@@ -149,9 +149,13 @@ test("gilded and corners draw in landscape and 390px portrait, and keep smooth 1
     // Check 390x844 portrait layout keeps boxes visible and moving after a turn during the count.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.clock.runFor(50);
-    const portraitA = await page.screenshot({ clip: { x: 0, y: 200, width: 390, height: 240 } });
+    const portraitA = await page.screenshot({
+      clip: { x: 0, y: 200, width: 390, height: 240 },
+    });
     await page.clock.runFor(150);
-    const portraitB = await page.screenshot({ clip: { x: 0, y: 200, width: 390, height: 240 } });
+    const portraitB = await page.screenshot({
+      clip: { x: 0, y: 200, width: 390, height: 240 },
+    });
     const turnMoveDiff = await compare(page, portraitB, portraitA, {
       x: 0,
       y: 0,
@@ -357,14 +361,33 @@ test("reel windows match pre-win pixels after leaving, after a skip, and after t
 
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.clock.install();
-  await server.start({ game: folder, rounds: "loss,big,loss,big,loss" });
+  await server.start({
+    game: folder,
+    rounds: "loss,big,loss,big,loss,big,loss",
+  });
   const dev = await client(folder);
+  await page.route(/\/src\/open-game\.ts(?:\?|$)/, async (route) => {
+    const response = await route.fetch();
+    const source = await response.text();
+    const listener = "input.running.listen(";
+    expect(source).toContain(listener);
+    await route.fulfill({
+      response,
+      body: source.replace(
+        listener,
+        "window.jumpInRound = (step) => engine.jumpTo(step); " + listener,
+      ),
+    });
+  });
   const ready = session(page);
   await page.goto(dev.resolvedUrls!.local[0]!);
   await ready;
-  await expect(
-    page.getByRole("button", { name: "Spin", exact: true }),
-  ).toBeEnabled();
+  const spin = page.getByRole("button", { name: "Spin", exact: true });
+  const raise = page.getByRole("button", {
+    name: "Raise the bet",
+    exact: true,
+  });
+  await expect(spin).toBeEnabled();
   try {
     await holdTime(page);
     const reelBox = { x: 350, y: 140, width: 500, height: 270 };
@@ -374,13 +397,24 @@ test("reel windows match pre-win pixels after leaving, after a skip, and after t
     // 0. Play a loss before any win has ever run -> exact pre-win pixels of the loss grid.
     await startRound(page);
     await page.clock.runFor(1600);
+    await expect(raise).toBeEnabled();
     const preWinLoss = await snapRegion();
 
     // 1. Play a big win, let it leave naturally (2700ms + 700ms + 500ms beyond), then play the loss again.
+    // Also capture a clean step-1 jump right after a big win whose leaving has already ended.
     await startRound(page);
     await page.clock.runFor(1600 + 2700 + 1200);
     await startRound(page);
+    await page.clock.runFor(50);
+    await page.evaluate(() => {
+      const jump = Reflect.get(window, "jumpInRound") as (step: number) => void;
+      jump(1);
+    });
+    await page.clock.runFor(50);
+    const cleanJumpAfterBig = await snapRegion();
+    await page.keyboard.press("Space");
     await page.clock.runFor(1600);
+    await expect(raise).toBeEnabled();
     const afterLeave = await snapRegion();
     const leaveDiff = await compare(page, afterLeave, preWinLoss, zero);
     expect(leaveDiff.different).toBe(0);
@@ -395,6 +429,25 @@ test("reel windows match pre-win pixels after leaving, after a skip, and after t
     const afterSkip = await snapRegion();
     const skipDiff = await compare(page, afterSkip, preWinLoss, zero);
     expect(skipDiff.different).toBe(0);
+
+    // 3. Play a big win, start the next spin 200ms after it ends, then jump to step 1.
+    await startRound(page);
+    await page.clock.runFor(4000);
+    for (let i = 0; i < 40 && !(await raise.isEnabled()); i++) {
+      await page.clock.runFor(50);
+    }
+    await expect(raise).toBeEnabled();
+    await page.clock.runFor(200);
+    await startRound(page);
+    await page.clock.runFor(50);
+    await page.evaluate(() => {
+      const jump = Reflect.get(window, "jumpInRound") as (step: number) => void;
+      jump(1);
+    });
+    await page.clock.runFor(50);
+    const afterJump = await snapRegion();
+    const jumpDiff = await compare(page, afterJump, cleanJumpAfterBig, zero);
+    expect(jumpDiff.different).toBe(0);
   } finally {
     await dev.close();
   }

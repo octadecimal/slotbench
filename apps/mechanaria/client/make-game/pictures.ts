@@ -5,6 +5,7 @@ import {
   type Problem,
 } from "mechanaria-engine-core/contract";
 import { z } from "zod";
+import { winRules } from "./wins.ts";
 
 export const symbolIds = [
   "low-1",
@@ -147,8 +148,8 @@ function picturesRules(doc: PicturesList): Problem[] {
   };
 
   if (doc.wins) {
-    const medium = doc.wins.mediumLimit ?? 3;
-    const big = doc.wins.bigLimit ?? 8;
+    const medium = doc.wins.mediumLimit ?? winRules.limits.medium;
+    const big = doc.wins.bigLimit ?? winRules.limits.big;
     if (medium >= big) {
       fail(
         "wins/bigLimit",

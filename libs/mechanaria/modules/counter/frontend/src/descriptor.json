@@ -2,7 +2,7 @@
   "name": "mechanaria-counter-frontend",
   "version": "0.1.0",
   "title": "Counter",
-  "about": "Counts an amount up. An amount of zero shows nothing.",
+  "about": "Counts an amount up. An amount of zero shows nothing. Reads lifecycle, settled.win, settled.winMultiple, session.currency, and session.language.",
   "settings": {
     "countUpTime": {
       "type": "number",
@@ -40,6 +40,7 @@
     "strength": {
       "type": "number",
       "title": "Movement strength",
+      "about": "Scales amount growth and beat. At 0, the amount stays at rest size without beating, while the dark sheet and figure fade stay.",
       "default": 1,
       "min": 0,
       "max": 1

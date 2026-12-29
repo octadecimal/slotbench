@@ -23,6 +23,8 @@ export interface Model {
    * field's type, and when a subscriber fails, after all of them have been told.
    */
   write(field: string, value: Json): void;
+  /** Sets several fields at once before notifying any subscriber. */
+  writeMany(entries: Readonly<Record<string, Json>>): void;
 }
 
 interface Subscription {
@@ -101,6 +103,21 @@ export function createModel(fields: Fields): Model {
         if (subscription.fields.has(field)) untold.add(subscription);
       }
       tell();
+    },
+    writeMany(entries) {
+      const prepared = Object.entries(entries).map(
+        ([field, value]) => [field, fitting(field, value)] as const,
+      );
+      let changed = false;
+      for (const [field, next] of prepared) {
+        if (sameJson(read(field), next)) continue;
+        values.set(field, next);
+        changed = true;
+        for (const subscription of subscriptions) {
+          if (subscription.fields.has(field)) untold.add(subscription);
+        }
+      }
+      if (changed) tell();
     },
   };
 }
