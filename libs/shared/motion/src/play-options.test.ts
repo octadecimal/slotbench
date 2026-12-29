@@ -536,3 +536,203 @@ describe("play options: strength", () => {
     player.destroy();
   });
 });
+
+describe("player lifecycle: clear, finite expiry, and selective update", () => {
+  it("drops retained stopped poses on clear() so a new play starts without blending from before the cut", () => {
+    const { player, front, firstVertex } = openPlayer();
+    const idA = player.play("a", 0, {
+      target: { kind: "element", id: "hero" },
+      blend: 0,
+    });
+    expect(idA).toBeDefined();
+    player.play("spark", 0);
+    player.draw(200);
+    expect(firstVertex()![0]).toBeCloseTo(100);
+    expect(front.children.length).toBe(1);
+
+    // Timed stop leaves moveA in retained blend history.
+    player.stop(idA!, 200);
+    player.clear();
+    expect(front.children.length).toBe(0);
+
+    // Starting moveB right at t = 200 with default blend must not blend from moveA (x = 100).
+    player.play("b", 200, { target: { kind: "element", id: "hero" } });
+    player.draw(200);
+    const [x, y] = firstVertex()!;
+    expect(x).toBeCloseTo(0);
+    expect(y).toBeCloseTo(-80);
+    player.destroy();
+  });
+
+  it("releases a finite clip immediately on forget(end) when no other play is active on its subject", () => {
+    const { player, front } = openPlayer();
+    const id = player.play("move-spark", 0);
+    expect(id).toBeDefined();
+    player.draw(100);
+    expect(front.children.length).toBe(1);
+
+    // At t = 1000, move-spark has ended and nothing else is playing on hero.
+    player.draw(1000);
+    player.forget(1000);
+    expect(front.children.length).toBe(0);
+    player.destroy();
+  });
+
+  it("keeps unchanged element meshes when update() is called with the same document after shownPictures changes", () => {
+    const variantB = { ...variant, id: "hero-2", assetId: "hero" };
+    const sidekickVariant = {
+      ...variant,
+      id: "sidekick-1",
+      assetId: "sidekick",
+    };
+    const twoElementScene = BuiltScene.parse({
+      ...scene,
+      hierarchy: {
+        roots: ["hero", "sidekick", "reels", "bg"],
+        elements: [
+          ...scene.hierarchy.elements,
+          {
+            id: "sidekick",
+            name: "sidekick",
+            kind: "prop",
+            assetId: "sidekick",
+            variantId: "sidekick-1",
+            children: ["sidekick-art"],
+          },
+          { id: "sidekick-art", name: "artwork", kind: "artwork" },
+        ],
+      },
+      layouts: {
+        landscape: {
+          ...scene.layouts.landscape,
+          placements: {
+            ...scene.layouts.landscape.placements,
+            sidekick: {
+              position: { x: 100, y: 150 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            "sidekick-art": {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+          },
+        },
+      },
+      variants: [variant, variantB, sidekickVariant],
+    });
+    const twoElementMotion: MotionDocument = {
+      schemaVersion: 1,
+      rigs: [
+        motion.rigs[0]!,
+        {
+          ...motion.rigs[0]!,
+          variant: variantB,
+          parts: [{ ...motion.rigs[0]!.parts[0]!, pictureId: "hero-2" }],
+        },
+        {
+          ...motion.rigs[0]!,
+          target: { kind: "element", id: "sidekick" },
+          variant: sidekickVariant,
+          parts: [{ ...motion.rigs[0]!.parts[0]!, pictureId: "sidekick-1" }],
+        },
+      ],
+      clips: [
+        moveA,
+        {
+          ...moveB,
+          id: "sidekick-b",
+          name: "b",
+          target: { kind: "element", id: "sidekick" },
+        },
+      ],
+    };
+    const parents = new Map<string, Container>([
+      ["hero", new Container()],
+      ["sidekick", new Container()],
+    ]);
+    const rests = new Map<string, Container>([
+      ["hero", new Container()],
+      ["sidekick", new Container()],
+    ]);
+    const shownPictures = new Map<string, string>([
+      ["element:hero", "hero-1"],
+      ["element:sidekick", "sidekick-1"],
+    ]);
+    const tex = new Texture({ label: "shared" });
+    const motionScene = {
+      layout: twoElementScene,
+      pictures: new Map([
+        ["hero-1", tex],
+        ["hero-2", tex],
+        ["sidekick-1", tex],
+      ]),
+      shownPictures,
+      front: () => new Container(),
+      artwork: () => new Container(),
+      rig: (rig: MotionDocument["rigs"][number]) => {
+        if (rig.target.kind !== "element") return undefined;
+        return {
+          parent: parents.get(rig.target.id)!,
+          rest: rests.get(rig.target.id)!,
+          layers: [
+            {
+              kind: "artwork" as const,
+              transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+              tint: "#ffffff",
+              opacity: 1,
+            },
+          ],
+        };
+      },
+    };
+    const findMesh = (node: Container): Mesh | undefined => {
+      if (node instanceof Mesh) return node;
+      for (const child of node.children) {
+        const found = findMesh(child);
+        if (found) return found;
+      }
+      return undefined;
+    };
+
+    const player = playMotion(motionScene, twoElementMotion);
+    player.play("a", 0, {
+      target: { kind: "element", id: "hero" },
+      blend: 0,
+    });
+    player.play("b", 0, {
+      target: { kind: "element", id: "sidekick" },
+      blend: 0,
+    });
+    player.draw(200);
+
+    const heroMeshBefore = findMesh(parents.get("hero")!);
+    const sidekickMeshBefore = findMesh(parents.get("sidekick")!);
+    expect(heroMeshBefore).toBeDefined();
+    expect(sidekickMeshBefore).toBeDefined();
+
+    // Switch only hero's picture; sidekick stays on sidekick-1.
+    motionScene.shownPictures = new Map([
+      ["element:hero", "hero-2"],
+      ["element:sidekick", "sidekick-1"],
+    ]);
+    player.update(twoElementMotion);
+    player.draw(250);
+
+    const heroMeshAfter = findMesh(parents.get("hero")!);
+    const sidekickMeshAfter = findMesh(parents.get("sidekick")!);
+    expect(heroMeshAfter).toBeDefined();
+    expect(heroMeshAfter).not.toBe(heroMeshBefore);
+    expect(sidekickMeshAfter).toBe(sidekickMeshBefore);
+    // Sidekick's active play continues at y = -80 without resetting.
+    expect(sidekickMeshAfter!.geometry.positions[1]).toBeCloseTo(-80);
+    player.destroy();
+  });
+});

@@ -67,6 +67,8 @@ export type MotionPlayer = {
   play(name: string, start: number, options?: PlayOptions): number | undefined;
   draw(time: number): void;
   stop(id: number, time?: number): void;
+  /** Release every playing and retained history. */
+  clear(): void;
   /** Release expired playings. Earlier times can no longer be sought. */
   forget(time: number): void;
   /** Keep playing clip IDs and refresh scene bindings and artwork. */
@@ -251,7 +253,7 @@ export function playMotion(
       if (seen.has(key)) continue;
       seen.add(key);
       const chosen = rigForTarget(rig.target);
-      if (!chosen) continue;
+      if (!chosen || rigs.has(rigKey(chosen.target))) continue;
       const view = bind(chosen);
       if (view) showRig(view, drawMovement(chosen, [], 0));
     }
@@ -323,7 +325,7 @@ export function playMotion(
     play.visuals.clear();
   }
 
-  function clear() {
+  function reset() {
     for (const play of plays.values()) release(play);
     for (const view of rigs.values()) {
       showRig(view, undefined);
@@ -380,7 +382,7 @@ export function playMotion(
           alive.push(play);
           continue;
         }
-        if (ended >= 3) continue;
+        if (ended >= 3 || !alive.length) continue;
         const needed =
           play.end + blendMs > time ||
           alive.some(
@@ -578,6 +580,11 @@ export function playMotion(
       }
       if (lastTime !== undefined) draw(lastTime);
     },
+    clear() {
+      for (const play of plays.values()) release(play);
+      plays.clear();
+      if (lastTime !== undefined) draw(lastTime);
+    },
     forget(time) {
       checkTime(time);
       const kept = keepPlays(time);
@@ -589,7 +596,25 @@ export function playMotion(
     },
     update(next) {
       if (destroyed) return;
-      clear();
+      if (next === motion) {
+        for (const visual of shown) {
+          if (visual.kind === "outline") visual.view.hide();
+        }
+        for (const [key, view] of rigs) {
+          if (
+            view.rig.target.kind === "element" &&
+            rigForTarget(view.rig.target) === view.rig
+          )
+            continue;
+          showRig(view, undefined);
+          view.drawing.destroy();
+          rigs.delete(key);
+        }
+        boxes.clear();
+        bindElements();
+        return;
+      }
+      reset();
       motion = next;
       clips = clipIndex(next);
       bindElements();
@@ -607,7 +632,7 @@ export function playMotion(
     destroy() {
       if (destroyed) return;
       destroyed = true;
-      clear();
+      reset();
       plays.clear();
     },
   };
