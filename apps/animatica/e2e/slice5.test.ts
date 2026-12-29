@@ -913,7 +913,33 @@ test.describe("Slice 5: one element and what everything costs", () => {
         await row.click();
         const clipBtns = await page.locator(".crow .clip:not(:disabled)").all();
         for (const btn of clipBtns) {
+          const isSequence =
+            (await btn
+              .locator(".clip-meta-text", { hasText: /^Sequence/ })
+              .count()) > 0;
           await page.evaluate(() => window.__animatica?.seek(0));
+          if (isSequence) {
+            await btn.click();
+            const backBtn = page.getByRole("button", {
+              name: "Back",
+              exact: true,
+            });
+            await expect(backBtn).toBeVisible();
+            await page.evaluate(() => {
+              const pauseBtn = document.querySelector<HTMLButtonElement>(
+                'button[aria-label="Pause everything"]',
+              );
+              if (pauseBtn && !pauseBtn.disabled) {
+                pauseBtn.click();
+              }
+              window.__animatica?.seek(120);
+            });
+            const duringImg = await snapCanvas();
+            expect(duringImg).not.toBe(restImg);
+            playedCount += 1;
+            await backBtn.click();
+            continue;
+          }
           // Pause in the same browser turn as the click (right after React commits) so 300ms clips stay active even under 4x CPU throttling.
           await btn.evaluate((el) => {
             window.__clipPressedOnClick = false;

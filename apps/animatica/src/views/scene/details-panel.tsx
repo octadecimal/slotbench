@@ -197,25 +197,30 @@ export function DetailsPanel() {
     <>
       <div className="panel-head">
         <div className="panel-title">
-          <IconButton
-            type="button"
-            size="small"
-            className="panel-back"
-            label={
-              clipReturnTarget
-                ? `Back to ${clipReturnTarget.sequenceName}`
-                : "Back"
-            }
-            onClick={() => {
-              if (clipReturnTarget) {
-                returnFromClipToSequence();
-              } else {
+          {clipReturnTarget ? (
+            <Button
+              type="button"
+              size="small"
+              variant="secondary"
+              className="panel-back-seq"
+              onClick={returnFromClipToSequence}
+            >
+              <StudioIcon name="back" />
+              Back to {clipReturnTarget.sequenceName}
+            </Button>
+          ) : (
+            <IconButton
+              type="button"
+              size="small"
+              className="panel-back"
+              label="Back"
+              onClick={() => {
                 select(null);
-              }
-            }}
-          >
-            <StudioIcon name="back" />
-          </IconButton>
+              }}
+            >
+              <StudioIcon name="back" />
+            </IconButton>
+          )}
           <h2 ref={panelHeadingRef} tabIndex={-1}>
             {selectedItem.name}
           </h2>

@@ -555,4 +555,70 @@ describe("sequence commands and rules", () => {
     expect(doc.undo()).toBe(true);
     expect(JSON.stringify(doc.read().motion)).toBe(snap0);
   });
+
+  it("preserves finer ms, validates add-sequence-marker, and strips removed clips from sequences", async () => {
+    const scene = loadWholeGameScene();
+    const symClip = makeSymbolMovement("sym-win", "win", "crown");
+    const doc = await openDocument(
+      makeMemoryStore(scene, {
+        schemaVersion: 1,
+        rigs: [],
+        clips: [symClip],
+      }),
+    );
+
+    expect(
+      doc.run({ kind: "create-sequence", clipId: "seq", name: "intro" }).ok,
+    ).toBe(true);
+    expect(
+      doc.run({ kind: "set-sequence-length", clipId: "seq", length: 3123 }).ok,
+    ).toBe(true);
+    expect(getSeq(doc.read().motion).length).toBe(3123);
+
+    expect(
+      doc.run({
+        kind: "add-sequence-marker",
+        clipId: "seq",
+        name: "  ",
+        at: 100,
+      }).ok,
+    ).toBe(false);
+    expect(
+      doc.run({
+        kind: "add-sequence-marker",
+        clipId: "seq",
+        name: "hit",
+        at: 100,
+      }).ok,
+    ).toBe(true);
+    expect(
+      doc.run({
+        kind: "add-sequence-marker",
+        clipId: "seq",
+        name: "hit",
+        at: 200,
+      }).ok,
+    ).toBe(false);
+    expect(
+      doc.run({
+        kind: "add-sequence-marker",
+        clipId: "seq",
+        name: "late",
+        at: 4000,
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      doc.run({
+        kind: "add-sequence-block",
+        clipId: "seq",
+        blockId: "b1",
+        targetClipId: "sym-win",
+        start: 0,
+        place: { kind: "reel", column: 0, row: 0 },
+      }).ok,
+    ).toBe(true);
+    expect(doc.run({ kind: "remove-clip", clipId: "sym-win" }).ok).toBe(true);
+    expect(getSeq(doc.read().motion).blocks).toHaveLength(0);
+  });
 });

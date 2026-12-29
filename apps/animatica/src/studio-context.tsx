@@ -371,6 +371,15 @@ export function StudioProvider({
         analysis.playableClipIds,
         analysis.playableIdleClipIds,
       );
+      if (
+        openSequenceId !== null &&
+        activeClipId === openSequenceId &&
+        liveRef.current.getSequenceTimeMs() === null
+      ) {
+        if (liveRef.current.playClip(openSequenceId)) {
+          setPlaying(true);
+        }
+      }
     }
     prevGenerationRef.current = currentGeneration;
     prevMotionSigRef.current = motionSig;

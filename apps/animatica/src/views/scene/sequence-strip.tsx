@@ -1,4 +1,5 @@
 import {
+  BLOCK_MIN_LENGTH_MS,
   BLOCK_MIN_START_FROM_END_MS,
   SEQUENCE_SNAP_PX,
   SEQUENCE_SNAP_SECONDS,
@@ -60,8 +61,10 @@ function snapToMarkerMs(
 }
 
 interface ActiveDrag {
-  readonly kind: "block" | "scrub";
+  readonly kind: "block" | "grip" | "marker" | "scrub";
   readonly blockId?: string;
+  readonly blockStartMs?: number;
+  readonly markerIndex?: number;
   readonly pointerId: number;
   readonly startX: number;
   readonly startValueMs: number;
@@ -181,7 +184,7 @@ export function SequenceStrip() {
     const drag = dragRef.current;
     if (!drag || !studio) return;
     dragRef.current = null;
-    if (drag.kind === "block" && drag.moved) {
+    if (drag.kind !== "scrub" && drag.moved) {
       studio.cancelGesture();
     }
   }, [studio]);
@@ -286,6 +289,52 @@ export function SequenceStrip() {
     e.currentTarget.setPointerCapture(e.pointerId);
   };
 
+  const handleGripPointerDown = (
+    e: ReactPointerEvent<HTMLButtonElement>,
+    block: Sequence["blocks"][number],
+  ) => {
+    if (e.button !== 0) return;
+    const track = trackRef.current;
+    if (!track) return;
+    const rect = track.getBoundingClientRect();
+    dragRef.current = {
+      kind: "grip",
+      blockId: block.id,
+      blockStartMs: block.start,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startValueMs: Math.min(block.length, sequence.length - block.start),
+      trackLeft: rect.left,
+      trackWidth: rect.width,
+      gestureId: `drag-len-${block.id}`,
+      moved: false,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleMarkerPointerDown = (
+    e: ReactPointerEvent<HTMLButtonElement>,
+    markerIndex: number,
+    atMs: number,
+  ) => {
+    if (e.button !== 0) return;
+    const track = trackRef.current;
+    if (!track) return;
+    const rect = track.getBoundingClientRect();
+    dragRef.current = {
+      kind: "marker",
+      markerIndex,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startValueMs: atMs,
+      trackLeft: rect.left,
+      trackWidth: rect.width,
+      gestureId: `drag-mk-${markerIndex.toString()}`,
+      moved: false,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
   const handlePointerMove = (e: ReactPointerEvent<HTMLElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
@@ -299,13 +348,13 @@ export function SequenceStrip() {
       seekSequence(timeMs);
       return;
     }
-    if (drag.blockId) {
-      if (!drag.moved && Math.abs(e.clientX - drag.startX) <= 3) return;
-      drag.moved = true;
-      const deltaMs =
-        drag.trackWidth > 0
-          ? ((e.clientX - drag.startX) / drag.trackWidth) * sequence.length
-          : 0;
+    if (!drag.moved && Math.abs(e.clientX - drag.startX) <= 3) return;
+    drag.moved = true;
+    const deltaMs =
+      drag.trackWidth > 0
+        ? ((e.clientX - drag.startX) / drag.trackWidth) * sequence.length
+        : 0;
+    if (drag.kind === "block" && drag.blockId) {
       const rawStart = drag.startValueMs + deltaMs;
       const snapped = snapToMarkerMs(
         rawStart,
@@ -324,6 +373,47 @@ export function SequenceStrip() {
         },
         drag.gestureId,
       );
+    } else if (
+      drag.kind === "grip" &&
+      drag.blockId &&
+      drag.blockStartMs !== undefined
+    ) {
+      const rawEnd = drag.blockStartMs + drag.startValueMs + deltaMs;
+      const snappedEnd = snapToMarkerMs(
+        rawEnd,
+        sequence.markers,
+        sequence.length,
+        drag.trackWidth,
+      );
+      const maxLen = Math.max(
+        BLOCK_MIN_LENGTH_MS,
+        sequence.length - drag.blockStartMs,
+      );
+      const nextLen = Math.max(
+        BLOCK_MIN_LENGTH_MS,
+        Math.min(maxLen, snappedEnd - drag.blockStartMs),
+      );
+      runGestureCommand(
+        {
+          kind: "resize-sequence-block",
+          clipId: sequence.id,
+          blockId: drag.blockId,
+          length: nextLen,
+        },
+        drag.gestureId,
+      );
+    } else if (drag.kind === "marker" && drag.markerIndex !== undefined) {
+      const rawAt = roundToSequenceStepMs(drag.startValueMs + deltaMs);
+      const nextAt = Math.max(0, Math.min(sequence.length, rawAt));
+      runGestureCommand(
+        {
+          kind: "move-sequence-marker",
+          clipId: sequence.id,
+          markerIndex: drag.markerIndex,
+          at: nextAt,
+        },
+        drag.gestureId,
+      );
     }
   };
 
@@ -331,7 +421,7 @@ export function SequenceStrip() {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     dragRef.current = null;
-    if (drag.kind === "block" && drag.moved) {
+    if (drag.kind !== "scrub" && drag.moved) {
       suppressNextClickRef.current = true;
       endGesture();
     }
@@ -365,6 +455,59 @@ export function SequenceStrip() {
         start: nextStart,
       },
       `key-blk-${block.id}`,
+    );
+  };
+
+  const handleGripKeyDown = (
+    e: ReactKeyboardEvent<HTMLButtonElement>,
+    block: Sequence["blocks"][number],
+  ) => {
+    const delta =
+      e.key === "ArrowLeft" || e.key === "ArrowUp"
+        ? -SEQUENCE_STEP_MS
+        : e.key === "ArrowRight" || e.key === "ArrowDown"
+          ? SEQUENCE_STEP_MS
+          : 0;
+    if (delta === 0) return;
+    e.preventDefault();
+    const maxLen = Math.max(BLOCK_MIN_LENGTH_MS, sequence.length - block.start);
+    const nextLen = Math.max(
+      BLOCK_MIN_LENGTH_MS,
+      Math.min(maxLen, block.length + delta),
+    );
+    runGestureCommand(
+      {
+        kind: "resize-sequence-block",
+        clipId: sequence.id,
+        blockId: block.id,
+        length: nextLen,
+      },
+      `key-len-${block.id}`,
+    );
+  };
+
+  const handleMarkerKeyDown = (
+    e: ReactKeyboardEvent<HTMLButtonElement>,
+    markerIndex: number,
+    atMs: number,
+  ) => {
+    const delta =
+      e.key === "ArrowLeft" || e.key === "ArrowUp"
+        ? -SEQUENCE_STEP_MS
+        : e.key === "ArrowRight" || e.key === "ArrowDown"
+          ? SEQUENCE_STEP_MS
+          : 0;
+    if (delta === 0) return;
+    e.preventDefault();
+    const nextAt = Math.max(0, Math.min(sequence.length, atMs + delta));
+    runGestureCommand(
+      {
+        kind: "move-sequence-marker",
+        clipId: sequence.id,
+        markerIndex,
+        at: nextAt,
+      },
+      `key-mk-${markerIndex.toString()}`,
     );
   };
 
@@ -539,6 +682,49 @@ export function SequenceStrip() {
                       <StudioIcon name={meta.icon} className="ic" />
                       <span>{clipLabel}</span>
                     </button>
+                    {isSelected ? (
+                      <button
+                        type="button"
+                        className="grip"
+                        role="slider"
+                        aria-label={`${subjectLabel}, ${clipLabel}, lasts`}
+                        aria-valuemin={0.1}
+                        aria-valuemax={Number(
+                          ((sequence.length - block.start) / 1000).toFixed(2),
+                        )}
+                        aria-valuenow={Number(
+                          (
+                            Math.min(
+                              block.length,
+                              sequence.length - block.start,
+                            ) / 1000
+                          ).toFixed(2),
+                        )}
+                        aria-valuetext={`${(
+                          Math.min(
+                            block.length,
+                            sequence.length - block.start,
+                          ) / 1000
+                        ).toFixed(2)} seconds`}
+                        style={{
+                          left: `${Math.min(
+                            100,
+                            ((block.start + visibleLen) / sequence.length) *
+                              100,
+                          ).toFixed(4)}%`,
+                        }}
+                        onPointerDown={(e) => {
+                          handleGripPointerDown(e, block);
+                        }}
+                        onPointerMove={handlePointerMove}
+                        onPointerUp={handlePointerUp}
+                        onPointerCancel={handlePointerCancel}
+                        onKeyDown={(e) => {
+                          handleGripKeyDown(e, block);
+                        }}
+                        onKeyUp={endGesture}
+                      />
+                    ) : null}
                   </div>
                 </div>
               );
@@ -558,6 +744,16 @@ export function SequenceStrip() {
                 <button
                   type="button"
                   aria-label={`Marker ${marker.name} at ${(marker.at / 1000).toFixed(2)} seconds. Arrow keys move it`}
+                  onPointerDown={(e) => {
+                    handleMarkerPointerDown(e, idx, marker.at);
+                  }}
+                  onPointerMove={handlePointerMove}
+                  onPointerUp={handlePointerUp}
+                  onPointerCancel={handlePointerCancel}
+                  onKeyDown={(e) => {
+                    handleMarkerKeyDown(e, idx, marker.at);
+                  }}
+                  onKeyUp={endGesture}
                 >
                   {marker.name}
                 </button>

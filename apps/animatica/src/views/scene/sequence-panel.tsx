@@ -1,16 +1,24 @@
 import {
+  BLOCK_MIN_LENGTH_MS,
   BLOCK_MIN_START_FROM_END_MS,
+  clipNeedsBlockPlace,
+  roundToSequenceStepMs,
   sequenceLengthSliderRange,
 } from "@slotbench/animatica-document";
-import type { Clip, Sequence } from "@slotbench/motion";
+import type { Clip, Place, Sequence } from "@slotbench/motion";
 import { Button, IconButton } from "@slotbench/ui/button";
 import { Chip } from "@slotbench/ui/chip";
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import { StudioIcon } from "../../icons.tsx";
 import { selectionKey } from "../../scene-model.ts";
 import { useStudio } from "../../studio-context.tsx";
 import { clipKindMeta } from "./clip-list.tsx";
-import { formatClipRowKb } from "./format-sizes.ts";
+import { formatClipRowKb, formatSeconds } from "./format-sizes.ts";
 
 function clipSubjectInfo(
   clip: Clip | undefined,
@@ -39,13 +47,52 @@ function clipSubjectInfo(
   };
 }
 
+function encodePlaceValue(place: Place | undefined): string {
+  if (place?.kind === "game") return "game";
+  if (place?.kind === "reel") {
+    return `${place.column.toString()}.${place.row.toString()}`;
+  }
+  return "0.0";
+}
+
+function decodePlaceValue(value: string): Place {
+  if (value === "game") return { kind: "game" };
+  const [colStr, rowStr] = value.split(".");
+  return {
+    kind: "reel",
+    column: Number(colStr ?? 0),
+    row: Number(rowStr ?? 0),
+  };
+}
+
 export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
   const studio = useStudio();
   const [renameValue, setRenameValue] = useState(sequence.name);
   const [renameError, setRenameError] = useState<string | null>(null);
+  const [markerMenuIndex, setMarkerMenuIndex] = useState<number | null>(null);
+  const [renamingMarkerIndex, setRenamingMarkerIndex] = useState<number | null>(
+    null,
+  );
+  const [markerRenameValue, setMarkerRenameValue] = useState("");
+  const [markerRenameError, setMarkerRenameError] = useState<string | null>(
+    null,
+  );
+
   const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const markerMenuRef = useRef<HTMLDivElement | null>(null);
+  const markerMoreButtonsRef = useRef<Map<number, HTMLButtonElement>>(
+    new Map(),
+  );
+  const markerRenameInputRef = useRef<HTMLInputElement | null>(null);
+  const markerRenameRowRef = useRef<HTMLDivElement | null>(null);
 
   const renamingNewSequence = studio?.renamingNewSequence ?? false;
+
+  useEffect(() => {
+    setMarkerMenuIndex(null);
+    setRenamingMarkerIndex(null);
+    setMarkerRenameError(null);
+  }, [sequence.id]);
 
   useEffect(() => {
     if (!renamingNewSequence) return;
@@ -56,6 +103,89 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
       renameInputRef.current?.select();
     });
   }, [renamingNewSequence, sequence.id, sequence.name]);
+
+  // Focus first marker menu item and close on outside click / Escape.
+  useEffect(() => {
+    if (markerMenuIndex === null) return;
+    const firstItem = markerMenuRef.current?.querySelector<HTMLButtonElement>(
+      'button[role="menuitem"]',
+    );
+    firstItem?.focus();
+
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (markerMenuRef.current?.contains(target)) return;
+      const moreBtn = markerMoreButtonsRef.current.get(markerMenuIndex);
+      if (moreBtn?.contains(target)) return;
+      setMarkerMenuIndex(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        const idx = markerMenuIndex;
+        setMarkerMenuIndex(null);
+        markerMoreButtonsRef.current.get(idx)?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [markerMenuIndex]);
+
+  // Focus marker rename input and keep it visible above the phone keyboard.
+  useEffect(() => {
+    if (renamingMarkerIndex === null) return;
+    const detailsEl = document.querySelector<HTMLElement>(".details");
+    const input = markerRenameInputRef.current;
+    if (input) {
+      input.focus();
+      input.select();
+    }
+    const ensureVisible = () => {
+      const row = markerRenameRowRef.current;
+      if (!row) return;
+      const vv = window.visualViewport;
+      const visibleHeight = vv ? vv.height : window.innerHeight;
+      const visibleTop = vv ? vv.offsetTop : 0;
+      const visibleBottom = visibleTop + visibleHeight;
+      const kbInset = Math.max(0, window.innerHeight - visibleHeight);
+      if (detailsEl) {
+        detailsEl.style.paddingBottom =
+          kbInset > 0 ? `${Math.ceil(kbInset + 80).toString()}px` : "";
+      }
+      row.scrollIntoView({ block: "nearest", behavior: "auto" });
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom > visibleBottom - 8) {
+        window.scrollBy({
+          top: rect.bottom - (visibleBottom - 16),
+          behavior: "auto",
+        });
+      } else if (rect.top < visibleTop + 8) {
+        window.scrollBy({
+          top: rect.top - (visibleTop + 16),
+          behavior: "auto",
+        });
+      }
+    };
+    ensureVisible();
+    const raf = requestAnimationFrame(ensureVisible);
+    const vv = window.visualViewport;
+    vv?.addEventListener("resize", ensureVisible);
+    vv?.addEventListener("scroll", ensureVisible);
+    window.addEventListener("resize", ensureVisible);
+    return () => {
+      cancelAnimationFrame(raf);
+      if (detailsEl) detailsEl.style.paddingBottom = "";
+      vv?.removeEventListener("resize", ensureVisible);
+      vv?.removeEventListener("scroll", ensureVisible);
+      window.removeEventListener("resize", ensureVisible);
+    };
+  }, [renamingMarkerIndex]);
 
   if (!studio) return null;
 
@@ -71,6 +201,8 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
     endGesture,
     selectBlock,
     openBlockOwnClip,
+    getSequenceTimeMs,
+    sequenceTimeMsRef,
     thumbnailUrl,
   } = studio;
 
@@ -123,13 +255,98 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
     }
   };
 
+  const startMarkerRename = (idx: number, currentName: string) => {
+    setMarkerMenuIndex(null);
+    setMarkerRenameValue(currentName);
+    setMarkerRenameError(null);
+    setRenamingMarkerIndex(idx);
+  };
+
+  const handleMarkerRenameInput = (idx: number, nextVal: string) => {
+    setMarkerRenameValue(nextVal);
+    const check = checkCommand({
+      kind: "rename-sequence-marker",
+      clipId: sequence.id,
+      markerIndex: idx,
+      name: nextVal,
+    });
+    setMarkerRenameError(check.ok ? null : check.message);
+  };
+
+  const submitMarkerRename = (idx: number, fromBlur: boolean) => {
+    const res = runCommand({
+      kind: "rename-sequence-marker",
+      clipId: sequence.id,
+      markerIndex: idx,
+      name: markerRenameValue,
+    });
+    if (res.ok) {
+      setRenamingMarkerIndex(null);
+      setMarkerRenameError(null);
+      if (!fromBlur) {
+        requestAnimationFrame(() => {
+          markerMoreButtonsRef.current.get(idx)?.focus();
+        });
+      }
+    } else if (fromBlur) {
+      setRenamingMarkerIndex(null);
+      setMarkerRenameError(null);
+    } else {
+      setMarkerRenameError(res.message);
+    }
+  };
+
+  const cancelMarkerRename = (idx: number) => {
+    setRenamingMarkerIndex(null);
+    setMarkerRenameError(null);
+    requestAnimationFrame(() => {
+      markerMoreButtonsRef.current.get(idx)?.focus();
+    });
+  };
+
+  const handleMarkerMenuKeyDown = (
+    event: ReactKeyboardEvent<HTMLDivElement>,
+    idx: number,
+  ) => {
+    const items = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>(
+        'button[role="menuitem"]',
+      ),
+    );
+    if (items.length === 0) return;
+    const currentIdx = items.findIndex((el) => el === document.activeElement);
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      items[(currentIdx + 1) % items.length]?.focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      items[(currentIdx - 1 + items.length) % items.length]?.focus();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      setMarkerMenuIndex(null);
+      markerMoreButtonsRef.current.get(idx)?.focus();
+    }
+  };
+
   const lengthRange = sequenceLengthSliderRange(sequence);
   const maxStartMs = Math.max(0, sequence.length - BLOCK_MIN_START_FROM_END_MS);
+  const maxBlockLenMs = selectedBlock
+    ? Math.max(BLOCK_MIN_LENGTH_MS, sequence.length - selectedBlock.start)
+    : sequence.length;
 
   const blockMeta = targetClip ? clipKindMeta(targetClip.kind) : undefined;
   const subjectInfo = selectedBlock
     ? clipSubjectInfo(targetClip, itemNameByKey, itemThumbByKey, thumbnailUrl)
     : undefined;
+  const showPlaceSelect =
+    targetClip !== undefined && clipNeedsBlockPlace(targetClip);
+  const matchingMarker = selectedBlock
+    ? sequence.markers.find((m) => Math.abs(m.at - selectedBlock.start) < 30)
+    : undefined;
+
+  const gridCols = docState.scene.grid.columns;
+  const gridRows = docState.scene.grid.rows;
 
   return (
     <>
@@ -240,7 +457,7 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
                     <small>
                       <StudioIcon name={blockMeta.icon} className="ic" />
                       <span className="clip-meta-text">
-                        Open to adjust the clip itself
+                        Show the clip itself
                       </span>
                     </small>
                   </span>
@@ -288,6 +505,79 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
                   {(selectedBlock.start / 1000).toFixed(2)} s
                 </output>
               </div>
+              <div className="f">
+                <label htmlFor="s-b-len">Lasts</label>
+                <input
+                  type="range"
+                  id="s-b-len"
+                  min={BLOCK_MIN_LENGTH_MS}
+                  max={maxBlockLenMs}
+                  step={50}
+                  value={Math.min(selectedBlock.length, maxBlockLenMs)}
+                  onChange={(e) => {
+                    runGestureCommand(
+                      {
+                        kind: "resize-sequence-block",
+                        clipId: sequence.id,
+                        blockId: selectedBlock.id,
+                        length: Number(e.target.value),
+                      },
+                      `slider-b-len-${selectedBlock.id}`,
+                    );
+                  }}
+                  onPointerUp={endGesture}
+                  onBlur={endGesture}
+                />
+                <output htmlFor="s-b-len">
+                  {formatSeconds(Math.min(selectedBlock.length, maxBlockLenMs))}
+                </output>
+              </div>
+              {showPlaceSelect ? (
+                <>
+                  <div className="f bpl">
+                    <label className="fl" htmlFor="bpl">
+                      Appears at
+                    </label>
+                    <select
+                      id="bpl"
+                      className="field bsel"
+                      value={encodePlaceValue(selectedBlock.place)}
+                      onChange={(e) => {
+                        runCommand({
+                          kind: "set-sequence-block-place",
+                          clipId: sequence.id,
+                          blockId: selectedBlock.id,
+                          place: decodePlaceValue(e.target.value),
+                        });
+                      }}
+                    >
+                      {Array.from({ length: gridCols }, (_, col) =>
+                        Array.from({ length: gridRows }, (_, row) => (
+                          <option
+                            key={`${col.toString()}.${row.toString()}`}
+                            value={`${col.toString()}.${row.toString()}`}
+                          >
+                            Reel {(col + 1).toString()}, row{" "}
+                            {(row + 1).toString()}
+                          </option>
+                        )),
+                      )}
+                      <option value="game">Where the game picks</option>
+                    </select>
+                  </div>
+                  {selectedBlock.place?.kind === "game" ? (
+                    <p className="panel-note">
+                      The game has to say where, or the whole sequence doesn’t
+                      play. Here it plays at an example place.
+                    </p>
+                  ) : null}
+                </>
+              ) : null}
+              {matchingMarker ? (
+                <p className="panel-note">
+                  Starts on the marker <b>{matchingMarker.name}</b>.
+                </p>
+              ) : null}
             </>
           ) : (
             <>
@@ -327,6 +617,154 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
               </p>
             </>
           )}
+        </section>
+
+        <section className="panel-sec">
+          <div className="panel-sec-h">
+            <h3>Markers</h3>
+            <span className="spacer" />
+            <Button
+              type="button"
+              size="small"
+              onClick={() => {
+                const liveMs = getSequenceTimeMs();
+                const tMs =
+                  liveMs !== null ? liveMs : sequenceTimeMsRef.current;
+                const at = Math.max(
+                  0,
+                  Math.min(sequence.length, roundToSequenceStepMs(tMs)),
+                );
+                runCommand({
+                  kind: "add-sequence-marker",
+                  clipId: sequence.id,
+                  at,
+                });
+              }}
+            >
+              <StudioIcon name="plus" />
+              Add
+            </Button>
+          </div>
+          {sequence.markers.length === 0 ? (
+            <p className="panel-note">No markers yet.</p>
+          ) : (
+            sequence.markers.map((marker, idx) => {
+              const isRenaming = renamingMarkerIndex === idx;
+              const isMenuOpen = markerMenuIndex === idx;
+              if (isRenaming) {
+                return (
+                  <div
+                    key={idx.toString()}
+                    ref={markerRenameRowRef}
+                    className="mrow mren ren"
+                  >
+                    <StudioIcon name="flag" className="ic" />
+                    <div>
+                      <input
+                        ref={markerRenameInputRef}
+                        id="mren"
+                        value={markerRenameValue}
+                        aria-label="Name of this marker"
+                        aria-invalid={markerRenameError !== null}
+                        spellCheck={false}
+                        autoComplete="off"
+                        onChange={(e) => {
+                          handleMarkerRenameInput(idx, e.target.value);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            submitMarkerRename(idx, false);
+                          } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            cancelMarkerRename(idx);
+                          }
+                        }}
+                        onBlur={() => {
+                          submitMarkerRename(idx, true);
+                        }}
+                      />
+                      <small
+                        id="mrenn"
+                        role={markerRenameError ? "alert" : undefined}
+                        className={markerRenameError ? "bad" : undefined}
+                      >
+                        {markerRenameError ?? ""}
+                      </small>
+                    </div>
+                  </div>
+                );
+              }
+              return (
+                <div key={idx.toString()} className="mrow">
+                  <div className="kv">
+                    <span>
+                      <StudioIcon name="flag" className="ic" />
+                      <span className="kv-name">{marker.name}</span>
+                    </span>
+                    <b>{(marker.at / 1000).toFixed(2)} s</b>
+                  </div>
+                  <IconButton
+                    ref={(node) => {
+                      if (node) markerMoreButtonsRef.current.set(idx, node);
+                      else markerMoreButtonsRef.current.delete(idx);
+                    }}
+                    type="button"
+                    size="small"
+                    className="more"
+                    label={`More for ${marker.name}`}
+                    aria-haspopup="menu"
+                    aria-expanded={isMenuOpen}
+                    onClick={() => {
+                      setMarkerMenuIndex((prev) => (prev === idx ? null : idx));
+                    }}
+                  >
+                    <StudioIcon name="more" className="ic" />
+                  </IconButton>
+                  {isMenuOpen ? (
+                    <div
+                      ref={markerMenuRef}
+                      className="menu"
+                      role="menu"
+                      onKeyDown={(e) => {
+                        handleMarkerMenuKeyDown(e, idx);
+                      }}
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          startMarkerRename(idx, marker.name);
+                        }}
+                      >
+                        <StudioIcon name="pen" className="ic" />
+                        Rename
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMarkerMenuIndex(null);
+                          runCommand({
+                            kind: "remove-sequence-marker",
+                            clipId: sequence.id,
+                            markerIndex: idx,
+                          });
+                        }}
+                      >
+                        <StudioIcon name="bin" className="ic" />
+                        Remove
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })
+          )}
+          <p className="panel-note">
+            Sounds in Mechanaria can start on a marker by its name.
+          </p>
         </section>
       </div>
     </>

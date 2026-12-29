@@ -124,7 +124,7 @@ async function mountSampleStore(page: Page) {
     });
   });
 
-  await page.route("**/scene-store/picture/*", async (route) => {
+  await page.route("**/scene-store/pictures/*", async (route) => {
     const id = decodeURIComponent(route.request().url().split("/").pop() ?? "");
     const buf = payload.pictureBytes.get(id);
     if (!buf) {
