@@ -41,6 +41,7 @@ export function DetailsPanel() {
   const {
     docState,
     analysis,
+    layout,
     selectedItem,
     select,
     solo,
@@ -229,7 +230,7 @@ export function DetailsPanel() {
         {!selectedItem.inLayout && selectedItem.target.kind !== "scene" ? (
           <section className="panel-sec">
             <p className="panel-note">
-              {selectedItem.name} isn’t shown in this layout.
+              {selectedItem.name} isn’t in the {layout} layout.
             </p>
           </section>
         ) : null}

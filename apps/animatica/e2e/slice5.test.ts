@@ -822,12 +822,16 @@ test.describe("Slice 5: one element and what everything costs", () => {
           await page.evaluate(() => window.__animatica?.seek(0));
           await btn.click();
           await expect(btn).toHaveAttribute("aria-pressed", "true");
-          if (
-            (await playBtn.getAttribute("aria-label")) === "Pause everything"
-          ) {
-            await playBtn.click();
-          }
-          await page.evaluate(() => window.__animatica?.seek(150));
+          // Pause immediately inside the page so short 300ms clips never finish before seeking.
+          await page.evaluate(() => {
+            const pauseBtn = document.querySelector<HTMLButtonElement>(
+              'button[aria-label="Pause everything"]',
+            );
+            if (pauseBtn && !pauseBtn.disabled) {
+              pauseBtn.click();
+            }
+            window.__animatica?.seek(120);
+          });
           const duringImg = await snapCanvas();
           expect(duringImg).not.toBe(restImg);
           playedCount += 1;
