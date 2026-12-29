@@ -197,8 +197,12 @@ export class DrawnPart implements StagePart {
         const measured = CanvasTextMetrics.measureText(words, text.style);
         const w = Math.max(1, measured.width);
         const h = Math.max(1, measured.height);
+        const glyphH = Math.max(1, measured.fontProperties?.ascent || h * 0.8);
         const fitScale = Math.min(1, width / w, height / h);
-        const room = Math.min(width / w, (availableHeight ?? height) / h);
+        const room = Math.min(
+          width / w,
+          availableHeight !== undefined ? availableHeight / glyphH : height / h,
+        );
         return fitScale > 0 ? Math.max(1, room / fitScale) : 1;
       },
       remove() {
@@ -402,10 +406,25 @@ function drawShape(graphics: Graphics, shape: Shape) {
           opening.height,
           opening.corner ?? 0,
         );
+        graphics.cut();
       } else {
         graphics.poly(opening.points.map(({ x, y }) => ({ x, y })));
+        if (fill && signedArea(opening.points) < 0) {
+          graphics.fill({ color: fill, alpha: opacity });
+        } else {
+          graphics.cut();
+        }
       }
-      graphics.cut();
     }
   }
+}
+
+function signedArea(points: readonly { x: number; y: number }[]): number {
+  let sum = 0;
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i]!;
+    const b = points[(i + 1) % points.length]!;
+    sum += a.x * b.y - b.x * a.y;
+  }
+  return sum / 2;
 }

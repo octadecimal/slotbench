@@ -18,6 +18,12 @@
       "finishes": "cleared"
     }
   },
+  "fields": {
+    "target": {
+      "type": "money",
+      "start": "0"
+    }
+  },
   "exposes": {
     "settings": {
       "timeForEachWin": {
@@ -85,40 +91,37 @@
       },
       "do": [
         {
-          "block": "if",
-          "condition": {
-            "left": {
-              "from": "settled.win"
-            },
-            "is": "above",
-            "right": {
-              "value": "0"
-            }
+          "block": "set",
+          "field": "target",
+          "to": {
+            "from": "event.runningTotal"
+          }
+        },
+        {
+          "block": "for-each",
+          "item": "award",
+          "in": {
+            "from": "claimed"
           },
-          "then": [
+          "do": [
             {
-              "block": "call",
-              "target": "counter",
-              "trigger": "countTo",
-              "with": {
-                "amount": {
-                  "from": "settled.win"
-                }
-              }
-            }
-          ],
-          "else": [
-            {
-              "block": "call",
-              "target": "counter",
-              "trigger": "countTo",
-              "with": {
-                "amount": {
-                  "from": "event.runningTotal"
-                }
+              "block": "set",
+              "field": "target",
+              "to": {
+                "from": "award.runningTotal"
               }
             }
           ]
+        },
+        {
+          "block": "call",
+          "target": "counter",
+          "trigger": "countTo",
+          "with": {
+            "amount": {
+              "from": "target"
+            }
+          }
         }
       ]
     },

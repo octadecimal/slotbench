@@ -50,34 +50,23 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
   let shown = 0n;
   let counting: Count | undefined;
   let roundStrength = stageSystem.reducedMotion ? 0 : configuredStrength;
+  let replayedScale: number | undefined;
 
-  const readField = (name: string): unknown => {
-    try {
-      return model.read(name);
-    } catch {
-      return undefined;
+  let lastLifecycle = model.read("lifecycle");
+  model.subscribe(["lifecycle"], () => {
+    const next = model.read("lifecycle");
+    if (
+      next !== lastLifecycle &&
+      (next === "waiting" ||
+        (next === "presenting" && lastLifecycle !== "waiting"))
+    ) {
+      roundStrength = stageSystem.reducedMotion ? 0 : configuredStrength;
     }
-  };
-
-  let lastLifecycle = readField("lifecycle");
-  try {
-    model.subscribe(["lifecycle"], () => {
-      const next = readField("lifecycle");
-      if (
-        next !== lastLifecycle &&
-        (next === "waiting" ||
-          (next === "presenting" && lastLifecycle !== "waiting"))
-      ) {
-        roundStrength = stageSystem.reducedMotion ? 0 : configuredStrength;
-      }
-      lastLifecycle = next;
-    });
-  } catch {
-    // Isolated tests may omit engineFields.
-  }
+    lastLifecycle = next;
+  });
 
   const sizeForRound = (): "small" | "medium" | "big" => {
-    const multiple = readField("settled.winMultiple");
+    const multiple = model.read("settled.winMultiple");
     if (atLeastMultiple(multiple, bigLimit)) return "big";
     if (atLeastMultiple(multiple, mediumLimit)) return "medium";
     return "small";
@@ -110,12 +99,20 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
   };
   const showModel = () => show(BigInt(model.read(amount) as string));
 
+  const availableHeight = (): number | undefined => {
+    if (!root || !value) return undefined;
+    const dy = root.scene.y - value.scene.y;
+    const cy = value.rest.y + value.rest.height / 2 + dy;
+    const roomY = Math.min(
+      cy - root.rest.y,
+      root.rest.y + root.rest.height - cy,
+    );
+    return Math.max(1, 2 * roomY);
+  };
+
   const scaleLimitsFor = (finalValue: bigint) => {
-    const availableHeight = root
-      ? Math.max(value?.rest.height ?? 0, root.rest.height * 0.65)
-      : undefined;
     const maxFactor = text
-      ? text.maxScale(formatAmount(finalValue), availableHeight)
+      ? text.maxScale(formatAmount(finalValue), availableHeight())
       : 1;
     const rawTarget = targetScaleForRound();
     const rawBeat = beatAmplitude * roundStrength;
@@ -204,6 +201,7 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
     ...createRunning(descriptor, () => ({
       triggers: {
         async countTo({ amount }) {
+          replayedScale = undefined;
           counting?.end();
           const to = BigInt(amount as string);
           const duration = durationForRound();
@@ -215,6 +213,7 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
           return { amount: amount as string };
         },
         reset() {
+          replayedScale = undefined;
           counting?.end();
           text?.scale(1);
           show(0n);
@@ -223,29 +222,28 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
       reads: { isCounting: () => counting !== undefined },
       snap() {
         counting?.stop();
-        text?.scale(1);
+        text?.scale(replayedScale ?? 1);
+        replayedScale = undefined;
         showModel();
       },
     })),
     replay: {
       remember() {
         return () => {
+          replayedScale = undefined;
           counting?.stop();
           text?.scale(1);
           showModel();
         };
       },
-      apply(trigger) {
+      apply(trigger, data) {
         if (trigger === "countTo") {
-          const settled = BigInt(
-            (readField("settled.win") as string | undefined) ?? "0",
-          );
-          text?.scale(
-            settled > 0n
-              ? scaleLimitsFor(settled).targetScale
-              : targetScaleForRound(),
-          );
+          roundStrength = stageSystem.reducedMotion ? 0 : configuredStrength;
+          const to = BigInt((data["amount"] as string | undefined) ?? "0");
+          replayedScale = to > 0n ? scaleLimitsFor(to).targetScale : 1;
+          text?.scale(replayedScale);
         } else if (trigger === "reset") {
+          replayedScale = 1;
           text?.scale(1);
         }
       },

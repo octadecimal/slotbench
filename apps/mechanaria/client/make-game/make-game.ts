@@ -991,6 +991,7 @@ async function writeGame(
             fade("win-pose", 0),
             call("show", "win-pose"),
             fade("win-pose", 1, 150),
+            fade("piece-" + pose.insteadOf, 0, 150),
             call("hide", "piece-" + pose.insteadOf),
           ],
         },
@@ -999,9 +1000,21 @@ async function writeGame(
           on: { round: "round-completed" },
           phase: "after",
           do: [
+            fade("piece-" + pose.insteadOf, 0),
+            call("show", "piece-" + pose.insteadOf),
+            fade("piece-" + pose.insteadOf, 1, 100, false),
+            fade("win-pose", 0, 300, false),
+          ],
+        },
+        resetPoseOnSpin: {
+          title: "End any winning pose before a new spin",
+          on: { round: "spin-started" },
+          phase: "before",
+          do: [
+            fade("win-pose", 0),
+            call("hide", "win-pose"),
             fade("piece-" + pose.insteadOf, 1),
             call("show", "piece-" + pose.insteadOf),
-            fade("win-pose", 0, 150, false),
           ],
         },
       }

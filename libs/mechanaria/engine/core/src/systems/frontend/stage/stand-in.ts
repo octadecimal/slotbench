@@ -296,6 +296,7 @@ class RecordedElement extends RecordedPart implements StageElement {
   place({ rest, grid, visible, scene }: ReturnType<typeof measure>) {
     if (!this.#reels.length) this.grid = grid;
     this.setRest(this.#reels.length ? this.rest : rest, visible, scene);
+    for (const reel of this.#reels) reel.setRest(reel.rest, visible, scene);
   }
   override layoutChanged() {
     super.layoutChanged();

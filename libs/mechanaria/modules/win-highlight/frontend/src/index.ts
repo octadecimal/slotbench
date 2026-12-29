@@ -19,6 +19,7 @@ interface Active {
 }
 
 const fadeShare = 0.15;
+const cellFadeMs = 160;
 const sheetFadeMs = 350;
 const leaveMs = 700;
 const dimOpacity = 0.55;
@@ -54,43 +55,85 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   let roundStrength = stageSystem.reducedMotion ? 0 : configuredStrength;
   let sheetStart: number | undefined;
   let sheetTarget = 0;
+  type CellFade = { from: number; to: number; start: number; duration: number };
+  const cellFades = new Map<string, CellFade>();
+  let holdTimer: (() => void) | undefined;
 
-  const readField = (name: string): unknown => {
-    try {
-      return model.read(name);
-    } catch {
-      return undefined;
+  const cellKey = (reel: number, row: number) => `${reel},${row}`;
+
+  const cellOpacityAt = (key: string, at: number): number => {
+    const fade = cellFades.get(key);
+    if (!fade) return 0;
+    if (fade.duration <= 0 || roundStrength === 0) return fade.to;
+    const share = Math.min(1, Math.max(0, (at - fade.start) / fade.duration));
+    return fade.from + (fade.to - fade.from) * easeOut(share);
+  };
+
+  const setCellTargets = (
+    active: readonly Position[],
+    activeTarget: number,
+    otherTarget: number,
+    at: number,
+    activeDuration = cellFadeMs,
+    otherDuration = cellFadeMs,
+  ) => {
+    const activeSet = new Set(active.map(([r, c]) => cellKey(r, c)));
+    for (const [reel, row] of kept) {
+      const key = cellKey(reel, row);
+      const isActive = activeSet.has(key);
+      const to = isActive ? activeTarget : otherTarget;
+      const duration =
+        roundStrength === 0 ? 0 : isActive ? activeDuration : otherDuration;
+      const existing = cellFades.get(key);
+      if (existing && existing.to === to) continue;
+      const from = existing ? cellOpacityAt(key, at) : isActive ? 0 : otherTarget;
+      cellFades.set(key, { from, to, start: at, duration });
     }
   };
 
-  let lastLifecycle = readField("lifecycle");
-  try {
-    model.subscribe(["lifecycle"], () => {
-      const next = readField("lifecycle");
-      if (
-        next !== lastLifecycle &&
-        (next === "waiting" ||
-          (next === "presenting" && lastLifecycle !== "waiting"))
-      ) {
-        roundStrength = stageSystem.reducedMotion ? 0 : configuredStrength;
-      }
-      lastLifecycle = next;
-    });
-  } catch {
-    // Isolated tests may omit engineFields.
-  }
+  const snapCellTargets = (target: number) => {
+    for (const [reel, row] of kept) {
+      cellFades.set(cellKey(reel, row), {
+        from: target,
+        to: target,
+        start: 0,
+        duration: 0,
+      });
+    }
+  };
+
+  const anyCellFading = (at: number): boolean => {
+    if (roundStrength === 0) return false;
+    for (const fade of cellFades.values()) {
+      if (fade.duration > 0 && at - fade.start < fade.duration) return true;
+    }
+    return false;
+  };
+
+  let lastLifecycle = model.read("lifecycle");
+  model.subscribe(["lifecycle"], () => {
+    const next = model.read("lifecycle");
+    if (
+      next !== lastLifecycle &&
+      (next === "waiting" ||
+        (next === "presenting" && lastLifecycle !== "waiting"))
+    ) {
+      roundStrength = stageSystem.reducedMotion ? 0 : configuredStrength;
+    }
+    lastLifecycle = next;
+  });
 
   const targetSheetForRound = () => {
-    const multiple = readField("settled.winMultiple");
+    const multiple = model.read("settled.winMultiple");
     if (atLeastMultiple(multiple, bigLimit)) return bigSheet;
     if (atLeastMultiple(multiple, mediumLimit)) return mediumSheet;
     return 0;
   };
 
   const acceptedLinesInRound = (): number => {
-    const events = readField("round.events");
+    const events = model.read("round.events");
     if (!Array.isArray(events)) return 1;
-    const cursor = Number(readField("round.cursor") ?? 0);
+    const cursor = Number(model.read("round.cursor") ?? 0);
     for (let i = Math.max(0, cursor); i < events.length; i++) {
       const entry = events[i] as
         | {
@@ -117,15 +160,13 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     return sheetTarget * easeInOut(share);
   };
 
-  const drawState = (
-    active: readonly Position[],
-    activeOpacity: number,
-    heldOpacity: number,
+  const drawFrom = (
+    positions: readonly Position[],
     sheetAlpha: number,
+    at: number,
   ) => {
     const grid = cells?.grid.cells;
     if (!grid) return;
-    const activeSet = new Set(active.map(([r, c]) => `${r},${c}`));
     const shapes: Shape[] = [];
 
     if (sheetAlpha > 0 && cells) {
@@ -133,7 +174,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       const corner = firstCell
         ? 2 * Math.min(firstCell.width, firstCell.height) * 0.05
         : 0;
-      const openings = mergedOpenings(grid, kept, corner);
+      const openings = mergedOpenings(grid, positions, corner);
       shapes.push({
         shape: "rectangle",
         ...cells.scene,
@@ -143,14 +184,12 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       });
     }
 
-    for (const [reel, row] of kept) {
+    for (const [reel, row] of positions) {
       const cell = grid[reel]?.[row];
       if (!cell) {
         throw new Error(`There is no cell in row ${row} of reel ${reel}.`);
       }
-      const opacity = activeSet.has(`${reel},${row}`)
-        ? activeOpacity
-        : heldOpacity;
+      const opacity = cellOpacityAt(cellKey(reel, row), at);
       if (opacity > 0) shapes.push(outline(cell, opacity));
     }
     drawing?.draw(shapes);
@@ -174,6 +213,11 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     leaving = undefined;
   };
 
+  const stopHoldTimer = () => {
+    holdTimer?.();
+    holdTimer = undefined;
+  };
+
   const startSheetFade = () => {
     stopSheetTimer();
     if (sheetTarget <= 0 || sheetStart === undefined) return;
@@ -181,45 +225,70 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     sheetTimer = timer.eachFrame((at) => {
       if (marking || leaving) return;
       const alpha = currentSheetOpacity(at);
-      drawState([], 0, held ? 1 : dimOpacity, alpha);
+      drawFrom(kept, alpha, at);
       if (at - sheetStart! >= sheetFadeMs) {
         stopSheetTimer();
       }
     });
   };
 
-  const showHeld = () => {
+  const showHeld = (immediate = false) => {
+    stopHoldTimer();
     leaveLayout?.();
     leaveLayout = undefined;
+    const now = timer.now();
     if (!held || !kept.length) {
       if (kept.length === 0) {
         drawing?.draw([]);
         return;
       }
-      const alpha = currentSheetOpacity(timer.now());
-      drawState([], 0, dimOpacity, alpha);
-      leaveLayout = cells?.onLayout(() =>
-        drawState([], 0, dimOpacity, currentSheetOpacity(timer.now())),
-      );
+      if (immediate) snapCellTargets(dimOpacity);
+      else setCellTargets([], 0, dimOpacity, now);
+      const drawNow = () => {
+        const at = timer.now();
+        drawFrom(kept, currentSheetOpacity(at), at);
+      };
+      drawNow();
+      if (anyCellFading(now)) {
+        holdTimer = timer.eachFrame((at) => {
+          drawFrom(kept, currentSheetOpacity(at), at);
+          if (!anyCellFading(at)) stopHoldTimer();
+        });
+      }
+      leaveLayout = cells?.onLayout(drawNow);
       return;
     }
-    const drawNow = () => drawState([], 0, 1, currentSheetOpacity(timer.now()));
+    if (immediate) snapCellTargets(1);
+    else setCellTargets([], 0, 1, now);
+    const drawNow = () => {
+      const at = timer.now();
+      drawFrom(kept, currentSheetOpacity(at), at);
+    };
     drawNow();
+    if (anyCellFading(now)) {
+      holdTimer = timer.eachFrame((at) => {
+        drawFrom(kept, currentSheetOpacity(at), at);
+        if (!anyCellFading(at)) stopHoldTimer();
+      });
+    }
     leaveLayout = cells?.onLayout(drawNow);
     startSheetFade();
   };
 
   const mark = (positions: readonly Position[], duration: number) =>
     new Promise<void>((resolve) => {
+      stopHoldTimer();
       const start = timer.now();
-      let activeOpacity = roundStrength === 0 ? 1 : 0;
+      setCellTargets(
+        positions,
+        1,
+        dimOpacity,
+        start,
+        Math.min(cellFadeMs, duration * fadeShare),
+        cellFadeMs,
+      );
       const drawNow = (at: number) =>
-        drawState(
-          positions,
-          activeOpacity,
-          dimOpacity,
-          currentSheetOpacity(at),
-        );
+        drawFrom(kept, currentSheetOpacity(at), at);
       drawNow(start);
       const leave = cells?.onLayout(() => drawNow(timer.now()));
       const stop = () => {
@@ -236,11 +305,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       const stopFrames = timer.eachFrame((at) => {
         const share = (at - start) / duration;
         if (share >= 1) end();
-        else {
-          activeOpacity =
-            roundStrength === 0 ? 1 : easeOut(Math.min(1, share / fadeShare));
-          drawNow(at);
-        }
+        else drawNow(at);
       });
       marking = { stop, end };
       sound?.play();
@@ -249,19 +314,54 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const startLeaving = () => {
     stopLeaving();
     stopSheetTimer();
+    stopHoldTimer();
     leaveLayout?.();
     leaveLayout = undefined;
     const start = timer.now();
-    const startBoxOpacity = held ? 1 : dimOpacity;
+    const leavingPositions = [...kept];
     const startSheetAlpha = currentSheetOpacity(start);
-    if (kept.length === 0 && startSheetAlpha <= 0) {
+    const startOpacities = new Map(
+      leavingPositions.map(([r, c]) => {
+        const key = cellKey(r, c);
+        return [key, cellOpacityAt(key, start)] as const;
+      }),
+    );
+    kept = [];
+    held = false;
+    sheetTarget = 0;
+    sheetStart = undefined;
+    cellFades.clear();
+    if (leavingPositions.length === 0 && startSheetAlpha <= 0) {
       drawing?.draw([]);
       return;
     }
     const drawFading = (at: number) => {
       const share = Math.min(1, (at - start) / leaveMs);
       const factor = 1 - easeOut(share);
-      drawState([], 0, startBoxOpacity * factor, startSheetAlpha * factor);
+      const grid = cells?.grid.cells;
+      if (!grid) return;
+      const shapes: Shape[] = [];
+      const sheetAlpha = startSheetAlpha * factor;
+      if (sheetAlpha > 0 && cells) {
+        const firstCell = grid[0]?.[0];
+        const corner = firstCell
+          ? 2 * Math.min(firstCell.width, firstCell.height) * 0.05
+          : 0;
+        shapes.push({
+          shape: "rectangle",
+          ...cells.scene,
+          fill: "#000000",
+          opacity: sheetAlpha,
+          openings: mergedOpenings(grid, leavingPositions, corner),
+        });
+      }
+      for (const [reel, row] of leavingPositions) {
+        const cell = grid[reel]?.[row];
+        if (!cell) continue;
+        const opacity = (startOpacities.get(cellKey(reel, row)) ?? 0) * factor;
+        if (opacity > 0) shapes.push(outline(cell, opacity));
+      }
+      drawing?.draw(shapes);
     };
     leaveLayout = cells?.onLayout(() => drawFading(timer.now()));
     const stopFrames = timer.eachFrame((at) => {
@@ -269,10 +369,6 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         stopLeaving();
         leaveLayout?.();
         leaveLayout = undefined;
-        kept = [];
-        held = false;
-        sheetTarget = 0;
-        sheetStart = undefined;
         drawing?.draw([]);
       } else {
         drawFading(at);
@@ -284,6 +380,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const clearNow = () => {
     stopLeaving();
     stopSheetTimer();
+    stopHoldTimer();
     marking?.stop();
     sound?.stop();
     leaveLayout?.();
@@ -293,6 +390,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     held = false;
     sheetTarget = 0;
     sheetStart = undefined;
+    cellFades.clear();
     drawing?.draw([]);
   };
 
@@ -327,7 +425,8 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           const duration = Math.min(time, maxTime / lineCount);
           if (duration > 0) await mark(list, duration);
           else {
-            drawState([], 0, dimOpacity, currentSheetOpacity(timer.now()));
+            snapCellTargets(dimOpacity);
+            drawFrom(kept, currentSheetOpacity(timer.now()), timer.now());
           }
         },
         hold() {
@@ -352,11 +451,12 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       snap() {
         stopLeaving();
         stopSheetTimer();
+        stopHoldTimer();
         marking?.stop();
         sound?.stop();
         if (replayed) {
           replayed = false;
-          showHeld();
+          showHeld(true);
           return;
         }
         clearNow();
@@ -370,13 +470,15 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         return () => {
           stopLeaving();
           stopSheetTimer();
+          stopHoldTimer();
           marking?.stop();
           replayed = true;
           kept = [...previousKept];
           held = previousHeld;
           sheetTarget = previousSheet;
           sheetStart = undefined;
-          showHeld();
+          cellFades.clear();
+          showHeld(true);
         };
       },
       apply(trigger, data) {
@@ -386,18 +488,19 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           sheetTarget = targetSheetForRound();
           sheetStart = undefined;
           addKept(data["positions"] as readonly Position[]);
-          showHeld();
+          showHeld(true);
         } else if (trigger === "hold") {
           held = true;
           sheetTarget = targetSheetForRound();
           sheetStart = undefined;
-          showHeld();
+          showHeld(true);
         } else if (trigger === "clear") {
           kept = [];
           held = false;
           sheetTarget = 0;
           sheetStart = undefined;
-          showHeld();
+          cellFades.clear();
+          showHeld(true);
         }
       },
     },

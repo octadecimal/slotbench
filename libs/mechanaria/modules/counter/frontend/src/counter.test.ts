@@ -368,4 +368,83 @@ describe("win sizes, easing, and scale", () => {
     expect(scale()).toBe(1);
     await running.call("reset");
   });
+
+  it("throws when created without the required engine fields", () => {
+    const clock = createStandInClock();
+    const stage = createStandInStage(clock.system, {
+      table: { elements: { value: { x: 0, y: 0, width: 200, height: 50 } } },
+    });
+    const audio = createStandInAudio(clock.system, {
+      tick: { kind: "effect", loops: true, volume: 1 },
+    });
+    const model = createModel({});
+    const systems = [clock, stage, audio];
+    expect(() =>
+      counter.create({
+        settings: {
+          countUpTime: 100,
+          mediumTime: 200,
+          bigTime: 300,
+          mediumLimit: 3,
+          bigLimit: 8,
+          strength: 1,
+          amount: "shown.win",
+        },
+        references: { value, tick },
+        model: model.reader,
+        word: (key) => key,
+        system: ({ descriptor: { name } }) =>
+          systems.find(({ contract }) => contract.descriptor.name === name)
+            ?.system as never,
+      }),
+    ).toThrow();
+  });
+
+  it("uses root panel room via scene coordinates and preserves scale on replay with amount", () => {
+    const clock = createStandInClock();
+    const stage = createStandInStage(clock.system, {
+      table: {
+        size: { x: 0, y: 0, width: 844, height: 390 },
+        elements: {
+          // Make-game style: root plate is 80px tall centered at (100, 100), value is 40px tall at (100, 118).
+          root: { x: 50, y: 60, width: 200, height: 80 },
+          value: { x: 50, y: 98, width: 200, height: 40 },
+        },
+      },
+    });
+    const audio = createStandInAudio(clock.system, {
+      tick: { kind: "effect", loops: true, volume: 1 },
+    });
+    const model = createModel(engineFields);
+    model.write("session.currency", "EUR");
+    model.write("session.language", "en");
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    const systems = [clock, stage, audio];
+    const running = counter.create({
+      settings: {
+        countUpTime: 100,
+        mediumTime: 200,
+        bigTime: 300,
+        mediumLimit: 3,
+        bigLimit: 8,
+        strength: 1,
+        amount: "shown.win",
+      },
+      references: {
+        root: { scene: "table", element: "root" },
+        value,
+        tick,
+      },
+      model: model.reader,
+      word: (key) => key,
+      system: ({ descriptor: { name } }) =>
+        systems.find(({ contract }) => contract.descriptor.name === name)
+          ?.system as never,
+    });
+    // Replay countTo even when settled.win is 0 must scale using data.amount and root's room.
+    running.replay!.apply("countTo", { amount: "799" });
+    const [first] = stage.attached(stage.system.element(value));
+    const scale = first && "scale" in first ? (first.scale ?? 1) : 1;
+    expect(scale).toBeGreaterThan(1.1);
+  });
 });

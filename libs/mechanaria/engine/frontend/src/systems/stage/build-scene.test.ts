@@ -577,4 +577,54 @@ describe("buildScene", () => {
       symbolSprites[0]!.texture,
     );
   });
+
+  it("gives every element and reel the scene rectangle and updates it on turn", () => {
+    const base = sampleDocument();
+    const doc = {
+      ...base,
+      layouts: {
+        ...base.layouts,
+        portrait: {
+          ...base.layouts.landscape,
+          size: { width: 200, height: 400 },
+          safeArea: { x: 10, y: 20, width: 180, height: 360 },
+        },
+      },
+    };
+    const scene = readScene(doc as never);
+    const textures = makeTextures([
+      "back-1",
+      "frame-1",
+      "button-1",
+      "button-g",
+      "button-s",
+    ]);
+    const built = buildScene(scene, textures, () => {});
+    expect(built.elements.get("button")?.scene).toEqual({
+      x: -35,
+      y: -35,
+      width: 400,
+      height: 200,
+    });
+    expect(built.elements.get("reels")?.reel(0).scene).toEqual({
+      x: -20,
+      y: -10,
+      width: 400,
+      height: 200,
+    });
+
+    built.turn(true);
+    expect(built.elements.get("button")?.scene).toEqual({
+      x: -25,
+      y: -45,
+      width: 200,
+      height: 400,
+    });
+    expect(built.elements.get("reels")?.reel(0).scene).toEqual({
+      x: -10,
+      y: -20,
+      width: 200,
+      height: 400,
+    });
+  });
 });
