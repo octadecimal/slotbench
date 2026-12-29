@@ -1,10 +1,22 @@
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { request, type IncomingHttpHeaders } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { motionChecksum, problems as motionProblems } from "@slotbench/motion";
+import {
+  motionChecksum,
+  problems as motionProblems,
+  readMotion,
+} from "@slotbench/motion";
 import sharp from "sharp";
 import { createServer, type ViteDevServer } from "vite";
 import { expect, onTestFinished } from "vitest";
@@ -25,6 +37,8 @@ export async function temporaryFolder(): Promise<string> {
 /** Creates an isolated temporary repository with a full copy of Pocket Lines. */
 export async function makePocketLinesRepo(options?: {
   readonly lineEnding?: "\n" | "\r\n";
+  /** Strips scene animation, motion files, and animation-only pictures for tests of first-time animation creation. */
+  readonly withoutAnimation?: boolean;
 }) {
   const repository = await temporaryFolder();
   const gameFolder = join(repository, "games", "pocket-lines");
@@ -33,6 +47,125 @@ export async function makePocketLinesRepo(options?: {
     await cp(join(pocketLinesDir, entry), join(gameFolder, entry), {
       recursive: true,
     });
+  }
+
+  if (options?.withoutAnimation) {
+    const scenePath = join(gameFolder, "scene", "scene.json");
+    const sceneDoc = z
+      .looseObject({
+        variants: z.array(
+          z.looseObject({
+            id: z.string(),
+            maskId: z.string().optional(),
+            effects: z
+              .looseObject({ shadow: z.string(), glow: z.string() })
+              .optional(),
+          }),
+        ),
+        grid: z.looseObject({ maskId: z.string().optional() }),
+        animation: z
+          .looseObject({ pictures: z.array(z.string()).optional() })
+          .optional(),
+      })
+      .parse(JSON.parse(await readFile(scenePath, "utf8")));
+    const requiredIds = new Set<string>();
+    for (const v of sceneDoc.variants) {
+      requiredIds.add(v.id);
+      if (v.maskId) requiredIds.add(v.maskId);
+      if (v.effects) {
+        requiredIds.add(v.effects.shadow);
+        requiredIds.add(v.effects.glow);
+      }
+    }
+    if (sceneDoc.grid.maskId) requiredIds.add(sceneDoc.grid.maskId);
+
+    const animOnlyIds = new Set<string>(
+      (sceneDoc.animation?.pictures ?? []).filter((id) => !requiredIds.has(id)),
+    );
+    const sceneFiles = await readdir(join(gameFolder, "scene"));
+    for (const file of sceneFiles) {
+      if (!/^motion-.*\.json$/.test(file)) continue;
+      const motionPath = join(gameFolder, "scene", file);
+      const motionDoc = readMotion(
+        JSON.parse(await readFile(motionPath, "utf8")),
+      );
+      for (const rig of motionDoc.rigs) {
+        for (const id of [
+          rig.variant.id,
+          rig.variant.effects?.shadow,
+          rig.variant.effects?.glow,
+          ...rig.parts.flatMap((part) => [
+            part.pictureId,
+            part.effects?.shadow,
+            part.effects?.glow,
+          ]),
+        ]) {
+          if (id && !requiredIds.has(id)) animOnlyIds.add(id);
+        }
+      }
+      for (const clip of motionDoc.clips) {
+        const id =
+          clip.kind === "frames"
+            ? clip.sheet
+            : clip.kind === "effect" && clip.recipe.kind === "particles"
+              ? clip.recipe.sprite.kind === "picture"
+                ? clip.recipe.sprite.pictureId
+                : clip.recipe.sprite.kind === "frames"
+                  ? clip.recipe.sprite.sheet
+                  : undefined
+              : undefined;
+        if (id && !requiredIds.has(id)) animOnlyIds.add(id);
+      }
+      await rm(motionPath);
+    }
+
+    const restScene = Object.fromEntries(
+      Object.entries(sceneDoc).filter(([key]) => key !== "animation"),
+    );
+    await writeFile(scenePath, `${JSON.stringify(restScene, null, 2)}\n`);
+
+    if (animOnlyIds.size > 0) {
+      const manifestPath = join(gameFolder, "assets", "manifest.json");
+      const manifest = z
+        .looseObject({
+          images: z.record(
+            z.string(),
+            z.looseObject({
+              levels: z.array(z.looseObject({ file: z.string() })),
+            }),
+          ),
+        })
+        .parse(JSON.parse(await readFile(manifestPath, "utf8")));
+      const keptFiles = new Set<string>();
+      for (const [id, entry] of Object.entries(manifest.images)) {
+        if (!animOnlyIds.has(id)) {
+          for (const level of entry.levels) keptFiles.add(level.file);
+        }
+      }
+      const removedFiles = new Set<string>();
+      for (const id of animOnlyIds) {
+        const entry = manifest.images[id];
+        if (!entry) continue;
+        for (const level of entry.levels) {
+          if (!keptFiles.has(level.file)) removedFiles.add(level.file);
+        }
+      }
+      const nextManifest = {
+        ...manifest,
+        images: Object.fromEntries(
+          Object.entries(manifest.images).filter(
+            ([id]) => !animOnlyIds.has(id),
+          ),
+        ),
+      };
+      await writeFile(
+        manifestPath,
+        `${JSON.stringify(nextManifest, null, 2)}\n`,
+      );
+      for (const rel of removedFiles) {
+        await rm(join(gameFolder, "assets", rel), { force: true });
+      }
+    }
   }
 
   if (options?.lineEnding !== undefined) {
@@ -46,6 +179,16 @@ export async function makePocketLinesRepo(options?: {
       const converted = text.replace(/\r?\n/g, ending);
       await writeFile(path, converted, "utf8");
     }
+  }
+
+  if (options?.withoutAnimation) {
+    const verified = await verifyFolderConsistency(repository, gameFolder);
+    expect(verified.scene.animation).toBeUndefined();
+    expect(verified.motion).toBeUndefined();
+    const remainingMotion = (await readdir(join(gameFolder, "scene"))).filter(
+      (file) => /^motion-.*\.json$/.test(file),
+    );
+    expect(remainingMotion).toEqual([]);
   }
 
   return {

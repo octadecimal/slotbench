@@ -162,7 +162,9 @@ describe("stopping the server at every single step of a save", () => {
     async () => {
       const png = await makePng(64, 64, { r: 100, g: 180, b: 240 });
       const steps = await testStopAtEveryStep("add picture", async () => {
-        const { repository, gameFolder } = await makePocketLinesRepo();
+        const { repository, gameFolder } = await makePocketLinesRepo({
+          withoutAnimation: true,
+        });
         return {
           repository,
           gameFolder,
@@ -276,6 +278,7 @@ describe("stopping the server at every single step of a save", () => {
       const realGame = await realpath(gameFolder);
       const sceneFile = join(gameFolder, "scene", "scene.json");
       const beforeSceneBytes = await readFile(sceneFile);
+      const before = await verifyFolderConsistency(repository, gameFolder);
 
       const server = fork(
         join(import.meta.dirname, "stopped-server.test-support.ts"),
@@ -359,7 +362,8 @@ describe("stopping the server at every single step of a save", () => {
       if (expectCommitted) {
         expect(left.scene.animation?.pictures.length).toBe(1);
       } else {
-        expect(left.scene.animation).toBeUndefined();
+        expect(await readFile(sceneFile)).toEqual(beforeSceneBytes);
+        expect(left.scene.animation).toEqual(before.scene.animation);
       }
 
       // 4. Prove a fresh server takes over the dead process's lock and saves cleanly!

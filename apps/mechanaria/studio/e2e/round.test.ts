@@ -145,7 +145,7 @@ test("at the narrowest width the detail shortens and no link is cut off", async 
   await page.goto("/");
   const links = page.locator(".round-step .ui-orchestration-button");
   for (const [step, count] of [
-    [9, 1],
+    [9, 2],
     [12, 2],
   ] as const) {
     await page

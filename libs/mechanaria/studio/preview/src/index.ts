@@ -7,6 +7,7 @@ import {
   assetManifestSchema,
   type Assets,
 } from "mechanaria-engine-core/systems/frontend/assets";
+import { readMotionClips } from "mechanaria-engine-frontend/motion";
 import {
   readScene,
   type Scene,
@@ -38,6 +39,8 @@ export interface PreviewOptions {
   /** Every library that a game may link to. */
   readonly libraries: Registry;
   readonly scenes: SceneDocuments;
+  /** Optional raw motion documents by scene id, matching `scenes`. */
+  readonly motions?: SceneDocuments;
   /** The game's asset manifest. */
   readonly manifest: unknown;
   /** The address of the folder that the manifest's files are in. */
@@ -77,6 +80,7 @@ export function createPreview(options: PreviewOptions): PagePreview {
       place,
       libraries,
       scenes,
+      ...(options.motions && { motions: options.motions }),
       load,
       audio: sound.build,
       onAppear(canvas, stage) {
@@ -118,21 +122,31 @@ export function createPreview(options: PreviewOptions): PagePreview {
 }
 
 /** The scenes as views show them. They do not change yet. */
-export function readScenes(documents: SceneDocuments): Studio["scenes"] {
+export function readScenes(
+  documents: SceneDocuments,
+  motions?: SceneDocuments,
+): Studio["scenes"] {
   const scenes = Object.fromEntries(
     Object.entries(read(documents)).map(
-      ([id, { revision, grid, symbols, looks, warnings, elements }]) => [
-        id,
-        {
+      ([id, { revision, grid, symbols, looks, warnings, elements }]) => {
+        const clips =
+          motions && Object.hasOwn(motions, id)
+            ? readMotionClips(motions[id])
+            : undefined;
+        return [
           id,
-          revision,
-          grid: { columns: grid.columns, rows: grid.rows },
-          symbols: [...symbols.keys()],
-          ...(looks && { looks: [...looks.keys()] }),
-          ...(warnings && { warnings }),
-          elements: elements.map(asElement),
-        },
-      ],
+          {
+            id,
+            revision,
+            grid: { columns: grid.columns, rows: grid.rows },
+            symbols: [...symbols.keys()],
+            ...(looks && { looks: [...looks.keys()] }),
+            ...(clips && { clips }),
+            ...(warnings && { warnings }),
+            elements: elements.map(asElement),
+          },
+        ];
+      },
     ),
   );
   return { read: () => scenes, subscribe: () => () => {} };

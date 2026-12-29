@@ -220,12 +220,21 @@ describe("Review 4 findings (Rule D: every disk change through one door)", () =>
   it("Finding 2a: removing the new motion file in beforeSwap aborts the scene swap and leaves a valid folder", async () => {
     const { repository, gameFolder } = await makePocketLinesRepo();
     const sceneBefore = await readFile(join(gameFolder, "scene", "scene.json"));
+    const existingMotionFiles = new Set(
+      (await readdir(join(gameFolder, "scene"))).filter(
+        (f) => f.startsWith("motion-") && f.endsWith(".json"),
+      ),
+    );
 
     const store = await openSceneFolder(repository, gameFolder, {
       beforeSwap: async () => {
         const files = await readdir(join(gameFolder, "scene"));
         for (const f of files) {
-          if (f.startsWith("motion-") && f.endsWith(".json")) {
+          if (
+            f.startsWith("motion-") &&
+            f.endsWith(".json") &&
+            !existingMotionFiles.has(f)
+          ) {
             await rm(join(gameFolder, "scene", f));
           }
         }
@@ -312,7 +321,9 @@ describe("Review 4 findings (Rule D: every disk change through one door)", () =>
   });
 
   it("Finding 3: another valid motion document placed at the chosen motion filename after manifest add is never overwritten", async () => {
-    const { repository, gameFolder } = await makePocketLinesRepo();
+    const { repository, gameFolder } = await makePocketLinesRepo({
+      withoutAnimation: true,
+    });
     const png64 = await makePng(64, 64, { r: 20, g: 140, b: 220 });
     const emptyMotion: MotionDocument = {
       schemaVersion: 1,

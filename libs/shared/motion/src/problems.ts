@@ -13,7 +13,7 @@ import { scenePictures } from "./scene-pictures.js";
 const messages = {
   "missing-document": "The scene's animation file is missing.",
   "wrong-checksum": "The animation file does not match the scene.",
-  "missing-layout": "The scene has no upright layout.",
+  "missing-layout": "The scene has no portrait layout.",
   "missing-look": "The look is missing from the scene.",
   "picture-changed":
     "The picture changed and its animation has not been checked yet.",

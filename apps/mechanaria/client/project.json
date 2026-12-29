@@ -56,6 +56,15 @@
       },
       "dependsOn": ["^build", "check-default-build"]
     },
+    "measure-size": {
+      "command": "node measure-size.mjs",
+      "cache": false,
+      "outputs": ["{projectRoot}/client-size.json"],
+      "options": {
+        "cwd": "{projectRoot}"
+      },
+      "dependsOn": ["build"]
+    },
     "check-default-build": {
       "command": "node build-game.mjs --check-default",
       "cache": false,
