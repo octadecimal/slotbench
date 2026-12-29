@@ -250,6 +250,9 @@ test('ci.yml runs each job of the route when the route says so, and check waits 
   }
   // No change to one library decides whether the layout check runs.
   assert.match(jobBlock('mechanaria'), /^        run: corepack pnpm exec nx run mechanaria-tools:layout$/m);
+  const animatica = jobBlock('animatica');
+  assert.match(animatica, /^        working-directory: apps\/animatica\n        timeout-minutes: 4\n        run: bash "\$GITHUB_WORKSPACE\/scripts\/ci\/install-playwright.sh" --only-shell chromium$/m);
+  assert.match(animatica, /^        run: corepack pnpm exec nx run animatica:e2e$/m);
   const { scripts } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
   for (const script of ['check', 'check:site']) assert.match(scripts[script], / --targets=format,lint,typecheck,test,build /, script);
 });
@@ -264,6 +267,18 @@ test('the shared-project job runs motion browser tests when it selects motion', 
   }
   assert.match(install, /working-directory: libs\/shared\/motion\n[\s\S]+install-playwright\.sh" --only-shell chromium/);
   assert.match(testMotion, /nx run shared-motion:e2e/);
+});
+
+test('the Animatica job runs browser tests for both project and fallback tag routes', () => {
+  const job = jobBlock('animatica');
+  const [install, testApp] = job.split(/^      - name: /m).filter((step) =>
+    /^(Install Chromium for the Animatica browser tests|Test Animatica in a browser)\n/.test(step));
+  for (const step of [install, testApp]) {
+    assert.match(step, /contains\(format\(',\{0\},', fromJSON\(needs\.hygiene\.outputs\.route\)\.projects\.animatica\), ',animatica,'\) \|\|/);
+    assert.match(step, /fromJSON\(needs\.hygiene\.outputs\.route\)\.projects\.animatica == 'tag:product:animatica'/);
+  }
+  assert.match(install, /working-directory: apps\/animatica\n[\s\S]+install-playwright\.sh" --only-shell chromium/);
+  assert.match(testApp, /nx run animatica:e2e/);
 });
 
 test('ci.yml runs the parts of the workspace job that the route names, each with its projects and tasks', () => {

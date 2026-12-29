@@ -1,0 +1,18 @@
+import process from "node:process";
+import { defineConfig } from "@playwright/test";
+
+const port = Number(process.env.ANIMATICA_E2E_PORT ?? 5296);
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  throw new Error("ANIMATICA_E2E_PORT must be a TCP port number");
+}
+const url = `http://127.0.0.1:${port.toString()}`;
+
+export default defineConfig({
+  testDir: "./e2e",
+  forbidOnly: Boolean(process.env.CI),
+  use: { baseURL: url, browserName: "chromium", trace: "retain-on-failure" },
+  webServer: {
+    command: `vite preview --mode e2e --port ${port.toString()}`,
+    url,
+  },
+});

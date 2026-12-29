@@ -16,3 +16,15 @@ Animatica's interface follows the mockup that the owner approved. This is requir
 - **The rule** is [Approved mockups](../../AGENTS.md#approved-mockups) in the contributor instructions. The [editor plan](../../docs/plans/animatica-studio.md#the-approved-mockup) lists the states for each slice.
 - **A slice is finished** only when its pull request has the capture pairs and a list of every visible deviation. Reviewers compare the implementation with the mockup. They fail a slice without the pairs, and one that was built without its referenced material.
 - Earlier revisions and the trial's demo page are history. Never build from them.
+
+## Local commands
+
+Run these from the repository root.
+
+| Command                                                         | Purpose                                  | Port |
+| --------------------------------------------------------------- | ---------------------------------------- | ---- |
+| `corepack pnpm exec nx run animatica:dev --output-style=static` | Open the demo frame                      | 5293 |
+| `corepack pnpm exec nx run animatica:build`                     | Build the browser app                    |      |
+| `corepack pnpm exec nx run animatica:e2e`                       | Build the app and run the Chromium tests | 5296 |
+
+Set `ANIMATICA_E2E_PORT` to use a different browser test port.
