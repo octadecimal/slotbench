@@ -33,7 +33,7 @@
     "strength": {
       "type": "number",
       "title": "Movement strength",
-      "about": "Scales box movement. At 0, boxes appear and leave without fading, while the dark sheet keeps its full darkness and still fades in and out.",
+      "about": "Scales box movement. At 0, boxes stand still while shown and fade out with the dark sheet, which keeps its full darkness and still fades in and out.",
       "default": 1,
       "min": 0,
       "max": 1

@@ -23,7 +23,7 @@ export interface StandInScene {
   readonly elements: Readonly<Record<string, StandInElement>>;
   readonly size?: Box;
   readonly looks?: readonly string[];
-  /** Upright places for the same elements. The opening moves and scales with its element. */
+  /** Portrait places for the same elements. The opening moves and scales with its element. */
   readonly portrait?: Pick<StandInScene, "elements" | "size">;
   readonly reels?: {
     /** The element that is the reel area. */
@@ -48,7 +48,7 @@ export type Attached =
 
 /** A stage for tests, which draws nothing and remembers everything. */
 export interface StandInStage extends StageRun {
-  turn(upright: boolean): void;
+  turn(portrait: boolean): void;
   setReducedMotion(value: boolean): void;
   /** What code has attached to an element or a reel, from back to front. */
   attached(part: StagePart): readonly Attached[];

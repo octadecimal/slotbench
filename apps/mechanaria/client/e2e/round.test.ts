@@ -110,7 +110,7 @@ async function agree(
   if (win !== "0") expect(await hasWritten(win)).toBe(true);
 }
 
-test("Pocket Lines plays at its upright button positions, even when the backdrop is cropped", async ({
+test("Pocket Lines plays at its portrait button positions, even when the backdrop is cropped", async ({
   page,
   server,
 }) => {

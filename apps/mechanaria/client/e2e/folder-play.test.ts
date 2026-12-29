@@ -379,7 +379,7 @@ for (const start of [
       const dev = await client(folder);
       const tall = { width: 390, height: 844 };
       const wide = { width: 640, height: 360 };
-      const upright = start.height > start.width;
+      const portrait = start.height > start.width;
       try {
         const address = dev.resolvedUrls?.local[0];
         if (!address) throw new Error("The client did not start.");
@@ -454,7 +454,7 @@ for (const start of [
         };
         const figure = async (shot: Buffer) => {
           const { width, height } = start;
-          const landmark = upright
+          const landmark = portrait
             ? {
                 x: 0.018,
                 y:
@@ -530,7 +530,7 @@ for (const start of [
         await page.clock.runFor(650);
         expect(await hasPlate("feature.png")).toBe(true);
         expect(await hasSecondBackground()).toBe(true);
-        await page.setViewportSize(upright ? wide : tall);
+        await page.setViewportSize(portrait ? wide : tall);
         expect(await hasPlate("turned.png")).toBe(true);
         expect(await hasSecondBackground()).toBe(true);
         await page.clock.runFor(1850);
