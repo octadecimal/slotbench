@@ -615,7 +615,7 @@ void test('stand-in host: missing dependency, wrong size, empty picture, dropped
         sourceId: conceptId,
         dimensions: { width: 64, height: 64 },
         outputDimensions: { width: 1152, height: 672 },
-        promptVersion: 'v1',
+        promptVersion: SYMBOL_SETTINGS_VERSION,
         prompt: validPrompt,
         look: sampleLook,
         symbolNames: samplePlan.symbols.map(s => s.name),
@@ -639,7 +639,7 @@ void test('stand-in host: missing dependency, wrong size, empty picture, dropped
         sourceId: conceptId,
         dimensions: { width: 64, height: 64 },
         outputDimensions: { width: 1152, height: 672 },
-        promptVersion: 'v1',
+        promptVersion: SYMBOL_SETTINGS_VERSION,
         prompt: validPrompt,
         look: sampleLook,
         symbolNames: samplePlan.symbols.map(s => s.name),
@@ -663,7 +663,7 @@ void test('stand-in host: missing dependency, wrong size, empty picture, dropped
         sourceId: conceptId,
         dimensions: { width: 64, height: 64 },
         outputDimensions: { width: 1152, height: 672 },
-        promptVersion: 'v1',
+        promptVersion: SYMBOL_SETTINGS_VERSION,
         prompt: validPrompt,
         look: sampleLook,
         symbolNames: samplePlan.symbols.map(s => s.name),
@@ -1833,7 +1833,30 @@ void test('fifth-review regressions: offset crop containment, omitted boardOpeni
   // while createSymbolSettings simulates a real version+wording change and stored v1 remains readable
   const { createSymbolSettings, validExecutableSymbolSheet } = await import('../../../libs/scenaria/symbols/index.ts');
 
-  const historicalV1Job = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
+  const currentJob = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
+    kind: 'step',
+    step: 'sheet-current',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      promptVersion: SYMBOL_SETTINGS_VERSION,
+      prompt: validSheetPrompt,
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'with_symbols',
+      hasFigure: true,
+    },
+    count: 3,
+    plan: samplePlan,
+  }), null, undefined, { wholeGame: true }));
+  assert.ok(currentJob.id);
+
+  // Stored historical v1 job remains readable
+  const historicalV1JobId = randomUUID();
+  const historicalV1Payload = StepJob.parse({
     kind: 'step',
     step: 'sheet-v1-historical',
     workflow: symbolSheetWorkflow,
@@ -1851,11 +1874,31 @@ void test('fifth-review regressions: offset crop containment, omitted boardOpeni
     },
     count: 3,
     plan: samplePlan,
-  }), null, undefined, { wholeGame: true }));
-  assert.ok(historicalV1Job.id);
+  });
+  db.write(tx => tx.run(
+    `INSERT INTO worker_jobs(job, turn)
+     VALUES (?, (SELECT COALESCE(MAX(turn), 0) + 1 FROM worker_jobs))`,
+    JSON.stringify({
+      id: historicalV1JobId,
+      projectId,
+      requestId: randomUUID(),
+      payload: historicalV1Payload,
+      state: 'queued',
+      progress: 0,
+      checkpoint: null,
+      attempt: 1,
+      claim: null,
+      reservedUntil: 0,
+      pauseRequested: false,
+      retries: 0,
+      stepRetries: 0,
+      probes: 0,
+      readyAt: 0,
+    }),
+  ));
 
-  // Unsupported numeric versions (v2, v999) and arbitrary text are rejected by OperationInput and submitJob today
-  for (const badVersion of ['v2', 'v999', 'bogus', 'v0-historical']) {
+  // Unsupported numeric versions (v1, v3, v999) and arbitrary text are rejected by OperationInput and submitJob today
+  for (const badVersion of ['v1', 'v3', 'v999', 'bogus', 'v0-historical']) {
     const badOp = {
       kind: 'symbolSheet' as const,
       sourceId: conceptId,
@@ -1938,7 +1981,7 @@ void test('fifth-review regressions: offset crop containment, omitted boardOpeni
 
   // Stored v1 job remains readable
   const { getJob } = await import('../../../libs/scenaria/queue/index.ts');
-  const storedV1 = StepJob.parse(db.read(tx => getJob(tx, projectId, historicalV1Job.id))!.payload);
+  const storedV1 = StepJob.parse(db.read(tx => getJob(tx, projectId, historicalV1JobId))!.payload);
   assert.equal(storedV1.operation.kind, 'symbolSheet');
   assert.equal(storedV1.operation.promptVersion, 'v1');
 });
@@ -2154,4 +2197,302 @@ void test('eighth-review regressions: 8 MiB concept cap in resolver/prepare/stor
     () => resolver(histDbJob, histOperation, new AbortController().signal),
     /8 MiB/,
   );
+});
+
+void test('Slice 13b: optional symbol shape, prompt parity, v2 version, blocking waiting v1 steps, and refusing v1 more', async t => {
+  const { GamePlan, GamePlanSymbol } = await import('../../../libs/scenaria/contracts/tries.ts');
+  const { buildSymbolConceptInstructions, formatSymbolSheetPrompt, SYMBOL_SETTINGS_VERSION } = await import('../../../libs/scenaria/contracts/symbol-settings.ts');
+  const { requestMoreTries } = await import('../../../libs/scenaria/tries/steps.ts');
+  const { localConceptWorkflowDefault } = await import('../../../libs/scenaria/provider/index.ts');
+  const { runTurn } = await import('../worker/runner.ts');
+  const { triesHandler } = await import('../worker/tries.ts');
+  const { getJob } = await import('../../../libs/scenaria/queue/index.ts');
+
+  assert.equal(SYMBOL_SETTINGS_VERSION, 'v2');
+
+  // 1. GamePlanSymbol shape validation: trimmed, non-empty, <=120, no , ; : . or newline, error names symbol
+  assert.deepEqual(
+    GamePlanSymbol.parse({ id: 'sym-1', name: 'gold ingot', shape: '  a long block with sloping sides  ' }),
+    { id: 'sym-1', name: 'gold ingot', shape: 'a long block with sloping sides' },
+  );
+  for (const badShape of [
+    '', '   ', 'a'.repeat(121), 'a, b', 'a; b', 'a: b', 'a. b',
+    'line1\nline2', 'line1\rline2', 'line1\u2028line2', 'line1\u2029line2',
+    'line1\u0085line2', 'line1\vline2', 'line1\fline2', 'trailing\u0085', 'trailing\v', 'trailing\f',
+  ]) {
+    const parsed = GamePlanSymbol.safeParse({ id: 'sym-1', name: 'gold ingot', shape: badShape });
+    assert.equal(parsed.success, false, `Expected shape ${JSON.stringify(badShape)} to be refused`);
+    if (!parsed.success) {
+      assert.match(parsed.error.issues[0]?.message ?? '', /gold ingot/);
+    }
+  }
+
+  // 1b. OperationInput & StepJob refuse U+2028/U+2029/U+0085/\v/\f and commas in symbolShapes and name the plain symbol
+  for (const badSheetShape of [
+    'a, b', 'line1\u2028line2', 'line1\u2029line2',
+    'line1\u0085line2', 'line1\vline2', 'line1\fline2', 'trailing\u0085', 'trailing\v', 'trailing\f',
+  ]) {
+    const badSheetOp = OperationInput.safeParse({
+      requestId: randomUUID(),
+      workflow: symbolSheetWorkflow,
+      operation: {
+        kind: 'symbolSheet',
+        sourceId: randomUUID(),
+        dimensions: { width: 1152, height: 672 },
+        outputDimensions: { width: 1152, height: 672 },
+        promptVersion: SYMBOL_SETTINGS_VERSION,
+        prompt: 'unused',
+        look: sampleLook,
+        symbolNames: samplePlan.symbols.slice(0, 6).map(s => s.name),
+        symbolShapes: [badSheetShape, null, null, null, null, null],
+        boardState: 'empty_reels',
+        hasFigure: true,
+      },
+    });
+    assert.equal(badSheetOp.success, false);
+    if (!badSheetOp.success) {
+      assert.ok(badSheetOp.error.issues.some(i => i.message.includes(samplePlan.symbols[0]!.name)));
+    }
+  }
+
+  // 2. Exact unshaped prompt parity + 1 shape + all 6 shapes in reversed selection order
+  const names = samplePlan.symbols.slice(0, 6).map(s => s.name);
+  const baseSheetPrompt = formatSymbolSheetPrompt({
+    symbolNames: names,
+    look: sampleLook,
+    boardState: 'empty_reels',
+    hasFigure: true,
+  });
+  assert.equal(
+    baseSheetPrompt,
+    `A sheet of six large game symbols in two rows of three on a plain flat dark ground, evenly spaced and not touching: ${names.join(', ')}. Draw them in exactly the same ${sampleLook.style} as the character in this picture: ${sampleLook.form}, ${sampleLook.material}, ${sampleLook.light}, and ${sampleLook.line}. Each symbol is large and complete. No frame, no board, no scenery, no text.`,
+  );
+  const oneShapeSheet = formatSymbolSheetPrompt({
+    symbolNames: names,
+    symbolShapes: ['a long block with sloping sides', null, undefined, null, null, null],
+    look: sampleLook,
+    boardState: 'empty_reels',
+    hasFigure: true,
+  });
+  assert.ok(oneShapeSheet.includes(`${names[0]} shaped like a long block with sloping sides, ${names[1]}`));
+
+  const shapedPlan = GamePlan.parse({
+    ...samplePlan,
+    symbols: samplePlan.symbols.map((s, idx) => idx === 0 ? { ...s, shape: 'a long block with sloping sides' } : s),
+  });
+  const baseConceptPrompt = buildSymbolConceptInstructions(samplePlan, sampleLook);
+  assert.equal(
+    baseConceptPrompt,
+    `${samplePlan.placeAndMood}, ${samplePlan.artStyle}, ${samplePlan.colors}. Straight-on landscape slot game illustration. Keep all three pieces fully within the picture, each freestanding with a visible gap around it and completely separate. Nothing overlaps them or obscures their feet or edges. The two side pieces are small, shorter than the board, each shown whole from top to base, standing on the ground beside the board with open ground between it and the board, never in front of the board and never at the picture edge. Place ${samplePlan.host} on the left, the ${samplePlan.frame} in the center, and ${samplePlan.sidePiece} on the right. The center is a wide flat dark reel window holding exactly five tall reel strips side by side, separated only by thin vertical dividers, with no horizontal dividers and no boxes around the symbols. Each reel shows three symbols stacked one above another with even spacing, so the symbols line up in three even rows: five symbols across and three down. The symbols repeat ${names.join(', ')}. Every symbol is bright and clearly lit against the dark reel behind it. Every symbol is drawn in the same ${sampleLook.style} as the character: ${sampleLook.form}, ${sampleLook.material}, ${sampleLook.light}, and ${sampleLook.line}. Leave clear open scenery above the board. No logo, text, letters or numbers anywhere.`,
+  );
+  const shapedConceptPrompt = buildSymbolConceptInstructions(shapedPlan, sampleLook);
+  assert.ok(shapedConceptPrompt.includes(`${names[0]} shaped like a long block with sloping sides, ${names[1]}`));
+
+  const reversedShapes = [
+    'shape six', 'shape five', 'shape four', 'shape three', 'shape two', 'shape one',
+  ];
+  const reversedPlan = GamePlan.parse({
+    ...samplePlan,
+    symbols: samplePlan.symbols.slice(0, 6).map((s, idx) => ({ ...s, shape: `shape ${['one', 'two', 'three', 'four', 'five', 'six'][idx]}` })),
+    conceptSymbols: samplePlan.symbols.slice(0, 6).map(s => s.id).reverse(),
+  });
+  const reversedNames = [...names].reverse();
+  const expectedReversedList = reversedNames.map((n, idx) => `${n} shaped like ${reversedShapes[idx]}`).join(', ');
+  assert.ok(
+    formatSymbolSheetPrompt({
+      symbolNames: reversedNames,
+      symbolShapes: reversedShapes,
+      look: sampleLook,
+      boardState: 'empty_reels',
+      hasFigure: true,
+    }).includes(`evenly spaced and not touching: ${expectedReversedList}.`),
+  );
+  assert.ok(
+    buildSymbolConceptInstructions(reversedPlan, sampleLook).includes(`The symbols repeat ${expectedReversedList}.`),
+  );
+
+  // 3. StepJob refuses sheet whose symbolShapes differ from plan
+  const { db, artRoot, projectId } = setupDb(t);
+  const store = artworkStore(db, artRoot);
+  const conceptId = randomUUID();
+  const conceptBytes = await sharp(makeSolidRgba(1152, 672, 120, 140, 160, 255), {
+    raw: { width: 1152, height: 672, channels: 4 },
+  }).png().toBuffer();
+  await store.publish(projectId, {
+    variant: {
+      id: conceptId, assetId: conceptId, sourceId: conceptId,
+      pivot: { x: 576, y: 336 },
+      crop: { source: { width: 1152, height: 672 }, output: { width: 1152, height: 672 }, region: { x: 0, y: 0, width: 1152, height: 672 } },
+    },
+    prompt: 'concept', provider: 'comfyui', model: 'test', workflow: localConceptWorkflowDefault,
+    settings: {}, references: [], derivatives: [],
+  }, [{ id: conceptId, bytes: conceptBytes }]);
+
+  assert.equal(StepJob.safeParse({
+    kind: 'step',
+    step: 'symbol-sheet',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      promptVersion: SYMBOL_SETTINGS_VERSION,
+      prompt: oneShapeSheet,
+      look: sampleLook,
+      symbolNames: names,
+      symbolShapes: ['a long block with sloping sides', null, null, null, null, null],
+      boardState: 'empty_reels',
+      hasFigure: true,
+    },
+    count: 3,
+    plan: samplePlan, // plan has NO shapes!
+  }).success, false);
+
+  // 3b. Padded plan and sheet shapes normalize without mutating caller input and bind in StepJob
+  const callerShapes = ['  a long block with sloping sides  ', null, null, null, null, null] as const;
+  const callerShapesCopy = [...callerShapes];
+  const paddedPlanInput = {
+    ...samplePlan,
+    symbols: samplePlan.symbols.map((s, idx) => idx === 0 ? { ...s, shape: '  a long block with sloping sides  ' } : s),
+  };
+  const paddedStep = StepJob.parse({
+    kind: 'step',
+    step: 'symbol-sheet',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      promptVersion: SYMBOL_SETTINGS_VERSION,
+      prompt: oneShapeSheet,
+      look: sampleLook,
+      symbolNames: names,
+      symbolShapes: callerShapesCopy,
+      boardState: 'empty_reels',
+      hasFigure: true,
+    },
+    count: 3,
+    plan: paddedPlanInput,
+  });
+  assert.deepEqual(callerShapesCopy, [...callerShapes]);
+  assert.equal(
+    paddedStep.operation.kind === 'symbolSheet' ? paddedStep.operation.symbolShapes?.[0] : undefined,
+    'a long block with sloping sides',
+  );
+
+  // 4. Waiting v1 sheet AND waiting v1 named concept end as blocked with Chat message, worker continues, and more is refused
+  const oldSheetId = randomUUID();
+  const oldConceptId = randomUUID();
+  const oldSheetPayload = StepJob.parse({
+    kind: 'step',
+    step: 'symbol-sheet',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      promptVersion: 'v1',
+      prompt: baseSheetPrompt,
+      look: sampleLook,
+      symbolNames: names,
+      boardState: 'empty_reels',
+      hasFigure: true,
+    },
+    count: 3,
+    plan: samplePlan,
+  });
+  const oldConceptPayload = StepJob.parse({
+    kind: 'step',
+    step: 'symbol-concept',
+    workflow: localConceptWorkflowDefault,
+    operation: {
+      kind: 'concept',
+      prompt: baseConceptPrompt,
+      dimensions: { width: 1152, height: 672 },
+      references: [],
+    },
+    count: 3,
+    plan: samplePlan,
+    look: sampleLook,
+    settingsVersion: 'v1',
+  });
+  db.write(tx => {
+    for (const [id, payload] of [[oldSheetId, oldSheetPayload], [oldConceptId, oldConceptPayload]] as const) {
+      tx.run(
+        `INSERT INTO worker_jobs(job, turn)
+         VALUES (?, (SELECT COALESCE(MAX(turn), 0) + 1 FROM worker_jobs))`,
+        JSON.stringify({
+          id,
+          projectId,
+          requestId: randomUUID(),
+          payload,
+          state: 'queued',
+          progress: 0,
+          checkpoint: null,
+          attempt: 1,
+          claim: null,
+          reservedUntil: 0,
+          pauseRequested: false,
+          retries: 0,
+          stepRetries: 0,
+          probes: 0,
+          readyAt: 0,
+        }),
+      );
+    }
+  });
+
+  // Asking for more tries on either v1 step is refused
+  assert.throws(() => db.write(tx => requestMoreTries(tx, projectId, oldSheetId, { requestId: randomUUID() }, { wholeGame: true })), /older prompt version/);
+  assert.throws(() => db.write(tx => requestMoreTries(tx, projectId, oldConceptId, { requestId: randomUUID() }, { wholeGame: true })), /older prompt version/);
+
+  // Enqueue a valid v2 job after the two v1 jobs to prove worker does not stop and continues
+  const v2Job = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
+    kind: 'step',
+    step: 'symbol-sheet',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      promptVersion: SYMBOL_SETTINGS_VERSION,
+      prompt: oneShapeSheet,
+      look: sampleLook,
+      symbolNames: names,
+      symbolShapes: ['a long block with sloping sides', null, null, null, null, null],
+      boardState: 'empty_reels',
+      hasFigure: true,
+    },
+    count: 3,
+    plan: shapedPlan,
+  }), null, undefined, { wholeGame: true }));
+
+  const workerHandler = triesHandler(db, artRoot, true);
+  // Process oldSheetId -> blocked with Chat message
+  assert.equal(await runTurn(db, undefined, workerHandler), true);
+  assert.equal(db.read(tx => getJob(tx, projectId, oldSheetId))?.state, 'blocked');
+  // Process oldConceptId -> blocked with Chat message
+  assert.equal(await runTurn(db, undefined, workerHandler), true);
+  assert.equal(db.read(tx => getJob(tx, projectId, oldConceptId))?.state, 'blocked');
+  for (const blockedId of [oldSheetId, oldConceptId]) {
+    const chat = db.read(tx => tx.get(
+      `SELECT entry FROM project_chat WHERE project = ? AND entry ->> '$.jobId' = ? ORDER BY rowid DESC LIMIT 1`,
+      projectId, blockedId,
+    ));
+    assert.match(String(chat?.entry ?? ''), /older prompt version/);
+  }
+  // Worker continues to v2Job (offline without provider -> reserves & transitions to waiting, proving v1 jobs did not stall the worker)
+  assert.equal(await runTurn(db, undefined, workerHandler), true);
+  assert.equal(db.read(tx => getJob(tx, projectId, v2Job.id))?.state, 'waiting');
+
+  // Hosted worker still refuses symbolSheet
+  const hostedHandler = triesHandler(db, artRoot, false);
+  const hostedJob = db.read(tx => getJob(tx, projectId, v2Job.id))!;
+  const hostedInput = hostedHandler.input(hostedJob);
+  assert.ok('local' in hostedInput);
+  assert.equal((await hostedInput.local()).kind, 'blocked');
 });

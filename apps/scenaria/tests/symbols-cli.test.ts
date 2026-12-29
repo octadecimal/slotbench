@@ -1526,4 +1526,54 @@ void test('CLI blocks case-insensitive output collisions, rejects duplicate piec
     '--db', dbPath,
     '--artwork', artDir,
   ]), /already picked/i);
+
+  // 9. Shaped plan reports plain missingNames alongside IDs without shape text
+  const shapedDir = mkdtempSync(join(tmpdir(), 'scenaria-cli-shaped-'));
+  t.after(() => rmSync(shapedDir, { recursive: true, force: true }));
+  const shapedInputPath = join(shapedDir, 'shaped-input.json');
+  const shapedPlan = {
+    ...samplePlan,
+    symbols: samplePlan.symbols.map((s, idx) => idx === 5 ? { ...s, shape: 'a curved shell with ridges' } : s),
+  };
+  writeFileSync(shapedInputPath, JSON.stringify({ plan: shapedPlan, look: sampleLook, boardState: 'empty_reels', hasFigure: true }));
+  const shapedOut = join(shapedDir, 'sheet-out');
+  await runSymbolsCli([
+    '--mode', 'sheet',
+    '--comfy', endpoint,
+    '--input', shapedInputPath,
+    '--concept', conceptPng,
+    '--out', shapedOut,
+    '--db', join(shapedDir, 'db.sqlite'),
+    '--artwork', join(shapedDir, 'art'),
+  ]);
+  const shapedSummary = z.object({
+    jobId: z.string(),
+    prompt: z.string(),
+    result: z.object({ tries: z.array(z.object({ variantId: z.string() })) }),
+  }).parse(JSON.parse(readFileSync(join(shapedOut, 'sheet-summary.json'), 'utf8')));
+  assert.match(shapedSummary.prompt, /shaped like a curved shell with ridges/);
+  const shapedAssign = join(shapedDir, 'assign-5.json');
+  writeFileSync(shapedAssign, JSON.stringify({
+    tryJobId: shapedSummary.jobId,
+    tryVariantId: shapedSummary.result.tries[0]!.variantId,
+    assignments: shapedPlan.symbols.slice(0, 5).map((s, idx) => ({ pieceIndex: idx, symbolId: s.id })),
+  }));
+  await runSymbolsCli([
+    '--mode', 'pick',
+    '--job', shapedSummary.jobId,
+    '--assignments', shapedAssign,
+    '--input', shapedInputPath,
+    '--out', shapedOut,
+    '--db', join(shapedDir, 'db.sqlite'),
+    '--artwork', join(shapedDir, 'art'),
+  ]);
+  const shapedStatus = z.object({
+    complete: z.boolean(),
+    missing: z.array(z.string()),
+    missingNames: z.array(z.string()),
+  }).parse(JSON.parse(readFileSync(join(shapedOut, 'pick-status.json'), 'utf8')));
+  assert.equal(shapedStatus.complete, false);
+  assert.deepEqual(shapedStatus.missing, [shapedPlan.symbols[5]!.id]);
+  assert.deepEqual(shapedStatus.missingNames, [shapedPlan.symbols[5]!.name]);
+  assert.equal(shapedStatus.missingNames[0]!.includes('shaped like'), false);
 });

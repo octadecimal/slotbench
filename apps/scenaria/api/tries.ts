@@ -1,9 +1,9 @@
-import { Controller, Get, HttpCode, NotFoundException, Param, Post, Req } from '@nestjs/common';
+import { ConflictException, Controller, Get, HttpCode, NotFoundException, Param, Post, Req } from '@nestjs/common';
 import type { FastifyRequest } from 'fastify';
 import { Id, MoreTriesInput, PickTryInput } from '../../../libs/scenaria/contracts/index.ts';
 import type { openDatabase, Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
 import { ownedProject } from '../../../libs/scenaria/projects/index.ts';
-import { listSteps, pickStepTry, requestMoreTries } from '../../../libs/scenaria/tries/steps.ts';
+import { listSteps, OutdatedStepVersionError, pickStepTry, requestMoreTries } from '../../../libs/scenaria/tries/steps.ts';
 import { command, parse } from './jobs.ts';
 
 export function triesController(
@@ -44,10 +44,19 @@ export function triesController(
       db.read(tx => authorize(tx, req, project));
       if (!Id.safeParse(jobId).success) throw new NotFoundException();
       const input = parse(MoreTriesInput, req.body);
-      return command(() => db.write(tx => {
-        authorize(tx, req, project);
-        return requestMoreTries(tx, project, jobId, input, { wholeGame });
-      }));
+      return command(() => {
+        try {
+          return db.write(tx => {
+            authorize(tx, req, project);
+            return requestMoreTries(tx, project, jobId, input, { wholeGame });
+          });
+        } catch (error) {
+          if (error instanceof OutdatedStepVersionError) {
+            throw new ConflictException(error.message);
+          }
+          throw error;
+        }
+      });
     }
   }
   return TriesController;
