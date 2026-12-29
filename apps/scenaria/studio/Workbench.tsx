@@ -104,7 +104,7 @@ export function Workbench({
   const [desktop, setDesktop] = useState({ Chat: true, Inspector: true });
   const [compact, setCompact] = useState<Side | null>();
   const [lastSide, setLastSide] = useState<Side>('Chat');
-  const [preferred, setPreferred] = useState({ Chat: 392, Inspector: 328 });
+  const [preferred, setPreferred] = useState({ Chat: 300, Inspector: 328 });
   const narrow = width < 1098;
   const overlay = width < 758;
   const compactSide = compact === undefined

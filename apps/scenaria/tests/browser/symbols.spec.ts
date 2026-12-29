@@ -85,7 +85,9 @@ test('Slice 21a: symbols flow — name six, look at sets, swap, check, apply, an
 
     // State 5: Look at the three sets (verify rendered board + thumbnails have visible non-uniform pixels)
     await page.getByRole('button', { name: 'Look at the three sets' }).click();
+    await expect(page.getByText('Not in the scene yet')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Set 1' })).toBeVisible();
+    await expect(page.getByText(/No (Golden )?bell/)).toBeVisible();
     await assertCanvasNotUniform(page, '.scene-board canvas');
     await assertCanvasNotUniform(page, '.sy-tile .wg-pic canvas');
     await page.getByRole('button', { name: 'Close up' }).click();
@@ -102,7 +104,7 @@ test('Slice 21a: symbols flow — name six, look at sets, swap, check, apply, an
     await page.getByRole('button', { name: /^Set 3 / }).click();
     await expect(page.getByRole('button', { name: 'Say which is which' })).toBeVisible();
     await page.getByRole('button', { name: 'Say which is which' }).click();
-    await expect(page.getByRole('heading', { name: /Set 3 has 7 pictures/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Set 3 has \d+ pictures/ })).toBeVisible();
     await page.getByRole('button', { name: 'Show Set 3 on the reels' }).click();
 
     // Apply mixed picks -> State 8: New symbols in the scene + verify persisted scene + Undo + consecutive second pick

@@ -275,7 +275,7 @@ async function seedProject(name: string, mode: 'completed' | 'painting' | 'faile
 
   const set1Spec: [string, string][] = [['lantern', '#ffd27a'], ['wheel', '#c98843'], ['anchor', '#5fa8c9'], ['shell', '#f08a9c'], ['fish', '#6fd0b5'], ['bell', '#ffbf4a']];
   const set2Spec: [string, string][] = [['lantern', '#ffe3a3'], ['wheel', '#d99b56'], ['anchor', '#7ec0e0'], ['shell', '#f7a3b2'], ['fish', '#8be0c8'], ['bell', '#ffd26e']];
-  const set3Spec: [string, string][] = [['lantern', '#e8ba62'], ['wheel', '#b57435'], ['anchor', '#4c94b5'], ['shell', '#e0788a'], ['fish', '#5ab89e'], ['wheel', '#c98843'], ['wheel', '#c98843']];
+  const set3Spec: [string, string][] = [['lantern', '#e8ba62'], ['wheel', '#b57435'], ['anchor', '#4c94b5'], ['shell', '#e0788a'], ['fish', '#5ab89e']];
 
   const specs = mode === 'painting' ? [set1Spec] : mode === 'failed' ? [set1Spec, null, set3Spec] : [set1Spec, set2Spec, set3Spec];
   const triesEntries: TryEntry[] = [];
@@ -349,9 +349,54 @@ if (wholeGame) {
   await seedProject('Harbor Failed', 'failed');
 }
 
+const planSources = wholeGame ? {
+  subscription: {
+    model: 'synthetic-preview',
+    supportsImages: false,
+    enabled: true,
+    installed: () => true,
+    ask(data: string) {
+      if (data.includes('Mode: look')) {
+        return Promise.resolve(JSON.stringify({
+          style: 'Storybook cartoon',
+          line: 'Bold and dark',
+          form: 'A little rounded',
+          material: 'Matte paint, worn brass',
+          light: 'Dusk, warm lantern light',
+        }));
+      }
+      if (data.includes('Mode: suggest')) {
+        return Promise.resolve(JSON.stringify({
+          symbols: [
+            { name: 'Brass lantern' },
+            { name: "Ship's wheel" },
+            { name: 'Blue anchor' },
+            { name: 'Pink shell', shape: 'a wide fan with ridges' },
+            { name: 'Green fish' },
+            { name: 'Golden bell' },
+          ],
+        }));
+      }
+      return Promise.resolve(JSON.stringify({
+        notes: [
+          { id: 'shell', shape: 'a wide fan with ridges' },
+          { id: 'fish', why: 'Two words can confuse the painter.', better: 'Green fish' },
+        ],
+      }));
+    },
+  },
+  openrouter: {
+    model: 'openai/gpt-6.1-terra',
+    supportsImages: true,
+    hasKey: () => false,
+    estimatedCostUsd: 0.001,
+    ask: () => Promise.resolve('{}'),
+  },
+} : undefined;
+
 const port = await freePort();
 const origin = `http://127.0.0.1:${port}`;
-const app = await createApi({ db, origin, key: randomBytes(32), artworkRoot, wholeGame });
+const app = await createApi({ db, origin, key: randomBytes(32), artworkRoot, wholeGame, ...(planSources && { planSources }) });
 await app.listen(0, '127.0.0.1');
 const apiUrl = await app.getUrl();
 const server = await preview({

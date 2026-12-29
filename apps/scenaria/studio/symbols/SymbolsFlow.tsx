@@ -730,9 +730,8 @@ export function useSymbolsFlow({
           height: Math.min(size.height, opening.height + padY * 2),
         }
       : { x: 0, y: 0, width: size.width, height: size.height };
-    const statusText = spin
-      ? 'Spin preview'
-      : activeSet ? `Set ${activeSet} on your reels` : 'What the scene shows today';
+    const statusText = spin ? 'Spin preview' : 'Not in the scene yet';
+    const setNote = activeSet ? `Set ${activeSet} on your reels` : 'What the scene shows today';
     return {
       label: statusText,
       previewStatus: statusText,
@@ -743,6 +742,7 @@ export function useSymbolsFlow({
       crop,
       statusControls: (
         <>
+          <span>{setNote}</span>
           <span className="wg-views">
             <div className={segmentedClassName()} role="group" aria-label="View">
               <button type="button" aria-pressed={!closeUp} onClick={() => setCloseUp(false)}>Whole scene</button>
@@ -810,7 +810,7 @@ export function useSymbolsFlow({
       return (
         <>
           <div className="wg-peek">
-            <SymbolTilePreview scene={previewScene} artwork={document.artwork} width={380} height={210} />
+            <SymbolTilePreview scene={previewScene} artwork={document.artwork} width={560} height={464} />
           </div>
           <div className="wg-back">
             <Button tone="quiet" size="small" onClick={() => setActiveSymbolId(null)}>
@@ -1113,16 +1113,18 @@ export function useSymbolsFlow({
                   }]),
                 ))
                 : scene;
-              const missingCount = Math.max(0, orderedSymbolIds.length - set.assignments.size);
+              const missingIds = orderedSymbolIds.filter(id => !set.assignments.has(id));
               const note = set.status === 'ready'
-                ? (missingCount > 0 ? `Ready. ${missingCount} missing` : 'Ready')
+                ? (missingIds.length === 1
+                  ? `Ready. The ${symbolNameById.get(missingIds[0]!) ?? missingIds[0]} is missing`
+                  : missingIds.length > 1 ? `Ready. ${missingIds.length} missing` : 'Ready')
                 : set.status === 'busy' ? 'Being painted'
                 : set.status === 'queued' ? 'Waits in queue'
                 : (set.reason ?? 'Stopped');
               return (
                 <div key={set.setNumber} className={`wg-try sy-wait ${set.status}`}>
                   <span className="wg-pic" aria-hidden="true">
-                    <SymbolTilePreview scene={setScene} artwork={document.artwork} />
+                    <SymbolTilePreview scene={setScene} artwork={document.artwork} width={560} height={464} emptySlots={set.status !== 'ready'} />
                   </span>
                   <span className="wg-cap">
                     <strong>Set {set.setNumber}</strong>
