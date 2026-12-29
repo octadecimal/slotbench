@@ -78,7 +78,7 @@ A win has a size, and the size decides everything else. It is the win that the r
 - **The count is one movement,** also over several lines. It slows down at its end, reaches the amount after three quarters of its time, and then stands still.
 - **Everything is on screen until the round ends,** as Slice 4a made it: the boxes, the amount and the cheering figure. Then the boxes and the light leave softly within 700 ms. That holds up nothing, and the next spin ends it at once.
 - **A press skips at any moment.** All of it ends at once, and the final amount is right.
-- **One strength,** from 0 to 1, scales every movement and light of a win. At 0 a win is a steady box, an amount and a pose. A player whose device asks for less movement gets the strength 0. It is read when a round starts, so a change counts from the next one. The lengths stay the same.
+- **One strength,** from 0 to 1, scales every movement and light of a win. At 0 a win is a steady box, an amount and a pose. A player whose device asks for less movement gets the strength 0. It is read when a round starts, so a change counts from the next one. A jump inside a round keeps what was read, and a replay of a finished round reads it again. The lengths stay the same.
 - **All numbers stand in one file of the command,** for every game. A game's list can change the strength and the two limits between the sizes. After a change, the command makes the folder again.
 
 ### One way to move
@@ -99,7 +99,7 @@ Symbols, figures and particles move only as clips of the [motion format](animati
 - **Right after it:** Slices 7 and 8 of the format plan. The real game gets each of them when its preview starts again. Slice 7 there needs only Slice 3a and Slice 8 only Slice 6 there, so they go first if Slice 4 has to wait for its pictures.
 - **In a row, with one builder:** Slice 5a of the format plan, Slice 3, Slice 6 of the format plan, Slices 2, 3a and 4, then Slices 7 and 8 of the format plan.
 - Slices 6 to 8 of the format plan change little in the same client. The later one rebases.
-- **Better wins, playable first:** Slices 5 and 5a, right after Slice 4a. They need no clips. Slice 5 waits for nothing else, and the box of Slice 5a for its gate.
+- **Better wins, playable first:** Slices 5 and 5a, right after Slice 4a. They need no clips. Slice 5 waits for nothing else, and the box of Slice 5a for its gate. **Slice 5b is best built between the two,** because Slices 5a, 6, 7 and 8 each bring more that the graphics card holds. It holds up none of them.
 - **Beside it:** [Slice 12 of Animatica's foundation](animatica-foundation.md#slice-12-mechanaria-plays-animations), which can start as soon as Slice 8 of the format plan is merged, because both change the stage. It is now the piece that most of the wish waits for, so it goes before the other open work of that plan. Slices 5 and 5a and that slice all change the stage a little. The later one rebases.
 - **After Slice 5 and Slice 12 there:** Slice 6, the figure and the particles. **After it, and Slice 13 of Animatica's foundation:** Slice 7, the symbols.
 - **The reels:** Slice 8 comes after Slice 7. It needs only Slice 5, so it moves up if Slice 6 or 7 has to wait. It and Slice 13 of Animatica's foundation both change the reels and are never built at the same time.
@@ -245,6 +245,21 @@ The first play showed two faults: the sign for a special win covers the middle r
 - **The stage's shapes get only what these two boxes need,** such as a gradient, a soft edge, light that adds up or an open line, and nothing else.
 
 **Verify** Pictures of both boxes at five moments of their arrival, their pulse and their leaving, beside the trial's at the same moments, for each size. Every difference is named. Each box is right on a strip of another width, in both layouts and at 390 pixels wide, where it stays between its neighbors. No light lies over the logo, a button or a readout, and none shows outside the frame. A cell in three lines has one box. A press, a turn and a jump during the arrival leave the settled box or none. With a strength of 0 and with less movement asked for, the box stands still. It fades with the sheet. The plain box looks as before this slice. With the processor slowed four times, a big win with fifteen boxes keeps 50 frames a second, or the report gives the number and what costs most. The pull request has a clip of a big win and pictures before and after. Captures of the real game go to the owner outside the repository.
+
+### Slice 5b: The whole picture comes back
+
+- **Status:** authorized on Dec 28, 2026
+- **Merge:** on green
+- **Depends on:** Slice 5
+- **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/button/**`, `apps/mechanaria/client/**`, `docs/plans/mechanaria-play-a-game.md`
+
+**Outcome** When the browser takes the graphics away and gives them back, the game looks as before. **Changes for members** In the demo, no button turns black after that. A phone can do this to a page that was in the background.
+
+- **The fault:** after such a loss during a big win, the spin button comes back as a black square of 51 by 51 pixels. Everything else that was looked at comes back. It was found while Slice 5 was reviewed, and it is older than that slice. Today's two tests for a loss use a scene at rest, so they do not see it.
+- **The cause is found first,** and is not known yet. The slice repairs the cause where the stage hands pictures and shapes to the graphics card, so that it holds for every element. It does not draw the button a second time or hide it for a moment. If the cause lies in the drawing library, the pull request names it and uses the smallest way around it.
+- **One test for all that comes later:** it takes the graphics away and gives them back at a chosen moment, and compares the picture before and after. Slices 5a, 6, 7 and 8 each add their own moments to it.
+
+**Verify** The test fails on today's code with the black square. Then, in Pocket Lines and in Sample Six, in both layouts: a loss at rest, while the reels spin, at the first box, while the count of a big win rises, during a special win's sign and while a button is held down or cannot be pressed. The clock of the stage stands still for the comparison, and no pixel differs by more than today's tests allow. Two losses one after the other. A turn of the screen between the loss and the return. The round goes on afterwards, ends with the right amount, and the next spin starts. The pull request has the picture before and after.
 
 ### Slice 6: A figure that jumps, and particles
 
