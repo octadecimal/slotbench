@@ -160,6 +160,13 @@ async function mountMockStore(
   });
 }
 
+async function pauseIfPlaying(page: Page): Promise<void> {
+  const btn = page.getByRole("button", { name: "Pause everything" });
+  if (await btn.isVisible().catch(() => false)) {
+    await btn.click();
+  }
+}
+
 async function sceneClientCoords(
   page: Page,
   sceneX: number,
@@ -175,69 +182,276 @@ async function sceneClientCoords(
   };
 }
 
-test.describe("Slice 10: live effects", () => {
-  test.describe.configure({ mode: "parallel" });
-  test("adds each of the 5 ready recipes in untouched Pocket Lines (7 clips) and Starlight Meadow, saves cleanly, and Undo restores whole document", async ({
-    page,
-  }) => {
-    test.setTimeout(120_000);
-    for (const [title, root, strip] of [
-      ["Pocket Lines", pocketRoot, false],
-      ["Starlight Meadow", sampleRoot, false],
-    ] as const) {
-      const bundle = loadBundle(root, strip);
-      if (title === "Pocket Lines") {
-        expect(bundle.motion?.clips.length).toBe(7);
-      }
-      const savedBodies: Array<MotionDocument | undefined> = [];
-      await mountMockStore(page, {
-        ...bundle,
-        title,
-        onPut(body) {
-          savedBodies.push(body.motion);
-        },
-      });
+function buildDenseWidths(): number[] {
+  const set = new Set<number>([360, 390, 768, 1024, 1440]);
+  for (let w = 360; w <= 1440; w += 8) set.add(w);
+  for (const bp of [760, 1240]) {
+    for (let d = -3; d <= 3; d += 1) set.add(bp + d);
+  }
+  return [...set].sort((a, b) => a - b);
+}
 
-      await page.setViewportSize({ width: 1440, height: 900 });
-      await page.goto("/");
-      await expect(page.locator(".rail-list")).toBeVisible();
-      const initialClipCount = bundle.motion?.clips.length ?? 0;
+const denseWidths = buildDenseWidths();
+const denseWidthsLow = denseWidths.filter((w) => w <= 880);
+const denseWidthsHigh = denseWidths.filter((w) => w > 880);
+const keyWidths = [360, 390, 768, 1024, 1440] as const;
 
-      for (const label of ["Coins", "Sparkle", "Embers", "Sheen", "Glow"]) {
-        await page
-          .getByRole("navigation", { name: "Scene elements" })
-          .getByRole("button", { name: /^The scene/ })
-          .click();
-        await page.getByRole("button", { name: "New", exact: true }).click();
-        await page
-          .getByRole("dialog", { name: "New clip for the scene" })
-          .getByRole("button", { name: new RegExp(`^${label}`) })
-          .click();
-        await expect(page.locator(".details .panel-title h2")).toBeVisible();
-        await expect.poll(() => savedBodies.length).toBeGreaterThan(0);
+async function captureRestFrame(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const c = document.querySelector<HTMLCanvasElement>(".stage-canvas canvas");
+    if (!c) throw new Error("no canvas");
+    const out = document.createElement("canvas");
+    out.width = c.width;
+    out.height = c.height;
+    const ctx = out.getContext("2d");
+    if (!ctx) throw new Error("no 2d context");
+    ctx.drawImage(c, 0, 0);
+    Object.defineProperty(window, "__slice10Rest", {
+      value: ctx.getImageData(0, 0, out.width, out.height),
+      configurable: true,
+    });
+  });
+}
 
-        const latest = savedBodies.at(-1);
-        if (!latest) throw new Error("Expected saved motion");
-        expect(problems(latest)).toEqual([]);
-        expect(latest.clips.length).toBe(initialClipCount + 1);
-
-        if (label === "Glow" || label === "Sheen") {
-          const whereVal = await page.locator("#where").inputValue();
-          expect(whereVal).not.toBe("screen");
-          if (title === "Starlight Meadow") {
-            expect(whereVal).not.toBe("element:meadow-flowers");
-          }
-        }
-
-        await page.keyboard.press("Escape");
-        await page.keyboard.press("Control+z");
-        await expect.poll(() => savedBodies.at(-1)).toEqual(bundle.motion);
-        savedBodies.length = 0;
+async function countChangedPixelsFromRest(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const c = document.querySelector<HTMLCanvasElement>(".stage-canvas canvas");
+    if (!c) throw new Error("no canvas");
+    const rest: unknown = Reflect.get(window, "__slice10Rest");
+    if (!(rest instanceof ImageData)) throw new Error("missing rest frame");
+    const out = document.createElement("canvas");
+    out.width = c.width;
+    out.height = c.height;
+    const ctx = out.getContext("2d");
+    if (!ctx) throw new Error("no 2d context");
+    ctx.drawImage(c, 0, 0);
+    const cur = ctx.getImageData(0, 0, out.width, out.height);
+    if (cur.data.length !== rest.data.length) return cur.data.length;
+    let changed = 0;
+    for (let i = 0; i < cur.data.length; i += 4) {
+      if (
+        cur.data[i] !== rest.data[i] ||
+        cur.data[i + 1] !== rest.data[i + 1] ||
+        cur.data[i + 2] !== rest.data[i + 2] ||
+        cur.data[i + 3] !== rest.data[i + 3]
+      ) {
+        changed += 1;
       }
     }
+    return changed;
   });
+}
 
-  test("pixel-alpha picking skips transparent foreground, matches hover preview, reaches whole screen, and preserves Width %", async ({
+async function assertEffectAtWidths(
+  page: Page,
+  widths: readonly number[],
+  requiredSelectors: readonly string[],
+  tag: string,
+): Promise<void> {
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: width >= 761 ? 900 : 844 });
+    // Poll strict checks without a fixed pause so ResizeObserver settles in one frame
+    await expect(async () => {
+      const check = await page.evaluate((selectors) => {
+        const stage = document
+          .querySelector(".stage-box")
+          ?.getBoundingClientRect();
+        const details = document
+          .querySelector(".details")
+          ?.getBoundingClientRect();
+        const here = document.querySelector(".here")?.getBoundingClientRect();
+        const hereLabel = document
+          .querySelector(".here-label")
+          ?.getBoundingClientRect();
+        const colorWord = document
+          .querySelector(".fx-panel .color-word")
+          ?.getBoundingClientRect();
+        const missingOrZero = selectors.filter((sel) => {
+          const el = document.querySelector(sel);
+          if (!el) return true;
+          const r = el.getBoundingClientRect();
+          return r.width <= 0 || r.height <= 0;
+        });
+        return {
+          docOverflow:
+            document.documentElement.scrollWidth >
+            document.documentElement.clientWidth,
+          scrollWidth: document.documentElement.scrollWidth,
+          clientWidth: document.documentElement.clientWidth,
+          missingOrZero,
+          hereInsideStage:
+            !here ||
+            !stage ||
+            (here.left >= stage.left - 2 &&
+              here.right <= stage.right + 2 &&
+              here.top >= stage.top - 2 &&
+              here.bottom <= stage.bottom + 2),
+          labelInsideStage:
+            !hereLabel ||
+            !stage ||
+            (hereLabel.left >= stage.left - 2 &&
+              hereLabel.right <= stage.right + 2 &&
+              hereLabel.top >= stage.top - 2 &&
+              hereLabel.bottom <= stage.bottom + 2),
+          colorWordInsideDetails:
+            !colorWord ||
+            !details ||
+            (colorWord.right <= details.right + 1 &&
+              colorWord.left >= details.left - 1),
+          controlsOutOfBounds: Array.from(
+            document.querySelectorAll(
+              ".details input, .details select, .details button",
+            ),
+          )
+            .filter((el) => {
+              const r = el.getBoundingClientRect();
+              return (
+                details &&
+                r.width > 0 &&
+                (r.right > details.right + 2 || r.left < details.left - 2)
+              );
+            })
+            .map((el) => el.outerHTML.slice(0, 80)),
+        };
+      }, requiredSelectors);
+      expect(
+        check.docOverflow,
+        `${tag} w=${width.toString()} overflow (scroll=${check.scrollWidth.toString()}, client=${check.clientWidth.toString()})`,
+      ).toBe(false);
+      expect(
+        check.missingOrZero,
+        `${tag} w=${width.toString()} missing/zero controls`,
+      ).toEqual([]);
+      expect(
+        check.hereInsideStage,
+        `${tag} w=${width.toString()} here outside stage`,
+      ).toBe(true);
+      expect(
+        check.labelInsideStage,
+        `${tag} w=${width.toString()} label outside stage`,
+      ).toBe(true);
+      expect(
+        check.colorWordInsideDetails,
+        `${tag} w=${width.toString()} colorWord outside details`,
+      ).toBe(true);
+      expect(
+        check.controlsOutOfBounds,
+        `${tag} w=${width.toString()} controls out of bounds`,
+      ).toEqual([]);
+    }).toPass({ timeout: 3_000 });
+  }
+}
+
+function makeOutOfRangeSparkleMotion(
+  base: MotionDocument | undefined,
+): MotionDocument {
+  return {
+    schemaVersion: 1,
+    rigs: base?.rigs ?? [],
+    clips: [
+      ...(base?.clips ?? []),
+      {
+        kind: "effect",
+        id: "fx-big-size",
+        name: "big-sparkle",
+        place: { kind: "game" },
+        length: 1200,
+        recipe: {
+          kind: "particles",
+          emission: { kind: "burst", count: 22 },
+          life: [900, 1100],
+          speed: [40, 120],
+          angle: [0, 6.283185],
+          drag: 1.5,
+          gravity: 0,
+          spin: [-2, 2],
+          spread: [120, 120],
+          size: [
+            [0, 60],
+            [1, 60],
+          ],
+          opacity: [
+            [0, 1],
+            [1, 0],
+          ],
+          color: [[0, 0xffc53a]],
+          sprite: { kind: "shape", shape: "star" },
+        },
+      },
+    ],
+  };
+}
+
+test.describe("Slice 10: live effects", () => {
+  test.describe.configure({ mode: "parallel" });
+
+  for (const [title, root] of [
+    ["Pocket Lines", pocketRoot],
+    ["Starlight Meadow", sampleRoot],
+  ] as const) {
+    for (const [groupName, labels] of [
+      ["particle recipes", ["Coins", "Sparkle", "Embers"] as const],
+      ["outline recipes", ["Sheen", "Glow"] as const],
+    ] as const) {
+      test(`adds ${groupName} in ${title}, saves cleanly, and Undo restores whole document`, async ({
+        page,
+      }) => {
+        const bundle = loadBundle(root, false);
+        if (title === "Pocket Lines") {
+          expect(bundle.motion?.clips.length).toBe(7);
+        }
+        const savedBodies: Array<MotionDocument | undefined> = [];
+        await mountMockStore(page, {
+          ...bundle,
+          title,
+          onPut(body) {
+            savedBodies.push(body.motion);
+          },
+        });
+
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto("/");
+        await expect(page.locator(".rail-list")).toBeVisible();
+        await pauseIfPlaying(page);
+        const initialClipCount = bundle.motion?.clips.length ?? 0;
+
+        for (const label of labels) {
+          await page
+            .getByRole("navigation", { name: "Scene elements" })
+            .getByRole("button", { name: /^The scene/ })
+            .click();
+          await page.getByRole("button", { name: "New", exact: true }).click();
+          await page
+            .getByRole("dialog", { name: "New clip for the scene" })
+            .getByRole("button", { name: new RegExp(`^${label}`) })
+            .click();
+          await expect(page.locator(".details .panel-title h2")).toBeVisible();
+          await pauseIfPlaying(page);
+          await expect.poll(() => savedBodies.length).toBeGreaterThan(0);
+
+          const latest = savedBodies.at(-1);
+          if (!latest) throw new Error("Expected saved motion");
+          expect(problems(latest)).toEqual([]);
+          expect(latest.clips.length).toBe(initialClipCount + 1);
+
+          if (label === "Glow" || label === "Sheen") {
+            const whereVal = await page.locator("#where").inputValue();
+            expect(whereVal).not.toBe("screen");
+            if (title === "Starlight Meadow") {
+              expect(whereVal).not.toBe("element:meadow-flowers");
+            }
+          }
+
+          await page.keyboard.press("Escape");
+          await page.keyboard.press("Control+z");
+          await expect.poll(() => savedBodies.at(-1)).toEqual(bundle.motion);
+          savedBodies.length = 0;
+        }
+      });
+    }
+  }
+
+  test("pixel-alpha picking skips transparent foreground, matches hover preview, reaches whole screen, clicks exact reel cell, and preserves Width %", async ({
     page,
   }) => {
     const bundle = loadBundle(sampleRoot, false);
@@ -252,6 +466,7 @@ test.describe("Slice 10: live effects", () => {
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await pauseIfPlaying(page);
     await page
       .getByRole("navigation", { name: "Scene elements" })
       .getByRole("button", { name: /^The scene/ })
@@ -261,6 +476,7 @@ test.describe("Slice 10: live effects", () => {
       .getByRole("dialog", { name: "New clip for the scene" })
       .getByRole("button", { name: /^Coins/ })
       .click();
+    await pauseIfPlaying(page);
 
     // 1. Click at (640, 606) in Starlight Meadow where Meadow flowers is transparent: must NOT pick foreground
     await page.getByRole("button", { name: "Pick", exact: true }).click();
@@ -280,13 +496,13 @@ test.describe("Slice 10: live effects", () => {
     await page.mouse.click(skyPt.x, skyPt.y);
     await expect(page.locator("#where")).toHaveValue("screen");
 
-    // 3. Pick a reel place by a REAL click in the scene -> Width stays 90% and enabled (never disabled 750%!)
+    // 3. Pick (460, 280) by a REAL click -> exact Reel 2, row 2 (reel:1,1), Width stays 90% and enabled
     await page.getByRole("button", { name: "Pick", exact: true }).click();
     const reelClickPt = await sceneClientCoords(page, 460, 280, 1280, 720);
     await page.mouse.move(reelClickPt.x, reelClickPt.y);
-    await expect(page.locator(".here-label")).toHaveText(/^Reel \d, row \d$/);
+    await expect(page.locator(".here-label")).toHaveText("Reel 2, row 2");
     await page.mouse.click(reelClickPt.x, reelClickPt.y);
-    await expect(page.locator("#where")).toHaveValue(/^reel:\d,\d$/);
+    await expect(page.locator("#where")).toHaveValue("reel:1,1");
     await expect(page.locator("#fx-width")).toHaveValue("90");
     await expect(page.locator("#fx-width")).toBeEnabled();
 
@@ -295,7 +511,7 @@ test.describe("Slice 10: live effects", () => {
     await expect(page.locator("#fx-size")).toHaveValue("100");
     await expect(page.locator("#fx-size")).toBeEnabled();
 
-    // 5. Switch to "game" and Move example via real click on stage-pick-layer without saving
+    // 5. Switch to "game" and Move example via real click on (460, 280) -> Reel 2, row 2 (1,1) without saving
     await page.locator("#where").selectOption("game");
     await expect(page.locator(".gamebox")).toBeVisible();
     await expect(page.locator(".here-label.game")).toContainText(
@@ -312,6 +528,7 @@ test.describe("Slice 10: live effects", () => {
     await page.mouse.move(cellPt.x, cellPt.y);
     await page.mouse.click(cellPt.x, cellPt.y);
     await expect(page.locator(".here.game")).toBeVisible();
+    await expect(page.locator("#sample")).toHaveValue("1,1");
     expect(savedMotions.length).toBe(countBeforeMove);
     expect(JSON.stringify(savedMotions.at(-1))).toBe(motionBeforeMove);
 
@@ -339,8 +556,8 @@ test.describe("Slice 10: live effects", () => {
         return c.toDataURL("image/png");
       });
 
-    // Capture resting Portrait WebGL pixels with zero effects
     await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await pauseIfPlaying(page);
     await page.getByRole("radio", { name: "Portrait" }).click();
     await page.evaluate(() => window.__animatica?.seek(0));
     const restPortrait = await canvasDataUrl();
@@ -355,6 +572,7 @@ test.describe("Slice 10: live effects", () => {
       .getByRole("dialog", { name: "New clip for the scene" })
       .getByRole("button", { name: /^Embers/ })
       .click();
+    await pauseIfPlaying(page);
 
     // Place at Stone signpost (visible in Landscape, hidden in Portrait)
     await page.locator("#where").selectOption("element:signpost");
@@ -400,12 +618,8 @@ test.describe("Slice 10: live effects", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
 
-    // Capture resting pixels of Reel 3 row 2 (center) and Reel 5 row 3 (bottom-right) before adding Sparkle
     await expect(page.locator(".stage-canvas canvas")).toBeVisible();
-    const pauseInitial = page.getByRole("button", { name: "Pause everything" });
-    if (await pauseInitial.isVisible().catch(() => false)) {
-      await pauseInitial.click();
-    }
+    await pauseIfPlaying(page);
     await page.evaluate(() => window.__animatica?.seek(0));
     const sampleCellPixels = (col: number, row: number) =>
       page.evaluate(
@@ -420,7 +634,6 @@ test.describe("Slice 10: live effects", () => {
           const ctx = out.getContext("2d");
           if (!ctx) throw new Error("no 2d context");
           ctx.drawImage(c, 0, 0);
-          // Reels box in Starlight Meadow landscape (1280x720) spans approx x:390..890, y:125..470
           const cellW = Math.floor((500 / 5 / 1280) * c.width);
           const cellH = Math.floor((345 / 3 / 720) * c.height);
           const x = Math.floor(((390 + col * 100) / 1280) * c.width);
@@ -446,11 +659,11 @@ test.describe("Slice 10: live effects", () => {
       .getByRole("dialog", { name: "New clip for the scene" })
       .getByRole("button", { name: /^Sparkle/ })
       .click();
+    await pauseIfPlaying(page);
 
     await page.locator("#sample").selectOption("4,2");
     await expect(page.locator("#sample")).toHaveValue("4,2");
 
-    // Record exact canvas DOM element + localStorage key
     const storageBefore = await page.evaluate(() => {
       const c = document.querySelector(".stage-canvas canvas");
       c?.setAttribute("data-e2e-canvas-id", "orig");
@@ -462,9 +675,10 @@ test.describe("Slice 10: live effects", () => {
     const sparkleKey = storageBefore[0]?.[0] ?? "";
     expect(storageBefore[0]?.[1]).toContain('"column":4');
 
-    // Close and reopen: canvas is NOT recreated, list still says Reel 5 row 3, and particles ACTUALLY draw at Reel 5 row 3 (not Reel 3 row 2)
+    // Close and reopen: canvas is NOT recreated, list still says Reel 5 row 3, and particles draw at Reel 5 row 3
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await page.locator(".clips .clip", { hasText: "sparkle" }).click();
+    await pauseIfPlaying(page);
     await expect(page.locator("#sample")).toHaveValue("4,2");
     const sameCanvas = await page.evaluate(
       () =>
@@ -473,12 +687,6 @@ test.describe("Slice 10: live effects", () => {
           ?.getAttribute("data-e2e-canvas-id") === "orig",
     );
     expect(sameCanvas).toBe(true);
-    const pauseAfterReopen = page.getByRole("button", {
-      name: "Pause everything",
-    });
-    if (await pauseAfterReopen.isVisible().catch(() => false)) {
-      await pauseAfterReopen.click();
-    }
     await page.evaluate(() => {
       window.__animatica?.seek(0);
       window.__animatica?.seek(320);
@@ -490,7 +698,7 @@ test.describe("Slice 10: live effects", () => {
       Math.abs(activeCorner - restCorner) * 0.2,
     );
 
-    // Back -> Remove -> localStorage entry removed -> Undo -> entry restored!
+    // Back -> Remove -> localStorage entry removed -> Undo -> entry restored
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await page.getByRole("button", { name: "More for sparkle" }).click();
     await page.getByRole("menuitem", { name: "Remove" }).click();
@@ -508,6 +716,7 @@ test.describe("Slice 10: live effects", () => {
       .getByRole("dialog", { name: "New clip for the scene" })
       .getByRole("button", { name: /^Sparkle/ })
       .click();
+    await pauseIfPlaying(page);
     await page.locator("#sample").selectOption("0,0");
     const countWithTwo = await page.evaluate(
       () =>
@@ -548,7 +757,6 @@ test.describe("Slice 10: live effects", () => {
       .getByRole("button", { name: /^Sparkle/ })
       .click();
 
-    // Pause -> seek into the 0.5s pause between runs (length=1100, pause is [1100, 1600)) -> switch to Portrait -> Play
     await page.getByRole("button", { name: "Pause everything" }).click();
     await page.evaluate(() => {
       window.__animatica?.seek(0);
@@ -557,7 +765,6 @@ test.describe("Slice 10: live effects", () => {
     await page.getByRole("radio", { name: "Portrait" }).click();
     await page.getByRole("button", { name: "Play" }).click();
 
-    // Playback must continue past the 0.5s gap and draw particles in the next loop!
     await expect(async () => {
       const count = Number(
         await page
@@ -646,19 +853,20 @@ test.describe("Slice 10: live effects", () => {
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await pauseIfPlaying(page);
     await page
       .getByRole("navigation", { name: "Scene elements" })
       .getByRole("button", { name: /^The scene/ })
       .click();
 
-    // Point 10: "The recipe adds" reports recipe-only bytes (< 1 KB), NOT the picture's 10+ KB!
     await page.locator(".clips .clip", { hasText: "pic-coins" }).click();
+    await pauseIfPlaying(page);
     const recipeNote = await page.locator(".fx-size-lead").textContent();
     expect(recipeNote).toMatch(/^The recipe adds (< 0\.1|0\.\d) KB\.$/);
     await page.getByRole("button", { name: "Back", exact: true }).click();
 
-    // Broken clip repair: keeps place, removes warnbox, AND resumes drawing particles on canvas!
     await page.locator(".clips .clip", { hasText: "broken-coins" }).click();
+    await pauseIfPlaying(page);
     await expect(page.locator(".details .panel-title h2")).toHaveText(
       "broken-coins",
     );
@@ -694,7 +902,7 @@ test.describe("Slice 10: live effects", () => {
       expect(count).toBeGreaterThan(0);
       const afterRepairShot = await canvasDataUrl();
       expect(afterRepairShot).not.toBe(beforeRepairShot);
-    }).toPass({ timeout: 15_000 });
+    }).toPass({ timeout: 10_000 });
   });
 
   test("full keyboard path including Home/End two Undo steps and Escape on closed select", async ({
@@ -705,6 +913,7 @@ test.describe("Slice 10: live effects", () => {
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await pauseIfPlaying(page);
 
     const sceneRow = page
       .getByRole("navigation", { name: "Scene elements" })
@@ -717,8 +926,8 @@ test.describe("Slice 10: live effects", () => {
     await page.keyboard.press("Enter");
     await page.keyboard.press("Enter");
     await expect(page.locator(".details .panel-title h2")).toHaveText("coins");
+    await pauseIfPlaying(page);
 
-    // Home then End on Amount are two separate Undo steps (Come-along #1)
     const amountSlider = page.locator("#fx-amount");
     const startVal = await amountSlider.inputValue();
     await amountSlider.focus();
@@ -734,20 +943,17 @@ test.describe("Slice 10: live effects", () => {
     await page.keyboard.press("Control+z");
     await expect(amountSlider).toHaveValue(startVal);
 
-    // Choose Rose color via keyboard
     const roseSwatch = page.getByRole("radio", { name: "Rose" });
     await roseSwatch.focus();
     await page.keyboard.press("Enter");
     await expect(roseSwatch).toHaveAttribute("aria-checked", "true");
 
-    // Closed <select id="where"> with focus does NOT swallow Escape (Come-along #1)
     await page.locator("#where").focus();
     await page.keyboard.press("Escape");
     await expect(
       page.getByRole("button", { name: "New", exact: true }),
     ).toBeVisible();
 
-    // Rename and remove via More menu
     await page.getByRole("button", { name: "More for coins" }).focus();
     await page.keyboard.press("Enter");
     await page.getByRole("menuitem", { name: "Rename" }).click();
@@ -760,128 +966,35 @@ test.describe("Slice 10: live effects", () => {
     await expect(page.locator(".clips")).not.toContainText("shower");
   });
 
-  test("layout and overflow check across 360..390, 800, 1024, 1440 with Sparkle at Reel 5 row 3 and Coins in Orange", async ({
-    page,
-  }) => {
-    const bundle = loadBundle(sampleRoot, false);
-    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+  for (const [band, widths] of [
+    ["360..880", denseWidthsLow],
+    ["888..1440", denseWidthsHigh],
+  ] as const) {
+    test(`layout and overflow check for Sparkle (Reel 5 row 3, Orange) across ${band}`, async ({
+      page,
+    }) => {
+      const bundle = loadBundle(sampleRoot, false);
+      await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto("/");
+      await pauseIfPlaying(page);
+      await page
+        .getByRole("navigation", { name: "Scene elements" })
+        .getByRole("button", { name: /^The scene/ })
+        .click();
+      await page.getByRole("button", { name: "New", exact: true }).click();
+      await page
+        .getByRole("dialog", { name: "New clip for the scene" })
+        .getByRole("button", { name: /^Sparkle/ })
+        .click();
+      await pauseIfPlaying(page);
+      await page.locator("#sample").selectOption("4,2");
+      await page.getByRole("radio", { name: "Orange" }).click();
 
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto("/");
-    await page
-      .getByRole("navigation", { name: "Scene elements" })
-      .getByRole("button", { name: /^The scene/ })
-      .click();
-    const assertEffectAtWidths = async (
-      widths: readonly number[],
-      requiredSelectors: readonly string[],
-      tag: string,
-    ) => {
-      for (const width of widths) {
-        await page.setViewportSize({ width, height: width >= 761 ? 900 : 844 });
-        const check = await page.evaluate((selectors) => {
-          const stage = document
-            .querySelector(".stage-box")
-            ?.getBoundingClientRect();
-          const details = document
-            .querySelector(".details")
-            ?.getBoundingClientRect();
-          const here = document.querySelector(".here")?.getBoundingClientRect();
-          const hereLabel = document
-            .querySelector(".here-label")
-            ?.getBoundingClientRect();
-          const colorWord = document
-            .querySelector(".fx-panel .color-word")
-            ?.getBoundingClientRect();
-          const missingOrZero = selectors.filter((sel) => {
-            const el = document.querySelector(sel);
-            if (!el) return true;
-            const r = el.getBoundingClientRect();
-            return r.width <= 0 || r.height <= 0;
-          });
-          return {
-            docOverflow:
-              document.documentElement.scrollWidth >
-              document.documentElement.clientWidth,
-            missingOrZero,
-            hereInsideStage:
-              !here ||
-              !stage ||
-              (here.left >= stage.left - 2 &&
-                here.right <= stage.right + 2 &&
-                here.top >= stage.top - 2 &&
-                here.bottom <= stage.bottom + 2),
-            labelInsideStage:
-              !hereLabel ||
-              !stage ||
-              (hereLabel.left >= stage.left - 2 &&
-                hereLabel.right <= stage.right + 2 &&
-                hereLabel.top >= stage.top - 2 &&
-                hereLabel.bottom <= stage.bottom + 2),
-            colorWordInsideDetails:
-              !colorWord ||
-              !details ||
-              (colorWord.right <= details.right + 1 &&
-                colorWord.left >= details.left - 1),
-            controlsOutOfBounds: Array.from(
-              document.querySelectorAll(
-                ".details input, .details select, .details button",
-              ),
-            )
-              .filter((el) => {
-                const r = el.getBoundingClientRect();
-                return (
-                  details &&
-                  r.width > 0 &&
-                  (r.right > details.right + 2 || r.left < details.left - 2)
-                );
-              })
-              .map((el) => el.outerHTML.slice(0, 80)),
-          };
-        }, requiredSelectors);
-        expect(check.docOverflow, `${tag} w=${width.toString()} overflow`).toBe(
-          false,
-        );
-        expect(
-          check.missingOrZero,
-          `${tag} w=${width.toString()} missing/zero controls`,
-        ).toEqual([]);
-        expect(
-          check.hereInsideStage,
-          `${tag} w=${width.toString()} here outside stage`,
-        ).toBe(true);
-        expect(
-          check.labelInsideStage,
-          `${tag} w=${width.toString()} label outside stage`,
-        ).toBe(true);
-        expect(
-          check.colorWordInsideDetails,
-          `${tag} w=${width.toString()} colorWord outside details`,
-        ).toBe(true);
-        expect(
-          check.controlsOutOfBounds,
-          `${tag} w=${width.toString()} controls out of bounds`,
-        ).toEqual([]);
-      }
-    };
-
-    const keyWidths = [360, 390, 768, 1024, 1440];
-    const denseSet = new Set<number>(keyWidths);
-    for (let w = 360; w <= 1440; w += 8) denseSet.add(w);
-    for (const bp of [760, 1240]) {
-      for (let d = -3; d <= 3; d += 1) denseSet.add(bp + d);
-    }
-    const denseWidths = [...denseSet].sort((a, b) => a - b);
-
-    const effectSpecs: Array<{
-      readonly name: "Sparkle" | "Embers" | "Sheen" | "Glow";
-      readonly widths: readonly number[];
-      readonly controls: readonly string[];
-    }> = [
-      {
-        name: "Sparkle",
-        widths: denseWidths,
-        controls: [
+      await assertEffectAtWidths(
+        page,
+        widths,
+        [
           "#where",
           "#sample",
           "#fx-amount",
@@ -891,10 +1004,30 @@ test.describe("Slice 10: live effects", () => {
           ".fx-panel .sws",
           ".fx-panel .color-word",
         ],
-      },
+        `Sparkle-${band}`,
+      );
+    });
+  }
+
+  test("layout and overflow check for Embers, Sheen, and Glow across key widths", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot, false);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await pauseIfPlaying(page);
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+
+    const specs: Array<{
+      readonly name: "Embers" | "Sheen" | "Glow";
+      readonly controls: readonly string[];
+    }> = [
       {
         name: "Embers",
-        widths: keyWidths,
         controls: [
           "#where",
           "#fx-amount",
@@ -908,7 +1041,6 @@ test.describe("Slice 10: live effects", () => {
       },
       {
         name: "Sheen",
-        widths: keyWidths,
         controls: [
           "#where",
           "#fx-angle",
@@ -922,7 +1054,6 @@ test.describe("Slice 10: live effects", () => {
       },
       {
         name: "Glow",
-        widths: keyWidths,
         controls: [
           "#where",
           "#fx-reach",
@@ -934,40 +1065,28 @@ test.describe("Slice 10: live effects", () => {
       },
     ];
 
-    // Pause live WebGL animation during CSS layout sweep so software rendering doesn't redraw on every resize.
-    const pauseSweep = page.getByRole("button", { name: "Pause everything" });
-    if (await pauseSweep.isVisible().catch(() => false)) {
-      await pauseSweep.click();
-    }
-
-    for (const spec of effectSpecs) {
+    for (const spec of specs) {
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.getByRole("button", { name: "New", exact: true }).click();
       await page
         .getByRole("dialog", { name: "New clip for the scene" })
         .getByRole("button", { name: new RegExp(`^${spec.name}`) })
         .click();
-      const pauseFx = page.getByRole("button", { name: "Pause everything" });
-      if (await pauseFx.isVisible().catch(() => false)) {
-        await pauseFx.click();
-      }
-      if (spec.name === "Sparkle") {
-        await page.locator("#sample").selectOption("4,2");
-        await page.getByRole("radio", { name: "Orange" }).click();
-      }
-      await assertEffectAtWidths(spec.widths, spec.controls, spec.name);
+      await pauseIfPlaying(page);
+      await assertEffectAtWidths(page, keyWidths, spec.controls, spec.name);
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.getByRole("button", { name: "Back", exact: true }).click();
     }
   });
 
-  test("layout and overflow check for Coins across breakpoints and every 8th width from 360 to 1440", async ({
+  test("layout and overflow check for Coins: Reel 5 row 3 -> Whole screen resets label, 390px outputs align, and 360..880 sweep", async ({
     page,
   }) => {
     const bundle = loadBundle(sampleRoot, false);
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await pauseIfPlaying(page);
     await page
       .getByRole("navigation", { name: "Scene elements" })
       .getByRole("button", { name: /^The scene/ })
@@ -977,19 +1096,33 @@ test.describe("Slice 10: live effects", () => {
       .getByRole("dialog", { name: "New clip for the scene" })
       .getByRole("button", { name: /^Coins/ })
       .click();
-    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
-    if (await pauseBtn.isVisible().catch(() => false)) {
-      await pauseBtn.click();
-    }
+    await pauseIfPlaying(page);
     await page.getByRole("radio", { name: "Orange" }).click();
 
-    const denseSet = new Set<number>([360, 390, 768, 1024, 1440]);
-    for (let w = 360; w <= 1440; w += 8) denseSet.add(w);
-    for (const bp of [760, 1240]) {
-      for (let d = -3; d <= 3; d += 1) denseSet.add(bp + d);
-    }
-    const denseWidths = [...denseSet].sort((a, b) => a - b);
-    const controls = [
+    // Third-look item 1: Reel 5 row 3 moves label far right, then Whole screen MUST reset left to 6px before resize to 360x844
+    await page.locator("#where").selectOption("reel:4,2");
+    await expect(async () => {
+      const leftPx = await page.evaluate(() => {
+        const el = document.querySelector<HTMLElement>(".here-label");
+        return el ? Number.parseFloat(getComputedStyle(el).left) : 0;
+      });
+      expect(leftPx).toBeGreaterThan(200);
+    }).toPass({ timeout: 3_000 });
+
+    await page.locator("#where").selectOption("screen");
+    await expect(page.locator(".here-label")).toHaveText(
+      "From the whole screen",
+    );
+    await expect(async () => {
+      const labelLeft = await page.evaluate(() => {
+        const el = document.querySelector<HTMLElement>(".here-label");
+        return el ? getComputedStyle(el).left : "";
+      });
+      expect(labelLeft).toBe("6px");
+    }).toPass({ timeout: 3_000 });
+
+    // Immediately resize to 360x844: must settle with zero overflow and label inside stage
+    const coinsControls = [
       "#where",
       "#fx-amount",
       "#fx-speed",
@@ -1001,45 +1134,92 @@ test.describe("Slice 10: live effects", () => {
       ".fx-panel .sws",
       ".fx-panel .color-word",
     ];
-    for (const width of denseWidths) {
-      await page.setViewportSize({ width, height: width >= 761 ? 900 : 844 });
-      const check = await page.evaluate((selectors) => {
-        const details = document
-          .querySelector(".details")
-          ?.getBoundingClientRect();
-        const colorWord = document
-          .querySelector(".fx-panel .color-word")
-          ?.getBoundingClientRect();
-        const missingOrZero = selectors.filter((sel) => {
-          const el = document.querySelector(sel);
-          if (!el) return true;
-          const r = el.getBoundingClientRect();
-          return r.width <= 0 || r.height <= 0;
-        });
+    await assertEffectAtWidths(
+      page,
+      [360, 390],
+      coinsControls,
+      "Coins-after-screen-reset",
+    );
+
+    // At 390px, every slider output (including "34 a sec.") uses 12px and ends at the exact same right margin inside .details
+    const outCheck390 = await page.evaluate(() => {
+      const details = document
+        .querySelector(".details")
+        ?.getBoundingClientRect();
+      const outputs = Array.from(
+        document.querySelectorAll<HTMLElement>(".fx-panel .f output"),
+      ).map((el) => {
+        const r = el.getBoundingClientRect();
         return {
-          docOverflow:
-            document.documentElement.scrollWidth >
-            document.documentElement.clientWidth,
-          missingOrZero,
-          colorWordInsideDetails:
-            !colorWord ||
-            !details ||
-            (colorWord.right <= details.right + 1 &&
-              colorWord.left >= details.left - 1),
+          text: el.textContent,
+          fontSize: getComputedStyle(el).fontSize,
+          right: r.right,
         };
-      }, controls);
-      expect(check.docOverflow, `Coins w=${width.toString()} overflow`).toBe(
-        false,
-      );
-      expect(
-        check.missingOrZero,
-        `Coins w=${width.toString()} missing/zero`,
-      ).toEqual([]);
-      expect(
-        check.colorWordInsideDetails,
-        `Coins w=${width.toString()} Orange outside details`,
-      ).toBe(true);
+      });
+      const rights = outputs.map((o) => o.right);
+      const spread =
+        rights.length > 0 ? Math.max(...rights) - Math.min(...rights) : 999;
+      return {
+        outputs,
+        spread,
+        maxRight: rights.length > 0 ? Math.max(...rights) : 0,
+        detailsRight: details?.right ?? 0,
+      };
+    });
+    expect(outCheck390.outputs.length).toBeGreaterThanOrEqual(5);
+    for (const o of outCheck390.outputs) {
+      expect(o.fontSize, `output "${o.text}" font-size at 390`).toBe("12px");
     }
+    expect(outCheck390.spread).toBeLessThanOrEqual(1.5);
+    expect(outCheck390.maxRight).toBeLessThanOrEqual(
+      outCheck390.detailsRight - 10,
+    );
+
+    await assertEffectAtWidths(
+      page,
+      denseWidthsLow,
+      coinsControls,
+      "Coins-360..880",
+    );
+  });
+
+  test("layout and overflow check for Coins (Orange) across 888..1440", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot, false);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await pauseIfPlaying(page);
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "New clip for the scene" })
+      .getByRole("button", { name: /^Coins/ })
+      .click();
+    await pauseIfPlaying(page);
+    await page.getByRole("radio", { name: "Orange" }).click();
+
+    await assertEffectAtWidths(
+      page,
+      denseWidthsHigh,
+      [
+        "#where",
+        "#fx-amount",
+        "#fx-speed",
+        "#fx-width",
+        "#fx-spin",
+        "#fx-size",
+        "#fx-lasts",
+        ".fx-panel .picks",
+        ".fx-panel .sws",
+        ".fx-panel .color-word",
+      ],
+      "Coins-888..1440",
+    );
   });
 
   test("live coin actually turns edge-on as it spins (fails if cos(angle) turning is broken) and renders in two colors", async ({
@@ -1064,7 +1244,6 @@ test.describe("Slice 10: live effects", () => {
             angle: [0, 0],
             drag: 0,
             gravity: 0,
-            // Exact PI rad/s -> at t=0 angle=0 (cos=1 full width), at t=500ms angle=PI/2 (cos=0 edge-on!)
             spin: [Math.PI, Math.PI],
             spread: [0, 0],
             size: [
@@ -1091,6 +1270,7 @@ test.describe("Slice 10: live effects", () => {
     await page.goto("/");
 
     await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await pauseIfPlaying(page);
     await page.evaluate(() => {
       window.__animatica?.seek(0);
       const src = document.querySelector<HTMLCanvasElement>(
@@ -1115,7 +1295,7 @@ test.describe("Slice 10: live effects", () => {
       .getByRole("button", { name: /^The scene/ })
       .click();
     await page.locator(".clips .clip", { hasText: "turn-coin" }).click();
-    await page.getByRole("button", { name: "Pause everything" }).click();
+    await pauseIfPlaying(page);
 
     const measureCoinSpan = async (ms: number) =>
       page.evaluate((t) => {
@@ -1166,11 +1346,9 @@ test.describe("Slice 10: live effects", () => {
 
     expect(faceOn.width).toBeGreaterThan(40);
     expect(faceAgain.width).toBeGreaterThan(40);
-    // Turning coin narrows noticeably at 250ms and reaches thin edge at 500ms!
     expect(edgeOn.width).toBeLessThan(faceOn.width * 0.45);
     expect(turned.width).toBeGreaterThan(edgeOn.width);
 
-    // Changing Gold -> Rose visibly changes the coin color
     const canvasDataUrl = () =>
       page.evaluate(() => {
         const c = document.querySelector<HTMLCanvasElement>(
@@ -1209,7 +1387,6 @@ test.describe("Slice 10: live effects", () => {
   test("standalone phone benchmark builds fresh via Vite API and renders 15 places differing between lit and off", async ({
     browser,
   }) => {
-    test.setTimeout(120_000);
     const appDir = resolve(import.meta.dirname, "..");
     const tempOutDir = mkdtempSync(join(tmpdir(), "animatica-bench-e2e-"));
 
@@ -1220,6 +1397,7 @@ test.describe("Slice 10: live effects", () => {
       build: {
         outDir: tempOutDir,
         emptyOutDir: true,
+        minify: false,
       },
     });
 
@@ -1264,16 +1442,32 @@ test.describe("Slice 10: live effects", () => {
     const page = await context.newPage();
     try {
       await page.goto(`http://127.0.0.1:${port.toString()}/`, {
-        waitUntil: "networkidle",
+        waitUntil: "domcontentloaded",
       });
       const canvas = page.locator("canvas");
       await expect(canvas).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Run benchmark" }),
+      ).toBeEnabled();
       const canvasWidth = await canvas.evaluate(
         (c: HTMLCanvasElement) => c.width,
       );
       expect(canvasWidth).toBe(1170);
 
-      const off0 = await canvas.screenshot();
+      const box = await canvas.boundingBox();
+      if (!box) throw new Error("bench canvas boundingBox missing");
+      // Crop to the 15-place reel region so screenshot encoding stays fast under software WebGL
+      const reelClip = {
+        x: Math.floor(box.x),
+        y: Math.floor(box.y + box.height * 0.2),
+        width: Math.max(10, Math.floor(box.width)),
+        height: Math.max(10, Math.floor(box.height * 0.5)),
+      };
+      const off0 = await page.screenshot({
+        clip: reelClip,
+        type: "jpeg",
+        quality: 85,
+      });
       await page.getByRole("button", { name: "Run benchmark" }).click();
       await page.waitForFunction(
         () =>
@@ -1285,12 +1479,20 @@ test.describe("Slice 10: live effects", () => {
       );
       let lit1 = off0;
       await expect(async () => {
-        lit1 = await canvas.screenshot();
+        lit1 = await page.screenshot({
+          clip: reelClip,
+          type: "jpeg",
+          quality: 85,
+        });
         expect(lit1.equals(off0)).toBe(false);
       }).toPass({ timeout: 25_000 });
 
       await expect(async () => {
-        const lit2 = await canvas.screenshot();
+        const lit2 = await page.screenshot({
+          clip: reelClip,
+          type: "jpeg",
+          quality: 85,
+        });
         expect(lit2.equals(lit1)).toBe(false);
       }).toPass({ timeout: 15_000 });
     } finally {
@@ -1306,67 +1508,52 @@ test.describe("Slice 10: live effects", () => {
     }
   });
 
-  test("slider arrow gestures, Ctrl+Z on slider, leaving panel stops playback, out-of-range slider, Undo of Embers speed cap, and phone touch Move", async ({
+  test("Embers rise-cap warning copy, Undo of speed cap, and coin spin first-frame thumbnail", async ({
     page,
-    browser,
   }) => {
-    test.setTimeout(120_000);
     const bundle = loadBundle(sampleRoot, false);
-    const outOfRangeMotion: MotionDocument = {
-      schemaVersion: 1,
-      rigs: bundle.motion?.rigs ?? [],
-      clips: [
-        ...(bundle.motion?.clips ?? []),
-        {
-          kind: "effect",
-          id: "fx-big-size",
-          name: "big-sparkle",
-          place: { kind: "game" },
-          length: 1200,
-          recipe: {
-            kind: "particles",
-            emission: { kind: "burst", count: 22 },
-            life: [900, 1100],
-            speed: [40, 120],
-            angle: [0, 6.283185],
-            drag: 1.5,
-            gravity: 0,
-            spin: [-2, 2],
-            spread: [120, 120],
-            size: [
-              [0, 60],
-              [1, 60],
-            ],
-            opacity: [
-              [0, 1],
-              [1, 0],
-            ],
-            color: [[0, 0xffc53a]],
-            sprite: { kind: "shape", shape: "star" },
-          },
-        },
-      ],
-    };
-
-    await mountMockStore(page, {
-      ...bundle,
-      motion: outOfRangeMotion,
-      title: "Starlight Meadow",
-    });
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await pauseIfPlaying(page);
 
     await page
       .getByRole("navigation", { name: "Scene elements" })
       .getByRole("button", { name: /^The scene/ })
       .click();
 
-    // Point 1 in real browser: Embers Amount 80 -> Speed 40% (max shrinks to 36!) -> Undo -> Amount is 80 again!
+    // Small item 3: "coin spin" frame strip thumbnail shows frame 0 aligned at left edge (not midpoint sliver)
+    const coinSpinThumb = await page.evaluate(() => {
+      const clips = Array.from(document.querySelectorAll(".clips .clip"));
+      const coinClip = clips.find((el) => el.textContent.includes("coin spin"));
+      const pic = coinClip?.querySelector(".pic.pic-frame");
+      const img = pic?.querySelector("img");
+      if (!pic || !img) return null;
+      const pr = pic.getBoundingClientRect();
+      const ir = img.getBoundingClientRect();
+      return {
+        leftDelta: Math.abs(ir.left - pr.left),
+        topDelta: Math.abs(ir.top - pr.top),
+        imgWidth: ir.width,
+        picWidth: pr.width,
+      };
+    });
+    expect(coinSpinThumb).not.toBeNull();
+    if (coinSpinThumb) {
+      expect(coinSpinThumb.leftDelta).toBeLessThan(1.5);
+      expect(coinSpinThumb.topDelta).toBeLessThan(1.5);
+      expect(coinSpinThumb.imgWidth).toBeGreaterThan(
+        coinSpinThumb.picWidth * 4,
+      );
+    }
+
+    // Small item 1 + Review-1 point 1: Embers at 400 cap says "A faster rise leaves room for more." and Undo restores Amount
     await page.getByRole("button", { name: "New", exact: true }).click();
     await page
       .getByRole("dialog", { name: "New clip for the scene" })
       .getByRole("button", { name: /^Embers/ })
       .click();
+    await pauseIfPlaying(page);
     const embersAmt = page.locator("#fx-amount");
     const embersSpd = page.locator("#fx-speed");
     await embersAmt.focus();
@@ -1377,13 +1564,35 @@ test.describe("Slice 10: live effects", () => {
     await expect(embersSpd).toHaveValue("40");
     await expect(embersAmt).toHaveAttribute("max", "36");
     await expect(embersAmt).toHaveValue("36");
+    await expect(page.locator(".fx-panel .warnn")).toHaveText(
+      "As many as a phone can draw: 400 in the air at once. A faster rise leaves room for more.",
+    );
     await page.keyboard.press("Control+z");
     await expect(embersSpd).toHaveValue("100");
     await expect(embersAmt).toHaveValue("80");
     await expect(embersAmt).toHaveAttribute("max", "80");
-    await page.keyboard.press("Escape");
+  });
 
+  test("slider arrow gestures, Ctrl+Z on slider, out-of-range visuals, Move bar, and leaving panel stops playback", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot, false);
+    const outOfRangeMotion = makeOutOfRangeSparkleMotion(bundle.motion);
+    await mountMockStore(page, {
+      ...bundle,
+      motion: outOfRangeMotion,
+      title: "Starlight Meadow",
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await pauseIfPlaying(page);
+
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
     await page.locator(".clips .clip", { hasText: "big-sparkle" }).click();
+    await pauseIfPlaying(page);
 
     // 1. Out-of-range slider (250%) shows stored value and disabled reason + Look-2 CSS/layout checks at 1440
     const sizeSlider = page.locator("#fx-size");
@@ -1538,6 +1747,7 @@ test.describe("Slice 10: live effects", () => {
     await expect(amountSlider).toHaveValue(initialAmount.toString());
 
     // 4. Leaving panel via elements list ("The scene"), Back, and Escape stops what was playing
+    await page.getByRole("button", { name: "Play" }).click();
     await page
       .getByRole("navigation", { name: "Scene elements" })
       .getByRole("button", { name: /^The scene/ })
@@ -1559,8 +1769,11 @@ test.describe("Slice 10: live effects", () => {
     await expect(
       page.locator(".clips .clip", { hasText: "big-sparkle" }),
     ).toHaveAttribute("aria-pressed", "false");
+  });
 
-    // 5. Real touch events on "Move" at phone width (390x844, hasTouch: true)
+  test("phone touch Move and 390px panel styles", async ({ browser }) => {
+    const bundle = loadBundle(sampleRoot, false);
+    const outOfRangeMotion = makeOutOfRangeSparkleMotion(bundle.motion);
     const touchCtx = await browser.newContext({
       viewport: { width: 390, height: 844 },
       hasTouch: true,
@@ -1573,12 +1786,12 @@ test.describe("Slice 10: live effects", () => {
         title: "Starlight Meadow",
       });
       await touchPage.goto("/");
+      await pauseIfPlaying(touchPage);
       await touchPage.getByRole("button", { name: "Elements" }).tap();
       await touchPage
         .getByRole("navigation", { name: "Scene elements" })
         .getByRole("button", { name: /^The scene/ })
         .tap();
-      // Check .addh .muted computed color and font size on phone
       await touchPage.getByRole("button", { name: "New", exact: true }).tap();
       const addhMuted = await touchPage.evaluate(() => {
         const el = document.querySelector(".addh .muted");
@@ -1598,7 +1811,7 @@ test.describe("Slice 10: live effects", () => {
       await touchPage.getByRole("button", { name: "Close" }).tap();
 
       await touchPage.locator(".clips .clip", { hasText: "big-sparkle" }).tap();
-      // Check phone warnn, chip-mec, and gamebox note computed styles
+      await pauseIfPlaying(touchPage);
       const phoneStyles = await touchPage.evaluate(() => {
         const warn = document.querySelector(".fx-panel .warnn");
         const chip = document.querySelector(".fx-panel .gamebox .chip-mec");
@@ -1692,7 +1905,6 @@ test.describe("Slice 10: live effects", () => {
       await expect(pickLayer).toBeVisible();
       const box = await pickLayer.boundingBox();
       if (!box) throw new Error("stage-pick-layer not visible on phone");
-      // Tap reel cell (0,0) in portrait layout (top-left of reels area)
       await pickLayer.tap({
         position: { x: box.width * 0.2, y: box.height * 0.42 },
       });
@@ -1702,104 +1914,168 @@ test.describe("Slice 10: live effects", () => {
     }
   });
 
-  test("review-2 point 2: Pick and Move agree on all 15 reel cells (center and near corner) while front artwork wins by pixels", async ({
+  test("review-2 point 2: Pick and Move agree on expected reel and row for all 15 cells and clicks while front artwork wins by pixels", async ({
     page,
   }) => {
     const bundle = loadBundle(sampleRoot, false);
-    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    const preparedMotion = makeOutOfRangeSparkleMotion(bundle.motion);
+    await mountMockStore(page, {
+      ...bundle,
+      motion: preparedMotion,
+      title: "Starlight Meadow",
+    });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await pauseIfPlaying(page);
 
     await page
       .getByRole("navigation", { name: "Scene elements" })
       .getByRole("button", { name: /^The scene/ })
       .click();
-    await page.getByRole("button", { name: "New", exact: true }).click();
-    await page
-      .getByRole("dialog", { name: "New clip for the scene" })
-      .getByRole("button", { name: /^Sparkle/ })
-      .click();
+    await page.locator(".clips .clip", { hasText: "big-sparkle" }).click();
+    await pauseIfPlaying(page);
 
-    // Verify (460, 280) and (640, 360) specifically pick reel cells (NOT reel-panel) in Pick mode,
-    // and match Move mode at the center and near a corner of all 15 cells!
+    // Collect all 15 cell rectangles from Move outlines in row-major order (row 0..2, col 0..4)
+    await page.getByRole("button", { name: "Move", exact: true }).click();
+    const layoutInfo = await page.evaluate(() => {
+      const stage = document
+        .querySelector(".stage-box")
+        ?.getBoundingClientRect();
+      if (!stage) throw new Error("stage-box missing");
+      const rects = Array.from(
+        document.querySelectorAll(".stage-hits .hit.place"),
+      )
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          return { x: r.left, y: r.top, w: r.width, h: r.height };
+        })
+        .sort(
+          (a, b) => Math.round(a.y / 20) - Math.round(b.y / 20) || a.x - b.x,
+        );
+      return {
+        stage: { x: stage.left, y: stage.top, w: stage.width, h: stage.height },
+        rects,
+      };
+    });
+    expect(layoutInfo.rects.length).toBe(15);
+    await page.keyboard.press("Escape");
+
+    // 1. Direct query across ALL 15 cells (center AND transparent-symbol corner):
+    // BOTH Pick ("place") and Move ("reel") MUST return the EXACT expected { kind: "reel", column, row }!
+    const allCellsCheck = await page.evaluate(({ stage, rects }) => {
+      const harness = window.__animatica;
+      if (!harness) throw new Error("missing __animatica harness");
+      const mismatches: string[] = [];
+      for (let idx = 0; idx < rects.length; idx += 1) {
+        const r = rects[idx];
+        if (!r) continue;
+        const row = Math.floor(idx / 5);
+        const col = idx % 5;
+        // Row 0 has Reel glass glare (alpha 34) at top-left; use bottom-right corner for row 0, top-left for rows 1-2.
+        const corner: readonly [number, number] =
+          row === 0 ? [0.88, 0.88] : [0.12, 0.12];
+        for (const [kind, ox, oy] of [
+          ["center", 0.5, 0.5] as const,
+          ["corner", corner[0], corner[1]] as const,
+        ]) {
+          const sx = ((r.x + r.w * ox - stage.x) / stage.w) * 1280;
+          const sy = ((r.y + r.h * oy - stage.y) / stage.h) * 720;
+          const pickHit = harness.pickPlaceAt(sx, sy, "place");
+          const moveHit = harness.pickPlaceAt(sx, sy, "example");
+          const expected = `reel:${col.toString()},${row.toString()}`;
+          const fmt = (h: typeof pickHit) =>
+            !h
+              ? "null"
+              : h.kind === "reel"
+                ? `reel:${h.column.toString()},${h.row.toString()}`
+                : h.kind === "element"
+                  ? `element:${h.id}`
+                  : h.kind;
+          if (fmt(pickHit) !== expected) {
+            mismatches.push(
+              `Pick c${col.toString()}r${row.toString()} ${kind}: expected ${expected}, got ${fmt(pickHit)}`,
+            );
+          }
+          if (fmt(moveHit) !== expected) {
+            mismatches.push(
+              `Move c${col.toString()}r${row.toString()} ${kind}: expected ${expected}, got ${fmt(moveHit)}`,
+            );
+          }
+        }
+      }
+      return mismatches;
+    }, layoutInfo);
+    expect(allCellsCheck).toEqual([]);
+
+    // 2. Real mouse verification in Pick mode on specific coordinates and representative cells
     await page.getByRole("button", { name: "Pick", exact: true }).click();
-    for (const [sx, sy] of [
-      [460, 280],
-      [640, 360],
+    for (const [sx, sy, expectedLabel] of [
+      [460, 280, "Reel 2, row 2"],
+      [640, 360, "Reel 3, row 2"],
     ] as const) {
       const pt = await sceneClientCoords(page, sx, sy, 1280, 720);
       await page.mouse.move(pt.x, pt.y);
-      const label = await page.locator(".here-label").textContent();
-      expect(
-        label,
+      await expect(
+        page.locator(".here-label"),
         `Pick hover at (${sx.toString()},${sy.toString()})`,
-      ).toMatch(/^Reel \d, row \d$/);
+      ).toHaveText(expectedLabel);
     }
 
-    // Collect all 15 cell rectangles from the Move outlines and sort in true row-major order (row 0..2, col 0..4)
-    await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Move", exact: true }).click();
-    const cellRects = (
-      await page.evaluate(() =>
-        Array.from(document.querySelectorAll(".stage-hits .hit.place")).map(
-          (el) => {
-            const r = el.getBoundingClientRect();
-            return { x: r.left, y: r.top, w: r.width, h: r.height };
-          },
-        ),
-      )
-    ).sort((a, b) => Math.round(a.y / 20) - Math.round(b.y / 20) || a.x - b.x);
-    expect(cellRects.length).toBe(15);
-    await page.keyboard.press("Escape");
-
-    // Compare Pick vs Move at center and a transparent-symbol corner (outside Reel glass glare) of all 15 cells
-    const cellPoints = cellRects.map((r, idx) => {
+    const sampleIndices = [0, 7, 14] as const;
+    for (const idx of sampleIndices) {
+      const r = layoutInfo.rects[idx];
+      if (!r) throw new Error(`missing rect ${idx.toString()}`);
       const row = Math.floor(idx / 5);
-      // Row 0 has Reel glass glare (alpha 34) at top-left; use bottom-right corner for row 0, top-left for rows 1-2.
-      const corner: readonly [number, number] =
-        row === 0 ? [0.88, 0.88] : [0.12, 0.12];
-      return { r, corner };
-    });
-
-    const pickResults: string[] = [];
-    await page.getByRole("button", { name: "Pick", exact: true }).click();
-    for (const { r, corner } of cellPoints) {
-      for (const [ox, oy] of [[0.5, 0.5] as const, corner]) {
-        await page.mouse.move(r.x + r.w * ox, r.y + r.h * oy);
-        const label = (await page.locator(".here-label").textContent()) ?? "";
-        expect(label).toMatch(/^Reel \d, row \d$/);
-        pickResults.push(label);
-      }
+      const col = idx % 5;
+      const expectedLabel = `Reel ${(col + 1).toString()}, row ${(row + 1).toString()}`;
+      await page.mouse.move(r.x + r.w * 0.5, r.y + r.h * 0.5);
+      await expect(page.locator(".here-label")).toHaveText(expectedLabel);
     }
+
     // Where Reel glass artwork lies in front of Reel 1 row 1 (top-left glare, alpha 34 >= 16), Pick chooses Reel glass
-    const firstCell = cellRects[0];
+    const firstCell = layoutInfo.rects[0];
     if (!firstCell) throw new Error("missing first cell");
     await page.mouse.move(
       firstCell.x + firstCell.w * 0.12,
       firstCell.y + firstCell.h * 0.12,
     );
     await expect(page.locator(".here-label")).toContainText("Reel glass");
-    await page.keyboard.press("Escape");
 
-    const moveResults: string[] = [];
+    // Front artwork (Pip the fox) wins by its pixels in Pick mode
+    const foxPt = await sceneClientCoords(page, 1080, 480, 1280, 720);
+    await page.mouse.move(foxPt.x, foxPt.y);
+    await expect(page.locator(".here-label")).toContainText("Pip the fox");
+
+    // Real click at (460, 280) commits exact Reel 2, row 2 (reel:1,1)
+    const clickPt = await sceneClientCoords(page, 460, 280, 1280, 720);
+    await page.mouse.move(clickPt.x, clickPt.y);
+    await page.mouse.click(clickPt.x, clickPt.y);
+    await expect(page.locator("#where")).toHaveValue("reel:1,1");
+
+    // 3. Real mouse verification in Move mode on the same representative cells + Reel glass glare
+    await page.locator("#where").selectOption("game");
     await page.getByRole("button", { name: "Move", exact: true }).click();
-    for (const { r, corner } of cellPoints) {
-      for (const [ox, oy] of [[0.5, 0.5] as const, corner]) {
-        await page.mouse.move(r.x + r.w * ox, r.y + r.h * oy);
-        const activeIndex = await page.evaluate(() => {
-          const all = Array.from(
-            document.querySelectorAll(".stage-hits .hit.place"),
-          );
-          return all.findIndex(
-            (el) => el.getAttribute("data-active") === "true",
-          );
-        });
-        expect(activeIndex).toBeGreaterThanOrEqual(0);
-        moveResults.push(activeIndex.toString());
+    for (const idx of sampleIndices) {
+      const r = layoutInfo.rects[idx];
+      if (!r) throw new Error(`missing rect ${idx.toString()}`);
+      await page.mouse.move(r.x + r.w * 0.5, r.y + r.h * 0.5);
+      const activePos = await page.evaluate(() => {
+        const active = document.querySelector(
+          '.stage-hits .hit.place[data-active="true"]',
+        );
+        if (!active) return null;
+        const b = active.getBoundingClientRect();
+        return { x: b.left, y: b.top };
+      });
+      expect(activePos).not.toBeNull();
+      if (activePos) {
+        expect(Math.abs(activePos.x - r.x)).toBeLessThan(2);
+        expect(Math.abs(activePos.y - r.y)).toBeLessThan(2);
       }
     }
-    // Move at the Reel glass glare point still skips non-reel artwork and picks Reel 1 row 1 (matching firstCell)
+
+    // Move over Reel glass glare skips non-reel artwork and highlights Reel 1 row 1 (firstCell)
     await page.mouse.move(
       firstCell.x + firstCell.w * 0.12,
       firstCell.y + firstCell.h * 0.12,
@@ -1809,30 +2085,18 @@ test.describe("Slice 10: live effects", () => {
         '.stage-hits .hit.place[data-active="true"]',
       );
       if (!active) return null;
-      const r = active.getBoundingClientRect();
-      return { x: r.left, y: r.top };
+      const b = active.getBoundingClientRect();
+      return { x: b.left, y: b.top };
     });
     expect(moveOverGlare).not.toBeNull();
     if (moveOverGlare) {
       expect(Math.abs(moveOverGlare.x - firstCell.x)).toBeLessThan(2);
       expect(Math.abs(moveOverGlare.y - firstCell.y)).toBeLessThan(2);
     }
-    // Every cell's center and corner must hit the same cell index in both Pick and Move
-    for (let i = 0; i < 15; i += 1) {
-      expect(pickResults[i * 2]).toBe(pickResults[i * 2 + 1]);
-      expect(moveResults[i * 2]).toBe(moveResults[i * 2 + 1]);
-    }
-    await page.keyboard.press("Escape");
-
-    // Front artwork (Pip the fox, prop in front of background) still wins by its pixels in Pick mode
-    await page.getByRole("button", { name: "Pick", exact: true }).click();
-    const foxPt = await sceneClientCoords(page, 1080, 480, 1280, 720);
-    await page.mouse.move(foxPt.x, foxPt.y);
-    await expect(page.locator(".here-label")).toContainText("Pip the fox");
     await page.keyboard.press("Escape");
   });
 
-  test("review-2 point 3: Lasts keeps 0.1s tenths grid and every slider reaches min, default, and max by keys", async ({
+  test("review-2 point 3: Lasts keeps 0.1s tenths grid and Lasts, speed, and Reach reach min, default, and max by keys", async ({
     page,
   }) => {
     const bundle = loadBundle(sampleRoot, false);
@@ -1846,6 +2110,7 @@ test.describe("Slice 10: live effects", () => {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await pauseIfPlaying(page);
 
     await page
       .getByRole("navigation", { name: "Scene elements" })
@@ -1856,14 +2121,13 @@ test.describe("Slice 10: live effects", () => {
       .getByRole("dialog", { name: "New clip for the scene" })
       .getByRole("button", { name: /^Coins/ })
       .click();
+    await pauseIfPlaying(page);
 
-    // New coins: shown 3.6 s, slider holds 3.6, stored 3600 ms
     const lasts = page.locator("#fx-lasts");
     const lastsOut = page.locator('output[for="fx-lasts"]');
     await expect(lasts).toHaveValue("3.6");
     await expect(lastsOut).toHaveText("3.6 s");
 
-    // ArrowLeft from 3.6 -> 3.5 (3500 ms), End -> 8.0 (8000 ms), Home -> 2.1 (2100 ms)
     await lasts.focus();
     await page.keyboard.press("ArrowLeft");
     await expect(lasts).toHaveValue("3.5");
@@ -1886,11 +2150,10 @@ test.describe("Slice 10: live effects", () => {
       savedMotions.at(-1)?.clips.find((c) => c.name === "coins")?.length,
     ).toBe(2100);
 
-    // After changing Fall speed to 45% (min life[1]=4444.4ms -> minLasts=4.6s): shown, held, stored all 4.6 / 4600
     const speed = page.locator("#fx-speed");
     await speed.focus();
     await page.keyboard.press("Home");
-    await page.keyboard.press("ArrowRight"); // 45%
+    await page.keyboard.press("ArrowRight");
     await expect(speed).toHaveValue("45");
     await expect(lasts).toHaveValue("4.6");
     await expect(lastsOut).toHaveText("4.6 s");
@@ -1902,13 +2165,13 @@ test.describe("Slice 10: live effects", () => {
     await expect(lasts).toHaveValue("8");
     await expect(lastsOut).toHaveText("8.0 s");
 
-    // Check Glow Reach default 12 px is held exactly and reaches min 5 & max 200 by keys
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await page.getByRole("button", { name: "New", exact: true }).click();
     await page
       .getByRole("dialog", { name: "New clip for the scene" })
       .getByRole("button", { name: /^Glow/ })
       .click();
+    await pauseIfPlaying(page);
     const reach = page.locator("#fx-reach");
     await expect(reach).toHaveValue("12");
     await reach.focus();
@@ -1918,86 +2181,78 @@ test.describe("Slice 10: live effects", () => {
     await expect(reach).toHaveValue("200");
   });
 
-  test("every ready effect visibly changes the scene right after being added in both Sample and Pocket Lines across both layouts", async ({
-    page,
-  }) => {
-    test.setTimeout(120_000);
-    for (const [title, root, strip] of [
-      ["Starlight Meadow", sampleRoot, true],
-      ["Pocket Lines", pocketRoot, false],
-    ] as const) {
-      const bundle = loadBundle(root, strip);
-      if (title === "Pocket Lines") {
-        expect(bundle.motion?.clips.length).toBe(7);
-      }
-      const savedMotions: Array<MotionDocument | undefined> = [];
-      await mountMockStore(page, {
-        ...bundle,
-        title,
-        onPut(body) {
-          savedMotions.push(body.motion);
-        },
-      });
-      await page.setViewportSize({ width: 1440, height: 900 });
-      await page.goto("/");
-      await expect(page.locator(".stage-canvas canvas")).toBeVisible();
-      const canvasDataUrl = () =>
-        page.evaluate(() => {
-          const c = document.querySelector<HTMLCanvasElement>(
-            ".stage-canvas canvas",
-          );
-          if (!c) throw new Error("no canvas");
-          return c.toDataURL("image/png");
-        });
-
-      for (const layoutLabel of ["Landscape", "Portrait"] as const) {
-        await page.getByRole("radio", { name: layoutLabel }).click();
-        const pauseBtn = page.getByRole("button", { name: "Pause everything" });
-        if (await pauseBtn.isVisible().catch(() => false)) {
-          await pauseBtn.click();
-        }
-        await page.evaluate(() => window.__animatica?.seek(0));
-        const restShot = await canvasDataUrl();
-
-        for (const btnName of [
-          "Coins",
-          "Sparkle",
-          "Embers",
-          "Sheen",
-          "Glow",
-        ] as const) {
-          await page
-            .getByRole("navigation", { name: "Scene elements" })
-            .getByRole("button", { name: /^The scene/ })
-            .click();
-          await page.getByRole("button", { name: "New", exact: true }).click();
-          await page
-            .getByRole("dialog", { name: "New clip for the scene" })
-            .getByRole("button", { name: new RegExp(`^${btnName}`) })
-            .click();
-
-          if (btnName === "Glow" || btnName === "Sheen") {
-            const screenOpts = await page
-              .locator('#where option[value="screen"]')
-              .count();
-            expect(screenOpts).toBe(0);
+  for (const [title, root, strip] of [
+    ["Starlight Meadow", sampleRoot, true],
+    ["Pocket Lines", pocketRoot, false],
+  ] as const) {
+    for (const layoutLabel of ["Landscape", "Portrait"] as const) {
+      for (const [groupName, effects] of [
+        ["particle effects", ["Coins", "Sparkle", "Embers"] as const],
+        ["outline effects", ["Sheen", "Glow"] as const],
+      ] as const) {
+        test(`${groupName} visibly change ${title} in ${layoutLabel} right after being added`, async ({
+          page,
+        }) => {
+          const bundle = loadBundle(root, strip);
+          if (title === "Pocket Lines") {
+            expect(bundle.motion?.clips.length).toBe(7);
           }
+          const savedMotions: Array<MotionDocument | undefined> = [];
+          await mountMockStore(page, {
+            ...bundle,
+            title,
+            onPut(body) {
+              savedMotions.push(body.motion);
+            },
+          });
+          await page.setViewportSize({ width: 1440, height: 900 });
+          await page.goto("/");
+          await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
-          await expect(async () => {
-            await page.evaluate(() => {
-              window.__animatica?.seek(0);
-              window.__animatica?.seek(350);
-            });
-            const during = await canvasDataUrl();
-            expect(during).not.toBe(restShot);
-          }).toPass({ timeout: 15_000 });
-
-          await page.getByRole("button", { name: "Back", exact: true }).click();
-          await page.keyboard.press("Control+z");
-          await expect.poll(() => savedMotions.at(-1)).toEqual(bundle.motion);
+          await page.getByRole("radio", { name: layoutLabel }).click();
+          await pauseIfPlaying(page);
           await page.evaluate(() => window.__animatica?.seek(0));
-        }
+          await captureRestFrame(page);
+
+          for (const btnName of effects) {
+            await page
+              .getByRole("navigation", { name: "Scene elements" })
+              .getByRole("button", { name: /^The scene/ })
+              .click();
+            await page
+              .getByRole("button", { name: "New", exact: true })
+              .click();
+            await page
+              .getByRole("dialog", { name: "New clip for the scene" })
+              .getByRole("button", { name: new RegExp(`^${btnName}`) })
+              .click();
+            await pauseIfPlaying(page);
+
+            if (btnName === "Glow" || btnName === "Sheen") {
+              const screenOpts = await page
+                .locator('#where option[value="screen"]')
+                .count();
+              expect(screenOpts).toBe(0);
+            }
+
+            await expect(async () => {
+              await page.evaluate(() => {
+                window.__animatica?.seek(0);
+                window.__animatica?.seek(350);
+              });
+              const changed = await countChangedPixelsFromRest(page);
+              expect(changed).toBeGreaterThan(0);
+            }).toPass({ timeout: 10_000 });
+
+            await page
+              .getByRole("button", { name: "Back", exact: true })
+              .click();
+            await page.keyboard.press("Control+z");
+            await expect.poll(() => savedMotions.at(-1)).toEqual(bundle.motion);
+            await page.evaluate(() => window.__animatica?.seek(0));
+          }
+        });
       }
     }
-  });
+  }
 });

@@ -315,11 +315,15 @@ export function SceneStage() {
     const stageBox = stageBoxRef.current;
     const labelEl = hereLabelRef.current;
     const anchor = hereAnchorRef.current;
-    if (!stageBox || !labelEl || !anchor || anchor.isScreen) return;
+    if (!stageBox || !labelEl || !anchor) return;
+    const margin = 6;
+    if (anchor.isScreen) {
+      labelEl.style.left = `${margin.toString()}px`;
+      return;
+    }
     const stageW = stageBox.clientWidth;
     if (stageW <= 0) return;
     const labelW = labelEl.offsetWidth;
-    const margin = 6;
     const idealLeft = anchor.isGame
       ? ((anchor.leftPct + anchor.widthPct / 2) / 100) * stageW - labelW / 2
       : (anchor.leftPct / 100) * stageW + margin;
@@ -448,7 +452,7 @@ export function SceneStage() {
 
     let labelStyle: CSSProperties;
     if (isScreen) {
-      labelStyle = { left: "6px", bottom: "6px" };
+      labelStyle = { bottom: "6px" };
     } else {
       const vertStyle: CSSProperties = isGame
         ? bottomPct < 78
@@ -469,7 +473,7 @@ export function SceneStage() {
             : {
                 top: `clamp(6px, calc(${bottomPct.toFixed(3)}% + 4px), calc(100% - 26px))`,
               };
-      labelStyle = { left: "6px", ...vertStyle };
+      labelStyle = vertStyle;
     }
 
     return {

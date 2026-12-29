@@ -603,8 +603,10 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
               />
               {controls.atLimit ? (
                 <p className="note warnn">
-                  As many as a phone can draw: 400 in the air at once. A faster
-                  fall leaves room for more.
+                  As many as a phone can draw: 400 in the air at once.{" "}
+                  {controls.rising
+                    ? "A faster rise leaves room for more."
+                    : "A faster fall leaves room for more."}
                 </p>
               ) : null}
 

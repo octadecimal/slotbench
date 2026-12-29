@@ -49,6 +49,11 @@ export interface AnimaticaHarness {
   readonly getLiveStats: () => LivePictureStats | undefined;
   readonly resetLiveStats: () => void;
   readonly seek: (timeMs: number) => void;
+  readonly pickPlaceAt: (
+    sceneX: number,
+    sceneY: number,
+    mode: "place" | "example",
+  ) => Place | null;
   readonly runCommand: (command: DocumentCommand) => boolean;
   readonly reopenCount: () => number;
   readonly reopen: () => Promise<void>;
@@ -955,6 +960,8 @@ export function StudioProvider({
       seek: (timeMs) => {
         liveRef.current?.seek(timeMs);
       },
+      pickPlaceAt: (sceneX, sceneY, mode) =>
+        liveRef.current?.pickPlaceAt(sceneX, sceneY, mode) ?? null,
       runCommand: (command) => {
         const doc = docRef.current;
         if (!doc) return false;

@@ -1265,6 +1265,14 @@ body {
 
 .clip .pic.pic-frame {
   display: block;
+  place-items: normal;
+  position: relative;
+}
+
+.clip .pic.pic-frame img {
+  position: absolute;
+  left: 0;
+  top: 0;
 }
 
 .clip .pic .ic {
@@ -2021,6 +2029,7 @@ body {
 
 .here-label {
   position: absolute;
+  left: 6px;
   z-index: 4;
   pointer-events: none;
   display: inline-flex;
@@ -2152,7 +2161,7 @@ body {
 
 .fx-panel .f {
   display: grid;
-  grid-template-columns: 84px minmax(0, 1fr) 52px;
+  grid-template-columns: 84px minmax(0, 1fr) 54px;
   align-items: center;
   gap: 8px;
   min-height: 30px;
@@ -2505,7 +2514,7 @@ body {
 
   .fx-panel .f {
     min-height: 44px;
-    font-size: 13px;
+    font-size: 12px;
   }
 
   .fx-panel .f.cols {
