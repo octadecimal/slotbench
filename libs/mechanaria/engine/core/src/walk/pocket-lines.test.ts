@@ -115,10 +115,12 @@ it("a press in the draft of the demo plays the sample win to its end", async () 
     "Reels stop",
     "Win highlight mark 0,0,1,0,2,0,3,0",
     "Win highlight mark 0,1,1,1,2,1",
+    "Win highlight hold",
     "Counter countTo 400",
     "stage playSceneClip pocket-table win-flourish",
     "Counter countTo 600",
     "stage playSceneClip pocket-table win-flourish",
+    "Win highlight clear",
   ]);
   expect(read("shown.win")).toBe("600");
   expect(read("shown.balance")).toBe(read("settled.balance"));

@@ -9,6 +9,7 @@ const listed = {
     "Count the award up",
     "Start the amount again",
     "Clear the last marks",
+    "Clear the marks when the round ends",
     "Clear everything",
   ],
   HUD: [
@@ -161,8 +162,8 @@ test("the rail and the board open an orchestration", async ({ page }) => {
   }
 });
 
-// Two of the game's own answer an event with nothing. The rail does not list them and the
-// mode map says only that the answer is nothing, so the round is what names them.
+// Two of the game's own answer an event with nothing. Neither the rail nor the mode map
+// names them, so the round is what names them.
 test("the game's own orchestrations open from the round", async ({ page }) => {
   await page.goto("/");
   const dock = page.getByRole("region", { name: "Dock" });

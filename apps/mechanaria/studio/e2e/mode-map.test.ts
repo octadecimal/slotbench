@@ -23,7 +23,7 @@ test("the mode map shows Pocket Lines and follows the round", async ({
     "award applied",
     "round completed",
   ]);
-  await expect(base.getByText("Answered with nothing")).toHaveCount(2);
+  await expect(base.getByText("Answered with nothing")).toHaveCount(1);
   await expect(map.getByText("No orchestration")).toHaveCount(0);
   // The names open the Orchestration tab.
   await expect(
