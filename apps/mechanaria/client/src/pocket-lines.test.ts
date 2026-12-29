@@ -201,6 +201,14 @@ describe("the workbench", () => {
           references: { root: { scene: "table" } },
         });
       }
+      if (library === "win-presentation") {
+        expect(resolved.children["highlight"]).toMatchObject({
+          references: {
+            root: { scene: "table", element: "reel-area" },
+            cells: { scene: "table", element: "reel-cells" },
+          },
+        });
+      }
     },
   );
 });

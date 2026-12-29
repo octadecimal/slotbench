@@ -73,6 +73,10 @@
             "element": "win-outlines",
             "note": "In front of the reel frame in this scene."
           },
+          "highlight.glow": {
+            "scene": "pocket-table",
+            "element": "reel-board"
+          },
           "highlight.sound": { "sound": "line-win" },
           "counter.root": { "scene": "pocket-table", "element": "win-readout" },
           "counter.tick": { "sound": "count-up-tick" }
@@ -83,6 +87,8 @@
           "highlight.mediumLimit": 3,
           "highlight.bigLimit": 8,
           "highlight.strength": 1,
+          "highlight.kind": "gilded",
+          "highlight.color": "#ffe9b0",
           "counter.countUpTime": 700,
           "counter.mediumTime": 1600,
           "counter.bigTime": 2100,

@@ -63,7 +63,7 @@ export async function clientConfig({ folder, output, preview = false } = {}) {
                     return false;
                   }
                   if (
-                    /[\\/]pixi\.js[\\/]lib[\\/](scene[\\/]mesh[\\/]shared[\\/](Mesh|MeshGeometry)\.mjs|filters[\\/]defaults[\\/]alpha[\\/])/.test(
+                    /[\\/]pixi\.js[\\/]lib[\\/]filters[\\/]defaults[\\/]alpha[\\/]/.test(
                       id,
                     )
                   ) {

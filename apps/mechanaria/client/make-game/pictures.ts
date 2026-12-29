@@ -93,6 +93,11 @@ const winsSchema = z.strictObject({
   strength: z.number().min(0).max(1).optional(),
   mediumLimit: z.number().positive().optional(),
   bigLimit: z.number().positive().optional(),
+  boxKind: z.enum(["gilded", "corners", "plain"]).optional(),
+  boxColor: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/, "Color must be #rrggbb.")
+    .optional(),
 });
 
 export const picturesSchema = z.strictObject({
