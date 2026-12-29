@@ -2,6 +2,7 @@ import type { BuiltScene } from '../../../../libs/scenaria/contracts/index.ts';
 import { changesBetween, independent } from '../../../../libs/scenaria/revisions/changes.ts';
 import { SnapshotName } from '../../../../libs/scenaria/revisions/snapshot.ts';
 import { applyEdit, LockError, SceneConflict } from '../../../../libs/scenaria/scene/index.ts';
+import { readSceneLight } from '../../../../libs/scenaria/scene/lights.ts';
 import { AccessUnavailable, Rejected, type Change, type Review, type Revisions, type Write } from './revisions.ts';
 
 export type Session = {
@@ -299,6 +300,15 @@ export class SceneController {
     try {
       for (const [index, original] of this.queue.entries()) {
         if (!selected.has(index)) continue;
+        if (original.change.edit.type === 'SetSceneLight' && original.change.edit.light) {
+          const wasSaved = readSceneLight(this.base, original.change.target);
+          const nowSaved = readSceneLight(next, original.change.target);
+          if (wasSaved && !nowSaved) throw new SceneConflict('Lamp was removed');
+          if (wasSaved && nowSaved && wasSaved.parent !== original.change.edit.light.parent
+            && nowSaved.parent === original.change.edit.light.parent) {
+            throw new SceneConflict('Lamp parent already changed');
+          }
+        }
         const item = { change: original.change, id: crypto.randomUUID(), override: false };
         const result = prepare(next, item, this.confirm);
         if (!result) return;

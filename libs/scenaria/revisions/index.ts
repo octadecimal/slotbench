@@ -152,6 +152,23 @@ function parentRevision(tx: Snapshot, scene: string, revision: string) {
 type ReceiptWindow = { bases: ReadonlyMap<string, number>; before: number };
 
 // Use the stored command, including its original base on a rebase. Replaying
+function isLegacyReparentReceipt(
+  prior: z.infer<typeof undo>,
+  computed: ReturnType<ReturnType<typeof inverseFor>['finish']>,
+  command: EditCommand,
+) {
+  if (command.edit.type !== 'SetSceneLight' || command.edit.lightKind !== 'lamp' || command.edit.carrier !== undefined) {
+    return false;
+  }
+  if (prior.target !== computed.target || !isDeepStrictEqual(prior.edit, computed.edit)) return false;
+  if (prior.expected?.type !== 'SceneParts' || computed.expected?.type !== 'SceneParts') return false;
+  const filtered = Object.fromEntries(
+    Object.entries(computed.expected.parts).filter(([name]) => !name.startsWith('carrier ancestor ')),
+  );
+  return isDeepStrictEqual(prior.expected.parts, filtered);
+}
+
+// Recovering a receipt verifies the exact stored command and inverse against the recorded revisions,
 // against today's scene or lock policy could reject a valid historical edit.
 function validateReplay(tx: Snapshot, entry: Point, request: unknown, inverse: unknown, project: string, scene: string,
   window: ReceiptWindow) {
@@ -217,7 +234,9 @@ function validateReplay(tx: Snapshot, entry: Point, request: unknown, inverse: u
     // Recovery reconstructs the receipt without running today's write or lock policy.
     try {
       const computed = inverseFor(before, saved.command).finish(after);
-      if (!isDeepStrictEqual(prior, computed)) throw new RevisionMissing();
+      if (!isDeepStrictEqual(prior, computed) && !isLegacyReparentReceipt(prior, computed, saved.command)) {
+        throw new RevisionMissing();
+      }
     } catch (error) {
       if (error instanceof SceneConflict) throw new RevisionMissing();
       throw error;

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
+import { z } from 'zod';
 import { BuiltScene as FrozenBuiltScene } from '../../../libs/shared/scene/test-support/frozen-schema.ts';
 import { artworkStore } from '../../../libs/scenaria/artwork/index.ts';
 import { BuiltScene } from '../../../libs/scenaria/contracts/index.ts';
@@ -1170,6 +1171,71 @@ void test('non-reparent 6a lamp add, same-parent edit and remove on grouped prop
   const recoveredDb = openDatabase(join(recovered, 'scenaria.sqlite'));
   try {
     assert.deepEqual(recoveredDb.read(tx => openScene(tx, scope)).scene, removeRes.scene);
+  } finally {
+    recoveredDb.close();
+  }
+});
+
+void test('legacy 6a grouped reparent receipt missing carrier ancestor parts recovers through backup', async t => {
+  const custom = wholeGameFixture();
+  const host = custom.hierarchy.elements.find(e => e.id === 'host');
+  assert.ok(host?.kind === 'prop');
+  const hostArt = custom.hierarchy.elements.find(e => e.id === host.children[0]);
+  assert.ok(hostArt?.kind === 'artwork');
+  const lanternArt = { ...hostArt, id: 'lantern-art', name: 'Lantern art' };
+  const second = { ...host, id: 'lantern-prop', name: 'Lantern prop', children: ['lantern-art'] };
+  const group = { kind: 'group' as const, id: 'prop-group', name: 'Prop group', children: ['lantern-prop'] };
+  custom.hierarchy.elements.push(lanternArt, second, group);
+  custom.hierarchy.roots.push('prop-group');
+  const p = { position: { x: 10, y: 12 }, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1, visible: true };
+  custom.layouts.landscape.placements['prop-group'] = p;
+  custom.layouts.landscape.placements['lantern-prop'] = p;
+  custom.layouts.landscape.placements['lantern-art'] = custom.layouts.landscape.placements[hostArt.id]!;
+  custom.layouts.portrait!.placements['prop-group'] = p;
+  custom.layouts.portrait!.placements['lantern-prop'] = p;
+  custom.layouts.portrait!.placements['lantern-art'] = custom.layouts.portrait!.placements[hostArt.id]!;
+
+  const { db, dir, scope, initial } = await seedWholeGameDb(t, custom);
+  const options = { wholeGame: true, sceneLighting: true };
+  const placement = { position: { x: 5, y: 8 }, rotation: 0, scaleX: 1, scaleY: 1, opacity: 0.6, visible: true };
+  const lampDef = { id: 'lamp', kind: 'light' as const, name: 'Lamp', reach: 100, height: 10, tint: '#ffb254' };
+  const added = db.write(tx => editScene(tx, scope, {
+    target: 'lamp', commandId: 'add-lamp', expectedRevision: initial.revisionId,
+    edit: { type: 'SetSceneLight', lightKind: 'lamp', light: {
+      element: lampDef, landscape: placement, portrait: placement,
+    } },
+  }, undefined, options));
+  const tie = tieSceneLight(added.scene, 'lamp', 'lantern-prop');
+  assert.equal(tie.ok, true);
+  if (!tie.ok) return;
+  const tied = db.write(tx => editScene(tx, scope, {
+    target: 'lamp', commandId: 'tie-grouped', expectedRevision: added.scene.revisionId, edit: tie.edit,
+  }, undefined, options));
+
+  // Simulate a historical 6a receipt whose inverse.expected lacks the new 'carrier ancestor ...' parts.
+  db.write(tx => {
+    const row = z.object({ seq: z.number(), inverse: z.string() }).parse(
+      tx.get('SELECT seq, inverse FROM scene_receipts WHERE command=?', 'tie-grouped'),
+    );
+    const inv = z.object({
+      target: z.string(),
+      edit: z.unknown(),
+      expected: z.object({ type: z.literal('SceneParts'), parts: z.record(z.string(), z.string()) }),
+    }).parse(JSON.parse(row.inverse));
+    for (const key of Object.keys(inv.expected.parts)) {
+      if (key.startsWith('carrier ancestor ')) delete inv.expected.parts[key];
+    }
+    tx.run('UPDATE scene_receipts SET inverse=? WHERE seq=?', JSON.stringify(inv), row.seq);
+  });
+
+  const remote = memoryStore();
+  const point = await backupPoint(dir, remote);
+  const recovered = mkdtempSync(join(tmpdir(), 'wg-6a-reparent-'));
+  t.after(() => rmSync(recovered, { recursive: true, force: true }));
+  await restorePoint(point, recovered, remote);
+  const recoveredDb = openDatabase(join(recovered, 'scenaria.sqlite'));
+  try {
+    assert.deepEqual(recoveredDb.read(tx => openScene(tx, scope)).scene, tied.scene);
   } finally {
     recoveredDb.close();
   }

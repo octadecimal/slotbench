@@ -343,6 +343,10 @@ function sameCompensatedLight(
   if (!sameWorldPlacement(scene, 'landscape', a.parent, a.landscape, b.landscape)) return false;
   if (Boolean(a.portrait) !== Boolean(b.portrait)) return false;
   if (a.portrait && b.portrait && !sameWorldPlacement(scene, 'portrait', a.parent, a.portrait, b.portrait)) return false;
+  const parentOpacity = (layoutKey: 'landscape' | 'portrait', parentId: string | undefined) => {
+    if (!parentId) return 1;
+    return drawScene(scene, 0, { lighting: false, layout: layoutKey }).nodes.get(parentId)?.opacity ?? 1;
+  };
   const la = a.looks ?? [], lb = b.looks ?? [];
   if (la.length !== lb.length) return false;
   return la.every((entry, i) => {
@@ -350,7 +354,15 @@ function sameCompensatedLight(
     if (entry.id !== other.id) return false;
     if (entry.light?.tint !== other.light?.tint) return false;
     if ((entry.light?.strength === undefined) !== (other.light?.strength === undefined)) return false;
-    return entry.light?.strength === undefined || closeNumber(entry.light.strength, other.light!.strength!);
+    if (entry.light?.strength === undefined) return true;
+    const sa = entry.light.strength, sb = other.light!.strength!;
+    const pLand = parentOpacity('landscape', a.parent);
+    if (!closeNumber(pLand * sa, pLand * sb)) return false;
+    if (scene.layouts.portrait) {
+      const pPort = parentOpacity('portrait', a.parent);
+      if (!closeNumber(pPort * sa, pPort * sb)) return false;
+    }
+    return true;
   });
 }
 
@@ -426,9 +438,9 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
         ...(light && { light: { ...(light.tint !== undefined && { tint: light.tint }) } }),
         ...(sun && { sun }),
       }));
-    if (edit.light && command.expected === undefined && (sameParent || edit.lightKind !== 'lamp'
-      ? canonical(edit.light.looks ?? []) !== canonical(beforeLight?.looks ?? [])
-      : canonical(stripStrength(edit.light.looks)) !== canonical(stripStrength(beforeLight?.looks)))) {
+    if (edit.light && (sameParent || edit.lightKind !== 'lamp'
+      ? (beforeLight || command.expected === undefined) && canonical(edit.light.looks ?? []) !== canonical(beforeLight?.looks ?? [])
+      : command.expected === undefined && canonical(stripStrength(edit.light.looks)) !== canonical(stripStrength(beforeLight?.looks)))) {
       throw new SceneConflict('Use SetLook to change light settings in a look');
     }
     if (edit.light && beforeLight && edit.lightKind === 'lamp' && !sameParent) {

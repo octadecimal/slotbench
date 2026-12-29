@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { prepareSceneDrawing, drawScene } from '@slotbench/scene';
+import { prepareSceneDrawing, drawScene, isLamp } from '@slotbench/scene';
 import { BuiltScene } from '../../../libs/scenaria/contracts/index.ts';
 import { independent, restorable, restoreScene, sameJson, type Change } from '../../../libs/scenaria/revisions/changes.ts';
 import { applyEdit, EditCommand, LockError, type Edit } from '../../../libs/scenaria/scene/index.ts';
 import { readSceneLight, tieSceneLight } from '../../../libs/scenaria/scene/lights.ts';
+import { SceneController } from '../studio/scene/controller.ts';
+import { changedScene } from '../studio/scene/revisions.ts';
 import { syntheticScene, withDaylight } from '../tools/scene-light/synthetic.ts';
 
 function fixture() {
@@ -531,4 +533,130 @@ void test('restore across tie, hidden-carrier/uneven-lamp undo, and stale lamp-d
   const lamp210 = { ...readSceneLight(withLamp, 'lamp')!, element: { ...readSceneLight(withLamp, 'lamp')!.element, reach: 210 } };
   const changedReach = apply(withLamp, 'lamp', { type: 'SetSceneLight', lightKind: 'lamp', light: lamp210 }).scene;
   assert.throws(() => apply(changedReach, 'lamp', tieHost.edit), /current scene/i);
+});
+
+void test('stale tie replay via SceneController, uneven/deleted-host restores, zero-opacity undo, and forged same-parent inverse', async () => {
+  const base = fixture();
+  const withLamp = apply(base, 'lamp', lamp('lamp')).scene;
+  const tieHost = tieSceneLight(withLamp, 'lamp', 'host');
+  assert.equal(tieHost.ok, true);
+  if (!tieHost.ok) return;
+
+  // 1a. SceneController: Tab 1 prepares tie at reach 100; Tab 2 ties to host and sets reach 210 -> Reapply selected rejects.
+  const tiedByOther = apply(withLamp, 'lamp', tieHost.edit).scene;
+  const tiedLight = readSceneLight(tiedByOther, 'lamp')!;
+  assert.ok(isLamp(tiedLight.element));
+  const reach210ByOther = apply(tiedByOther, 'lamp', {
+    type: 'SetSceneLight', lightKind: 'lamp',
+    light: { ...tiedLight, element: { ...tiedLight.element, reach: 210 } },
+  }).scene;
+  const makeController = (conflictScene: BuiltScene) => {
+    let first = true;
+    const ctrl = new SceneController(withLamp, {
+      ownerId: 'artist',
+      current: () => 'artist',
+      subscribe: () => () => undefined,
+      api: {
+        open: () => Promise.resolve(withLamp),
+        list: () => Promise.resolve([]),
+        compare: () => Promise.reject(new Error('unused')),
+        save: () => {
+          if (first) {
+            first = false;
+            return Promise.reject(changedScene(conflictScene));
+          }
+          return Promise.resolve(conflictScene);
+        },
+      },
+    }, () => true);
+    return ctrl;
+  };
+  const ctrlSameParent = makeController(reach210ByOther);
+  ctrlSameParent.connect();
+  await new Promise(r => setTimeout(r, 20));
+  ctrlSameParent.edit({ target: 'lamp', edit: tieHost.edit });
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(ctrlSameParent.conflict);
+  ctrlSameParent.resolve(new Set([0]));
+  assert.ok(ctrlSameParent.conflict, 'stale tie must not be reapplied when other tab changed reach');
+  const conflictLamp = readSceneLight(ctrlSameParent.conflict, 'lamp')?.element;
+  assert.ok(conflictLamp && isLamp(conflictLamp) && conflictLamp.reach === 210);
+
+  // 1b. SceneController: Tab 2 removed the lamp -> Reapply selected must not resurrect it.
+  const removedByOther = apply(withLamp, 'lamp', { type: 'SetSceneLight', lightKind: 'lamp', light: null }).scene;
+  const ctrlRemoved = makeController(removedByOther);
+  ctrlRemoved.connect();
+  await new Promise(r => setTimeout(r, 20));
+  ctrlRemoved.edit({ target: 'lamp', edit: tieHost.edit });
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(ctrlRemoved.conflict);
+  ctrlRemoved.resolve(new Set([0]));
+  assert.ok(ctrlRemoved.conflict, 'stale tie must not resurrect a removed lamp');
+  assert.equal(readSceneLight(ctrlRemoved.conflict, 'lamp'), null);
+
+  // 2a. Tie standalone lamp with rotation 0.3 and scale 2x1, then restore preceding revision.
+  const rotatedStandalone = structuredClone(withLamp);
+  rotatedStandalone.layouts.landscape.placements.lamp = {
+    position: { x: 15, y: 25 }, rotation: 0.3, scaleX: 2, scaleY: 1, opacity: 0.6, visible: true,
+  };
+  const tieRotated = tieSceneLight(rotatedStandalone, 'lamp', 'host');
+  assert.equal(tieRotated.ok, true);
+  if (!tieRotated.ok) return;
+  const tiedRotated = apply(rotatedStandalone, 'lamp', tieRotated.edit).scene;
+  assert.equal(restorable(tiedRotated, rotatedStandalone, sameJson, true), null);
+  let step = 0;
+  const restoredRotated = restoreScene(tiedRotated, rotatedStandalone, sameJson, 'restore', () => 'rot-' + ++step, true, true);
+  assert.ok(sameJson(restoredRotated.scene, { ...rotatedStandalone, revisionId: restoredRotated.scene.revisionId }));
+
+  // 2b. Untie a lamp, delete its former host, and restore the tied revision.
+  const tiedScene = apply(withLamp, 'lamp', tieHost.edit).scene;
+  const untieFromHost = tieSceneLight(tiedScene, 'lamp', undefined);
+  assert.equal(untieFromHost.ok, true);
+  if (!untieFromHost.ok) return;
+  const untiedScene = apply(tiedScene, 'lamp', untieFromHost.edit).scene;
+  const deletedHost = apply(untiedScene, 'host', { type: 'SetProp', nodes: null }).scene;
+  assert.equal(restorable(deletedHost, tiedScene, sameJson, true), null);
+  const restoredTied = restoreScene(deletedHost, tiedScene, sameJson, 'restore', () => 'del-' + ++step, true, true);
+  const byId = <T extends { id: string }>(items: readonly T[]) => items.toSorted((a, b) => a.id.localeCompare(b.id));
+  const normalize = (s: BuiltScene) => ({
+    ...s,
+    revisionId: tiedScene.revisionId,
+    hierarchy: { ...s.hierarchy, elements: byId(s.hierarchy.elements) },
+    variants: byId(s.variants),
+  });
+  assert.deepEqual(normalize(restoredTied.scene), normalize(tiedScene));
+
+  // 3. Zero-opacity host in both layouts with look strength 0.3 -> untie -> immediate undo succeeds.
+  const tiedZeroBase = apply(withLamp, 'lamp', tieHost.edit).scene;
+  const withLook = apply(tiedZeroBase, 'bg', {
+    type: 'SetLook', look: { ...tiedZeroBase.looks![0]!, light: { strength: 0.3 } },
+  }).scene;
+  const tiedZero = structuredClone(withLook);
+  tiedZero.layouts.landscape.placements.host!.opacity = 0;
+  tiedZero.layouts.portrait!.placements.host!.opacity = 0;
+  const untieZero = tieSceneLight(tiedZero, 'lamp', undefined);
+  assert.equal(untieZero.ok, true);
+  if (!untieZero.ok) return;
+  const untiedZero = apply(tiedZero, 'lamp', untieZero.edit);
+  const undoneZero = applyEdit(untiedZero.scene, { ...untiedZero.inverse, commandId: 'undo-zero', expectedRevision: untiedZero.scene.revisionId },
+    { actor: 'artist', revisionId: 'undone-zero' });
+  assert.equal(readSceneLight(undoneZero.scene, 'lamp')?.parent, 'host');
+  assert.equal(undoneZero.scene.looks![0]!.light?.strength, 0.3);
+
+  // 4. Forged same-parent inverse changing look strength from 0.3 to 0.99 with valid expected is refused.
+  const withLookStandalone = apply(withLamp, 'bg', {
+    type: 'SetLook', look: { ...withLamp.looks![0]!, light: { strength: 0.3 } },
+  }).scene;
+  const lookLamp = readSceneLight(withLookStandalone, 'lamp')!;
+  assert.ok(isLamp(lookLamp.element));
+  const reachEdit = apply(withLookStandalone, 'lamp', {
+    type: 'SetSceneLight', lightKind: 'lamp',
+    light: { ...lookLamp, element: { ...lookLamp.element, reach: 210 } },
+  });
+  const forgedInverse = structuredClone(reachEdit.inverse);
+  if (forgedInverse.edit.type === 'SetSceneLight' && forgedInverse.edit.light?.looks?.[0]?.light) {
+    forgedInverse.edit.light.looks[0].light.strength = 0.99;
+  }
+  assert.throws(() => applyEdit(reachEdit.scene, { ...forgedInverse, commandId: 'forged-same-parent', expectedRevision: reachEdit.scene.revisionId },
+    { actor: 'artist', revisionId: 'forged-rev' }), /Use SetLook/);
 });

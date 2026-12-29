@@ -366,7 +366,11 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
   if (allowLighting) {
     for (const node of from.hierarchy.elements) {
       const lightKind = lightKindOf(node);
-      if (lightKind && lightKindOf(target.hierarchy.elements.find(e => e.id === node.id)) !== lightKind) {
+      if (!lightKind) continue;
+      const targetNode = target.hierarchy.elements.find(e => e.id === node.id);
+      const targetParent = targetNode ? target.hierarchy.elements.find(e => 'children' in e && e.children.includes(node.id)) : undefined;
+      const missingTargetCarrier = targetParent?.kind === 'prop' && !from.hierarchy.elements.some(e => e.id === targetParent.id);
+      if (lightKindOf(targetNode) !== lightKind || missingTargetCarrier) {
         stageLight({ target: node.id, edit: { type: 'SetSceneLight', lightKind, light: null } });
       }
     }
@@ -396,12 +400,14 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
       }
       const saved = readSceneLight(lightBase, node.id);
       const sameParent = saved && saved.parent === wanted.parent;
+      const rotationChanged = Boolean(sameParent && (saved.landscape.rotation !== wanted.landscape.rotation
+        || (lightBase.layouts.portrait && saved.portrait?.rotation !== wanted.portrait?.rotation)));
       const portrait = lightBase.layouts.portrait
-        && (sameParent && saved.portrait || wanted.portrait || wanted.landscape);
+        && (sameParent && !rotationChanged && saved.portrait || wanted.portrait || wanted.landscape);
       const element = { ...wanted.element };
       if (saved?.element.lock) element.lock = saved.element.lock;
       else delete element.lock;
-      const adjusted = { element, landscape: sameParent ? saved.landscape : wanted.landscape,
+      const adjusted = { element, landscape: sameParent && !rotationChanged ? saved.landscape : wanted.landscape,
         ...(portrait && { portrait }), ...(wanted.parent && { parent: wanted.parent }),
         ...(sameParent && { index: saved.index }), ...(saved?.looks && { looks: saved.looks }) };
       if (!equal(saved, adjusted)) {
