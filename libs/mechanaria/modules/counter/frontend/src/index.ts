@@ -62,6 +62,7 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
   let lastLifecycle = model.read("lifecycle");
   model.subscribe(["lifecycle"], () => {
     const next = model.read("lifecycle");
+    // Read reducedMotion at each new start (including a replay from rest), and keep it fixed within a running round.
     if (
       next !== lastLifecycle &&
       (next === "waiting" ||

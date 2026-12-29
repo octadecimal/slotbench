@@ -5,11 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyArchive } from "@emotiona/consumer";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { mustPass } from "mechanaria-engine-core/contract";
 import { checkRecordedRound } from "mechanaria-engine-core/wire";
 import sharp from "sharp";
-import { createServer as vite } from "vite";
+import { createServer as vite, type ViteDevServer } from "vite";
 import { copyGame, session } from "./game-folder.ts";
 import { compare } from "./pictures.ts";
 import { createServer } from "./server.ts";
@@ -20,20 +20,25 @@ const configFile = fileURLToPath(
   new URL("../vite.config.mjs", import.meta.url),
 );
 
-let temp: string;
+const spinEndMs = 1100;
+const compact = { width: 800, height: 450 } as const;
+const figureView = { width: 480, height: 270 } as const;
+const figureShirt = { x: 385, y: 147 } as const;
+
+type RawImage = {
+  data: Buffer;
+  info: { width: number; height: number; channels: number };
+};
+
+type Rect = { x: number; y: number; width: number; height: number };
+
+let workerTemp: string;
 let serverPort: string;
-let server: ReturnType<typeof createServer>;
-
-test.beforeEach(async () => {
-  serverPort = await freePort();
-  server = createServer(serverPort);
-  temp = await mkdtemp(join(tmpdir(), "mechanaria-sizes-"));
-});
-
-test.afterEach(async () => {
-  await server.end();
-  await rm(temp, { recursive: true });
-});
+let server: ReturnType<typeof createServer> | undefined;
+let s6Folder: string;
+let s6ArFolder: string;
+let plFolder: string;
+const devServers = new Map<string, ViteDevServer>();
 
 async function freePort() {
   const socket = createSocket().listen(0, "127.0.0.1");
@@ -44,7 +49,7 @@ async function freePort() {
   return String(address.port);
 }
 
-async function client(folder: string) {
+async function startClient(folder: string, cacheKey: string) {
   const previous = process.env.MECHANARIA_GAME;
   const previousPort = process.env.MECHANARIA_SERVER_PORT;
   process.env.MECHANARIA_GAME = folder;
@@ -52,7 +57,7 @@ async function client(folder: string) {
   try {
     const dev = await vite({
       configFile,
-      cacheDir: join(temp, "vite"),
+      cacheDir: join(workerTemp, `vite-${cacheKey}`),
       server: { port: 0, watch: null, hmr: false },
     });
     await dev.listen(0);
@@ -63,6 +68,24 @@ async function client(folder: string) {
     if (previousPort === undefined) delete process.env.MECHANARIA_SERVER_PORT;
     else process.env.MECHANARIA_SERVER_PORT = previousPort;
   }
+}
+
+async function clientUrl(folder: string, cacheKey: string) {
+  let dev = devServers.get(cacheKey);
+  if (!dev) {
+    dev = await startClient(folder, cacheKey);
+    devServers.set(cacheKey, dev);
+  }
+  const url = dev.resolvedUrls?.local[0];
+  if (!url) throw new Error(`Vite server for ${cacheKey} has no local URL.`);
+  return url;
+}
+
+async function startGameServer(game: string, rounds: string) {
+  if (server) await server.end();
+  server = createServer(serverPort);
+  await server.start({ game, rounds });
+  return server;
 }
 
 async function prepareSampleSixRounds(folder: string) {
@@ -87,68 +110,78 @@ async function prepareSampleSixRounds(folder: string) {
       .length;
   };
 
-  await writeFile(
-    join(folder, "math/rounds/small.json"),
-    JSON.stringify(
-      find(
-        (r) =>
-          Number(r.total) > 0 &&
-          Number(r.total) / Number(r.wager) < 3 &&
-          acceptedCount(r) === 1,
-        "small",
+  await Promise.all([
+    writeFile(
+      join(folder, "math/rounds/small.json"),
+      JSON.stringify(
+        find(
+          (r) =>
+            Number(r.total) > 0 &&
+            Number(r.total) / Number(r.wager) < 3 &&
+            acceptedCount(r) === 1,
+          "small",
+        ),
       ),
     ),
-  );
-  await writeFile(
-    join(folder, "math/rounds/medium.json"),
-    JSON.stringify(
-      find(
-        (r) =>
-          Number(r.total) / Number(r.wager) >= 3 &&
-          Number(r.total) / Number(r.wager) < 8 &&
-          acceptedCount(r) === 1,
-        "medium",
+    writeFile(
+      join(folder, "math/rounds/medium.json"),
+      JSON.stringify(
+        find(
+          (r) =>
+            Number(r.total) / Number(r.wager) >= 3 &&
+            Number(r.total) / Number(r.wager) < 8 &&
+            acceptedCount(r) === 1,
+          "medium",
+        ),
       ),
     ),
-  );
-  await writeFile(
-    join(folder, "math/rounds/big.json"),
-    JSON.stringify(
-      find(
-        (r) => Number(r.total) / Number(r.wager) >= 8 && acceptedCount(r) === 1,
-        "big",
+    writeFile(
+      join(folder, "math/rounds/big.json"),
+      JSON.stringify(
+        find(
+          (r) =>
+            Number(r.total) / Number(r.wager) >= 8 && acceptedCount(r) === 1,
+          "big",
+        ),
       ),
     ),
-  );
-  await writeFile(
-    join(folder, "math/rounds/multi2.json"),
-    JSON.stringify(find((r) => acceptedCount(r) === 2, "multi2")),
-  );
-  const highest = rounds.reduce((best, cur) =>
-    BigInt(cur.total) > BigInt(best.total) ? cur : best,
-  );
-  await writeFile(
-    join(folder, "math/rounds/highest.json"),
-    JSON.stringify(highest),
-  );
-  if (rounds[0]) {
-    await writeFile(
-      join(folder, "math/rounds/loss.json"),
-      JSON.stringify(rounds[0]),
-    );
-  }
-  if (rounds[188]) {
-    await writeFile(
-      join(folder, "math/rounds/r188.json"),
-      JSON.stringify(rounds[188]),
-    );
-  }
-  if (rounds[265]) {
-    await writeFile(
-      join(folder, "math/rounds/r265.json"),
-      JSON.stringify(rounds[265]),
-    );
-  }
+    writeFile(
+      join(folder, "math/rounds/multi2.json"),
+      JSON.stringify(find((r) => acceptedCount(r) === 2, "multi2")),
+    ),
+    writeFile(
+      join(folder, "math/rounds/highest.json"),
+      JSON.stringify(
+        rounds.reduce((best, cur) =>
+          BigInt(cur.total) > BigInt(best.total) ? cur : best,
+        ),
+      ),
+    ),
+    ...(rounds[0]
+      ? [
+          writeFile(
+            join(folder, "math/rounds/loss.json"),
+            JSON.stringify(rounds[0]),
+          ),
+        ]
+      : []),
+    ...(rounds[188]
+      ? [
+          writeFile(
+            join(folder, "math/rounds/r188.json"),
+            JSON.stringify(rounds[188]),
+          ),
+        ]
+      : []),
+    ...(rounds[265]
+      ? [
+          writeFile(
+            join(folder, "math/rounds/r265.json"),
+            JSON.stringify(rounds[265]),
+          ),
+        ]
+      : []),
+  ]);
 }
 
 async function preparePocketLinesRounds(folder: string) {
@@ -174,19 +207,15 @@ async function preparePocketLinesRounds(folder: string) {
     (r) => Number(r.total) / Number(r.wager) >= 3 && acceptedCount(r) === 1,
   );
   if (!small || !medium) throw new Error("Missing pocket-lines rounds");
-  await writeFile(
-    join(folder, "math/rounds/small.json"),
-    JSON.stringify(small),
-  );
-  await writeFile(
-    join(folder, "math/rounds/medium.json"),
-    JSON.stringify(medium),
-  );
+  await Promise.all([
+    writeFile(join(folder, "math/rounds/small.json"), JSON.stringify(small)),
+    writeFile(join(folder, "math/rounds/medium.json"), JSON.stringify(medium)),
+  ]);
 }
 
 /** Starts a spin and verifies no previous or current round on the server was voided. */
 async function startVerifiedSpin(
-  page: Parameters<typeof startRound>[0],
+  page: Page,
   srv: ReturnType<typeof createServer>,
 ) {
   const closedBefore = srv.closed();
@@ -205,726 +234,1098 @@ function assertAllSettled(
   return closed;
 }
 
-const spinEndMs = 1100;
+async function grabRaw(page: Page, clip?: Rect): Promise<RawImage> {
+  const buf = await page.screenshot(clip ? { clip } : {});
+  return sharp(buf).raw().toBuffer({ resolveWithObject: true });
+}
+
+function pixelAt(img: RawImage, x: number, y: number) {
+  const i = (y * img.info.width + x) * img.info.channels;
+  return [img.data[i]!, img.data[i + 1]!, img.data[i + 2]!] as const;
+}
+
+async function samplePixel(page: Page, x: number, y: number) {
+  const raw = await grabRaw(page, { x, y, width: 4, height: 4 });
+  return pixelAt(raw, 0, 0);
+}
+
+function countGoldIn(img: RawImage, rect: Rect) {
+  let count = 0;
+  const maxY = Math.min(img.info.height, rect.y + rect.height);
+  const maxX = Math.min(img.info.width, rect.x + rect.width);
+  for (let y = rect.y; y < maxY; y++) {
+    for (let x = rect.x; x < maxX; x++) {
+      const i = (y * img.info.width + x) * img.info.channels;
+      if (
+        img.data[i]! > 220 &&
+        img.data[i + 1]! > 180 &&
+        img.data[i + 2]! < 100
+      ) {
+        count++;
+      }
+    }
+  }
+  return count;
+}
+
+function cropRect(img: RawImage, rect: Rect): Buffer {
+  const { width, channels } = img.info;
+  const out = Buffer.allocUnsafe(rect.width * rect.height * channels);
+  for (let row = 0; row < rect.height; row++) {
+    const srcStart = ((rect.y + row) * width + rect.x) * channels;
+    img.data.copy(
+      out,
+      row * rect.width * channels,
+      srcStart,
+      srcStart + rect.width * channels,
+    );
+  }
+  return out;
+}
+
+/** Locates the strongest gold win-box outline pixel inside `rect`. */
+function findGoldPixel(img: RawImage, rect: Rect) {
+  let bestScore = -1;
+  let best = { x: rect.x, y: rect.y };
+  const maxY = Math.min(img.info.height, rect.y + rect.height);
+  const maxX = Math.min(img.info.width, rect.x + rect.width);
+  for (let y = rect.y; y < maxY; y++) {
+    for (let x = rect.x; x < maxX; x++) {
+      const i = (y * img.info.width + x) * img.info.channels;
+      const r = img.data[i]!;
+      const g = img.data[i + 1]!;
+      const b = img.data[i + 2]!;
+      if (r > 225 && g > 180 && b < 100) {
+        const score = r + g - 2 * b;
+        if (score > bestScore) {
+          bestScore = score;
+          best = { x, y };
+        }
+      }
+    }
+  }
+  expect(bestScore, "gold box pixel found").toBeGreaterThan(0);
+  return best;
+}
+
+function detectPlate(restRaw: RawImage, labelThreshold = 160) {
+  let plateLeft = restRaw.info.width;
+  let plateRight = 0;
+  let plateTop = restRaw.info.height;
+  let plateBottom = 0;
+  for (let y = 0; y < restRaw.info.height; y++) {
+    for (let x = 0; x < restRaw.info.width; x++) {
+      const i = (y * restRaw.info.width + x) * restRaw.info.channels;
+      const r = restRaw.data[i]!;
+      const g = restRaw.data[i + 1]!;
+      const b = restRaw.data[i + 2]!;
+      // Plate border is bright teal-green (g > 110, r < 110, b > 90).
+      if (g > 110 && r < 110 && b > 90 && g - r > 35) {
+        if (x < plateLeft) plateLeft = x;
+        if (x > plateRight) plateRight = x;
+        if (y < plateTop) plateTop = y;
+        if (y > plateBottom) plateBottom = y;
+      }
+    }
+  }
+  expect(plateBottom).toBeGreaterThan(plateTop);
+  expect(plateRight).toBeGreaterThan(plateLeft);
+
+  const plateMidY = Math.floor((plateTop + plateBottom) / 2);
+  let labelMaxY = plateTop;
+  for (let y = plateTop; y <= plateMidY; y++) {
+    for (let x = plateLeft; x <= plateRight; x++) {
+      const i = (y * restRaw.info.width + x) * restRaw.info.channels;
+      if (
+        restRaw.data[i]! > labelThreshold &&
+        restRaw.data[i + 1]! > labelThreshold &&
+        restRaw.data[i + 2]! > labelThreshold
+      ) {
+        if (y > labelMaxY) labelMaxY = y;
+      }
+    }
+  }
+  const midX = Math.floor((plateLeft + plateRight) / 2);
+  let innerBottom = plateBottom;
+  for (let y = plateBottom; y >= plateTop; y--) {
+    const [r, g, b] = pixelAt(restRaw, midX, y);
+    if (g > 110 && r < 110 && b > 90 && g - r > 35) {
+      innerBottom = y - 1;
+    } else if (innerBottom < plateBottom) {
+      break;
+    }
+  }
+  return {
+    plateLeft,
+    plateRight,
+    plateTop,
+    plateBottom,
+    innerBottom,
+    labelMaxY,
+  };
+}
+
+function measureAmountBox(
+  restRaw: RawImage,
+  peakRaw: RawImage,
+  plate: ReturnType<typeof detectPlate>,
+  inkThreshold = 150,
+  margin = 12,
+) {
+  const { plateLeft, plateRight, plateBottom, innerBottom, labelMaxY } = plate;
+  const { data, info } = peakRaw;
+  const scanLeft = Math.max(0, plateLeft - margin);
+  const scanRight = Math.min(info.width - 1, plateRight + margin);
+  const scanBottom = Math.min(info.height - 1, plateBottom + margin);
+  let minX = info.width;
+  let maxX = 0;
+  let minY = info.height;
+  let maxY = 0;
+  for (let y = labelMaxY; y <= scanBottom; y++) {
+    for (let x = scanLeft; x <= scanRight; x++) {
+      const i = (y * info.width + x) * info.channels;
+      const insideInterior =
+        x > plateLeft && x < plateRight && y <= innerBottom;
+      const changed =
+        Math.max(
+          Math.abs(data[i]! - restRaw.data[i]!),
+          Math.abs(data[i + 1]! - restRaw.data[i + 1]!),
+          Math.abs(data[i + 2]! - restRaw.data[i + 2]!),
+        ) > 35;
+      const isLabelPixel =
+        y <= labelMaxY &&
+        restRaw.data[i]! > 150 &&
+        restRaw.data[i + 1]! > 150 &&
+        restRaw.data[i + 2]! > 150;
+      if (
+        !isLabelPixel &&
+        data[i]! > inkThreshold &&
+        data[i + 1]! > inkThreshold &&
+        data[i + 2]! > inkThreshold &&
+        (insideInterior || changed)
+      ) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  return { minX, maxX, minY, maxY };
+}
+
+async function openGame(
+  page: Page,
+  url: string,
+  viewport: { width: number; height: number },
+  options?: { listenSpeakers?: boolean; reducedMotion?: boolean },
+) {
+  if (options?.reducedMotion) {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+  }
+  if (options?.listenSpeakers) {
+    await listenToSpeakers(page);
+  }
+  await page.setViewportSize(viewport);
+  await page.clock.install();
+  const ready = session(page);
+  await page.goto(url);
+  await ready;
+  const up = page.getByRole("button", { name: "Raise the bet" });
+  await expect(up).toBeEnabled();
+  return up;
+}
+
+test.beforeAll(async () => {
+  serverPort = await freePort();
+  workerTemp = await mkdtemp(join(tmpdir(), "mechanaria-sizes-worker-"));
+  const s6Root = join(workerTemp, "s6");
+  const s6ArRoot = join(workerTemp, "s6-ar");
+  const plRoot = join(workerTemp, "pl");
+  await Promise.all([
+    mkdir(s6Root, { recursive: true }),
+    mkdir(s6ArRoot, { recursive: true }),
+    mkdir(plRoot, { recursive: true }),
+  ]);
+  [s6Folder, s6ArFolder, plFolder] = await Promise.all([
+    copyGame(s6Root, "sample-six"),
+    copyGame(s6ArRoot, "sample-six"),
+    copyGame(plRoot, "pocket-lines"),
+  ]);
+  await Promise.all([
+    prepareSampleSixRounds(s6Folder),
+    preparePocketLinesRounds(plFolder),
+  ]);
+  await Promise.all(
+    [
+      "small.json",
+      "medium.json",
+      "big.json",
+      "multi2.json",
+      "highest.json",
+      "loss.json",
+      "r188.json",
+      "r265.json",
+    ].map(async (file) =>
+      writeFile(
+        join(s6ArFolder, "math/rounds", file),
+        await readFile(join(s6Folder, "math/rounds", file)),
+      ),
+    ),
+  );
+  const arGamePath = join(s6ArFolder, "game.json");
+  const arGame = JSON.parse(await readFile(arGamePath, "utf8")) as {
+    text: Record<string, Record<string, string>>;
+  };
+  arGame.text["ar"] = { ...arGame.text["en"], win: "ربح" };
+  await writeFile(arGamePath, JSON.stringify(arGame));
+  await clientUrl(s6Folder, "s6");
+});
+
+test.afterEach(async () => {
+  if (server) {
+    await server.end();
+    server = undefined;
+  }
+});
+
+test.afterAll(async () => {
+  await Promise.all([...devServers.values()].map((dev) => dev.close()));
+  devServers.clear();
+  await rm(workerTemp, { recursive: true, force: true });
+});
+
+async function assertWinLengthAndSheet(
+  page: Page,
+  roundName: "small" | "medium" | "big" | "multi2",
+  expectedMs: number,
+  expectedSheet: number,
+  steps: number,
+  raiseBet: boolean,
+) {
+  const srv = await startGameServer(s6Folder, roundName);
+  const url = await clientUrl(s6Folder, "s6");
+  const up = await openGame(page, url, compact, { listenSpeakers: true });
+  const down = page.getByRole("button", { name: "Lower the bet" });
+  if (raiseBet) {
+    await up.dispatchEvent("click");
+    await expect(down).toBeEnabled();
+  }
+
+  const bgPoint = { x: 27, y: 80 };
+  const reelsRect = { x: 160, y: 80, width: 467, height: 240 };
+  const restRaw = await grabRaw(page);
+  const restBg = pixelAt(restRaw, bgPoint.x, bgPoint.y);
+  const lineWinCount = async () =>
+    (await soundsInOrder(page)).filter((id) => id === "line-win").length;
+
+  await holdTime(page);
+  await startVerifiedSpin(page, srv);
+  await page.clock.runFor(1040);
+  // Step 16 ms until reels rest and the first line-win box starts.
+  for (let i = 0; i < 20 && (await lineWinCount()) === 0; i++) {
+    await page.clock.runFor(16);
+  }
+  expect(await lineWinCount(), `${roundName} line-win started`).toBeGreaterThan(
+    0,
+  );
+  const winStart = await page.evaluate(() => Date.now());
+  await expect(up).toBeDisabled();
+
+  // Capture every 16 ms frame during box arrival (0..112 ms) and, when a dark sheet moves,
+  // through the full 350 ms sheet arrival so no box or sheet jump can hide.
+  const firstFrame = await grabRaw(page);
+  const boxFrames: RawImage[] = [firstFrame];
+  let prevBg = pixelAt(firstFrame, bgPoint.x, bgPoint.y);
+  let lastRaw: RawImage = firstFrame;
+  const limitMs = expectedSheet > 0 ? 368 : 112;
+  for (let t = 0; t < limitMs; t += 16) {
+    await page.clock.runFor(16);
+    const needFull = t + 16 <= 112 || t + 16 >= limitMs;
+    const frame = needFull ? await grabRaw(page) : undefined;
+    if (frame && t + 16 <= 112) boxFrames.push(frame);
+    if (frame) lastRaw = frame;
+    if (expectedSheet > 0) {
+      const nextBg = frame
+        ? pixelAt(frame, bgPoint.x, bgPoint.y)
+        : await samplePixel(page, bgPoint.x, bgPoint.y);
+      const maxJump = Math.max(
+        Math.abs(nextBg[0] - prevBg[0]),
+        Math.abs(nextBg[1] - prevBg[1]),
+        Math.abs(nextBg[2] - prevBg[2]),
+      );
+      expect(
+        maxJump,
+        `${roundName} sheet jump at ${t + 16} ms`,
+      ).toBeLessThanOrEqual(12);
+      prevBg = nextBg;
+    }
+  }
+  if (expectedSheet === 0) {
+    await page.clock.runFor(368 - limitMs);
+    lastRaw = await grabRaw(page);
+    prevBg = pixelAt(lastRaw, bgPoint.x, bgPoint.y);
+  }
+
+  // Verify the gold box's own outline pixel arrived smoothly over ~90 ms (not in 1 frame).
+  const goldPt = findGoldPixel(lastRaw, reelsRect);
+  const restGoldR = pixelAt(restRaw, goldPt.x, goldPt.y)[0];
+  const fullGoldR = pixelAt(lastRaw, goldPt.x, goldPt.y)[0];
+  const goldSpan = fullGoldR - restGoldR;
+  expect(goldSpan, `${roundName} gold box contrast`).toBeGreaterThan(80);
+  const boxFracs = [
+    0,
+    ...boxFrames.map(
+      (f) => (pixelAt(f, goldPt.x, goldPt.y)[0] - restGoldR) / goldSpan,
+    ),
+  ];
+  let sawIntermediateBox = false;
+  for (let i = 1; i < boxFracs.length; i++) {
+    const step = boxFracs[i]! - boxFracs[i - 1]!;
+    expect(
+      step,
+      `${roundName} box arrival jump at frame ${i} (${boxFracs[i - 1]!.toFixed(2)} -> ${boxFracs[i]!.toFixed(2)})`,
+    ).toBeLessThanOrEqual(0.5);
+    if (boxFracs[i]! > 0.1 && boxFracs[i]! < 0.85) sawIntermediateBox = true;
+  }
+  expect(sawIntermediateBox, `${roundName} box eased through arrival`).toBe(
+    true,
+  );
+  expect(
+    boxFracs[boxFracs.length - 1]!,
+    `${roundName} box reached full opacity`,
+  ).toBeGreaterThanOrEqual(0.95);
+
+  const expectedBlue = Math.round(restBg[2] * (1 - expectedSheet));
+  expect(
+    Math.abs(prevBg[2] - expectedBlue),
+    `${roundName} sheet blue ${prevBg[2]} vs ${expectedBlue}`,
+  ).toBeLessThanOrEqual(6);
+  expect(
+    countGoldIn(lastRaw, reelsRect),
+    `${roundName} gold boxes`,
+  ).toBeGreaterThan(100);
+
+  // Within one 16 ms frame per step (each line + count) of expectedMs from reels rest.
+  const elapsedSoFar = (await page.evaluate(() => Date.now())) - winStart;
+  await page.clock.runFor(expectedMs - elapsedSoFar - 16);
+  await expect(up).toBeDisabled();
+  let finishedAt = -1;
+  for (let i = 0; i < steps + 4; i++) {
+    await page.clock.runFor(16);
+    if (await up.isEnabled()) {
+      finishedAt = (await page.evaluate(() => Date.now())) - winStart;
+      break;
+    }
+  }
+  expect(finishedAt, `${roundName} finished`).toBeGreaterThanOrEqual(
+    expectedMs,
+  );
+  expect(finishedAt, `${roundName} frame budget`).toBeLessThanOrEqual(
+    expectedMs + steps * 16,
+  );
+  const closed = assertAllSettled(srv, 1);
+  if (raiseBet) {
+    expect(BigInt(closed[0]!.bet)).toBeGreaterThan(100n);
+  }
+}
+
+const compactWinRect: Rect = { x: 480, y: 405, width: 100, height: 28 };
+
+async function assertCleanSettledCompact(
+  page: Page,
+  restBg: readonly [number, number, number],
+  restShirt: readonly [number, number, number],
+  label: string,
+) {
+  // Single picture: read background, figure shirt, reels region, and Win readout together.
+  const raw = await grabRaw(page);
+  const bg = pixelAt(raw, 27, 80);
+  expect(
+    Math.abs(bg[2] - restBg[2]),
+    `${label}: sheet cleared`,
+  ).toBeLessThanOrEqual(3);
+  const shirt = pixelAt(raw, 641, 245);
+  expect(
+    Math.abs(shirt[0] - restShirt[0]),
+    `${label}: resting figure`,
+  ).toBeLessThanOrEqual(4);
+  expect(
+    countGoldIn(raw, { x: 160, y: 80, width: 467, height: 240 }),
+    `${label}: no gold boxes left`,
+  ).toBe(0);
+  return cropRect(raw, compactWinRect);
+}
 
 test.describe("wins in three sizes", () => {
-  test("small, medium, big, and multi2 wins last their expected lengths with smooth sheet and boxes", async ({
+  test("small win lasts 1.3 s at a raised bet with gold boxes and no dark sheet", async ({
     page,
   }) => {
-    const folder = await copyGame(temp, "sample-six");
-    await prepareSampleSixRounds(folder);
-    const dev = await client(folder);
-    try {
-      await server.start({ game: folder, rounds: "small,medium,big,multi2" });
-      await listenToSpeakers(page);
-      await page.setViewportSize({ width: 1200, height: 675 });
-      await page.clock.install();
-      const ready = session(page);
-      await page.goto(dev.resolvedUrls!.local[0]!);
-      await ready;
-      const up = page.getByRole("button", { name: "Raise the bet" });
-      const down = page.getByRole("button", { name: "Lower the bet" });
-      await expect(up).toBeEnabled();
-      await up.dispatchEvent("click");
-      await expect(down).toBeEnabled();
-      const samplePixel = async (x: number, y: number) => {
-        const buf = await page.screenshot({
-          clip: { x, y, width: 4, height: 4 },
-        });
-        const { data } = await sharp(buf)
-          .raw()
-          .toBuffer({ resolveWithObject: true });
-        return [data[0]!, data[1]!, data[2]!] as const;
-      };
-      const goldBoxPixels = async () => {
-        const buf = await page.screenshot({
-          clip: { x: 240, y: 120, width: 700, height: 360 },
-        });
-        const { data, info } = await sharp(buf)
-          .raw()
-          .toBuffer({ resolveWithObject: true });
-        let count = 0;
-        for (let i = 0; i < data.length; i += info.channels) {
-          if (data[i]! > 220 && data[i + 1]! > 180 && data[i + 2]! < 100) {
-            count++;
-          }
-        }
-        return count;
-      };
-
-      const lineWinCount = async () =>
-        (await soundsInOrder(page)).filter((id) => id === "line-win").length;
-      const restBg = await samplePixel(40, 120);
-      await holdTime(page);
-      for (const [roundName, expectedMs, expectedSheet, steps] of [
-        ["small", 1300, 0, 2],
-        ["medium", 2200, 0.22, 2],
-        ["big", 2700, 0.46, 2],
-        ["multi2", 2800, 0.22, 3],
-      ] as const) {
-        const beforeWins = await lineWinCount();
-        await startVerifiedSpin(page, server);
-        await page.clock.runFor(1040);
-        // Step 16 ms until reels rest and the first line-win box starts.
-        for (let i = 0; i < 20 && (await lineWinCount()) === beforeWins; i++) {
-          await page.clock.runFor(16);
-        }
-        expect(
-          await lineWinCount(),
-          `${roundName} line-win started`,
-        ).toBeGreaterThan(beforeWins);
-        const winStart = await page.evaluate(() => Date.now());
-        await expect(up).toBeDisabled();
-
-        // Step 16 ms frames after reels rest: measure only the background sheet (no symbols)
-        // so every frame delta reflects the sheet curve alone.
-        let prevBg = await samplePixel(40, 120);
-        for (let t = 0; t < 368; t += 16) {
-          await page.clock.runFor(16);
-          const nextBg = await samplePixel(40, 120);
-          const maxJump = Math.max(
-            Math.abs(nextBg[0] - prevBg[0]),
-            Math.abs(nextBg[1] - prevBg[1]),
-            Math.abs(nextBg[2] - prevBg[2]),
-          );
-          expect(
-            maxJump,
-            `${roundName} sheet jump at ${t + 16} ms`,
-          ).toBeLessThanOrEqual(12);
-          prevBg = nextBg;
-        }
-        // Check final sheet darkness on the background pixel and presence of gold win boxes.
-        const expectedBlue = Math.round(restBg[2] * (1 - expectedSheet));
-        expect(
-          Math.abs(prevBg[2] - expectedBlue),
-          `${roundName} sheet blue ${prevBg[2]} vs ${expectedBlue}`,
-        ).toBeLessThanOrEqual(6);
-        expect(
-          await goldBoxPixels(),
-          `${roundName} gold boxes`,
-        ).toBeGreaterThan(100);
-
-        // Within one 16 ms frame per step (each line + count) of expectedMs from reels rest.
-        const elapsedSoFar = (await page.evaluate(() => Date.now())) - winStart;
-        await page.clock.runFor(expectedMs - elapsedSoFar - 16);
-        await expect(up).toBeDisabled();
-        let finishedAt = -1;
-        for (let i = 0; i < steps + 4; i++) {
-          await page.clock.runFor(16);
-          if (await up.isEnabled()) {
-            finishedAt = (await page.evaluate(() => Date.now())) - winStart;
-            break;
-          }
-        }
-        expect(finishedAt, `${roundName} finished`).toBeGreaterThanOrEqual(
-          expectedMs,
-        );
-        expect(finishedAt, `${roundName} frame budget`).toBeLessThanOrEqual(
-          expectedMs + steps * 16,
-        );
-      }
-      const closed = assertAllSettled(server, 4);
-      expect(BigInt(closed[0]!.bet)).toBeGreaterThan(100n);
-    } finally {
-      await dev.close();
-    }
+    await assertWinLengthAndSheet(page, "small", 1300, 0, 2, true);
   });
 
-  test("skip, turn, reload, and round 188 during wins settle cleanly", async ({
+  test("medium win lasts 2.2 s with smooth 22% dark sheet and gold boxes", async ({
     page,
   }) => {
-    const folder = await copyGame(temp, "sample-six");
-    await prepareSampleSixRounds(folder);
-    const dev = await client(folder);
-    try {
-      await server.start({ game: folder, rounds: "big,big,r188,big" });
-      await page.setViewportSize({ width: 1200, height: 675 });
-      await page.clock.install();
-      const ready = session(page);
-      await page.goto(dev.resolvedUrls!.local[0]!);
-      await ready;
-      const up = page.getByRole("button", { name: "Raise the bet" });
-      await expect(up).toBeEnabled();
+    await assertWinLengthAndSheet(page, "medium", 2200, 0.22, 2, false);
+  });
 
-      const samplePixel = async (x: number, y: number) => {
-        const buf = await page.screenshot({
-          clip: { x, y, width: 4, height: 4 },
-        });
-        const { data } = await sharp(buf)
-          .raw()
-          .toBuffer({ resolveWithObject: true });
-        return [data[0]!, data[1]!, data[2]!] as const;
-      };
-      const assertCleanSettledScreen = async (label: string) => {
-        // No dark sheet on background, resting figure restored, no gold boxes, paid amount shown.
-        const bg = await samplePixel(40, 120);
-        expect(
-          Math.abs(bg[2] - restBg[2]),
-          `${label}: sheet cleared`,
-        ).toBeLessThanOrEqual(3);
-        const shirt = await samplePixel(962, 368);
-        expect(
-          Math.abs(shirt[0] - restShirt[0]),
-          `${label}: resting figure`,
-        ).toBeLessThanOrEqual(4);
-        const reelsBuf = await page.screenshot({
-          clip: { x: 240, y: 120, width: 700, height: 360 },
-        });
-        const reelsRaw = await sharp(reelsBuf)
-          .raw()
-          .toBuffer({ resolveWithObject: true });
-        let gold = 0;
-        for (let i = 0; i < reelsRaw.data.length; i += reelsRaw.info.channels) {
-          if (
-            reelsRaw.data[i]! > 220 &&
-            reelsRaw.data[i + 1]! > 180 &&
-            reelsRaw.data[i + 2]! < 100
-          ) {
-            gold++;
-          }
-        }
-        expect(gold, `${label}: no gold boxes left`).toBe(0);
-        const winBuf = await page.screenshot({
-          clip: { x: 720, y: 608, width: 150, height: 42 },
-        });
-        const winRaw = await sharp(winBuf)
-          .raw()
-          .toBuffer({ resolveWithObject: true });
-        let white = 0;
-        for (let i = 0; i < winRaw.data.length; i += winRaw.info.channels) {
-          if (
-            winRaw.data[i]! > 180 &&
-            winRaw.data[i + 1]! > 180 &&
-            winRaw.data[i + 2]! > 180
-          ) {
-            white++;
-          }
-        }
-        expect(white, `${label}: paid amount shown`).toBeGreaterThan(20);
-      };
+  test("big win lasts 2.7 s with smooth 46% dark sheet and gold boxes", async ({
+    page,
+  }) => {
+    await assertWinLengthAndSheet(page, "big", 2700, 0.46, 2, false);
+  });
 
-      const restBg = await samplePixel(40, 120);
-      const restShirt = await samplePixel(962, 368);
-      await drawLess(page);
+  test("two-line medium win lasts 2.8 s with smooth 22% dark sheet and gold boxes", async ({
+    page,
+  }) => {
+    await assertWinLengthAndSheet(page, "multi2", 2800, 0.22, 3, false);
+  });
 
-      // Skip during big win.
-      await holdTime(page);
-      await startVerifiedSpin(page, server);
-      await page.clock.runFor(spinEndMs + 400);
-      await page.keyboard.press("Space");
-      await page.clock.runFor(100);
-      await expect(up).toBeEnabled();
-      await assertCleanSettledScreen("after skip");
+  test("second line of round 188 eases new cells open and dims prior boxes smoothly", async ({
+    page,
+  }) => {
+    const srv = await startGameServer(s6Folder, "r188");
+    const url = await clientUrl(s6Folder, "s6");
+    const up = await openGame(page, url, compact, { listenSpeakers: true });
+    const restRaw = await grabRaw(page);
+    const lineWinCount = async () =>
+      (await soundsInOrder(page)).filter((id) => id === "line-win").length;
 
-      // Turn during big win.
-      await startVerifiedSpin(page, server);
-      await page.clock.runFor(spinEndMs + 400);
-      await page.setViewportSize({ width: 480, height: 800 });
-      await page.clock.runFor(2600);
-      await expect(up).toBeEnabled();
+    // Sample points at 800x450 (2/3 of 1200x675):
+    // [0,1] new cell (267, 183) = 2/3 of (400, 275); [0,2] old cell (267, 263); [0,0] losing cell (267, 103).
+    const newPt = { x: 267, y: 183 };
+    const oldPt = { x: 267, y: 263 };
+    const losePt = { x: 267, y: 103 };
 
-      // Round 188.
-      await page.setViewportSize({ width: 1200, height: 675 });
-      await startVerifiedSpin(page, server);
-      await page.clock.runFor(spinEndMs + 3000);
-      await expect(up).toBeEnabled();
-
-      // Reload during big win.
-      await startVerifiedSpin(page, server);
-      await page.clock.runFor(spinEndMs + 400);
-      const reloaded = session(page);
-      await page.clock.resume();
-      await page.reload();
-      await reloaded;
-      await expect(up).toBeEnabled();
-      await assertCleanSettledScreen("after reload");
-      assertAllSettled(server, 4);
-    } finally {
-      await dev.close();
+    await holdTime(page);
+    await startVerifiedSpin(page, srv);
+    await page.clock.runFor(1040);
+    // Advance until line 1 starts, then advance 544 ms so the 350 ms sheet has fully arrived
+    // and we are just before line 2 starts (~600 ms).
+    for (let i = 0; i < 20 && (await lineWinCount()) < 1; i++) {
+      await page.clock.runFor(16);
     }
+    expect(await lineWinCount()).toBe(1);
+    await page.clock.runFor(544);
+    const beforeLine2 = await grabRaw(page);
+    const startNew = pixelAt(beforeLine2, newPt.x, newPt.y);
+    const startOld = pixelAt(beforeLine2, oldPt.x, oldPt.y);
+    const startLose = pixelAt(beforeLine2, losePt.x, losePt.y);
+
+    // Step every 16 ms until line 2 starts and through its 160 ms opening + box dimming (272 ms total).
+    const frames: RawImage[] = [beforeLine2];
+    let prevNew = startNew;
+    let maxStep = 0;
+    let sawLine2 = false;
+    for (let t = 0; t < 272; t += 16) {
+      await page.clock.runFor(16);
+      if (!sawLine2 && (await lineWinCount()) >= 2) sawLine2 = true;
+      const frame = await grabRaw(page);
+      frames.push(frame);
+      const curNew = pixelAt(frame, newPt.x, newPt.y);
+      const curOld = pixelAt(frame, oldPt.x, oldPt.y);
+      const curLose = pixelAt(frame, losePt.x, losePt.y);
+      const step = Math.max(
+        Math.abs(curNew[0] - prevNew[0]),
+        Math.abs(curNew[1] - prevNew[1]),
+        Math.abs(curNew[2] - prevNew[2]),
+      );
+      if (step > maxStep) maxStep = step;
+      expect(
+        step,
+        `round 188 new cell [0,1] jumped at +${t + 16} ms (${prevNew.join(",")} -> ${curNew.join(",")})`,
+      ).toBeLessThanOrEqual(8);
+      for (const c of [0, 1, 2] as const) {
+        expect(
+          Math.abs(curOld[c] - startOld[c]),
+          `round 188 old cell [0,2] changed at +${t + 16} ms`,
+        ).toBeLessThanOrEqual(2);
+        expect(
+          Math.abs(curLose[c] - startLose[c]),
+          `round 188 losing cell [0,0] changed at +${t + 16} ms`,
+        ).toBeLessThanOrEqual(2);
+      }
+      prevNew = curNew;
+    }
+    expect(sawLine2).toBe(true);
+    // New cell must have brightened substantially from darkened (~83) to bright (~106).
+    expect(prevNew[1] - startNew[1]).toBeGreaterThanOrEqual(15);
+    expect(maxStep).toBeGreaterThan(0);
+
+    // Also verify Line 1 box (bottom row) dimmed smoothly from 1.0 to 0.55 and Line 2 box (middle row) arrived smoothly.
+    const line1Pt = findGoldPixel(beforeLine2, {
+      x: 160,
+      y: 240,
+      width: 467,
+      height: 80,
+    });
+    const line1RestR = pixelAt(restRaw, line1Pt.x, line1Pt.y)[0];
+    const line1FullR = pixelAt(beforeLine2, line1Pt.x, line1Pt.y)[0];
+    const line1Span = line1FullR - line1RestR;
+    expect(line1Span).toBeGreaterThan(80);
+    const line1Fracs = frames.map(
+      (f) => (pixelAt(f, line1Pt.x, line1Pt.y)[0] - line1RestR) / line1Span,
+    );
+    for (let i = 1; i < line1Fracs.length; i++) {
+      expect(
+        Math.abs(line1Fracs[i]! - line1Fracs[i - 1]!),
+        `line 1 dim jump at frame ${i}`,
+      ).toBeLessThanOrEqual(0.25);
+    }
+    expect(line1Fracs[line1Fracs.length - 1]!).toBeLessThan(0.75);
+    expect(line1Fracs[line1Fracs.length - 1]!).toBeGreaterThan(0.35);
+
+    const lastFrame = frames[frames.length - 1]!;
+    const line2Pt = findGoldPixel(lastFrame, {
+      x: 160,
+      y: 160,
+      width: 467,
+      height: 80,
+    });
+    const line2StartR = pixelAt(beforeLine2, line2Pt.x, line2Pt.y)[0];
+    const line2FullR = pixelAt(lastFrame, line2Pt.x, line2Pt.y)[0];
+    const line2Span = line2FullR - line2StartR;
+    expect(line2Span).toBeGreaterThan(80);
+    const line2Fracs = frames.map(
+      (f) => (pixelAt(f, line2Pt.x, line2Pt.y)[0] - line2StartR) / line2Span,
+    );
+    let sawMidLine2 = false;
+    for (let i = 1; i < line2Fracs.length; i++) {
+      expect(
+        line2Fracs[i]! - line2Fracs[i - 1]!,
+        `line 2 box arrival jump at frame ${i}`,
+      ).toBeLessThanOrEqual(0.5);
+      if (line2Fracs[i]! > 0.1 && line2Fracs[i]! < 0.85) sawMidLine2 = true;
+    }
+    expect(sawMidLine2, "line 2 box eased through arrival").toBe(true);
+
+    await page.keyboard.press("Space");
+    await page.clock.runFor(32);
+    await expect(up).toBeEnabled();
+    assertAllSettled(srv, 1);
+  });
+
+  test("boxes and dark sheet leave smoothly over 700 ms after a big win", async ({
+    page,
+  }) => {
+    const srv = await startGameServer(s6Folder, "big");
+    const url = await clientUrl(s6Folder, "s6");
+    const up = await openGame(page, url, compact, { listenSpeakers: true });
+    const bgPoint = { x: 27, y: 80 };
+    const reelsRect = { x: 160, y: 80, width: 467, height: 240 };
+    const restRaw = await grabRaw(page);
+    const restBg = pixelAt(restRaw, bgPoint.x, bgPoint.y);
+    const lineWinCount = async () =>
+      (await soundsInOrder(page)).filter((id) => id === "line-win").length;
+
+    await holdTime(page);
+    await startVerifiedSpin(page, srv);
+    await page.clock.runFor(1040);
+    for (let i = 0; i < 20 && (await lineWinCount()) === 0; i++) {
+      await page.clock.runFor(16);
+    }
+    // Advance to just before big win ends (2700 ms): box and sheet are still full.
+    await page.clock.runFor(2656);
+    const beforeLeave = await grabRaw(page);
+    const goldPt = findGoldPixel(beforeLeave, reelsRect);
+    const restGoldR = pixelAt(restRaw, goldPt.x, goldPt.y)[0];
+    const fullGoldR = pixelAt(beforeLeave, goldPt.x, goldPt.y)[0];
+    const goldSpan = fullGoldR - restGoldR;
+    expect(goldSpan).toBeGreaterThan(80);
+
+    // Advance until round completes (up enabled) and leaving begins.
+    for (let i = 0; i < 8 && !(await up.isEnabled()); i++) {
+      await page.clock.runFor(16);
+    }
+    await expect(up).toBeEnabled();
+
+    // Step every 16 ms across the 700 ms leaving curve: both box and sheet must ease smoothly.
+    let prevFrac = 1;
+    let prevBg = pixelAt(beforeLeave, bgPoint.x, bgPoint.y);
+    let sawMidBox = false;
+    for (let t = 0; t <= 720; t += 16) {
+      const frame = await grabRaw(page);
+      const curFrac =
+        (pixelAt(frame, goldPt.x, goldPt.y)[0] - restGoldR) / goldSpan;
+      const curBg = pixelAt(frame, bgPoint.x, bgPoint.y);
+      expect(
+        prevFrac - curFrac,
+        `box leaving jump at ${t} ms (${prevFrac.toFixed(2)} -> ${curFrac.toFixed(2)})`,
+      ).toBeLessThanOrEqual(0.14);
+      const bgJump = Math.max(
+        Math.abs(curBg[0] - prevBg[0]),
+        Math.abs(curBg[1] - prevBg[1]),
+        Math.abs(curBg[2] - prevBg[2]),
+      );
+      expect(bgJump, `sheet leaving jump at ${t} ms`).toBeLessThanOrEqual(8);
+      if (curFrac > 0.15 && curFrac < 0.7) sawMidBox = true;
+      prevFrac = curFrac;
+      prevBg = curBg;
+      await page.clock.runFor(16);
+    }
+    expect(sawMidBox, "box eased smoothly while leaving").toBe(true);
+    expect(Math.abs(prevFrac), "box fully gone after 700 ms").toBeLessThan(
+      0.05,
+    );
+    expect(
+      Math.abs(prevBg[2] - restBg[2]),
+      "sheet fully gone after 700 ms",
+    ).toBeLessThanOrEqual(3);
+    assertAllSettled(srv, 1);
+  });
+
+  test("skip and turn during a big win settle with exact paid amount", async ({
+    page,
+  }) => {
+    const srv = await startGameServer(s6Folder, "big,big,small");
+    const url = await clientUrl(s6Folder, "s6");
+    const up = await openGame(page, url, compact);
+    const restRaw = await grabRaw(page);
+    const restBg = pixelAt(restRaw, 27, 80);
+    const restShirt = pixelAt(restRaw, 641, 245);
+    await drawLess(page);
+
+    // Spin 1: skip during big win (€8.00).
+    await holdTime(page);
+    await startVerifiedSpin(page, srv);
+    await page.clock.runFor(spinEndMs + 400);
+    await page.keyboard.press("Space");
+    await page.clock.runFor(100);
+    await expect(up).toBeEnabled();
+    const afterSkipAmount = await assertCleanSettledCompact(
+      page,
+      restBg,
+      restShirt,
+      "after skip",
+    );
+
+    // Spin 2: turn during big win, finish naturally (including 700 ms leaving), return to compact -> reference €8.00 readout.
+    await startVerifiedSpin(page, srv);
+    await page.clock.runFor(spinEndMs + 400);
+    await page.setViewportSize({ width: 480, height: 800 });
+    await page.clock.runFor(3400);
+    await expect(up).toBeEnabled();
+    await page.setViewportSize(compact);
+    await page.clock.runFor(100);
+    const naturalBigAmount = cropRect(await grabRaw(page), compactWinRect);
+    expect(
+      afterSkipAmount.equals(naturalBigAmount),
+      "skip readout matches naturally settled big win amount",
+    ).toBe(true);
+
+    // Spin 3: small win (€1.00) must differ from the €8.00 readout.
+    await startVerifiedSpin(page, srv);
+    await page.clock.runFor(spinEndMs + 400);
+    await page.keyboard.press("Space");
+    await page.clock.runFor(100);
+    await expect(up).toBeEnabled();
+    const smallAmount = cropRect(await grabRaw(page), compactWinRect);
+    expect(
+      afterSkipAmount.equals(smallAmount),
+      "big win readout differs from small win amount",
+    ).toBe(false);
+
+    const closed = assertAllSettled(srv, 3);
+    expect(closed.map((r) => r.total)).toEqual([
+      "8000000",
+      "8000000",
+      "1000000",
+    ]);
+  });
+
+  test("reload during a big win settles cleanly with resting screen and exact paid amount", async ({
+    page,
+  }) => {
+    const srv = await startGameServer(s6Folder, "big,big,small");
+    const url = await clientUrl(s6Folder, "s6");
+    const up = await openGame(page, url, compact);
+    const restRaw = await grabRaw(page);
+    const restBg = pixelAt(restRaw, 27, 80);
+    const restShirt = pixelAt(restRaw, 641, 245);
+    await drawLess(page);
+
+    // Spin 1: reload during big win (€8.00).
+    await holdTime(page);
+    await startVerifiedSpin(page, srv);
+    await page.clock.runFor(spinEndMs + 400);
+    const reloaded = session(page);
+    await page.clock.resume();
+    await page.reload();
+    await reloaded;
+    await expect(up).toBeEnabled();
+    const afterReloadAmount = await assertCleanSettledCompact(
+      page,
+      restBg,
+      restShirt,
+      "after reload",
+    );
+
+    // Spin 2: play big win naturally at scale 1 (reduced motion) past 700 ms leaving to get reference €8.00 picture at rest.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await holdTime(page);
+    await startVerifiedSpin(page, srv);
+    await page.clock.runFor(spinEndMs + 3600);
+    await expect(up).toBeEnabled();
+    const naturalBigAmount = cropRect(await grabRaw(page), compactWinRect);
+    expect(
+      afterReloadAmount.equals(naturalBigAmount),
+      "reload readout matches naturally settled big win amount",
+    ).toBe(true);
+
+    // Spin 3: small win (€1.00) must differ from the €8.00 readout.
+    await startVerifiedSpin(page, srv);
+    await page.clock.runFor(spinEndMs + 400);
+    await page.keyboard.press("Space");
+    await page.clock.runFor(100);
+    await expect(up).toBeEnabled();
+    const smallAmount = cropRect(await grabRaw(page), compactWinRect);
+    expect(
+      afterReloadAmount.equals(smallAmount),
+      "reloaded big win readout differs from small win amount",
+    ).toBe(false);
+
+    const closed = assertAllSettled(srv, 3);
+    expect(closed.map((r) => r.total)).toEqual([
+      "8000000",
+      "8000000",
+      "1000000",
+    ]);
   });
 
   test("reduced motion keeps sheet and pose steady while only amount changes", async ({
     page,
   }) => {
-    const folder = await copyGame(temp, "sample-six");
-    await prepareSampleSixRounds(folder);
-    const dev = await client(folder);
-    try {
-      await server.start({ game: folder, rounds: "big" });
-      await page.emulateMedia({ reducedMotion: "reduce" });
-      await page.setViewportSize({ width: 1200, height: 675 });
-      await page.clock.install();
-      const ready = session(page);
-      await page.goto(dev.resolvedUrls!.local[0]!);
-      await ready;
-      const up = page.getByRole("button", { name: "Raise the bet" });
-      await expect(up).toBeEnabled();
+    const srv = await startGameServer(s6Folder, "big");
+    const url = await clientUrl(s6Folder, "s6");
+    const up = await openGame(page, url, compact, { reducedMotion: true });
 
-      await holdTime(page);
-      await startVerifiedSpin(page, server);
-      await page.clock.runFor(spinEndMs + 1100);
-      const a = await page.locator("canvas").screenshot();
-      await page.clock.runFor(200);
-      const b = await page.locator("canvas").screenshot();
-      // Only the win readout area changes between the two frames.
-      const diff = await compare(page, a, b, {
-        x: 700,
-        y: 550,
-        width: 400,
-        height: 125,
-      });
-      expect(diff.different).toBe(0);
-      await page.clock.runFor(2000);
-      await expect(up).toBeEnabled();
-      assertAllSettled(server, 1);
-    } finally {
-      await dev.close();
-    }
+    await holdTime(page);
+    await startVerifiedSpin(page, srv);
+    await page.clock.runFor(spinEndMs + 1100);
+    const a = await page.locator("canvas").screenshot();
+    await page.clock.runFor(200);
+    const b = await page.locator("canvas").screenshot();
+    // Only the win readout area changes between the two frames.
+    const diff = await compare(page, a, b, {
+      x: 466,
+      y: 366,
+      width: 267,
+      height: 84,
+    });
+    expect(diff.different).toBe(0);
+    await page.keyboard.press("Space");
+    await page.clock.runFor(32);
+    await expect(up).toBeEnabled();
+    assertAllSettled(srv, 1);
   });
 
-  test("figure stays steady on a loss, never goes see-through on a win, and skip/spin restore resting figure", async ({
+  test("figure stays steady in every 16 ms frame of a loss until 500 ms after the end", async ({
     page,
   }) => {
-    const folder = await copyGame(temp, "sample-six");
-    await prepareSampleSixRounds(folder);
-    const dev = await client(folder);
-    try {
-      await server.start({
-        game: folder,
-        rounds: "loss,small,small,small,small",
-      });
-      await page.setViewportSize({ width: 1200, height: 675 });
-      await page.clock.install();
-      const ready = session(page);
-      await page.goto(dev.resolvedUrls!.local[0]!);
-      await ready;
-      const up = page.getByRole("button", { name: "Raise the bet" });
-      await expect(up).toBeEnabled();
+    const srv = await startGameServer(s6Folder, "loss");
+    const url = await clientUrl(s6Folder, "s6");
+    const up = await openGame(page, url, figureView);
+    // Shirt center at 480x270 (proportional to 962,368 at 1200x675).
+    const restShirt = await samplePixel(page, figureShirt.x, figureShirt.y);
+    expect(restShirt[0]).toBeGreaterThan(200);
+    expect(restShirt[2]).toBeLessThan(110);
 
-      // Sample a 4x4 px clip in the middle of the figure's orange shirt (scene ~ 964, 370).
-      const shirtColor = async () => {
-        const buf = await page.screenshot({
-          clip: { x: 962, y: 368, width: 4, height: 4 },
-        });
-        const { data } = await sharp(buf)
-          .raw()
-          .toBuffer({ resolveWithObject: true });
-        return [data[0]!, data[1]!, data[2]!] as const;
-      };
-      const restShirt = await shirtColor();
+    await holdTime(page);
+    await startVerifiedSpin(page, srv);
+    // Complete check: every 16 ms frame from first frame to 500 ms after the end.
+    for (let t = 0; t <= spinEndMs + 500; t += 16) {
+      const [r, g, b] = await samplePixel(page, figureShirt.x, figureShirt.y);
+      expect([r, g, b], `loss frame at ${t} ms flashed`).toEqual(restShirt);
+      await page.clock.runFor(16);
+    }
+    await expect(up).toBeEnabled();
+    assertAllSettled(srv, 1);
+  });
 
-      await holdTime(page);
-      // Spin 1: round 0 (loss). Figure must remain identical to rest in every 16 ms frame until 500 ms after end.
-      await startVerifiedSpin(page, server);
-      for (let t = 0; t <= spinEndMs + 500; t += 16) {
-        if (t >= spinEndMs - 32 || t % 160 === 0) {
-          const [r, g, b] = await shirtColor();
-          expect([r, g, b], `loss frame at ${t} ms flashed`).toEqual(restShirt);
-        }
-        await page.clock.runFor(16);
-      }
-      await expect(up).toBeEnabled();
+  test("figure fades in and back out on a win without going see-through", async ({
+    page,
+  }) => {
+    const srv = await startGameServer(s6Folder, "small");
+    const url = await clientUrl(s6Folder, "s6");
+    const up = await openGame(page, url, figureView);
+    const restShirt = await samplePixel(page, figureShirt.x, figureShirt.y);
 
-      // Spin 2: small win forward change (0..320 ms) and way-back (0..320 ms).
-      await startVerifiedSpin(page, server);
-      await page.clock.runFor(spinEndMs + 600);
-      for (let t = 0; t <= 320; t += 16) {
-        const [r, g, b] = await shirtColor();
-        expect(r).toBeGreaterThan(200);
-        expect(b).toBeLessThan(110);
-        expect(Math.abs(g - restShirt[1])).toBeLessThan(30);
-        await page.clock.runFor(16);
-      }
+    await holdTime(page);
+    await startVerifiedSpin(page, srv);
+    // Advance to poseOnWin start (reels rest + 600 ms); step every 16 ms through 0..320 ms.
+    await page.clock.runFor(spinEndMs + 600);
+    for (let t = 0; t <= 320; t += 16) {
+      const [r, g, b] = await samplePixel(page, figureShirt.x, figureShirt.y);
+      expect(r, `pose-in r at ${t} ms`).toBeGreaterThan(200);
+      expect(b, `pose-in b at ${t} ms`).toBeLessThan(110);
+      expect(Math.abs(g - restShirt[1]), `pose-in g at ${t} ms`).toBeLessThan(
+        30,
+      );
+      await page.clock.runFor(16);
+    }
 
-      // Advance past round end (700 ms count) and step through restorePose (0..320 ms).
-      await page.clock.runFor(380);
-      for (let t = 0; t <= 320; t += 16) {
-        const [r, g, b] = await shirtColor();
-        expect(r).toBeGreaterThan(200);
-        expect(b).toBeLessThan(110);
-        expect(Math.abs(g - restShirt[1])).toBeLessThan(30);
-        await page.clock.runFor(16);
-      }
+    // Steady cheering stretch ends at round end (+380 ms); step every 16 ms through restorePose (0..320 ms).
+    await page.clock.runFor(380);
+    for (let t = 0; t <= 320; t += 16) {
+      const [r, g, b] = await samplePixel(page, figureShirt.x, figureShirt.y);
+      expect(r, `pose-out r at ${t} ms`).toBeGreaterThan(200);
+      expect(b, `pose-out b at ${t} ms`).toBeLessThan(110);
+      expect(Math.abs(g - restShirt[1]), `pose-out g at ${t} ms`).toBeLessThan(
+        30,
+      );
+      await page.clock.runFor(16);
+    }
+    await expect(up).toBeEnabled();
+    assertAllSettled(srv, 1);
+  });
 
-      // Spin 3: skip during pose change restores resting figure at full strength.
-      await startVerifiedSpin(page, server);
-      await page.clock.runFor(spinEndMs + 650);
+  test("skip during pose change and next spin during way-back restore resting figure", async ({
+    page,
+  }) => {
+    const srv = await startGameServer(s6Folder, "small,small,small");
+    const url = await clientUrl(s6Folder, "s6");
+    const up = await openGame(page, url, figureView);
+    const restShirt = await samplePixel(page, figureShirt.x, figureShirt.y);
+
+    await holdTime(page);
+    // Spin 1: skip during pose change restores resting figure at full strength.
+    await startVerifiedSpin(page, srv);
+    await page.clock.runFor(spinEndMs + 650);
+    await page.keyboard.press("Space");
+    await page.clock.runFor(32);
+    await expect(up).toBeEnabled();
+    expect(await samplePixel(page, figureShirt.x, figureShirt.y)).toEqual(
+      restShirt,
+    );
+
+    // Spins 2 & 3: spin started 50 ms into way-back restores resting figure immediately.
+    await startVerifiedSpin(page, srv);
+    await page.clock.runFor(spinEndMs + 1350);
+    await startVerifiedSpin(page, srv);
+    await page.clock.runFor(100);
+    const afterSpin = await samplePixel(page, figureShirt.x, figureShirt.y);
+    expect(Math.abs(afterSpin[0] - restShirt[0])).toBeLessThanOrEqual(4);
+    expect(Math.abs(afterSpin[1] - restShirt[1])).toBeLessThanOrEqual(4);
+    expect(Math.abs(afterSpin[2] - restShirt[2])).toBeLessThanOrEqual(4);
+    await page.keyboard.press("Space");
+    await page.clock.runFor(32);
+    await expect(up).toBeEnabled();
+    assertAllSettled(srv, 3);
+  });
+
+  test("Sample Six amount grows from small to medium to big in portrait inside its plate", async ({
+    page,
+  }) => {
+    const srv = await startGameServer(s6Folder, "small,medium,big");
+    const url = await clientUrl(s6Folder, "s6");
+    const viewport = { width: 390, height: 844 };
+    const up = await openGame(page, url, viewport);
+    await holdTime(page);
+
+    const clip = {
+      x: Math.round(0.7 * viewport.width),
+      y: Math.round(0.7 * viewport.height),
+      width: Math.round(0.29 * viewport.width),
+      height: Math.round(0.2 * viewport.height),
+    };
+    const restRaw = await grabRaw(page, clip);
+    const plate = detectPlate(restRaw, 160);
+
+    const measure = async () => {
+      await startVerifiedSpin(page, srv);
+      await page.clock.runFor(spinEndMs + 950);
+      const peakRaw = await grabRaw(page, clip);
+      const box = measureAmountBox(restRaw, peakRaw, plate, 150);
+      expect(box.maxY).toBeGreaterThan(box.minY);
+      expect(box.minX, "amount left inside plate").toBeGreaterThanOrEqual(
+        plate.plateLeft,
+      );
+      expect(box.maxX, "amount right inside plate").toBeLessThanOrEqual(
+        plate.plateRight,
+      );
+      expect(box.minY, "amount top below label").toBeGreaterThan(
+        plate.labelMaxY,
+      );
+      expect(box.maxY, "amount bottom inside plate").toBeLessThanOrEqual(
+        plate.plateBottom,
+      );
       await page.keyboard.press("Space");
       await page.clock.runFor(32);
       await expect(up).toBeEnabled();
-      expect(await shirtColor()).toEqual(restShirt);
+      return { w: box.maxX - box.minX, h: box.maxY - box.minY };
+    };
 
-      // Spins 4 & 5: spin started 50 ms into way-back restores resting figure immediately.
-      await startVerifiedSpin(page, server);
-      await page.clock.runFor(spinEndMs + 1350);
-      await startVerifiedSpin(page, server);
-      await page.clock.runFor(100);
-      const afterSpin = await shirtColor();
-      expect(Math.abs(afterSpin[0] - restShirt[0])).toBeLessThanOrEqual(4);
-      expect(Math.abs(afterSpin[1] - restShirt[1])).toBeLessThanOrEqual(4);
-      expect(Math.abs(afterSpin[2] - restShirt[2])).toBeLessThanOrEqual(4);
-      await page.clock.runFor(spinEndMs + 1500);
-      await expect(up).toBeEnabled();
-      assertAllSettled(server, 5);
-    } finally {
-      await dev.close();
-    }
+    const small = await measure();
+    const med = await measure();
+    const big = await measure();
+    expect(med.h).toBeGreaterThan(small.h);
+    expect(med.w).toBeGreaterThan(small.w);
+    expect(big.w).toBeGreaterThan(med.w);
+    expect(big.h).toBeGreaterThanOrEqual(med.h);
+    assertAllSettled(srv, 3);
   });
 
-  test("amount grows in portrait (Sample Six and Pocket Lines) and stays inside plate at beat peak including Arabic AED", async ({
+  test("Sample Six highest win at raised bet stays inside its plate at smallest windows", async ({
     page,
   }) => {
-    const folder = await copyGame(temp, "sample-six");
-    await prepareSampleSixRounds(folder);
-    const dev = await client(folder);
-    try {
-      await server.start({
-        game: folder,
-        rounds: "small,medium,big,highest,highest",
-      });
-      await page.setViewportSize({ width: 390, height: 844 });
-      await page.clock.install();
-      const ready = session(page);
-      await page.goto(dev.resolvedUrls!.local[0]!);
-      await ready;
-      const up = page.getByRole("button", { name: "Raise the bet" });
-      const down = page.getByRole("button", { name: "Lower the bet" });
-      await expect(up).toBeEnabled();
-      await holdTime(page);
-      let betRaised = false;
+    const srv = await startGameServer(s6Folder, "highest,highest");
+    const url = await clientUrl(s6Folder, "s6");
+    const up = await openGame(page, url, { width: 640, height: 360 });
+    const down = page.getByRole("button", { name: "Lower the bet" });
+    await holdTime(page);
 
-      const measureInPlate = async (
-        viewport: { width: number; height: number },
-        raiseBet: number,
-        atPeakOffset = 950,
-      ) => {
-        await page.setViewportSize(viewport);
-        await page.clock.runFor(16);
-        for (let i = 0; i < raiseBet; i++) {
-          await up.dispatchEvent("click");
-          await page.clock.runFor(16);
-          betRaised = true;
-        }
-        const isLandscape = viewport.width > viewport.height;
-        const clip = {
-          x: Math.round((isLandscape ? 0.56 : 0.7) * viewport.width),
-          y: Math.round((isLandscape ? 0.8 : 0.7) * viewport.height),
-          width: Math.round((isLandscape ? 0.2 : 0.29) * viewport.width),
-          height: Math.round((isLandscape ? 0.19 : 0.2) * viewport.height),
-        };
-        const restBuf = await page.screenshot({ clip });
-        const restRaw = await sharp(restBuf)
-          .raw()
-          .toBuffer({ resolveWithObject: true });
-
-        // Detect the Win plate's exact rendered bounds (green border pixels) and label bottom.
-        let plateLeft = restRaw.info.width;
-        let plateRight = 0;
-        let plateTop = restRaw.info.height;
-        let plateBottom = 0;
-        for (let y = 0; y < restRaw.info.height; y++) {
-          for (let x = 0; x < restRaw.info.width; x++) {
-            const i = (y * restRaw.info.width + x) * restRaw.info.channels;
-            const r = restRaw.data[i]!;
-            const g = restRaw.data[i + 1]!;
-            const b = restRaw.data[i + 2]!;
-            // Plate border is bright teal-green (g > 110, r < 110, b > 90).
-            if (g > 110 && r < 110 && b > 90 && g - r > 35) {
-              if (x < plateLeft) plateLeft = x;
-              if (x > plateRight) plateRight = x;
-              if (y < plateTop) plateTop = y;
-              if (y > plateBottom) plateBottom = y;
-            }
-          }
-        }
-        expect(plateBottom).toBeGreaterThan(plateTop);
-        expect(plateRight).toBeGreaterThan(plateLeft);
-
-        // Scan only the upper half of the plate for the "Win" label (so a previous spin's amount is excluded).
-        const plateMidY = Math.floor((plateTop + plateBottom) / 2);
-        let labelMaxY = plateTop;
-        for (let y = plateTop; y <= plateMidY; y++) {
-          for (let x = plateLeft; x <= plateRight; x++) {
-            const i = (y * restRaw.info.width + x) * restRaw.info.channels;
-            if (
-              restRaw.data[i]! > 160 &&
-              restRaw.data[i + 1]! > 160 &&
-              restRaw.data[i + 2]! > 160
-            ) {
-              if (y > labelMaxY) labelMaxY = y;
-            }
-          }
-        }
-
-        await startVerifiedSpin(page, server);
-        await page.clock.runFor(spinEndMs + atPeakOffset);
-        const buf = await page.screenshot({ clip });
-        const { data, info } = await sharp(buf)
-          .raw()
-          .toBuffer({ resolveWithObject: true });
-        // Scan around and below the lower half of the plate for white amount pixels (including any overflow!).
-        const scanLeft = Math.max(0, plateLeft - 12);
-        const scanRight = Math.min(info.width - 1, plateRight + 12);
-        const scanTop = labelMaxY;
-        const scanBottom = Math.min(info.height - 1, plateBottom + 12);
-        let minX = info.width;
-        let maxX = 0;
-        let minY = info.height;
-        let maxY = 0;
-        for (let y = scanTop; y <= scanBottom; y++) {
-          for (let x = scanLeft; x <= scanRight; x++) {
-            const i = (y * info.width + x) * info.channels;
-            const insidePlate =
-              x >= plateLeft && x <= plateRight && y <= plateBottom;
-            const changed =
-              Math.max(
-                Math.abs(data[i]! - restRaw.data[i]!),
-                Math.abs(data[i + 1]! - restRaw.data[i + 1]!),
-                Math.abs(data[i + 2]! - restRaw.data[i + 2]!),
-              ) > 35;
-            const isLabelPixel =
-              y <= labelMaxY &&
-              restRaw.data[i]! > 150 &&
-              restRaw.data[i + 1]! > 150 &&
-              restRaw.data[i + 2]! > 150;
-            const isAmount =
-              !isLabelPixel &&
-              data[i]! > 150 &&
-              data[i + 1]! > 150 &&
-              data[i + 2]! > 150 &&
-              (insidePlate || changed);
-            if (isAmount) {
-              if (x < minX) minX = x;
-              if (x > maxX) maxX = x;
-              if (y < minY) minY = y;
-              if (y > maxY) maxY = y;
-            }
-          }
-        }
-        expect(maxY).toBeGreaterThan(minY);
-        expect(minX, "amount left inside plate").toBeGreaterThanOrEqual(
-          plateLeft,
-        );
-        expect(maxX, "amount right inside plate").toBeLessThanOrEqual(
-          plateRight,
-        );
-        expect(minY, "amount top below label").toBeGreaterThan(labelMaxY);
-        expect(maxY, "amount bottom inside plate").toBeLessThanOrEqual(
-          plateBottom,
-        );
-        await page.clock.runFor(2200);
-        await expect(betRaised ? down : up).toBeEnabled();
-        return { w: maxX - minX, h: maxY - minY };
-      };
-
-      const small = await measureInPlate({ width: 390, height: 844 }, 0);
-      const med = await measureInPlate({ width: 390, height: 844 }, 0);
-      const big = await measureInPlate({ width: 390, height: 844 }, 0);
-      expect(med.h).toBeGreaterThan(small.h);
-      expect(med.w).toBeGreaterThan(small.w);
-      expect(big.w).toBeGreaterThan(med.w);
-      expect(big.h).toBeGreaterThanOrEqual(med.h);
-
-      await measureInPlate({ width: 640, height: 360 }, 3);
-      await measureInPlate({ width: 360, height: 640 }, 0);
-      const closed = assertAllSettled(server, 5);
-      // Bet was raised 3 steps for the highest rounds and must exceed the starting bet.
-      expect(BigInt(closed[3]!.bet)).toBeGreaterThan(BigInt(closed[0]!.bet));
-    } finally {
-      await dev.close();
+    for (let i = 0; i < 3; i++) {
+      await up.dispatchEvent("click");
+      await page.clock.runFor(16);
     }
+    await expect(down).toBeEnabled();
 
-    // Arabic + AED on Sample Six round 265 at 390x844 and 360x640 at the beat's peak.
-    const arGamePath = join(folder, "game.json");
-    const arGame = JSON.parse(await readFile(arGamePath, "utf8")) as {
-      text: Record<string, Record<string, string>>;
-    };
-    arGame.text["ar"] = { ...arGame.text["en"], win: "ربح" };
-    await writeFile(arGamePath, JSON.stringify(arGame));
-    await server.end();
-    server = createServer(serverPort);
-    await server.start({ game: folder, rounds: "r265,r265" });
-    const devAr = await client(folder);
-    try {
-      await page.clock.resume();
-      await page.route("**/api/session", async (route) => {
-        const res = await route.fetch();
-        const body = (await res.json()) as Record<string, unknown>;
-        await route.fulfill({
-          response: res,
-          json: { ...body, currency: "AED", language: "ar" },
+    for (const viewport of [
+      { width: 640, height: 360 },
+      { width: 360, height: 640 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await page.clock.runFor(16);
+      const isLandscape = viewport.width > viewport.height;
+      const clip = {
+        x: Math.round((isLandscape ? 0.56 : 0.7) * viewport.width),
+        y: Math.round((isLandscape ? 0.8 : 0.7) * viewport.height),
+        width: Math.round((isLandscape ? 0.2 : 0.29) * viewport.width),
+        height: Math.round((isLandscape ? 0.19 : 0.2) * viewport.height),
+      };
+      const restRaw = await grabRaw(page, clip);
+      const plate = detectPlate(restRaw, 160);
+      await startVerifiedSpin(page, srv);
+      await page.clock.runFor(spinEndMs + 950);
+      const peakRaw = await grabRaw(page, clip);
+      const box = measureAmountBox(restRaw, peakRaw, plate, 150);
+      expect(box.maxY).toBeGreaterThan(box.minY);
+      expect(box.minX, "amount left inside plate").toBeGreaterThanOrEqual(
+        plate.plateLeft,
+      );
+      expect(box.maxX, "amount right inside plate").toBeLessThanOrEqual(
+        plate.plateRight,
+      );
+      expect(box.minY, "amount top below label").toBeGreaterThan(
+        plate.labelMaxY,
+      );
+      expect(box.maxY, "amount bottom inside plate").toBeLessThanOrEqual(
+        plate.plateBottom,
+      );
+      await page.keyboard.press("Space");
+      await page.clock.runFor(32);
+      await expect(down).toBeEnabled();
+    }
+    const closed = assertAllSettled(srv, 2);
+    expect(BigInt(closed[0]!.bet)).toBeGreaterThan(100n);
+    expect(BigInt(closed[1]!.bet)).toBeGreaterThan(100n);
+  });
+
+  test.describe("Arabic AED at 3x pixel density", () => {
+    test.use({ deviceScaleFactor: 3 });
+
+    for (const viewport of [
+      { width: 390, height: 844 },
+      { width: 360, height: 640 },
+    ]) {
+      test(`Sample Six Arabic AED big win stays inside its plate at beat peak at ${viewport.width}x${viewport.height}`, async ({
+        page,
+      }) => {
+        const srv = await startGameServer(s6ArFolder, "r265");
+        const url = await clientUrl(s6ArFolder, "s6-ar");
+        await page.route("**/api/session", async (route) => {
+          const res = await route.fetch();
+          const body = (await res.json()) as Record<string, unknown>;
+          await route.fulfill({
+            response: res,
+            json: { ...body, currency: "AED", language: "ar" },
+          });
         });
-      });
-      await page.setViewportSize({ width: 390, height: 844 });
-      const ready = session(page);
-      await page.goto(devAr.resolvedUrls!.local[0]!);
-      await ready;
-      const up = page.getByRole("button", { name: "Raise the bet" });
-      await expect(up).toBeEnabled();
-      await holdTime(page);
+        const up = await openGame(page, url, viewport, {
+          listenSpeakers: true,
+        });
+        const tickCount = async () =>
+          (await soundsInOrder(page)).filter((id) => id === "count-up-tick")
+            .length;
+        await holdTime(page);
 
-      for (const viewport of [
-        { width: 390, height: 844 },
-        { width: 360, height: 640 },
-      ]) {
-        await page.setViewportSize(viewport);
-        await page.clock.runFor(16);
         const clip = {
           x: Math.round(0.7 * viewport.width),
           y: Math.round(0.7 * viewport.height),
           width: Math.round(0.29 * viewport.width),
           height: Math.round(0.22 * viewport.height),
         };
-        const restBuf = await page.screenshot({ clip });
-        const restRaw = await sharp(restBuf)
-          .raw()
-          .toBuffer({ resolveWithObject: true });
-        let plateTop = restRaw.info.height;
-        let plateBottom = 0;
-        let plateLeft = restRaw.info.width;
-        let plateRight = 0;
-        for (let y = 0; y < restRaw.info.height; y++) {
-          for (let x = 0; x < restRaw.info.width; x++) {
-            const i = (y * restRaw.info.width + x) * restRaw.info.channels;
-            const r = restRaw.data[i]!;
-            const g = restRaw.data[i + 1]!;
-            const b = restRaw.data[i + 2]!;
-            if (g > 110 && r < 110 && b > 90 && g - r > 35) {
-              if (x < plateLeft) plateLeft = x;
-              if (x > plateRight) plateRight = x;
-              if (y < plateTop) plateTop = y;
-              if (y > plateBottom) plateBottom = y;
-            }
-          }
+        const restRaw = await grabRaw(page, clip);
+        const plate = detectPlate(restRaw, 150);
+
+        await drawLess(page);
+        await startVerifiedSpin(page, srv);
+        await page.clock.runFor(1650);
+        for (let i = 0; i < 12 && (await tickCount()) === 0; i++) {
+          await page.clock.runFor(50);
         }
-        const plateMidY = Math.floor((plateTop + plateBottom) / 2);
-        let labelMaxY = plateTop;
-        for (let y = plateTop; y <= plateMidY; y++) {
-          for (let x = plateLeft; x <= plateRight; x++) {
-            const i = (y * restRaw.info.width + x) * restRaw.info.channels;
-            if (
-              restRaw.data[i]! > 150 &&
-              restRaw.data[i + 1]! > 150 &&
-              restRaw.data[i + 2]! > 150
-            ) {
-              if (y > labelMaxY) labelMaxY = y;
-            }
-          }
-        }
-        await startVerifiedSpin(page, server);
-        // Beat peak: 600 ms boxes + 350 ms count (sin(350/280*2pi) = 1.0, growShare = 1).
-        await page.clock.runFor(spinEndMs + 950);
-        const buf = await page.screenshot({ clip });
-        const { data, info } = await sharp(buf)
-          .raw()
-          .toBuffer({ resolveWithObject: true });
-        let maxY = 0;
-        let minX = info.width;
-        let maxX = 0;
-        const scanLeft = Math.max(0, plateLeft - 12);
-        const scanRight = Math.min(info.width - 1, plateRight + 12);
-        const scanBottom = Math.min(info.height - 1, plateBottom + 12);
-        for (let y = labelMaxY; y <= scanBottom; y++) {
-          for (let x = scanLeft; x <= scanRight; x++) {
-            const i = (y * info.width + x) * info.channels;
-            const insidePlate =
-              x >= plateLeft && x <= plateRight && y <= plateBottom;
-            const changed =
-              Math.max(
-                Math.abs(data[i]! - restRaw.data[i]!),
-                Math.abs(data[i + 1]! - restRaw.data[i + 1]!),
-                Math.abs(data[i + 2]! - restRaw.data[i + 2]!),
-              ) > 35;
-            const isLabelPixel =
-              y <= labelMaxY &&
-              restRaw.data[i]! > 150 &&
-              restRaw.data[i + 1]! > 150 &&
-              restRaw.data[i + 2]! > 150;
-            if (
-              !isLabelPixel &&
-              data[i]! > 110 &&
-              data[i + 1]! > 110 &&
-              data[i + 2]! > 110 &&
-              (insidePlate || changed)
-            ) {
-              if (y > maxY) maxY = y;
-              if (x < minX) minX = x;
-              if (x > maxX) maxX = x;
-            }
-          }
-        }
-        expect(maxY).toBeGreaterThan(0);
+        expect(await tickCount(), "count-up started").toBeGreaterThan(0);
+        // Advance to exact beat peak: 350 ms into countTo (sin(350/280*2pi) = 1.0, growShare = 1).
+        await page.clock.runFor(350);
+        const peakRaw = await grabRaw(page, clip);
+        const box = measureAmountBox(restRaw, peakRaw, plate, 110, 36);
+        expect(box.maxY).toBeGreaterThan(0);
         expect(
-          maxY,
-          `Arabic AED at ${viewport.width}x${viewport.height} bottom ${maxY} vs plateBottom ${plateBottom}`,
-        ).toBeLessThanOrEqual(plateBottom);
-        expect(minX).toBeGreaterThanOrEqual(plateLeft);
-        expect(maxX).toBeLessThanOrEqual(plateRight);
-        await page.clock.runFor(2200);
+          box.maxY,
+          `Arabic AED at ${viewport.width}x${viewport.height} @3x bottom ${box.maxY} vs plateBottom ${plate.plateBottom}`,
+        ).toBeLessThanOrEqual(plate.plateBottom);
+        expect(box.minX).toBeGreaterThanOrEqual(plate.plateLeft);
+        expect(box.maxX).toBeLessThanOrEqual(plate.plateRight);
+        await page.keyboard.press("Space");
+        await page.clock.runFor(32);
         await expect(up).toBeEnabled();
-      }
-      assertAllSettled(server, 2);
-      await page.unroute("**/api/session");
-    } finally {
-      await devAr.close();
+        assertAllSettled(srv, 1);
+      });
     }
+  });
 
-    // Pocket Lines portrait: medium amount grows larger than small.
-    const plFolder = await copyGame(temp, "pocket-lines");
-    await preparePocketLinesRounds(plFolder);
-    await server.end();
-    server = createServer(serverPort);
-    await server.start({ game: plFolder, rounds: "small,medium" });
-    const devPl = await client(plFolder);
-    try {
-      await page.clock.resume();
-      await page.setViewportSize({ width: 390, height: 844 });
-      const ready = session(page);
-      await page.goto(devPl.resolvedUrls!.local[0]!);
-      await ready;
-      const up = page.getByRole("button", { name: "Raise the bet" });
-      await expect(up).toBeEnabled();
-      await holdTime(page);
+  test("Pocket Lines medium amount grows larger than small in portrait", async ({
+    page,
+  }) => {
+    const srv = await startGameServer(plFolder, "small,medium");
+    const url = await clientUrl(plFolder, "pl");
+    const up = await openGame(page, url, { width: 390, height: 844 });
+    await holdTime(page);
 
-      const measurePl = async () => {
-        // In Pocket Lines portrait at 390x844, win-value sits around x: 117..273, y: 398..440.
-        const clip = { x: 100, y: 390, width: 190, height: 60 };
-        await startVerifiedSpin(page, server);
-        await page.clock.runFor(spinEndMs + 950);
-        const buf = await page.screenshot({ clip });
-        const { data, info } = await sharp(buf)
-          .raw()
-          .toBuffer({ resolveWithObject: true });
-        let minY = info.height;
-        let maxY = 0;
-        let minX = info.width;
-        let maxX = 0;
-        for (let y = 0; y < info.height; y++) {
-          for (let x = 0; x < info.width; x++) {
-            const i = (y * info.width + x) * info.channels;
-            if (data[i]! > 150 && data[i + 1]! > 150 && data[i + 2]! > 150) {
-              if (y < minY) minY = y;
-              if (y > maxY) maxY = y;
-              if (x < minX) minX = x;
-              if (x > maxX) maxX = x;
-            }
+    const measurePl = async () => {
+      // In Pocket Lines portrait at 390x844, win-value sits around x: 117..273, y: 398..440.
+      const clip = { x: 100, y: 390, width: 190, height: 60 };
+      await startVerifiedSpin(page, srv);
+      await page.clock.runFor(spinEndMs + 950);
+      const { data, info } = await grabRaw(page, clip);
+      let minY = info.height;
+      let maxY = 0;
+      let minX = info.width;
+      let maxX = 0;
+      for (let y = 0; y < info.height; y++) {
+        for (let x = 0; x < info.width; x++) {
+          const i = (y * info.width + x) * info.channels;
+          if (data[i]! > 150 && data[i + 1]! > 150 && data[i + 2]! > 150) {
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
           }
         }
-        expect(maxY).toBeGreaterThan(minY);
-        await page.clock.runFor(2200);
-        await expect(up).toBeEnabled();
-        return { w: maxX - minX, h: maxY - minY };
-      };
+      }
+      expect(maxY).toBeGreaterThan(minY);
+      await page.keyboard.press("Space");
+      await page.clock.runFor(32);
+      await expect(up).toBeEnabled();
+      return { w: maxX - minX, h: maxY - minY };
+    };
 
-      const plSmall = await measurePl();
-      const plMed = await measurePl();
-      expect(plMed.h).toBeGreaterThan(plSmall.h);
-      expect(plMed.w).toBeGreaterThan(plSmall.w);
-      assertAllSettled(server, 2);
-    } finally {
-      await devPl.close();
-    }
+    const plSmall = await measurePl();
+    const plMed = await measurePl();
+    expect(plMed.h).toBeGreaterThan(plSmall.h);
+    expect(plMed.w).toBeGreaterThan(plSmall.w);
+    assertAllSettled(srv, 2);
   });
 
   if (process.env["CAPTURES_OUT"]) {
@@ -963,11 +1364,7 @@ test.describe("wins in three sizes", () => {
           .toFile(join(out, file));
       };
 
-      const s6 = await copyGame(temp, "sample-six");
-      await prepareSampleSixRounds(s6);
-      const pl = await copyGame(temp, "pocket-lines");
-      await preparePocketLinesRounds(pl);
-      const plBigRoot = join(temp, "pl-big");
+      const plBigRoot = join(workerTemp, "pl-big");
       await mkdir(plBigRoot, { recursive: true });
       const plBig = await copyGame(plBigRoot, "pocket-lines");
       await preparePocketLinesRounds(plBig);
@@ -986,11 +1383,12 @@ test.describe("wins in three sizes", () => {
       };
       await writeFile(plBigGamePath, JSON.stringify(plBigGame));
 
-      for (const [gameName, folder, sizes] of [
-        ["sample-six", s6, ["small", "medium", "big"] as const],
-        ["pocket-lines", pl, ["small", "medium"] as const],
-        ["pocket-lines-lowered-limits", plBig, ["medium"] as const],
+      for (const [gameName, folder, cacheKey, sizes] of [
+        ["sample-six", s6Folder, "s6", ["small", "medium", "big"] as const],
+        ["pocket-lines", plFolder, "pl", ["small", "medium"] as const],
+        ["pocket-lines-lowered-limits", plBig, "pl-big", ["medium"] as const],
       ] as const) {
+        const url = await clientUrl(folder, cacheKey);
         for (const sizeName of sizes) {
           const outSize =
             gameName === "pocket-lines-lowered-limits" ? "big" : sizeName;
@@ -998,89 +1396,99 @@ test.describe("wins in three sizes", () => {
             ["landscape", { width: 1200, height: 675 }],
             ["portrait", { width: 480, height: 800 }],
           ] as const) {
-            await server.end();
-            server = createServer(serverPort);
-            await server.start({ game: folder, rounds: sizeName });
-            const dev = await client(folder);
-            try {
-              await page.setViewportSize(viewport);
-              await page.clock.install();
-              const ready = session(page);
-              await page.goto(dev.resolvedUrls!.local[0]!);
-              await ready;
-              await expect(
-                page.getByRole("button", { name: "Raise the bet" }),
-              ).toBeEnabled();
-              await holdTime(page);
-              await startRound(page);
-              if (
-                gameName === "sample-six" &&
-                sizeName === "big" &&
-                layout === "landscape"
-              ) {
-                await page.clock.runFor(spinEndMs);
-                const arrival: Buffer[] = [];
-                for (let i = 0; i < 8; i++) {
-                  await page.clock.runFor(48);
-                  arrival.push(await page.locator("canvas").screenshot());
-                }
-                await makeStrip(arrival, "strip-arrival-big-landscape.png");
+            await startGameServer(folder, sizeName);
+            await openGame(page, url, viewport);
+            await holdTime(page);
+            await startRound(page);
 
-                // Advance to 600 ms (poseOnWin starts): capture 0..320 ms figure-in strip.
-                await page.clock.runFor(600 - 8 * 48);
-                const figIn: Buffer[] = [];
-                for (let i = 0; i < 8; i++) {
-                  figIn.push(
-                    await page.screenshot({
-                      clip: { x: 860, y: 210, width: 220, height: 280 },
-                    }),
-                  );
-                  await page.clock.runFor(48);
-                }
-                await makeStrip(
-                  figIn,
-                  "strip-figure-in-landscape.png",
-                  165,
-                  210,
-                );
-
-                // Still at count running (~984 ms): take main big capture.
-                await page.locator("canvas").screenshot({
-                  path: join(out, `${gameName}-${outSize}-${layout}.png`),
-                });
-
-                // Advance to round end (2700 ms): capture leaving + figure-out strips.
-                await page.clock.runFor(2700 - 600 - 8 * 48);
-                const leaving: Buffer[] = [];
-                const figOut: Buffer[] = [];
-                for (let i = 0; i < 8; i++) {
-                  leaving.push(await page.locator("canvas").screenshot());
-                  figOut.push(
-                    await page.screenshot({
-                      clip: { x: 860, y: 210, width: 220, height: 280 },
-                    }),
-                  );
-                  await page.clock.runFor(64);
-                }
-                await makeStrip(leaving, "strip-leaving-big-landscape.png");
-                await makeStrip(
-                  figOut,
-                  "strip-figure-out-landscape.png",
-                  165,
-                  210,
-                );
-              } else {
-                await page.clock.runFor(spinEndMs + 950);
-                await page.locator("canvas").screenshot({
-                  path: join(out, `${gameName}-${outSize}-${layout}.png`),
-                });
+            if (
+              gameName === "sample-six" &&
+              sizeName === "big" &&
+              layout === "landscape"
+            ) {
+              await page.clock.runFor(spinEndMs);
+              const arrival: Buffer[] = [];
+              for (let i = 0; i < 8; i++) {
+                await page.clock.runFor(48);
+                arrival.push(await page.locator("canvas").screenshot());
               }
-            } finally {
-              await dev.close();
+              await makeStrip(arrival, "strip-arrival-big-landscape.png");
+
+              // Advance to 600 ms (poseOnWin starts): capture 0..320 ms figure-in strip.
+              await page.clock.runFor(600 - 8 * 48);
+              const figIn: Buffer[] = [];
+              for (let i = 0; i < 8; i++) {
+                figIn.push(
+                  await page.screenshot({
+                    clip: { x: 860, y: 210, width: 220, height: 280 },
+                  }),
+                );
+                await page.clock.runFor(48);
+              }
+              await makeStrip(figIn, "strip-figure-in-landscape.png", 165, 210);
+
+              // Still at count running (~984 ms): take main big capture.
+              await page.locator("canvas").screenshot({
+                path: join(out, `${gameName}-${outSize}-${layout}.png`),
+              });
+
+              // Advance to round end (2700 ms): capture leaving + figure-out strips.
+              await page.clock.runFor(2700 - 600 - 8 * 48);
+              const leaving: Buffer[] = [];
+              const figOut: Buffer[] = [];
+              for (let i = 0; i < 8; i++) {
+                leaving.push(await page.locator("canvas").screenshot());
+                figOut.push(
+                  await page.screenshot({
+                    clip: { x: 860, y: 210, width: 220, height: 280 },
+                  }),
+                );
+                await page.clock.runFor(64);
+              }
+              await makeStrip(leaving, "strip-leaving-big-landscape.png");
+              await makeStrip(
+                figOut,
+                "strip-figure-out-landscape.png",
+                165,
+                210,
+              );
+            } else {
+              await page.clock.runFor(spinEndMs + 950);
+              await page.locator("canvas").screenshot({
+                path: join(out, `${gameName}-${outSize}-${layout}.png`),
+              });
             }
           }
         }
       }
+
+      // Second line of round 188 easing open (landscape 1200x675, 8 frames across 0..224 ms).
+      await startGameServer(s6Folder, "r188");
+      const s6Url = await clientUrl(s6Folder, "s6");
+      await openGame(
+        page,
+        s6Url,
+        { width: 1200, height: 675 },
+        { listenSpeakers: true },
+      );
+      const lineWins = async () =>
+        (await soundsInOrder(page)).filter((id) => id === "line-win").length;
+      await holdTime(page);
+      await startRound(page);
+      await page.clock.runFor(1040);
+      for (let i = 0; i < 20 && (await lineWins()) < 1; i++) {
+        await page.clock.runFor(16);
+      }
+      await page.clock.runFor(576);
+      for (let i = 0; i < 6 && (await lineWins()) < 2; i++) {
+        await page.clock.runFor(16);
+      }
+      const line2Frames: Buffer[] = [];
+      for (let i = 0; i < 8; i++) {
+        line2Frames.push(await page.locator("canvas").screenshot());
+        await page.clock.runFor(32);
+      }
+      await makeStrip(line2Frames, "strip-round188-line2-landscape.png");
     });
   }
 });

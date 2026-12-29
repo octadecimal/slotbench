@@ -132,7 +132,7 @@ async function openStage(
   canvas.addEventListener("webglcontextrestored", changed);
   taken.push(() => canvas.removeEventListener("webglcontextrestored", changed));
 
-  const upright =
+  const portrait =
     canvas.clientWidth > 0 && canvas.clientHeight > canvas.clientWidth;
   const built = new Map(
     Object.entries(scenes).map(([id, scene]) => {
@@ -146,7 +146,7 @@ async function openStage(
             textures,
             changed,
             maskId === undefined ? undefined : reelMasks.get(maskId),
-            upright,
+            portrait,
           ),
         },
       ] as const;

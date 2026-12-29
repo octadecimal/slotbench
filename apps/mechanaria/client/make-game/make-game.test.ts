@@ -320,7 +320,7 @@ it.each([
 });
 
 it.each(["frame", "piece"] as const)(
-  "a landscape second %s leaves the upright picture and other colors alone",
+  "a landscape second %s leaves the portrait picture and other colors alone",
   async (part) => {
     const root = await mkdtemp(join(tmpdir(), "second-picture-layout-"));
     try {
@@ -358,7 +358,7 @@ it.each(["frame", "piece"] as const)(
   },
 );
 
-it("places the upright controls below an ornament on the second frame", async () => {
+it("places the portrait controls below an ornament on the second frame", async () => {
   const root = await mkdtemp(join(tmpdir(), "second-frame-controls-"));
   try {
     const list = await pictures(root);
@@ -431,13 +431,13 @@ it("makes a deterministic game and refuses an unowned file before replacing it",
       height: 429,
     });
     expect(sceneWarnings(scene)).toEqual([]);
-    const upright = scene.layouts.portrait!;
-    const readout = upright.placements["balance-readout"]!;
+    const portrait = scene.layouts.portrait!;
+    const readout = portrait.placements["balance-readout"]!;
     const plate = scene.variants.find(
       ({ id }) => id === "balance-plate-portrait",
     )!;
     const rowTop =
-      upright.safeArea.y +
+      portrait.safeArea.y +
       readout.position.y -
       (readout.scaleY * plate.crop.output.height) / 2;
     expect(rowTop).toBeGreaterThanOrEqual(360);
@@ -546,7 +546,7 @@ it("keeps independent layout props and shadows, fallback tints and noncolliding 
         stands: "behind",
       },
     ];
-    list.portrait.pieces.push({ ...art, id: "upright", stands: "in front" });
+    list.portrait.pieces.push({ ...art, id: "portrait", stands: "in front" });
     list.portrait.reels.shadow = { ...art, x: 50, y: 10 };
     await writeFile(join(root, "pictures.json"), JSON.stringify(list));
     const target = join(root, "game");
@@ -558,9 +558,9 @@ it("keeps independent layout props and shadows, fallback tints and noncolliding 
     const { document } = await readMadeScene(target);
     const wide = drawScene(document, 0, { look: "second" });
     const tall = drawScene(document, 0, { layout: "portrait", look: "second" });
-    expect(wide.nodes.get("piece-upright")?.visible).toBe(false);
+    expect(wide.nodes.get("piece-portrait")?.visible).toBe(false);
     expect(wide.nodes.get("piece-plant")?.visible).toBe(true);
-    expect(tall.nodes.get("piece-upright")?.visible).toBe(true);
+    expect(tall.nodes.get("piece-portrait")?.visible).toBe(true);
     expect(tall.nodes.get("piece-plant")?.visible).toBe(false);
     expect(wide.nodes.get("reel-overlay")?.visible).toBe(false);
     expect(tall.nodes.get("reel-overlay")?.visible).toBe(true);
@@ -1135,11 +1135,11 @@ it("names the exact 2px limits and rounds the bottom of the safe area inward", a
   }
 });
 
-it("uses 90% of the narrower upright strip for a wide symbol and shortens long picture names", async () => {
+it("uses 90% of the narrower portrait strip for a wide symbol and shortens long picture names", async () => {
   const root = await mkdtemp(join(tmpdir(), "wide-symbol-"));
   try {
     const list = await pictures(root);
-    const upright = list.portrait;
+    const portrait = list.portrait;
     const strips = [0, 1, 2, 3, 4]
       .map(
         (i) =>
@@ -1154,15 +1154,15 @@ it("uses 90% of the narrower upright strip for a wide symbol and shortens long p
       )
         .png()
         .toFile(join(root, name));
-    upright.reels.frame.picture = "upright-frame.png";
+    portrait.reels.frame.picture = "portrait-frame.png";
     await image(
-      upright.reels.frame.picture,
+      portrait.reels.frame.picture,
       560,
       280,
       `<path fill="navy" fill-rule="evenodd" d="M0 0H560V280H0Z ${strips}"/>`,
     );
     await image(
-      upright.reels.opening,
+      portrait.reels.opening,
       540,
       800,
       `<path fill="white" d="${strips}" transform="translate(-10,80)"/>`,
@@ -1257,7 +1257,7 @@ it("fits the landscape controls in a 350-pixel opening between pieces and shadow
   }
 });
 
-it("uses the 39 pixels below the upright opening and above a taller cheering pose", async () => {
+it("uses the 39 pixels below the portrait opening and above a taller cheering pose", async () => {
   const pocket = BuiltScene.parse(
     JSON.parse(
       await readFile(join(sample, "../pocket-lines/scene/scene.json"), "utf8"),
@@ -1409,7 +1409,7 @@ it("measures a raised arm only if it reaches the controls", async () => {
   }
 });
 
-it("names the pieces covered by the upright row and spin button", async () => {
+it("names the pieces covered by the portrait row and spin button", async () => {
   const original = BuiltScene.parse(
     JSON.parse(
       await readFile(join(sample, "../pocket-lines/scene/scene.json"), "utf8"),
@@ -1539,7 +1539,7 @@ it("names the unexpected output in the Sample Six inventory", async () => {
   }
 });
 
-it("refuses wide readouts and separates the upright controls from each other and piece shadows", async () => {
+it("refuses wide readouts and separates the portrait controls from each other and piece shadows", async () => {
   const pocket = BuiltScene.parse(
     JSON.parse(
       await readFile(join(sample, "../pocket-lines/scene/scene.json"), "utf8"),
@@ -2199,7 +2199,7 @@ it.each([
     426,
   ],
 ] as const)(
-  "places the upright row below %s when it can",
+  "places the portrait row below %s when it can",
   async (_, frame, top) => {
     const original = BuiltScene.parse(
       JSON.parse(
@@ -2232,7 +2232,7 @@ it.each([
   ["lower, where a whole bet fits", 480, 486, "€100.00", "€10.00", 69, 60],
   ["in the only, narrow place", 650, 426, "€10.00", "€100.00", 60, 62],
 ] as const)(
-  "places the upright row between posts %s",
+  "places the portrait row between posts %s",
   async (_, postEnd, top, bet, win, betWidth, winWidth) => {
     const original = BuiltScene.parse(
       JSON.parse(
@@ -2265,7 +2265,7 @@ it.each([
   },
 );
 
-it("keeps the upright row clear of a side piece when the frame leaves no place", async () => {
+it("keeps the portrait row clear of a side piece when the frame leaves no place", async () => {
   const original = BuiltScene.parse(
     JSON.parse(
       await readFile(join(sample, "../pocket-lines/scene/scene.json"), "utf8"),
@@ -2289,7 +2289,7 @@ it("keeps the upright row clear of a side piece when the frame leaves no place",
   expect(warn).not.toHaveBeenCalled();
 });
 
-it("places the upright controls between the posts of a frame picture", async () => {
+it("places the portrait controls between the posts of a frame picture", async () => {
   const root = await mkdtemp(join(tmpdir(), "frame-posts-"));
   try {
     const list = await pictures(root);

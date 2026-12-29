@@ -248,8 +248,8 @@ describe("buildScene", () => {
     const reelRest = reel.rest;
     const seen: boolean[] = [];
     const leave = reel.onLayout(() => seen.push(part.visibleAtRest));
-    const turn = (upright: boolean) => {
-      table.turn(upright);
+    const turn = (portrait: boolean) => {
+      table.turn(portrait);
       table.layoutChanged();
     };
     const picture = (id: string) =>
