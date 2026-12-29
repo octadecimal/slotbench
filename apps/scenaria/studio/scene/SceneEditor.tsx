@@ -180,6 +180,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
         onEscape={escape}
         destination={history && !conflict ? undefined : production?.destination}
         keepChatDuringReview={production?.keepChatDuringReview}
+        lightingStrip={sceneLighting}
         actionError={production?.actionError}
         onUndo={redo => {
           if (!editable) return false;

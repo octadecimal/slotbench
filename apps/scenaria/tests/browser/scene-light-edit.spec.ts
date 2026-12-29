@@ -322,3 +322,109 @@ test('tying and untying a lamp to a piece moves both together via mouse, touch a
     await context.close();
   }
 });
+
+test('ground ring, 1-decimal fields, hanging vs standing carrier drag, and 390px picture strip', async ({ browser }) => {
+  const context = await browser.newContext({ hasTouch: true, viewport: { width: 1440, height: 900 } });
+  try {
+    const page = await context.newPage();
+    await withEditor(page, true, async readScene => {
+      const edit = (action: () => Promise<unknown>) => saveCommand(page, action);
+      const layers = page.locator('.workbench-layers');
+      await edit(() => page.getByLabel('Add light').selectOption('lamp'));
+      const added = await readScene();
+      const lamp = added.hierarchy.elements.find(isLamp)!;
+      // Standalone lamp starts at 45% height with ring on ground.
+      expect(added.layouts.landscape.placements[lamp.id]!.position.y)
+        .toBeCloseTo(added.layouts.landscape.size.height * 0.45 - added.layouts.landscape.safeArea.y, 3);
+      const ring = page.getByRole('button', { name: 'Spot on the ground', exact: true });
+      await expect(ring).toBeVisible();
+      await expect(page.getByText('Drag it nearer or farther', { exact: true })).toBeVisible();
+
+      // Reach and Height show at most 1 decimal and never commit on focus/blur alone.
+      const reachField = page.getByLabel('Reach', { exact: true });
+      const heightField = page.getByLabel('Height above the ground', { exact: true });
+      expect((await reachField.inputValue()).split('.')[1]?.length ?? 0).toBeLessThanOrEqual(1);
+      expect((await heightField.inputValue()).split('.')[1]?.length ?? 0).toBeLessThanOrEqual(1);
+      const exactHeightBefore = lamp.height;
+      await heightField.focus();
+      await heightField.blur();
+      expect((await readScene()).hierarchy.elements.find(isLamp)!.height).toBe(exactHeightBefore);
+
+      // Move the lamp up into the sky (above ground.top = 60), then drag the ring up above ground.top.
+      const lampMark = page.getByRole('button', { name: 'Move lamp', exact: true });
+      await lampMark.focus();
+      for (let i = 0; i < 5; i++) await edit(() => lampMark.press('Shift+ArrowUp'));
+      const ringBox = (await ring.boundingBox())!;
+      await page.mouse.move(ringBox.x + ringBox.width / 2, ringBox.y + ringBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(ringBox.x + ringBox.width / 2, ringBox.y - 200, { steps: 5 });
+      await edit(() => page.mouse.up());
+      await expect(page.getByText('Drag it nearer or farther', { exact: true })).toHaveCount(0);
+      await expect(ring).toHaveClass(/dark/);
+      await expect(page.getByText('The ring is above the ground, so the ground stays dark.')).toBeVisible();
+      // Clamped at 3% of layout height (180 * 0.03 = 5.4).
+      expect((await readScene()).hierarchy.elements.find(isLamp)!.height).toBeCloseTo(180 * 0.03, 3);
+
+      await edit(() => page.getByRole('button', { name: 'Put it on the ground', exact: true }).click());
+      await expect(ring).not.toHaveClass(/dark/);
+      await expect(page.getByText('The ring in the picture shows where it lights the ground. Drag it nearer or farther.')).toBeVisible();
+
+      // Ring keyboard ArrowDown / ArrowUp and undo.
+      const beforeKeyH = (await readScene()).hierarchy.elements.find(isLamp)!.height;
+      await ring.focus();
+      await edit(() => ring.press('Shift+ArrowDown'));
+      expect((await readScene()).hierarchy.elements.find(isLamp)!.height).toBeCloseTo(beforeKeyH + 10, 3);
+      await edit(() => page.getByRole('button', { name: 'Undo', exact: true }).click());
+      expect((await readScene()).hierarchy.elements.find(isLamp)!.height).toBeCloseTo(beforeKeyH, 3);
+
+      // Standing tied piece (Host at y=90 > top=60) drags ring along without changing height.
+      await edit(() => page.getByLabel('Moves with').selectOption('host'));
+      const standingLamp = (await readScene()).hierarchy.elements.find(isLamp)!;
+      const standingBox = (await page.getByRole('button', { name: 'Move lamp', exact: true }).boundingBox())!;
+      await page.mouse.move(standingBox.x + standingBox.width / 2, standingBox.y + standingBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(standingBox.x + standingBox.width / 2, standingBox.y + standingBox.height / 2 - 20, { steps: 4 });
+      await edit(() => page.mouse.up());
+      expect((await readScene()).hierarchy.elements.find(isLamp)!.height).toBeCloseTo(standingLamp.height, 3);
+
+      // Hanging tied piece (Host moved above ground.top=60) keeps floorY lit in one atomic edit + one undo.
+      await layers.getByRole('button', { name: 'Host', exact: true }).click();
+      const yField = page.getByLabel('Y', { exact: true });
+      await yField.fill('40');
+      await edit(() => yField.press('Enter'));
+      const hangingBefore = await readScene();
+      const hangingHeightBefore = hangingBefore.hierarchy.elements.find(isLamp)!.height;
+      const hangingHostYBefore = hangingBefore.layouts.landscape.placements.host!.position.y;
+      await layers.getByRole('button', { name: 'Lamp', exact: true }).click();
+      const hangingBox = (await page.getByRole('button', { name: 'Move lamp', exact: true }).boundingBox())!;
+      await page.mouse.move(hangingBox.x + hangingBox.width / 2, hangingBox.y + hangingBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(hangingBox.x + hangingBox.width / 2, hangingBox.y + hangingBox.height / 2 - 24, { steps: 4 });
+      await edit(() => page.mouse.up());
+      const hangingAfter = await readScene();
+      expect(hangingAfter.layouts.landscape.placements.host!.position.y).toBeLessThan(hangingHostYBefore);
+      expect(hangingAfter.hierarchy.elements.find(isLamp)!.height).toBeGreaterThan(hangingHeightBefore);
+      await edit(() => page.getByRole('button', { name: 'Undo', exact: true }).click());
+      const hangingUndone = await readScene();
+      expect(hangingUndone.layouts.landscape.placements.host!.position.y).toBeCloseTo(hangingHostYBefore, 3);
+      expect(hangingUndone.hierarchy.elements.find(isLamp)!.height).toBeCloseTo(hangingHeightBefore, 3);
+
+      // At 390x844 with Inspector open, the picture strip stays visible and touch-drags the ground ring.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByRole('button', { name: 'Show Inspector' }).click();
+      const stripBoard = (await page.locator('.scene-board').boundingBox())!;
+      expect(stripBoard.height).toBeGreaterThan(100);
+      const mobileRingBox = (await ring.boundingBox())!;
+      expect(mobileRingBox.y + mobileRingBox.height).toBeLessThan(stripBoard.y + stripBoard.height + 20);
+      const touch = await context.newCDPSession(page);
+      const hBeforeTouch = (await readScene()).hierarchy.elements.find(isLamp)!.height;
+      const rx = mobileRingBox.x + mobileRingBox.width / 2, ry = mobileRingBox.y + mobileRingBox.height / 2;
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: rx, y: ry }] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: rx, y: ry + 20 }] });
+      await edit(() => touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }));
+      expect((await readScene()).hierarchy.elements.find(isLamp)!.height).toBeGreaterThan(hBeforeTouch);
+    });
+  } finally {
+    await context.close();
+  }
+});

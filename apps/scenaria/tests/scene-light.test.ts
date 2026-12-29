@@ -497,3 +497,25 @@ void test('measurement motion blends softness steps on multiple pieces at the tu
     assert.ok([...steps.values()].filter(seen => seen.size > 1).length >= 2, 'time ' + time);
   }
 });
+
+void test('pool fades smoothly without jumping across the horizon and preview height matches saved', () => {
+  const scene = syntheticScene();
+  const lamp = scene.hierarchy.elements.find(isLamp)!;
+  const top = scene.layouts.landscape.ground!.top;
+  const draw = prepareSceneDrawing(scene);
+  const lampWorld = draw().nodes.get(lamp.id)!.world;
+  let prevOpacity = 0;
+  for (let floor = top - 2; floor <= top + 2; floor += 0.2) {
+    const h = floor - lampWorld.ty;
+    if (h <= 0) continue;
+    const { sprites } = draw(0, { height: h });
+    const pool = sprites.find(s => s.kind === 'lightEffect' && s.blend === 'screen' && s.transform.a * 64 === lamp.reach * 2);
+    const opacity = pool?.opacity ?? 0;
+    assert.ok(opacity >= prevOpacity - 1e-9, `monotonic at floor=${floor}`);
+    assert.ok(opacity - prevOpacity < 0.05, `no jump at floor=${floor}`);
+    prevOpacity = opacity;
+    const saved = structuredClone(scene);
+    saved.hierarchy.elements.find(isLamp)!.height = h;
+    assert.deepEqual(sprites, drawScene(saved).sprites);
+  }
+});

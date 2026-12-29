@@ -554,6 +554,9 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
     if (edit.carrier?.amount !== undefined && edit.carrier.amount !== previous.carrier?.amount) {
       addBlocked(edit.carrier.id, 'artwork');
     }
+    if (edit.carrier?.position !== undefined && canonical(edit.carrier.position) !== canonical(previous.carrier?.position)) {
+      addBlocked(edit.carrier.id, 'layout');
+    }
   } else if (edit.type === 'SetLightShadows') {
     for (const { id } of edit.pieces) addBlocked(id, 'artwork');
   } else if (edit.type === 'SetSceneGround') {
@@ -1184,11 +1187,19 @@ export function inverseFor(before: BuiltScene, command: Operation) {
 function previousValue(scene: BuiltScene, { target, edit }: Pick<EditCommand, 'target' | 'edit'>): Edit | undefined {
   if (edit.type === 'SetSceneLight') {
     const carrierEl = edit.carrier ? scene.hierarchy.elements.find(e => e.id === edit.carrier!.id) : undefined;
+    const layoutName = edit.carrier?.layout ?? 'landscape';
+    const carrierPlacement = edit.carrier?.position !== undefined
+      ? (layoutName === 'portrait' ? scene.layouts.portrait?.placements[edit.carrier.id] : scene.layouts.landscape.placements[edit.carrier.id])
+      : undefined;
     return {
       ...edit,
       light: readSceneLight(scene, target),
       ...(edit.carrier && carrierEl?.kind === 'prop' && {
-        carrier: { id: carrierEl.id, amount: carrierEl.lit?.amount ?? null },
+        carrier: {
+          id: carrierEl.id,
+          ...(edit.carrier.amount !== undefined && { amount: carrierEl.lit?.amount ?? null }),
+          ...(carrierPlacement && { position: carrierPlacement.position, ...(edit.carrier.layout !== undefined && { layout: edit.carrier.layout }) }),
+        },
       }),
     };
   }

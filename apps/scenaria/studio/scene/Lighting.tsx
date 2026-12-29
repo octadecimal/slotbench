@@ -1,4 +1,4 @@
-import { isLamp, isSun, propContact } from '@slotbench/scene';
+import { drawScene, isLamp, isSun, propContact, transformPoint } from '@slotbench/scene';
 import { SelectField } from '@slotbench/ui/field';
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import type { BuiltScene, Element, Layout, Placement } from '../../../../libs/scenaria/contracts/index.ts';
@@ -8,7 +8,7 @@ import type { Artwork } from './Canvas.tsx';
 import { ColorField, NumberField } from './Inspector.tsx';
 import type { Change } from './revisions.ts';
 
-export type LightingDraft = { direction: number; rise: number } | { ground: NonNullable<Layout['ground']> };
+export type LightingDraft = { direction: number; rise: number } | { ground: NonNullable<Layout['ground']> } | { height: number };
 
 type Controls = {
   scene: BuiltScene; element?: Element | undefined; disabled: boolean; artwork: Artwork;
@@ -46,14 +46,32 @@ export function AddSceneLight({ scene, element, disabled, select, edit }: Contro
   function add(lightKind: 'lamp' | 'sun') {
     const id = crypto.randomUUID();
     const parent = lightKind === 'lamp' && element?.kind === 'prop' ? element : undefined;
-    const { width } = scene.layouts.landscape.size;
+    const { width, height: layoutHeight } = scene.layouts.landscape.size;
+    const top = scene.layouts.landscape.ground?.top ?? layoutHeight / 3;
+    const minSceneHeight = layoutHeight * 0.03;
+    const quarterGroundY = top + (layoutHeight - top) * 0.25;
+    let lampHeight = width / 30;
+    if (lightKind === 'lamp') {
+      if (parent) {
+        const m = drawScene(scene, 0, { lighting: false, layout: 'landscape' }).nodes.get(parent.id)!.world;
+        const parentScale = (Math.hypot(m.a, m.b) + Math.hypot(m.c, m.d)) / 2 || 1;
+        const flameY = transformPoint(m, { x: 0, y: -width / 30 }).y;
+        const targetFloorY = m.ty > top && m.ty > flameY
+          ? Math.max(m.ty, flameY + minSceneHeight)
+          : Math.max(quarterGroundY, flameY + minSceneHeight);
+        lampHeight = (targetFloorY - flameY) / parentScale;
+      } else {
+        const flameY = layoutHeight * 0.45;
+        lampHeight = Math.max(quarterGroundY, flameY + minSceneHeight) - flameY;
+      }
+    }
     const pose = (layout: Layout): Placement => ({
       position: parent ? { x: 0, y: -width / 30 }
-        : { x: layout.size.width / 2 - layout.safeArea.x, y: layout.size.height * 0.65 - layout.safeArea.y },
+        : { x: layout.size.width / 2 - layout.safeArea.x, y: layout.size.height * (lightKind === 'lamp' ? 0.45 : 0.65) - layout.safeArea.y },
       rotation: 0, scaleX: 1, scaleY: 1, opacity: 0.6, visible: true,
     });
     const definition = lightKind === 'lamp'
-      ? { tint: '#ffb254', reach: width / 3, height: width / 30 }
+      ? { tint: '#ffb254', reach: width / 3, height: lampHeight }
       : { sun: { direction: 45, rise: 45 } };
     if (edit({ target: id, edit: { type: 'SetSceneLight', lightKind, light: {
       element: { kind: 'light', id, name: lightKind === 'lamp' ? 'Lamp' : 'Sun', ...definition },
@@ -135,13 +153,34 @@ export function SceneLightingFields({ scene, element, disabled, artwork, edit, p
       </>}
       <NumberField label="Strength" value={saved.landscape.opacity} min={0} max={1}
         commit={opacity => writeLight({ ...saved, landscape: { ...saved.landscape, opacity } })} />
-      {isLamp(element) && <>
-        <NumberField label="Reach" value={element.reach} min={Number.MIN_VALUE}
-          commit={reach => writeLight({ ...saved, element: { ...element, reach } })} />
-        <NumberField label="Height" value={element.height} min={Number.MIN_VALUE}
-          commit={height => writeLight({ ...saved, element: { ...element, height } })} />
-        <ColorField value={element.tint} commit={tint => writeLight({ ...saved, element: { ...element, tint } })} />
-      </>}
+      {isLamp(element) && (() => {
+        const lampWorld = drawScene(scene, 0, { lighting: false, layout: 'landscape' }).nodes.get(id)!.world;
+        const lampScale = (Math.hypot(lampWorld.a, lampWorld.b) + Math.hypot(lampWorld.c, lampWorld.d)) / 2 || 1;
+        const minSceneHeight = scene.layouts.landscape.size.height * 0.03;
+        const minLampHeight = minSceneHeight / lampScale;
+        const effectiveHeight = draft && 'height' in draft ? draft.height : element.height;
+        const floorY = lampWorld.ty + effectiveHeight * lampScale;
+        const reachGround = floorY > ground.top;
+        return <>
+          <NumberField label="Reach" value={element.reach} min={Number.MIN_VALUE} maxDecimals={1}
+            commit={reach => writeLight({ ...saved, element: { ...element, reach } })} />
+          <div>
+            <NumberField label="Height above the ground" value={element.height} min={minLampHeight} maxDecimals={1}
+              commit={height => writeLight({ ...saved, element: { ...element, height } })} />
+            <p className={'la-note' + (reachGround ? '' : ' wg-warn')}>
+              {reachGround
+                ? 'The ring in the picture shows where it lights the ground. Drag it nearer or farther.'
+                : 'The ring is above the ground, so the ground stays dark.'}
+            </p>
+            {!reachGround && <Button size="small" onClick={() => {
+              const quarterGroundY = ground.top + (scene.layouts.landscape.size.height - ground.top) * 0.25;
+              const targetFloorY = Math.max(quarterGroundY, lampWorld.ty + minSceneHeight);
+              writeLight({ ...saved, element: { ...element, height: (targetFloorY - lampWorld.ty) / lampScale } });
+            }}>Put it on the ground</Button>}
+          </div>
+          <ColorField value={element.tint} commit={tint => writeLight({ ...saved, element: { ...element, tint } })} />
+        </>;
+      })()}
       {isSun(element) && <>
         <NumberField label="How high" value={element.sun.rise} min={15} max={80}
           commit={rise => writeLight({ ...saved, element: { ...element, sun: { ...element.sun, rise } } })} />
