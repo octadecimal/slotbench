@@ -1,7 +1,10 @@
-import { Graphics, Mesh, Sprite } from "pixi.js";
+import { Graphics, Mesh, MeshGeometry, Sprite } from "pixi.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { roundedRectPerimeter } from "mechanaria-engine-core/systems/frontend/stage";
-import { BoxLayer } from "./draw-boxes.ts";
+import {
+  roundedRectPerimeter,
+  type Shape,
+} from "mechanaria-engine-core/systems/frontend/stage";
+import { BoxLayer, isSimpleShape } from "./draw-boxes.ts";
 
 describe("BoxLayer", () => {
   afterEach(() => {
@@ -99,111 +102,6 @@ describe("BoxLayer", () => {
 
     layer.container.destroy({ children: true });
     expect(source.destroyed).toBe(true);
-  });
-
-  it("never leaves a mask renderable as its own shape when clipped stamps reorder or change count", () => {
-    const ctx = {
-      save: vi.fn(),
-      restore: vi.fn(),
-      scale: vi.fn(),
-      translate: vi.fn(),
-      beginPath: vi.fn(),
-      roundRect: vi.fn(),
-      moveTo: vi.fn(),
-      lineTo: vi.fn(),
-      closePath: vi.fn(),
-      fill: vi.fn(),
-      stroke: vi.fn(),
-      createLinearGradient: () => ({ addColorStop: vi.fn() }),
-      fillStyle: "",
-      strokeStyle: "",
-      lineWidth: 1,
-      globalAlpha: 1,
-      globalCompositeOperation: "source-over",
-      shadowColor: "",
-      shadowBlur: 0,
-      shadowOffsetX: 0,
-      shadowOffsetY: 0,
-    };
-    vi.stubGlobal("document", {
-      createElement: () => ({
-        width: 0,
-        height: 0,
-        getContext: () => ctx,
-      }),
-    });
-
-    const layer = new BoxLayer(() => {});
-    const plainStamp = (id: string, x: number) => ({
-      shape: "stamp" as const,
-      key: `box-${id}`,
-      bounds: { x: 0, y: 0, width: 90, height: 90 },
-      x,
-      y: 10,
-      shapes: [],
-    });
-    const sheenStamp = (id: string, x: number) => ({
-      shape: "stamp" as const,
-      key: `sheen-${id}`,
-      bounds: { x: 0, y: 0, width: 90, height: 90 },
-      x,
-      y: 10,
-      clip: { x, y: 10, width: 90, height: 90, corner: 8 },
-      shapes: [],
-    });
-
-    const assertNoRenderableMasks = () => {
-      const sprites = layer.container.children.filter(
-        (c): c is Sprite => c instanceof Sprite,
-      );
-      const activeMasks = new Set(
-        sprites.map((s) => s.mask).filter((m): m is Graphics => Boolean(m)),
-      );
-      for (const m of activeMasks) {
-        expect(m.visible).toBe(true);
-        // A mask being used by a sprite must never be included as its own white shape.
-        expect(m.includeInBuild).toBe(false);
-      }
-      // Every non-active Graphics mask child must be hidden (not drawn on its own).
-      const graphicsChildren = layer.container.children.filter(
-        (c): c is Graphics => c instanceof Graphics,
-      );
-      for (const g of graphicsChildren.slice(1)) {
-        if (!activeMasks.has(g) && g !== layer.container.mask) {
-          expect(g.visible && g.includeInBuild).toBe(false);
-        }
-      }
-    };
-
-    // Frame 1: 2 sheens interleaved with unclipped stamps.
-    layer.draw([
-      plainStamp("a", 0),
-      sheenStamp("s1", 100),
-      plainStamp("b", 200),
-      sheenStamp("s2", 300),
-    ]);
-    assertNoRenderableMasks();
-
-    // Frame 2: sheens move to later sprite indices (reordering masks across sprites).
-    layer.draw([
-      plainStamp("a", 0),
-      plainStamp("b", 200),
-      sheenStamp("s1", 100),
-      sheenStamp("s2", 300),
-    ]);
-    assertNoRenderableMasks();
-
-    // Frame 3: 1 sheen only, at index 1.
-    layer.draw([
-      plainStamp("a", 0),
-      sheenStamp("s1", 100),
-      plainStamp("b", 200),
-    ]);
-    assertNoRenderableMasks();
-
-    // Frame 4: 0 sheens.
-    layer.draw([plainStamp("a", 0), plainStamp("b", 200)]);
-    assertNoRenderableMasks();
   });
 
   it("traces running-light and reveal meshes along the rounded rectangle perimeter", () => {
@@ -684,5 +582,462 @@ describe("BoxLayer", () => {
     const source = sprite.texture.source;
     layer.destroy();
     expect(source.destroyed).toBe(true);
+  });
+
+  it("matches a fresh BoxLayer on every visible node across 300 seeded steps of all box kinds, clips, turns, resizes, and empty frames (B1)", () => {
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          save: vi.fn(),
+          restore: vi.fn(),
+          scale: vi.fn(),
+          translate: vi.fn(),
+          beginPath: vi.fn(),
+          roundRect: vi.fn(),
+          ellipse: vi.fn(),
+          moveTo: vi.fn(),
+          lineTo: vi.fn(),
+          quadraticCurveTo: vi.fn(),
+          closePath: vi.fn(),
+          fill: vi.fn(),
+          stroke: vi.fn(),
+          createLinearGradient: () => ({ addColorStop: vi.fn() }),
+          createRadialGradient: () => ({ addColorStop: vi.fn() }),
+          getImageData: (_x: number, _y: number, w: number, h: number) => ({
+            data: new Uint8ClampedArray(w * h * 4),
+          }),
+          fillStyle: "",
+          strokeStyle: "",
+          lineWidth: 1,
+          globalAlpha: 1,
+          globalCompositeOperation: "source-over",
+          shadowColor: "",
+          shadowBlur: 0,
+          shadowOffsetX: 0,
+          shadowOffsetY: 0,
+        }),
+      }),
+    });
+
+    // Deterministic PRNG (Mulberry32)
+    let seed = 0x5a4c0de;
+    const rand = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const pick = <T>(arr: readonly T[]): T =>
+      arr[Math.floor(rand() * arr.length)]!;
+
+    const round = (n: number) => Math.round(n * 1e4) / 1e4;
+
+    const snapshotLayer = (layer: BoxLayer, drawnSimple: readonly Shape[]) => {
+      const visible: unknown[] = [];
+      for (const child of layer.container.children) {
+        if (!child.visible) continue;
+        if (child instanceof Graphics) {
+          visible.push({
+            kind: "graphics",
+            zIndex: child.zIndex,
+            simpleCount: drawnSimple.length,
+            simpleShapes: drawnSimple,
+          });
+        } else if (child instanceof Sprite) {
+          const b = child.bounds;
+          const fr = child.texture.frame;
+          const uvs = child.texture.uvs;
+          visible.push({
+            kind: "sprite",
+            zIndex: child.zIndex,
+            x: round(child.position.x),
+            y: round(child.position.y),
+            sx: round(child.scale.x),
+            sy: round(child.scale.y),
+            bounds: [
+              round(b.minX),
+              round(b.minY),
+              round(b.maxX),
+              round(b.maxY),
+            ],
+            frame: [
+              round(fr.x),
+              round(fr.y),
+              round(fr.width),
+              round(fr.height),
+            ],
+            uvs: [round(uvs.x0), round(uvs.y0), round(uvs.x2), round(uvs.y2)],
+            alpha: round(child.alpha),
+            blendMode: child.blendMode,
+          });
+        } else if (
+          child instanceof Mesh &&
+          child.geometry instanceof MeshGeometry
+        ) {
+          const pos = Array.from(child.geometry.positions, round);
+          const uvs = Array.from(child.geometry.uvs, round);
+          visible.push({
+            kind: "mesh",
+            zIndex: child.zIndex,
+            x: round(child.position.x),
+            y: round(child.position.y),
+            sx: round(child.scale.x),
+            sy: round(child.scale.y),
+            alpha: round(child.alpha),
+            blendMode: child.blendMode,
+            positions: pos,
+            uvs,
+          });
+        }
+      }
+      return visible;
+    };
+
+    const layouts = [
+      {
+        scene: { x: -400, y: -250, width: 1280, height: 720 },
+        opening: { x: 0, y: 0, width: 480, height: 291 },
+        cw: 96,
+        ch: 97,
+      },
+      {
+        scene: { x: -120, y: -260, width: 390, height: 844 },
+        opening: { x: 10, y: 20, width: 320, height: 195 },
+        cw: 64,
+        ch: 65,
+      },
+      {
+        scene: { x: -200, y: -150, width: 640, height: 360 },
+        opening: { x: 0, y: 0, width: 250, height: 150 },
+        cw: 50,
+        ch: 50,
+      },
+    ] as const;
+
+    const allCells: readonly [number, number][] = Array.from(
+      { length: 5 },
+      (_, r) => [0, 1, 2].map((c): [number, number] => [r, c]),
+    ).flat();
+
+    const makeStepShapes = (step: number, forGlow: boolean): Shape[] => {
+      // Explicit deterministic edge-case transitions at early steps:
+      // Step 0-2: corners sheen outside -> inside -> empty (catches A1 pool hole)
+      // Step 3-5: clipped glow at top edge -> center -> wholly outside -> bottom-right edge (catches A2 stale bounds & A1 clipped-sprite hole)
+      const layout = step < 6 ? layouts[0] : pick(layouts);
+      const { cw, ch, opening, scene } = layout;
+      const scale = Math.min(cw / 96, ch / 97);
+      const w0 = cw - 8 * scale;
+      const h0 = ch - 8 * scale;
+      const r0 = Math.min(14 * scale, 0.14 * w0);
+
+      if (forGlow) {
+        if (step === 2 || step === 10 || (step > 6 && rand() < 0.14)) return [];
+        const chosen: readonly [number, number][] =
+          step === 3
+            ? [[0, 0]]
+            : step === 4
+              ? [[2, 1]]
+              : step === 5
+                ? [
+                    [-2, -2],
+                    [4, 2],
+                  ]
+                : allCells.filter(() => rand() < 0.35);
+        const s = 1 + 0.07 * rand();
+        const R = 0.66 * Math.max(w0, h0);
+        const pad = 2;
+        return chosen.map(([reel, row]) => ({
+          shape: "stamp" as const,
+          key: `glow:${w0.toFixed(2)}x${h0.toFixed(2)}:#ffe9b0`,
+          bounds: {
+            x: -R - pad,
+            y: -R - pad,
+            width: 2 * (R + pad),
+            height: 2 * (R + pad),
+          },
+          x: opening.x + reel * cw + cw / 2,
+          y: opening.y + row * ch + ch / 2,
+          scaleX: s,
+          scaleY: s,
+          opacity: 0.1 + 0.3 * rand(),
+          blend: "add" as const,
+          clip: opening,
+          shapes: [],
+        }));
+      }
+
+      if (step === 2 || step === 10 || (step > 6 && rand() < 0.14)) return [];
+
+      const kind: "gilded" | "corners" | "plain" =
+        step < 2 ? "corners" : pick(["gilded", "corners", "plain"] as const);
+      const count = step < 2 ? 3 : Math.floor(rand() * 16);
+      const chosen =
+        step < 2
+          ? ([
+              [0, 0],
+              [2, 1],
+              [4, 2],
+            ] as const)
+          : allCells.slice(0, count);
+      const shapes: Shape[] = [];
+
+      // Dark sheet with rect or polygon opening
+      const firstCell = chosen[0];
+      if (firstCell && rand() < 0.7) {
+        const usePoly = rand() < 0.5;
+        shapes.push({
+          shape: "rectangle",
+          ...scene,
+          fill: "#000000",
+          opacity: 0.22 + 0.24 * rand(),
+          openings: usePoly
+            ? [
+                {
+                  shape: "polygon",
+                  points: [
+                    { x: opening.x + firstCell[0] * cw, y: opening.y },
+                    { x: opening.x + (firstCell[0] + 1) * cw, y: opening.y },
+                    {
+                      x: opening.x + (firstCell[0] + 1) * cw,
+                      y: opening.y + ch,
+                    },
+                    { x: opening.x + firstCell[0] * cw, y: opening.y + ch },
+                  ],
+                },
+              ]
+            : chosen.map(([reel, row]) => ({
+                shape: "rectangle" as const,
+                x: opening.x + reel * cw,
+                y: opening.y + row * ch,
+                width: cw,
+                height: ch,
+                corner: 4 * scale,
+              })),
+        });
+      }
+
+      const phase =
+        step === 0
+          ? "hold-sheen-outside"
+          : step === 1
+            ? "hold-sheen-inside"
+            : pick(["arrival", "hold", "leaving"] as const);
+      const s =
+        phase === "arrival"
+          ? 1 + 0.07 * rand()
+          : phase === "leaving"
+            ? 1 + 0.05 * rand()
+            : 1;
+      const al = 0.2 + 0.8 * rand();
+      const pad = Math.ceil(11 * scale);
+
+      for (const [reel, row] of chosen) {
+        const cx = opening.x + reel * cw + cw / 2;
+        const cy = opening.y + row * ch + ch / 2;
+        if (kind === "plain") {
+          const lw = Math.min(cw, ch) * 0.05;
+          shapes.push({
+            shape: "rectangle",
+            x: opening.x + reel * cw + lw,
+            y: opening.y + row * ch + lw,
+            width: cw - 2 * lw,
+            height: ch - 2 * lw,
+            corner: 2 * lw,
+            line: "#ffd34d",
+            lineWidth: lw,
+            opacity: al,
+          });
+          continue;
+        }
+        if (kind === "gilded") {
+          const prog = phase === "arrival" ? rand() : 1;
+          shapes.push({
+            shape: "stamp",
+            key: `gilded:${w0.toFixed(2)}x${h0.toFixed(2)}:#ffe9b0`,
+            bounds: {
+              x: -w0 / 2 - pad,
+              y: -h0 / 2 - pad,
+              width: w0 + 2 * pad,
+              height: h0 + 2 * pad,
+            },
+            x: cx,
+            y: cy,
+            scaleX: s,
+            scaleY: s,
+            opacity: al,
+            shapes: [],
+            ...(prog < 1
+              ? {
+                  reveal: {
+                    width: w0,
+                    height: h0,
+                    corner: r0,
+                    inset: 12 * scale,
+                    progress: prog,
+                  },
+                }
+              : {}),
+          });
+          if (prog >= 1) {
+            const bw = w0 * s;
+            const bh = h0 * s;
+            const br = r0 * s;
+            const per = roundedRectPerimeter(bw, bh, br);
+            shapes.push({
+              shape: "rectangle",
+              x: cx - bw / 2,
+              y: cy - bh / 2,
+              width: bw,
+              height: bh,
+              corner: br,
+              line: "#ffffff",
+              lineWidth: 3.2 * scale * s,
+              lineCap: "round",
+              dash: [0.13 * per, 0.87 * per],
+              dashOffset: -per * rand(),
+              opacity: 0.95 * al,
+              blend: "add",
+              shadow: {
+                color: "#ffe9b0",
+                opacity: al,
+                blur: 12 * scale * s,
+              },
+            });
+          }
+          continue;
+        }
+        // corners
+        const fullArm = Math.max(r0 + scale, 0.27 * Math.min(w0, h0));
+        const arm =
+          phase === "arrival"
+            ? Math.max(r0 + scale, fullArm * (0.2 + 0.7 * rand()))
+            : fullArm;
+        const cornerExtent = Math.ceil(pad + fullArm + 9.5 * scale);
+        for (const region of [
+          {
+            tag: "tl" as const,
+            ox: -w0 / 2,
+            oy: -h0 / 2,
+            bounds: {
+              x: -w0 / 2 - pad,
+              y: -h0 / 2 - pad,
+              width: cornerExtent,
+              height: cornerExtent,
+            },
+          },
+          {
+            tag: "br" as const,
+            ox: w0 / 2,
+            oy: h0 / 2,
+            bounds: {
+              x: w0 / 2 + pad - cornerExtent,
+              y: h0 / 2 + pad - cornerExtent,
+              width: cornerExtent,
+              height: cornerExtent,
+            },
+          },
+        ]) {
+          shapes.push({
+            shape: "stamp",
+            key: `corners-${region.tag}:${w0.toFixed(2)}x${h0.toFixed(2)}:#ffe9b0`,
+            bounds: region.bounds,
+            x: cx,
+            y: cy,
+            scaleX: s,
+            scaleY: s,
+            opacity: al,
+            shapes: [],
+            ...(arm < fullArm
+              ? {
+                  reveal: {
+                    kind: "corner" as const,
+                    corner: region.tag,
+                    originX: region.ox,
+                    originY: region.oy,
+                    radius: r0,
+                    arm,
+                    fullArm,
+                  },
+                }
+              : {}),
+          });
+        }
+        if (arm >= fullArm) {
+          const bw = w0 * s;
+          const bh = h0 * s;
+          const bx = cx - bw / 2;
+          const by = cy - bh / 2;
+          // At step 0, reel 0 sheen is outside while reel 2 sheen is inside (triggers A1 pool hole!).
+          const travel =
+            phase === "hold-sheen-outside"
+              ? reel === 0
+                ? -0.6
+                : 0.5
+              : phase === "hold-sheen-inside"
+                ? 0.45
+                : -0.6 + 2.2 * rand();
+          const sx0 = bx + travel * bw - 0.25 * bw;
+          const sx1 = bx + travel * bw + 0.25 * bw;
+          shapes.push({
+            shape: "rectangle",
+            x: bx + scale,
+            y: by + scale,
+            width: Math.max(0, bw - 2 * scale),
+            height: Math.max(0, bh - 2 * scale),
+            corner: Math.max(0, r0 * s - scale),
+            fill: {
+              kind: "linear",
+              x0: sx0,
+              y0: by,
+              x1: sx1,
+              y1: by + 0.28 * bh,
+              stops: [
+                { offset: 0, color: "#ffffff", opacity: 0 },
+                { offset: 0.5, color: "#ffffff", opacity: 0.34 * al },
+                { offset: 1, color: "#ffffff", opacity: 0 },
+              ],
+            },
+            opacity: 1,
+            blend: "add",
+          });
+        }
+      }
+      return shapes;
+    };
+
+    for (const forGlow of [false, true]) {
+      let usedSimple: Shape[] = [];
+      const usedLayer = new BoxLayer((_g, s) => usedSimple.push(s));
+      try {
+        for (let step = 0; step < 150; step++) {
+          const shapes = makeStepShapes(step, forGlow);
+          const prevSimpleLen = usedSimple.length;
+          usedSimple = [];
+          usedLayer.draw(shapes);
+          // Reconstruct current simple shapes rendered on #sheet (if unchanged, simple shapes match current simple subset)
+          const expectedSimple = shapes.filter(isSimpleShape);
+          const usedSheetShapes =
+            usedSimple.length > 0 || prevSimpleLen === 0
+              ? usedSimple
+              : expectedSimple;
+
+          const freshSimple: Shape[] = [];
+          const freshLayer = new BoxLayer((_g, s) => freshSimple.push(s));
+          try {
+            freshLayer.draw(shapes);
+            expect(
+              snapshotLayer(usedLayer, usedSheetShapes),
+              `${forGlow ? "glow" : "boxes"} step ${step}`,
+            ).toEqual(snapshotLayer(freshLayer, freshSimple));
+          } finally {
+            freshLayer.destroy();
+          }
+        }
+      } finally {
+        usedLayer.destroy();
+      }
+    }
   });
 });

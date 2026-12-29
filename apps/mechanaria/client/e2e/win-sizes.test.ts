@@ -894,10 +894,16 @@ test.describe("wins in three sizes", () => {
     // Advance to just before big win ends (2700 ms): box and sheet are still full.
     await page.clock.runFor(2656);
     const beforeLeave = await grabRaw(page);
-    // Measure across all gold outline pixels so an orbiting running light passing a
-    // single pixel during leaving does not create a false single-pixel step.
-    const goldPts: { x: number; y: number; restR: number }[] = [];
-    let fullGoldExcess = 0;
+    // Measure each winning box on its own (grouped per reel column across reelsRect)
+    // so an orbiting running light passing one pixel does not cause a false step, while
+    // any single box vanishing abruptly (e.g. at 352 ms) still fails.
+    const colWidth = reelsRect.width / 5;
+    const boxes = Array.from({ length: 5 }, () => ({
+      pts: [] as { x: number; y: number; restR: number }[],
+      fullExcess: 0,
+      prevFrac: 1,
+      sawMid: false,
+    }));
     const maxY = Math.min(
       beforeLeave.info.height,
       reelsRect.y + reelsRect.height,
@@ -910,14 +916,22 @@ test.describe("wins in three sizes", () => {
       for (let x = reelsRect.x; x < maxX; x++) {
         const [r, g, b] = pixelAt(beforeLeave, x, y);
         const restR = pixelAt(restRaw, x, y)[0];
-        if (r > 200 && g > 175 && r - b > 35 && r - restR > 80) {
-          goldPts.push({ x, y, restR });
-          fullGoldExcess += r - restR;
+        if (r > 175 && g > 150 && r - b > 30 && r - restR > 60) {
+          const col = Math.min(4, Math.floor((x - reelsRect.x) / colWidth));
+          const box = boxes[col]!;
+          box.pts.push({ x, y, restR });
+          box.fullExcess += r - restR;
         }
       }
     }
-    expect(goldPts.length, "gold box pixels found").toBeGreaterThan(20);
-    expect(fullGoldExcess / goldPts.length).toBeGreaterThan(80);
+    const activeBoxes = boxes.filter((b) => b.pts.length >= 20);
+    expect(activeBoxes.length, "all five winning boxes found").toBe(5);
+    for (const [idx, box] of activeBoxes.entries()) {
+      expect(
+        box.fullExcess / box.pts.length,
+        `box ${idx} gold excess`,
+      ).toBeGreaterThan(60);
+    }
 
     // Advance until round completes (up enabled) and leaving begins.
     for (let i = 0; i < 8 && !(await up.isEnabled()); i++) {
@@ -925,43 +939,46 @@ test.describe("wins in three sizes", () => {
     }
     await expect(up).toBeEnabled();
 
-    // Check every 16 ms across the whole 700 ms leaving curve, reading both box
-    // and background from one picture per step so no single-frame flash can hide.
-    let prevFrac = 1;
+    // Check every 16 ms across the whole 700 ms leaving curve, reading every box
+    // and background from one picture per step so no single-frame flash or dropped box can hide.
     let prevBg = pixelAt(beforeLeave, bgPoint.x, bgPoint.y);
-    let sawMidBox = false;
     for (let t = 0; t <= 720; t += 16) {
       const frame = await grabRaw(page);
-      let curExcess = 0;
-      for (const pt of goldPts) {
-        curExcess += pixelAt(frame, pt.x, pt.y)[0] - pt.restR;
+      for (const [idx, box] of activeBoxes.entries()) {
+        let curExcess = 0;
+        for (const pt of box.pts) {
+          curExcess += pixelAt(frame, pt.x, pt.y)[0] - pt.restR;
+        }
+        const curFrac = curExcess / box.fullExcess;
+        const drop = box.prevFrac - curFrac;
+        expect(
+          drop,
+          `box ${idx} leaving rose at ${t} ms (${box.prevFrac.toFixed(2)} -> ${curFrac.toFixed(2)})`,
+        ).toBeGreaterThanOrEqual(-0.03);
+        expect(
+          Math.abs(drop),
+          `box ${idx} leaving jump at ${t} ms (${box.prevFrac.toFixed(2)} -> ${curFrac.toFixed(2)})`,
+        ).toBeLessThanOrEqual(0.14);
+        if (curFrac > 0.15 && curFrac < 0.7) box.sawMid = true;
+        box.prevFrac = curFrac;
       }
-      const curFrac = curExcess / fullGoldExcess;
       const curBg = pixelAt(frame, bgPoint.x, bgPoint.y);
-      const drop = prevFrac - curFrac;
-      expect(
-        drop,
-        `box leaving rose at ${t} ms (${prevFrac.toFixed(2)} -> ${curFrac.toFixed(2)})`,
-      ).toBeGreaterThanOrEqual(-0.03);
-      expect(
-        Math.abs(drop),
-        `box leaving jump at ${t} ms (${prevFrac.toFixed(2)} -> ${curFrac.toFixed(2)})`,
-      ).toBeLessThanOrEqual(0.14);
       const bgJump = Math.max(
         Math.abs(curBg[0] - prevBg[0]),
         Math.abs(curBg[1] - prevBg[1]),
         Math.abs(curBg[2] - prevBg[2]),
       );
       expect(bgJump, `sheet leaving jump at ${t} ms`).toBeLessThanOrEqual(8);
-      if (curFrac > 0.15 && curFrac < 0.7) sawMidBox = true;
-      prevFrac = curFrac;
       prevBg = curBg;
       if (t < 720) await page.clock.runFor(16);
     }
-    expect(sawMidBox, "box eased smoothly while leaving").toBe(true);
-    expect(Math.abs(prevFrac), "box fully gone after 700 ms").toBeLessThan(
-      0.05,
-    );
+    for (const [idx, box] of activeBoxes.entries()) {
+      expect(box.sawMid, `box ${idx} eased smoothly while leaving`).toBe(true);
+      expect(
+        Math.abs(box.prevFrac),
+        `box ${idx} fully gone after 700 ms`,
+      ).toBeLessThan(0.05);
+    }
     expect(
       Math.abs(prevBg[2] - restBg[2]),
       "sheet fully gone after 700 ms",

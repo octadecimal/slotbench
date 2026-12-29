@@ -300,7 +300,7 @@ export type Shape = {
   readonly dash?: readonly number[];
   readonly dashOffset?: number;
   readonly shadow?: ShapeShadow;
-  readonly clip?: Box & { readonly corner?: number };
+  readonly clip?: Box;
 } & (
   | ({
       readonly shape: "rectangle";

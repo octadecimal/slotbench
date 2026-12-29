@@ -1,6 +1,5 @@
 import {
   roundedRectPerimeter,
-  type Box,
   type ColorStop,
   type Paint,
   type Shape,
@@ -23,8 +22,6 @@ const ringSegments = 96;
 const maxSheenVerts = 24;
 const cornerArcSteps = 4;
 
-type ClipBox = Box & { readonly corner?: number };
-
 interface RingSamples {
   readonly innerX: Float32Array;
   readonly innerY: Float32Array;
@@ -34,20 +31,44 @@ interface RingSamples {
   readonly outerY: Float32Array;
 }
 
-function stampScaleFor(stamp: Extract<Shape, { shape: "stamp" }>): number {
-  return stamp.key.startsWith("glow:") ? glowStampScale : stampScale;
+class Pool<T> {
+  readonly items: T[] = [];
+  used = 0;
+
+  reset(): void {
+    this.used = 0;
+  }
+
+  /** Claims the next slot only once the caller is certain an item will be drawn. */
+  take(create: () => T): { readonly item: T; readonly created: boolean } {
+    const existing = this.items[this.used];
+    if (existing !== undefined) {
+      this.used++;
+      return { item: existing, created: false };
+    }
+    const item = create();
+    this.items.push(item);
+    this.used++;
+    return { item, created: true };
+  }
+
+  hideUnused(hide: (item: T) => void): void {
+    for (let i = this.used; i < this.items.length; i++) {
+      hide(this.items[i]!);
+    }
+  }
+
+  clear(dispose?: (item: T) => void): void {
+    if (dispose) {
+      for (const item of this.items) dispose(item);
+    }
+    this.items.length = 0;
+    this.used = 0;
+  }
 }
 
-function sameClip(a: ClipBox | undefined, b: ClipBox | undefined): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  return (
-    a.x === b.x &&
-    a.y === b.y &&
-    a.width === b.width &&
-    a.height === b.height &&
-    (a.corner ?? 0) === (b.corner ?? 0)
-  );
+function stampScaleFor(stamp: Extract<Shape, { shape: "stamp" }>): number {
+  return stamp.key.startsWith("glow:") ? glowStampScale : stampScale;
 }
 
 export function isSimpleShape(shape: Shape): boolean {
@@ -74,25 +95,23 @@ export function isSimpleShape(shape: Shape): boolean {
 export class BoxLayer {
   readonly container = new Container();
   readonly #sheet = new Graphics();
-  #clipMask: Graphics | undefined;
-  #lastClip: ClipBox | undefined;
   readonly #stamps = new Map<
     string,
     { readonly texture: Texture; readonly sizeToken: string }
   >();
-  readonly #sprites: Sprite[] = [];
-  readonly #revealMeshes: Mesh[] = [];
-  readonly #cornerRevealMeshes: Mesh[] = [];
-  readonly #clippedSprites: {
+  readonly #sprites = new Pool<Sprite>();
+  readonly #revealMeshes = new Pool<Mesh>();
+  readonly #cornerRevealMeshes = new Pool<Mesh>();
+  readonly #clippedSprites = new Pool<{
     readonly sprite: Sprite;
     texture: Texture;
     source: Texture["source"];
-  }[] = [];
+  }>();
   readonly #revealRings = new Map<string, RingSamples>();
-  readonly #lightMeshes: Mesh[] = [];
+  readonly #lightMeshes = new Pool<Mesh>();
   readonly #lightStripBases = new Map<string, RingSamples>();
   readonly #lightTextures = new Map<string, Texture>();
-  readonly #sheenMeshes: Mesh[] = [];
+  readonly #sheenMeshes = new Pool<Mesh>();
   readonly #sheenTextures = new Map<string, Texture>();
   readonly #drawSimple: (graphics: Graphics, shape: Shape) => void;
   #lastSimple: readonly Shape[] = [];
@@ -108,62 +127,14 @@ export class BoxLayer {
 
   draw(shapes: readonly Shape[]): void {
     if (this.#destroyed) return;
-    let spriteIndex = 0;
-    let revealIndex = 0;
-    let cornerRevealIndex = 0;
-    let clippedStampIndex = 0;
-    let lightIndex = 0;
-    let sheenIndex = 0;
+    this.#sprites.reset();
+    this.#revealMeshes.reset();
+    this.#cornerRevealMeshes.reset();
+    this.#clippedSprites.reset();
+    this.#lightMeshes.reset();
+    this.#sheenMeshes.reset();
     let zOrderDirty = false;
     const prevStampCount = this.#stamps.size;
-
-    const firstClip = shapes[0]?.shape === "stamp" ? shapes[0].clip : undefined;
-    // Axis-aligned rectangular clips (corner === 0) are cropped per-quad via UV after scaling
-    // with zero stencil masks; only rounded shared clips need a container mask.
-    const sharedClip =
-      firstClip !== undefined &&
-      (firstClip.corner ?? 0) > 0 &&
-      shapes.every((s) => s.shape === "stamp" && sameClip(s.clip, firstClip));
-    const nextClip: ClipBox | undefined = sharedClip
-      ? {
-          x: firstClip.x,
-          y: firstClip.y,
-          width: firstClip.width,
-          height: firstClip.height,
-          ...(firstClip.corner !== undefined
-            ? { corner: firstClip.corner }
-            : {}),
-        }
-      : undefined;
-    if (!sameClip(nextClip, this.#lastClip)) {
-      this.#lastClip = nextClip;
-      if (!nextClip) {
-        this.container.mask = null;
-        if (this.#clipMask) {
-          this.#clipMask.clear();
-          this.#clipMask.visible = false;
-        }
-      } else {
-        if (!this.#clipMask) {
-          this.#clipMask = new Graphics();
-          this.#clipMask.zIndex = 0;
-          this.container.addChild(this.#clipMask);
-          zOrderDirty = true;
-        }
-        this.#clipMask
-          .clear()
-          .roundRect(
-            nextClip.x,
-            nextClip.y,
-            nextClip.width,
-            nextClip.height,
-            nextClip.corner ?? 0,
-          )
-          .fill("#ffffff");
-        this.#clipMask.visible = true;
-        this.container.mask = this.#clipMask;
-      }
-    }
 
     const usedStampSizes = new Set<string>();
     const simpleShapes: Shape[] = [];
@@ -177,25 +148,27 @@ export class BoxLayer {
         usedStampSizes.add(shape.key.split(":")[1] ?? shape.key);
         if (shape.reveal) {
           if (shape.reveal.kind === "corner") {
-            if (this.#drawCornerRevealMesh(cornerRevealIndex++, shape)) {
+            if (this.#drawCornerRevealMesh(shape)) {
               zOrderDirty = true;
             }
             continue;
           }
           if (shape.reveal.progress < 1) {
-            if (this.#drawRevealMesh(revealIndex++, shape)) {
+            if (this.#drawRevealMesh(shape)) {
               zOrderDirty = true;
             }
             continue;
           }
         }
-        if (shape.clip && (shape.clip.corner ?? 0) <= 0) {
-          if (this.#drawClippedStampSprite(clippedStampIndex++, shape)) {
+        if (shape.clip) {
+          if (this.#drawClippedStampSprite(shape)) {
             zOrderDirty = true;
           }
           continue;
         }
-        const sprite = this.#acquireSprite(spriteIndex++);
+        const { item: sprite, created } = this.#sprites.take(
+          () => new Sprite(),
+        );
         const texture = this.#getStampTexture(shape);
         const res = stampScaleFor(shape);
         const sx = shape.scaleX ?? 1;
@@ -219,7 +192,7 @@ export class BoxLayer {
           zOrderDirty = true;
         }
         sprite.visible = true;
-        if (sprite.parent !== this.container) {
+        if (created || sprite.parent !== this.container) {
           this.container.addChild(sprite);
           zOrderDirty = true;
         }
@@ -232,7 +205,7 @@ export class BoxLayer {
         shape.shadow &&
         typeof shape.line === "string"
       ) {
-        if (this.#drawLightMesh(lightIndex++, shape)) {
+        if (this.#drawLightMesh(shape)) {
           zOrderDirty = true;
         }
         continue;
@@ -243,7 +216,7 @@ export class BoxLayer {
         typeof shape.fill === "object" &&
         shape.fill.kind === "linear"
       ) {
-        if (this.#drawSheenMesh(sheenIndex++, shape)) {
+        if (this.#drawSheenMesh(shape)) {
           zOrderDirty = true;
         }
       }
@@ -258,24 +231,24 @@ export class BoxLayer {
       for (const s of simpleShapes) this.#drawSimple(this.#sheet, s);
     }
 
-    for (let i = spriteIndex; i < this.#sprites.length; i++) {
-      this.#sprites[i]!.visible = false;
-    }
-    for (let i = revealIndex; i < this.#revealMeshes.length; i++) {
-      this.#revealMeshes[i]!.visible = false;
-    }
-    for (let i = cornerRevealIndex; i < this.#cornerRevealMeshes.length; i++) {
-      this.#cornerRevealMeshes[i]!.visible = false;
-    }
-    for (let i = clippedStampIndex; i < this.#clippedSprites.length; i++) {
-      this.#clippedSprites[i]!.sprite.visible = false;
-    }
-    for (let i = lightIndex; i < this.#lightMeshes.length; i++) {
-      this.#lightMeshes[i]!.visible = false;
-    }
-    for (let i = sheenIndex; i < this.#sheenMeshes.length; i++) {
-      this.#sheenMeshes[i]!.visible = false;
-    }
+    this.#sprites.hideUnused((s) => {
+      s.visible = false;
+    });
+    this.#revealMeshes.hideUnused((m) => {
+      m.visible = false;
+    });
+    this.#cornerRevealMeshes.hideUnused((m) => {
+      m.visible = false;
+    });
+    this.#clippedSprites.hideUnused((e) => {
+      e.sprite.visible = false;
+    });
+    this.#lightMeshes.hideUnused((m) => {
+      m.visible = false;
+    });
+    this.#sheenMeshes.hideUnused((m) => {
+      m.visible = false;
+    });
 
     if (zOrderDirty) {
       this.container.sortChildren();
@@ -294,29 +267,13 @@ export class BoxLayer {
   destroy(): void {
     if (this.#destroyed) return;
     this.#destroyed = true;
-    this.container.mask = null;
-    this.#lastClip = undefined;
     this.#lastSimple = [];
-    for (const mesh of this.#revealMeshes) {
-      mesh.geometry.destroy(true);
-    }
-    this.#revealMeshes.length = 0;
-    for (const mesh of this.#cornerRevealMeshes) {
-      mesh.geometry.destroy(true);
-    }
-    this.#cornerRevealMeshes.length = 0;
-    for (const entry of this.#clippedSprites) {
-      entry.texture.destroy(false);
-    }
-    this.#clippedSprites.length = 0;
-    for (const mesh of this.#lightMeshes) {
-      mesh.geometry.destroy(true);
-    }
-    this.#lightMeshes.length = 0;
-    for (const mesh of this.#sheenMeshes) {
-      mesh.geometry.destroy(true);
-    }
-    this.#sheenMeshes.length = 0;
+    this.#revealMeshes.clear((m) => m.geometry.destroy(true));
+    this.#cornerRevealMeshes.clear((m) => m.geometry.destroy(true));
+    this.#clippedSprites.clear((e) => e.texture.destroy(false));
+    this.#lightMeshes.clear((m) => m.geometry.destroy(true));
+    this.#sheenMeshes.clear((m) => m.geometry.destroy(true));
+    this.#sprites.clear();
     for (const entry of this.#stamps.values()) {
       entry.texture.destroy(true);
     }
@@ -331,25 +288,14 @@ export class BoxLayer {
     this.#sheenTextures.clear();
     this.#lightStripBases.clear();
     this.#revealRings.clear();
-    this.#sprites.length = 0;
-    this.#clipMask = undefined;
     if (!this.container.destroyed) {
       this.container.destroy({ children: true });
     }
   }
 
-  #acquireSprite(index: number): Sprite {
-    let sprite = this.#sprites[index];
-    if (!sprite) {
-      sprite = new Sprite();
-      this.#sprites.push(sprite);
-    }
-    return sprite;
-  }
-
   #getStampTexture(stamp: Extract<Shape, { shape: "stamp" }>): Texture {
     const res = stampScaleFor(stamp);
-    const cacheKey = `${stamp.key}:${stamp.bounds.x.toFixed(2)},${stamp.bounds.y.toFixed(2)},${stamp.bounds.width.toFixed(2)},${stamp.bounds.height.toFixed(2)}:${res}`;
+    const cacheKey = `${stamp.key}:${stamp.bounds.x},${stamp.bounds.y},${stamp.bounds.width},${stamp.bounds.height}:${res}`;
     const existing = this.#stamps.get(cacheKey);
     if (existing) return existing.texture;
 
@@ -403,19 +349,14 @@ export class BoxLayer {
     return texture;
   }
 
-  #drawRevealMesh(
-    index: number,
-    stamp: Extract<Shape, { shape: "stamp" }>,
-  ): boolean {
+  #drawRevealMesh(stamp: Extract<Shape, { shape: "stamp" }>): boolean {
     const rev = stamp.reveal;
     if (!rev || rev.kind === "corner" || rev.progress <= 0.001) {
-      const existing = this.#revealMeshes[index];
-      if (existing) existing.visible = false;
       return false;
     }
     const texture = this.#getStampTexture(stamp);
     const outset = Math.max(0, -stamp.bounds.x - rev.width / 2);
-    const ringKey = `${rev.width.toFixed(2)}:${rev.height.toFixed(2)}:${rev.corner.toFixed(2)}:${rev.inset.toFixed(2)}:${outset.toFixed(2)}`;
+    const ringKey = `${rev.width}:${rev.height}:${rev.corner}:${rev.inset}:${outset}`;
     let ring = this.#revealRings.get(ringKey);
     if (!ring) {
       if (this.#revealRings.size >= 8) this.#revealRings.clear();
@@ -430,8 +371,7 @@ export class BoxLayer {
     }
 
     let added = false;
-    let mesh = this.#revealMeshes[index];
-    if (!mesh) {
+    const { item: mesh, created } = this.#revealMeshes.take(() => {
       const indices = new Uint32Array(ringSegments * 12);
       for (let i = 0; i < ringSegments; i++) {
         const v0 = i * 3;
@@ -457,10 +397,12 @@ export class BoxLayer {
         uvs: new Float32Array((ringSegments + 1) * 6),
         indices,
       });
-      mesh = new Mesh({ geometry: geo, texture });
-      mesh.blendMode = "normal";
-      mesh.zIndex = 1;
-      this.#revealMeshes[index] = mesh;
+      const createdMesh = new Mesh({ geometry: geo, texture });
+      createdMesh.blendMode = "normal";
+      createdMesh.zIndex = 1;
+      return createdMesh;
+    });
+    if (created) {
       this.container.addChild(mesh);
       added = true;
     } else if (mesh.texture !== texture) {
@@ -545,20 +487,14 @@ export class BoxLayer {
     return added;
   }
 
-  #drawCornerRevealMesh(
-    index: number,
-    stamp: Extract<Shape, { shape: "stamp" }>,
-  ): boolean {
+  #drawCornerRevealMesh(stamp: Extract<Shape, { shape: "stamp" }>): boolean {
     const rev = stamp.reveal;
     if (!rev || rev.kind !== "corner") {
-      const existing = this.#cornerRevealMeshes[index];
-      if (existing) existing.visible = false;
       return false;
     }
     const texture = this.#getStampTexture(stamp);
     let added = false;
-    let mesh = this.#cornerRevealMeshes[index];
-    if (!mesh) {
+    const { item: mesh, created } = this.#cornerRevealMeshes.take(() => {
       // 5 quads (hub, horizontal body, horizontal cap, vertical body, vertical cap) = 20 verts, 10 tris
       const indices = new Uint32Array(30);
       for (let q = 0; q < 5; q++) {
@@ -576,10 +512,12 @@ export class BoxLayer {
         uvs: new Float32Array(40),
         indices,
       });
-      mesh = new Mesh({ geometry: geo, texture });
-      mesh.blendMode = "normal";
-      mesh.zIndex = 1;
-      this.#cornerRevealMeshes[index] = mesh;
+      const createdMesh = new Mesh({ geometry: geo, texture });
+      createdMesh.blendMode = "normal";
+      createdMesh.zIndex = 1;
+      return createdMesh;
+    });
+    if (created) {
       this.container.addChild(mesh);
       added = true;
     } else if (mesh.texture !== texture) {
@@ -773,10 +711,7 @@ export class BoxLayer {
     return added;
   }
 
-  #drawClippedStampSprite(
-    index: number,
-    stamp: Extract<Shape, { shape: "stamp" }>,
-  ): boolean {
+  #drawClippedStampSprite(stamp: Extract<Shape, { shape: "stamp" }>): boolean {
     const clip = stamp.clip;
     if (!clip) return false;
     const sx = stamp.scaleX ?? 1;
@@ -790,8 +725,6 @@ export class BoxLayer {
     const cx1 = Math.min(x0 + w, clip.x + clip.width);
     const cy1 = Math.min(y0 + h, clip.y + clip.height);
     if (cx1 <= cx0 || cy1 <= cy0 || w <= 0 || h <= 0) {
-      const existing = this.#clippedSprites[index];
-      if (existing) existing.sprite.visible = false;
       return false;
     }
 
@@ -809,23 +742,25 @@ export class BoxLayer {
     const isAdd = stamp.blend === "add" || stamp.key.startsWith("glow:");
     const wantedZ = isAdd ? 2 : 1;
     let added = false;
-    let entry = this.#clippedSprites[index];
-    if (!entry) {
+    const { item: entry, created } = this.#clippedSprites.take(() => {
       const texture = new Texture({
         source: baseTexture.source,
         frame: new Rectangle(fx, fy, fw, fh),
+        dynamic: true,
       });
       const sprite = new Sprite(texture);
       sprite.zIndex = wantedZ;
-      entry = { sprite, texture, source: baseTexture.source };
-      this.#clippedSprites[index] = entry;
-      this.container.addChild(sprite);
+      return { sprite, texture, source: baseTexture.source };
+    });
+    if (created) {
+      this.container.addChild(entry.sprite);
       added = true;
     } else if (entry.source !== baseTexture.source) {
       const oldTex = entry.texture;
       const texture = new Texture({
         source: baseTexture.source,
         frame: new Rectangle(fx, fy, fw, fh),
+        dynamic: true,
       });
       entry.sprite.texture = texture;
       entry.texture = texture;
@@ -840,7 +775,7 @@ export class BoxLayer {
         Math.abs(fr.height - fh) > 1e-4
       ) {
         fr.set(fx, fy, fw, fh);
-        entry.texture.updateUvs();
+        entry.texture.update();
       }
     }
 
@@ -865,10 +800,7 @@ export class BoxLayer {
     return added;
   }
 
-  #drawLightMesh(
-    index: number,
-    shape: Extract<Shape, { shape: "rectangle" }>,
-  ): boolean {
+  #drawLightMesh(shape: Extract<Shape, { shape: "rectangle" }>): boolean {
     const w = shape.width;
     const h = shape.height;
     const r = Math.min(shape.corner ?? 0, w / 2, h / 2);
@@ -880,8 +812,6 @@ export class BoxLayer {
       !shape.shadow ||
       typeof shape.line !== "string"
     ) {
-      const existing = this.#lightMeshes[index];
-      if (existing) existing.visible = false;
       return false;
     }
     const coreW = shape.lineWidth ?? 1;
@@ -891,7 +821,7 @@ export class BoxLayer {
     const totalLen = Math.min(per, onLen + 2 * endPad);
     const totalRatio = totalLen / per;
     const padBefore = (totalLen - onLen) * 0.5;
-    const stripKey = `${w.toFixed(2)}:${h.toFixed(2)}:${r.toFixed(2)}:${halfStrip.toFixed(2)}`;
+    const stripKey = `${w}:${h}:${r}:${halfStrip}`;
     let base = this.#lightStripBases.get(stripKey);
     if (!base) {
       if (this.#lightStripBases.size >= 8) this.#lightStripBases.clear();
@@ -927,9 +857,7 @@ export class BoxLayer {
     );
     const sampleCount = span + 1;
     const wantedPosLen = sampleCount * 6;
-    let added = false;
-    let mesh = this.#lightMeshes[index];
-    if (!mesh || mesh.geometry.positions.length !== wantedPosLen) {
+    const makeLightGeo = () => {
       const indices = new Uint32Array(span * 12);
       for (let i = 0; i < span; i++) {
         const v0 = i * 3;
@@ -950,24 +878,27 @@ export class BoxLayer {
         indices[t + 10] = v1 + 1;
         indices[t + 11] = v0 + 1;
       }
-      const geo = new MeshGeometry({
+      return new MeshGeometry({
         positions: new Float32Array(wantedPosLen),
         uvs: new Float32Array(wantedPosLen),
         indices,
       });
-      if (mesh) {
-        const oldGeo = mesh.geometry;
-        mesh.geometry = geo;
-        oldGeo.destroy(true);
-        if (mesh.texture !== texture) mesh.texture = texture;
-      } else {
-        mesh = new Mesh({ geometry: geo, texture });
-        mesh.blendMode = "normal";
-        mesh.zIndex = 2;
-        this.#lightMeshes[index] = mesh;
-        this.container.addChild(mesh);
-        added = true;
-      }
+    };
+    let added = false;
+    const { item: mesh, created } = this.#lightMeshes.take(() => {
+      const createdMesh = new Mesh({ geometry: makeLightGeo(), texture });
+      createdMesh.blendMode = "normal";
+      createdMesh.zIndex = 2;
+      return createdMesh;
+    });
+    if (created) {
+      this.container.addChild(mesh);
+      added = true;
+    } else if (mesh.geometry.positions.length !== wantedPosLen) {
+      const oldGeo = mesh.geometry;
+      mesh.geometry = makeLightGeo();
+      oldGeo.destroy(true);
+      if (mesh.texture !== texture) mesh.texture = texture;
     } else if (mesh.texture !== texture) {
       mesh.texture = texture;
     }
@@ -1006,10 +937,7 @@ export class BoxLayer {
     return added;
   }
 
-  #drawSheenMesh(
-    index: number,
-    shape: Extract<Shape, { shape: "rectangle" }>,
-  ): boolean {
+  #drawSheenMesh(shape: Extract<Shape, { shape: "rectangle" }>): boolean {
     const fill = shape.fill;
     if (typeof fill !== "object" || fill.kind !== "linear") return false;
     const peakAlpha = fill.stops.reduce(
@@ -1017,8 +945,6 @@ export class BoxLayer {
       0,
     );
     if (peakAlpha <= 0) {
-      const existing = this.#sheenMeshes[index];
-      if (existing) existing.visible = false;
       return false;
     }
 
@@ -1041,15 +967,11 @@ export class BoxLayer {
       (u0 <= 0 && u1 <= 0 && u2 <= 0 && u3 <= 0) ||
       (u0 >= 1 && u1 >= 1 && u2 >= 1 && u3 >= 1)
     ) {
-      const existing = this.#sheenMeshes[index];
-      if (existing) existing.visible = false;
       return false;
     }
 
     const poly = clipBandPoly(buildRoundedRectPoly(x, y, w, h, r, uAt));
     if (poly.length < 3) {
-      const existing = this.#sheenMeshes[index];
-      if (existing) existing.visible = false;
       return false;
     }
 
@@ -1070,8 +992,7 @@ export class BoxLayer {
     }
 
     let added = false;
-    let mesh = this.#sheenMeshes[index];
-    if (!mesh) {
+    const { item: mesh, created } = this.#sheenMeshes.take(() => {
       const indices = new Uint32Array((maxSheenVerts - 2) * 3);
       for (let i = 0; i < maxSheenVerts - 2; i++) {
         indices[i * 3] = 0;
@@ -1083,10 +1004,12 @@ export class BoxLayer {
         uvs: new Float32Array(maxSheenVerts * 2),
         indices,
       });
-      mesh = new Mesh({ geometry: geo, texture });
-      mesh.blendMode = "normal";
-      mesh.zIndex = 2;
-      this.#sheenMeshes[index] = mesh;
+      const createdMesh = new Mesh({ geometry: geo, texture });
+      createdMesh.blendMode = "normal";
+      createdMesh.zIndex = 2;
+      return createdMesh;
+    });
+    if (created) {
       this.container.addChild(mesh);
       added = true;
     } else if (mesh.texture !== texture) {

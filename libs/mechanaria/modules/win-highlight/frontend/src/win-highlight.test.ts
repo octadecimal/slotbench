@@ -1524,4 +1524,193 @@ describe("gilded and corners boxes", () => {
       expect(s.reveal).toBeUndefined();
     }
   });
+
+  it("shifts win movement origins by pause duration across a turn, outside event, and two pauses (A3)", () => {
+    const clock = createStandInClock();
+    const stage = createStandInStage(clock.system, {
+      table: {
+        size: { x: -400, y: -250, width: 800, height: 500 },
+        elements: {
+          outlines: { x: 0, y: 0, width: 500, height: 300 },
+          reels: { x: 0, y: 0, width: 500, height: 300 },
+        },
+        portrait: {
+          size: { x: -300, y: -400, width: 600, height: 800 },
+          elements: {
+            outlines: { x: 0, y: 0, width: 500, height: 300 },
+            reels: { x: 0, y: 0, width: 500, height: 300 },
+          },
+        },
+        reels: {
+          element: "reels",
+          opening: { x: 0, y: 0, width: 500, height: 300 },
+          columns: 5,
+          rows: 3,
+        },
+      },
+    });
+    const audio = createStandInAudio(clock.system, {
+      chime: { kind: "effect", loops: false, volume: 1 },
+    });
+    const model = createModel(engineFields);
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    const walkListeners = new Set<() => void>();
+    const stageWithWalk = {
+      ...stage.system,
+      onWalk(listener: () => void) {
+        walkListeners.add(listener);
+        return () => {
+          walkListeners.delete(listener);
+        };
+      },
+    };
+    const emitWalk = () => {
+      for (const listener of [...walkListeners]) listener();
+    };
+    const systems: Record<string, unknown> = {
+      clock: clock.system,
+      audio: audio.system,
+      stage: stageWithWalk,
+    };
+    const running = winHighlight.create({
+      settings: {
+        time: 600,
+        maxTime: 1200,
+        mediumLimit: 3,
+        bigLimit: 8,
+        strength: 1,
+        kind: "gilded",
+        color: "#ffe9b0",
+      },
+      references: {
+        cells,
+        glow: { scene: "table", element: "reels" },
+        sound: chime,
+      },
+      model: model.reader,
+      word: (k) => k,
+      system: ({ descriptor: { name } }) => systems[name] as never,
+    });
+
+    const cellsEl = stage.system.element(cells);
+    const glowEl = stage.system.element({ scene: "table", element: "reels" });
+    const currentLightOffset = () => {
+      const [first] = stage.attached(cellsEl);
+      const list = first && "shapes" in first ? first.shapes : [];
+      const light = list.find(
+        (s) => s.shape === "rectangle" && s.blend === "add" && s.dash,
+      );
+      return light?.dashOffset;
+    };
+    const currentGlowOpacity = () => {
+      const [first] = stage.attached(glowEl);
+      const list = first && "shapes" in first ? first.shapes : [];
+      return list[0]?.opacity;
+    };
+
+    // Pause 1: replay + snap at t = 1000.
+    clock.advance(1000);
+    running.replay!.apply("mark", { positions: [[0, 0]] });
+    running.replay!.apply("hold", {});
+    running.snap();
+
+    const paused1Offset = currentLightOffset();
+    const paused1Glow = currentGlowOpacity();
+    expect(paused1Offset).toBeDefined();
+    expect(paused1Glow).toBeDefined();
+
+    // Pause 624 ms (half a lap) with a layout turn and an outside-round model write in between.
+    clock.advance(300);
+    stage.turn(true);
+    expect(currentLightOffset()).toBeCloseTo(paused1Offset!, 5);
+    expect(currentGlowOpacity()).toBeCloseTo(paused1Glow!, 5);
+    clock.advance(124);
+    model.write("shown.bet", "200");
+    expect(currentLightOffset()).toBeCloseTo(paused1Offset!, 5);
+    clock.advance(200);
+
+    // Resume walk: first frame after pause must equal the last frame in pause (no half-lap jump).
+    emitWalk();
+    expect(currentLightOffset()).toBeCloseTo(paused1Offset!, 5);
+    expect(currentGlowOpacity()).toBeCloseTo(paused1Glow!, 5);
+
+    // Let the win run live for 256 ms (16 frames) and confirm movement advances.
+    clock.advance(256);
+    const liveOffset = currentLightOffset()!;
+    const liveGlow = currentGlowOpacity()!;
+    expect(Math.abs(liveOffset - paused1Offset!)).toBeGreaterThan(20);
+
+    // Pause 2 in the same win (remember + restore + snap), wait 400 ms with another turn, resume.
+    const restore = running.replay!.remember();
+    restore();
+    running.snap();
+    const paused2Offset = currentLightOffset()!;
+    const paused2Glow = currentGlowOpacity()!;
+    expect(paused2Offset).toBeCloseTo(liveOffset, 5);
+    expect(paused2Glow).toBeCloseTo(liveGlow, 5);
+
+    clock.advance(200);
+    stage.turn(false);
+    expect(currentLightOffset()).toBeCloseTo(paused2Offset, 5);
+    clock.advance(200);
+
+    emitWalk();
+    expect(currentLightOffset()).toBeCloseTo(paused2Offset, 5);
+    expect(currentGlowOpacity()).toBeCloseTo(paused2Glow, 5);
+
+    // Confirm movement continues smoothly after pause 2.
+    clock.advance(112);
+    expect(Math.abs(currentLightOffset()! - paused2Offset)).toBeGreaterThan(10);
+
+    // Also verify finite box arrival (startedAt) and sheet fade (sheetStart) shift seamlessly across a pause.
+    void running.call("clear");
+    clock.advance(100);
+    const markDone = running.call("mark", {
+      positions: [
+        [0, 0],
+        [1, 0],
+      ],
+    });
+    clock.advance(160);
+    const midRestore = running.replay!.remember();
+    const midShapes = () => {
+      const [first] = stage.attached(cellsEl);
+      return first && "shapes" in first ? first.shapes : [];
+    };
+    const beforeSheet = midShapes().find(
+      (s) => s.shape === "rectangle" && s.fill === "#000000",
+    )?.opacity;
+    const beforeReveal = midShapes().find(
+      (s): s is Extract<Shape, { shape: "stamp" }> =>
+        s.shape === "stamp" && s.reveal !== undefined,
+    )?.reveal;
+    expect(beforeSheet).toBeGreaterThan(0);
+    expect(beforeSheet).toBeLessThan(0.46);
+    expect(beforeReveal).toBeDefined();
+
+    midRestore();
+    running.snap();
+    const pausedSheet = midShapes().find(
+      (s) => s.shape === "rectangle" && s.fill === "#000000",
+    )?.opacity;
+    const pausedReveal = midShapes().find(
+      (s): s is Extract<Shape, { shape: "stamp" }> =>
+        s.shape === "stamp" && s.reveal !== undefined,
+    )?.reveal;
+    expect(pausedSheet).toBeCloseTo(beforeSheet!, 5);
+    expect(pausedReveal).toEqual(beforeReveal);
+
+    clock.advance(500);
+    emitWalk();
+    const resumedSheet = midShapes().find(
+      (s) => s.shape === "rectangle" && s.fill === "#000000",
+    )?.opacity;
+    const resumedReveal = midShapes().find(
+      (s): s is Extract<Shape, { shape: "stamp" }> =>
+        s.shape === "stamp" && s.reveal !== undefined,
+    )?.reveal;
+    expect(resumedSheet).toBeCloseTo(pausedSheet!, 5);
+    expect(resumedReveal).toEqual(pausedReveal);
+    void markDone;
+  });
 });

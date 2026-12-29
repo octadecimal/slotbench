@@ -94,6 +94,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const strength = () => (stageSystem.reducedMotion ? 0 : configuredStrength);
   let sheetStart: number | undefined;
   let winStart: number | undefined;
+  let pausedAt: number | undefined;
   let sheetTarget = 0;
   type SheetOpening = {
     readonly previous: readonly Position[];
@@ -466,6 +467,26 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     });
   };
 
+  const shiftPause = (now: number) => {
+    if (pausedAt === undefined) return;
+    const delta = now - pausedAt;
+    pausedAt = undefined;
+    if (delta === 0) return;
+    if (winStart !== undefined) winStart += delta;
+    if (sheetStart !== undefined) sheetStart += delta;
+    if (sheetOpening) {
+      sheetOpening = { ...sheetOpening, start: sheetOpening.start + delta };
+    }
+    kept = kept.map((entry) =>
+      Number.isFinite(entry.startedAt)
+        ? { ...entry, startedAt: entry.startedAt + delta }
+        : entry,
+    );
+    for (const fade of cellFades.values()) {
+      if (fade.duration > 0) fade.start += delta;
+    }
+  };
+
   const showHeld = (immediate = false, animate = !immediate) => {
     stopHoldTimer();
     leaveLayout?.();
@@ -474,15 +495,19 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     const now = timer.now();
     if (!held || !kept.length) {
       if (kept.length === 0) {
+        pausedAt = undefined;
         drawing?.draw([]);
         glowDrawing?.draw([]);
         return;
       }
+      if (animate) shiftPause(now);
+      const freezeAt = animate ? now : (pausedAt ?? now);
+      if (!animate) pausedAt = freezeAt;
       if (immediate) snapCellTargets(dimOpacity);
       else setCellTargets([], 0, dimOpacity, now);
-      const drawAt = animate ? now : (winStart ?? now);
+      const drawAt = animate ? now : freezeAt;
       const drawNow = () => {
-        const at = animate ? timer.now() : (winStart ?? timer.now());
+        const at = animate ? timer.now() : freezeAt;
         drawFrom(kept, currentSheetOpacity(at), at);
       };
       drawNow();
@@ -516,10 +541,13 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       leaveLayout = cells?.onLayout(drawNow);
       return;
     }
+    if (animate) shiftPause(now);
+    const freezeAt = animate ? now : (pausedAt ?? now);
+    if (!animate) pausedAt = freezeAt;
     if (immediate) snapCellTargets(1);
     else setCellTargets([], 0, 1, now);
     const drawNow = () => {
-      const at = animate ? timer.now() : (winStart ?? timer.now());
+      const at = animate ? timer.now() : freezeAt;
       drawFrom(kept, currentSheetOpacity(at), at);
     };
     drawNow();
@@ -597,6 +625,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     leaveLayout?.();
     leaveLayout = undefined;
     const start = timer.now();
+    shiftPause(start);
     const leavingCells = [...kept];
     const leavingWinStart = winStart ?? start;
     const leavingSizeFactor = sizeFactorForRound();
@@ -663,6 +692,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     leaveLayout?.();
     leaveLayout = undefined;
     replayed = false;
+    pausedAt = undefined;
     kept = [];
     held = false;
     sheetTarget = 0;
@@ -701,6 +731,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
             }
           }
           const now = timer.now();
+          shiftPause(now);
           if (sheetStart === undefined) {
             sheetStart = now;
             winStart = now;
@@ -741,6 +772,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
             return;
           }
           held = true;
+          shiftPause(timer.now());
           showHeld(false, true);
         },
         clear({ soft } = {}) {
@@ -765,12 +797,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         if (replayed) {
           replayed = false;
           showHeld(true, false);
-          if (
-            kept.length > 0 &&
-            effectiveKind() !== "plain" &&
-            strength() > 0 &&
-            stageSystem.onWalk
-          ) {
+          if (kept.length > 0 && stageSystem.onWalk) {
             wakeHold = stageSystem.onWalk(() => {
               wakeHold?.();
               wakeHold = undefined;
@@ -786,23 +813,31 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     })),
     replay: {
       remember() {
-        const previousKept = [...kept];
+        const previousKept = kept.map((entry) => ({ ...entry }));
         const previousHeld = held;
         const previousSheet = sheetTarget;
+        const previousSheetStart = sheetStart;
         const previousWinStart = winStart;
+        const previousCellFades = new Map(
+          [...cellFades].map(([k, v]) => [k, { ...v }] as const),
+        );
         return () => {
           stopLeaving();
           stopSheetTimer();
           stopHoldTimer();
           marking?.stop();
           replayed = true;
-          kept = [...previousKept];
+          pausedAt = undefined;
+          kept = previousKept.map((entry) => ({ ...entry }));
           held = previousHeld;
           sheetTarget = previousSheet;
-          sheetStart = undefined;
+          sheetStart = previousSheetStart;
           winStart = previousWinStart;
           sheetOpening = undefined;
           cellFades.clear();
+          for (const [k, v] of previousCellFades) {
+            cellFades.set(k, { ...v });
+          }
           showHeld(true, false);
         };
       },
@@ -810,6 +845,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         replayed = true;
         sheetOpening = undefined;
         if (trigger === "clear" || isZeroMultiple()) {
+          pausedAt = undefined;
           kept = [];
           held = false;
           sheetTarget = 0;

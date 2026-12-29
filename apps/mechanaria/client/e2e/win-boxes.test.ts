@@ -1169,3 +1169,98 @@ test("corners 15-cell win and reducedMotion have no single-frame white flash acr
     await dev.close();
   }
 });
+
+for (const kind of ["corners", "gilded"] as const) {
+  test(`${kind} skips cleanly at ten moments across arrival, hold, count, and leaving before a losing spin (B2)`, async ({
+    page,
+  }) => {
+    const folder = await copyGame(temp, "sample-six");
+    await setBoxKind(folder, kind, 1);
+    const bytes = await readFile(join(folder, "math/sample-six.tar"));
+    const verified = verifyArchive(bytes);
+    if (!verified.ok) throw new Error("Bad archive");
+    const rounds = verified.archive.rounds.map((raw) =>
+      mustPass("round", checkRecordedRound(raw)),
+    );
+    const r265 = rounds[265];
+    const loss = rounds.find((r) => BigInt(r.total) === 0n);
+    if (!r265 || !loss) throw new Error("Missing round 265 or loss round");
+    await mkdir(join(folder, "math/rounds"), { recursive: true });
+    await writeFile(
+      join(folder, "math/rounds/r265.json"),
+      JSON.stringify(r265),
+    );
+    await writeFile(
+      join(folder, "math/rounds/loss.json"),
+      JSON.stringify(loss),
+    );
+
+    // Delays from spin start: mid-spin (320, 100, 600), arrival (1200, 1450),
+    // hold/count (1800, 2400, 3100), and leaving (3850, 4150). Put 320 first on the fresh layer.
+    const skipDelays = [
+      320, 100, 600, 1200, 1450, 1800, 2400, 3100, 3850, 4150,
+    ];
+    const roundList = ["loss", ...skipDelays.map(() => "r265,loss")].join(",");
+
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(`console: ${msg.text()}`);
+    });
+
+    await page.setViewportSize({ width: 640, height: 360 });
+    const dev = await openGame(page, folder, roundList);
+    const raise = page.getByRole("button", {
+      name: "Raise the bet",
+      exact: true,
+    });
+    const checkClip = { x: 16, y: 50, width: 480, height: 195 };
+    try {
+      await holdTime(page);
+      // Baseline: a clean losing spin with reels standing at rest.
+      await startRound(page);
+      await page.clock.runFor(1300);
+      await expect(raise).toBeEnabled();
+      const cleanLoss = await page.screenshot({ clip: checkClip });
+
+      for (const delay of skipDelays) {
+        // Start winning round 265, advance `delay` ms from spin start, then skip.
+        await startRound(page);
+        await page.clock.runFor(delay);
+        if (!(await raise.isEnabled())) {
+          await page.keyboard.press("Space");
+          await page.clock.runFor(Math.max(100, 1050 - delay));
+        }
+        await expect(
+          raise,
+          `${kind} controls free after skip at ${delay}ms`,
+        ).toBeEnabled();
+        expect(errors, `${kind} errors after skip at ${delay}ms`).toEqual([]);
+
+        // Immediately start the losing spin and verify reels settle cleanly with zero gold, light, or dark sheet.
+        await startRound(page);
+        await page.clock.runFor(1300);
+        await expect(
+          raise,
+          `${kind} losing spin ended after skip at ${delay}ms`,
+        ).toBeEnabled();
+        expect(
+          errors,
+          `${kind} errors during losing spin after skip at ${delay}ms`,
+        ).toEqual([]);
+
+        for (let t = 0; t <= 120; t += 120) {
+          const shot = await page.screenshot({ clip: checkClip });
+          const diff = await compare(page, shot, cleanLoss, zeroRect);
+          expect(
+            diff.different,
+            `${kind} losing spin matches clean loss with 0 gold/light/sheet (skip ${delay}ms, t+${t}ms)`,
+          ).toBe(0);
+          if (t < 120) await page.clock.runFor(120);
+        }
+      }
+    } finally {
+      await dev.close();
+    }
+  });
+}
