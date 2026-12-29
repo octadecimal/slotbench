@@ -37,3 +37,35 @@ export function rehearse(
     },
   };
 }
+
+/** Cycles through the check's recorded rounds in order, resetting on each new run. */
+export function rehearseCheck({
+  math,
+  rounds,
+}: Awaited<ReturnType<typeof openServerGame>>) {
+  const firstSpin = rounds.has("loss")
+    ? "loss"
+    : [...rounds.keys()][0];
+  const bigWin = ["big-win", "win", "line-win"].find((name) =>
+    rounds.has(name),
+  );
+  const special = rounds.has("feature") ? "feature" : undefined;
+  const order = [firstSpin, bigWin, special, firstSpin].filter(
+    (name): name is string => name !== undefined,
+  );
+  const picks = order.map((name) => recordedRound(rounds, name));
+  let cursor = 0;
+  return {
+    math: {
+      ...math,
+      pick() {
+        const round = picks[cursor % picks.length]!;
+        cursor++;
+        return round;
+      },
+    },
+    reset() {
+      cursor = 0;
+    },
+  };
+}

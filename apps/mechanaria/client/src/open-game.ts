@@ -51,10 +51,22 @@ export async function openGame(
   const { game } = files;
   page.title = game.title;
   page.querySelector("canvas")?.setAttribute("aria-label", game.title);
+  const search = page.defaultView?.location.search ?? "";
+  const wantsFps = /[?&]fps\b/.test(search);
+  const wantsCheck = /[?&]check\b/.test(search);
+  const drawListeners = new Set<(now: number) => void>();
   const systems = await startSystems(page, files, {
     bank: game.sounds,
     onStage: game.stage,
     plays: game.scenes,
+    ...(wantsFps || wantsCheck
+      ? {
+          onDraw: () => {
+            const now = performance.now();
+            for (const listener of drawListeners) listener(now);
+          },
+        }
+      : {}),
   });
   const { stage, assets, audio, clock, input } = systems;
   const network = createNetwork({
@@ -99,13 +111,52 @@ export async function openGame(
       return game.text[spoken || page.documentElement.lang]?.[key] ?? key;
     },
   });
+  if (wantsCheck) {
+    try {
+      sessionStorage.clear();
+    } catch {
+      // Ignore unavailable storage.
+    }
+  }
   network.start(engine);
+  let stopFps: (() => void) | undefined;
+  let stopCheck: (() => void) | undefined;
+  if (wantsFps) {
+    void import("./fps-overlay.ts").then(({ startFpsOverlay }) => {
+      stopFps = startFpsOverlay({
+        page,
+        model,
+        stage,
+        onDraw: (fn) => {
+          drawListeners.add(fn);
+          return () => drawListeners.delete(fn);
+        },
+      });
+    });
+  }
+  if (wantsCheck) {
+    void import("./check-overlay.ts").then(({ startCheckOverlay }) => {
+      stopCheck = startCheckOverlay({
+        page,
+        game,
+        model,
+        stage,
+        onDraw: (fn) => {
+          drawListeners.add(fn);
+          return () => drawListeners.delete(fn);
+        },
+      });
+    });
+  }
   return {
     model,
     stage: stage.running,
     corners: (ref: Parameters<typeof stage.corners>[0]) => stage.corners(ref),
     /** Closes the game. Another one needs a new canvas. */
     stop() {
+      stopFps?.();
+      stopCheck?.();
+      drawListeners.clear();
       engine.stop();
       network.stop();
       input.stop();

@@ -52,6 +52,8 @@ export interface ServerOptions {
   readonly log?: (line: string) => void;
   /** Holds a round after a step, so that a person can stop the server there. */
   readonly pauseAfter?: PausableStep;
+  /** Called when a client starts a fresh session (for local `--check` previews). */
+  readonly onNewSession?: () => void;
   /** For tests: a wallet that fails, and systems that a test controls. */
   readonly wallet?: ModuleLibrary;
   readonly clock?: RunningSystem<Clock>;
@@ -200,6 +202,9 @@ export async function startServer(
       }),
       async answer(asked, gone) {
         if (broken || stopping) return unavailable;
+        if (asked.for === "session" && asked.message.sessionId === undefined) {
+          options.onNewSession?.();
+        }
         // A spin goes on by itself, because its money may have moved.
         const limit =
           asked.for === "session" ? limitOf(time.system, gone) : undefined;
