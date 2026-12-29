@@ -160,13 +160,23 @@ export function useSymbolsFlow({
   const [picks, setPicks] = useState<Map<string, SetSymbolCandidate>>(new Map());
   const [customAssignments, setCustomAssignments] = useState<Map<string, Map<string, StepTryPiece>>>(new Map());
   const [checkSetNumber, setCheckSetNumber] = useState<number>(1);
-  const [appliedSummary, setAppliedSummary] = useState<string | null>(null);
+  const [appliedState, setAppliedState] = useState<{ beforeRevisionId: string; appliedRevisionId?: string; summary: string } | null>(null);
+  const [artworkTick, setArtworkTick] = useState(0);
   const [spin, setSpin] = useState(false);
   const proposedOnce = useRef(false);
   const hydratedStepRef = useRef<string | undefined>(undefined);
   const lookSeqRef = useRef(0);
   const suggestSeqRef = useRef(0);
   const checkSeqRef = useRef(0);
+  const agentBusyCountRef = useRef(0);
+  const beginAgentBusy = useCallback(() => {
+    agentBusyCountRef.current += 1;
+    setAgentBusy(true);
+  }, []);
+  const endAgentBusy = useCallback(() => {
+    agentBusyCountRef.current = Math.max(0, agentBusyCountRef.current - 1);
+    if (agentBusyCountRef.current === 0) setAgentBusy(false);
+  }, []);
   const checkedNamesKeyRef = useRef('');
   const draftSymbolsRef = useRef(draftSymbols);
   draftSymbolsRef.current = draftSymbols;
@@ -355,22 +365,41 @@ export function useSymbolsFlow({
   // Preload finished/shadow RGBA images for ready sets so Canvas and previews render immediately.
   useEffect(() => {
     if (!wholeGame || sets.length === 0) return;
+    let active = true;
+    const loads: Promise<void>[] = [];
     for (const set of sets) {
       if (set.status !== 'ready') continue;
       for (const piece of set.pieces) {
-        void document.image(piece.finishedId, piece.dimensions).catch(err => {
-          if (!signal.aborted) {
-            setActionError(err instanceof Error ? err.message : 'Could not load symbol picture.');
-          }
-        });
-        void document.image(piece.shadowId, piece.dimensions).catch(err => {
-          if (!signal.aborted) {
-            setActionError(err instanceof Error ? err.message : 'Could not load symbol shadow.');
-          }
-        });
+        loads.push(
+          document.image(piece.finishedId, piece.dimensions).catch(err => {
+            if (!signal.aborted) {
+              setActionError(err instanceof Error ? err.message : 'Could not load symbol picture.');
+            }
+          }),
+          document.image(piece.shadowId, piece.dimensions).catch(err => {
+            if (!signal.aborted) {
+              setActionError(err instanceof Error ? err.message : 'Could not load symbol shadow.');
+            }
+          }),
+        );
       }
     }
+    if (loads.length > 0) {
+      void Promise.all(loads).then(() => {
+        if (active && !signal.aborted) setArtworkTick(t => t + 1);
+      });
+    }
+    return () => { active = false; };
   }, [wholeGame, sets, document, signal]);
+
+  useEffect(() => {
+    if (!appliedState) return;
+    if (appliedState.appliedRevisionId === undefined && scene.revisionId !== appliedState.beforeRevisionId) {
+      setAppliedState({ ...appliedState, appliedRevisionId: scene.revisionId });
+    } else if (appliedState.appliedRevisionId !== undefined && scene.revisionId !== appliedState.appliedRevisionId) {
+      setAppliedState(null);
+    }
+  }, [appliedState, scene.revisionId]);
 
   const orderedSymbolIds = useMemo(() => {
     if (latestPlan) return latestPlan.conceptSymbols ?? latestPlan.symbols.slice(0, 6).map(s => s.id);
@@ -434,7 +463,7 @@ export function useSymbolsFlow({
     if (proposedOnce.current || !agentSource || !conceptPrompt) return;
     proposedOnce.current = true;
     const seq = ++lookSeqRef.current;
-    setAgentBusy(true);
+    beginAgentBusy();
     try {
       const reply = await postSymbolPlan(projectId, csrf, {
         mode: 'look',
@@ -464,9 +493,9 @@ export function useSymbolsFlow({
           : 'Could not propose the look automatically. Fill in each field below.');
       }
     } finally {
-      if (lookSeqRef.current === seq) setAgentBusy(false);
+      endAgentBusy();
     }
-  }, [agentSource, conceptPrompt, conceptId, projectId, csrf, signal]);
+  }, [agentSource, conceptPrompt, conceptId, projectId, csrf, signal, beginAgentBusy, endAgentBusy]);
 
   useEffect(() => {
     if (mode === 'names' && agentSource && !proposedOnce.current) {
@@ -488,7 +517,7 @@ export function useSymbolsFlow({
   const suggestSix = useCallback(async () => {
     if (!agentSource) return;
     const seq = ++suggestSeqRef.current;
-    setAgentBusy(true);
+    beginAgentBusy();
     setFormError('');
     try {
       const reply = await postSymbolPlan(projectId, csrf, {
@@ -523,9 +552,9 @@ export function useSymbolsFlow({
         setFormError(err instanceof Error ? err.message : 'Could not suggest six symbols right now. You can type them yourself.');
       }
     } finally {
-      if (suggestSeqRef.current === seq) setAgentBusy(false);
+      endAgentBusy();
     }
-  }, [agentSource, projectId, csrf, conceptPrompt, draftSymbols, signal]);
+  }, [agentSource, projectId, csrf, conceptPrompt, conceptId, signal, beginAgentBusy, endAgentBusy]);
 
   const checkNamesWithAgent = useCallback(async (): Promise<DraftSymbol[]> => {
     const currentDraft = draftSymbolsRef.current;
@@ -535,7 +564,7 @@ export function useSymbolsFlow({
     if (checkedNamesKeyRef.current === namesKey) return currentDraft;
     const seq = ++checkSeqRef.current;
     const sentNames = new Map(currentDraft.map(s => [s.id, s.name.trim()]));
-    setAgentBusy(true);
+    beginAgentBusy();
     try {
       const reply = await postSymbolPlan(projectId, csrf, {
         mode: 'check',
@@ -576,9 +605,9 @@ export function useSymbolsFlow({
       // Rule check is advisory and never blocks painting.
       return draftSymbolsRef.current;
     } finally {
-      if (checkSeqRef.current === seq) setAgentBusy(false);
+      endAgentBusy();
     }
-  }, [agentSource, projectId, csrf, conceptPrompt, conceptId, signal]);
+  }, [agentSource, projectId, csrf, conceptPrompt, conceptId, signal, beginAgentBusy, endAgentBusy]);
 
   const submitPaint = useCallback(async (onlySymbolId?: string) => {
     setFormError('');
@@ -778,7 +807,7 @@ export function useSymbolsFlow({
   }, [activeSet, hasTodayEdits, picks, savedScenePicks, candidatesForSet, isSingleRetryActive, pendingSingleRetry, picksBaseSet]);
 
   const applyPicksToScene = useCallback(async () => {
-    if (!latestStep) return;
+    if (!latestStep || hasActiveJob) return;
     if (activeSet === 0 && !hasTodayEdits) return;
     const effective = displayedPicks;
     if (effective.size === 0) return;
@@ -810,7 +839,10 @@ export function useSymbolsFlow({
         setCounts.set(label, (setCounts.get(label) ?? 0) + 1);
       }
       const primaryLabel = [...setCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'New symbols';
-      setAppliedSummary(`${primaryLabel} applied (${effective.size} of ${orderedSymbolIds.length} symbols). Nothing else in the picture changed.`);
+      setAppliedState({
+        beforeRevisionId: scene.revisionId,
+        summary: `${primaryLabel} applied (${effective.size} of ${orderedSymbolIds.length} symbols). Nothing else in the picture changed.`,
+      });
       persistPendingRetry(null);
       setPicks(new Map());
       setPicksBaseSet(null);
@@ -819,7 +851,7 @@ export function useSymbolsFlow({
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Could not apply symbols. The scene may have changed.');
     }
-  }, [latestStep, activeSet, hasTodayEdits, displayedPicks, scene, orderedSymbolIds, document, controller, sets, persistPendingRetry, onApplied]);
+  }, [latestStep, hasActiveJob, activeSet, hasTodayEdits, displayedPicks, scene, orderedSymbolIds, document, controller, sets, persistPendingRetry, onApplied]);
 
   const previewScene = useMemo(() => {
     if (mode !== 'look' || (activeSet === 0 && !hasTodayEdits)) return scene;
@@ -863,7 +895,7 @@ export function useSymbolsFlow({
         </>
       ),
     };
-  }, [mode, previewScene, closeUp, spin, activeSet]);
+  }, [mode, previewScene, closeUp, spin, activeSet, artworkTick]);
 
   const renderInspectorPanel = () => {
     const currentSyms = scene.symbols ?? [];
@@ -1273,7 +1305,7 @@ export function useSymbolsFlow({
                   {set.status === 'busy' && <span className="sy-bar"><i /></span>}
                   {set.status === 'failed' && (
                     <span className="sy-again">
-                      <Button size="small" onClick={() => { void requestMore(); }}>Paint Set {set.setNumber} again</Button>
+                      <Button size="small" disabled={hasActiveJob} onClick={() => { void requestMore(); }}>Paint Set {set.setNumber} again</Button>
                     </span>
                   )}
                   {set.status === 'interrupted' && (() => {
@@ -1484,6 +1516,7 @@ export function useSymbolsFlow({
           <p>
             {actionError
               ? <span className="wg-warn">{actionError}</span>
+              : hasActiveJob ? 'Finish or stop painting before applying symbols to the scene.'
               : !activeSet ? 'Pick a set to see it here.'
               : mixed ? 'You mixed two sets. Look whether they still match.'
               : missingCount > 0 ? 'Missing symbols keep their stand-ins.'
@@ -1498,7 +1531,7 @@ export function useSymbolsFlow({
             <Button disabled={hasActiveJob} onClick={() => { void requestMore(); }}>Three more sets</Button>
             <Button
               tone="primary"
-              disabled={!canApply}
+              disabled={!canApply || hasActiveJob}
               onClick={() => { void applyPicksToScene(); }}
             >
               {applyLabel}
@@ -1511,15 +1544,15 @@ export function useSymbolsFlow({
 
   const chatCard = useMemo(() => {
     if (!wholeGame) return null;
-    if (appliedSummary) {
+    if (appliedState) {
       return (
         <section className="conversation-card open">
           <div className="wg-card">
             <b>New symbols are in the scene</b>
-            <p>{appliedSummary}</p>
+            <p>{appliedState.summary}</p>
           </div>
           <div className="conversation-card-links">
-            <Button size="small" onClick={() => controller.step('undo')}>Undo</Button>
+            <Button size="small" onClick={() => { setAppliedState(null); controller.step('undo'); }}>Undo</Button>
             {sets.some(s => s.status === 'ready') && (
               <Button size="small" onClick={() => { browseSet(1); setMode('look'); }}>Change them</Button>
             )}
@@ -1562,7 +1595,7 @@ export function useSymbolsFlow({
       );
     }
     return null;
-  }, [wholeGame, appliedSummary, controller, sets, browseSet, mode]);
+  }, [wholeGame, appliedState, controller, sets, browseSet, mode]);
 
   return {
     mode,

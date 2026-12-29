@@ -36,10 +36,14 @@ export function SymbolTilePreview({
 
     const images = artwork(scene);
     const view = sceneView(scene, undefined, 0);
-    const missing = view.sprites.some(sprite => 'id' in sprite && typeof sprite.id === 'string' && !images.has(sprite.id));
+    const missing = view.sprites.some(sprite => sprite.stored && !images.has(sprite.imageId));
     if (missing && preload) {
       void Promise.all(scene.variants.map(v => preload(v))).then(() => {
-        if (!cancelled) setTick(t => t + 1);
+        if (cancelled) return;
+        const after = artwork(scene);
+        if (after.size > images.size || !view.sprites.some(sprite => sprite.stored && !after.has(sprite.imageId))) {
+          setTick(t => t + 1);
+        }
       }, () => {});
     }
     const opening = scene.grid.opening;

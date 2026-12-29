@@ -81,7 +81,7 @@ export function planningController(
         }
       }
       const effectiveInput = conceptPromptFromArt && input.conceptPrompt === 'Slot game scene'
-        ? { ...input, conceptPrompt: conceptPromptFromArt.slice(0, 240) }
+        ? { ...input, conceptPrompt: conceptPromptFromArt.slice(0, 8192) }
         : input;
       const disconnect = new AbortController();
       const close = () => disconnect.abort();

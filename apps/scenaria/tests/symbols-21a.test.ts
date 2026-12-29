@@ -1042,3 +1042,77 @@ void test('Slice 21a: real worker settlement with synthetic provider, authoritat
   assert.equal(restoreRes.statusCode, 201, restoreRes.body);
   validateInventory(db);
 });
+
+void test('Slice 21a: symbol planning preserves long concept prompts beyond 240 characters up to 8192', async t => {
+  const { db, artworkRoot } = await openTestDb(t);
+  const passwordHash = await hash('secret123');
+  const ownerId = db.write(tx => insertAccount(tx, 'artist', passwordHash));
+  const project = db.write(tx => createProject(tx, ownerId, { name: 'LongPromptProj', requestId: randomUUID() }).project);
+  const conceptId = randomUUID();
+  const longPrompt = `${'Harbor dock at dusk with glowing brass lanterns. '.repeat(8)}STYLE_TAIL_PAST_240: crisp cel-shaded gold edges and warm amber rim light.`;
+  assert.ok(longPrompt.length > 400);
+
+  const store = artworkStore(db, artworkRoot);
+  const pngBytes = await solidPng(64, 64, [30, 50, 80, 255]);
+  const stage = await store.stagePublication(project.projectId, {
+    variant: {
+      id: conceptId,
+      assetId: conceptId,
+      sourceId: conceptId,
+      pivot: { x: 32, y: 32 },
+      crop: { source: { width: 64, height: 64 }, output: { width: 64, height: 64 }, region: { x: 0, y: 0, width: 64, height: 64 } },
+    },
+    prompt: longPrompt,
+    provider: 'comfyui',
+    model: 'flux-dev',
+    workflow: { id: 'flux-concept', version: 'v2' },
+    references: [],
+    derivatives: [],
+    settings: {},
+  }, [{ id: conceptId, bytes: pngBytes }]);
+  db.write(tx => stage(tx));
+
+  let capturedPrompt = '';
+  const planSources: PlanSources = {
+    subscription: {
+      model: 'test-sub',
+      supportsImages: false,
+      enabled: true,
+      installed: () => true,
+      ask(data) {
+        capturedPrompt = JSON.stringify(data);
+        return Promise.resolve(JSON.stringify({
+          style: 'Storybook',
+          line: 'Bold and dark',
+          form: 'A little rounded',
+          material: 'Matte paint',
+          light: 'Warm dusk',
+        }));
+      },
+    },
+    openrouter: {
+      model: 'test-or',
+      supportsImages: false,
+      hasKey: () => false,
+      estimatedCostUsd: 0.001,
+      ask: () => Promise.resolve('{}'),
+    },
+  };
+  const app = await createApi({ db, origin: ORIGIN, key: randomBytes(32), artworkRoot, wholeGame: true, planSources });
+  t.after(async () => { await app.close(); });
+  const session = await signIn(app, 'artist', 'secret123');
+
+  const res = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/symbols/plan`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: {
+      mode: 'look',
+      conceptPrompt: 'Slot game scene',
+      conceptId,
+      source: 'subscription',
+    },
+  });
+  assert.equal(res.statusCode, 200, res.body);
+  assert.ok(capturedPrompt.includes('STYLE_TAIL_PAST_240'), `Expected tail in prompt: ${capturedPrompt}`);
+});

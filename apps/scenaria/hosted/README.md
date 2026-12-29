@@ -227,7 +227,7 @@ and the `columns` window kind) and areas, `symbolSheet` and `enlargeBoard` opera
 the following must run the release that includes Slices 1 to 4 of the shared
 scene format and Slices 4 to 8, 8a, 13, 13b and 21a of the whole-game plan
 (commit `bb45a794523f6b827a9f517069068f3e7f6a41cb` / PR #901 `a51a17a5` or a later
-one, which is the rollback floor):
+one, which is the rollback floor; those commits predate Slice 21a and already carry the compatible stored schemas and readers):
 
 - the hosted app;
 - the hosted worker, which runs from its own copy that no deployment replaces

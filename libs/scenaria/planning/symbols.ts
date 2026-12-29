@@ -22,7 +22,7 @@ export type SymbolDraftItem = z.infer<typeof SymbolDraftItem>;
 
 export const SymbolPlanRequest = z.strictObject({
   mode: z.enum(['look', 'suggest', 'check']),
-  conceptPrompt: shortText,
+  conceptPrompt: z.string().trim().min(1).max(8192),
   conceptId: z.string().trim().min(1).max(128).optional(),
   source: z.enum(['subscription', 'openrouter']),
   symbols: z.array(SymbolDraftItem).max(6).optional(),

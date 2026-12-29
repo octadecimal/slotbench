@@ -233,6 +233,9 @@ test('Slice 21a: painting state shows progress and ready set', async ({ page }) 
     await expect(page.getByText('1 of 3 sets is ready')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Look at them on the reels' })).toBeEnabled();
+    await page.getByRole('button', { name: 'Look at them on the reels' }).click();
+    await expect(page.getByRole('button', { name: 'Use Set 1' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Three more sets' })).toBeDisabled();
   }, /Harbor Painting/);
 });
 
@@ -254,8 +257,9 @@ test('Slice 21a: live site (wholeGame off) hides symbol painting UI', async ({ p
   });
 });
 
-test('Slice 21a: delayed check reply does not overwrite user shape removal and OpenRouter requires explicit consent', async ({ page }) => {
+test('Slice 21a: delayed check reply does not overwrite user shape removal, keeps painting enabled, and requires OpenRouter consent', async ({ page }) => {
   let planLookCalls = 0;
+  let planCheckCalls = 0;
   await page.route('**/projects/*/tries', async route => {
     const pid = /\/projects\/([^/]+)\/tries/.exec(route.request().url())?.[1] ?? 'p1';
     await route.fulfill({
@@ -290,6 +294,7 @@ test('Slice 21a: delayed check reply does not overwrite user shape removal and O
       return;
     }
     if (body?.mode === 'check') {
+      planCheckCalls += 1;
       await new Promise(resolve => setTimeout(resolve, 400));
       await route.fulfill({
         status: 200,
@@ -297,7 +302,7 @@ test('Slice 21a: delayed check reply does not overwrite user shape removal and O
         body: JSON.stringify({
           mode: 'check',
           usedImage: false,
-          notes: [{ id: 'lantern', proposedShape: 'tall glass box' }],
+          notes: [{ id: 'symbol-1', proposedShape: 'tall glass box' }],
         }),
       });
       return;
@@ -314,14 +319,21 @@ test('Slice 21a: delayed check reply does not overwrite user shape removal and O
     await page.getByRole('button', { name: /Use OpenRouter/ }).click();
     await expect.poll(() => planLookCalls).toBe(1);
 
-    // Trigger delayed check on symbol 1, then remove/add user shape while check is in flight
-    await page.locator('#sym-name-0').fill('Harbor lantern');
-    await page.locator('#sym-name-0').blur();
+    // Fill all six names so blurring triggers a real in-flight check request
+    const names = ['Harbor lantern', 'Brass compass', 'Blue anchor', 'Pink shell', 'Green fish', 'Golden bell'];
+    for (let i = 0; i < names.length; i++) {
+      await page.locator(`#sym-name-${i}`).fill(names[i]!);
+    }
+    await page.locator('#sym-name-5').blur();
+    await expect.poll(() => planCheckCalls).toBe(1);
+
+    // Add and remove shape while check is still in flight (invalidating sequence)
     await page.getByRole('button', { name: 'Add the shape of Harbor lantern' }).click();
     await page.getByRole('button', { name: 'Remove the shape of Harbor lantern' }).click();
     await page.waitForTimeout(500);
-    // Delayed check reply must not re-add the removed shape
+    // Delayed check reply must not re-add the removed shape and Paint three sets must remain enabled
     await expect(page.getByRole('button', { name: 'Add the shape of Harbor lantern' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Paint three sets' })).toBeEnabled();
   });
 });
 
@@ -423,5 +435,49 @@ test('Slice 21a: pick one symbol from Today, reload, then add other five preserv
     expect(afterSix.grid.symbols[6]).toBe('lantern');
     expect(afterSix.grid.symbols[12]).toBe('lantern');
     expect(jobPickCalls).toBe(0);
+  });
+});
+
+test('Slice 21a: delayed candidate artwork redraws set thumbnail and main canvas, and undo clears applied card for second pick', async ({ page }) => {
+  let delayFiles = false;
+  await page.route('**/projects/*/files/*', async route => {
+    if (delayFiles) {
+      await new Promise(resolve => setTimeout(resolve, 350));
+    }
+    await route.continue();
+  });
+
+  await withSymbolsPreview(page, false, { width: 1440, height: 900 }, async () => {
+    const projectId = ProjectListSnapshot.parse(JSON.parse(await page.evaluate(async () => {
+      const res = await fetch('/projects');
+      return res.text();
+    }))).find(p => p.name === 'Lantern Cove')?.projectId ?? '';
+    expect(projectId).toBeTruthy();
+
+    delayFiles = true;
+    await page.getByRole('button', { name: 'Runtime reels', exact: true }).click();
+    await page.getByRole('button', { name: 'Look at the three sets' }).click();
+
+    // Wait for delayed candidate images to settle and verify Set 1 thumbnail + main canvas redraw
+    await page.waitForTimeout(600);
+    await assertCanvasNotUniform(page, '.sy-tile:nth-of-type(2) canvas');
+    await assertCanvasNotUniform(page, '.scene-board canvas');
+
+    // Apply Set 1, then Undo from chat card: card must clear (no stale second Undo)
+    await page.getByRole('button', { name: 'Use Set 1' }).click();
+    await expect(page.getByText('New symbols are in the scene')).toBeVisible();
+    await page.getByRole('button', { name: 'Undo' }).first().click();
+    await expect(page.getByText('New symbols are in the scene')).toHaveCount(0);
+
+    // Second pick (Set 2) saves cleanly to scene
+    await page.getByRole('button', { name: 'Look at the three sets' }).click();
+    await page.getByRole('button', { name: /Set 2/ }).click();
+    await page.getByRole('button', { name: 'Use Set 2' }).click();
+    await expect(page.getByText(/Set 2 applied/)).toBeVisible();
+    const afterSecond = SceneSnapshot.parse(JSON.parse(await page.evaluate(async (pid) => {
+      const res = await fetch(`/projects/${pid}/scene`);
+      return res.text();
+    }, projectId))).scene;
+    expect(afterSecond.symbols?.length).toBe(6);
   });
 });
