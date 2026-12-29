@@ -248,8 +248,8 @@ describe("buildScene", () => {
     const reelRest = reel.rest;
     const seen: boolean[] = [];
     const leave = reel.onLayout(() => seen.push(part.visibleAtRest));
-    const turn = (upright: boolean) => {
-      table.turn(upright);
+    const turn = (portrait: boolean) => {
+      table.turn(portrait);
       table.layoutChanged();
     };
     const picture = (id: string) =>
@@ -576,5 +576,110 @@ describe("buildScene", () => {
     expect((slot.children[1] as Sprite).texture).toBe(
       symbolSprites[0]!.texture,
     );
+  });
+
+  it("gives every element and reel the scene rectangle and updates it on turn", () => {
+    const base = sampleDocument();
+    const doc = {
+      ...base,
+      layouts: {
+        ...base.layouts,
+        portrait: {
+          ...base.layouts.landscape,
+          size: { width: 200, height: 400 },
+          safeArea: { x: 10, y: 20, width: 180, height: 360 },
+        },
+      },
+    };
+    const scene = readScene(doc);
+    const textures = makeTextures([
+      "back-1",
+      "frame-1",
+      "button-1",
+      "button-g",
+      "button-s",
+    ]);
+    const built = buildScene(scene, textures, () => {});
+    expect(built.elements.get("button")?.scene).toEqual({
+      x: -35,
+      y: -35,
+      width: 400,
+      height: 200,
+    });
+    expect(built.elements.get("reels")?.reel(0).scene).toEqual({
+      x: -20,
+      y: -10,
+      width: 400,
+      height: 200,
+    });
+
+    built.turn(true);
+    expect(built.elements.get("button")?.scene).toEqual({
+      x: -25,
+      y: -45,
+      width: 200,
+      height: 400,
+    });
+    expect(built.elements.get("reels")?.reel(0).scene).toEqual({
+      x: -10,
+      y: -20,
+      width: 200,
+      height: 400,
+    });
+  });
+
+  it("does not apply parent position or opacity twice to nested reels", () => {
+    const base = sampleDocument();
+    const doc = {
+      ...base,
+      hierarchy: {
+        roots: ["area", "hud", "frame", "back"],
+        elements: [
+          { id: "area", name: "area", kind: "group", children: ["reels"] },
+          ...base.hierarchy.elements,
+        ],
+      },
+      layouts: {
+        landscape: {
+          ...base.layouts.landscape,
+          placements: {
+            ...base.layouts.landscape.placements,
+            area: place(20, 0, { opacity: 0.5 }),
+            reels: place(-160, 0, { opacity: 1 }),
+          },
+        },
+      },
+    };
+    const scene = readScene(doc);
+    const textures = makeTextures([
+      "back-1",
+      "frame-1",
+      "button-1",
+      "button-g",
+      "button-s",
+    ]);
+    const built = buildScene(scene, textures, () => {});
+    const area = built.elements.get("area")!;
+    const reels = built.elements.get("reels")!;
+    expect(area.container.position.x).toBeCloseTo(40);
+    expect(reels.container.position.x).toBeCloseTo(-160);
+    expect(area.container.alpha).toBeCloseTo(0.5);
+    expect(reels.container.alpha).toBeCloseTo(1);
+
+    // The reel containers inside `reels` must sit at local (0, 0) with alpha 1,
+    // so world x is area + reels (-140 relative to safeArea) and world alpha is 0.5.
+    const strips = reels.container.children.find(
+      (child) => child instanceof Container && child.mask != null,
+    ) as Container;
+    const [, shadowLayer, reelLayer] = strips.children as [
+      Graphics,
+      Container,
+      Container,
+    ];
+    expect(reelLayer.children[0]!.position.x).toBeCloseTo(0);
+    expect(reelLayer.children[0]!.position.y).toBeCloseTo(0);
+    expect(reelLayer.children[0]!.alpha).toBeCloseTo(1);
+    expect(shadowLayer.children[0]!.position.x).toBeCloseTo(0);
+    expect(shadowLayer.children[0]!.alpha).toBeCloseTo(1);
   });
 });

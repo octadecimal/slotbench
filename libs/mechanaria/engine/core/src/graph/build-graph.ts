@@ -25,6 +25,7 @@ import {
   type Target,
 } from "../orchestration/index.ts";
 import { clock } from "../systems/clock/index.ts";
+import { stage, type StageRun } from "../systems/frontend/stage/index.ts";
 import {
   answersTo,
   inPhases,
@@ -138,6 +139,33 @@ function runGraph(
   let stopped = false;
   /** What to call off when the graph stops. */
   const listening = new Set<() => void>();
+
+  // Hold one reducedMotion value for each running round (waiting/presenting) across clips and modules;
+  // live when idle, preserved on mid-round jumps, re-read on each new spin or replay of a finished round.
+  const stageRun = systems.find(
+    (entry): entry is StageRun =>
+      entry.contract.descriptor.name === stage.descriptor.name &&
+      "holdReducedMotion" in entry,
+  );
+  if (stageRun && own(model.fields, "lifecycle")) {
+    let lastLifecycle = model.reader.read("lifecycle");
+    const syncMotion = () => {
+      const next = model.reader.read("lifecycle");
+      if (next === "waiting") {
+        stageRun.holdReducedMotion(true);
+      } else if (next === "presenting") {
+        if (lastLifecycle !== "waiting" && lastLifecycle !== "presenting") {
+          stageRun.holdReducedMotion(true);
+        }
+      } else {
+        stageRun.holdReducedMotion(false);
+      }
+      lastLifecycle = next;
+    };
+    syncMotion();
+    listening.add(model.reader.subscribe(["lifecycle"], syncMotion));
+    listening.add(() => stageRun.holdReducedMotion(false));
+  }
 
   const reader: ModelReader = Object.freeze({
     read: (field: string) => model.reader.read(field),

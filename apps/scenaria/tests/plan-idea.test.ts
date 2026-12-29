@@ -12,10 +12,10 @@ import { fileURLToPath } from 'node:url';
 import { hash } from '@node-rs/argon2';
 import { z } from 'zod';
 import { GamePlan } from '../../../libs/scenaria/contracts/tries.ts';
-import { ideaData, IdeaRequest, readProposal, rules } from '../../../libs/scenaria/planning/idea.ts';
+import { ideaData, IdeaRequest, readProposal, rules, rulesFor } from '../../../libs/scenaria/planning/idea.ts';
 import { openRouterPlanSource } from '../../../libs/scenaria/planning/openrouter.ts';
 import { ideaPlanner, type PlanSources } from '../../../libs/scenaria/planning/service.ts';
-import { subscriptionPlanSource, subscriptionProcessEnd, type SubscriptionTrace } from '../../../libs/scenaria/planning/subscription.ts';
+import { buildAgentInstructions, subscriptionPlanSource, subscriptionProcessEnd, type SubscriptionTrace } from '../../../libs/scenaria/planning/subscription.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { insertAccount } from '../../../libs/scenaria/projects/index.ts';
 import 'tsx/esm';
@@ -360,21 +360,22 @@ void test('a killed allowance probe reports a timeout and safe process diagnosti
   const trace: SubscriptionTrace[] = [];
   const settings = {
     command: process.execPath, commandArgs, enabled: true, model: 'gemini-test',
-    account: directory, journal: join(directory, 'notes'), commandTimeoutMs: 750,
+    account: directory, journal: join(directory, 'notes'),
     report: (entry: SubscriptionTrace) => { trace.push(entry); },
   };
+  const slowSource = subscriptionPlanSource({ ...settings, commandTimeoutMs: 750 });
   const source = subscriptionPlanSource(settings);
   const data = ideaData(IdeaRequest.parse(initial));
   await writeFile(join(directory, 'reply'), JSON.stringify(proposal));
-  for (const [marker, message, phase, ended, exitCode] of [
-    ['slow-probe', 'timeout', 'allowance', 'killed', null],
-    ['signed-out', 'signed_out', 'allowance', 'exited', 1],
-    ['exit-before-init', 'failed', 'answer', 'exited', 7],
-    ['cleanup-fails', 'cleanup', 'cleanup', 'exited', 9],
+  for (const [marker, message, phase, ended, exitCode, target] of [
+    ['slow-probe', 'timeout', 'allowance', 'killed', null, slowSource],
+    ['signed-out', 'signed_out', 'allowance', 'exited', 1, source],
+    ['exit-before-init', 'failed', 'answer', 'exited', 7, source],
+    ['cleanup-fails', 'cleanup', 'cleanup', 'exited', 9, source],
   ] as const) {
     const path = join(directory, marker);
     await writeFile(path, '');
-    await assert.rejects(source.ask(data, signal), { message });
+    await assert.rejects(target.ask(data, signal), { message });
     await rm(path);
     const last = trace.at(-1);
     assert.ok(last?.error);
@@ -423,4 +424,267 @@ void test('a killed allowance probe reports a timeout and safe process diagnosti
     assert.equal(unavailable.installed(), false);
     await assert.rejects(unavailable.ask(data, signal), { message: 'missing' });
   }
+});
+
+void test('Slice 13b: agent rules include shape, autofill is enabled by default, explicit off disables it, and protections hold for both providers', async t => {
+  // 0. Default rules include shape rule, symbolShapes map, keys, and protection; explicit autofillShapes: false omits them
+  assert.match(rules, /\*\*The shape of a symbol \(`shape`\), from Slice 13b:\*\*/);
+  assert.match(rules, /symbolShapes/);
+  assert.match(rules, /by symbol `id` when `givenSymbols` is present, or by exact generated symbol `name`/);
+  assert.match(rules, /userShapes/);
+  const disabledRules = rulesFor({ autofillShapes: false });
+  assert.equal(disabledRules.includes('symbolShapes'), false);
+  assert.equal(disabledRules.includes('The shape of a symbol'), false);
+
+  // 0b. Real OpenRouter and subscription paths receive default (enabled) vs explicit-off instructions without real calls
+  const tmpDir = await mkdtemp(join(tmpdir(), 'scenaria-13b-paths-'));
+  t.after(async () => { await rm(tmpDir, { recursive: true, force: true }); });
+  const keyPath = join(tmpDir, 'or-key');
+  await writeFile(keyPath, 'sk-or-v1-' + 'a'.repeat(64), { mode: 0o600 });
+  let capturedSystemPrompt = '';
+  const mockFetch = ((_url: string | URL | Request, init?: RequestInit) => {
+    const rawBody = typeof init?.body === 'string' ? init.body : '{}';
+    const body = z.object({ messages: z.array(z.object({ role: z.string(), content: z.string() })) })
+      .parse(JSON.parse(rawBody));
+    capturedSystemPrompt = body.messages[0]?.content ?? '';
+    return Promise.resolve(new Response(JSON.stringify({
+      choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(proposal) } }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+  }) as typeof fetch;
+  await openRouterPlanSource(keyPath, 'openai/gpt-6.1-terra', 0.001, mockFetch).ask(ideaData(IdeaRequest.parse(initial)), signal);
+  assert.equal(capturedSystemPrompt, rules);
+  await openRouterPlanSource(keyPath, 'openai/gpt-6.1-terra', 0.001, mockFetch, { autofillShapes: false }).ask(
+    ideaData(IdeaRequest.parse(initial), undefined, { autofillShapes: false }),
+    signal,
+  );
+  assert.equal(capturedSystemPrompt, disabledRules);
+  assert.match(buildAgentInstructions(), /symbolShapes/);
+  assert.equal(buildAgentInstructions({ autofillShapes: false }).includes('symbolShapes'), false);
+
+  // 1. Explicit autofillShapes: false ignores symbolShapes in reply
+  const offResult = readProposal(IdeaRequest.parse(initial), JSON.stringify({
+    ...proposal,
+    symbolShapes: { [symbols[0]!]: 'a wide spiral shell' },
+  }), { autofillShapes: false });
+  assert.ok(!Array.isArray(offResult));
+  assert.equal(offResult.plan.symbols[0]?.shape, undefined);
+
+  // 2. Default (autofill enabled) fills shape by name for agent symbols
+  const onResult = readProposal(IdeaRequest.parse(initial), JSON.stringify({
+    ...proposal,
+    symbolShapes: { [symbols[0]!]: 'a wide spiral shell' },
+  }));
+  assert.ok(!Array.isArray(onResult));
+  assert.equal(onResult.plan.symbols[0]?.shape, 'a wide spiral shell');
+  assert.equal(onResult.plan.symbols[1]?.shape, undefined);
+
+  // 3. User-supplied symbols: filled by ID, preserving user-written shape and userShapes (removed shape)
+  const userList = [
+    { id: 's1', name: 'gold ingot', shape: 'a heavy bar' },
+    { id: 's2', name: 'red bow' }, // removed by user -> in userShapes
+    { id: 's3', name: 'brass horn' },
+  ];
+  const userReq = IdeaRequest.parse({ ...initial, symbols: userList, userShapes: ['s1', 's2'] });
+  const userReply = readProposal(userReq, JSON.stringify({
+    ...art,
+    symbols: null,
+    conceptSymbols: ['s1', 's2', 's3'],
+    symbolShapes: {
+      s1: 'should not overwrite',
+      s2: 'should stay removed',
+      s3: 'a curved tube',
+    },
+  }), { autofillShapes: true });
+  assert.ok(!Array.isArray(userReply));
+  assert.equal(userReply.plan.symbols.find(s => s.id === 's1')?.shape, 'a heavy bar');
+  assert.equal(userReply.plan.symbols.find(s => s.id === 's2')?.shape, undefined);
+  assert.equal(userReply.plan.symbols.find(s => s.id === 's3')?.shape, 'a curved tube');
+
+  // 4. Targeted validation retry on unknown symbol, >120 chars, and disallowed punctuation
+  let attempts = 0;
+  let capturedFeedback: string[] | undefined;
+  const candidatePlanner = ideaPlanner(standIns(data => {
+    attempts++;
+    const parsed = z.object({ feedback: z.array(z.string()).optional() }).parse(JSON.parse(data));
+    capturedFeedback = parsed.feedback;
+    if (attempts === 1) {
+      return Promise.resolve(JSON.stringify({
+        ...proposal,
+        symbolShapes: {
+          'nonexistent-thing': 'a round ball',
+          [symbols[0]!]: 'too, many, commas',
+          [symbols[1]!]: 'a'.repeat(121),
+        },
+      }));
+    }
+    return Promise.resolve(JSON.stringify({
+      ...proposal,
+      symbolShapes: { [symbols[0]!]: 'a wide spiral shell' },
+    }));
+  }), undefined);
+  const retried = await candidatePlanner.plan(IdeaRequest.parse(initial), signal);
+  assert.equal(attempts, 2);
+  assert.ok(capturedFeedback?.some(f => f.includes('nonexistent-thing')));
+  assert.ok(capturedFeedback?.some(f => f.includes(symbols[0]!)));
+  assert.ok(capturedFeedback?.some(f => f.includes(symbols[1]!)));
+  assert.equal(retried.plan.symbols[0]?.shape, 'a wide spiral shell');
+
+  // 5. userFields: ['symbols'] and suggestAgain: 'frame' preserve symbols and shapes
+  const lockedSymbolsReq = IdeaRequest.parse({
+    ...initial,
+    plan: onResult.plan,
+    userFields: ['symbols'],
+  });
+  const lockedRes = readProposal(lockedSymbolsReq, JSON.stringify({
+    ...art,
+    frame: 'carved coral surround',
+    symbols: null,
+    conceptSymbols: onResult.plan.symbols.slice(0, 6).map(s => s.id),
+    symbolShapes: { [onResult.plan.symbols[1]!.id]: 'should not be added' },
+  }), { autofillShapes: true });
+  assert.ok(!Array.isArray(lockedRes));
+  assert.equal(lockedRes.plan.symbols[0]?.shape, 'a wide spiral shell');
+  assert.equal(lockedRes.plan.symbols[1]?.shape, undefined);
+
+  const suggestFrameReq = IdeaRequest.parse({
+    ...initial,
+    plan: onResult.plan,
+    suggestAgain: 'frame',
+  });
+  const suggestFrameRes = readProposal(suggestFrameReq, JSON.stringify({
+    ...art,
+    frame: 'carved coral surround',
+    symbols: null,
+    conceptSymbols: onResult.plan.symbols.slice(0, 6).map(s => s.id),
+    symbolShapes: { [onResult.plan.symbols[1]!.id]: 'should not be added' },
+  }), { autofillShapes: true });
+  assert.ok(!Array.isArray(suggestFrameRes));
+  assert.equal(suggestFrameRes.plan.frame, 'carved coral surround');
+  assert.equal(suggestFrameRes.plan.symbols[0]?.shape, 'a wide spiral shell');
+  assert.equal(suggestFrameRes.plan.symbols[1]?.shape, undefined);
+
+  // 6. suggestAgain: 'symbols' is refused while userShapes names one, and otherwise replaces names + shapes
+  assert.equal(IdeaRequest.safeParse({
+    ...initial,
+    plan: onResult.plan,
+    userShapes: [onResult.plan.symbols[0].id],
+    suggestAgain: 'symbols',
+  }).success, false);
+  const newNames = symbols.map(s => `new ${s}`);
+  const suggestSymsRes = readProposal(IdeaRequest.parse({
+    ...initial,
+    plan: onResult.plan,
+    suggestAgain: 'symbols',
+  }), JSON.stringify({
+    ...art,
+    symbols: newNames,
+    conceptSymbols: newNames.slice(0, 6),
+    symbolShapes: { [newNames[2]!]: 'a tall tapered bottle' },
+  }), { autofillShapes: true });
+  assert.ok(!Array.isArray(suggestSymsRes));
+  assert.equal(suggestSymsRes.plan.symbols[0]?.name, newNames[0]);
+  assert.equal(suggestSymsRes.plan.symbols[0]?.shape, undefined);
+  assert.equal(suggestSymsRes.plan.symbols[2]?.shape, 'a tall tapered bottle');
+
+  // 7. Ordinary replan with userShapes alone (no suggestAgain, no userFields) preserves plan.symbols, user-edited shapes, and removed shapes
+  const planWithUserRemoved = {
+    ...onResult.plan,
+    symbols: onResult.plan.symbols.map((s, idx) => idx === 1 ? { id: s.id, name: s.name } : s),
+  };
+  const ordinaryReplanReq = IdeaRequest.parse({
+    ...initial,
+    plan: planWithUserRemoved,
+    userShapes: [onResult.plan.symbols[1]!.id],
+  });
+  const ordinaryReplanRes = readProposal(ordinaryReplanReq, JSON.stringify({
+    ...art,
+    symbols: null,
+    conceptSymbols: planWithUserRemoved.symbols.slice(0, 6).map(s => s.id),
+    symbolShapes: {
+      [onResult.plan.symbols[0].id]: 'should not overwrite existing shape',
+      [onResult.plan.symbols[1]!.id]: 'should stay removed via userShapes',
+      [onResult.plan.symbols[2]!.id]: 'a chunky bottle',
+    },
+  }), { autofillShapes: true });
+  assert.ok(!Array.isArray(ordinaryReplanRes));
+  assert.equal(ordinaryReplanRes.plan.symbols[0]?.shape, 'a wide spiral shell');
+  assert.equal(ordinaryReplanRes.plan.symbols[1]?.shape, undefined);
+  assert.equal(ordinaryReplanRes.plan.symbols[2]?.shape, 'a chunky bottle');
+
+  // 8. Conflicting symbols + plan input is refused when plan symbols are protected
+  assert.equal(IdeaRequest.safeParse({
+    ...initial,
+    plan: onResult.plan,
+    symbols: [{ id: 'other-1', name: 'Other symbol' }],
+    userShapes: [onResult.plan.symbols[0].id],
+  }).success, false);
+
+  // 9. Own-key lookup for symbolShapes avoids inherited Object.prototype keys throwing on .trim()
+  const protoKeyReq = IdeaRequest.parse({
+    ...initial,
+    symbols: [{ id: 'toString', name: 'toString' }, { id: 's2', name: 'blue shell' }],
+  });
+  const protoKeyRes = readProposal(protoKeyReq, JSON.stringify({
+    ...art,
+    symbols: null,
+    conceptSymbols: ['toString', 's2'],
+    symbolShapes: { s2: 'a spiral shell' },
+  }), { autofillShapes: true });
+  assert.ok(!Array.isArray(protoKeyRes));
+  assert.equal(protoKeyRes.plan.symbols[0]?.shape, undefined);
+  assert.equal(protoKeyRes.plan.symbols[1]?.shape, 'a spiral shell');
+
+  // 10. __proto__ own key in symbolShapes is preserved & validated (both unknown and valid), and non-string shape values get targeted retry feedback
+  const unknownProtoFeedback = readProposal(IdeaRequest.parse(initial), JSON.stringify({
+    ...proposal,
+    symbolShapes: JSON.parse('{"__proto__":"a round coin"}') as unknown,
+  }), { autofillShapes: true });
+  assert.ok(Array.isArray(unknownProtoFeedback));
+  assert.ok(unknownProtoFeedback.some(f => f.includes('__proto__')));
+
+  const validProtoReq = IdeaRequest.parse({
+    ...initial,
+    symbols: [{ id: '__proto__', name: 'gold ingot' }, { id: 's2', name: 'blue shell' }],
+  });
+  const validProtoRes = readProposal(validProtoReq, JSON.stringify({
+    ...art,
+    symbols: null,
+    conceptSymbols: ['__proto__', 's2'],
+    symbolShapes: JSON.parse('{"__proto__":"a long block with sloping sides"}') as unknown,
+  }), { autofillShapes: true });
+  assert.ok(!Array.isArray(validProtoRes));
+  assert.equal(validProtoRes.plan.symbols[0]?.shape, 'a long block with sloping sides');
+
+  const nonStringShapeFeedback = readProposal(IdeaRequest.parse(initial), JSON.stringify({
+    ...proposal,
+    symbolShapes: { [symbols[0]!]: 123 },
+  }), { autofillShapes: true });
+  assert.ok(Array.isArray(nonStringShapeFeedback));
+  assert.ok(nonStringShapeFeedback.some(f => f.includes(symbols[0]!)));
+
+  // 11. subscriptionPlanSource hashes resolved instructions (differs when autofillShapes is enabled)
+  const subDir = await mkdtemp(join(tmpdir(), 'scenaria-13b-sub-'));
+  t.after(async () => { await rm(subDir, { recursive: true, force: true }); });
+  const fixture = fileURLToPath(new URL('./fixtures/plan-cli.mjs', import.meta.url));
+  await writeFile(join(subDir, 'reply'), JSON.stringify(proposal));
+  const constantInput = ideaData(IdeaRequest.parse(initial));
+  const hashes: string[] = [];
+  for (const autofillShapes of [false, true]) {
+    const traces: SubscriptionTrace[] = [];
+    const src = subscriptionPlanSource({
+      command: process.execPath,
+      commandArgs: [fixture, subDir],
+      enabled: true,
+      model: 'gemini-test',
+      journal: join(subDir, 'notes'),
+      account: subDir,
+      autofillShapes,
+      report: trace => { traces.push(trace); },
+    });
+    await src.ask(constantInput, signal);
+    const answerSha = traces.find(tr => tr.phase === 'answer')?.inputSha256;
+    assert.ok(answerSha);
+    hashes.push(answerSha);
+  }
+  assert.notEqual(hashes[0], hashes[1]);
 });

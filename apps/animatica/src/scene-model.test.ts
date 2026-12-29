@@ -270,7 +270,6 @@ describe("scene-model", () => {
     expect(analysis.itemByKey("element:bet-minus-face")?.moves).toBe(false);
     expect(analysis.items.map((item) => item.name)).toEqual([
       "The scene",
-      "win outlines",
       "Spin button, face",
       "Bet minus, face",
       "Bet plus, face",
@@ -280,6 +279,7 @@ describe("scene-model", () => {
       "Bet readout, value",
       "Win readout, label",
       "Win readout, value",
+      "win outlines",
       "reel frame",
       "Cherry",
       "Lemon",

@@ -421,3 +421,14 @@ it("tells a follower of its scenes at once, now and at each change, until it lea
   void running.call("takeOff", { scene: "end" });
   expect(seen).toHaveLength(4);
 });
+
+it("gives every element and reel the scene rectangle and updates it on turn", () => {
+  const { system, standIn } = setUp();
+  const area = system.element(cells);
+  const reel0 = area.reel(0);
+  const before = area.scene;
+  expect(reel0.scene).toEqual(before);
+  standIn.turn(true);
+  expect(area.scene).not.toEqual(before);
+  expect(reel0.scene).toEqual(area.scene);
+});

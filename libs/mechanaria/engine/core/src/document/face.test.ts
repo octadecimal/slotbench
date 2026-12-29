@@ -48,7 +48,7 @@ describe("a group's face", () => {
     expect(Object.keys(counter?.triggers ?? {})).toEqual(["countTo", "reset"]);
     expect(Object.keys(counter?.reads ?? {})).toEqual(["isCounting"]);
     expect(wins?.settings["counter.countUpTime"]).toMatchObject({
-      default: 1200,
+      default: 700,
     });
   });
 

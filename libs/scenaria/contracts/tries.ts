@@ -1,14 +1,34 @@
 import { z } from 'zod';
 import { contains, Dimensions, Id, Region, SymbolId } from '@slotbench/scene';
 import { OperationInput, SymbolLook, validOperation, Workflow } from './operations.ts';
+import { validateSymbolShape } from './symbol-settings.ts';
 
 const nonEmptyText = z.string().trim().min(1).max(8192);
 const stepName = z.string().trim().min(1).max(128);
 
+export { validateSymbolShape };
+
+export const SymbolShape = z.string().superRefine((raw, ctx) => {
+  const checked = validateSymbolShape(raw, 'symbol');
+  if (!checked.ok) {
+    ctx.addIssue({ code: 'custom', message: checked.message });
+  }
+}).transform(raw => raw.trim());
+
 export const GamePlanSymbol = z.strictObject({
   id: SymbolId,
   name: nonEmptyText,
-});
+  shape: z.string().optional(),
+}).superRefine((sym, ctx) => {
+  if (sym.shape === undefined) return;
+  const label = sym.name.trim() || sym.id;
+  const checked = validateSymbolShape(sym.shape, label);
+  if (!checked.ok) {
+    ctx.addIssue({ code: 'custom', path: ['shape'], message: checked.message });
+  }
+}).transform(({ id, name, shape }): { id: string; name: string; shape?: string } => (
+  shape === undefined ? { id, name } : { id, name, shape: shape.trim() }
+));
 export type GamePlanSymbol = z.infer<typeof GamePlanSymbol>;
 
 export const GameIdea = z.string().max(2000).refine(value => value.trim().length > 0, 'Enter an idea');
@@ -72,17 +92,24 @@ export const StepJob = z.strictObject({
       if (!plan) return false;
       const expectedIds = plan.conceptSymbols ?? plan.symbols.slice(0, 6).map(s => s.id);
       if (expectedIds.length !== 6 || new Set(expectedIds).size !== 6) return false;
-      const byId = new Map(plan.symbols.map(s => [s.id, s.name]));
-      const expectedNames = expectedIds.map(id => byId.get(id)).filter((n): n is string => n !== undefined);
-      if (expectedNames.length !== 6 || new Set(expectedNames.map(n => n.trim().toLowerCase())).size !== 6) return false;
+      const byId = new Map(plan.symbols.map(s => [s.id, s]));
+      const expectedSyms = expectedIds.map(id => byId.get(id)).filter((s): s is GamePlanSymbol => s !== undefined);
+      if (expectedSyms.length !== 6 || new Set(expectedSyms.map(s => s.name.trim().toLowerCase())).size !== 6) return false;
 
       if (operation.kind === 'symbolSheet') {
+        const expectedShapes = expectedSyms.map(s => s.shape ?? null);
+        const hasAnyExpectedShape = expectedShapes.some(s => s !== null);
+        const shapesMatch = operation.symbolShapes !== undefined
+          ? operation.symbolShapes.length === 6
+            && operation.symbolShapes.every((shape, idx) => (shape ?? null) === expectedShapes[idx])
+          : !hasAnyExpectedShape;
         return workflow.id === 'flux-symbol-sheet' && workflow.version === 'v1'
           && count === 3
           && operation.outputDimensions.width === 1152
           && operation.outputDimensions.height === 672
           && operation.symbolNames.length === 6
-          && operation.symbolNames.every((name, idx) => name === expectedNames[idx]);
+          && operation.symbolNames.every((name, idx) => name === expectedSyms[idx]?.name)
+          && shapesMatch;
       }
       return workflow.id === 'ultrasharp-board' && workflow.version === 'v1'
         && count === 1

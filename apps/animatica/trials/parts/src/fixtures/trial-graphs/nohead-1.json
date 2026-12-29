@@ -1,0 +1,120 @@
+{
+  "file": "rig/frog/nohead-1.png",
+  "pictures": ["rig/frog/nohead-1.png"],
+  "prompt": "Remove the frog's head completely. Where it was, show the empty round collar of the robe from the front, closed at the back, with the dark background above it. Keep both arms. Keep the robe, the belt, the legs and the feet exactly as they are, in the same place and at the same size, with the same colors and lighting, on the same plain flat dark background. Do not add anything.",
+  "seed": 26131201,
+  "size": {
+    "width": 1024,
+    "height": 1024
+  },
+  "graphId": "flux-remove-foreground/v1",
+  "model": "flux1-dev-kontext_fp8_scaled.safetensors",
+  "picture": "rig/frog/nohead-1.png",
+  "batchIndex": 0,
+  "promptId": "0a024e30-8df9-4cf4-a720-c9c59af52cfe",
+  "graph": {
+    "1": {
+      "class_type": "CheckpointLoaderSimple",
+      "inputs": {
+        "ckpt_name": "flux1-dev-fp8.safetensors"
+      }
+    },
+    "2": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+        "clip": ["1", 1],
+        "text": "Remove the frog's head completely. Where it was, show the empty round collar of the robe from the front, closed at the back, with the dark background above it. Keep both arms. Keep the robe, the belt, the legs and the feet exactly as they are, in the same place and at the same size, with the same colors and lighting, on the same plain flat dark background. Do not add anything."
+      }
+    },
+    "3": {
+      "class_type": "FluxGuidance",
+      "inputs": {
+        "conditioning": ["2", 0],
+        "guidance": 2.5
+      }
+    },
+    "4": {
+      "class_type": "CLIPTextEncode",
+      "inputs": {
+        "clip": ["1", 1],
+        "text": ""
+      }
+    },
+    "5": {
+      "class_type": "EmptySD3LatentImage",
+      "inputs": {
+        "width": 1024,
+        "height": 1024,
+        "batch_size": 1
+      }
+    },
+    "6": {
+      "class_type": "KSampler",
+      "inputs": {
+        "model": ["13", 0],
+        "positive": ["15", 0],
+        "negative": ["4", 0],
+        "latent_image": ["5", 0],
+        "seed": 26131201,
+        "steps": 20,
+        "cfg": 1,
+        "sampler_name": "euler",
+        "scheduler": "simple",
+        "denoise": 1
+      }
+    },
+    "7": {
+      "class_type": "VAEDecode",
+      "inputs": {
+        "samples": ["6", 0],
+        "vae": ["1", 2]
+      }
+    },
+    "8": {
+      "class_type": "SaveImage",
+      "inputs": {
+        "images": ["7", 0],
+        "filename_prefix": "scenaria_fit_trial_5cde9918-0d4c-4fe1-b71a-36371ef8eab0"
+      }
+    },
+    "9": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": "scenaria_fit_trial_5cde9918-0d4c-4fe1-b71a-36371ef8eab0.png"
+      }
+    },
+    "13": {
+      "class_type": "UNETLoader",
+      "inputs": {
+        "unet_name": "flux1-dev-kontext_fp8_scaled.safetensors",
+        "weight_dtype": "default"
+      }
+    },
+    "14": {
+      "class_type": "VAEEncode",
+      "inputs": {
+        "pixels": ["9", 0],
+        "vae": ["1", 2]
+      }
+    },
+    "15": {
+      "class_type": "ReferenceLatent",
+      "inputs": {
+        "conditioning": ["3", 0],
+        "latent": ["14", 0]
+      }
+    }
+  },
+  "settings": {
+    "steps": 20,
+    "guidance": 2.5,
+    "cfg": 1,
+    "sampler": "euler",
+    "scheduler": "simple",
+    "denoise": 1,
+    "checkpoint": "flux1-dev-fp8.safetensors",
+    "unet": "flux1-dev-kontext_fp8_scaled.safetensors",
+    "weightDtype": "default"
+  },
+  "seconds": 39.567
+}

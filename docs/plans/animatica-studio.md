@@ -569,11 +569,11 @@ Mockup: `docs/plans/mockups/animatica-studio/17.html`, revision 5, which **does 
 
 **Follow the mockup.** It is the visual specification. Match its layout, spacing, sizes, colors, typography, icons, copy and interaction states. Copy its CSS values and do not reinterpret them. Only its sample data and math are illustrative.
 
-**Outcome** A picture that changed in Scenaria keeps its animations. Small changes refit by themselves, and larger ones are compared and accepted, or not (foundation Decisions 14, 16 and 19).
+**Outcome** A picture that changed in Scenaria keeps its animations. Every change is refitted as a proposal, which a person compares and accepts, or not (foundation Decisions 14, 16 and 19).
 
 The slice covers:
 
-- Noticing the change from `fitted`, which has an entry for each picture that an animation was made for. So the normal picture, the one of the portrait layout and the one of a bonus look are each compared and accepted alone. Refitting by itself only within the limit that animatica-foundation Slice 11 set, and saying that it did.
+- Noticing the change from `fitted`, which has an entry for each picture that an animation was made for. So the normal picture, the one of the portrait layout and the one of a bonus look are each compared and accepted alone. The refit is made at once and flagged as a proposal, also for a small change, because [animatica-foundation Slice 11](animatica-foundation.md#slice-11-prove-parts-and-joints) found no safe limit. How much of the outline changed is shown as information and decides nothing. The note says that a gap at a joint may be older than the change. If revision 5 of the mockup shows a change that is accepted by itself, that state is changed before the owner looks at it.
 - A flag that says what to do, with the same path from the flag, the row and the picture.
 - Every clip on the previous and the new picture, in step, with those that differ most first.
 - Accepting, or keeping the previous one. Keeping is recorded in `kept`, is shown until it is decided, never changes Scenaria's picture, and asks again when the picture changes once more. Both can be undone.
@@ -582,7 +582,7 @@ The slice covers:
 
 **Not in the mockup:** an element that was removed or whose picture has no usable bones. Ask the owner before building it.
 
-**Verify** The pull request has pairs of captures, the mockup beside the implementation, for every state and width named above. It lists every visible deviation: none, or each with its reason and the owner's approval, given before the merge. Without the pairs and the list, the slice is not finished. Tests cover a small and a large change, two changes in a row, keeping and then a new change, a removed element, a symbol, and three layers that changed together. Someone who has not seen the screen gets from the flag to a decision without a hint. The owner changes a picture and decides in a local preview.
+**Verify** The pull request has pairs of captures, the mockup beside the implementation, for every state and width named above. It lists every visible deviation: none, or each with its reason and the owner's approval, given before the merge. Without the pairs and the list, the slice is not finished. Tests cover a small and a large change, neither of which is accepted without a person, two changes in a row, keeping and then a new change, a removed element, a symbol, and three layers that changed together. Someone who has not seen the screen gets from the flag to a decision without a hint. The owner changes a picture and decides in a local preview.
 
 ### Slice 17a: Draw how a Scenaria scene is opened
 

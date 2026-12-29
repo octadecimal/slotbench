@@ -77,6 +77,8 @@ test("the sample win is marked, counted and heard, and a snap ends it", async ({
   const { latest, next, snap, whole } = await open(page, {
     timeForEachWin: 500,
     "counter.countUpTime": 60_000,
+    "counter.mediumTime": 60_000,
+    "counter.bigTime": 60_000,
   });
   await holdTime(page);
   const rest = await picture(page);
@@ -114,10 +116,8 @@ test("the sample win is marked, counted and heard, and a snap ends it", async ({
   expect(await changed(page, rest)).toBe(0);
   expect(await startedSounds(page)).toBe(heard);
   await next.click();
-  await snap.click();
-  await next.click();
   await expect(latest).toContainText("the round has ended");
-  await page.clock.runFor(500);
+  await page.clock.runFor(750);
   expect(await goldCells(page)).toBe("");
 });
 

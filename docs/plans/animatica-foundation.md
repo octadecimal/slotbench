@@ -57,7 +57,7 @@ All but the last were made by the owner on Dec 26, 2026. The editor's plan calls
 11. The theme is "rose calm": the brand's rose, used sparingly, on neutral charcoal. Lime was *"a bit rough"*.
 12. An animation with no artwork of its own lives on the scene itself and names the place where it appears.
 13. The scene owns all pictures, including a redrawn neutral pose and its cut parts. Animatica asks for them. Making pictures becomes one capability that Scenaria and Animatica share. *"1. Going to trust your recommendation"*
-14. When artwork changes, its animations refit by themselves. What needs a look is flagged, and the previous version is kept until the new one is accepted. A clip moves named bones, not pixels. *"I trust your judgment and recommendation for that"*
+14. When artwork changes, its animations refit by themselves. What needs a look is flagged, and the previous version is kept until the new one is accepted. A clip moves named bones, not pixels. *"I trust your judgment and recommendation for that"* Since [Slice 11](#slice-11-prove-parts-and-joints) a person looks at every changed picture before its refit counts. Nothing is accepted on its own.
 15. Mechanaria plays rigs, effects and sequences with one small player of our own, on Mechanaria's clock. Animatica uses the same player. Spine is an optional export. This knowingly reverses the first request, which put heavy emphasis on Spine's PixiJS plugin. *"And let's go with 1"*
 16. Two flows must be easy to find without being told: correcting parts, and reaching the comparison of before and after. *"Carry it into the plan. Both cases, I wasn't at all sure how to do that."*
 17. The owner has a Spine license, accepted Meta's terms for SAM 3.1, and approved the model files that the trial downloaded to Desktop's image host. They stay there.
@@ -225,9 +225,9 @@ Each has a slice that measures it. None is assumed.
 | --- | --- |
 | Making a motion from words. Known moves work well enough to build on. Writing keyframes directly failed in this trial | [Slice 10](#slice-10-prove-motion-from-words). [Words to motion](#words-to-motion) says what would make us look again |
 | Saying in words what a redraw changed, which the mockup shows as a list. No model was good enough in [Slice 10](#slice-10-prove-motion-from-words) | The list is left out, and the two pictures stand alone |
-| Finding parts without help. A second trial did it for two upright characters and failed on a bird | [Slice 11](#slice-11-prove-parts-and-joints). The editor always asks for a check, whatever it finds |
+| Finding parts without help | It did not work in [Slice 11](#slice-11-prove-parts-and-joints): none of 24 pictures passed. The editor always asks for a check. Another way of making the picture for cutting has worked for one character so far |
 | Showing the other side of a limb when it twists, such as the palm of a raised hand | [Later](#later), after Slice 13. A trial with one character comes first |
-| The same named joints on two versions of one character | [Slice 11](#slice-11-prove-parts-and-joints), before the editor refits by itself |
+| The same named joints on two versions of one character | Settled in [Slice 11](#slice-11-prove-parts-and-joints): the editor proposes a refit, and a person looks at every one |
 | Speed on real phones. The trial measured only software drawing on a PC | [Slice 14](#slice-14-measure-on-real-phones) |
 | Blending between clips, which Spine's runtime gave for free | [Slice 1](#slice-1-rigs-and-movements), drawn in Slice 4 |
 | What else Spine's runtime gave: inverse kinematics, constraints, mesh keyframes, events and skins | Left out. Sequence markers replace events. The rest returns only if a real clip needs it |
@@ -489,12 +489,20 @@ If nothing passes for motion, the slice still merges with its result. The editor
 
 ### Slice 11: Prove parts and joints
 
-- **Status:** authorized on Dec 26, 2026
+- **Status:** merged in #871
 - **Merge:** after testing
 - **Depends on:** Slice 3a, Slice 9, Slice 10
 - **Touches:** `apps/animatica/trials/parts/**`, `docs/plans/evidence/animatica-foundation/**`
 
 **Outcome** The owner knows which kinds of character can be put into parts without a person's help, how much correction the others need, and when a changed picture can refit by itself. This slice ships no product code.
+
+**Result, Dec 29, 2026** ([record](evidence/animatica-foundation/parts-trial/RESULTS.md)):
+
+- **No picture can be put into parts without help,** 0 of 24. By eye, 10 need a hand, 4 of them very little, and 14 do not work.
+- **A person looks at every changed picture,** also below the measured limit of 2.67% of the outline. The highest good refit below it, 2.61%, and the lowest bad one above it, 2.73%, are too close to let a number decide. The number is information only, and nothing is accepted on its own. The owner looked at the page: "I think it's fine but I'm on my phone."
+- **What the number does not see:** a gap that joints placed by hand leave too is not counted, even if the refit makes it somewhat larger.
+
+The rules below are those that the trial was measured by. In the products, this result takes the place of the rule for a picture that refits by itself.
 
 **First step:** open the folder `C:\code\animatica-character-parts` and compare its checksum with the one in [Evidence](#evidence). It holds the method, its scripts, both successes and the failure. If it is missing or does not match, stop and report the path and the machine.
 
@@ -656,7 +664,7 @@ The slice covers:
 - Frame times, memory, heat over ten minutes, and time to first spin with and without the animations.
 - If it is too slow, in this order: fewer particles, smaller meshes, shadow and glow that stay still. Each is a quality level and not a change to a clip.
 
-**Verify** At least 55 frames a second on average, and 95% of frames within 20 ms, on each phone. First spin is at most 150 ms later than without animations on the same connection. The evidence has the numbers for each phone. The owner looks at the round on their own phone.
+**Verify** At least 60 frames a second in every second, and 99% of frames within 20 ms, on each phone, counted as in the [speed check](mechanaria-full-screen-demo.md#speed). A phone that is set to save power is not counted. First spin is at most 150 ms later than without animations on the same connection. The evidence has the numbers for each phone. The owner looks at the round on their own phone.
 
 ## Later
 

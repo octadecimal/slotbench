@@ -1,0 +1,57 @@
+{
+  "file": "rig/frog/outline.png",
+  "pictures": ["rig/frog/outline.png"],
+  "prompt": "outline",
+  "seed": 0,
+  "size": {
+    "width": 1152,
+    "height": 672
+  },
+  "graphId": "biref-cut/v4",
+  "model": "BiRefNet-general",
+  "picture": "rig/frog/outline.png",
+  "batchIndex": 0,
+  "promptId": "48b85733-d51a-47b6-a3c5-73ddf2fe6f7d",
+  "graph": {
+    "1": {
+      "class_type": "LoadImage",
+      "inputs": {
+        "image": "scenaria_fit_trial_49c10187-e4d3-4c33-83e0-67249e796d05.png"
+      }
+    },
+    "2": {
+      "class_type": "BiRefNetRMBG",
+      "inputs": {
+        "image": ["1", 0],
+        "model": "BiRefNet-general",
+        "mask_blur": 0,
+        "mask_offset": 0,
+        "invert_output": false,
+        "refine_foreground": false,
+        "background": "Alpha"
+      }
+    },
+    "7": {
+      "class_type": "MaskToImage",
+      "inputs": {
+        "mask": ["2", 1]
+      }
+    },
+    "8": {
+      "class_type": "SaveImage",
+      "inputs": {
+        "images": ["7", 0],
+        "filename_prefix": "scenaria_fit_trial_49c10187-e4d3-4c33-83e0-67249e796d05"
+      }
+    }
+  },
+  "settings": {
+    "steps": 20,
+    "guidance": 3.5,
+    "cfg": 1,
+    "sampler": "euler",
+    "scheduler": "simple",
+    "denoise": 1
+  },
+  "seconds": 5.682
+}

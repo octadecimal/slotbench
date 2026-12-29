@@ -136,7 +136,7 @@ test("turning at each part of a recorded win leaves the round, model, journal an
         calls
           .filter(({ trigger }) => trigger === "countTo")
           .map(({ data }) => data.amount),
-      ).toEqual(["200", "300"]);
+      ).toEqual(["300"]);
       expect(calls.filter(({ trigger }) => trigger === "spin")).toHaveLength(1);
       expect(calls.filter(({ trigger }) => trigger === "stop")).toHaveLength(1);
       expect(await numberOf("reel-stop")).toBe(5);
@@ -175,14 +175,14 @@ test("the game at rest matches each opening, and a held press checks its release
     const landscape = await picture(page);
     await open(other, tall);
     const portrait = await picture(other);
-    for (const upright of [true, false, true]) {
-      const size = upright ? tall : wide;
+    for (const isPortrait of [true, false, true]) {
+      const size = isPortrait ? tall : wide;
       await page.setViewportSize(size);
       expect(
         await compare(
           page,
           await picture(page),
-          upright ? portrait : landscape,
+          isPortrait ? portrait : landscape,
           { x: 0, y: 0, width: 0, height: 0 },
         ),
       ).toEqual({

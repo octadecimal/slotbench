@@ -9,6 +9,7 @@ import {
   SYMBOL_SETTINGS_VERSION,
   SymbolLook,
   validExecutableSymbolSheet,
+  validateSymbolShape,
 } from './symbol-settings.ts';
 
 export {
@@ -142,6 +143,7 @@ const Operation = z.discriminatedUnion('kind', [
     prompt,
     look: SymbolLook,
     symbolNames: z.array(z.string().trim().min(1).max(240)).length(6),
+    symbolShapes: z.array(z.union([z.string(), z.null(), z.undefined()])).length(6).optional(),
     boardState: z.enum(['with_symbols', 'empty_reels']),
     hasFigure: z.boolean().default(true),
   }),
@@ -153,7 +155,22 @@ const Operation = z.discriminatedUnion('kind', [
     grid: z.strictObject({ columns: z.int().min(1).max(12), rows: z.int().min(1).max(12) }),
     finishMode: z.enum(['matched', 'none']).default(defaultSymbolSettings.defaultFinish),
   }),
-]);
+]).superRefine((op, ctx) => {
+  if (op.kind !== 'symbolSheet' || !op.symbolShapes) return;
+  for (let i = 0; i < op.symbolShapes.length; i++) {
+    const raw = op.symbolShapes[i];
+    if (typeof raw !== 'string') continue;
+    const label = op.symbolNames[i]?.trim() || `symbol ${i + 1}`;
+    const checked = validateSymbolShape(raw, label);
+    if (!checked.ok) {
+      ctx.addIssue({ code: 'custom', path: ['symbolShapes', i], message: checked.message });
+    }
+  }
+}).transform((op): typeof op => (
+  op.kind === 'symbolSheet' && op.symbolShapes
+    ? { ...op, symbolShapes: op.symbolShapes.map(s => (typeof s === 'string' ? s.trim() : s)) }
+    : op
+));
 
 export function isSymbolStageOperation<T extends { kind: string }>(
   operation: T,
