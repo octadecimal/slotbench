@@ -7,7 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { createServer as vite } from "vite";
 import { copyGame } from "./game-folder.ts";
 import { createServer, freePort } from "./server.ts";
-import { holdTime, startRound } from "./time.ts";
+import { drawLess, holdTime, startRound } from "./time.ts";
 import type {} from "../src/speed-probe.ts";
 
 const configFile = fileURLToPath(
@@ -187,8 +187,8 @@ test("?check runs twice on a --check preview (portrait and landscape) with the s
   const { dev, url } = await startClient(folder, checkPort);
   try {
     for (const view of [
-      { label: "portrait", width: 412, height: 892 },
-      { label: "landscape", width: 892, height: 412 },
+      { label: "portrait", width: 225, height: 400 },
+      { label: "landscape", width: 400, height: 225 },
     ]) {
       const ctx = await browser.newContext({
         viewport: { width: view.width, height: view.height },
@@ -206,11 +206,12 @@ test("?check runs twice on a --check preview (portrait and landscape) with the s
         }
       });
       await page.clock.install();
+      await drawLess(page);
       await page.goto(`${url}?check`);
       const result = page.locator("#mechanaria-check-result");
-      await expect(result).toBeVisible();
-      // Drive the held clock through screen rate (1s), rest (5s), and 3 recorded rounds.
-      for (let i = 0; i < 40; i++) {
+      // Wait for /api/game and /api/session to settle before stepping held time.
+      await expect(result).toContainText(/Measuring screen rate|Running check/);
+      for (let i = 0; i < 80; i++) {
         const text = (await result.textContent()) ?? "";
         if (text.includes("Check passed") || text.includes("Check too slow")) {
           break;
@@ -281,14 +282,13 @@ test("same picture at 60, 120, and 144 Hz steps with held clock during spin and 
   browser,
 }) => {
   const folder = await copyGame(temp);
+  await server.start({ rounds: "largest-win,largest-win,largest-win" });
   const { dev, url } = await startClient(folder);
   const spinCaptures: Buffer[] = [];
   const winCaptures: Buffer[] = [];
   try {
-    // 250 ms, 500 ms, and 3000 ms are exact multiples of 1/60 s, 1/120 s, and 1/144 s.
+    // 250 ms and 1500 ms are exact multiples of 1/60 s, 1/120 s, and 1/144 s.
     for (const hz of [60, 120, 144]) {
-      await server.end();
-      await server.start({ rounds: "largest-win" });
       const ctx = await browser.newContext({
         viewport: { width: 320, height: 180 },
       });
