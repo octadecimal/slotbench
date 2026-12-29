@@ -1916,6 +1916,11 @@ stage.running.call = (action, data) => {
           .toFile(join(out, file));
       };
 
+      const s6CapRoot = join(workerTemp, "s6-cap");
+      await mkdir(s6CapRoot, { recursive: true });
+      const s6Cap = await copyGame(s6CapRoot, "sample-six");
+      await prepareSampleSixRounds(s6Cap);
+
       const plBigRoot = join(workerTemp, "pl-big");
       await mkdir(plBigRoot, { recursive: true });
       const plBig = await copyGame(plBigRoot, "pocket-lines");
@@ -1936,7 +1941,7 @@ stage.running.call = (action, data) => {
       await writeFile(plBigGamePath, JSON.stringify(plBigGame));
 
       for (const [gameName, folder, cacheKey, sizes] of [
-        ["sample-six", s6Folder, "s6", ["small", "medium", "big"] as const],
+        ["sample-six", s6Cap, "s6-cap", ["small", "medium", "big"] as const],
         ["pocket-lines", plFolder, "pl", ["small", "medium"] as const],
         ["pocket-lines-lowered-limits", plBig, "pl-big", ["medium"] as const],
       ] as const) {
@@ -2015,8 +2020,8 @@ stage.running.call = (action, data) => {
       }
 
       // Second line of round 188 easing open (landscape 1200x675, 8 frames across 0..224 ms).
-      await startGameServer(s6Folder, "r188");
-      const s6Url = await clientUrl(s6Folder, "s6");
+      await startGameServer(s6Cap, "r188");
+      const s6Url = await clientUrl(s6Cap, "s6-cap");
       await openGame(
         page,
         s6Url,
@@ -2041,6 +2046,26 @@ stage.running.call = (action, data) => {
         await page.clock.runFor(32);
       }
       await makeStrip(line2Frames, "strip-round188-line2-landscape.png");
+
+      // Big win clip in real time (landscape 1200x675).
+      await startGameServer(s6Cap, "big");
+      const clipContext = await page
+        .context()
+        .browser()!
+        .newContext({
+          viewport: { width: 1200, height: 675 },
+          recordVideo: { dir: out, size: { width: 1200, height: 675 } },
+        });
+      const clipPage = await clipContext.newPage();
+      await openGame(clipPage, s6Url, { width: 1200, height: 675 });
+      await startRound(clipPage);
+      await clipPage.waitForTimeout(4500);
+      const videoPath = await clipPage.video()?.path();
+      await clipContext.close();
+      if (videoPath) {
+        const { rename } = await import("node:fs/promises");
+        await rename(videoPath, join(out, "clip-big-win-landscape.webm"));
+      }
     });
   }
 });
