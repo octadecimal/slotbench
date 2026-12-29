@@ -562,12 +562,16 @@ describe("gilded and corners boxes", () => {
     expect(shapes().some((s) => s.shape === "stamp")).toBe(true);
     // At t=600, sheen is active (phase 600 < 620).
     expect(
-      shapes().some((s) => s.shape === "polygon" && s.blend === "add"),
+      shapes().some(
+        (s) => s.shape === "rectangle" && s.blend === "add" && s.clip !== undefined,
+      ),
     ).toBe(true);
     // At t=800, sheen is off until 1500.
     clock.advance(200);
     expect(
-      shapes().some((s) => s.shape === "polygon" && s.blend === "add"),
+      shapes().some(
+        (s) => s.shape === "rectangle" && s.blend === "add" && s.clip !== undefined,
+      ),
     ).toBe(false);
   });
 

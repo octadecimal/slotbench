@@ -437,13 +437,12 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
           (cfg.sheen.travelEnd - cfg.sheen.travelStart) * u) *
           bw;
       shapes.push({
-        shape: "polygon",
-        points: [
-          { x: left, y: by },
-          { x: left + bandW, y: by },
-          { x: left + bandW + slope, y: by + bh },
-          { x: left + slope, y: by + bh },
-        ],
+        shape: "rectangle",
+        x: bx,
+        y: by,
+        width: bw,
+        height: bh,
+        corner: br,
         fill: {
           kind: "linear",
           x0: left,

@@ -146,11 +146,19 @@ test("gilded and corners draw in landscape and 390px portrait, and keep smooth 1
       prevLuma = luma;
     }
 
-    // Check 390x844 portrait layout keeps boxes visible without error.
+    // Check 390x844 portrait layout keeps boxes visible and moving after a turn during the count.
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.clock.runFor(200);
-    const portraitShot = await page.locator("canvas").screenshot();
-    expect(portraitShot.byteLength).toBeGreaterThan(1000);
+    await page.clock.runFor(50);
+    const portraitA = await page.screenshot({ clip: { x: 0, y: 200, width: 390, height: 240 } });
+    await page.clock.runFor(150);
+    const portraitB = await page.screenshot({ clip: { x: 0, y: 200, width: 390, height: 240 } });
+    const turnMoveDiff = await compare(page, portraitB, portraitA, {
+      x: 0,
+      y: 0,
+      width: 0,
+      height: 0,
+    });
+    expect(turnMoveDiff.different).toBeGreaterThan(200);
 
     // Skip/press ends win immediately.
     await page.keyboard.press("Space");
