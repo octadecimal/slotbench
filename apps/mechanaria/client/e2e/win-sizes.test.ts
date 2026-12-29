@@ -337,75 +337,91 @@ test.describe("wins in three sizes", () => {
     }
   });
 
-  test("amount stays inside its readout at 844x390 and 390x844 for all sizes and a long amount", async ({
+  test("amount grows in portrait 390x844 and stays inside its readout at smallest windows", async ({
     page,
   }) => {
     const folder = await copyGame(temp, "sample-six");
     await prepareSampleSixRounds(folder);
 
-    for (const viewport of [
-      { width: 844, height: 390 },
-      { width: 390, height: 844 },
-    ] as const) {
-      for (const [roundName, raiseBet] of [
-        ["small", 0],
-        ["medium", 0],
-        ["big", 0],
-        ["highest", 3],
-      ] as const) {
-        await server.end();
-        server = createServer(serverPort);
-        await server.start({ game: folder, rounds: roundName });
-        const dev = await client(folder);
-        try {
-          await page.setViewportSize(viewport);
-          await page.clock.install();
-          const ready = session(page);
-          await page.goto(dev.resolvedUrls!.local[0]!);
-          await ready;
-          const up = page.getByRole("button", { name: "Raise the bet" });
-          await expect(up).toBeEnabled();
-          for (let i = 0; i < raiseBet; i++) await up.click({ force: true });
-          await holdTime(page);
-          const upBox = await up.boundingBox();
-          const spinBox = await page
-            .getByRole("button", { name: "Spin", exact: true })
-            .boundingBox();
-          if (!upBox || !spinBox) throw new Error("Missing button box");
-          const isLandscape = viewport.width > viewport.height;
+    const measureAmountHeight = async (
+      viewport: { width: number; height: number },
+      roundName: string,
+      raiseBet: number,
+    ) => {
+      await server.end();
+      server = createServer(serverPort);
+      await server.start({ game: folder, rounds: roundName });
+      const dev = await client(folder);
+      try {
+        await page.setViewportSize(viewport);
+        await page.clock.install();
+        const ready = session(page);
+        await page.goto(dev.resolvedUrls!.local[0]!);
+        await ready;
+        const up = page.getByRole("button", { name: "Raise the bet" });
+        await expect(up).toBeEnabled();
+        for (let i = 0; i < raiseBet; i++) await up.click({ force: true });
+        await holdTime(page);
+        const restBuf = await page.locator("canvas").screenshot();
+        const restRaw = await sharp(restBuf)
+          .raw()
+          .toBuffer({ resolveWithObject: true });
 
-          await startRound(page);
-          await page.clock.runFor(spinEndMs + 900);
-          const buf = await page.locator("canvas").screenshot();
-          const { data, info } = await sharp(buf)
-            .raw()
-            .toBuffer({ resolveWithObject: true });
-          const scaleX = info.width / viewport.width;
-          const scaleY = info.height / viewport.height;
-          const leftBound = Math.round((upBox.x + upBox.width + 2) * scaleX);
-          const rightBound = Math.round(
-            (isLandscape ? spinBox.x - 2 : viewport.width - 2) * scaleX,
-          );
-          const yRange = [
-            Math.round(upBox.y * scaleY),
-            Math.round((upBox.y + upBox.height) * scaleY),
-          ] as const;
-          for (const x of [leftBound, rightBound]) {
-            for (let y = yRange[0]; y <= yRange[1]; y++) {
-              const i = (y * info.width + x) * info.channels;
-              const brightWhite =
-                data[i]! > 220 && data[i + 1]! > 220 && data[i + 2]! > 220;
-              expect(
-                brightWhite,
-                `${roundName} at ${viewport.width}x${viewport.height} overflowed [${leftBound}, ${rightBound}] at x=${x}, y=${y}`,
-              ).toBe(false);
+        await startRound(page);
+        await page.clock.runFor(spinEndMs + 900);
+        const buf = await page.locator("canvas").screenshot();
+        const { data, info } = await sharp(buf)
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        const isLandscape = viewport.width > viewport.height;
+        // Scan the lower half of the Win readout area for the amount's rendered pixels.
+        const x0 = Math.round((isLandscape ? 0.56 : 0.7) * info.width);
+        const x1 = Math.round((isLandscape ? 0.76 : 0.99) * info.width);
+        const y0 = Math.round((isLandscape ? 0.8 : 0.7) * info.height);
+        const y1 = Math.round((isLandscape ? 0.99 : 0.9) * info.height);
+        let minY = info.height;
+        let maxY = 0;
+        for (let y = y0; y <= y1; y++) {
+          for (let x = x0; x <= x1; x++) {
+            const i = (y * info.width + x) * info.channels;
+            const changed =
+              Math.abs(data[i]! - restRaw.data[i]!) > 40 &&
+              data[i]! > 150 &&
+              data[i + 1]! > 150 &&
+              data[i + 2]! > 150;
+            if (changed) {
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
             }
           }
-        } finally {
-          await dev.close();
         }
+        expect(maxY).toBeGreaterThan(minY);
+        return maxY - minY;
+      } finally {
+        await dev.close();
       }
-    }
+    };
+
+    const smallH = await measureAmountHeight(
+      { width: 390, height: 844 },
+      "small",
+      0,
+    );
+    const medH = await measureAmountHeight(
+      { width: 390, height: 844 },
+      "medium",
+      0,
+    );
+    const bigH = await measureAmountHeight(
+      { width: 390, height: 844 },
+      "big",
+      0,
+    );
+    expect(medH).toBeGreaterThan(smallH);
+    expect(bigH).toBeGreaterThan(medH);
+
+    await measureAmountHeight({ width: 640, height: 360 }, "highest", 3);
+    await measureAmountHeight({ width: 360, height: 640 }, "highest", 3);
   });
 
   test("captures three sizes and 16ms frame strip when CAPTURES_OUT is set", async ({

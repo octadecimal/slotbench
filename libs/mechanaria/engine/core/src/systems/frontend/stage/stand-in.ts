@@ -209,7 +209,7 @@ class RecordedPart implements StagePart {
         factor = next;
         update();
       },
-      maxScale: (words) => {
+      maxScale: (words, availableHeight) => {
         const box =
           typeof look.within === "function"
             ? look.within(this.rest)
@@ -221,7 +221,10 @@ class RecordedPart implements StagePart {
           box.width / estWidth,
           box.height / estHeight,
         );
-        const room = Math.min(box.width / estWidth, box.height / estHeight);
+        const room = Math.min(
+          box.width / estWidth,
+          (availableHeight ?? box.height) / estHeight,
+        );
         return fitScale > 0 ? Math.max(1, room / fitScale) : 1;
       },
       remove,

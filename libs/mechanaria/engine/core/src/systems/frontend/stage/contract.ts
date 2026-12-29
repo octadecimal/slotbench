@@ -104,7 +104,7 @@ export interface TextNode {
   write(text: string): void;
   scale(factor: number): void;
   /** Largest scale factor that keeps `words` inside its box. */
-  maxScale(words: string): number;
+  maxScale(words: string, availableHeight?: number): number;
   remove(): void;
 }
 

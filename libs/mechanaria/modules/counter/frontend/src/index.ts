@@ -36,6 +36,7 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
   const timer = context.system(clock);
   const tick = context.system(audio).sound(references["tick"]);
   const stageSystem = context.system(stage);
+  const root = stageSystem.element(references["root"]);
   const value = stageSystem.element(references["value"]);
   const text = value?.attachText({
     ...look,
@@ -110,7 +111,12 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
   const showModel = () => show(BigInt(model.read(amount) as string));
 
   const scaleLimitsFor = (finalValue: bigint) => {
-    const maxFactor = text ? text.maxScale(formatAmount(finalValue)) : 1;
+    const availableHeight = root
+      ? Math.max(value?.rest.height ?? 0, root.rest.height * 0.65)
+      : undefined;
+    const maxFactor = text
+      ? text.maxScale(formatAmount(finalValue), availableHeight)
+      : 1;
     const rawTarget = targetScaleForRound();
     const rawBeat = beatAmplitude * roundStrength;
     const targetScale = Math.min(rawTarget, maxFactor);
