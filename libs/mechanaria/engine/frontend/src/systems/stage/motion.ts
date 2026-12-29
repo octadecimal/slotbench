@@ -149,6 +149,7 @@ interface BoundRig {
   readonly parent: Container;
   readonly rest: RestGroup;
   readonly layers: readonly BoundLayer[];
+  readonly rigLayers: readonly RigLayer[];
   readonly followers: readonly string[];
 }
 
@@ -263,6 +264,14 @@ export function createStageMotion(
         if (rig.target.kind !== "element") return undefined;
         const el = elementsById.get(rig.target.id);
         if (!el) return undefined;
+        const existing = boundRigs.get(el.id);
+        if (existing && existing.variantId === rig.variant.id) {
+          return {
+            parent: existing.parent,
+            rest: existing.rest,
+            layers: existing.rigLayers,
+          };
+        }
         if (!rig.parts.every((part) => textures.has(part.pictureId))) {
           return undefined;
         }
@@ -335,6 +344,7 @@ export function createStageMotion(
             parent,
             rest,
             layers: boundLayers,
+            rigLayers: layers,
             followers: followersOf(el.id),
           });
           return { parent, rest, layers };
@@ -346,25 +356,27 @@ export function createStageMotion(
         if (!parent) return undefined;
         const rest = new RestGroup([sprite]);
         restGroups.push(rest);
+        const rigLayers: readonly RigLayer[] = [
+          {
+            kind: "artwork",
+            transform: vMatrix,
+            opacity: 1,
+            tint: artTint,
+          },
+        ];
         boundRigs.set(el.id, {
           elementId: el.id,
           variantId: rig.variant.id,
           parent,
           rest,
           layers: [{ childId: el.id, kind: "artwork", restOpacity: 1 }],
+          rigLayers,
           followers: followersOf(el.id),
         });
         return {
           parent,
           rest,
-          layers: [
-            {
-              kind: "artwork",
-              transform: vMatrix,
-              opacity: 1,
-              tint: artTint,
-            },
-          ],
+          layers: rigLayers,
         };
       },
     };
