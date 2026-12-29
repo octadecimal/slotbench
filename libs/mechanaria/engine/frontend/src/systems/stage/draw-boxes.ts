@@ -21,6 +21,7 @@ const glowStampScale = 0.5;
 const ringSegments = 96;
 const maxSheenVerts = 24;
 const cornerArcSteps = 4;
+const additiveZBase = 1_000_000;
 
 interface RingSamples {
   readonly innerX: Float32Array;
@@ -139,7 +140,9 @@ export class BoxLayer {
     const usedStampSizes = new Set<string>();
     const simpleShapes: Shape[] = [];
 
-    for (const shape of shapes) {
+    for (let shapeIndex = 0; shapeIndex < shapes.length; shapeIndex++) {
+      const shape = shapes[shapeIndex]!;
+      const order = shapeIndex + 1;
       if (isSimpleShape(shape)) {
         simpleShapes.push(shape);
         continue;
@@ -148,20 +151,20 @@ export class BoxLayer {
         usedStampSizes.add(shape.key.split(":")[1] ?? shape.key);
         if (shape.reveal) {
           if (shape.reveal.kind === "corner") {
-            if (this.#drawCornerRevealMesh(shape)) {
+            if (this.#drawCornerRevealMesh(shape, order)) {
               zOrderDirty = true;
             }
             continue;
           }
           if (shape.reveal.progress < 1) {
-            if (this.#drawRevealMesh(shape)) {
+            if (this.#drawRevealMesh(shape, order)) {
               zOrderDirty = true;
             }
             continue;
           }
         }
         if (shape.clip) {
-          if (this.#drawClippedStampSprite(shape)) {
+          if (this.#drawClippedStampSprite(shape, order)) {
             zOrderDirty = true;
           }
           continue;
@@ -174,7 +177,7 @@ export class BoxLayer {
         const sx = shape.scaleX ?? 1;
         const sy = shape.scaleY ?? 1;
         const isAdd = shape.blend === "add" || shape.key.startsWith("glow:");
-        const wantedZ = isAdd ? 2 : 1;
+        const wantedZ = isAdd ? additiveZBase + order : order;
         sprite.texture = texture;
         sprite.position.set(
           shape.x + shape.bounds.x * sx,
@@ -205,7 +208,7 @@ export class BoxLayer {
         shape.shadow &&
         typeof shape.line === "string"
       ) {
-        if (this.#drawLightMesh(shape)) {
+        if (this.#drawLightMesh(shape, additiveZBase + order)) {
           zOrderDirty = true;
         }
         continue;
@@ -216,7 +219,7 @@ export class BoxLayer {
         typeof shape.fill === "object" &&
         shape.fill.kind === "linear"
       ) {
-        if (this.#drawSheenMesh(shape)) {
+        if (this.#drawSheenMesh(shape, additiveZBase + order)) {
           zOrderDirty = true;
         }
       }
@@ -349,7 +352,10 @@ export class BoxLayer {
     return texture;
   }
 
-  #drawRevealMesh(stamp: Extract<Shape, { shape: "stamp" }>): boolean {
+  #drawRevealMesh(
+    stamp: Extract<Shape, { shape: "stamp" }>,
+    wantedZ: number,
+  ): boolean {
     const rev = stamp.reveal;
     if (!rev || rev.kind === "corner" || rev.progress <= 0.001) {
       return false;
@@ -399,7 +405,7 @@ export class BoxLayer {
       });
       const createdMesh = new Mesh({ geometry: geo, texture });
       createdMesh.blendMode = "normal";
-      createdMesh.zIndex = 1;
+      createdMesh.zIndex = wantedZ;
       return createdMesh;
     });
     if (created) {
@@ -407,6 +413,10 @@ export class BoxLayer {
       added = true;
     } else if (mesh.texture !== texture) {
       mesh.texture = texture;
+    }
+    if (mesh.zIndex !== wantedZ) {
+      mesh.zIndex = wantedZ;
+      added = true;
     }
 
     const exact = Math.min(ringSegments, rev.progress * ringSegments);
@@ -487,7 +497,10 @@ export class BoxLayer {
     return added;
   }
 
-  #drawCornerRevealMesh(stamp: Extract<Shape, { shape: "stamp" }>): boolean {
+  #drawCornerRevealMesh(
+    stamp: Extract<Shape, { shape: "stamp" }>,
+    wantedZ: number,
+  ): boolean {
     const rev = stamp.reveal;
     if (!rev || rev.kind !== "corner") {
       return false;
@@ -514,7 +527,7 @@ export class BoxLayer {
       });
       const createdMesh = new Mesh({ geometry: geo, texture });
       createdMesh.blendMode = "normal";
-      createdMesh.zIndex = 1;
+      createdMesh.zIndex = wantedZ;
       return createdMesh;
     });
     if (created) {
@@ -522,6 +535,10 @@ export class BoxLayer {
       added = true;
     } else if (mesh.texture !== texture) {
       mesh.texture = texture;
+    }
+    if (mesh.zIndex !== wantedZ) {
+      mesh.zIndex = wantedZ;
+      added = true;
     }
 
     const bx = stamp.bounds.x;
@@ -711,7 +728,10 @@ export class BoxLayer {
     return added;
   }
 
-  #drawClippedStampSprite(stamp: Extract<Shape, { shape: "stamp" }>): boolean {
+  #drawClippedStampSprite(
+    stamp: Extract<Shape, { shape: "stamp" }>,
+    order: number,
+  ): boolean {
     const clip = stamp.clip;
     if (!clip) return false;
     const sx = stamp.scaleX ?? 1;
@@ -740,7 +760,7 @@ export class BoxLayer {
     const fh = Math.max(0.01, fy1 - fy);
 
     const isAdd = stamp.blend === "add" || stamp.key.startsWith("glow:");
-    const wantedZ = isAdd ? 2 : 1;
+    const wantedZ = isAdd ? additiveZBase + order : order;
     let added = false;
     const { item: entry, created } = this.#clippedSprites.take(() => {
       const texture = new Texture({
@@ -800,7 +820,10 @@ export class BoxLayer {
     return added;
   }
 
-  #drawLightMesh(shape: Extract<Shape, { shape: "rectangle" }>): boolean {
+  #drawLightMesh(
+    shape: Extract<Shape, { shape: "rectangle" }>,
+    wantedZ: number,
+  ): boolean {
     const w = shape.width;
     const h = shape.height;
     const r = Math.min(shape.corner ?? 0, w / 2, h / 2);
@@ -888,7 +911,7 @@ export class BoxLayer {
     const { item: mesh, created } = this.#lightMeshes.take(() => {
       const createdMesh = new Mesh({ geometry: makeLightGeo(), texture });
       createdMesh.blendMode = "normal";
-      createdMesh.zIndex = 2;
+      createdMesh.zIndex = wantedZ;
       return createdMesh;
     });
     if (created) {
@@ -901,6 +924,10 @@ export class BoxLayer {
       if (mesh.texture !== texture) mesh.texture = texture;
     } else if (mesh.texture !== texture) {
       mesh.texture = texture;
+    }
+    if (mesh.zIndex !== wantedZ) {
+      mesh.zIndex = wantedZ;
+      added = true;
     }
 
     const uDashStart = (((-(shape.dashOffset ?? 0) % per) + per) % per) / per;
@@ -937,7 +964,10 @@ export class BoxLayer {
     return added;
   }
 
-  #drawSheenMesh(shape: Extract<Shape, { shape: "rectangle" }>): boolean {
+  #drawSheenMesh(
+    shape: Extract<Shape, { shape: "rectangle" }>,
+    wantedZ: number,
+  ): boolean {
     const fill = shape.fill;
     if (typeof fill !== "object" || fill.kind !== "linear") return false;
     const peakAlpha = fill.stops.reduce(
@@ -1006,7 +1036,7 @@ export class BoxLayer {
       });
       const createdMesh = new Mesh({ geometry: geo, texture });
       createdMesh.blendMode = "normal";
-      createdMesh.zIndex = 2;
+      createdMesh.zIndex = wantedZ;
       return createdMesh;
     });
     if (created) {
@@ -1014,6 +1044,10 @@ export class BoxLayer {
       added = true;
     } else if (mesh.texture !== texture) {
       mesh.texture = texture;
+    }
+    if (mesh.zIndex !== wantedZ) {
+      mesh.zIndex = wantedZ;
+      added = true;
     }
 
     const pos = mesh.geometry.positions;

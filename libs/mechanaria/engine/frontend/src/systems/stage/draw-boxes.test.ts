@@ -4,7 +4,7 @@ import {
   roundedRectPerimeter,
   type Shape,
 } from "mechanaria-engine-core/systems/frontend/stage";
-import { BoxLayer, isSimpleShape } from "./draw-boxes.ts";
+import { BoxLayer } from "./draw-boxes.ts";
 
 describe("BoxLayer", () => {
   afterEach(() => {
@@ -585,40 +585,116 @@ describe("BoxLayer", () => {
   });
 
   it("matches a fresh BoxLayer on every visible node across 300 seeded steps of all box kinds, clips, turns, resizes, and empty frames (B1)", () => {
+    const canvasOps = new WeakMap<object, string[]>();
     vi.stubGlobal("document", {
-      createElement: () => ({
-        width: 0,
-        height: 0,
-        getContext: () => ({
-          save: vi.fn(),
-          restore: vi.fn(),
-          scale: vi.fn(),
-          translate: vi.fn(),
-          beginPath: vi.fn(),
-          roundRect: vi.fn(),
-          ellipse: vi.fn(),
-          moveTo: vi.fn(),
-          lineTo: vi.fn(),
-          quadraticCurveTo: vi.fn(),
-          closePath: vi.fn(),
-          fill: vi.fn(),
-          stroke: vi.fn(),
-          createLinearGradient: () => ({ addColorStop: vi.fn() }),
-          createRadialGradient: () => ({ addColorStop: vi.fn() }),
-          getImageData: (_x: number, _y: number, w: number, h: number) => ({
-            data: new Uint8ClampedArray(w * h * 4),
-          }),
-          fillStyle: "",
-          strokeStyle: "",
-          lineWidth: 1,
-          globalAlpha: 1,
-          globalCompositeOperation: "source-over",
-          shadowColor: "",
-          shadowBlur: 0,
-          shadowOffsetX: 0,
-          shadowOffsetY: 0,
-        }),
-      }),
+      createElement: () => {
+        const ops: string[] = [];
+        const canvas = {
+          width: 0,
+          height: 0,
+          getContext: () => {
+            const ctx = {
+              save: () => ops.push("save"),
+              restore: () => ops.push("restore"),
+              scale: (sx: number, sy: number) =>
+                ops.push(`scale:${sx.toFixed(2)},${sy.toFixed(2)}`),
+              translate: (tx: number, ty: number) =>
+                ops.push(`tr:${tx.toFixed(2)},${ty.toFixed(2)}`),
+              beginPath: () => ops.push("bp"),
+              roundRect: (
+                x: number,
+                y: number,
+                w: number,
+                h: number,
+                r: number,
+              ) =>
+                ops.push(
+                  `rr:${x.toFixed(1)},${y.toFixed(1)},${w.toFixed(1)},${h.toFixed(1)},${r.toFixed(1)}`,
+                ),
+              ellipse: (x: number, y: number, rx: number, ry: number) =>
+                ops.push(
+                  `el:${x.toFixed(1)},${y.toFixed(1)},${rx.toFixed(1)},${ry.toFixed(1)}`,
+                ),
+              moveTo: (x: number, y: number) =>
+                ops.push(`m:${x.toFixed(1)},${y.toFixed(1)}`),
+              lineTo: (x: number, y: number) =>
+                ops.push(`l:${x.toFixed(1)},${y.toFixed(1)}`),
+              quadraticCurveTo: (
+                cx: number,
+                cy: number,
+                x: number,
+                y: number,
+              ) =>
+                ops.push(
+                  `q:${cx.toFixed(1)},${cy.toFixed(1)},${x.toFixed(1)},${y.toFixed(1)}`,
+                ),
+              closePath: () => ops.push("cp"),
+              fill: (rule?: string) =>
+                ops.push(
+                  `fill:${String(ctx.fillStyle)}:${rule ?? "nz"}:${ctx.globalAlpha.toFixed(2)}`,
+                ),
+              stroke: () =>
+                ops.push(
+                  `stroke:${String(ctx.strokeStyle)}:${ctx.lineWidth.toFixed(1)}:${ctx.shadowBlur.toFixed(1)}`,
+                ),
+              createLinearGradient: (
+                x0: number,
+                y0: number,
+                x1: number,
+                y1: number,
+              ) => {
+                const stops: string[] = [];
+                return {
+                  addColorStop: (o: number, c: string) =>
+                    stops.push(`${o}:${c}`),
+                  toString: () =>
+                    `lg(${x0.toFixed(1)},${y0.toFixed(1)},${x1.toFixed(1)},${y1.toFixed(1)}:${stops.join(",")})`,
+                };
+              },
+              createRadialGradient: (
+                x0: number,
+                y0: number,
+                r0: number,
+                x1: number,
+                y1: number,
+                r1: number,
+              ) => {
+                const stops: string[] = [];
+                return {
+                  addColorStop: (o: number, c: string) =>
+                    stops.push(`${o}:${c}`),
+                  toString: () =>
+                    `rg(${x0.toFixed(1)},${y0.toFixed(1)},${r0.toFixed(1)},${x1.toFixed(1)},${y1.toFixed(1)},${r1.toFixed(1)}:${stops.join(",")})`,
+                };
+              },
+              getImageData: (_x: number, _y: number, w: number, h: number) => {
+                const data = new Uint8ClampedArray(w * h * 4);
+                // Seed deterministic non-zero bytes from canvas size + ops so glow textures have distinct content.
+                const seedByte = (w * 31 + h * 17 + ops.length) & 255;
+                for (let i = 0; i < data.length; i += 4) {
+                  data[i] = seedByte;
+                  data[i + 1] = (seedByte + 40) & 255;
+                  data[i + 2] = (seedByte + 80) & 255;
+                  data[i + 3] = 200;
+                }
+                return { data };
+              },
+              fillStyle: "" as string | { toString(): string },
+              strokeStyle: "" as string | { toString(): string },
+              lineWidth: 1,
+              globalAlpha: 1,
+              globalCompositeOperation: "source-over",
+              shadowColor: "",
+              shadowBlur: 0,
+              shadowOffsetX: 0,
+              shadowOffsetY: 0,
+            };
+            return ctx;
+          },
+        };
+        canvasOps.set(canvas, ops);
+        return canvas;
+      },
     });
 
     // Deterministic PRNG (Mulberry32)
@@ -634,7 +710,126 @@ describe("BoxLayer", () => {
 
     const round = (n: number) => Math.round(n * 1e4) / 1e4;
 
-    const snapshotLayer = (layer: BoxLayer, drawnSimple: readonly Shape[]) => {
+    const hashBytes = (bytes: Uint8Array): number => {
+      let h = 0x811c9dc5;
+      for (let i = 0; i < bytes.length; i++) {
+        h ^= bytes[i]!;
+        h = Math.imul(h, 0x01000193);
+      }
+      return h >>> 0;
+    };
+
+    const describeTextureSource = (source: {
+      readonly pixelWidth: number;
+      readonly pixelHeight: number;
+      readonly width: number;
+      readonly height: number;
+      readonly alphaMode: string;
+      readonly destroyed: boolean;
+      readonly resource: unknown;
+    }) => {
+      const res = source.resource;
+      const content =
+        res instanceof Uint8Array
+          ? `bytes:${res.length}:${hashBytes(res)}`
+          : typeof res === "object" && res !== null && canvasOps.has(res)
+            ? `canvas:${canvasOps.get(res)!.join(";")}`
+            : `other:${String(res)}`;
+      return {
+        w: source.pixelWidth || source.width,
+        h: source.pixelHeight || source.height,
+        alphaMode: source.alphaMode,
+        destroyed: source.destroyed,
+        content,
+      };
+    };
+
+    const drawSimpleOntoGraphics = (g: Graphics, s: Shape) => {
+      if (s.shape === "rectangle") {
+        if (s.corner) g.roundRect(s.x, s.y, s.width, s.height, s.corner);
+        else g.rect(s.x, s.y, s.width, s.height);
+        if (typeof s.fill === "string") {
+          g.fill({ color: s.fill, alpha: s.opacity ?? 1 });
+        }
+        if (s.openings?.length) {
+          for (const hole of s.openings) {
+            if (hole.shape === "rectangle") {
+              if (hole.corner) {
+                g.roundRect(
+                  hole.x,
+                  hole.y,
+                  hole.width,
+                  hole.height,
+                  hole.corner,
+                );
+              } else {
+                g.rect(hole.x, hole.y, hole.width, hole.height);
+              }
+            } else {
+              g.poly(hole.points.flatMap((p) => [p.x, p.y]));
+            }
+            g.cut();
+          }
+        }
+        if (typeof s.line === "string") {
+          g.stroke({
+            color: s.line,
+            width: s.lineWidth ?? 1,
+            alpha: s.opacity ?? 1,
+          });
+        }
+      } else if (s.shape === "polygon") {
+        g.poly(s.points.flatMap((p) => [p.x, p.y]));
+        if (typeof s.fill === "string") {
+          g.fill({ color: s.fill, alpha: s.opacity ?? 1 });
+        }
+      } else if (s.shape === "ellipse") {
+        g.ellipse(
+          s.x + s.width / 2,
+          s.y + s.height / 2,
+          s.width / 2,
+          s.height / 2,
+        );
+        if (typeof s.fill === "string") {
+          g.fill({ color: s.fill, alpha: s.opacity ?? 1 });
+        }
+      }
+    };
+
+    const describeSheet = (g: Graphics) =>
+      g.context.instructions.map((ins) => {
+        const data = ins.data as {
+          readonly style?: {
+            readonly color?: number;
+            readonly alpha?: number;
+            readonly width?: number;
+          };
+          readonly path?: {
+            readonly instructions?: readonly {
+              readonly action: string;
+              readonly data: readonly unknown[];
+            }[];
+          };
+        };
+        return {
+          action: ins.action,
+          color: data.style?.color,
+          alpha:
+            data.style?.alpha !== undefined
+              ? round(data.style.alpha)
+              : undefined,
+          width:
+            data.style?.width !== undefined
+              ? round(data.style.width)
+              : undefined,
+          path: (data.path?.instructions ?? []).map((pi) => ({
+            action: pi.action,
+            data: pi.data.map((v) => (typeof v === "number" ? round(v) : v)),
+          })),
+        };
+      });
+
+    const snapshotLayer = (layer: BoxLayer) => {
       const visible: unknown[] = [];
       for (const child of layer.container.children) {
         if (!child.visible) continue;
@@ -642,8 +837,7 @@ describe("BoxLayer", () => {
           visible.push({
             kind: "graphics",
             zIndex: child.zIndex,
-            simpleCount: drawnSimple.length,
-            simpleShapes: drawnSimple,
+            instructions: describeSheet(child),
           });
         } else if (child instanceof Sprite) {
           const b = child.bounds;
@@ -669,6 +863,7 @@ describe("BoxLayer", () => {
               round(fr.height),
             ],
             uvs: [round(uvs.x0), round(uvs.y0), round(uvs.x2), round(uvs.y2)],
+            texture: describeTextureSource(child.texture.source),
             alpha: round(child.alpha),
             blendMode: child.blendMode,
           });
@@ -685,6 +880,7 @@ describe("BoxLayer", () => {
             y: round(child.position.y),
             sx: round(child.scale.x),
             sy: round(child.scale.y),
+            texture: describeTextureSource(child.texture.source),
             alpha: round(child.alpha),
             blendMode: child.blendMode,
             positions: pos,
@@ -725,7 +921,8 @@ describe("BoxLayer", () => {
       // Explicit deterministic edge-case transitions at early steps:
       // Step 0-2: corners sheen outside -> inside -> empty (catches A1 pool hole)
       // Step 3-5: clipped glow at top edge -> center -> wholly outside -> bottom-right edge (catches A2 stale bounds & A1 clipped-sprite hole)
-      const layout = step < 6 ? layouts[0] : pick(layouts);
+      // Step 6-9: settled gilded/corners first (mimics skip at 320 ms) -> empty -> mixed settled + arriving + not-started over reels 0..4 (catches point 1 draw order!)
+      const layout = step < 10 ? layouts[0] : pick(layouts);
       const { cw, ch, opening, scene } = layout;
       const scale = Math.min(cw / 96, ch / 97);
       const w0 = cw - 8 * scale;
@@ -733,7 +930,13 @@ describe("BoxLayer", () => {
       const r0 = Math.min(14 * scale, 0.14 * w0);
 
       if (forGlow) {
-        if (step === 2 || step === 10 || (step > 6 && rand() < 0.14)) return [];
+        if (
+          step === 2 ||
+          step === 7 ||
+          step === 10 ||
+          (step > 10 && rand() < 0.14)
+        )
+          return [];
         const chosen: readonly [number, number][] =
           step === 3
             ? [[0, 0]]
@@ -764,15 +967,35 @@ describe("BoxLayer", () => {
           opacity: 0.1 + 0.3 * rand(),
           blend: "add" as const,
           clip: opening,
-          shapes: [],
+          shapes: [
+            {
+              shape: "ellipse" as const,
+              x: -R,
+              y: -R,
+              width: 2 * R,
+              height: 2 * R,
+              fill: "#ffe9b0",
+            },
+          ],
         }));
       }
 
-      if (step === 2 || step === 10 || (step > 6 && rand() < 0.14)) return [];
+      if (
+        step === 2 ||
+        step === 7 ||
+        step === 10 ||
+        (step > 10 && rand() < 0.14)
+      )
+        return [];
 
       const kind: "gilded" | "corners" | "plain" =
-        step < 2 ? "corners" : pick(["gilded", "corners", "plain"] as const);
-      const count = step < 2 ? 3 : Math.floor(rand() * 16);
+        step < 2 || step === 9
+          ? "corners"
+          : step === 6 || step === 8
+            ? "gilded"
+            : pick(["gilded", "corners", "plain"] as const);
+      const count =
+        step < 2 ? 3 : step >= 6 && step <= 9 ? 5 : Math.floor(rand() * 16);
       const chosen =
         step < 2
           ? ([
@@ -780,12 +1003,21 @@ describe("BoxLayer", () => {
               [2, 1],
               [4, 2],
             ] as const)
-          : allCells.slice(0, count);
+          : step >= 6 && step <= 9
+            ? ([
+                [0, 1],
+                [1, 1],
+                [2, 1],
+                [3, 1],
+                [4, 1],
+              ] as const)
+            : allCells.slice(0, count);
       const shapes: Shape[] = [];
+      const color = step % 17 === 0 ? "#ffd34d" : "#ffe9b0";
 
       // Dark sheet with rect or polygon opening
       const firstCell = chosen[0];
-      if (firstCell && rand() < 0.7) {
+      if (firstCell && (step === 8 || step === 9 || rand() < 0.7)) {
         const usePoly = rand() < 0.5;
         shapes.push({
           shape: "rectangle",
@@ -818,18 +1050,16 @@ describe("BoxLayer", () => {
         });
       }
 
-      const phase =
+      const mode =
         step === 0
           ? "hold-sheen-outside"
-          : step === 1
+          : step === 1 || step === 6
             ? "hold-sheen-inside"
-            : pick(["arrival", "hold", "leaving"] as const);
-      const s =
-        phase === "arrival"
-          ? 1 + 0.07 * rand()
-          : phase === "leaving"
-            ? 1 + 0.05 * rand()
-            : 1;
+            : step === 8 || step === 9
+              ? "staggered"
+              : pick(["staggered", "hold", "leaving"] as const);
+      // Staggered arrival time across reels: mixes settled sprites, arriving meshes, and not-yet-started cells!
+      const staggeredNow = step === 8 || step === 9 ? 540 : 120 + rand() * 750;
       const al = 0.2 + 0.8 * rand();
       const pad = Math.ceil(11 * scale);
 
@@ -851,11 +1081,21 @@ describe("BoxLayer", () => {
           });
           continue;
         }
+        // Per-reel arrival progress when staggered: reel 0 settled, reels 1-3 arriving, reel 4 not started (or mixed)
+        let on = 1;
+        let s = mode === "leaving" ? 1 + 0.05 * rand() : 1;
+        if (mode === "staggered") {
+          const startedAt = reel * 110;
+          if (staggeredNow <= startedAt) continue; // not yet started!
+          const u = Math.min(1, (staggeredNow - startedAt) / 560);
+          const a = 1 - Math.pow(1 - u, 3);
+          s = 1 + 0.07 * (1 - a);
+          on = Math.min(1, 1.15 * a);
+        }
         if (kind === "gilded") {
-          const prog = phase === "arrival" ? rand() : 1;
           shapes.push({
             shape: "stamp",
-            key: `gilded:${w0.toFixed(2)}x${h0.toFixed(2)}:#ffe9b0`,
+            key: `gilded:${w0.toFixed(2)}x${h0.toFixed(2)}:${color}`,
             bounds: {
               x: -w0 / 2 - pad,
               y: -h0 / 2 - pad,
@@ -867,20 +1107,31 @@ describe("BoxLayer", () => {
             scaleX: s,
             scaleY: s,
             opacity: al,
-            shapes: [],
-            ...(prog < 1
+            shapes: [
+              {
+                shape: "rectangle",
+                x: -w0 / 2,
+                y: -h0 / 2,
+                width: w0,
+                height: h0,
+                corner: r0,
+                line: color,
+                lineWidth: 6 * scale,
+              },
+            ],
+            ...(on < 1
               ? {
                   reveal: {
                     width: w0,
                     height: h0,
                     corner: r0,
                     inset: 12 * scale,
-                    progress: prog,
+                    progress: on,
                   },
                 }
               : {}),
           });
-          if (prog >= 1) {
+          if (on >= 1) {
             const bw = w0 * s;
             const bh = h0 * s;
             const br = r0 * s;
@@ -900,7 +1151,7 @@ describe("BoxLayer", () => {
               opacity: 0.95 * al,
               blend: "add",
               shadow: {
-                color: "#ffe9b0",
+                color,
                 opacity: al,
                 blur: 12 * scale * s,
               },
@@ -910,10 +1161,7 @@ describe("BoxLayer", () => {
         }
         // corners
         const fullArm = Math.max(r0 + scale, 0.27 * Math.min(w0, h0));
-        const arm =
-          phase === "arrival"
-            ? Math.max(r0 + scale, fullArm * (0.2 + 0.7 * rand()))
-            : fullArm;
+        const arm = on < 1 ? Math.max(r0 + scale, fullArm * on) : fullArm;
         const cornerExtent = Math.ceil(pad + fullArm + 9.5 * scale);
         for (const region of [
           {
@@ -941,14 +1189,26 @@ describe("BoxLayer", () => {
         ]) {
           shapes.push({
             shape: "stamp",
-            key: `corners-${region.tag}:${w0.toFixed(2)}x${h0.toFixed(2)}:#ffe9b0`,
+            key: `corners-${region.tag}:${w0.toFixed(2)}x${h0.toFixed(2)}:${color}`,
             bounds: region.bounds,
             x: cx,
             y: cy,
             scaleX: s,
             scaleY: s,
             opacity: al,
-            shapes: [],
+            shapes: [
+              {
+                shape: "corners",
+                x: -w0 / 2,
+                y: -h0 / 2,
+                width: w0,
+                height: h0,
+                corner: r0,
+                arm: fullArm,
+                line: color,
+                lineWidth: 7 * scale,
+              },
+            ],
             ...(arm < fullArm
               ? {
                   reveal: {
@@ -971,11 +1231,11 @@ describe("BoxLayer", () => {
           const by = cy - bh / 2;
           // At step 0, reel 0 sheen is outside while reel 2 sheen is inside (triggers A1 pool hole!).
           const travel =
-            phase === "hold-sheen-outside"
+            mode === "hold-sheen-outside"
               ? reel === 0
                 ? -0.6
                 : 0.5
-              : phase === "hold-sheen-inside"
+              : mode === "hold-sheen-inside"
                 ? 0.45
                 : -0.6 + 2.2 * rand();
           const sx0 = bx + travel * bw - 0.25 * bw;
@@ -1008,29 +1268,19 @@ describe("BoxLayer", () => {
     };
 
     for (const forGlow of [false, true]) {
-      let usedSimple: Shape[] = [];
-      const usedLayer = new BoxLayer((_g, s) => usedSimple.push(s));
+      const usedLayer = new BoxLayer(drawSimpleOntoGraphics);
       try {
         for (let step = 0; step < 150; step++) {
           const shapes = makeStepShapes(step, forGlow);
-          const prevSimpleLen = usedSimple.length;
-          usedSimple = [];
           usedLayer.draw(shapes);
-          // Reconstruct current simple shapes rendered on #sheet (if unchanged, simple shapes match current simple subset)
-          const expectedSimple = shapes.filter(isSimpleShape);
-          const usedSheetShapes =
-            usedSimple.length > 0 || prevSimpleLen === 0
-              ? usedSimple
-              : expectedSimple;
 
-          const freshSimple: Shape[] = [];
-          const freshLayer = new BoxLayer((_g, s) => freshSimple.push(s));
+          const freshLayer = new BoxLayer(drawSimpleOntoGraphics);
           try {
             freshLayer.draw(shapes);
             expect(
-              snapshotLayer(usedLayer, usedSheetShapes),
+              snapshotLayer(usedLayer),
               `${forGlow ? "glow" : "boxes"} step ${step}`,
-            ).toEqual(snapshotLayer(freshLayer, freshSimple));
+            ).toEqual(snapshotLayer(freshLayer));
           } finally {
             freshLayer.destroy();
           }

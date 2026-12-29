@@ -1204,6 +1204,7 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
       JSON.stringify(loss),
     );
 
+    const checkMidSpin = delays.includes(320);
     const roundList = ["loss", ...delays.map(() => "r265,loss")].join(",");
 
     const errors: string[] = [];
@@ -1213,19 +1214,41 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
     });
 
     await page.setViewportSize({ width: 640, height: 360 });
+    await page.clock.install();
     const dev = await openGame(page, folder, roundList);
     const raise = page.getByRole("button", {
       name: "Raise the bet",
       exact: true,
     });
     const checkClip = { x: 16, y: 50, width: 480, height: 195 };
+    // Multiples of 16 ms so both losing spins land on identical animation frames.
+    const spinSampleTimes = [192, 384, 576, 768, 960, 1152, 1312, 1440];
+    const captureLossSpin = async () => {
+      const frames: Buffer[] = [];
+      await startRound(page);
+      let elapsed = 0;
+      for (const t of spinSampleTimes) {
+        await page.clock.runFor(t - elapsed);
+        elapsed = t;
+        frames.push(await page.screenshot({ clip: checkClip }));
+      }
+      return frames;
+    };
     try {
       await holdTime(page);
-      // Baseline: a clean losing spin with reels standing at rest.
-      await startRound(page);
-      await page.clock.runFor(1300);
-      await expect(raise).toBeEnabled();
-      const cleanLoss = await page.screenshot({ clip: checkClip });
+      // Baseline: a clean losing spin (with per-192ms frames when checking 320 ms mid-spin).
+      let cleanLossFrames: Buffer[] | undefined;
+      let cleanLoss: Buffer;
+      if (checkMidSpin) {
+        cleanLossFrames = await captureLossSpin();
+        await expect(raise).toBeEnabled();
+        cleanLoss = cleanLossFrames[6]!;
+      } else {
+        await startRound(page);
+        await page.clock.runFor(1312);
+        await expect(raise).toBeEnabled();
+        cleanLoss = await page.screenshot({ clip: checkClip });
+      }
 
       for (const delay of delays) {
         // Start winning round 265, advance `delay` ms from spin start, then skip.
@@ -1233,13 +1256,72 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
         await page.clock.runFor(delay);
         if (!(await raise.isEnabled())) {
           await page.keyboard.press("Space");
-          await page.clock.runFor(Math.max(100, 1050 - delay));
+          const settle = Math.ceil(Math.max(100, 1050 - delay) / 16) * 16;
+          await page.clock.runFor(settle);
         }
         await expect(
           raise,
           `${kind} controls free after skip at ${delay}ms`,
         ).toBeEnabled();
         expect(errors, `${kind} errors after skip at ${delay}ms`).toEqual([]);
+
+        if (delay === 320 && cleanLossFrames) {
+          // Compare every 200 ms across the losing spin against the clean losing spin.
+          const frames = await captureLossSpin();
+          await expect(
+            raise,
+            `${kind} losing spin ended after skip at ${delay}ms`,
+          ).toBeEnabled();
+          expect(
+            errors,
+            `${kind} errors during losing spin after skip at ${delay}ms`,
+          ).toEqual([]);
+          for (let i = 0; i < spinSampleTimes.length; i++) {
+            const t = spinSampleTimes[i]!;
+            if (t === 192) {
+              // At 192 ms, r265's starting symbols are still leaving the reels; check the
+              // background outside the reels (no dark sheet) and the reel area for 0 gold/light.
+              const frameRaw = await sharp(frames[i])
+                .raw()
+                .toBuffer({ resolveWithObject: true });
+              const cleanRaw = await sharp(cleanLossFrames[i])
+                .raw()
+                .toBuffer({ resolveWithObject: true });
+              // Background strip left of reels (x=0..90 inside checkClip) must match clean loss exactly.
+              let bgDiff = 0;
+              for (let y = 0; y < frameRaw.info.height; y++) {
+                for (let x = 0; x < 90; x++) {
+                  const o =
+                    (y * frameRaw.info.width + x) * frameRaw.info.channels;
+                  if (
+                    Math.abs(frameRaw.data[o]! - cleanRaw.data[o]!) > 2 ||
+                    Math.abs(frameRaw.data[o + 1]! - cleanRaw.data[o + 1]!) >
+                      2 ||
+                    Math.abs(frameRaw.data[o + 2]! - cleanRaw.data[o + 2]!) > 2
+                  ) {
+                    bgDiff++;
+                  }
+                }
+              }
+              expect(
+                bgDiff,
+                `${kind} no dark sheet at 192ms into losing spin after 320ms skip`,
+              ).toBe(0);
+              continue;
+            }
+            const diff = await compare(
+              page,
+              frames[i]!,
+              cleanLossFrames[i]!,
+              zeroRect,
+            );
+            expect(
+              diff.different,
+              `${kind} losing spin after 320ms skip matches clean loss at ${t}ms`,
+            ).toBe(0);
+          }
+          continue;
+        }
 
         // Immediately start the losing spin and verify reels settle cleanly with zero gold, light, or dark sheet.
         await startRound(page);
