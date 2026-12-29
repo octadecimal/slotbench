@@ -1,7 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { SymbolId } from '@slotbench/scene';
-import { GameIdea, GamePlan, type GamePlanSymbol, validateSymbolShape } from '../contracts/tries.ts';
+import { validateSymbolShape } from '../contracts/symbol-settings.ts';
+import { GameIdea, GamePlan, type GamePlanSymbol } from '../contracts/tries.ts';
 
 export const AGENT_SHAPE_AUTOFILL_ENABLED = false;
 
@@ -86,7 +87,7 @@ const change = z.strictObject({ field: fields, original: GameIdea, reason: descr
 const proposal = descriptions.extend({
   symbols: z.array(description).length(10).nullable(),
   conceptSymbols: z.array(description).min(1).max(6),
-  symbolShapes: z.record(z.string().min(1), z.string()).optional(),
+  symbolShapes: z.unknown().optional(),
   changes: z.array(change).max(64),
 });
 type Change = z.infer<typeof change>;
@@ -131,7 +132,8 @@ export function readProposal(
     });
     return [...new Set(expected)];
   }
-  const { symbols: names, conceptSymbols, symbolShapes, changes, ...art } = proposed.data;
+  const { symbols: names, conceptSymbols, symbolShapes: _ignoredShapes, changes, ...art } = proposed.data;
+  void _ignoredShapes;
   const canReplace = (field: z.infer<typeof fields>) => !input.userFields.includes(field)
     && !(field === 'symbols' && input.userFields.includes('conceptSymbols'))
     && (!input.suggestAgain || input.suggestAgain === field
@@ -157,17 +159,30 @@ export function readProposal(
     feedback.push(given ? 'conceptSymbols: expected one to six distinct IDs from givenSymbols.'
       : 'conceptSymbols: expected six distinct names from symbols.');
   }
-  const shapeEntries = autofillShapes && symbolShapes ? new Map(Object.entries(symbolShapes)) : undefined;
-  if (shapeEntries) {
-    for (const [key, rawShape] of shapeEntries) {
-      const target = symbols.find(symbol => (given ? symbol.id : symbol.name) === key);
-      if (!target) {
-        feedback.push(`symbolShapes.${key}: "${key}" is not a symbol in the plan.`);
-        continue;
-      }
-      const checked = validateSymbolShape(rawShape, key);
-      if (!checked.ok) {
-        feedback.push(`symbolShapes.${key}: ${checked.message}`);
+  const rawSymbolShapes = typeof json === 'object' && json !== null && !Array.isArray(json) && 'symbolShapes' in json
+    ? json.symbolShapes
+    : undefined;
+  const shapeEntries = new Map<string, string>();
+  if (autofillShapes && rawSymbolShapes !== undefined) {
+    if (typeof rawSymbolShapes !== 'object' || rawSymbolShapes === null || Array.isArray(rawSymbolShapes)) {
+      feedback.push('symbolShapes: expected an object mapping symbol keys to plain shape strings.');
+    } else {
+      for (const [key, rawShape] of Object.entries(rawSymbolShapes)) {
+        const target = symbols.find(symbol => (given ? symbol.id : symbol.name) === key);
+        if (!target) {
+          feedback.push(`symbolShapes.${key}: "${key}" is not a symbol in the plan.`);
+          continue;
+        }
+        if (typeof rawShape !== 'string') {
+          feedback.push(`symbolShapes.${key}: expected a plain text string of at most 120 characters for "${key}".`);
+          continue;
+        }
+        const checked = validateSymbolShape(rawShape, key);
+        if (!checked.ok) {
+          feedback.push(`symbolShapes.${key}: ${checked.message}`);
+          continue;
+        }
+        shapeEntries.set(key, checked.value);
       }
     }
   }
@@ -179,13 +194,13 @@ export function readProposal(
   const symbolsLocked = input.userFields.includes('symbols')
     || input.userFields.includes('conceptSymbols')
     || (input.suggestAgain !== undefined && input.suggestAgain !== 'symbols');
-  if (shapeEntries && !symbolsLocked) {
+  if (autofillShapes && shapeEntries.size > 0 && !symbolsLocked) {
     const userShapesSet = new Set(input.userShapes);
     symbols = symbols.map(sym => {
       if (sym.shape !== undefined || userShapesSet.has(sym.id)) return sym;
       const key = given ? sym.id : sym.name;
       const raw = shapeEntries.get(key);
-      return raw !== undefined ? { ...sym, shape: raw.trim() } : sym;
+      return raw !== undefined ? { ...sym, shape: raw } : sym;
     });
   }
   const result = GamePlan.safeParse({

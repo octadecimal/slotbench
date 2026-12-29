@@ -1,26 +1,12 @@
 import { z } from 'zod';
 import { contains, Dimensions, Id, Region, SymbolId } from '@slotbench/scene';
 import { OperationInput, SymbolLook, validOperation, Workflow } from './operations.ts';
+import { validateSymbolShape } from './symbol-settings.ts';
 
 const nonEmptyText = z.string().trim().min(1).max(8192);
 const stepName = z.string().trim().min(1).max(128);
 
-export function validateSymbolShape(raw: string, symbolLabel: string): { ok: true; value: string } | { ok: false; message: string } {
-  if (/[\r\n]/.test(raw)) {
-    return { ok: false, message: `Shape for "${symbolLabel}" must be one line without line breaks` };
-  }
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    return { ok: false, message: `Shape for "${symbolLabel}" cannot be empty` };
-  }
-  if (trimmed.length > 120) {
-    return { ok: false, message: `Shape for "${symbolLabel}" must be at most 120 characters` };
-  }
-  if (/[,;:.]/.test(trimmed)) {
-    return { ok: false, message: `Shape for "${symbolLabel}" cannot contain commas, semicolons, colons, or full stops` };
-  }
-  return { ok: true, value: trimmed };
-}
+export { validateSymbolShape };
 
 export const SymbolShape = z.string().superRefine((raw, ctx) => {
   const checked = validateSymbolShape(raw, 'symbol');

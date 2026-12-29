@@ -110,6 +110,7 @@ export function subscriptionPlanSource(options: {
 }): PlanSources['subscription'] & { recover(): Promise<void> } {
   const { command, commandArgs = [], enabled, model, journal, account = homedir(),
     commandTimeoutMs = 15_000, report } = options;
+  const resolvedInstructions = buildAgentInstructions(options);
   const store = join(account, '.gemini/antigravity-cli');
   function installed() {
     if (!isAbsolute(command) || windows && !command.toLowerCase().endsWith('.exe')) return false;
@@ -218,7 +219,7 @@ export function subscriptionPlanSource(options: {
     }
     const agents = join(folder, '.agents');
     await mkdir(join(agents, 'agents'), { recursive: true });
-    await writeFile(join(agents, 'agents/scenaria-plan.md'), buildAgentInstructions(options));
+    await writeFile(join(agents, 'agents/scenaria-plan.md'), resolvedInstructions);
     for (const kind of ['plugins', 'skills']) {
       const names = new Set<string>();
       for (const config of ['.gemini/config', '.agents']) {
@@ -253,7 +254,7 @@ export function subscriptionPlanSource(options: {
       '--log-file', devNull,
     ];
     const input = JSON.stringify({ event: 'user', message: { content: data } }) + '\n';
-    const inputSha256 = createHash('sha256').update(JSON.stringify({ args, agentInstructions, input })).digest('hex');
+    const inputSha256 = createHash('sha256').update(JSON.stringify({ args, agentInstructions: resolvedInstructions, input })).digest('hex');
     const child = spawn(command, args, { ...safeOptions, cwd: folder, stdio: ['pipe', 'pipe', 'ignore'], detached: !windows });
     let id: string | undefined;
     let size = 0;

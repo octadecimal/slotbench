@@ -2215,7 +2215,7 @@ void test('Slice 13b: optional symbol shape, prompt parity, v2 version, blocking
     GamePlanSymbol.parse({ id: 'sym-1', name: 'gold ingot', shape: '  a long block with sloping sides  ' }),
     { id: 'sym-1', name: 'gold ingot', shape: 'a long block with sloping sides' },
   );
-  for (const badShape of ['', '   ', 'a'.repeat(121), 'a, b', 'a; b', 'a: b', 'a. b', 'line1\nline2', 'line1\rline2']) {
+  for (const badShape of ['', '   ', 'a'.repeat(121), 'a, b', 'a; b', 'a: b', 'a. b', 'line1\nline2', 'line1\rline2', 'line1\u2028line2', 'line1\u2029line2']) {
     const parsed = GamePlanSymbol.safeParse({ id: 'sym-1', name: 'gold ingot', shape: badShape });
     assert.equal(parsed.success, false, `Expected shape ${JSON.stringify(badShape)} to be refused`);
     if (!parsed.success) {
@@ -2223,7 +2223,32 @@ void test('Slice 13b: optional symbol shape, prompt parity, v2 version, blocking
     }
   }
 
-  // 2. Sheet & concept prompt parity without shapes vs 1 shape vs 6 shapes
+  // 1b. OperationInput & StepJob refuse U+2028/U+2029 and commas in symbolShapes and name the plain symbol
+  for (const badSheetShape of ['a, b', 'line1\u2028line2', 'line1\u2029line2']) {
+    const badSheetOp = OperationInput.safeParse({
+      requestId: randomUUID(),
+      workflow: symbolSheetWorkflow,
+      operation: {
+        kind: 'symbolSheet',
+        sourceId: randomUUID(),
+        dimensions: { width: 1152, height: 672 },
+        outputDimensions: { width: 1152, height: 672 },
+        promptVersion: SYMBOL_SETTINGS_VERSION,
+        prompt: 'unused',
+        look: sampleLook,
+        symbolNames: samplePlan.symbols.slice(0, 6).map(s => s.name),
+        symbolShapes: [badSheetShape, null, null, null, null, null],
+        boardState: 'empty_reels',
+        hasFigure: true,
+      },
+    });
+    assert.equal(badSheetOp.success, false);
+    if (!badSheetOp.success) {
+      assert.ok(badSheetOp.error.issues.some(i => i.message.includes(samplePlan.symbols[0]!.name)));
+    }
+  }
+
+  // 2. Exact unshaped prompt parity + 1 shape + all 6 shapes in reversed selection order
   const names = samplePlan.symbols.slice(0, 6).map(s => s.name);
   const baseSheetPrompt = formatSymbolSheetPrompt({
     symbolNames: names,
@@ -2231,7 +2256,10 @@ void test('Slice 13b: optional symbol shape, prompt parity, v2 version, blocking
     boardState: 'empty_reels',
     hasFigure: true,
   });
-  assert.equal(baseSheetPrompt.includes('shaped like'), false);
+  assert.equal(
+    baseSheetPrompt,
+    `A sheet of six large game symbols in two rows of three on a plain flat dark ground, evenly spaced and not touching: ${names.join(', ')}. Draw them in exactly the same ${sampleLook.style} as the character in this picture: ${sampleLook.form}, ${sampleLook.material}, ${sampleLook.light}, and ${sampleLook.line}. Each symbol is large and complete. No frame, no board, no scenery, no text.`,
+  );
   const oneShapeSheet = formatSymbolSheetPrompt({
     symbolNames: names,
     symbolShapes: ['a long block with sloping sides', null, undefined, null, null, null],
@@ -2247,8 +2275,32 @@ void test('Slice 13b: optional symbol shape, prompt parity, v2 version, blocking
   });
   const baseConceptPrompt = buildSymbolConceptInstructions(samplePlan, sampleLook);
   assert.equal(baseConceptPrompt.includes('shaped like'), false);
+  assert.ok(baseConceptPrompt.includes(`The symbols repeat ${names.join(', ')}.`));
   const shapedConceptPrompt = buildSymbolConceptInstructions(shapedPlan, sampleLook);
   assert.ok(shapedConceptPrompt.includes(`${names[0]} shaped like a long block with sloping sides, ${names[1]}`));
+
+  const reversedShapes = [
+    'shape six', 'shape five', 'shape four', 'shape three', 'shape two', 'shape one',
+  ];
+  const reversedPlan = GamePlan.parse({
+    ...samplePlan,
+    symbols: samplePlan.symbols.slice(0, 6).map((s, idx) => ({ ...s, shape: `shape ${['one', 'two', 'three', 'four', 'five', 'six'][idx]}` })),
+    conceptSymbols: samplePlan.symbols.slice(0, 6).map(s => s.id).reverse(),
+  });
+  const reversedNames = [...names].reverse();
+  const expectedReversedList = reversedNames.map((n, idx) => `${n} shaped like ${reversedShapes[idx]}`).join(', ');
+  assert.ok(
+    formatSymbolSheetPrompt({
+      symbolNames: reversedNames,
+      symbolShapes: reversedShapes,
+      look: sampleLook,
+      boardState: 'empty_reels',
+      hasFigure: true,
+    }).includes(`evenly spaced and not touching: ${expectedReversedList}.`),
+  );
+  assert.ok(
+    buildSymbolConceptInstructions(reversedPlan, sampleLook).includes(`The symbols repeat ${expectedReversedList}.`),
+  );
 
   // 3. StepJob refuses sheet whose symbolShapes differ from plan
   const { db, artRoot, projectId } = setupDb(t);

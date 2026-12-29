@@ -4,6 +4,26 @@ import { z } from 'zod';
 export const SYMBOL_SETTINGS_VERSION = 'v2';
 export const CONCEPT_MAX_FILE_BYTES = 8 * 1024 * 1024;
 
+export function validateSymbolShape(
+  raw: string,
+  symbolLabel: string,
+): { ok: true; value: string } | { ok: false; message: string } {
+  if (/[\r\n\u2028\u2029]/.test(raw)) {
+    return { ok: false, message: `Shape for "${symbolLabel}" must be one line without line breaks` };
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return { ok: false, message: `Shape for "${symbolLabel}" cannot be empty` };
+  }
+  if (trimmed.length > 120) {
+    return { ok: false, message: `Shape for "${symbolLabel}" must be at most 120 characters` };
+  }
+  if (/[,;:.]/.test(trimmed)) {
+    return { ok: false, message: `Shape for "${symbolLabel}" cannot contain commas, semicolons, colons, or full stops` };
+  }
+  return { ok: true, value: trimmed };
+}
+
 const lookText = z.string().trim().min(1, 'Required').max(240);
 export const SymbolLook = z.strictObject({
   style: lookText,

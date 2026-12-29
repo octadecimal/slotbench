@@ -632,4 +632,57 @@ void test('Slice 13b: agent rules include shape, autofill stays off by default, 
   assert.ok(!Array.isArray(protoKeyRes));
   assert.equal(protoKeyRes.plan.symbols[0]?.shape, undefined);
   assert.equal(protoKeyRes.plan.symbols[1]?.shape, 'a spiral shell');
+
+  // 10. __proto__ own key in symbolShapes is preserved & validated (both unknown and valid), and non-string shape values get targeted retry feedback
+  const unknownProtoFeedback = readProposal(IdeaRequest.parse(initial), JSON.stringify({
+    ...proposal,
+    symbolShapes: JSON.parse('{"__proto__":"a round coin"}') as unknown,
+  }), { autofillShapes: true });
+  assert.ok(Array.isArray(unknownProtoFeedback));
+  assert.ok(unknownProtoFeedback.some(f => f.includes('__proto__')));
+
+  const validProtoReq = IdeaRequest.parse({
+    ...initial,
+    symbols: [{ id: '__proto__', name: 'gold ingot' }, { id: 's2', name: 'blue shell' }],
+  });
+  const validProtoRes = readProposal(validProtoReq, JSON.stringify({
+    ...art,
+    symbols: null,
+    conceptSymbols: ['__proto__', 's2'],
+    symbolShapes: JSON.parse('{"__proto__":"a long block with sloping sides"}') as unknown,
+  }), { autofillShapes: true });
+  assert.ok(!Array.isArray(validProtoRes));
+  assert.equal(validProtoRes.plan.symbols[0]?.shape, 'a long block with sloping sides');
+
+  const nonStringShapeFeedback = readProposal(IdeaRequest.parse(initial), JSON.stringify({
+    ...proposal,
+    symbolShapes: { [symbols[0]!]: 123 },
+  }), { autofillShapes: true });
+  assert.ok(Array.isArray(nonStringShapeFeedback));
+  assert.ok(nonStringShapeFeedback.some(f => f.includes(symbols[0]!)));
+
+  // 11. subscriptionPlanSource hashes resolved instructions (differs when autofillShapes is enabled)
+  const subDir = await mkdtemp(join(tmpdir(), 'scenaria-13b-sub-'));
+  t.after(async () => { await rm(subDir, { recursive: true, force: true }); });
+  const fixture = fileURLToPath(new URL('./fixtures/plan-cli.mjs', import.meta.url));
+  await writeFile(join(subDir, 'reply'), JSON.stringify(proposal));
+  const hashes: string[] = [];
+  for (const autofillShapes of [false, true]) {
+    const traces: SubscriptionTrace[] = [];
+    const src = subscriptionPlanSource({
+      command: process.execPath,
+      commandArgs: [fixture, subDir],
+      enabled: true,
+      model: 'gemini-test',
+      journal: join(subDir, 'notes'),
+      account: subDir,
+      autofillShapes,
+      report: trace => { traces.push(trace); },
+    });
+    await src.ask(ideaData(IdeaRequest.parse(initial), undefined, { autofillShapes }), signal);
+    const answerSha = traces.find(tr => tr.phase === 'answer')?.inputSha256;
+    assert.ok(answerSha);
+    hashes.push(answerSha);
+  }
+  assert.notEqual(hashes[0], hashes[1]);
 });
