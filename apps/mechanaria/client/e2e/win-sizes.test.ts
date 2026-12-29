@@ -1500,103 +1500,189 @@ test.describe("wins in three sizes", () => {
     assertAllSettled(srv, 3);
   });
 
-  test("Pocket Lines flourish nod and chime finish when idle, stop on next spin, and settle cleanly on skip", async ({
-    page,
-  }) => {
-    const srv = await startGameServer(plFolder, "small,small,loss,medium");
+  async function measurePocketLinesFlourish(
+    page: Page,
+    pressTimes: readonly number[],
+    options: { readonly checkStars48?: boolean; readonly checkSkip?: boolean },
+  ) {
+    const rounds = [
+      "small",
+      ...pressTimes.flatMap(() => ["small", "loss"]),
+      ...(options.checkSkip ? ["medium"] : []),
+    ];
+    const srv = await startGameServer(plFolder, rounds.join(","));
     const url = await clientUrl(plFolder, "pl");
     const up = await openGame(page, url, compact, { listenSpeakers: true });
     // Pocket Lines landscape (1600x900 scaled 0.5 to 800x450): safeArea (80,45) + hud (0,713) +
     // spin-button (1250,0) = (1330,758) -> (665, 379), opaque circle radius 30.5 px.
     const spinClip: Rect = { x: 625, y: 338, width: 80, height: 82 };
+    const reelsClip: Rect = { x: 200, y: 65, width: 400, height: 240 };
     const countSounds = async (id: string) =>
       (await soundsInOrder(page)).filter((s) => s === id).length;
+
+    // Warmth-weighted vertical centroid of the coral Spin button face; invariant to uniform
+    // opacity changes (such as the disabled look while waiting for the server).
+    const spinFaceY = (img: RawImage): number => {
+      let sumY = 0;
+      let weight = 0;
+      const ch = img.info.channels;
+      for (let y = 0; y < img.info.height; y++) {
+        for (let x = 0; x < img.info.width; x++) {
+          const i = (y * img.info.width + x) * ch;
+          const warmth = img.data[i]! - img.data[i + 2]!;
+          if (warmth > 25) {
+            sumY += y * warmth;
+            weight += warmth;
+          }
+        }
+      }
+      expect(weight, "Spin button face visible").toBeGreaterThan(1000);
+      return sumY / weight;
+    };
+
+    const runSmallToFree = async () => {
+      const beforeLines = await countSounds("line-win");
+      await startVerifiedSpin(page, srv);
+      await page.clock.runFor(1040);
+      for (
+        let i = 0;
+        i < 20 && (await countSounds("line-win")) === beforeLines;
+        i++
+      ) {
+        await page.clock.runFor(16);
+      }
+      const winStart = await page.evaluate(() => Date.now());
+      await page.clock.runFor(1300);
+      for (let i = 0; i < 8 && !(await up.isEnabled()); i++) {
+        await page.clock.runFor(16);
+      }
+      await expect(up).toBeEnabled();
+      return winStart;
+    };
 
     await holdTime(page);
     const restSpin = await grabRaw(page, spinClip);
 
-    // 1. When nobody presses, the nod runs to its end and the chime sounds once.
-    await startVerifiedSpin(page, srv);
-    await page.clock.runFor(1040);
-    for (let i = 0; i < 20 && (await countSounds("line-win")) === 0; i++) {
-      await page.clock.runFor(16);
-    }
-    await page.clock.runFor(1300);
-    for (let i = 0; i < 8 && !(await up.isEnabled()); i++) {
-      await page.clock.runFor(16);
-    }
-    await expect(up).toBeEnabled();
+    // 1. Undisturbed nod: measure max 16 ms step across 0..624 ms, confirm chime once & rest at end.
+    await runSmallToFree();
     const clicksAtFree = await countSounds("button-click");
-    // Advance 128 ms into the 520 ms nod (peak at 130 ms): Spin button visibly moves.
-    await page.clock.runFor(128);
-    const duringNod = await grabRaw(page, spinClip);
-    expect(
-      countDiffPixels(restSpin, duringNod, 12),
-      "nod visibly moves Spin button",
-    ).toBeGreaterThan(20);
-    // Advance past 620 ms flourish end: chime fires once and Spin button returns to rest.
-    await page.clock.runFor(620);
+    let prevY = spinFaceY(await grabRaw(page, spinClip));
+    let minY = prevY;
+    let maxY = prevY;
+    let idleMaxStep = 0;
+    let lastIdleFrame = restSpin;
+    for (let t = 16; t <= 624; t += 16) {
+      await page.clock.runFor(16);
+      lastIdleFrame = await grabRaw(page, spinClip);
+      const y = spinFaceY(lastIdleFrame);
+      idleMaxStep = Math.max(idleMaxStep, Math.abs(y - prevY));
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+      prevY = y;
+    }
+    expect(maxY - minY, "nod visibly moves Spin button").toBeGreaterThan(1.5);
+    expect(idleMaxStep, "undisturbed nod has finite step").toBeGreaterThan(0);
     expect(
       (await countSounds("button-click")) - clicksAtFree,
       "chime sounds once when idle",
     ).toBe(1);
-    const afterNod = await grabRaw(page, spinClip);
     expect(
-      countDiffPixels(restSpin, afterNod, 6),
+      countDiffPixels(restSpin, lastIdleFrame, 6),
       "Spin button returns to rest after nod",
     ).toBe(0);
 
-    // 2. Press during the nod (at 48 ms, before the 180 ms chime): next spin starts at once,
-    //    nod stops without hanging over, and no late chime fires.
-    const linesBefore2 = await countSounds("line-win");
-    await startVerifiedSpin(page, srv);
-    await page.clock.runFor(1040);
-    for (
-      let i = 0;
-      i < 20 && (await countSounds("line-win")) === linesBefore2;
-      i++
-    ) {
+    // 2. Press at each requested offset: every 16 ms frame from the last frame before the press
+    //    until the nod's end stays within idleMaxStep, ends at rest, and never chimes late.
+    for (const pressAt of pressTimes) {
+      const winStart = await runSmallToFree();
+      const clicksAtWinFree = await countSounds("button-click");
+      if (pressAt > 16) await page.clock.runFor(pressAt - 16);
+      let yBefore = spinFaceY(await grabRaw(page, spinClip));
       await page.clock.runFor(16);
-    }
-    await page.clock.runFor(1300);
-    for (let i = 0; i < 8 && !(await up.isEnabled()); i++) {
-      await page.clock.runFor(16);
-    }
-    await expect(up).toBeEnabled();
-    await page.clock.runFor(48);
-    const clicksBeforePress = await countSounds("button-click");
-    await startVerifiedSpin(page, srv);
-    await expect(up).toBeDisabled();
-    // Advance across the old nod's 180 ms chime and 620 ms end during the loss spin.
-    await page.clock.runFor(160);
-    const spinMidNextA = await grabRaw(page, spinClip);
-    await page.clock.runFor(160);
-    const spinMidNextB = await grabRaw(page, spinClip);
-    expect(
-      countDiffPixels(spinMidNextA, spinMidNextB, 6),
-      "nod does not hang over into next spin",
-    ).toBe(0);
-    await page.clock.runFor(1200);
-    await expect(up).toBeEnabled();
-    // Only the next spin's Space press did not play a chime; no chime fired at all.
-    expect(
-      (await countSounds("button-click")) - clicksBeforePress,
-      "no late chime fires after pressing during the nod",
-    ).toBe(0);
+      const clicksBeforePress = await countSounds("button-click");
+      await startVerifiedSpin(page, srv);
+      await expect(up).toBeDisabled();
 
-    // 3. Skip during the count leaves the round settled cleanly with no late chime.
-    const clicksBeforeSkip = await countSounds("button-click");
-    await startVerifiedSpin(page, srv);
-    await page.clock.runFor(spinEndMs + 800);
-    await expect(up).toBeDisabled();
-    await page.keyboard.press("Space");
-    await expect(up).toBeEnabled();
-    await page.clock.runFor(800);
-    expect(
-      (await countSounds("button-click")) - clicksBeforeSkip,
-      "no late chime after skip during count",
-    ).toBe(0);
-    assertAllSettled(srv, 4);
+      let lastFrame = await grabRaw(page, spinClip);
+      let curY = spinFaceY(lastFrame);
+      expect(
+        Math.abs(curY - yBefore),
+        `press at ${pressAt} ms: jump right on press (${yBefore.toFixed(2)} -> ${curY.toFixed(2)}, max ${idleMaxStep.toFixed(2)})`,
+      ).toBeLessThanOrEqual(idleMaxStep + 0.05);
+      yBefore = curY;
+
+      for (let t = pressAt + 16; t <= 624; t += 16) {
+        await page.clock.runFor(16);
+        lastFrame = await grabRaw(page, spinClip);
+        curY = spinFaceY(lastFrame);
+        expect(
+          Math.abs(curY - yBefore),
+          `press at ${pressAt} ms: jump at ${t} ms (${yBefore.toFixed(2)} -> ${curY.toFixed(2)}, max ${idleMaxStep.toFixed(2)})`,
+        ).toBeLessThanOrEqual(idleMaxStep + 0.05);
+        yBefore = curY;
+      }
+      expect(
+        countDiffPixels(restSpin, lastFrame, 6),
+        `press at ${pressAt} ms: Spin button at rest by nod end`,
+      ).toBe(0);
+
+      await page.clock.runFor(1000);
+      await expect(up).toBeEnabled();
+      expect(
+        (await countSounds("button-click")) - clicksBeforePress,
+        `press at ${pressAt} ms: no late chime after press`,
+      ).toBe(0);
+      expect(
+        (await countSounds("button-click")) - clicksAtWinFree,
+        `press at ${pressAt} ms: total chimes since free`,
+      ).toBe(pressAt < 180 ? 0 : 1);
+
+      if (options.checkStars48 && pressAt === 48) {
+        const now = await page.evaluate(() => Date.now());
+        expect(now - (winStart + 600)).toBeGreaterThanOrEqual(1000);
+        const reelsAfterA = await grabRaw(page, reelsClip);
+        await page.clock.runFor(200);
+        const reelsAfterB = await grabRaw(page, reelsClip);
+        expect(
+          countDiffPixels(reelsAfterA, reelsAfterB, 0),
+          "stars are gone 1000 ms after starting and do not come back",
+        ).toBe(0);
+      }
+    }
+
+    if (options.checkSkip) {
+      const clicksBeforeSkip = await countSounds("button-click");
+      await startVerifiedSpin(page, srv);
+      await page.clock.runFor(spinEndMs + 800);
+      await expect(up).toBeDisabled();
+      await page.keyboard.press("Space");
+      await expect(up).toBeEnabled();
+      await page.clock.runFor(800);
+      expect(
+        (await countSounds("button-click")) - clicksBeforeSkip,
+        "no late chime after skip during count",
+      ).toBe(0);
+    }
+
+    const closed = assertAllSettled(srv, rounds.length);
+    for (let i = 0; i < pressTimes.length; i++) {
+      expect(closed[2 + i * 2]!.total).toBe("0");
+    }
+  }
+
+  test("Pocket Lines flourish nod finishes when idle, runs smoothly through a 48 ms press with stars gone by 1 s, and settles on skip", async ({
+    page,
+  }) => {
+    await measurePocketLinesFlourish(page, [48], {
+      checkStars48: true,
+      checkSkip: true,
+    });
+  });
+
+  test("Pocket Lines flourish nod runs smoothly through presses at 128 and 288 ms without late chimes", async ({
+    page,
+  }) => {
+    await measurePocketLinesFlourish(page, [128, 288], {});
   });
 
   test("Pocket Lines reduced motion stills stars and flourish nod while keeping the chime", async ({

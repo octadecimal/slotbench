@@ -703,6 +703,8 @@ export function createStageClips(
         return true;
       });
       if (matched.length === 0) {
+        const problem = "No matching clip is playing.";
+        report?.(new Error(problem));
         return {
           clip: targetClip ?? "",
           subject: targetEl
@@ -716,6 +718,7 @@ export function createStageClips(
               : null,
           position: targetPos ?? null,
           play: 0,
+          problem,
         };
       }
       for (const active of matched) {
