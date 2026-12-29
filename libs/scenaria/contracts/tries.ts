@@ -67,7 +67,7 @@ export const StepJob = z.strictObject({
   .refine(({ operation, areas }) => !areas || !('dimensions' in operation)
     || areas.every(area => contains(operation.dimensions, area.region)),
   'Area lies outside the source')
-  .refine(({ workflow, operation, count, plan }) => {
+  .refine(({ step, workflow, operation, count, plan, look, settingsVersion }) => {
     if (operation.kind === 'symbolSheet' || operation.kind === 'enlargeBoard') {
       if (!plan) return false;
       const expectedIds = plan.conceptSymbols ?? plan.symbols.slice(0, 6).map(s => s.id);
@@ -91,10 +91,13 @@ export const StepJob = z.strictObject({
     }
     if (operation.kind === 'concept') {
       const { width, height } = operation.dimensions;
-      return workflow.id === 'flux-concept'
+      const withinBounds = workflow.id === 'flux-concept'
         && count === 3
-        && width <= 2048 && height <= 2048 && width * height <= 1_572_864
-        && width % 16 === 0 && height % 16 === 0;
+        && width <= 2048 && height <= 2048 && width * height <= 1_572_864;
+      const isNamedConcept = step === 'symbol-concept' || look !== undefined || settingsVersion !== undefined;
+      return isNamedConcept
+        ? withinBounds && width % 16 === 0 && height % 16 === 0
+        : withinBounds;
     }
     return true;
   }, 'Invalid workflow, count, dimensions, or plan binding for step operation');

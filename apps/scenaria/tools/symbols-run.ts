@@ -7,7 +7,7 @@ import sharp from 'sharp';
 import { z } from 'zod';
 import { artworkStore, getArtwork } from '../../../libs/scenaria/artwork/index.ts';
 import {
-  GamePlan, JobResult, StepJob, SymbolLook, type Region,
+  CONCEPT_MAX_FILE_BYTES, GamePlan, JobResult, StepJob, SymbolLook, type Region,
 } from '../../../libs/scenaria/contracts/index.ts';
 import { submitJob } from '../../../libs/scenaria/jobs/index.ts';
 import { createProject, insertAccount } from '../../../libs/scenaria/projects/index.ts';
@@ -561,7 +561,7 @@ export async function runSymbolsCli(
       throw new Error(`--concept FILE.png is required for mode=${values.mode}`);
     }
     const conceptBytes = readFileSync(resolve(values.concept));
-    if (conceptBytes.byteLength > 8 * 1024 * 1024) {
+    if (conceptBytes.byteLength > CONCEPT_MAX_FILE_BYTES) {
       throw new Error('Concept image exceeds 8 MiB limit');
     }
     const { info } = await sharp(conceptBytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });

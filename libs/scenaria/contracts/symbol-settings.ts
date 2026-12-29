@@ -2,6 +2,7 @@ import { Region } from '@slotbench/scene';
 import { z } from 'zod';
 
 export const SYMBOL_SETTINGS_VERSION = 'v1';
+export const CONCEPT_MAX_FILE_BYTES = 8 * 1024 * 1024;
 
 const lookText = z.string().trim().min(1, 'Required').max(240);
 export const SymbolLook = z.strictObject({

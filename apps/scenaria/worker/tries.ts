@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import { z } from 'zod';
 import { Artwork, artworkStore, DamagedFile, findArtwork, UnknownFile } from '../../../libs/scenaria/artwork/index.ts';
 import {
-  isSymbolStageOperation, StepJob, type Dimensions, type OperationResult, type PlaceDiagnostic, type Region,
+  CONCEPT_MAX_FILE_BYTES, isSymbolStageOperation, StepJob, type Dimensions, type OperationResult, type PlaceDiagnostic, type Region,
 } from '../../../libs/scenaria/contracts/index.ts';
 import { appendChat, publishResult } from '../../../libs/scenaria/jobs/index.ts';
 import type { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
@@ -125,6 +125,10 @@ export function stepResolver(db: Database, root: string, wholeGame: boolean): Jo
           || operation.dimensions.width * operation.dimensions.height > 1_572_864) {
           throw new ProviderError('failed', 'Source artwork is not an eligible concept');
         }
+        const stored = await store.read(job.projectId, sourceFileId);
+        if (stored.bytes.byteLength > CONCEPT_MAX_FILE_BYTES) {
+          throw new ProviderError('failed', 'Concept source exceeds 8 MiB limit');
+        }
       }
       const image = await readImage(store, job.projectId, sourceFileId);
       if (!equal(image.dimensions, operation.dimensions)) {
@@ -242,7 +246,16 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
       }
 
       const seed = trySeed(job.id, tryIndex);
+      if (operation.kind === 'concept') {
+        const rawBytes = result.png ?? result.layer?.original;
+        if (rawBytes && rawBytes.byteLength > CONCEPT_MAX_FILE_BYTES) {
+          return { kind: 'reject' };
+        }
+      }
       const strippedPng = await stripMetadata(result);
+      if (operation.kind === 'concept' && strippedPng.byteLength > CONCEPT_MAX_FILE_BYTES) {
+        return { kind: 'reject' };
+      }
       const sourceFileId = 'sourceId' in operation
         ? (() => {
           if (operation.kind !== 'regenerate') return operation.sourceId;
@@ -251,6 +264,12 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
             ? art.variant.sourceId : operation.sourceId;
         })()
         : undefined;
+      if (sourceFileId && isSymbolStageOperation(operation)) {
+        const storedSource = await store.read(job.projectId, sourceFileId);
+        if (storedSource.bytes.byteLength > CONCEPT_MAX_FILE_BYTES) {
+          return { kind: 'reject' };
+        }
+      }
       const rawSource = sourceFileId ? await readImage(store, job.projectId, sourceFileId) : undefined;
       const cropMeta = result.layer?.variant?.crop;
       const sourceRgba = rawSource && cropMeta

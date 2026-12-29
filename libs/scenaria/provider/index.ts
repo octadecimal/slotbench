@@ -52,7 +52,7 @@ export async function conceptGuidePng(dimensions?: Dimensions, kind: 'cells' | '
 }
 
 const SCENARIA_PREFIX = 'scenaria_';
-const SCENARIA_PNG_LIMIT = 8 * 1024 * 1024;
+export const SCENARIA_PNG_LIMIT = 8 * 1024 * 1024;
 const PROBE_PREFIX = 'scenaria_00000000-0000-4000-8000-000000000000';
 
 function rethrowProviderError(error: unknown): never {

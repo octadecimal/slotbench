@@ -12,7 +12,7 @@ import {
   appendEvent, latestSequence, type Migration, type Snapshot, type Transaction,
 } from '../persistence/src/index.ts';
 import { isDesignProcessing } from '../provider/design.ts';
-import { isGuidedConcept, lookupLayer } from '../provider/workflows.ts';
+import { localConceptWorkflowDefault, lookupLayer } from '../provider/workflows.ts';
 import { splitFiles, type SavedSplit, type SplitRepair } from '../splits/saved.ts';
 import { defaultSymbolSettings, validExecutableSymbolSheet } from '../contracts/symbol-settings.ts';
 import { trySeed } from '../tries/index.ts';
@@ -421,7 +421,7 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
       if (payload.operation.kind === 'concept'
         && (payload.step === 'symbol-concept' || payload.look !== undefined || payload.settingsVersion !== undefined)) {
         if (!payload.plan || !payload.look || payload.settingsVersion !== defaultSymbolSettings.version
-          || !isGuidedConcept(payload.workflow)
+          || !isDeepStrictEqual(payload.workflow, localConceptWorkflowDefault)
           || payload.operation.instructions !== undefined
           || payload.operation.prompt !== defaultSymbolSettings.conceptInstructions(payload.plan, payload.look)) {
           throw new InvalidTransition();

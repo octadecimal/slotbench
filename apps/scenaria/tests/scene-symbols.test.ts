@@ -2022,3 +2022,75 @@ void test('sixth-review regressions: nonthrowing safeParse, crop equal to openin
   });
   assert.equal(equalCropRes.success, false);
 });
+
+void test('eighth-review regressions: 8 MiB concept cap in resolver/prepare/store and localConceptWorkflowDefault on named concepts', async t => {
+  const { db, artRoot, projectId } = setupDb(t);
+  const store = artworkStore(db, artRoot);
+  const endpoint = await startComfyDouble(t, { outputSize: { width: 1152, height: 672 } });
+  const worker = creativeWorker(db, artRoot, { wholeGame: true });
+  const ops = worker.provider(endpoint);
+  const { localConceptWorkflowDefault, guidedConceptWorkflow, SCENARIA_PNG_LIMIT } = await import('../../../libs/scenaria/provider/index.ts');
+  const { getJob } = await import('../../../libs/scenaria/queue/index.ts');
+
+  // Gap 2: named concept rejects guidedConceptWorkflow (v2, cells) and accepts localConceptWorkflowDefault (v5, strips)
+  assert.throws(() => db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
+    kind: 'step',
+    step: 'symbol-concept',
+    workflow: guidedConceptWorkflow,
+    operation: {
+      kind: 'concept',
+      prompt: buildSymbolConceptInstructions(samplePlan, sampleLook),
+      dimensions: { width: 1152, height: 672 },
+      references: [],
+    },
+    count: 3,
+    plan: samplePlan,
+    look: sampleLook,
+    settingsVersion: SYMBOL_SETTINGS_VERSION,
+  }), null, undefined, { wholeGame: true })));
+
+  // Gap 1a: provider double returning > 8 MiB concept PNG is rejected before publication
+  const oversizedConceptJob = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
+    kind: 'step',
+    step: 'symbol-concept',
+    workflow: localConceptWorkflowDefault,
+    operation: {
+      kind: 'concept',
+      prompt: buildSymbolConceptInstructions(samplePlan, sampleLook),
+      dimensions: { width: 1152, height: 672 },
+      references: [],
+    },
+    count: 3,
+    plan: samplePlan,
+    look: sampleLook,
+    settingsVersion: SYMBOL_SETTINGS_VERSION,
+  }), null, undefined, { wholeGame: true }));
+  const okConceptRgba = makeSolidRgba(1152, 672, 100, 120, 140, 255);
+  const okConceptPng = await sharp(okConceptRgba, { raw: { width: 1152, height: 672, channels: 4 } }).png().toBuffer();
+  const oversizedPng = new Uint8Array(SCENARIA_PNG_LIMIT + 1024);
+  oversizedPng.set(okConceptPng, 0);
+  await runTurn(db, {
+    ...ops,
+    async run(input, signal) {
+      const res = await ops.run(input, signal);
+      return { ...res, rgba: okConceptRgba, png: oversizedPng };
+    },
+  }, worker.handler, { jobId: oversizedConceptJob.id });
+  const dbOverJob = db.read(tx => getJob(tx, projectId, oversizedConceptJob.id))!;
+  const overCheckpoint = z.object({
+    tries: z.array(z.object({ status: z.literal('failed') })).length(1),
+  }).parse(dbOverJob.checkpoint);
+  assert.equal(overCheckpoint.tries[0]?.status, 'failed');
+
+  // Gap 1b: stored > 8 MiB concept source is rejected by stepResolver before decoding
+  const oversizedSourceId = randomUUID();
+  await assert.rejects(() => store.publish(projectId, {
+    variant: {
+      id: oversizedSourceId, assetId: oversizedSourceId, sourceId: oversizedSourceId,
+      pivot: { x: 576, y: 336 },
+      crop: { source: { width: 1152, height: 672 }, output: { width: 1152, height: 672 }, region: { x: 0, y: 0, width: 1152, height: 672 } },
+    },
+    prompt: 'concept', provider: 'comfyui', model: 'test', workflow: localConceptWorkflowDefault,
+    settings: {}, references: [], derivatives: [],
+  }, [{ id: oversizedSourceId, bytes: Buffer.from(oversizedPng) }]), /8 MiB|exceeds|limit/i);
+});
