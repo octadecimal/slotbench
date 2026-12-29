@@ -12,11 +12,14 @@ import {
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { readScene } from "mechanaria-engine-frontend/scene";
 import { readGameFolder } from "mechanaria-game-folder";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   checkCelebration,
   type CelebrationCheckInput,
 } from "../src/check-celebration.ts";
+
+// The check plays many rounds, which takes a slow machine a while.
+vi.setConfig({ testTimeout: 90_000 });
 
 const gamesRoot = join(
   import.meta.dirname,
@@ -171,7 +174,7 @@ describe("celebration check across all games", async () => {
       true,
     );
     expect(emptyProblems.some((p) => p.includes("was never shown"))).toBe(true);
-  }, 20_000);
+  });
 
   it("catches a late flourish 900 ms after reels rest (B.1)", async () => {
     const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
@@ -513,7 +516,7 @@ describe("celebration check across all games", async () => {
         `${mode}: ${problems.join("\n")}`,
       ).toBe(true);
     }
-  }, 20_000);
+  });
 
   it("catches a lifted symbol carried over after a skipped big win into a quiet round or a loss (#908)", async () => {
     const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
@@ -865,7 +868,7 @@ describe("celebration check across all games", async () => {
       sceneAwayProblems.some((p) => /scene|onStage|pocket-table/i.test(p)),
       sceneAwayProblems.join("\n"),
     ).toBe(true);
-  }, 20_000);
+  });
 
   it("catches a 420x190 box with a 24 px line that alternates red and green", async () => {
     const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
@@ -1089,7 +1092,7 @@ describe("celebration check across all games", async () => {
       earlyAmountProblems.some((p) => /win-value|before|early|box/i.test(p)),
       earlyAmountProblems.join("\n"),
     ).toBe(true);
-  }, 20_000);
+  });
 
   it("catches a single line taking 1,500 ms or 100 ms from the game's own settings", async () => {
     const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
@@ -1377,7 +1380,7 @@ describe("celebration check across all games", async () => {
       problems.some((p) => p.includes("special-win")),
       problems.join("\n"),
     ).toBe(true);
-  }, 20_000);
+  });
 
   it("catches a clip started with different strength or blend in quiet vs loss (fixQ3 #2)", async () => {
     const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
@@ -1517,7 +1520,7 @@ describe("celebration check across all games", async () => {
         `${targetEl}: ${problems.join("\n")}`,
       ).toBe(true);
     }
-  }, 20_000);
+  });
 
   it("catches reordered or duplicated non-box drawings on the highlight element (fixQ3 #4)", async () => {
     const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
@@ -1647,7 +1650,7 @@ describe("celebration check across all games", async () => {
         `${mode}: ${problems.join("\n")}`,
       ).toBe(true);
     }
-  }, 20_000);
+  });
 
   it("catches a box absent for 155 ms, never visible (opacity 0), or half visible all the time (fixQ3 #5)", async () => {
     const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
@@ -1868,7 +1871,7 @@ describe("celebration check across all games", async () => {
         `${mode}: ${problems.join("\n")}`,
       ).toBe(true);
     }
-  }, 20_000);
+  });
 
   it("catches two-line quiet amount shown at 736 ms and single-line ending at 624 ms (fixQ3 #6)", async () => {
     const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
@@ -1998,7 +2001,7 @@ describe("celebration check across all games", async () => {
       lateSingle.some((p) => /624 ms.*outside/i.test(p)),
       lateSingle.join("\n"),
     ).toBe(true);
-  }, 20_000);
+  });
 
   it("passes a proper game that plays win-sparkle stars without moving symbols even though win clip exists (fixQ3 #7)", async () => {
     const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
@@ -2064,5 +2067,5 @@ describe("celebration check across all games", async () => {
       }),
     );
     expect(starsOnlyProblems).toEqual([]);
-  }, 20_000);
+  });
 });

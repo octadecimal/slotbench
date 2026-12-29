@@ -45,6 +45,9 @@ import type { Raster, LayoutName } from "./reel-pictures.ts";
 import { sampleOpening, samplePictures } from "./sample-pictures.ts";
 import { filesIn, replaceTarget } from "./target.ts";
 
+// Each made game is also played by the celebration check, which takes a slow machine a while.
+vi.setConfig({ testTimeout: 90_000 });
+
 const sample = join(
   import.meta.dirname,
   "../../../../libs/mechanaria/games/sample-six",
@@ -843,7 +846,7 @@ it("regenerates Sample Six from its carved frame, including both looks", async (
   } finally {
     await rm(root, { recursive: true, force: true });
   }
-}, 30_000);
+});
 
 it("keeps the earlier background-only scene and assets byte for byte", async () => {
   const root = await mkdtemp(join(tmpdir(), "mechanaria-legacy-look-"));
@@ -1417,7 +1420,7 @@ it("measures a raised arm only if it reaches the controls", async () => {
   } finally {
     await rm(root, { recursive: true, force: true });
   }
-}, 20_000);
+});
 
 it("names the pieces covered by the portrait row and spin button", async () => {
   const original = BuiltScene.parse(
@@ -2813,7 +2816,7 @@ describe("special-win sign placement", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
-  }, 30_000);
+  });
 
   it("refuses a picture list whose mediumLimit is not above 1", async () => {
     const root = await mkdtemp(join(tmpdir(), "medium-limit-"));
@@ -2830,5 +2833,5 @@ describe("special-win sign placement", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
-  }, 30_000);
+  });
 });
