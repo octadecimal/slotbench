@@ -1886,10 +1886,14 @@ body {
 
   .pvnote-short {
     display: inline;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .pvnote {
-    flex-shrink: 0;
+    min-width: 0;
+    overflow: hidden;
     white-space: nowrap;
     line-height: 16px;
   }
