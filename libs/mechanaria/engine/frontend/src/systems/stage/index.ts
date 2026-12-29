@@ -122,11 +122,14 @@ async function openStage(
   let stageMotion: StageMotion | undefined;
   let waiting = false;
   let drawing = false;
+  let dirtyWhileHidden = false;
   let stepTime: number | undefined;
   let cancelDraw: (() => void) | undefined;
   let lastWidth = -1;
   let lastHeight = -1;
   let lastDpr = -1;
+  const isHidden = () =>
+    typeof document !== "undefined" && document.hidden === true;
   const sizeChanged = () =>
     canvas.clientWidth !== lastWidth ||
     canvas.clientHeight !== lastHeight ||
@@ -139,6 +142,11 @@ async function openStage(
     const drawTime = time ?? stepTime;
     stepTime = undefined;
     if (stopped) return;
+    if (isHidden()) {
+      dirtyWhileHidden = true;
+      return;
+    }
+    dirtyWhileHidden = false;
     drawing = true;
     try {
       if (sizeChanged()) {
@@ -172,6 +180,10 @@ async function openStage(
   const changed = (at?: number) => {
     if (stopped || drawing) return;
     if (at !== undefined) stepTime = at;
+    if (isHidden()) {
+      dirtyWhileHidden = true;
+      return;
+    }
     if (waiting) return;
     waiting = true;
     const cancel = clock.afterFrame?.(flushDraw);
@@ -181,6 +193,18 @@ async function openStage(
       queueMicrotask(() => flushDraw());
     }
   };
+
+  if (typeof document !== "undefined") {
+    const onVisibilityChange = () => {
+      if (!document.hidden && !stopped && dirtyWhileHidden) {
+        draw();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    taken.push(() =>
+      document.removeEventListener("visibilitychange", onVisibilityChange),
+    );
+  }
 
   // The browser may take the graphics away for a while, and phones often do. What it
   // gives back is blank. Pixi listens first, so it is ready to draw again by now.

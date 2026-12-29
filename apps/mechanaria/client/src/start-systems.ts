@@ -41,17 +41,18 @@ export function showFailure(page: Document, error: unknown) {
 export async function startSystems(
   page: Document,
   {
+    page: pageConfig,
     scene,
     manifest,
     assetsAt,
-  }: Pick<PageGame, "scene" | "manifest" | "assetsAt">,
+  }: Pick<PageGame, "page" | "scene" | "manifest" | "assetsAt">,
   { bank = {}, plays = {}, onStage = [scene.id] }: Given = {},
 ) {
   const canvas = page.querySelector("canvas");
   const progress = page.querySelector("progress");
   if (!canvas || !progress) throw new Error("The page has no canvas.");
   for (const warning of scene.warnings ?? []) console.warn(warning.message);
-  const clock = createClock();
+  const clock = createClock({ maxFrameRate: pageConfig?.maxFrameRate });
   const assets = createAssets(manifest, assetsAt, {
     optionalImages: animationOnlyImages(scene),
   });

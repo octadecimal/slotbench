@@ -180,3 +180,45 @@ it("gives afterFrame the exact time sampled for that frame even if time advances
   }
   expect(drawTime).toBe(frameTime);
 });
+
+it("limits frame listeners and afterFrame to maxFrameRate on a 144 Hz screen", () => {
+  const screenStep = 1000 / 144;
+  let screenTick = 0;
+  const queue: ((t: number) => void)[] = [];
+  vi.stubGlobal("requestAnimationFrame", (run: (t: number) => void) => {
+    queue.push(run);
+    return queue.length;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+    queue[id - 1] = () => {};
+  });
+
+  const { system, stop } = createClock({ maxFrameRate: 60 });
+  const runTicks: number[] = [];
+  const afterTicks: number[] = [];
+  system.eachFrame(() => {
+    runTicks.push(screenTick);
+    system.afterFrame?.(() => afterTicks.push(screenTick));
+  });
+
+  // Simulate 3 seconds at 144 Hz.
+  for (let i = 0; i < 432; i++) {
+    screenTick = i;
+    const t = i * screenStep;
+    const frame = queue.splice(0);
+    for (const run of frame) run(t);
+  }
+  stop();
+
+  expect(afterTicks).toEqual(runTicks);
+  for (let sec = 0; sec < 3; sec++) {
+    const startTick = Math.round((sec * 1000) / screenStep);
+    const endTick = Math.round(((sec + 1) * 1000) / screenStep);
+    const count = runTicks.filter((k) => k >= startTick && k < endTick).length;
+    expect(count).toBeGreaterThanOrEqual(59);
+    expect(count).toBeLessThanOrEqual(60);
+  }
+  for (let i = 1; i < runTicks.length; i++) {
+    expect(runTicks[i]! - runTicks[i - 1]!).toBeLessThanOrEqual(3);
+  }
+});
