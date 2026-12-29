@@ -2926,4 +2926,111 @@ describe("symbol clips on real Pixi stage", () => {
       stageMotion.destroy();
     }
   });
+
+  it("eases an element clip smoothly back to rest over 120 ms when stopped early by stopClip without an idle clip, and stops ticking frames once at rest", async () => {
+    const { scene, textures } = await buildJumpFixture();
+    const rawClock = createStandInClock();
+    let activeFrameListeners = 0;
+    let totalFrameTicks = 0;
+    const countedClock = {
+      now: () => rawClock.system.now(),
+      after: (ms: number, run: () => void) => rawClock.system.after(ms, run),
+      eachFrame(listener: (now: number) => void) {
+        activeFrameListeners += 1;
+        let removed = false;
+        const off = rawClock.system.eachFrame((now) => {
+          totalFrameTicks += 1;
+          listener(now);
+        });
+        return () => {
+          if (removed) return;
+          removed = true;
+          activeFrameListeners -= 1;
+          off();
+        };
+      },
+    };
+    const changed = () => {};
+    const built = buildScene(
+      scene,
+      textures,
+      changed,
+      undefined,
+      false,
+      scene.id,
+    );
+    const draw = () => {
+      stageMotion.drawNow();
+    };
+    const stageMotion = createStageMotion(
+      { [scene.id]: scene },
+      new Map([[scene.id, { built }]]),
+      textures,
+      () => draw(),
+      () => countedClock.now(),
+    );
+    const stage = runStage({
+      element: elementFinder(new Map([[scene.id, built.elements]])),
+      clock: countedClock,
+      scenes: [scene.id],
+      onStage: [scene.id],
+      createClips: stageMotion.createClips(
+        new Map([[scene.id, { "hero-a": null, "hero-b": null }]]),
+      ),
+      arrange() {},
+    });
+    const heroMesh = () => {
+      const container = built.elements.get("hero-a")!.container;
+      for (const child of container.children) {
+        const search = (n: typeof child): Mesh | undefined => {
+          if (n instanceof Mesh) return n;
+          for (const c of n.children) {
+            const f = search(c);
+            if (f) return f;
+          }
+          return undefined;
+        };
+        const m = search(child);
+        if (m) return m;
+      }
+      return undefined;
+    };
+    try {
+      const restY = heroMesh()!.geometry.positions[1]!;
+      const done = stage.running.call("playClip", {
+        element: { scene: scene.id, element: "hero-a" },
+        clip: "jump",
+        blend: 0,
+      });
+      rawClock.advance(200);
+      draw();
+      const peakY = heroMesh()!.geometry.positions[1]!;
+      expect(peakY).toBeGreaterThan(restY + 5);
+
+      await stage.running.call("stopClip", {
+        scene: scene.id,
+        element: { scene: scene.id, element: "hero-a" },
+        clip: "jump",
+      });
+      await done;
+
+      expect(activeFrameListeners).toBe(1);
+      rawClock.advance(40);
+      draw();
+      const midEaseY = heroMesh()!.geometry.positions[1]!;
+      expect(midEaseY).toBeLessThan(peakY);
+      expect(midEaseY).toBeGreaterThan(restY);
+
+      rawClock.advance(80);
+      draw();
+      expect(heroMesh()!.geometry.positions[1]!).toBeCloseTo(restY, 3);
+      expect(activeFrameListeners).toBe(0);
+      const ticksAfter = totalFrameTicks;
+      rawClock.advance(160);
+      expect(totalFrameTicks).toBe(ticksAfter);
+    } finally {
+      stage.dispose?.();
+      stageMotion.destroy();
+    }
+  });
 });

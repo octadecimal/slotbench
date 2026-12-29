@@ -188,7 +188,7 @@ export function createStageClips(
   let nextPlay = 0;
   let motionEpoch = 0;
   const easeUntilByScene = new Map<string, number>();
-  const SYMBOL_EASE_OUT_MS = 120;
+  const EASE_OUT_MS = 120;
   let stopMotionTicker: (() => void) | undefined;
   const activePlays = new Map<number, ActivePlay>();
   const idlesByScene = new Map<string, Map<string, ActiveIdle>>();
@@ -890,7 +890,7 @@ export function createStageClips(
         );
       }
       if (!cut && epoch === motionEpoch) {
-        recordEaseUntil(scene, now + SYMBOL_EASE_OUT_MS);
+        recordEaseUntil(scene, now + EASE_OUT_MS);
       }
       config.motion?.step(now);
       syncTicker();
@@ -929,8 +929,8 @@ export function createStageClips(
         }
         const epoch = motionEpoch;
         terminatePlay(active, { kind: "stopped", time: now });
-        if (active.clip.subject.kind === "symbol" && epoch === motionEpoch) {
-          recordEaseUntil(active.scene, now + SYMBOL_EASE_OUT_MS);
+        if (epoch === motionEpoch) {
+          recordEaseUntil(active.scene, now + EASE_OUT_MS);
         }
         config.motion?.step(now);
         syncTicker();
@@ -998,8 +998,8 @@ export function createStageClips(
       const epoch = motionEpoch;
       for (const active of matched) {
         terminatePlay(active, { kind: "stopped", time: now });
-        if (active.clip.subject.kind === "symbol" && epoch === motionEpoch) {
-          recordEaseUntil(active.scene, now + SYMBOL_EASE_OUT_MS);
+        if (epoch === motionEpoch) {
+          recordEaseUntil(active.scene, now + EASE_OUT_MS);
         }
       }
       config.motion?.step(now);

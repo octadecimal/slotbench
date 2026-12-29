@@ -194,8 +194,6 @@ interface BoundRig {
 
 interface SymbolPlayMeta {
   readonly playerId: number;
-  readonly clip: string;
-  readonly subject: { readonly kind: "symbol"; readonly id: string };
   readonly position: { readonly column: number; readonly row: number };
 }
 
@@ -208,7 +206,6 @@ interface ScenePlayer {
   readonly playIds: Map<number, number>;
   readonly symbolPlays: Map<number, SymbolPlayMeta>;
   readonly symbolEaseIds: Map<string, number>;
-  readonly boundSymbolParents: Map<string, Container>;
   readonly symbolRest: Map<string, SymbolCellRestState>;
   readonly liftedOrder: WeakMap<Container, readonly [number, number]>;
   readonly liftedCleanup: Map<string, () => void>;
@@ -299,7 +296,6 @@ export function createStageMotion(
         availableTextures,
       );
 
-    const boundSymbolParents = new Map<string, Container>();
     const symbolRest = new Map<string, SymbolCellRestState>();
     const restForSlot = (slot: SymbolCellSlot, rigKey: string): Container => {
       const cellKey = `${slot.column}:${slot.row}`;
@@ -359,10 +355,6 @@ export function createStageMotion(
           if (!hasRigPartTextures(rig, textures)) {
             return undefined;
           }
-          boundSymbolParents.set(
-            `${position.column}:${position.row}`,
-            slot.rigParent,
-          );
           const m = look.symbol.matrix;
           const layers: readonly RigLayer[] = [
             {
@@ -515,7 +507,6 @@ export function createStageMotion(
       playIds: new Map(),
       symbolPlays: new Map(),
       symbolEaseIds: new Map(),
-      boundSymbolParents,
       symbolRest,
       liftedOrder: new WeakMap(),
       liftedCleanup: new Map(),
@@ -537,7 +528,6 @@ export function createStageMotion(
       state.handles.clear();
     }
     entry.symbolRest.clear();
-    entry.boundSymbolParents.clear();
   };
 
   const setSymbolLifted = (
@@ -694,36 +684,10 @@ export function createStageMotion(
     changed();
   };
 
-  const SYMBOL_EASE_OUT_MS = 120;
   const cellEaseKey = (pos: {
     readonly column: number;
     readonly row: number;
   }) => `${pos.column}:${pos.row}`;
-
-  // Workaround until @slotbench/motion eases lone stopped plays to rest when no idle clip runs.
-  const easeOutSymbol = (
-    entry: ScenePlayer,
-    meta: SymbolPlayMeta,
-    time: number,
-  ) => {
-    const key = cellEaseKey(meta.position);
-    const prevEase = entry.symbolEaseIds.get(key);
-    if (prevEase !== undefined) {
-      entry.symbolEaseIds.delete(key);
-      entry.player.stop(prevEase);
-    }
-    const easeId = entry.player.play(meta.clip, time, {
-      target: meta.subject,
-      position: meta.position,
-      blend: SYMBOL_EASE_OUT_MS,
-      strength: 0,
-    });
-    if (easeId !== undefined) {
-      entry.player.stop(easeId, time + SYMBOL_EASE_OUT_MS);
-      entry.symbolEaseIds.set(key, easeId);
-    }
-    entry.player.stop(meta.playerId, time);
-  };
 
   const hooks: StageMotionHooks = {
     play(sceneId, playId, options) {
@@ -731,25 +695,7 @@ export function createStageMotion(
       const entry = players.get(sceneId);
       if (!entry) return;
       if (options.subject.kind === "symbol" && options.position) {
-        const key = cellEaseKey(options.position);
-        const easing = entry.symbolEaseIds.get(key);
-        if (easing !== undefined) {
-          entry.symbolEaseIds.delete(key);
-          entry.player.stop(easing, options.start);
-        }
-        const slot = entry.built.symbolSlot(
-          options.position.column,
-          options.position.row,
-        );
-        const prevParent = entry.boundSymbolParents.get(key);
-        if (
-          slot &&
-          prevParent &&
-          (prevParent !== slot.rigParent || prevParent.destroyed)
-        ) {
-          entry.player.update(entry.motion);
-          clearSymbolRest(entry);
-        }
+        entry.symbolEaseIds.delete(cellEaseKey(options.position));
       }
       const playerId = entry.player.play(options.clip, options.start, {
         ...((options.subject.kind === "element" ||
@@ -763,8 +709,6 @@ export function createStageMotion(
         if (options.subject.kind === "symbol" && options.position) {
           entry.symbolPlays.set(playId, {
             playerId,
-            clip: options.clip,
-            subject: options.subject,
             position: options.position,
           });
         }
@@ -780,8 +724,7 @@ export function createStageMotion(
       entry.playIds.delete(playId);
       entry.symbolPlays.delete(playId);
       if (symbolMeta && time !== undefined) {
-        easeOutSymbol(entry, symbolMeta, time);
-        return;
+        entry.symbolEaseIds.set(cellEaseKey(symbolMeta.position), playerId);
       }
       entry.player.stop(playerId, time);
     },
