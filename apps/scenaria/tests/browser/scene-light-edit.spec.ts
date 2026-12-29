@@ -477,6 +477,70 @@ test('initial 390px ring center touch without extra setup', async ({ browser }) 
       const after = await readScene();
       expect(after.hierarchy.elements.find(isLamp)!.height).toBeGreaterThan(lamp.height);
       expect(after.layouts.landscape.placements[lamp.id]!.position).toEqual(posBefore);
+
+      // Min-height (5.4): central flame touch-drags lamp, ring rim touch-drags height.
+      const heightField = page.getByLabel('Height above the ground', { exact: true });
+      await heightField.fill('5.4');
+      await edit(() => heightField.press('Enter'));
+      const minLamp = (await readScene()).hierarchy.elements.find(isLamp)!;
+      const minLampPos = (await readScene()).layouts.landscape.placements[minLamp.id]!.position;
+      const lampMark = page.getByRole('button', { name: 'Move lamp', exact: true });
+      const minLampBox = (await lampMark.boundingBox())!;
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: minLampBox.x + minLampBox.width / 2, y: minLampBox.y + minLampBox.height / 2 }],
+      });
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: minLampBox.x + minLampBox.width / 2 - 20, y: minLampBox.y + minLampBox.height / 2 }],
+      });
+      await edit(() => touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }));
+      expect((await readScene()).layouts.landscape.placements[minLamp.id]!.position.x).toBeLessThan(minLampPos.x);
+
+      const minRingBox = (await ring.boundingBox())!;
+      const minHBefore = (await readScene()).hierarchy.elements.find(isLamp)!.height;
+      // Touch ring rim (left side, outside central flame).
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: minRingBox.x + 7, y: minRingBox.y + minRingBox.height / 2 }],
+      });
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: minRingBox.x + 7, y: minRingBox.y + minRingBox.height / 2 + 24 }],
+      });
+      await edit(() => touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }));
+      expect((await readScene()).hierarchy.elements.find(isLamp)!.height).toBeGreaterThan(minHBefore);
+
+      // Lower-edge overlap (flame at world Y ~ 172, clamped ring also at 172): both flame and ring rim remain independent.
+      await lampMark.focus();
+      for (let i = 0; i < 9; i++) await edit(() => lampMark.press('Shift+ArrowDown'));
+      await heightField.fill('20');
+      await edit(() => heightField.press('Enter'));
+      const edgeLampPos = (await readScene()).layouts.landscape.placements[minLamp.id]!.position;
+      const edgeLampBox = (await lampMark.boundingBox())!;
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: edgeLampBox.x + edgeLampBox.width / 2, y: edgeLampBox.y + edgeLampBox.height / 2 }],
+      });
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: edgeLampBox.x + edgeLampBox.width / 2 - 20, y: edgeLampBox.y + edgeLampBox.height / 2 }],
+      });
+      await edit(() => touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }));
+      expect((await readScene()).layouts.landscape.placements[minLamp.id]!.position.x).toBeLessThan(edgeLampPos.x);
+
+      const edgeRingBox = (await ring.boundingBox())!;
+      const edgeHBefore = (await readScene()).hierarchy.elements.find(isLamp)!.height;
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: edgeRingBox.x + 7, y: edgeRingBox.y + edgeRingBox.height / 2 }],
+      });
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: edgeRingBox.x + 7, y: edgeRingBox.y + edgeRingBox.height / 2 - 30 }],
+      });
+      await edit(() => touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }));
+      expect((await readScene()).hierarchy.elements.find(isLamp)!.height).toBeLessThan(edgeHBefore);
     });
   } finally {
     await mobileCtx.close();
@@ -550,16 +614,10 @@ test('Put it on the ground foot rule, hanging prop drag, locked height, lower-ed
       expect(afterPieceDrag.hierarchy.elements.find(isLamp)!.height).toBeGreaterThan(heightBeforePieceDrag);
 
       // Locked-height fallback: artwork lock on lamp keeps height unchanged and moves ring along.
-      const token = z.object({ csrfToken: z.string() }).parse(await (await page.request.get(new URL('/session', page.url()).href)).json()).csrfToken;
+      await layers.getByRole('button', { name: 'Lamp', exact: true }).click();
       const beforeLock = await readScene();
       const lockedLamp = beforeLock.hierarchy.elements.find(isLamp)!;
-      const lockResp = await page.request.post(new URL('/projects/' + beforeLock.projectId + '/scene/commands', page.url()).href, {
-        headers: { 'x-csrf-token': token },
-        data: { command: { commandId: 'lock-lamp-artwork', expectedRevision: beforeLock.revisionId,
-          target: lockedLamp.id, edit: { type: 'SetLock', lock: 'artwork' } } },
-      });
-      expect(lockResp.ok()).toBe(true);
-      await page.waitForTimeout(200);
+      await edit(() => page.getByLabel('Protection').selectOption('artwork'));
       const lockedHeight = lockedLamp.height;
       const lockedLampBox = (await lampMark.boundingBox())!;
       await page.mouse.move(lockedLampBox.x + lockedLampBox.width / 2, lockedLampBox.y + lockedLampBox.height / 2);
@@ -567,14 +625,8 @@ test('Put it on the ground foot rule, hanging prop drag, locked height, lower-ed
       await page.mouse.move(lockedLampBox.x + lockedLampBox.width / 2, lockedLampBox.y + lockedLampBox.height / 2 - 20, { steps: 4 });
       await edit(() => page.mouse.up());
       expect((await readScene()).hierarchy.elements.find(isLamp)!.height).toBeCloseTo(lockedHeight, 3);
-      const beforeUnlock = await readScene();
-      const unlockResp = await page.request.post(new URL('/projects/' + beforeUnlock.projectId + '/scene/commands', page.url()).href, {
-        headers: { 'x-csrf-token': token },
-        data: { command: { commandId: 'unlock-lamp-artwork', expectedRevision: beforeUnlock.revisionId,
-          target: lockedLamp.id, edit: { type: 'SetLock', lock: null } } },
-      });
-      expect(unlockResp.ok()).toBe(true);
-      await page.waitForTimeout(200);
+      await edit(() => page.getByLabel('Protection').selectOption(''));
+      const token = z.object({ csrfToken: z.string() }).parse(await (await page.request.get(new URL('/session', page.url()).href)).json()).csrfToken;
 
       // Stale refresh during hanging-carrier drag (another tab updates reach and height).
       for (const [withFurtherMove, nextReach, nextHeight] of [[false, 99, 75], [true, 111, 65]] as const) {
@@ -616,6 +668,52 @@ test('Put it on the ground foot rule, hanging prop drag, locked height, lower-ed
         const remoteLamp = afterStale.hierarchy.elements.find(isLamp)!;
         expect(remoteLamp.reach).toBe(nextReach);
         expect(remoteLamp.height).toBe(nextHeight);
+      }
+
+      // Stale refresh between press and FIRST movement (hanging and free lamp).
+      for (const [mode, nextReach, nextHeight, dy] of [
+        ['hanging-sideways', 123, 85, 0],
+        ['hanging-up', 125, 80, -10],
+        ['free-sideways', 127, 70, 0],
+      ] as const) {
+        if (mode === 'free-sideways') {
+          await edit(() => page.getByRole('button', { name: 'Untie', exact: true }).click());
+        }
+        const cur = await readScene();
+        const curLamp = cur.hierarchy.elements.find(isLamp)!;
+        const dragBox = (await lampMark.boundingBox())!;
+        await page.mouse.move(dragBox.x + dragBox.width / 2, dragBox.y + dragBox.height / 2);
+        await page.mouse.down();
+
+        const resp = await page.request.post(new URL('/projects/' + cur.projectId + '/scene/commands', page.url()).href, {
+          headers: { 'x-csrf-token': token },
+          data: {
+            command: {
+              commandId: 'remote-press-' + mode,
+              expectedRevision: cur.revisionId,
+              target: curLamp.id,
+              edit: {
+                type: 'SetSceneLight',
+                lightKind: 'lamp',
+                light: {
+                  element: { ...curLamp, reach: nextReach, height: nextHeight },
+                  ...(mode !== 'free-sideways' && { parent: 'host', index: 0 }),
+                  landscape: cur.layouts.landscape.placements[curLamp.id]!,
+                  ...(cur.layouts.portrait && { portrait: cur.layouts.portrait.placements[curLamp.id]! }),
+                },
+              },
+            },
+          },
+        });
+        expect(resp.ok()).toBe(true);
+        // Wait for controller refresh to receive the remote update before first pointer move.
+        await expect(page.getByLabel('Reach')).toHaveValue(String(nextReach));
+        await page.mouse.move(dragBox.x + dragBox.width / 2 + 20, dragBox.y + dragBox.height / 2 + dy, { steps: 3 });
+        await page.mouse.up();
+        const afterPressStale = await readScene();
+        const finalLamp = afterPressStale.hierarchy.elements.find(isLamp)!;
+        expect(finalLamp.reach).toBe(nextReach);
+        expect(finalLamp.height).toBe(nextHeight);
       }
     });
   } finally {

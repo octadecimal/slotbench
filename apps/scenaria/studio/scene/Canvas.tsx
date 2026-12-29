@@ -62,8 +62,8 @@ function refreshDrag(drag: Drag, scene: BuiltScene): Drag | undefined {
   if (!light && (!sprites.length || (!sprites.some(sprite => sprite.opacity > 0)
     && sceneView(drag.base, drag.target).sprites.some(sprite => sprite.opacity > 0)))) return;
   // A press has no movement to lose yet. Use the new pose for its full
-  // pointer delta. A moved resize handle or an active drag needs a fresh start.
-  if ((drag.change || drag.resize) && !samePlacement(drag, scene)) return;
+  // pointer delta. A moved resize handle or an active/lamp drag needs a fresh start.
+  if ((drag.change || drag.resize || drag.lampStart) && !samePlacement(drag, scene)) return;
   return { ...drag, base: scene, pose: drag.change ? drag.pose : pose };
 }
 

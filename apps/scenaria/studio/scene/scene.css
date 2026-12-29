@@ -355,8 +355,9 @@
 }
 .scene-lamp-mark {
   position: absolute;
-  width: 24px;
-  height: 14px;
+  z-index: 3;
+  width: 16px;
+  height: 12px;
   display: grid;
   place-items: center;
   transform: translate(-50%, -50%);
