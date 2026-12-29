@@ -1604,12 +1604,33 @@ test.describe("Slice 5: one element and what everything costs", () => {
     await page.evaluate(() => window.__animatica?.seek(2300));
     const idleAt2300 = await snapCanvas();
 
+    const armPauseOnClick = (targetBtn: ReturnType<Page["locator"]>) =>
+      targetBtn.evaluate((el) => {
+        window.__clipPressedOnClick = false;
+        window.addEventListener(
+          "click",
+          () => {
+            window.__clipPressedOnClick =
+              el.getAttribute("aria-pressed") === "true";
+            const pauseBtn = document.querySelector<HTMLButtonElement>(
+              'button[aria-label="Pause everything"]',
+            );
+            if (pauseBtn && !pauseBtn.disabled) {
+              pauseBtn.click();
+            }
+          },
+          { once: true },
+        );
+      });
+
     await page.evaluate(() => window.__animatica?.seek(2000));
     const winBtn = page.locator(".crow .clip", { hasText: "win" });
+    await armPauseOnClick(winBtn);
     await winBtn.click();
-    await expect(winBtn).toHaveAttribute("aria-pressed", "true");
+    expect(
+      await page.evaluate(() => window.__clipPressedOnClick ?? false),
+    ).toBe(true);
     // Pausing unpresses the row!
-    await playBtn.click();
     await expect(winBtn).toHaveAttribute("aria-pressed", "false");
 
     await page.evaluate(() => window.__animatica?.seek(2720));
@@ -1622,10 +1643,13 @@ test.describe("Slice 5: one element and what everything costs", () => {
     const afterTurnImg = await snapCanvas();
     expect(afterTurnImg).toBe(beforeTurnImg);
 
-    // Still active before 1000ms and lets go at 1000ms.
+    // Still active before 1000ms and lets go at 1000ms (check aria-pressed in same click turn before wall-clock drift).
     await page.evaluate(() => window.__animatica?.seek(2300));
+    await armPauseOnClick(winBtn);
     await playBtn.click();
-    await expect(winBtn).toHaveAttribute("aria-pressed", "true");
+    expect(
+      await page.evaluate(() => window.__clipPressedOnClick ?? false),
+    ).toBe(true);
     await page.evaluate(() => window.__animatica?.seek(3005));
     await expect(winBtn).toHaveAttribute("aria-pressed", "false");
 
@@ -1634,9 +1658,11 @@ test.describe("Slice 5: one element and what everything costs", () => {
       await playBtn.click();
     }
     await page.evaluate(() => window.__animatica?.seek(2000));
+    await armPauseOnClick(winBtn);
     await winBtn.click();
-    await expect(winBtn).toHaveAttribute("aria-pressed", "true");
-    await playBtn.click();
+    expect(
+      await page.evaluate(() => window.__clipPressedOnClick ?? false),
+    ).toBe(true);
     await page.evaluate(() => window.__animatica?.seek(2300));
     // Prove win is genuinely playing on canvas before pressing Escape.
     const winAt2300 = await snapCanvas();
