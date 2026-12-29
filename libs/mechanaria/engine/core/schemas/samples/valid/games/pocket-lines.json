@@ -94,6 +94,10 @@
             "element": "win-outlines",
             "note": "In front of the reel frame in this scene."
           },
+          "highlight.glow": {
+            "scene": "pocket-table",
+            "element": "table"
+          },
           "highlight.sound": {
             "sound": "line-win"
           },

@@ -238,7 +238,6 @@ export function buildScene(
       else strips.addChild(mask);
       strips.addChild(shadowLayer, reelLayer);
       container.addChild(strips);
-      if (liftLayer) container.addChild(liftLayer);
     }
 
     const findPart = (name: string) => {
@@ -265,6 +264,7 @@ export function buildScene(
       symbolHost,
       findPart,
     );
+    if (liftLayer) container.addChild(liftLayer);
     elements.set(id, part);
 
     const prepare = (measured: typeof landscape, current: SceneElement) => {

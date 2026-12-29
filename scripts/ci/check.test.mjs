@@ -434,7 +434,7 @@ test('ci.yml gives the check job the route, to confirm every part by its name', 
   assert.deepEqual(names(['workspace'], { checksRust: false }), ['workspace (web)']);
   assert.deepEqual(names(['workspace_trusted']), ['workspace_trusted (rust-apps)', 'workspace_trusted (rust-libs)', 'workspace_trusted (web)']);
   assert.deepEqual(names(studio, { checksRust: false }), ['workspace (web)', ...Array.from({ length: browserShards }, (_, index) => `browser (${index + 1}/${browserShards})`)]);
-  assert.deepEqual(names(['mechanaria']), ['mechanaria (checks)', 'mechanaria (client pages)', 'mechanaria (client server)', 'mechanaria (client folder)', 'mechanaria (client wins)']);
+  assert.deepEqual(names(['mechanaria']), ['mechanaria (checks)', 'mechanaria (client pages)', 'mechanaria (client server)', 'mechanaria (client folder)', 'mechanaria (client wins)', 'mechanaria (client boxes)']);
   assert.deepEqual(names(['site']), []);
 });
 
@@ -460,6 +460,10 @@ test('ci.yml runs the browser tests of Mechanaria in its parts', () => {
   assert.throws(
     () => checkPartJobs(mechanariaJobs.filter((j) => j.name !== 'mechanaria (client wins)'), mechanariaNames),
     /mechanaria \(client wins\).*missing/,
+  );
+  assert.throws(
+    () => checkPartJobs(mechanariaJobs.filter((j) => j.name !== 'mechanaria (client boxes)'), mechanariaNames),
+    /mechanaria \(client boxes\).*missing/,
   );
   for (const step of steps) assert.match(step, /^          PROJECTS: \$\{\{ fromJSON\(needs\.hygiene\.outputs\.route\)\.projects\.mechanaria \}\}$/m);
 });

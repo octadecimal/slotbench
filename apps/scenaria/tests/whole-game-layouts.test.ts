@@ -572,7 +572,7 @@ void test('createApi refuses privateDev with wholeGame and enforces wholeGame on
   assert.equal(cmdRes.status, 403);
 });
 
-void test('local launcher starts with persistent DB, wholeGame off by default, and opt-in wholeGame', async t => {
+void test('local launcher starts with persistent DB, wholeGame on by default, explicit off, and hosted off', async t => {
   const { startLocalScenaria } = await import('../tools/local.ts');
   const root = mkdtempSync(join(tmpdir(), 'scenaria-local-launcher-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -588,7 +588,7 @@ void test('local launcher starts with persistent DB, wholeGame off by default, a
 
   const first = await startLocalScenaria({ dbPath, harnessDir, comfyOrigin: 'http://127.0.0.1:1', port: 0 });
   try {
-    assert.equal(first.wholeGame, false);
+    assert.equal(first.wholeGame, true);
     assert.equal(first.splitConcepts, true);
     const digest = await hash('test');
     const ownerId = first.db.write(tx => insertAccount(tx, 'artist', digest));
@@ -596,19 +596,27 @@ void test('local launcher starts with persistent DB, wholeGame off by default, a
     const homeRes = await fetch(first.url);
     assert.equal(homeRes.status, 200);
     const sesRes = await fetch(first.url + 'session');
-    const sesJson = z.object({ splitMethods: z.boolean().optional(), localMaterialRouting: z.boolean().optional() })
-      .parse(await sesRes.json());
+    const sesJson = z.object({
+      wholeGame: z.boolean().optional(),
+      splitMethods: z.boolean().optional(),
+      localMaterialRouting: z.boolean().optional(),
+    }).parse(await sesRes.json());
+    assert.equal(sesJson.wholeGame, true);
     assert.equal(sesJson.splitMethods, true);
     assert.equal(sesJson.localMaterialRouting, true);
     await first.close();
 
     const second = await startLocalScenaria({
-      dbPath, harnessDir, comfyOrigin: 'http://127.0.0.1:1', port: 0, wholeGame: true, splitConcepts: false,
+      dbPath, harnessDir, comfyOrigin: 'http://127.0.0.1:1', port: 0, wholeGame: false, splitConcepts: false,
     });
     try {
-      assert.equal(second.wholeGame, true);
+      assert.equal(second.wholeGame, false);
       assert.equal(second.splitConcepts, false);
-      const ses2 = z.object({ splitMethods: z.boolean().optional() }).parse(await (await fetch(second.url + 'session')).json());
+      const ses2 = z.object({
+        wholeGame: z.boolean().optional(),
+        splitMethods: z.boolean().optional(),
+      }).parse(await (await fetch(second.url + 'session')).json());
+      assert.equal(ses2.wholeGame, undefined);
       assert.equal(ses2.splitMethods, undefined);
       const found = second.db.read(tx => tx.get('SELECT name FROM projects WHERE id=?', projectId));
       assert.equal(found?.name, 'Persistent');

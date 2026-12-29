@@ -7,12 +7,19 @@ import {
   type Box,
   type Shape,
 } from "mechanaria-engine-core/systems/frontend/stage";
+import { boxRules, boxShapes, glowShape, type BoxKind } from "./boxes.ts";
 import descriptor from "./descriptor.json" with { type: "json" };
 import { mergedOpenings } from "./openings.ts";
 export { mergedOpenings };
 
 /** A reel and a row, both from 0. */
 type Position = readonly [reel: number, row: number];
+
+interface KeptCell {
+  readonly reel: number;
+  readonly row: number;
+  readonly startedAt: number;
+}
 
 interface Active {
   readonly stop: () => void;
@@ -22,14 +29,39 @@ interface Active {
 const fadeShare = 0.15;
 const cellFadeMs = 160;
 const sheetFadeMs = 350;
-const leaveMs = 700;
+const leaveMs = boxRules.leaveMs;
 const dimOpacity = 0.55;
 const mediumSheet = 0.22;
 const bigSheet = 0.46;
+const smallBoxFactor = 0.75;
+const mediumBoxFactor = 0.9;
+const bigBoxFactor = 1;
 
 const easeInOut = (u: number) =>
   u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
 const easeOut = (u: number) => 1 - (1 - u) * (1 - u);
+const smooth = (u: number) => u * u * (3 - 2 * u);
+
+function parseMultiple(
+  multiple: unknown,
+): { numerator: bigint; denominator: bigint } | undefined {
+  if (
+    !multiple ||
+    typeof multiple !== "object" ||
+    !("numerator" in multiple) ||
+    !("denominator" in multiple) ||
+    typeof multiple.numerator !== "string" ||
+    typeof multiple.denominator !== "string"
+  ) {
+    return undefined;
+  }
+  const denominator = BigInt(multiple.denominator);
+  if (denominator <= 0n) return undefined;
+  return {
+    numerator: BigInt(multiple.numerator),
+    denominator,
+  };
+}
 
 export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const { model, references, settings } = context;
@@ -38,23 +70,31 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const mediumLimit = settings["mediumLimit"] as number;
   const bigLimit = settings["bigLimit"] as number;
   const configuredStrength = settings["strength"] as number;
+  const kind = (settings["kind"] as BoxKind | undefined) ?? "gilded";
+  const color = (settings["color"] as string | undefined) ?? "#ffe9b0";
 
   const timer = context.system(clock);
   const sound = context.system(audio).sound(references["sound"]);
   const stageSystem = context.system(stage);
   const cells = stageSystem.element(references["cells"]);
+  const glow = stageSystem.element(references["glow"]);
   const drawing = cells?.attachDrawing();
+  const glowDrawing = glow?.attachDrawing();
 
   let marking: Active | undefined;
   let sheetTimer: (() => void) | undefined;
+  let holdTimer: (() => void) | undefined;
+  let wakeHold: (() => void) | undefined;
   let leaving: (() => void) | undefined;
-  let kept: Position[] = [];
+  let kept: KeptCell[] = [];
   let held = false;
   let replayed = false;
   let leaveLayout: (() => void) | undefined;
 
   const strength = () => (stageSystem.reducedMotion ? 0 : configuredStrength);
   let sheetStart: number | undefined;
+  let winStart: number | undefined;
+  let pausedAt: number | undefined;
   let sheetTarget = 0;
   type SheetOpening = {
     readonly previous: readonly Position[];
@@ -65,7 +105,6 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   let sheetOpening: SheetOpening | undefined;
   type CellFade = { from: number; to: number; start: number; duration: number };
   const cellFades = new Map<string, CellFade>();
-  let holdTimer: (() => void) | undefined;
 
   const openingStateAt = (at: number) => {
     if (!sheetOpening || sheetOpening.duration <= 0) return undefined;
@@ -85,7 +124,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const cellOpacityAt = (key: string, at: number): number => {
     const fade = cellFades.get(key);
     if (!fade) return 0;
-    if (fade.duration <= 0 || strength() === 0) return fade.to;
+    if (fade.duration <= 0) return fade.to;
     const share = Math.min(1, Math.max(0, (at - fade.start) / fade.duration));
     return fade.from + (fade.to - fade.from) * easeOut(share);
   };
@@ -99,21 +138,18 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     otherDuration = cellFadeMs,
   ) => {
     const activeSet = new Set(active.map(([r, c]) => cellKey(r, c)));
-    for (const [reel, row] of kept) {
+    for (const { reel, row } of kept) {
       const key = cellKey(reel, row);
       const isActive = activeSet.has(key);
       const to = isActive ? activeTarget : otherTarget;
       const existing = cellFades.get(key);
       if (existing && existing.to === to) continue;
       // Only a brand-new box uses the arrival time; an existing box always eases over cellFadeMs.
-      const duration =
-        strength() === 0
-          ? 0
-          : isActive
-            ? existing
-              ? cellFadeMs
-              : activeDuration
-            : otherDuration;
+      const duration = isActive
+        ? existing
+          ? cellFadeMs
+          : activeDuration
+        : otherDuration;
       const from = existing
         ? cellOpacityAt(key, at)
         : isActive
@@ -124,7 +160,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   };
 
   const snapCellTargets = (target: number) => {
-    for (const [reel, row] of kept) {
+    for (const { reel, row } of kept) {
       cellFades.set(cellKey(reel, row), {
         from: target,
         to: target,
@@ -136,7 +172,6 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
 
   const anyCellFading = (at: number): boolean => {
     if (openingStateAt(at) !== undefined) return true;
-    if (strength() === 0) return false;
     for (const fade of cellFades.values()) {
       if (fade.duration > 0 && at - fade.start < fade.duration) return true;
     }
@@ -146,11 +181,47 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   // Validate required engine fields at creation time.
   model.read("settled.winMultiple");
 
+  const isZeroMultiple = () => {
+    const parsed = parseMultiple(model.read("settled.winMultiple"));
+    return parsed !== undefined && parsed.numerator <= 0n;
+  };
+
+  const isAtMostBet = () => {
+    const parsed = parseMultiple(model.read("settled.winMultiple"));
+    return parsed !== undefined && parsed.numerator <= parsed.denominator;
+  };
+
+  const effectiveKind = (): BoxKind => (isAtMostBet() ? "plain" : kind);
+
+  model.subscribe(["round.cursor"], () => {
+    if (
+      !replayed &&
+      held &&
+      kept.length > 0 &&
+      !holdTimer &&
+      !marking &&
+      !leaving &&
+      effectiveKind() !== "plain" &&
+      strength() > 0
+    ) {
+      winStart ??= timer.now();
+      showHeld(true, true);
+    }
+  });
+
   const targetSheetForRound = () => {
+    if (isAtMostBet()) return 0;
     const multiple = model.read("settled.winMultiple");
     if (atLeastMultiple(multiple, bigLimit)) return bigSheet;
     if (atLeastMultiple(multiple, mediumLimit)) return mediumSheet;
     return 0;
+  };
+
+  const sizeFactorForRound = () => {
+    const multiple = model.read("settled.winMultiple");
+    if (atLeastMultiple(multiple, bigLimit)) return bigBoxFactor;
+    if (atLeastMultiple(multiple, mediumLimit)) return mediumBoxFactor;
+    return smallBoxFactor;
   };
 
   const acceptedLinesInRound = (): number => {
@@ -183,42 +254,186 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     return sheetTarget * easeInOut(share);
   };
 
+  type SheetCache = {
+    readonly scene: Box;
+    readonly grid: readonly (readonly Box[])[];
+    readonly positions: readonly Position[];
+    readonly alpha: number;
+    readonly opening:
+      | {
+          readonly previous: readonly Position[];
+          readonly progress: number;
+        }
+      | undefined;
+    readonly shapes: readonly Shape[];
+  };
+  let cachedSheet: SheetCache | undefined;
+
+  const sameBox = (a: Box, b: Box) =>
+    a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+  const samePositions = (a: readonly Position[], b: readonly Position[]) =>
+    a.length === b.length &&
+    a.every((p, i) => p[0] === b[i]![0] && p[1] === b[i]![1]);
+  const sameGrid = (
+    a: readonly (readonly Box[])[],
+    b: readonly (readonly Box[])[],
+  ) =>
+    a === b ||
+    (a.length === b.length &&
+      a.every(
+        (col, r) =>
+          col.length === b[r]!.length &&
+          col.every((cell, c) => sameBox(cell, b[r]![c]!)),
+      ));
+  const sameOpening = (
+    a: SheetCache["opening"],
+    b: SheetCache["opening"],
+  ): boolean =>
+    a === b ||
+    (a !== undefined &&
+      b !== undefined &&
+      a.progress === b.progress &&
+      samePositions(a.previous, b.previous));
+
   const drawFrom = (
-    positions: readonly Position[],
+    positions: readonly KeptCell[],
     sheetAlpha: number,
     at: number,
+    out = 1,
+    sizeFactor = sizeFactorForRound(),
+    roundWinStart = winStart ?? at,
+    opacityFor = (key: string) => cellOpacityAt(key, at),
+    openingState = openingStateAt(at),
+    activeKind: BoxKind = effectiveKind(),
+    activeStrength = strength(),
   ) => {
     const grid = cells?.grid.cells;
     if (!grid) return;
     const shapes: Shape[] = [];
+    const glowShapes: Shape[] = [];
+    const glowGrid = glow?.grid;
 
     if (sheetAlpha > 0 && cells) {
-      shapes.push(
-        ...sheetShapes(
-          cells.scene,
-          grid,
-          positions,
-          sheetAlpha,
-          openingStateAt(at),
-        ),
+      const scene = cells.scene;
+      const posList: Position[] = positions.map(
+        ({ reel, row }) => [reel, row] as const,
       );
+      if (
+        !cachedSheet ||
+        cachedSheet.alpha !== sheetAlpha ||
+        !sameBox(cachedSheet.scene, scene) ||
+        !samePositions(cachedSheet.positions, posList) ||
+        !sameOpening(cachedSheet.opening, openingState) ||
+        !sameGrid(cachedSheet.grid, grid)
+      ) {
+        const snapshotScene: Box = {
+          x: scene.x,
+          y: scene.y,
+          width: scene.width,
+          height: scene.height,
+        };
+        const snapshotGrid = grid.map((col) =>
+          col.map((c) => ({
+            x: c.x,
+            y: c.y,
+            width: c.width,
+            height: c.height,
+          })),
+        );
+        cachedSheet = {
+          scene: snapshotScene,
+          grid: snapshotGrid,
+          positions: posList,
+          alpha: sheetAlpha,
+          opening: openingState
+            ? {
+                previous: openingState.previous.map(
+                  ([r, c]) => [r, c] as const,
+                ),
+                progress: openingState.progress,
+              }
+            : undefined,
+          shapes: sheetShapes(
+            snapshotScene,
+            snapshotGrid,
+            posList,
+            sheetAlpha,
+            openingState,
+          ),
+        };
+      }
+      shapes.push(...cachedSheet.shapes);
     }
 
-    for (const [reel, row] of positions) {
+    for (const { reel, row, startedAt } of positions) {
       const cell = grid[reel]?.[row];
       if (!cell) {
         throw new Error(`There is no cell in row ${row} of reel ${reel}.`);
       }
-      const opacity = cellOpacityAt(cellKey(reel, row), at);
-      if (opacity > 0) shapes.push(outline(cell, opacity));
+      const lineDim = opacityFor(cellKey(reel, row));
+      if (activeKind === "plain") {
+        const opacity = lineDim * out;
+        if (opacity > 0) {
+          shapes.push(
+            ...boxShapes({
+              kind: "plain",
+              color,
+              cell,
+              reel,
+              now: at,
+              startedAt,
+              winStart: roundWinStart,
+              strength: activeStrength,
+              sizeFactor,
+              out: opacity,
+              lineDim: 1,
+            }),
+          );
+        }
+        continue;
+      }
+
+      if (lineDim <= 0) continue;
+      const input = {
+        kind: activeKind,
+        color,
+        cell,
+        reel,
+        now: at,
+        startedAt,
+        winStart: roundWinStart,
+        strength: activeStrength,
+        sizeFactor,
+        out,
+        lineDim,
+      };
+      shapes.push(...boxShapes(input));
+
+      const glowCell = glowGrid?.cells[reel]?.[row];
+      if (glowGrid && glowCell) {
+        const shape = glowShape({ ...input, cell: glowCell }, glowGrid.opening);
+        if (shape) glowShapes.push(shape);
+      }
     }
+
     drawing?.draw(shapes);
+    glowDrawing?.draw(glowShapes);
   };
 
-  const addKept = (positions: readonly Position[]) => {
+  const addKept = (positions: readonly Position[], now: number) => {
+    const activeKind = effectiveKind();
     for (const [reel, row] of positions) {
-      if (!kept.some(([r, c]) => r === reel && c === row)) {
-        kept.push([reel, row]);
+      if (!kept.some((entry) => entry.reel === reel && entry.row === row)) {
+        kept.push({
+          reel,
+          row,
+          startedAt:
+            now === -Infinity || activeKind === "plain"
+              ? now
+              : strength() === 0
+                ? now
+                : now + reel * boxRules.columnStaggerMs,
+        });
       }
     }
   };
@@ -228,14 +443,16 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     sheetTimer = undefined;
   };
 
-  const stopLeaving = () => {
-    leaving?.();
-    leaving = undefined;
-  };
-
   const stopHoldTimer = () => {
     holdTimer?.();
     holdTimer = undefined;
+    wakeHold?.();
+    wakeHold = undefined;
+  };
+
+  const stopLeaving = () => {
+    leaving?.();
+    leaving = undefined;
   };
 
   const startSheetFade = () => {
@@ -244,55 +461,126 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     if (timer.now() - sheetStart >= sheetFadeMs) return;
     sheetTimer = timer.eachFrame((at) => {
       if (marking || leaving) return;
-      const alpha = currentSheetOpacity(at);
-      drawFrom(kept, alpha, at);
+      drawFrom(kept, currentSheetOpacity(at), at);
       if (at - sheetStart! >= sheetFadeMs) {
         stopSheetTimer();
       }
     });
   };
 
-  const showHeld = (immediate = false) => {
+  const shiftPause = (now: number) => {
+    if (pausedAt === undefined) return;
+    const delta = now - pausedAt;
+    pausedAt = undefined;
+    if (delta === 0) return;
+    if (winStart !== undefined) winStart += delta;
+    if (sheetStart !== undefined) sheetStart += delta;
+    if (sheetOpening) {
+      sheetOpening = { ...sheetOpening, start: sheetOpening.start + delta };
+    }
+    kept = kept.map((entry) =>
+      Number.isFinite(entry.startedAt)
+        ? { ...entry, startedAt: entry.startedAt + delta }
+        : entry,
+    );
+    for (const fade of cellFades.values()) {
+      if (fade.duration > 0) fade.start += delta;
+    }
+  };
+
+  const showHeld = (immediate = false, animate = !immediate) => {
     stopHoldTimer();
     leaveLayout?.();
     leaveLayout = undefined;
+    const activeKind = effectiveKind();
     const now = timer.now();
     if (!held || !kept.length) {
       if (kept.length === 0) {
+        pausedAt = undefined;
         drawing?.draw([]);
+        glowDrawing?.draw([]);
         return;
       }
+      if (animate) shiftPause(now);
+      const freezeAt = animate ? now : (pausedAt ?? now);
+      if (!animate) pausedAt = freezeAt;
       if (immediate) snapCellTargets(dimOpacity);
       else setCellTargets([], 0, dimOpacity, now);
+      const drawAt = animate ? now : freezeAt;
       const drawNow = () => {
-        const at = timer.now();
+        const at = animate ? timer.now() : freezeAt;
         drawFrom(kept, currentSheetOpacity(at), at);
       };
       drawNow();
-      if (anyCellFading(now)) {
+      const stillFadingIn = (at: number) =>
+        activeKind !== "plain" &&
+        strength() === 0 &&
+        ((sheetStart !== undefined && at - sheetStart < sheetFadeMs) ||
+          kept.some(
+            (e) =>
+              e.startedAt !== -Infinity &&
+              at - e.startedAt < boxRules.stillFadeMs,
+          ));
+      if (
+        animate &&
+        (anyCellFading(drawAt) ||
+          stillFadingIn(drawAt) ||
+          (activeKind !== "plain" && strength() > 0))
+      ) {
         holdTimer = timer.eachFrame((at) => {
+          if (marking || leaving) return;
           drawFrom(kept, currentSheetOpacity(at), at);
-          if (!anyCellFading(at)) stopHoldTimer();
+          if (
+            !anyCellFading(at) &&
+            !stillFadingIn(at) &&
+            (activeKind === "plain" || strength() === 0)
+          ) {
+            stopHoldTimer();
+          }
         });
       }
       leaveLayout = cells?.onLayout(drawNow);
       return;
     }
+    if (animate) shiftPause(now);
+    const freezeAt = animate ? now : (pausedAt ?? now);
+    if (!animate) pausedAt = freezeAt;
     if (immediate) snapCellTargets(1);
     else setCellTargets([], 0, 1, now);
     const drawNow = () => {
-      const at = timer.now();
+      const at = animate ? timer.now() : freezeAt;
       drawFrom(kept, currentSheetOpacity(at), at);
     };
     drawNow();
-    if (anyCellFading(now)) {
+    const stillFadingIn = (at: number) =>
+      activeKind !== "plain" &&
+      strength() === 0 &&
+      ((sheetStart !== undefined && at - sheetStart < sheetFadeMs) ||
+        kept.some(
+          (e) =>
+            e.startedAt !== -Infinity &&
+            at - e.startedAt < boxRules.stillFadeMs,
+        ));
+    if (
+      animate &&
+      (anyCellFading(now) ||
+        stillFadingIn(now) ||
+        (activeKind !== "plain" && strength() > 0))
+    ) {
       holdTimer = timer.eachFrame((at) => {
+        if (marking || leaving) return;
         drawFrom(kept, currentSheetOpacity(at), at);
-        if (!anyCellFading(at)) stopHoldTimer();
+        if (
+          !anyCellFading(at) &&
+          !stillFadingIn(at) &&
+          (activeKind === "plain" || strength() === 0)
+        ) {
+          stopHoldTimer();
+        }
       });
     }
     leaveLayout = cells?.onLayout(drawNow);
-    startSheetFade();
+    if (animate && !immediate) startSheetFade();
   };
 
   const mark = (positions: readonly Position[], duration: number) =>
@@ -318,7 +606,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       };
       const end = () => {
         stop();
-        showHeld();
+        showHeld(false, true);
         startSheetFade();
         resolve();
       };
@@ -338,12 +626,17 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     leaveLayout?.();
     leaveLayout = undefined;
     const start = timer.now();
-    const leavingPositions = [...kept];
+    shiftPause(start);
+    const leavingCells = [...kept];
+    const leavingWinStart = winStart ?? start;
+    const leavingSizeFactor = sizeFactorForRound();
+    const leavingKind = effectiveKind();
+    const leavingStrength = strength();
     const startSheetAlpha = currentSheetOpacity(start);
     const leavingOpening = openingStateAt(start);
     const startOpacities = new Map(
-      leavingPositions.map(([r, c]) => {
-        const key = cellKey(r, c);
+      leavingCells.map(({ reel, row }) => {
+        const key = cellKey(reel, row);
         return [key, cellOpacityAt(key, start)] as const;
       }),
     );
@@ -351,37 +644,30 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     held = false;
     sheetTarget = 0;
     sheetStart = undefined;
+    winStart = undefined;
     sheetOpening = undefined;
     cellFades.clear();
-    if (leavingPositions.length === 0 && startSheetAlpha <= 0) {
+    if (leavingCells.length === 0 && startSheetAlpha <= 0) {
       drawing?.draw([]);
+      glowDrawing?.draw([]);
       return;
     }
     const drawFading = (at: number) => {
       const share = Math.min(1, (at - start) / leaveMs);
-      const factor = 1 - easeOut(share);
-      const grid = cells?.grid.cells;
-      if (!grid) return;
-      const shapes: Shape[] = [];
-      const sheetAlpha = startSheetAlpha * factor;
-      if (sheetAlpha > 0 && cells) {
-        shapes.push(
-          ...sheetShapes(
-            cells.scene,
-            grid,
-            leavingPositions,
-            sheetAlpha,
-            leavingOpening,
-          ),
-        );
-      }
-      for (const [reel, row] of leavingPositions) {
-        const cell = grid[reel]?.[row];
-        if (!cell) continue;
-        const opacity = (startOpacities.get(cellKey(reel, row)) ?? 0) * factor;
-        if (opacity > 0) shapes.push(outline(cell, opacity));
-      }
-      drawing?.draw(shapes);
+      const out =
+        leavingKind === "plain" ? 1 - easeOut(share) : 1 - smooth(share);
+      drawFrom(
+        leavingCells,
+        startSheetAlpha * out,
+        at,
+        out,
+        leavingSizeFactor,
+        leavingWinStart,
+        (key) => startOpacities.get(key) ?? 0,
+        leavingOpening,
+        leavingKind,
+        leavingStrength,
+      );
     };
     leaveLayout = cells?.onLayout(() => drawFading(timer.now()));
     const stopFrames = timer.eachFrame((at) => {
@@ -390,6 +676,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         leaveLayout?.();
         leaveLayout = undefined;
         drawing?.draw([]);
+        glowDrawing?.draw([]);
       } else {
         drawFading(at);
       }
@@ -406,13 +693,16 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     leaveLayout?.();
     leaveLayout = undefined;
     replayed = false;
+    pausedAt = undefined;
     kept = [];
     held = false;
     sheetTarget = 0;
     sheetStart = undefined;
+    winStart = undefined;
     sheetOpening = undefined;
     cellFades.clear();
     drawing?.draw([]);
+    glowDrawing?.draw([]);
   };
 
   return {
@@ -425,6 +715,10 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           held = false;
           leaveLayout?.();
           leaveLayout = undefined;
+          if (isZeroMultiple()) {
+            clearNow();
+            return;
+          }
           const list = positions as readonly Position[];
           // Validate cells before mutating kept state.
           const grid = cells?.grid.cells;
@@ -437,18 +731,23 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
               }
             }
           }
+          const now = timer.now();
+          shiftPause(now);
           if (sheetStart === undefined) {
-            sheetStart = timer.now();
+            sheetStart = now;
+            winStart = now;
             sheetTarget = targetSheetForRound();
           }
-          const previousKept = kept.length > 0 ? [...kept] : [];
+          const previousKept: readonly Position[] = kept.map(
+            ({ reel, row }) => [reel, row] as const,
+          );
           const hasNewCell =
             previousKept.length > 0 &&
             list.some(
               ([reel, row]) =>
                 !previousKept.some(([r, c]) => r === reel && c === row),
             );
-          addKept(list);
+          addKept(list, now);
           const lineCount = acceptedLinesInRound();
           const duration = Math.min(time, maxTime / lineCount);
           sheetOpening =
@@ -469,8 +768,13 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           stopLeaving();
           marking?.end();
           replayed = false;
+          if (isZeroMultiple()) {
+            clearNow();
+            return;
+          }
           held = true;
-          showHeld();
+          shiftPause(timer.now());
+          showHeld(false, true);
         },
         clear({ soft } = {}) {
           if (soft) {
@@ -493,7 +797,16 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         sheetOpening = undefined;
         if (replayed) {
           replayed = false;
-          showHeld(true);
+          showHeld(true, false);
+          if (kept.length > 0 && stageSystem.onWalk) {
+            wakeHold = stageSystem.onWalk(() => {
+              wakeHold?.();
+              wakeHold = undefined;
+              if (!marking && !leaving && kept.length > 0) {
+                showHeld(true, true);
+              }
+            });
+          }
           return;
         }
         clearNow();
@@ -501,45 +814,63 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     })),
     replay: {
       remember() {
-        const previousKept = [...kept];
+        const previousKept = kept.map((entry) => ({ ...entry }));
         const previousHeld = held;
         const previousSheet = sheetTarget;
+        const previousSheetStart = sheetStart;
+        const previousWinStart = winStart;
+        const previousCellFades = new Map(
+          [...cellFades].map(([k, v]) => [k, { ...v }] as const),
+        );
         return () => {
           stopLeaving();
           stopSheetTimer();
           stopHoldTimer();
           marking?.stop();
           replayed = true;
-          kept = [...previousKept];
+          pausedAt = undefined;
+          kept = previousKept.map((entry) => ({ ...entry }));
           held = previousHeld;
           sheetTarget = previousSheet;
-          sheetStart = undefined;
+          sheetStart = previousSheetStart;
+          winStart = previousWinStart;
           sheetOpening = undefined;
           cellFades.clear();
-          showHeld(true);
+          for (const [k, v] of previousCellFades) {
+            cellFades.set(k, { ...v });
+          }
+          showHeld(true, false);
         };
       },
       apply(trigger, data) {
         replayed = true;
         sheetOpening = undefined;
-        if (trigger === "mark") {
-          held = false;
-          sheetTarget = targetSheetForRound();
-          sheetStart = undefined;
-          addKept(data["positions"] as readonly Position[]);
-          showHeld(true);
-        } else if (trigger === "hold") {
-          held = true;
-          sheetTarget = targetSheetForRound();
-          sheetStart = undefined;
-          showHeld(true);
-        } else if (trigger === "clear") {
+        if (trigger === "clear" || isZeroMultiple()) {
+          pausedAt = undefined;
           kept = [];
           held = false;
           sheetTarget = 0;
           sheetStart = undefined;
+          winStart = undefined;
           cellFades.clear();
-          showHeld(true);
+          showHeld(true, false);
+        } else if (trigger === "mark") {
+          held = false;
+          sheetTarget = targetSheetForRound();
+          sheetStart = undefined;
+          const at = winStart ?? timer.now();
+          winStart = at;
+          pausedAt = at;
+          addKept(data["positions"] as readonly Position[], -Infinity);
+          showHeld(true, false);
+        } else if (trigger === "hold") {
+          held = true;
+          sheetTarget = targetSheetForRound();
+          sheetStart = undefined;
+          const at = winStart ?? timer.now();
+          winStart = at;
+          pausedAt = at;
+          showHeld(true, false);
         }
       },
     },
@@ -599,20 +930,4 @@ function sheetShapes(
     });
   }
   return result;
-}
-
-/** A line just inside a cell. */
-function outline(cell: Box, opacity: number): Shape {
-  const lineWidth = Math.min(cell.width, cell.height) * 0.05;
-  return {
-    shape: "rectangle",
-    x: cell.x + lineWidth,
-    y: cell.y + lineWidth,
-    width: cell.width - 2 * lineWidth,
-    height: cell.height - 2 * lineWidth,
-    corner: 2 * lineWidth,
-    line: "#ffd34d",
-    lineWidth,
-    opacity,
-  };
 }
