@@ -325,9 +325,11 @@ async function openStage(
     bindSymbolClips(nextHost) {
       symbolHost = nextHost;
     },
-    setSymbolLifted(id, position, lifted) {
-      built.get(id)?.built.setSymbolLifted(position, lifted);
-    },
+    ...(stageMotion && {
+      setSymbolLifted(id, position, lifted) {
+        stageMotion.setSymbolLifted(id, position, lifted);
+      },
+    }),
     looks: new Map(
       Object.entries(scenes).map(([id, scene]) => [
         id,

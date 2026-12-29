@@ -11,6 +11,7 @@ import {
   matchingElementClips,
   matchingSceneClips,
   matchingSymbolClips,
+  parseReelPosition,
   type ClipFact,
   type ClipMarkerFact,
   type ClipSubject,
@@ -97,6 +98,10 @@ export interface StageClipRunner {
     clip?: string,
     cut?: boolean,
   ): void;
+  cutSymbolEase(
+    scene: string,
+    position: { readonly column: number; readonly row: number },
+  ): void;
   endSymbolClip(request: {
     readonly scene: string;
     readonly clip: string;
@@ -140,50 +145,6 @@ interface ActiveIdle {
   readonly element: string;
   readonly clip: string;
   readonly end: number;
-}
-
-function parsePosition(value: Json | undefined):
-  | {
-      readonly ok: true;
-      readonly position?: { readonly column: number; readonly row: number };
-    }
-  | { readonly ok: false; readonly problem: string } {
-  if (value === undefined || value === null) return { ok: true };
-  let column: unknown;
-  let row: unknown;
-  if (Array.isArray(value)) {
-    const items: readonly unknown[] = value;
-    if (items.length !== 2) {
-      return {
-        ok: false,
-        problem: "The reel position must be { column, row } or [column, row].",
-      };
-    }
-    column = items[0];
-    row = items[1];
-  } else if (typeof value === "object") {
-    ({ column, row } = value as Record<string, unknown>);
-  } else {
-    return {
-      ok: false,
-      problem: "The reel position must be { column, row } or [column, row].",
-    };
-  }
-  if (
-    typeof column !== "number" ||
-    typeof row !== "number" ||
-    !Number.isInteger(column) ||
-    !Number.isInteger(row) ||
-    column < 0 ||
-    row < 0
-  ) {
-    return {
-      ok: false,
-      problem:
-        "The reel position must have non-negative integer column and row.",
-    };
-  }
-  return { ok: true, position: { column, row } };
 }
 
 function validateBlendAndStrength(
@@ -428,7 +389,9 @@ export function createStageClips(
             at: item.marker.at,
           };
           announce("clipMarker", { ...markerPayload });
-          if (epoch === motionEpoch) item.play.onMarker?.(markerPayload);
+          if (epoch === motionEpoch && !item.play.done) {
+            item.play.onMarker?.(markerPayload);
+          }
         } else {
           terminatePlay(item.play, { kind: "finished" });
           if (i + 1 < due.length) {
@@ -516,7 +479,7 @@ export function createStageClips(
     });
     syncTicker();
     announce("clipStarted", payload);
-    if (epoch === motionEpoch) extra?.onStarted?.(payload);
+    if (epoch === motionEpoch && !active.done) extra?.onStarted?.(payload);
     if (active.done) return promise;
     if (clip.markers?.length) {
       for (const marker of clip.markers) {
@@ -528,7 +491,9 @@ export function createStageClips(
           at: marker.at,
         };
         announce("clipMarker", { ...markerPayload });
-        if (epoch === motionEpoch) extra?.onMarker?.(markerPayload);
+        if (epoch === motionEpoch && !active.done) {
+          extra?.onMarker?.(markerPayload);
+        }
       }
       if (active.done) return promise;
     }
@@ -646,14 +611,14 @@ export function createStageClips(
         play,
         data["blend"] as number | undefined,
         data["strength"] as number | undefined,
-      ).then((result) => ({ ...result }));
+      );
     },
     playSceneClip(data) {
       const play = ++nextPlay;
       const scene = data["scene"] as string;
       const clipName = data["clip"] as string;
       const subject: Json = { kind: "scene", scene };
-      const parsedPos = parsePosition(data["position"]);
+      const parsedPos = parseReelPosition(data["position"]);
       if (!parsedPos.ok) {
         return refuseClip(
           clipName,
@@ -751,7 +716,7 @@ export function createStageClips(
         play,
         data["blend"] as number | undefined,
         data["strength"] as number | undefined,
-      ).then((result) => ({ ...result }));
+      );
     },
     playSymbolClip(request) {
       const {
@@ -892,6 +857,9 @@ export function createStageClips(
       config.motion?.step(now);
       syncTicker();
     },
+    cutSymbolEase(scene, position) {
+      config.motion?.cutSymbolEase?.(scene, position);
+    },
     endSymbolClip({ scene, clip, symbol, position, reason, problem }) {
       const play = ++nextPlay;
       const result: SymbolClipResult = {
@@ -942,7 +910,7 @@ export function createStageClips(
       const targetClip = data["clip"] as string | undefined;
       const rawPos = data["position"];
       const parsedPos =
-        rawPos !== undefined ? parsePosition(rawPos) : undefined;
+        rawPos !== undefined ? parseReelPosition(rawPos) : undefined;
       const targetPos: Json | undefined =
         parsedPos?.ok && parsedPos.position ? parsedPos.position : rawPos;
       const matched = [...activePlays.values()].filter((active) => {

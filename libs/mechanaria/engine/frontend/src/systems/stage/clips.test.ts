@@ -663,8 +663,8 @@ function openRealStage(
     bindSymbolClips(host) {
       symbolHost = host;
     },
-    setSymbolLifted(_scene, position, lifted) {
-      built.setSymbolLifted(position, lifted);
+    setSymbolLifted(id, position, lifted) {
+      stageMotion.setSymbolLifted(id, position, lifted);
     },
     arrange() {},
     showLook(id, look) {
@@ -2330,6 +2330,135 @@ describe("symbol clips on real Pixi stage", () => {
       cell0.stopClips(undefined, { cut: true });
       draw();
       expect(sprite0.renderable).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("adds zero extra containers when a scene has no symbol clips and still ends symbol clips as missing", async () => {
+    const cherryV = makeVariant("cherry-1", 100, 100, {
+      assetId: "cherry",
+      pivot: { x: 50, y: 50 },
+    });
+    const bgV = makeVariant("bg-1", 640, 360, {
+      assetId: "bg",
+      pivot: { x: 0, y: 0 },
+    });
+    const raw = BuiltScene.parse({
+      projectId: "no-sym-clips",
+      sceneId: "no-sym-clips",
+      state: "built",
+      schemaVersion: 1,
+      revisionId: "1",
+      hierarchy: {
+        roots: ["reels", "bg"],
+        elements: [
+          { id: "reels", name: "cells", kind: "reels" },
+          {
+            id: "bg",
+            name: "bg",
+            kind: "background",
+            assetId: "bg",
+            variantId: "bg-1",
+          },
+        ],
+      },
+      layouts: {
+        landscape: {
+          size: { width: 640, height: 360 },
+          safeArea: { x: 0, y: 0, width: 640, height: 360 },
+          placements: { reels: place(0, 0), bg: place(0, 0) },
+        },
+      },
+      grid: {
+        opening: { x: 0, y: 0, width: 500, height: 300 },
+        columns: 5,
+        rows: 3,
+        symbols: Array.from({ length: 15 }, () => "cherry"),
+      },
+      symbols: [
+        {
+          id: "cherry",
+          name: "Cherry",
+          assetId: "cherry",
+          variantId: "cherry-1",
+        },
+      ],
+      variants: [bgV, cherryV],
+    });
+    const scene = readScene(raw);
+    const textures = new Map<string, Texture>([
+      ["bg-1", Texture.EMPTY],
+      ["cherry-1", Texture.EMPTY],
+    ]);
+    const { stage, built, dispose } = openRealStage(scene, textures);
+    try {
+      const area = stage.system.element({
+        scene: "no-sym-clips",
+        element: "reels",
+      });
+      const countNodes = (node: Container): number =>
+        1 + node.children.reduce((sum, child) => sum + countNodes(child), 0);
+      const beforeAttach = countNodes(built.container);
+      // Attach 5x3 grid cells: on main each cell adds only 2 sprites (symbol + shadow), 0 wrapper containers!
+      const nodes = area.grid.cells.map((col, c) =>
+        col.map((box, r) => {
+          const n = area
+            .reel(c)
+            .attachSymbol(
+              { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+              r,
+            );
+          n.show("cherry");
+          return n;
+        }),
+      );
+      expect(built.liftedLayer).toBeUndefined();
+      // Exactly 2 nodes (symbolSprite + shadowSprite) per attached cell, 0 extra wrapper containers!
+      expect(countNodes(built.container) - beforeAttach).toBe(15 * 2);
+      const res = await nodes[0]![0]!.playClip("win");
+      expect(res).toMatchObject({ clip: "win", reason: "missing" });
+    } finally {
+      dispose();
+    }
+  });
+
+  it("rebinds cleanly when a symbol node is removed and a new node is attached at the same cell", async () => {
+    const { scene, textures } = await buildSymbolFixture();
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      const area = stage.system.element({
+        scene: "sym-arena",
+        element: "reels",
+      });
+      const first = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      first.show("cherry");
+      const p1 = first.playClip("win", { blend: 0 });
+      clock.advance(200);
+      draw();
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(false);
+      first.remove();
+      await p1;
+
+      // Attach a brand-new symbol node at the exact same cell (0, 0) and play again!
+      const second = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      second.show("cherry");
+      const p2 = second.playClip("win", { blend: 0 });
+      clock.advance(450);
+      draw();
+      expect(stage.running.read("playing")).toHaveLength(1);
+      // Must hide the new node's rest sprite and draw the rig mesh on the new node!
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(false);
+      const mesh = symbolMesh(built, 0, 0);
+      expect(mesh).toBeDefined();
+      expect((mesh!.geometry as MeshGeometry).positions[1]!).toBeLessThan(-40);
+      clock.advance(500);
+      draw();
+      await p2;
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(true);
     } finally {
       dispose();
     }

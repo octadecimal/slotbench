@@ -18,6 +18,32 @@ import { shownPicturesFor } from "../../motion/index.ts";
 import type { Scene } from "../../scene/index.ts";
 import { multiply } from "../../scene/matrix.ts";
 import type { BuiltStageScene } from "./build-scene.ts";
+import type { SymbolCellSlot } from "./drawn-part.ts";
+
+class CellRestHandle extends Container {
+  readonly #onRenderable: (value: boolean) => void;
+  #renderable = true;
+
+  constructor(onRenderable: (value: boolean) => void) {
+    super();
+    this.#onRenderable = onRenderable;
+  }
+
+  override get renderable(): boolean {
+    return this.#renderable;
+  }
+
+  override set renderable(value: boolean) {
+    this.#renderable = value;
+    this.#onRenderable(value);
+  }
+}
+
+interface SymbolCellRestState {
+  readonly slot: SymbolCellSlot;
+  readonly hiddenByRigs: Set<string>;
+  readonly handles: Map<string, CellRestHandle>;
+}
 
 /**
  * Proxies `renderable` across the sprites replaced by a rig (e.g. a prop's artwork,
@@ -169,6 +195,10 @@ interface ScenePlayer {
   readonly playIds: Map<number, number>;
   readonly symbolPlays: Map<number, SymbolPlayMeta>;
   readonly symbolEaseIds: Map<string, number>;
+  readonly boundSymbolParents: Map<string, Container>;
+  readonly symbolRest: Map<string, SymbolCellRestState>;
+  readonly liftedOrder: WeakMap<Container, readonly [number, number]>;
+  readonly liftedCleanup: Map<string, () => void>;
   readonly restGroups: RestGroup[];
   readonly boundRigs: Map<string, BoundRig>;
   readonly suppressed: Set<string>;
@@ -179,6 +209,11 @@ export interface StageMotion {
   createClips(
     idle?: ReadonlyMap<string, Readonly<Record<string, string | null>>>,
   ): (deps: StageClipDeps) => StageClipRunner;
+  setSymbolLifted(
+    sceneId: string,
+    position: { readonly column: number; readonly row: number },
+    lifted: boolean,
+  ): void;
   beforeViewChange(sceneId: string): void;
   afterViewChange(sceneId: string): void;
   changeLook(
@@ -251,6 +286,35 @@ export function createStageMotion(
         availableTextures,
       );
 
+    const boundSymbolParents = new Map<string, Container>();
+    const symbolRest = new Map<string, SymbolCellRestState>();
+    const restForSlot = (slot: SymbolCellSlot, rigKey: string): Container => {
+      const cellKey = `${slot.column}:${slot.row}`;
+      let state = symbolRest.get(cellKey);
+      if (!state || state.slot !== slot) {
+        if (state) {
+          for (const h of state.handles.values()) {
+            if (!h.destroyed) h.destroy();
+          }
+        }
+        state = { slot, hiddenByRigs: new Set(), handles: new Map() };
+        symbolRest.set(cellKey, state);
+      }
+      let handle = state.handles.get(rigKey);
+      if (!handle || handle.destroyed) {
+        const current = state;
+        handle = new CellRestHandle((renderable) => {
+          if (renderable) current.hiddenByRigs.delete(rigKey);
+          else current.hiddenByRigs.add(rigKey);
+          if (!current.slot.sprite.destroyed) {
+            current.slot.sprite.renderable = current.hiddenByRigs.size === 0;
+          }
+        });
+        state.handles.set(rigKey, handle);
+      }
+      return handle;
+    };
+
     const motionScene: MotionScene = {
       layout: scene.document,
       pictures: textures,
@@ -282,6 +346,10 @@ export function createStageMotion(
           if (!rig.parts.every((part) => textures.has(part.pictureId))) {
             return undefined;
           }
+          boundSymbolParents.set(
+            `${position.column}:${position.row}`,
+            slot.rigParent,
+          );
           const m = look.symbol.matrix;
           const layers: readonly RigLayer[] = [
             {
@@ -300,7 +368,7 @@ export function createStageMotion(
           ];
           return {
             parent: slot.rigParent,
-            rest: slot.restFor(rig.target.id),
+            rest: restForSlot(slot, rig.target.id),
             layers,
           };
         }
@@ -434,6 +502,10 @@ export function createStageMotion(
       playIds: new Map(),
       symbolPlays: new Map(),
       symbolEaseIds: new Map(),
+      boundSymbolParents,
+      symbolRest,
+      liftedOrder: new WeakMap(),
+      liftedCleanup: new Map(),
       restGroups,
       boundRigs,
       suppressed,
@@ -441,6 +513,83 @@ export function createStageMotion(
   }
 
   let destroyed = false;
+
+  const clearSymbolRest = (entry: ScenePlayer) => {
+    for (const state of entry.symbolRest.values()) {
+      state.hiddenByRigs.clear();
+      if (!state.slot.sprite.destroyed) state.slot.sprite.renderable = true;
+      for (const h of state.handles.values()) {
+        if (!h.destroyed) h.destroy();
+      }
+      state.handles.clear();
+    }
+    entry.symbolRest.clear();
+    entry.boundSymbolParents.clear();
+  };
+
+  const setSymbolLifted = (
+    sceneId: string,
+    position: { readonly column: number; readonly row: number },
+    lifted: boolean,
+  ) => {
+    if (destroyed) return;
+    const entry = players.get(sceneId);
+    if (!entry) return;
+    const liftLayer = entry.built.liftedLayer;
+    const slot = entry.built.symbolSlot(position.column, position.row);
+    const key = `${position.column}:${position.row}`;
+    if (!lifted) {
+      const cleanup = entry.liftedCleanup.get(key);
+      if (cleanup) {
+        entry.liftedCleanup.delete(key);
+        cleanup();
+      }
+      if (
+        slot &&
+        liftLayer &&
+        !liftLayer.destroyed &&
+        !slot.cell.destroyed &&
+        slot.cell.parent === liftLayer
+      ) {
+        liftLayer.removeChild(slot.cell);
+        if (!slot.homeSlot.destroyed) {
+          slot.cell.position.set(0, 0);
+          slot.cell.alpha = 1;
+          slot.cell.visible = true;
+          slot.homeSlot.addChild(slot.cell);
+        }
+        changed();
+      }
+      return;
+    }
+    if (!slot || !liftLayer || liftLayer.destroyed || slot.cell.destroyed) {
+      return;
+    }
+    if (entry.liftedCleanup.has(key)) return;
+    const index = liftLayer.children.findIndex((child) => {
+      const other = entry.liftedOrder.get(child);
+      return (
+        other !== undefined &&
+        (position.column < other[0] ||
+          (position.column === other[0] && position.row < other[1]))
+      );
+    });
+    entry.liftedOrder.set(slot.cell, [position.column, position.row]);
+    liftLayer.addChildAt(
+      slot.cell,
+      index < 0 ? liftLayer.children.length : index,
+    );
+    const syncReelPose = () => {
+      if (slot.cell.destroyed || slot.reelContainer.destroyed) return;
+      slot.cell.position.set(slot.reelContainer.x, slot.reelContainer.y);
+      slot.cell.alpha = slot.reelContainer.alpha;
+      slot.cell.visible = slot.reelContainer.visible;
+    };
+    const unsub = slot.onReelPose(syncReelPose);
+    entry.liftedCleanup.set(key, unsub);
+    syncReelPose();
+    changed();
+  };
 
   const syncBoundBands = (entry: ScenePlayer) => {
     for (const binding of entry.boundRigs.values()) {
@@ -504,7 +653,7 @@ export function createStageMotion(
       rigs: [],
       clips: entry.motion.clips,
     });
-    entry.built.clearSymbolRest();
+    clearSymbolRest(entry);
     entry.boundRigs.clear();
     entry.suppressed.clear();
     for (const rest of entry.restGroups.splice(0)) {
@@ -538,6 +687,31 @@ export function createStageMotion(
     readonly row: number;
   }) => `${pos.column}:${pos.row}`;
 
+  // Workaround until @slotbench/motion eases lone stopped plays to rest when no idle clip runs.
+  const easeOutSymbol = (
+    entry: ScenePlayer,
+    meta: SymbolPlayMeta,
+    time: number,
+  ) => {
+    const key = cellEaseKey(meta.position);
+    const prevEase = entry.symbolEaseIds.get(key);
+    if (prevEase !== undefined) {
+      entry.symbolEaseIds.delete(key);
+      entry.player.stop(prevEase);
+    }
+    const easeId = entry.player.play(meta.clip, time, {
+      target: meta.subject,
+      position: meta.position,
+      blend: SYMBOL_EASE_OUT_MS,
+      strength: 0,
+    });
+    if (easeId !== undefined) {
+      entry.player.stop(easeId, time + SYMBOL_EASE_OUT_MS);
+      entry.symbolEaseIds.set(key, easeId);
+    }
+    entry.player.stop(meta.playerId, time);
+  };
+
   const hooks: StageMotionHooks = {
     play(sceneId, playId, options) {
       if (destroyed) return;
@@ -549,6 +723,19 @@ export function createStageMotion(
         if (easing !== undefined) {
           entry.symbolEaseIds.delete(key);
           entry.player.stop(easing, options.start);
+        }
+        const slot = entry.built.symbolSlot(
+          options.position.column,
+          options.position.row,
+        );
+        const prevParent = entry.boundSymbolParents.get(key);
+        if (
+          slot &&
+          prevParent &&
+          (prevParent !== slot.rigParent || prevParent.destroyed)
+        ) {
+          entry.player.update(entry.motion);
+          clearSymbolRest(entry);
         }
       }
       const playerId = entry.player.play(options.clip, options.start, {
@@ -580,26 +767,7 @@ export function createStageMotion(
       entry.playIds.delete(playId);
       entry.symbolPlays.delete(playId);
       if (symbolMeta && time !== undefined) {
-        const key = cellEaseKey(symbolMeta.position);
-        const prevEase = entry.symbolEaseIds.get(key);
-        if (prevEase !== undefined) {
-          entry.symbolEaseIds.delete(key);
-          entry.player.stop(prevEase);
-        }
-        // Start a strength-0 ease-out play before stopping the active clip so
-        // `@slotbench/motion/pixi`'s own 120 ms blend eases the interrupted pose
-        // smoothly back to rest while the symbol travels with its strip.
-        const easeId = entry.player.play(symbolMeta.clip, time, {
-          target: symbolMeta.subject,
-          position: symbolMeta.position,
-          blend: SYMBOL_EASE_OUT_MS,
-          strength: 0,
-        });
-        if (easeId !== undefined) {
-          entry.player.stop(easeId, time + SYMBOL_EASE_OUT_MS);
-          entry.symbolEaseIds.set(key, easeId);
-        }
-        entry.player.stop(playerId, time);
+        easeOutSymbol(entry, symbolMeta, time);
         return;
       }
       entry.player.stop(playerId, time);
@@ -670,6 +838,7 @@ export function createStageMotion(
           deps,
         );
     },
+    setSymbolLifted,
     beforeViewChange,
     afterViewChange,
     changeLook(sceneId, nextLook, applyLook) {
@@ -714,7 +883,7 @@ export function createStageMotion(
         }
         entry.motionScene.shownPictures = keptShown;
         entry.player.update(entry.motion);
-        entry.built.clearSymbolRest();
+        clearSymbolRest(entry);
         for (const elementId of replacing) {
           const old = entry.boundRigs.get(elementId);
           if (old) {
@@ -747,7 +916,7 @@ export function createStageMotion(
       }
       entry.motionScene.shownPictures = boundShown;
       entry.player.update(entry.motion);
-      entry.built.clearSymbolRest();
+      clearSymbolRest(entry);
       applyLook();
       entry.player.update(entry.motion);
       entry.motionScene.shownPictures = nextShown;
@@ -780,8 +949,10 @@ export function createStageMotion(
       if (destroyed) return;
       destroyed = true;
       for (const entry of players.values()) {
+        for (const cleanup of entry.liftedCleanup.values()) cleanup();
+        entry.liftedCleanup.clear();
         entry.player.destroy();
-        entry.built.clearSymbolRest();
+        clearSymbolRest(entry);
         entry.playIds.clear();
         entry.symbolPlays.clear();
         entry.symbolEaseIds.clear();

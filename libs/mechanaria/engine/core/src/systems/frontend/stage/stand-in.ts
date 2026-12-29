@@ -344,6 +344,7 @@ class RecordedPart implements StagePart {
         );
       },
       remove: () => {
+        if (!isAlive()) return;
         if (position) {
           this.#symbolHost()?.stopSymbolClips(
             this.#sceneId,

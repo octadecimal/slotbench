@@ -576,4 +576,114 @@ describe("symbol clips", () => {
     expect(events).toEqual([]);
     expect(settled).toBe(false);
   });
+
+  it("publishes a new grid before stopping active clips, and marks all reels moving in setMoving before stopping clips", async () => {
+    const { model, running, stage } = show(
+      [
+        ["cherry", "cherry", "cherry"],
+        ["cherry", "cherry", "cherry"],
+      ],
+      { cells: area },
+      { symbols: ["cherry", "lemon"], clips: symbolClips },
+    );
+
+    // 1. A listener on stage clipEnded triggered by a grid change sees the NEW symbol ("lemon").
+    const p0 = running.call("playClip", { clip: "win", positions: [[0, 0]] });
+    let followUp: Promise<Data> | undefined;
+    const stop1 = stage.running.listen((event, data) => {
+      if (event === "clipEnded" && data["reason"] === "stopped") {
+        stop1();
+        followUp = running.call("playClip", {
+          clip: "land",
+          positions: [[0, 0]],
+        });
+      }
+    });
+    const startedAfter: Data[] = [];
+    const stop2 = running.listen((event, data) => {
+      if (event === "clipStarted") startedAfter.push(data);
+    });
+    model.write("shown.grid", [
+      ["lemon", "cherry", "cherry"],
+      ["cherry", "cherry", "cherry"],
+    ]);
+    await p0;
+    expect(followUp).toBeDefined();
+    expect(startedAfter).toEqual([
+      expect.objectContaining({
+        clip: "land",
+        subject: { kind: "symbol", scene: "table", symbol: "lemon" },
+      }),
+    ]);
+    stop2();
+    running.snap();
+    stage.running.snap();
+
+    // 2. In setMoving([true, true]), all reels are already marked moving before reel 0's clipEnded fires.
+    model.write("shown.grid", [
+      ["cherry", "cherry", "cherry"],
+      ["cherry", "cherry", "cherry"],
+    ]);
+    const pReel0 = running.call("playClip", {
+      clip: "win",
+      positions: [[0, 0]],
+    });
+    const reel1Ended: Data[] = [];
+    const stop3 = stage.running.listen((event, data) => {
+      if (event === "clipEnded" && data["reason"] === "stopped") {
+        stop3();
+        void running.call("playClip", { clip: "land", positions: [[1, 0]] });
+      }
+    });
+    const stop4 = running.listen((event, data) => {
+      if (event === "clipEnded" && data["clip"] === "land") {
+        reel1Ended.push(data);
+      }
+    });
+    await running.call("setMoving", { reels: [true, true] });
+    await pReel0;
+    await settle();
+    stop4();
+    expect(reel1Ended).toEqual([
+      expect.objectContaining({
+        clip: "land",
+        position: { column: 1, row: 0 },
+        reason: "refused",
+      }),
+    ]);
+  });
+
+  it("ends every asked position as missing when the symbols module has no cells reference", async () => {
+    const { running } = show(
+      [
+        ["cherry", "cherry", "cherry"],
+        ["cherry", "cherry", "cherry"],
+      ],
+      {},
+      { symbols: ["cherry"], clips: symbolClips },
+    );
+    const ended: Data[] = [];
+    running.listen((event, data) => {
+      if (event === "clipEnded") ended.push(data);
+    });
+    await running.call("playClip", {
+      clip: "win",
+      positions: [
+        [0, 0],
+        [1, 1],
+      ],
+    });
+    expect(ended).toEqual([
+      expect.objectContaining({
+        clip: "win",
+        position: { column: 0, row: 0 },
+        reason: "missing",
+      }),
+      expect.objectContaining({
+        clip: "win",
+        position: { column: 1, row: 1 },
+        reason: "missing",
+      }),
+    ]);
+  });
 });

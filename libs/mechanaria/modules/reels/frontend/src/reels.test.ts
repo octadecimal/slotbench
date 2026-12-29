@@ -83,7 +83,9 @@ function play(
   const movingEvents: boolean[][] = [];
   running.listen((event, data) => {
     if (event === "movingChanged") {
-      movingEvents.push(data["reels"] as boolean[]);
+      const reels = data["reels"] as boolean[];
+      movingEvents.push(reels);
+      expect(running.read("movingReels")).toEqual(reels);
       return;
     }
     const { reel } = data;
@@ -637,5 +639,19 @@ describe("per-reel moving state", () => {
     expect(running.read("movingReels")).toEqual([false, false, false]);
     // Snap is silent: no second movingChanged event.
     expect(movingEvents).toEqual([[true, true, true]]);
+  });
+
+  it("allows stopAtOnce from the first movingChanged listener without failing", async () => {
+    const { running, settle } = play();
+    const stopListener = running.listen((event, data) => {
+      if (event === "movingChanged" && (data["reels"] as boolean[])[0]) {
+        stopListener();
+        void running.call("stopAtOnce");
+      }
+    });
+    await expect(running.call("spin")).resolves.toBeDefined();
+    await settle();
+    expect(running.read("movingReels")).toEqual([false, false, false]);
+    expect(running.read("isSpinning")).toBe(false);
   });
 });

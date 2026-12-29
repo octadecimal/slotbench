@@ -35,6 +35,10 @@ export interface SymbolClipHost {
     clip?: string,
     cut?: boolean,
   ): void;
+  cutSymbolEase?(
+    scene: string,
+    position: { readonly column: number; readonly row: number },
+  ): void;
   endSymbolClip(request: {
     readonly scene: string;
     readonly clip: string;
@@ -240,6 +244,9 @@ export function runStage(parts: StageParts): StageRun {
       stopSymbolClips(scene, position, clip, cut) {
         clips?.stopSymbolClips(scene, position, clip, cut);
       },
+      cutSymbolEase(scene, position) {
+        clips?.cutSymbolEase(scene, position);
+      },
       endSymbolClip(request) {
         if (clips) return clips.endSymbolClip(request);
         const result: SymbolClipResult = {
@@ -402,6 +409,9 @@ export function runStage(parts: StageParts): StageRun {
         remember() {
           const before = new Map(display.looks);
           return () => {
+            // Clear active clips silently before `setTo` rewinds model fields (like the grid)
+            // so module subscriptions do not stop plays aloud during a skip or jump.
+            clips?.snap();
             for (const scene of new Set([
               ...display.looks.keys(),
               ...before.keys(),

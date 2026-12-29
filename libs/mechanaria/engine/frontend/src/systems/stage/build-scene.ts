@@ -126,8 +126,8 @@ export function buildScene(
   const symbolLooks = () => look.symbols;
   const elements = new Map<string, DrawnElement>();
   const symbolSlots = new Map<string, SymbolCellSlot>();
-  const liftedOrder = new WeakMap<Container, readonly [number, number]>();
-  const liftedCells = new Set<string>();
+  const hasSymbolClips =
+    scene.motion?.clips.some((clip) => clip.subject.kind === "symbol") ?? false;
   let liftedLayer: Container | undefined;
   const slotKey = (column: number, row: number) => `${column}:${row}`;
   const updates = {
@@ -185,40 +185,18 @@ export function buildScene(
 
     const shadowLayer = new Container();
     const reelLayer = new Container();
-    const liftLayer = kind === "reels" ? new Container() : undefined;
+    const liftLayer =
+      kind === "reels" && hasSymbolClips ? new Container() : undefined;
     if (liftLayer) liftedLayer = liftLayer;
-    const liftCell = (
-      column: number,
-      row: number,
-      cell: Container,
-      lifted: boolean,
-    ) => {
-      if (!liftLayer || liftLayer.destroyed || cell.destroyed) return;
-      if (lifted) {
-        const index = liftLayer.children.findIndex((child) => {
-          const other = liftedOrder.get(child);
-          return (
-            other !== undefined &&
-            (column < other[0] || (column === other[0] && row < other[1]))
-          );
-        });
-        liftedOrder.set(cell, [column, row]);
-        liftLayer.addChildAt(
-          cell,
-          index < 0 ? liftLayer.children.length : index,
-        );
-      } else if (cell.parent === liftLayer) {
-        liftLayer.removeChild(cell);
-      }
-    };
-    const registerCell = (slot: SymbolCellSlot) => {
-      const key = slotKey(slot.column, slot.row);
-      symbolSlots.set(key, slot);
-      if (liftedCells.has(key)) slot.setLifted(true);
-      return () => {
-        if (symbolSlots.get(key) === slot) symbolSlots.delete(key);
-      };
-    };
+    const registerCell = hasSymbolClips
+      ? (slot: SymbolCellSlot) => {
+          const key = slotKey(slot.column, slot.row);
+          symbolSlots.set(key, slot);
+          return () => {
+            if (symbolSlots.get(key) === slot) symbolSlots.delete(key);
+          };
+        }
+      : undefined;
     const reels =
       kind === "reels"
         ? reelBoxes(first.grid).map((rest, column) => {
@@ -230,8 +208,7 @@ export function buildScene(
               sceneId,
               column,
               symbolHost,
-              registerCell,
-              liftCell,
+              ...(registerCell && { registerCell }),
             });
           })
         : [];
@@ -387,18 +364,6 @@ export function buildScene(
     },
     symbolLook(id: string): SymbolLook | undefined {
       return look.symbols.get(id);
-    },
-    setSymbolLifted(
-      position: { readonly column: number; readonly row: number },
-      lifted: boolean,
-    ) {
-      const key = slotKey(position.column, position.row);
-      if (lifted) liftedCells.add(key);
-      else liftedCells.delete(key);
-      symbolSlots.get(key)?.setLifted(lifted);
-    },
-    clearSymbolRest() {
-      for (const slot of symbolSlots.values()) slot.clearRest();
     },
     get liftedLayer(): Container | undefined {
       return liftedLayer;

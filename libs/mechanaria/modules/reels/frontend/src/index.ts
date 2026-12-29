@@ -173,18 +173,20 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
           spinLoop?.play();
           const started = !spin;
           // The first frame moves them. Until then they are at rest, as is seen.
-          spin ??= {
-            since: clock.now(),
-            isFull: false,
-            spins: [],
-            stops: [],
-            callOffFrames: clock.eachFrame(onFrame),
-          };
+          const mine =
+            spin ??
+            (spin = {
+              since: clock.now(),
+              isFull: false,
+              spins: [],
+              stops: [],
+              callOffFrames: clock.eachFrame(onFrame),
+            });
           if (started && parts.length > 0) {
             setAllMoving(true);
-            if (snaps !== before) return;
+            if (snaps !== before || spin !== mine) return;
           }
-          const { isFull, spins } = spin;
+          const { isFull, spins } = mine;
           if (isFull) return;
           return new Promise<void>((resolve) => void spins.push(resolve));
         },

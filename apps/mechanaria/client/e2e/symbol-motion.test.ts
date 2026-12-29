@@ -1,8 +1,15 @@
 import { expect } from "@playwright/test";
+import type { Data } from "mechanaria-engine-core/contract";
 import { compare } from "./pictures.ts";
 import { test } from "./server.ts";
 import { holdTime, startRound } from "./time.ts";
 import type {} from "./pages/symbol-motion.ts";
+
+declare global {
+  interface Window {
+    stageClipLog?: { readonly event: string; readonly data: Data }[];
+  }
+}
 
 test("a growing symbol draws outside its cell and outside the mask, stays behind overlay and frame, keeps its shadow inside the mask, and returns byte-identical to rest", async ({
   page,
@@ -152,17 +159,69 @@ test("Pocket Lines plays symbol landing and win clips and snaps cleanly during a
   await expect(
     page.getByRole("button", { name: "Raise the bet", exact: true }),
   ).toBeEnabled();
+  await page.addScriptTag({
+    type: "module",
+    content: 'import { game } from "/src/index.ts"; window.game = game;',
+  });
+  await page.waitForFunction(() => "game" in window);
+  await page.evaluate(() => {
+    const log: { readonly event: string; readonly data: Data }[] = [];
+    window.game.stage.listen((event, data) => {
+      if (event === "clipEnded" || event === "clipStopped") {
+        log.push({ event, data });
+      }
+    });
+    window.stageClipLog = log;
+  });
   await holdTime(page);
 
   await startRound(page);
-  // Advance to reel 0 landing while reel 4 is still spinning (~580 ms after start).
-  await page.clock.runFor(600);
-  const midLandingA = await page.locator("canvas").screenshot();
-  await page.clock.runFor(60);
-  const midLandingB = await page.locator("canvas").screenshot();
+
+  // Wait until reel 0 has stopped and is actively playing a symbol `land` clip.
+  let sawCol0Land = false;
+  for (let i = 0; i < 60; i += 1) {
+    await page.clock.runFor(32);
+    const playing = await page.evaluate(
+      () => window.game.stage.read("playing") as readonly Data[],
+    );
+    if (
+      playing.some((p) => {
+        const subject = p["subject"] as Record<string, unknown> | null;
+        const pos = p["position"] as Record<string, unknown> | null;
+        return (
+          p["clip"] === "land" &&
+          subject?.["kind"] === "symbol" &&
+          pos?.["column"] === 0
+        );
+      })
+    ) {
+      sawCol0Land = true;
+      break;
+    }
+  }
+  expect(sawCol0Land).toBe(true);
+
+  // Compare ONLY column 0 (already stopped, excluding spinning reels 1..4) across 64 ms of its landing bounce!
+  const col0Box = await page.evaluate(() => {
+    const corners = window.game.corners({
+      scene: "pocket-table",
+      element: "reel-cells",
+    });
+    if (!corners) throw new Error("Reels not shown.");
+    const [topLeft, , bottomRight] = corners;
+    return {
+      x: topLeft.x,
+      y: topLeft.y,
+      width: (bottomRight.x - topLeft.x) / 5,
+      height: bottomRight.y - topLeft.y,
+    };
+  });
+  const col0A = await page.screenshot({ clip: col0Box });
+  await page.clock.runFor(64);
+  const col0B = await page.screenshot({ clip: col0Box });
   expect(
     (
-      await compare(page, midLandingB, midLandingA, {
+      await compare(page, col0B, col0A, {
         x: 0,
         y: 0,
         width: 0,
@@ -171,12 +230,60 @@ test("Pocket Lines plays symbol landing and win clips and snaps cleanly during a
     ).different,
   ).toBeGreaterThan(20);
 
-  // Advance into win presentation, then skip (snap) cleanly to idle.
-  await page.clock.runFor(1_600);
+  // Advance until a symbol `win` clip is genuinely running!
+  let winPos: { column: number; row: number } | undefined;
+  for (let i = 0; i < 80; i += 1) {
+    await page.clock.runFor(48);
+    const playing = await page.evaluate(
+      () => window.game.stage.read("playing") as readonly Data[],
+    );
+    const found = playing.find((p) => {
+      const subject = p["subject"] as Record<string, unknown> | null;
+      return p["clip"] === "win" && subject?.["kind"] === "symbol";
+    });
+    if (found) {
+      winPos = found["position"] as { column: number; row: number };
+      break;
+    }
+  }
+  expect(winPos).toBeDefined();
+
+  // Advance to near the peak of the 900 ms win clip, capture that winning cell, then skip (snap)!
+  await page.clock.runFor(320);
+  const winCellBox = {
+    x: col0Box.x + winPos!.column * col0Box.width,
+    y: col0Box.y + winPos!.row * (col0Box.height / 3),
+    width: col0Box.width,
+    height: col0Box.height / 3,
+  };
+  const midWinCell = await page.screenshot({ clip: winCellBox });
+
+  // Clear stage event log right before skipping and assert skip is 100% silent on stage!
+  await page.evaluate(() => {
+    window.stageClipLog!.length = 0;
+  });
   await page.keyboard.press("Space");
   await expect(
     page.getByRole("button", { name: "Raise the bet", exact: true }),
   ).toBeEnabled();
+  const afterSkip = await page.evaluate(() => ({
+    events: window.stageClipLog ?? [],
+    playing: window.game.stage.read("playing") as readonly Data[],
+  }));
+  expect(afterSkip.events).toEqual([]);
+  expect(afterSkip.playing).toEqual([]);
+
+  const restWinCell = await page.screenshot({ clip: winCellBox });
+  expect(
+    (
+      await compare(page, midWinCell, restWinCell, {
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+      })
+    ).different,
+  ).toBeGreaterThan(20);
 
   // Play a second win round to full completion and confirm it reaches idle cleanly.
   await startRound(page);

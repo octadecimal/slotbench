@@ -56,44 +56,37 @@ export interface SymbolCellSlot {
   readonly row: number;
   readonly center: { readonly x: number; readonly y: number };
   readonly cell: Container;
+  readonly sprite: Sprite;
+  readonly homeSlot: Container;
   readonly rigParent: Container;
+  readonly reelContainer: Container;
   readonly shown: () => string | undefined;
-  readonly restFor: (key: string) => Container;
-  readonly clearRest: () => void;
-  readonly setLifted: (lifted: boolean) => void;
-  readonly syncReelTransform: () => void;
-}
-
-class CellRestHandle extends Container {
-  readonly #onRenderable: (value: boolean) => void;
-  #renderable = true;
-
-  constructor(onRenderable: (value: boolean) => void) {
-    super();
-    this.#onRenderable = onRenderable;
-  }
-
-  override get renderable(): boolean {
-    return this.#renderable;
-  }
-
-  override set renderable(value: boolean) {
-    this.#renderable = value;
-    this.#onRenderable(value);
-  }
+  readonly onReelPose: (listener: () => void) => () => void;
 }
 
 export interface DrawnReelOptions {
   readonly sceneId: string;
   readonly column: number;
   readonly symbolHost: () => SymbolClipHost | undefined;
-  readonly registerCell: (slot: SymbolCellSlot) => () => void;
-  readonly liftCell: (
-    column: number,
-    row: number,
-    cell: Container,
-    lifted: boolean,
-  ) => void;
+  readonly registerCell?: (slot: SymbolCellSlot) => () => void;
+}
+
+function fallbackSymbolResult(
+  scene: string,
+  clip: string,
+  symbol: string | null,
+  position: Json,
+  reason: "missing" | "refused",
+  problem: string,
+): SymbolClipResult {
+  return {
+    clip,
+    subject: { kind: "symbol", scene, symbol },
+    position,
+    play: 0,
+    reason,
+    problem,
+  };
 }
 
 /** An element or a reel that is drawn by a Pixi container. */
@@ -269,7 +262,8 @@ export class DrawnPart implements StagePart {
     let slot: Container | undefined;
     if (this.#shadowContainer) {
       this.#shadowContainer.addChild(shadowSprite);
-      if (position) {
+      // Only allocate per-cell lift/rig wrappers when the scene actually has symbol clips.
+      if (position && reelOptions?.registerCell) {
         homeSlot = new Container();
         cellContainer = new Container();
         rigParent = new Container();
@@ -286,89 +280,28 @@ export class DrawnPart implements StagePart {
     }
     let isRemoved = false;
     let shown: string | undefined;
-    let isLifted = false;
-    const hiddenByRigs = new Set<string>();
-    const restHandles = new Map<string, CellRestHandle>();
-    const syncSpriteRenderable = () => {
-      if (!symbolSprite.destroyed) {
-        symbolSprite.renderable = hiddenByRigs.size === 0;
-      }
-    };
-    const syncReelTransform = () => {
-      if (!isLifted || !cellContainer || cellContainer.destroyed) return;
-      cellContainer.position.set(this.container.x, this.container.y);
-      cellContainer.alpha = this.container.alpha;
-      cellContainer.visible = this.container.visible;
-    };
-    const setLifted = (lifted: boolean) => {
-      if (
-        !position ||
-        !reelOptions ||
-        !homeSlot ||
-        !cellContainer ||
-        isRemoved ||
-        lifted === isLifted
-      ) {
-        return;
-      }
-      isLifted = lifted;
-      if (lifted) {
-        reelOptions.liftCell(
-          position.column,
-          position.row,
-          cellContainer,
-          true,
-        );
-        this.#liftedSync.add(syncReelTransform);
-        syncReelTransform();
-      } else {
-        this.#liftedSync.delete(syncReelTransform);
-        reelOptions.liftCell(
-          position.column,
-          position.row,
-          cellContainer,
-          false,
-        );
-        if (!homeSlot.destroyed && !cellContainer.destroyed) {
-          cellContainer.position.set(0, 0);
-          cellContainer.alpha = 1;
-          cellContainer.visible = true;
-          homeSlot.addChild(cellContainer);
-        }
-      }
-      this.#changed();
-    };
     let unregisterCell: (() => void) | undefined;
-    if (position && reelOptions && cellContainer && rigParent) {
+    if (
+      position &&
+      reelOptions?.registerCell &&
+      homeSlot &&
+      cellContainer &&
+      rigParent
+    ) {
       unregisterCell = reelOptions.registerCell({
         column: position.column,
         row: position.row,
         center,
         cell: cellContainer,
+        sprite: symbolSprite,
+        homeSlot,
         rigParent,
+        reelContainer: this.container,
         shown: () => shown,
-        restFor: (key) => {
-          let handle = restHandles.get(key);
-          if (!handle || handle.destroyed) {
-            handle = new CellRestHandle((renderable) => {
-              if (renderable) hiddenByRigs.delete(key);
-              else hiddenByRigs.add(key);
-              syncSpriteRenderable();
-            });
-            restHandles.set(key, handle);
-          }
-          return handle;
+        onReelPose: (listener) => {
+          this.#liftedSync.add(listener);
+          return () => void this.#liftedSync.delete(listener);
         },
-        clearRest: () => {
-          hiddenByRigs.clear();
-          syncSpriteRenderable();
-          for (const handle of restHandles.values()) {
-            if (!handle.destroyed) handle.destroy();
-          }
-          restHandles.clear();
-        },
-        setLifted,
-        syncReelTransform,
       });
     }
     const place = (sprite: Sprite, look: SymbolImageLook) => {
@@ -405,12 +338,7 @@ export class DrawnPart implements StagePart {
           throw new Error(`The scene has no picture for symbol "${id}".`);
         }
         if (position && shown !== undefined && id !== shown) {
-          this.#symbolHost()?.stopSymbolClips(
-            this.#sceneId,
-            position,
-            undefined,
-            true,
-          );
+          this.#symbolHost()?.cutSymbolEase?.(this.#sceneId, position);
         }
         shown = id;
         refresh();
@@ -421,44 +349,37 @@ export class DrawnPart implements StagePart {
         const host = this.#symbolHost();
         if (!position) {
           const problem = "Only symbols in the shown grid can play clips.";
-          if (host) {
-            return Promise.resolve(
-              host.endSymbolClip({
-                scene: this.#sceneId,
-                clip,
-                symbol: shown ?? null,
-                position: null,
-                reason: "refused",
-                problem,
-              }),
-            );
-          }
-          return Promise.resolve({
-            clip,
-            subject: {
-              kind: "symbol",
-              scene: this.#sceneId,
-              symbol: shown ?? null,
-            },
-            position: null,
-            play: 0,
-            reason: "refused",
-            problem,
-          });
+          return Promise.resolve(
+            host
+              ? host.endSymbolClip({
+                  scene: this.#sceneId,
+                  clip,
+                  symbol: shown ?? null,
+                  position: null,
+                  reason: "refused",
+                  problem,
+                })
+              : fallbackSymbolResult(
+                  this.#sceneId,
+                  clip,
+                  shown ?? null,
+                  null,
+                  "refused",
+                  problem,
+                ),
+          );
         }
         if (!host) {
-          return Promise.resolve({
-            clip,
-            subject: {
-              kind: "symbol",
-              scene: this.#sceneId,
-              symbol: shown ?? null,
-            },
-            position,
-            play: 0,
-            reason: "missing",
-            problem: "Stage clip runner is not connected.",
-          });
+          return Promise.resolve(
+            fallbackSymbolResult(
+              this.#sceneId,
+              clip,
+              shown ?? null,
+              position,
+              "missing",
+              "Stage clip runner is not connected.",
+            ),
+          );
         }
         return host.playSymbolClip({
           scene: this.#sceneId,
@@ -493,15 +414,9 @@ export class DrawnPart implements StagePart {
             true,
           );
         }
-        setLifted(false);
         isRemoved = true;
         this.#symbolNodes.delete(refresh);
-        this.#liftedSync.delete(syncReelTransform);
         unregisterCell?.();
-        for (const handle of restHandles.values()) {
-          if (!handle.destroyed) handle.destroy();
-        }
-        restHandles.clear();
         if (slot) slot.destroy({ children: true });
         else if (homeSlot && cellContainer) {
           if (!cellContainer.destroyed)
@@ -619,18 +534,14 @@ export class DrawnElement extends DrawnPart implements StageElement {
   }): SymbolClipResult {
     const host = this.#symbolHost();
     if (host) return host.endSymbolClip({ scene: this.#sceneId, ...request });
-    return {
-      clip: request.clip,
-      subject: {
-        kind: "symbol",
-        scene: this.#sceneId,
-        symbol: request.symbol,
-      },
-      position: request.position,
-      play: 0,
-      reason: request.reason,
-      problem: request.problem,
-    };
+    return fallbackSymbolResult(
+      this.#sceneId,
+      request.clip,
+      request.symbol,
+      request.position,
+      request.reason,
+      request.problem,
+    );
   }
   override layoutChanged() {
     super.layoutChanged();

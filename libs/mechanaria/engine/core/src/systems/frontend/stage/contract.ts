@@ -125,21 +125,68 @@ export interface DrawingNode {
   remove(): void;
 }
 
-export interface SymbolClipPayload {
+export type SymbolClipPayload = {
   readonly clip: string;
   readonly subject: Json;
   readonly position: Json;
   readonly play: number;
-}
+};
 
-export interface SymbolClipMarkerPayload extends SymbolClipPayload {
+export type SymbolClipMarkerPayload = SymbolClipPayload & {
   readonly marker: string;
   readonly at: number;
-}
+};
 
-export interface SymbolClipResult extends SymbolClipPayload {
+export type SymbolClipResult = SymbolClipPayload & {
   readonly reason: "finished" | "stopped" | "sceneOff" | "missing" | "refused";
   readonly problem?: string;
+};
+
+/** Parses a reel position given as `[column, row]` or `{ column, row }`. */
+export function parseReelPosition(
+  value: Json | undefined,
+  options?: { readonly allowNegative?: boolean },
+):
+  | {
+      readonly ok: true;
+      readonly position?: { readonly column: number; readonly row: number };
+    }
+  | { readonly ok: false; readonly problem: string } {
+  if (value === undefined || value === null) return { ok: true };
+  let column: unknown;
+  let row: unknown;
+  if (Array.isArray(value)) {
+    const items: readonly unknown[] = value;
+    if (items.length !== 2) {
+      return {
+        ok: false,
+        problem: "The reel position must be { column, row } or [column, row].",
+      };
+    }
+    column = items[0];
+    row = items[1];
+  } else if (typeof value === "object") {
+    ({ column, row } = value as Record<string, unknown>);
+  } else {
+    return {
+      ok: false,
+      problem: "The reel position must be { column, row } or [column, row].",
+    };
+  }
+  if (
+    typeof column !== "number" ||
+    typeof row !== "number" ||
+    !Number.isInteger(column) ||
+    !Number.isInteger(row) ||
+    (!options?.allowNegative && (column < 0 || row < 0))
+  ) {
+    return {
+      ok: false,
+      problem:
+        "The reel position must have non-negative integer column and row.",
+    };
+  }
+  return { ok: true, position: { column, row } };
 }
 
 export interface SymbolClipOptions {

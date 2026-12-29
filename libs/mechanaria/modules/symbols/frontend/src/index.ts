@@ -5,6 +5,7 @@ import {
   type Json,
 } from "mechanaria-engine-core/contract";
 import {
+  parseReelPosition,
   stage,
   type StageElement,
   type SymbolNode,
@@ -17,32 +18,6 @@ interface GridCellHandle {
   readonly currentSymbol: () => string | null;
 }
 
-function parseCellPosition(
-  value: Json,
-): { readonly column: number; readonly row: number } | undefined {
-  let column: unknown;
-  let row: unknown;
-  if (Array.isArray(value)) {
-    const items: readonly unknown[] = value;
-    if (items.length !== 2) return undefined;
-    column = items[0];
-    row = items[1];
-  } else if (value !== null && typeof value === "object") {
-    ({ column, row } = value as Record<string, unknown>);
-  } else {
-    return undefined;
-  }
-  if (
-    typeof column !== "number" ||
-    typeof row !== "number" ||
-    !Number.isInteger(column) ||
-    !Number.isInteger(row)
-  ) {
-    return undefined;
-  }
-  return { column, row };
-}
-
 export const symbols = defineModule(descriptor, (context, descriptor) => {
   const field = context.settings["grid"] as string;
   const cells = context.system(stage).element(context.references["cells"]);
@@ -52,13 +27,18 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
 
   // The first spin moves the symbols at rest away, so they stay until a grid is known.
   let isResting = false;
+  let lastGrid: Json | undefined;
+  let lastResting: boolean | undefined;
   const draw = (silent = false) => {
     const grid = context.model.read(field);
     isResting =
       Array.isArray(grid) &&
       grid.length === 0 &&
       (isResting || context.model.read("lifecycle") === "idle");
-    board?.show(grid, isResting, silent);
+    if (!silent && grid === lastGrid && isResting === lastResting) return;
+    lastGrid = grid;
+    lastResting = isResting;
+    board?.show(grid, isResting, silent, moving);
   };
   draw();
   context.model.subscribe([field, "lifecycle"], () => draw());
@@ -66,9 +46,39 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
     triggers: {
       playClip(data: Data) {
         const clipName = data["clip"] as string;
-        if (!cells || !board) return { clip: clipName };
         const mySnap = snapEpoch;
         const rawPositions = data["positions"];
+        if (!cells || !board) {
+          if (!Array.isArray(rawPositions)) {
+            if (snapEpoch === mySnap) {
+              announce("clipEnded", {
+                clip: clipName,
+                subject: { kind: "symbol", scene: null, symbol: null },
+                position: rawPositions ?? null,
+                play: 0,
+                reason: "refused",
+                problem: "positions must be a list of reel positions.",
+              });
+            }
+            return { clip: clipName };
+          }
+          for (const raw of rawPositions as readonly Json[]) {
+            if (snapEpoch !== mySnap) break;
+            const parsed = parseReelPosition(raw, { allowNegative: true });
+            const pos = parsed.ok ? parsed.position : undefined;
+            announce("clipEnded", {
+              clip: clipName,
+              subject: { kind: "symbol", scene: null, symbol: null },
+              position: pos ?? raw,
+              play: 0,
+              reason: pos ? "missing" : "refused",
+              problem: pos
+                ? "The symbols module has no cells reference."
+                : "Position must be [column, row] or { column, row }.",
+            });
+          }
+          return { clip: clipName };
+        }
         if (!Array.isArray(rawPositions)) {
           const result = cells.endSymbolClip({
             clip: clipName,
@@ -85,7 +95,8 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
         const pending: Promise<void>[] = [];
         for (const raw of rawPositions as readonly Json[]) {
           if (snapEpoch !== mySnap) break;
-          const pos = parseCellPosition(raw);
+          const parsed = parseReelPosition(raw, { allowNegative: true });
+          const pos = parsed.ok ? parsed.position : undefined;
           if (!pos) {
             const result = cells.endSymbolClip({
               clip: clipName,
@@ -171,10 +182,13 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
         const raw = data["reels"];
         if (!Array.isArray(raw) || !board) return {};
         const flags = raw as readonly Json[];
+        // Publish moving state for every reel before stopping clips, so listeners on
+        // clipEnded already see the full moving state.
         for (let column = 0; column < moving.length; column += 1) {
-          const isMoving = flags[column] === true;
-          moving[column] = isMoving;
-          if (isMoving) board.stopReelClips(column);
+          moving[column] = flags[column] === true;
+        }
+        for (let column = 0; column < moving.length; column += 1) {
+          if (moving[column]) board.stopReelClips(column);
         }
         return {};
       },
@@ -348,8 +362,10 @@ function symbolsOn(area: StageElement) {
     };
   });
 
-  const stopReelClips = (column: number) => {
-    for (const cell of gridCells[column] ?? []) cell.node.stopClips();
+  const stopReelClips = (column: number, cut = false) => {
+    for (const cell of gridCells[column] ?? []) {
+      cell.node.stopClips(undefined, cut ? { cut: true } : undefined);
+    }
   };
   let previousShown: readonly Reel[] | undefined;
   const gridChanged = (next: readonly Reel[]) => {
@@ -371,16 +387,23 @@ function symbolsOn(area: StageElement) {
       return gridCells[column]?.[row];
     },
     stopReelClips,
-    show(grid: Json, isResting: boolean, silent = false) {
+    show(
+      grid: Json,
+      isResting: boolean,
+      silent = false,
+      moving: readonly boolean[] = [],
+    ) {
       const { reels, problem } = readGrid(grid, strips.length, rows);
       const shown = isResting ? rest : reels;
-      if (!silent && gridChanged(shown)) {
+      const changed = !silent && gridChanged(shown);
+      previousShown = shown.map((col) => [...col]);
+      // Publish the new grid before stopping clips, so listeners on clipEnded see the new symbols.
+      for (const [column, show] of strips.entries()) show(shown[column] ?? []);
+      if (changed) {
         for (let column = 0; column < gridCells.length; column += 1) {
-          stopReelClips(column);
+          if (!moving[column]) stopReelClips(column, true);
         }
       }
-      previousShown = shown.map((col) => [...col]);
-      for (const [column, show] of strips.entries()) show(shown[column] ?? []);
       if (problem) throw new Error(`The symbols cannot be shown. ${problem}`);
     },
   };
