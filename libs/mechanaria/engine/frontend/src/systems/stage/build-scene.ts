@@ -133,6 +133,14 @@ export function buildScene(
   const symbolLooks = () => look.symbols;
   const elements = new Map<string, DrawnElement>();
   const symbolSlots = new Map<string, SymbolCellSlot>();
+  const symbolSlotListeners = new Set<
+    (
+      next: SymbolCellSlot | undefined,
+      previous: SymbolCellSlot | undefined,
+      column: number,
+      row: number,
+    ) => void
+  >();
   const hasSymbolClips =
     scene.motion?.clips.some((clip) => clip.subject.kind === "symbol") ?? false;
   let liftedLayer: Container | undefined;
@@ -198,9 +206,26 @@ export function buildScene(
     const registerCell = hasSymbolClips
       ? (slot: SymbolCellSlot) => {
           const key = slotKey(slot.column, slot.row);
+          const previous = symbolSlots.get(key);
           symbolSlots.set(key, slot);
+          if (previous !== slot) {
+            for (const listener of symbolSlotListeners) {
+              listener(slot, previous, slot.column, slot.row);
+            }
+          }
           return () => {
-            if (symbolSlots.get(key) === slot) symbolSlots.delete(key);
+            if (symbolSlots.get(key) === slot) {
+              symbolSlots.delete(key);
+              for (const listener of symbolSlotListeners) {
+                listener(undefined, slot, slot.column, slot.row);
+              }
+              symbolHost()?.stopSymbolClips(
+                sceneId,
+                { column: slot.column, row: slot.row },
+                undefined,
+                true,
+              );
+            }
           };
         }
       : undefined;
@@ -388,6 +413,19 @@ export function buildScene(
     },
     symbolSlot(column: number, row: number): SymbolCellSlot | undefined {
       return symbolSlots.get(slotKey(column, row));
+    },
+    onSymbolSlotChange(
+      listener: (
+        next: SymbolCellSlot | undefined,
+        previous: SymbolCellSlot | undefined,
+        column: number,
+        row: number,
+      ) => void,
+    ): () => void {
+      symbolSlotListeners.add(listener);
+      return () => {
+        symbolSlotListeners.delete(listener);
+      };
     },
     symbolLook(id: string): SymbolLook | undefined {
       return look.symbols.get(id);

@@ -213,6 +213,7 @@ class RecordedPart implements StagePart {
   rest: Box;
   scene: Box;
   readonly attached = new Map<object, Attached>();
+  readonly #registeredSymbols = new Map<string, object>();
   visibleAtRest: boolean;
   #visibility: "trigger" | "module" | undefined;
   readonly #listeners = new Set<() => void>();
@@ -346,6 +347,9 @@ class RecordedPart implements StagePart {
       row >= 0
         ? { column: this.#column, row }
         : undefined;
+    const slotKey = position ? `${position.column}:${position.row}` : undefined;
+    const slotToken = slotKey ? {} : undefined;
+    if (slotKey && slotToken) this.#registeredSymbols.set(slotKey, slotToken);
     return {
       show: (symbol) => {
         if (symbol !== undefined && !this.#symbols.has(symbol)) {
@@ -423,7 +427,12 @@ class RecordedPart implements StagePart {
       },
       remove: () => {
         if (!isAlive()) return;
-        if (position) {
+        if (
+          position &&
+          slotKey &&
+          this.#registeredSymbols.get(slotKey) === slotToken
+        ) {
+          this.#registeredSymbols.delete(slotKey);
           this.#symbolHost()?.stopSymbolClips(
             this.#sceneId,
             position,

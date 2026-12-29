@@ -5,6 +5,7 @@ import type {
 import { clipPictureIds, rigPictureIds } from "@slotbench/animatica-document";
 import {
   clipEnd,
+  clipSubject,
   resolvePlace,
   scenePictures,
   targetKey,
@@ -79,13 +80,16 @@ export function clipCertainlyStill(
   placeOverride?: Place,
 ): boolean {
   if (clip.kind === "movement" && "target" in clip) {
-    if (clip.target.kind === "element") {
-      return !drawnElementIds.has(clip.target.id);
+    const subject = clipSubject(clip);
+    if (subject.kind === "element") {
+      return !drawnElementIds.has(subject.id);
     }
-    if (placeOverride?.kind === "reel" || placeOverride?.kind === "game") {
-      return false;
+    if (subject.kind === "symbol") {
+      if (placeOverride?.kind === "reel" || placeOverride?.kind === "game") {
+        return false;
+      }
+      return !drawnCells.some((cell) => cell.symbol === subject.id);
     }
-    return !drawnCells.some((cell) => cell.symbol === clip.target.id);
   }
   if ((clip.kind === "frames" || clip.kind === "effect") && "place" in clip) {
     const place = placeOverride ?? clip.place;
@@ -778,8 +782,9 @@ function collectClipProblems(
   }
 
   for (const clip of motion.clips) {
-    if (clip.kind === "movement") {
-      const key = targetKey(clip.target);
+    const subject = clipSubject(clip);
+    if (subject.kind !== "scene") {
+      const key = targetKey(subject);
       for (const prob of rigProblemsByTarget.get(key) ?? []) {
         push(clip.id, prob);
       }
@@ -970,7 +975,8 @@ export function analyzeScene(
         stillInLayout,
         stillReason,
       };
-      const key = clip.kind === "movement" ? targetKey(clip.target) : "scene";
+      const subject = clipSubject(clip);
+      const key = subject.kind === "scene" ? "scene" : targetKey(subject);
       const list = clipsByTarget.get(key);
       if (list) list.push(status);
       else clipsByTarget.set(key, [status]);
