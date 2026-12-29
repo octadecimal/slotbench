@@ -13,6 +13,7 @@ import { createServer as vite } from "vite";
 import { copyGame, session } from "./game-folder.ts";
 import { compare } from "./pictures.ts";
 import { createServer } from "./server.ts";
+import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
 import { drawLess, holdTime, startRound } from "./time.ts";
 
 const configFile = fileURLToPath(
@@ -215,6 +216,7 @@ test.describe("wins in three sizes", () => {
     const dev = await client(folder);
     try {
       await server.start({ game: folder, rounds: "small,medium,big,multi2" });
+      await listenToSpeakers(page);
       await page.setViewportSize({ width: 1200, height: 675 });
       await page.clock.install();
       const ready = session(page);
@@ -250,16 +252,28 @@ test.describe("wins in three sizes", () => {
         return count;
       };
 
+      const lineWinCount = async () =>
+        (await soundsInOrder(page)).filter((id) => id === "line-win").length;
       const restBg = await samplePixel(40, 120);
       await holdTime(page);
-      for (const [roundName, expectedMs, expectedSheet] of [
-        ["small", 1300, 0],
-        ["medium", 2200, 0.22],
-        ["big", 2700, 0.46],
-        ["multi2", 2800, 0.22],
+      for (const [roundName, expectedMs, expectedSheet, steps] of [
+        ["small", 1300, 0, 2],
+        ["medium", 2200, 0.22, 2],
+        ["big", 2700, 0.46, 2],
+        ["multi2", 2800, 0.22, 3],
       ] as const) {
+        const beforeWins = await lineWinCount();
         await startVerifiedSpin(page, server);
-        await page.clock.runFor(spinEndMs);
+        await page.clock.runFor(1040);
+        // Step 16 ms until reels rest and the first line-win box starts.
+        for (let i = 0; i < 20 && (await lineWinCount()) === beforeWins; i++) {
+          await page.clock.runFor(16);
+        }
+        expect(
+          await lineWinCount(),
+          `${roundName} line-win started`,
+        ).toBeGreaterThan(beforeWins);
+        const winStart = await page.evaluate(() => Date.now());
         await expect(up).toBeDisabled();
 
         // Step 16 ms frames after reels rest: measure only the background sheet (no symbols)
@@ -290,11 +304,24 @@ test.describe("wins in three sizes", () => {
           `${roundName} gold boxes`,
         ).toBeGreaterThan(100);
 
-        // Within 1-2 frames of expectedMs: still presenting before, idle after.
-        await page.clock.runFor(expectedMs - 368 - 16);
+        // Within one 16 ms frame per step (each line + count) of expectedMs from reels rest.
+        const elapsedSoFar = (await page.evaluate(() => Date.now())) - winStart;
+        await page.clock.runFor(expectedMs - elapsedSoFar - 16);
         await expect(up).toBeDisabled();
-        await page.clock.runFor(64);
-        await expect(up).toBeEnabled();
+        let finishedAt = -1;
+        for (let i = 0; i < steps + 4; i++) {
+          await page.clock.runFor(16);
+          if (await up.isEnabled()) {
+            finishedAt = (await page.evaluate(() => Date.now())) - winStart;
+            break;
+          }
+        }
+        expect(finishedAt, `${roundName} finished`).toBeGreaterThanOrEqual(
+          expectedMs,
+        );
+        expect(finishedAt, `${roundName} frame budget`).toBeLessThanOrEqual(
+          expectedMs + steps * 16,
+        );
       }
       const closed = assertAllSettled(server, 4);
       expect(BigInt(closed[0]!.bet)).toBeGreaterThan(100n);
