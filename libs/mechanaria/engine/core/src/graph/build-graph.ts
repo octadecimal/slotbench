@@ -281,8 +281,10 @@ function runGraph(
   };
 
   const { scope, everything } = runInside(top);
-  const start = (phases: Phases) =>
-    runner.startSteps(stepsOfAnswers(phases, model));
+  const start = (phases: Phases) => {
+    stageRun?.resumeWalk?.();
+    return runner.startSteps(stepsOfAnswers(phases, model));
+  };
   for (const [running, answered] of eventsOutsideTheRound(owned)) {
     const stop = running.listen((event, data) => {
       const answering = answered.get(event);

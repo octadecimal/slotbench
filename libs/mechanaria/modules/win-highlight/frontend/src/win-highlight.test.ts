@@ -1056,31 +1056,30 @@ describe("gilded and corners boxes", () => {
     }
   });
 
-  it("continues light, sheen, and pulse after a jump to hold, while snap freezes to a still state", async () => {
-    const { clock, running, shapes } = open({
-      kind: "corners",
+  it("keeps snap still while paused, then continues light, sheen, and pulse once walking resumes", async () => {
+    const { clock, model, running, stage, shapes } = open({
+      kind: "gilded",
       strength: 1,
       time: 600,
       withEngineFields: true,
     });
-    running.replay?.apply("mark", { positions: [[0, 0]] });
-    running.replay?.apply("hold", {});
-    const atJump = shapes();
-    clock.advance(400);
-    const at400 = shapes();
-    clock.advance(400);
-    const at800 = shapes();
-    // Sheen moves across 400..800 ms (not frozen).
-    expect(at400).not.toEqual(atJump);
-    expect(at800).not.toEqual(at400);
-
-    // Jumping and then snapping in hold keeps light, sheen, and pulse moving; clear + snap stops.
+    model.write("settled.winMultiple", { numerator: "2", denominator: "1" });
     running.replay?.apply("mark", { positions: [[0, 0]] });
     running.replay?.apply("hold", {});
     running.snap();
     const snapped = shapes();
-    clock.advance(750);
-    expect(shapes()).not.toEqual(snapped);
+    clock.advance(400);
+    // While paused after snap (before walking resumes), the picture stays still.
+    expect(shapes()).toEqual(snapped);
+
+    // Resuming the walk starts the hold animation.
+    stage.resumeWalk?.();
+    clock.advance(250);
+    const at250 = shapes();
+    clock.advance(350);
+    const at600 = shapes();
+    expect(at250).not.toEqual(snapped);
+    expect(at600).not.toEqual(at250);
     await running.call("clear");
   });
 

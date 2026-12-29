@@ -403,6 +403,8 @@ export function matchingSymbolClips(
 /** The stage as a module sees it. */
 export interface Stage {
   readonly reducedMotion: boolean;
+  /** Fires when the engine begins or resumes walking steps after a snap/jump. */
+  readonly onWalk?: (listener: () => void) => () => void;
   /**
    * The element that a reference points to, on stage or not. Undefined when the
    * reference is not set, and the module skips that part.

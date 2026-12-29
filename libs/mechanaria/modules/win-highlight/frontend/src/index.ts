@@ -84,6 +84,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   let marking: Active | undefined;
   let sheetTimer: (() => void) | undefined;
   let holdTimer: (() => void) | undefined;
+  let wakeHold: (() => void) | undefined;
   let leaving: (() => void) | undefined;
   let kept: KeptCell[] = [];
   let held = false;
@@ -382,6 +383,8 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const stopHoldTimer = () => {
     holdTimer?.();
     holdTimer = undefined;
+    wakeHold?.();
+    wakeHold = undefined;
   };
 
   const stopLeaving = () => {
@@ -700,7 +703,21 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         sheetOpening = undefined;
         if (replayed) {
           replayed = false;
-          showHeld(true, true);
+          showHeld(true, false);
+          if (
+            kept.length > 0 &&
+            effectiveKind() !== "plain" &&
+            strength() > 0 &&
+            stageSystem.onWalk
+          ) {
+            wakeHold = stageSystem.onWalk(() => {
+              wakeHold?.();
+              wakeHold = undefined;
+              if (!marking && !leaving && kept.length > 0) {
+                showHeld(true, true);
+              }
+            });
+          }
           return;
         }
         clearNow();
@@ -745,13 +762,13 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           sheetStart = undefined;
           winStart ??= timer.now();
           addKept(data["positions"] as readonly Position[], -Infinity);
-          showHeld(true, true);
+          showHeld(true, false);
         } else if (trigger === "hold") {
           held = true;
           sheetTarget = targetSheetForRound();
           sheetStart = undefined;
           winStart ??= timer.now();
-          showHeld(true, true);
+          showHeld(true, false);
         }
       },
     },
