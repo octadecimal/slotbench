@@ -1,5 +1,6 @@
 import { mustPass, type Json } from "../contract/index.ts";
 import type { Lifecycle } from "../engine/index.ts";
+import { winMultiple } from "../engine/index.ts";
 import { stepsOfAnswers, type Graph } from "../graph/index.ts";
 import type { Run } from "../orchestration/index.ts";
 import type { Clock } from "../systems/clock/index.ts";
@@ -87,6 +88,13 @@ export function createEngine({
   const write = (field: string, value: Json) => {
     try {
       model.write(field, value);
+    } catch (failure) {
+      report(failure);
+    }
+  };
+  const writeMany = (entries: Readonly<Record<string, Json>>) => {
+    try {
+      model.writeMany(entries);
     } catch (failure) {
       report(failure);
     }
@@ -241,10 +249,13 @@ export function createEngine({
     cursor = 0;
     write("round.events", []);
     write("round.cursor", 0);
-    for (const kind of ["settled", "shown"]) {
-      write(`${kind}.win`, "0");
-      write(`${kind}.balance`, balance);
-    }
+    writeMany({
+      "settled.win": "0",
+      "settled.winMultiple": winMultiple("0", "1"),
+      "settled.balance": balance,
+      "shown.win": "0",
+      "shown.balance": balance,
+    });
     beIdle();
   };
 
@@ -273,9 +284,12 @@ export function createEngine({
       before: graph.fieldsSetByRound.map((field) => [field, read(field)]),
       restoreDisplay: graph.rememberDisplay(),
     };
-    write("settled.bet", bet);
-    write("settled.win", win);
-    write("settled.balance", balance);
+    writeMany({
+      "settled.bet": bet,
+      "settled.win": win,
+      "settled.winMultiple": winMultiple(win, bet),
+      "settled.balance": balance,
+    });
     write("round.events", events);
     write("shown.bet", bet);
     pass(0);

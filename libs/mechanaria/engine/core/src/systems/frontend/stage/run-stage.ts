@@ -75,6 +75,7 @@ export interface StageParts {
     lifted: boolean,
   ): void;
   report?(failure: Error): void;
+  readonly reducedMotion?: () => boolean;
 }
 
 export interface StageRun extends RunningSystem<Stage> {
@@ -86,6 +87,11 @@ export interface StageRun extends RunningSystem<Stage> {
   readonly followScenes: (
     listener: (onStage: readonly string[]) => void,
   ) => () => void;
+  /**
+   * Latches the live `reducedMotion` reading for the duration of a round, or releases
+   * it back to live reading once no round is running.
+   */
+  readonly holdReducedMotion: (hold: boolean) => void;
   /** Stops all motions, clips and idle loops without restarting idles. */
   readonly dispose?: () => void;
 }
@@ -116,6 +122,9 @@ export function runStage(parts: StageParts): StageRun {
   };
   let clips: StageClipRunner | undefined;
   let fallbackPlay = 0;
+  let heldReducedMotion: boolean | undefined;
+  const reducedMotion = () =>
+    heldReducedMotion ?? parts.reducedMotion?.() ?? false;
 
   /** The element of a trigger, and what its event carries. */
   const change = (kind: keyof typeof changed, { element }: Data) => {
@@ -217,6 +226,7 @@ export function runStage(parts: StageParts): StageRun {
       find,
       announce,
       report: parts.report ? (failure) => parts.report?.(failure) : undefined,
+      reducedMotion,
       ...(parts.setSymbolLifted && {
         setSymbolLifted: (scene, pos, lifted) =>
           parts.setSymbolLifted?.(scene, pos, lifted),
@@ -396,7 +406,15 @@ export function runStage(parts: StageParts): StageRun {
 
   return {
     contract: stage,
-    system: { element: find },
+    system: {
+      element: find,
+      get reducedMotion() {
+        return reducedMotion();
+      },
+    },
+    holdReducedMotion(hold) {
+      heldReducedMotion = hold ? (parts.reducedMotion?.() ?? false) : undefined;
+    },
     followScenes(listener) {
       listener(display.onStage);
       following.add(listener);

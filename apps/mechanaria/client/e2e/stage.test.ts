@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { mergedOpenings } from "mechanaria-win-highlight-frontend";
 import type {} from "./pages/stage.ts";
 import { colorsAt, compare } from "./pictures.ts";
 
@@ -462,6 +463,105 @@ test("a node that was removed is gone, and refuses to be written to", async ({
     "none",
   ]);
   expect(await colorsAt(page, [spin])).toEqual([orange]);
+});
+
+test("openings with holes and neighboring openings render exact brightness in WebGL", async ({
+  page,
+}) => {
+  // Build a 7x3 grid of 100x100 cells starting at (100, 100) in stage coordinates.
+  const cols = 7;
+  const rows = 3;
+  const grid = Array.from({ length: cols }, (_, c) =>
+    Array.from({ length: rows }, (_, r) => ({
+      x: 100 + c * 100,
+      y: 100 + r * 100,
+      width: 100,
+      height: 100,
+    })),
+  );
+  const ring = (colStart: number): [number, number][] => [
+    [colStart, 0],
+    [colStart + 1, 0],
+    [colStart + 2, 0],
+    [colStart, 1],
+    [colStart + 2, 1],
+    [colStart, 2],
+    [colStart + 1, 2],
+    [colStart + 2, 2],
+  ];
+  const cases: { name: string; winners: [number, number][] }[] = [
+    { name: "ring alone", winners: ring(0) },
+    { name: "ring + [4,1]", winners: [...ring(0), [4, 1]] },
+    { name: "two rings side by side", winners: [...ring(0), ...ring(4)] },
+  ];
+  const opacities = [0.15, 0.3, 0.46];
+  const points: [number, number][] = [];
+  for (let c = 0; c < cols; c++) {
+    for (let r = 0; r < rows; r++) {
+      points.push([150 + c * 100, 150 + r * 100]);
+    }
+  }
+
+  for (const { name, winners } of cases) {
+    const winnerSet = new Set(winners.map(([c, r]) => `${c},${r}`));
+    const openings = mergedOpenings(grid, winners, 10);
+    for (const opacity of opacities) {
+      await page.evaluate(
+        ([openings, opacity]) => {
+          const el = window.stage.system.element({
+            scene: "first",
+            element: "reel-frame",
+          });
+          const ox = el.scene.x;
+          const oy = el.scene.y;
+          const shifted = openings.map((o) =>
+            o.shape === "rectangle"
+              ? { ...o, x: o.x + ox, y: o.y + oy }
+              : {
+                  ...o,
+                  points: o.points.map((p) => ({ x: p.x + ox, y: p.y + oy })),
+                },
+          );
+          const drawing = el.attachDrawing();
+          drawing.draw([
+            {
+              shape: "rectangle",
+              x: ox,
+              y: oy,
+              width: 1600,
+              height: 900,
+              fill: "#c8c8c8",
+              opacity: 1,
+            },
+            {
+              shape: "rectangle",
+              x: ox,
+              y: oy,
+              width: 1600,
+              height: 900,
+              fill: "#000000",
+              opacity,
+              openings: shifted,
+            },
+          ]);
+        },
+        [openings, opacity] as const,
+      );
+      const colors = await colorsAt(page, points);
+      const expectedDark = Math.round(200 * (1 - opacity));
+      let idx = 0;
+      for (let c = 0; c < cols; c++) {
+        for (let r = 0; r < rows; r++) {
+          const [red] = colors[idx++]!;
+          const expected = winnerSet.has(`${c},${r}`) ? 200 : expectedDark;
+          expect(
+            Math.abs(red! - expected),
+            `${name} @ opacity ${opacity} cell [${c},${r}] got ${red} expected ${expected}`,
+          ).toBeLessThanOrEqual(3);
+        }
+      }
+    }
+  }
 });
 
 test("a change in a clock frame is drawn in that same frame before paint", async ({

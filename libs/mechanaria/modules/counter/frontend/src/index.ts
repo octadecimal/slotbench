@@ -1,14 +1,24 @@
 import { createRunning, defineModule } from "mechanaria-engine-core/contract";
+import { atLeastMultiple } from "mechanaria-engine-core/engine";
 import { formatMoney } from "mechanaria-engine-core/money";
 import { clock } from "mechanaria-engine-core/systems/clock";
 import { audio } from "mechanaria-engine-core/systems/frontend/audio";
-import { stage } from "mechanaria-engine-core/systems/frontend/stage";
+import {
+  stage,
+  type Box,
+  type StagePart,
+  type TextRoom,
+} from "mechanaria-engine-core/systems/frontend/stage";
 import descriptor from "./descriptor.json" with { type: "json" };
 
 // As the value of a label looks, because the two stand side by side.
 const look = { size: 34, color: "#ffffff" };
 /** What a long amount leaves free at each side of its element. */
 const margin = 12;
+const riseShare = 0.75;
+const growMs = 200;
+const beatAmplitude = 0.04;
+const beatPeriodMs = 280;
 
 interface Count {
   /** Stops it where it is, and never says that it finished. */
@@ -16,13 +26,23 @@ interface Count {
   readonly end: () => void;
 }
 
+const easeOut = (u: number) => 1 - (1 - u) * (1 - u);
+
 export const counter = defineModule(descriptor, (context, descriptor) => {
   const { model, references, settings } = context;
   const amount = settings["amount"] as string;
-  const time = settings["countUpTime"] as number;
+  const smallTime = settings["countUpTime"] as number;
+  const mediumTime = settings["mediumTime"] as number;
+  const bigTime = settings["bigTime"] as number;
+  const mediumLimit = settings["mediumLimit"] as number;
+  const bigLimit = settings["bigLimit"] as number;
+  const configuredStrength = settings["strength"] as number;
+
   const timer = context.system(clock);
   const tick = context.system(audio).sound(references["tick"]);
-  const value = context.system(stage).element(references["value"]);
+  const stageSystem = context.system(stage);
+  const root = stageSystem.element(references["root"]);
+  const value = stageSystem.element(references["value"]);
   const text = value?.attachText({
     ...look,
     within: (rest) => ({
@@ -34,39 +54,195 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
 
   let shown = 0n;
   let counting: Count | undefined;
+  let replayed:
+    { readonly amount: bigint; readonly strength: number } | undefined;
+  let activeAmount: bigint | undefined;
+  let activeStrength = 0;
+  let scaledLayout: (() => void) | undefined;
 
-  const show = (next: bigint) => {
-    shown = next;
+  const strengthForRound = () =>
+    stageSystem.reducedMotion ? 0 : configuredStrength;
+
+  const sizeForRound = (): "small" | "medium" | "big" => {
+    const multiple = model.read("settled.winMultiple");
+    if (atLeastMultiple(multiple, bigLimit)) return "big";
+    if (atLeastMultiple(multiple, mediumLimit)) return "medium";
+    return "small";
+  };
+
+  const durationForRound = (): number => {
+    const size = sizeForRound();
+    if (size === "big") return bigTime;
+    if (size === "medium") return mediumTime;
+    return smallTime;
+  };
+
+  const targetScaleForRound = (strength: number): number => {
+    const size = sizeForRound();
+    const extra = size === "big" ? 0.24 : size === "medium" ? 0.14 : 0;
+    return 1 + extra * strength;
+  };
+
+  const formatAmount = (value: bigint) => {
     const session = {
       currency: model.read("session.currency") as string,
       language: model.read("session.language") as string,
     };
-    text?.write(next === 0n ? "" : formatMoney(String(next), session));
+    return value === 0n ? "" : formatMoney(String(value), session);
+  };
+
+  const show = (next: bigint) => {
+    shown = next;
+    text?.write(formatAmount(next));
   };
   const showModel = () => show(BigInt(model.read(amount) as string));
 
-  const count = (from: bigint, to: bigint) =>
+  /** Transforms a box from `part`'s local coordinates into `value`'s local coordinates. */
+  const intoValue = (part: StagePart, box: Box): Box => {
+    if (
+      !value ||
+      part.scene.width <= 0 ||
+      part.scene.height <= 0 ||
+      value.scene.width <= 0 ||
+      value.scene.height <= 0
+    ) {
+      return box;
+    }
+    const sx = value.scene.width / part.scene.width;
+    const sy = value.scene.height / part.scene.height;
+    return {
+      x: value.scene.x + (box.x - part.scene.x) * sx,
+      y: value.scene.y + (box.y - part.scene.y) * sy,
+      width: box.width * sx,
+      height: box.height * sy,
+    };
+  };
+
+  const roomFor = (): TextRoom | undefined => {
+    if (!root || !value) return undefined;
+    const plate = root.part?.("plate");
+    const label = root.part?.("label");
+    // In a made game, `plate` holds both label and value; in Pocket Lines, `value` itself
+    // is the plate and `label` stands above it; in stand-in tests, `root` may be the panel.
+    const panel = plate
+      ? intoValue(plate, plate.rest)
+      : label
+        ? value.rest
+        : intoValue(root, root.rest);
+    const inset = plate || label ? 2 : 0;
+    const cx = value.rest.x + value.rest.width / 2;
+    const cy = value.rest.y + value.rest.height / 2;
+    const roomLeft = cx - (panel.x + inset);
+    const roomRight = panel.x + panel.width - inset - cx;
+    const width = Math.max(1, 2 * Math.min(roomLeft, roomRight));
+    let topLimit = panel.y + inset;
+    if (label) {
+      const labelBox = intoValue(label, label.rest);
+      const labelCenter = labelBox.y + labelBox.height / 2;
+      if (labelCenter < cy) {
+        topLimit = Math.max(topLimit, labelBox.y + labelBox.height * 0.85);
+      }
+    }
+    const above = Math.max(1, cy - topLimit);
+    const below = Math.max(1, panel.y + panel.height - inset - cy);
+    return { width, above, below };
+  };
+
+  const scaleLimitsFor = (finalValue: bigint, strength: number) => {
+    const maxFactor = text
+      ? text.maxScale(formatAmount(finalValue), roomFor())
+      : 1;
+    const rawTarget = targetScaleForRound(strength);
+    const rawBeat = beatAmplitude * strength;
+    const targetScale = Math.min(rawTarget, maxFactor);
+    const maxBeat =
+      targetScale > 0 ? Math.max(0, maxFactor / targetScale - 1) : 0;
+    return { targetScale, beatCap: Math.min(rawBeat, maxBeat) };
+  };
+
+  const keepScaled = (to: bigint, strength = strengthForRound()) => {
+    scaledLayout?.();
+    scaledLayout = undefined;
+    activeAmount = to > 0n ? to : undefined;
+    activeStrength = strength;
+    if (activeAmount === undefined) {
+      text?.scale(1);
+      return;
+    }
+    const refit = () => {
+      if (activeAmount !== undefined && !counting) {
+        text?.scale(scaleLimitsFor(activeAmount, activeStrength).targetScale);
+      }
+    };
+    refit();
+    scaledLayout = value?.onLayout(refit);
+  };
+
+  const count = (from: bigint, to: bigint, duration: number) =>
     new Promise<void>((resolve) => {
       const start = timer.now();
-      const stop = () => {
-        stopFrames();
+      const riseMs = duration * riseShare;
+      const strength = strengthForRound();
+      let { targetScale, beatCap } = scaleLimitsFor(to, strength);
+      const leaveLayout = value?.onLayout(() => {
+        ({ targetScale, beatCap } = scaleLimitsFor(to, strength));
+        text?.scale(targetScale);
+      });
+      const R = BigInt(Math.max(1, Math.round(riseMs * 1000)));
+      const R3 = R * R * R;
+      let ticking = true;
+
+      const stopTick = () => {
+        if (!ticking) return;
+        ticking = false;
         tick?.stop();
+      };
+      const stop = () => {
+        leaveLayout?.();
+        stopFrames();
+        stopTick();
         counting = undefined;
       };
       const end = () => {
         stop();
+        text?.scale(targetScale);
         resolve();
       };
       const stopFrames = timer.eachFrame((at) => {
         const passed = at - start;
-        if (passed >= time) {
+        if (passed >= duration) {
           end();
           show(to);
           return;
         }
-        // Whole numbers only, so that no amount is ever rounded up.
-        const share = BigInt(Math.floor(passed));
-        show(from + ((to - from) * share) / BigInt(Math.ceil(time)));
+        const growShare =
+          strength === 0
+            ? 1
+            : easeOut(
+                Math.min(1, passed / Math.min(growMs, Math.max(1, riseMs))),
+              );
+        const baseScale = 1 + (targetScale - 1) * growShare;
+
+        if (passed >= riseMs) {
+          stopTick();
+          show(to);
+          text?.scale(baseScale);
+          return;
+        }
+
+        // Whole numbers only with cubic ease-out, so no amount is ever rounded up.
+        const P = BigInt(Math.max(0, Math.floor(passed * 1000)));
+        const rem = R - P;
+        const factor = R3 - rem * rem * rem;
+        show(from + ((to - from) * factor) / R3);
+
+        const beatFade = Math.min(1, (riseMs - passed) / Math.min(100, riseMs));
+        const beat =
+          1 +
+          beatCap *
+            beatFade *
+            Math.max(0, Math.sin((passed / beatPeriodMs) * Math.PI * 2));
+        text?.scale(baseScale * beat);
       });
       counting = { stop, end };
       tick?.play();
@@ -78,24 +254,60 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
   });
   model.subscribe(["session.currency", "session.language"], () => show(shown));
 
-  return createRunning(descriptor, () => ({
-    triggers: {
-      async countTo({ amount }) {
-        counting?.end();
-        const to = BigInt(amount as string);
-        if (time > 0 && to > shown) await count(shown, to);
-        else show(to);
-        return { amount: amount as string };
+  return {
+    ...createRunning(descriptor, () => ({
+      triggers: {
+        async countTo({ amount }) {
+          replayed = undefined;
+          counting?.end();
+          const to = BigInt(amount as string);
+          const duration = durationForRound();
+          const strength = strengthForRound();
+          if (duration > 0 && to > shown) await count(shown, to, duration);
+          else show(to);
+          keepScaled(to, strength);
+          return { amount: amount as string };
+        },
+        reset() {
+          replayed = undefined;
+          counting?.end();
+          keepScaled(0n);
+          show(0n);
+        },
       },
-      reset() {
-        counting?.end();
-        show(0n);
+      reads: { isCounting: () => counting !== undefined },
+      snap() {
+        counting?.stop();
+        if (replayed !== undefined) {
+          const { amount: to, strength } = replayed;
+          replayed = undefined;
+          keepScaled(to, strength);
+        } else {
+          keepScaled(0n);
+        }
+        showModel();
+      },
+    })),
+    replay: {
+      remember() {
+        return () => {
+          replayed = undefined;
+          counting?.stop();
+          keepScaled(0n);
+          showModel();
+        };
+      },
+      apply(trigger, data) {
+        if (trigger === "countTo") {
+          const to = BigInt((data["amount"] as string | undefined) ?? "0");
+          const strength = strengthForRound();
+          replayed = { amount: to, strength };
+          keepScaled(to, strength);
+        } else if (trigger === "reset") {
+          replayed = { amount: 0n, strength: 0 };
+          keepScaled(0n);
+        }
       },
     },
-    reads: { isCounting: () => counting !== undefined },
-    snap() {
-      counting?.stop();
-      showModel();
-    },
-  }));
+  };
 });

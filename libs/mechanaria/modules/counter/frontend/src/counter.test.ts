@@ -14,10 +14,20 @@ const tick = { sound: "tick" };
 
 function open({
   countUpTime = 100,
+  mediumTime = 200,
+  bigTime = 300,
+  mediumLimit = 3,
+  bigLimit = 8,
+  strength = 1,
   references = { value, tick },
   session = true,
 }: {
   countUpTime?: number;
+  mediumTime?: number;
+  bigTime?: number;
+  mediumLimit?: number;
+  bigLimit?: number;
+  strength?: number;
   references?: Record<string, typeof value | typeof tick>;
   session?: boolean;
 } = {}) {
@@ -38,7 +48,15 @@ function open({
   }
   const systems = [clock, stage, audio];
   const running = counter.create({
-    settings: { countUpTime, amount: "shown.win" },
+    settings: {
+      countUpTime,
+      mediumTime,
+      bigTime,
+      mediumLimit,
+      bigLimit,
+      strength,
+      amount: "shown.win",
+    },
     references,
     model: model.reader,
     word: (key) => key,
@@ -51,6 +69,7 @@ function open({
   return {
     clock,
     model,
+    stage,
     running,
     heard,
     playing: audio.playing,
@@ -59,6 +78,10 @@ function open({
     text: () => {
       const [first] = stage.attached(stage.system.element(value));
       return first && "text" in first ? first.text : undefined;
+    },
+    scale: () => {
+      const [first] = stage.attached(stage.system.element(value));
+      return first && "scale" in first ? (first.scale ?? 1) : 1;
     },
     drawn: () => stage.attached(stage.system.element(value)),
     count: (amount: string) => void running.call("countTo", { amount }),
@@ -110,11 +133,13 @@ describe("a count", () => {
     const { count, clock, text, turn, drawn, started, heard } = open();
     count("1000");
     clock.advance(48);
-    expect(text()).toBe("$4.80");
+    const mid = text();
+    expect(mid).not.toBe("$0.00");
+    expect(mid).not.toBe("$10.00");
     turn(true);
     expect(drawn()).toMatchObject([
       {
-        text: "$4.80",
+        text: mid,
         look: { within: { x: -28, y: -15, width: 56, height: 30 } },
       },
     ]);
@@ -151,18 +176,22 @@ describe("a count", () => {
     clock.advance(200);
     count("300");
     clock.advance(16);
-    expect(minor(text())).toBe(216n);
+    expect(minor(text())).toBeGreaterThan(200n);
+    expect(minor(text())).toBeLessThan(300n);
   });
 
   it("settles when another overtakes it, which goes on from there", async () => {
     const { clock, count, text, heard, playing } = open();
     count("1000");
     clock.advance(48);
+    const mid = minor(text());
+    expect(mid).toBeGreaterThan(0n);
+    expect(mid).toBeLessThan(1000n);
     count("2000");
     await settle();
     expect(heard).toEqual([["counted", { amount: "1000" }]]);
     expect(playing()).toEqual(["tick"]);
-    expect(minor(text())).toBe(480n);
+    expect(minor(text())).toBe(mid);
     clock.advance(200);
     await settle();
     expect(heard.slice(1)).toEqual([["counted", { amount: "2000" }]]);
@@ -189,10 +218,12 @@ describe("a count", () => {
     const { model, clock, count, text } = open();
     count("1000");
     clock.advance(48);
+    const mid = text();
+    expect(mid).not.toBe("$0.00");
     model.write("shown.win", "5");
-    expect(text()).toBe("$4.80");
+    expect(text()).toBe(mid);
     model.write("session.currency", "EUR");
-    expect(text()).toBe("€4.80");
+    expect(text()).toBe(mid?.replace("$", "€"));
     clock.advance(200);
     expect(text()).toBe("€10.00");
   });
@@ -263,4 +294,350 @@ it("counts with nothing to show it on and no sound", async () => {
   clock.advance(200);
   await settle();
   expect(heard).toEqual([["counted", { amount: "300" }]]);
+});
+
+describe("win sizes, easing, and scale", () => {
+  it("uses size-specific times, slows down at the end, and stands on the amount after three quarters", async () => {
+    const { model, clock, count, text, playing, heard } = open({
+      countUpTime: 400,
+      mediumTime: 800,
+      bigTime: 1200,
+    });
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    count("1000");
+    // 3/4 of 1200 ms is 900 ms. Slows down: first half of 900ms (450ms) covers > half the amount.
+    clock.advance(450);
+    expect(minor(text())).toBeGreaterThan(500n);
+    expect(minor(text())).toBeLessThan(1000n);
+    clock.advance(462);
+    // At 3/4 (within one frame of 900 ms), it has reached the amount and stopped ticking.
+    expect(text()).toBe("$10.00");
+    expect(playing()).toEqual([]);
+    expect(heard).toEqual([]);
+    clock.advance(288);
+    await settle();
+    expect(heard).toEqual([["counted", { amount: "1000" }]]);
+  });
+
+  it("grows with the size and beats softly while counting, and resets on snap and reducedMotion", async () => {
+    const { model, stage, clock, count, scale, running, turn } = open({
+      countUpTime: 400,
+      mediumTime: 800,
+      bigTime: 1200,
+    });
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    count("1000");
+    clock.advance(300);
+    const bigMid = scale();
+    expect(bigMid).toBeGreaterThan(1.1);
+    turn(true);
+    // Portrait readout is 30 px tall (< 34 px font), so scale is capped at 1.
+    expect(scale()).toBe(1);
+    turn(false);
+    clock.advance(612);
+    // Standing at 3/4 in landscape: still at the big size, no longer beating.
+    const standing = scale();
+    expect(standing).toBeGreaterThan(1.1);
+    clock.advance(88);
+    expect(scale()).toBe(standing);
+
+    running.snap();
+    expect(scale()).toBe(1);
+
+    // With reducedMotion, scale stays 1 and does not beat.
+    stage.setReducedMotion(true);
+    model.write("lifecycle", "waiting");
+    model.write("lifecycle", "presenting");
+    count("2000");
+    clock.advance(300);
+    expect(scale()).toBe(1);
+    await running.call("reset");
+  });
+
+  it("limits scale by the final amount's width so a long amount stays inside its box", async () => {
+    const { model, clock, count, scale, turn, running } = open({
+      countUpTime: 400,
+      mediumTime: 800,
+      bigTime: 1200,
+    });
+    // Portrait readout is only 80x30 (within 56x30), so "$1,250.00" cannot scale up past 1.
+    turn(true);
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    count("125000");
+    clock.advance(300);
+    expect(scale()).toBe(1);
+    await running.call("reset");
+  });
+
+  it("throws when created without the required engine fields", () => {
+    const clock = createStandInClock();
+    const stage = createStandInStage(clock.system, {
+      table: { elements: { value: { x: 0, y: 0, width: 200, height: 50 } } },
+    });
+    const audio = createStandInAudio(clock.system, {
+      tick: { kind: "effect", loops: true, volume: 1 },
+    });
+    const model = createModel({});
+    const systems = [clock, stage, audio];
+    expect(() =>
+      counter.create({
+        settings: {
+          countUpTime: 100,
+          mediumTime: 200,
+          bigTime: 300,
+          mediumLimit: 3,
+          bigLimit: 8,
+          strength: 1,
+          amount: "shown.win",
+        },
+        references: { value, tick },
+        model: model.reader,
+        word: (key) => key,
+        system: ({ descriptor: { name } }) =>
+          systems.find(({ contract }) => contract.descriptor.name === name)
+            ?.system as never,
+      }),
+    ).toThrow();
+  });
+
+  it("uses root panel room via scene coordinates and preserves scale on replay with amount", () => {
+    const clock = createStandInClock();
+    const stage = createStandInStage(clock.system, {
+      table: {
+        size: { x: 0, y: 0, width: 844, height: 390 },
+        elements: {
+          // Make-game style: root plate is 80px tall centered at (100, 100), value is 40px tall at (100, 118).
+          root: { x: 50, y: 60, width: 200, height: 80 },
+          value: { x: 50, y: 98, width: 200, height: 40 },
+        },
+      },
+    });
+    const audio = createStandInAudio(clock.system, {
+      tick: { kind: "effect", loops: true, volume: 1 },
+    });
+    const model = createModel(engineFields);
+    model.write("session.currency", "EUR");
+    model.write("session.language", "en");
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    const systems = [clock, stage, audio];
+    const running = counter.create({
+      settings: {
+        countUpTime: 100,
+        mediumTime: 200,
+        bigTime: 300,
+        mediumLimit: 3,
+        bigLimit: 8,
+        strength: 1,
+        amount: "shown.win",
+      },
+      references: {
+        root: { scene: "table", element: "root" },
+        value,
+        tick,
+      },
+      model: model.reader,
+      word: (key) => key,
+      system: ({ descriptor: { name } }) =>
+        systems.find(({ contract }) => contract.descriptor.name === name)
+          ?.system as never,
+    });
+    // Replay countTo even when settled.win is 0 must scale using data.amount and root's room.
+    running.replay!.apply("countTo", { amount: "799" });
+    const [first] = stage.attached(stage.system.element(value));
+    const scale = first && "scale" in first ? (first.scale ?? 1) : 1;
+    expect(scale).toBeGreaterThan(1.1);
+  });
+
+  it("keeps held reducedMotion across a jump mid-round and through skip snap", () => {
+    const { model, stage, running, scale } = open();
+    stage.setReducedMotion(false);
+    stage.holdReducedMotion(true);
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    // Toggle live reducedMotion mid-round, then jump via replay.apply + snap.
+    stage.setReducedMotion(true);
+    running.replay!.apply("countTo", { amount: "800" });
+    // Even if the round ends (releasing the hold) before snap() finishes, snap keeps the applied strength.
+    stage.holdReducedMotion(false);
+    running.snap();
+    expect(scale()).toBeGreaterThan(1.1);
+  });
+
+  it("refits scaled amount on a turn after a skip", () => {
+    const { model, running, scale, turn } = open();
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    // Skip in narrow portrait (80x30 -> scale 1), then turn to wide landscape (200x50 -> scale > 1.1).
+    turn(true);
+    running.replay!.apply("countTo", { amount: "800" });
+    running.snap();
+    expect(scale()).toBe(1);
+    turn(false);
+    expect(scale()).toBeGreaterThan(1.1);
+    // Turning back to narrow portrait shrinks back to 1.
+    turn(true);
+    expect(scale()).toBe(1);
+  });
+
+  it("converts root and value boxes across different scales (Pocket Lines portrait)", () => {
+    const clock = createStandInClock();
+    // Simulate Pocket Lines portrait: root at scale 1 (scene 1080x1920), value at scale 1.8 (scene 600x1066.67).
+    const rootPart = {
+      rest: { x: -240, y: -104, width: 480, height: 193.6 },
+      scene: { x: -720, y: -1160, width: 1080, height: 1920 },
+      visibleAtRest: true,
+      pose: { x: 0, y: 0, opacity: 1, visible: true },
+      onLayout: () => () => {},
+      move: () => {},
+      fade: () => {},
+      show: () => {},
+      attachText: () => {
+        throw new Error("unused");
+      },
+      attachDrawing: () => {
+        throw new Error("unused");
+      },
+      attachSymbol: () => {
+        throw new Error("unused");
+      },
+      grid: {
+        opening: { x: 0, y: 0, width: 0, height: 0 },
+        columns: 0,
+        rows: 0,
+        cells: [],
+        symbols: new Set<string>(),
+        rest: [],
+      },
+      reel: () => {
+        throw new Error("unused");
+      },
+    };
+    let appliedScale = 1;
+    const valuePart = {
+      ...rootPart,
+      rest: { x: -120, y: -32, width: 240, height: 64 },
+      scene: {
+        x: -720 / 1.8,
+        y: -1192 / 1.8,
+        width: 1080 / 1.8,
+        height: 1920 / 1.8,
+      },
+      attachText: (look: {
+        size: number;
+        within?: (r: {
+          x: number;
+          y: number;
+          width: number;
+          height: number;
+        }) => { x: number; y: number; width: number; height: number };
+      }) => {
+        const box = look.within
+          ? look.within({ x: -120, y: -32, width: 240, height: 64 })
+          : { x: -120, y: -32, width: 240, height: 64 };
+        return {
+          write: () => {},
+          scale: (next: number) => {
+            appliedScale = next;
+          },
+          maxScale: (
+            words: string,
+            room?: number | { width?: number; above?: number; below?: number },
+          ) => {
+            const estW = Math.max(1, words.length * look.size * 0.6);
+            const estH = Math.max(1, look.size);
+            const fit = Math.min(1, box.width / estW, box.height / estH);
+            const availW =
+              typeof room === "object" && room?.width !== undefined
+                ? Math.min(box.width, room.width)
+                : box.width;
+            const availH =
+              typeof room === "number"
+                ? room
+                : typeof room === "object" &&
+                    room?.above !== undefined &&
+                    room?.below !== undefined
+                  ? Math.min(room.above, room.below) * 2
+                  : box.height;
+            const allowed = Math.min(availW / estW, availH / estH);
+            return fit > 0 ? Math.max(1, allowed / fit) : 1;
+          },
+          remove: () => {},
+        };
+      },
+    };
+    const model = createModel(engineFields);
+    model.write("session.currency", "USD");
+    model.write("session.language", "en");
+    model.write("settled.winMultiple", { numerator: "3", denominator: "1" });
+    const audio = createStandInAudio(clock.system, {
+      tick: { kind: "effect", loops: true, volume: 1 },
+    });
+    const fakeStage = {
+      contract: { descriptor: { name: "stage" } },
+      system: {
+        reducedMotion: false,
+        element: (ref?: { element?: string }) =>
+          ref?.element === "root"
+            ? rootPart
+            : ref?.element === "value"
+              ? valuePart
+              : undefined,
+      },
+    };
+    const systems = [clock, fakeStage, audio];
+    const running = counter.create({
+      settings: {
+        countUpTime: 100,
+        mediumTime: 200,
+        bigTime: 300,
+        mediumLimit: 3,
+        bigLimit: 8,
+        strength: 1,
+        amount: "shown.win",
+      },
+      references: {
+        root: { scene: "table", element: "root" },
+        value,
+        tick,
+      },
+      model: model.reader,
+      word: (key) => key,
+      system: ({ descriptor: { name } }) =>
+        systems.find(({ contract }) => contract.descriptor.name === name)
+          ?.system as never,
+    });
+    running.replay!.apply("countTo", { amount: "600" });
+    expect(appliedScale).toBeGreaterThan(1.1);
+  });
+
+  it("classifies exact win-multiple boundary fractions (299/100, 300/100, 799/100, 800/100)", async () => {
+    const cases = [
+      { numerator: "299", denominator: "100", expectedMs: 700 },
+      { numerator: "300", denominator: "100", expectedMs: 1600 },
+      { numerator: "799", denominator: "100", expectedMs: 1600 },
+      { numerator: "800", denominator: "100", expectedMs: 2100 },
+    ] as const;
+    for (const { numerator, denominator, expectedMs } of cases) {
+      const { model, running, clock } = open({
+        countUpTime: 700,
+        mediumTime: 1600,
+        bigTime: 2100,
+        mediumLimit: 3,
+        bigLimit: 8,
+      });
+      model.write("settled.winMultiple", { numerator, denominator });
+      let done = false;
+      void running.call("countTo", { amount: "1000" }).then(() => {
+        done = true;
+      });
+      clock.advance(expectedMs - 16);
+      await settle();
+      expect(done, `${numerator}/${denominator} before ${expectedMs} ms`).toBe(
+        false,
+      );
+      clock.advance(32);
+      await settle();
+      expect(done, `${numerator}/${denominator} at ${expectedMs} ms`).toBe(
+        true,
+      );
+    }
+  });
 });

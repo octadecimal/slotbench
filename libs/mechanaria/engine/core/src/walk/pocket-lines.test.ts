@@ -125,11 +125,9 @@ it("a press in the draft of the demo plays the sample win to its end", async () 
     "stage playSceneClip pocket-table win-sparkle 0,1",
     "stage playSceneClip pocket-table win-sparkle 1,1",
     "stage playSceneClip pocket-table win-sparkle 2,1",
-    "Counter countTo 400",
-    "stage playSceneClip pocket-table win-flourish",
     "Counter countTo 600",
     "stage playSceneClip pocket-table win-flourish",
-    "Win highlight clear",
+    "Win highlight clear true",
   ]);
   expect(read("shown.win")).toBe("600");
   expect(read("shown.balance")).toBe(read("settled.balance"));
@@ -293,14 +291,13 @@ describe("Pocket Lines animations", () => {
       ["win-sparkle", { column: 1, row: 1 }],
       ["win-sparkle", { column: 2, row: 1 }],
       ["win-flourish", null],
-      ["win-flourish", null],
     ]);
     expect(
       stageEvents
         .filter(([event]) => event === "clipMarker")
         .map(([, data]) => data["marker"]),
-    ).toEqual(["chime", "chime"]);
-    expect(soundsPlayed).toEqual(["button-click", "button-click"]);
+    ).toEqual(["chime"]);
+    expect(soundsPlayed).toEqual(["button-click"]);
     expect(reported).toEqual([]);
 
     // A losing round plays no sparkles and no flourish.
@@ -318,17 +315,18 @@ describe("Pocket Lines animations", () => {
     const { engine, press, advance, read, stage, soundsPlayed, reported } =
       openWithStage(rounds.win);
     press();
-    // Advance until win-sparkle and the first win-flourish have started, before its 180 ms chime marker.
+    // Advance until win-sparkle is playing during the count (before win-flourish starts).
     for (let step = 0; step < 30; step += 1) {
       if (
         (stage.running.read("playing") as readonly { clip: string }[]).some(
-          (p) => p.clip === "win-flourish",
+          (p) => p.clip === "win-sparkle",
         )
       ) {
         break;
       }
       await advance(16);
     }
+    expect(read("lifecycle")).toBe("presenting");
     expect(
       (stage.running.read("playing") as readonly unknown[]).length,
     ).toBeGreaterThan(0);
@@ -338,6 +336,53 @@ describe("Pocket Lines animations", () => {
     expect(stage.running.read("playing")).toEqual([]);
     await advance(1_500);
     expect(soundsPlayed).toEqual([]);
+    expect(reported).toEqual([]);
+  });
+
+  it("lets win-flourish finish on its own during the next spin without firing a late chime", async () => {
+    const { press, advance, read, stage, soundsPlayed, reported } =
+      openWithStage(rounds.win);
+    press();
+    // Wait until the round becomes idle right as win-flourish starts (non-blocking).
+    for (let step = 0; step < 30; step += 1) {
+      if (
+        read("lifecycle") === "idle" &&
+        (stage.running.read("playing") as readonly { clip: string }[]).some(
+          (p) => p.clip === "win-flourish",
+        )
+      ) {
+        break;
+      }
+      await advance(16);
+    }
+    expect(read("lifecycle")).toBe("idle");
+    expect(
+      (stage.running.read("playing") as readonly { clip: string }[]).some(
+        (p) => p.clip === "win-flourish",
+      ),
+    ).toBe(true);
+    expect(soundsPlayed).toEqual([]);
+
+    // Press Spin 48 ms into the nod (before the 180 ms chime): starts next spin immediately,
+    // while win-flourish continues softly to its own end without playing a late chime.
+    await advance(48);
+    press();
+    expect(read("lifecycle")).toBe("waiting");
+    await advance(32);
+    expect(read("lifecycle")).toBe("presenting");
+    expect(
+      (stage.running.read("playing") as readonly { clip: string }[]).some(
+        (p) => p.clip === "win-flourish",
+      ),
+    ).toBe(true);
+    // Advance past the first flourish's 180 ms chime while the second round is still presenting:
+    // chimeOnFlourish is guarded by lifecycle === "idle", so no late chime sounds.
+    await advance(128);
+    expect(soundsPlayed).toEqual([]);
+    // Let the second round finish cleanly: only its own flourish chimes once.
+    await advance(2_000);
+    expect(read("lifecycle")).toBe("idle");
+    expect(soundsPlayed).toEqual(["button-click"]);
     expect(reported).toEqual([]);
   });
 });

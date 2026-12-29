@@ -149,8 +149,8 @@ describe("a skip", () => {
     const winRound = first(({ total }) => total !== "0");
     const lossRound = first(({ total }) => total === "0");
 
-    // 1. Skip mid-clip at landing and win moments (576, 864, 1120, 2560 ms) on a fresh win.
-    for (const skipAtMs of [576, 864, 1120, 2560]) {
+    // 1. Skip mid-clip at landing and win moments (576, 864, 1120, 1856 ms) on a fresh win.
+    for (const skipAtMs of [576, 864, 1120, 1856]) {
       const { spin, clock, stage, graph, input, read, until, failures } =
         await open(winRound);
       await spin();
@@ -159,6 +159,9 @@ describe("a skip", () => {
         clock.advance(16);
       }
       await settle();
+      expect(read("lifecycle"), `presenting at ${skipAtMs} ms`).toBe(
+        "presenting",
+      );
       const stageEnds: unknown[] = [];
       const groupEnds: unknown[] = [];
       const stopStage = stage.running.listen((event, data) => {
@@ -172,7 +175,7 @@ describe("a skip", () => {
           groupEnds.push({ event, data });
         }
       });
-      if (read("lifecycle") === "presenting") input.press(spinButton);
+      input.press(spinButton);
       await until(() => read("lifecycle") === "idle");
       stopStage();
       stopGroup();
@@ -235,4 +238,171 @@ it("plays every round in one session, and the money adds up", async () => {
     expect(read("shown.balance")).toBe(String(balance()));
   }
   expect(failures).toEqual([]);
+});
+
+describe("one reducedMotion value per round across clips, boxes, and amount", () => {
+  const multi2 = rounds[52]!;
+  const outlinesOf = (stage: Awaited<ReturnType<typeof open>>["stage"]) => {
+    const [first] = stage.attached(
+      stage.system.element({ scene: "pocket-table", element: "win-outlines" }),
+    );
+    return first && "shapes" in first
+      ? first.shapes.filter(
+          (s) => s.shape === "rectangle" && s.fill !== "#000000",
+        )
+      : [];
+  };
+  const winScaleOf = (stage: Awaited<ReturnType<typeof open>>["stage"]) => {
+    const [first] = stage.attached(
+      stage.system.element({ scene: "pocket-table", element: "win-value" }),
+    );
+    return first && "scale" in first ? (first.scale ?? 1) : 1;
+  };
+
+  for (const startReduced of [true, false]) {
+    for (const toggleAtMs of [576, 1504]) {
+      it(`keeps ${startReduced ? "reduced" : "normal"} motion when toggled at ${toggleAtMs} ms`, async () => {
+        const { spin, clock, stage, read, until, failures } =
+          await open(multi2);
+        stage.setReducedMotion(startReduced);
+        await spin();
+        let toggled = false;
+        let firstBoxOpacity: number | undefined;
+        let maxScale = 1;
+        for (let elapsed = 0; elapsed < 5000; elapsed += 16) {
+          await settle();
+          if (read("lifecycle") === "idle") break;
+          if (!toggled && elapsed >= toggleAtMs) {
+            toggled = true;
+            stage.setReducedMotion(!startReduced);
+          }
+          const boxes = outlinesOf(stage);
+          if (firstBoxOpacity === undefined && boxes.length > 0) {
+            firstBoxOpacity = boxes[0]!.opacity ?? 1;
+          }
+          maxScale = Math.max(maxScale, winScaleOf(stage));
+          clock.advance(16);
+        }
+        await until(() => read("lifecycle") === "idle");
+
+        const relevant = stage.playedClips.filter((c) =>
+          ["land", "win", "win-sparkle", "win-flourish"].includes(c.clip),
+        );
+        expect(relevant.map((c) => c.clip)).toEqual(
+          expect.arrayContaining([
+            "land",
+            "win",
+            "win-sparkle",
+            "win-flourish",
+          ]),
+        );
+        if (startReduced) {
+          expect(
+            relevant.every((c) => c.strength === 0),
+            "every clip started during the round keeps strength 0",
+          ).toBe(true);
+          expect(firstBoxOpacity).toBe(1);
+          expect(maxScale).toBe(1);
+        } else {
+          expect(
+            relevant.every((c) => c.strength !== 0),
+            "every clip started during the round keeps full strength",
+          ).toBe(true);
+          expect(firstBoxOpacity).toBeLessThan(1);
+          expect(maxScale).toBeGreaterThan(1.05);
+        }
+        expect(failures).toEqual([]);
+      });
+    }
+  }
+
+  it("keeps reducedMotion on a jump inside a round and re-reads it on replay after the round finishes", async () => {
+    for (const startReduced of [true, false]) {
+      const { spin, clock, stage, engine, read, until, failures } =
+        await open(multi2);
+      stage.setReducedMotion(startReduced);
+      await spin();
+
+      // Advance into the win, toggle reducedMotion mid-round, then jump back to grid-revealed (step 8) and walk on.
+      for (let t = 0; t < 1504; t += 16) {
+        await settle();
+        clock.advance(16);
+      }
+      stage.setReducedMotion(!startReduced);
+      const countBeforeJump = stage.playedClips.length;
+      engine.jumpTo(8);
+      await settle();
+      engine.walkOn();
+
+      let jumpFirstBox: number | undefined;
+      let jumpMaxScale = 1;
+      for (let t = 0; t < 5000; t += 16) {
+        await settle();
+        if (read("lifecycle") === "idle") break;
+        const boxes = outlinesOf(stage);
+        if (jumpFirstBox === undefined && boxes.length > 0) {
+          jumpFirstBox = boxes[0]!.opacity ?? 1;
+        }
+        jumpMaxScale = Math.max(jumpMaxScale, winScaleOf(stage));
+        clock.advance(16);
+      }
+      await until(() => read("lifecycle") === "idle");
+
+      const afterJump = stage.playedClips
+        .slice(countBeforeJump)
+        .filter((c) => ["win", "win-sparkle", "win-flourish"].includes(c.clip));
+      expect(afterJump.map((c) => c.clip)).toEqual(
+        expect.arrayContaining(["win", "win-sparkle", "win-flourish"]),
+      );
+      if (startReduced) {
+        expect(afterJump.every((c) => c.strength === 0)).toBe(true);
+        expect(jumpFirstBox).toBe(1);
+        expect(jumpMaxScale).toBe(1);
+      } else {
+        expect(afterJump.every((c) => c.strength !== 0)).toBe(true);
+        expect(jumpFirstBox).toBeLessThan(1);
+        expect(jumpMaxScale).toBeGreaterThan(1.05);
+      }
+
+      // Now the round is finished (idle) and live reducedMotion is already `!startReduced`.
+      // Replaying the finished round from step 0 reads the new live setting for clips, boxes, and amount.
+      const countBeforeReplay = stage.playedClips.length;
+      engine.jumpTo(0);
+      await settle();
+      engine.walkOn();
+
+      let replayFirstBox: number | undefined;
+      let replayMaxScale = 1;
+      for (let t = 0; t < 5000; t += 16) {
+        await settle();
+        if (read("lifecycle") === "idle") break;
+        const boxes = outlinesOf(stage);
+        if (replayFirstBox === undefined && boxes.length > 0) {
+          replayFirstBox = boxes[0]!.opacity ?? 1;
+        }
+        replayMaxScale = Math.max(replayMaxScale, winScaleOf(stage));
+        clock.advance(16);
+      }
+      await until(() => read("lifecycle") === "idle");
+
+      const afterReplay = stage.playedClips
+        .slice(countBeforeReplay)
+        .filter((c) =>
+          ["land", "win", "win-sparkle", "win-flourish"].includes(c.clip),
+        );
+      expect(afterReplay.map((c) => c.clip)).toEqual(
+        expect.arrayContaining(["land", "win", "win-sparkle", "win-flourish"]),
+      );
+      if (!startReduced) {
+        expect(afterReplay.every((c) => c.strength === 0)).toBe(true);
+        expect(replayFirstBox).toBe(1);
+        expect(replayMaxScale).toBe(1);
+      } else {
+        expect(afterReplay.every((c) => c.strength !== 0)).toBe(true);
+        expect(replayFirstBox).toBeLessThan(1);
+        expect(replayMaxScale).toBeGreaterThan(1.05);
+      }
+      expect(failures).toEqual([]);
+    }
+  });
 });

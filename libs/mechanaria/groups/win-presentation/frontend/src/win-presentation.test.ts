@@ -88,7 +88,12 @@ const game = mustPass(
         wins: {
           library: winPresentation.group.name,
           version: winPresentation.group.version,
-          settings: { timeForEachWin: 60, "counter.countUpTime": 80 },
+          settings: {
+            timeForEachWin: 60,
+            "counter.countUpTime": 80,
+            "counter.mediumTime": 80,
+            "counter.bigTime": 80,
+          },
           references: {
             "highlight.root": at("reel-area"),
             "highlight.cells": at("outlines"),
@@ -251,6 +256,7 @@ function open(cheer = false) {
       marked:
         outlines && "shapes" in outlines
           ? outlines.shapes
+              .filter((shape) => shape.fill !== "#000000")
               .map((shape) =>
                 "x" in shape
                   ? `${Math.floor((shape.x + 250) / 100)},${Math.floor((shape.y + 150) / 100)}`
@@ -292,6 +298,10 @@ function open(cheer = false) {
     screen,
     pass,
     read,
+    scale: () => {
+      const amount = attached("amount");
+      return amount && "scale" in amount ? (amount.scale ?? 1) : 1;
+    },
     turn: stage.turn.bind(stage),
     layoutListeners: () => layoutListeners,
     started: audio.started,
@@ -331,33 +341,25 @@ it("passes the game check, with only the two looks that code draws", () => {
 });
 
 describe("a round", () => {
-  it("marks two wins on two lines in turn, and counts up to each total", async () => {
+  it("marks two wins on two lines in turn, and counts once to the total", async () => {
     const { present, pass, seen, screen, read, started, reported, clock } =
       open();
     present(rounds.win);
     await pass();
-    // The third win is recorded with a lower award, and does not count.
+    // Boxes stay once they came; soft clear runs after round-completed without blocking.
     expect(seen.marked).toEqual([
       "",
       "0,0 1,0 2,0 3,0",
-      "0,1 1,1 2,1",
       "0,0 1,0 2,0 3,0 0,1 1,1 2,1",
-      "",
     ]);
     expect(seen.amount[0]).toBe("");
     const amounts = seen.amount.slice(1).map((text) => Number(text.slice(1)));
     expect(amounts).toEqual([...amounts].sort((a, b) => a - b));
-    expect(amounts).toContain(4);
     expect(amounts.at(-1)).toBe(6);
-    expect(started()).toEqual([
-      "line-win",
-      "line-win",
-      "count-up-tick",
-      "count-up-tick",
-    ]);
+    expect(started()).toEqual(["line-win", "line-win", "count-up-tick"]);
     expect(read("shown.win")).toBe(read("settled.win"));
     expect(read("settled.win")).toBe("600");
-    clock.advance(1000);
+    await pass(720);
     expect(screen()).toEqual({ ...nothing, amount: "$6.00" });
     expect(clock.waiting()).toBe(0);
     expect(reported).toEqual([]);
@@ -385,6 +387,8 @@ describe("a round", () => {
       ]),
     );
     await pass();
+    expect(seen.marked).toEqual(["", "0,0 1,0 2,0 3,0"]);
+    await pass(720);
     expect(seen.marked).toEqual(["", "0,0 1,0 2,0 3,0", ""]);
     expect(seen.amount.at(-1)).toBe("$4.00");
     expect(read("shown.win")).toBe("400");
@@ -443,9 +447,10 @@ describe("a round", () => {
     await pass(20);
     expect(screen().marked).toBe("0,0 1,0 2,0 3,0");
     await graph.scope.targets["wins"]?.running.call("clear");
-    await pass(4);
+    await pass(16);
     expect(screen().marked).toBe("0,1 1,1 2,1");
     await pass();
+    await pass(720);
     expect(screen()).toMatchObject({ amount: "$6.00", marked: "" });
   });
 });
@@ -541,4 +546,52 @@ it("stop in the marks, in the count, and after the last count leaves nothing and
     turn(true);
     expect(screen().marked).toBe("");
   }
+});
+
+it("counts each paying spin to its own running total instead of jumping to the round total", async () => {
+  const shift = BigInt(win.total);
+  const twoPayingSpins = madeUp([
+    ...win.events.slice(0, -1),
+    ...win.events.slice(1, -1).map((e) => ({
+      ...e,
+      runningTotal: String(BigInt(e.runningTotal) + shift),
+    })),
+    {
+      ...win.events.at(-1)!,
+      runningTotal: String(shift * 2n),
+    },
+  ]);
+  const { present, pass, screen, reported } = open();
+  present(twoPayingSpins);
+  // Follow every 16 ms step of spin 1's marks and count: amount must never exceed $6.00 during spin 1.
+  const spin1Amounts: string[] = [];
+  for (let ms = 0; ms < 208; ms += 16) {
+    await pass(16);
+    spin1Amounts.push(screen().amount);
+  }
+  const parse = (s: string) =>
+    s === "" ? 0 : Math.round(Number(s.replace(/[^0-9.]/g, "")) * 100);
+  expect(Math.max(...spin1Amounts.map(parse))).toBe(600);
+  expect(spin1Amounts.at(-1)).toBe("$6.00");
+
+  // Spin 2 rises from $6.00 to $12.00 without exceeding $12.00.
+  const spin2Amounts: string[] = [];
+  for (let ms = 0; ms < 304; ms += 16) {
+    await pass(16);
+    spin2Amounts.push(screen().amount);
+  }
+  expect(Math.max(...spin2Amounts.map(parse))).toBe(1200);
+  expect(spin2Amounts.at(-1)).toBe("$12.00");
+  expect(reported).toEqual([]);
+});
+
+it("preserves the grown amount size when jumping to an award-applied step", async () => {
+  const awardStep =
+    win.events.findIndex((e) => e.payload.kind === "award-applied") + 1;
+  const { present, pass, engine, scale, read } = open();
+  present(win);
+  await pass(50);
+  engine.jumpTo(awardStep);
+  expect(read("shown.win")).toBe("600");
+  expect(scale()).toBeGreaterThan(1.05);
 });

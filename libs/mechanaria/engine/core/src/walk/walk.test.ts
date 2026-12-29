@@ -342,3 +342,55 @@ describe("what goes wrong", () => {
     });
   });
 });
+
+describe("settled.winMultiple", () => {
+  it("is set from the paid win and bet before the first box, and after skip, jump and resume", () => {
+    const stage = play(frontend, options);
+    stage.engine.present(answer(rounds.win));
+    // 600 / 200 = 3/1
+    expect(stage.read("settled.winMultiple")).toEqual({
+      numerator: "3",
+      denominator: "1",
+    });
+
+    stage.engine.jumpTo(5);
+    expect(stage.read("settled.winMultiple")).toEqual({
+      numerator: "3",
+      denominator: "1",
+    });
+
+    stage.engine.skip();
+    expect(stage.read("settled.winMultiple")).toEqual({
+      numerator: "3",
+      denominator: "1",
+    });
+
+    stage.engine.resumeAt(answer(rounds.capped), 5);
+    // Capped round pays 120 of bet 200 (120 / 200 = 3/5)
+    expect(stage.read("settled.winMultiple")).toEqual({
+      numerator: "3",
+      denominator: "5",
+    });
+  });
+
+  it("resets to zero on a loss", async () => {
+    const stage = play(frontend, options);
+    stage.engine.present(answer(rounds.win));
+    await stage.untilIdle();
+    stage.engine.present(answer(rounds.loss));
+    expect(stage.read("settled.winMultiple")).toEqual({
+      numerator: "0",
+      denominator: "1",
+    });
+  });
+
+  it("writes settled.win and settled.winMultiple together so subscribers see both updated", () => {
+    const stage = play(frontend, options);
+    const seen: unknown[] = [];
+    stage.graph.model.reader.subscribe(["settled.win"], () => {
+      seen.push([stage.read("settled.win"), stage.read("settled.winMultiple")]);
+    });
+    stage.engine.present(answer(rounds.win));
+    expect(seen).toEqual([["600", { numerator: "3", denominator: "1" }]]);
+  });
+});
