@@ -61,6 +61,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     readonly start: number;
     readonly duration: number;
   };
+  // Marks run sequentially and each lasts at least as long as its opening, so a new mark never interrupts an active sheetOpening.
   let sheetOpening: SheetOpening | undefined;
   type CellFade = { from: number; to: number; start: number; duration: number };
   const cellFades = new Map<string, CellFade>();

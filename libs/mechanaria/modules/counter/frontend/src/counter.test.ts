@@ -606,4 +606,37 @@ describe("win sizes, easing, and scale", () => {
     running.replay!.apply("countTo", { amount: "600" });
     expect(appliedScale).toBeGreaterThan(1.1);
   });
+
+  it("classifies exact win-multiple boundary fractions (299/100, 300/100, 799/100, 800/100)", async () => {
+    const cases = [
+      { numerator: "299", denominator: "100", expectedMs: 700 },
+      { numerator: "300", denominator: "100", expectedMs: 1600 },
+      { numerator: "799", denominator: "100", expectedMs: 1600 },
+      { numerator: "800", denominator: "100", expectedMs: 2100 },
+    ] as const;
+    for (const { numerator, denominator, expectedMs } of cases) {
+      const { model, running, clock } = open({
+        countUpTime: 700,
+        mediumTime: 1600,
+        bigTime: 2100,
+        mediumLimit: 3,
+        bigLimit: 8,
+      });
+      model.write("settled.winMultiple", { numerator, denominator });
+      let done = false;
+      void running.call("countTo", { amount: "1000" }).then(() => {
+        done = true;
+      });
+      clock.advance(expectedMs - 16);
+      await settle();
+      expect(done, `${numerator}/${denominator} before ${expectedMs} ms`).toBe(
+        false,
+      );
+      clock.advance(32);
+      await settle();
+      expect(done, `${numerator}/${denominator} at ${expectedMs} ms`).toBe(
+        true,
+      );
+    }
+  });
 });
