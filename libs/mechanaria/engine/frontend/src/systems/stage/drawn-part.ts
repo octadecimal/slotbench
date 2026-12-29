@@ -543,15 +543,15 @@ export class DrawnElement extends DrawnPart implements StageElement {
       request.problem,
     );
   }
-  stopSymbolClips(options?: {
-    readonly columns?: readonly number[];
+  stopSymbolClips(options: {
+    readonly columns: readonly number[];
     readonly cut?: boolean;
   }) {
     this.#symbolHost()?.stopSymbolClips(
       this.#sceneId,
-      options?.columns ? { columns: options.columns } : undefined,
+      { columns: options.columns },
       undefined,
-      options?.cut,
+      options.cut,
     );
   }
   override layoutChanged() {

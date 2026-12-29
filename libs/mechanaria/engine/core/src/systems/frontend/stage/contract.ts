@@ -71,11 +71,11 @@ export interface StageElement extends StagePart {
     readonly problem: string;
   }): SymbolClipResult;
   /**
-   * Stops active symbol clips across the given reel columns (or all reels) in one atomic
-   * snapshot, so plays started from a resulting clipEnded listener are not stopped.
+   * Stops active symbol clips across the given reel columns in one atomic snapshot,
+   * so plays started from a resulting clipEnded listener are not stopped.
    */
-  stopSymbolClips(options?: {
-    readonly columns?: readonly number[];
+  stopSymbolClips(options: {
+    readonly columns: readonly number[];
     readonly cut?: boolean;
   }): void;
 }

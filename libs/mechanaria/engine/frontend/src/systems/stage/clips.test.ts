@@ -2840,4 +2840,90 @@ describe("symbol clips on real Pixi stage", () => {
       dispose();
     }
   });
+
+  it("requests no frames after a snap triggered inside clipEnded from stopSymbolClips", async () => {
+    const { scene, textures } = await buildSymbolFixture();
+    const rawClock = createStandInClock();
+    let activeFrameListeners = 0;
+    let totalFrameTicks = 0;
+    const countedClock = {
+      now: () => rawClock.system.now(),
+      after: (ms: number, run: () => void) => rawClock.system.after(ms, run),
+      eachFrame(listener: (now: number) => void) {
+        activeFrameListeners += 1;
+        let removed = false;
+        const off = rawClock.system.eachFrame((now) => {
+          totalFrameTicks += 1;
+          listener(now);
+        });
+        return () => {
+          if (removed) return;
+          removed = true;
+          activeFrameListeners -= 1;
+          off();
+        };
+      },
+    };
+    let symbolHost: SymbolClipHost | undefined;
+    const changed = () => {};
+    const built = buildScene(
+      scene,
+      textures,
+      changed,
+      undefined,
+      false,
+      scene.id,
+      () => symbolHost,
+    );
+    const stageMotion = createStageMotion(
+      { [scene.id]: scene },
+      new Map([[scene.id, { built }]]),
+      textures,
+      changed,
+      () => countedClock.now(),
+    );
+    const stage = runStage({
+      element: elementFinder(new Map([[scene.id, built.elements]])),
+      clock: countedClock,
+      scenes: [scene.id],
+      onStage: [scene.id],
+      createClips: stageMotion.createClips(),
+      bindSymbolClips(host) {
+        symbolHost = host;
+      },
+      setSymbolLifted(id, position, lifted) {
+        stageMotion.setSymbolLifted(id, position, lifted);
+      },
+      arrange() {},
+    });
+    try {
+      const area = stage.system.element({ scene: scene.id, element: "reels" });
+      const cell0 = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      cell0.show("cherry");
+
+      let snapped = false;
+      stage.running.listen((event, data) => {
+        if (!snapped && event === "clipEnded" && data["reason"] === "stopped") {
+          snapped = true;
+          stage.running.snap();
+        }
+      });
+
+      const winDone = cell0.playClip("win", { blend: 0 });
+      rawClock.advance(200);
+      stageMotion.drawNow();
+
+      area.stopSymbolClips({ columns: [0] });
+      await winDone;
+
+      expect(snapped).toBe(true);
+      expect(activeFrameListeners).toBe(0);
+      const ticksAfterSnap = totalFrameTicks;
+      rawClock.advance(200);
+      expect(totalFrameTicks).toBe(ticksAfterSnap);
+    } finally {
+      stage.dispose?.();
+      stageMotion.destroy();
+    }
+  });
 });

@@ -871,13 +871,14 @@ export function createStageClips(
         if (cut && target) config.motion?.step(now);
         return;
       }
+      const epoch = motionEpoch;
       for (const active of matched) {
         terminatePlay(
           active,
           cut ? { kind: "stopped" } : { kind: "stopped", time: now },
         );
       }
-      if (!cut) {
+      if (!cut && epoch === motionEpoch) {
         recordEaseUntil(scene, now + SYMBOL_EASE_OUT_MS);
       }
       config.motion?.step(now);
@@ -915,8 +916,9 @@ export function createStageClips(
             problem,
           };
         }
+        const epoch = motionEpoch;
         terminatePlay(active, { kind: "stopped", time: now });
-        if (active.clip.subject.kind === "symbol") {
+        if (active.clip.subject.kind === "symbol" && epoch === motionEpoch) {
           recordEaseUntil(active.scene, now + SYMBOL_EASE_OUT_MS);
         }
         config.motion?.step(now);
@@ -982,9 +984,10 @@ export function createStageClips(
           problem,
         };
       }
+      const epoch = motionEpoch;
       for (const active of matched) {
         terminatePlay(active, { kind: "stopped", time: now });
-        if (active.clip.subject.kind === "symbol") {
+        if (active.clip.subject.kind === "symbol" && epoch === motionEpoch) {
           recordEaseUntil(active.scene, now + SYMBOL_EASE_OUT_MS);
         }
       }
