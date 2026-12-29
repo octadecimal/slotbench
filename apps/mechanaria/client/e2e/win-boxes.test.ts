@@ -114,7 +114,173 @@ async function openGame(page: Page, folder: string, roundName: string) {
   return dev;
 }
 
-test("gilded and corners draw in landscape and 390px portrait, and keep smooth 16ms arrival/leaving", async ({
+// At 640x360, reel 4 row 1 (purple paper symbol, no gold) sits strictly inside (382, 113, 42x46) between the reel dividers.
+const cell4Row1 = { x: 382, y: 113, width: 42, height: 46 };
+
+async function boxGoldOverBaseline(
+  shot: Buffer,
+  baseRaw: { data: Buffer; channels: number },
+) {
+  const { data, info } = await sharp(shot)
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  let gold = 0;
+  for (let i = 0; i < data.length; i += info.channels) {
+    const dr = data[i]! - baseRaw.data[i]!;
+    const dg = data[i + 1]! - baseRaw.data[i + 1]!;
+    const db = data[i + 2]! - baseRaw.data[i + 2]!;
+    // Continuous warm-gold excess over the box-free baseline cell (linear with opacity, no cutoff).
+    gold += Math.max(0, dr + dg - db);
+  }
+  return gold;
+}
+
+async function testCellArrival(
+  page: Page,
+  kind: "gilded" | "corners",
+  subName: string,
+) {
+  const sub = join(temp, subName);
+  await mkdir(sub, { recursive: true });
+  const folder = await copyGame(sub, "sample-six");
+  // strength 0.01 keeps pulse, runningLight, and sheen negligible while preserving full 560 ms arrival and 700 ms leaving.
+  await setBoxKind(folder, kind, 0.01);
+  const bigRound = await findSampleSixRound(
+    folder,
+    (r) => Number(r.total) / Number(r.wager) >= 8,
+  );
+  await writeFile(
+    join(folder, "math/rounds/big.json"),
+    JSON.stringify(bigRound),
+  );
+
+  await page.setViewportSize({ width: 640, height: 360 });
+  await page.clock.install();
+  const dev = await openGame(page, folder, "big");
+  try {
+    await holdTime(page);
+    await startRound(page);
+
+    // Reel 4 starts arriving at spinEnd (~1100 ms) + 4 * 110 = ~1540 ms and settles 560 ms later (~2100 ms).
+    await page.clock.runFor(1480);
+    const baseShot = await page.screenshot({ clip: cell4Row1 });
+    const baseParsed = await sharp(baseShot)
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const baseRaw = {
+      data: baseParsed.data,
+      channels: baseParsed.info.channels,
+    };
+    const beforeStart = await boxGoldOverBaseline(baseShot, baseRaw);
+    expect(beforeStart).toBe(0);
+
+    const samples: number[] = [];
+    for (let t = 1496; t <= 2200; t += 16) {
+      await page.clock.runFor(16);
+      const shot = await page.screenshot({ clip: cell4Row1 });
+      samples.push(await boxGoldOverBaseline(shot, baseRaw));
+    }
+    const settled = samples[samples.length - 1]!;
+    expect(settled).toBeGreaterThan(1000);
+    // Early frames (~1560 ms) are clearly below the settled box (fails if arrival time is 0).
+    expect(samples[4]!).toBeLessThan(settled * 0.5);
+
+    // Steepest slope of ease-out cubic 1 - (1 - u)^3 is 3 at u = 0 -> max 16 ms step = 3 * (16 / 560) of settled.
+    const maxStep = Math.ceil(settled * 3 * (16 / 560) * 1.5);
+    for (let i = 1; i < samples.length; i++) {
+      expect(samples[i]! - samples[i - 1]!).toBeLessThanOrEqual(maxStep);
+    }
+  } finally {
+    await dev.close();
+  }
+}
+
+async function testCellLeaving(
+  page: Page,
+  kind: "gilded" | "corners",
+  subName: string,
+) {
+  const sub = join(temp, subName);
+  await mkdir(sub, { recursive: true });
+  const folder = await copyGame(sub, "sample-six");
+  // strength 0.01 keeps pulse, runningLight, and sheen negligible while preserving full 560 ms arrival and 700 ms leaving.
+  await setBoxKind(folder, kind, 0.01);
+  const bigRound = await findSampleSixRound(
+    folder,
+    (r) => Number(r.total) / Number(r.wager) >= 8,
+  );
+  await writeFile(
+    join(folder, "math/rounds/big.json"),
+    JSON.stringify(bigRound),
+  );
+
+  await page.setViewportSize({ width: 640, height: 360 });
+  await page.clock.install();
+  const dev = await openGame(page, folder, "big");
+  try {
+    await holdTime(page);
+    await startRound(page);
+
+    // Leaving starts at round-completed (~3800 ms) and lasts 700 ms down to 0 (~4500 ms).
+    await page.clock.runFor(3780);
+    const shots: Buffer[] = [await page.screenshot({ clip: cell4Row1 })];
+    for (let elapsed = 16; elapsed <= 768; elapsed += 16) {
+      await page.clock.runFor(16);
+      shots.push(await page.screenshot({ clip: cell4Row1 }));
+    }
+    const afterLeaveParsed = await sharp(shots[shots.length - 1])
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const afterLeaveRaw = {
+      data: afterLeaveParsed.data,
+      channels: afterLeaveParsed.info.channels,
+    };
+    const samples = await Promise.all(
+      shots.map((shot) => boxGoldOverBaseline(shot, afterLeaveRaw)),
+    );
+    const settled = samples[0]!;
+    expect(settled).toBeGreaterThan(1000);
+    expect(samples[samples.length - 1]!).toBe(0);
+    // Mid-leaving still visible (fails if leaving time is 0).
+    expect(samples[Math.floor(samples.length / 2)]!).toBeGreaterThan(
+      settled * 0.15,
+    );
+
+    // Steepest slope of smoothstep u^2 * (3 - 2u) is 1.5 at u = 0.5 -> max 16 ms drop = 1.5 * (16 / 700) of settled (x3 for concurrent dark sheet fade, 5% widening, and pulse).
+    const maxDrop = Math.ceil(settled * 1.5 * (16 / 700) * 3);
+    for (let i = 1; i < samples.length; i++) {
+      expect(samples[i - 1]! - samples[i]!).toBeLessThanOrEqual(maxDrop);
+    }
+  } finally {
+    await dev.close();
+  }
+}
+
+test("gilded one-cell arrival follows 560 ms ease-out curve from 0 to settled", async ({
+  page,
+}) => {
+  await testCellArrival(page, "gilded", "gilded-arrival");
+});
+
+test("gilded one-cell leaving follows 700 ms smooth curve down to 0", async ({
+  page,
+}) => {
+  await testCellLeaving(page, "gilded", "gilded-leaving");
+});
+
+test("corners one-cell arrival follows 560 ms ease-out curve from 0 to settled", async ({
+  page,
+}) => {
+  await testCellArrival(page, "corners", "corners-arrival");
+});
+
+test("corners one-cell leaving follows 700 ms smooth curve down to 0", async ({
+  page,
+}) => {
+  await testCellLeaving(page, "corners", "corners-leaving");
+});
+
+test("gilded keeps boxes moving after a turn to 390px portrait and ends on skip", async ({
   page,
 }) => {
   const folder = await copyGame(temp, "sample-six");
@@ -133,40 +299,7 @@ test("gilded and corners draw in landscape and 390px portrait, and keep smooth 1
   try {
     await holdTime(page);
     await startRound(page);
-
-    // Reels finish by 1200ms and sheet finishes by 1550ms; step through 16ms arrival frames (1660..1724ms) while reel 4 draws on.
-    await page.clock.runFor(1660);
-    const countGold = async () => {
-      const shot = await page.screenshot({ clip: smallReelBox });
-      const { data, info } = await sharp(shot)
-        .raw()
-        .toBuffer({ resolveWithObject: true });
-      let gold = 0;
-      for (let i = 0; i < data.length; i += info.channels) {
-        const r = data[i]!;
-        const g = data[i + 1]!;
-        const b = data[i + 2]!;
-        if (r > 200 && g > 170 && b < 160 && r - b > 60) gold++;
-      }
-      return gold;
-    };
-    let prevGold = 0;
-    let firstGold = 0;
-    let lastGold = 0;
-    for (let i = 0; i < 5; i++) {
-      const gold = await countGold();
-      if (i === 0) firstGold = gold;
-      if (i > 0) {
-        // Each 16 ms step of the 560 ms arrival grows monotonically and gradually (< 1200 px/step) rather than snapping.
-        expect(gold).toBeGreaterThanOrEqual(prevGold);
-        expect(gold - prevGold).toBeLessThan(1200);
-      }
-      prevGold = gold;
-      lastGold = gold;
-      if (i < 4) await page.clock.runFor(16);
-    }
-    // Over 64 ms of arrival, the boxes' own gold pixels must grow (fails if arrival time is 0).
-    expect(lastGold).toBeGreaterThan(firstGold + 50);
+    await page.clock.runFor(1960);
 
     // Check 390x844 portrait layout keeps boxes visible and moving after a turn during the count.
     await page.setViewportSize({ width: 390, height: 844 });
