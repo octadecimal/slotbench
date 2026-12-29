@@ -1,24 +1,15 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { setTimeout } from "node:timers/promises";
-import { z } from "zod";
-import { hasCode, jsonOf, sha256Buffer } from "./json-file.ts";
-
-const lockRecordSchema = z.strictObject({
-  pid: z.number().int().positive(),
-  token: z.string().min(1),
-  createdAt: z.number().int().nonnegative(),
-});
+import { hasCode, sha256Buffer } from "./json-file.ts";
 
 export const DEFAULT_LOCK_WAIT_MS = 3_000;
 const LOCK_POLL_MS = 25;
-const CORRUPT_LOCK_STALE_MS = 500;
 
 export interface FolderLockHandle {
-  readonly lockPath: string;
+  readonly lockAddress: string;
   release(): Promise<void>;
 }
 
@@ -26,121 +17,82 @@ export type FolderLockResult =
   | { readonly ok: true; readonly handle: FolderLockHandle }
   | { readonly ok: false; readonly message: string };
 
-/** Path of the cross-process lock file in the OS temporary directory, keyed by SHA-256 of the real folder path. */
-export function folderLockPath(realFolderPath: string): string {
-  const hash = sha256Buffer(Buffer.from(realFolderPath, "utf8"));
-  return join(tmpdir(), "animatica-folder-locks", `${hash}.lock`);
+/**
+ * OS-held lock endpoint keyed by SHA-256 of the folder's canonical real path:
+ * - Windows: named pipe (`\\.\pipe\animatica-<sha256>`)
+ * - Linux: abstract Unix domain socket (`\0animatica-<sha256>`)
+ * Both live solely in the OS kernel (no lock file on disk) and vanish when the owning process ends.
+ */
+export function folderLockAddress(realFolderPath: string): string {
+  const canonical =
+    process.platform === "win32"
+      ? realFolderPath.toLowerCase()
+      : realFolderPath;
+  const hash = sha256Buffer(Buffer.from(canonical, "utf8"));
+  if (process.platform === "win32") {
+    return `\\\\.\\pipe\\animatica-${hash}`;
+  }
+  if (process.platform === "linux") {
+    return `\0animatica-${hash}`;
+  }
+  return join(tmpdir(), `animatica-${hash.slice(0, 32)}.sock`);
 }
 
-function isProcessAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (hasCode(error, "ESRCH")) return false;
-    if (hasCode(error, "EPERM")) return true;
-    return false;
-  }
-}
-
-async function tryClearStaleLock(lockPath: string): Promise<boolean> {
-  let raw: Buffer;
-  try {
-    raw = await readFile(lockPath);
-  } catch (error) {
-    if (hasCode(error, "ENOENT")) return true;
-    return false;
-  }
-
-  let shouldReclaim = false;
-  const parsed = lockRecordSchema.safeParse(jsonOf(raw.toString("utf8")));
-  if (parsed.success) {
-    if (!isProcessAlive(parsed.data.pid)) {
-      shouldReclaim = true;
-    }
-  } else {
-    // Half-written or corrupt lock file: reclaim only if it is no longer brand new.
-    try {
-      const info = await stat(lockPath);
-      if (Date.now() - info.mtimeMs >= CORRUPT_LOCK_STALE_MS) {
-        shouldReclaim = true;
+function tryListenExclusive(
+  lockAddress: string,
+): Promise<FolderLockHandle | "busy"> {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    let settled = false;
+    const onError = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      server.close();
+      if (hasCode(error, "EADDRINUSE", "EACCES")) {
+        resolve("busy");
+      } else {
+        reject(error instanceof Error ? error : new Error(String(error)));
       }
-    } catch (error) {
-      if (hasCode(error, "ENOENT")) return true;
-    }
-  }
-
-  if (!shouldReclaim) return false;
-
-  const stalePath = `${lockPath}.stale.${randomUUID()}`;
-  try {
-    await rename(lockPath, stalePath);
-  } catch (error) {
-    if (hasCode(error, "ENOENT")) return true;
-    return false;
-  }
-  try {
-    await rm(stalePath, { force: true });
-  } catch (error) {
-    if (!hasCode(error, "ENOENT")) {
-      console.error("Failed to remove stale folder lock.", error);
-    }
-  }
-  return true;
+    };
+    server.once("error", onError);
+    server.once("listening", () => {
+      if (settled) return;
+      settled = true;
+      server.off("error", onError);
+      let released = false;
+      resolve({
+        lockAddress,
+        release(): Promise<void> {
+          if (released) return Promise.resolve();
+          released = true;
+          return new Promise((done) => {
+            server.close(() => {
+              done();
+            });
+          });
+        },
+      });
+    });
+    server.listen({ path: lockAddress, exclusive: true });
+  });
 }
 
 /**
- * Acquires a cross-process lock for `realFolderPath` outside the game folder.
- * Takes over locks held by dead processes, and refuses cleanly after `waitMs` if still busy.
+ * Acquires the OS-held cross-process lock for `realFolderPath`.
+ * Refuses cleanly after `waitMs` if another process still holds it.
  */
 export async function acquireFolderLock(
   realFolderPath: string,
   waitMs = DEFAULT_LOCK_WAIT_MS,
 ): Promise<FolderLockResult> {
-  const lockDir = join(tmpdir(), "animatica-folder-locks");
-  await mkdir(lockDir, { recursive: true });
-  const lockPath = folderLockPath(realFolderPath);
-  const token = randomUUID();
-  const payload = JSON.stringify({
-    pid: process.pid,
-    token,
-    createdAt: Date.now(),
-  });
+  const lockAddress = folderLockAddress(realFolderPath);
   const deadline = Date.now() + Math.max(0, waitMs);
 
   for (;;) {
-    try {
-      await writeFile(lockPath, payload, { flag: "wx", encoding: "utf8" });
-      let released = false;
-      return {
-        ok: true,
-        handle: {
-          lockPath,
-          async release(): Promise<void> {
-            if (released) return;
-            released = true;
-            try {
-              const current = await readFile(lockPath, "utf8");
-              const parsed = lockRecordSchema.safeParse(jsonOf(current));
-              if (parsed.success && parsed.data.token === token) {
-                await rm(lockPath, { force: true });
-              }
-            } catch (error) {
-              if (!hasCode(error, "ENOENT")) {
-                console.error("Failed to release folder lock.", error);
-              }
-            }
-          },
-        },
-      };
-    } catch (error) {
-      if (!hasCode(error, "EEXIST")) throw error;
+    const attempt = await tryListenExclusive(lockAddress);
+    if (attempt !== "busy") {
+      return { ok: true, handle: attempt };
     }
-
-    const cleared = await tryClearStaleLock(lockPath);
-    if (cleared) continue;
-
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
       return {

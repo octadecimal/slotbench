@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { chmod, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { makePictureId, openDocument } from "@slotbench/animatica-document";
 import type { Clip, MotionDocument } from "@slotbench/motion";
@@ -411,32 +411,8 @@ describe("review findings tests", () => {
     expect(verified.motion?.clips[0]?.id).toBe("m1");
   });
 
-  it("Finding 5: a picture save refused due to read-only scene can be retried after making writable without reloading", async () => {
-    const { repository, gameFolder } = await makePocketLinesRepo();
-    const scenePath = join(gameFolder, "scene", "scene.json");
-    const store = await openSceneFolder(repository, gameFolder);
-    const opened = await store.open();
-    const png = await makePng(64, 64, { r: 90, g: 180, b: 240 });
-
-    await chmod(scenePath, 0o444);
-    try {
-      const failed = await store.addPictures({
-        revision: opened.revision,
-        pictures: [{ subject: { kind: "scene" }, png }],
-      });
-      expect(failed.ok).toBe(false);
-    } finally {
-      await chmod(scenePath, 0o666);
-    }
-
-    // Retry with the exact same revision (no reload!) must succeed!
-    const retried = await store.addPictures({
-      revision: opened.revision,
-      pictures: [{ subject: { kind: "scene" }, png }],
-    });
-    expect(retried.ok).toBe(true);
-    await verifyFolderConsistency(repository, gameFolder);
-  });
+  // Portable rename-failure retry (Finding 5 & Finding 8) is covered across all steps
+  // and failure kinds in failure-matrix.test.ts (no Windows-only chmod).
 
   it("Finding 6: formatted CRLF motion untouched on no-op save; missing/wrong-checksum/corrupt motion opens and refuses saveAnimations", async () => {
     const { repository, gameFolder } = await makePocketLinesRepo();

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Clip, MotionDocument } from "@slotbench/motion";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
-import { folderLockPath } from "./folder-lock.ts";
+import { acquireFolderLock } from "./folder-lock.ts";
 import {
   openSceneFolder,
   SimulatedStopError,
@@ -341,18 +341,9 @@ describe("stopping the server at every single step of a save", () => {
 
       // 1. Prove the save has NOT finished before killing the process!
       expect(saveSettled).toBe(false);
-      // Lock file MUST exist and belong to the child PID!
-      const lockRaw: unknown = JSON.parse(
-        await readFile(folderLockPath(realGame), "utf8"),
-      );
-      const lockInfo = z
-        .strictObject({
-          pid: z.number().int().positive(),
-          token: z.string(),
-          createdAt: z.number(),
-        })
-        .parse(lockRaw);
-      expect(lockInfo.pid).toBe(server.pid);
+      // OS-held folder lock MUST be busy while the child is paused!
+      const probeLock = await acquireFolderLock(realGame, 0);
+      expect(probeLock.ok).toBe(false);
       if (!expectCommitted) {
         expect(await readFile(sceneFile)).toEqual(beforeSceneBytes);
       }
