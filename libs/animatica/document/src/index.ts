@@ -1,0 +1,50 @@
+export {
+  applyCommand,
+  type ApplyOutcome,
+  type CommandResult,
+  type DocumentCommand,
+} from "./commands.js";
+export {
+  openDocument,
+  type AnimaticaDocument,
+  type DocumentState,
+  type OpenDocumentOptions,
+  type SaveState,
+} from "./document.js";
+export { sha256Hex, utf8Bytes } from "./hash.js";
+export {
+  addedClipDifference,
+  computeSizes,
+  DEFAULT_BUDGET_BYTES,
+  motionGzipBytes,
+  type ClipDifference,
+  type ClipSizeEntry,
+  type DocumentSizes,
+} from "./sizes.js";
+export {
+  ANIMATICA_PICTURE_ID_PATTERN,
+  clipPictureIds,
+  currentTargetPictureId,
+  isAnimaticaPictureId,
+  makePictureId,
+  motionPictureIds,
+  referencedPictureIds,
+  sceneArtworkPictureIds,
+  type AddedPicture,
+  type AddPicturesRequest,
+  type AddPicturesResult,
+  type FittedEntry,
+  type NewPicture,
+  type OpenedScene,
+  type PictureFile,
+  type PictureSubject,
+  type ReplacePictureRequest,
+  type ReplacePictureResult,
+  type ReplaceTarget,
+  type RestorePictureVariant,
+  type SaveAnimationsRequest,
+  type SaveAnimationsResult,
+  type SceneStore,
+  type StoreRefusalReason,
+  type StoreRefused,
+} from "./store.js";
