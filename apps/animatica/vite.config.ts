@@ -1,5 +1,3 @@
-import { cpSync, mkdirSync } from "node:fs";
-import { resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 import { defaultClientConditions, defineConfig } from "vite";
 import { sceneFolderPlugin } from "./server/index.ts";
@@ -24,25 +22,6 @@ export default defineConfig(({ mode }) => {
     cacheDir: `node_modules/.vite/${mode}`,
     plugins: [
       react(),
-      {
-        name: "bench-pocket-assets",
-        writeBundle(options) {
-          const outDir = options.dir ?? resolve(import.meta.dirname, "dist");
-          const pocket = resolve(
-            import.meta.dirname,
-            "../../libs/mechanaria/games/pocket-lines",
-          );
-          const target = resolve(outDir, "bench-pocket");
-          mkdirSync(target, { recursive: true });
-          cpSync(
-            resolve(pocket, "scene/scene.json"),
-            resolve(target, "scene.json"),
-          );
-          cpSync(resolve(pocket, "assets"), resolve(target, "assets"), {
-            recursive: true,
-          });
-        },
-      },
       ...(mode === "test"
         ? []
         : [

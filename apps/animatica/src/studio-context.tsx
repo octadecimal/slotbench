@@ -411,7 +411,13 @@ export function StudioProvider({
   const select = useCallback(
     (next: SelectionTarget | null) => {
       setPickingMode(null);
-      setOpenEffectId(null);
+      setOpenEffectId((prevOpen) => {
+        if (prevOpen !== null) {
+          liveRef.current?.stopClip();
+          setActiveClipId(null);
+        }
+        return null;
+      });
       setSelection((prev) => {
         if (sameSelection(prev, next)) return prev;
         liveRef.current?.stopClip();
@@ -701,7 +707,7 @@ export function StudioProvider({
       const target = event.target;
       if (
         target instanceof HTMLElement &&
-        (target.tagName === "INPUT" ||
+        ((target instanceof HTMLInputElement && target.type !== "range") ||
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT" ||
           target.isContentEditable)

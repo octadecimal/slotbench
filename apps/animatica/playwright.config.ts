@@ -14,7 +14,7 @@ export default defineConfig({
   expect: { timeout: 15_000 },
   use: { baseURL: url, browserName: "chromium", trace: "retain-on-failure" },
   webServer: {
-    command: `vite preview --mode e2e --port ${port.toString()}`,
+    command: `vite preview --mode e2e --port ${port.toString()} --bypass-lock`,
     url,
   },
 });

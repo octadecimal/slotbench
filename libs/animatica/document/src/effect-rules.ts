@@ -129,7 +129,7 @@ function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
   if (max === min) return [0, 0, l];
   const d = max - min;
   const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-  let h = 0;
+  let h: number;
   if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
   else if (max === gn) h = (bn - rn) / d + 2;
   else h = (rn - gn) / d + 4;
@@ -766,10 +766,11 @@ export function applyEffectControl(
     case "width": {
       const stdSpread = standardSpreadForPlace(clip.place);
       const target = (Math.max(0, change.value) / 100) * stdSpread;
-      const cur = recipe.spread ? Math.max(recipe.spread[0], recipe.spread[1]) : 0;
+      const spread = recipe.spread;
+      const cur = spread ? Math.max(spread[0], spread[1]) : 0;
       const nextSpread: [number, number] =
-        cur > 0
-          ? [recipe.spread![0] * (target / cur), recipe.spread![1] * (target / cur)]
+        spread && cur > 0
+          ? [spread[0] * (target / cur), spread[1] * (target / cur)]
           : [
               target,
               recipe.emission.kind === "burst" ? target : Math.round(target * 0.04),

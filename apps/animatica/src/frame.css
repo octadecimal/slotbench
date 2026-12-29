@@ -2027,20 +2027,24 @@ body {
   display: inline-flex;
 }
 
-.where {
+.fx-panel .where {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 8px;
   align-items: center;
+  width: 100%;
+  min-width: 0;
   font-size: 12px;
 }
 
-.where label {
+.fx-panel .where label {
   color: var(--color-secondary);
 }
 
-select.field {
+.fx-panel select.field {
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   height: var(--control-height);
   padding: 0 8px;
   border: 1px solid var(--color-line-strong);
@@ -2049,10 +2053,9 @@ select.field {
   color: var(--color-foreground);
   font-size: 13px;
   font-weight: 550;
-  min-width: 0;
 }
 
-.gamebox {
+.fx-panel .gamebox {
   margin-top: 8px;
   padding: 8px;
   border: 1px solid var(--color-line);
@@ -2063,16 +2066,16 @@ select.field {
   justify-items: start;
 }
 
-.gamebox .where {
+.fx-panel .gamebox .where {
   width: 100%;
 }
 
-.chip-mec {
+.fx-panel .chip-mec {
   background: var(--color-mechanaria-soft);
   color: #c9beff;
 }
 
-.f {
+.fx-panel .f {
   display: grid;
   grid-template-columns: 84px minmax(0, 1fr) 52px;
   align-items: center;
@@ -2081,22 +2084,22 @@ select.field {
   font-size: 12px;
 }
 
-.f .toggle {
+.fx-panel .f .toggle {
   justify-self: end;
 }
 
-.f > label,
-.f > .fl {
+.fx-panel .f > label,
+.fx-panel .f > .fl {
   color: var(--color-secondary);
 }
 
-.f output {
+.fx-panel .f output {
   font-weight: 550;
   text-align: right;
   white-space: nowrap;
 }
 
-.f input[type="range"] {
+.fx-panel .f input[type="range"] {
   accent-color: var(--tint);
   width: 100%;
   height: 20px;
@@ -2104,7 +2107,7 @@ select.field {
   min-width: 0;
 }
 
-.toggle {
+.fx-panel .toggle {
   width: 36px;
   height: 20px;
   border: 0;
@@ -2115,7 +2118,7 @@ select.field {
   flex: none;
 }
 
-.toggle::before {
+.fx-panel .toggle::before {
   content: "";
   position: absolute;
   inset: 2px auto 2px 2px;
@@ -2124,23 +2127,23 @@ select.field {
   background: var(--color-muted);
 }
 
-.toggle[aria-checked="true"] {
+.fx-panel .toggle[aria-checked="true"] {
   background: var(--color-secondary);
 }
 
-.toggle[aria-checked="true"]::before {
+.fx-panel .toggle[aria-checked="true"]::before {
   left: auto;
   right: 2px;
   background: var(--color-canvas);
 }
 
-.picks {
+.fx-panel .picks {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
 
-.picks button {
+.fx-panel .picks button {
   height: 26px;
   padding: 0 10px;
   border: 1px solid var(--color-line-strong);
@@ -2150,21 +2153,21 @@ select.field {
   font: 550 12px / 1 var(--font-sans);
 }
 
-.picks button:hover {
+.fx-panel .picks button:hover {
   background: var(--color-raised);
   color: var(--color-foreground);
 }
 
-.picks button[aria-pressed="true"] {
+.fx-panel .picks button[aria-pressed="true"] {
   border-color: var(--color-action);
   color: var(--color-foreground);
 }
 
-.f.cols {
+.fx-panel .f.cols {
   min-height: 36px;
 }
 
-.sws {
+.fx-panel .sws {
   grid-column: 2 / 4;
   display: flex;
   flex-wrap: wrap;
@@ -2172,8 +2175,8 @@ select.field {
   align-items: center;
 }
 
-.sws button,
-.sws .own {
+.fx-panel .sws button,
+.fx-panel .sws .own {
   width: 24px;
   height: 24px;
   padding: 0;
@@ -2183,13 +2186,13 @@ select.field {
   flex: none;
 }
 
-.sws button[aria-checked="true"] {
+.fx-panel .sws button[aria-checked="true"] {
   box-shadow:
     0 0 0 2px var(--color-chrome),
     0 0 0 4px var(--color-foreground);
 }
 
-.sws .own {
+.fx-panel .sws .own {
   display: grid;
   place-items: center;
   background: none;
@@ -2197,12 +2200,12 @@ select.field {
   cursor: pointer;
 }
 
-.sws .own .ic {
+.fx-panel .sws .own .ic {
   width: 13px;
   height: 13px;
 }
 
-.sws .own input {
+.fx-panel .sws .own input {
   position: absolute;
   inset: 0;
   opacity: 0;
@@ -2211,18 +2214,18 @@ select.field {
   cursor: pointer;
 }
 
-.sws .own:focus-within {
+.fx-panel .sws .own:focus-within {
   outline: 2px solid var(--color-action);
   outline-offset: 2px;
 }
 
-.sws .color-word {
+.fx-panel .sws .color-word {
   font-size: 12px;
   color: var(--color-secondary);
   margin-left: 2px;
 }
 
-.warnn {
+.fx-panel .warnn {
   color: var(--color-warning);
   margin: 2px 0 6px;
 }
@@ -2353,11 +2356,11 @@ select.field {
     font-size: 10px;
   }
 
-  .where .button {
+  .fx-panel .where .button {
     padding: 0 10px;
   }
 
-  .where select {
+  .fx-panel .where select {
     min-width: 0;
   }
 

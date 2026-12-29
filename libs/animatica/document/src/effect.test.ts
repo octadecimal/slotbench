@@ -15,7 +15,7 @@ import {
 
 function loadEffectsFromMotion(relPath: string): LiveEffect[] {
   const fullPath = resolve(import.meta.dirname, "../../../../", relPath);
-  const raw = JSON.parse(readFileSync(fullPath, "utf8"));
+  const raw: unknown = JSON.parse(readFileSync(fullPath, "utf8"));
   const doc = MotionDocument.parse(raw);
   return doc.clips.filter((c): c is LiveEffect => c.kind === "effect");
 }
@@ -28,18 +28,16 @@ function approxClose(a: unknown, b: unknown, tol = 1e-6): boolean {
     return a.length === b.length && a.every((v, i) => approxClose(v, b[i], tol));
   }
   if (a && b && typeof a === "object" && typeof b === "object") {
-    const ka = Object.keys(a).sort();
-    const kb = Object.keys(b).sort();
+    const recA = Object.fromEntries(Object.entries(a));
+    const recB = Object.fromEntries(Object.entries(b));
+    const ka = Object.keys(recA).sort();
+    const kb = Object.keys(recB).sort();
     return (
       ka.length === kb.length &&
       ka.every(
         (k, i) =>
           k === kb[i] &&
-          approxClose(
-            (a as Record<string, unknown>)[k],
-            (b as Record<string, unknown>)[k],
-            tol,
-          ),
+          approxClose(recA[k], recB[k], tol),
       )
     );
   }
@@ -111,7 +109,11 @@ describe("effect-rules", () => {
           const c3 = applyEffectControl(c2, back);
           // When speed drops to 40%, stream rate may be clamped at 400; skip exact recipe equality if capped.
           if (name === "speed" && initial.emissionKind === "stream") {
-            expect(readEffectControls(c3).speedPct).toBe(initial.speedPct);
+            const c3Ctl = readEffectControls(c3);
+            expect(c3Ctl.kind).toBe("particles");
+            if (c3Ctl.kind === "particles") {
+              expect(c3Ctl.speedPct).toBe(initial.speedPct);
+            }
           } else {
             expect(approxClose(c3.recipe, clip.recipe, 0.05)).toBe(true);
           }
@@ -174,7 +176,11 @@ describe("effect-rules", () => {
     // Raise amount above cap at 100% rise speed (life[1] = 4400 ms -> max rate = floor(400000/4400) = 90, slider cap = 80)
     // Lower speed to 40% (life[1] = 11000 ms -> max rate = floor(400000/11000) = 36)
     const highRate = applyEffectControl(embers, { kind: "amount", value: 80 });
-    expect(readEffectControls(highRate).kind === "particles" && (readEffectControls(highRate) as { amount: number }).amount).toBe(80);
+    const highCtl = readEffectControls(highRate);
+    expect(highCtl.kind).toBe("particles");
+    if (highCtl.kind === "particles") {
+      expect(highCtl.amount).toBe(80);
+    }
 
     const slowed = applyEffectControl(highRate, { kind: "speed", value: 40 });
     const slowedCtl = readEffectControls(slowed);
@@ -201,7 +207,7 @@ describe("effect-rules", () => {
     const restored = applyEffectControl(endless, {
       kind: "keeps-going",
       value: false,
-      restoreLengthMs: coins.length ?? undefined,
+      ...(coins.length !== null ? { restoreLengthMs: coins.length } : {}),
     });
     expect(restored.length).toBe(3600);
     expect(readEffectControls(restored).lastsSec).toBe(3.6);
@@ -215,11 +221,15 @@ describe("effect-rules", () => {
     const ctl = readEffectControls(custom);
     expect(ctl.disabled.reach).toBeTruthy();
 
+    const baseEmbers = createReadyEffect("embers", "e1", "custom embers");
+    if (baseEmbers.recipe.kind !== "particles") {
+      throw new Error("expected particles");
+    }
     const customStream: LiveEffect = {
-      ...createReadyEffect("embers", "e1", "custom embers"),
+      ...baseEmbers,
       length: null,
       recipe: {
-        ...(createReadyEffect("embers", "e1", "custom embers").recipe as Extract<LiveEffect["recipe"], { kind: "particles" }>),
+        ...baseEmbers.recipe,
         emission: { kind: "stream", rate: 120, duration: 2000 },
       },
     };
@@ -238,7 +248,13 @@ describe("effect-rules", () => {
     expect(shifted[1]?.[1]).toBe(0xff6f9f);
     // First stop was lighter than second stop, and should remain lighter
     const lum = (c: number) => ((c >> 16) & 255) + ((c >> 8) & 255) + (c & 255);
-    expect(lum(shifted[0]![1])).toBeGreaterThan(lum(shifted[1]![1]));
+    const first = shifted[0];
+    const second = shifted[1];
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    if (first && second) {
+      expect(lum(first[1])).toBeGreaterThan(lum(second[1]));
+    }
   });
 
   it("generates free effect names", () => {

@@ -1,5 +1,7 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { extname, resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { MotionDocument, problems, readMotion } from "@slotbench/motion";
 import { BuiltScene } from "@slotbench/scene";
@@ -360,7 +362,7 @@ test.describe("Slice 10: live effects", () => {
               style.textOverflow !== "ellipsis"
             );
           })
-          .map((el) => el.textContent?.trim() ?? ""),
+          .map((el) => el.textContent.trim()),
       }));
       expect(overflow.docOverflow, `width=${width.toString()} ${JSON.stringify(overflow)}`).toBe(false);
       expect(overflow.controlsOutOfBounds).toEqual([]);
@@ -397,7 +399,7 @@ test.describe("Slice 10: live effects", () => {
     // Check landscape/portrait toggle and element visibility
     const elementIds = await page.evaluate(() => {
       const opts = Array.from(document.querySelectorAll("#where option"))
-        .map((o) => (o as HTMLOptionElement).value)
+        .map((o) => (o instanceof HTMLOptionElement ? o.value : ""))
         .filter((v) => v.startsWith("element:"));
       return opts;
     });
@@ -499,5 +501,214 @@ test.describe("Slice 10: live effects", () => {
     }
     expect(shots[0]?.equals(shots[4] ?? Buffer.alloc(0))).toBe(false);
     expect(shots[0]?.equals(shots[1] ?? Buffer.alloc(0))).toBe(false);
+  });
+
+  test("normal build contains no measuring tool code or Pocket Lines files", () => {
+    const distDir = resolve(import.meta.dirname, "../dist");
+    expect(existsSync(resolve(distDir, "bench-pocket"))).toBe(false);
+    const assetsDir = resolve(distDir, "assets");
+    for (const file of readdirSync(assetsDir)) {
+      if (!file.endsWith(".js")) continue;
+      const body = readFileSync(resolve(assetsDir, file), "utf8");
+      expect(body).not.toContain("createBenchSession");
+      expect(body).not.toContain("bench-pocket");
+      expect(body).not.toContain("BenchPage");
+    }
+  });
+
+  test("standalone phone benchmark renders 15 places differing between lit and off and across two times while lit", async ({
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    const appDir = resolve(import.meta.dirname, "..");
+    const benchDist = resolve(appDir, "dist-bench");
+    if (!existsSync(resolve(benchDist, "index.html"))) {
+      execFileSync(
+        process.platform === "win32" ? "corepack.cmd" : "corepack",
+        ["pnpm", "exec", "vite", "build", "--config", "vite.bench.config.ts"],
+        { cwd: appDir, stdio: "inherit" },
+      );
+    }
+
+    const mime: Record<string, string> = {
+      ".html": "text/html; charset=utf-8",
+      ".js": "text/javascript; charset=utf-8",
+      ".css": "text/css; charset=utf-8",
+      ".json": "application/json; charset=utf-8",
+      ".png": "image/png",
+      ".webp": "image/webp",
+      ".woff2": "font/woff2",
+    };
+
+    const server = createServer((req, res) => {
+      const reqPath = (req.url ?? "/").split("?")[0] ?? "/";
+      const rel = reqPath === "/" ? "index.html" : reqPath.replace(/^\/+/, "");
+      const target = resolve(benchDist, rel);
+      if (!target.startsWith(benchDist) || !existsSync(target)) {
+        res.statusCode = 404;
+        res.end("Not found");
+        return;
+      }
+      res.setHeader("Content-Type", mime[extname(target)] ?? "application/octet-stream");
+      res.end(readFileSync(target));
+    });
+
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => { r(); }));
+    const addr = server.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 3,
+    });
+    const page = await context.newPage();
+    try {
+      await page.goto(`http://127.0.0.1:${port.toString()}/`, {
+        waitUntil: "networkidle",
+      });
+      const canvas = page.locator("canvas");
+      await expect(canvas).toBeVisible();
+      const canvasWidth = await canvas.evaluate((c: HTMLCanvasElement) => c.width);
+      expect(canvasWidth).toBe(1170);
+
+      const off0 = await canvas.screenshot();
+      await page.getByRole("button", { name: "Run benchmark" }).click();
+      await page.waitForFunction(
+        () =>
+          (document.querySelector('[data-testid="bench-status"]')?.textContent ?? "").includes(
+            "15 places · lit",
+          ),
+        { timeout: 30000 },
+      );
+      let lit1 = off0;
+      await expect(async () => {
+        lit1 = await canvas.screenshot();
+        expect(lit1.equals(off0)).toBe(false);
+      }).toPass({ timeout: 25_000 });
+
+      await expect(async () => {
+        const lit2 = await canvas.screenshot();
+        expect(lit2.equals(lit1)).toBe(false);
+      }).toPass({ timeout: 15_000 });
+    } finally {
+      await page.close().catch(() => {});
+      await context.close().catch(() => {});
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => { r(); }));
+    }
+  });
+
+  test("slider arrow gestures, Ctrl+Z on slider, leaving panel stops playback, out-of-range slider recovery, and phone touch Move", async ({
+    page,
+    browser,
+  }) => {
+    const bundle = loadBundle(sampleRoot, false);
+    const outOfRangeMotion: MotionDocument = {
+      schemaVersion: 1,
+      rigs: bundle.motion?.rigs ?? [],
+      clips: [
+        ...(bundle.motion?.clips ?? []),
+        {
+          kind: "effect",
+          id: "fx-big-size",
+          name: "big-sparkle",
+          place: { kind: "game" },
+          length: 1000,
+          recipe: {
+            kind: "particles",
+            emission: { kind: "burst", count: 22 },
+            life: [900, 1100],
+            speed: [40, 120],
+            angle: [0, 6.283185],
+            drag: 1.5,
+            gravity: 0,
+            spin: [-2, 2],
+            spread: [120, 120],
+            size: [[0, 60], [1, 60]], // 250% of 24
+            opacity: [[0, 1], [1, 0]],
+            color: [[0, 0xffc53a]],
+            sprite: { kind: "shape", shape: "star" },
+          },
+        },
+      ],
+    };
+
+    await mountMockStore(page, {
+      ...bundle,
+      motion: outOfRangeMotion,
+      title: "Starlight Meadow",
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    await page.getByRole("navigation", { name: "Scene elements" }).getByRole("button", { name: /^The scene/ }).click();
+    await page.locator(".clips .clip", { hasText: "big-sparkle" }).click();
+
+    // 1. Out-of-range slider (250%) shows stored value and disabled reason
+    const sizeSlider = page.locator("#fx-size");
+    await expect(sizeSlider).toHaveValue("250");
+    await expect(sizeSlider).toBeDisabled();
+    await expect(page.locator(".fx-panel .warnn")).toContainText("250%");
+
+    // 2. Two separate arrow presses = two Undo steps; Ctrl+Z works with focus on slider
+    const amountSlider = page.locator("#fx-amount");
+    const initialAmount = Number(await amountSlider.inputValue());
+    await amountSlider.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(amountSlider).toHaveValue((initialAmount + 1).toString());
+    await page.keyboard.press("ArrowRight");
+    await expect(amountSlider).toHaveValue((initialAmount + 2).toString());
+    await page.keyboard.press("Control+z");
+    await expect(amountSlider).toHaveValue((initialAmount + 1).toString());
+    await page.keyboard.press("Control+z");
+    await expect(amountSlider).toHaveValue(initialAmount.toString());
+
+    // 3. One press held down = one Undo step
+    await page.keyboard.down("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.up("ArrowRight");
+    await expect(amountSlider).toHaveValue((initialAmount + 2).toString());
+    await page.keyboard.press("Control+z");
+    await expect(amountSlider).toHaveValue(initialAmount.toString());
+
+    // 4. Leaving panel via elements list ("The scene") stops what was playing
+    await page.getByRole("navigation", { name: "Scene elements" }).getByRole("button", { name: /^The scene/ }).click();
+    await expect(page.locator(".fx-panel")).toHaveCount(0);
+    await expect(page.locator(".clips .clip", { hasText: "big-sparkle" })).toHaveAttribute("aria-pressed", "false");
+
+    // Leaving via Back stops playback
+    await page.locator(".clips .clip", { hasText: "big-sparkle" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page.locator(".clips .clip", { hasText: "big-sparkle" })).toHaveAttribute("aria-pressed", "false");
+
+    // Leaving via Escape stops playback
+    await page.locator(".clips .clip", { hasText: "big-sparkle" }).click();
+    await expect(page.locator(".panel-title h2")).toHaveText("big-sparkle");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".clips .clip", { hasText: "big-sparkle" })).toHaveAttribute("aria-pressed", "false");
+
+    // 5. Real touch events on "Move" at phone width (390x844, hasTouch: true)
+    const touchCtx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+    });
+    const touchPage = await touchCtx.newPage();
+    try {
+      await mountMockStore(touchPage, {
+        ...bundle,
+        motion: outOfRangeMotion,
+        title: "Starlight Meadow",
+      });
+      await touchPage.goto("/");
+      await touchPage.getByRole("button", { name: "Elements" }).tap();
+      await touchPage.getByRole("navigation", { name: "Scene elements" }).getByRole("button", { name: /^The scene/ }).tap();
+      await touchPage.locator(".clips .clip", { hasText: "big-sparkle" }).tap();
+      await touchPage.getByRole("button", { name: "Move", exact: true }).tap();
+      await expect(touchPage.locator(".hit.place").first()).toBeVisible();
+      await touchPage.locator(".hit.place").first().tap();
+      await expect(touchPage.locator("#sample")).not.toHaveValue("2,1");
+    } finally {
+      await touchCtx.close();
+    }
   });
 });

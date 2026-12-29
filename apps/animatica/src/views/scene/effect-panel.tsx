@@ -71,6 +71,15 @@ function EffectSlider({
   readonly onChange: (next: number) => void;
   readonly onEndGesture: () => void;
 }) {
+  const [seenRange, setSeenRange] = useState<{ min: number; max: number }>({
+    min: Math.min(min, value),
+    max: Math.max(max, value),
+  });
+  const effectiveMin = Math.min(min, seenRange.min, value);
+  const effectiveMax = Math.max(max, seenRange.max, value);
+  if (effectiveMin < seenRange.min || effectiveMax > seenRange.max) {
+    setSeenRange({ min: effectiveMin, max: effectiveMax });
+  }
   const out = `${display ?? value.toString()}${unit}`;
   return (
     <>
@@ -79,10 +88,10 @@ function EffectSlider({
         <input
           type="range"
           id={id}
-          min={min}
-          max={max}
+          min={effectiveMin}
+          max={effectiveMax}
           step={step}
-          value={Math.max(min, Math.min(max, value))}
+          value={value}
           disabled={disabledReason !== undefined}
           title={disabledReason}
           onChange={(e) => {
@@ -382,7 +391,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
         </p>
       </div>
 
-      <div className="panel-body">
+      <div className="panel-body fx-panel">
         {missingPictureProblem || hasLoadError ? (
           <section className="panel-sec">
             <div className="warnbox">
