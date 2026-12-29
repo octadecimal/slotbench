@@ -1280,6 +1280,8 @@ Rules:
 
 **Outcome** Today's split scenes gain matching painted symbol sets in the **local app only** (`wholeGame` on by default locally and off in hosted builds) without changing persisted schemas or advancing the `#901` rollback floor (`bb45a794523f6b827a9f517069068f3e7f6a41cb` / `a51a17a5`). **Changes for members** In the local app, users name six symbols, compare three painted sets on the reels, mix single picks or apply from `Today`, and undo as one edit; the hosted site is unchanged. Evidence: [paired captures](evidence/scenaria-whole-game/21a/README.md).
 
+Rules:
+
 - **Look & name planning:** Proposes the five look fields (with single-concept image access when supported or text-only fallback using up to 8,192 chars) and optional symbol shapes without overwriting user-edited or removed shapes; explicit OpenRouter opt-in is required before any paid request.
 - **Painting, 3a single-set retry & partial picks:** Starts 3-try `symbol-sheet` jobs (`hasFigure` preserved), registers `finished`/`shadow` `artwork_variants`, supports single-symbol retries preserving the other 5 across set switches and reloads, supports `retry-set` for failed sets (1 provider turn + atomic cancel of unused slots, preserving pre-publication cancels), and allows picking 1 or more symbols from `Today` while keeping unpicked `sun`/`moon`/`star` stand-ins.
 - **Authoritative scene edit:** Applies symbols via one `SetSymbols` command (`expectedRevision` + transactional settlement guard + terminal `unsettled_step` rejection on client) with undo/restore and recovery inventory compatibility.
