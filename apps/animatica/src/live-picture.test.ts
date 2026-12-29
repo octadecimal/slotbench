@@ -3,6 +3,7 @@ import { Container, Sprite, Texture } from "pixi.js";
 import { describe, expect, it } from "vitest";
 import {
   countVisibleRigDrawings,
+  loopStartFor,
   resolvePreviewMotion,
 } from "./live-picture.ts";
 
@@ -145,5 +146,39 @@ describe("resolvePreviewMotion", () => {
         ["b-crown-reel", { kind: "reel", column: 1, row: 0 }],
       ]);
     }
+  });
+});
+
+describe("loopStartFor", () => {
+  it("keeps the running cycle start when re-anchored across length edits and advances past ended cycles", () => {
+    // Coins 3.6 s (cycle 4.1 s) at 60,000 ms -> cycle 14 started at 57,400 ms
+    const before = loopStartFor(0, 3600, 60_000);
+    expect(before).toEqual({ originAt: 0, startAt: 57_400 });
+
+    // Re-anchor origin to running cycle start (57,400) before taking new length 3.7 s, 3.8 s, and Undo 3.6 s
+    const at37 = loopStartFor(before.startAt, 3700, 60_000);
+    expect(at37).toEqual({ originAt: 57_400, startAt: 57_400 });
+    const at38 = loopStartFor(at37.startAt, 3800, 60_000);
+    expect(at38).toEqual({ originAt: 57_400, startAt: 57_400 });
+    const undone = loopStartFor(at38.startAt, 3600, 60_000);
+    expect(undone).toEqual({ originAt: 57_400, startAt: 57_400 });
+
+    // Next cycle counts from the re-anchored origin (57,400 + 3,800 + 500 = 61,700)
+    expect(loopStartFor(57_400, 3800, 61_700)).toEqual({
+      originAt: 57_400,
+      startAt: 61_700,
+    });
+
+    // Shortening past elapsed (2.1 s -> cycle 2.6 s) immediately advances to next cycle at 60,000 ms
+    expect(loopStartFor(57_400, 2100, 60_000)).toEqual({
+      originAt: 57_400,
+      startAt: 60_000,
+    });
+
+    // Jumping back in time before originAt still resolves from 0 for the current length
+    expect(loopStartFor(57_400, 1000, 350)).toEqual({
+      originAt: 0,
+      startAt: 0,
+    });
   });
 });

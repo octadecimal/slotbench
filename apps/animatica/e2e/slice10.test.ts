@@ -3001,6 +3001,273 @@ test.describe("Slice 10: live effects", () => {
     expect(backwardCount).toBe(forwardCount);
   });
 
+  test("changing Coins Lasts at 60,000 ms keeps the running cycle start (paused & playing), Undo restores pixel-for-pixel, and shortening past elapsed ends the cycle cleanly", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    const bundle = loadBundle(sampleRoot, false);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await page.clock.pauseAt(Date.now() + 1000);
+    await page.clock.runFor(64);
+
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "New clip for the scene" })
+      .getByRole("button", { name: /^Coins/ })
+      .click();
+    await expect(page.locator("#fx-lasts")).toHaveValue("3.6");
+    await pauseIfPlaying(page);
+
+    // Jump to 60,000 ms (cycle 14 starts at 14 * 4100 = 57,400 ms, elapsed = 2,600 ms)
+    await page.evaluate(() => {
+      window.__animatica?.seek(0);
+      window.__animatica?.seek(60_000);
+    });
+    const stats36 = await page.evaluate(() => {
+      const s = window.__animatica?.getLiveStats();
+      return {
+        count: s?.particleCount ?? 0,
+        startAt: s?.activeSoloStartAt ?? null,
+      };
+    });
+    const count36 = stats36.count;
+    expect(stats36.startAt).toBe(57_400);
+    expect(count36).toBeGreaterThan(15);
+
+    // Snapshot canvas at 60,000 ms before editing
+    await page.evaluate(() => {
+      const canvas = document.querySelector<HTMLCanvasElement>(
+        ".stage-canvas canvas",
+      );
+      if (!canvas) throw new Error("missing canvas");
+      const snap = document.createElement("canvas");
+      snap.id = "__coins-60k-base";
+      snap.style.display = "none";
+      snap.width = canvas.width;
+      snap.height = canvas.height;
+      const ctx = snap.getContext("2d");
+      if (!ctx) throw new Error("missing 2d context");
+      ctx.drawImage(canvas, 0, 0);
+      document.body.appendChild(snap);
+    });
+
+    const diffFromBase = async () =>
+      page.evaluate(() => {
+        const snap = document.getElementById("__coins-60k-base");
+        const canvas = document.querySelector<HTMLCanvasElement>(
+          ".stage-canvas canvas",
+        );
+        if (!(snap instanceof HTMLCanvasElement) || !canvas) return -1;
+        const off = document.createElement("canvas");
+        off.width = canvas.width;
+        off.height = canvas.height;
+        const ctx = off.getContext("2d");
+        const baseCtx = snap.getContext("2d");
+        if (!ctx || !baseCtx) return -1;
+        ctx.drawImage(canvas, 0, 0);
+        const cur = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        const base = baseCtx.getImageData(
+          0,
+          0,
+          canvas.width,
+          canvas.height,
+        ).data;
+        let diff = 0;
+        for (let i = 0; i < cur.length; i += 4) {
+          if (
+            cur[i] !== base[i] ||
+            cur[i + 1] !== base[i + 1] ||
+            cur[i + 2] !== base[i + 2] ||
+            cur[i + 3] !== base[i + 3]
+          ) {
+            diff += 1;
+          }
+        }
+        return diff;
+      });
+
+    const setRangeValue = async (val: string) => {
+      await page.locator("#fx-lasts").evaluate((el, nextVal) => {
+        if (!(el instanceof HTMLInputElement)) return;
+        const desc = Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        );
+        desc?.set?.call(el, nextVal);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }, val);
+      await page.waitForTimeout(0);
+    };
+
+    // 1. Paused: 3.6 -> 3.7 -> 3.8 s in one gesture keeps cycle start at 57,400 and changes coin count only slightly
+    await page.locator("#fx-lasts").dispatchEvent("pointerdown", {
+      pointerId: 1,
+      pointerType: "mouse",
+      button: 0,
+    });
+    await setRangeValue("3.7");
+    await expect(page.locator("#fx-lasts")).toHaveValue("3.7");
+    const stats37 = await page.evaluate(() => {
+      const s = window.__animatica?.getLiveStats();
+      return {
+        count: s?.particleCount ?? 0,
+        startAt: s?.activeSoloStartAt ?? null,
+      };
+    });
+    const count37 = stats37.count;
+    expect(stats37.startAt).toBe(57_400);
+    expect(
+      count37,
+      `paused 3.6 -> 3.7s should stay near ${count36.toString()} coins`,
+    ).toBeGreaterThan(15);
+    expect(
+      Math.abs(count37 - count36),
+      `paused 3.6 -> 3.7s delta from ${count36.toString()} to ${count37.toString()}`,
+    ).toBeLessThanOrEqual(8);
+
+    await setRangeValue("3.8");
+    await expect(page.locator("#fx-lasts")).toHaveValue("3.8");
+    const stats38 = await page.evaluate(() => {
+      const s = window.__animatica?.getLiveStats();
+      return {
+        count: s?.particleCount ?? 0,
+        startAt: s?.activeSoloStartAt ?? null,
+      };
+    });
+    const count38 = stats38.count;
+    expect(stats38.startAt).toBe(57_400);
+    expect(
+      count38,
+      `paused 3.7 -> 3.8s should stay near ${count36.toString()} coins`,
+    ).toBeGreaterThan(15);
+    expect(
+      Math.abs(count38 - count36),
+      `paused 3.7 -> 3.8s delta from ${count36.toString()} to ${count38.toString()}`,
+    ).toBeLessThanOrEqual(10);
+
+    await page.locator("#fx-lasts").dispatchEvent("pointerup", {
+      pointerId: 1,
+      pointerType: "mouse",
+      button: 0,
+    });
+
+    // Undo restores 3.6 s and matches the before-drag picture pixel for pixel
+    await page.keyboard.press("Control+z");
+    await expect(page.locator("#fx-lasts")).toHaveValue("3.6");
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => window.__animatica?.getLiveStats()?.particleCount ?? -1,
+        ),
+      )
+      .toBe(count36);
+    await expect.poll(() => diffFromBase()).toBe(0);
+
+    // 2. Playing: 3.6 -> 3.7 -> 3.8 s in one gesture keeps running cycle without dropping coins
+    await page.getByRole("button", { name: "Play everything" }).click();
+    await page.clock.fastForward(16);
+    const playCount36 = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.particleCount ?? 0,
+    );
+    expect(playCount36).toBeGreaterThan(15);
+
+    await page.locator("#fx-lasts").dispatchEvent("pointerdown", {
+      pointerId: 2,
+      pointerType: "mouse",
+      button: 0,
+    });
+    await setRangeValue("3.7");
+    await page.clock.fastForward(16);
+    const playStats37 = await page.evaluate(() => {
+      const s = window.__animatica?.getLiveStats();
+      return {
+        count: s?.particleCount ?? 0,
+        startAt: s?.activeSoloStartAt ?? null,
+      };
+    });
+    expect(playStats37.startAt).toBe(57_400);
+    expect(
+      Math.abs(playStats37.count - playCount36),
+      `playing 3.6 -> 3.7s delta (${playCount36.toString()} -> ${playStats37.count.toString()})`,
+    ).toBeLessThanOrEqual(10);
+
+    await setRangeValue("3.8");
+    await page.clock.fastForward(16);
+    const playStats38 = await page.evaluate(() => {
+      const s = window.__animatica?.getLiveStats();
+      return {
+        count: s?.particleCount ?? 0,
+        startAt: s?.activeSoloStartAt ?? null,
+      };
+    });
+    expect(playStats38.startAt).toBe(57_400);
+    expect(
+      Math.abs(playStats38.count - playCount36),
+      `playing 3.7 -> 3.8s delta (${playCount36.toString()} -> ${playStats38.count.toString()})`,
+    ).toBeLessThanOrEqual(12);
+    await page.locator("#fx-lasts").dispatchEvent("pointerup", {
+      pointerId: 2,
+      pointerType: "mouse",
+      button: 0,
+    });
+
+    // Undo back to 3.6 s while playing
+    await page.keyboard.press("Control+z");
+    await expect(page.locator("#fx-lasts")).toHaveValue("3.6");
+    await pauseIfPlaying(page);
+
+    // 3. One step that ends the running cycle (at 60,000 ms, elapsed is 2,600 ms from 57,400 ms)
+    await page.evaluate(() => window.__animatica?.seek(60_000));
+    // Shorten to 2.3 s (cycle = 2.8 s -> ends at 59,700 ms, next cycle starts at 60,200 ms)
+    await page.locator("#fx-lasts").fill("2.3");
+    await expect(page.locator("#fx-lasts")).toHaveValue("2.3");
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => window.__animatica?.getLiveStats()?.particleCount ?? -1,
+        ),
+      )
+      .toBe(0);
+    // Advancing to 60,550 ms (350 ms into the next cycle from 57,400 + 2,800 = 60,200 ms) draws coins again
+    await page.evaluate(() => window.__animatica?.seek(60_550));
+    const nextCycle = await page.evaluate(() => {
+      const s = window.__animatica?.getLiveStats();
+      return {
+        count: s?.particleCount ?? 0,
+        startAt: s?.activeSoloStartAt ?? null,
+      };
+    });
+    expect(nextCycle.startAt).toBe(60_200);
+    expect(nextCycle.count).toBeGreaterThan(5);
+
+    // Undo back to 3.6 s at 60,000 ms, then shorten to 2.1 s (cycle = 2.6 s -> next cycle starts immediately at 60,000 ms)
+    await page.evaluate(() => window.__animatica?.seek(60_000));
+    await page.keyboard.press("Control+z");
+    await expect(page.locator("#fx-lasts")).toHaveValue("3.6");
+    await page.locator("#fx-lasts").fill("2.1");
+    await expect(page.locator("#fx-lasts")).toHaveValue("2.1");
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? null,
+        ),
+      )
+      .toBe(60_000);
+    await page.evaluate(() => window.__animatica?.seek(60_350));
+    expect(
+      await page.evaluate(
+        () => window.__animatica?.getLiveStats()?.particleCount ?? 0,
+      ),
+    ).toBeGreaterThan(0);
+  });
+
   test("glow shines around Pip the fox in EffectPanel playing and paused, after seek, edits, Undo, and Show the clip itself (Landscape & Portrait, 390 scroll reset)", async ({
     page,
   }) => {

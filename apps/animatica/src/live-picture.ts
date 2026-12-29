@@ -94,6 +94,7 @@ export interface LivePictureStats {
   readonly rafScheduled: boolean;
   readonly activeInstances: number;
   readonly particleCount: number;
+  readonly activeSoloStartAt: number | null;
   readonly particleCountSamples: readonly number[];
   readonly frameIntervalsMs: readonly number[];
   readonly drawDurationsMs: readonly number[];
@@ -491,7 +492,7 @@ export function resolvePreviewMotion(
   };
 }
 
-function loopStartFor(
+export function loopStartFor(
   originAt: number,
   duration: number,
   nowMs: number,
@@ -2609,9 +2610,20 @@ export async function createLivePicture(
               activeSoloClip = undefined;
               soloRemoved = true;
             } else {
-              activeSoloClip.clip = updated;
+              const oldDur =
+                activeSoloClip.clip.kind === "sequence"
+                  ? Infinity
+                  : clipEnd(activeSoloClip.clip);
               const isSequence = updated.kind === "sequence";
               const dur = isSequence ? Infinity : clipEnd(updated);
+              if (activeSoloClip.loop && dur !== oldDur) {
+                activeSoloClip.originAt = loopStartFor(
+                  activeSoloClip.originAt,
+                  oldDur,
+                  clockMs,
+                ).startAt;
+              }
+              activeSoloClip.clip = updated;
               activeSoloClip.endAt = Number.isFinite(dur)
                 ? activeSoloClip.startAt + dur
                 : Infinity;
@@ -2762,6 +2774,7 @@ export async function createLivePicture(
         rafScheduled: rafId !== undefined,
         activeInstances: activeLivePictureInstances,
         particleCount: lastDrawnParticles,
+        activeSoloStartAt: activeSoloClip?.startAt ?? null,
         particleCountSamples: [...particleCountSamples],
         frameIntervalsMs: [...frameIntervalsMs],
         drawDurationsMs: [...drawDurationsMs],
