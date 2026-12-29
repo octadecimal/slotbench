@@ -169,7 +169,22 @@ function nightsFigure(box) {
     side.machineWin = 0;
   }
 
+  // The side whose followed player was last read out, chosen by keyboard.
+  /** @type {NightSide | null} */
+  let announced = null;
+
+  function announce() {
+    const p = announced && announced.followed !== null ? announced.players[announced.followed] : null;
+    const text = !p
+      ? ""
+      : p.out
+        ? `Player ${p.index + 1}: out after ${p.outSpin} spins`
+        : `Player ${p.index + 1}: ${formatDollars(p.money)}`;
+    if (live.textContent !== text) live.textContent = text;
+  }
+
   function resetAll() {
+    live.textContent = "";
     spins = 0;
     debt = 0;
     wait = 0;
@@ -398,6 +413,7 @@ function nightsFigure(box) {
     }
     // Pressing play starts a new night at once.
     wait = holdSeconds;
+    announce();
     drawAll();
   }
 
@@ -513,14 +529,8 @@ function nightsFigure(box) {
       }
       event.preventDefault();
       side.followed = next;
-      if (next === null) {
-        live.textContent = "";
-      } else {
-        const p = required(side.players[next]);
-        live.textContent = p.out
-          ? `Player ${p.index + 1}: out after ${p.outSpin} spins`
-          : `Player ${p.index + 1}: ${formatDollars(p.money)}`;
-      }
+      announced = side;
+      announce();
       drawSide(side);
     });
   }
@@ -534,12 +544,14 @@ function nightsFigure(box) {
   });
 
   resetAll();
+  let reducedSettled = false;
   const playback = player(
     box,
     "night",
     (dt) => {
       time += dt;
       if (finished()) {
+        if (wait === 0) announce();
         wait += dt;
         if (wait >= holdSeconds) {
           if (!playback.autoplay) {
@@ -581,7 +593,10 @@ function nightsFigure(box) {
       drawAll();
     },
     (running) => {
-      if (motion.matches && !running && !finished()) finishInPlace();
+      // Finish once when reduced motion applies. A night the visitor starts can still be paused.
+      if (motion.matches && !reducedSettled && !finished()) finishInPlace();
+      else if (!running) announce();
+      reducedSettled = motion.matches;
     },
   );
 
@@ -805,7 +820,7 @@ function guessFigure(box) {
     (dt) => {
       syncActiveTimer();
       if (done) {
-        if (!everClicked && !motion.matches) {
+        if (!everClicked && !motion.matches && document.activeElement !== again) {
           holdElapsed += dt;
           if (holdElapsed >= 5) deal();
         }

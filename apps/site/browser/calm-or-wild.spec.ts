@@ -163,6 +163,24 @@ test("the guessing game handles right, wrong, deal again, keyboard path, and sta
   expect(problems).toEqual([]);
 });
 
+test("a guess that revealed itself waits while Deal again has focus", async ({ page }) => {
+  await page.clock.install({ time: 0 });
+  await page.goto(post);
+  await page.clock.pauseAt(60_000);
+  const guess = page.locator("#guess");
+  await guess.locator(".view").scrollIntoViewIfNeeded();
+  await expect(guess.getByRole("button", { name: "Pause the guessing game" })).toBeVisible();
+  await page.clock.runFor(12_000);
+  await expect(guess.locator(".view")).toHaveClass(/\bdone\b/);
+  const again = guess.getByRole("button", { name: "Deal again" });
+  await again.focus();
+  await page.clock.runFor(8000);
+  await expect(again).toBeFocused();
+  await again.blur();
+  await page.clock.runFor(6000);
+  await expect(guess.locator(".view")).not.toHaveClass(/\bdone\b/);
+});
+
 test("reduced motion and live motion switching finish the night and complete strips", async ({ page, baseURL }) => {
   if (!baseURL) throw new Error("Missing local site URL");
   const problems = watch(page, baseURL);
@@ -183,19 +201,40 @@ test("reduced motion and live motion switching finish the night and complete str
   await expect(guess.getByRole("button", { name: "Play the guessing game" })).toBeVisible();
   expect(await guess.locator(".spins i[data-win]").count()).toBeGreaterThan(0);
 
+  await expect(guess.locator("#guess-a-desc")).toHaveText(/in 40 spins/);
+  await expect(guess.locator("#guess-b-desc")).toHaveText(/in 40 spins/);
+
   await guess.locator(".view button").first().click();
   await expect(guess.locator(".view")).toHaveClass(/\bdone\b/);
+
+  // Play starts a new night at once only after a finished one, and pausing it doesn't skip ahead.
+  await nights.getByRole("button", { name: "Play the night" }).click();
+  await expect(nights.locator("[data-playing]")).toHaveText(["50", "50"]);
+  await nights.getByRole("button", { name: "Pause the night" }).click();
+  await expect(nights.getByRole("button", { name: "Play the night" })).toBeVisible();
+  await expect(nights.locator("[data-playing]")).toHaveText(["50", "50"]);
 
   // Live switch to reduced motion finishes a running night and completes strips in place.
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto(post);
   await nights.locator(".view").scrollIntoViewIfNeeded();
   await expect(nights.getByRole("button", { name: "Pause the night" })).toBeVisible();
+  const wildCanvas = nights.locator(".wild canvas");
+  const status = nights.locator('.sr[role="status"]');
+  await wildCanvas.press("Home");
+  await expect(status).toHaveText(/^Player 1: /);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(nights.getByRole("button", { name: "Play the night" })).toBeVisible();
   expect(Number(await nights.locator(".wild [data-playing]").textContent())).toBeLessThan(50);
+  const settled = (await status.textContent()) ?? "";
+  await wildCanvas.press("End");
+  await wildCanvas.press("Home");
+  await expect(status).toHaveText(settled);
 
   await guess.locator(".view").scrollIntoViewIfNeeded();
-  expect(await guess.locator(".spins i[data-win]").count()).toBeGreaterThan(0);
+  await expect(guess.locator("#guess-a-desc")).toHaveText(/in 40 spins/);
+  await expect(guess.locator("#guess-b-desc")).toHaveText(/in 40 spins/);
+  await nights.getByRole("button", { name: "Play the night" }).click();
+  await expect(nights.locator("[data-playing]")).toHaveText(["50", "50"]);
   expect(problems).toEqual([]);
 });
