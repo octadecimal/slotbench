@@ -433,12 +433,13 @@ test('ci.yml gives the check job the route, to confirm every part by its name', 
   assert.deepEqual(names(['workspace'], { checksRust: false }), ['workspace (web)']);
   assert.deepEqual(names(['workspace_trusted']), ['workspace_trusted (rust-apps)', 'workspace_trusted (rust-libs)', 'workspace_trusted (web)']);
   assert.deepEqual(names(studio, { checksRust: false }), ['workspace (web)', ...Array.from({ length: browserShards }, (_, index) => `browser (${index + 1}/${browserShards})`)]);
-  assert.deepEqual(names(['mechanaria']), ['mechanaria (checks)', 'mechanaria (client)']);
+  assert.deepEqual(names(['mechanaria']), ['mechanaria (checks)', 'mechanaria (client pages)', 'mechanaria (client games)']);
   assert.deepEqual(names(['site']), []);
 });
 
-// routes-in-nx.test.mjs shows that these two commands divide the projects.
-test('ci.yml runs the browser tests of Mechanaria in its two parts', () => {
+// routes-in-nx.test.mjs shows that these two commands divide the projects. Every group of tests
+// in the client's Playwright settings has to be named here, or it would never run.
+test('ci.yml runs the browser tests of Mechanaria in its parts', () => {
   const job = jobBlock('mechanaria');
   assert.ok(job.startsWith('    name: mechanaria (${{ matrix.part }})\n'));
   assert.match(job, new RegExp(`^        part: \\[${mechanariaParts.join(', ')}\\]$`, 'm'));
@@ -447,8 +448,14 @@ test('ci.yml runs the browser tests of Mechanaria in its two parts', () => {
   const [others, client] = steps;
   assert.match(others, /^        if: matrix\.part == 'checks'$/m);
   assert.match(others, / nx run-many --projects="\$PROJECTS" --exclude=mechanaria-client --targets=e2e --parallel=1$/m);
-  assert.match(client, /^        if: matrix\.part == 'client'$/m);
-  assert.match(client, / nx run-many --projects="\$PROJECTS" --exclude='\*,!mechanaria-client' --targets=e2e --parallel=1$/m);
+  assert.match(client, /^        if: startsWith\(matrix\.part, 'client '\)$/m);
+  const tests = /^          TESTS: \$\{\{ matrix\.part == 'client pages' && '([^']+)' \|\| '([^']+)' \}\}$/m.exec(client);
+  assert.ok(tests);
+  const settings = readFileSync(new URL('../../apps/mechanaria/client/playwright.config.mjs', import.meta.url), 'utf8');
+  const groups = [...settings.matchAll(/^    \{ name: "([^"]+)"/gm)].map(([, name]) => `--project=${name}`);
+  assert.equal(groups.length, settings.match(/\bname: /g).length);
+  assert.deepEqual(tests.slice(1).join(' ').split(' ').sort(), groups.sort());
+  assert.match(client, / nx run-many --projects="\$PROJECTS" --exclude='\*,!mechanaria-client' --targets=e2e --parallel=1 -- \$TESTS$/m);
   for (const step of steps) assert.match(step, /^          PROJECTS: \$\{\{ fromJSON\(needs\.hygiene\.outputs\.route\)\.projects\.mechanaria \}\}$/m);
 });
 
