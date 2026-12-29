@@ -16,9 +16,12 @@ declare global {
   interface Window {
     motionProof: {
       readonly stage: PageStage;
-      advance(ms: number): void;
-      draw(): void;
-      pixelAt(x: number, y: number): readonly [number, number, number];
+      readonly advance: (ms: number) => void;
+      readonly draw: () => void;
+      readonly pixelAt: (
+        x: number,
+        y: number,
+      ) => readonly [number, number, number];
     };
   }
 }
@@ -27,7 +30,7 @@ async function solidPng(
   width: number,
   height: number,
   color: string,
-): Promise<Uint8Array> {
+): Promise<Uint8Array<ArrayBuffer>> {
   const off = new OffscreenCanvas(width, height);
   const ctx = off.getContext("2d")!;
   ctx.fillStyle = color;
@@ -270,7 +273,7 @@ const rawScene = BuiltScene.parse({
 });
 
 const scene = await loadSceneMotion(readScene(rawScene), motionDoc);
-const pngs = new Map<string, Uint8Array>([
+const pngs = new Map<string, Uint8Array<ArrayBuffer>>([
   ["hero-old", await solidPng(80, 80, "#ff0000")],
   ["hero-new", await solidPng(80, 80, "#ffff00")],
   ["hero-port", await solidPng(80, 80, "#00ccff")],
@@ -286,8 +289,14 @@ const pngs = new Map<string, Uint8Array>([
   ["fg-mask-new", await solidPng(80, 80, "#ffffff")],
 ]);
 const assets: Assets = {
-  image: (id) => pngs.get(id),
-  sound: () => undefined,
+  image: (id) => {
+    const bytes = pngs.get(id);
+    if (!bytes) throw new Error(`Missing test image "${id}".`);
+    return bytes;
+  },
+  sound: (id) => {
+    throw new Error(`Missing test sound "${id}".`);
+  },
 };
 
 const clock = createStandInClock();

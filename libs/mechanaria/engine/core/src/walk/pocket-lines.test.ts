@@ -201,7 +201,7 @@ describe("Pocket Lines animations", () => {
       running: {
         ...audio.running,
         call(trigger, data) {
-          if (trigger === "play" && typeof data["sound"] === "string") {
+          if (trigger === "play" && typeof data?.["sound"] === "string") {
             soundsPlayed.push(data["sound"]);
           }
           return audio.running.call(trigger, data);
