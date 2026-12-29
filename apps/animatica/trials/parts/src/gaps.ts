@@ -42,6 +42,7 @@ export type GapCheckResult = {
   passed: boolean;
   maxNewGapPixels: number;
   maxNewGapWidthPx: number;
+  maxNewGapByBone: Record<string, number>;
   poseSpacePixels: number;
   openNotchPixels: number;
   stepsChecked: number;
@@ -543,72 +544,42 @@ export function checkSoftJointGaps(params: {
   const requireAllMovable =
     params.requireAllMovableBones ?? params.requireArmOrWingBones ?? true;
 
+  const emptyFail = (reason: string): GapCheckResult => ({
+    passed: false,
+    maxNewGapPixels: 0,
+    maxNewGapWidthPx: 0,
+    maxNewGapByBone: {},
+    poseSpacePixels: 0,
+    openNotchPixels: 0,
+    stepsChecked: 0,
+    worstStep: null,
+    worstNotchStep: null,
+    steps: [],
+    reason,
+  });
+
   if (
     params.restPicture.width !== params.size ||
     params.restPicture.height !== params.size ||
     params.restPicture.data.length !== params.size * params.size * 4
   ) {
-    return {
-      passed: false,
-      maxNewGapPixels: 0,
-      maxNewGapWidthPx: 0,
-      poseSpacePixels: 0,
-      openNotchPixels: 0,
-      stepsChecked: 0,
-      worstStep: null,
-      worstNotchStep: null,
-      steps: [],
-      reason: "rest picture dimensions or buffer size do not match",
-    };
+    return emptyFail("rest picture dimensions or buffer size do not match");
   }
 
   for (const part of params.rig.parts) {
     const tex = params.partPictures[part.id];
     if (!tex) {
-      return {
-        passed: false,
-        maxNewGapPixels: 0,
-        maxNewGapWidthPx: 0,
-        poseSpacePixels: 0,
-        openNotchPixels: 0,
-        stepsChecked: 0,
-        worstStep: null,
-        worstNotchStep: null,
-        steps: [],
-        reason: `missing texture for rig part "${part.id}"`,
-      };
+      return emptyFail(`missing texture for rig part "${part.id}"`);
     }
     if (
       tex.width !== part.region.width ||
       tex.height !== part.region.height ||
       tex.data.length !== tex.width * tex.height * 4
     ) {
-      return {
-        passed: false,
-        maxNewGapPixels: 0,
-        maxNewGapWidthPx: 0,
-        poseSpacePixels: 0,
-        openNotchPixels: 0,
-        stepsChecked: 0,
-        worstStep: null,
-        worstNotchStep: null,
-        steps: [],
-        reason: `invalid texture dimensions for rig part "${part.id}"`,
-      };
+      return emptyFail(`invalid texture dimensions for rig part "${part.id}"`);
     }
     if (part.mesh.indices.length === 0 || part.mesh.vertices.length === 0) {
-      return {
-        passed: false,
-        maxNewGapPixels: 0,
-        maxNewGapWidthPx: 0,
-        poseSpacePixels: 0,
-        openNotchPixels: 0,
-        stepsChecked: 0,
-        worstStep: null,
-        worstNotchStep: null,
-        steps: [],
-        reason: `empty mesh geometry for rig part "${part.id}"`,
-      };
+      return emptyFail(`empty mesh geometry for rig part "${part.id}"`);
     }
     let hasVisiblePixel = false;
     for (let i = 3; i < tex.data.length; i += 4) {
@@ -618,18 +589,7 @@ export function checkSoftJointGaps(params: {
       }
     }
     if (!hasVisiblePixel) {
-      return {
-        passed: false,
-        maxNewGapPixels: 0,
-        maxNewGapWidthPx: 0,
-        poseSpacePixels: 0,
-        openNotchPixels: 0,
-        stepsChecked: 0,
-        worstStep: null,
-        worstNotchStep: null,
-        steps: [],
-        reason: `part "${part.id}" texture has no visible pixels`,
-      };
+      return emptyFail(`part "${part.id}" texture has no visible pixels`);
     }
   }
 
@@ -674,21 +634,11 @@ export function checkSoftJointGaps(params: {
     boneSweeps.length === 0 ||
     (requireAllMovable && missingMovable.length > 0)
   ) {
-    return {
-      passed: false,
-      maxNewGapPixels: 0,
-      maxNewGapWidthPx: 0,
-      poseSpacePixels: 0,
-      openNotchPixels: 0,
-      stepsChecked: 0,
-      worstStep: null,
-      worstNotchStep: null,
-      steps: [],
-      reason:
-        missingMovable.length > 0
-          ? `missing required movable bones for kind "${kind}": ${missingMovable.join(", ")}`
-          : "missing required movable bones for gap sweep",
-    };
+    return emptyFail(
+      missingMovable.length > 0
+        ? `missing required movable bones for kind "${kind}": ${missingMovable.join(", ")}`
+        : "missing required movable bones for gap sweep",
+    );
   }
 
   const steps: GapStepResult[] = [];
@@ -698,8 +648,13 @@ export function checkSoftJointGaps(params: {
   let globalMaxNewGapWidth = 0;
   let globalMaxPoseSpace = 0;
   let globalMaxNotch = 0;
+  const maxNewGapByBone: Record<string, number> = {};
 
   for (const sweep of boneSweeps) {
+    maxNewGapByBone[sweep.canonicalId] = Math.max(
+      maxNewGapByBone[sweep.canonicalId] ?? 0,
+      0,
+    );
     const bone = softRig.bones.find((b) => b.id === sweep.boneId);
     const partPic = params.partPictures[sweep.boneId];
     const notchRadius =
@@ -751,6 +706,10 @@ export function checkSoftJointGaps(params: {
         passed: classified.maxNewGapPixels <= maxHolePixels,
       };
       steps.push(stepRes);
+      maxNewGapByBone[sweep.canonicalId] = Math.max(
+        maxNewGapByBone[sweep.canonicalId] ?? 0,
+        classified.maxNewGapPixels,
+      );
 
       globalMaxPoseSpace = Math.max(
         globalMaxPoseSpace,
@@ -784,6 +743,7 @@ export function checkSoftJointGaps(params: {
     passed: globalMaxNewGap <= maxHolePixels,
     maxNewGapPixels: globalMaxNewGap,
     maxNewGapWidthPx: globalMaxNewGapWidth,
+    maxNewGapByBone,
     poseSpacePixels: globalMaxPoseSpace,
     openNotchPixels: globalMaxNotch,
     stepsChecked: steps.length,

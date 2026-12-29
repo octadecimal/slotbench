@@ -8,6 +8,7 @@ import type { VariantRef } from "@slotbench/scene";
 import { TWELVE_CHARACTERS } from "./fixed-set.js";
 import {
   checkSoftJointGaps,
+  MAX_ALLOWED_HOLE_PIXELS,
   measureContiguousPartWidthAtJoint,
   type GapCheckResult,
   type RgbaPicture,
@@ -56,10 +57,27 @@ export type RefitNumberResult = {
   reason?: string;
 };
 
+export type RefitJointGapComparison = {
+  placed: number;
+  marked: number;
+  bad: boolean;
+};
+
+export type RefitGapComparison = {
+  passed: boolean;
+  maxPlacedGapPixels: number;
+  maxMarkedGapPixels: number;
+  perJoint: Record<string, RefitJointGapComparison>;
+  badJoints: string[];
+  reason?: string;
+};
+
 export type RefitBadnessInput = {
   jointErrors: readonly JointErrorMeasurement[];
   leftRightSwapped: boolean;
   gapCheck: GapCheckResult;
+  markedGapCheck?: GapCheckResult;
+  gapComparison?: RefitGapComparison;
   kind?: CharacterKind;
   measurable?: boolean;
 };
@@ -314,12 +332,74 @@ export function moveJointsByOutlineRect(
 }
 
 /**
- * Determine whether a refit is bad (Decision 8 & 16):
+ * Compare a refit's single-body gap sweep against the same picture rigged with the hand-marked joints.
+ * A joint is bad iff its largest hole over all steps is > 4 px in the refit and <= 4 px with the marked joints.
+ * Both numbers are always kept for reporting even when the refit is good.
+ */
+export function compareRefitGapsAgainstMarked(
+  placedGap: GapCheckResult,
+  markedGap: GapCheckResult,
+  maxHolePixels = MAX_ALLOWED_HOLE_PIXELS,
+): RefitGapComparison {
+  if (placedGap.stepsChecked === 0 || markedGap.stepsChecked === 0) {
+    return {
+      passed: false,
+      maxPlacedGapPixels: placedGap.maxNewGapPixels,
+      maxMarkedGapPixels: markedGap.maxNewGapPixels,
+      perJoint: {},
+      badJoints: [],
+      reason:
+        placedGap.reason ??
+        markedGap.reason ??
+        "refit gap sweep could not run on placed or marked rig",
+    };
+  }
+
+  const jointIds = [
+    ...new Set([
+      ...Object.keys(placedGap.maxNewGapByBone),
+      ...Object.keys(markedGap.maxNewGapByBone),
+    ]),
+  ].sort();
+
+  const perJoint: Record<string, RefitJointGapComparison> = {};
+  const badJoints: string[] = [];
+  for (const jointId of jointIds) {
+    const placed = placedGap.maxNewGapByBone[jointId] ?? 0;
+    const marked = markedGap.maxNewGapByBone[jointId] ?? 0;
+    const bad = placed > maxHolePixels && marked <= maxHolePixels;
+    perJoint[jointId] = { placed, marked, bad };
+    if (bad) badJoints.push(jointId);
+  }
+
+  const passed = badJoints.length === 0;
+  return {
+    passed,
+    maxPlacedGapPixels: placedGap.maxNewGapPixels,
+    maxMarkedGapPixels: markedGap.maxNewGapPixels,
+    perJoint,
+    badJoints,
+    ...(!passed
+      ? {
+          reason: badJoints
+            .map((j) => {
+              const entry = perJoint[j]!;
+              return `refit hole appeared at ${j} (${String(entry.placed)} px > ${String(maxHolePixels)} px vs marked ${String(entry.marked)} px <= ${String(maxHolePixels)} px)`;
+            })
+            .join("; "),
+        }
+      : {}),
+  };
+}
+
+/**
+ * Determine whether a refit is bad (Decision 8, 16, and Delivery B refit-hole rule):
  * - unmeasurable, empty decision jointErrors, or non-finite/NaN joint error
  * - any decision joint missing or > 5% of character height from its mark (exact 5% is NOT bad;
  *   optional tail-root is measured and shown but never decides)
  * - left and right swapped
- * - a gap/hole > 4 px in the soft-joint turn test
+ * - a hole > 4 px appears on a joint in the refit where the marked-joints rig has <= 4 px
+ *   (when `markedGapCheck`/`gapComparison` is supplied; falls back to `gapCheck.passed` otherwise)
  */
 export function evaluateRefitBadness(input: RefitBadnessInput): {
   bad: boolean;
@@ -350,7 +430,17 @@ export function evaluateRefitBadness(input: RefitBadnessInput): {
   if (input.leftRightSwapped) {
     reasons.push("left and right swapped");
   }
-  if (!input.gapCheck.passed) {
+  if (input.gapComparison || input.markedGapCheck) {
+    const cmp =
+      input.gapComparison ??
+      compareRefitGapsAgainstMarked(input.gapCheck, input.markedGapCheck!);
+    if (!cmp.passed) {
+      reasons.push(
+        cmp.reason ??
+          `refit hole appeared (${String(cmp.maxPlacedGapPixels)} px vs marked ${String(cmp.maxMarkedGapPixels)} px)`,
+      );
+    }
+  } else if (!input.gapCheck.passed) {
     reasons.push(
       input.gapCheck.reason ??
         `new enclosed hole ${String(input.gapCheck.maxNewGapPixels)} px > 4 px`,
@@ -530,6 +620,8 @@ export function evaluateRefitPair(params: {
 }): RefitPairEvaluation & {
   refitNumberResult: RefitNumberResult;
   gapCheck: GapCheckResult;
+  markedGapCheck: GapCheckResult;
+  gapComparison: RefitGapComparison;
   jointErrors: JointErrorMeasurement[];
   leftRightSwapped: boolean;
 } {
@@ -564,9 +656,16 @@ export function evaluateRefitPair(params: {
     (placedLeft[0] - placedRight[0]) * (markedLeft[0] - markedRight[0]) < 0,
   );
 
-  // Require complete placements for every bone of previousRig (Decision 17)
+  // Require complete placements for every bone of previousRig (Decision 17),
+  // and build matching marked-joint placements for the comparative refit-hole baseline.
   const missingPlacements: string[] = [];
+  const missingMarkedPlacements: string[] = [];
   const jointPlacements: Array<{
+    name: string;
+    joint: { x: number; y: number };
+    tip?: { x: number; y: number };
+  }> = [];
+  const markedJointPlacements: Array<{
     name: string;
     joint: { x: number; y: number };
     tip?: { x: number; y: number };
@@ -580,48 +679,80 @@ export function evaluateRefitPair(params: {
       missingPlacements.push(`${bone.id} (${canonJoint})`);
       continue;
     }
-    const explicitTip = normPlacedTips[canonJoint];
-    let transformedTip: { x: number; y: number } | undefined;
-    if (explicitTip) {
-      transformedTip = { x: explicitTip[0], y: explicitTip[1] };
-    } else if (bone.tip && refitNumberResult.measurable) {
-      const moved = movePointByOutlineRect(
-        bone.tip,
-        refitNumberResult.oldRect,
-        refitNumberResult.newRect,
-      );
-      transformedTip = {
-        x: Math.max(0, Math.min(params.newPicture.width - 1, moved.x)),
-        y: Math.max(0, Math.min(params.newPicture.height - 1, moved.y)),
-      };
+
+    // For marked baseline: use hand-marked joint; for stationary root (feet) or
+    // optional non-decision joints omitted from hand marks, reuse the refit placement.
+    const markedPt =
+      normMarked[canonJoint] ??
+      normMarked[normalizeJointId(bone.name)] ??
+      (!isDecisionJoint(canonJoint, kind) ? pt : undefined);
+    if (!markedPt) {
+      missingMarkedPlacements.push(`${bone.id} (${canonJoint})`);
+      continue;
     }
+
+    const movedTip =
+      bone.tip && refitNumberResult.measurable
+        ? (() => {
+            const m = movePointByOutlineRect(
+              bone.tip,
+              refitNumberResult.oldRect,
+              refitNumberResult.newRect,
+            );
+            return {
+              x: Math.max(0, Math.min(params.newPicture.width - 1, m.x)),
+              y: Math.max(0, Math.min(params.newPicture.height - 1, m.y)),
+            };
+          })()
+        : undefined;
+    const explicitTip = normPlacedTips[canonJoint];
+    const placedTip = explicitTip
+      ? { x: explicitTip[0], y: explicitTip[1] }
+      : movedTip;
+
     jointPlacements.push({
       name: bone.name,
       joint: { x: pt[0], y: pt[1] },
-      ...(transformedTip ? { tip: transformedTip } : {}),
+      ...(placedTip ? { tip: placedTip } : {}),
+    });
+    markedJointPlacements.push({
+      name: bone.name,
+      joint: { x: markedPt[0], y: markedPt[1] },
+      ...(movedTip ? { tip: movedTip } : {}),
     });
   }
 
-  if (!refitNumberResult.measurable || missingPlacements.length > 0) {
+  if (
+    !refitNumberResult.measurable ||
+    missingPlacements.length > 0 ||
+    missingMarkedPlacements.length > 0
+  ) {
+    const unmeasurableReason =
+      missingPlacements.length > 0
+        ? `incomplete joint placements: missing ${missingPlacements.join(", ")}`
+        : missingMarkedPlacements.length > 0
+          ? `incomplete marked joints for refit baseline: missing ${missingMarkedPlacements.join(", ")}`
+          : (refitNumberResult.reason ?? "refit outlines unmeasurable");
     const emptyGap: GapCheckResult = {
       passed: false,
       maxNewGapPixels: 0,
       maxNewGapWidthPx: 0,
+      maxNewGapByBone: {},
       poseSpacePixels: 0,
       openNotchPixels: 0,
       stepsChecked: 0,
       worstStep: null,
       worstNotchStep: null,
       steps: [],
-      reason:
-        missingPlacements.length > 0
-          ? `incomplete joint placements: missing ${missingPlacements.join(", ")}`
-          : (refitNumberResult.reason ?? "refit outlines unmeasurable"),
+      reason: unmeasurableReason,
     };
+    const gapComparison = compareRefitGapsAgainstMarked(emptyGap, emptyGap);
     const badness = evaluateRefitBadness({
       jointErrors,
       leftRightSwapped,
       gapCheck: emptyGap,
+      markedGapCheck: emptyGap,
+      gapComparison,
       kind,
       measurable: false,
     });
@@ -630,62 +761,65 @@ export function evaluateRefitPair(params: {
       refitNumber: refitNumberResult.alignedShare,
       unalignedRefitNumber: refitNumberResult.unalignedShare,
       bad: true,
-      badReasons: [
-        ...(missingPlacements.length > 0
-          ? [
-              `incomplete joint placements: missing ${missingPlacements.join(", ")}`,
-            ]
-          : []),
-        ...badness.reasons,
-      ],
+      badReasons: [unmeasurableReason, ...badness.reasons],
       measurable: false,
       refitNumberResult,
       gapCheck: emptyGap,
+      markedGapCheck: emptyGap,
+      gapComparison,
       jointErrors,
       leftRightSwapped,
     };
   }
 
-  const built = refitRig(params.previousRig, {
-    variant: params.newVariant,
-    picture: params.newPicture,
-    joints: jointPlacements,
-  });
+  const runSingleBodyGapCheck = (
+    placements: typeof jointPlacements,
+  ): GapCheckResult => {
+    const built = refitRig(params.previousRig, {
+      variant: params.newVariant,
+      picture: params.newPicture,
+      joints: placements,
+    });
+    const partPictures: Record<string, RgbaPicture> = {};
+    for (const part of built.rig.parts) {
+      partPictures[part.id] = params.newPicture;
+    }
+    const notchRadii: Record<string, number> = {};
+    for (const bone of built.rig.bones) {
+      if (!bone.parentId) continue;
+      notchRadii[bone.id] = measureContiguousPartWidthAtJoint(
+        params.newPicture,
+        bone.joint,
+        bone.tip,
+      );
+    }
+    return checkSoftJointGaps({
+      rig: built.rig,
+      partPictures,
+      restPicture: params.newPicture,
+      size: params.newPicture.width,
+      kind,
+      notchRadii,
+      ...(params.requireAllMovableBones !== undefined
+        ? { requireAllMovableBones: params.requireAllMovableBones }
+        : {}),
+      ...(params.bandScale !== undefined
+        ? { bandScale: params.bandScale }
+        : {}),
+      ...(params.stepDeg !== undefined ? { stepDeg: params.stepDeg } : {}),
+    });
+  };
 
-  const partPictures: Record<string, RgbaPicture> = {};
-  for (const part of built.rig.parts) {
-    partPictures[part.id] = params.newPicture;
-  }
-
-  // Supply a radius for every refitted joint by the same width-at-joint rule (Decision 11)
-  const notchRadii: Record<string, number> = {};
-  for (const bone of built.rig.bones) {
-    if (!bone.parentId) continue;
-    notchRadii[bone.id] = measureContiguousPartWidthAtJoint(
-      params.newPicture,
-      bone.joint,
-      bone.tip,
-    );
-  }
-
-  const gapCheck = checkSoftJointGaps({
-    rig: built.rig,
-    partPictures,
-    restPicture: params.newPicture,
-    size: params.newPicture.width,
-    kind,
-    notchRadii,
-    ...(params.requireAllMovableBones !== undefined
-      ? { requireAllMovableBones: params.requireAllMovableBones }
-      : {}),
-    ...(params.bandScale !== undefined ? { bandScale: params.bandScale } : {}),
-    ...(params.stepDeg !== undefined ? { stepDeg: params.stepDeg } : {}),
-  });
+  const gapCheck = runSingleBodyGapCheck(jointPlacements);
+  const markedGapCheck = runSingleBodyGapCheck(markedJointPlacements);
+  const gapComparison = compareRefitGapsAgainstMarked(gapCheck, markedGapCheck);
 
   const badness = evaluateRefitBadness({
     jointErrors,
     leftRightSwapped,
     gapCheck,
+    markedGapCheck,
+    gapComparison,
     kind,
     measurable: true,
   });
@@ -699,6 +833,8 @@ export function evaluateRefitPair(params: {
     measurable: true,
     refitNumberResult,
     gapCheck,
+    markedGapCheck,
+    gapComparison,
     jointErrors,
     leftRightSwapped,
   };

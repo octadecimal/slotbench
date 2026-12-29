@@ -994,6 +994,8 @@ export async function evaluateTrialDirectory(
               unalignedRefitNumber: eval1.unalignedRefitNumber,
               leftRightSwapped: eval1.leftRightSwapped,
               maxNewGapPixels: eval1.gapCheck.maxNewGapPixels,
+              markedMaxNewGapPixels: eval1.markedGapCheck.maxNewGapPixels,
+              gapByJoint: eval1.gapComparison.perJoint,
             },
           });
         }
@@ -1049,6 +1051,8 @@ export async function evaluateTrialDirectory(
                 unalignedRefitNumber: eval2.unalignedRefitNumber,
                 leftRightSwapped: eval2.leftRightSwapped,
                 maxNewGapPixels: eval2.gapCheck.maxNewGapPixels,
+                markedMaxNewGapPixels: eval2.markedGapCheck.maxNewGapPixels,
+                gapByJoint: eval2.gapComparison.perJoint,
               },
             });
           } catch (err) {
@@ -1230,6 +1234,8 @@ export async function evaluateTrialDirectory(
           unalignedRefitNumber: eval1.unalignedRefitNumber,
           leftRightSwapped: eval1.leftRightSwapped,
           maxNewGapPixels: eval1.gapCheck.maxNewGapPixels,
+          markedMaxNewGapPixels: eval1.markedGapCheck.maxNewGapPixels,
+          gapByJoint: eval1.gapComparison.perJoint,
         },
       });
 
@@ -1281,6 +1287,8 @@ export async function evaluateTrialDirectory(
               unalignedRefitNumber: eval2.unalignedRefitNumber,
               leftRightSwapped: eval2.leftRightSwapped,
               maxNewGapPixels: eval2.gapCheck.maxNewGapPixels,
+              markedMaxNewGapPixels: eval2.markedGapCheck.maxNewGapPixels,
+              gapByJoint: eval2.gapComparison.perJoint,
             },
           });
         } catch (err) {

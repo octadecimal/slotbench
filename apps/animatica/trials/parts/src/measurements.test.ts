@@ -1018,4 +1018,131 @@ describe("Slice 11 measurements, gaps, and refits (Findings 6-17, 19, 20)", () =
       true,
     );
   });
+
+  it("compares refit holes per joint against the marked-joints rig on the same picture (Delivery B point 1)", () => {
+    // Drawn 128x128 figure whose right arm at x=84 closes a > 4 px ordinary under-arm space
+    // while the marked left arm at x=40 stays <= 4 px. Height = 112 - 12 + 1 = 101 px (5% = 5.05 px).
+    const N = 128;
+    const figPic = {
+      width: N,
+      height: N,
+      data: makeRgba(
+        N,
+        (x, y) =>
+          Math.hypot(x - 64, y - 28) <= 16 ||
+          (x >= 44 && x <= 84 && y >= 44 && y <= 112) ||
+          (x >= 12 && x < 44 && y >= 48 && y <= 62) ||
+          (x > 84 && x <= 116 && y >= 48 && y <= 62),
+        [200, 140, 90, 255],
+      ),
+    };
+    const markedJoints = {
+      feet: [64, 112] as const,
+      neck: [64, 44] as const,
+      "left-shoulder": [40, 55] as const,
+      "right-shoulder": [84, 55] as const,
+    };
+    const baseRig = buildRig({
+      target: { kind: "element", id: "armpit-figure" },
+      variant: makeTestVariant(N),
+      picture: figPic,
+      bones: [
+        {
+          id: "body",
+          name: "Body",
+          joint: { x: 64, y: 112 },
+          tip: { x: 64, y: 44 },
+        },
+        {
+          id: "head",
+          name: "Head",
+          joint: { x: 64, y: 44 },
+          tip: { x: 64, y: 14 },
+          parentId: "body",
+        },
+        {
+          id: "left-arm",
+          name: "Left arm",
+          joint: { x: 40, y: 55 },
+          tip: { x: 14, y: 55 },
+          parentId: "body",
+        },
+        {
+          id: "right-arm",
+          name: "Right arm",
+          joint: { x: 84, y: 55 },
+          tip: { x: 114, y: 55 },
+          parentId: "body",
+        },
+      ],
+    }).rig;
+
+    // 1. Same picture with the same joints: arm genuinely closes a > 4 px space,
+    //    yet refit is GOOD with refitNumber 0 and both numbers are reported.
+    const sameRefit = evaluateRefitPair({
+      pairId: "same-pic-same-joints",
+      kind: "upright",
+      previousRig: baseRig,
+      oldOutline: { width: N, height: N, data: figPic.data },
+      newOutline: { width: N, height: N, data: figPic.data },
+      newPicture: figPic,
+      newVariant: makeTestVariant(N),
+      placedJoints: markedJoints,
+      markedChangedJoints: markedJoints,
+      changedCharacterHeight: 101,
+      bandScale: N / 1024,
+      stepDeg: 15,
+    });
+    expect(sameRefit.measurable).toBe(true);
+    expect(sameRefit.refitNumber).toBe(0);
+    // Explicitly verify the drawn figure really closes a > 4 px space on right-arm
+    expect(sameRefit.gapCheck.maxNewGapPixels).toBeGreaterThan(4);
+    expect(sameRefit.markedGapCheck.maxNewGapPixels).toBeGreaterThan(4);
+    expect(
+      sameRefit.gapComparison.perJoint["right-arm"]?.placed,
+    ).toBeGreaterThan(4);
+    expect(
+      sameRefit.gapComparison.perJoint["right-arm"]?.marked,
+    ).toBeGreaterThan(4);
+    expect(
+      sameRefit.gapComparison.perJoint["left-arm"]?.marked,
+    ).toBeLessThanOrEqual(4);
+    expect(sameRefit.bad).toBe(false);
+    expect(sameRefit.badReasons).toEqual([]);
+
+    // 2. Same figure with left-shoulder placed 4 px wrong (3.96% <= 5% height, NOT swapped):
+    //    a > 4 px hole appears on left-arm where the marked joint had <= 4 px -> BAD for that reason alone.
+    const wrongShoulderRefit = evaluateRefitPair({
+      pairId: "wrong-shoulder-hole",
+      kind: "upright",
+      previousRig: baseRig,
+      oldOutline: { width: N, height: N, data: figPic.data },
+      newOutline: { width: N, height: N, data: figPic.data },
+      newPicture: figPic,
+      newVariant: makeTestVariant(N),
+      placedJoints: {
+        ...markedJoints,
+        "left-shoulder": [44, 55],
+      },
+      markedChangedJoints: markedJoints,
+      changedCharacterHeight: 101,
+      bandScale: N / 1024,
+      stepDeg: 15,
+    });
+    expect(wrongShoulderRefit.measurable).toBe(true);
+    expect(wrongShoulderRefit.leftRightSwapped).toBe(false);
+    expect(wrongShoulderRefit.jointErrors.every((j) => j.withinLimit)).toBe(
+      true,
+    );
+    expect(
+      wrongShoulderRefit.gapComparison.perJoint["left-arm"]?.placed,
+    ).toBeGreaterThan(4);
+    expect(
+      wrongShoulderRefit.gapComparison.perJoint["left-arm"]?.marked,
+    ).toBeLessThanOrEqual(4);
+    expect(wrongShoulderRefit.gapComparison.badJoints).toEqual(["left-arm"]);
+    expect(wrongShoulderRefit.bad).toBe(true);
+    expect(wrongShoulderRefit.badReasons).toHaveLength(1);
+    expect(wrongShoulderRefit.badReasons[0]).toContain("left-arm");
+  });
 });
