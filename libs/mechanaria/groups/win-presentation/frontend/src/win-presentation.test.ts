@@ -128,7 +128,44 @@ const scenes = {
 const box = { x: 0, y: 0, width: 500, height: 300 };
 
 /** The game over stand-ins, from a session with a balance of 5000. */
-function open() {
+function open(cheer = false) {
+  const activeGame = cheer
+    ? mustPass(
+        "The cheer game",
+        checkGame({
+          ...game,
+          frontend: {
+            ...game.frontend,
+            children: {
+              ...game.frontend.children,
+              cheer: {
+                library: winHighlight.descriptor.name,
+                version: winHighlight.descriptor.version,
+                settings: { time: 100 },
+                references: { cells: at("outlines") },
+              },
+            },
+            orchestrations: {
+              ...game.frontend.orchestrations,
+              roundCompleted: {
+                title: "cheer",
+                on: { round: "round-completed" },
+                phase: "before",
+                do: [
+                  {
+                    block: "call",
+                    target: "cheer",
+                    trigger: "mark",
+                    wait: true,
+                    with: { positions: { value: [] } },
+                  },
+                ],
+              },
+            },
+          },
+        }),
+      )
+    : game;
   const clock = createStandInClock();
   const stage = createStandInStage(clock.system, {
     [table]: {
@@ -139,16 +176,48 @@ function open() {
         readout: box,
         amount: box,
       },
+      portrait: {
+        elements: {
+          outlines: { x: -200, y: 0, width: 500, height: 300 },
+          "reel-area": box,
+          cells: box,
+          readout: box,
+          amount: box,
+        },
+      },
       reels: { element: "reel-area", opening: box, columns: 5, rows: 3 },
     },
   });
-  const audio = createStandInAudio(clock.system, game.sounds);
+  let layoutListeners = 0;
+  const element = stage.system.element.bind(stage.system);
+  const wrappedElements = new WeakSet<object>();
+  stage.system.element = ((reference?: Parameters<typeof element>[0]) => {
+    const found = element(reference);
+    if (found && !wrappedElements.has(found)) {
+      wrappedElements.add(found);
+      const onLayout = found.onLayout.bind(found);
+      found.onLayout = (listener) => {
+        layoutListeners++;
+        const stop = onLayout(listener);
+        let stopped = false;
+        return () => {
+          if (!stopped) {
+            stopped = true;
+            layoutListeners--;
+          }
+          stop();
+        };
+      };
+    }
+    return found;
+  }) as typeof stage.system.element;
+  const audio = createStandInAudio(clock.system, activeGame.sounds);
   const reported: unknown[] = [];
   const report = (failure: unknown) => reported.push(failure);
   const graph = mustPass(
     "The graph",
     buildGraph({
-      game,
+      game: activeGame,
       side: "frontend",
       libraries,
       systems: [clock, stage, audio],
@@ -223,6 +292,8 @@ function open() {
     screen,
     pass,
     read,
+    turn: stage.turn.bind(stage),
+    layoutListeners: () => layoutListeners,
     started: audio.started,
     present: (recorded: RecordedRound) =>
       engine.present({
@@ -266,7 +337,13 @@ describe("a round", () => {
     present(rounds.win);
     await pass();
     // The third win is recorded with a lower award, and does not count.
-    expect(seen.marked).toEqual(["", "0,0 1,0 2,0 3,0", "0,1 1,1 2,1", ""]);
+    expect(seen.marked).toEqual([
+      "",
+      "0,0 1,0 2,0 3,0",
+      "0,1 1,1 2,1",
+      "0,0 1,0 2,0 3,0 0,1 1,1 2,1",
+      "",
+    ]);
     expect(seen.amount[0]).toBe("");
     const amounts = seen.amount.slice(1).map((text) => Number(text.slice(1)));
     expect(amounts).toEqual([...amounts].sort((a, b) => a - b));
@@ -410,9 +487,23 @@ describe("the end of a round comes at once", () => {
         await pass(50);
         engine.jumpTo(step);
         const total = Number(read("shown.win")) / 100;
+        const events = recorded.events.slice(0, step);
+        const awarded = events.some(
+          (e) => e.payload.kind === "win-rules-evaluated",
+        );
+        const secondSpin =
+          events.filter((e) => e.payload.kind === "spin-started").length > 1;
+        const completed = events.some(
+          (e) => e.payload.kind === "round-completed",
+        );
+        const expectedMarked =
+          name !== "loss" && awarded && !secondSpin && !completed
+            ? "0,0 1,0 2,0 3,0 0,1 1,1 2,1"
+            : "";
         const there = {
           ...nothing,
           amount: total === 0 ? "" : `$${total.toFixed(2)}`,
+          marked: expectedMarked,
         };
         expect(screen()).toEqual(there);
         await pass(200);
@@ -427,4 +518,27 @@ describe("the end of a round comes at once", () => {
       }
     },
   );
+});
+
+it("stop in the marks, in the count, and after the last count leaves nothing and no layout listener, even on a turn", async () => {
+  for (const [ms, cheer] of [
+    [20, false],
+    [140, false],
+    [320, true],
+  ] as const) {
+    const { present, pass, engine, screen, turn, read, layoutListeners } =
+      open(cheer);
+    present(rounds.win);
+    await pass(ms);
+    expect(read("lifecycle")).not.toBe("idle");
+    if (cheer) {
+      expect(read("shown.win")).toBe("600");
+      expect(screen().marked).toBe("0,0 1,0 2,0 3,0 0,1 1,1 2,1");
+    }
+    engine.stop();
+    expect(screen().marked).toBe("");
+    expect(layoutListeners()).toBe(0);
+    turn(true);
+    expect(screen().marked).toBe("");
+  }
 });

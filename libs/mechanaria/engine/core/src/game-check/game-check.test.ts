@@ -78,7 +78,6 @@ describe("the demo", () => {
     expect(places(errors)).toEqual([
       "50 at math/identity",
       "51 at frontend/orchestrations",
-      "51 at frontend/orchestrations",
       "53 at scenes/pocket-table",
     ]);
   });
@@ -276,7 +275,11 @@ describe("the mode map", () => {
       ["grid-revealed", "answered", ["main: Stop on the grid"]],
       ["win-rules-evaluated", "answered", ["main: Mark the wins"]],
       ["award-applied", "answered", ["main: Count the award up"]],
-      ["round-completed", "nothing", []],
+      [
+        "round-completed",
+        "answered",
+        ["after: Clear the marks when the round ends"],
+      ],
     ]);
     expect(modes[0]?.events[3]?.by[0]?.at).toBe(
       "frontend/children/reelSet/orchestrations/stopOnGrid",
