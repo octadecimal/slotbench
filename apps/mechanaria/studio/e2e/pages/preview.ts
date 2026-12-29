@@ -77,10 +77,11 @@ window.bareGame = {
   frontend: {
     ...window.game.frontend,
     children: {},
-    // This one sets a field that the HUD declares.
+    // These reference child groups (`hud`, `reelSet`) that `bareGame` removes.
     orchestrations: Object.fromEntries(
       Object.entries(window.game.frontend.orchestrations).filter(
-        ([id]) => id !== "takeLastBet",
+        ([id]) =>
+          id !== "takeLastBet" && id !== "winSparkle" && id !== "landSymbols",
       ),
     ),
   },

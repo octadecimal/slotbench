@@ -204,6 +204,20 @@
                 },
                 "then": [
                   {
+                    "block": "call",
+                    "target": "reelSet",
+                    "trigger": "playClip",
+                    "wait": false,
+                    "with": {
+                      "clip": {
+                        "value": "win"
+                      },
+                      "positions": {
+                        "from": "win.positions"
+                      }
+                    }
+                  },
+                  {
                     "block": "for-each",
                     "item": "cell",
                     "in": {
@@ -288,6 +302,29 @@
                 }
               }
             ]
+          }
+        ]
+      },
+      "landSymbols": {
+        "title": "Bounce symbols when a reel stops",
+        "on": {
+          "target": "reelSet",
+          "event": "reelStopped"
+        },
+        "do": [
+          {
+            "block": "call",
+            "target": "reelSet",
+            "trigger": "playClip",
+            "wait": false,
+            "with": {
+              "clip": {
+                "value": "land"
+              },
+              "positions": {
+                "from": "event.positions"
+              }
+            }
           }
         ]
       }
