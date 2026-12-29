@@ -7,6 +7,7 @@ html:not(.js) :is(#nights, #guess, .mood-interactive) { display: none; }
 #nights .view { display: grid; background: none; border: 0; border-radius: 0; gap: 14px; }
 #nights section { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: 18px; background: #16161c; }
 #nights canvas { height: 330px; cursor: pointer; }
+#nights canvas:focus-visible { outline: 2px solid #fff4e6; outline-offset: -4px; }
 #nights :is(.who, .tally) { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0; padding: 11px 16px; font-size: 15px; line-height: 1.3; color: var(--soft); font-variant-numeric: tabular-nums; }
 #nights .who b { font-size: 18px; font-weight: 600; color: var(--cream); }
 #nights .who b::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 9px; border-radius: 3px; background: var(--mood); }

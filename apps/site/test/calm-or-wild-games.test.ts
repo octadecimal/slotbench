@@ -6,11 +6,11 @@ test.each([
   {
     name: "calm",
     game: games.calm,
-    expectedReturn: 95.9985,
-    expectedHits: 40.8,
+    expectedReturn: 95.996,
+    expectedHits: 43.9,
     expectedStdDev: 2.645,
-    expectedMax: 100,
-    expectedShares: [9.35, 30.86, 46.74, 7.55, 1.5],
+    expectedMax: 111.6,
+    expectedShares: [10.58, 22.93, 56.01, 4.46, 2.02],
     expected100PlusCount: null,
   },
   {
@@ -74,6 +74,12 @@ test.each([
     if (expected100PlusCount !== null) {
       expect(count100Plus).toBe(expected100PlusCount);
     }
+
+    for (const strip of game.strips) {
+      for (const symbol of ["c", "l", "b", "s", "d", "7"]) {
+        expect(strip).toContain(symbol);
+      }
+    }
   },
 );
 
@@ -114,7 +120,7 @@ test("300-spin night outcomes match the post", () => {
   const calm = simulate(games.calm, 10_000);
   const wild = simulate(games.wild, 10_000);
 
-  expect(Math.abs(calm.outPercent - 1.5)).toBeLessThan(1);
+  expect(Math.abs(calm.outPercent - 1.24)).toBeLessThan(1);
   expect(Math.abs(wild.outPercent - 65.5)).toBeLessThan(1);
   expect(Math.abs(wild.richPercent - 6)).toBeLessThan(1);
 });

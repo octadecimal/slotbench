@@ -43,6 +43,13 @@ function formatDollars(money) {
   return `$${Math.round(money).toLocaleString("en-US")}`;
 }
 
+/** @param {number} money */
+function formatExactDollars(money) {
+  const cents = Math.round(money * 100);
+  if (cents % 100 === 0) return `$${(cents / 100).toLocaleString("en-US")}`;
+  return `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 /**
  * @typedef {{
  *   index: number,
@@ -90,6 +97,10 @@ function nightsFigure(box) {
   const view = required(box.querySelector(".view"));
   if (!(view instanceof HTMLElement)) throw new Error("Missing figure view");
   const again = required(box.querySelector("button.again"));
+  const live = document.createElement("p");
+  live.className = "sr";
+  live.setAttribute("role", "status");
+  box.append(live);
 
   let spins = 0;
   let debt = 0;
@@ -416,6 +427,11 @@ function nightsFigure(box) {
   }
 
   for (const side of sides) {
+    const baseLabel = side.canvas.getAttribute("aria-label") ?? "";
+    side.canvas.tabIndex = 0;
+    side.canvas.setAttribute("role", "application");
+    side.canvas.setAttribute("aria-label", `${baseLabel} Use left and right arrow keys to follow a player.`);
+
     new ResizeObserver(([entry]) => {
       if (!entry) return;
       const dpr = Math.min(2, devicePixelRatio || 1);
@@ -477,6 +493,36 @@ function nightsFigure(box) {
         drawSide(side);
       }
     });
+
+    side.canvas.addEventListener("keydown", (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      /** @type {number | null | undefined} */
+      let next;
+      if (event.key === "ArrowRight") {
+        next = side.followed === null ? 0 : (side.followed + 1) % playerCount;
+      } else if (event.key === "ArrowLeft") {
+        next = side.followed === null ? playerCount - 1 : (side.followed - 1 + playerCount) % playerCount;
+      } else if (event.key === "Home") {
+        next = 0;
+      } else if (event.key === "End") {
+        next = playerCount - 1;
+      } else if (event.key === "Escape" && side.followed !== null) {
+        next = null;
+      } else {
+        return;
+      }
+      event.preventDefault();
+      side.followed = next;
+      if (next === null) {
+        live.textContent = "";
+      } else {
+        const p = required(side.players[next]);
+        live.textContent = p.out
+          ? `Player ${p.index + 1}: out after ${p.outSpin} spins`
+          : `Player ${p.index + 1}: ${formatDollars(p.money)}`;
+      }
+      drawSide(side);
+    });
   }
 
   // The sky keeps its money labels, so draw it again once their font is in.
@@ -488,51 +534,56 @@ function nightsFigure(box) {
   });
 
   resetAll();
-  const playback = player(box, "night", (dt) => {
-    time += dt;
-    if (finished()) {
-      wait += dt;
-      if (wait >= holdSeconds) {
-        if (!playback.autoplay) {
-          playback.endInteraction();
-          return;
+  const playback = player(
+    box,
+    "night",
+    (dt) => {
+      time += dt;
+      if (finished()) {
+        wait += dt;
+        if (wait >= holdSeconds) {
+          if (!playback.autoplay) {
+            playback.endInteraction();
+            return;
+          }
+          resetAll();
         }
-        resetAll();
+      } else {
+        debt += dt * spinsPerSecond;
+        while (debt >= 1 && spins < maxSpins) {
+          debt--;
+          stepSpin();
+        }
       }
-    } else {
-      debt += dt * spinsPerSecond;
-      while (debt >= 1 && spins < maxSpins) {
-        debt--;
-        stepSpin();
-      }
-    }
 
-    const easeRate = Math.min(1, dt * 4.5);
-    for (const side of sides) {
-      side.machineWin = Math.max(0, side.machineWin - dt / 1.5);
-      for (const p of side.players) {
-        const target = height(p.money);
-        p.displayHeight += (target - p.displayHeight) * easeRate;
-        if (p.out && p.dropProgress < 1) {
-          p.dropProgress = Math.min(1, p.dropProgress + dt / 0.7);
-        }
-        if (!p.out) {
-          if (p.blinkLeft > 0) p.blinkLeft -= dt;
-          else {
-            p.blinkWait -= dt;
-            if (p.blinkWait <= 0) {
-              p.blinkLeft = 0.14;
-              p.blinkWait = 2 + Math.random() * 4.5;
+      const easeRate = Math.min(1, dt * 4.5);
+      for (const side of sides) {
+        side.machineWin = Math.max(0, side.machineWin - dt / 1.5);
+        for (const p of side.players) {
+          const target = height(p.money);
+          p.displayHeight += (target - p.displayHeight) * easeRate;
+          if (p.out && p.dropProgress < 1) {
+            p.dropProgress = Math.min(1, p.dropProgress + dt / 0.7);
+          }
+          if (!p.out) {
+            if (p.blinkLeft > 0) p.blinkLeft -= dt;
+            else {
+              p.blinkWait -= dt;
+              if (p.blinkWait <= 0) {
+                p.blinkLeft = 0.14;
+                p.blinkWait = 2 + Math.random() * 4.5;
+              }
             }
           }
         }
       }
-    }
 
-    drawAll();
-  });
-
-  if (motion.matches) finishInPlace();
+      drawAll();
+    },
+    (running) => {
+      if (motion.matches && !running && !finished()) finishInPlace();
+    },
+  );
 
   again.addEventListener("click", () => {
     resetAll();
@@ -585,8 +636,20 @@ function guessFigure(box) {
   let everClicked = false;
   let streak = 0;
   let visible = false;
+  let activeMs = 0;
   /** @type {number | null} */
-  let dealStartedAt = null;
+  let activeSince = null;
+  let paused = false;
+
+  function syncActiveTimer() {
+    const counting = visible && !document.hidden && !done;
+    if (counting && activeSince === null) {
+      activeSince = performance.now();
+    } else if (!counting && activeSince !== null) {
+      activeMs += Math.max(0, performance.now() - activeSince);
+      activeSince = null;
+    }
+  }
 
   /** @param {typeof sides[number]} side @param {number} upTo */
   function describeStrip(side, upTo) {
@@ -603,10 +666,8 @@ function guessFigure(box) {
       side.desc.textContent = "No spins shown yet.";
     } else if (winCount === 0) {
       side.desc.textContent = `No wins in ${upTo} spins.`;
-    } else if (largest < 1) {
-      side.desc.textContent = `${winCount} ${winCount === 1 ? "win" : "wins"} in ${upTo} spins, all under $1.`;
     } else {
-      side.desc.textContent = `${winCount} ${winCount === 1 ? "win" : "wins"} in ${upTo} spins, the largest ${formatDollars(largest)}.`;
+      side.desc.textContent = `${winCount} ${winCount === 1 ? "win" : "wins"} in ${upTo} spins, the largest ${formatExactDollars(largest)}.`;
     }
   }
 
@@ -640,6 +701,10 @@ function guessFigure(box) {
   /** @param {number | null} chosenIndex @param {boolean} byKeyboard */
   function reveal(chosenIndex, byKeyboard = false) {
     if (done) return;
+    if (activeSince !== null) {
+      activeMs += Math.max(0, performance.now() - activeSince);
+      activeSince = null;
+    }
     done = true;
     showAllSpins();
     view.classList.add("done");
@@ -656,9 +721,7 @@ function guessFigure(box) {
       says.textContent = `Game ${wildSide.letter} was the wild one.`;
     } else {
       const chosen = required(sides[chosenIndex]);
-      const now = performance.now();
-      const started = dealStartedAt ?? now;
-      const seconds = Math.max(0.1, (now - started) / 1000).toFixed(1);
+      const seconds = Math.max(0.1, activeMs / 1000).toFixed(1);
       if (chosen.mood === "wild") {
         streak++;
         const base = `Got it in ${seconds} seconds.`;
@@ -668,7 +731,7 @@ function guessFigure(box) {
         says.textContent = "That’s the calm one. It’s sneakier than it looks.";
       }
       live.textContent = says.textContent;
-      if (byKeyboard) again.focus({ preventScroll: true });
+      if (byKeyboard) again.focus();
     }
   }
 
@@ -682,7 +745,8 @@ function guessFigure(box) {
     elapsed = 0;
     done = false;
     holdElapsed = 0;
-    dealStartedAt = visible ? performance.now() : null;
+    activeMs = 0;
+    activeSince = visible && !document.hidden ? performance.now() : null;
 
     view.classList.remove("done");
     again.hidden = true;
@@ -701,10 +765,10 @@ function guessFigure(box) {
       describeStrip(side, 0);
     }
 
-    if (motion.matches) showAllSpins();
+    if (motion.matches || paused) showAllSpins();
     if (byKeyboard) {
       const firstButton = required(sides[0]).button;
-      if (firstButton instanceof HTMLElement) firstButton.focus({ preventScroll: true });
+      if (firstButton instanceof HTMLElement) firstButton.focus();
     }
   }
 
@@ -712,7 +776,6 @@ function guessFigure(box) {
     side.button.addEventListener("click", (event) => {
       if (done) return;
       everClicked = true;
-      if (dealStartedAt === null) dealStartedAt = performance.now();
       const byKeyboard = event.detail === 0;
       reveal(index, byKeyboard);
     });
@@ -726,52 +789,57 @@ function guessFigure(box) {
   new IntersectionObserver(
     (entries) => {
       visible = (entries.at(-1)?.intersectionRatio ?? 0) >= 0.3;
-      // Time spent elsewhere on the page doesn't count.
-      if (!done) dealStartedAt = visible ? (dealStartedAt ?? performance.now()) : null;
+      syncActiveTimer();
     },
     { threshold: 0.3 },
   ).observe(view);
+  document.addEventListener("visibilitychange", syncActiveTimer);
 
   deal();
 
-  motion.addEventListener("change", () => {
-    if (motion.matches && !done) showAllSpins();
-  });
-
-  player(box, "guessing game", (dt) => {
-    if (dealStartedAt === null && visible && !done) {
-      dealStartedAt = performance.now();
-    }
-    if (done) {
-      if (!everClicked && !motion.matches) {
-        holdElapsed += dt;
-        if (holdElapsed >= 5) deal();
-      }
-      return;
-    }
-
-    if (revealed < guessSpins) {
-      elapsed += dt;
-      const target = Math.min(guessSpins, Math.floor(elapsed * 10));
-      if (target > revealed) {
-        for (const side of sides) {
-          for (let i = revealed; i < target; i++) {
-            paintTile(required(side.tiles[i]), side.wins[i] ?? 0, true);
-          }
-          describeStrip(side, target);
+  /** @type {ReturnType<typeof player> | undefined} */
+  let guessPlayback;
+  guessPlayback = player(
+    box,
+    "guessing game",
+    (dt) => {
+      syncActiveTimer();
+      if (done) {
+        if (!everClicked && !motion.matches) {
+          holdElapsed += dt;
+          if (holdElapsed >= 5) deal();
         }
-        revealed = target;
+        return;
       }
-      return;
-    }
 
-    if (!everClicked && !motion.matches) {
-      elapsed += dt;
-      if (elapsed >= 4 + 7) {
-        reveal(null);
+      if (revealed < guessSpins) {
+        elapsed += dt;
+        const target = Math.min(guessSpins, Math.floor(elapsed * 10));
+        if (target > revealed) {
+          for (const side of sides) {
+            for (let i = revealed; i < target; i++) {
+              paintTile(required(side.tiles[i]), side.wins[i] ?? 0, true);
+            }
+            describeStrip(side, target);
+          }
+          revealed = target;
+        }
+        return;
       }
-    }
-  });
+
+      if (!everClicked && !motion.matches && !buttons.some((button) => document.activeElement === button)) {
+        elapsed += dt;
+        if (elapsed >= 4 + 7) {
+          reveal(null);
+        }
+      }
+    },
+    (running) => {
+      paused = guessPlayback ? !guessPlayback.autoplay : false;
+      if (motion.matches && !running && !done) showAllSpins();
+    },
+  );
+  paused = !guessPlayback.autoplay;
 }
 
 document.addEventListener("DOMContentLoaded", () => {

@@ -18,7 +18,7 @@ for (const width of [390, 1280]) {
   });
 }
 
-test("the night figure plays, pauses, restarts, and handles tapping a player", async ({ page, baseURL }) => {
+test("the night figure plays, pauses, restarts, and supports touch tap and keyboard follow", async ({ page, baseURL }) => {
   if (!baseURL) throw new Error("Missing local site URL");
   const problems = watch(page, baseURL);
   await page.addInitScript(() => {
@@ -47,27 +47,51 @@ test("the night figure plays, pauses, restarts, and handles tapping a player", a
   await expect(nights.locator("[data-playing]")).toHaveText(pausedPlaying);
   await expect(nights.locator("[data-best]")).toHaveText(pausedBest);
 
-  // Tap a player on the wild canvas.
-  const canvas = nights.locator(".wild canvas");
-  const box = await canvas.boundingBox();
-  if (!box) throw new Error("Missing wild canvas");
-  await canvas.dispatchEvent("pointerdown", {
-    pointerType: "touch",
-    pointerId: 1,
-    clientX: box.x + box.width * 0.5,
-    clientY: box.y + box.height * 0.85,
-  });
-  await canvas.dispatchEvent("pointerup", {
-    pointerType: "touch",
-    pointerId: 1,
-    clientX: box.x + box.width * 0.5,
-    clientY: box.y + box.height * 0.85,
-  });
+  // Keyboard navigation on the wild canvas announces followed players in status.
+  const wildCanvas = nights.locator(".wild canvas");
+  const status = nights.locator('.sr[role="status"]');
+  await wildCanvas.focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(wildCanvas).toBeFocused();
+  await expect(wildCanvas).toHaveCSS("outline-offset", "-4px");
+  await page.keyboard.press("ArrowRight");
+  await expect(status).toHaveText(/^Player 1: (\$\d[\d,]*|out after \d+ spins)$/);
+  await page.keyboard.press("ArrowRight");
+  await expect(status).toHaveText(/^Player 2: (\$\d[\d,]*|out after \d+ spins)$/);
+  await page.keyboard.press("End");
+  await expect(status).toHaveText(/^Player 50: (\$\d[\d,]*|out after \d+ spins)$/);
+  await page.keyboard.press("Home");
+  await expect(status).toHaveText(/^Player 1: (\$\d[\d,]*|out after \d+ spins)$/);
+  await page.keyboard.press("Escape");
+  await expect(status).toHaveText("");
 
   // "Another night" restarts at 50 playing and resumes playback.
   await nights.getByRole("button", { name: "Another night" }).click();
   await expect(nights.locator("[data-playing]")).toHaveText(["50", "50"]);
   await expect(nights.getByRole("button", { name: "Pause the night" })).toBeVisible();
+
+  // Pause at the start of the calm night and tap a known player position; canvas pixels change, status stays empty.
+  await pause.click();
+  const calmCanvas = nights.locator(".calm canvas");
+  const box = await calmCanvas.boundingBox();
+  if (!box) throw new Error("Missing calm canvas");
+  const beforeTap = await calmCanvas.evaluate((c: HTMLCanvasElement) => c.toDataURL());
+  await calmCanvas.dispatchEvent("pointerdown", {
+    pointerType: "touch",
+    pointerId: 1,
+    clientX: box.x + box.width * 0.5,
+    clientY: box.y + box.height * 0.55,
+  });
+  await calmCanvas.dispatchEvent("pointerup", {
+    pointerType: "touch",
+    pointerId: 1,
+    clientX: box.x + box.width * 0.5,
+    clientY: box.y + box.height * 0.55,
+  });
+  const afterTap = await calmCanvas.evaluate((c: HTMLCanvasElement) => c.toDataURL());
+  expect(afterTap).not.toBe(beforeTap);
+  await expect(status).toHaveText("");
   expect(problems).toEqual([]);
 });
 
@@ -95,18 +119,28 @@ test("the guessing game handles right, wrong, deal again, keyboard path, and sta
     const again = guess.getByRole("button", { name: "Deal again" });
     const live = guess.locator(".sr[role='status']");
 
-    // Keyboard guess on Game A.
-    await buttons.nth(0).focus();
+    // The seed makes Game A the wild one on the first deal, so Game B is a wrong guess.
+    await buttons.nth(1).focus();
     await page.keyboard.press("Enter");
     await expect(guess.locator(".view")).toHaveClass(/\bdone\b/);
+    await expect(buttons.nth(0)).toHaveClass(/\bwild\b/);
+    await expect(buttons.nth(1)).toHaveClass(/\bcalm\b/);
     await expect(buttons.nth(0)).toBeDisabled();
     await expect(buttons.nth(1)).toBeDisabled();
     await expect(again).toBeVisible();
     await expect(again).toBeFocused();
-    const firstSays = (await guess.locator("[data-says]").textContent()) ?? "";
-    expect(firstSays.length).toBeGreaterThan(0);
-    await expect(live).toHaveText(firstSays);
+    await expect(guess.locator("[data-says]")).toHaveText("That’s the calm one. It’s sneakier than it looks.");
+    await expect(live).toHaveText("That’s the calm one. It’s sneakier than it looks.");
     expect((await guess.boundingBox())?.height ?? 0).toBe(beforeHeight);
+
+    // The next deal draws this first, which makes Game A the wild one again.
+    await page.evaluate(() => {
+      const random = Math.random;
+      Math.random = () => {
+        Math.random = random;
+        return 0;
+      };
+    });
 
     // Keyboard "Deal again" returns focus to Game A.
     await page.keyboard.press("Enter");
@@ -115,21 +149,21 @@ test("the guessing game handles right, wrong, deal again, keyboard path, and sta
     await expect(buttons.nth(0)).toBeFocused();
     expect((await guess.boundingBox())?.height ?? 0).toBe(beforeHeight);
 
-    // Click the other outcome (right or wrong) on the next deal.
+    // Game A is the wild one, so this guess is right.
     await page.clock.runFor(4500);
-    const secondChoice = firstSays.startsWith("Got it") ? buttons.nth(1) : buttons.nth(0);
-    await secondChoice.click();
+    await buttons.nth(0).click();
     await expect(guess.locator(".view")).toHaveClass(/\bdone\b/);
-    const secondSays = (await guess.locator("[data-says]").textContent()) ?? "";
-    expect(secondSays).not.toBe(firstSays);
-    await expect(live).toHaveText(secondSays);
+    await expect(buttons.nth(0)).toHaveClass(/\bwild\b/);
+    await expect(buttons.nth(1)).toHaveClass(/\bcalm\b/);
+    await expect(guess.locator("[data-says]")).toHaveText(/^Got it in \d+\.\d seconds\.$/);
+    await expect(live).toHaveText(/^Got it in \d+\.\d seconds\.$/);
     expect((await guess.boundingBox())?.height ?? 0).toBe(beforeHeight);
   }
 
   expect(problems).toEqual([]);
 });
 
-test("reduced motion shows a finished night and complete strips", async ({ page, baseURL }) => {
+test("reduced motion and live motion switching finish the night and complete strips", async ({ page, baseURL }) => {
   if (!baseURL) throw new Error("Missing local site URL");
   const problems = watch(page, baseURL);
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -138,13 +172,11 @@ test("reduced motion shows a finished night and complete strips", async ({ page,
   const nights = page.locator("#nights");
   await nights.locator(".view").scrollIntoViewIfNeeded();
   await expect(nights.getByRole("button", { name: "Play the night" })).toBeVisible();
-  const wildPlaying = Number(await nights.locator(".wild [data-playing]").textContent());
-  expect(wildPlaying).toBeLessThan(50);
+  expect(Number(await nights.locator(".wild [data-playing]").textContent())).toBeLessThan(50);
 
   await nights.getByRole("button", { name: "Another night" }).click();
   await expect(nights.getByRole("button", { name: "Play the night" })).toBeVisible();
-  const secondWildPlaying = Number(await nights.locator(".wild [data-playing]").textContent());
-  expect(secondWildPlaying).toBeLessThan(50);
+  expect(Number(await nights.locator(".wild [data-playing]").textContent())).toBeLessThan(50);
 
   const guess = page.locator("#guess");
   await guess.locator(".view").scrollIntoViewIfNeeded();
@@ -153,5 +185,17 @@ test("reduced motion shows a finished night and complete strips", async ({ page,
 
   await guess.locator(".view button").first().click();
   await expect(guess.locator(".view")).toHaveClass(/\bdone\b/);
+
+  // Live switch to reduced motion finishes a running night and completes strips in place.
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(post);
+  await nights.locator(".view").scrollIntoViewIfNeeded();
+  await expect(nights.getByRole("button", { name: "Pause the night" })).toBeVisible();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(nights.getByRole("button", { name: "Play the night" })).toBeVisible();
+  expect(Number(await nights.locator(".wild [data-playing]").textContent())).toBeLessThan(50);
+
+  await guess.locator(".view").scrollIntoViewIfNeeded();
+  expect(await guess.locator(".spins i[data-win]").count()).toBeGreaterThan(0);
   expect(problems).toEqual([]);
 });
