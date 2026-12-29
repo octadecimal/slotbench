@@ -11,10 +11,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { runCli } from "./cli.js";
-import { asEvidence, clonePrepared12CharFixture } from "./evaluate-fixture.js";
+import {
+  asEvidence,
+  clonePrepared12CharFixture,
+  findRow,
+} from "./evaluate-fixture.js";
 import { TWELVE_CHARACTERS } from "./fixed-set.js";
 
 const execFileAsync = promisify(execFile);
@@ -208,4 +212,192 @@ if (process.argv.includes("__eval-char")) {
       fixture.cleanup();
     }
   }, 120_000);
+});
+
+describe("evaluate Review-6 Point 1: strict worker result validation", () => {
+  let fixture: Awaited<ReturnType<typeof clonePrepared12CharFixture>>;
+  let backupDir: string;
+  let outDir: string;
+  let passingEvBak: string;
+  let hookUrl: string;
+  let foxCorrPath: string;
+
+  const runBuiltEvaluate = async (
+    workers: number,
+    extraEnv?: Record<string, string>,
+  ): Promise<{ exitCode: number; stdout: string; stderr: string }> => {
+    const script = `import { evaluateTrialDirectory } from ${JSON.stringify(BUILT_EVALUATE_URL)};
+const res = await evaluateTrialDirectory(${JSON.stringify(outDir)}, { stepDeg: 140, workers: ${String(workers)} });
+process.exitCode = res.exitCode;`;
+    try {
+      const { stdout, stderr } = await execFileAsync(
+        process.execPath,
+        ["--input-type=module", "-e", script],
+        {
+          env: { ...process.env, ...extraEnv },
+          maxBuffer: 32 * 1024 * 1024,
+        },
+      );
+      return { exitCode: 0, stdout, stderr };
+    } catch (err) {
+      const parsed = z
+        .object({
+          code: z.number().optional(),
+          stdout: z.string().optional(),
+          stderr: z.string().optional(),
+        })
+        .safeParse(err);
+      return {
+        exitCode:
+          parsed.success && parsed.data.code !== undefined
+            ? parsed.data.code
+            : 1,
+        stdout: parsed.success ? (parsed.data.stdout ?? "") : "",
+        stderr: parsed.success ? (parsed.data.stderr ?? "") : "",
+      };
+    }
+  };
+
+  beforeAll(async () => {
+    fixture = await clonePrepared12CharFixture("parts-eval-r6-workers-");
+    backupDir = mkdtempSync(join(tmpdir(), "parts-eval-r6-bak-"));
+    outDir = fixture.outDir;
+
+    const baseRes = await runBuiltEvaluate(4);
+    expect(baseRes.exitCode).toBe(0);
+    passingEvBak = join(backupDir, "passing-evidence.json");
+    copyFileSync(join(outDir, "evidence.json"), passingEvBak);
+
+    foxCorrPath = join(outDir, "stage-b/01-fox-wizard/cut-1/corrections.json");
+
+    const tamperHookPath = join(backupDir, "tamper-robot.mjs");
+    writeFileSync(
+      tamperHookPath,
+      `if (process.argv.includes("__eval-char") && process.argv.includes("02-brass-robot")) {
+  const mode = process.env.TEST_ROBOT_TAMPER;
+  const origWrite = process.stdout.write.bind(process.stdout);
+  let buf = "";
+  process.stdout.write = (chunk, encoding, cb) => {
+    buf += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+    if (typeof encoding === "function") encoding();
+    else if (typeof cb === "function") cb();
+    return true;
+  };
+  process.on("beforeExit", () => {
+    if (!buf) return;
+    const data = JSON.parse(buf);
+    buf = "";
+    if (mode === "add-fox-pass") {
+      data.rows.push({
+        rowId: "01-fox-wizard:cut-1:corrections",
+        characterId: "01-fox-wizard",
+        characterKind: "upright",
+        cuttingWay: "arms-out",
+        subject: "01-fox-wizard:cut-1",
+        measurement: "corrections",
+        value: 0,
+        limit: "0",
+        status: "pass",
+      });
+    } else if (mode === "wrong-header") {
+      data.characterId = "01-fox-wizard";
+    } else if (mode === "duplicate-row") {
+      data.rows.push({ ...data.rows[0] });
+    } else if (mode === "missing-row") {
+      data.rows.pop();
+    } else if (mode === "foreign-refit") {
+      data.refitPairsWay1.push({
+        pairId: "01-fox-wizard:redraw-1",
+        refitNumber: 0,
+        unalignedRefitNumber: 0,
+        bad: false,
+        badReasons: [],
+        measurable: true,
+      });
+    }
+    origWrite(JSON.stringify(data));
+  });
+}
+`,
+    );
+    hookUrl = pathToFileURL(tamperHookPath).href;
+  }, 60_000);
+
+  afterAll(() => {
+    rmSync(backupDir, { recursive: true, force: true });
+    fixture.cleanup();
+  });
+
+  it("rejects robot worker adding a passing fox row and preserves fox's real failure", async () => {
+    writeFileSync(foxCorrPath, JSON.stringify({ correctionCount: 1 }));
+    copyFileSync(passingEvBak, join(outDir, "evidence.json"));
+    try {
+      const res = await runBuiltEvaluate(4, {
+        NODE_OPTIONS: `--import=${hookUrl}`,
+        TEST_ROBOT_TAMPER: "add-fox-pass",
+      });
+      expect(res.exitCode).toBe(1);
+      const ev = asEvidence(
+        JSON.parse(readFileSync(join(outDir, "evidence.json"), "utf8")),
+      );
+      expect(ev.status).toBe("incomplete");
+      expect(ev.allMeasuredPassed).toBe(false);
+      expect(findRow(ev, "01-fox-wizard:cut-1:corrections").status).toBe(
+        "fail",
+      );
+      const robotRows = ev.rows.filter(
+        (r) => r.characterId === "02-brass-robot",
+      );
+      expect(robotRows).toHaveLength(34);
+      expect(robotRows.every((r) => r.status === "not measured")).toBe(true);
+      expect(
+        ev.rows
+          .filter((r) => r.characterId === "03-pirate-parrot")
+          .every((r) => r.status === "pass"),
+      ).toBe(true);
+      expect(
+        ev.rows
+          .filter((r) => r.characterId === "cohort")
+          .every((r) => r.status === "not measured"),
+      ).toBe(true);
+    } finally {
+      rmSync(foxCorrPath, { force: true });
+    }
+  }, 60_000);
+
+  for (const mode of [
+    "wrong-header",
+    "duplicate-row",
+    "missing-row",
+    "foreign-refit",
+  ] as const) {
+    it(`rejects robot worker chunk on ${mode} and leaves all 34 robot rows not measured`, async () => {
+      copyFileSync(passingEvBak, join(outDir, "evidence.json"));
+      const res = await runBuiltEvaluate(4, {
+        NODE_OPTIONS: `--import=${hookUrl}`,
+        TEST_ROBOT_TAMPER: mode,
+      });
+      expect(res.exitCode).toBe(1);
+      const ev = asEvidence(
+        JSON.parse(readFileSync(join(outDir, "evidence.json"), "utf8")),
+      );
+      expect(ev.status).toBe("incomplete");
+      expect(ev.allMeasuredPassed).toBe(false);
+      const robotRows = ev.rows.filter(
+        (r) => r.characterId === "02-brass-robot",
+      );
+      expect(robotRows).toHaveLength(34);
+      expect(robotRows.every((r) => r.status === "not measured")).toBe(true);
+      expect(
+        ev.rows
+          .filter((r) => r.characterId === "01-fox-wizard")
+          .every((r) => r.status === "pass"),
+      ).toBe(true);
+      expect(
+        ev.rows
+          .filter((r) => r.characterId === "cohort")
+          .every((r) => r.status === "not measured"),
+      ).toBe(true);
+    }, 60_000);
+  }
 });

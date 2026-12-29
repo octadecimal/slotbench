@@ -1485,6 +1485,121 @@ function yieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
+function validateCharacterEvalChunk(
+  ch: CharacterDef,
+  expectedRowIds: ReadonlySet<string>,
+  chunk: z.infer<typeof CharacterEvalChunkSchema>,
+): { ok: true } | { ok: false; reason: string } {
+  if (chunk.characterId !== ch.id) {
+    return {
+      ok: false,
+      reason: `character worker header mismatch for ${ch.id}: got characterId "${chunk.characterId}"`,
+    };
+  }
+
+  const seenRowIds = new Set<string>();
+  for (const r of chunk.rows) {
+    if (r.characterId !== ch.id) {
+      return {
+        ok: false,
+        reason: `character worker for ${ch.id} returned foreign row characterId "${r.characterId}" (rowId "${r.rowId}")`,
+      };
+    }
+    if (r.characterKind !== undefined && r.characterKind !== ch.kind) {
+      return {
+        ok: false,
+        reason: `character worker for ${ch.id} returned wrong characterKind "${r.characterKind}" (expected "${ch.kind}") on row "${r.rowId}"`,
+      };
+    }
+    if (!expectedRowIds.has(r.rowId)) {
+      return {
+        ok: false,
+        reason: `character worker for ${ch.id} returned unexpected rowId "${r.rowId}"`,
+      };
+    }
+    if (seenRowIds.has(r.rowId)) {
+      return {
+        ok: false,
+        reason: `character worker for ${ch.id} returned duplicate rowId "${r.rowId}"`,
+      };
+    }
+    seenRowIds.add(r.rowId);
+  }
+  if (seenRowIds.size !== expectedRowIds.size) {
+    const missing = [...expectedRowIds].filter((id) => !seenRowIds.has(id));
+    return {
+      ok: false,
+      reason: `character worker for ${ch.id} omitted ${String(missing.length)} expected row(s): ${missing.slice(0, 3).join(", ")}`,
+    };
+  }
+
+  const allowedPairIds = new Set<string>([
+    `${ch.id}:cut-1-vs-cut-2`,
+    `${ch.id}:redraw-1`,
+    `${ch.id}:redraw-2`,
+  ]);
+  for (const [label, list] of [
+    ["refitPairsWay1", chunk.refitPairsWay1],
+    ["refitPairsWay2", chunk.refitPairsWay2],
+  ] as const) {
+    const seenPairs = new Set<string>();
+    for (const p of list) {
+      if (!allowedPairIds.has(p.pairId)) {
+        return {
+          ok: false,
+          reason: `character worker for ${ch.id} returned foreign ${label} pairId "${p.pairId}"`,
+        };
+      }
+      if (seenPairs.has(p.pairId)) {
+        return {
+          ok: false,
+          reason: `character worker for ${ch.id} returned duplicate ${label} pairId "${p.pairId}"`,
+        };
+      }
+      seenPairs.add(p.pairId);
+    }
+  }
+
+  const allowedCutPics = new Set<string>([`${ch.id}:cut-1`, `${ch.id}:cut-2`]);
+  for (const [label, st] of [
+    ["trialStats", chunk.trialStats],
+    ["slice9NamesStats", chunk.slice9NamesStats],
+    ["slice9PointsStats", chunk.slice9PointsStats],
+  ] as const) {
+    if (
+      st.totalPictures !== 2 ||
+      !Number.isInteger(st.passingPictures) ||
+      st.passingPictures < 0 ||
+      st.passingPictures > st.totalPictures ||
+      !Number.isInteger(st.totalCorrections) ||
+      st.totalCorrections < 0
+    ) {
+      return {
+        ok: false,
+        reason: `character worker for ${ch.id} returned out-of-range ${label} counts`,
+      };
+    }
+    const seenPics = new Set<string>();
+    for (const pic of st.cantBeMeasuredPictures) {
+      if (!allowedCutPics.has(pic)) {
+        return {
+          ok: false,
+          reason: `character worker for ${ch.id} returned foreign ${label}.cantBeMeasuredPictures entry "${pic}"`,
+        };
+      }
+      if (seenPics.has(pic)) {
+        return {
+          ok: false,
+          reason: `character worker for ${ch.id} returned duplicate ${label}.cantBeMeasuredPictures entry "${pic}"`,
+        };
+      }
+      seenPics.add(pic);
+    }
+  }
+
+  return { ok: true };
+}
+
 function summarizeCutVerdictReasons(verdict: WholePictureEvaluation): string[] {
   return verdict.rows
     .filter(
@@ -2048,6 +2163,9 @@ async function evaluateTrialDirectoryInternal(
     for (let i = 0; i < characters.length; i++) {
       const ch = characters[i]!;
       const chunk = resultsByIndex[i];
+      const expectedRowIds = new Set(
+        rows.filter((r) => r.characterId === ch.id).map((r) => r.rowId),
+      );
       if (!chunk) {
         const reason =
           workerErrorsByIndex[i] ??
@@ -2055,6 +2173,18 @@ async function evaluateTrialDirectoryInternal(
         for (const r of rows) {
           if (r.characterId === ch.id) {
             updateRow(r.rowId, { status: "not measured", reason });
+          }
+        }
+        continue;
+      }
+      const chunkCheck = validateCharacterEvalChunk(ch, expectedRowIds, chunk);
+      if (!chunkCheck.ok) {
+        for (const r of rows) {
+          if (r.characterId === ch.id) {
+            updateRow(r.rowId, {
+              status: "not measured",
+              reason: chunkCheck.reason,
+            });
           }
         }
         continue;
