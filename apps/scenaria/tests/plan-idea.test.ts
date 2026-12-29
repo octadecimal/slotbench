@@ -729,3 +729,42 @@ void test('subscription accepts exact 1.6.4 and 1.6.5 and rejects unverified ver
     assert.deepEqual(phases, ['version']);
   }
 });
+
+void test('subscription slow-probe reports timeout even under forced GC', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'scenaria-gc-timeout-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, 'slow-probe'), '');
+  await writeFile(join(directory, 'reply'), JSON.stringify(proposal));
+  const fixtureUrl = new URL('./fixtures/plan-cli.mjs', import.meta.url);
+  const subUrl = new URL('../../../libs/scenaria/planning/subscription.ts', import.meta.url);
+  const script = `
+    import { subscriptionPlanSource } from ${JSON.stringify(subUrl.href)};
+    const source = subscriptionPlanSource({
+      command: process.execPath,
+      commandArgs: [${JSON.stringify(fileURLToPath(fixtureUrl))}, ${JSON.stringify(directory)}],
+      enabled: true,
+      model: 'gemini-test',
+      journal: ${JSON.stringify(join(directory, 'notes'))},
+      account: ${JSON.stringify(directory)},
+      commandTimeoutMs: 750,
+    });
+    const timer = setInterval(() => global.gc(), 50);
+    try {
+      await source.ask('{"idea":"test"}', new AbortController().signal);
+      process.exit(2);
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== 'timeout') {
+        console.error(error);
+        process.exit(1);
+      }
+    } finally {
+      clearInterval(timer);
+    }
+  `;
+  const run = spawnSync(process.execPath, ['--expose-gc', '--input-type=module', '-e', script], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 15_000,
+  });
+  assert.equal(run.status, 0, run.stderr);
+});
