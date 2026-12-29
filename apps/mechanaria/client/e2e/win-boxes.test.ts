@@ -1170,8 +1170,17 @@ test("corners 15-cell win and reducedMotion have no single-frame white flash acr
   }
 });
 
-for (const kind of ["corners", "gilded"] as const) {
-  test(`${kind} skips cleanly at ten moments across arrival, hold, count, and leaving before a losing spin (B2)`, async ({
+// Ten moments in all, from the start of the spin to the leaving. They are split because CI draws without a graphics card.
+const skipDelays = [
+  [320, 100, 600, 1200],
+  [1450, 1800, 2400],
+  [3100, 3850, 4150],
+] as const;
+
+for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
+  skipDelays.map((delays) => [kind, delays] as const),
+)) {
+  test(`${kind} skips cleanly at ${delays.join(", ")} ms before a losing spin`, async ({
     page,
   }) => {
     const folder = await copyGame(temp, "sample-six");
@@ -1195,12 +1204,7 @@ for (const kind of ["corners", "gilded"] as const) {
       JSON.stringify(loss),
     );
 
-    // Delays from spin start: mid-spin (320, 100, 600), arrival (1200, 1450),
-    // hold/count (1800, 2400, 3100), and leaving (3850, 4150). Put 320 first on the fresh layer.
-    const skipDelays = [
-      320, 100, 600, 1200, 1450, 1800, 2400, 3100, 3850, 4150,
-    ];
-    const roundList = ["loss", ...skipDelays.map(() => "r265,loss")].join(",");
+    const roundList = ["loss", ...delays.map(() => "r265,loss")].join(",");
 
     const errors: string[] = [];
     page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
@@ -1223,7 +1227,7 @@ for (const kind of ["corners", "gilded"] as const) {
       await expect(raise).toBeEnabled();
       const cleanLoss = await page.screenshot({ clip: checkClip });
 
-      for (const delay of skipDelays) {
+      for (const delay of delays) {
         // Start winning round 265, advance `delay` ms from spin start, then skip.
         await startRound(page);
         await page.clock.runFor(delay);
