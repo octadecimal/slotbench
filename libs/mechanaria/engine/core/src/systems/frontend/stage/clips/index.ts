@@ -35,8 +35,16 @@ export interface StageMotionHooks {
   /** Starts a clip in the player (including background idle clips). */
   play(scene: string, play: number, options: StageMotionPlay): void;
   /** Stops a clip in the player. Omit `time` on snap/sceneOff/dispose for an immediate cut.
+   * Pass `redraw = false` when batching stops to defer drawing.
    * Returns the time until which any movement still eases to rest, or undefined. */
-  stop(scene: string, play: number, time?: number): number | undefined;
+  stop(
+    scene: string,
+    play: number,
+    time?: number,
+    redraw?: boolean,
+  ): number | undefined;
+  /** Called when a clip request is refused because the clip needs a reel position from the game and got none. */
+  missingPosition?(scene: string, clip: string, subject: ClipSubject): void;
   /** Cuts any lingering symbol ease-out pose on a grid cell or reel columns without emitting an event.
    * Returns `{ remaining }` with the latest remaining ease-out time in the scene after `time`,
    * or `undefined` when nothing was cut. */
@@ -306,6 +314,7 @@ export function createStageClips(
           readonly kind: "stopped" | "sceneOff";
           readonly time?: number;
           readonly keepLifted?: boolean;
+          readonly redraw?: boolean;
         }
       | { readonly kind: "silent" },
   ): number | undefined => {
@@ -336,6 +345,7 @@ export function createStageClips(
         active.scene,
         active.play,
         outcome.time,
+        outcome.redraw,
       );
       if (active.clip.subject.kind === "symbol" && active.position) {
         const key = cellKey(active.scene, active.position);
@@ -813,6 +823,7 @@ export function createStageClips(
       }
       const found = matches[0]!;
       if (found.needsPosition && !position) {
+        config.motion?.missingPosition?.(scene, found.name, found.subject);
         return refuseClip(
           clipName,
           subject,
@@ -955,12 +966,6 @@ export function createStageClips(
                 entry.position.row === position?.row),
         );
       }
-      if (cut && target) {
-        applyCutResult(
-          scene,
-          config.motion?.cutSymbolEase?.(scene, target, now),
-        );
-      }
       const matched = [...activePlays.values()].filter(
         (active) =>
           !active.done &&
@@ -976,6 +981,10 @@ export function createStageClips(
       );
       if (matched.length === 0) {
         if (cut && target) {
+          applyCutResult(
+            scene,
+            config.motion?.cutSymbolEase?.(scene, target, now),
+          );
           config.motion?.step(now);
           syncTicker();
         }
@@ -983,16 +992,25 @@ export function createStageClips(
       }
       const epoch = motionEpoch;
       const keepLifted = !cut && columnSet === undefined;
-      for (const active of matched) {
+      const willCut = Boolean(cut && target);
+      for (let i = 0; i < matched.length; i += 1) {
+        const active = matched[i]!;
+        const redraw = !willCut && i === matched.length - 1;
         const easeUntil = terminatePlay(
           active,
           cut
-            ? { kind: "stopped" }
-            : { kind: "stopped", time: now, keepLifted },
+            ? { kind: "stopped", redraw }
+            : { kind: "stopped", time: now, keepLifted, redraw },
         );
         if (easeUntil !== undefined && epoch === motionEpoch) {
           recordEaseUntil(scene, easeUntil);
         }
+      }
+      if (willCut && target && epoch === motionEpoch) {
+        applyCutResult(
+          scene,
+          config.motion?.cutSymbolEase?.(scene, target, now),
+        );
       }
       config.motion?.step(now);
       syncTicker();

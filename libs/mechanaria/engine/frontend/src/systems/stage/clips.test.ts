@@ -18,7 +18,7 @@ import {
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { Container, Mesh, MeshGeometry, Texture } from "pixi.js";
 import { describe, expect, it } from "vitest";
-import { loadSceneMotion } from "../../motion/index.ts";
+import { extractClipFacts, loadSceneMotion } from "../../motion/index.ts";
 import { readScene, type Scene } from "../../scene/index.ts";
 import { buildScene, type BuiltStageScene } from "./build-scene.ts";
 import { createStageMotion, type StageMotion } from "./motion.ts";
@@ -3703,7 +3703,8 @@ describe("symbol clips on real Pixi stage", () => {
       draw();
       expect(fourthSlot.cell.parent).toBe(fourthSlot.homeSlot);
 
-      // Cutting all 5 columns (5x3 cells x 2 symbols = 30 cuts) draws at most once on the player.
+      // Cutting all 5 columns (5x3 cells x 2 symbols = 30 cuts) draws once both when at rest and when all 15 cells play.
+      const allCells = [fourth];
       for (let col = 0; col < 5; col += 1) {
         for (let row = 0; row < 3; row += 1) {
           if (col === 0 && row === 0) continue;
@@ -3711,6 +3712,7 @@ describe("symbol clips on real Pixi stage", () => {
             .reel(col)
             .attachSymbol({ x: 120 + col * 100, y: 80 + row * 100 }, row);
           cell.show(row % 2 === 0 ? "cherry" : "lemon");
+          allCells.push(cell);
         }
       }
       const pAll = fourth.playClip("win", { blend: 0 });
@@ -3733,6 +3735,18 @@ describe("symbol clips on real Pixi stage", () => {
       expect(playerDraws).toBe(1);
       draw();
       expect(drawCalls - rigSpies).toBe(1);
+
+      // Now with ALL 15 cells actively playing: the batch of 15 stops + 30 cuts still draws only ONCE.
+      const playingAll = allCells.map((cell) =>
+        cell.playClip("win", { blend: 0 }),
+      );
+      clock.advance(200);
+      draw();
+      playerDraws = 0;
+      area.stopSymbolClips({ columns: [0, 1, 2, 3, 4], cut: true });
+      await Promise.all(playingAll);
+      expect(playerDraws).toBe(1);
+      expect(stage.running.read("playing")).toEqual([]);
     } finally {
       dispose();
     }
@@ -3829,27 +3843,7 @@ describe("symbol clips on real Pixi stage", () => {
       motion: {
         ...baseScene.motion!,
         document: motionDoc,
-        clips: [
-          ...baseScene.motion!.clips,
-          {
-            name: "game-sparkle",
-            subject: { kind: "scene" },
-            length: 400,
-            repeating: false,
-          },
-          {
-            name: "frame-nudge",
-            subject: { kind: "element", id: "frame" },
-            length: 600,
-            repeating: false,
-          },
-          {
-            name: "seq-missing-pos",
-            subject: { kind: "scene" },
-            length: 600,
-            repeating: false,
-          },
-        ],
+        clips: extractClipFacts(motionDoc),
       },
     };
 
@@ -3885,7 +3879,7 @@ describe("symbol clips on real Pixi stage", () => {
       clock.advance(400);
       await withPos;
 
-      // 2. Own place missing -> warns naming scene and clip; started twice -> one warning.
+      // 2. Own place missing -> refused & warns naming scene and clip; started twice -> one warning.
       const own1 = stage.running.call("playSceneClip", {
         scene: scene.id,
         clip: "game-sparkle",
@@ -3895,13 +3889,15 @@ describe("symbol clips on real Pixi stage", () => {
         clip: "game-sparkle",
       });
       clock.advance(500);
-      await Promise.all([own1, own2]);
+      const [ownRes1, ownRes2] = await Promise.all([own1, own2]);
+      expect(ownRes1).toMatchObject({ reason: "refused" });
+      expect(ownRes2).toMatchObject({ reason: "refused" });
       expect(warnings).toHaveLength(1);
       expect(warnings[0]).toContain(scene.id);
       expect(warnings[0]).toContain("game-sparkle");
       expect(warnings[0]).toMatch(/position/i);
 
-      // 3. Sequence with one missing-position block -> warns once naming scene, clip, and block;
+      // 3. Sequence with one missing-position block -> refused & warns once naming scene, clip, and block;
       // whole sequence stays hidden (even move-block), while other clips in the scene go on.
       const seq1 = stage.running.call("playSceneClip", {
         scene: scene.id,
@@ -3917,7 +3913,9 @@ describe("symbol clips on real Pixi stage", () => {
         clip: "seq-missing-pos",
       });
       clock.advance(700);
-      await Promise.all([seq1, seq2, otherSym]);
+      const [seqRes1, seqRes2] = await Promise.all([seq1, seq2, otherSym]);
+      expect(seqRes1).toMatchObject({ reason: "refused" });
+      expect(seqRes2).toMatchObject({ reason: "refused" });
       expect(warnings).toHaveLength(2);
       expect(warnings[1]).toContain(scene.id);
       expect(warnings[1]).toContain("seq-missing-pos");

@@ -172,6 +172,31 @@ const motionDoc: MotionDocument = {
       ],
       bones: [],
     },
+    {
+      kind: "effect",
+      id: "game-sparkle",
+      name: "game-sparkle",
+      length: 300,
+      place: { kind: "game" },
+      recipe: {
+        kind: "particles",
+        emission: { kind: "burst", count: 4 },
+        life: [150, 200],
+        speed: [10, 20],
+        angle: [0, 6.28],
+        spread: [4, 4],
+        drag: 0,
+        gravity: 0,
+        spin: [0, 0],
+        size: [[0, 6]],
+        opacity: [
+          [0, 1],
+          [1, 0],
+        ],
+        color: [[0, 0xffffff]],
+        sprite: { kind: "picture", pictureId: "cherry-1" },
+      },
+    },
   ],
 };
 const checksum = await motionChecksum(motionDoc);

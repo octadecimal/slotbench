@@ -773,29 +773,6 @@ export function createStageMotion(
       if (destroyed) return;
       const entry = players.get(sceneId);
       if (!entry) return;
-      if (!options.position) {
-        const matches = entry.motion.clips.filter((clip) => {
-          if (clip.name !== options.clip) return false;
-          const subject = clipSubject(clip);
-          return subject.kind === "scene"
-            ? options.subject.kind === "scene"
-            : subject.kind === options.subject.kind &&
-                "id" in options.subject &&
-                subject.id === options.subject.id;
-        });
-        if (matches.length === 1) {
-          const clip = matches[0]!;
-          const missing = missingGamePosition(clip, entry.clipsById);
-          if (missing && !entry.warnedMissingPosition.has(clip.id)) {
-            entry.warnedMissingPosition.add(clip.id);
-            console.warn(
-              missing.blockId !== undefined
-                ? `Scene "${sceneId}" clip "${clip.name}" (block "${missing.blockId}") needs a position from the game and got none, so the whole sequence isn't shown.`
-                : `Scene "${sceneId}" clip "${clip.name}" needs a position from the game and got none, so the clip isn't shown.`,
-            );
-          }
-        }
-      }
       const playerId = entry.player.play(options.clip, options.start, {
         ...((options.subject.kind === "element" ||
           options.subject.kind === "symbol") && { target: options.subject }),
@@ -807,14 +784,38 @@ export function createStageMotion(
         entry.playIds.set(playId, playerId);
       }
     },
-    stop(sceneId, playId, time) {
+    missingPosition(sceneId, clipName, subject) {
+      if (destroyed) return;
+      const entry = players.get(sceneId);
+      if (!entry) return;
+      const matches = entry.motion.clips.filter((clip) => {
+        if (clip.name !== clipName) return false;
+        const clipSub = clipSubject(clip);
+        return clipSub.kind === "scene"
+          ? subject.kind === "scene"
+          : clipSub.kind === subject.kind &&
+              "id" in subject &&
+              clipSub.id === subject.id;
+      });
+      if (matches.length !== 1) return;
+      const clip = matches[0]!;
+      const missing = missingGamePosition(clip, entry.clipsById);
+      if (!missing || entry.warnedMissingPosition.has(clip.id)) return;
+      entry.warnedMissingPosition.add(clip.id);
+      console.warn(
+        missing.blockId !== undefined
+          ? `Scene "${sceneId}" clip "${clip.name}" (block "${missing.blockId}") needs a position from the game and got none, so the whole sequence isn't shown.`
+          : `Scene "${sceneId}" clip "${clip.name}" needs a position from the game and got none, so the clip isn't shown.`,
+      );
+    },
+    stop(sceneId, playId, time, redraw) {
       if (destroyed) return;
       const entry = players.get(sceneId);
       if (!entry) return;
       const playerId = entry.playIds.get(playId);
       if (playerId === undefined) return;
       entry.playIds.delete(playId);
-      return entry.player.stop(playerId, time);
+      return entry.player.stop(playerId, time, redraw);
     },
     cutSymbolEase(sceneId, target, time) {
       if (destroyed) return undefined;
