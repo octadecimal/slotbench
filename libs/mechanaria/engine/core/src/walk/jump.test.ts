@@ -165,6 +165,81 @@ describe("a jump", () => {
     expect(look()).toBeNull();
     expect(heard).toEqual(["lookSet"]);
   });
+
+  it("cuts a timed look transition at once on skip and jump, while keeping a soft way-out across the next spin", async () => {
+    const clock = createStandInClock();
+    const stage = createStandInStage(clock.system, {
+      table: { elements: {}, looks: ["bonus"] },
+    });
+    const setLook = (look?: string, ms?: number, wait = true) => ({
+      block: "call",
+      target: "stage",
+      trigger: "setLook",
+      ...(wait ? {} : { wait: false }),
+      with: {
+        scene: { value: "table" },
+        ...(look && { look: { value: look } }),
+        ...(ms !== undefined && { ms: { value: ms } }),
+      },
+    });
+    const { engine } = play(
+      {
+        orchestrations: {
+          special: onRound("grid-revealed", [setLook("bonus", 600)]),
+          finish: onRound("round-completed", [setLook(undefined, 600, false)]),
+        },
+      },
+      { systems: [stage], scenes: { table: { elements: [] } } },
+    );
+    const look = () => stage.running.read("look", { scene: "table" });
+
+    // Skip at 300 ms of the way in: ends immediately in normal look with no waiting clock listener.
+    engine.present(answer(rounds.win));
+    await settle();
+    clock.advance(300);
+    await settle();
+    expect(look()).toBe("bonus");
+    expect(clock.waiting()).toBeGreaterThan(0);
+    engine.skip();
+    expect(look()).toBeNull();
+    expect(clock.waiting()).toBe(0);
+
+    // Jump into the round at 300 ms of the way out: ends immediately in bonus look with no waiting listener.
+    engine.present(answer(rounds.win));
+    await settle();
+    clock.advance(608);
+    await settle();
+    expect(look()).toBeNull();
+    // Way-out is running (600 ms non-blocking)
+    clock.advance(304);
+    expect(clock.waiting()).toBeGreaterThan(0);
+    const during =
+      rounds.win.events.findIndex(
+        ({ payload }) => payload.kind === "grid-revealed",
+      ) + 1;
+    engine.jumpTo(during);
+    expect(look()).toBe("bonus");
+    expect(clock.waiting()).toBe(0);
+    engine.skip();
+    expect(look()).toBeNull();
+    expect(clock.waiting()).toBe(0);
+
+    // Start next spin during way-out: way-out is NOT cut by the spin, and skipping that spin ends in normal look.
+    engine.present(answer(rounds.win));
+    await settle();
+    clock.advance(608);
+    await settle();
+    // Now idle with way-out running for 600 ms
+    clock.advance(208);
+    expect(clock.waiting()).toBeGreaterThan(0);
+    engine.wait();
+    expect(clock.waiting()).toBeGreaterThan(0);
+    engine.present(answer(rounds.loss));
+    expect(clock.waiting()).toBeGreaterThan(0);
+    engine.skip();
+    expect(look()).toBeNull();
+    expect(clock.waiting()).toBe(0);
+  });
   it("starts from the fields as they were when the round came", async () => {
     const stage = play(counting);
     stage.engine.resumeAt(answer(rounds.loss));

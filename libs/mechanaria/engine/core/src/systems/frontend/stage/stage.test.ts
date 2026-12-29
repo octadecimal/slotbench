@@ -3,7 +3,7 @@ import type { Data } from "../../../contract/index.ts";
 import { samplesIn } from "../../../document/samples.test-support.ts";
 import { systemDescriptorSchema } from "../../../contract/index.ts";
 import { createStandInClock } from "../../clock/index.ts";
-import { createStandInStage, stage } from "./index.ts";
+import { createStandInStage, elementFinder, runStage, stage } from "./index.ts";
 
 const button = { scene: "table", element: "button" };
 const cells = { scene: "table", element: "cells" };
@@ -67,6 +67,115 @@ it("finishes and reports an unknown look without changing the scene", async () =
     ["lookSet", { scene: "table", look: "missing", problem: message }],
   ]);
   expect(running.read("look", { scene: "table" })).toBeNull();
+});
+
+it("changes a scene's look over time, counts the new look from the start, and handles reversal, snap and dispose", async () => {
+  const calls: [string, string | undefined, number | undefined][] = [];
+  const clock = createStandInClock();
+  const standIn = createStandInStage(
+    clock.system,
+    {
+      table: {
+        looks: ["bonus"],
+        elements: { button: { x: 0, y: 0, width: 20, height: 20 } },
+      },
+    },
+    ["table"],
+  );
+  const stageWithHook = runStage({
+    element: elementFinder(new Map([["table", new Map()]])),
+    clock: clock.system,
+    scenes: ["table"],
+    onStage: ["table"],
+    looks: new Map([["table", new Set(["bonus"])]]),
+    arrange() {},
+    showLook(scene, look, progress) {
+      calls.push([scene, look, progress]);
+    },
+  });
+  const heard: [string, Data][] = [];
+  stageWithHook.running.listen((event, data) => heard.push([event, data]));
+
+  // Already normal with no active transition: no clock listener and no showLook call.
+  await stageWithHook.running.call("setLook", { scene: "table", ms: 600 });
+  expect(clock.waiting()).toBe(0);
+  expect(calls).toEqual([]);
+  expect(heard).toEqual([["lookSet", { scene: "table" }]]);
+  heard.length = 0;
+
+  // Timed look in: read("look") updates immediately, finishes on the frame at/after 600 ms (608 ms on 16 ms clock).
+  const toBonus = stageWithHook.running.call("setLook", {
+    scene: "table",
+    look: "bonus",
+    ms: 600,
+  });
+  expect(stageWithHook.running.read("look", { scene: "table" })).toBe("bonus");
+  expect(calls[0]).toEqual(["table", "bonus", 0]);
+  expect(clock.waiting()).toBe(1);
+  clock.advance(304);
+  await settle();
+  expect(heard).toEqual([]);
+  expect(calls.at(-1)?.[2]).toBeGreaterThan(0);
+  expect(calls.at(-1)?.[2]).toBeLessThan(1);
+  clock.advance(304);
+  await expect(toBonus).resolves.toEqual({ scene: "table", look: "bonus" });
+  expect(calls.at(-1)).toEqual(["table", "bonus", 1]);
+  expect(clock.waiting()).toBe(0);
+  expect(heard).toEqual([["lookSet", { scene: "table", look: "bonus" }]]);
+  heard.length = 0;
+
+  // Reversal mid-transition resolves the first call and starts back from there.
+  const back = stageWithHook.running.call("setLook", {
+    scene: "table",
+    ms: 600,
+  });
+  expect(stageWithHook.running.read("look", { scene: "table" })).toBeNull();
+  clock.advance(208);
+  const forward = stageWithHook.running.call("setLook", {
+    scene: "table",
+    look: "bonus",
+    ms: 600,
+  });
+  await expect(back).resolves.toEqual({ scene: "table" });
+  expect(stageWithHook.running.read("look", { scene: "table" })).toBe("bonus");
+  clock.advance(608);
+  await expect(forward).resolves.toEqual({ scene: "table", look: "bonus" });
+  expect(clock.waiting()).toBe(0);
+  heard.length = 0;
+
+  // Snap mid-transition keeps target look, snaps visually at once, emits no lookSet, clears clock.
+  void stageWithHook.running.call("setLook", { scene: "table", ms: 600 });
+  expect(stageWithHook.running.read("look", { scene: "table" })).toBeNull();
+  clock.advance(304);
+  calls.length = 0;
+  stageWithHook.running.snap();
+  expect(stageWithHook.running.read("look", { scene: "table" })).toBeNull();
+  expect(calls).toEqual([["table", undefined, undefined]]);
+  expect(clock.waiting()).toBe(0);
+  clock.advance(1000);
+  await settle();
+  expect(heard).toEqual([]);
+
+  // Dispose mid-transition clears clock listener.
+  void stageWithHook.running.call("setLook", {
+    scene: "table",
+    look: "bonus",
+    ms: 600,
+  });
+  expect(clock.waiting()).toBe(1);
+  stageWithHook.dispose?.();
+  expect(clock.waiting()).toBe(0);
+
+  // StandInStage snapshot reflects the new look from t = 0.
+  const standInCall = standIn.running.call("setLook", {
+    scene: "table",
+    look: "bonus",
+    ms: 600,
+  });
+  expect(standIn.snapshot().scenes["table"]?.look).toBe("bonus");
+  clock.advance(608);
+  await standInCall;
+  expect(clock.waiting()).toBe(0);
 });
 
 it("turns every element before notifying and keeps a running pose", async () => {

@@ -488,13 +488,21 @@ async function openStage(
         new Set(scene.looks?.keys()),
       ]),
     ),
-    showLook(id, look) {
+    showLook(id, look, progress) {
       const entry = built.get(id);
       if (!entry) return;
+      if (progress !== undefined && progress > 0) {
+        entry.built.stepLook(progress);
+        return;
+      }
+      const apply =
+        progress === 0
+          ? () => entry.built.startLook(look)
+          : () => entry.built.setLook(look);
       if (stageMotion) {
-        stageMotion.changeLook(id, look, () => entry.built.setLook(look));
+        stageMotion.changeLook(id, look, apply);
       } else {
-        entry.built.setLook(look);
+        apply();
       }
     },
     report(failure) {
@@ -511,7 +519,10 @@ async function openStage(
   });
 
   // Ends its motions, clips and idle loops, so that the clock can rest.
-  taken.push(() => stage.dispose?.());
+  taken.push(() => {
+    stage.dispose?.();
+    for (const entry of built.values()) entry.built.dispose();
+  });
 
   return {
     ...stage,

@@ -30,10 +30,15 @@
       "finishes": "reordered"
     },
     "setLook": {
-      "about": "Changes the scene's look at once. Omit the look to restore the normal one.",
+      "about": "Changes the scene's look. Omit the look to restore the normal one.",
       "with": {
         "scene": { "type": "scene" },
-        "look": { "type": "text", "optional": true }
+        "look": { "type": "text", "optional": true },
+        "ms": {
+          "type": "number",
+          "about": "How long it takes. At once when there is none.",
+          "optional": true
+        }
       },
       "finishes": "lookSet"
     },

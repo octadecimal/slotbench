@@ -682,4 +682,120 @@ describe("buildScene", () => {
     expect(shadowLayer.children[0]!.position.x).toBeCloseTo(0);
     expect(shadowLayer.children[0]!.alpha).toBeCloseTo(1);
   });
+
+  it("fades only differing pictures right above their own piece, eases tints without a second sprite, reverses without a jump, and leaves no node behind after 200 rounds", () => {
+    const scene = readScene(wholeGame);
+    const textures = sceneTextures(scene);
+    const table = buildScene(scene, textures, () => {}, new Texture());
+    const nodes = (parent: Container): Container[] => [
+      parent,
+      ...parent.children.flatMap(nodes),
+    ];
+    const baselineUids = nodes(table.container).map(({ uid }) => uid);
+
+    // Start timed look change to bonus.
+    table.startLook("bonus");
+    expect(table.lookId).toBe("bonus");
+    // At t=0 (u=0), no overlay is attached yet.
+    expect(table.activeBlendIds()).toEqual([]);
+
+    // Step to u = 0.5 (inside first two thirds): base stays alpha=1, overlay rises,
+    // and each overlay sits immediately above its own art sprite inside its element container.
+    table.stepLook(0.5);
+    const activeMid = table.activeBlendIds();
+    expect(activeMid.length).toBeGreaterThan(0);
+    for (const id of activeMid) {
+      const baseSprite = table.art.get(id)!;
+      const parent = baseSprite.parent!;
+      const baseIdx = parent.getChildIndex(baseSprite);
+      const overlay = parent.children[baseIdx + 1] as Sprite;
+      expect(overlay).toBeInstanceOf(Sprite);
+      expect(baseSprite.alpha).toBe(1);
+      expect(overlay.alpha).toBeGreaterThan(0);
+      expect(overlay.alpha).toBeLessThan(1);
+    }
+
+    // Step to u = 5/6 (last third): overlay is whole (alpha=1) and old base fades out below it.
+    table.stepLook(5 / 6);
+    const at500 = activeMid.map((id) => {
+      const baseSprite = table.art.get(id)!;
+      const parent = baseSprite.parent!;
+      const overlay = parent.children[
+        parent.getChildIndex(baseSprite) + 1
+      ] as Sprite;
+      return { id, baseAlpha: baseSprite.alpha, overlayAlpha: overlay.alpha };
+    });
+    for (const entry of at500) {
+      expect(entry.overlayAlpha).toBe(1);
+      expect(entry.baseAlpha).toBeGreaterThan(0);
+      expect(entry.baseAlpha).toBeLessThan(1);
+    }
+
+    // Reverse at 5/6: alphas at share=0 must match bit-for-bit (zero jump).
+    table.startLook(undefined);
+    expect(table.lookId).toBeUndefined();
+    for (const prev of at500) {
+      const baseSprite = table.art.get(prev.id)!;
+      const parent = baseSprite.parent!;
+      const overlay = parent.children[
+        parent.getChildIndex(baseSprite) + 1
+      ] as Sprite;
+      expect(baseSprite.alpha).toBe(prev.baseAlpha);
+      expect(overlay.alpha).toBe(prev.overlayAlpha);
+    }
+
+    // Turn mid-transition: continues cleanly in portrait and finishes with zero overlays.
+    table.turn(true);
+    table.layoutChanged();
+    expect(table.activeBlendIds().length).toBeGreaterThan(0);
+    table.stepLook(1);
+    expect(table.activeBlendIds()).toEqual([]);
+    expect(nodes(table.container).map(({ uid }) => uid)).toEqual(baselineUids);
+
+    // 200 full transitions in and out leave zero extra nodes and reuse pooled overlays.
+    for (let i = 0; i < 200; i++) {
+      table.startLook("bonus");
+      table.stepLook(0.5);
+      table.stepLook(1);
+      table.startLook(undefined);
+      table.stepLook(0.5);
+      table.stepLook(1);
+    }
+    expect(table.activeBlendIds()).toEqual([]);
+    expect(nodes(table.container).map(({ uid }) => uid)).toEqual(baselineUids);
+
+    // Tint-only look never attaches a second sprite and interpolates tint smoothly.
+    const tintedDoc = structuredClone(sampleDocument());
+    const withTint = {
+      ...tintedDoc,
+      looks: [
+        {
+          id: "dusk",
+          name: "Dusk",
+          tints: { back: "#406080" },
+        },
+      ],
+    };
+    const tintScene = readScene(withTint);
+    const tintBuilt = buildScene(
+      tintScene,
+      makeTextures(["back-1", "frame-1", "button-1", "button-g", "button-s"]),
+      () => {},
+    );
+    const tintBaseline = nodes(tintBuilt.container).map(({ uid }) => uid);
+    tintBuilt.startLook("dusk");
+    tintBuilt.stepLook(0.5);
+    expect(tintBuilt.activeBlendIds()).toEqual([]);
+    expect(nodes(tintBuilt.container).map(({ uid }) => uid)).toEqual(
+      tintBaseline,
+    );
+    const midTint = tintBuilt.art.get("back")!.tint;
+    expect(midTint).not.toBe(0xffffff);
+    expect(midTint).not.toBe(0x406080);
+    tintBuilt.stepLook(1);
+    expect(tintBuilt.art.get("back")!.tint).toBe(0x406080);
+
+    table.dispose();
+    tintBuilt.dispose();
+  });
 });
