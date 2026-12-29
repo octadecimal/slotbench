@@ -77,10 +77,15 @@ export const startedSounds = (page: Page) =>
 export const playingSounds = (page: Page) =>
   page.evaluate(() => window.startedSounds.length - window.endedSounds);
 
-/** The sounds that have started, by their ids. The demo has no two of one length. */
-export async function soundsInOrder(page: Page) {
+/** The sounds that have started, by their ids. Pass the played game's manifest sounds when not Pocket Lines. */
+export async function soundsInOrder(
+  page: Page,
+  sounds: Readonly<
+    Record<string, { readonly seconds: number }>
+  > = manifest.sounds,
+) {
   const ids = new Map(
-    Object.entries(manifest.sounds).map(([id, { seconds }]) => [
+    Object.entries(sounds).map(([id, { seconds }]) => [
       Math.round(seconds * 1000),
       id,
     ]),
