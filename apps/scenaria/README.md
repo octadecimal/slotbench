@@ -67,7 +67,7 @@ with `id` and `name`, the current `plan`, `userFields` to keep, and
 
 | Setting | Default |
 | --- | --- |
-| `SCENARIA_PLAN_SUBSCRIPTION` | `0`. Set to `1` to enable Antigravity CLI 1.6.4. |
+| `SCENARIA_PLAN_SUBSCRIPTION` | `0`. Set to `1` to enable Antigravity CLI 1.6.4 or 1.6.5. |
 | `SCENARIA_PLAN_COMMAND` | Antigravity under `LOCALAPPDATA/agy/bin` on Windows or `~/.local/bin/agy` elsewhere. Use an absolute executable path when installed elsewhere. |
 | `SCENARIA_PLAN_MODEL` | `gemini-4-neon-low` |
 | `SCENARIA_PLAN_OPENROUTER_MODEL` | `openai/gpt-6.1-terra` |
