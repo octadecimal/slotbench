@@ -21,6 +21,7 @@ function describe(scene: BuiltScene, { target, edit }: Change) {
     case 'MoveElement': return label + 'Move to ' + edit.position.x + ', ' + edit.position.y;
     case 'SwapSplit': return 'Every layer · Use another split of the picture';
     case 'ReorderElement': return label + 'Front to back · ' + edit.siblings.map(name).join(', ');
+    case 'SetSceneLight': return label + (edit.light ? (edit.light.parent ? 'Tie to ' + name(edit.light.parent) : 'Update light') : 'Remove light');
   }
 }
 

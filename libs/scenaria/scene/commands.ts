@@ -354,8 +354,17 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
     writeProp(scene, target, edit, command.expected?.type === 'SceneParts');
     if (!edit.nodes) pruneUnusedVariants(scene);
   } else if (edit.type === 'SetSceneLight') {
-    if (edit.light && command.expected === undefined
-      && canonical(edit.light.looks ?? []) !== canonical(readSceneLight(current, target)?.looks ?? [])) {
+    const beforeLight = readSceneLight(current, target);
+    const sameParent = beforeLight?.parent === edit.light?.parent;
+    const stripStrength = (entries: NonNullable<typeof beforeLight>['looks']) =>
+      (entries ?? []).map(({ id, light, sun }) => ({
+        id,
+        ...(light && { light: { ...(light.tint !== undefined && { tint: light.tint }) } }),
+        ...(sun && { sun }),
+      }));
+    if (edit.light && command.expected === undefined && (sameParent || edit.lightKind !== 'lamp'
+      ? canonical(edit.light.looks ?? []) !== canonical(beforeLight?.looks ?? [])
+      : canonical(stripStrength(edit.light.looks)) !== canonical(stripStrength(beforeLight?.looks)))) {
       throw new SceneConflict('Use SetLook to change light settings in a look');
     }
     writeSceneLight(scene, target, edit);
@@ -458,6 +467,9 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
       if (canonical(part(before)) === canonical(part(after))) continue;
       addBlocked(target, kind);
       if (after?.parent) addBlocked(after.parent, kind);
+    }
+    if (edit.carrier?.amount !== undefined && edit.carrier.amount !== previous.carrier?.amount) {
+      addBlocked(edit.carrier.id, 'artwork');
     }
   } else if (edit.type === 'SetLightShadows') {
     for (const { id } of edit.pieces) addBlocked(id, 'artwork');
@@ -830,6 +842,16 @@ function projection(scene: BuiltScene, { target, edit }: Operation): Expected {
           });
         }
       }
+      if (edit.carrier) {
+        affected.add(edit.carrier.id);
+        ancestors.add(edit.carrier.id);
+        const carrier = elements.get(edit.carrier.id);
+        include('carrier ' + edit.carrier.id, {
+          children: carrier && 'children' in carrier ? carrier.children : undefined,
+          lit: carrier?.kind === 'prop' ? carrier.lit : undefined,
+          placements: [scene.layouts.landscape.placements[edit.carrier.id], scene.layouts.portrait?.placements[edit.carrier.id]],
+        });
+      }
       break;
     }
     case 'SetLightShadows':
@@ -1059,7 +1081,16 @@ export function inverseFor(before: BuiltScene, command: Operation) {
 // Read only the fields the command would have saved for undo. In particular,
 // partial resizes and effect adjustments leave the other fields untouched.
 function previousValue(scene: BuiltScene, { target, edit }: Pick<EditCommand, 'target' | 'edit'>): Edit | undefined {
-  if (edit.type === 'SetSceneLight') return { ...edit, light: readSceneLight(scene, target) };
+  if (edit.type === 'SetSceneLight') {
+    const carrierEl = edit.carrier ? scene.hierarchy.elements.find(e => e.id === edit.carrier!.id) : undefined;
+    return {
+      ...edit,
+      light: readSceneLight(scene, target),
+      ...(edit.carrier && carrierEl?.kind === 'prop' && {
+        carrier: { id: carrierEl.id, amount: carrierEl.lit?.amount ?? null },
+      }),
+    };
+  }
   if (edit.type === 'SetLightShadows') return readLightShadows(scene, edit);
   if (edit.type === 'SetSceneGround') return { ...edit, ground: scene.layouts[edit.layout]?.ground ?? null };
   if (edit.type === 'SetPiecePictures') {

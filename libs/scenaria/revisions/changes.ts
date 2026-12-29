@@ -71,7 +71,7 @@ export function independent(scene: BuiltScene, a: Change, b: Change) {
   const lightingTargets = ({ edit, target }: Change) => {
     if (edit.type === 'SetLightShadows') return edit.pieces.map(p => p.id);
     if (edit.type === 'SetSceneLight') return [target, ...lights.filter(e => lightKindOf(e) === edit.lightKind).map(e => e.id),
-      ...(edit.light?.parent ? [edit.light.parent] : [])];
+      ...(edit.light?.parent ? [edit.light.parent] : []), ...(edit.carrier ? [edit.carrier.id] : [])];
     if (edit.type === 'SetPiecePictures') return edit.pictures.map(p => p.id);
     if (edit.type === 'SetLook' || edit.type === 'RemoveLook') {
       const look = edit.type === 'SetLook' ? edit.look : undefined;

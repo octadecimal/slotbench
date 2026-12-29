@@ -5,7 +5,7 @@ import { prepareSceneDrawing, drawScene } from '@slotbench/scene';
 import { BuiltScene } from '../../../libs/scenaria/contracts/index.ts';
 import { independent, restorable, restoreScene, sameJson, type Change } from '../../../libs/scenaria/revisions/changes.ts';
 import { applyEdit, EditCommand, LockError, type Edit } from '../../../libs/scenaria/scene/index.ts';
-import { readSceneLight } from '../../../libs/scenaria/scene/lights.ts';
+import { readSceneLight, tieSceneLight } from '../../../libs/scenaria/scene/lights.ts';
 import { syntheticScene, withDaylight } from '../tools/scene-light/synthetic.ts';
 
 function fixture() {
@@ -198,5 +198,186 @@ void test('sun shadow crossfade keeps full coverage within rounding and soft edg
       const diff = Math.abs(Math.round(overWhite(paired)) - Math.round(overWhite(single)));
       assert.ok(diff <= (coverage === 1 ? 1 : 7), `channel ${channel}, coverage ${coverage}, difference ${diff}`);
     }
+  }
+});
+
+void test('tying and untying preserve the picture across layouts, looks, groups and uneven transforms', () => {
+  const base = fixture();
+  // Add a second prop inside a group with rotation, uneven scale, differing layout scale, and 0.5 opacity.
+  const host = base.hierarchy.elements.find(e => e.id === 'host');
+  assert.ok(host?.kind === 'prop');
+  const hostArt = base.hierarchy.elements.find(e => e.id === host.children[0]);
+  assert.ok(hostArt?.kind === 'artwork');
+  const lanternArt = { ...hostArt, id: 'lantern-art', name: 'Lantern art' };
+  const second = { ...host, id: 'lantern-prop', name: 'Lantern prop', children: ['lantern-art'] };
+  const group = { kind: 'group' as const, id: 'prop-group', name: 'Prop group', children: ['lantern-prop'] };
+  base.hierarchy.elements.push(lanternArt, second, group);
+  base.hierarchy.roots.push('prop-group');
+  base.layouts.landscape.placements['lantern-art'] = structuredClone(base.layouts.landscape.placements[hostArt.id]!);
+  base.layouts.portrait!.placements['lantern-art'] = structuredClone(base.layouts.portrait!.placements[hostArt.id]!);
+  base.layouts.landscape.placements['prop-group'] = {
+    position: { x: 10, y: 12 }, rotation: 0.25, scaleX: 1.2, scaleY: 1.2, opacity: 0.8, visible: true,
+  };
+  base.layouts.landscape.placements['lantern-prop'] = {
+    position: { x: 4, y: -3 }, rotation: 0.4, scaleX: 1.5, scaleY: 0.75, opacity: 0.5, visible: true,
+  };
+  base.layouts.portrait!.placements['prop-group'] = {
+    position: { x: 6, y: 8 }, rotation: -0.2, scaleX: 0.8, scaleY: 0.8, opacity: 0.8, visible: true,
+  };
+  base.layouts.portrait!.placements['lantern-prop'] = {
+    position: { x: -2, y: 5 }, rotation: 0.3, scaleX: 0.9, scaleY: 1.4, opacity: 0.5, visible: true,
+  };
+  const withLamp = apply(base, 'lamp', {
+    type: 'SetSceneLight', lightKind: 'lamp', light: {
+      element: { kind: 'light', id: 'lamp', name: 'Lamp', tint: '#ffb254', reach: 100, height: 10 },
+      landscape: { position: { x: 30, y: 40 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 0.3 },
+      portrait: { position: { x: 20, y: 30 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 0.3 },
+    },
+  }).scene;
+  const withLook = apply(withLamp, 'bg', {
+    type: 'SetLook', look: { ...base.looks![0]!, light: { strength: 0.2, tint: '#aaccff' } },
+  }).scene;
+  const withLit = apply(withLook, 'host', { type: 'SetLightShadows', pieces: [{ id: 'host', amount: 0.5 }] }).scene;
+
+  const expectSamePicture = (a: BuiltScene, b: BuiltScene) => {
+    const close = (x: number, y: number, label: string) =>
+      assert.ok(Math.abs(x - y) < 1e-6, `${label}: ${x} !== ${y}`);
+    for (const options of [
+      { layout: 'landscape' as const },
+      { layout: 'portrait' as const },
+      { layout: 'landscape' as const, look: withLook.looks![0]!.id },
+      { layout: 'portrait' as const, look: withLook.looks![0]!.id },
+    ]) {
+      const da = drawScene(a, 0, options);
+      const db = drawScene(b, 0, options);
+      assert.equal(da.sprites.length, db.sprites.length);
+      for (let i = 0; i < da.sprites.length; i++) {
+        const sa = da.sprites[i]!, sb = db.sprites[i]!;
+        assert.equal(sa.kind, sb.kind);
+        assert.equal(sa.elementId, sb.elementId);
+        assert.equal(sa.tint, sb.tint);
+        close(sa.opacity, sb.opacity, `opacity[${i}]`);
+        close(sa.transform.a, sb.transform.a, `a[${i}]`);
+        close(sa.transform.b, sb.transform.b, `b[${i}]`);
+        close(sa.transform.c, sb.transform.c, `c[${i}]`);
+        close(sa.transform.d, sb.transform.d, `d[${i}]`);
+        close(sa.transform.tx, sb.transform.tx, `tx[${i}]`);
+        close(sa.transform.ty, sb.transform.ty, `ty[${i}]`);
+      }
+    }
+  };
+
+  // Tie to grouped, rotated, unevenly scaled, half-transparent piece.
+  const tieProp = tieSceneLight(withLit, 'lamp', 'lantern-prop');
+  assert.equal(tieProp.ok, true);
+  if (!tieProp.ok) return;
+  const tied = apply(withLit, 'lamp', tieProp.edit);
+  assert.equal(readSceneLight(tied.scene, 'lamp')?.parent, 'lantern-prop');
+  expectSamePicture(withLit, tied.scene);
+
+  // Tie from lantern-prop to another piece (host) which is currently lit.
+  const tieHost = tieSceneLight(tied.scene, 'lamp', 'host');
+  assert.equal(tieHost.ok, true);
+  if (!tieHost.ok) return;
+  const retied = apply(tied.scene, 'lamp', tieHost.edit);
+  assert.equal(readSceneLight(retied.scene, 'lamp')?.parent, 'host');
+  const retiedHost = retied.scene.hierarchy.elements.find(e => e.id === 'host');
+  assert.ok(retiedHost?.kind === 'prop' && !retiedHost.lit);
+
+  // Undo brings host's lit shadow back and re-ties lamp to lantern-prop.
+  const undoneHost = applyEdit(retied.scene, { ...retied.inverse, commandId: 'undo-host', expectedRevision: retied.scene.revisionId },
+    { actor: 'artist', revisionId: 'undone-host' });
+  const hostAfterUndo = undoneHost.scene.hierarchy.elements.find(e => e.id === 'host');
+  assert.ok(hostAfterUndo?.kind === 'prop' && hostAfterUndo.lit?.amount === 0.5);
+  assert.equal(readSceneLight(undoneHost.scene, 'lamp')?.parent, 'lantern-prop');
+  expectSamePicture(tied.scene, undoneHost.scene);
+
+  // Redo re-applies tie to host and clears lit.
+  const redoneHost = applyEdit(undoneHost.scene, { ...undoneHost.inverse, commandId: 'redo-host', expectedRevision: undoneHost.scene.revisionId },
+    { actor: 'artist', revisionId: 'redone-host' });
+  assert.equal(readSceneLight(redoneHost.scene, 'lamp')?.parent, 'host');
+
+  // Untie from lantern-prop leaves picture unchanged.
+  const untie = tieSceneLight(tied.scene, 'lamp', undefined);
+  assert.equal(untie.ok, true);
+  if (!untie.ok) return;
+  const untied = apply(tied.scene, 'lamp', untie.edit);
+  assert.equal(readSceneLight(untied.scene, 'lamp')?.parent, undefined);
+  expectSamePicture(tied.scene, untied.scene);
+
+  // Undo untie restores tie.
+  const reTied = applyEdit(untied.scene, { ...untied.inverse, commandId: 'undo-untie', expectedRevision: untied.scene.revisionId },
+    { actor: 'artist', revisionId: 're-tied' });
+  assert.equal(readSceneLight(reTied.scene, 'lamp')?.parent, 'lantern-prop');
+  expectSamePicture(tied.scene, reTied.scene);
+});
+
+void test('tying refuses opaque-stronger lamp, hidden portrait, mismatched look opacity, locks, and concurrent move', () => {
+  const base = fixture();
+  const withSun = apply(base, 'sun', sun).scene;
+  const withLamp = apply(withSun, 'lamp', lamp('lamp')).scene; // opacity 0.6
+
+  // Sun has no tie/untie.
+  assert.equal(tieSceneLight(withLamp, 'sun', 'host').ok, false);
+
+  // Piece more transparent than lamp (0.4 < 0.6) is refused.
+  const dimHost = structuredClone(withLamp);
+  dimHost.layouts.landscape.placements.host!.opacity = 0.4;
+  const tooDim = tieSceneLight(dimHost, 'lamp', 'host');
+  assert.equal(tooDim.ok, false);
+  if (!tooDim.ok) assert.match(tooDim.reason, /transparent|strength/i);
+
+  // Piece hidden in portrait while lamp shows is refused.
+  const hiddenPortrait = apply(withLamp, 'host', { type: 'SetVisibility', layout: 'portrait', visible: false }).scene;
+  const hiddenRes = tieSceneLight(hiddenPortrait, 'lamp', 'host');
+  assert.equal(hiddenRes.ok, false);
+  if (!hiddenRes.ok) assert.match(hiddenRes.reason, /hidden|portrait/i);
+
+  // Piece whose opacity differs between layouts while a look sets lamp strength > 0 is refused (both tying and untying).
+  const withLook = apply(withLamp, 'bg', {
+    type: 'SetLook', look: { ...withLamp.looks![0]!, light: { strength: 0.2 } },
+  }).scene;
+  const diffPortrait = structuredClone(withLook);
+  diffPortrait.layouts.portrait!.placements.host!.opacity = 0.8;
+  const mismatchTie = tieSceneLight(diffPortrait, 'lamp', 'host');
+  assert.equal(mismatchTie.ok, false);
+  if (!mismatchTie.ok) assert.match(mismatchTie.reason, /look/i);
+
+  // Changing look strength on SetSceneLight without changing parent is refused.
+  const currentLamp = readSceneLight(withLook, 'lamp')!;
+  assert.throws(() => apply(withLook, 'lamp', {
+    type: 'SetSceneLight', lightKind: 'lamp',
+    light: { ...currentLamp, looks: [{ id: withLook.looks![0]!.id, light: { strength: 0.5 } }] },
+  }), /Use SetLook/);
+
+  // Locks: layout lock on lamp, new piece, or group stops tying; artwork lock on non-lit piece does NOT stop tying.
+  const artworkLocked = apply(withLamp, 'host', { type: 'SetLock', lock: 'artwork' }).scene;
+  const okTie = tieSceneLight(artworkLocked, 'lamp', 'host');
+  assert.equal(okTie.ok, true);
+  if (okTie.ok) {
+    assert.doesNotThrow(() => apply(artworkLocked, 'lamp', okTie.edit));
+    // Artwork lock on a lit piece DOES stop tying because shadow choice changes.
+    const litArtworkLocked = apply(apply(withLamp, 'host', { type: 'SetLightShadows', pieces: [{ id: 'host', amount: 1 }] }).scene,
+      'host', { type: 'SetLock', lock: 'artwork' }).scene;
+    const litTie = tieSceneLight(litArtworkLocked, 'lamp', 'host');
+    assert.equal(litTie.ok, true);
+    if (litTie.ok) assert.throws(() => apply(litArtworkLocked, 'lamp', litTie.edit), LockError);
+  }
+  const layoutLocked = apply(withLamp, 'host', { type: 'SetLock', lock: 'layout' }).scene;
+  const layoutTie = tieSceneLight(layoutLocked, 'lamp', 'host');
+  assert.equal(layoutTie.ok, true);
+  if (layoutTie.ok) assert.throws(() => apply(layoutLocked, 'lamp', layoutTie.edit), LockError);
+
+  const lampLocked = apply(withLamp, 'lamp', { type: 'SetLock', lock: 'layout' }).scene;
+  if (okTie.ok) assert.throws(() => apply(lampLocked, 'lamp', okTie.edit), LockError);
+
+  // Two tabs: one ties while the other moves the piece.
+  if (okTie.ok) {
+    const tieChange: Change = { target: 'lamp', edit: okTie.edit };
+    const moveChange: Change = { target: 'host', edit: { type: 'MoveElement', position: { x: 40, y: 50 } } };
+    assert.equal(independent(withLamp, tieChange, moveChange), false);
+    const tied = apply(withLamp, 'lamp', okTie.edit).scene;
+    assert.throws(() => applyEdit(tied, { ...moveChange, commandId: 'stale-move', expectedRevision: withLamp.revisionId },
+      { actor: 'artist', revisionId: 'stale-move-rev' }), /Expected a current base/);
   }
 });
