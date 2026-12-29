@@ -883,3 +883,225 @@ void test('CLI refuses reused output destinations, preserves unrelated files, an
   ]), /already has a.*pick|conflict/i);
   assert.equal(readFileSync(join(sheetOut, 'picks.json'), 'utf8'), picksBefore);
 });
+
+void test('CLI rejects full/partial conflicts on completed picks (with or without picks.json), allows partial replay, and protects files on refused pick', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'scenaria-cli-r5-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'scenaria.sqlite');
+  const artDir = join(dir, 'art');
+  const inputPath = join(dir, 'input.json');
+  writeFileSync(inputPath, JSON.stringify({ plan: samplePlan, look: sampleLook }));
+
+  const conceptPng = join(dir, 'concept.png');
+  const conceptBytes = await sharp({
+    create: { width: 1152, height: 672, channels: 4, background: { r: 60, g: 80, b: 120, alpha: 1 } },
+  }).png().toBuffer();
+  writeFileSync(conceptPng, conceptBytes);
+
+  const sixRgba = makeSolidRgba(1152, 672, 0, 0, 0, 0);
+  for (let i = 0; i < 6; i++) {
+    const col = i % 3;
+    const row = Math.floor(i / 3);
+    for (let y = 60 + row * 300; y < 220 + row * 300; y++) {
+      for (let x = 80 + col * 360; x < 240 + col * 360; x++) {
+        const idx = (y * 1152 + x) * 4;
+        sixRgba[idx] = 200;
+        sixRgba[idx + 1] = 100 + i * 20;
+        sixRgba[idx + 2] = 60;
+        sixRgba[idx + 3] = 255;
+      }
+    }
+  }
+  const sixPng = await sharp(sixRgba, { raw: { width: 1152, height: 672, channels: 4 } }).png().toBuffer();
+  const { endpoint } = await startCliComfyDouble(t, { viewPng: sixPng });
+
+  const sheetOut = join(dir, 'sheet-out');
+  await runSymbolsCli([
+    '--mode', 'sheet',
+    '--input', inputPath,
+    '--concept', conceptPng,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', endpoint,
+  ]);
+  const sheetSummary = z.object({
+    jobId: z.string(),
+    result: z.object({ tries: z.array(z.object({ variantId: z.string() })) }),
+  }).parse(JSON.parse(readFileSync(join(sheetOut, 'sheet-summary.json'), 'utf8')));
+  const varId = sheetSummary.result.tries[0]!.variantId;
+
+  // Finding 2: Pick 5, request more offline (queued retry), then try to pick 6th -> refused before changing picks.json or pick-status.json
+  const fiveAssign = join(dir, 'five-assign.json');
+  writeFileSync(fiveAssign, JSON.stringify({
+    tryJobId: sheetSummary.jobId,
+    tryVariantId: varId,
+    assignments: samplePlan.symbols.slice(0, 5).map((s, idx) => ({ pieceIndex: idx, symbolId: s.id })),
+  }));
+  await runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheetSummary.jobId,
+    '--assignments', fiveAssign,
+    '--input', inputPath,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]);
+  const picksFive = readFileSync(join(sheetOut, 'picks.json'), 'utf8');
+  const statusFive = readFileSync(join(sheetOut, 'pick-status.json'), 'utf8');
+
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'more',
+    '--job', sheetSummary.jobId,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', 'http://127.0.0.1:1',
+  ]));
+
+  const sixthAssign = join(dir, 'sixth-assign.json');
+  writeFileSync(sixthAssign, JSON.stringify({
+    tryJobId: sheetSummary.jobId,
+    tryVariantId: varId,
+    assignments: [{ pieceIndex: 5, symbolId: samplePlan.symbols[5]!.id }],
+  }));
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheetSummary.jobId,
+    '--assignments', sixthAssign,
+    '--input', inputPath,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]), /active job|settled/i);
+  assert.equal(readFileSync(join(sheetOut, 'picks.json'), 'utf8'), picksFive);
+  assert.equal(readFileSync(join(sheetOut, 'pick-status.json'), 'utf8'), statusFive);
+
+  // Use a fresh settled sheet job for Finding 1 conflict/replay matrix
+  const sheetOut2 = join(dir, 'sheet-out-2');
+  await runSymbolsCli([
+    '--mode', 'sheet',
+    '--input', inputPath,
+    '--concept', conceptPng,
+    '--out', sheetOut2,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', endpoint,
+  ]);
+  const sheet2 = z.object({
+    jobId: z.string(),
+    result: z.object({ tries: z.array(z.object({ variantId: z.string() })) }),
+  }).parse(JSON.parse(readFileSync(join(sheetOut2, 'sheet-summary.json'), 'utf8')));
+  const var2 = sheet2.result.tries[0]!.variantId;
+
+  const fullAssign = join(dir, 'full2.json');
+  writeFileSync(fullAssign, JSON.stringify({
+    tryJobId: sheet2.jobId,
+    tryVariantId: var2,
+    assignments: samplePlan.symbols.map((s, idx) => ({ pieceIndex: idx, symbolId: s.id })),
+  }));
+  await runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheet2.jobId,
+    '--assignments', fullAssign,
+    '--input', inputPath,
+    '--out', sheetOut2,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]);
+  const picksFull = readFileSync(join(sheetOut2, 'picks.json'), 'utf8');
+
+  // Same-variant full swap (0 <-> 1) with existing picks.json -> must reject
+  const swapAssign = join(dir, 'swap2.json');
+  writeFileSync(swapAssign, JSON.stringify({
+    tryJobId: sheet2.jobId,
+    tryVariantId: var2,
+    assignments: [
+      { pieceIndex: 1, symbolId: samplePlan.symbols[0]!.id },
+      { pieceIndex: 0, symbolId: samplePlan.symbols[1]!.id },
+      { pieceIndex: 2, symbolId: samplePlan.symbols[2]!.id },
+      { pieceIndex: 3, symbolId: samplePlan.symbols[3]!.id },
+      { pieceIndex: 4, symbolId: samplePlan.symbols[4]!.id },
+      { pieceIndex: 5, symbolId: samplePlan.symbols[5]!.id },
+    ],
+  }));
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheet2.jobId,
+    '--assignments', swapAssign,
+    '--input', inputPath,
+    '--out', sheetOut2,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]), /conflict/i);
+  assert.equal(readFileSync(join(sheetOut2, 'picks.json'), 'utf8'), picksFull);
+
+  // Same-variant partial conflict (piece 1 -> sym-1 alone) with existing picks.json -> must reject
+  const partialConflict = join(dir, 'partial-conflict.json');
+  writeFileSync(partialConflict, JSON.stringify({
+    tryJobId: sheet2.jobId,
+    tryVariantId: var2,
+    assignments: [{ pieceIndex: 1, symbolId: samplePlan.symbols[0]!.id }],
+  }));
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheet2.jobId,
+    '--assignments', partialConflict,
+    '--input', inputPath,
+    '--out', sheetOut2,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]), /conflict/i);
+
+  // Exact partial replay with existing picks.json -> succeeds and preserves 6 picks
+  const partialMatch = join(dir, 'partial-match.json');
+  writeFileSync(partialMatch, JSON.stringify({
+    tryJobId: sheet2.jobId,
+    tryVariantId: var2,
+    assignments: [{ pieceIndex: 0, symbolId: samplePlan.symbols[0]!.id }],
+  }));
+  await runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheet2.jobId,
+    '--assignments', partialMatch,
+    '--input', inputPath,
+    '--out', sheetOut2,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]);
+  assert.equal(readFileSync(join(sheetOut2, 'picks.json'), 'utf8'), picksFull);
+
+  // Fresh outDir without picks.json: full swap & partial conflict must reject; exact partial replay succeeds
+  const freshPickOut = join(dir, 'fresh-pick-out');
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheet2.jobId,
+    '--assignments', swapAssign,
+    '--input', inputPath,
+    '--out', freshPickOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]), /conflict/i);
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheet2.jobId,
+    '--assignments', partialConflict,
+    '--input', inputPath,
+    '--out', freshPickOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]), /conflict/i);
+  await runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheet2.jobId,
+    '--assignments', partialMatch,
+    '--input', inputPath,
+    '--out', freshPickOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]);
+  const freshStatus = z.object({ complete: z.literal(true), pickedCount: z.literal(6) }).parse(
+    JSON.parse(readFileSync(join(freshPickOut, 'pick-status.json'), 'utf8')),
+  );
+  assert.equal(freshStatus.pickedCount, 6);
+});

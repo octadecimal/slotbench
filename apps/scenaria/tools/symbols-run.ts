@@ -17,7 +17,7 @@ import {
 import { getJob } from '../../../libs/scenaria/queue/index.ts';
 import {
   buildSymbolConceptInstructions, buildSymbolSheetPrompt,
-  evaluateSymbolSelection, mergeSymbolPicks,
+  defaultSymbolSettings, evaluateSymbolSelection, mergeSymbolPicks,
   SYMBOL_SETTINGS_VERSION, type SymbolFinishMode,
 } from '../../../libs/scenaria/symbols/index.ts';
 import { listSteps, pickStepTry, requestMoreTries } from '../../../libs/scenaria/tries/steps.ts';
@@ -166,8 +166,11 @@ export async function runSymbolsCli(argv: string[]) {
       artwork: { type: 'string' },
       job: { type: 'string' },
       assignments: { type: 'string' },
-      finish: { type: 'string', default: 'matched' },
-      'board-region': { type: 'string', default: '312,166,528,328' },
+      finish: { type: 'string', default: defaultSymbolSettings.defaultFinish },
+      'board-region': {
+        type: 'string',
+        default: `${defaultSymbolSettings.defaultBoardOpening.x},${defaultSymbolSettings.defaultBoardOpening.y},${defaultSymbolSettings.defaultBoardOpening.width},${defaultSymbolSettings.defaultBoardOpening.height}`,
+      },
       'ref-region': { type: 'string' },
     },
   });
@@ -319,6 +322,32 @@ export async function runSymbolsCli(argv: string[]) {
         });
       }
 
+      const persistedSymbols = stepSummary.pick?.choice.kind === 'try'
+        ? stepSummary.pick.choice.symbols
+        : undefined;
+      if (persistedSymbols) {
+        for (const [symbolId, pick] of existingPicks) {
+          if (!isDeepStrictEqual(persistedSymbols[symbolId], pick)) {
+            throw new Error(`Existing picks.json conflicts with completed step pick for ${symbolId}`);
+          }
+        }
+        for (const [symbolId, pick] of incoming) {
+          if (!isDeepStrictEqual(persistedSymbols[symbolId], pick)) {
+            throw new Error(`Step already has a conflicting pick for ${symbolId}; refusing to overwrite existing picks`);
+          }
+        }
+        if (duplicateSymbols.size > 0) {
+          throw new Error('Step already has a completed pick; duplicate assignments conflict with persisted picks');
+        }
+        writeFileSync(join(outDir, 'pick-status.json'), JSON.stringify({
+          complete: true,
+          missing: [],
+          duplicates: [],
+          pickedCount: Object.keys(persistedSymbols).length,
+        }, null, 2));
+        return;
+      }
+
       if (duplicateSymbols.size > 0) {
         const mergedPreview = new Map(existingPicks);
         const evalAssignments: { pieceIndex: number; symbolId: string; usable: boolean }[] = [];
@@ -360,20 +389,6 @@ export async function runSymbolsCli(argv: string[]) {
         variantId: assignmentInput.tryVariantId,
         symbols: Object.fromEntries(merged),
       };
-      if (check.canTakeSet && stepSummary.pick) {
-        if (isDeepStrictEqual(stepSummary.pick.choice, nextChoice)) {
-          writeFileSync(join(outDir, 'pick-status.json'), JSON.stringify({
-            complete: true,
-            missing: [],
-            duplicates: [],
-            pickedCount: merged.size,
-          }, null, 2));
-          return;
-        }
-        throw new Error('Step already has a conflicting pick; refusing to overwrite existing picks');
-      }
-
-      writeFileSync(picksPath, JSON.stringify(Object.fromEntries(merged), null, 2));
 
       if (check.canTakeSet) {
         db.write(tx => pickStepTry(tx, projectId, values.job!, {
@@ -382,6 +397,7 @@ export async function runSymbolsCli(argv: string[]) {
           replaces: null,
         }, { wholeGame: true }));
       }
+      writeFileSync(picksPath, JSON.stringify(Object.fromEntries(merged), null, 2));
       writeFileSync(join(outDir, 'pick-status.json'), JSON.stringify({
         complete: check.canTakeSet,
         missing: check.missing,

@@ -427,7 +427,7 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
           throw new InvalidTransition();
         }
       }
-      if (payload.operation.kind === 'symbolSheet' && payload.operation.promptVersion !== SYMBOL_SETTINGS_VERSION) {
+      if (payload.operation.kind === 'symbolSheet' && !/^v\d+$/.test(payload.operation.promptVersion)) {
         throw new InvalidTransition();
       }
       if (payload.firstJobId) {

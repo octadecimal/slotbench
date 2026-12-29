@@ -1714,3 +1714,184 @@ void test('fourth-review regressions: 6-distinct plan binding, cross-cell bands,
   const liftDbJob = db.read(tx => getJob(tx, projectId, liftJob.id))!;
   assert.throws(() => db.read(tx => validateResult(tx, projectId, badResult, new Map(), liftDbJob)));
 });
+
+void test('fifth-review regressions: offset crop containment, omitted boardOpening, and v2 settings change preserving historical v1', async t => {
+  const { db, artRoot, projectId } = setupDb(t);
+  const store = artworkStore(db, artRoot);
+  const { localConceptWorkflowDefault } = await import('../../../libs/scenaria/provider/index.ts');
+
+  const conceptId = randomUUID();
+  const conceptBytes = await sharp(makeSolidRgba(1152, 672, 120, 140, 160, 255), {
+    raw: { width: 1152, height: 672, channels: 4 },
+  }).png().toBuffer();
+  await store.publish(projectId, {
+    variant: {
+      id: conceptId, assetId: conceptId, sourceId: conceptId,
+      pivot: { x: 576, y: 336 },
+      crop: { source: { width: 1152, height: 672 }, output: { width: 1152, height: 672 }, region: { x: 0, y: 0, width: 1152, height: 672 } },
+    },
+    prompt: 'concept', provider: 'comfyui', model: 'test', workflow: localConceptWorkflowDefault,
+    settings: {}, references: [], derivatives: [],
+  }, [{ id: conceptId, bytes: conceptBytes }]);
+
+  const validSheetPrompt = buildSymbolSheetPrompt({
+    symbolNames: samplePlan.symbols.map(s => s.name),
+    look: sampleLook,
+    boardState: 'with_symbols',
+    hasFigure: true,
+  });
+
+  // Finding 3: offset crop containment (200,80,800,500 contains 312,166,528,328 -> valid; 300,178,850,494 excludes top 12px -> invalid)
+  const validCrop = StepJob.safeParse({
+    kind: 'step',
+    step: 'sheet-valid-offset-crop',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      referenceRegion: { x: 200, y: 80, width: 800, height: 500 },
+      boardOpening: { x: 312, y: 166, width: 528, height: 328 },
+      outputDimensions: { width: 1152, height: 672 },
+      prompt: validSheetPrompt,
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'with_symbols',
+      hasFigure: true,
+    },
+    count: 3,
+    plan: samplePlan,
+  });
+  assert.equal(validCrop.success, true);
+
+  const invalidTopEdgeCrop = StepJob.safeParse({
+    kind: 'step',
+    step: 'sheet-invalid-top-crop',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      referenceRegion: { x: 300, y: 178, width: 850, height: 494 },
+      boardOpening: { x: 312, y: 166, width: 528, height: 328 },
+      outputDimensions: { width: 1152, height: 672 },
+      prompt: validSheetPrompt,
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'with_symbols',
+      hasFigure: true,
+    },
+    count: 3,
+    plan: samplePlan,
+  });
+  assert.equal(invalidTopEdgeCrop.success, false);
+
+  // Finding 3b: omitted boardOpening validates against effective default opening (312,166,528,328)
+  const omittedOpeningInvalid = StepJob.safeParse({
+    kind: 'step',
+    step: 'sheet-omitted-opening-bad',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      referenceRegion: { x: 300, y: 178, width: 850, height: 494 },
+      outputDimensions: { width: 1152, height: 672 },
+      prompt: validSheetPrompt,
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'with_symbols',
+      hasFigure: true,
+    },
+    count: 3,
+    plan: samplePlan,
+  });
+  assert.equal(omittedOpeningInvalid.success, false);
+
+  const omittedOpeningValid = StepJob.safeParse({
+    kind: 'step',
+    step: 'sheet-omitted-opening-good',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      referenceRegion: { x: 200, y: 80, width: 800, height: 500 },
+      outputDimensions: { width: 1152, height: 672 },
+      prompt: validSheetPrompt,
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'with_symbols',
+      hasFigure: true,
+    },
+    count: 3,
+    plan: samplePlan,
+  });
+  assert.equal(omittedOpeningValid.success, true);
+
+  // Finding 4: changing settings version to v2 in memory works through StepJob / OperationInput / submitJob while keeping historical v1 readable
+  const historicalV1Job = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
+    kind: 'step',
+    step: 'sheet-v1-historical',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      promptVersion: 'v1',
+      prompt: validSheetPrompt,
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'with_symbols',
+      hasFigure: true,
+    },
+    count: 3,
+    plan: samplePlan,
+  }), null, undefined, { wholeGame: true }));
+  assert.ok(historicalV1Job.id);
+
+  const v2SheetJob = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
+    kind: 'step',
+    step: 'sheet-v2',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      promptVersion: 'v2',
+      prompt: validSheetPrompt,
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'with_symbols',
+      hasFigure: true,
+    },
+    count: 3,
+    plan: samplePlan,
+  }), null, undefined, { wholeGame: true }));
+  assert.ok(v2SheetJob.id);
+  const v2Input = OperationInput.safeParse({
+    requestId: randomUUID(),
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      promptVersion: 'v2',
+      prompt: validSheetPrompt,
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'with_symbols',
+      hasFigure: true,
+    },
+  });
+  assert.equal(v2Input.success, true);
+
+  // Stored v1 job remains readable
+  const { getJob } = await import('../../../libs/scenaria/queue/index.ts');
+  const storedV1 = StepJob.parse(db.read(tx => getJob(tx, projectId, historicalV1Job.id))!.payload);
+  assert.equal(storedV1.operation.kind, 'symbolSheet');
+  assert.equal(storedV1.operation.promptVersion, 'v1');
+});

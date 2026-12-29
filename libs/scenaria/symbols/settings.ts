@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { formatSymbolSheetPrompt, SymbolLook } from '../contracts/operations.ts';
+import { DEFAULT_SYMBOL_BOARD_OPENING, formatSymbolSheetPrompt, SymbolLook } from '../contracts/operations.ts';
+import { Region } from '@slotbench/scene';
 import type { GamePlan } from '../contracts/tries.ts';
 
 export const SYMBOL_SETTINGS_VERSION = 'v1';
@@ -43,6 +44,7 @@ export const SymbolSettings = z.strictObject({
   version: z.string().min(1),
   defaultSource: z.enum(['sheet', 'lifted']),
   defaultFinish: z.enum(['matched', 'none']),
+  defaultBoardOpening: Region,
   finishLimits: FinishLimits,
 });
 export type SymbolSettings = z.infer<typeof SymbolSettings>;
@@ -51,6 +53,7 @@ export const defaultSymbolSettings: SymbolSettings = Object.freeze({
   version: SYMBOL_SETTINGS_VERSION,
   defaultSource: DEFAULT_SYMBOL_SOURCE,
   defaultFinish: DEFAULT_SYMBOL_FINISH,
+  defaultBoardOpening: DEFAULT_SYMBOL_BOARD_OPENING,
   finishLimits: DEFAULT_FINISH_LIMITS,
 });
 

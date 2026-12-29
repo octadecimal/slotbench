@@ -102,6 +102,17 @@ export const SymbolLook = z.strictObject({
 });
 export type SymbolLook = z.infer<typeof SymbolLook>;
 
+export const DEFAULT_SYMBOL_BOARD_OPENING = Object.freeze({
+  x: 312, y: 166, width: 528, height: 328,
+} as const);
+
+export function regionContains(outer: Region, inner: Region): boolean {
+  return inner.x >= outer.x
+    && inner.y >= outer.y
+    && inner.x + inner.width <= outer.x + outer.width
+    && inner.y + inner.height <= outer.y + outer.height;
+}
+
 export function formatSymbolSheetPrompt(input: {
   symbolNames: readonly string[];
   look: SymbolLook;
@@ -154,7 +165,7 @@ const Operation = z.discriminatedUnion('kind', [
     referenceRegion: Region.optional(),
     boardOpening: Region.optional(),
     outputDimensions: Dimensions,
-    promptVersion: z.enum(['v0-historical', 'v1']).default('v1'),
+    promptVersion: z.string().trim().min(1).regex(/^v\d+(-historical)?$/).default('v1'),
     prompt,
     look: SymbolLook,
     symbolNames: z.array(z.string().trim().min(1).max(240)).length(6),
@@ -201,7 +212,7 @@ export function validOperation(operation: z.infer<typeof Operation>): boolean {
         && (operation.boardState === 'with_symbols' || operation.referenceRegion === undefined)
         && (!operation.referenceRegion || contains(dimensions, operation.referenceRegion))
         && (!operation.boardOpening || contains(dimensions, operation.boardOpening))
-        && (!operation.referenceRegion || !operation.boardOpening || contains(operation.referenceRegion, operation.boardOpening))
+        && (!operation.referenceRegion || regionContains(operation.referenceRegion, operation.boardOpening ?? DEFAULT_SYMBOL_BOARD_OPENING))
         && new Set(operation.symbolNames.map(n => n.trim().toLowerCase())).size === 6
         && (operation.promptVersion !== 'v1' || operation.prompt === formatSymbolSheetPrompt(operation))
         && operation.outputDimensions.width <= 2048
@@ -231,7 +242,7 @@ export const OperationInput = z.strictObject({
 }).refine(({ operation, seed }) => !isConceptLayerOperation(operation) || seed !== undefined,
   { path: ['seed'], message: 'Provide a seed for the concept layer stage' })
   .refine(({ operation }) => validOperation(operation), 'Operation lies outside the source')
-  .refine(({ operation }) => operation.kind !== 'symbolSheet' || operation.promptVersion === 'v1',
+  .refine(({ operation }) => operation.kind !== 'symbolSheet' || /^v\d+$/.test(operation.promptVersion),
     'Unsupported prompt version for executable operation');
 export type OperationInput = z.infer<typeof OperationInput>;
 
