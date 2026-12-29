@@ -30,7 +30,9 @@ interface RoundRecord {
 }
 
 /** The real server, in a process of its own on the port that the page asks. */
-export function createServer() {
+export function createServer(
+  port = process.env.MECHANARIA_SERVER_E2E_PORT ?? "",
+) {
   const folders: string[] = [];
   const newFolder = () => {
     const folder = mkdtempSync(join(tmpdir(), "mechanaria-e2e-"));
@@ -74,12 +76,7 @@ export function createServer() {
       said = "";
       const child = spawn(process.execPath, [
         program,
-        ...[
-          "--data",
-          data,
-          "--port",
-          process.env.MECHANARIA_SERVER_E2E_PORT ?? "",
-        ],
+        ...["--data", data, "--port", port],
         ...Object.entries(options).flatMap(([name, value]) => [
           `--${name}`,
           value,

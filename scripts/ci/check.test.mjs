@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { browserShards, checkBrowser, checkJobs, checkPartJobs, partJobs, readRoute, checkScenariaBrowser, scenariaBrowserShards, skipExceptions } from './check.mjs';
+import { browserShards, checkBrowser, checkJobs, checkPartJobs, mechanariaParts, partJobs, readRoute, checkScenariaBrowser, scenariaBrowserShards, skipExceptions } from './check.mjs';
 import { browserParts } from './scenaria-browser-parts.mjs';
 import { emotiona, jobNames, jobPurposes, otherProjectsJob, productJobs, scenariaCompanionJobs, workspaceParts, workspaceTasks } from './route-table.mjs';
 
@@ -250,6 +250,9 @@ test('ci.yml runs each job of the route when the route says so, and check waits 
   }
   // No change to one library decides whether the layout check runs.
   assert.match(jobBlock('mechanaria'), /^        run: corepack pnpm exec nx run mechanaria-tools:layout$/m);
+  const animatica = jobBlock('animatica');
+  assert.match(animatica, /^        working-directory: apps\/animatica\n        timeout-minutes: 4\n        run: bash "\$GITHUB_WORKSPACE\/scripts\/ci\/install-playwright.sh" --only-shell chromium$/m);
+  assert.match(animatica, /^        run: corepack pnpm exec nx run animatica:e2e$/m);
   const { scripts } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
   for (const script of ['check', 'check:site']) assert.match(scripts[script], / --targets=format,lint,typecheck,test,build /, script);
 });
@@ -264,6 +267,18 @@ test('the shared-project job runs motion browser tests when it selects motion', 
   }
   assert.match(install, /working-directory: libs\/shared\/motion\n[\s\S]+install-playwright\.sh" --only-shell chromium/);
   assert.match(testMotion, /nx run shared-motion:e2e/);
+});
+
+test('the Animatica job runs browser tests for both project and fallback tag routes', () => {
+  const job = jobBlock('animatica');
+  const [install, testApp] = job.split(/^      - name: /m).filter((step) =>
+    /^(Install Chromium for the Animatica browser tests|Test Animatica in a browser)\n/.test(step));
+  for (const step of [install, testApp]) {
+    assert.match(step, /contains\(format\(',\{0\},', fromJSON\(needs\.hygiene\.outputs\.route\)\.projects\.animatica\), ',animatica,'\) \|\|/);
+    assert.match(step, /fromJSON\(needs\.hygiene\.outputs\.route\)\.projects\.animatica == 'tag:product:animatica'/);
+  }
+  assert.match(install, /working-directory: apps\/animatica\n[\s\S]+install-playwright\.sh" --only-shell chromium/);
+  assert.match(testApp, /nx run animatica:e2e/);
 });
 
 test('ci.yml runs the parts of the workspace job that the route names, each with its projects and tasks', () => {
@@ -410,15 +425,31 @@ test('ci.yml runs, names and verifies exactly the browser shards that the guard 
 });
 
 test('ci.yml gives the check job the route, to confirm every part by its name', () => {
-  const step = jobBlock('check').split('      - name: Require every part of the workspace and browser jobs\n')[1].split('      - name: ')[0];
-  for (const job of ['workspace', 'workspace_trusted', 'browser', 'scenaria_browser']) assert.match(step, new RegExp(`outputs\\.route\\)\\.jobs\\.${job}\\b`));
+  const step = jobBlock('check').split('      - name: Require every part of the jobs that run in parts\n')[1].split('      - name: ')[0];
+  for (const job of ['workspace', 'workspace_trusted', 'browser', 'mechanaria', 'scenaria_browser']) assert.match(step, new RegExp(`outputs\\.route\\)\\.jobs\\.${job}\\b`));
   assert.match(step, /^          ROUTE: \$\{\{ needs\.hygiene\.outputs\.route \}\}$/m);
   assert.match(step, /jobs\?filter=all&per_page=100" \\\n            \| node scripts\/ci\/check\.mjs part-jobs$/m);
   const names = (jobs, options) => partJobs(routeOf(jobs, options));
   assert.deepEqual(names(['workspace'], { checksRust: false }), ['workspace (web)']);
   assert.deepEqual(names(['workspace_trusted']), ['workspace_trusted (rust-apps)', 'workspace_trusted (rust-libs)', 'workspace_trusted (web)']);
   assert.deepEqual(names(studio, { checksRust: false }), ['workspace (web)', ...Array.from({ length: browserShards }, (_, index) => `browser (${index + 1}/${browserShards})`)]);
+  assert.deepEqual(names(['mechanaria']), ['mechanaria (checks)', 'mechanaria (client)']);
   assert.deepEqual(names(['site']), []);
+});
+
+// routes-in-nx.test.mjs shows that these two commands divide the projects.
+test('ci.yml runs the browser tests of Mechanaria in its two parts', () => {
+  const job = jobBlock('mechanaria');
+  assert.ok(job.startsWith('    name: mechanaria (${{ matrix.part }})\n'));
+  assert.match(job, new RegExp(`^        part: \\[${mechanariaParts.join(', ')}\\]$`, 'm'));
+  const steps = job.split('\n      - ').filter((step) => /e2e/.test(step));
+  assert.equal(steps.length, 2);
+  const [others, client] = steps;
+  assert.match(others, /^        if: matrix\.part == 'checks'$/m);
+  assert.match(others, / nx run-many --projects="\$PROJECTS" --exclude=mechanaria-client --targets=e2e --parallel=1$/m);
+  assert.match(client, /^        if: matrix\.part == 'client'$/m);
+  assert.match(client, / nx run-many --projects="\$PROJECTS" --exclude='\*,!mechanaria-client' --targets=e2e --parallel=1$/m);
+  for (const step of steps) assert.match(step, /^          PROJECTS: \$\{\{ fromJSON\(needs\.hygiene\.outputs\.route\)\.projects\.mechanaria \}\}$/m);
 });
 
 test('Scenaria requires a successful latest job for every browser shard', () => {

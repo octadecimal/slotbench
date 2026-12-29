@@ -1,13 +1,16 @@
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { once } from "node:events";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer as createSocket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyArchive } from "@emotiona/consumer";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { BuiltScene } from "@slotbench/scene";
 import { fitScene } from "mechanaria-engine-frontend/scene";
 import sharp from "sharp";
 import { createServer as vite } from "vite";
+import { copyGame, session } from "./game-folder.ts";
 import {
   compareRestPicture,
   cutPicture,
@@ -16,17 +19,19 @@ import {
 } from "./made-edge.test-support.ts";
 import { createServer } from "./server.ts";
 import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
-import { holdTime } from "./time.ts";
+import { drawLess, holdTime } from "./time.ts";
 
-const games = new URL("../../../../libs/mechanaria/games/", import.meta.url);
 const configFile = fileURLToPath(
   new URL("../vite.config.mjs", import.meta.url),
 );
 let temp: string;
+let serverPort: string;
 let server: ReturnType<typeof createServer>;
+const copy = (source?: string) => copyGame(temp, source);
 
 test.beforeEach(async () => {
-  server = createServer();
+  serverPort = await freePort();
+  server = createServer(serverPort);
   temp = await mkdtemp(join(tmpdir(), "mechanaria ü "));
 });
 
@@ -35,24 +40,21 @@ test.afterEach(async () => {
   await rm(temp, { recursive: true });
 });
 
-async function copy(source = "pocket-lines") {
-  const folder = join(temp, source);
-  await mkdir(folder);
-  await Promise.all(
-    ["game.json", "assets", "scene", "math"].map((name) =>
-      cp(new URL(`${source}/${name}`, games), join(folder, name), {
-        recursive: true,
-      }),
-    ),
-  );
-  return folder;
+/** Each test here has a page and a server of its own, so several can run side by side. */
+async function freePort() {
+  const socket = createSocket().listen(0, "127.0.0.1");
+  await once(socket, "listening");
+  const address = socket.address();
+  if (!address || typeof address === "string") throw new Error("No free port.");
+  await new Promise((resolve) => socket.close(resolve));
+  return String(address.port);
 }
 
 async function client(folder: string) {
   const previous = process.env.MECHANARIA_GAME;
   const previousPort = process.env.MECHANARIA_SERVER_PORT;
   process.env.MECHANARIA_GAME = folder;
-  process.env.MECHANARIA_SERVER_PORT = process.env.MECHANARIA_SERVER_E2E_PORT;
+  process.env.MECHANARIA_SERVER_PORT = serverPort;
   try {
     const dev = await vite({
       configFile,
@@ -67,13 +69,6 @@ async function client(folder: string) {
     if (previousPort === undefined) delete process.env.MECHANARIA_SERVER_PORT;
     else process.env.MECHANARIA_SERVER_PORT = previousPort;
   }
-}
-
-function session(page: Page) {
-  return page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === "/api/session" && response.ok(),
-  );
 }
 
 test("a game from another folder waits for its server and plays its own recorded round", async ({
@@ -120,89 +115,6 @@ test("a game from another folder waits for its server and plays its own recorded
   } finally {
     await dev.close();
   }
-});
-
-for (const changed of ["title", "scene", "math"] as const) {
-  test(`stops before making a session for different ${changed}`, async ({
-    page,
-  }) => {
-    const folder = await copy(changed === "math" ? "sample-six" : undefined);
-    if (changed === "title") {
-      const path = join(folder, "game.json");
-      await writeFile(
-        path,
-        (await readFile(path, "utf8")).replace(
-          '"title": "Pocket Lines"',
-          '"title": "Another title"',
-        ),
-      );
-    } else if (changed === "scene") {
-      const path = join(folder, "scene/scene.json");
-      const scene = JSON.parse(await readFile(path, "utf8")) as {
-        projectId: string;
-      };
-      await writeFile(
-        path,
-        JSON.stringify({ ...scene, projectId: "another-project" }),
-      );
-    }
-    await server.start({ game: folder });
-    let requests = 0;
-    page.on("request", (request) => {
-      if (new URL(request.url()).pathname === "/api/session") requests++;
-    });
-    await page.goto("/");
-    await expect(page.getByRole("alert")).toContainText("different games");
-    await page.keyboard.press("Space");
-    expect(requests).toBe(0);
-    expect(server.entries()).toEqual(["server"]);
-  });
-}
-
-test("rejects an old server before making a session", async ({ page }) => {
-  let started = 0;
-  await page.route("**/api/session", (route) => {
-    started++;
-    return route.abort();
-  });
-  await page.route("**/api/game", (route) => route.fulfill({ status: 404 }));
-  await page.goto("/");
-  await expect(page.getByRole("alert")).toContainText("server is too old");
-  expect(started).toBe(0);
-});
-
-test("Pocket Lines keeps the default Label pixels", async ({ page }) => {
-  await server.start();
-  await page.setViewportSize({ width: 640, height: 360 });
-  const up = page.getByRole("button", { name: "Raise the bet" });
-  const open = async () => {
-    const ready = session(page);
-    await page.goto("/");
-    await ready;
-    await expect(up).toBeEnabled();
-    return page.locator("canvas").screenshot();
-  };
-  const actual = await open();
-  let restored = false;
-  await page.route(
-    (url) => url.pathname.endsWith("/label/frontend/src/index.ts"),
-    async (route) => {
-      const response = await route.fetch();
-      const source = await response.text();
-      expect(source).toContain("look(wordLook)");
-      expect(source).toContain("...look(valueLook)");
-      restored = true;
-      await route.fulfill({
-        response,
-        body: source
-          .replace("look(wordLook)", '{ size: 24, color: "#a9c6c0" }')
-          .replace("...look(valueLook)", 'size: 34, color: "#ffffff"'),
-      });
-    },
-  );
-  const original = await open();
-  expect(restored).toBe(true);
-  expect(actual.equals(original)).toBe(true);
 });
 
 for (const layout of ["landscape", "portrait"] as const) {
@@ -526,6 +438,8 @@ for (const start of [
       expect(await soundCount("620 ms")).toBe(0);
       expect(await figure(await picture())).toEqual(restingFigure);
 
+      // The times are measured. The other five rounds need only some of their pictures.
+      await drawLess(page);
       await startRound();
       await advanceUntil("620 ms", 1);
       await page.clock.runFor(650);
@@ -778,32 +692,3 @@ for (const viewport of [
     }
   });
 }
-
-test("declines a press after a restart with different game files and the same journal", async ({
-  page,
-}) => {
-  const ready = session(page);
-  await server.start();
-  await page.goto("/");
-  await ready;
-  const before = server.entries();
-  expect(before).toContain("session");
-  await server.kill();
-  const folder = await copy();
-  const path = join(folder, "game.json");
-  await writeFile(
-    path,
-    (await readFile(path, "utf8")).replace(
-      '"title": "Pocket Lines"',
-      '"title": "Another title"',
-    ),
-  );
-  await server.start({ game: folder });
-  await page.keyboard.press("Space");
-  await expect(page.getByRole("alert")).toContainText("different games");
-  await expect(
-    page.getByRole("button", { name: "Spin", exact: true }),
-  ).toHaveCount(0);
-  await page.keyboard.press("Space");
-  expect(server.entries()).toEqual(before);
-});
