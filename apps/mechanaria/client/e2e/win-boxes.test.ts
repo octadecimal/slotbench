@@ -1085,3 +1085,159 @@ for (const kind of ["gilded", "corners"] as const) {
     }
   });
 }
+
+async function countSpikePixels(
+  prev: Buffer,
+  cur: Buffer,
+  next: Buffer,
+): Promise<number> {
+  const [a, b, c] = await Promise.all([
+    sharp(prev).raw().toBuffer(),
+    sharp(cur).raw().toBuffer(),
+    sharp(next).raw().toBuffer(),
+  ]);
+  let spikes = 0;
+  for (let i = 0; i < b.length; i += 4) {
+    const ab = Math.max(
+      Math.abs(a[i]! - b[i]!),
+      Math.abs(a[i + 1]! - b[i + 1]!),
+      Math.abs(a[i + 2]! - b[i + 2]!),
+    );
+    const cb = Math.max(
+      Math.abs(c[i]! - b[i]!),
+      Math.abs(c[i + 1]! - b[i + 1]!),
+      Math.abs(c[i + 2]! - b[i + 2]!),
+    );
+    const ac = Math.max(
+      Math.abs(a[i]! - c[i]!),
+      Math.abs(a[i + 1]! - c[i + 1]!),
+      Math.abs(a[i + 2]! - c[i + 2]!),
+    );
+    if (ab > 80 && cb > 80 && ac <= 25) spikes++;
+  }
+  return spikes;
+}
+
+for (const kind of ["corners", "gilded"] as const) {
+  test(`${kind} two-line portrait win has no single-frame white flash across every 16 ms frame`, async ({
+    page,
+  }) => {
+    const folder = await copyGame(temp, "sample-six");
+    await setBoxKind(folder, kind, 1);
+    const multi2 = await findSampleSixRound(folder, (r) => {
+      const ev = r.events.find((e) => e.payload.kind === "win-rules-evaluated");
+      if (ev?.payload.kind !== "win-rules-evaluated") return false;
+      return (
+        ev.payload.candidates.filter((c) => c.disposition === "accepted")
+          .length === 2
+      );
+    });
+    await mkdir(join(folder, "math/rounds"), { recursive: true });
+    await writeFile(
+      join(folder, "math/rounds/multi2.json"),
+      JSON.stringify(multi2),
+    );
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const dev = await openGame(page, folder, "multi2");
+    const raise = page.getByRole("button", {
+      name: "Raise the bet",
+      exact: true,
+    });
+    try {
+      await holdTime(page);
+      const portraitReelBox = { x: 25, y: 200, width: 340, height: 220 };
+      const snapRegion = () => page.screenshot({ clip: portraitReelBox });
+
+      await startRound(page);
+      await page.clock.runFor(1050);
+
+      let prev = await snapRegion();
+      await page.clock.runFor(16);
+      let cur = await snapRegion();
+      let maxSpikes = 0;
+      let maxSpikesAt = 0;
+      for (let t = 1082; t <= 4800; t += 16) {
+        await page.clock.runFor(16);
+        const next = await snapRegion();
+        const spikes = await countSpikePixels(prev, cur, next);
+        if (spikes > maxSpikes) {
+          maxSpikes = spikes;
+          maxSpikesAt = t - 16;
+        }
+        prev = cur;
+        cur = next;
+        if (t > 2000 && (await raise.isEnabled())) break;
+      }
+      expect(
+        maxSpikes,
+        `${kind} max 1-frame spike pixels at ${maxSpikesAt}ms`,
+      ).toBeLessThan(300);
+    } finally {
+      await dev.close();
+    }
+  });
+}
+
+test("corners 15-cell win and reducedMotion have no single-frame white flash across 16 ms frames", async ({
+  page,
+}) => {
+  const folder = await copyGame(temp, "sample-six");
+  await setBoxKind(folder, "corners", 1);
+  const bigRound = await findSampleSixRound(
+    folder,
+    (r) => Number(r.total) / Number(r.wager) >= 8,
+  );
+  const all15Positions: [number, number][] = Array.from(
+    { length: 5 },
+    (_, reel) => [0, 1, 2].map((row): [number, number] => [reel, row]),
+  ).flat();
+  const round15 = structuredClone(bigRound);
+  for (const ev of round15.events) {
+    if (ev.payload.kind === "win-rules-evaluated") {
+      ev.payload.candidates = ev.payload.candidates.slice(0, 1).map((c) => ({
+        ...c,
+        disposition: "accepted",
+        positions: all15Positions,
+      }));
+    }
+  }
+  await mkdir(join(folder, "math/rounds"), { recursive: true });
+  await writeFile(
+    join(folder, "math/rounds/big.json"),
+    JSON.stringify(round15),
+  );
+
+  await page.setViewportSize({ width: 640, height: 360 });
+  const dev = await openGame(page, folder, "big");
+  const raise = page.getByRole("button", {
+    name: "Raise the bet",
+    exact: true,
+  });
+  const checkRound = async (label: string) => {
+    await startRound(page);
+    await page.clock.runFor(1050);
+    let prev = await page.screenshot({ clip: smallReelBox });
+    await page.clock.runFor(16);
+    let cur = await page.screenshot({ clip: smallReelBox });
+    let maxSpikes = 0;
+    for (let t = 1082; t <= 4600; t += 16) {
+      await page.clock.runFor(16);
+      const next = await page.screenshot({ clip: smallReelBox });
+      const spikes = await countSpikePixels(prev, cur, next);
+      if (spikes > maxSpikes) maxSpikes = spikes;
+      prev = cur;
+      cur = next;
+      if (t > 2000 && (await raise.isEnabled())) break;
+    }
+    expect(maxSpikes, label).toBeLessThan(300);
+  };
+  try {
+    await holdTime(page);
+    await checkRound("corners 15 cells");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await checkRound("corners 15 cells reducedMotion");
+  } finally {
+    await dev.close();
+  }
+});

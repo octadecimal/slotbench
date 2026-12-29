@@ -37,7 +37,7 @@ export class BoxLayer {
   #clipKey = "";
   readonly #stamps = new Map<string, Texture>();
   readonly #sprites: Sprite[] = [];
-  readonly #spriteMasks: Graphics[] = [];
+  readonly #spriteMasks: (Graphics | undefined)[] = [];
   readonly #spriteMaskKeys: string[] = [];
   readonly #dynamicSprites: Sprite[] = [];
   readonly #dynamicCanvases: HTMLCanvasElement[] = [];
@@ -55,7 +55,6 @@ export class BoxLayer {
     this.#sheet.clear();
     this.#addGraphics.clear();
     let spriteIndex = 0;
-    let spriteMaskIndex = 0;
     let dynamicIndex = 0;
     let hasAddGraphics = false;
 
@@ -134,7 +133,8 @@ export class BoxLayer {
       if (shape.shape === "stamp") {
         flushDynamic();
         usedStampKeys.add(shape.key);
-        const sprite = this.#acquireSprite(spriteIndex++);
+        const sIdx = spriteIndex++;
+        const sprite = this.#acquireSprite(sIdx);
         const texture = this.#getStampTexture(shape);
         const sx = shape.scaleX ?? 1;
         const sy = shape.scaleY ?? 1;
@@ -148,16 +148,14 @@ export class BoxLayer {
         sprite.blendMode = shape.blend === "add" ? "add" : "normal";
         sprite.visible = true;
         if (shape.clip && !sharedClip) {
-          const mIdx = spriteMaskIndex++;
-          let mask = this.#spriteMasks[mIdx];
+          let mask = this.#spriteMasks[sIdx];
           if (!mask) {
             mask = new Graphics();
-            this.#spriteMasks.push(mask);
-            this.#spriteMaskKeys.push("");
+            this.#spriteMasks[sIdx] = mask;
           }
           const key = `${shape.clip.x},${shape.clip.y},${shape.clip.width},${shape.clip.height},${shape.clip.corner ?? 0}`;
-          if (this.#spriteMaskKeys[mIdx] !== key) {
-            this.#spriteMaskKeys[mIdx] = key;
+          if (this.#spriteMaskKeys[sIdx] !== key) {
+            this.#spriteMaskKeys[sIdx] = key;
             mask
               .clear()
               .roundRect(
@@ -174,6 +172,12 @@ export class BoxLayer {
           sprite.mask = mask;
         } else {
           sprite.mask = null;
+          const mask = this.#spriteMasks[sIdx];
+          if (mask) {
+            mask.clear();
+            mask.visible = false;
+            this.#spriteMaskKeys[sIdx] = "";
+          }
         }
         this.container.addChild(sprite);
         continue;
@@ -205,12 +209,12 @@ export class BoxLayer {
       const s = this.#sprites[i]!;
       s.mask = null;
       s.visible = false;
-    }
-    for (let i = spriteMaskIndex; i < this.#spriteMasks.length; i++) {
-      const m = this.#spriteMasks[i]!;
-      m.clear();
-      m.visible = false;
-      this.#spriteMaskKeys[i] = "";
+      const m = this.#spriteMasks[i];
+      if (m) {
+        m.clear();
+        m.visible = false;
+        this.#spriteMaskKeys[i] = "";
+      }
     }
     for (let i = dynamicIndex; i < this.#dynamicSprites.length; i++) {
       this.#dynamicSprites[i]!.visible = false;

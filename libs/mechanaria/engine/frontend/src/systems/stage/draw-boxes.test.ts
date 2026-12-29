@@ -1,4 +1,4 @@
-import { Sprite } from "pixi.js";
+import { Graphics, Sprite } from "pixi.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BoxLayer } from "./draw-boxes.ts";
 
@@ -89,5 +89,110 @@ describe("BoxLayer", () => {
 
     layer.container.destroy({ children: true });
     expect(source.destroyed).toBe(true);
+  });
+
+  it("never leaves a mask renderable as its own shape when clipped stamps reorder or change count", () => {
+    const ctx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      scale: vi.fn(),
+      translate: vi.fn(),
+      beginPath: vi.fn(),
+      roundRect: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      closePath: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      createLinearGradient: () => ({ addColorStop: vi.fn() }),
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      globalAlpha: 1,
+      globalCompositeOperation: "source-over",
+      shadowColor: "",
+      shadowBlur: 0,
+      shadowOffsetX: 0,
+      shadowOffsetY: 0,
+    };
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ctx,
+      }),
+    });
+
+    const layer = new BoxLayer(() => {});
+    const plainStamp = (id: string, x: number) => ({
+      shape: "stamp" as const,
+      key: `box-${id}`,
+      bounds: { x: 0, y: 0, width: 90, height: 90 },
+      x,
+      y: 10,
+      shapes: [],
+    });
+    const sheenStamp = (id: string, x: number) => ({
+      shape: "stamp" as const,
+      key: `sheen-${id}`,
+      bounds: { x: 0, y: 0, width: 90, height: 90 },
+      x,
+      y: 10,
+      clip: { x, y: 10, width: 90, height: 90, corner: 8 },
+      shapes: [],
+    });
+
+    const assertNoRenderableMasks = () => {
+      const sprites = layer.container.children.filter(
+        (c): c is Sprite => c instanceof Sprite,
+      );
+      const activeMasks = new Set(
+        sprites.map((s) => s.mask).filter((m): m is Graphics => Boolean(m)),
+      );
+      for (const m of activeMasks) {
+        expect(m.visible).toBe(true);
+        // A mask being used by a sprite must never be included as its own white shape.
+        expect(m.includeInBuild).toBe(false);
+      }
+      // Every non-active Graphics mask child must be hidden (not drawn on its own).
+      const graphicsChildren = layer.container.children.filter(
+        (c): c is Graphics => c instanceof Graphics,
+      );
+      for (const g of graphicsChildren.slice(1)) {
+        if (!activeMasks.has(g) && g !== layer.container.mask) {
+          expect(g.visible && g.includeInBuild).toBe(false);
+        }
+      }
+    };
+
+    // Frame 1: 2 sheens interleaved with unclipped stamps.
+    layer.draw([
+      plainStamp("a", 0),
+      sheenStamp("s1", 100),
+      plainStamp("b", 200),
+      sheenStamp("s2", 300),
+    ]);
+    assertNoRenderableMasks();
+
+    // Frame 2: sheens move to later sprite indices (reordering masks across sprites).
+    layer.draw([
+      plainStamp("a", 0),
+      plainStamp("b", 200),
+      sheenStamp("s1", 100),
+      sheenStamp("s2", 300),
+    ]);
+    assertNoRenderableMasks();
+
+    // Frame 3: 1 sheen only, at index 1.
+    layer.draw([
+      plainStamp("a", 0),
+      sheenStamp("s1", 100),
+      plainStamp("b", 200),
+    ]);
+    assertNoRenderableMasks();
+
+    // Frame 4: 0 sheens.
+    layer.draw([plainStamp("a", 0), plainStamp("b", 200)]);
+    assertNoRenderableMasks();
   });
 });
