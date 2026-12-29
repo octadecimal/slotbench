@@ -87,6 +87,7 @@ export interface AnimaticaDocument {
     options?: { readonly gesture?: string },
   ): CommandResult;
   endGesture(): void;
+  cancelGesture(): void;
   undo(): boolean;
   redo(): boolean;
   save(): Promise<SaveState>;
@@ -1159,6 +1160,22 @@ function createDocumentFromOpened(
     run,
     endGesture() {
       activeGesture = undefined;
+    },
+    cancelGesture() {
+      if (activeGesture === undefined) return;
+      const entry = undoStack.at(-1);
+      if (entry && entry.gesture === activeGesture) {
+        undoStack = undoStack.slice(0, -1);
+        activeGesture = undefined;
+        current = hydrateSnapshotChecksum(cloneSnapshot(entry.before));
+        if (saveFailure?.why !== "changed-on-disk") {
+          saveFailure = undefined;
+        }
+        publish();
+        triggerAutoSave();
+      } else {
+        activeGesture = undefined;
+      }
     },
     undo,
     redo,

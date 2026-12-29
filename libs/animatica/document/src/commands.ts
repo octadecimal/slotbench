@@ -4,8 +4,21 @@ import {
   problems as motionProblems,
   Rig,
   rigPictureKey,
+  Sequence,
+  type Place,
 } from "@slotbench/motion";
 import type { BuiltScene } from "@slotbench/scene";
+import {
+  BLOCK_MIN_LENGTH_MS,
+  BLOCK_MIN_START_FROM_END_MS,
+  SEQUENCE_DEFAULT_LENGTH_MS,
+  defaultNewBlockLengthMs,
+  freeMarkerName,
+  freeSequenceBlockId,
+  freeSequenceClipId,
+  freeSequenceName,
+  minSequenceLengthMs,
+} from "./sequence-rules.js";
 import {
   clipPictureIds,
   motionPictureIds,
@@ -31,6 +44,72 @@ export type DocumentCommand =
       readonly kind: "remove-rig";
       readonly target: Rig["target"];
       readonly variantId: string;
+    }
+  | {
+      readonly kind: "create-sequence";
+      readonly clipId?: string;
+      readonly name?: string;
+      readonly length?: number;
+    }
+  | {
+      readonly kind: "set-sequence-length";
+      readonly clipId: string;
+      readonly length: number;
+    }
+  | {
+      readonly kind: "add-sequence-block";
+      readonly clipId: string;
+      readonly blockId?: string;
+      readonly targetClipId: string;
+      readonly start: number;
+      readonly length?: number;
+      readonly place?: Place;
+    }
+  | {
+      readonly kind: "move-sequence-block";
+      readonly clipId: string;
+      readonly blockId: string;
+      readonly start: number;
+    }
+  | {
+      readonly kind: "resize-sequence-block";
+      readonly clipId: string;
+      readonly blockId: string;
+      readonly length: number;
+    }
+  | {
+      readonly kind: "set-sequence-block-place";
+      readonly clipId: string;
+      readonly blockId: string;
+      readonly place: Place | undefined;
+    }
+  | {
+      readonly kind: "remove-sequence-block";
+      readonly clipId: string;
+      readonly blockId: string;
+    }
+  | {
+      readonly kind: "add-sequence-marker";
+      readonly clipId: string;
+      readonly at: number;
+      readonly name?: string;
+    }
+  | {
+      readonly kind: "move-sequence-marker";
+      readonly clipId: string;
+      readonly markerIndex: number;
+      readonly at: number;
+    }
+  | {
+      readonly kind: "rename-sequence-marker";
+      readonly clipId: string;
+      readonly markerIndex: number;
+      readonly name: string;
+    }
+  | {
+      readonly kind: "remove-sequence-marker";
+      readonly clipId: string;
+      readonly markerIndex: number;
     };
 
 export type CommandResult =
@@ -384,5 +463,406 @@ export function applyCommand(
       });
       return { ok: true, changed: true, motion: next };
     }
+
+    case "create-sequence": {
+      const id = command.clipId ?? freeSequenceClipId(base);
+      const name = (command.name ?? freeSequenceName(base)).trim();
+      if (name.length === 0) {
+        return { ok: false, message: "A clip needs a name." };
+      }
+      const length = command.length ?? SEQUENCE_DEFAULT_LENGTH_MS;
+      const parsed = Sequence.safeParse({
+        kind: "sequence",
+        id,
+        name,
+        length,
+        blocks: [],
+        markers: [],
+      });
+      if (!parsed.success) {
+        return { ok: false, message: formatZodIssue(parsed.error) };
+      }
+      const next: MotionDocument = MotionDocument.parse({
+        ...base,
+        clips: [...base.clips, parsed.data],
+      });
+      const conflict = clipIdentityProblem(next);
+      if (conflict !== undefined) {
+        return { ok: false, message: conflict.message };
+      }
+      return { ok: true, changed: true, motion: next };
+    }
+
+    case "set-sequence-length": {
+      const found = findSequence(base, command.clipId);
+      if (!found.ok) return found;
+      const { seq, index } = found;
+      if (!Number.isFinite(command.length)) {
+        return { ok: false, message: "Sequence length must be finite." };
+      }
+      const minLength = minSequenceLengthMs(seq);
+      if (command.length < minLength) {
+        const contentFloor = Math.max(
+          0,
+          ...seq.blocks.map((b) => b.start + BLOCK_MIN_START_FROM_END_MS),
+          ...seq.markers.map((m) => m.at),
+        );
+        return {
+          ok: false,
+          message:
+            command.length < contentFloor
+              ? "The sequence can’t be shorter than its blocks or markers."
+              : "A sequence lasts at least 1.0 s.",
+        };
+      }
+      const updated = { ...seq, length: command.length };
+      return replaceSequenceAt(current, base, index, seq, updated);
+    }
+
+    case "add-sequence-block": {
+      const found = findSequence(base, command.clipId);
+      if (!found.ok) return found;
+      const { seq, index } = found;
+      const targetClip = base.clips.find((c) => c.id === command.targetClipId);
+      if (!targetClip) {
+        return {
+          ok: false,
+          message: `Clip "${command.targetClipId}" was not found.`,
+        };
+      }
+      if (targetClip.kind === "sequence") {
+        return {
+          ok: false,
+          message: "A sequence cannot contain another sequence.",
+        };
+      }
+      const maxStart = seq.length - BLOCK_MIN_START_FROM_END_MS;
+      if (
+        !Number.isFinite(command.start) ||
+        command.start < 0 ||
+        command.start > maxStart
+      ) {
+        return {
+          ok: false,
+          message:
+            "A block must start at least 0.1 s before the end of the sequence.",
+        };
+      }
+      const length =
+        command.length ??
+        defaultNewBlockLengthMs(targetClip, command.start, seq.length);
+      const maxLength = seq.length - command.start;
+      if (
+        !Number.isFinite(length) ||
+        length < BLOCK_MIN_LENGTH_MS ||
+        length > maxLength
+      ) {
+        return {
+          ok: false,
+          message:
+            "A block must last at least 0.1 s and at most to the end of the sequence.",
+        };
+      }
+      const placeError = validateBlockPlace(targetClip, command.place);
+      if (placeError !== undefined) {
+        return { ok: false, message: placeError };
+      }
+      const blockId = command.blockId ?? freeSequenceBlockId(seq);
+      const newBlock = {
+        id: blockId,
+        clipId: targetClip.id,
+        start: command.start,
+        length,
+        ...(command.place !== undefined ? { place: command.place } : {}),
+      };
+      const updated = {
+        ...seq,
+        blocks: [...seq.blocks, newBlock],
+      };
+      return replaceSequenceAt(current, base, index, seq, updated);
+    }
+
+    case "move-sequence-block": {
+      const found = findSequence(base, command.clipId);
+      if (!found.ok) return found;
+      const { seq, index } = found;
+      const blockIndex = seq.blocks.findIndex((b) => b.id === command.blockId);
+      if (blockIndex === -1) {
+        return {
+          ok: false,
+          message: `Block "${command.blockId}" was not found.`,
+        };
+      }
+      const maxStart = seq.length - BLOCK_MIN_START_FROM_END_MS;
+      if (
+        !Number.isFinite(command.start) ||
+        command.start < 0 ||
+        command.start > maxStart
+      ) {
+        return {
+          ok: false,
+          message:
+            "A block must start at least 0.1 s before the end of the sequence.",
+        };
+      }
+      const updated = {
+        ...seq,
+        blocks: seq.blocks.map((b, idx) =>
+          idx === blockIndex ? { ...b, start: command.start } : b,
+        ),
+      };
+      return replaceSequenceAt(current, base, index, seq, updated);
+    }
+
+    case "resize-sequence-block": {
+      const found = findSequence(base, command.clipId);
+      if (!found.ok) return found;
+      const { seq, index } = found;
+      const blockIndex = seq.blocks.findIndex((b) => b.id === command.blockId);
+      const block = seq.blocks[blockIndex];
+      if (blockIndex === -1 || !block) {
+        return {
+          ok: false,
+          message: `Block "${command.blockId}" was not found.`,
+        };
+      }
+      const maxLength = seq.length - block.start;
+      if (
+        !Number.isFinite(command.length) ||
+        command.length < BLOCK_MIN_LENGTH_MS ||
+        command.length > maxLength
+      ) {
+        return {
+          ok: false,
+          message:
+            "A block must last at least 0.1 s and at most to the end of the sequence.",
+        };
+      }
+      const updated = {
+        ...seq,
+        blocks: seq.blocks.map((b, idx) =>
+          idx === blockIndex ? { ...b, length: command.length } : b,
+        ),
+      };
+      return replaceSequenceAt(current, base, index, seq, updated);
+    }
+
+    case "set-sequence-block-place": {
+      const found = findSequence(base, command.clipId);
+      if (!found.ok) return found;
+      const { seq, index } = found;
+      const blockIndex = seq.blocks.findIndex((b) => b.id === command.blockId);
+      const block = seq.blocks[blockIndex];
+      if (blockIndex === -1 || !block) {
+        return {
+          ok: false,
+          message: `Block "${command.blockId}" was not found.`,
+        };
+      }
+      const targetClip = base.clips.find((c) => c.id === block.clipId);
+      if (targetClip) {
+        const placeError = validateBlockPlace(targetClip, command.place);
+        if (placeError !== undefined) {
+          return { ok: false, message: placeError };
+        }
+      }
+      const updated = {
+        ...seq,
+        blocks: seq.blocks.map((b, idx) => {
+          if (idx !== blockIndex) return b;
+          const nextBlock = { ...b };
+          if (command.place !== undefined) {
+            nextBlock.place = command.place;
+          } else {
+            delete nextBlock.place;
+          }
+          return nextBlock;
+        }),
+      };
+      return replaceSequenceAt(current, base, index, seq, updated);
+    }
+
+    case "remove-sequence-block": {
+      const found = findSequence(base, command.clipId);
+      if (!found.ok) return found;
+      const { seq, index } = found;
+      if (!seq.blocks.some((b) => b.id === command.blockId)) {
+        return {
+          ok: false,
+          message: `Block "${command.blockId}" was not found.`,
+        };
+      }
+      const updated = {
+        ...seq,
+        blocks: seq.blocks.filter((b) => b.id !== command.blockId),
+      };
+      return replaceSequenceAt(current, base, index, seq, updated);
+    }
+
+    case "add-sequence-marker": {
+      const found = findSequence(base, command.clipId);
+      if (!found.ok) return found;
+      const { seq, index } = found;
+      const name = (command.name ?? freeMarkerName(seq)).trim();
+      if (name.length === 0) {
+        return { ok: false, message: "A marker needs a name." };
+      }
+      if (seq.markers.some((m) => m.name.trim() === name)) {
+        return {
+          ok: false,
+          message: `This sequence already has a marker named “${name}”.`,
+        };
+      }
+      if (
+        !Number.isFinite(command.at) ||
+        command.at < 0 ||
+        command.at > seq.length
+      ) {
+        return {
+          ok: false,
+          message: "A marker cannot follow the sequence end.",
+        };
+      }
+      const updated = {
+        ...seq,
+        markers: [...seq.markers, { name, at: command.at }],
+      };
+      return replaceSequenceAt(current, base, index, seq, updated);
+    }
+
+    case "move-sequence-marker": {
+      const found = findSequence(base, command.clipId);
+      if (!found.ok) return found;
+      const { seq, index } = found;
+      if (
+        !Number.isInteger(command.markerIndex) ||
+        command.markerIndex < 0 ||
+        command.markerIndex >= seq.markers.length
+      ) {
+        return { ok: false, message: "Marker was not found." };
+      }
+      if (
+        !Number.isFinite(command.at) ||
+        command.at < 0 ||
+        command.at > seq.length
+      ) {
+        return {
+          ok: false,
+          message: "A marker cannot follow the sequence end.",
+        };
+      }
+      const updated = {
+        ...seq,
+        markers: seq.markers.map((m, idx) =>
+          idx === command.markerIndex ? { ...m, at: command.at } : m,
+        ),
+      };
+      return replaceSequenceAt(current, base, index, seq, updated);
+    }
+
+    case "rename-sequence-marker": {
+      const found = findSequence(base, command.clipId);
+      if (!found.ok) return found;
+      const { seq, index } = found;
+      if (
+        !Number.isInteger(command.markerIndex) ||
+        command.markerIndex < 0 ||
+        command.markerIndex >= seq.markers.length
+      ) {
+        return { ok: false, message: "Marker was not found." };
+      }
+      const trimmed = command.name.trim();
+      if (trimmed.length === 0) {
+        return { ok: false, message: "A marker needs a name." };
+      }
+      if (
+        seq.markers.some(
+          (m, idx) => idx !== command.markerIndex && m.name.trim() === trimmed,
+        )
+      ) {
+        return {
+          ok: false,
+          message: `This sequence already has a marker named “${trimmed}”.`,
+        };
+      }
+      const updated = {
+        ...seq,
+        markers: seq.markers.map((m, idx) =>
+          idx === command.markerIndex ? { ...m, name: trimmed } : m,
+        ),
+      };
+      return replaceSequenceAt(current, base, index, seq, updated);
+    }
+
+    case "remove-sequence-marker": {
+      const found = findSequence(base, command.clipId);
+      if (!found.ok) return found;
+      const { seq, index } = found;
+      if (
+        !Number.isInteger(command.markerIndex) ||
+        command.markerIndex < 0 ||
+        command.markerIndex >= seq.markers.length
+      ) {
+        return { ok: false, message: "Marker was not found." };
+      }
+      const updated = {
+        ...seq,
+        markers: seq.markers.filter((_, idx) => idx !== command.markerIndex),
+      };
+      return replaceSequenceAt(current, base, index, seq, updated);
+    }
   }
+}
+
+function findSequence(
+  base: MotionDocument,
+  clipId: string,
+):
+  | { readonly ok: true; readonly seq: Sequence; readonly index: number }
+  | { readonly ok: false; readonly message: string } {
+  const index = base.clips.findIndex((c) => c.id === clipId);
+  const clip = base.clips[index];
+  if (index === -1 || !clip || clip.kind !== "sequence") {
+    return { ok: false, message: `Sequence "${clipId}" was not found.` };
+  }
+  return { ok: true, seq: clip, index };
+}
+
+function validateBlockPlace(
+  targetClip: Clip,
+  place: Place | undefined,
+): string | undefined {
+  if (targetClip.kind !== "movement") return undefined;
+  if (targetClip.target.kind === "symbol") {
+    if (place?.kind !== "reel" && place?.kind !== "game") {
+      return "A symbol movement block needs a fixed reel or game place.";
+    }
+    return undefined;
+  }
+  if (place !== undefined) {
+    return "An element movement plays where its element is.";
+  }
+  return undefined;
+}
+
+function replaceSequenceAt(
+  current: MotionDocument | undefined,
+  base: MotionDocument,
+  index: number,
+  existing: Sequence,
+  candidate: Sequence,
+): ApplyOutcome {
+  const parsed = Sequence.safeParse(candidate);
+  if (!parsed.success) {
+    return { ok: false, message: formatZodIssue(parsed.error) };
+  }
+  const updated = parsed.data;
+  if (sameJson(existing, updated)) {
+    return { ok: true, changed: false, motion: current };
+  }
+  const next: MotionDocument = MotionDocument.parse({
+    ...base,
+    clips: base.clips.map((c, idx) => (idx === index ? updated : c)),
+  });
+  return { ok: true, changed: true, motion: next };
 }

@@ -8,6 +8,7 @@ import {
   ElementDownloadSummary,
   SceneDownloadSummary,
 } from "./download-summary.tsx";
+import { SequencePanel } from "./sequence-panel.tsx";
 
 export { clipKindMeta, clipSubtext };
 
@@ -50,6 +51,11 @@ export function DetailsPanel() {
     activeClipId,
     playing,
     playOrToggleClip,
+    openSequence,
+    openSequenceView,
+    createNewSequence,
+    clipReturnTarget,
+    returnFromClipToSequence,
     checkCommand,
     runCommand,
     removeClipWithToast,
@@ -59,6 +65,10 @@ export function DetailsPanel() {
     downloadSectionRef,
   } = studio;
   const { sizes } = docState;
+
+  if (openSequence) {
+    return <SequencePanel sequence={openSequence} />;
+  }
 
   if (!selectedItem) {
     const noneAnimated =
@@ -191,9 +201,17 @@ export function DetailsPanel() {
             type="button"
             size="small"
             className="panel-back"
-            label="Back"
+            label={
+              clipReturnTarget
+                ? `Back to ${clipReturnTarget.sequenceName}`
+                : "Back"
+            }
             onClick={() => {
-              select(null);
+              if (clipReturnTarget) {
+                returnFromClipToSequence();
+              } else {
+                select(null);
+              }
             }}
           >
             <StudioIcon name="back" />
@@ -244,6 +262,8 @@ export function DetailsPanel() {
           thumbnailUrl={thumbnailUrl}
           panelHeadingRef={panelHeadingRef}
           playOrToggleClip={playOrToggleClip}
+          openSequenceView={openSequenceView}
+          createNewSequence={createNewSequence}
           checkCommand={checkCommand}
           runCommand={runCommand}
           removeClipWithToast={removeClipWithToast}

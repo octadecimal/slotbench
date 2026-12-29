@@ -1,5 +1,8 @@
 import {
+  freeSequenceClipId,
+  freeSequenceName,
   openDocument,
+  SEQUENCE_DEFAULT_LENGTH_MS,
   type AnimaticaDocument,
   type CommandResult,
   type DocumentCommand,
@@ -7,6 +10,7 @@ import {
   type SceneStore,
   type SequenceUsage,
 } from "@slotbench/animatica-document";
+import type { Sequence } from "@slotbench/motion";
 import { showToast, dismissToast } from "@slotbench/ui/toast";
 import {
   createContext,
@@ -53,6 +57,14 @@ declare global {
   }
 }
 
+export interface ClipReturnTarget {
+  readonly sequenceId: string;
+  readonly sequenceName: string;
+  readonly blockId: string;
+  readonly timeMs: number;
+  readonly returnSelection: SelectionTarget;
+}
+
 export interface StudioContextValue {
   readonly sceneGeneration: number;
   readonly docState: DocumentState;
@@ -71,6 +83,34 @@ export interface StudioContextValue {
   readonly reportActiveClipChange: (clipId: string | null) => void;
   readonly checkCommand: (command: DocumentCommand) => CommandResult;
   readonly runCommand: (command: DocumentCommand) => CommandResult;
+  readonly runGestureCommand: (
+    command: DocumentCommand,
+    gesture: string,
+  ) => CommandResult;
+  readonly endGesture: () => void;
+  readonly cancelGesture: () => void;
+  readonly openSequenceId: string | null;
+  readonly openSequence: Sequence | undefined;
+  readonly selectedBlockId: string | null;
+  readonly renamingNewSequence: boolean;
+  readonly clearRenamingNewSequence: () => void;
+  readonly openSequenceView: (
+    clipId: string,
+    options?: {
+      readonly rename?: boolean;
+      readonly blockId?: string | null;
+      readonly timeMs?: number;
+    },
+  ) => void;
+  readonly closeSequenceView: () => void;
+  readonly selectBlock: (blockId: string | null) => void;
+  readonly createNewSequence: () => void;
+  readonly openBlockOwnClip: (block: Sequence["blocks"][number]) => void;
+  readonly clipReturnTarget: ClipReturnTarget | null;
+  readonly returnFromClipToSequence: () => void;
+  readonly seekSequence: (timeMs: number) => void;
+  readonly getSequenceTimeMs: () => number | null;
+  readonly sequenceTimeMsRef: React.RefObject<number>;
   readonly retrySave: () => Promise<void>;
   readonly lastSaveError: string | null;
   readonly isSaving: boolean;
@@ -156,6 +196,11 @@ export function StudioProvider({
   const [selection, setSelection] = useState<SelectionTarget | null>(null);
   const [solo, setSoloState] = useState(false);
   const [activeClipId, setActiveClipId] = useState<string | null>(null);
+  const [openSequenceId, setOpenSequenceId] = useState<string | null>(null);
+  const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
+  const [renamingNewSequence, setRenamingNewSequence] = useState(false);
+  const [clipReturnTarget, setClipReturnTarget] =
+    useState<ClipReturnTarget | null>(null);
   const [showMarks, setShowMarks] = useState(true);
   const [playing, setPlaying] = useState(false);
   const [liveStatus, setLiveStatus] = useState<LivePictureStatus>({
@@ -179,6 +224,7 @@ export function StudioProvider({
   const removalToastIdRef = useRef<number | null>(null);
   const suppressToastDismissRef = useRef(false);
   const downloadSectionRef = useRef<HTMLElement | null>(null);
+  const sequenceTimeMsRef = useRef(0);
 
   const revokeThumbUrls = useCallback(() => {
     for (const url of activeThumbUrlsRef.current.splice(0)) {
@@ -221,6 +267,11 @@ export function StudioProvider({
       setSelection(null);
       setSoloState(false);
       setActiveClipId(null);
+      setOpenSequenceId(null);
+      setSelectedBlockId(null);
+      setRenamingNewSequence(false);
+      setClipReturnTarget(null);
+      sequenceTimeMsRef.current = 0;
       setShowMarks(true);
       setLastSaveError(null);
       setLiveStatus({
@@ -380,6 +431,11 @@ export function StudioProvider({
 
   const select = useCallback(
     (next: SelectionTarget | null) => {
+      setOpenSequenceId(null);
+      setSelectedBlockId(null);
+      setRenamingNewSequence(false);
+      setClipReturnTarget(null);
+      sequenceTimeMsRef.current = 0;
       setSelection((prev) => {
         if (sameSelection(prev, next)) return prev;
         liveRef.current?.stopClip();
@@ -391,6 +447,147 @@ export function StudioProvider({
     },
     [onSelectItem],
   );
+
+  const openSequence = useMemo(() => {
+    if (!openSequenceId || !docState?.motion) return undefined;
+    const found = docState.motion.clips.find(
+      (c) => c.id === openSequenceId && c.kind === "sequence",
+    );
+    return found?.kind === "sequence" ? found : undefined;
+  }, [docState?.motion, openSequenceId]);
+
+  // Undo/Redo fallback: if the open sequence or selected block disappears, step one level up.
+  useEffect(() => {
+    if (openSequenceId === null) return;
+    if (!openSequence) {
+      setOpenSequenceId(null);
+      setSelectedBlockId(null);
+      setRenamingNewSequence(false);
+      liveRef.current?.stopClip();
+      setActiveClipId((prev) => (prev === openSequenceId ? null : prev));
+      return;
+    }
+    if (
+      selectedBlockId !== null &&
+      !openSequence.blocks.some((b) => b.id === selectedBlockId)
+    ) {
+      setSelectedBlockId(null);
+    }
+  }, [openSequence, openSequenceId, selectedBlockId]);
+
+  const openSequenceView = useCallback(
+    (
+      clipId: string,
+      options?: {
+        readonly rename?: boolean;
+        readonly blockId?: string | null;
+        readonly timeMs?: number;
+      },
+    ) => {
+      setClipReturnTarget(null);
+      setSoloState(false);
+      setSelection({ kind: "scene" });
+      setOpenSequenceId(clipId);
+      setSelectedBlockId(options?.blockId ?? null);
+      setRenamingNewSequence(options?.rename ?? false);
+      const startTime = options?.timeMs ?? 0;
+      sequenceTimeMsRef.current = startTime;
+      setActiveClipId(clipId);
+      if (liveRef.current) {
+        const started = liveRef.current.playClip(clipId);
+        if (started) {
+          if (startTime > 0) {
+            liveRef.current.seekSequence(startTime);
+          }
+          setPlaying(true);
+        }
+      }
+      onSelectItem?.();
+    },
+    [onSelectItem],
+  );
+
+  const closeSequenceView = useCallback(() => {
+    setOpenSequenceId(null);
+    setSelectedBlockId(null);
+    setRenamingNewSequence(false);
+    sequenceTimeMsRef.current = 0;
+    liveRef.current?.stopClip();
+    setActiveClipId(null);
+    setSelection({ kind: "scene" });
+  }, []);
+
+  const clearRenamingNewSequence = useCallback(() => {
+    setRenamingNewSequence(false);
+  }, []);
+
+  const selectBlock = useCallback((blockId: string | null) => {
+    setSelectedBlockId(blockId);
+  }, []);
+
+  const createNewSequence = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc) return;
+    const currentMotion = doc.read().motion;
+    const clipId = freeSequenceClipId(currentMotion);
+    const name = freeSequenceName(currentMotion);
+    const res = doc.run({
+      kind: "create-sequence",
+      clipId,
+      name,
+      length: SEQUENCE_DEFAULT_LENGTH_MS,
+    });
+    if (res.ok) {
+      openSequenceView(clipId, { rename: true, blockId: null, timeMs: 0 });
+    }
+  }, [openSequenceView]);
+
+  const openBlockOwnClip = useCallback(
+    (block: Sequence["blocks"][number]) => {
+      const seq = openSequence;
+      if (!seq) return;
+      const targetClip = docState?.motion?.clips.find(
+        (c) => c.id === block.clipId,
+      );
+      if (!targetClip) return;
+      const currentTime =
+        liveRef.current?.getSequenceTimeMs() ?? sequenceTimeMsRef.current;
+      const clampedTime = Math.max(0, Math.min(seq.length, currentTime));
+      const nextTarget: SelectionTarget =
+        targetClip.kind === "movement" ? targetClip.target : { kind: "scene" };
+      setOpenSequenceId(null);
+      setSelectedBlockId(null);
+      setRenamingNewSequence(false);
+      setClipReturnTarget({
+        sequenceId: seq.id,
+        sequenceName: seq.name,
+        blockId: block.id,
+        timeMs: clampedTime,
+        returnSelection: nextTarget,
+      });
+      setSelection(nextTarget);
+      if (liveRef.current) {
+        const started = liveRef.current.playClip(targetClip.id);
+        setActiveClipId(started ? targetClip.id : null);
+        if (started) setPlaying(true);
+      } else {
+        setActiveClipId(targetClip.id);
+        setPlaying(true);
+      }
+      onSelectItem?.();
+    },
+    [docState?.motion?.clips, onSelectItem, openSequence],
+  );
+
+  const returnFromClipToSequence = useCallback(() => {
+    if (!clipReturnTarget) return;
+    const target = clipReturnTarget;
+    setClipReturnTarget(null);
+    openSequenceView(target.sequenceId, {
+      blockId: target.blockId,
+      timeMs: target.timeMs,
+    });
+  }, [clipReturnTarget, openSequenceView]);
 
   // Escape clears selection globally (outside inputs and open dialogs) via the single select(null) path.
   useEffect(() => {
@@ -409,13 +606,27 @@ export function StudioProvider({
       ) {
         return;
       }
+      if (clipReturnTarget !== null) {
+        returnFromClipToSequence();
+        return;
+      }
+      if (openSequenceId !== null) {
+        closeSequenceView();
+        return;
+      }
       select(null);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [select]);
+  }, [
+    clipReturnTarget,
+    closeSequenceView,
+    openSequenceId,
+    returnFromClipToSequence,
+    select,
+  ]);
 
   const setLayout = useCallback((next: LayoutName) => {
     setLayoutState(next);
@@ -513,6 +724,32 @@ export function StudioProvider({
     const doc = docRef.current;
     if (!doc) return { ok: false, message: "No scene is open." };
     return doc.run(command);
+  }, []);
+
+  const runGestureCommand = useCallback(
+    (command: DocumentCommand, gesture: string): CommandResult => {
+      const doc = docRef.current;
+      if (!doc) return { ok: false, message: "No scene is open." };
+      return doc.run(command, { gesture });
+    },
+    [],
+  );
+
+  const endGesture = useCallback(() => {
+    docRef.current?.endGesture();
+  }, []);
+
+  const cancelGesture = useCallback(() => {
+    docRef.current?.cancelGesture();
+  }, []);
+
+  const seekSequence = useCallback((timeMs: number) => {
+    sequenceTimeMsRef.current = timeMs;
+    liveRef.current?.seekSequence(timeMs);
+  }, []);
+
+  const getSequenceTimeMs = useCallback((): number | null => {
+    return liveRef.current?.getSequenceTimeMs() ?? null;
   }, []);
 
   const retrySave = useCallback(async (): Promise<void> => {
@@ -731,6 +968,24 @@ export function StudioProvider({
       reportActiveClipChange,
       checkCommand,
       runCommand,
+      runGestureCommand,
+      endGesture,
+      cancelGesture,
+      openSequenceId,
+      openSequence,
+      selectedBlockId,
+      renamingNewSequence,
+      clearRenamingNewSequence,
+      openSequenceView,
+      closeSequenceView,
+      selectBlock,
+      createNewSequence,
+      openBlockOwnClip,
+      clipReturnTarget,
+      returnFromClipToSequence,
+      seekSequence,
+      getSequenceTimeMs,
+      sequenceTimeMsRef,
       retrySave,
       lastSaveError,
       isSaving: docState.saveState.status === "saving",
@@ -760,23 +1015,40 @@ export function StudioProvider({
     analysis,
     canSolo,
     checkCommand,
+    clipReturnTarget,
+    clearRenamingNewSequence,
+    closeSequenceView,
+    createNewSequence,
     currentGeneration,
     docState,
+    endGesture,
+    cancelGesture,
+    getSequenceTimeMs,
     lastSaveError,
     liveStatus,
     loadPicture,
     onSelectItem,
+    openBlockOwnClip,
+    openSequence,
+    openSequenceId,
+    openSequenceView,
     playOrToggleClip,
     playing,
     redo,
     registerLivePicture,
     removeClipWithToast,
+    renamingNewSequence,
     reportActiveClipChange,
     reportLiveStatus,
     retrySave,
+    returnFromClipToSequence,
     runCommand,
+    runGestureCommand,
     scrollToDownload,
+    seekSequence,
     select,
+    selectBlock,
+    selectedBlockId,
     selectedItem,
     selection,
     sequencesUsingClip,

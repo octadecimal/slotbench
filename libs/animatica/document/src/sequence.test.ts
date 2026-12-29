@@ -1,0 +1,558 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import {
+  MotionDocument,
+  motionChecksum,
+  problems as motionProblems,
+  type Clip,
+  type Rig,
+  type Sequence,
+} from "@slotbench/motion";
+import { BuiltScene } from "@slotbench/scene";
+import { describe, expect, it } from "vitest";
+import {
+  clipNeedsBlockPlace,
+  defaultBlockPlace,
+  defaultNewBlockLengthMs,
+  freeMarkerName,
+  freeSequenceName,
+  openDocument,
+  sequenceLengthSliderRange,
+  type AddPicturesResult,
+  type OpenedScene,
+  type ReplacePictureResult,
+  type SaveAnimationsRequest,
+  type SaveAnimationsResult,
+  type SceneStore,
+} from "./index.js";
+
+function loadWholeGameScene(): BuiltScene {
+  const path = resolve(
+    import.meta.dirname,
+    "../../../shared/scene/fixtures/whole-game.json",
+  );
+  const raw = BuiltScene.parse(JSON.parse(readFileSync(path, "utf8")));
+  const copy: BuiltScene = { ...raw };
+  delete copy.animation;
+  return BuiltScene.parse(copy);
+}
+
+function makeMemoryStore(
+  scene: BuiltScene,
+  motion?: MotionDocument,
+): SceneStore {
+  const motionJson = motion ? JSON.stringify(motion) : undefined;
+  const opened: OpenedScene = {
+    scene:
+      motion && motionJson
+        ? {
+            ...scene,
+            animation: {
+              motion: "0".repeat(64),
+              pictures: [],
+              fitted: [],
+            },
+          }
+        : scene,
+    motion,
+    motionChecksum: motion ? "0".repeat(64) : undefined,
+    revision: "1",
+    pictureFiles: {},
+    clientSize: { baseBytes: 100_000, motionPlayerBytes: 10_000 },
+  };
+  return {
+    open: () => Promise.resolve(opened),
+    readPicture: () => Promise.resolve(new Uint8Array()),
+    saveAnimations: async (
+      req: SaveAnimationsRequest,
+    ): Promise<SaveAnimationsResult> => ({
+      ok: true,
+      revision: "2",
+      scene: opened.scene,
+      motion: req.motion,
+      motionChecksum: req.motion ? await motionChecksum(req.motion) : undefined,
+      pictureFiles: {},
+    }),
+    addPictures: (): Promise<AddPicturesResult> =>
+      Promise.resolve({
+        ok: false,
+        why: "refused",
+        message: "unused",
+      }),
+    replacePicture: (): Promise<ReplacePictureResult> =>
+      Promise.resolve({
+        ok: false,
+        why: "refused",
+        message: "unused",
+      }),
+  };
+}
+
+function makeSymbolMovement(id: string, name: string, symbolId: string): Clip {
+  return {
+    kind: "movement",
+    id,
+    name,
+    target: { kind: "symbol", id: symbolId },
+    length: 1200,
+    strength: 1,
+    hold: 300,
+    easing: "soft",
+    bones: [{ boneId: "root", keys: [{ at: 0, pose: [0, 0, 0, 1, 1] }] }],
+  };
+}
+
+function makeElementMovement(
+  id: string,
+  name: string,
+  elementId: string,
+): Clip {
+  return {
+    kind: "movement",
+    id,
+    name,
+    target: { kind: "element", id: elementId },
+    length: 900,
+    strength: 1,
+    hold: 200,
+    easing: "soft",
+    bones: [{ boneId: "root", keys: [{ at: 0, pose: [0, 0, 0, 1, 1] }] }],
+  };
+}
+
+function makeGameEffect(id: string, name: string): Clip {
+  return {
+    kind: "effect",
+    id,
+    name,
+    place: { kind: "game" },
+    length: 1600,
+    recipe: {
+      kind: "particles",
+      emission: { kind: "burst", count: 8 },
+      life: [400, 800],
+      speed: [50, 100],
+      angle: [-1, 1],
+      drag: 0.1,
+      gravity: 100,
+      spin: [-1, 1],
+      size: [[0, 16]],
+      opacity: [[0, 1]],
+      color: [[0, 0xffcc00]],
+      sprite: { kind: "shape", shape: "star" },
+    },
+  };
+}
+
+function makeBaseMotion(scene: BuiltScene): MotionDocument {
+  const sym = scene.symbols?.[0];
+  const prop = scene.hierarchy.elements.find((e) => e.kind === "prop");
+  if (!sym || !prop) {
+    throw new Error("Expected symbol and prop in fixture");
+  }
+  const symVariant = scene.variants.find((v) => v.id === sym.variantId);
+  const propVariant = scene.variants.find((v) => v.id === prop.variantId);
+  if (!symVariant || !propVariant) {
+    throw new Error("Expected variants for symbol and prop");
+  }
+  const makePart = (variantId: string, width: number, height: number) => [
+    {
+      id: "body",
+      pictureId: variantId,
+      region: { x: 0, y: 0, width, height },
+      mesh: {
+        vertices: [
+          [0, 0, [["root", 1]]],
+          [width, 0, [["root", 1]]],
+          [0, height, [["root", 1]]],
+        ] as [number, number, [string, number][]][],
+        indices: [0, 1, 2],
+      },
+    },
+  ];
+  const symRig: Rig = {
+    target: { kind: "symbol", id: sym.id },
+    variant: symVariant,
+    bones: [{ id: "root", name: "root", joint: { x: 10, y: 10 } }],
+    parts: makePart(
+      symVariant.id,
+      symVariant.crop.output.width,
+      symVariant.crop.output.height,
+    ),
+  };
+  const propRig: Rig = {
+    target: { kind: "element", id: prop.id },
+    variant: propVariant,
+    bones: [{ id: "root", name: "root", joint: { x: 10, y: 10 } }],
+    parts: makePart(
+      propVariant.id,
+      propVariant.crop.output.width,
+      propVariant.crop.output.height,
+    ),
+  };
+  return {
+    schemaVersion: 1,
+    rigs: [symRig, propRig],
+    clips: [
+      makeSymbolMovement("sym-win", "win", sym.id),
+      makeElementMovement("el-cheer", "cheer", prop.id),
+      makeGameEffect("fx-sparkle", "sparkle"),
+    ],
+  };
+}
+
+function getSeq(motion: MotionDocument | undefined, id = "seq"): Sequence {
+  const clip = motion?.clips.find((c) => c.id === id);
+  if (!clip || clip.kind !== "sequence") {
+    throw new Error(`Expected sequence ${id}`);
+  }
+  return clip;
+}
+
+describe("sequence commands and rules", () => {
+  it("creates sequences with free names and enforces limits from both sides", async () => {
+    const scene = loadWholeGameScene();
+    const base = makeBaseMotion(scene);
+    const doc = await openDocument(makeMemoryStore(scene, base));
+
+    expect(freeSequenceName(doc.read().motion)).toBe("sequence");
+    expect(doc.run({ kind: "create-sequence", clipId: "seq" })).toEqual({
+      ok: true,
+      changed: true,
+    });
+    expect(getSeq(doc.read().motion).name).toBe("sequence");
+    expect(getSeq(doc.read().motion).length).toBe(5000);
+
+    expect(freeSequenceName(doc.read().motion)).toBe("sequence 2");
+    expect(doc.run({ kind: "create-sequence", clipId: "seq-2" })).toEqual({
+      ok: true,
+      changed: true,
+    });
+    expect(getSeq(doc.read().motion, "seq-2").name).toBe("sequence 2");
+
+    // Block start limits: [0, length - 100]
+    expect(
+      doc.run({
+        kind: "add-sequence-block",
+        clipId: "seq",
+        blockId: "b1",
+        targetClipId: "el-cheer",
+        start: -1,
+        length: 100,
+      }).ok,
+    ).toBe(false);
+    expect(
+      doc.run({
+        kind: "add-sequence-block",
+        clipId: "seq",
+        blockId: "b1",
+        targetClipId: "el-cheer",
+        start: 4901,
+        length: 100,
+      }).ok,
+    ).toBe(false);
+    expect(
+      doc.run({
+        kind: "add-sequence-block",
+        clipId: "seq",
+        blockId: "b1",
+        targetClipId: "el-cheer",
+        start: 4900,
+        length: 100,
+      }),
+    ).toEqual({ ok: true, changed: true });
+
+    // Move block start limits: [0, length - 100]
+    expect(
+      doc.run({
+        kind: "move-sequence-block",
+        clipId: "seq",
+        blockId: "b1",
+        start: -1,
+      }).ok,
+    ).toBe(false);
+    expect(
+      doc.run({
+        kind: "move-sequence-block",
+        clipId: "seq",
+        blockId: "b1",
+        start: 4901,
+      }).ok,
+    ).toBe(false);
+    expect(
+      doc.run({
+        kind: "move-sequence-block",
+        clipId: "seq",
+        blockId: "b1",
+        start: 0,
+      }),
+    ).toEqual({ ok: true, changed: true });
+
+    // Block length limits: [100, length - start]
+    expect(
+      doc.run({
+        kind: "resize-sequence-block",
+        clipId: "seq",
+        blockId: "b1",
+        length: 99,
+      }).ok,
+    ).toBe(false);
+    expect(
+      doc.run({
+        kind: "resize-sequence-block",
+        clipId: "seq",
+        blockId: "b1",
+        length: 5001,
+      }).ok,
+    ).toBe(false);
+    expect(
+      doc.run({
+        kind: "resize-sequence-block",
+        clipId: "seq",
+        blockId: "b1",
+        length: 5000,
+      }),
+    ).toEqual({ ok: true, changed: true });
+    expect(
+      doc.run({
+        kind: "resize-sequence-block",
+        clipId: "seq",
+        blockId: "b1",
+        length: 100,
+      }),
+    ).toEqual({ ok: true, changed: true });
+  });
+
+  it("enforces sequence length floor and preserves stored block lengths across shrink/grow", async () => {
+    const scene = loadWholeGameScene();
+    const base = makeBaseMotion(scene);
+    const doc = await openDocument(makeMemoryStore(scene, base));
+
+    doc.run({ kind: "create-sequence", clipId: "seq" });
+    // Empty sequence min length is 1000 ms
+    expect(
+      doc.run({ kind: "set-sequence-length", clipId: "seq", length: 999 }).ok,
+    ).toBe(false);
+    expect(
+      doc.run({ kind: "set-sequence-length", clipId: "seq", length: 1000 }).ok,
+    ).toBe(true);
+    doc.run({ kind: "set-sequence-length", clipId: "seq", length: 5000 });
+
+    // Add a block starting at 2400 with length 2000
+    doc.run({
+      kind: "add-sequence-block",
+      clipId: "seq",
+      blockId: "b1",
+      targetClipId: "el-cheer",
+      start: 2400,
+      length: 2000,
+    });
+
+    // Add a marker at 2800
+    doc.run({
+      kind: "add-sequence-marker",
+      clipId: "seq",
+      at: 2800,
+      name: "impact",
+    });
+
+    // Min length is max(1000, 2400+100, 2800) = 2800
+    expect(sequenceLengthSliderRange(getSeq(doc.read().motion)).min).toBe(2800);
+    expect(
+      doc.run({ kind: "set-sequence-length", clipId: "seq", length: 2799 }).ok,
+    ).toBe(false);
+
+    const beforeBytes = JSON.stringify(doc.read().motion);
+    expect(
+      doc.run({ kind: "set-sequence-length", clipId: "seq", length: 2800 }).ok,
+    ).toBe(true);
+    // Stored block length is untouched
+    expect(getSeq(doc.read().motion).blocks[0]?.length).toBe(2000);
+
+    // Growing back to 5000 restores the exact same bytes
+    expect(
+      doc.run({ kind: "set-sequence-length", clipId: "seq", length: 5000 }).ok,
+    ).toBe(true);
+    expect(JSON.stringify(doc.read().motion)).toBe(beforeBytes);
+  });
+
+  it("handles markers: free names, empty/taken names, end boundary, and duplicate-name files", async () => {
+    const scene = loadWholeGameScene();
+    const base = makeBaseMotion(scene);
+    const doc = await openDocument(makeMemoryStore(scene, base));
+    doc.run({ kind: "create-sequence", clipId: "seq" });
+
+    expect(freeMarkerName(getSeq(doc.read().motion))).toBe("marker 1");
+    expect(
+      doc.run({ kind: "add-sequence-marker", clipId: "seq", at: 0 }).ok,
+    ).toBe(true);
+    expect(getSeq(doc.read().motion).markers[0]).toEqual({
+      name: "marker 1",
+      at: 0,
+    });
+
+    // Marker exactly at sequence end is allowed, past end is rejected
+    expect(
+      doc.run({ kind: "add-sequence-marker", clipId: "seq", at: 5001 }).ok,
+    ).toBe(false);
+    expect(
+      doc.run({ kind: "add-sequence-marker", clipId: "seq", at: 5000 }).ok,
+    ).toBe(true);
+    expect(getSeq(doc.read().motion).markers[1]?.name).toBe("marker 2");
+
+    // Empty and taken names
+    const emptyRes = doc.run({
+      kind: "rename-sequence-marker",
+      clipId: "seq",
+      markerIndex: 0,
+      name: "   ",
+    });
+    expect(emptyRes).toEqual({ ok: false, message: "A marker needs a name." });
+
+    const takenRes = doc.run({
+      kind: "rename-sequence-marker",
+      clipId: "seq",
+      markerIndex: 0,
+      name: "marker 2",
+    });
+    expect(takenRes).toEqual({
+      ok: false,
+      message: "This sequence already has a marker named “marker 2”.",
+    });
+
+    // File with two markers sharing the same name: each can be renamed by index
+    const dupMotion: MotionDocument = {
+      ...base,
+      clips: [
+        ...base.clips,
+        {
+          kind: "sequence",
+          id: "seq-dup",
+          name: "dup",
+          length: 5000,
+          blocks: [],
+          markers: [
+            { name: "hit", at: 500 },
+            { name: "hit", at: 1500 },
+          ],
+        },
+      ],
+    };
+    const dupDoc = await openDocument(makeMemoryStore(scene, dupMotion));
+    expect(
+      dupDoc.run({
+        kind: "rename-sequence-marker",
+        clipId: "seq-dup",
+        markerIndex: 1,
+        name: "settle",
+      }).ok,
+    ).toBe(true);
+    expect(getSeq(dupDoc.read().motion, "seq-dup").markers).toEqual([
+      { name: "hit", at: 500 },
+      { name: "settle", at: 1500 },
+    ]);
+  });
+
+  it("preserves finer millisecond times from a file and allows overlapping blocks of one element", async () => {
+    const scene = loadWholeGameScene();
+    const base = makeBaseMotion(scene);
+    const fineMotion: MotionDocument = {
+      ...base,
+      clips: [
+        ...base.clips,
+        {
+          kind: "sequence",
+          id: "seq-fine",
+          name: "fine",
+          length: 4321,
+          blocks: [
+            { id: "b1", clipId: "el-cheer", start: 123, length: 777 },
+            { id: "b2", clipId: "el-cheer", start: 300, length: 800 },
+          ],
+          markers: [{ name: "impact", at: 654 }],
+        },
+      ],
+    };
+    const doc = await openDocument(makeMemoryStore(scene, fineMotion));
+    const loadedMotion = doc.read().motion;
+    if (!loadedMotion) throw new Error("Expected loaded motion");
+    expect(
+      motionProblems(scene, {
+        document: loadedMotion,
+        checksum: "0".repeat(64),
+      }),
+    ).toEqual([]);
+
+    // Adding a marker doesn't round existing finer times
+    doc.run({ kind: "add-sequence-marker", clipId: "seq-fine", at: 1000 });
+    const seq = getSeq(doc.read().motion, "seq-fine");
+    expect(seq.length).toBe(4321);
+    expect(seq.blocks[0]).toEqual({
+      id: "b1",
+      clipId: "el-cheer",
+      start: 123,
+      length: 777,
+    });
+    expect(seq.markers[0]).toEqual({ name: "impact", at: 654 });
+  });
+
+  it("computes default block places and undo restores byte-for-byte", async () => {
+    const scene = loadWholeGameScene();
+    const base = makeBaseMotion(scene);
+    const doc = await openDocument(makeMemoryStore(scene, base));
+    doc.run({ kind: "create-sequence", clipId: "seq" });
+
+    const symClip = base.clips.find((c) => c.id === "sym-win");
+    const elClip = base.clips.find((c) => c.id === "el-cheer");
+    const fxClip = base.clips.find((c) => c.id === "fx-sparkle");
+    if (!symClip || !elClip || !fxClip) {
+      throw new Error("Expected base clips");
+    }
+
+    expect(clipNeedsBlockPlace(symClip)).toBe(true);
+    expect(clipNeedsBlockPlace(elClip)).toBe(false);
+    expect(clipNeedsBlockPlace(fxClip)).toBe(true);
+
+    const symPlace = defaultBlockPlace(scene, symClip, "landscape");
+    expect(symPlace?.kind).toBe("reel");
+    expect(defaultBlockPlace(scene, elClip, "landscape")).toBeUndefined();
+    expect(defaultBlockPlace(scene, fxClip, "landscape")).toEqual({
+      kind: "reel",
+      column: Math.floor(scene.grid.columns / 2),
+      row: Math.floor(scene.grid.rows / 2),
+    });
+
+    expect(defaultNewBlockLengthMs(symClip, 0, 5000)).toBe(1500);
+    expect(defaultNewBlockLengthMs(symClip, 4000, 5000)).toBe(1000);
+
+    // Undo byte-for-byte for each change + gesture coalescing
+    const snap0 = JSON.stringify(doc.read().motion);
+    doc.run({
+      kind: "add-sequence-block",
+      clipId: "seq",
+      blockId: "b1",
+      targetClipId: "sym-win",
+      start: 0,
+      ...(symPlace !== undefined ? { place: symPlace } : {}),
+    });
+    const snap1 = JSON.stringify(doc.read().motion);
+
+    doc.run(
+      { kind: "move-sequence-block", clipId: "seq", blockId: "b1", start: 200 },
+      { gesture: "drag-b1" },
+    );
+    doc.run(
+      { kind: "move-sequence-block", clipId: "seq", blockId: "b1", start: 450 },
+      { gesture: "drag-b1" },
+    );
+    doc.endGesture();
+    expect(getSeq(doc.read().motion).blocks[0]?.start).toBe(450);
+
+    // Single undo reverts the entire drag gesture
+    expect(doc.undo()).toBe(true);
+    expect(JSON.stringify(doc.read().motion)).toBe(snap1);
+
+    expect(doc.undo()).toBe(true);
+    expect(JSON.stringify(doc.read().motion)).toBe(snap0);
+  });
+});

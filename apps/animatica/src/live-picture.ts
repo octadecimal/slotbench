@@ -101,6 +101,8 @@ export interface LivePictureController {
     playableIdleClipIds: ReadonlySet<string>,
   ): void;
   seek(timeMs: number): void;
+  seekSequence(timeMs: number): void;
+  getSequenceTimeMs(): number | null;
   resize(): void;
   getStats(): LivePictureStats;
   resetStats(): void;
@@ -130,7 +132,7 @@ interface IdleScheduleEntry {
 interface ActiveSoloClip {
   clip: Clip;
   readonly targetKey: string;
-  readonly startAt: number;
+  startAt: number;
   endAt: number;
   readonly activeIds: number[];
 }
@@ -1264,7 +1266,8 @@ export async function createLivePicture(
     if (!player || !currentMotion) return false;
     if (!currentPlayableClipIds.has(clip.id)) return false;
     if (isClipCertainlyStill(currentMotion, clip)) return false;
-    const duration = clipEnd(clip);
+    const isSequence = clip.kind === "sequence";
+    const duration = isSequence ? Infinity : clipEnd(clip);
     if (duration <= 0) return false;
     const endAt = Number.isFinite(duration) ? startAt + duration : Infinity;
     if (Number.isFinite(endAt) && clockMs >= endAt) return false;
@@ -1373,7 +1376,33 @@ export async function createLivePicture(
     drawScheduled = false;
     if (destroyed || contextLost) return;
     const t0 = recordDuration ? performance.now() : 0;
-    if (
+    if (activeSoloClip?.clip.kind === "sequence" && player) {
+      const period = activeSoloClip.clip.length + 500;
+      const elapsed = clockMs - activeSoloClip.startAt;
+      if (elapsed >= period) {
+        const cycles = Math.floor(elapsed / period);
+        const nextStart = activeSoloClip.startAt + cycles * period;
+        for (const id of activeSoloClip.activeIds) {
+          player.stop(id);
+        }
+        activeSoloClip.activeIds.length = 0;
+        player.forget(clockMs);
+        const needsGamePos = currentMotion
+          ? clipNeedsGamePosition(activeSoloClip.clip, currentMotion)
+          : false;
+        const middleOfReels: ReelPosition = {
+          column: Math.floor(scene.grid.columns / 2),
+          row: Math.floor(scene.grid.rows / 2),
+        };
+        const id = player.play(
+          activeSoloClip.clip.name,
+          nextStart,
+          needsGamePos ? { position: middleOfReels } : undefined,
+        );
+        if (id !== undefined) activeSoloClip.activeIds.push(id);
+        activeSoloClip.startAt = nextStart;
+      }
+    } else if (
       activeSoloClip &&
       Number.isFinite(activeSoloClip.endAt) &&
       clockMs >= activeSoloClip.endAt
@@ -1638,11 +1667,31 @@ export async function createLivePicture(
           if (!updated || isClipCertainlyStill(safeMotion, updated)) {
             clearActiveSoloClip(true);
           } else {
+            const prevJson = JSON.stringify(activeSoloClip.clip);
             activeSoloClip.clip = updated;
-            const dur = clipEnd(updated);
+            const isSequence = updated.kind === "sequence";
+            const dur = isSequence ? Infinity : clipEnd(updated);
             activeSoloClip.endAt = Number.isFinite(dur)
               ? activeSoloClip.startAt + dur
               : Infinity;
+            if (isSequence && JSON.stringify(updated) !== prevJson) {
+              for (const id of activeSoloClip.activeIds) {
+                player.stop(id);
+              }
+              activeSoloClip.activeIds.length = 0;
+              player.forget(clockMs);
+              const needsGamePos = clipNeedsGamePosition(updated, safeMotion);
+              const middleOfReels: ReelPosition = {
+                column: Math.floor(scene.grid.columns / 2),
+                row: Math.floor(scene.grid.rows / 2),
+              };
+              const id = player.play(
+                updated.name,
+                activeSoloClip.startAt,
+                needsGamePos ? { position: middleOfReels } : undefined,
+              );
+              if (id !== undefined) activeSoloClip.activeIds.push(id);
+            }
           }
         }
         idleSchedule = buildIdleSchedule(safeMotion, currentPlayableIdleIds);
@@ -1677,7 +1726,70 @@ export async function createLivePicture(
         }
         syncIdlesAt(clockMs);
       }
+      if (activeSoloClip?.clip.kind === "sequence" && player) {
+        activeSoloClip.startAt = 0;
+        for (const id of activeSoloClip.activeIds) {
+          player.stop(id);
+        }
+        activeSoloClip.activeIds.length = 0;
+        player.forget(clockMs);
+        const needsGamePos = currentMotion
+          ? clipNeedsGamePosition(activeSoloClip.clip, currentMotion)
+          : false;
+        const middleOfReels: ReelPosition = {
+          column: Math.floor(scene.grid.columns / 2),
+          row: Math.floor(scene.grid.rows / 2),
+        };
+        const id = player.play(
+          activeSoloClip.clip.name,
+          0,
+          needsGamePos ? { position: middleOfReels } : undefined,
+        );
+        if (id !== undefined) activeSoloClip.activeIds.push(id);
+      }
       renderNow(false);
+    },
+
+    seekSequence(timeMs) {
+      if (
+        destroyed ||
+        !player ||
+        !activeSoloClip ||
+        activeSoloClip.clip.kind !== "sequence" ||
+        !Number.isFinite(timeMs)
+      ) {
+        return;
+      }
+      const clamped = Math.max(0, Math.min(activeSoloClip.clip.length, timeMs));
+      activeSoloClip.startAt = clockMs - clamped;
+      for (const id of activeSoloClip.activeIds) {
+        player.stop(id);
+      }
+      activeSoloClip.activeIds.length = 0;
+      player.forget(clockMs);
+      const needsGamePos = currentMotion
+        ? clipNeedsGamePosition(activeSoloClip.clip, currentMotion)
+        : false;
+      const middleOfReels: ReelPosition = {
+        column: Math.floor(scene.grid.columns / 2),
+        row: Math.floor(scene.grid.rows / 2),
+      };
+      const id = player.play(
+        activeSoloClip.clip.name,
+        activeSoloClip.startAt,
+        needsGamePos ? { position: middleOfReels } : undefined,
+      );
+      if (id !== undefined) activeSoloClip.activeIds.push(id);
+      renderNow(false);
+    },
+
+    getSequenceTimeMs() {
+      if (!activeSoloClip || activeSoloClip.clip.kind !== "sequence") {
+        return null;
+      }
+      const period = activeSoloClip.clip.length + 500;
+      const elapsed = Math.max(0, clockMs - activeSoloClip.startAt);
+      return elapsed % period;
     },
 
     resize: resizeToContainer,
