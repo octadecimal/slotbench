@@ -204,7 +204,7 @@ export function belong(scenariaCard: string) {
   </div>
 
   <h2>The outline trap</h2>
-  <p>Outlines had just cost the lighthouse a win. The easy fix would be to ban them.</p>
+  <p>In one of those four games, a lighthouse in a storm, outlines had just cost a set the win. The easy fix would be to ban them.</p>
   <blockquote class="say"><p>“Note I’m not saying outlines are bad; if that’s the theme of the game, great. But if a game has a cartoon-outline look, so should the symbols.”</p></blockquote>
   <p>So that’s the rule now. A symbol gets outlines exactly when its game has them. The art decides, not a setting we picked last week.</p>
 
