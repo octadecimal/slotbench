@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import clientTests from '../../apps/mechanaria/client/playwright.config.mjs';
 import { browserShards, checkBrowser, checkJobs, checkPartJobs, mechanariaParts, partJobs, readRoute, checkScenariaBrowser, scenariaBrowserShards, skipExceptions } from './check.mjs';
 import { browserParts } from './scenaria-browser-parts.mjs';
 import { emotiona, jobNames, jobPurposes, otherProjectsJob, productJobs, scenariaCompanionJobs, workspaceParts, workspaceTasks } from './route-table.mjs';
@@ -451,9 +452,10 @@ test('ci.yml runs the browser tests of Mechanaria in its parts', () => {
   assert.match(client, /^        if: startsWith\(matrix\.part, 'client '\)$/m);
   const tests = /^          TESTS: \$\{\{ matrix\.part == 'client pages' && '([^']+)' \|\| '([^']+)' \}\}$/m.exec(client);
   assert.ok(tests);
-  const settings = readFileSync(new URL('../../apps/mechanaria/client/playwright.config.mjs', import.meta.url), 'utf8');
-  const groups = [...settings.matchAll(/^    \{ name: "([^"]+)"/gm)].map(([, name]) => `--project=${name}`);
-  assert.equal(groups.length, settings.match(/\bname: /g).length);
+  const groups = clientTests.projects.map(({ name }) => {
+    assert.ok(name, 'every group needs a name, so that CI can run it');
+    return `--project=${name}`;
+  });
   assert.deepEqual(tests.slice(1).join(' ').split(' ').sort(), groups.sort());
   assert.match(client, / nx run-many --projects="\$PROJECTS" --exclude='\*,!mechanaria-client' --targets=e2e --parallel=1 -- \$TESTS$/m);
   for (const step of steps) assert.match(step, /^          PROJECTS: \$\{\{ fromJSON\(needs\.hygiene\.outputs\.route\)\.projects\.mechanaria \}\}$/m);
