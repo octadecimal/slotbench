@@ -9,7 +9,7 @@ import {
   moduleDescriptorSchema,
   systemDescriptorSchema,
 } from "../contract/index.ts";
-import { gameSchema } from "./index.ts";
+import { gameSchema, pageSchema } from "./index.ts";
 import { samplesIn, schemas } from "./samples.test-support.ts";
 
 const files = {
@@ -17,6 +17,7 @@ const files = {
   system: systemDescriptorSchema,
   group: libraryGroupSchema,
   game: gameSchema,
+  page: pageSchema,
 };
 
 describe.each(Object.entries(files))("%s.schema.json", (kind, schema) => {

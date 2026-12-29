@@ -56,7 +56,7 @@ export async function clientConfig({ folder, output, preview = false } = {}) {
                 name: "engine",
                 test(id) {
                   if (
-                    /[\\/]libs[\\/](shared[\\/]motion|mechanaria[\\/]engine[\\/](frontend[\\/]src[\\/](motion[\\/]|systems[\\/]stage[\\/]motion)|core[\\/]src[\\/]systems[\\/]frontend[\\/]stage[\\/]clips[\\/]))/.test(
+                    /[\\/]libs[\\/](shared[\\/]motion|mechanaria[\\/]engine[\\/](frontend[\\/]src[\\/](motion[\\/]|systems[\\/]stage[\\/](motion|yardstick))|core[\\/]src[\\/]systems[\\/]frontend[\\/]stage[\\/]clips[\\/]))/.test(
                       id,
                     )
                   ) {

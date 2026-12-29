@@ -51,16 +51,57 @@ export async function openGame(
   const { game } = files;
   page.title = game.title;
   page.querySelector("canvas")?.setAttribute("aria-label", game.title);
+  const search = page.defaultView?.location.search ?? "";
+  const wantsFps = /[?&]fps\b/.test(search);
+  const wantsCheck = /[?&]check\b/.test(search);
+  const wantsProbe = /[?&]speed-probe\b/.test(search);
+  const wantsProbeCheck = /[?&]speed-probe=check\b/.test(search);
+  const useCheckEndpoints = wantsCheck || wantsProbeCheck;
   const systems = await startSystems(page, files, {
     bank: game.sounds,
     onStage: game.stage,
     plays: game.scenes,
   });
   const { stage, assets, audio, clock, input } = systems;
+  // `?check` and `?speed-probe` use an isolated in-memory store so every run starts a
+  // fresh session without mutating or clearing the user's `sessionStorage`.
+  const ephemeralStore = new Map<string, string>();
+  const ephemeralMemory = {
+    getItem: (key: string) => ephemeralStore.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      ephemeralStore.set(key, value);
+    },
+  };
+  let requestedCheckRound: string | undefined;
+  let checkUnsupportedError: Error | undefined;
+  const checkUnsupportedListeners = new Set<(error: Error) => void>();
+  const notifyCheckUnsupported = (error: Error) => {
+    checkUnsupportedError = error;
+    for (const listener of [...checkUnsupportedListeners]) listener(error);
+  };
+  const onCheckUnsupported = (listener: (error: Error) => void) => {
+    if (checkUnsupportedError) {
+      listener(checkUnsupportedError);
+      return () => {};
+    }
+    checkUnsupportedListeners.add(listener);
+    return () => void checkUnsupportedListeners.delete(listener);
+  };
+  if (wantsCheck) {
+    // Human keyboard/pointer/button presses must do nothing during `?check`.
+    input.setUserInputBlocked(true);
+  }
   const network = createNetwork({
     clock: clock.system,
-    storage: () => sessionStorage,
+    storage: () =>
+      wantsCheck || wantsProbe ? ephemeralMemory : sessionStorage,
     report,
+    ...(useCheckEndpoints && {
+      check: {
+        roundName: () => requestedCheckRound,
+        unsupported: notifyCheckUnsupported,
+      },
+    }),
     game: {
       fingerprint,
       mathIdentity: game.math.identity,
@@ -100,12 +141,50 @@ export async function openGame(
     },
   });
   network.start(engine);
+  let stopFps: (() => void) | undefined;
+  let stopCheck: (() => void) | undefined;
+  let stopProbe: (() => void) | undefined;
+  if (wantsFps) {
+    void import("./fps-overlay.ts").then(({ startFpsOverlay }) => {
+      stopFps = startFpsOverlay({ page, stage });
+    });
+  }
+  if (wantsCheck) {
+    void import("./check-overlay.ts").then(({ startCheckOverlay }) => {
+      stopCheck = startCheckOverlay({
+        page,
+        model,
+        stage,
+        setCheckRound: (roundName) => {
+          requestedCheckRound = roundName;
+        },
+        triggerSpin: input.triggerSpin,
+        onCheckUnsupported,
+      });
+    });
+  }
+  if (wantsProbe) {
+    void import("./speed-probe.ts").then(({ attachSpeedProbe }) => {
+      stopProbe = attachSpeedProbe({
+        page,
+        model,
+        stage,
+        setCheckRound: (roundName) => {
+          requestedCheckRound = roundName;
+        },
+        triggerSpin: input.triggerSpin,
+      });
+    });
+  }
   return {
     model,
     stage: stage.running,
     corners: (ref: Parameters<typeof stage.corners>[0]) => stage.corners(ref),
     /** Closes the game. Another one needs a new canvas. */
     stop() {
+      stopFps?.();
+      stopCheck?.();
+      stopProbe?.();
       engine.stop();
       network.stop();
       input.stop();

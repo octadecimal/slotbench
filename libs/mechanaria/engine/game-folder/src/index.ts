@@ -4,7 +4,11 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { BuiltScene } from "@slotbench/scene";
 import { check, mustPass } from "mechanaria-engine-core/contract";
-import { checkGame } from "mechanaria-engine-core/document";
+import {
+  checkGame,
+  checkPage,
+  type Page,
+} from "mechanaria-engine-core/document";
 import { checkMathFacts } from "mechanaria-engine-core/math";
 import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
 import {
@@ -30,6 +34,7 @@ const identitySchema = z.strictObject({
 });
 
 const gameFile = "game.json";
+const pageFile = "page.json";
 const sceneFile = "scene/scene.json";
 const manifestFile = "assets/manifest.json";
 const identityFile = "math/identity.json";
@@ -90,6 +95,33 @@ export async function readGameFolder(folder: string) {
       problem(name, reason(error));
     }
   };
+  const readOptional = async (
+    name: string,
+    options?: { readonly maxBytes?: number; readonly publicFile?: boolean },
+  ): Promise<{ readonly bytes?: Buffer; readonly problem?: string }> => {
+    try {
+      const path = await inside(root, name);
+      const info = await stat(path);
+      if (!info.isFile()) return { problem: "This must be a file." };
+      if (options?.maxBytes !== undefined && info.size > options.maxBytes) {
+        return {
+          problem: `The scene's animation file is ${info.size} bytes, over the ${options.maxBytes}-byte limit.`,
+        };
+      }
+      const bytes = await readFile(path);
+      if (options?.publicFile) files.set(name, bytes);
+      return { bytes };
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "ENOENT"
+      ) {
+        return {};
+      }
+      return { problem: reason(error) };
+    }
+  };
   const checked = <T>(name: string, readValue: () => T) => {
     try {
       return readValue();
@@ -102,6 +134,12 @@ export async function readGameFolder(folder: string) {
   const game =
     gameBytes &&
     checked(gameFile, () => mustPass("The game", checkGame(parse(gameBytes))));
+  const pageRead = await readOptional(pageFile, { publicFile: true });
+  if (pageRead.problem) problem(pageFile, pageRead.problem);
+  const pageBytes = pageRead.bytes;
+  const page: Page | undefined =
+    pageBytes &&
+    checked(pageFile, () => mustPass("The page", checkPage(parse(pageBytes))));
   const sceneBytes = await read(sceneFile, true);
   const built =
     sceneBytes &&
@@ -114,27 +152,11 @@ export async function readGameFolder(folder: string) {
   let motionPictures: readonly string[] = [];
   if (built?.animation && scene) {
     motionFile = motionFileName(built.animation.motion);
-    let motionBytes: Buffer | undefined;
-    let motionReadProblem: string | undefined;
-    try {
-      const path = await inside(root, motionFile);
-      const info = await stat(path);
-      if (!info.isFile()) {
-        motionReadProblem = "This must be a file.";
-      } else if (info.size > MAX_MOTION_BYTES) {
-        motionReadProblem = `The scene's animation file is ${info.size} bytes, over the ${MAX_MOTION_BYTES}-byte limit.`;
-      } else {
-        motionBytes = await readFile(path);
-      }
-    } catch (error) {
-      if (!(
-        error instanceof Error &&
-        "code" in error &&
-        error.code === "ENOENT"
-      )) {
-        motionReadProblem = reason(error);
-      }
-    }
+    const motionRead = await readOptional(motionFile, {
+      maxBytes: MAX_MOTION_BYTES,
+    });
+    const motionBytes = motionRead.bytes;
+    let motionReadProblem = motionRead.problem;
     if (motionBytes) {
       let parsedMotion: unknown;
       try {
@@ -398,6 +420,7 @@ export async function readGameFolder(folder: string) {
   }
   return {
     game,
+    ...(page !== undefined && { page }),
     scene,
     manifest,
     math,
