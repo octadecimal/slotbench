@@ -531,7 +531,7 @@ async function runSingleRound(
 
   const stepUntil = async (max: number, stop: () => boolean) => {
     for (let i = 0; i < max; i++) {
-      await settleMicrotasks(24);
+      await settleMicrotasks(8);
       if (stop()) return;
       clock.advance(16);
     }
@@ -632,7 +632,7 @@ async function runSingleRound(
   };
 
   for (let i = 0; i < 500; i++) {
-    await settleMicrotasks(24);
+    await settleMicrotasks(8);
     if ((read("round.cursor") as number) >= winEvalIndex) break;
     recordStep("spin", i * 16);
     clock.advance(16);
@@ -641,7 +641,7 @@ async function runSingleRound(
   const restStart = clock.system.now();
   let idleAtMs: number | undefined;
   for (let elapsed = 0; elapsed <= 30_000; elapsed += 16) {
-    await settleMicrotasks(24);
+    await settleMicrotasks(8);
     const atMs = clock.system.now() - restStart;
     const step = recordStep("win", atMs);
     if (step.lifecycle === "idle" && idleAtMs === undefined) idleAtMs = atMs;

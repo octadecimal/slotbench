@@ -212,11 +212,19 @@ export function createStandInStage(
     [...(liftedByScene.get(scene)?.values() ?? [])].sort(
       (a, b) => a.column - b.column || a.row - b.row,
     );
-  const clonePlain = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+  const cloneJson = (value: Json): Json =>
+    Array.isArray(value) && value.length === 0
+      ? []
+      : (JSON.parse(JSON.stringify(value)) as Json);
   const attachedOf = (part: RecordedPart): readonly Attached[] =>
     [...part.attached.values()].map((entry) => {
       if ("shapes" in entry) {
-        return { shapes: clonePlain(entry.shapes) };
+        return {
+          shapes:
+            entry.shapes.length === 0
+              ? []
+              : (JSON.parse(JSON.stringify(entry.shapes)) as readonly Shape[]),
+        };
       }
       if ("center" in entry) {
         return { center: { ...entry.center }, symbol: entry.symbol };
@@ -248,8 +256,8 @@ export function createStandInStage(
           : [],
         portrait: isPortrait,
         reducedMotion: reduced,
-        playing: clonePlain(stageRun.running.read("playing")),
-        idle: clonePlain(stageRun.running.read("idle")),
+        playing: cloneJson(stageRun.running.read("playing")),
+        idle: cloneJson(stageRun.running.read("idle")),
         scenes: Object.fromEntries(
           [...built.entries()].map(([sceneId, elementsMap]) => {
             const lookValue = stageRun.running.read("look", { scene: sceneId });

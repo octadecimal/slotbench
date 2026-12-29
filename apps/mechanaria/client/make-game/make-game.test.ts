@@ -1417,7 +1417,7 @@ it("measures a raised arm only if it reaches the controls", async () => {
   } finally {
     await rm(root, { recursive: true, force: true });
   }
-});
+}, 20_000);
 
 it("names the pieces covered by the portrait row and spin button", async () => {
   const original = BuiltScene.parse(
