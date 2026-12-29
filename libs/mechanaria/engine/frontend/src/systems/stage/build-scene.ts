@@ -7,6 +7,8 @@ import {
   Container,
   Graphics,
   Matrix as PixiMatrix,
+  Rectangle,
+  RenderLayer,
   Sprite,
   type Texture,
 } from "pixi.js";
@@ -32,6 +34,45 @@ function invertible(m: Matrix) {
   const det = m.a * m.d - m.b * m.c;
   const norm = m.a * m.a + m.b * m.b + m.c * m.c + m.d * m.d;
   return Number.isFinite(det) && Math.abs(det) > 1e-12 * norm;
+}
+
+interface LocalBox {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+function maskContentBox(texture: Texture): LocalBox {
+  const { width, height } = texture;
+  const resource: unknown = texture.source.resource;
+  if (!(resource instanceof Uint8Array) || resource.length < width * height * 4)
+    return { x: 0, y: 0, width, height };
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < height; y += 1) {
+    const row = y * width * 4;
+    for (let x = 0; x < width; x += 1) {
+      if (resource[row + x * 4]! > 0) {
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) return { x: 0, y: 0, width, height };
+  return { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+}
+
+function unionBox(a: LocalBox, b: LocalBox): LocalBox {
+  const x0 = Math.min(a.x, b.x);
+  const y0 = Math.min(a.y, b.y);
+  const x1 = Math.max(a.x + a.width, b.x + b.width);
+  const y1 = Math.max(a.y + a.height, b.y + b.height);
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
 
 type LayoutName = "landscape" | "portrait";
@@ -81,6 +122,9 @@ export function buildScene(
             mask:
               layout.reelClip &&
               pixiMatrix(relative(node.world, layout.reelClip.transform)),
+            maskMatrix:
+              layout.reelClip &&
+              relative(node.world, layout.reelClip.transform),
           },
         ] as const;
       }),
@@ -141,9 +185,35 @@ export function buildScene(
       row: number,
     ) => void
   >();
-  const hasSymbolClips =
-    scene.motion?.clips.some((clip) => clip.subject.kind === "symbol") ?? false;
+  const hasReelClips = (() => {
+    const doc = scene.motion?.document;
+    if (!doc) return false;
+    if (scene.motion?.clips.some((clip) => clip.subject.kind === "symbol"))
+      return true;
+    const byId = new Map(doc.clips.map((c) => [c.id, c]));
+    const hitsReels = (
+      c: (typeof doc.clips)[number] | undefined,
+      place?: { readonly kind: string },
+    ) => {
+      if (!c) return false;
+      if (c.kind === "movement") return c.target.kind === "symbol";
+      if (
+        c.kind === "effect" &&
+        (c.recipe.kind === "glow" || c.recipe.kind === "sheen")
+      ) {
+        const p = place ?? c.place;
+        return p.kind === "reel" || p.kind === "game";
+      }
+      return false;
+    };
+    return doc.clips.some((clip) =>
+      clip.kind === "sequence"
+        ? clip.blocks.some((b) => hitsReels(byId.get(b.clipId), b.place))
+        : hitsReels(clip),
+    );
+  })();
   let liftedLayer: Container | undefined;
+  let reelGlowLayer: RenderLayer | undefined;
   const slotKey = (column: number, row: number) => `${column}:${row}`;
   const updates = {
     landscape: [] as (() => void)[],
@@ -199,11 +269,14 @@ export function buildScene(
     }
 
     const shadowLayer = new Container();
+    const glowLayer =
+      kind === "reels" && hasReelClips ? new RenderLayer() : undefined;
+    if (glowLayer) reelGlowLayer = glowLayer;
     const reelLayer = new Container();
     const liftLayer =
-      kind === "reels" && hasSymbolClips ? new Container() : undefined;
+      kind === "reels" && hasReelClips ? new Container() : undefined;
     if (liftLayer) liftedLayer = liftLayer;
-    const registerCell = hasSymbolClips
+    const registerCell = hasReelClips
       ? (slot: SymbolCellSlot) => {
           const key = slotKey(slot.column, slot.row);
           const previous = symbolSlots.get(key);
@@ -257,11 +330,15 @@ export function buildScene(
                 first.grid.opening.height,
               )
               .fill("#ffffff");
+    const maskLocalBox =
+      mask instanceof Sprite && reelMask ? maskContentBox(reelMask) : undefined;
+    let strips: Container | undefined;
     if (mask) {
-      const strips = new Container({ mask });
+      strips = new Container({ mask });
       if (mask instanceof Sprite) container.addChild(mask);
       else strips.addChild(mask);
-      strips.addChild(shadowLayer, reelLayer);
+      if (glowLayer) strips.addChild(shadowLayer, glowLayer, reelLayer);
+      else strips.addChild(shadowLayer, reelLayer);
       container.addChild(strips);
     }
 
@@ -299,6 +376,7 @@ export function buildScene(
         grid,
         node,
         mask: matrix,
+        maskMatrix,
       } = measured.place(id);
       const above =
         parent === undefined ? undefined : measured.place(parent).node;
@@ -320,7 +398,25 @@ export function buildScene(
       return () => {
         container.scale.set(scaleX, scaleY);
         container.rotation = rotation;
-        if (mask instanceof Sprite && matrix) mask.setFromMatrix(matrix);
+        if (mask instanceof Sprite && matrix) {
+          mask.setFromMatrix(matrix);
+          if (strips && maskMatrix && maskLocalBox) {
+            // Fix the AlphaMask filter surface to the reel mask's actual opening so lights
+            // or moving symbols never grow the masked container and trigger a new surface.
+            const box = unionBox(
+              first.grid.opening,
+              boxThrough(maskMatrix, maskLocalBox),
+            );
+            const x0 = Math.floor(box.x) - 1;
+            const y0 = Math.floor(box.y) - 1;
+            strips.boundsArea = new Rectangle(
+              x0,
+              y0,
+              Math.ceil(box.x + box.width) - x0 + 1,
+              Math.ceil(box.y + box.height) - y0 + 1,
+            );
+          }
+        }
         // The reels and their mask keep their own landscape coordinates.
         part.grid = kind === "reels" ? reelGrid : grid;
         part.setRest(kind === "reels" ? first.own : own, rest, sceneBox);
@@ -432,6 +528,9 @@ export function buildScene(
     },
     get liftedLayer(): Container | undefined {
       return liftedLayer;
+    },
+    get reelGlowLayer(): RenderLayer | undefined {
+      return reelGlowLayer;
     },
     /** Lazily creates the effect slot directly in front of an element, or the screen. */
     frontContainer(elementId?: string): Container | undefined {

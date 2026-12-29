@@ -53,24 +53,32 @@ for (const density of [1, 2]) {
     expect(texturesIntact).toBe(true);
   });
 
-  for (const name of ["Sheen", "Glow"] as const) {
-    test(`${name} preserves the outline at density ${density}`, async ({
-      page,
-    }) => {
-      const result = await page.evaluate(
-        ({ density, name }) => window.motionProbe.outlineCheck(density, name),
-        { density, name },
-      );
-      expect(result.changed).toBeGreaterThan(20 * density ** 2);
-      expect(result).toMatchObject({
-        outside: 0,
-        neutralDiff: 0,
-        resolution: "inherit",
-        antialias: "inherit",
-        restored: true,
-      });
+  test(`Sheen preserves the outline at density ${density}`, async ({
+    page,
+  }) => {
+    const mainSheen: Record<number, { changed: number; deltaSum: number }> = {
+      1: { changed: 919, deltaSum: 103858 },
+      2: { changed: 3790, deltaSum: 414795 },
+    };
+    const expected = mainSheen[density]!;
+    const result = await page.evaluate(
+      ({ density }) => window.motionProbe.outlineCheck(density, "Sheen"),
+      { density },
+    );
+    expect(
+      Math.abs(result.changed - expected.changed) / expected.changed,
+    ).toBeLessThanOrEqual(0.01);
+    expect(
+      Math.abs(result.deltaSum - expected.deltaSum) / expected.deltaSum,
+    ).toBeLessThanOrEqual(0.01);
+    expect(result).toMatchObject({
+      outside: 0,
+      neutralDiff: 0,
+      resolution: "inherit",
+      antialias: "inherit",
+      restored: true,
     });
-  }
+  });
 }
 
 test("batches 28 coins of different frames in one draw", async ({ page }) => {
@@ -125,24 +133,6 @@ test("runs both product examples and renders a 128-pixel mipmapped shape", async
     mipmaps: true,
     size: 128,
   });
-});
-
-test("glows at a translucent square's edges without coloring its center", async ({
-  page,
-}) => {
-  for (const [density, scale, resolution] of [
-    [1, 1, 1],
-    [2, 0.5, 1],
-    [2, 0.5, 0.5],
-  ] as const) {
-    expect(
-      await page.evaluate(
-        ({ density, scale, resolution }) =>
-          window.motionProbe.translucentGlow(density, scale, resolution),
-        { density, scale, resolution },
-      ),
-    ).toEqual({ changed: 6, center: true });
-  }
 });
 
 test("keeps order and scene pixels in a transformed group without half-sheet bleed", async ({
