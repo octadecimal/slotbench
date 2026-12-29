@@ -106,6 +106,31 @@ export interface LivePictureStats {
 
 let activeLivePictureInstances = 0;
 
+/**
+ * Counts moving symbol rig drawings inside a reel cell container.
+ * Moving symbol rigs are plain Containers from createRigDrawing; skip Sprites such as cell glow lights.
+ */
+export function countVisibleRigDrawings(
+  parent: Container,
+  rest: Container,
+): number {
+  let count = 0;
+  for (const child of parent.children) {
+    if (
+      child !== rest &&
+      !(child instanceof Sprite) &&
+      !child.destroyed &&
+      child.visible &&
+      child.renderable
+    ) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+export const cellRigTestPrimitives = { Container, Sprite, Texture };
+
 export interface LivePictureController {
   setPlaying(playing: boolean): void;
   setLayout(layout: LayoutName): void;
@@ -1421,34 +1446,14 @@ export async function createLivePicture(
 
   function countVisibleRigsAtCell(key: string): number {
     const slot = currentReelCellSlots.get(key);
-    if (!slot) return 0;
-    let count = 0;
-    for (const child of slot.parent.children) {
-      if (
-        child !== slot.rest &&
-        !child.destroyed &&
-        child.visible &&
-        child.renderable
-      ) {
-        count += 1;
-      }
-    }
-    return count;
-  }
-
-  function occupiedSymbolCellsAt(timeMs: number): ReadonlySet<string> {
-    const occupied = sequenceOccupiedCellsAt(activeSoloClip, timeMs);
-    for (const key of easingOccupiedCells) {
-      occupied.add(key);
-    }
-    return occupied;
+    return slot ? countVisibleRigDrawings(slot.parent, slot.rest) : 0;
   }
 
   function syncIdlesAt(timeMs: number) {
     if (!player) return;
+    const occupiedCells = sequenceOccupiedCellsAt(activeSoloClip, timeMs);
     if (easingOccupiedCells.size > 0) {
-      const activeSeqCells = sequenceOccupiedCellsAt(activeSoloClip, timeMs);
-      for (const key of activeSeqCells) {
+      for (const key of occupiedCells) {
         if (!easingOccupiedCells.has(key)) continue;
         easingOccupiedCells.delete(key);
         for (const item of openEaseTargets) {
@@ -1462,8 +1467,10 @@ export async function createLivePicture(
           }
         }
       }
+      for (const key of easingOccupiedCells) {
+        occupiedCells.add(key);
+      }
     }
-    const occupiedCells = occupiedSymbolCellsAt(timeMs);
     if (occupiedCells.size > 0) {
       for (const cell of drawnCells) {
         if (
@@ -2228,10 +2235,8 @@ export async function createLivePicture(
           player.draw(clockMs);
         }
       }
-      const occupiedCells = occupiedSymbolCellsAt(clockMs);
-      for (const key of occupiedCells) {
-        const slot = currentReelCellSlots.get(key);
-        if (slot) slot.rest.renderable = false;
+      for (const [key, slot] of currentReelCellSlots) {
+        slot.rest.renderable = countVisibleRigsAtCell(key) === 0;
       }
     }
     const drawnParticles = countDrawnParticles();
