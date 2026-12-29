@@ -17,7 +17,7 @@ void test('pictureProtectionReason names the portrait layout when a piece has a 
   scene.layouts.portrait = {
     size: { width: 896, height: 1536 },
     safeArea: { x: 112, y: 192, width: 672, height: 1152 },
-    items: scene.layouts.landscape.items,
+    placements: scene.layouts.landscape.placements,
     pictures: { [prop.id]: prop.variantId },
   };
   scene.looks = [];
