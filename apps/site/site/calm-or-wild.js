@@ -198,7 +198,8 @@ function nightsFigure(box) {
     const ground = h * (h < 400 ? 0.74 : 0.8);
     const top = h * 0.13;
     const machineX = w - 48 * scale;
-    const machineY = ground + 14 * scale;
+    // The machine stands at the front of the grass, below the crowd.
+    const machineY = h - 12 * scale;
     const airLeft = Math.min(54, w * 0.16);
     const airRight = w - 20;
     const grassLeft = 18;

@@ -78,16 +78,15 @@ export function calmOrWild(emotionaCard: string) {
   </figure>
 
   <h2>Which one would you play?</h2>
-  <p>On paper, it doesn’t matter. Both games have a <strong>return</strong> of 96%: of every $100 people bet, $96 comes back over time. Same number on the box.</p>
+  <p>Both have a <strong>return</strong> of 96%: of every $100 people bet, $96 comes back over time.</p>
   <figure class="graphic twins">
     <ul>
       ${games.map(twin).join("\n      ")}
     </ul>
     <figcaption>Twins, according to the first line.</figcaption>
   </figure>
-  <p>Then the evening starts. After 300 spins, some players can’t afford another one, so they sit down on the grass. In the calm crowd of 50, that’s usually one person at most. In the wild crowd, it’s 33 on an average night.</p>
-  <p>And about three of the wild ones are up there with $500 or more, having the night of their lives.</p>
-  <p>Every night up there is a fresh one. We don’t pick the good ones, so yours will be a little different.</p>
+  <p>Then the evening starts. After 300 spins, players who can’t afford another one are sitting on the grass. In the calm crowd of 50, that’s usually one at most. In the wild crowd, it’s 33 on an average night, while about three float past $500.</p>
+  <p>Every night up there is a new one. We don’t pick the good ones.</p>
 
   <h2>Where the money hides</h2>
   <p>Here’s the $96 that comes back from every $100, sorted by the size of the prize it came in.</p>
@@ -95,34 +94,19 @@ export function calmOrWild(emotionaCard: string) {
       ${games.map(purse).join("\n      ")}
     <figcaption>One coin is $1. Prizes are for a $1 spin, and each pile is rounded to whole coins.</figcaption>
   </figure>
-  <p>The calm game pays in snacks. The wild one mostly pays nothing, and now and then a whole wedding cake. (No cake is ever due. Every spin starts fresh.)</p>
-  <p>The word for this is <strong>volatility</strong>: how far the results swing around the average.</p>
+  <p>The calm game pays in snacks. The wild one mostly pays nothing, and now and then a whole wedding cake. (No cake is ever due. Every spin starts fresh.) That swing is called <strong>volatility</strong>.</p>
 
   <h2>Same fruit, two moods</h2>
-  <p>Both games began as Orchard Lines, a starter game you may have met in <a href="/blog/how-to-breed-a-slot-game">How to breed a slot game</a>. That time we wanted one good game. This time we wanted two that disagree about everything except the 96%.</p>
-  <p>In <a href="/emotiona">Emotiona</a>, you say so up front. Pick a return, then pick how wild it should be. That also sets the <strong>hit rate</strong>, which is how often a spin wins anything.</p>
+  <p>Both began as the starter game from <a href="/blog/how-to-breed-a-slot-game">How to breed a slot game</a>. In <a href="/emotiona">Emotiona</a>, you pick a return and how wild it should be, and it works out the reels and the prizes.</p>
   <div class="shots s2">
     <figure>${image("plan-calm", "Emotiona with Low volatility selected: planned RTP 96 percent, hit rate 44 percent, volatility 2.65 times the bet", 1208, 428, 640)}<figcaption>“Low, please.”</figcaption></figure>
     <figure>${image("plan-wild", "Emotiona with Extreme volatility selected: planned RTP 96 percent, hit rate 16 percent, volatility 13.34 times the bet", 1208, 428, 640)}<figcaption>“Extreme, please.” The 96% doesn’t move. (RTP is the industry’s name for the return.)</figcaption></figure>
   </div>
-  <p>Then you ask for a game to match, and Emotiona works out the reels and the prizes.</p>
-  <div class="shots s2">
-    <figure>${image("pays-calm", "The calm game’s prizes in Emotiona, from 0.5 times the bet for three cherries to 100 times for five bells, stars, diamonds or sevens", 1192, 546, 640)}<figcaption>The calm one. Three cherries hand back half your bet. Five sevens pay 100 times it.</figcaption></figure>
-    <figure>${image("pays-wild", "The wild game’s prizes in Emotiona, from 0.2 times the bet for three cherries to 750 times for five sevens", 1192, 546, 640)}<figcaption>The wild one. Three cherries hand back a fifth of your bet. Five sevens pay 750 times it.</figcaption></figure>
-  </div>
-
-  <p>The calm game took a few tries. First it hit its numbers by throwing the sevens off two of the reels, so nobody could win them. We locked a seven on every reel, and it hid the diamonds. We locked those, and it hid the stars. Now one of each is locked, and every prize can be won.</p>
-  <p>The wild one behaved perfectly. Of course it did.</p>
-
-  <h2>Did it work?</h2>
-  <div class="shots s2">
-    <figure>${image("match-calm", "Emotiona’s check of the calm game: return 96.00 percent, hit rate 43.73 percent, volatility 2.67 times the bet", 1236, 242, 640)}<figcaption>The calm one.</figcaption></figure>
-    <figure>${image("match-wild", "Emotiona’s check of the wild game: return 96.00 percent, hit rate 15.38 percent, volatility 13.60 times the bet", 1236, 242, 640)}<figcaption>The wild one. Same return, five times the swing.</figcaption></figure>
-  </div>
-  <p>The hit rate and the volatility there come from 8,192 test spins. So we checked them ourselves, on every one of the 100,000 ways the reels can stop:</p>
+  <p>The calm game cheated at first: it threw out sevens until nobody could win them. We locked those in, so it hid the diamonds, then the stars. Now every prize can be won.</p>
+  <p>The wild one behaved perfectly. Of course it did. Then we counted all 100,000 ways the reels can stop:</p>
   <figure class="graphic counted">
     <table>
-      <thead><tr><td></td><th scope="col">Return</th><th scope="col">Hit rate</th><th scope="col">Volatility</th></tr></thead>
+      <thead><tr><td></td><th scope="col">Return</th><th scope="col">Wins</th><th scope="col">Volatility</th></tr></thead>
       <tbody><tr class="calm"><th scope="row">Calm</th><td>95.996%</td><td>43.9%</td><td>2.6×</td></tr><tr class="wild"><th scope="row">Wild</th><td>96.003%</td><td>16.4%</td><td>13.6×</td></tr></tbody>
     </table>
     <figcaption>Out of every $100 bet, the two games are less than a penny apart.</figcaption>
@@ -139,12 +123,8 @@ export function calmOrWild(emotionaCard: string) {
   </figure>
   <p>Less than a penny apart, and you can tell them apart in seconds. That’s exactly what we wanted.</p>
 
-  <h2>The short version</h2>
-  <p>The return says how much comes back. The volatility says what kind of night it’ll be.</p>
-
   <h2>Pick your night</h2>
-  <p>A cozy game for a quiet evening, or a wild one with a prize people talk about for years? In Emotiona, that’s the first thing you choose, not something you find out at the end. Set the return, pick the mood, lock the parts you love (or the ones it keeps hiding), and watch it find the math.</p>
-  <p>Emotiona is available today, in private early access. Request an invite to try it.</p>
+  <p>A cozy game for a quiet evening, or a wild one with a prize people talk about for years? In Emotiona, that’s the first thing you choose, not something you find out at the end. It’s in private early access. Request an invite to try it.</p>
   <p class="ask"><a class="btn go" href="/emotiona#access">Request an invite</a></p>
   ${emotionaCard}
   <figure class="finale">${image("night", calmOrWildMetadata.imageAlt, 1728, 910, 1152, "(max-width: 1192px) calc(100vw - 40px), 1152px")}<figcaption>Good night, everybody. Somebody please fetch the one on the moon.</figcaption></figure>
