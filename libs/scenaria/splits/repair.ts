@@ -57,7 +57,10 @@ export function repairInput(input: LayersInput, layer: EdgeLayer, marks: Marks):
 /** What `splitLayers` is given when the painted-opening finder replaces the reel mask. */
 export function tighterReelInput(input: LayersInput, reel: Uint8Array): LayersInput | undefined {
   const size = { width: input.concept.width, height: input.concept.height };
-  return finishRepair(input, applyReelMask(input, size, reel), size);
+  const before = scale(input.reelMask, size, 1);
+  const none = new Uint8Array(before.length);
+  const tidy = tidyReels(reel, before, { keep: none, remove: none }, size);
+  return finishRepair(input, applyReelMask(input, size, tidy), size);
 }
 
 function finishRepair(input: LayersInput, repaired: LayersInput, size: Dimensions): LayersInput | undefined {

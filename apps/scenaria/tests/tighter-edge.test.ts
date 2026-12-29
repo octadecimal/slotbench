@@ -2,18 +2,23 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
+import { getArtwork } from '../../../libs/scenaria/artwork/index.ts';
+import { splitLayers } from '../../../libs/scenaria/concept-layers/index.ts';
 import { JobPayload, type Dimensions, type Grid } from '../../../libs/scenaria/contracts/index.ts';
-import { readJob, savedSplits } from '../../../libs/scenaria/jobs/index.ts';
+import { appendChat, publishResult, readJob, savedSplits } from '../../../libs/scenaria/jobs/index.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
-import { getJob } from '../../../libs/scenaria/queue/index.ts';
+import { controlJob, getJob } from '../../../libs/scenaria/queue/index.ts';
 import { assessReelEdge, edgeWarningText, findPaintedOpening } from '../../../libs/scenaria/reel-art/index.ts';
 import { RevisionConflict } from '../../../libs/scenaria/revisions/index.ts';
 import { checkGridFit } from '../../../libs/scenaria/scene/index.ts';
-import { reelAreaFault } from '../../../libs/scenaria/splits/reel-area.ts';
+import { pictureFiles, readSplit, saveSplit } from '../../../libs/scenaria/splits/index.ts';
+import { tighterReelInput } from '../../../libs/scenaria/splits/repair.ts';
+import { isVerticalStripMask, reelAreaFault } from '../../../libs/scenaria/splits/reel-area.ts';
 import { RepairRefused, repairSplit } from '../../../libs/scenaria/splits/repair-request.ts';
 import { validateRepair } from '../hosted/links.ts';
 import { backupPoint, restorePoint, validateInventory, type PrivateStore } from '../hosted/recovery.ts';
 import { creativeWorker } from '../worker/creative.ts';
+import { layerRecords } from '../worker/split-layers.ts';
 import { ready, stroke } from './split-repairs.ts';
 import { builtScene } from './split-setup.ts';
 
@@ -125,6 +130,21 @@ void test('reelAreaFault requires ordered vertical strips and forbids horizontal
   assert.match(reelAreaFault(base, { ...base, reelMask: fiveMask }, 5, false) ?? '', /separate parts/);
   assert.match(reelAreaFault(base, { ...base, reelMask: { ...size, pixels: horizontalBands } }, 5, true) ?? '', /separate parts/);
   assert.match(reelAreaFault(base, { ...base, reelMask: threeMask }, 5, true) ?? '', /separate parts/);
+  assert.equal(isVerticalStripMask(fiveMask.pixels, size, 5), true);
+
+  // A 4-pixel speck at >= 128 joined at 1 by soft edge is removed by tighterReelInput before reelAreaFault
+  const withSpeck = oneMask.pixels.slice();
+  for (let y = 30; y < 170; y++) {
+    for (let x = 20; x < 24; x++) withSpeck[y * size.width + x] = 0;
+  }
+  withSpeck[100 * size.width + 21] = 160;
+  withSpeck[100 * size.width + 22] = 160;
+  withSpeck[101 * size.width + 21] = 160;
+  withSpeck[101 * size.width + 22] = 160;
+  withSpeck[100 * size.width + 23] = 40;
+  const tidied = tighterReelInput(base, withSpeck);
+  assert.ok(tidied);
+  assert.equal(reelAreaFault(base, tidied, 5, true), undefined);
 });
 
 void test('checkGridFit searches integer placements and handles reviewer strip-center edge cases', () => {
@@ -172,12 +192,37 @@ void test('successful tighter fixture covers first build, split again, apply, un
   const beforeMask = first.input.reelMask;
   assert.match(f.said()!, /^Symbols may cover the frame’s inner edge/);
 
-  // Tighter edge succeeds on first build, produces candidate without mutating scene
+  // Repeated submission with the same requestId returns the same job
   const rev1 = builtScene(f).revisionId;
-  const tighterId = f.db.write(tx => repairSplit(tx, r.scope, {
+  const tighterJob = f.db.write(tx => repairSplit(tx, r.scope, {
     requestId: 'tighter-ok-1', revisionId: rev1, layer: 'reels', tighter: true,
-  }).id);
+  }));
+  const repeatedJob = f.db.write(tx => repairSplit(tx, r.scope, {
+    requestId: 'tighter-ok-1', revisionId: rev1, layer: 'reels', tighter: true,
+  }));
+  assert.equal(repeatedJob.id, tighterJob.id);
+  const tighterId = tighterJob.id;
   assert.ok(await f.turn());
+
+  // Local retry on an interrupted tighter-edge job succeeds
+  const interruptedId = f.db.write(tx => repairSplit(tx, r.scope, {
+    requestId: 'tighter-retry-1', revisionId: rev1, layer: 'reels', tighter: true,
+  }).id);
+  f.db.write(tx => {
+    tx.run("UPDATE worker_jobs SET job = json_set(job, '$.state', 'interrupted') WHERE id = ?", interruptedId);
+    controlJob(tx, f.projectId, interruptedId, { kind: 'retry', attempt: 1, acknowledged: true });
+  });
+  assert.ok(await f.turn());
+  assert.equal(f.db.read(tx => getJob(tx, f.projectId, interruptedId))?.state, 'completed');
+
+  // Scene change during an outstanding job still completes safely without mutating the newer scene
+  const outstandingId = f.db.write(tx => repairSplit(tx, r.scope, {
+    requestId: 'tighter-outstanding', revisionId: rev1, layer: 'reels', tighter: true,
+  }).id);
+  const fgMove = r.edit({ target: 'foreground', edit: { type: 'MoveElement', position: { x: 1, y: 0 } } });
+  assert.ok(await f.turn());
+  assert.equal(f.db.read(tx => getJob(tx, f.projectId, outstandingId))?.state, 'completed');
+  r.edit(fgMove.inverse!);
   const tighterRes = f.db.read(tx => readJob(tx, f.projectId, tighterId).result);
   assert.equal(tighterRes?.kind, 'repair');
   if (tighterRes?.kind !== 'repair') throw new Error('Expected repair');
@@ -253,6 +298,45 @@ void test('successful tighter fixture covers first build, split again, apply, un
   } finally {
     restoredDb.close();
   }
+});
+
+void test('five applied strips support hand correction, foreground correction keeps strip Fit grid, and invalid splits are refused', async t => {
+  const { f, r } = await ready(t);
+  const first = f.db.read(tx => savedSplits(tx, f.projectId))[0]!;
+  const saved = await readSplit(f.store, f.projectId, first);
+  const sceneSize = builtScene(f).layouts.landscape.size;
+  // Opening in splitSetup is x 141..435, y 76..255; divide into 5 vertical strips
+  const fiveMask = stripMask(sceneSize, [[141, 195], [201, 255], [261, 315], [321, 375], [381, 435]], 76, 255);
+  const fiveInput = tighterReelInput(saved.input, fiveMask)!;
+  const files = pictureFiles(saved.pictures);
+  const fiveSplit = saveSplit(first.method, first.conceptId, { ...fiveInput, reelMask: { ...fiveInput.reelMask, pixels: fiveMask.slice() } }, splitLayers(fiveInput), files);
+  const records = await layerRecords(f.store, f.projectId, fiveSplit, splitLayers(fiveInput), files,
+    name => f.db.read(tx => getArtwork(tx, f.projectId, first.layers[name]!).variant.assetId), { repairs: first.id });
+  const seedRev = builtScene(f).revisionId;
+  f.db.write(tx => {
+    const job = repairSplit(tx, r.scope, { requestId: 'seed-5-strips', revisionId: seedRev, layer: 'reels', tighter: true });
+    for (const insert of records.publish) insert(tx);
+    publishResult(tx, f.projectId, job.id, { kind: 'repair', of: first.id, layer: 'reels', repaired: fiveSplit });
+    appendChat(tx, f.projectId, job.id, { kind: 'summary', text: 'The tighter edge of the reel area is ready.' });
+    tx.run("UPDATE worker_jobs SET job = json_set(job, '$.state', 'completed', '$.progress', 1) WHERE id = ?", job.id);
+  });
+  r.edit(r.use(fiveSplit.id));
+
+  // Hand correction on the 5 applied strips succeeds while preserving 5 strips
+  const afterHand = await r.correct('reels', stroke('remove', 2, [145, 76], [190, 76]));
+  assert.equal(afterHand.of, first.id);
+  r.edit(r.use(afterHand.repaired.id));
+
+  // Applying a foreground correction afterward preserves the 5-strip mask and Fit grid eligibility
+  const fgRepair = await r.correct('foreground', stroke('remove', 6, [60, 200], [110, 200]));
+  const afterFg = r.edit(r.use(fgRepair.repaired.id));
+  assert.notEqual(afterFg.scene.grid.maskId, afterHand.repaired.input.reelMask);
+  const { readPicture } = await import('../../../libs/scenaria/splits/index.ts');
+  const maskPixels = (await readPicture(f.store, f.projectId, afterFg.scene.grid.maskId!)).pixels;
+  const shiftedGrid = { ...afterFg.scene.grid, opening: { ...afterFg.scene.grid.opening, x: afterFg.scene.grid.opening.x + 6 } };
+  const fit = checkGridFit(shiftedGrid, afterFg.scene.layouts.landscape.size, maskPixels, { centerStrips: true });
+  assert.equal(fit.kind, 'misfit');
+  assert.equal(fit.strips, true);
 });
 
 void test('RepairRefused is exported for hosted refusal checks', () => {

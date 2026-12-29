@@ -1,5 +1,6 @@
 import { parts } from '../concept-layers/assembly.ts';
 import type { Dimensions, Grid, Region } from '../contracts/index.ts';
+import { isVerticalStripMask } from '../splits/reel-area.ts';
 import { checkReels } from './reels.ts';
 
 /** The mask's box, with its emptiest side moved in until seven tenths of every side lie inside. */
@@ -34,15 +35,14 @@ export type GridFitResult = { kind: 'fits' } | { kind: 'misfit'; opening: Region
  */
 function centerOnStrips(grid: Grid, size: Dimensions, mask: Uint8Array, base: Region): Region | undefined {
   const { columns } = grid;
-  if (columns <= 1) return undefined;
+  if (!isVerticalStripMask(mask, size, columns)) return undefined;
   const open = mask.map(value => Number(value >= 128));
   const area = open.reduce((sum, value) => sum + value, 0);
-  if (!area) return undefined;
   const { labels, sizes } = parts(open, size);
   const strips = sizes
     .map((pixels, label) => ({ pixels, label }))
     .filter(({ pixels, label }) => label > 0 && pixels >= area / (3 * columns));
-  if (strips.length !== columns || strips.length !== sizes.length - 1) return undefined;
+  if (strips.length !== columns) return undefined;
 
   const rowSpan = new Map<number, Map<number, { min: number; max: number }>>();
   for (const { label } of strips) rowSpan.set(label, new Map());

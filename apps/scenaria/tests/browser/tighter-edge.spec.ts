@@ -17,7 +17,6 @@ test('successful tighter edge warns, compares, applies, undoes, and stays usable
   try {
     await builtScene(page, stack);
     const first = maskOf(stack);
-    await expect(chat(page)).toContainText('Symbols may cover the frame’s inner edge');
 
     await layer(page, 'Runtime reels').click();
     await expect(button(page, 'Try a tighter edge')).toBeVisible();
@@ -26,6 +25,8 @@ test('successful tighter edge warns, compares, applies, undoes, and stays usable
 
     // 390px phone width shows the Chat warning and the comparison view cleanly
     await page.setViewportSize({ width: 390, height: 844 });
+    if (await button(page, 'Show Chat').isVisible()) await button(page, 'Show Chat').click();
+    await expect(chat(page)).toContainText('Symbols may cover the frame’s inner edge');
     await expect(async () => {
       if (await button(page, 'Show Inspector').isVisible()) await button(page, 'Show Inspector').click({ timeout: 1000 });
       await expect(button(page, 'Compare candidate 1')).toBeVisible({ timeout: 1000 });
@@ -112,13 +113,38 @@ test('hosted API refuses tighter edge and retry/resume while preserving cancel/d
     });
     expect(post.status).toBe(400);
 
-    // Retry and resume are refused (403) on restored tighter jobs, while dismiss/cancel are preserved
+    // Retry and resume are refused (403) on restored tighter jobs, while cancel and dismiss are preserved
+    const retryRes = await fetch(`${hostedOrigin}/projects/${projectId}/jobs/${jobId}/control`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ kind: 'retry', attempt: 1, acknowledged: true }),
+    });
+    expect(retryRes.status).toBe(403);
+
     const resumeRes = await fetch(`${hostedOrigin}/projects/${projectId}/jobs/${jobId}/control`, {
       method: 'POST',
       headers: authHeaders,
       body: JSON.stringify({ kind: 'resume' }),
     });
     expect(resumeRes.status).toBe(403);
+
+    const cancelJobId = db.write(tx => {
+      const id = 'job-tighter-cancel';
+      tx.run('INSERT INTO worker_jobs (job, turn) VALUES (?, 0)',
+        JSON.stringify({
+          id, projectId, requestId: 'tighter-cancel-req',
+          payload: { kind: 'repairSplit', revisionId: 'rev-1', layer: 'reels', tighter: true },
+          state: 'queued', progress: 0, checkpoint: null, attempt: 1, claim: null,
+          pauseRequested: false, reservedUntil: 0, retries: 0, stepRetries: 0, probes: 0, readyAt: 0,
+        }));
+      return id;
+    });
+    const cancelRes = await fetch(`${hostedOrigin}/projects/${projectId}/jobs/${cancelJobId}/control`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ kind: 'cancel' }),
+    });
+    expect(cancelRes.status).toBe(200);
 
     const dismissRes = await fetch(`${hostedOrigin}/projects/${projectId}/jobs/${jobId}/control`, {
       method: 'POST',

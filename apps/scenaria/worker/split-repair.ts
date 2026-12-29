@@ -69,17 +69,27 @@ export function fillResolver(db: Database, root: string): JobLayerResolver {
 export function repairHandler(db: Database, root: string, allowed: boolean, localTighterEdge = false): Handler {
   const store = artworkStore(db, root);
 
-  async function validateAndSaveReels(job: Job, found: NonNullable<Awaited<ReturnType<typeof marked>>>, input: LayersInput, allowStrips: boolean): Promise<Decision> {
+  async function validateAndSaveReels(job: Job, found: NonNullable<Awaited<ReturnType<typeof marked>>>, input: LayersInput, allowStrips: boolean, tighter = false): Promise<Decision> {
     const { projectId } = job, { of, shown, scene, saved } = found;
     const { grid, layouts: { landscape: { size } } } = scene;
     const mask = input.reelMask.pixels;
-    if (!mask.some(value => value >= 128)) return { kind: 'blocked', message: 'The marks leave no reel area.' };
+    if (!mask.some(value => value >= 128)) {
+      return { kind: 'blocked', message: tighter ? 'The finder left no reel area. Correct the reel area by hand if needed.' : 'The marks leave no reel area.' };
+    }
     // Measured from the split itself, or one correction after another could take the reel area out of the frame.
     const split = db.read(tx => savedSplits(tx, projectId)).find(({ id }) => id === of)!;
     const first = shown.id === split.id ? saved : await savedPictures(() => readSplit(store, projectId, split));
     if (!first) return { kind: 'blocked', reason: 'invalid_artwork' };
     const fault = reelAreaFault(first.input, input, grid.columns, allowStrips);
-    if (fault) return { kind: 'blocked', message: fault };
+    if (fault) {
+      if (!tighter) return { kind: 'blocked', message: fault };
+      const message = fault.includes('separate parts')
+        ? 'The tighter edge would split the reel area into separate parts. Correct the reel area by hand if needed.'
+        : fault.includes('hole')
+          ? 'The tighter edge would leave a hole in the reel area. Correct the reel area by hand if needed.'
+          : 'The tighter edge would break through the frame. Correct the reel area by hand if needed.';
+      return { kind: 'blocked', message };
+    }
     const rest = checkReels({ grid, size, mask }), middle = checkReels({ grid, size, mask, offset: .5 });
     if (!rest.passes || !middle.passes) return { kind: 'blocked', message: 'The reel area wouldn’t cut the symbols cleanly there.' };
     return save(job, found, { input, layers: splitLayers(input) }, rest.fits ? '' : ' The grid won’t fit this reel area, so choose Fit grid after you apply it.');
@@ -110,7 +120,7 @@ export function repairHandler(db: Database, root: string, allowed: boolean, loca
     }
     const input = tighterReelInput(saved.input, opening.mask);
     if (!input) return { kind: 'blocked', message: 'The finder found no tighter edge for this reel area.' };
-    return validateAndSaveReels(job, found, input, true);
+    return validateAndSaveReels(job, found, input, true, true);
   }
 
   /** Saves the layers made again as a candidate, with the model's own picture when there is one. */

@@ -162,7 +162,7 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
   const inUse = saved.find(split => split.id === shown?.of);
   const offered = !!load && !!inUse;
   const refined = !!inUse && shown?.shown !== inUse;
-  const stripEdge = !!inUse && repairs.some(({ layer, repaired }) => layer === 'reels' && repaired.input.reelMask === maskId);
+  const stripEdge = refined && repairs.some(({ of, layer }) => of === inUse?.id && layer === 'reels');
   /** The corrected edges of one layer that this scene can use, oldest first. */
   const repairsOf = (layer: RepairLayer) => repairs.filter(repair => repair.of === inUse?.id && repair.layer === layer);
   const again = new Set(entries.flatMap(({ jobId, message }) => message.kind === 'action' && message.action.kind === 'splitAgain' ? [jobId] : []));
