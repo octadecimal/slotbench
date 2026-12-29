@@ -8,6 +8,7 @@ import {
   ElementDownloadSummary,
   SceneDownloadSummary,
 } from "./download-summary.tsx";
+import { SequencePanel } from "./sequence-panel.tsx";
 
 export { clipKindMeta, clipSubtext };
 
@@ -50,6 +51,11 @@ export function DetailsPanel() {
     activeClipId,
     playing,
     playOrToggleClip,
+    openSequence,
+    openSequenceView,
+    createNewSequence,
+    clipReturnTarget,
+    returnFromClipToSequence,
     checkCommand,
     runCommand,
     removeClipWithToast,
@@ -59,6 +65,10 @@ export function DetailsPanel() {
     downloadSectionRef,
   } = studio;
   const { sizes } = docState;
+
+  if (openSequence) {
+    return <SequencePanel sequence={openSequence} />;
+  }
 
   if (!selectedItem) {
     const noneAnimated =
@@ -187,17 +197,30 @@ export function DetailsPanel() {
     <>
       <div className="panel-head">
         <div className="panel-title">
-          <IconButton
-            type="button"
-            size="small"
-            className="panel-back"
-            label="Back"
-            onClick={() => {
-              select(null);
-            }}
-          >
-            <StudioIcon name="back" />
-          </IconButton>
+          {clipReturnTarget ? (
+            <Button
+              type="button"
+              size="small"
+              variant="secondary"
+              className="panel-back-seq"
+              onClick={returnFromClipToSequence}
+            >
+              <StudioIcon name="back" />
+              Back to {clipReturnTarget.sequenceName}
+            </Button>
+          ) : (
+            <IconButton
+              type="button"
+              size="small"
+              className="panel-back"
+              label="Back"
+              onClick={() => {
+                select(null);
+              }}
+            >
+              <StudioIcon name="back" />
+            </IconButton>
+          )}
           <h2 ref={panelHeadingRef} tabIndex={-1}>
             {selectedItem.name}
           </h2>
@@ -244,6 +267,8 @@ export function DetailsPanel() {
           thumbnailUrl={thumbnailUrl}
           panelHeadingRef={panelHeadingRef}
           playOrToggleClip={playOrToggleClip}
+          openSequenceView={openSequenceView}
+          createNewSequence={createNewSequence}
           checkCommand={checkCommand}
           runCommand={runCommand}
           removeClipWithToast={removeClipWithToast}

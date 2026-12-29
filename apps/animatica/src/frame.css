@@ -835,6 +835,33 @@ body {
   border-style: solid;
 }
 
+.here span {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px 0 5px;
+  border-radius: 4px;
+  background: #0c0c0ee6;
+  color: #fff;
+  font: 550 11px / 1 var(--font-sans);
+  white-space: nowrap;
+}
+
+.here .ic {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 /* ---- Time strip & moments bar ---- */
 .time-strip {
   grid-area: strip;
@@ -1966,5 +1993,799 @@ body {
       padding: 0;
       justify-content: center;
     }
+  }
+}
+
+/* ---- Sequences (Slice 12) ---- */
+.seq-strip {
+  container-type: inline-size;
+  container-name: seqstrip;
+}
+
+@container seqstrip (max-width: 440px) {
+  .seq-strip .sh .opt {
+    display: none;
+  }
+}
+
+.seq-strip .sh {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--color-muted);
+  min-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  min-width: 0;
+}
+
+.seq-strip .sh b {
+  color: var(--color-foreground);
+  font-weight: 550;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.seq-strip .sh > span:not(.opt),
+.seq-strip .sh button {
+  flex: none;
+}
+
+.seq-strip .sh button {
+  margin-left: auto;
+}
+
+.seq-strip .sh .opt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 1 auto;
+}
+
+.seq-strip .seqwrap {
+  position: relative;
+}
+
+.seq-strip .seq {
+  display: grid;
+  grid-template-columns: 122px minmax(0, 1fr);
+  row-gap: 3px;
+}
+
+.seq-strip .seq-scroll {
+  max-height: 186px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
+}
+
+.seq-strip .seq-row {
+  display: contents;
+}
+
+.seq-strip .seq .ln {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--color-secondary);
+  height: 24px;
+  overflow: hidden;
+  white-space: nowrap;
+  padding-right: 8px;
+  min-width: 0;
+}
+
+.seq-strip .seq .ln .ic {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.seq-strip .seq .ln .ln-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.seq-strip .seq .lane {
+  position: relative;
+  height: 24px;
+  background: var(--color-input);
+  border-radius: 4px;
+  background-image: linear-gradient(
+    90deg,
+    var(--color-line) 1px,
+    transparent 1px
+  );
+  background-size: 20% 100%;
+  min-width: 0;
+}
+
+.seq-strip .seq .nolane {
+  height: 24px;
+  line-height: 22px;
+  white-space: nowrap;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  color: var(--color-muted);
+  font-size: 12px;
+  background-image: none;
+  border: 1px dashed var(--color-line-strong);
+}
+
+.studio-frame .seq-strip .blk,
+.studio-frame .seq-strip .grip,
+.studio-frame .seq-strip .mark button,
+.studio-frame .seq-strip .ruler {
+  touch-action: none;
+}
+
+.seq-strip .blk {
+  position: absolute;
+  top: 0;
+  height: 24px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 6px;
+  background: var(--color-raised-hover);
+  color: var(--color-foreground);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 6px;
+  font: 550 12px/1 var(--font-sans);
+  overflow: hidden;
+  white-space: nowrap;
+  cursor: grab;
+  touch-action: none;
+  min-width: 24px;
+}
+
+.seq-strip .blk .ic {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: var(--tint);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.seq-strip .blk span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.seq-strip .blk[aria-pressed="true"] {
+  background: var(--tint-soft);
+  border-color: var(--color-mark);
+}
+
+.seq-strip .blk.blk-warn {
+  border-color: var(--color-warning-line);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+}
+
+.seq-strip .blk.blk-warn .ic {
+  color: var(--color-warning);
+}
+
+.seq-strip .ruler {
+  position: relative;
+  height: 22px;
+  font-size: 11px;
+  color: var(--color-locked);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+
+.seq-strip .ruler i {
+  position: absolute;
+  top: 4px;
+  font-style: normal;
+  transform: translateX(3px);
+  pointer-events: none;
+}
+
+.seq-strip .overl {
+  position: absolute;
+  left: 122px;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+}
+
+.seq-strip .play {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 1.5px solid #fff;
+  pointer-events: none;
+  z-index: 1;
+  will-change: transform;
+}
+
+.seq-strip .mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  height: auto;
+  border-radius: 0;
+  background: none;
+  border-left: 1.5px dashed var(--color-warning);
+  z-index: 2;
+}
+
+.seq-strip .mark.active {
+  z-index: 5;
+}
+
+.seq-strip .mark button {
+  pointer-events: auto;
+  position: absolute;
+  left: -1px;
+  top: 0;
+  height: 18px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 0 4px 4px 0;
+  background: var(--color-warning);
+  color: #2a1602;
+  font: 700 11px/18px var(--font-sans);
+  cursor: ew-resize;
+  touch-action: none;
+  white-space: nowrap;
+}
+
+.seq-strip .mark button .mk-flag {
+  display: none;
+}
+
+.seq-strip .mark.compact button {
+  padding: 0;
+  overflow: hidden;
+  background: transparent;
+  border-radius: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.seq-strip .mark.compact button .mk-flag {
+  display: block;
+  width: 8px;
+  height: 18px;
+  border-radius: 0 4px 4px 0;
+  background: var(--color-warning);
+  flex: none;
+}
+
+.seq-strip .mark.compact button .mk-lbl {
+  display: none;
+}
+
+.seq-strip .overl .mk-pop {
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 0 4px 4px 0;
+  background: var(--color-warning);
+  color: #2a1602;
+  font: 700 11px/18px var(--font-sans);
+  white-space: nowrap;
+  z-index: 6;
+}
+
+.seq-strip .mark.flip {
+  border-left: 0;
+  border-right: 1.5px dashed var(--color-warning);
+  transform: translateX(-100%);
+}
+
+.seq-strip .mark.flip button {
+  left: auto;
+  right: -1px;
+  border-radius: 4px 0 0 4px;
+}
+
+.seq-strip .grip {
+  position: absolute;
+  top: 0;
+  height: 24px;
+  width: 12px;
+  margin-left: -11px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: ew-resize;
+  touch-action: none;
+  z-index: 2;
+}
+
+.seq-strip .grip.grip-out-right {
+  width: 20px;
+  margin-left: 0;
+}
+
+.seq-strip .grip.grip-out-left {
+  width: 20px;
+  margin-left: -20px;
+}
+
+.seq-strip .grip.grip-out-right::before {
+  left: 4px;
+  right: auto;
+}
+
+.seq-strip .grip.grip-out-left::before {
+  right: 4px;
+  left: auto;
+}
+
+.seq-strip .grip.grip-out-right::after,
+.seq-strip .grip.grip-out-left::after {
+  inset: 0;
+}
+
+.seq-strip .grip::before {
+  content: "";
+  position: absolute;
+  right: 4px;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--color-mark);
+}
+
+.seq-strip .grip::after {
+  content: "";
+  position: absolute;
+  inset: 0 -6px;
+}
+
+.seq-strip .grip:hover::before {
+  top: 4px;
+  bottom: 4px;
+}
+
+.seq-panel {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.seq-panel .field {
+  width: 100%;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 8px;
+  background: var(--color-input);
+  color: var(--color-foreground);
+  padding: 0 10px;
+  height: 32px;
+  font-weight: 550;
+}
+
+.seq-panel select.field {
+  height: var(--control-height, 32px);
+  padding: 0 8px;
+  font-size: 13px;
+}
+
+.seq-panel .f {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr) 52px;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  font-size: 12px;
+}
+
+.seq-panel .f > label,
+.seq-panel .f > .fl {
+  color: var(--color-secondary);
+}
+
+.seq-panel .f output {
+  font-weight: 550;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.seq-panel .f input[type="range"] {
+  accent-color: var(--tint);
+  width: 100%;
+  height: 20px;
+  margin: 0;
+  min-width: 0;
+}
+
+.seq-panel .f .field.bsel {
+  grid-column: 2 / 4;
+  width: 100%;
+  min-width: 0;
+}
+
+.seq-panel .seq-rename-head {
+  flex: 1 1 0;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.seq-panel .seq-rename-head input {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font: 700 14px/18px var(--font-sans);
+}
+
+.seq-panel .seq-rename-err {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--color-danger);
+}
+
+.seq-panel .mrow {
+  position: relative;
+}
+
+.seq-panel .mrow .kv {
+  padding-right: 34px;
+}
+
+.seq-panel .mrow .more {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--color-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.seq-panel .mrow .more .ic {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.seq-panel .mrow .more:hover,
+.seq-panel .mrow .more[aria-expanded="true"] {
+  color: var(--color-foreground);
+  background: var(--color-raised);
+}
+
+.seq-panel .mrow .menu {
+  right: 0;
+  top: calc(50% + 14px);
+}
+
+.seq-panel .mren {
+  display: flex;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.seq-panel .mren > .ic {
+  width: 14px;
+  height: 14px;
+  margin-top: 6px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--color-secondary);
+}
+
+.seq-panel .mren > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.seq-panel .mren input {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 6px;
+  background: var(--color-input);
+  color: var(--color-foreground);
+  font: 550 13px/18px var(--font-sans);
+}
+
+.seq-panel .mren input:focus {
+  border-color: var(--color-secondary);
+  outline: none;
+}
+
+.seq-panel .mren input[aria-invalid="true"] {
+  border-color: var(--color-danger);
+}
+
+.seq-panel .mren small {
+  margin-top: 3px;
+  display: block;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.seq-panel .mren small:empty {
+  display: none;
+}
+
+.seq-panel .mren small.bad {
+  color: var(--color-danger);
+}
+
+.panel-back-seq {
+  flex: none;
+}
+
+.seq-add .addscr {
+  position: fixed;
+  inset: 0;
+  z-index: 39;
+}
+
+.seq-add .addl {
+  position: fixed;
+  z-index: 40;
+  width: 320px;
+  max-height: min(380px, 56vh);
+  display: flex;
+  flex-direction: column;
+  background: var(--color-card);
+  border: 1px solid var(--color-line-strong);
+  border-radius: 10px;
+  box-shadow: 0 16px 40px var(--color-shadow);
+}
+
+.seq-add .addh {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  padding: 8px 6px 8px 12px;
+  border-bottom: 1px solid var(--color-line);
+  font-size: 13px;
+}
+
+.seq-add .addh .muted {
+  grid-row: 2;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--color-muted);
+}
+
+.seq-add .addh button {
+  grid-row: 1 / 3;
+  grid-column: 2;
+}
+
+.seq-add .addb {
+  overflow: auto;
+  padding: 4px;
+}
+
+.seq-add .addg {
+  padding: 4px 0;
+}
+
+.seq-add .addg .eyebrow {
+  display: block;
+  padding: 2px 8px;
+  font: 550 11px/16px var(--font-sans);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+.seq-add .addg button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--color-secondary);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.seq-add .addg button:hover,
+.seq-add .addg button:focus-visible {
+  background: var(--color-raised);
+  color: var(--color-foreground);
+}
+
+.seq-add .addg button .ic {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.seq-add .addg button span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.seq-add .addg small {
+  font-size: 12px;
+  color: var(--color-muted);
+  flex: none;
+}
+
+.seq-add .add-empty {
+  margin: 0;
+  padding: 12px 10px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--color-muted);
+}
+
+@media (max-width: 760px) {
+  .here span {
+    font-size: 10px;
+  }
+
+  .time-strip {
+    border-bottom: 1px solid var(--color-line);
+  }
+
+  .seq-strip .sh .opt {
+    display: none;
+  }
+
+  .seq-strip .sh button,
+  .panel-sec-h button {
+    height: 36px;
+  }
+
+  .seq-strip .seq {
+    grid-template-columns: 78px minmax(0, 1fr);
+  }
+
+  .seq-strip .seq-scroll {
+    max-height: 172px;
+  }
+
+  .seq-strip .overl {
+    left: 78px;
+  }
+
+  .seq-strip .seq .ln .ic {
+    display: none;
+  }
+
+  .seq-strip .seq .ln,
+  .seq-strip .seq .lane,
+  .seq-strip .blk {
+    height: 32px;
+  }
+
+  .seq-strip .seq .nolane {
+    height: auto;
+    min-height: 24px;
+    line-height: 16px;
+    white-space: normal;
+    padding-block: 3px;
+  }
+
+  .seq-strip .grip {
+    height: 32px;
+    width: 20px;
+    margin-left: -18px;
+  }
+
+  .seq-strip .grip.grip-out-right {
+    width: 20px;
+    margin-left: 0;
+  }
+
+  .seq-strip .grip.grip-out-left {
+    width: 20px;
+    margin-left: -20px;
+  }
+
+  .seq-strip .grip::before {
+    top: 8px;
+    bottom: 8px;
+  }
+
+  .seq-strip .grip::after {
+    inset: -6px -12px -6px 0;
+  }
+
+  .seq-strip .grip.grip-out-right::after,
+  .seq-strip .grip.grip-out-left::after {
+    inset: -6px 0;
+  }
+
+  .seq-panel .f {
+    min-height: 44px;
+    font-size: 13px;
+  }
+
+  .seq-panel .f input[type="range"] {
+    height: 32px;
+  }
+
+  .seq-panel .mrow .kv {
+    min-height: 40px;
+    padding-right: 44px;
+    align-items: center;
+  }
+
+  .seq-panel .mren input {
+    height: 36px;
+    font-size: 16px;
+  }
+
+  .seq-add .addscr {
+    background: var(--color-scrim);
+    z-index: 179;
+  }
+
+  .seq-add .addl {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    max-height: 70dvh;
+    border-radius: 12px 12px 0 0;
+    z-index: 180;
+  }
+
+  .seq-add .addg button {
+    height: 44px;
   }
 }

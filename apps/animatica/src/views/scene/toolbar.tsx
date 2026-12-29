@@ -15,6 +15,7 @@ export function SceneToolbar() {
     layout,
     setLayout,
     selectedItem,
+    openSequence,
     select,
     solo,
     canSolo,
@@ -63,7 +64,7 @@ export function SceneToolbar() {
           },
         ]}
       />
-      {!solo ? (
+      {!solo && !openSequence ? (
         <Button
           type="button"
           size="small"
@@ -116,7 +117,11 @@ export function SceneToolbar() {
       <span className="spacer" />
       {selectedItem ? (
         <>
-          <span className="selection-crumb">{selectedItem.name}</span>
+          <span className="selection-crumb">
+            {openSequence
+              ? `${selectedItem.name} › ${openSequence.name}`
+              : selectedItem.name}
+          </span>
           <IconButton
             type="button"
             size="small"

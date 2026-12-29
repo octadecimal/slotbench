@@ -1,9 +1,10 @@
 # The approved mockup of Animatica's main screen
 
-This folder is the visual specification for the slices of the [Animatica studio plan](../../animatica-studio.md). The owner approved revision 4 of the study `animatica-main-screen` on Dec 26, 2026: *"All are approved."*
+This folder is the visual specification for the slices of the [Animatica studio plan](../../animatica-studio.md). The owner approved revision 4 of the study `animatica-main-screen` on Dec 26, 2026: _"All are approved."_
 
 - **`1.html`, `3.html` to `6.html` and `8.html` to `13.html` are the same page**, one copy for each slice that follows it. A slice's own pull request deletes its copy.
 - **`5-additions.html`** (`5c92e51317f060879fe4d18237ae4cc83d12bbc87a5d1c5a82785aaf31b6e0fb`) holds the seven approved Slice 5 additions (`?s=bar`, `?s=nolay`, `?s=menu`, `?s=rename`, `?s=taken`, `?s=used`, `?s=over`) that `5.html` does not show.
+- **`12-additions.html`** (`8d99ef218b72441810d1e1d4ef2d23bf97d308248b52a427aca56d1771a669d0`) holds the eleven approved Slice 12 additions (`?s=resize`, `?s=whole`, `?s=add`, `?s=marker`, `?s=mrename`, `?s=mtaken`, `?s=empty`, `?s=end`, `?s=new`, `?s=place`, `?s=game`) that `12.html` does not show.
 - **`14.html` to `17.html` and `19.html` do not exist yet.** They will hold revision 5, which Slice 1 of the plan makes and the owner approves. Slices 14 to 17 and 19 cannot start without them. Do not build those slices from revision 4. `18a.html` does not exist yet either. It will hold new screens, which Slice 17a makes and the owner approves.
 - **Follow only the files in this folder.** Revisions 1 to 3, the working folder `main-screen` and the trial's demo are kept as history. They are not specifications.
 - **Open a state by its link**, such as `1.html#E-parts`. The table in the plan names the links for each slice. Everything above the dashed line belongs to the mockup and not to the product.
@@ -28,17 +29,17 @@ $hash = [Security.Cryptography.SHA256]::Create().ComputeHash($bytes)
 "$($lines.Count) $([BitConverter]::ToString($hash).Replace('-', '').ToLower())"
 ```
 
-| Root | Filter | Files | Checksum on both machines, Dec 26, 2026 |
-| --- | --- | ---: | --- |
-| `C:\code\animatica-mockups\main-screen-r4-approved\shots` | `r4-*.png` | 61 | `6a389b3cd8705468b4afb8ed070381d8ac337d8943d1fac8194f5a1208b23ced` |
-| `C:\code\animatica-mockups\main-screen-r4-approved` | `*` | 245 | `d25f5d3f117834b2d2970d29081652f3bd851e652c52a9477255c3821ef46ab2` |
-| `C:\code\animatica-mockups`, with the earlier revisions and the mockup's source | `*` | 1,160 | `37b3daea3720fc8995af5bccf0ba6bf9f9f3d5ed63af867619298883630f24b6` |
+| Root                                                                            | Filter     | Files | Checksum on both machines, Dec 26, 2026                            |
+| ------------------------------------------------------------------------------- | ---------- | ----: | ------------------------------------------------------------------ |
+| `C:\code\animatica-mockups\main-screen-r4-approved\shots`                       | `r4-*.png` |    61 | `6a389b3cd8705468b4afb8ed070381d8ac337d8943d1fac8194f5a1208b23ced` |
+| `C:\code\animatica-mockups\main-screen-r4-approved`                             | `*`        |   245 | `d25f5d3f117834b2d2970d29081652f3bd851e652c52a9477255c3821ef46ab2` |
+| `C:\code\animatica-mockups`, with the earlier revisions and the mockup's source | `*`        | 1,160 | `37b3daea3720fc8995af5bccf0ba6bf9f9f3d5ed63af867619298883630f24b6` |
 
 ---
 
 ## Notes that came with revision 4
 
-Study `animatica-main-screen`. The owner approved the side panel in revision 1 (*"1, on the side"*) and the colours in revision 3 (*"rose calm"*). The question now: **are the new checks clear?**
+Study `animatica-main-screen`. The owner approved the side panel in revision 1 (_"1, on the side"_) and the colours in revision 3 (_"rose calm"_). The question now: **are the new checks clear?**
 
 Open `index.html`. It is one file with no network requests. The bar above the dashed line changes the state.
 
@@ -49,9 +50,11 @@ Earlier revisions are kept in `main-screen-r1-approved-layout`, `main-screen-r2-
 ### What was added, and why
 
 ### One theme
+
 Rose calm only. The switch, Rose on wine and Sage are gone.
 
 ### A place the game picks (F Sparkle, H Win)
+
 Only the game knows where a win landed, so a clip can now say "Where the game picks".
 
 - A violet box says "Mechanaria picks the place", and the outline in the scene says "Example. The game picks the real place". Violet already means Mechanaria.
@@ -59,6 +62,7 @@ Only the game knows where a win landed, so a clip can now say "Where the game pi
 - **sparkle** is a new live effect on the scene that uses it. In H Win it plays on the three winning places, and the list says the game picked them.
 
 ### Correcting parts (E Check parts, Corrected)
+
 Trials showed that automatic cuts are often wrong. The proposal now shows a typical fault: the arm carries a strip of dungarees.
 
 - **Check the parts** shows five tinted, named parts. Choose a part, then brush over what belongs to it. Brush size, Undo, Clear, the mark count and Apply follow Scenaria's cutout brush.
@@ -66,6 +70,7 @@ Trials showed that automatic cuts are often wrong. The proposal now shows a typi
 - After Apply, **Before and after** play side by side, and either can be played large.
 
 ### Approving a redrawn pose (E Redrawn pose)
+
 A redraw belongs to the scene, so approving it changes what Scenaria and the game show.
 
 - The title asks "Replace Bruno's picture?" and the button says "Replace Bruno's picture". An orange box, Scenaria's colour, says it changes everywhere and that the old picture is kept.
@@ -74,6 +79,7 @@ A redraw belongs to the scene, so approving it changes what Scenaria and the gam
 - Its parts now count as artwork in the download, not animation.
 
 ### Artwork changed (I)
+
 - **Hanging hive** changed a little and refitted by itself. It gets a quiet line and the word "refitted" in the list.
 - **Bruno** changed a lot and "needs a look". Previous and new play the same clip in step, for each of his clips. Accept, or Keep previous. Both can be reversed.
 
@@ -104,52 +110,52 @@ The same dot and dash mark the pictures in the scene.
 
 ### Tokens
 
-| Token | Rose calm |
-| --- | --- |
-| canvas | `#0f0f0e` |
-| chrome | `#151514` |
-| card | `#1c1c1a` |
-| input | `#11110f` |
-| raised | `#262624` |
-| raised-hover | `#31312e` |
-| row-hover | `#1f1f1d` |
-| line | `#2c2c29` |
-| line-strong | `#4a4a45` |
-| foreground | `#f4f4f1` |
-| secondary | `#cccbc5` |
-| muted | `#adaca5` |
-| locked | `#8a8982` |
-| action | `#de6d9d` |
-| action-ink | `#2a0a1a` |
-| action-hover | `#ee86b0` |
-| action-soft | `#3b2030` |
-| warning | `#ffc384` |
-| warning-soft | `#382925` |
-| warning-line | `#5a4030` |
-| danger | `#ff8f9c` |
-| danger-soft | `#42201f` |
-| scrim | `rgba(7,7,6,.66)` |
-| shadow | `rgba(3,3,2,.6)` |
-| skeleton-sheen | `#363632` |
-| tile-top | `#272725` |
-| tile-bottom | `#1b1b19` |
-| mark (own) | `#ff6f9f` |
+| Token          | Rose calm         |
+| -------------- | ----------------- |
+| canvas         | `#0f0f0e`         |
+| chrome         | `#151514`         |
+| card           | `#1c1c1a`         |
+| input          | `#11110f`         |
+| raised         | `#262624`         |
+| raised-hover   | `#31312e`         |
+| row-hover      | `#1f1f1d`         |
+| line           | `#2c2c29`         |
+| line-strong    | `#4a4a45`         |
+| foreground     | `#f4f4f1`         |
+| secondary      | `#cccbc5`         |
+| muted          | `#adaca5`         |
+| locked         | `#8a8982`         |
+| action         | `#de6d9d`         |
+| action-ink     | `#2a0a1a`         |
+| action-hover   | `#ee86b0`         |
+| action-soft    | `#3b2030`         |
+| warning        | `#ffc384`         |
+| warning-soft   | `#382925`         |
+| warning-line   | `#5a4030`         |
+| danger         | `#ff8f9c`         |
+| danger-soft    | `#42201f`         |
+| scrim          | `rgba(7,7,6,.66)` |
+| shadow         | `rgba(3,3,2,.6)`  |
+| skeleton-sheen | `#363632`         |
+| tile-top       | `#272725`         |
+| tile-bottom    | `#1b1b19`         |
+| mark (own)     | `#ff6f9f`         |
 
 The same as revision 3. The `mark` colour is not part of the shared theme. Neither is the rule that sliders, icons, fills and highlights stay grey. The five part tints appear only in Check the parts.
 
 ### States
 
-| State | What to try |
-| --- | --- |
-| A Scene | Filled dots move, dashes are still. Select the download meter for the breakdown |
-| B Element | Clips, suggestions and what each adds |
-| C Make | Prompt, Waiting, Results. Version 3 fails and can be tried again |
-| D Adjust | Send the prepared message, then undo it |
-| E Solo, cut | Proposal, Check parts, Corrected, Redrawn pose, Approved, Bones. In Check parts, brush the blue strip under his arm as Body, or press "Try a sample mark" |
-| F Effect | Coin shower, from the hive. Sparkle, where the game picks |
-| G Sequence | Big win. Drag blocks and markers, or use the arrow keys |
-| H Moments | Win, Big win and Spin |
-| I Artwork changed | What changed, Old beside new, Accepted |
+| State             | What to try                                                                                                                                               |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A Scene           | Filled dots move, dashes are still. Select the download meter for the breakdown                                                                           |
+| B Element         | Clips, suggestions and what each adds                                                                                                                     |
+| C Make            | Prompt, Waiting, Results. Version 3 fails and can be tried again                                                                                          |
+| D Adjust          | Send the prepared message, then undo it                                                                                                                   |
+| E Solo, cut       | Proposal, Check parts, Corrected, Redrawn pose, Approved, Bones. In Check parts, brush the blue strip under his arm as Body, or press "Try a sample mark" |
+| F Effect          | Coin shower, from the hive. Sparkle, where the game picks                                                                                                 |
+| G Sequence        | Big win. Drag blocks and markers, or use the arrow keys                                                                                                   |
+| H Moments         | Win, Big win and Spin                                                                                                                                     |
+| I Artwork changed | What changed, Old beside new, Accepted                                                                                                                    |
 
 ### Questions still open from earlier revisions
 
