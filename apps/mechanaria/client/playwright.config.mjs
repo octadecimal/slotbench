@@ -12,14 +12,16 @@ const withServer = [
   "**/round-symbols.test.ts",
   "**/symbol-motion.test.ts",
 ];
-// Each of these starts a page and a server of its own, on free ports.
-const withOwnPage = "**/folder-play.test.ts";
+// Each of these starts a page and a server of its own, on per-worker ports.
+const folderTests = ["**/folder-play.test.ts"];
+const winTests = ["**/win-sizes.test.ts"];
 const url = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
+  ...(process.env.CI ? { reporter: "list" } : {}),
   // CI has no graphics card, so the processor draws every picture. With several tests
   // side by side, one picture and its comparison can take longer than the usual 5 seconds.
   expect: { timeout: 20_000 },
@@ -34,9 +36,13 @@ export default defineConfig({
     viewport: { width: 1600, height: 900 },
   },
   projects: [
-    { name: "pages", testIgnore: [...withServer, withOwnPage] },
+    {
+      name: "pages",
+      testIgnore: [...withServer, ...folderTests, ...winTests],
+    },
     { name: "server", testMatch: withServer, workers: 1 },
-    { name: "folder", testMatch: withOwnPage, workers: 2 },
+    { name: "folder", testMatch: folderTests, workers: 2 },
+    { name: "wins", testMatch: winTests, workers: 1, timeout: 180_000 },
   ],
   webServer: {
     command: "vite",

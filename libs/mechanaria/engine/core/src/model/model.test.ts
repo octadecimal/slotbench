@@ -162,4 +162,13 @@ describe("subscribers", () => {
     expect(seen).toEqual([["waiting"]]);
     expect(() => model.write("shown.win", "1")).not.toThrow();
   });
+
+  it("tells subscribers in subscription order when writeMany changes several fields", () => {
+    const model = createModel(fields);
+    const order: string[] = [];
+    model.reader.subscribe(["shown.win"], () => order.push("first"));
+    model.reader.subscribe(["settled.win"], () => order.push("second"));
+    model.writeMany({ "settled.win": "5", "shown.win": "5" });
+    expect(order).toEqual(["first", "second"]);
+  });
 });

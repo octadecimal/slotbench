@@ -58,6 +58,7 @@ export interface StageClipDeps {
   readonly find: (target: ReferenceTarget) => unknown;
   readonly announce: (event: string, data?: Data) => void;
   readonly report?: ((failure: Error) => void) | undefined;
+  readonly reducedMotion?: () => boolean;
   /** Called when a grid cell's lifted state changes (true while any symbol clip plays there). */
   readonly setSymbolLifted?:
     | ((
@@ -88,6 +89,7 @@ export interface StageClipConfig {
     { readonly columns: number; readonly rows: number }
   >;
   readonly motion?: StageMotionHooks;
+  readonly reducedMotion?: () => boolean;
 }
 
 export interface StageClipRunner {
@@ -283,6 +285,12 @@ export function createStageClips(
     }
   };
 
+  const readReducedMotion = () =>
+    deps.reducedMotion?.() ?? config.reducedMotion?.() ?? false;
+  // Reads the stage's round-latched reducedMotion (live when idle) and keeps that strength until the clip ends.
+  const strengthForStart = (strength?: number): number | undefined =>
+    readReducedMotion() ? 0 : strength;
+
   const startIdleForScene = (scene: string) => {
     if (!isOnStage(scene)) return;
     const sceneClips = config.clips.get(scene);
@@ -319,11 +327,13 @@ export function createStageClips(
         clip: clip.name,
         end: clip.repeating ? Infinity : now + clip.length,
       });
+      const idleStrength = strengthForStart();
       config.motion?.play(scene, play, {
         clip: clip.name,
         subject: clip.subject,
         start: now,
         idle: true,
+        ...(idleStrength !== undefined && { strength: idleStrength }),
       });
       startedAny = true;
     }
@@ -489,13 +499,14 @@ export function createStageClips(
     if (clip.subject.kind === "symbol" && position) {
       syncLifted(scene, position);
     }
+    const playStrength = strengthForStart(strength);
     config.motion?.play(scene, play, {
       clip: clip.name,
       subject: clip.subject,
       start,
       ...(position && { position }),
       ...(blend !== undefined && { blend }),
-      ...(strength !== undefined && { strength }),
+      ...(playStrength !== undefined && { strength: playStrength }),
     });
     syncTicker();
     announce("clipStarted", payload);

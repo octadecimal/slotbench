@@ -44,7 +44,7 @@ export function buildScene(
   textures: ReadonlyMap<string, Texture>,
   changed: () => void,
   reelMask?: Texture,
-  upright = false,
+  isPortrait = false,
   sceneId = scene.id,
   symbolHost: () => SymbolClipHost | undefined = () => undefined,
 ) {
@@ -62,6 +62,12 @@ export function buildScene(
   };
   function measure(layout: SceneLayout) {
     const boxes = restBoxes(layout);
+    const full = {
+      x: 0,
+      y: 0,
+      width: layout.size.width,
+      height: layout.size.height,
+    };
     const places = new Map(
       [...boxes].map(([id, box]) => {
         const node = layout.nodes.get(id);
@@ -70,6 +76,7 @@ export function buildScene(
           id,
           {
             ...box,
+            scene: boxThrough(relative(node.world, identity), full),
             node,
             mask:
               layout.reelClip &&
@@ -161,7 +168,7 @@ export function buildScene(
 
   function build(
     element: SceneElement,
-    uprightElement: SceneElement | undefined,
+    portraitElement: SceneElement | undefined,
     parent: string | undefined,
   ): Container {
     const { id, kind, children } = element;
@@ -172,7 +179,7 @@ export function buildScene(
         : first.grid;
     const container = new Container();
     for (const child of children
-      .map((child, i) => build(child, uprightElement?.children[i], id))
+      .map((child, i) => build(child, portraitElement?.children[i], id))
       .toReversed()) {
       container.addChild(child);
     }
@@ -234,6 +241,17 @@ export function buildScene(
       if (liftLayer) container.addChild(liftLayer);
     }
 
+    const findPart = (name: string) => {
+      let level: readonly SceneElement[] = children;
+      while (level.length > 0) {
+        const matches = level.filter((child) => child.name === name);
+        if (matches.length === 1) return elements.get(matches[0]!.id);
+        if (matches.length > 1) return undefined;
+        level = level.flatMap((child) => child.children);
+      }
+      return undefined;
+    };
+
     const part = new DrawnElement(
       sceneId,
       id,
@@ -245,11 +263,18 @@ export function buildScene(
       kind !== "overlay",
       symbolLooks,
       symbolHost,
+      findPart,
     );
     elements.set(id, part);
 
     const prepare = (measured: typeof landscape, current: SceneElement) => {
-      const { own, grid, node, mask: matrix } = measured.place(id);
+      const {
+        own,
+        scene: sceneBox,
+        grid,
+        node,
+        mask: matrix,
+      } = measured.place(id);
       const above =
         parent === undefined ? undefined : measured.place(parent).node;
       const local = relative(above?.world ?? identity, node.world);
@@ -266,18 +291,20 @@ export function buildScene(
             : current.placement.opacity,
         visible: current.placement.visible,
       };
+      const reelRest = { x: 0, y: 0, opacity: 1, visible: true };
       return () => {
         container.scale.set(scaleX, scaleY);
         container.rotation = rotation;
         if (mask instanceof Sprite && matrix) mask.setFromMatrix(matrix);
         // The reels and their mask keep their own landscape coordinates.
         part.grid = kind === "reels" ? reelGrid : grid;
-        part.setRest(kind === "reels" ? first.own : own, rest);
+        part.setRest(kind === "reels" ? first.own : own, rest, sceneBox);
+        for (const reel of reels) reel.setRest(reel.rest, reelRest, sceneBox);
       };
     };
     updates.landscape.push(prepare(landscape, element));
-    if (portrait && uprightElement)
-      updates.portrait.push(prepare(portrait, uprightElement));
+    if (portrait && portraitElement)
+      updates.portrait.push(prepare(portrait, portraitElement));
     return container;
   }
 
@@ -325,7 +352,7 @@ export function buildScene(
     for (const [id, front] of fronts) syncFront(id, front);
     return true;
   };
-  turn(upright);
+  turn(isPortrait);
   return {
     container,
     elements,

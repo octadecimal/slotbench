@@ -2,14 +2,48 @@
   "name": "mechanaria-counter-frontend",
   "version": "0.1.0",
   "title": "Counter",
-  "about": "Counts an amount up. An amount of zero shows nothing.",
+  "about": "Counts an amount up. An amount of zero shows nothing. Reads settled.win, settled.winMultiple, session.currency, and session.language.",
   "settings": {
     "countUpTime": {
       "type": "number",
       "title": "Count-up time",
-      "default": 1200,
+      "default": 700,
       "unit": "ms",
       "min": 0
+    },
+    "mediumTime": {
+      "type": "number",
+      "title": "Medium win count-up time",
+      "default": 1600,
+      "unit": "ms",
+      "min": 0
+    },
+    "bigTime": {
+      "type": "number",
+      "title": "Big win count-up time",
+      "default": 2100,
+      "unit": "ms",
+      "min": 0
+    },
+    "mediumLimit": {
+      "type": "number",
+      "title": "Medium win limit",
+      "default": 3,
+      "min": 0
+    },
+    "bigLimit": {
+      "type": "number",
+      "title": "Big win limit",
+      "default": 8,
+      "min": 0
+    },
+    "strength": {
+      "type": "number",
+      "title": "Movement strength",
+      "about": "Scales amount growth and beat. At 0, the amount stays at rest size without beating, while the dark sheet and figure fade stay.",
+      "default": 1,
+      "min": 0,
+      "max": 1
     },
     "amount": {
       "type": "field",

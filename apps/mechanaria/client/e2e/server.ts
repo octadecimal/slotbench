@@ -1,10 +1,71 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer as createSocket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test as base } from "@playwright/test";
+
+const WORKER_PORT_BASE = 20_000;
+const WORKER_PORT_STRIDE = 500;
+const nextPortOffsetByWorker = new Map<number, number>();
+
+function currentWorkerIndex(): number {
+  try {
+    return base.info().parallelIndex;
+  } catch {
+    const raw = process.env.TEST_PARALLEL_INDEX;
+    const parsed = raw === undefined ? 0 : Number.parseInt(raw, 10);
+    return Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
+  }
+}
+
+function tryListen(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = createSocket();
+    socket.unref();
+    socket.once("error", () => resolve(false));
+    socket.listen(port, "127.0.0.1", () => {
+      socket.close(() => resolve(true));
+    });
+  });
+}
+
+/**
+ * Picks a free localhost port from a range owned exclusively by this worker,
+ * below the ephemeral port range on Linux (32768+) and Windows (49152+), so
+ * neither another Playwright worker nor Vite's `port: 0` can collide with it.
+ */
+export async function freePort(
+  workerIndex = currentWorkerIndex(),
+  options: {
+    readonly base?: number;
+    readonly stride?: number;
+    readonly startOffset?: number;
+  } = {},
+): Promise<string> {
+  const portBase = options.base ?? WORKER_PORT_BASE;
+  const stride = options.stride ?? WORKER_PORT_STRIDE;
+  const rangeStart = portBase + workerIndex * stride;
+  const startOffset =
+    options.startOffset ??
+    nextPortOffsetByWorker.get(workerIndex) ??
+    Math.floor(Math.random() * stride);
+  for (let attempt = 0; attempt < stride; attempt++) {
+    const offset = (startOffset + attempt) % stride;
+    const port = rangeStart + offset;
+    if (await tryListen(port)) {
+      if (options.startOffset === undefined) {
+        nextPortOffsetByWorker.set(workerIndex, (offset + 1) % stride);
+      }
+      return String(port);
+    }
+  }
+  throw new Error(
+    `No free port in worker ${workerIndex} range ${rangeStart}..${rangeStart + stride - 1}.`,
+  );
+}
 
 const program = fileURLToPath(
   new URL("../../server/src/played.test-support.ts", import.meta.url),

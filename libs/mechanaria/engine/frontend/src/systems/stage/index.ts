@@ -190,7 +190,7 @@ async function openStage(
     canvas.removeEventListener("webglcontextrestored", onContextRestored),
   );
 
-  const upright =
+  const portrait =
     canvas.clientWidth > 0 && canvas.clientHeight > canvas.clientWidth;
   let symbolHost: SymbolClipHost | undefined;
   const host = () => symbolHost;
@@ -207,7 +207,7 @@ async function openStage(
             textures,
             changed,
             maskId === undefined ? undefined : reelMasks.get(maskId),
-            upright,
+            portrait,
             id,
             host,
           ),
@@ -315,13 +315,22 @@ async function openStage(
   taken.push(() => resizes.disconnect());
   resizes.observe(canvas);
 
+  const media =
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-reduced-motion: reduce)")
+      : undefined;
+  const reducedMotion = () => media?.matches ?? false;
+
   const stage = runStage({
     element,
     clock,
     scenes: Object.keys(scenes),
     onStage,
+    reducedMotion,
     ...(initialLooks && { initialLooks }),
-    ...(stageMotion && { createClips: stageMotion.createClips(idle) }),
+    ...(stageMotion && {
+      createClips: stageMotion.createClips(idle),
+    }),
     bindSymbolClips(nextHost) {
       symbolHost = nextHost;
     },

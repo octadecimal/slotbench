@@ -5,6 +5,7 @@ import {
   type Problem,
 } from "mechanaria-engine-core/contract";
 import { z } from "zod";
+import { winRules } from "./wins.ts";
 
 export const symbolIds = [
   "low-1",
@@ -88,9 +89,16 @@ const layoutSchema = z.strictObject({
   winPose: winPoseSchema.optional(),
 });
 
+const winsSchema = z.strictObject({
+  strength: z.number().min(0).max(1).optional(),
+  mediumLimit: z.number().positive().optional(),
+  bigLimit: z.number().positive().optional(),
+});
+
 export const picturesSchema = z.strictObject({
   version: z.literal(1),
   title: z.string().regex(/\S/, "Title must contain a non-space character."),
+  wins: winsSchema.optional(),
   symbols: z.strictObject({
     "low-1": symbolSchema,
     "low-2": symbolSchema,
@@ -133,6 +141,17 @@ function picturesRules(doc: PicturesList): Problem[] {
   const fail = (at: string, message: string) => {
     problems.push({ rule: "schema", at, message });
   };
+
+  if (doc.wins) {
+    const medium = doc.wins.mediumLimit ?? winRules.limits.medium;
+    const big = doc.wins.bigLimit ?? winRules.limits.big;
+    if (medium >= big) {
+      fail(
+        "wins/bigLimit",
+        `bigLimit (${big}) must be greater than mediumLimit (${medium}).`,
+      );
+    }
+  }
 
   const seenSymbols = new Map<string, string>();
   for (const id of symbolIds) {

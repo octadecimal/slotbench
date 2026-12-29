@@ -18,6 +18,12 @@
       "finishes": "cleared"
     }
   },
+  "fields": {
+    "target": {
+      "type": "money",
+      "start": "0"
+    }
+  },
   "exposes": {
     "settings": {
       "timeForEachWin": {
@@ -26,6 +32,7 @@
       }
     },
     "children": {
+      "highlight": "highlight",
       "counter": "counter"
     }
   },
@@ -79,16 +86,40 @@
     "countUp": {
       "title": "Count the award up",
       "on": {
-        "round": "award-applied"
+        "round": "award-applied",
+        "claims": ["award-applied"]
       },
       "do": [
+        {
+          "block": "set",
+          "field": "target",
+          "to": {
+            "from": "event.runningTotal"
+          }
+        },
+        {
+          "block": "for-each",
+          "item": "award",
+          "in": {
+            "from": "claimed"
+          },
+          "do": [
+            {
+              "block": "set",
+              "field": "target",
+              "to": {
+                "from": "award.runningTotal"
+              }
+            }
+          ]
+        },
         {
           "block": "call",
           "target": "counter",
           "trigger": "countTo",
           "with": {
             "amount": {
-              "from": "event.runningTotal"
+              "from": "target"
             }
           }
         }
@@ -132,7 +163,13 @@
         {
           "block": "call",
           "target": "highlight",
-          "trigger": "clear"
+          "trigger": "clear",
+          "wait": false,
+          "with": {
+            "soft": {
+              "value": true
+            }
+          }
         }
       ]
     },

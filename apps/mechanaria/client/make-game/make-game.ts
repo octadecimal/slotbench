@@ -55,6 +55,7 @@ import {
   type Obstacle,
 } from "./controls.ts";
 import { featurePlate, featureSeconds, featureSound } from "./feature.ts";
+import { winRules } from "./wins.ts";
 
 const games = join(import.meta.dirname, "../../../../libs/mechanaria/games");
 const sample = join(games, "sample-six");
@@ -410,8 +411,8 @@ async function writeGame(
       return v;
     };
     const main = await picture("landscape", widths[0]);
-    const upright = await picture("portrait", widths[1]);
-    portrait.pictures[element] = upright.id;
+    const portraitPic = await picture("portrait", widths[1]);
+    portrait.pictures[element] = portraitPic.id;
     const art = element + "-art";
     add(
       { kind: "artwork", id: art, name: "artwork" },
@@ -534,11 +535,11 @@ async function writeGame(
     const defaultBox = l ?? p;
     if (!defaultBox) throw new Error("Missing picture for " + id);
     const main = await picture(defaultBox.picture, id + "-1", id);
-    const upright =
+    const portraitPic =
       p && p.picture !== defaultBox.picture
         ? await picture(p.picture, id + "-2", id)
         : main;
-    if (main !== upright) portrait.pictures[id] = upright.id;
+    if (main !== portraitPic) portrait.pictures[id] = portraitPic.id;
     const wideSecond =
       l?.secondPicture && (await picture(l.secondPicture, id + "-second", id));
     const tallSecond =
@@ -549,9 +550,13 @@ async function writeGame(
     if (tallSecond || (wideSecond && p)) {
       (look.portraitPictures ??= {})[id] = tallSecond
         ? tallSecond.id
-        : upright.id;
+        : portraitPic.id;
     }
-    return { main, upright, binding: { assetId: id, variantId: main.id } };
+    return {
+      main,
+      portrait: portraitPic,
+      binding: { assetId: id, variantId: main.id },
+    };
   }
   const place = (
     name: LayoutName,
@@ -575,11 +580,11 @@ async function writeGame(
     l: PictureBox | undefined,
     p: PictureBox | undefined,
   ) {
-    const { binding, main, upright } = await bind(id, l, p);
+    const { binding, main, portrait: portraitPic } = await bind(id, l, p);
     add(
       { id, name: id, kind, ...binding },
       place("landscape", l, main),
-      place("portrait", p, upright),
+      place("portrait", p, portraitPic),
     );
     return id;
   }
@@ -589,7 +594,7 @@ async function writeGame(
     p: (PictureBox & { shadow?: PictureBox | undefined }) | undefined,
     visible = true,
   ) {
-    const { binding, main, upright } = await bind(id, l, p);
+    const { binding, main, portrait: portraitPic } = await bind(id, l, p);
     const art = "art-" + id;
     const children = [art];
     add(
@@ -625,14 +630,14 @@ async function writeGame(
           ...s.binding,
         },
         shadowPlacement(l, main, s.main),
-        shadowPlacement(p, upright, s.upright),
+        shadowPlacement(p, portraitPic, s.portrait),
       );
       children.push(sid);
     }
     add(
       { kind: "prop", id, name: id, ...binding, children },
       place("landscape", l, main, visible),
-      place("portrait", p, upright, visible),
+      place("portrait", p, portraitPic, visible),
     );
     return id;
   }
@@ -817,7 +822,7 @@ async function writeGame(
     );
   if (list.landscape.secondBackground && list.portrait.secondBackground) {
     const main = variants.find(({ id }) => id === "game-background-1")!;
-    const upright =
+    const portraitBg =
       variants.find(({ id }) => id === portrait.pictures["game-background"]) ??
       main;
     const l = await picture(
@@ -831,7 +836,7 @@ async function writeGame(
       "game-background",
     );
     l.crop = { ...main.crop, output: l.crop.output };
-    p.crop = { ...upright.crop, output: p.crop.output };
+    p.crop = { ...portraitBg.crop, output: p.crop.output };
     (look.pictures ??= {})["game-background"] = l.id;
     (look.portraitPictures ??= {})["game-background"] = p.id;
   } else if (!look.pictures && !look.portraitPictures) {
@@ -969,15 +974,29 @@ async function writeGame(
     with: { scene: { value: sceneId }, ...(look && { look: { value: look } }) },
   });
   const secondLook = scene.looks?.[0]?.id;
+  const fade = (element: string, to: number, ms?: number, wait = true) => ({
+    block: "call",
+    target: "stage",
+    trigger: "fade",
+    ...(wait ? {} : { wait: false }),
+    with: {
+      element: { value: { scene: sceneId, element } },
+      to: { value: to },
+      ...(ms === undefined ? {} : { ms: { value: ms } }),
+    },
+  });
   const orchestrations = pose
     ? {
         poseOnWin: {
           title: "Show the winning pose",
           on: { round: "award-applied" },
-          phase: "before",
+          phase: "main",
           do: [
-            call("hide", "piece-" + pose.insteadOf),
+            fade("win-pose", 0),
             call("show", "win-pose"),
+            fade("win-pose", 1, 150),
+            fade("piece-" + pose.insteadOf, 0, 150),
+            call("hide", "piece-" + pose.insteadOf),
           ],
         },
         restorePose: {
@@ -985,12 +1004,27 @@ async function writeGame(
           on: { round: "round-completed" },
           phase: "after",
           do: [
+            call("show", "piece-" + pose.insteadOf),
+            fade("piece-" + pose.insteadOf, 1, 100, false),
+            fade("win-pose", 0, 300, false),
+          ],
+        },
+        resetPoseOnSpin: {
+          title: "End any winning pose before a new spin",
+          on: { round: "spin-started" },
+          phase: "before",
+          do: [
+            fade("win-pose", 0),
             call("hide", "win-pose"),
+            fade("piece-" + pose.insteadOf, 1),
             call("show", "piece-" + pose.insteadOf),
           ],
         },
       }
     : {};
+  const mediumLimit = list.wins?.mediumLimit ?? winRules.limits.medium;
+  const bigLimit = list.wins?.bigLimit ?? winRules.limits.big;
+  const strength = list.wins?.strength ?? winRules.strength;
   const hud = pocketGame.frontend.children.hud;
   const hudReferences = { ...hud.references };
   const labels = Object.fromEntries(
@@ -1043,6 +1077,22 @@ async function writeGame(
       fields: { "specialWin.pending": { type: "boolean", start: false } },
       children: {
         ...pocketGame.frontend.children,
+        winPresentation: {
+          ...pocketGame.frontend.children.winPresentation,
+          settings: {
+            timeForEachWin: winRules.boxTime,
+            "highlight.maxTime": winRules.maxBoxesTime,
+            "highlight.mediumLimit": mediumLimit,
+            "highlight.bigLimit": bigLimit,
+            "highlight.strength": strength,
+            "counter.countUpTime": winRules.lengths.small - winRules.boxTime,
+            "counter.mediumTime": winRules.lengths.medium - winRules.boxTime,
+            "counter.bigTime": winRules.lengths.big - winRules.boxTime,
+            "counter.mediumLimit": mediumLimit,
+            "counter.bigLimit": bigLimit,
+            "counter.strength": strength,
+          },
+        },
         hud: { ...hud, references: hudReferences },
         ...labels,
         feature: {
