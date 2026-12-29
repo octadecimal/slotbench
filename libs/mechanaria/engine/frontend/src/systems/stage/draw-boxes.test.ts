@@ -616,4 +616,73 @@ describe("BoxLayer", () => {
     // All normal sprites must draw before any additive running-light mesh.
     expect(order).toEqual(["sprite", "sprite", "mesh", "mesh"]);
   });
+
+  it("crops scaled glow stamps to an axis-aligned opening via sub-frame sprite without a stencil mask (A3)", () => {
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          save: vi.fn(),
+          restore: vi.fn(),
+          scale: vi.fn(),
+          translate: vi.fn(),
+          beginPath: vi.fn(),
+          roundRect: vi.fn(),
+          moveTo: vi.fn(),
+          lineTo: vi.fn(),
+          closePath: vi.fn(),
+          fill: vi.fn(),
+          stroke: vi.fn(),
+          getImageData: (_x: number, _y: number, w: number, h: number) => ({
+            data: new Uint8ClampedArray(w * h * 4),
+          }),
+          fillStyle: "",
+          strokeStyle: "",
+          lineWidth: 1,
+          globalAlpha: 1,
+          globalCompositeOperation: "source-over",
+          shadowColor: "",
+          shadowBlur: 0,
+          shadowOffsetX: 0,
+          shadowOffsetY: 0,
+        }),
+      }),
+    });
+
+    const layer = new BoxLayer(() => {});
+    const opening = { x: 20, y: 10, width: 200, height: 150 };
+    // Stamp centered near top edge of opening with scaleX=scaleY=1.2 overflows top by 30px before clipping.
+    layer.draw([
+      {
+        shape: "stamp",
+        key: "glow:100x100:#ffd34d:0.42",
+        bounds: { x: -50, y: -50, width: 100, height: 100 },
+        x: 60,
+        y: 40,
+        scaleX: 1.2,
+        scaleY: 1.2,
+        opacity: 0.8,
+        clip: opening,
+        shapes: [],
+      },
+    ]);
+
+    expect(layer.container.mask ?? null).toBeNull();
+    const sprites = layer.container.children.filter(
+      (c): c is Sprite => c instanceof Sprite,
+    );
+    expect(sprites).toHaveLength(1);
+    const sprite = sprites[0]!;
+    expect(sprite.visible).toBe(true);
+    // Unclipped box is [0, -20]..[120, 100]; clipped to [20, 10]..[220, 160] => [20, 10]..[120, 100].
+    expect(sprite.position.x).toBeCloseTo(20, 3);
+    expect(sprite.position.y).toBeCloseTo(10, 3);
+    expect(sprite.width).toBeCloseTo(100, 2);
+    expect(sprite.height).toBeCloseTo(90, 2);
+
+    const source = sprite.texture.source;
+    layer.destroy();
+    expect(source.destroyed).toBe(true);
+  });
 });

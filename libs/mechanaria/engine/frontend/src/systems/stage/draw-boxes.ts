@@ -12,13 +12,14 @@ import {
   ImageSource,
   Mesh,
   MeshGeometry,
+  Rectangle,
   Sprite,
   Texture,
 } from "pixi.js";
 
 const stampScale = 2;
 const glowStampScale = 0.5;
-const ringSegments = 144;
+const ringSegments = 96;
 const maxSheenVerts = 24;
 const cornerArcSteps = 4;
 
@@ -82,6 +83,11 @@ export class BoxLayer {
   readonly #sprites: Sprite[] = [];
   readonly #revealMeshes: Mesh[] = [];
   readonly #cornerRevealMeshes: Mesh[] = [];
+  readonly #clippedSprites: {
+    readonly sprite: Sprite;
+    texture: Texture;
+    source: Texture["source"];
+  }[] = [];
   readonly #revealRings = new Map<string, RingSamples>();
   readonly #lightMeshes: Mesh[] = [];
   readonly #lightStripBases = new Map<string, RingSamples>();
@@ -105,14 +111,18 @@ export class BoxLayer {
     let spriteIndex = 0;
     let revealIndex = 0;
     let cornerRevealIndex = 0;
+    let clippedStampIndex = 0;
     let lightIndex = 0;
     let sheenIndex = 0;
     let zOrderDirty = false;
     const prevStampCount = this.#stamps.size;
 
     const firstClip = shapes[0]?.shape === "stamp" ? shapes[0].clip : undefined;
+    // Axis-aligned rectangular clips (corner === 0) are cropped per-quad via UV after scaling
+    // with zero stencil masks; only rounded shared clips need a container mask.
     const sharedClip =
       firstClip !== undefined &&
+      (firstClip.corner ?? 0) > 0 &&
       shapes.every((s) => s.shape === "stamp" && sameClip(s.clip, firstClip));
     const nextClip: ClipBox | undefined = sharedClip
       ? {
@@ -178,6 +188,12 @@ export class BoxLayer {
             }
             continue;
           }
+        }
+        if (shape.clip && (shape.clip.corner ?? 0) <= 0) {
+          if (this.#drawClippedStampSprite(clippedStampIndex++, shape)) {
+            zOrderDirty = true;
+          }
+          continue;
         }
         const sprite = this.#acquireSprite(spriteIndex++);
         const texture = this.#getStampTexture(shape);
@@ -251,6 +267,9 @@ export class BoxLayer {
     for (let i = cornerRevealIndex; i < this.#cornerRevealMeshes.length; i++) {
       this.#cornerRevealMeshes[i]!.visible = false;
     }
+    for (let i = clippedStampIndex; i < this.#clippedSprites.length; i++) {
+      this.#clippedSprites[i]!.sprite.visible = false;
+    }
     for (let i = lightIndex; i < this.#lightMeshes.length; i++) {
       this.#lightMeshes[i]!.visible = false;
     }
@@ -286,6 +305,10 @@ export class BoxLayer {
       mesh.geometry.destroy(true);
     }
     this.#cornerRevealMeshes.length = 0;
+    for (const entry of this.#clippedSprites) {
+      entry.texture.destroy(false);
+    }
+    this.#clippedSprites.length = 0;
     for (const mesh of this.#lightMeshes) {
       mesh.geometry.destroy(true);
     }
@@ -750,6 +773,98 @@ export class BoxLayer {
     return added;
   }
 
+  #drawClippedStampSprite(
+    index: number,
+    stamp: Extract<Shape, { shape: "stamp" }>,
+  ): boolean {
+    const clip = stamp.clip;
+    if (!clip) return false;
+    const sx = stamp.scaleX ?? 1;
+    const sy = stamp.scaleY ?? 1;
+    const x0 = stamp.x + stamp.bounds.x * sx;
+    const y0 = stamp.y + stamp.bounds.y * sy;
+    const w = stamp.bounds.width * sx;
+    const h = stamp.bounds.height * sy;
+    const cx0 = Math.max(x0, clip.x);
+    const cy0 = Math.max(y0, clip.y);
+    const cx1 = Math.min(x0 + w, clip.x + clip.width);
+    const cy1 = Math.min(y0 + h, clip.y + clip.height);
+    if (cx1 <= cx0 || cy1 <= cy0 || w <= 0 || h <= 0) {
+      const existing = this.#clippedSprites[index];
+      if (existing) existing.sprite.visible = false;
+      return false;
+    }
+
+    const baseTexture = this.#getStampTexture(stamp);
+    const res = stampScaleFor(stamp);
+    const srcW = baseTexture.source.pixelWidth || baseTexture.width;
+    const srcH = baseTexture.source.pixelHeight || baseTexture.height;
+    const fx = Math.max(0, Math.min(srcW, ((cx0 - x0) / sx) * res));
+    const fy = Math.max(0, Math.min(srcH, ((cy0 - y0) / sy) * res));
+    const fx1 = Math.max(fx, Math.min(srcW, ((cx1 - x0) / sx) * res));
+    const fy1 = Math.max(fy, Math.min(srcH, ((cy1 - y0) / sy) * res));
+    const fw = Math.max(0.01, fx1 - fx);
+    const fh = Math.max(0.01, fy1 - fy);
+
+    const isAdd = stamp.blend === "add" || stamp.key.startsWith("glow:");
+    const wantedZ = isAdd ? 2 : 1;
+    let added = false;
+    let entry = this.#clippedSprites[index];
+    if (!entry) {
+      const texture = new Texture({
+        source: baseTexture.source,
+        frame: new Rectangle(fx, fy, fw, fh),
+      });
+      const sprite = new Sprite(texture);
+      sprite.zIndex = wantedZ;
+      entry = { sprite, texture, source: baseTexture.source };
+      this.#clippedSprites[index] = entry;
+      this.container.addChild(sprite);
+      added = true;
+    } else if (entry.source !== baseTexture.source) {
+      const oldTex = entry.texture;
+      const texture = new Texture({
+        source: baseTexture.source,
+        frame: new Rectangle(fx, fy, fw, fh),
+      });
+      entry.sprite.texture = texture;
+      entry.texture = texture;
+      entry.source = baseTexture.source;
+      oldTex.destroy(false);
+    } else {
+      const fr = entry.texture.frame;
+      if (
+        Math.abs(fr.x - fx) > 1e-4 ||
+        Math.abs(fr.y - fy) > 1e-4 ||
+        Math.abs(fr.width - fw) > 1e-4 ||
+        Math.abs(fr.height - fh) > 1e-4
+      ) {
+        fr.set(fx, fy, fw, fh);
+        entry.texture.updateUvs();
+      }
+    }
+
+    const { sprite } = entry;
+    sprite.position.set(cx0, cy0);
+    sprite.scale.set((cx1 - cx0) / fw, (cy1 - cy0) / fh);
+    sprite.blendMode = stamp.key.startsWith("glow:")
+      ? "normal"
+      : stamp.blend === "add"
+        ? "add"
+        : "normal";
+    if (sprite.zIndex !== wantedZ) {
+      sprite.zIndex = wantedZ;
+      added = true;
+    }
+    sprite.alpha = stamp.opacity ?? 1;
+    sprite.visible = true;
+    if (sprite.parent !== this.container) {
+      this.container.addChild(sprite);
+      added = true;
+    }
+    return added;
+  }
+
   #drawLightMesh(
     index: number,
     shape: Extract<Shape, { shape: "rectangle" }>,
@@ -771,8 +886,8 @@ export class BoxLayer {
     }
     const coreW = shape.lineWidth ?? 1;
     const blur = shape.shadow.blur;
-    const halfStrip = Math.max(0.5, coreW * 0.5 + blur * 1.5);
-    const endPad = blur * 1.5;
+    const halfStrip = Math.max(0.5, coreW * 0.5 + blur * 1.25);
+    const endPad = blur * 0.9;
     const totalLen = Math.min(per, onLen + 2 * endPad);
     const totalRatio = totalLen / per;
     const padBefore = (totalLen - onLen) * 0.5;
