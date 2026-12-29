@@ -8,8 +8,31 @@ const sessionId = z.string().regex(/^[A-Za-z0-9_-]{22,128}$/);
 /** The client makes a new one for each spin. A repeat is answered with the same round. */
 const requestId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
 
+export const checkPlanSchema = z.strictObject({
+  moments: z.array(
+    z.strictObject({
+      name: z.string().min(1),
+      round: z.string().min(1),
+    }),
+  ),
+  omitted: z.array(
+    z.strictObject({
+      name: z.string().min(1),
+      reason: z.string().min(1),
+    }),
+  ),
+});
+export type CheckPlan = z.infer<typeof checkPlanSchema>;
+
 export const gameFingerprintSchema = z
-  .strictObject({ fingerprint: z.string().regex(/^[0-9a-f]{64}$/) })
+  .strictObject({
+    fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+    check: checkPlanSchema
+      .optional()
+      .describe(
+        "Present only when this answering side hands out recorded rounds for a speed check.",
+      ),
+  })
   .meta({ title: "Game fingerprint" });
 export type GameFingerprint = z.infer<typeof gameFingerprintSchema>;
 

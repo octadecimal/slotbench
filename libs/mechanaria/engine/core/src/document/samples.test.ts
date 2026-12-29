@@ -18,6 +18,7 @@ import { wire } from "../wire/wire.test-support.ts";
 import {
   checkGame,
   checkGraph,
+  checkPage,
   gameSchema,
   libraryGroupProblems,
   moduleProblems,
@@ -50,6 +51,10 @@ const problemsOf: Record<
   string,
   (json: unknown, beside: Beside) => readonly Problem[]
 > = {
+  page(json) {
+    const checked = checkPage(json);
+    return checked.ok ? [] : checked.problems;
+  },
   ...Object.fromEntries(
     Object.entries(wire).map(([kind, { problems }]) => [kind, problems]),
   ),

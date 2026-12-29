@@ -47,7 +47,11 @@ it("reads the same game in two places and leaves the archive and extra files pri
   expect(opened.scene.id).toBe(Object.keys(opened.game.scenes)[0]);
   expect(opened.fingerprint).toMatch(/^[0-9a-f]{64}$/);
   expect(opened.fingerprint).toBe(original.fingerprint);
-  expect([...opened.rounds.keys()].sort()).toEqual(["loss", "win"]);
+  expect([...opened.rounds.keys()].sort()).toEqual([
+    "largest-win",
+    "loss",
+    "win",
+  ]);
   expect([...opened.files.keys()]).toEqual(
     expect.arrayContaining([
       "game.json",
@@ -152,6 +156,7 @@ it("accepts the Sample Six folder copied by hand", async () => {
     "top",
   ]);
   expect([...opened.rounds.keys()]).toEqual([
+    "big-win",
     "feature",
     "line-win",
     "loss",
@@ -163,6 +168,37 @@ it("names facts from other math", async () => {
   await cp(join(sample, "math/facts.json"), join(folder, "math/facts.json"));
   await expect(readGameFolder(folder)).rejects.toThrow(
     /math\/facts\.json:.*package/,
+  );
+});
+
+it("reads optional page.json without changing the fingerprint and refuses invalid settings by name", async () => {
+  const baseline = await readGameFolder(folder);
+  expect(baseline.page).toBeUndefined();
+  await writeFile(
+    join(folder, "page.json"),
+    JSON.stringify({ maxFrameRate: 60, maxSharpness: { phone: 1.5 } }),
+  );
+  const withPage = await readGameFolder(folder);
+  expect(withPage.page).toEqual({
+    maxFrameRate: 60,
+    maxSharpness: { phone: 1.5 },
+  });
+  expect(withPage.fingerprint).toBe(baseline.fingerprint);
+
+  await writeFile(
+    join(folder, "page.json"),
+    JSON.stringify({ maxFrameRate: 20 }),
+  );
+  await expect(readGameFolder(folder)).rejects.toThrow(
+    /page\.json:.*maxFrameRate/s,
+  );
+
+  await writeFile(
+    join(folder, "page.json"),
+    JSON.stringify({ maxSharpness: { desktop: 4 } }),
+  );
+  await expect(readGameFolder(folder)).rejects.toThrow(
+    /page\.json:.*maxSharpness\/desktop/s,
   );
 });
 

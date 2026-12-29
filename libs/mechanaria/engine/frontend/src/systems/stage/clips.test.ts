@@ -3925,4 +3925,41 @@ describe("symbol clips on real Pixi stage", () => {
       dispose();
     }
   });
+
+  it("keeps the clock/meter moving during #908's 120 ms ease-to-rest and stops once it finishes", async () => {
+    const { scene, textures } = await buildJumpFixture();
+    const { stage, clock, draw, dispose } = openRealStage(scene, textures, {
+      idle: { "hero-a": null, "hero-b": null },
+    });
+    try {
+      expect(clock.waiting()).toBe(0);
+      void stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "jump",
+        blend: 0,
+      });
+      clock.advance(400);
+      draw();
+      expect(clock.waiting()).toBeGreaterThan(0);
+
+      // Stop mid-clip -> triggers 120 ms ease-to-rest.
+      await stage.running.call("stopClip", {
+        element: { scene: "arena", element: "hero-a" },
+      });
+      // Clock listener stays active throughout the 120 ms ease (so frame-meter counts it as movement).
+      clock.advance(48);
+      draw();
+      expect(clock.waiting()).toBeGreaterThan(0);
+      clock.advance(48);
+      draw();
+      expect(clock.waiting()).toBeGreaterThan(0);
+
+      // Once 120 ms have elapsed, the ease finishes and the clock listener unsubscribes (meter rests).
+      clock.advance(48);
+      draw();
+      expect(clock.waiting()).toBe(0);
+    } finally {
+      dispose();
+    }
+  });
 });

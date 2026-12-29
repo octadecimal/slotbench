@@ -89,3 +89,10 @@ A system has a folder in `engine/core/src/systems` with its contract and its sta
 - A module holds a sound as `audio.sound(reference)`, and ends what it started with `stop()` when it is snapped.
 - A look that code draws is listed in `drawnByCode` (with `forEachSymbol` naming the reference to the reels, when it stands in only for symbols of the math without a picture in that scene), and a placeholder sound comes from [placeholder-sounds.ts](tools/src/placeholder-sounds.ts).
 - Money is a string of digits in whole minor units. `formatMoney` in the core writes it for the player. A setting that holds money has the type `money`.
+
+## Speed
+
+- Every game and demo runs as fast as the screen unless `page.json` sets `maxFrameRate` (30–240). Movement goes by time so 60, 120, and 144 Hz show the same picture at the same time.
+- A hidden page or idle game draws nothing. Sharpness is capped at 1.5 scene points and 1.75M pixels on coarse-pointer devices (2.5 and 5M elsewhere), overridable per device class via `page.json` `maxSharpness` (1–3), and steps down when continuous movement stays under 54 fps for one second.
+- While something moves (as known from the clock and players, not the stage's own draw requests), a picture is due at each frame of the screen or the game's limit; undrawn due frames count as missed. Discrete updates make one picture due at the change and are not continuous movement.
+- Run the two-part speed check (`node apps/mechanaria/client/make-game/speed-check.ts <game-folder>`) outside CI, and include its numbers in any pull request that adds something that moves. `?fps` shows live and lowest 0.5 s draw rates; `?check` plays recorded check rounds only when the answering side advertises them on `/api/game` (local preview with `--check`).

@@ -4,7 +4,7 @@
 //
 // README.md in this app has every option.
 import { parseArgs } from "node:util";
-import { openServerGame, rehearse } from "./game-folder.ts";
+import { openServerGame, rehearse, rehearseCheck } from "./game-folder.ts";
 import { pausableSteps } from "./pause.ts";
 import { startServer } from "./start.ts";
 
@@ -16,6 +16,7 @@ try {
       host: { type: "string" },
       port: { type: "string" },
       rounds: { type: "string" },
+      check: { type: "boolean" },
       "pause-after": { type: "string" },
     },
   });
@@ -37,7 +38,7 @@ try {
     throw new Error(`--pause-after is one of ${pausableSteps.join(", ")}.`);
   }
   if (
-    values.rounds !== undefined &&
+    (values.rounds !== undefined || values.check) &&
     (!["127.0.0.1", "::1", "localhost"].includes(values.host ?? "127.0.0.1") ||
       process.env["NODE_ENV"] === "production")
   )
@@ -47,9 +48,11 @@ try {
 
   const opened = await openServerGame(values.game);
   const { game, math, fingerprint } = opened;
+  const checked = values.check ? rehearseCheck(opened) : undefined;
   const server = await startServer({
     game,
     math: values.rounds === undefined ? math : rehearse(opened, values.rounds),
+    ...(checked && { check: checked }),
     fingerprint,
     data,
     port,
