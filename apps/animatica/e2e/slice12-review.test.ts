@@ -650,8 +650,7 @@ test.describe("Studio Slice 12 review findings", () => {
     const lenSlider = page.locator("#s-q-len");
     await expect(lenSlider).toHaveAttribute("max", "60000");
     await expect(lenSlider).toHaveAttribute("step", "50");
-    await lenSlider.click();
-    await page.keyboard.press("End");
+    await lenSlider.focus();
     await expect(page.locator('output[for="s-q-len"]')).toHaveText("60.0 s");
     await page.keyboard.press("ArrowLeft");
     await expect(page.locator('output[for="s-q-len"]')).toHaveText("59.95 s");

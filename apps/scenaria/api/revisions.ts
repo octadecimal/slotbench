@@ -143,6 +143,30 @@ export function revisionController(db: ReturnType<typeof openDatabase>,
               project, ids,
             )) throw new RevisionMissing();
           }
+          if ((edit.type === 'SetSymbols' || edit.type === 'SetSymbolPicture') && command.expected === undefined) {
+            const replayed = tx.get(
+              'SELECT 1 FROM scene_receipts r JOIN scenes s ON s.id = r.scene WHERE s.project_id = ? AND r.command = ?',
+              project,
+              command.commandId,
+            );
+            if (!replayed) {
+              const unsettled = tx.get(
+                `SELECT 1 FROM worker_jobs
+                 WHERE project = ?
+                   AND job ->> '$.payload.kind' = 'step'
+                   AND job ->> '$.payload.step' = 'symbol-sheet'
+                   AND state NOT IN ('completed', 'cancelled', 'blocked', 'failed')
+                 LIMIT 1`,
+                project,
+              );
+              if (unsettled) {
+                throw new ConflictException({
+                  code: 'unsettled_step',
+                  message: 'Finish or stop symbol painting before applying symbols to the scene.',
+                });
+              }
+            }
+          }
           return editScene(tx, owner, command, { actor: 'artist', confirmation },
             { wholeGame, sceneLighting, ...(verifiedMaskId !== undefined && { verifiedMaskId }),
               ...(verifiedFrameFeet !== undefined && { verifiedFrameFeet }) });

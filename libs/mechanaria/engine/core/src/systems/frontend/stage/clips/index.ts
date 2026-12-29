@@ -34,15 +34,27 @@ export interface StageMotionPlay {
 export interface StageMotionHooks {
   /** Starts a clip in the player (including background idle clips). */
   play(scene: string, play: number, options: StageMotionPlay): void;
-  /** Stops a clip in the player. Omit `time` on snap/sceneOff/dispose for an immediate cut. */
-  stop(scene: string, play: number, time?: number): void;
-  /** Cuts any lingering symbol ease-out pose on a grid cell or reel columns without emitting an event. */
+  /** Stops a clip in the player. Omit `time` on snap/sceneOff/dispose for an immediate cut.
+   * Pass `redraw = false` when batching stops to defer drawing.
+   * Returns the time until which any movement still eases to rest, or undefined. */
+  stop(
+    scene: string,
+    play: number,
+    time?: number,
+    redraw?: boolean,
+  ): number | undefined;
+  /** Called when a clip request is refused because the clip needs a reel position from the game and got none. */
+  missingPosition?(scene: string, clip: string, subject: ClipSubject): void;
+  /** Cuts any lingering symbol ease-out pose on a grid cell or reel columns without emitting an event.
+   * Returns `{ remaining }` with the latest remaining ease-out time in the scene after `time`,
+   * or `undefined` when nothing was cut. */
   cutSymbolEase?(
     scene: string,
     target:
       | { readonly column: number; readonly row: number }
       | { readonly columns: readonly number[] },
-  ): void;
+    time: number,
+  ): { readonly remaining?: number | undefined } | undefined;
   /** Releases tracking for a clip that ended naturally (keeping its blend-out in the player). */
   end?(scene: string, play: number): void;
   /** Clears all playing clips and retained blend history for one scene or all scenes. */
@@ -188,19 +200,32 @@ export function createStageClips(
   let nextPlay = 0;
   let motionEpoch = 0;
   const easeUntilByScene = new Map<string, number>();
-  const SYMBOL_EASE_OUT_MS = 120;
   let stopMotionTicker: (() => void) | undefined;
   const activePlays = new Map<number, ActivePlay>();
   const idlesByScene = new Map<string, Map<string, ActiveIdle>>();
   const liftedCells = new Set<string>();
+  const liftedEaseUntil = new Map<
+    string,
+    {
+      readonly scene: string;
+      readonly position: { readonly column: number; readonly row: number };
+      readonly until: number;
+    }
+  >();
 
   const recordEaseUntil = (scene: string, until: number) => {
-    const prev = easeUntilByScene.get(scene) ?? 0;
+    const prev = easeUntilByScene.get(scene) ?? -Infinity;
     if (until > prev) easeUntilByScene.set(scene, until);
   };
-  const pruneEase = (now: number) => {
-    for (const [scene, until] of easeUntilByScene) {
-      if (now >= until) easeUntilByScene.delete(scene);
+  const applyCutResult = (
+    scene: string,
+    result: { readonly remaining?: number | undefined } | undefined,
+  ) => {
+    if (!result) return;
+    if (result.remaining !== undefined) {
+      easeUntilByScene.set(scene, result.remaining);
+    } else {
+      easeUntilByScene.delete(scene);
     }
   };
   const hasActiveEase = (now: number) => {
@@ -218,6 +243,7 @@ export function createStageClips(
   const syncLifted = (
     scene: string,
     pos: { readonly column: number; readonly row: number },
+    now = clock.now(),
   ) => {
     const hasActive = [...activePlays.values()].some(
       (active) =>
@@ -228,13 +254,42 @@ export function createStageClips(
         active.position?.row === pos.row,
     );
     const key = cellKey(scene, pos);
+    const ease = liftedEaseUntil.get(key);
+    const easing = ease !== undefined && now < ease.until;
+    if (ease !== undefined && !easing) liftedEaseUntil.delete(key);
+    const shouldLift = hasActive || easing;
     const wasLifted = liftedCells.has(key);
-    if (hasActive && !wasLifted) {
+    if (shouldLift && !wasLifted) {
       liftedCells.add(key);
       setSymbolLifted?.(scene, pos, true);
-    } else if (!hasActive && wasLifted) {
+    } else if (!shouldLift && wasLifted) {
       liftedCells.delete(key);
       setSymbolLifted?.(scene, pos, false);
+    }
+  };
+
+  const clearLiftedEase = (
+    predicate: (entry: {
+      readonly scene: string;
+      readonly position: { readonly column: number; readonly row: number };
+    }) => boolean,
+  ) => {
+    for (const [key, entry] of [...liftedEaseUntil]) {
+      if (!predicate(entry)) continue;
+      liftedEaseUntil.delete(key);
+      syncLifted(entry.scene, entry.position);
+    }
+  };
+
+  const pruneEase = (now: number) => {
+    for (const [scene, until] of easeUntilByScene) {
+      if (now >= until) easeUntilByScene.delete(scene);
+    }
+    for (const [key, entry] of [...liftedEaseUntil]) {
+      if (now >= entry.until) {
+        liftedEaseUntil.delete(key);
+        syncLifted(entry.scene, entry.position, now);
+      }
     }
   };
 
@@ -255,16 +310,21 @@ export function createStageClips(
     active: ActivePlay,
     outcome:
       | { readonly kind: "finished" }
-      | { readonly kind: "stopped" | "sceneOff"; readonly time?: number }
+      | {
+          readonly kind: "stopped" | "sceneOff";
+          readonly time?: number;
+          readonly keepLifted?: boolean;
+          readonly redraw?: boolean;
+        }
       | { readonly kind: "silent" },
-  ) => {
-    if (active.done) return;
+  ): number | undefined => {
+    if (active.done) return undefined;
     active.done = true;
     activePlays.delete(active.play);
-    if (active.clip.subject.kind === "symbol" && active.position) {
-      syncLifted(active.scene, active.position);
-    }
     if (outcome.kind === "finished") {
+      if (active.clip.subject.kind === "symbol" && active.position) {
+        syncLifted(active.scene, active.position);
+      }
       config.motion?.end?.(active.scene, active.play);
       const result: SymbolClipResult = {
         ...active.payload,
@@ -272,16 +332,48 @@ export function createStageClips(
       };
       active.resolve(result);
       if (active.announceEnd) announce("clipEnded", { ...result });
+      return undefined;
     } else if (outcome.kind === "silent") {
+      if (active.clip.subject.kind === "symbol" && active.position) {
+        liftedEaseUntil.delete(cellKey(active.scene, active.position));
+        syncLifted(active.scene, active.position);
+      }
       config.motion?.stop(active.scene, active.play);
+      return undefined;
     } else {
-      config.motion?.stop(active.scene, active.play, outcome.time);
+      const easeUntil = config.motion?.stop(
+        active.scene,
+        active.play,
+        outcome.time,
+        outcome.redraw,
+      );
+      if (active.clip.subject.kind === "symbol" && active.position) {
+        const key = cellKey(active.scene, active.position);
+        if (
+          outcome.kind === "stopped" &&
+          outcome.time !== undefined &&
+          outcome.keepLifted !== false
+        ) {
+          if (easeUntil !== undefined && easeUntil > outcome.time) {
+            const prev = liftedEaseUntil.get(key)?.until ?? -Infinity;
+            liftedEaseUntil.set(key, {
+              scene: active.scene,
+              position: active.position,
+              until: Math.max(prev, easeUntil),
+            });
+          }
+        } else {
+          liftedEaseUntil.delete(key);
+        }
+        syncLifted(active.scene, active.position);
+      }
       const result: SymbolClipResult = {
         ...active.payload,
         reason: outcome.kind,
       };
       active.resolve(result);
       if (active.announceEnd) announce("clipEnded", { ...result });
+      return easeUntil;
     }
   };
 
@@ -542,6 +634,7 @@ export function createStageClips(
     for (const active of [...activePlays.values()]) {
       terminatePlay(active, { kind: "silent" });
     }
+    clearLiftedEase(() => true);
     for (const scene of [...idlesByScene.keys()]) {
       stopIdleForScene(scene);
     }
@@ -730,6 +823,7 @@ export function createStageClips(
       }
       const found = matches[0]!;
       if (found.needsPosition && !position) {
+        config.motion?.missingPosition?.(scene, found.name, found.subject);
         return refuseClip(
           clipName,
           subject,
@@ -859,12 +953,19 @@ export function createStageClips(
     },
     stopSymbolClips(scene, target, clip, cut) {
       const now = clock.now();
-      if (cut && target) {
-        config.motion?.cutSymbolEase?.(scene, target);
-      }
       const columnSet =
         target && "columns" in target ? new Set(target.columns) : undefined;
       const position = target && !("columns" in target) ? target : undefined;
+      if (target && (cut || columnSet !== undefined)) {
+        clearLiftedEase(
+          (entry) =>
+            entry.scene === scene &&
+            (columnSet !== undefined
+              ? columnSet.has(entry.position.column)
+              : entry.position.column === position?.column &&
+                entry.position.row === position?.row),
+        );
+      }
       const matched = [...activePlays.values()].filter(
         (active) =>
           !active.done &&
@@ -879,24 +980,54 @@ export function createStageClips(
           (clip === undefined || active.clip.name === clip),
       );
       if (matched.length === 0) {
-        if (cut && target) config.motion?.step(now);
+        if (cut && target) {
+          applyCutResult(
+            scene,
+            config.motion?.cutSymbolEase?.(scene, target, now),
+          );
+          config.motion?.step(now);
+          syncTicker();
+        }
         return;
       }
       const epoch = motionEpoch;
-      for (const active of matched) {
-        terminatePlay(
+      const keepLifted = !cut && columnSet === undefined;
+      const willCut = Boolean(cut && target);
+      for (let i = 0; i < matched.length; i += 1) {
+        const active = matched[i]!;
+        const redraw = !willCut && i === matched.length - 1;
+        const easeUntil = terminatePlay(
           active,
-          cut ? { kind: "stopped" } : { kind: "stopped", time: now },
+          cut
+            ? { kind: "stopped", redraw }
+            : { kind: "stopped", time: now, keepLifted, redraw },
         );
+        if (easeUntil !== undefined && epoch === motionEpoch) {
+          recordEaseUntil(scene, easeUntil);
+        }
       }
-      if (!cut && epoch === motionEpoch) {
-        recordEaseUntil(scene, now + SYMBOL_EASE_OUT_MS);
+      if (willCut && target && epoch === motionEpoch) {
+        applyCutResult(
+          scene,
+          config.motion?.cutSymbolEase?.(scene, target, now),
+        );
       }
       config.motion?.step(now);
       syncTicker();
     },
     cutSymbolEase(scene, position) {
-      config.motion?.cutSymbolEase?.(scene, position);
+      clearLiftedEase(
+        (entry) =>
+          entry.scene === scene &&
+          entry.position.column === position.column &&
+          entry.position.row === position.row,
+      );
+      const now = clock.now();
+      applyCutResult(
+        scene,
+        config.motion?.cutSymbolEase?.(scene, position, now),
+      );
+      syncTicker();
     },
     endSymbolClip({ scene, clip, symbol, position, reason, problem }) {
       const play = ++nextPlay;
@@ -928,9 +1059,12 @@ export function createStageClips(
           };
         }
         const epoch = motionEpoch;
-        terminatePlay(active, { kind: "stopped", time: now });
-        if (active.clip.subject.kind === "symbol" && epoch === motionEpoch) {
-          recordEaseUntil(active.scene, now + SYMBOL_EASE_OUT_MS);
+        const easeUntil = terminatePlay(active, {
+          kind: "stopped",
+          time: now,
+        });
+        if (easeUntil !== undefined && epoch === motionEpoch) {
+          recordEaseUntil(active.scene, easeUntil);
         }
         config.motion?.step(now);
         syncTicker();
@@ -997,9 +1131,12 @@ export function createStageClips(
       }
       const epoch = motionEpoch;
       for (const active of matched) {
-        terminatePlay(active, { kind: "stopped", time: now });
-        if (active.clip.subject.kind === "symbol" && epoch === motionEpoch) {
-          recordEaseUntil(active.scene, now + SYMBOL_EASE_OUT_MS);
+        const easeUntil = terminatePlay(active, {
+          kind: "stopped",
+          time: now,
+        });
+        if (easeUntil !== undefined && epoch === motionEpoch) {
+          recordEaseUntil(active.scene, easeUntil);
         }
       }
       config.motion?.step(now);
@@ -1026,6 +1163,7 @@ export function createStageClips(
       for (const active of onScene) {
         terminatePlay(active, { kind: "sceneOff" });
       }
+      clearLiftedEase((entry) => entry.scene === scene);
       config.motion?.clear?.(scene);
       config.motion?.step(clock.now());
       syncTicker();

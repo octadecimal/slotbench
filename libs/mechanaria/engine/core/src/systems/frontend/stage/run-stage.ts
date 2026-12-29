@@ -92,6 +92,8 @@ export interface StageRun extends RunningSystem<Stage> {
    * it back to live reading once no round is running.
    */
   readonly holdReducedMotion: (hold: boolean) => void;
+  /** Notifies modules waiting for walking to resume after a snap. */
+  readonly resumeWalk?: () => void;
   /** Stops all motions, clips and idle loops without restarting idles. */
   readonly dispose?: () => void;
 }
@@ -110,6 +112,7 @@ export function runStage(parts: StageParts): StageRun {
     looks: new Map<string, string>(),
   };
   const following = new Set<(onStage: readonly string[]) => void>();
+  const walkListeners = new Set<() => void>();
   const motions = {
     move: new Map<StagePart, Motion>(),
     fade: new Map<StagePart, Motion>(),
@@ -411,9 +414,16 @@ export function runStage(parts: StageParts): StageRun {
       get reducedMotion() {
         return reducedMotion();
       },
+      onWalk(listener) {
+        walkListeners.add(listener);
+        return () => walkListeners.delete(listener);
+      },
     },
     holdReducedMotion(hold) {
       heldReducedMotion = hold ? (parts.reducedMotion?.() ?? false) : undefined;
+    },
+    resumeWalk() {
+      for (const listener of [...walkListeners]) listener();
     },
     followScenes(listener) {
       listener(display.onStage);

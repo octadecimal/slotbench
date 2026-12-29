@@ -1,5 +1,6 @@
 import {
   MotionDocument,
+  clipSubject,
   motionChecksum as computeMotionChecksum,
   problems as motionProblems,
   rigPictureKey,
@@ -818,17 +819,17 @@ function createDocumentFromOpened(
       (c) => c.id === command.clipId,
     );
     if (!targetClip) return undefined;
-    if (targetClip.kind !== "movement") return "The scene";
-    if (targetClip.target.kind === "element") {
-      const targetId = targetClip.target.id;
+    const subject = clipSubject(targetClip);
+    if (subject.kind === "scene") return "The scene";
+    if (subject.kind === "element") {
       return (
-        current.scene.hierarchy.elements.find((e) => e.id === targetId)?.name ??
-        targetId
+        current.scene.hierarchy.elements.find((e) => e.id === subject.id)
+          ?.name ?? subject.id
       );
     }
-    const targetId = targetClip.target.id;
     return (
-      current.scene.symbols?.find((s) => s.id === targetId)?.name ?? targetId
+      current.scene.symbols?.find((s) => s.id === subject.id)?.name ??
+      subject.id
     );
   };
 

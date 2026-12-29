@@ -37,6 +37,17 @@
       "default": 1,
       "min": 0,
       "max": 1
+    },
+    "kind": {
+      "type": "choice",
+      "title": "Box style",
+      "options": ["gilded", "corners", "plain"],
+      "default": "gilded"
+    },
+    "color": {
+      "type": "text",
+      "title": "Glow color",
+      "default": "#ffe9b0"
     }
   },
   "triggers": {
@@ -80,6 +91,12 @@
       "kind": "element",
       "title": "Cells",
       "part": "cells"
+    },
+    "glow": {
+      "kind": "element",
+      "title": "Glow behind symbols",
+      "part": "glow",
+      "optional": true
     },
     "sound": {
       "kind": "sound",

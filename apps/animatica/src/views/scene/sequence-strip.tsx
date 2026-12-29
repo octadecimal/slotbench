@@ -134,7 +134,8 @@ function computeMarkerLayout(
   }
 
   for (let i = 0; i < items.length; i += 1) {
-    const item = items[i]!;
+    const item = items[i];
+    if (!item) continue;
     const prev = i > 0 ? items[i - 1] : undefined;
     const next = i + 1 < items.length ? items[i + 1] : undefined;
     const overlaps =

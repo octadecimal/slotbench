@@ -52,14 +52,14 @@ export interface SubscriptionTrace {
   inputSha256?: string;
 }
 
-export function buildAgentInstructions(options?: { autofillShapes?: boolean }): string {
+export function buildAgentInstructions(options?: { autofillShapes?: boolean; instructions?: string }): string {
   return `---
 name: scenaria-plan
 description: Propose structured artwork fields for a slot game.
 excludeDefaultComponents: true
 tools: []
 ---
-${rulesFor(options)}
+${options?.instructions ?? rulesFor(options)}
 `;
 }
 
@@ -214,14 +214,14 @@ export function subscriptionPlanSource(options: {
     }
   }
 
-  async function prepare(folder: string) {
+  async function prepare(folder: string, instructions = resolvedInstructions) {
     for (let parent = folder;; parent = dirname(parent)) {
       if (existsSync(join(parent, '.git'))) throw new PlanningError('failed');
       if (dirname(parent) === parent) break;
     }
     const agents = join(folder, '.agents');
     await mkdir(join(agents, 'agents'), { recursive: true });
-    await writeFile(join(agents, 'agents/scenaria-plan.md'), resolvedInstructions);
+    await writeFile(join(agents, 'agents/scenaria-plan.md'), instructions);
     for (const kind of ['plugins', 'skills']) {
       const names = new Set<string>();
       for (const config of ['.gemini/config', '.agents']) {
@@ -247,7 +247,7 @@ export function subscriptionPlanSource(options: {
     if (buckets.some(bucket => (bucket.remaining_fraction ?? 0) < 0.005)) throw new PlanningError('allowance');
   }
 
-  async function askInFolder(data: string, folder: string, signal: AbortSignal) {
+  async function askInFolder(data: string, folder: string, signal: AbortSignal, instructions = resolvedInstructions) {
     const since = Date.now();
     const args = [
       ...commandArgs, '--no-server', '--disable-slash-commands', '--mode', 'plan', '--sandbox',
@@ -256,7 +256,7 @@ export function subscriptionPlanSource(options: {
       '--log-file', devNull,
     ];
     const input = JSON.stringify({ event: 'user', message: { content: data } }) + '\n';
-    const inputSha256 = createHash('sha256').update(JSON.stringify({ args, agentInstructions: resolvedInstructions, input })).digest('hex');
+    const inputSha256 = createHash('sha256').update(JSON.stringify({ args, agentInstructions: instructions, input })).digest('hex');
     const child = spawn(command, args, { ...safeOptions, cwd: folder, stdio: ['pipe', 'pipe', 'ignore'], detached: !windows });
     let id: string | undefined;
     let size = 0;
@@ -330,7 +330,7 @@ export function subscriptionPlanSource(options: {
   }
 
   return {
-    model, enabled, installed,
+    model, supportsImages: false, enabled, installed,
     async recover() {
       if (!existsSync(journal)) return;
       const folder = await mkdtemp(join(await realpath(tmpdir()), 'scenaria-plan-'));
@@ -341,7 +341,7 @@ export function subscriptionPlanSource(options: {
         await rm(folder, { recursive: true, force: true });
       }
     },
-    async ask(data, signal) {
+    async ask(data, signal, _image, instructions) {
       if (!enabled) throw new PlanningError('disabled');
       if (!installed()) {
         record('version', Date.now(), 'never_started', null, 'Could not start command');
@@ -349,10 +349,11 @@ export function subscriptionPlanSource(options: {
       }
       const folder = await mkdtemp(join(await realpath(tmpdir()), 'scenaria-plan-'));
       try {
-        await prepare(folder);
+        const agentFile = instructions ? buildAgentInstructions({ instructions }) : resolvedInstructions;
+        await prepare(folder, agentFile);
         await recover(folder);
         await checkAllowance(folder, signal);
-        return await askInFolder(data, folder, signal);
+        return await askInFolder(data, folder, signal, agentFile);
       } finally {
         await rm(folder, { recursive: true, force: true });
       }

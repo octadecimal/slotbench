@@ -10,8 +10,8 @@ import { appendEvent, latestSequence, type Snapshot, type Transaction } from '..
 import { ownedProject, type Project } from '../projects/index.ts';
 import { getJob } from '../queue/index.ts';
 import {
-  applyEdit, Edit, EditCommand, editVariantIds, Expected, initializeFromPieces as applyInitializeFromPieces, InitializeFromPieces,
-  initializeScene, InitializeScene, isWholeGameEdit, lastShown, LockError, SceneConflict,
+  applyEdit, commandProjection, Edit, EditCommand, editVariantIds, Expected, initializeFromPieces as applyInitializeFromPieces,
+  InitializeFromPieces, initializeScene, InitializeScene, isWholeGameEdit, lastShown, LockError, SceneConflict,
   inverseFor, type CommandContext, type FinishedSplits,
 } from '../scene/index.ts';
 import { shownLayers, type SavedSplit } from '../splits/saved.ts';
@@ -152,6 +152,31 @@ function parentRevision(tx: Snapshot, scene: string, revision: string) {
 type ReceiptWindow = { bases: ReadonlyMap<string, number>; before: number };
 
 // Use the stored command, including its original base on a rebase. Replaying
+function stripCarrierAncestors(parts: Record<string, string>) {
+  return Object.fromEntries(Object.entries(parts).filter(([name]) => !name.startsWith('carrier ancestor ')));
+}
+
+function isLegacyReparentParts(
+  prior: z.infer<typeof Expected> | undefined,
+  computed: z.infer<typeof Expected> | undefined,
+) {
+  if (prior?.type !== 'SceneParts' || computed?.type !== 'SceneParts') return false;
+  return isDeepStrictEqual(prior.parts, stripCarrierAncestors(computed.parts));
+}
+
+function isLegacyReparentReceipt(
+  prior: z.infer<typeof undo>,
+  computed: ReturnType<ReturnType<typeof inverseFor>['finish']>,
+  command: EditCommand,
+) {
+  if (command.edit.type !== 'SetSceneLight' || command.edit.lightKind !== 'lamp' || command.edit.carrier !== undefined) {
+    return false;
+  }
+  if (prior.target !== computed.target || !isDeepStrictEqual(prior.edit, computed.edit)) return false;
+  return isLegacyReparentParts(prior.expected, computed.expected);
+}
+
+// Recovering a receipt verifies the exact stored command and inverse against the recorded revisions,
 // against today's scene or lock policy could reject a valid historical edit.
 function validateReplay(tx: Snapshot, entry: Point, request: unknown, inverse: unknown, project: string, scene: string,
   window: ReceiptWindow) {
@@ -216,8 +241,24 @@ function validateReplay(tx: Snapshot, entry: Point, request: unknown, inverse: u
     const after = BuiltScene.parse(JSON.parse(String(next.document)));
     // Recovery reconstructs the receipt without running today's write or lock policy.
     try {
-      const computed = inverseFor(before, saved.command).finish(after);
-      if (!isDeepStrictEqual(prior, computed)) throw new RevisionMissing();
+      let computed: ReturnType<ReturnType<typeof inverseFor>['finish']>;
+      try {
+        computed = inverseFor(before, saved.command).finish(after);
+      } catch (error) {
+        if (!(error instanceof SceneConflict)
+          || saved.command.edit.type !== 'SetSceneLight'
+          || saved.command.edit.lightKind !== 'lamp'
+          || saved.command.edit.carrier !== undefined
+          || !isLegacyReparentParts(saved.command.expected, commandProjection(before, saved.command))) {
+          throw error;
+        }
+        const withoutExpected = { ...saved.command };
+        delete withoutExpected.expected;
+        computed = inverseFor(before, withoutExpected).finish(after);
+      }
+      if (!isDeepStrictEqual(prior, computed) && !isLegacyReparentReceipt(prior, computed, saved.command)) {
+        throw new RevisionMissing();
+      }
     } catch (error) {
       if (error instanceof SceneConflict) throw new RevisionMissing();
       throw error;

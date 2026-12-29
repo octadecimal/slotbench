@@ -12,12 +12,16 @@ import { holdTime } from "./time.ts";
 const library = "mechanaria-win-presentation-frontend";
 const on = (element: string) => ({ scene: "pocket-table", element });
 /** Opens the group alone, on the elements that the demo gives it. */
-const open = async (page: Page, settings: Record<string, number> = {}) => {
+const open = async (
+  page: Page,
+  settings: Record<string, number | string> = {},
+) => {
   const choices = {
-    settings,
+    settings: { "highlight.kind": "plain", ...settings },
     references: {
       "highlight.root": on("reel-area"),
       "highlight.cells": on("win-outlines"),
+      "highlight.glow": on("table"),
       "counter.root": on("win-readout"),
     },
   };
@@ -53,7 +57,7 @@ const edgeOf = async (page: Page, reel: number, row: number) => {
   ] as const;
 };
 const isGold = ([red = 0, green = 0, blue = 0]: readonly number[]) =>
-  red > 200 && green > 160 && blue < 140;
+  red > 190 && green > 160 && red - blue > 20;
 const goldCells = async (page: Page) => {
   const cells = Array.from(
     { length: 15 },
@@ -129,4 +133,73 @@ test("the sample loss shows nothing and makes no sound", async ({ page }) => {
   await expect(latest).toContainText("the round has ended");
   expect(await changed(page, rest)).toBe(0);
   expect(await startedSounds(page)).toBe(0);
+});
+
+test("the workbench whole round draws default gilded boxes using defaultRoots", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await listenToSpeakers(page);
+  await page.goto(`/workbench.html?only=${library}`);
+  const card = page.getByRole("article", { name: "Win presentation" });
+  await expect(card).toBeVisible();
+  await expect(card.getByRole("alert")).toHaveCount(0);
+  const whole = card
+    .getByRole("form", { name: "Send a round" })
+    .getByRole("button", { name: "Whole round" });
+  const latest = page.getByRole("log").locator("div").first();
+  await holdTime(page);
+  const box = await page.locator("canvas").boundingBox();
+  if (!box) throw new Error("The stage is not there.");
+  const reelsClip = {
+    x: Math.round(box.x + box.width * 0.25),
+    y: Math.round(box.y + box.height * 0.14),
+    width: Math.round(box.width * 0.5),
+    height: Math.round(box.height * 0.54),
+  };
+  const restReels = await page.screenshot({ clip: reelsClip });
+  await whole.click();
+  await page.clock.runFor(1250);
+  await expect(latest).toContainText("award-applied");
+  const reelShot = await page.screenshot({ clip: reelsClip });
+  expect(
+    (await compare(page, reelShot, restReels, nothing)).different,
+  ).toBeGreaterThan(5000);
+});
+
+test("win-highlight card without recorded rounds draws a box when mark is triggered", async ({
+  page,
+}) => {
+  const highlightLib = "mechanaria-win-highlight-frontend";
+  const choices = {
+    settings: { kind: "gilded" },
+    references: {
+      root: on("reel-area"),
+      cells: on("win-outlines"),
+      glow: on("table"),
+    },
+  };
+  await page.route(/\/workbench\.html(?:\?|$)/, async (route) => {
+    const response = await route.fetch();
+    const html = await response.text();
+    const stripped = html.replace(
+      /(<script[^>]*id="recorded-rounds"[^>]*>)[\s\S]*?(<\/script>)/,
+      "$1{}$2",
+    );
+    expect(stripped).not.toBe(html);
+    await route.fulfill({ response, body: stripped });
+  });
+  await page.clock.install();
+  await page.goto(
+    `/workbench.html?only=${highlightLib}&${highlightLib}=${JSON.stringify(choices)}`,
+  );
+  const card = page.getByRole("article", { name: "Win highlight" });
+  await expect(card).toBeVisible();
+  await expect(card.getByRole("form", { name: "Send a round" })).toHaveCount(0);
+  await holdTime(page);
+  const before = await picture(page);
+  await card.getByLabel("positions").fill("[[0,0],[1,1]]");
+  await card.getByRole("button", { name: "mark", exact: true }).click();
+  await page.clock.runFor(600);
+  expect(await changed(page, before)).toBeGreaterThan(1000);
 });

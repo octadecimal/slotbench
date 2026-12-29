@@ -18,8 +18,11 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   production?: {
     chatHeader?: ReactNode; chatTop?: ReactNode; chatFooter?: ((canGenerate: boolean) => ReactNode) | undefined;
     chatRail?: { entries: number; attention: number };
+    preferredChatWidth?: number | undefined;
     selected: string; select: (id: string) => void; flag: (id: string) => ReactNode;
     inspection: Inspection | undefined; pending: boolean; inspector: ReactNode; toolbar: ReactNode;
+    canvasOverride?: ReactNode | undefined; wrapCanvas?: ((canvas: ReactNode) => ReactNode) | undefined; inspectorOverride?: ReactNode | undefined;
+    disableSceneTools?: boolean | undefined;
     /** Stays outside the toolbar, whose Tools menu hides its content when it closes. */
     dialog?: ReactNode;
     reviewControls?: ReactNode; currentArtwork?: string | undefined; onReviewControlsReady?: () => void;
@@ -60,8 +63,8 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   const preview = (draft?: LightingDraft) => setLightPreview(draft ? { draft, revision: scene.revisionId, selected } : undefined);
   const lightingFields = { scene, element, artwork, disabled: !editable, edit: (change: Parameters<typeof controller.edit>[0]) =>
     controller.edit(change), select, preview };
-  // Spin only changes the view. A comparison or review needs the reels at rest.
-  const canSpin = owner && !current && !conflict && !inspection;
+  // Spin only changes the view. A comparison or review needs the reels at rest unless enabled.
+  const canSpin = owner && !current && !conflict && (!inspection || !!inspection.allowSpin);
   useEffect(() => { if (!canSpin) turn(false); }, [canSpin]);
   useLayoutEffect(() => {
     const list = layersPanel.current?.querySelector<HTMLElement>(':scope > div');
@@ -185,37 +188,41 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
         }}
         {...(element && { selection: element.name })}
         toolbar={<>
-          <Button tone="quiet" {...tour('undo')} disabled={!controller.canUndo || !editable} onClick={() => controller.step('undo')}>Undo</Button>
-          <Button tone="quiet" {...tour('redo')} disabled={!controller.canRedo || !editable} onClick={() => controller.step('redo')}>Redo</Button>
-          <Button tone="quiet" disabled={!element || !!current || !!conflict || !!inspection} aria-pressed={solo && !!element}
+          <Button tone="quiet" {...tour('undo')} disabled={!controller.canUndo || !editable || !!production?.disableSceneTools} onClick={() => controller.step('undo')}>Undo</Button>
+          <Button tone="quiet" {...tour('redo')} disabled={!controller.canRedo || !editable || !!production?.disableSceneTools} onClick={() => controller.step('redo')}>Redo</Button>
+          <Button tone="quiet" disabled={!element || !!current || !!conflict || !!inspection || !!production?.disableSceneTools} aria-pressed={solo && !!element}
             onClick={() => isolate(!solo)}>Solo</Button>
-          <Button tone="quiet" {...tour(spin ? 'stop' : 'spin')} className={'spin-button' + (spin ? ' spinning' : '')} aria-label={spin ? 'Stop' : 'Spin'} disabled={!canSpin}
+          <Button tone="quiet" {...tour(spin ? 'stop' : 'spin')} className={'spin-button' + (spin ? ' spinning' : '')} aria-label={spin ? 'Stop' : 'Spin'} disabled={!canSpin || !!production?.disableSceneTools}
             title={spin ? 'Stop the reels' : 'Spin the reels to preview them. Nothing is saved.'} onClick={() => turn(!spin)}>
             <WorkbenchIcon name={spin ? 'stop' : 'spin'} small />
             {/* Both words hold their place, so the button keeps its width. */}
             <span className="spin-label"><span>Spin</span><span>Stop</span></span></Button>
-          <Button tone="quiet" {...tour('history')} disabled={!!conflict || !!inspection || production?.pending} aria-pressed={history}
+          <Button tone="quiet" {...tour('history')} disabled={!!conflict || !!inspection || production?.pending || !!production?.disableSceneTools} aria-pressed={history}
             onClick={() => { show(!history); compare(undefined); }}>History</Button>
           {!conflict && !history && production?.toolbar}
         </>}
         chatHeader={production?.chatHeader} chatTop={production?.chatTop} chatFooter={production?.chatFooter?.(controller.ready && !current && !history)}
         chatRail={production?.chatRail}
+        preferredChatWidth={production?.preferredChatWidth}
         chat={production ? chat(selected, controller.ready && !current && !history)
           : <div className="chat-content"><strong>{element?.name ?? 'Whole scene'}</strong>
             {chat(selected, controller.ready && !current && !history)}</div>}
-        canvas={<><Canvas {...{ scene, artwork, selected, solo, editable, inspection }}
-          lighting={sceneLighting ? { draft, preview } : undefined}
-          spinning={spin && canSpin}
-          currentArtwork={production?.currentArtwork}
-          exitInspection={production?.exitInspection}
-          localActions={controller.localActions}
-          select={id => { select(id); show(false); }}
-          edit={change => controller.edit(change)} before={conflict ?? current?.target}
-          comparison={conflict ? 'Saved / Local' : 'Snapshot / Current'} />
-          {reels && mask && <GridFitNotice key={`${size.width}x${size.height}:${gridKey}`} {...{ gridKey, size, editable }}
-            pixels={mask} visible={!conflict && !current && !inspection} centerStrips={production?.stripEdge}
-            apply={opening => controller.edit({ target: reels.id, edit: { type: 'SetGridOpening', opening } })} />}
-        </>}
+        canvas={production?.canvasOverride ?? (() => {
+          const baseCanvas = <><Canvas {...{ scene, artwork, selected, solo, editable, inspection }}
+            lighting={sceneLighting ? { draft, preview } : undefined}
+            spinning={spin && canSpin}
+            currentArtwork={production?.currentArtwork}
+            exitInspection={production?.exitInspection}
+            localActions={controller.localActions}
+            select={id => { select(id); show(false); }}
+            edit={change => controller.edit(change)} before={conflict ?? current?.target}
+            comparison={conflict ? 'Saved / Local' : 'Snapshot / Current'} />
+            {reels && mask && <GridFitNotice key={`${size.width}x${size.height}:${gridKey}`} {...{ gridKey, size, editable }}
+              pixels={mask} visible={!conflict && !current && !inspection} centerStrips={production?.stripEdge}
+              apply={opening => controller.edit({ target: reels.id, edit: { type: 'SetGridOpening', opening } })} />}
+          </>;
+          return production?.wrapCanvas ? production.wrapCanvas(baseCanvas) : baseCanvas;
+        })()}
         inspectorAttention={conflict ? 'conflict' : history ? 'history' : inspection ? 'inspection' : undefined}
         inspectorFooter={inspection && production?.reviewControls}
         onReviewControlsReady={inspection ? production?.onReviewControlsReady : undefined}
@@ -224,7 +231,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
         }}>
           {production.exitLabel}
         </Button>)}
-        inspector={<>
+        inspector={production?.inspectorOverride ?? <>
           <div className="workbench-layers" ref={layersPanel}>
             <WorkbenchSection label="Layers" count={elements.length} open={layersOpen}
               onToggle={() => setLayersOpen(!layersOpen)}>{layers(scene.hierarchy.roots)}

@@ -344,6 +344,10 @@
               "description": "The part under the root that an empty reference takes. Only `root` has none.",
               "type": "string",
               "minLength": 1
+            },
+            "optional": {
+              "description": "Whether the module can do without this element.",
+              "type": "boolean"
             }
           },
           "required": ["kind", "title"],

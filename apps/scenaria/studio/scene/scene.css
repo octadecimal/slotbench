@@ -408,3 +408,7 @@
   outline: 2px solid var(--color-action);
   outline-offset: -2px;
 }
+.la-tied, .la-hint { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.la-tied p, .la-hint p { flex: 1 1 150px; margin: 0; }
+.la-hint { padding: 10px; border: 1px solid var(--color-line-strong); border-radius: var(--radius-control); }
+.la-note { margin: 6px 0 0; font-size: var(--text-label); color: var(--color-muted); }

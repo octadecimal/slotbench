@@ -1204,11 +1204,16 @@ describe("sequence commands and rules", () => {
     const scene = loadWholeGameScene();
     const base = makeBaseMotion(scene);
     const targetEl = scene.hierarchy.elements.find(
-      (e) =>
-        e.variantId !== undefined &&
+      (
+        e,
+      ): e is (typeof scene.hierarchy.elements)[number] & {
+        readonly variantId: string;
+      } =>
+        "variantId" in e &&
+        typeof e.variantId === "string" &&
         scene.variants.some((v) => v.id === e.variantId),
     );
-    if (!targetEl || targetEl.variantId === undefined) {
+    if (!targetEl) {
       throw new Error("Expected an element with variantId");
     }
     const origVariantId = targetEl.variantId;
@@ -1241,7 +1246,9 @@ describe("sequence commands and rules", () => {
 
     const store: SceneStore = {
       async open(): Promise<OpenedScene> {
-        const checksum = await motionChecksum(currentMotion!);
+        const checksum = currentMotion
+          ? await motionChecksum(currentMotion)
+          : undefined;
         return {
           scene: structuredClone(currentScene),
           motion: structuredClone(currentMotion),
@@ -1277,7 +1284,7 @@ describe("sequence commands and rules", () => {
           revision: rev.toString(),
           scene: structuredClone(currentScene),
           motion: structuredClone(currentMotion),
-          ...(checksum !== undefined ? { motionChecksum: checksum } : {}),
+          motionChecksum: checksum,
           pictureFiles: {},
         };
       },
@@ -1290,27 +1297,44 @@ describe("sequence commands and rules", () => {
         }
         rev += 1;
         const addedId = "animatica-pic-added";
-        const checksum = await motionChecksum(currentMotion!);
+        const checksum = currentMotion
+          ? await motionChecksum(currentMotion)
+          : undefined;
         currentScene = {
           ...structuredClone(currentScene),
-          animation: {
-            motion: checksum,
-            pictures: [...(currentScene.animation?.pictures ?? []), addedId],
-            fitted: [...(currentScene.animation?.fitted ?? [])],
-          },
+          ...(checksum !== undefined
+            ? {
+                animation: {
+                  motion: checksum,
+                  pictures: [
+                    ...(currentScene.animation?.pictures ?? []),
+                    addedId,
+                  ],
+                  fitted: [...(currentScene.animation?.fitted ?? [])],
+                },
+              }
+            : {}),
         };
         return {
           ok: true,
           revision: rev.toString(),
-          added: [{ id: addedId, width: 16, height: 16 }],
+          added: [
+            {
+              id: addedId,
+              deliveryFile: `${addedId}.png`,
+              deliveryBytes: 8,
+              width: 16,
+              height: 16,
+            },
+          ],
           scene: structuredClone(currentScene),
           motion: structuredClone(currentMotion),
           motionChecksum: checksum,
           pictureFiles: { [addedId]: { file: `${addedId}.png`, bytes: 8 } },
         };
       },
-      async readPicture(): Promise<Uint8Array> {
-        return new Uint8Array(pngBytes);
+      readPicture(): Promise<Uint8Array> {
+        return Promise.resolve(new Uint8Array(pngBytes));
       },
       async replacePicture(req): Promise<ReplacePictureResult> {
         if (holdReplace) {
@@ -1361,7 +1385,9 @@ describe("sequence commands and rules", () => {
     const addEntered = new Promise<void>((r) => {
       addEnteredResolve = r;
     });
-    const addPromise = doc.addPictures([{ png: pngBytes }]);
+    const addPromise = doc.addPictures([
+      { subject: { kind: "scene" }, png: pngBytes },
+    ]);
     await addEntered;
 
     expect(doc.beginGesture("drag-add")).toBe(true);
@@ -1517,7 +1543,8 @@ describe("sequence commands and rules", () => {
     expect(doc.undo()).toBe(true);
     expect(doc.redo()).toBe(true);
     const seqAfterChain = getSeq(doc.read().motion, "seq-edge");
-    const b1AfterChain = seqAfterChain.blocks[0]!;
+    const b1AfterChain = seqAfterChain.blocks[0];
+    if (!b1AfterChain) throw new Error("Expected b1 after chain");
     const rangeAfterChain = blockStartSliderRange(seqAfterChain, b1AfterChain);
     expect(rangeAfterChain.max).toBe(900);
     expect(rangeAfterChain.max).toBeLessThan(seqAfterChain.length);
@@ -1559,6 +1586,11 @@ describe("sequence commands and rules", () => {
         length: 500,
       }).ok,
     ).toBe(true);
+    const newB1 = getSeq(doc.read().motion, "seq-edge").blocks[0];
+    if (!newB1) throw new Error("Expected recreated b1");
+    expect(
+      blockLengthSliderRange(getSeq(doc.read().motion, "seq-edge"), newB1).min,
+    ).toBe(100);
     expect(
       doc.run({
         kind: "resize-sequence-block",
@@ -1630,7 +1662,8 @@ describe("sequence commands and rules", () => {
 
     // 4. Faulty file with block.start >= sequence.length does NOT widen range past valid starts
     const faultySeq = getSeq(doc.read().motion, "seq-faulty");
-    const faultyBlock = faultySeq.blocks[0]!;
+    const faultyBlock = faultySeq.blocks[0];
+    if (!faultyBlock) throw new Error("Expected faulty block");
     expect(blockStartSliderRange(faultySeq, faultyBlock).max).toBe(4900);
     expect(
       doc.run({
