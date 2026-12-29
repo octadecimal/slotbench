@@ -83,6 +83,47 @@ body {
   flex: none;
 }
 
+.top-bar .saved.not-saved {
+  color: var(--color-warning);
+  background: var(--color-warning-soft);
+  border: 1px solid var(--color-warning-line);
+}
+
+.save-alert-host {
+  position: fixed;
+  left: 16px;
+  bottom: 64px;
+  z-index: 170;
+  pointer-events: none;
+}
+
+.save-error-toast {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--color-card);
+  border: 1px solid var(--color-warning-line);
+  box-shadow: 0 16px 40px var(--color-shadow);
+  color: var(--color-foreground);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.save-error-toast .ic {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke: var(--color-warning);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .game-name {
   min-width: 0;
   overflow: hidden;
@@ -1236,7 +1277,7 @@ body {
   .scene-chip,
   .brand span,
   .crumb,
-  .top-bar .saved,
+  .top-bar .saved:not(.not-saved),
   .meter .bar,
   .meter .w {
     display: none;

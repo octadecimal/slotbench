@@ -69,7 +69,9 @@ export interface StudioContextValue {
   readonly activeClipId: string | null;
   readonly playOrToggleClip: (clipId: string) => void;
   readonly reportActiveClipChange: (clipId: string | null) => void;
+  readonly checkCommand: (command: DocumentCommand) => CommandResult;
   readonly runCommand: (command: DocumentCommand) => CommandResult;
+  readonly retrySave: () => Promise<void>;
   readonly removeClipWithToast: (
     clipId: string,
     clipName: string,
@@ -246,11 +248,23 @@ export function StudioProvider({
 
   // Subscribe to document edits so changes flow to React and to live-picture via update().
   const activeDoc = phase.kind === "ready" ? phase.document : null;
+  const lastContentSigRef = useRef<string>("");
   useEffect(() => {
     if (!activeDoc) return;
+    const contentSigOf = (s: DocumentState) =>
+      JSON.stringify([
+        s.scene.animation?.pictures ?? [],
+        s.scene.variants.map((v) => v.id),
+        s.motion ?? null,
+      ]);
+    lastContentSigRef.current = contentSigOf(activeDoc.read());
     return activeDoc.subscribe(() => {
       const nextState = activeDoc.read();
+      const nextSig = contentSigOf(nextState);
+      const contentChanged = nextSig !== lastContentSigRef.current;
+      lastContentSigRef.current = nextSig;
       if (
+        contentChanged &&
         !suppressToastDismissRef.current &&
         removalToastIdRef.current !== null
       ) {
@@ -455,10 +469,25 @@ export function StudioProvider({
     [analysis],
   );
 
+  const checkCommand = useCallback(
+    (command: DocumentCommand): CommandResult => {
+      const doc = docRef.current;
+      if (!doc) return { ok: false, message: "No scene is open." };
+      return doc.checkCommand(command);
+    },
+    [],
+  );
+
   const runCommand = useCallback((command: DocumentCommand): CommandResult => {
     const doc = docRef.current;
     if (!doc) return { ok: false, message: "No scene is open." };
     return doc.run(command);
+  }, []);
+
+  const retrySave = useCallback(async (): Promise<void> => {
+    const doc = docRef.current;
+    if (!doc) return;
+    await doc.save();
   }, []);
 
   const undo = useCallback((): boolean => {
@@ -641,7 +670,9 @@ export function StudioProvider({
       activeClipId,
       playOrToggleClip,
       reportActiveClipChange,
+      checkCommand,
       runCommand,
+      retrySave,
       removeClipWithToast,
       sequencesUsingClip,
       undo,
@@ -667,6 +698,7 @@ export function StudioProvider({
     activeClipId,
     analysis,
     canSolo,
+    checkCommand,
     currentGeneration,
     docState,
     liveStatus,
@@ -679,6 +711,7 @@ export function StudioProvider({
     removeClipWithToast,
     reportActiveClipChange,
     reportLiveStatus,
+    retrySave,
     runCommand,
     scrollToDownload,
     select,

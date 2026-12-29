@@ -14,7 +14,7 @@ function TopBar({ registry }: { readonly registry: ViewRegistry }) {
   const studio = useStudio();
   const title = studio?.docState.title;
   const revisionId = studio?.docState.scene.revisionId;
-  const saved = studio?.docState.saveState.status === "saved";
+  const saveState = studio?.docState.saveState;
 
   return (
     <header className="top-bar">
@@ -28,7 +28,11 @@ function TopBar({ registry }: { readonly registry: ViewRegistry }) {
             /
           </span>
           <TruncatedName as="h1" className="game-name" name={title} />
-          {saved ? <Chip className="saved">Saved</Chip> : null}
+          {saveState?.status === "saved" ? (
+            <Chip className="saved">Saved</Chip>
+          ) : saveState?.status === "not-saved" ? (
+            <Chip className="saved not-saved">Not saved</Chip>
+          ) : null}
           <span className="spacer" />
           <span
             className="scene-chip"
@@ -171,6 +175,24 @@ export function Frame({
       <aside className="details" aria-label="Details">
         <View region="details" registry={registry} />
       </aside>
+      <div className="save-alert-host" role="alert" aria-live="assertive">
+        {studio?.docState.saveState.status === "not-saved" ? (
+          <div className="save-error-toast">
+            <StudioIcon name="warn" className="ic" />
+            <span>{studio.docState.saveState.message}</span>
+            <Button
+              type="button"
+              size="small"
+              variant="secondary"
+              onClick={() => {
+                void studio.retrySave();
+              }}
+            >
+              Try again
+            </Button>
+          </div>
+        ) : null}
+      </div>
       <ToastHost />
     </div>
   );

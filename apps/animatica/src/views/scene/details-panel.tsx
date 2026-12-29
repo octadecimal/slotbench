@@ -54,35 +54,19 @@ function clipSubtext(clip: Clip): string {
 function formatSequenceUsageDescription(
   usages: readonly SequenceUsage[],
 ): ReactNode {
-  if (usages.length === 1) {
-    const only = usages[0];
-    if (only) {
-      const freq =
-        only.count === 1
-          ? "once"
-          : only.count === 2
-            ? "twice"
-            : `${only.count.toString()} times`;
-      return (
-        <>
-          The sequence <b>{only.sequenceName}</b> plays it {freq}. Removing the
-          clip takes it out of there too. The rest of the sequence stays as it
-          is.
-        </>
-      );
-    }
-  }
+  const freqWord = (count: number) =>
+    count === 1 ? "once" : count === 2 ? "twice" : `${count.toString()} times`;
   return (
     <>
-      The sequences{" "}
+      The sequence{" "}
       {usages.map((u, idx) => (
         <span key={u.sequenceId}>
           {idx > 0 ? (idx === usages.length - 1 ? " and " : ", ") : null}
-          <b>{u.sequenceName}</b>
+          <b>{u.sequenceName}</b> plays it {freqWord(u.count)}
         </span>
-      ))}{" "}
-      play it. Removing the clip takes it out of there too. The rest of each
-      sequence stays as it is.
+      ))}
+      . Removing the clip takes it out of there too. The rest of the{" "}
+      {usages.length === 1 ? "sequence" : "sequences"} stays as it is.
     </>
   );
 }
@@ -222,6 +206,7 @@ export function DetailsPanel() {
     setSolo,
     activeClipId,
     playOrToggleClip,
+    checkCommand,
     runCommand,
     removeClipWithToast,
     sequencesUsingClip,
@@ -478,21 +463,12 @@ export function DetailsPanel() {
 
   const handleRenameInput = (clipId: string, nextVal: string) => {
     setRenameValue(nextVal);
-    const trimmed = nextVal.trim();
-    if (!trimmed) {
-      setRenameError("A clip needs a name.");
-      return;
-    }
-    const duplicate = selectedItem.clips.some(
-      (c) => c.clip.id !== clipId && c.clip.name === trimmed,
-    );
-    if (duplicate) {
-      setRenameError(
-        `${selectedItem.name} already has a clip named “${trimmed}”.`,
-      );
-      return;
-    }
-    setRenameError(null);
+    const check = checkCommand({
+      kind: "rename-clip",
+      clipId,
+      name: nextVal,
+    });
+    setRenameError(check.ok ? null : check.message);
   };
 
   const submitRename = (clip: Clip, fromBlur: boolean) => {
@@ -666,6 +642,7 @@ export function DetailsPanel() {
                           value={renameValue}
                           aria-label="Name of this clip"
                           aria-invalid={renameError !== null}
+                          aria-describedby={`ren-note-${clip.id}`}
                           spellCheck={false}
                           autoComplete="off"
                           onChange={(e) => {
@@ -685,7 +662,11 @@ export function DetailsPanel() {
                             submitRename(clip, true);
                           }}
                         />
-                        <small className={renameError ? "bad" : undefined}>
+                        <small
+                          id={`ren-note-${clip.id}`}
+                          role={renameError ? "alert" : undefined}
+                          className={renameError ? "bad" : undefined}
+                        >
                           {renameError ??
                             "A game starts this clip by its name."}
                         </small>
@@ -905,7 +886,9 @@ export function DetailsPanel() {
               removeClipWithToast(clipId, clipName);
             }}
           >
-            Remove from both
+            {pendingRemove && pendingRemove.usages.length > 1
+              ? "Remove from all"
+              : "Remove from both"}
           </Button>
         </DialogActions>
       </Dialog>

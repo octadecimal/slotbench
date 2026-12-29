@@ -81,6 +81,7 @@ export interface OpenDocumentOptions {
 export interface AnimaticaDocument {
   read(): DocumentState;
   subscribe(listener: () => void): () => void;
+  checkCommand(command: DocumentCommand): CommandResult;
   run(
     command: DocumentCommand,
     options?: { readonly gesture?: string },
@@ -741,6 +742,39 @@ function createDocumentFromOpened(
     }
   };
 
+  const subjectNameForCommand = (
+    command: DocumentCommand,
+  ): string | undefined => {
+    if (command.kind !== "rename-clip") return undefined;
+    const targetClip = current.motion?.clips.find(
+      (c) => c.id === command.clipId,
+    );
+    if (!targetClip) return undefined;
+    if (targetClip.kind !== "movement") return "The scene";
+    if (targetClip.target.kind === "element") {
+      const targetId = targetClip.target.id;
+      return (
+        current.scene.hierarchy.elements.find((e) => e.id === targetId)?.name ??
+        targetId
+      );
+    }
+    const targetId = targetClip.target.id;
+    return (
+      current.scene.symbols?.find((s) => s.id === targetId)?.name ?? targetId
+    );
+  };
+
+  const checkCommand = (command: DocumentCommand): CommandResult => {
+    const subjectName = subjectNameForCommand(command);
+    const outcome = applyCommand(current.motion, command, {
+      collapseEmptyToUndefined: false,
+      pictureFiles: current.pictureFiles,
+      ...(subjectName !== undefined ? { subjectName } : {}),
+    });
+    if (!outcome.ok) return outcome;
+    return { ok: true, changed: outcome.changed };
+  };
+
   const run = (
     command: DocumentCommand,
     runOptions?: { readonly gesture?: string },
@@ -749,27 +783,7 @@ function createDocumentFromOpened(
       command.kind === "set-rig" ||
       command.kind === "remove-rig" ||
       (command.kind === "add-clip" && command.rig !== undefined);
-    let subjectName: string | undefined;
-    if (command.kind === "rename-clip") {
-      const targetClip = current.motion?.clips.find(
-        (c) => c.id === command.clipId,
-      );
-      if (targetClip) {
-        if (targetClip.kind !== "movement") {
-          subjectName = "The scene";
-        } else if (targetClip.target.kind === "element") {
-          const targetId = targetClip.target.id;
-          subjectName =
-            current.scene.hierarchy.elements.find((e) => e.id === targetId)
-              ?.name ?? targetId;
-        } else {
-          const targetId = targetClip.target.id;
-          subjectName =
-            current.scene.symbols?.find((s) => s.id === targetId)?.name ??
-            targetId;
-        }
-      }
-    }
+    const subjectName = subjectNameForCommand(command);
     const outcome = applyCommand(current.motion, command, {
       collapseEmptyToUndefined: false,
       pictureFiles: current.pictureFiles,
@@ -1138,6 +1152,7 @@ function createDocumentFromOpened(
         listeners.delete(listener);
       };
     },
+    checkCommand,
     run,
     endGesture() {
       activeGesture = undefined;

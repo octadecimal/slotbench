@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { computeSizes, motionGzipBytes } from "@slotbench/animatica-document";
-import { readMotion, type MotionDocument } from "@slotbench/motion";
+import { MotionDocument, readMotion } from "@slotbench/motion";
 import { BuiltScene } from "@slotbench/scene";
 import { z } from "zod";
 
@@ -84,20 +84,78 @@ async function mountMockStore(
       | { readonly baseBytes: number; readonly motionPlayerBytes: number }
       | undefined;
     readonly title: string;
+    readonly onPut?: (body: {
+      readonly revision: string;
+      readonly motion?: MotionDocument;
+      readonly pictures?: readonly string[];
+      readonly fitted?: readonly unknown[];
+    }) =>
+      | {
+          readonly ok: false;
+          readonly why: "refused" | "changed-on-disk";
+          readonly message: string;
+        }
+      | undefined;
   },
 ) {
+  let savedScene: BuiltScene = structuredClone(payload.scene);
+  let savedMotion: MotionDocument | undefined =
+    payload.motion !== undefined ? structuredClone(payload.motion) : undefined;
+  let savedChecksum = payload.motionChecksum;
+  let revNum = 1;
+  const putBodySchema = z.object({
+    revision: z.string(),
+    motion: MotionDocument.optional(),
+    pictures: z.array(z.string()).optional(),
+  });
+
   await page.route("**/scene-store", async (route) => {
     if (route.request().method() === "PUT") {
+      const parsedPut = putBodySchema.parse(route.request().postDataJSON());
+      const reqBody = {
+        revision: parsedPut.revision,
+        ...(parsedPut.motion !== undefined ? { motion: parsedPut.motion } : {}),
+        ...(parsedPut.pictures !== undefined
+          ? { pictures: parsedPut.pictures }
+          : {}),
+      };
+      const override = payload.onPut?.(reqBody);
+      if (override) {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(override),
+        });
+        return;
+      }
+      revNum += 1;
+      savedMotion = reqBody.motion;
+      if (savedMotion) {
+        savedChecksum = revNum.toString(16).padStart(64, "a");
+        savedScene = {
+          ...savedScene,
+          animation: {
+            motion: savedChecksum,
+            pictures: [...(reqBody.pictures ?? [])],
+            fitted: savedScene.animation?.fitted ?? [],
+          },
+        };
+      } else {
+        const rest: BuiltScene = { ...savedScene };
+        delete rest.animation;
+        savedScene = rest;
+        savedChecksum = undefined;
+      }
       await route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
           ok: true,
-          revision: "test-rev-2",
-          scene: payload.scene,
-          ...(payload.motion !== undefined ? { motion: payload.motion } : {}),
-          ...(payload.motionChecksum !== undefined
-            ? { motionChecksum: payload.motionChecksum }
+          revision: `test-rev-${revNum.toString()}`,
+          scene: savedScene,
+          ...(savedMotion !== undefined ? { motion: savedMotion } : {}),
+          ...(savedChecksum !== undefined
+            ? { motionChecksum: savedChecksum }
             : {}),
           pictureFiles: payload.pictureFiles,
         }),
@@ -108,12 +166,12 @@ async function mountMockStore(
       status: 200,
       contentType: "application/json",
       body: JSON.stringify({
-        scene: payload.scene,
-        ...(payload.motion !== undefined ? { motion: payload.motion } : {}),
-        ...(payload.motionChecksum !== undefined
-          ? { motionChecksum: payload.motionChecksum }
+        scene: savedScene,
+        ...(savedMotion !== undefined ? { motion: savedMotion } : {}),
+        ...(savedChecksum !== undefined
+          ? { motionChecksum: savedChecksum }
           : {}),
-        revision: "test-rev",
+        revision: `test-rev-${revNum.toString()}`,
         pictureFiles: payload.pictureFiles,
         ...(payload.clientSize !== undefined
           ? { clientSize: payload.clientSize }
@@ -558,6 +616,160 @@ test.describe("Slice 5: one element and what everything costs", () => {
     await page.locator(".rail-row", { hasText: "still" }).first().click();
     await expect(page.locator(".details")).toContainText(
       "Nothing here is animated yet.",
+    );
+  });
+
+  test("Group 2: Undo toast survives auto-save, failed save shows Not saved + Try again + alert, multi-sequence prompt names each sequence and uses Remove from all, rename exposes aria-invalid/describedby", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const clientSize = readRealClientSize();
+
+    // Add a second sequence referencing crown-win twice so crown-win is used once in big win and twice in small win.
+    const motionWithTwoSeqs: MotionDocument = {
+      ...bundle.motion,
+      clips: [
+        ...bundle.motion.clips,
+        {
+          kind: "sequence",
+          id: "small-win",
+          name: "small win",
+          length: 2000,
+          blocks: [
+            { id: "sw-1", clipId: "crown-win", start: 0, length: 600 },
+            { id: "sw-2", clipId: "crown-win", start: 800, length: 600 },
+          ],
+          markers: [],
+        },
+      ],
+    };
+
+    let putCount = 0;
+    let failMode: "none" | "refused" | "changed-on-disk" = "none";
+    let lastSavedMotion: MotionDocument | undefined;
+    await mountMockStore(page, {
+      ...bundle,
+      motion: motionWithTwoSeqs,
+      clientSize,
+      title: "Starlight Meadow",
+      onPut(body) {
+        putCount += 1;
+        if (failMode === "refused") {
+          return {
+            ok: false,
+            why: "refused",
+            message: "Delivery picture is missing on disk.",
+          };
+        }
+        if (failMode === "changed-on-disk") {
+          return {
+            ok: false,
+            why: "changed-on-disk",
+            message: "The scene folder changed outside Animatica.",
+          };
+        }
+        lastSavedMotion = body.motion;
+        return undefined;
+      },
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // 1. Multi-sequence remove prompt names each sequence with its count and says "Remove from all".
+    await page.locator(".rail-row", { hasText: "Golden crown" }).click();
+    await page.getByRole("button", { name: "More for win" }).click();
+    await page.getByRole("menuitem", { name: "Remove" }).click();
+    const dlg = page.getByRole("alertdialog");
+    await expect(dlg).toContainText(
+      "The sequence big win plays it once and small win plays it twice. Removing the clip takes it out of there too. The rest of the sequences stays as it is.",
+    );
+    await expect(
+      dlg.getByRole("button", { name: "Remove from all" }),
+    ).toBeVisible();
+
+    // Confirm remove -> auto-save runs (> 400ms) -> Undo toast MUST survive auto-save!
+    const putsBeforeRemove = putCount;
+    await dlg.getByRole("button", { name: "Remove from all" }).click();
+    await expect.poll(() => putCount).toBeGreaterThan(putsBeforeRemove);
+    await page.waitForTimeout(350);
+    await expect(
+      page.getByRole("button", { name: "Undo" }).last(),
+    ).toBeVisible();
+    await expect(page.locator(".ui-toast-host")).toContainText("Removed");
+
+    // Click toast Undo -> brings clip back into BOTH sequences in one step.
+    await page
+      .locator(".ui-toast-host")
+      .getByRole("button", { name: "Undo" })
+      .click();
+    await expect(
+      page.locator(".crow .clip .tx b", { hasText: "win" }),
+    ).toBeVisible();
+
+    // 2. Rename validation uses aria-invalid + aria-describedby.
+    await page.getByRole("button", { name: "More for win" }).click();
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    const renInput = page.locator(".ren input");
+    await renInput.fill("idle");
+    await expect(renInput).toHaveAttribute("aria-invalid", "true");
+    const descId = await renInput.getAttribute("aria-describedby");
+    expect(descId).toBeTruthy();
+    if (descId) {
+      await expect(page.locator(`#${descId}`)).toContainText(
+        "already has a clip named",
+      );
+    }
+    await renInput.press("Escape");
+
+    // 3. Failed save (refused): shows "Not saved" in warning color, alert sentence, Try again button;
+    //    fails again on first Try again, succeeds on second Try again, persists rename on disk.
+    failMode = "refused";
+    await page.getByRole("button", { name: "More for win" }).click();
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    await page.locator(".ren input").fill("sparkle-win");
+    await page.locator(".ren input").press("Enter");
+
+    const notSavedChip = page.locator(".top-bar .saved.not-saved");
+    await expect(notSavedChip).toHaveText("Not saved");
+    const alertRegion = page.locator('[role="alert"]');
+    await expect(alertRegion).toContainText(
+      "Delivery picture is missing on disk.",
+    );
+    await expect(
+      page.locator(".crow .clip .tx b", { hasText: "sparkle-win" }),
+    ).toBeVisible();
+
+    // First Try again -> still fails.
+    const tryAgainBtn = page.getByRole("button", { name: "Try again" });
+    await expect(tryAgainBtn).toBeVisible();
+    const putsBeforeRetry1 = putCount;
+    await tryAgainBtn.click();
+    await expect.poll(() => putCount).toBeGreaterThan(putsBeforeRetry1);
+    await expect(notSavedChip).toBeVisible();
+    await expect(alertRegion).toContainText(
+      "Delivery picture is missing on disk.",
+    );
+
+    // Second Try again -> succeeds, returns to "Saved", change is persisted.
+    failMode = "none";
+    await tryAgainBtn.click();
+    await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+    expect(lastSavedMotion?.clips.some((c) => c.name === "sparkle-win")).toBe(
+      true,
+    );
+
+    // 4. Failed save (changed-on-disk): shows "Not saved" and document's conflict message.
+    failMode = "changed-on-disk";
+    await page.getByRole("button", { name: "More for sparkle-win" }).click();
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    await page.locator(".ren input").fill("win");
+    await page.locator(".ren input").press("Enter");
+    await expect(page.locator(".top-bar .saved.not-saved")).toHaveText(
+      "Not saved",
+    );
+    await expect(alertRegion).toContainText(
+      "The scene folder changed outside Animatica.",
     );
   });
 });
