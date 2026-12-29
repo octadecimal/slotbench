@@ -1,7 +1,15 @@
-import { IconButton } from "@slotbench/ui/button";
+import { Button, IconButton } from "@slotbench/ui/button";
+import { useRef } from "react";
 import { StudioIcon } from "../../icons.tsx";
 import type { ClipStatus } from "../../scene-model.ts";
 import { useStudio } from "../../studio-context.tsx";
+import { ClipList, clipKindMeta, clipSubtext } from "./clip-list.tsx";
+import {
+  ElementDownloadSummary,
+  SceneDownloadSummary,
+} from "./download-summary.tsx";
+
+export { clipKindMeta, clipSubtext };
 
 function BrokenClipNotice({
   status,
@@ -26,9 +34,31 @@ function BrokenClipNotice({
 
 export function DetailsPanel() {
   const studio = useStudio();
+  const panelHeadingRef = useRef<HTMLHeadingElement | null>(null);
+
   if (!studio) return null;
 
-  const { docState, analysis, selectedItem, select, pictureErrors } = studio;
+  const {
+    docState,
+    analysis,
+    layout,
+    selectedItem,
+    select,
+    solo,
+    canSolo,
+    setSolo,
+    activeClipId,
+    playing,
+    playOrToggleClip,
+    checkCommand,
+    runCommand,
+    removeClipWithToast,
+    sequencesUsingClip,
+    thumbnailUrl,
+    pictureErrors,
+    downloadSectionRef,
+  } = studio;
+  const { sizes } = docState;
 
   if (!selectedItem) {
     const noneAnimated =
@@ -36,6 +66,7 @@ export function DetailsPanel() {
       analysis.movingCount === 0 &&
       !analysis.hasAnyPlayableIdle &&
       analysis.brokenClips.length === 0;
+
     return (
       <>
         <div className="panel-head">
@@ -95,7 +126,7 @@ export function DetailsPanel() {
                         <StudioIcon name="warn" className="clip-warn-icon" />
                       </span>
                       <span className="tx">
-                        <b>
+                        <b title={`${item.name} · ${status.clip.name}`}>
                           {item.name} · {status.clip.name}
                         </b>
                         <small>This clip can’t be played</small>
@@ -127,6 +158,13 @@ export function DetailsPanel() {
               </div>
             ) : null}
           </section>
+
+          <SceneDownloadSummary
+            sizes={sizes}
+            analysis={analysis}
+            hasRigs={(docState.motion?.rigs.length ?? 0) > 0}
+            downloadSectionRef={downloadSectionRef}
+          />
         </div>
       </>
     );
@@ -138,6 +176,12 @@ export function DetailsPanel() {
       : selectedItem.elementKind === "symbol" && selectedItem.copiesInView > 0
         ? `${selectedItem.kindLabel}. ${selectedItem.copiesInView.toString()} ${selectedItem.copiesInView === 1 ? "copy" : "copies"} in view share these clips`
         : selectedItem.kindLabel;
+
+  const elSizes = sizes.elements[selectedItem.key];
+  const clipSizeById = new Map(sizes.clips.map((c) => [c.clipId, c]));
+  const thumbUrl = selectedItem.thumbnailId
+    ? thumbnailUrl(selectedItem.thumbnailId)
+    : undefined;
 
   return (
     <>
@@ -154,27 +198,66 @@ export function DetailsPanel() {
           >
             <StudioIcon name="back" />
           </IconButton>
-          <h2>{selectedItem.name}</h2>
+          <h2 ref={panelHeadingRef} tabIndex={-1}>
+            {selectedItem.name}
+          </h2>
+          <span className="spacer" />
+          {selectedItem.target.kind !== "scene" ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              className="panel-solo"
+              aria-pressed={solo}
+              disabled={!canSolo}
+              title={
+                !canSolo
+                  ? `${selectedItem.name} isn’t in this layout`
+                  : undefined
+              }
+              onClick={() => {
+                setSolo(!solo);
+              }}
+            >
+              <StudioIcon name="solo" />
+              Solo
+            </Button>
+          ) : null}
         </div>
         <p className="panel-sub">{sub}</p>
       </div>
       <div className="panel-body">
-        {!selectedItem.inLayout ? (
+        {!selectedItem.inLayout && selectedItem.target.kind !== "scene" ? (
           <section className="panel-sec">
             <p className="panel-note">
-              {selectedItem.name} isn’t in the {analysis.layout} layout.
+              {selectedItem.name} isn’t in the {layout} layout.
             </p>
           </section>
         ) : null}
+
+        <ClipList
+          selectedItem={selectedItem}
+          clipSizeById={clipSizeById}
+          activeClipId={activeClipId}
+          playing={playing}
+          thumbUrl={thumbUrl}
+          thumbnailUrl={thumbnailUrl}
+          panelHeadingRef={panelHeadingRef}
+          playOrToggleClip={playOrToggleClip}
+          checkCommand={checkCommand}
+          runCommand={runCommand}
+          removeClipWithToast={removeClipWithToast}
+          sequencesUsingClip={sequencesUsingClip}
+        />
+
         {selectedItem.brokenClips.length > 0 ? (
           <section className="panel-sec panel-warns">
-            {selectedItem.brokenClips.map((status, idx) => (
+            {selectedItem.brokenClips.map((status) => (
               <BrokenClipNotice
                 key={status.clip.id}
                 status={status}
                 standsStillName={
-                  !selectedItem.moves &&
-                  idx === selectedItem.brokenClips.length - 1
+                  !selectedItem.moves && selectedItem.target.kind !== "scene"
                     ? selectedItem.name
                     : undefined
                 }
@@ -182,6 +265,15 @@ export function DetailsPanel() {
             ))}
           </section>
         ) : null}
+
+        {elSizes && (elSizes.clipCount > 0 || elSizes.hasRig) ? (
+          <ElementDownloadSummary
+            selectedItem={selectedItem}
+            elSizes={elSizes}
+            motionPlayerBytes={sizes.motionPlayerBytes}
+          />
+        ) : null}
+
         {!selectedItem.moves && selectedItem.brokenClips.length === 0 ? (
           <section className="panel-sec">
             <p className="panel-note">Nothing here is animated yet.</p>

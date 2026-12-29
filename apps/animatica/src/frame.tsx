@@ -1,6 +1,7 @@
 import type { SceneStore } from "@slotbench/animatica-document";
 import { Button, IconButton } from "@slotbench/ui/button";
 import { Chip } from "@slotbench/ui/chip";
+import { ToastHost } from "@slotbench/ui/toast";
 import { useCallback, useState, type CSSProperties } from "react";
 import mark from "./brand/mark-small.svg";
 import { StudioIcon } from "./icons.tsx";
@@ -13,7 +14,8 @@ function TopBar({ registry }: { readonly registry: ViewRegistry }) {
   const studio = useStudio();
   const title = studio?.docState.title;
   const revisionId = studio?.docState.scene.revisionId;
-  const saved = studio?.docState.saveState.status === "saved";
+  const saveState = studio?.docState.saveState;
+  const lastSaveError = studio?.lastSaveError ?? null;
 
   return (
     <header className="top-bar">
@@ -27,7 +29,11 @@ function TopBar({ registry }: { readonly registry: ViewRegistry }) {
             /
           </span>
           <TruncatedName as="h1" className="game-name" name={title} />
-          {saved ? <Chip className="saved">Saved</Chip> : null}
+          {lastSaveError !== null ? (
+            <Chip className="saved not-saved">Not saved</Chip>
+          ) : saveState?.status === "saved" ? (
+            <Chip className="saved">Saved</Chip>
+          ) : null}
           <span className="spacer" />
           <span
             className="scene-chip"
@@ -44,14 +50,25 @@ function TopBar({ registry }: { readonly registry: ViewRegistry }) {
       ) : null}
       <span className="spacer" />
       <View region="top" registry={registry} />
-      <IconButton label="Undo" type="button" title="Undo (Ctrl+Z)" disabled>
+      <IconButton
+        label="Undo"
+        type="button"
+        title="Undo (Ctrl+Z)"
+        disabled={!studio?.docState.canUndo}
+        onClick={() => {
+          studio?.undo();
+        }}
+      >
         <StudioIcon name="undo" />
       </IconButton>
       <IconButton
         label="Redo"
         type="button"
         title="Redo (Ctrl+Shift+Z)"
-        disabled
+        disabled={!studio?.docState.canRedo}
+        onClick={() => {
+          studio?.redo();
+        }}
       >
         <StudioIcon name="redo" />
       </IconButton>
@@ -101,9 +118,18 @@ export function Frame({
       ? { "--scene-w": sceneSize.width, "--scene-h": sceneSize.height }
       : undefined;
 
+  const frameClasses = [
+    "studio-frame",
+    studio?.solo ? "solo" : undefined,
+    studio?.selectedItem ? "has-selection" : undefined,
+    studio && !studio.analysis.hasPortraitLayout ? "no-portrait" : undefined,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
     <div
-      className="studio-frame"
+      className={frameClasses}
       data-layout={studio?.layout ?? "landscape"}
       style={frameStyle}
     >
@@ -150,6 +176,39 @@ export function Frame({
       <aside className="details" aria-label="Details">
         <View region="details" registry={registry} />
       </aside>
+      <div className="save-alert-host">
+        <div
+          className={
+            studio?.lastSaveError !== null &&
+            studio?.lastSaveError !== undefined
+              ? "save-error-toast"
+              : "sr-only"
+          }
+        >
+          {studio?.lastSaveError !== null &&
+          studio?.lastSaveError !== undefined ? (
+            <StudioIcon name="warn" className="ic" />
+          ) : null}
+          <span role="alert" aria-live="assertive">
+            {studio?.lastSaveError ?? ""}
+          </span>
+          {studio?.lastSaveError !== null &&
+          studio?.lastSaveError !== undefined ? (
+            <Button
+              type="button"
+              size="small"
+              variant="secondary"
+              disabled={studio.isSaving}
+              onClick={() => {
+                void studio.retrySave();
+              }}
+            >
+              Try again
+            </Button>
+          ) : null}
+        </div>
+      </div>
+      <ToastHost />
     </div>
   );
 }

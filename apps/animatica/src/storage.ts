@@ -36,7 +36,12 @@ const openedSchema = z.union([
     motionError: z.string().optional(),
     revision: z.string(),
     pictureFiles: z.record(z.string(), pictureFileSchema),
-    clientBytes: z.number().int().nonnegative().optional(),
+    clientSize: z
+      .strictObject({
+        baseBytes: z.number().int().nonnegative(),
+        motionPlayerBytes: z.number().int().nonnegative(),
+      })
+      .optional(),
     title: z.string().optional(),
   }),
   refusedSchema,
@@ -119,9 +124,18 @@ async function askJson(path: string, request: RequestInit): Promise<unknown> {
  * The scene store over HTTP to Animatica's local development server.
  * Rejects when the server does not answer.
  */
+function parseServerAnswer<T>(schema: z.ZodType<T>, raw: unknown): T {
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    throw new Error("The studio's server sent an unexpected answer.");
+  }
+  return parsed.data;
+}
+
 export const sceneStore: SceneStore = {
   async open(): Promise<OpenedScene> {
-    const parsed = openedSchema.parse(
+    const parsed = parseServerAnswer(
+      openedSchema,
       await askJson(sceneStoreAddress, { cache: "no-store" }),
     );
     if ("ok" in parsed) throw new Error(parsed.message);
@@ -134,8 +148,8 @@ export const sceneStore: SceneStore = {
         : {}),
       revision: parsed.revision,
       pictureFiles: parsed.pictureFiles,
-      ...(parsed.clientBytes !== undefined
-        ? { clientBytes: parsed.clientBytes }
+      ...(parsed.clientSize !== undefined
+        ? { clientSize: parsed.clientSize }
         : {}),
       ...(parsed.title !== undefined ? { title: parsed.title } : {}),
     };
@@ -150,7 +164,7 @@ export const sceneStore: SceneStore = {
     });
     const contentType = response.headers.get("content-type");
     if (contentType === "application/json") {
-      const parsed = refusedSchema.parse(await response.json());
+      const parsed = parseServerAnswer(refusedSchema, await response.json());
       throw new Error(parsed.message);
     }
     if (!response.ok || contentType !== "image/png") {
@@ -171,7 +185,8 @@ export const sceneStore: SceneStore = {
         ? { keepPictures: [...request.keepPictures] }
         : {}),
     };
-    const parsed = savedAnimationsSchema.parse(
+    const parsed = parseServerAnswer(
+      savedAnimationsSchema,
       await askJson(sceneStoreAddress, {
         method: "PUT",
         headers: { "content-type": "application/json" },
@@ -205,7 +220,8 @@ export const sceneStore: SceneStore = {
         ? { keepPictures: [...request.keepPictures] }
         : {}),
     };
-    const parsed = addPicturesSchema.parse(
+    const parsed = parseServerAnswer(
+      addPicturesSchema,
       await askJson(`${sceneStoreAddress}/pictures`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -248,7 +264,8 @@ export const sceneStore: SceneStore = {
         ? { keepPictures: [...request.keepPictures] }
         : {}),
     };
-    const parsed = replacePictureSchema.parse(
+    const parsed = parseServerAnswer(
+      replacePictureSchema,
       await askJson(`${sceneStoreAddress}/replace-picture`, {
         method: "PUT",
         headers: { "content-type": "application/json" },

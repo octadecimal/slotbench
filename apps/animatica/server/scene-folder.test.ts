@@ -1,4 +1,5 @@
 import {
+  cp,
   mkdir,
   readdir,
   readFile,
@@ -7,7 +8,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   isAnimaticaPictureId,
   openDocument,
@@ -462,6 +463,48 @@ describe("scene-folder store", () => {
     expect(reopened.motion?.clips[0]?.id).toBe("one");
   });
 
+  it("reads client-size.json when valid and returns undefined when missing or invalid", async () => {
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const validPath = join(repository, "valid-client-size.json");
+    await writeFile(
+      validPath,
+      JSON.stringify({
+        commit: "abc",
+        base: { raw: 700_000, gzip: 220_000 },
+        motionPlayer: { raw: 60_000, gzip: 21_500 },
+      }),
+    );
+    const validStore = await openSceneFolder(repository, gameFolder, {
+      clientSizeFile: validPath,
+    });
+    expect((await validStore.open()).clientSize).toEqual({
+      baseBytes: 220_000,
+      motionPlayerBytes: 21_500,
+    });
+
+    const missingStore = await openSceneFolder(repository, gameFolder, {
+      clientSizeFile: join(repository, "does-not-exist.json"),
+    });
+    expect((await missingStore.open()).clientSize).toBeUndefined();
+
+    const brokenJsonPath = join(repository, "broken-client-size.json");
+    await writeFile(brokenJsonPath, "{not valid json");
+    const brokenStore = await openSceneFolder(repository, gameFolder, {
+      clientSizeFile: brokenJsonPath,
+    });
+    expect((await brokenStore.open()).clientSize).toBeUndefined();
+
+    const wrongSchemaPath = join(repository, "wrong-schema-client-size.json");
+    await writeFile(
+      wrongSchemaPath,
+      JSON.stringify({ base: { gzip: -5 }, motionPlayer: {} }),
+    );
+    const wrongSchemaStore = await openSceneFolder(repository, gameFolder, {
+      clientSizeFile: wrongSchemaPath,
+    });
+    expect((await wrongSchemaStore.open()).clientSize).toBeUndefined();
+  });
+
   it("keeps a rig's closed-eyes named picture file and manifest entry across save, clip removal, undo/redo, and reports missing files", async () => {
     const { repository, gameFolder } = await makePocketLinesRepo();
     const store = await openSceneFolder(repository, gameFolder);
@@ -598,5 +641,176 @@ describe("scene-folder store", () => {
           (p) => p.code === "missing-picture" && p.message.includes(closedId),
         ),
     ).toBe(true);
+  });
+
+  it("Group 1: real Pocket Lines and Starlight Meadow clip/element prices match exact removal deltas and last-clip player drop", async () => {
+    const sampleSource = resolve(import.meta.dirname, "../sample");
+    const clientSizeSource = resolve(
+      import.meta.dirname,
+      "../../mechanaria/client/client-size.json",
+    );
+    const withClientSize = async (repository: string) => {
+      const dest = join(repository, "apps/mechanaria/client/client-size.json");
+      await mkdir(join(repository, "apps/mechanaria/client"), {
+        recursive: true,
+      });
+      await cp(clientSizeSource, dest);
+    };
+    const games: readonly {
+      readonly name: string;
+      readonly setup: () => Promise<{
+        readonly repository: string;
+        readonly gameFolder: string;
+      }>;
+    }[] = [
+      {
+        name: "Pocket Lines",
+        setup: async () => {
+          const res = await makePocketLinesRepo();
+          await withClientSize(res.repository);
+          return res;
+        },
+      },
+      {
+        name: "Starlight Meadow",
+        setup: async () => {
+          const { repository } = await makePocketLinesRepo();
+          await withClientSize(repository);
+          const sampleCopy = join(repository, "apps/animatica/sample");
+          await cp(sampleSource, sampleCopy, { recursive: true });
+          return { repository, gameFolder: sampleCopy };
+        },
+      },
+    ];
+
+    for (const game of games) {
+      const { repository, gameFolder } = await game.setup();
+      const store = await openSceneFolder(repository, gameFolder);
+      const doc = await openDocument(store);
+      const before = doc.read().sizes;
+      expect(typeof before.totalBytes).toBe("number");
+      expect(typeof before.motionPlayerBytes).toBe("number");
+      const playerBytes = Number(before.motionPlayerBytes);
+      expect(playerBytes).toBeGreaterThan(0);
+
+      // Every clip's bytes equals exact removal delta (+ playerBytes if sole clip).
+      for (const clipEntry of before.clips) {
+        expect(typeof clipEntry.bytes).toBe("number");
+        expect(
+          doc.run({ kind: "remove-clip", clipId: clipEntry.clipId }),
+        ).toEqual({ ok: true, changed: true });
+        const after = doc.read().sizes;
+        const expectedDrop =
+          Number(clipEntry.bytes) +
+          (after.clips.length === 0 ? playerBytes : 0);
+        expect(
+          Number(before.totalBytes) - Number(after.totalBytes),
+          `${game.name} clip ${clipEntry.clipId}`,
+        ).toBe(expectedDrop);
+        expect(doc.undo()).toBe(true);
+      }
+
+      // Every element's totalBytes equals exact removal delta of all its clips and rigs.
+      for (const [elKey, elEntry] of Object.entries(before.elements)) {
+        const clipIds = before.clips
+          .filter((c) => c.targetKey === elKey)
+          .map((c) => c.clipId);
+        const rigs =
+          elKey === "scene"
+            ? []
+            : (doc.read().motion?.rigs ?? []).filter(
+                (r) => `${r.target.kind}:${r.target.id}` === elKey,
+              );
+        let steps = 0;
+        for (const cid of clipIds) {
+          expect(doc.run({ kind: "remove-clip", clipId: cid })).toEqual({
+            ok: true,
+            changed: true,
+          });
+          steps += 1;
+        }
+        for (const rig of rigs) {
+          expect(
+            doc.run({
+              kind: "remove-rig",
+              target: rig.target,
+              variantId: rig.variant.id,
+            }),
+          ).toEqual({ ok: true, changed: true });
+          steps += 1;
+        }
+        const afterEl = doc.read().sizes;
+        const expectedDrop =
+          Number(elEntry.totalBytes) +
+          (afterEl.clips.length === 0 ? playerBytes : 0);
+        expect(
+          Number(before.totalBytes) - Number(afterEl.totalBytes),
+          `${game.name} element ${elKey}`,
+        ).toBe(expectedDrop);
+        for (let i = 0; i < steps; i++) expect(doc.undo()).toBe(true);
+      }
+
+      // Remove all clips except the last one -> soleAnimation becomes true, removing last drops clip + playerBytes.
+      const allClipIds = before.clips.map((c) => c.clipId);
+      for (const cid of allClipIds.slice(0, -1)) {
+        expect(doc.run({ kind: "remove-clip", clipId: cid })).toEqual({
+          ok: true,
+          changed: true,
+        });
+      }
+      const oneLeft = doc.read().sizes;
+      expect(oneLeft.clips).toHaveLength(1);
+      const lastClip = oneLeft.clips[0];
+      expect(lastClip).toBeDefined();
+      if (!lastClip) continue;
+      expect(oneLeft.elements[lastClip.targetKey]?.soleAnimation).toBe(true);
+      expect(doc.run({ kind: "remove-clip", clipId: lastClip.clipId })).toEqual(
+        { ok: true, changed: true },
+      );
+      const zeroLeft = doc.read().sizes;
+      expect(Number(oneLeft.totalBytes) - Number(zeroLeft.totalBytes)).toBe(
+        Number(lastClip.bytes) + playerBytes,
+      );
+    }
+  });
+
+  it("A.5: unknown clip kind returns plain sentence without raw checker JSON", async () => {
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const sceneDir = join(gameFolder, "scene");
+    const sceneJsonPath = join(sceneDir, "scene.json");
+    const scene = z
+      .object({
+        animation: z.object({ motion: z.string() }).optional(),
+      })
+      .parse(JSON.parse(await readFile(sceneJsonPath, "utf8")));
+    const motionSha = scene.animation?.motion;
+    expect(motionSha).toBeTruthy();
+    if (!motionSha) return;
+    const motionPath = join(sceneDir, `motion-${motionSha.slice(0, 8)}.json`);
+    const motionRaw = z
+      .looseObject({ clips: z.array(z.unknown()) })
+      .parse(JSON.parse(await readFile(motionPath, "utf8")));
+    motionRaw.clips.push({
+      kind: "future-physics",
+      id: "future-1",
+      name: "future",
+    });
+    await writeFile(motionPath, JSON.stringify(motionRaw));
+
+    const store = await openSceneFolder(repository, gameFolder);
+    const opened = await store.open();
+    expect(opened.motion).toBeUndefined();
+    expect(opened.motionError).toBe(
+      "This game's animation file has a kind of clip that Animatica doesn't know.",
+    );
+    expect(opened.motionError).not.toContain("invalid_union");
+
+    // Other invalid motion structure also avoids dumping raw Zod JSON arrays.
+    await writeFile(motionPath, JSON.stringify({ version: 1, clips: "bad" }));
+    const openedBad = await store.open();
+    expect(openedBad.motion).toBeUndefined();
+    expect(openedBad.motionError).toBeDefined();
+    expect(openedBad.motionError).not.toContain("invalid_type");
+    expect(openedBad.motionError).not.toContain("[");
   });
 });
