@@ -1,40 +1,30 @@
 import type { ModelReader } from "mechanaria-engine-core/contract";
 import {
+  measureMovement,
+  type MeterSnapshot,
+} from "mechanaria-engine-core/systems/clock";
+import {
   checkGameFingerprint,
   type CheckPlan,
 } from "mechanaria-engine-core/wire";
-import {
-  measureMovement,
-  type PageStage,
-} from "mechanaria-engine-frontend/systems/stage";
+import type { PageStage } from "mechanaria-engine-frontend/systems/stage";
+import { measureScreenRate, playMoment, waitForIdle } from "./speed-runner.ts";
 
 export interface CheckOverlayOptions {
   readonly page: Document;
   readonly model: ModelReader;
   readonly stage: PageStage;
+  readonly setCheckMomentRetry?: (index: number | undefined) => void;
+  readonly onCheckUnsupported?: (
+    listener: (error: Error) => void,
+  ) => () => void;
 }
 
 const waitMs = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-async function measureScreenRate(): Promise<number> {
-  return await new Promise<number>((resolve) => {
-    let frames = 0;
-    const start = performance.now();
-    const tick = (now: number) => {
-      frames++;
-      if (now - start >= 1000) {
-        resolve((frames * 1000) / (now - start));
-      } else {
-        requestAnimationFrame(tick);
-      }
-    };
-    requestAnimationFrame(tick);
-  });
-}
-
 async function fetchCheckPlan(base: string): Promise<CheckPlan | undefined> {
-  const response = await fetch(new URL("./api/game", base));
+  const response = await fetch(new URL("./api/check/plan", base));
   if (!response.ok) return undefined;
   const parsed = checkGameFingerprint(await response.json());
   if (!parsed.ok) return undefined;
@@ -43,146 +33,194 @@ async function fetchCheckPlan(base: string): Promise<CheckPlan | undefined> {
 
 /**
  * Runs the `?check` sequence on the page and displays a phone-readable report.
- * Refuses to spin unless the answering side advertises recorded check rounds on `/api/game`.
+ * Talks exclusively to `/api/check/*` so it can never place a bet on a server without `--check`.
  */
 export function startCheckOverlay({
   page,
   model,
   stage,
+  setCheckMomentRetry = () => {},
+  onCheckUnsupported,
 }: CheckOverlayOptions): () => void {
   const box = page.createElement("div");
   box.id = "mechanaria-check-result";
+  box.className = "mechanaria-check-result";
   box.setAttribute("role", "status");
-  box.style.cssText =
-    "position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 12px);z-index:60;font:600 13px/1.45 system-ui,sans-serif;color:#fff;background:rgba(11,15,20,0.94);border:1px solid rgba(255,255,255,0.22);padding:10px 14px;border-radius:10px;pointer-events:none;white-space:pre-wrap";
   box.textContent = "Checking server...";
   page.body.appendChild(box);
 
   let cancelled = false;
+  let unsupportedError: Error | undefined;
+  const stopRecord = stage.meter.record();
 
-  const waitForIdle = () =>
-    new Promise<void>((resolve) => {
-      if (model.read("lifecycle") === "idle") {
-        resolve();
-        return;
-      }
-      const unsub = model.subscribe(["lifecycle"], () => {
-        if (model.read("lifecycle") === "idle") {
-          unsub();
-          resolve();
-        }
-      });
-    });
+  let rejectUnsupported: ((error: Error) => void) | undefined;
+  const unsupportedPromise = new Promise<never>((_, reject) => {
+    rejectUnsupported = reject;
+  });
+  // Avoid unhandled rejection if the check completes cleanly without hitting 404.
+  unsupportedPromise.catch(() => {});
 
-  const waitForRoundEnd = () =>
-    new Promise<void>((resolve, reject) => {
-      let leftIdle = model.read("lifecycle") !== "idle";
-      const timer = setTimeout(() => {
-        unsub();
-        reject(new Error("Round did not finish in time."));
-      }, 20_000);
-      const unsub = model.subscribe(["lifecycle"], () => {
-        const value = model.read("lifecycle");
-        if (value !== "idle") leftIdle = true;
-        else if (leftIdle) {
-          clearTimeout(timer);
-          unsub();
-          resolve();
-        }
-      });
-    });
+  const stopUnsupported = onCheckUnsupported?.((error) => {
+    unsupportedError = error;
+    if (!cancelled) {
+      box.textContent = `Check refused: ${error.message}`;
+    }
+    rejectUnsupported?.(error);
+  });
 
-  const triggerSpin = () => {
-    const win = page.defaultView;
-    if (!win) return;
-    win.dispatchEvent(
-      new win.KeyboardEvent("keydown", {
-        key: " ",
-        code: "Space",
-        bubbles: true,
-      }),
-    );
-  };
+  const raceUnsupported = <T>(work: Promise<T>): Promise<T> =>
+    unsupportedError
+      ? Promise.reject(unsupportedError)
+      : Promise.race([work, unsupportedPromise]);
 
   void (async () => {
     let plan: CheckPlan | undefined;
     try {
-      plan = await fetchCheckPlan(page.baseURI);
+      plan = await raceUnsupported(fetchCheckPlan(page.baseURI));
     } catch (error) {
       if (!cancelled) {
-        box.textContent = `Check refused: could not verify server (${error instanceof Error ? error.message : String(error)}).`;
+        const message = error instanceof Error ? error.message : String(error);
+        box.textContent = message.includes("No bets were placed")
+          ? `Check refused: ${message}`
+          : `Check refused: could not verify server (${message}).`;
       }
       return;
     }
-    if (cancelled) return;
+    if (cancelled || unsupportedError) return;
     if (!plan) {
       box.textContent =
         "Check refused: this server does not hand out recorded rounds (start with --check). No bets were placed.";
       return;
     }
 
-    await waitForIdle();
-    if (cancelled) return;
+    const win = page.defaultView;
+    if (!win) return;
+
+    try {
+      await raceUnsupported(waitForIdle(model, 15_000));
+    } catch (error) {
+      if (!cancelled && !unsupportedError) {
+        box.textContent = `Check refused: ${error instanceof Error ? error.message : String(error)}`;
+      }
+      return;
+    }
+    if (cancelled || unsupportedError) return;
 
     box.textContent = "Measuring screen rate...";
-    const screenFps = await measureScreenRate();
-    if (cancelled) return;
+    const screenFps = await measureScreenRate(1000);
+    if (cancelled || unsupportedError) return;
 
-    const win = page.defaultView;
-    const layout =
-      win && win.innerHeight > win.innerWidth ? "portrait" : "landscape";
+    const layout = win.innerHeight > win.innerWidth ? "portrait" : "landscape";
     const startSharpness = stage.sharpness();
-    const minAllowedHalfSec = screenFps <= 63 ? 29 : 30;
-    const targetFps = Math.min(60, Math.round(screenFps));
+    const targetFps =
+      stage.maxFrameRate !== undefined ? Math.min(60, stage.maxFrameRate) : 60;
+    const dueFps =
+      stage.maxFrameRate !== undefined
+        ? Math.min(screenFps, stage.maxFrameRate)
+        : screenFps;
+    const allowedMissed = screenFps <= 63 ? 1 : 0;
 
     box.textContent = "Running check: rest (5s)...";
     stage.meter.reset();
     await waitMs(5000);
-    if (cancelled) return;
-    const restDraws = stage.meter.snapshot().restDraws;
+    if (cancelled || unsupportedError) return;
+    const restSnap = stage.meter.take();
+    const movingAtRest = restSnap.stretches.length > 0;
+    const restFailed =
+      restSnap.restDraws > 0 ||
+      (movingAtRest &&
+        !measureMovement(restSnap.stretches, {
+          windowMs: 500,
+          targetFps,
+          dueFps,
+          browserFps: screenFps,
+          allowedMissed,
+        }).passed);
 
     const lines: string[] = [];
     let slowestDraws = Number.POSITIVE_INFINITY;
     let slowestMoment = "none";
+    let allMomentsPassed = !restFailed;
 
-    for (const { name } of plan.moments) {
-      if (cancelled) return;
+    for (let i = 0; i < plan.moments.length; i++) {
+      if (cancelled || unsupportedError) return;
+      const { name } = plan.moments[i]!;
+      const waitForStillAfter = plan.moments[i + 1]?.name !== "next-spin";
       box.textContent = `Running check: ${name}...`;
-      stage.meter.reset();
-      const done = waitForRoundEnd();
-      triggerSpin();
-      try {
-        await done;
-      } catch (error) {
-        if (!cancelled) {
-          box.textContent = `Check error in ${name}: ${error instanceof Error ? error.message : String(error)}`;
-        }
-        return;
-      }
-      const snap = stage.meter.snapshot();
-      const summary = measureMovement(snap.stretches, {
+
+      let snap: MeterSnapshot = {
+        stretches: [],
+        restDraws: 0,
+        totalDraws: 0,
+        hiddenDuring: false,
+      };
+      let summary = measureMovement([], {
         windowMs: 500,
         targetFps,
+        dueFps,
         browserFps: screenFps,
+        allowedMissed,
       });
+      let attempts = 0;
+
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        attempts = attempt;
+        if (attempt > 1) {
+          setCheckMomentRetry(i);
+          stage.meter.reset();
+        }
+        try {
+          snap = await raceUnsupported(
+            playMoment({
+              win,
+              model,
+              stage,
+              timeoutMs: 20_000,
+              waitForStillAfter,
+              resetBefore: false,
+              movingAtRest,
+            }),
+          );
+        } catch (error) {
+          setCheckMomentRetry(undefined);
+          if (!cancelled && !unsupportedError) {
+            box.textContent = `Check error in ${name}: ${error instanceof Error ? error.message : String(error)}`;
+          }
+          return;
+        }
+        if (attempt > 1) setCheckMomentRetry(undefined);
+        if (cancelled || unsupportedError) return;
+
+        summary = measureMovement(snap.stretches, {
+          windowMs: 500,
+          targetFps,
+          dueFps,
+          browserFps: screenFps,
+          allowedMissed,
+        });
+        if (!snap.hiddenDuring && !summary.disturbed) break;
+      }
+
+      const disturbedAll =
+        (snap.hiddenDuring || summary.disturbed) && attempts >= 3;
+      if (!summary.passed || disturbedAll) allMomentsPassed = false;
       lines.push(
-        `${name}: ${summary.worstWindowDraws}/0.5s (${Math.round(summary.worstWindowFps)} fps, ${summary.drawnCount}/${summary.expectedCount} drawn)`,
+        `${name}: ${summary.worstWindowDraws}/0.5s (${Math.round(summary.worstWindowFps)} fps, ${summary.drawnCount}/${summary.expectedCount} drawn)${disturbedAll ? " [disturbed x3]" : ""}`,
       );
       if (summary.worstWindowDraws < slowestDraws) {
         slowestDraws = summary.worstWindowDraws;
         slowestMoment = name;
       }
-      await waitMs(150);
     }
 
-    if (cancelled) return;
+    if (cancelled || unsupportedError) return;
     for (const { name, reason } of plan.omitted) {
       lines.push(`${name}: left out (${reason})`);
     }
     const endSharpness = stage.sharpness();
     const passed =
+      allMomentsPassed &&
       slowestDraws !== Number.POSITIVE_INFINITY &&
-      slowestDraws >= minAllowedHalfSec &&
       endSharpness >= startSharpness - 1e-4;
     const verdict = passed ? "passed" : "too slow";
     const slowestText =
@@ -191,15 +229,18 @@ export function startCheckOverlay({
         : `${slowestDraws}/0.5s (${slowestDraws * 2} fps) in ${slowestMoment}`;
 
     box.textContent = [
-      `Check ${verdict} (${layout}, screen ${Math.round(screenFps)} Hz)`,
+      `Check ${verdict} (${layout}, screen ${Math.round(screenFps)} Hz, target ${targetFps} fps)`,
       ...lines,
       `Slowest: ${slowestText}`,
-      `Rest: ${restDraws} draws/5s | Sharpness: ${startSharpness.toFixed(2)} -> ${endSharpness.toFixed(2)}`,
+      `Rest: ${restSnap.restDraws} draws/5s | Sharpness: ${startSharpness.toFixed(2)} -> ${endSharpness.toFixed(2)}`,
     ].join("\n");
   })();
 
   return () => {
     cancelled = true;
+    setCheckMomentRetry(undefined);
+    stopUnsupported?.();
+    stopRecord();
     box.remove();
   };
 }

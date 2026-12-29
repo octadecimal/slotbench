@@ -1,9 +1,11 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { CheckPlan } from "mechanaria-engine-core/wire";
+import type { RecordedRound } from "mechanaria-engine-core/wire";
 import { createClock } from "mechanaria-engine-backend/systems/clock";
 import {
   servePlayers,
+  type CheckRequestMeta,
   type PlayerServer,
 } from "mechanaria-engine-backend/systems/http";
 import { createRandom } from "mechanaria-engine-backend/systems/random";
@@ -32,6 +34,7 @@ import {
   type MathPackage,
 } from "mechanaria-round-picker-backend";
 import { checkBooks } from "./check-books.ts";
+import type { CheckRehearsal } from "./game-folder.ts";
 import { later } from "./later.ts";
 import { createOperator, type Operator } from "./operator.ts";
 import { pauseAfter, type PausableStep } from "./pause.ts";
@@ -53,10 +56,11 @@ export interface ServerOptions {
   readonly log?: (line: string) => void;
   /** Holds a round after a step, so that a person can stop the server there. */
   readonly pauseAfter?: PausableStep;
-  /** Called when a client starts a fresh session (for local `--check` previews). */
-  readonly onNewSession?: () => void;
-  /** Advertised on GET /api/game only when this server hands out recorded rounds for `--check`. */
-  readonly check?: CheckPlan;
+  /**
+   * Local `--check` rehearsal: bundles plan and recorded rounds together so a server
+   * can never advertise check mode while running ordinary math.
+   */
+  readonly check?: CheckRehearsal;
   /** For tests: a wallet that fails, and systems that a test controls. */
   readonly wallet?: ModuleLibrary;
   readonly clock?: RunningSystem<Clock>;
@@ -96,12 +100,39 @@ export async function startServer(
   ) {
     throw new Error("Only a local server for trying things out can pause.");
   }
+  if (
+    options.check &&
+    (!loopback.includes(host) || process.env["NODE_ENV"] === "production")
+  ) {
+    throw new Error(
+      "Only a local server for trying things out can rehearse recorded rounds.",
+    );
+  }
+  if (options.check && options.check.picks.length === 0) {
+    throw new Error("Check rehearsal requires at least one recorded round.");
+  }
 
   const game = mustPass("The game", checkGame(options.game));
-  const math =
+  const baseMath =
     options.math instanceof Uint8Array
       ? readMathPackage(options.math, game.math.identity)
       : options.math;
+  const checkPicks = options.check?.picks;
+  const pickedRoundStorage = new AsyncLocalStorage<RecordedRound>();
+  const math: MathPackage = checkPicks
+    ? {
+        ...baseMath,
+        pick() {
+          const chosen = pickedRoundStorage.getStore();
+          if (!chosen) {
+            throw new Error(
+              "Check math can only pick inside a /api/check/spin request.",
+            );
+          }
+          return chosen;
+        },
+      }
+    : baseMath;
   const libraries = registryFor(math, options.wallet);
   const { errors, warnings } = gameCheck({
     game,
@@ -134,8 +165,11 @@ export async function startServer(
   });
   mustPayWholeUnits(math, rules.betLevels);
 
-  await mkdir(options.data, { recursive: true });
-  const journal = await openJournal(join(options.data, "journal.ndjson"));
+  const journalFolder = options.check
+    ? join(options.data, "check")
+    : options.data;
+  await mkdir(journalFolder, { recursive: true });
+  const journal = await openJournal(join(journalFolder, "journal.ndjson"));
   let operator: Operator | undefined;
   let players: PlayerServer | undefined;
   try {
@@ -145,7 +179,11 @@ export async function startServer(
         `The last stop cut record ${cutShort.line} short. Nobody was told of it, so it was dropped.`,
       );
     }
-    await mustBeOfMath(journal.system, math.facts.identity);
+    await mustBeOfMath(
+      journal.system,
+      math.facts.identity,
+      options.check !== undefined,
+    );
     let broken = false;
     journal.running.listen((event, { reason }) => {
       if (event !== "failed") return;
@@ -197,35 +235,80 @@ export async function startServer(
     }
 
     const requests = new Set<Promise<unknown>>();
+    const checkSessionCursors = new Map<string, number>();
+    const checkPickedByRequest = new Map<string, RecordedRound>();
+    const handleRequest = async (
+      asked: Parameters<Operator["answer"]>[0],
+      gone: AbortSignal,
+      checkMeta?: CheckRequestMeta,
+    ) => {
+      if (broken || stopping) return unavailable;
+      // A spin goes on by itself, because its money may have moved.
+      const limit =
+        asked.for === "session" ? limitOf(time.system, gone) : undefined;
+      let answer: Promise<Awaited<ReturnType<Operator["answer"]>>>;
+      if (checkPicks && asked.for === "spin") {
+        const { sessionId, requestId } = asked.message;
+        const reqKey = `${sessionId}:${requestId}`;
+        let chosen = checkPickedByRequest.get(reqKey);
+        if (!chosen) {
+          const explicit = checkMeta?.momentIndex;
+          if (
+            explicit !== undefined &&
+            explicit >= 0 &&
+            explicit < checkPicks.length
+          ) {
+            chosen = checkPicks[explicit]!;
+            checkSessionCursors.set(sessionId, explicit + 1);
+          } else {
+            const cursor = checkSessionCursors.get(sessionId) ?? 0;
+            chosen = checkPicks[cursor % checkPicks.length]!;
+            checkSessionCursors.set(sessionId, cursor + 1);
+          }
+          checkPickedByRequest.set(reqKey, chosen);
+        }
+        answer = pickedRoundStorage.run(chosen, () =>
+          running.answer(asked, limit?.end),
+        );
+      } else {
+        answer = running.answer(asked, limit?.end);
+      }
+      requests.add(answer);
+      try {
+        const body = await answer;
+        if (
+          checkPicks &&
+          asked.for === "session" &&
+          asked.message.sessionId === undefined &&
+          body !== null &&
+          typeof body === "object" &&
+          !Array.isArray(body) &&
+          "sessionId" in body &&
+          typeof body.sessionId === "string"
+        ) {
+          checkSessionCursors.set(body.sessionId, 0);
+        }
+        // What it read may be older than what the journal holds.
+        return broken ? unavailable : body;
+      } catch (failure) {
+        if (gone.aborted && limit) return unavailable;
+        throw failure;
+      } finally {
+        limit?.callOff();
+        requests.delete(answer);
+      }
+    };
     const listening = await servePlayers({
       host,
       port,
       ...(options.fingerprint !== undefined && {
         fingerprint: options.fingerprint,
       }),
-      ...(options.check !== undefined && { check: options.check }),
-      async answer(asked, gone) {
-        if (broken || stopping) return unavailable;
-        if (asked.for === "session" && asked.message.sessionId === undefined) {
-          options.onNewSession?.();
-        }
-        // A spin goes on by itself, because its money may have moved.
-        const limit =
-          asked.for === "session" ? limitOf(time.system, gone) : undefined;
-        const answer = running.answer(asked, limit?.end);
-        requests.add(answer);
-        try {
-          const body = await answer;
-          // What it read may be older than what the journal holds.
-          return broken ? unavailable : body;
-        } catch (failure) {
-          if (gone.aborted && limit) return unavailable;
-          throw failure;
-        } finally {
-          limit?.callOff();
-          requests.delete(answer);
-        }
-      },
+      ...(options.check !== undefined && {
+        check: options.check.plan,
+        answerCheck: (asked, gone, meta) => handleRequest(asked, gone, meta),
+      }),
+      answer: (asked, gone) => handleRequest(asked, gone),
       report: (failure) =>
         log(
           `A request was not answered. ${reasonOf(failure)} If it had a round, the next start finishes it.`,
@@ -265,15 +348,32 @@ export async function startServer(
  * Writes into a new journal which math its rounds are of, before anything else. An open
  * round must never be finished with the rounds of other math.
  */
-async function mustBeOfMath(journal: Storage, identity: string) {
+async function mustBeOfMath(
+  journal: Storage,
+  identity: string,
+  isCheck = false,
+) {
   const [first] = journal.records();
   if (!first) {
-    await journal.append({ module: "server", version: 1, math: identity });
+    await journal.append({
+      module: "server",
+      version: 1,
+      math: identity,
+      ...(isCheck && { check: true }),
+    });
     return;
   }
-  if (first.module === "server" && first["math"] === identity) return;
+  if (
+    first.module === "server" &&
+    first["math"] === identity &&
+    Boolean(first["check"]) === isCheck
+  ) {
+    return;
+  }
   throw new Error(
-    "This journal belongs to other math, or does not say to which. Name another --data folder for this game.",
+    isCheck
+      ? "This journal does not belong to check mode for this math. Name another --data folder."
+      : "This journal belongs to other math, or does not say to which. Name another --data folder for this game.",
   );
 }
 

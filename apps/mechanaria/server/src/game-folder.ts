@@ -38,11 +38,16 @@ export function rehearse(
   };
 }
 
-/** Cycles through the check's recorded rounds in order, resetting on each new run. */
+/** Indivisible check rehearsal: plan and recorded picks bundled together. */
+export interface CheckRehearsal {
+  readonly plan: CheckPlan;
+  readonly picks: readonly RecordedRound[];
+}
+
+/** Builds the check's recorded round sequence (played per session in `startServer`). */
 export function rehearseCheck({
-  math,
   rounds,
-}: Awaited<ReturnType<typeof openServerGame>>) {
+}: Awaited<ReturnType<typeof openServerGame>>): CheckRehearsal {
   const firstSpin = rounds.has("loss") ? "loss" : [...rounds.keys()][0];
   const moments: { readonly name: string; readonly round: string }[] = [];
   const omitted: { readonly name: string; readonly reason: string }[] = [];
@@ -92,19 +97,5 @@ export function rehearseCheck({
     throw new Error("This game has no recorded rounds for --check.");
   }
   const plan: CheckPlan = { moments, omitted };
-  let cursor = 0;
-  return {
-    plan,
-    math: {
-      ...math,
-      pick() {
-        const round = picks[cursor % picks.length]!;
-        cursor++;
-        return round;
-      },
-    },
-    reset() {
-      cursor = 0;
-    },
-  };
+  return { plan, picks };
 }

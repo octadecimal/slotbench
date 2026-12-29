@@ -39,6 +39,14 @@ export interface NetworkOptions {
     readonly base: string;
     readonly failed: (failure: Error) => void;
   };
+  /**
+   * When set, uses the check-only endpoints (`/api/check/session` and `/api/check/spin`)
+   * so a check run can never place a bet on a server without `--check`.
+   */
+  readonly check?: {
+    readonly retryMoment?: () => number | undefined;
+    readonly unsupported?: (failure: Error) => void;
+  };
   /** For tests. */
   readonly post?: Post;
   readonly get?: (path: string, signal: AbortSignal) => Promise<Response>;
@@ -63,20 +71,23 @@ const postJson = async (
   message: object,
   signal: AbortSignal,
   fingerprint?: string,
-): Promise<unknown> => {
+  extraHeaders?: Readonly<Record<string, string>>,
+): Promise<{ readonly status: number; readonly json: unknown }> => {
   const response = await fetch(at, {
     method: "POST",
     headers: {
       "content-type": "application/json",
       ...(fingerprint && { "x-mechanaria-game": fingerprint }),
+      ...extraHeaders,
     },
     body: JSON.stringify(message),
     signal,
   });
-  return response.json();
+  return { status: response.status, json: await response.json() };
 };
 
 class GameConnectionError extends Error {}
+class CheckUnsupportedError extends GameConnectionError {}
 
 const differentGame = () =>
   new GameConnectionError(
@@ -107,9 +118,12 @@ export function createNetwork({
   storage,
   report,
   game,
+  check,
   post,
   get,
 }: NetworkOptions): PageNetwork {
+  const sessionPath = check ? "/api/check/session" : "/api/session";
+  const spinPath = check ? "/api/check/spin" : "/api/spin";
   const memory = createMemory(storage, report, game?.mathIdentity);
   const over = new AbortController();
   const address = (path: string) =>
@@ -139,8 +153,10 @@ export function createNetwork({
   const askOnce = async <Answer>(
     path: string,
     message: object | undefined,
-    check: (json: unknown) => Checked<Answer>,
-  ): Promise<Answer | WireError["error"] | "lost" | "old-server"> => {
+    checkAnswer: (json: unknown) => Checked<Answer>,
+  ): Promise<
+    Answer | WireError["error"] | "lost" | "old-server" | "check-unsupported"
+  > => {
     const late = new AbortController();
     const callOff = clock.after(patience, () => late.abort());
     let json: unknown;
@@ -154,9 +170,23 @@ export function createNetwork({
         if (!response.ok) return "lost";
         json = await response.json();
       } else {
-        json = await (post
-          ? post(path, message, signal)
-          : postJson(address(path), message, signal, game?.fingerprint));
+        if (post) {
+          json = await post(path, message, signal);
+        } else {
+          const retryMoment =
+            check && path === spinPath ? check.retryMoment?.() : undefined;
+          const res = await postJson(
+            address(path),
+            message,
+            signal,
+            game?.fingerprint,
+            retryMoment !== undefined
+              ? { "x-mechanaria-check-moment": String(retryMoment) }
+              : undefined,
+          );
+          if (check && res.status === 404) return "check-unsupported";
+          json = res.json;
+        }
       }
     } catch {
       return "lost";
@@ -165,7 +195,7 @@ export function createNetwork({
     }
     const refused = checkWireError(json);
     if (refused.ok) return refused.value.error;
-    const checked = check(json);
+    const checked = checkAnswer(json);
     if (checked.ok) return checked.value;
     // Only the places, because what is there may be the session's id.
     const places = checked.problems.map(({ at }) => at || "the top").join(", ");
@@ -183,12 +213,17 @@ export function createNetwork({
   const ask = async <Answer extends object>(
     path: string,
     message: object | undefined,
-    check: (json: unknown) => Checked<Answer>,
+    checkAnswer: (json: unknown) => Checked<Answer>,
     again: (answer: Answer | WireError["error"]) => boolean,
   ): Promise<Answer | WireError["error"]> => {
     for (let tries = 0; ; tries += 1) {
-      const answer = await askOnce(path, message, check);
+      const answer = await askOnce(path, message, checkAnswer);
       over.signal.throwIfAborted();
+      if (answer === "check-unsupported") {
+        throw new CheckUnsupportedError(
+          "This server does not hand out recorded rounds (start with --check). No bets were placed.",
+        );
+      }
       if (answer === "old-server")
         throw new GameConnectionError("The server is too old for this page.");
       if (answer === "different-game") throw differentGame();
@@ -218,7 +253,7 @@ export function createNetwork({
   const openSession = async (
     again: (session: Session) => boolean = () => false,
   ): Promise<Session> => {
-    const path = "/api/session";
+    const path = sessionPath;
     const { sessionId } = memory.read();
     if (sessionId !== undefined) {
       const resumed = await ask(
@@ -290,7 +325,7 @@ export function createNetwork({
   const spin = async (sessionId: string, asked: Asked): Promise<() => void> => {
     memory.write({ sessionId, asked });
     const answer = await ask(
-      "/api/spin",
+      spinPath,
       { sessionId, ...asked },
       checkAnswerTo(asked),
       // Another round is open, such as one from a copy of this tab. It will close.
@@ -317,7 +352,11 @@ export function createNetwork({
       } catch (error) {
         if (!(error instanceof GameConnectionError)) throw error;
         over.abort();
-        game?.failed(error);
+        if (error instanceof CheckUnsupportedError && check?.unsupported) {
+          check.unsupported(error);
+        } else {
+          game?.failed(error);
+        }
         return;
       } finally {
         asking = undefined;

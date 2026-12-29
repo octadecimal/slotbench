@@ -55,6 +55,8 @@ export async function openGame(
   const wantsFps = /[?&]fps\b/.test(search);
   const wantsCheck = /[?&]check\b/.test(search);
   const wantsProbe = /[?&]speed-probe\b/.test(search);
+  const wantsProbeCheck = /[?&]speed-probe=check\b/.test(search);
+  const useCheckEndpoints = wantsCheck || wantsProbeCheck;
   const systems = await startSystems(page, files, {
     bank: game.sounds,
     onStage: game.stage,
@@ -70,11 +72,32 @@ export async function openGame(
       ephemeralStore.set(key, value);
     },
   };
+  let retryMomentIndex: number | undefined;
+  let checkUnsupportedError: Error | undefined;
+  const checkUnsupportedListeners = new Set<(error: Error) => void>();
+  const notifyCheckUnsupported = (error: Error) => {
+    checkUnsupportedError = error;
+    for (const listener of [...checkUnsupportedListeners]) listener(error);
+  };
+  const onCheckUnsupported = (listener: (error: Error) => void) => {
+    if (checkUnsupportedError) {
+      listener(checkUnsupportedError);
+      return () => {};
+    }
+    checkUnsupportedListeners.add(listener);
+    return () => void checkUnsupportedListeners.delete(listener);
+  };
   const network = createNetwork({
     clock: clock.system,
     storage: () =>
       wantsCheck || wantsProbe ? ephemeralMemory : sessionStorage,
     report,
+    ...(useCheckEndpoints && {
+      check: {
+        retryMoment: () => retryMomentIndex,
+        unsupported: notifyCheckUnsupported,
+      },
+    }),
     game: {
       fingerprint,
       mathIdentity: game.math.identity,
@@ -124,12 +147,27 @@ export async function openGame(
   }
   if (wantsCheck) {
     void import("./check-overlay.ts").then(({ startCheckOverlay }) => {
-      stopCheck = startCheckOverlay({ page, model, stage });
+      stopCheck = startCheckOverlay({
+        page,
+        model,
+        stage,
+        setCheckMomentRetry: (index) => {
+          retryMomentIndex = index;
+        },
+        onCheckUnsupported,
+      });
     });
   }
   if (wantsProbe) {
     void import("./speed-probe.ts").then(({ attachSpeedProbe }) => {
-      stopProbe = attachSpeedProbe({ page, model, stage });
+      stopProbe = attachSpeedProbe({
+        page,
+        model,
+        stage,
+        setCheckMomentRetry: (index) => {
+          retryMomentIndex = index;
+        },
+      });
     });
   }
   return {

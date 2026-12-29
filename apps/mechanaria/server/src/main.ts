@@ -51,15 +51,8 @@ try {
   const checked = values.check ? rehearseCheck(opened) : undefined;
   const server = await startServer({
     game,
-    math: checked
-      ? checked.math
-      : values.rounds === undefined
-        ? math
-        : rehearse(opened, values.rounds),
-    ...(checked && {
-      check: checked.plan,
-      onNewSession: () => checked.reset(),
-    }),
+    math: values.rounds === undefined ? math : rehearse(opened, values.rounds),
+    ...(checked && { check: checked }),
     fingerprint,
     data,
     port,

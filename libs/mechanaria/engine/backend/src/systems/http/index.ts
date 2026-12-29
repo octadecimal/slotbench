@@ -28,6 +28,10 @@ const bodyLimit = 4096;
 /** How long an answer may take to leave, once every connection is to end. */
 const sendWaitMs = 500;
 
+export interface CheckRequestMeta {
+  readonly momentIndex?: number;
+}
+
 export interface PlayerServerParts {
   readonly host: string;
   /** 0 takes any free one. */
@@ -39,6 +43,12 @@ export interface PlayerServerParts {
    * signal says that the client went away before it had the answer.
    */
   readonly answer: (asked: PlayerRequest, gone: AbortSignal) => Promise<Json>;
+  /** Answers `/api/check/session` and `/api/check/spin` only when `check` is enabled. */
+  readonly answerCheck?: (
+    asked: PlayerRequest,
+    gone: AbortSignal,
+    meta: CheckRequestMeta,
+  ) => Promise<Json>;
   /** Hears why a request was answered with `unavailable`. */
   readonly report: (failure: unknown) => void;
 }
@@ -114,6 +124,19 @@ const paths: Readonly<
   },
 };
 
+const checkPaths: Readonly<
+  Record<
+    string,
+    {
+      readonly read: (json: unknown) => PlayerRequest;
+      readonly check: (json: unknown) => Checked<unknown>;
+    }
+  >
+> = {
+  "/api/check/session": paths["/api/session"]!,
+  "/api/check/spin": paths["/api/spin"]!,
+};
+
 /** Says where a message is wrong, and never repeats what it holds. */
 function mustFit<Value>(checked: Checked<Value>): Value {
   if (checked.ok) return checked.value;
@@ -131,6 +154,7 @@ export async function servePlayers({
   fingerprint,
   check,
   answer,
+  answerCheck,
   report,
 }: PlayerServerParts): Promise<PlayerServer> {
   const game =
@@ -149,6 +173,12 @@ export async function servePlayers({
       : game.check !== undefined
         ? { fingerprint: game.fingerprint, check: game.check }
         : { fingerprint: game.fingerprint };
+  const checkPlanBody: Json | undefined =
+    check === undefined
+      ? undefined
+      : fingerprint !== undefined
+        ? { fingerprint, check }
+        : { check };
   const handle = async (request: IncomingMessage, gone: AbortSignal) => {
     const address = (request.url ?? "").split("?", 1)[0] ?? "";
     if (address === "/api/game" && gameBody) {
@@ -156,7 +186,20 @@ export async function servePlayers({
         throw badRequest(405, "Send this with GET.", { allow: "GET" });
       return { status: 200, body: gameBody };
     }
-    const path = Object.hasOwn(paths, address) ? paths[address] : undefined;
+    if (address === "/api/check/plan" && checkPlanBody) {
+      if (request.method !== "GET")
+        throw badRequest(405, "Send this with GET.", { allow: "GET" });
+      return { status: 200, body: checkPlanBody };
+    }
+    const isCheckPath =
+      check !== undefined &&
+      answerCheck !== undefined &&
+      Object.hasOwn(checkPaths, address);
+    const path = isCheckPath
+      ? checkPaths[address]
+      : check === undefined && Object.hasOwn(paths, address)
+        ? paths[address]
+        : undefined;
     if (!path) throw badRequest(404, "There is nothing at this path.");
     if (request.method !== "POST") {
       throw badRequest(405, "Send this with POST.", { allow: "POST" });
@@ -175,7 +218,19 @@ export async function servePlayers({
     }
     const asked = path.read(await readJson(request));
 
-    const body = await answer(asked, gone);
+    let body: Json;
+    if (isCheckPath) {
+      const rawMoment = request.headers["x-mechanaria-check-moment"];
+      const parsedMoment =
+        typeof rawMoment === "string" && /^\d+$/.test(rawMoment)
+          ? Number.parseInt(rawMoment, 10)
+          : undefined;
+      body = await answerCheck(asked, gone, {
+        ...(parsedMoment !== undefined && { momentIndex: parsedMoment }),
+      });
+    } else {
+      body = await answer(asked, gone);
+    }
     const refused = checkWireError(body);
     if (refused.ok) return { status: statusOf[refused.value.error], body };
     const checked = path.check(body);

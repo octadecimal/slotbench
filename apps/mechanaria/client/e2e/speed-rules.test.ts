@@ -218,8 +218,12 @@ test("?check runs twice on a --check preview (portrait and landscape) with the s
       });
       const page = await ctx.newPage();
       const spinTotals: string[] = [];
+      let normalSpinCalls = 0;
+      page.on("request", (req) => {
+        if (new URL(req.url()).pathname === "/api/spin") normalSpinCalls++;
+      });
       page.on("response", async (res) => {
-        if (new URL(res.url()).pathname === "/api/spin" && res.ok()) {
+        if (new URL(res.url()).pathname === "/api/check/spin" && res.ok()) {
           const json = (await res.json()) as {
             readonly round?: { readonly total?: string };
           };
@@ -232,9 +236,9 @@ test("?check runs twice on a --check preview (portrait and landscape) with the s
       await drawLess(page);
       await page.goto(`${url}?check`);
       const result = page.locator("#mechanaria-check-result");
-      // Wait for /api/game and /api/session to settle before stepping held time.
+      // Wait for /api/check/plan and /api/check/session to settle before stepping held time.
       await expect(result).toContainText(/Measuring screen rate|Running check/);
-      for (let i = 0; i < 80; i++) {
+      for (let i = 0; i < 120; i++) {
         const text = (await result.textContent()) ?? "";
         if (text.includes("Check passed") || text.includes("Check too slow")) {
           break;
@@ -244,12 +248,48 @@ test("?check runs twice on a --check preview (portrait and landscape) with the s
       await expect(result).toContainText(view.label);
       await expect(result).toContainText("largest-win:");
       await expect(result).toContainText("big-win: left out");
+      expect(normalSpinCalls).toBe(0);
       expect(spinTotals).toEqual(["0", "4000000", "0"]);
       await ctx.close();
     }
   } finally {
     await dev.close();
     await checkSrv.stop();
+  }
+});
+
+test("C1: ?check places no spin if the --check server is swapped for a normal server mid-run", async ({
+  page,
+}) => {
+  const folder = await copyGame(temp);
+  const swapPort = await freePort();
+  const checkSrv = startCheckServer(folder, swapPort, join(temp, "swap-check"));
+  await checkSrv.ready;
+  const normalSrv = createServer(swapPort);
+  const { dev, url } = await startClient(folder, swapPort);
+  let normalSpins = 0;
+  page.on("request", (req) => {
+    if (new URL(req.url()).pathname === "/api/spin") normalSpins++;
+  });
+  try {
+    await page.goto(`${url}?check`);
+    const result = page.locator("#mechanaria-check-result");
+    // Wait until ?check has already passed its initial server check and started the rest wait.
+    await expect(result).toContainText(/Running check: rest/);
+
+    // Swap the --check server for a normal server on the same port while ?check waits!
+    await checkSrv.stop();
+    await normalSrv.start({ rounds: "loss" });
+
+    // When ?check attempts its first spin, /api/check/spin 404s and ?check refuses with zero normal spins.
+    await expect(result).toContainText("Check refused", { timeout: 15_000 });
+    await expect(result).toContainText("No bets were placed");
+    expect(normalSpins).toBe(0);
+    expect(normalSrv.opened()).toBe(0);
+  } finally {
+    await dev.close();
+    await checkSrv.stop();
+    await normalSrv.end();
   }
 });
 

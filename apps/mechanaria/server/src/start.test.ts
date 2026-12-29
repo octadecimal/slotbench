@@ -515,3 +515,137 @@ it("starts while the wallet cannot be reached, and holds back that session", asy
     body: { outcome: "settled", balance: "100200" },
   });
 });
+
+describe("check mode (C1-C4)", () => {
+  const sampleCheck = {
+    plan: {
+      moments: [
+        { name: "spin", round: "loss" },
+        { name: "largest-win", round: "win" },
+        { name: "next-spin", round: "loss" },
+      ],
+      omitted: [],
+    },
+    picks: [rounds.loss, rounds.win, rounds.loss],
+  };
+
+  it("C1: normal server returns 404 on /api/check/* endpoints", async () => {
+    const server = await start();
+    const planRes = await fetch(`${server.url}/api/check/plan`);
+    expect(planRes.status).toBe(404);
+    expect(await send(server.url, "check/session", {})).toMatchObject({
+      status: 404,
+    });
+    expect(
+      await send(server.url, "check/spin", {
+        sessionId: "any",
+        requestId: "r1",
+        bet: "200",
+      }),
+    ).toMatchObject({ status: 404 });
+  });
+
+  it("C2: startServer refuses check in production and on non-loopback host, and binds plan+picks together", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      await expect(start({ check: sampleCheck })).rejects.toThrow(
+        "Only a local",
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    await expect(
+      start({ host: "0.0.0.0", check: sampleCheck }),
+    ).rejects.toThrow("Only a local");
+  });
+
+  it("C3: --check writes into its own subfolder journal and never touches normal play's journal", async () => {
+    // Normal play first, writing into data/journal.ndjson
+    const normal = await start({ math: picking("win") });
+    const id = await newSession(normal.url);
+    await spin(normal.url, id, "normal-1");
+    await normal.stop();
+    const beforeNormal = readFileSync(journal(), "utf8");
+
+    // Start check server on the same --data folder
+    const checkSrv = await start({ check: sampleCheck });
+    const { body: sess } = await send(checkSrv.url, "check/session", {});
+    const sid = sess["sessionId"] as string;
+    expect(
+      await send(checkSrv.url, "check/spin", {
+        sessionId: sid,
+        requestId: "check-request-1",
+        bet: "200",
+      }),
+    ).toMatchObject({ status: 200, body: { outcome: "settled" } });
+    await checkSrv.stop();
+
+    // Normal journal is untouched byte for byte; check journal lives in data/check/journal.ndjson
+    expect(readFileSync(journal(), "utf8")).toBe(beforeNormal);
+    expect(existsSync(join(data, "check", "journal.ndjson"))).toBe(true);
+    const [firstCheck] = recordsIn(join(data, "check", "journal.ndjson"));
+    expect(firstCheck).toMatchObject({
+      module: "server",
+      version: 1,
+      math: game.math.identity,
+      check: true,
+    });
+
+    // If a non-check journal is placed inside data/check/journal.ndjson, check mode refuses it
+    writeFileSync(join(data, "check", "journal.ndjson"), beforeNormal);
+    await expect(start({ check: sampleCheck })).rejects.toThrow(/journal/i);
+  });
+
+  it("C4: two check sessions interleaved each receive all recorded rounds in order", async () => {
+    const checkSrv = await start({
+      fingerprint: "a".repeat(64),
+      check: sampleCheck,
+    });
+    const planRes = await fetch(`${checkSrv.url}/api/check/plan`);
+    expect(planRes.status).toBe(200);
+    expect(await planRes.json()).toMatchObject({ check: sampleCheck.plan });
+
+    const { body: sA } = await send(checkSrv.url, "check/session", {});
+    const a = sA["sessionId"] as string;
+    const a1 = await send(checkSrv.url, "check/spin", {
+      sessionId: a,
+      requestId: "session-a-1",
+      bet: "200",
+    });
+
+    // Session B starts in the middle of Session A
+    const { body: sB } = await send(checkSrv.url, "check/session", {});
+    const b = sB["sessionId"] as string;
+    const b1 = await send(checkSrv.url, "check/spin", {
+      sessionId: b,
+      requestId: "session-b-1",
+      bet: "200",
+    });
+    const a2 = await send(checkSrv.url, "check/spin", {
+      sessionId: a,
+      requestId: "session-a-2",
+      bet: "200",
+    });
+    const b2 = await send(checkSrv.url, "check/spin", {
+      sessionId: b,
+      requestId: "session-b-2",
+      bet: "200",
+    });
+    const a3 = await send(checkSrv.url, "check/spin", {
+      sessionId: a,
+      requestId: "session-a-3",
+      bet: "200",
+    });
+    const b3 = await send(checkSrv.url, "check/spin", {
+      sessionId: b,
+      requestId: "session-b-3",
+      bet: "200",
+    });
+
+    const totalOf = (r: { body: Record<string, unknown> }) =>
+      (r.body["round"] as { total?: string } | undefined)?.total;
+    const expected = [rounds.loss.total, rounds.win.total, rounds.loss.total];
+    expect([totalOf(a1), totalOf(a2), totalOf(a3)]).toEqual(expected);
+    expect([totalOf(b1), totalOf(b2), totalOf(b3)]).toEqual(expected);
+  });
+});
