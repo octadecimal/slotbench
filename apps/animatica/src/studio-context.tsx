@@ -172,6 +172,9 @@ export function StudioProvider({
   renderCountRef.current += 1;
 
   const liveRef = useRef<LivePictureController | null>(null);
+  const liveCanPlayRef = useRef(false);
+  const activeClipIdRef = useRef<string | null>(null);
+  const analysisRef = useRef<SceneAnalysis | null>(null);
   const docRef = useRef<AnimaticaDocument | null>(null);
   const generationRef = useRef(0);
   const pictureBytesRef = useRef<Map<string, Promise<Uint8Array>>>(new Map());
@@ -297,6 +300,8 @@ export function StudioProvider({
     () => (docState ? analyzeScene(docState, layout) : null),
     [docState, layout],
   );
+  analysisRef.current = analysis;
+  activeClipIdRef.current = activeClipId;
 
   // Sync motion document updates to live-picture without recreating the canvas or redrawing on pure layout switches.
   const prevGenerationRef = useRef<number>(-1);
@@ -382,6 +387,7 @@ export function StudioProvider({
     (next: SelectionTarget | null) => {
       setSelection((prev) => {
         if (sameSelection(prev, next)) return prev;
+        activeClipIdRef.current = null;
         liveRef.current?.stopClip();
         setActiveClipId(null);
         return next;
@@ -470,20 +476,24 @@ export function StudioProvider({
           (clip.kind === "frames" && clip.repeat) ||
           (clip.kind === "effect" && clip.length === null));
       if (activeClipId === clipId && playing && isRepeating) {
+        activeClipIdRef.current = null;
         liveRef.current?.stopClip();
         setActiveClipId(null);
         return;
       }
       if (!liveRef.current) {
+        activeClipIdRef.current = clipId;
         setActiveClipId(clipId);
         setPlaying(true);
         return;
       }
       const started = liveRef.current.playClip(clipId);
       if (started) {
+        activeClipIdRef.current = clipId;
         setActiveClipId(clipId);
         setPlaying(true);
       } else if (activeClipId === clipId) {
+        activeClipIdRef.current = null;
         setActiveClipId(null);
       }
     },
@@ -492,8 +502,14 @@ export function StudioProvider({
 
   const reportActiveClipChange = useCallback(
     (clipId: string | null) => {
+      activeClipIdRef.current = clipId;
       setActiveClipId(clipId);
-      if (clipId === null && analysis && !analysis.hasAnyPlayableIdle) {
+      if (
+        clipId === null &&
+        analysis &&
+        !analysis.hasAnyPlayableIdle &&
+        !liveCanPlayRef.current
+      ) {
         setPlaying(false);
       }
     },
@@ -661,6 +677,16 @@ export function StudioProvider({
   );
 
   const reportLiveStatus = useCallback((next: LivePictureStatus) => {
+    liveCanPlayRef.current = next.canPlay;
+    if (
+      !next.canPlay &&
+      next.drawError === null &&
+      activeClipIdRef.current === null &&
+      analysisRef.current &&
+      !analysisRef.current.hasAnyPlayableIdle
+    ) {
+      setPlaying(false);
+    }
     setLiveStatus((prev) => {
       if (
         prev.canPlay === next.canPlay &&
@@ -711,7 +737,6 @@ export function StudioProvider({
     if (!docState || !analysis) return null;
     const canPlay =
       liveStatus.drawError === null &&
-      (analysis.hasAnyPlayableIdle || activeClipId !== null) &&
       (liveStatus.canPlay || activeClipId !== null);
     return {
       sceneGeneration: currentGeneration,
