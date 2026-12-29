@@ -6,7 +6,7 @@ import {
   checkRecordedRound,
   type RecordedRound,
 } from "mechanaria-engine-core/wire";
-import { readScene } from "mechanaria-engine-frontend/scene";
+import { attachSceneMotion, readScene } from "mechanaria-engine-frontend/scene";
 import type { GameFiles } from "./game-parts.ts";
 
 export interface PageGame extends GameFiles {
@@ -33,7 +33,7 @@ export async function loadPageGame(
       );
     }
   };
-  const [game, scene, facts, manifest] = await Promise.all([
+  const [game, baseScene, facts, manifest] = await Promise.all([
     read("game.json", (json) => mustPass("The game", checkGame(json))),
     read("scene/scene.json", readScene),
     read("math/facts.json", (json) =>
@@ -43,6 +43,19 @@ export async function loadPageGame(
       mustPass("The asset manifest", check(assetManifestSchema, json)),
     ),
   ]);
+  const scene = await attachSceneMotion(baseScene, async (motionFile) => {
+    try {
+      const response = await fetch(new URL(motionFile, base));
+      if (!response.ok) {
+        return { readProblem: `The server says ${response.status}.` };
+      }
+      return { raw: await response.json() };
+    } catch (error) {
+      return {
+        readProblem: error instanceof Error ? error.message : String(error),
+      };
+    }
+  });
   return {
     game,
     scene,

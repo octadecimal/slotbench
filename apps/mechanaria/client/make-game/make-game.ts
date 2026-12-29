@@ -1109,7 +1109,21 @@ async function writeGame(
         },
       },
       orchestrations: {
-        ...pocketGame.frontend.orchestrations,
+        ...Object.fromEntries(
+          (["takeLastBet", "drawn", "roundCompleted"] as const).map((name) => {
+            const existing = (
+              pocketGame.frontend.orchestrations as Readonly<
+                Record<string, unknown>
+              >
+            )[name];
+            if (existing === undefined) {
+              throw new Error(
+                `Pocket Lines is missing base orchestration "${name}".`,
+              );
+            }
+            return [name, existing];
+          }),
+        ),
         ...orchestrations,
         announceFeature: {
           title: "Announce a special win",

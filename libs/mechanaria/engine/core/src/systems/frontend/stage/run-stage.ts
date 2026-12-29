@@ -4,9 +4,11 @@ import {
   mustPass,
   referenceTargetSchema,
   type Data,
+  type Json,
   type RunningSystem,
 } from "../../../contract/index.ts";
 import type { Clock } from "../../clock/index.ts";
+import type { StageClipDeps, StageClipRunner } from "./clips/index.ts";
 import {
   stage,
   type Stage,
@@ -33,6 +35,8 @@ export interface StageParts {
   readonly looks?: ReadonlyMap<string, ReadonlySet<string>>;
   readonly initialLooks?: ReadonlyMap<string, string>;
   showLook?(scene: string, look: string | undefined): void;
+  /** Optional clip runner factory, provided only when at least one scene has animations. */
+  createClips?(deps: StageClipDeps): StageClipRunner;
   report?(failure: Error): void;
   readonly reducedMotion?: () => boolean;
 }
@@ -46,6 +50,8 @@ export interface StageRun extends RunningSystem<Stage> {
   readonly followScenes: (
     listener: (onStage: readonly string[]) => void,
   ) => () => void;
+  /** Stops all motions, clips and idle loops without restarting idles. */
+  readonly dispose?: () => void;
 }
 
 interface Motion {
@@ -72,6 +78,8 @@ export function runStage(parts: StageParts): StageRun {
     fade: new Set<RestingElement>(),
     show: new Set<RestingElement>(),
   };
+  let clips: StageClipRunner | undefined;
+  let fallbackPlay = 0;
 
   /** The element of a trigger, and what its event carries. */
   const change = (kind: keyof typeof changed, { element }: Data) => {
@@ -93,8 +101,10 @@ export function runStage(parts: StageParts): StageRun {
     if (!parts.scenes.includes(scene)) {
       throw new Error(`There is no scene "${scene}".`);
     }
+    const wasOn = display.onStage.includes(scene);
     const others = display.onStage.filter((id) => id !== scene);
     arrange(others.toSpliced(position, 0, scene));
+    if (!wasOn) clips?.onSceneOn(scene);
   };
   const mustBeOn = (scene: string) => {
     if (!display.onStage.includes(scene)) {
@@ -146,6 +156,151 @@ export function runStage(parts: StageParts): StageRun {
     });
   };
 
+  const missingNoClips = (
+    clip: string,
+    subject: Json,
+    position: Json,
+    problem: string,
+  ): Data => {
+    parts.report?.(new Error(problem));
+    return {
+      clip,
+      subject,
+      position,
+      play: ++fallbackPlay,
+      reason: "missing",
+      problem,
+    };
+  };
+
+  const running = createRunning(stage.descriptor, (announce) => {
+    clips = parts.createClips?.({
+      clock,
+      isOnStage: (scene) => display.onStage.includes(scene),
+      onStage: () => display.onStage,
+      find,
+      announce,
+      report: parts.report ? (failure) => parts.report?.(failure) : undefined,
+    });
+    return {
+      triggers: {
+        bringOn({ scene, position }) {
+          if (display.onStage.includes(scene as string)) {
+            throw new Error(
+              `The scene "${scene as string}" is already on stage.`,
+            );
+          }
+          place(scene as string, (position as number | undefined) ?? 0);
+          return { scene: scene as string };
+        },
+        takeOff({ scene }) {
+          const id = scene as string;
+          mustBeOn(id);
+          arrange(display.onStage.filter((other) => other !== id));
+          clips?.onSceneOff(id);
+          return { scene: id };
+        },
+        reorder({ scene, position }) {
+          mustBeOn(scene as string);
+          place(scene as string, position as number);
+          return { scene: scene as string };
+        },
+        setLook({ scene, look }) {
+          return setLook(scene as string, look as string | undefined);
+        },
+        async move(data) {
+          const [part, element] = change("move", data);
+          const { x, y } = part.pose;
+          await animate("move", part, data["ms"] as number, (share) =>
+            part.move(
+              x + ((data["x"] as number) - x) * share,
+              y + ((data["y"] as number) - y) * share,
+            ),
+          );
+          return element;
+        },
+        async fade(data) {
+          const [part, element] = change("fade", data);
+          const { opacity } = part.pose;
+          await animate("fade", part, data["ms"] as number, (share) =>
+            part.fade(opacity + ((data["to"] as number) - opacity) * share),
+          );
+          return element;
+        },
+        show(data) {
+          const [part, element] = change("show", data);
+          part.show(true, true);
+          return element;
+        },
+        hide(data) {
+          const [part, element] = change("show", data);
+          part.show(false, true);
+          return element;
+        },
+        playClip(data) {
+          if (clips) return clips.playClip(data);
+          const clipName = data["clip"] as string;
+          const checked = check(referenceTargetSchema, data["element"]);
+          const target =
+            checked.ok && "element" in checked.value
+              ? checked.value
+              : undefined;
+          const subject: Json = target
+            ? { kind: "element", scene: target.scene, element: target.element }
+            : null;
+          return missingNoClips(
+            clipName,
+            subject,
+            null,
+            target
+              ? `The element "${target.element}" in scene "${target.scene}" has no clip "${clipName}".`
+              : `No clip "${clipName}" is available.`,
+          );
+        },
+        playSceneClip(data) {
+          if (clips) return clips.playSceneClip(data);
+          const scene = data["scene"] as string;
+          const clipName = data["clip"] as string;
+          return missingNoClips(
+            clipName,
+            { kind: "scene", scene },
+            data["position"] ?? null,
+            `The scene "${scene}" has no clip "${clipName}".`,
+          );
+        },
+        stopClip(data) {
+          if (clips) return clips.stopClip(data);
+          const problem = "No matching clip is playing.";
+          parts.report?.(new Error(problem));
+          return {
+            clip: (data["clip"] as string | undefined) ?? "",
+            subject: null,
+            position: data["position"] ?? null,
+            play: (data["play"] as number | undefined) ?? 0,
+            problem,
+          };
+        },
+      },
+      reads: {
+        scenes: () => display.onStage,
+        look: ({ scene }) => display.looks.get(scene as string) ?? null,
+        playing: () => clips?.playing() ?? [],
+        idle: () => clips?.idle() ?? [],
+      },
+      snap() {
+        for (const running of Object.values(motions)) {
+          for (const { cancel } of running.values()) cancel();
+          running.clear();
+        }
+        for (const part of changed.move) part.move(0, 0);
+        for (const part of changed.fade) part.fade(1);
+        for (const part of changed.show) part.resetVisibility();
+        for (const parts of Object.values(changed)) parts.clear();
+        clips?.snap();
+      },
+    };
+  });
+
   for (const [scene, look] of parts.initialLooks ?? []) setLook(scene, look);
   for (const scene of parts.onStage.toReversed()) place(scene, 0);
 
@@ -162,76 +317,15 @@ export function runStage(parts: StageParts): StageRun {
       following.add(listener);
       return () => following.delete(listener);
     },
+    dispose() {
+      for (const running of Object.values(motions)) {
+        for (const { cancel } of running.values()) cancel();
+        running.clear();
+      }
+      clips?.dispose();
+    },
     running: {
-      ...createRunning(stage.descriptor, () => ({
-        triggers: {
-          bringOn({ scene, position }) {
-            if (display.onStage.includes(scene as string)) {
-              throw new Error(
-                `The scene "${scene as string}" is already on stage.`,
-              );
-            }
-            place(scene as string, (position as number | undefined) ?? 0);
-            return { scene: scene as string };
-          },
-          takeOff({ scene }) {
-            mustBeOn(scene as string);
-            arrange(display.onStage.filter((id) => id !== scene));
-            return { scene: scene as string };
-          },
-          reorder({ scene, position }) {
-            mustBeOn(scene as string);
-            place(scene as string, position as number);
-            return { scene: scene as string };
-          },
-          setLook({ scene, look }) {
-            return setLook(scene as string, look as string | undefined);
-          },
-          async move(data) {
-            const [part, element] = change("move", data);
-            const { x, y } = part.pose;
-            await animate("move", part, data["ms"] as number, (share) =>
-              part.move(
-                x + ((data["x"] as number) - x) * share,
-                y + ((data["y"] as number) - y) * share,
-              ),
-            );
-            return element;
-          },
-          async fade(data) {
-            const [part, element] = change("fade", data);
-            const { opacity } = part.pose;
-            await animate("fade", part, data["ms"] as number, (share) =>
-              part.fade(opacity + ((data["to"] as number) - opacity) * share),
-            );
-            return element;
-          },
-          show(data) {
-            const [part, element] = change("show", data);
-            part.show(true, true);
-            return element;
-          },
-          hide(data) {
-            const [part, element] = change("show", data);
-            part.show(false, true);
-            return element;
-          },
-        },
-        reads: {
-          scenes: () => display.onStage,
-          look: ({ scene }) => display.looks.get(scene as string) ?? null,
-        },
-        snap() {
-          for (const running of Object.values(motions)) {
-            for (const { cancel } of running.values()) cancel();
-            running.clear();
-          }
-          for (const part of changed.move) part.move(0, 0);
-          for (const part of changed.fade) part.fade(1);
-          for (const part of changed.show) part.resetVisibility();
-          for (const parts of Object.values(changed)) parts.clear();
-        },
-      })),
+      ...running,
       replay: {
         remember() {
           const before = new Map(display.looks);

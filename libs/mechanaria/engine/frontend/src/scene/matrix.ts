@@ -3,6 +3,17 @@ import type { Box } from "mechanaria-engine-core/systems/frontend/stage";
 
 export const identity: Matrix = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
 
+export function multiply(parent: Matrix, local: Matrix): Matrix {
+  return {
+    a: parent.a * local.a + parent.c * local.b,
+    b: parent.b * local.a + parent.d * local.b,
+    c: parent.a * local.c + parent.c * local.d,
+    d: parent.b * local.c + parent.d * local.d,
+    tx: parent.a * local.tx + parent.c * local.ty + parent.tx,
+    ty: parent.b * local.tx + parent.d * local.ty + parent.ty,
+  };
+}
+
 /** The matrix `L` such that `parent * L = child`, subtracting translations first to preserve precision. */
 export function relative(parent: Matrix, child: Matrix): Matrix {
   const det = parent.a * parent.d - parent.b * parent.c;

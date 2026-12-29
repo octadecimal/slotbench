@@ -213,6 +213,55 @@ export type Shape = {
     }
 );
 
+/** What a clip plays on, as plain facts without importing `@slotbench/motion`. */
+export type ClipSubject =
+  | { readonly kind: "element"; readonly id: string }
+  | { readonly kind: "scene" }
+  | { readonly kind: "symbol"; readonly id: string };
+
+/** One named marker in a sequence, at milliseconds from its start. */
+export interface ClipMarkerFact {
+  readonly name: string;
+  readonly at: number;
+}
+
+/** What the stage core needs to know about a clip in a scene's motion document. */
+export interface ClipFact {
+  readonly name: string;
+  readonly subject: ClipSubject;
+  /** Duration in milliseconds, or Infinity when repeating or endless. */
+  readonly length: number;
+  readonly repeating: boolean;
+  /** Whether the clip requires a reel position from the game. */
+  readonly needsPosition?: boolean;
+  /** Named markers sorted by `at` (for sequences). */
+  readonly markers?: readonly ClipMarkerFact[];
+}
+
+/** Shared lookup for element clips by element id and name. */
+export function matchingElementClips(
+  clips: readonly ClipFact[] | undefined,
+  elementId: string,
+  name: string,
+): ClipFact[] {
+  return (clips ?? []).filter(
+    (clip) =>
+      clip.subject.kind === "element" &&
+      clip.subject.id === elementId &&
+      clip.name === name,
+  );
+}
+
+/** Shared lookup for scene clips by name. */
+export function matchingSceneClips(
+  clips: readonly ClipFact[] | undefined,
+  name: string,
+): ClipFact[] {
+  return (clips ?? []).filter(
+    (clip) => clip.subject.kind === "scene" && clip.name === name,
+  );
+}
+
 /** The stage as a module sees it. */
 export interface Stage {
   readonly reducedMotion: boolean;
@@ -236,11 +285,37 @@ const ms = {
   optional: true,
   about: "How long it takes. At once when there is none.",
 } as const;
+const clipName = { clip: { type: "text" } } as const;
+const blend = {
+  type: "number",
+  optional: true,
+  about:
+    "Milliseconds to blend from what plays now. Defaults to 120; 0 shows it at once.",
+} as const;
+const strength = {
+  type: "number",
+  optional: true,
+  about: "Multiplier from 0 to 1 for the clip's strength. Defaults to 1.",
+} as const;
+const reelPosition = {
+  type: "data",
+  optional: true,
+  about:
+    "Reel position `{ column, row }` or `[column, row]` when the clip's place is chosen by the game.",
+} as const;
+const playIdentity = {
+  clip: { type: "text" },
+  subject: { type: "data" },
+  position: { type: "data" },
+  play: { type: "number" },
+} as const;
+const problem = { type: "text", optional: true } as const;
 
 /**
  * A snap returns to rest only what the triggers moved, faded, showed or hid. It gives
- * visibility decided by a trigger back to the layout. What a module placed or attached
- * stays, and so do the scenes on stage.
+ * visibility decided by a trigger back to the layout, ends every running clip, and
+ * restarts idle clips. What a module placed or attached stays, and so do the scenes on
+ * stage.
  */
 export const stage: SystemContract<Stage> = {
   descriptor: systemDescriptorSchema.parse({
@@ -276,18 +351,76 @@ export const stage: SystemContract<Stage> = {
       },
       show: { with: element, finishes: "elementShown" },
       hide: { with: element, finishes: "elementHidden" },
+      playClip: {
+        about:
+          "Plays a clip on an element, by name. Finishes when the clip ends or is stopped; a snap cuts it short silently without clipEnded.",
+        with: { ...element, ...clipName, blend, strength },
+        finishes: "clipEnded",
+      },
+      playSceneClip: {
+        about:
+          "Plays one of the scene's own clips, with an optional reel position. Finishes when it ends or is stopped; a snap cuts it short silently without clipEnded.",
+        with: {
+          ...scene,
+          ...clipName,
+          position: reelPosition,
+          blend,
+          strength,
+        },
+        finishes: "clipEnded",
+      },
+      stopClip: {
+        about:
+          "Stops a playing clip by its number, or stops matching clips on an element or scene. A snap stops all clips silently without clipStopped.",
+        with: {
+          play: {
+            type: "number",
+            optional: true,
+            about: "The playing number to stop.",
+          },
+          element: {
+            type: "element",
+            optional: true,
+            about: "Stop matching clips on this element.",
+          },
+          scene: {
+            type: "scene",
+            optional: true,
+            about: "Stop matching clips on this scene.",
+          },
+          clip: {
+            type: "text",
+            optional: true,
+            about: "Only stop playings of this clip name.",
+          },
+          position: reelPosition,
+        },
+        finishes: "clipStopped",
+      },
     },
     events: {
       sceneOn: { with: scene },
       sceneOff: { with: scene },
       reordered: { with: scene },
       lookSet: {
-        with: { ...scene, look, problem: { type: "text", optional: true } },
+        with: { ...scene, look, problem },
       },
       moved: { with: element },
       faded: { with: element },
       elementShown: { with: element },
       elementHidden: { with: element },
+      clipStarted: { with: playIdentity },
+      clipMarker: {
+        with: {
+          ...playIdentity,
+          marker: { type: "text" },
+          at: { type: "number" },
+        },
+      },
+      clipEnded: {
+        with: { ...playIdentity, reason: { type: "text" }, problem },
+      },
+      clipStopped: { with: { ...playIdentity, problem } },
     },
     reads: {
       scenes: {
@@ -297,6 +430,15 @@ export const stage: SystemContract<Stage> = {
       look: {
         about: "The scene's current look, or null for normal.",
         with: scene,
+        gives: "data",
+      },
+      playing: {
+        about:
+          "Active clip playings, each with clip, subject, position and play.",
+        gives: "data",
+      },
+      idle: {
+        about: "Active idle clips on stage, each with scene, element and clip.",
         gives: "data",
       },
     },

@@ -13,7 +13,10 @@ import {
 import { createStandInInput } from "mechanaria-engine-core/systems/frontend/input";
 import { createStandInNetwork } from "mechanaria-engine-core/systems/frontend/network";
 import { createEngine } from "mechanaria-engine-core/walk";
-import type { Scene } from "mechanaria-engine-frontend/scene";
+import {
+  attachSceneMotion,
+  type Scene,
+} from "mechanaria-engine-frontend/scene";
 import { createClock } from "mechanaria-engine-frontend/systems/clock";
 import {
   createStage,
@@ -35,6 +38,8 @@ export interface BuildParts {
   readonly place: HTMLElement;
   readonly libraries: Registry;
   readonly scenes: Readonly<Record<string, Scene>>;
+  /** Optional raw motion documents by scene id. */
+  readonly motions?: Readonly<Record<string, unknown>>;
   /** The files, which every build shares. */
   readonly load: () => Promise<Assets>;
   readonly audio: ReturnType<typeof previewSound>["build"];
@@ -50,17 +55,32 @@ export function buildsIn({
   place,
   libraries,
   scenes,
+  motions,
   load,
   audio: openAudio,
   onAppear,
 }: BuildParts): OpenBuild {
+  let preparedScenes: Promise<Readonly<Record<string, Scene>>> | undefined;
+  const loadScenes = () => {
+    if (!motions) return Promise.resolve(scenes);
+    preparedScenes ??= Promise.all(
+      Object.entries(scenes).map(async ([id, scene]) => {
+        if (!Object.hasOwn(motions, id)) return [id, scene] as const;
+        const attached = await attachSceneMotion(scene, () =>
+          Promise.resolve({ raw: motions[id] }),
+        );
+        return [id, attached] as const;
+      }),
+    ).then((entries) => Object.fromEntries(entries));
+    return preparedScenes;
+  };
   return async (game, round, changed) => {
     let tools: ReturnType<NonNullable<BuildParts["onAppear"]>> | undefined;
     const taken: (() => void)[] = [];
     // The last first, as each may need those before it.
     const stop = () => endAll(taken.splice(0).toReversed());
     try {
-      const files = await load();
+      const [files, readyScenes] = await Promise.all([load(), loadScenes()]);
       const canvas = place.ownerDocument.createElement("canvas");
       // At its full size from the start, because the stage draws at the size it has.
       canvas.style.cssText =
@@ -74,12 +94,17 @@ export function buildsIn({
         ...createStandInAssets({}),
         system: files,
       };
+      const idle = new Map<string, Readonly<Record<string, string | null>>>();
+      for (const [id, entry] of Object.entries(game.scenes)) {
+        if (entry.idle) idle.set(id, entry.idle);
+      }
       const stage = await createStage({
         canvas,
         clock: clock.system,
         assets: files,
-        scenes,
+        scenes: readyScenes,
         onStage: game.stage,
+        ...(idle.size > 0 && { idle }),
         afterDraw: () => tools?.refresh(),
       });
       taken.push(stage.stop);
@@ -103,7 +128,7 @@ export function buildsIn({
             createStandInNetwork(() => {}),
           ],
           engineFields,
-          scenes,
+          scenes: readyScenes,
           report,
         }),
       );

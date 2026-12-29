@@ -1,16 +1,23 @@
-﻿import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+﻿import { execFile } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer as createSocket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { verifyArchive } from "@emotiona/consumer";
 import { expect, test } from "@playwright/test";
 import { BuiltScene } from "@slotbench/scene";
+import {
+  motionChecksum,
+  motionFileName,
+  type MotionDocument,
+} from "mechanaria-engine-frontend/motion";
 import { fitScene } from "mechanaria-engine-frontend/scene";
 import { checkRecordedRound } from "mechanaria-engine-core/wire";
 import sharp from "sharp";
-import { createServer as vite } from "vite";
+import { createServer as vite, preview } from "vite";
 import { copyGame, session } from "./game-folder.ts";
 import {
   compareRestPicture,
@@ -1319,5 +1326,344 @@ test("Sample Six and Pocket Lines keep all winning gold boxes through count, tur
     ).toEqual([]);
   } finally {
     await pocketDev.close();
+  }
+});
+
+test.describe("Pocket Lines animations and lazy motion loading", () => {
+  test("a game without animations loads no part of the motion library", async ({
+    page,
+  }) => {
+    const folder = await copy("sample-six");
+    const dev = await client(folder);
+    const requested: string[] = [];
+    page.on("request", (request) => requested.push(request.url()));
+    try {
+      const address = dev.resolvedUrls?.local[0];
+      if (!address) throw new Error("The client did not start.");
+      await server.start({ game: folder, rounds: "loss" });
+      await page.setViewportSize({ width: 640, height: 360 });
+      const ready = session(page);
+      await page.goto(address);
+      await ready;
+      const up = page.getByRole("button", { name: "Raise the bet" });
+      await expect(up).toBeEnabled();
+      const response = page.waitForResponse(
+        (answer) => new URL(answer.url()).pathname === "/api/spin",
+      );
+      await page.keyboard.press("Space");
+      await response;
+      await expect(up).toBeEnabled();
+      const motionRequests = requested.filter((url) =>
+        /shared\/motion|@slotbench\/motion|engine\/frontend\/src\/motion|systems\/stage\/motion|scene\/motion-/i.test(
+          url,
+        ),
+      );
+      expect(motionRequests).toEqual([]);
+    } finally {
+      await dev.close();
+    }
+  });
+
+  test("Pocket Lines plays its win flourish sequence, fires its chime marker sound, and returns to rest", async ({
+    page,
+  }) => {
+    const folder = await copy("pocket-lines");
+    const dev = await client(folder);
+    const requested: string[] = [];
+    page.on("request", (request) => requested.push(request.url()));
+    try {
+      const address = dev.resolvedUrls?.local[0];
+      if (!address) throw new Error("The client did not start.");
+      await listenToSpeakers(page);
+      await page.setViewportSize({ width: 800, height: 450 });
+      await page.clock.install();
+      await server.start({ game: folder, rounds: "win" });
+      const ready = session(page);
+      await page.goto(address);
+      await ready;
+      const up = page.getByRole("button", { name: "Raise the bet" });
+      await expect(up).toBeEnabled();
+      expect(
+        requested.some((url) =>
+          /\/game\/scene\/motion-[0-9a-f]{8}\.json$/.test(url),
+        ),
+      ).toBe(true);
+      await holdTime(page);
+      await startRound(page);
+      // Advance through spin, two line highlights (2x line-win), one combined counter count
+      // (which claims consecutive award-applied events), and its win-flourish sequence
+      // whose `chime` marker starts `button-click` (1x button-click).
+      for (let i = 0; i < 160 && !(await up.isEnabled()); i += 1) {
+        await page.clock.runFor(100);
+      }
+      await expect(up).toBeEnabled();
+      const sounds = await soundsInOrder(page);
+      expect(sounds.filter((id) => id === "button-click")).toHaveLength(1);
+      expect(server.closed()).toHaveLength(1);
+    } finally {
+      await dev.close();
+    }
+  });
+
+  const clientRoot = fileURLToPath(new URL("../", import.meta.url));
+  async function addOrphanAnimationPicture(folder: string, bytes?: Uint8Array) {
+    const scenePath = join(folder, "scene/scene.json");
+    const scene = JSON.parse(await readFile(scenePath, "utf8")) as {
+      animation: { motion: string; pictures: string[]; fitted: unknown[] };
+    };
+    scene.animation.pictures = [...scene.animation.pictures, "orphan"];
+    await writeFile(scenePath, JSON.stringify(scene));
+    const manifestPath = join(folder, "assets/manifest.json");
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
+      images: Record<string, { levels: { file: string }[] }>;
+    };
+    manifest.images["orphan"] = { levels: [{ file: "images/orphan.png" }] };
+    await writeFile(manifestPath, JSON.stringify(manifest));
+    if (bytes) {
+      await writeFile(join(folder, "assets/images/orphan.png"), bytes);
+    }
+  }
+
+  async function openBuilt(folder: string, name: string) {
+    const out = join(temp, name);
+    await promisify(execFile)(
+      process.execPath,
+      [join(clientRoot, "build-game.mjs")],
+      {
+        cwd: clientRoot,
+        env: { ...process.env, MECHANARIA_GAME: folder, MECHANARIA_OUT: out },
+      },
+    );
+    const previousPort = process.env.MECHANARIA_SERVER_PORT;
+    const previousOut = process.env.MECHANARIA_OUT;
+    process.env.MECHANARIA_SERVER_PORT = serverPort;
+    process.env.MECHANARIA_OUT = out;
+    try {
+      const srv = await preview({
+        root: clientRoot,
+        configFile,
+        build: { outDir: out },
+        preview: { port: 0, strictPort: true },
+      });
+      return { srv, out };
+    } finally {
+      if (previousPort === undefined) delete process.env.MECHANARIA_SERVER_PORT;
+      else process.env.MECHANARIA_SERVER_PORT = previousPort;
+      if (previousOut === undefined) delete process.env.MECHANARIA_OUT;
+      else process.env.MECHANARIA_OUT = previousOut;
+    }
+  }
+
+  for (const mode of ["served", "built"] as const) {
+    test(`every animation-only failure opens cleanly and completes a round in the ${mode} game while required art stays strict`, async ({
+      page,
+    }) => {
+      test.setTimeout(120_000);
+      await page.setViewportSize({ width: 640, height: 360 });
+      const folder = await copy("pocket-lines");
+      const spinBytes = await readFile(join(folder, "assets/images/spin.png"));
+      const halfBytes = spinBytes.subarray(0, Math.floor(spinBytes.length / 2));
+      await addOrphanAnimationPicture(folder, spinBytes);
+
+      const opened =
+        mode === "served"
+          ? { srv: await client(folder), out: undefined }
+          : await openBuilt(folder, "built-valid");
+      const address = opened.srv.resolvedUrls?.local[0];
+      if (!address) throw new Error(`The ${mode} client did not start.`);
+
+      const warnings: string[] = [];
+      page.on("console", (msg) => {
+        if (msg.type() === "warning" && !msg.text().startsWith("[.WebGL-")) {
+          warnings.push(msg.text());
+        }
+      });
+
+      const openAndPlayRound = async (
+        url: string,
+        expectedWarning: RegExp,
+        roundCount: number,
+      ) => {
+        warnings.length = 0;
+        const ready = session(page);
+        await page.goto(url);
+        await ready;
+        await expect(page.getByRole("alert")).toHaveCount(0);
+        const up = page.getByRole("button", { name: "Raise the bet" });
+        await expect(up).toBeEnabled();
+        expect(
+          warnings.some((text) => expectedWarning.test(text)),
+          `expected warning matching ${String(expectedWarning)}, got: ${warnings.join(" | ")}`,
+        ).toBe(true);
+        const spin = page.waitForResponse(
+          (response) => new URL(response.url()).pathname === "/api/spin",
+        );
+        await page.keyboard.press("Space");
+        await spin;
+        await expect(up).toBeEnabled();
+        await expect.poll(() => server.closed()).toHaveLength(roundCount);
+      };
+
+      const importPatterns: {
+        readonly label: string;
+        readonly pattern: RegExp;
+      }[] =
+        mode === "served"
+          ? [
+              {
+                label: "motion reader import",
+                pattern: /\/engine\/frontend\/src\/motion\/index\.ts(?:\?|$)/,
+              },
+              {
+                label: "motion player import",
+                pattern: /\/systems\/stage\/motion\.ts(?:\?|$)/,
+              },
+            ]
+          : (await readdir(join(opened.out!, "assets")))
+              .filter((file) => /^motion-.*\.js$/.test(file))
+              .sort()
+              .map((file) => ({
+                label: file,
+                pattern: new RegExp(
+                  `/assets/${file.replaceAll(".", "\\.")}(?:\\?|$)`,
+                ),
+              }));
+      expect(importPatterns.length).toBeGreaterThanOrEqual(2);
+
+      try {
+        await server.start({
+          game: folder,
+          rounds: Array.from(
+            { length: 4 + importPatterns.length },
+            () => "win",
+          ).join(","),
+        });
+        let roundsCompleted = 0;
+
+        // 1. Animation-only picture aborted in browser (missing).
+        await page.route("**/game/assets/images/orphan.png", (route) =>
+          route.abort(),
+        );
+        await openAndPlayRound(address, /orphan\.png/, ++roundsCompleted);
+        await page.unroute("**/game/assets/images/orphan.png");
+
+        // 2. Animation-only half a picture served to browser (decode failure).
+        await page.route("**/game/assets/images/orphan.png", (route) =>
+          route.fulfill({ contentType: "image/png", body: halfBytes }),
+        );
+        await openAndPlayRound(address, /orphan/, ++roundsCompleted);
+        await page.unroute("**/game/assets/images/orphan.png");
+
+        // 3. Motion JSON file aborted in browser.
+        await page.route(/\/game\/scene\/motion-[0-9a-f]{8}\.json$/, (route) =>
+          route.abort(),
+        );
+        await openAndPlayRound(
+          address,
+          /scene\/motion-[0-9a-f]{8}\.json/,
+          ++roundsCompleted,
+        );
+        await page.unroute(/\/game\/scene\/motion-[0-9a-f]{8}\.json$/);
+
+        // 4. Each dynamic JavaScript import for animation aborted individually.
+        for (const { pattern } of importPatterns) {
+          await page.route(pattern, (route) => route.abort());
+          await openAndPlayRound(
+            address,
+            /motion|Failed to fetch dynamically imported module|import/i,
+            ++roundsCompleted,
+          );
+          await page.unroute(pattern);
+        }
+
+        // 5. Required scene picture aborted: game must still refuse to start.
+        await page.route("**/game/assets/images/spin.png", (route) =>
+          route.abort(),
+        );
+        await page.goto(address);
+        await expect(page.getByRole("alert")).toContainText(
+          "Could not load images/spin.png.",
+        );
+        await page.unroute("**/game/assets/images/spin.png");
+      } finally {
+        await opened.srv.close();
+      }
+
+      // 6. Folder with missing or truncated animation-only picture at read/build time
+      // must still serve/build and open cleanly in the browser — both when named in
+      // animation.pictures and when named ONLY inside the motion file's rig parts.
+      for (const source of ["scene-pictures", "motion-only"] as const) {
+        for (const variant of ["missing-file", "half-file"] as const) {
+          const brokenRoot = await mkdtemp(join(temp, `${source}-${variant}-`));
+          const brokenFolder = await copyGame(brokenRoot, "pocket-lines");
+          if (source === "scene-pictures") {
+            await addOrphanAnimationPicture(
+              brokenFolder,
+              variant === "half-file" ? halfBytes : undefined,
+            );
+          } else {
+            const scenePath = join(brokenFolder, "scene/scene.json");
+            const sceneJson = JSON.parse(await readFile(scenePath, "utf8")) as {
+              animation: {
+                motion: string;
+                pictures: string[];
+                fitted: unknown[];
+              };
+            };
+            const oldFile = motionFileName(sceneJson.animation.motion);
+            const motionJson = JSON.parse(
+              await readFile(join(brokenFolder, oldFile), "utf8"),
+            ) as MotionDocument;
+            motionJson.rigs[0]!.parts[0]!.pictureId = "orphan";
+            const nextHash = await motionChecksum(motionJson);
+            const nextFile = motionFileName(nextHash);
+            await rm(join(brokenFolder, oldFile));
+            await writeFile(
+              join(brokenFolder, nextFile),
+              JSON.stringify(motionJson),
+            );
+            sceneJson.animation.motion = nextHash;
+            sceneJson.animation.pictures = [];
+            await writeFile(scenePath, JSON.stringify(sceneJson));
+            const manifestPath = join(brokenFolder, "assets/manifest.json");
+            const manifestJson = JSON.parse(
+              await readFile(manifestPath, "utf8"),
+            ) as {
+              images: Record<string, { levels: { file: string }[] }>;
+            };
+            manifestJson.images["orphan"] = {
+              levels: [{ file: "images/orphan.png" }],
+            };
+            await writeFile(manifestPath, JSON.stringify(manifestJson));
+            if (variant === "half-file") {
+              await writeFile(
+                join(brokenFolder, "assets/images/orphan.png"),
+                halfBytes,
+              );
+            }
+          }
+          const broken =
+            mode === "served"
+              ? { srv: await client(brokenFolder) }
+              : await openBuilt(brokenFolder, `built-${source}-${variant}`);
+          try {
+            const brokenUrl = broken.srv.resolvedUrls?.local[0];
+            if (!brokenUrl)
+              throw new Error("Broken folder server did not start.");
+            await server.kill();
+            server.forget();
+            await server.start({ game: brokenFolder, rounds: "win" });
+            await openAndPlayRound(
+              brokenUrl,
+              /scene\/motion-[0-9a-f]{8}\.json/,
+              1,
+            );
+            expect(warnings).toHaveLength(1);
+          } finally {
+            await broken.srv.close();
+          }
+        }
+      }
+    });
   }
 });

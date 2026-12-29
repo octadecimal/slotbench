@@ -11,7 +11,7 @@ import facts from "mechanaria-pocket-lines/math/facts.json" with { type: "json" 
 import { openStudio } from "mechanaria-studio-editing/open-studio";
 import type { Studio } from "mechanaria-studio-editing/studio";
 import { createPreview, readScenes } from "mechanaria-studio-preview";
-import { manifest, rounds, scenes } from "./pocket-lines.ts";
+import { manifest, motions, rounds, scenes } from "./pocket-lines.ts";
 import { registry } from "./registry.ts";
 import { gameFileStorage } from "./storage.ts";
 import type { View } from "./view.ts";
@@ -25,6 +25,7 @@ export function open(place: HTMLElement, views: readonly View[]) {
     place,
     libraries: registry,
     scenes,
+    motions,
     manifest,
     assetsAt: new URL("/", location.href).href,
   });
@@ -38,7 +39,7 @@ export function open(place: HTMLElement, views: readonly View[]) {
   const result = openStudio({
     preview,
     storage: gameFileStorage,
-    scenes: readScenes(scenes),
+    scenes: readScenes(scenes, motions),
     rounds,
     sounds,
     math: mustPass("The math facts", checkMathFacts(facts)),

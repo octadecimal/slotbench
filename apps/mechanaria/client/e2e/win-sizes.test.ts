@@ -268,6 +268,25 @@ function countGoldIn(img: RawImage, rect: Rect) {
   return count;
 }
 
+function countWhiteIn(img: RawImage, rect: Rect) {
+  let count = 0;
+  const maxY = Math.min(img.info.height, rect.y + rect.height);
+  const maxX = Math.min(img.info.width, rect.x + rect.width);
+  for (let y = rect.y; y < maxY; y++) {
+    for (let x = rect.x; x < maxX; x++) {
+      const i = (y * img.info.width + x) * img.info.channels;
+      if (
+        img.data[i]! > 180 &&
+        img.data[i + 1]! > 180 &&
+        img.data[i + 2]! > 180
+      ) {
+        count++;
+      }
+    }
+  }
+  return count;
+}
+
 function cropRect(img: RawImage, rect: Rect): Buffer {
   const { width, channels } = img.info;
   const out = Buffer.allocUnsafe(rect.width * rect.height * channels);
@@ -501,16 +520,13 @@ async function assertWinLengthAndSheet(
   expectedMs: number,
   expectedSheet: number,
   steps: number,
-  raiseBet: boolean,
 ) {
   const srv = await startGameServer(s6Folder, roundName);
   const url = await clientUrl(s6Folder, "s6");
   const up = await openGame(page, url, compact, { listenSpeakers: true });
   const down = page.getByRole("button", { name: "Lower the bet" });
-  if (raiseBet) {
-    await up.dispatchEvent("click");
-    await expect(down).toBeEnabled();
-  }
+  await up.dispatchEvent("click");
+  await expect(down).toBeEnabled();
 
   const bgPoint = { x: 27, y: 80 };
   const reelsRect = { x: 160, y: 80, width: 467, height: 240 };
@@ -532,23 +548,32 @@ async function assertWinLengthAndSheet(
   const winStart = await page.evaluate(() => Date.now());
   await expect(up).toBeDisabled();
 
-  // Capture every 16 ms frame during box arrival (0..112 ms) and, when a dark sheet moves,
-  // through the full 350 ms sheet arrival so no box or sheet jump can hide.
+  // Capture every 16 ms frame through 368 ms: box arrival (0..112 ms) and background sheet
+  // across the full 350 ms window (including small wins, which must stay completely unchanged).
   const firstFrame = await grabRaw(page);
   const boxFrames: RawImage[] = [firstFrame];
   let prevBg = pixelAt(firstFrame, bgPoint.x, bgPoint.y);
   let lastRaw: RawImage = firstFrame;
-  const limitMs = expectedSheet > 0 ? 368 : 112;
-  for (let t = 0; t < limitMs; t += 16) {
+  for (let t = 0; t < 368; t += 16) {
     await page.clock.runFor(16);
-    const needFull = t + 16 <= 112 || t + 16 >= limitMs;
+    const needFull = t + 16 <= 112 || t + 16 >= 368;
     const frame = needFull ? await grabRaw(page) : undefined;
     if (frame && t + 16 <= 112) boxFrames.push(frame);
     if (frame) lastRaw = frame;
-    if (expectedSheet > 0) {
-      const nextBg = frame
-        ? pixelAt(frame, bgPoint.x, bgPoint.y)
-        : await samplePixel(page, bgPoint.x, bgPoint.y);
+    const nextBg = frame
+      ? pixelAt(frame, bgPoint.x, bgPoint.y)
+      : await samplePixel(page, bgPoint.x, bgPoint.y);
+    if (expectedSheet === 0) {
+      const drift = Math.max(
+        Math.abs(nextBg[0] - restBg[0]),
+        Math.abs(nextBg[1] - restBg[1]),
+        Math.abs(nextBg[2] - restBg[2]),
+      );
+      expect(
+        drift,
+        `${roundName} background changed at ${t + 16} ms (${restBg.join(",")} -> ${nextBg.join(",")})`,
+      ).toBeLessThanOrEqual(2);
+    } else {
       const maxJump = Math.max(
         Math.abs(nextBg[0] - prevBg[0]),
         Math.abs(nextBg[1] - prevBg[1]),
@@ -558,16 +583,11 @@ async function assertWinLengthAndSheet(
         maxJump,
         `${roundName} sheet jump at ${t + 16} ms`,
       ).toBeLessThanOrEqual(12);
-      prevBg = nextBg;
     }
-  }
-  if (expectedSheet === 0) {
-    await page.clock.runFor(368 - limitMs);
-    lastRaw = await grabRaw(page);
-    prevBg = pixelAt(lastRaw, bgPoint.x, bgPoint.y);
+    prevBg = nextBg;
   }
 
-  // Verify the gold box's own outline pixel arrived smoothly over ~90 ms (not in 1 frame).
+  // Verify the gold box's own outline pixel arrived smoothly and monotonically over ~90 ms.
   const goldPt = findGoldPixel(lastRaw, reelsRect);
   const restGoldR = pixelAt(restRaw, goldPt.x, goldPt.y)[0];
   const fullGoldR = pixelAt(lastRaw, goldPt.x, goldPt.y)[0];
@@ -584,6 +604,10 @@ async function assertWinLengthAndSheet(
     const step = boxFracs[i]! - boxFracs[i - 1]!;
     expect(
       step,
+      `${roundName} box arrival fell at frame ${i} (${boxFracs[i - 1]!.toFixed(2)} -> ${boxFracs[i]!.toFixed(2)})`,
+    ).toBeGreaterThanOrEqual(-0.03);
+    expect(
+      Math.abs(step),
       `${roundName} box arrival jump at frame ${i} (${boxFracs[i - 1]!.toFixed(2)} -> ${boxFracs[i]!.toFixed(2)})`,
     ).toBeLessThanOrEqual(0.5);
     if (boxFracs[i]! > 0.1 && boxFracs[i]! < 0.85) sawIntermediateBox = true;
@@ -625,9 +649,7 @@ async function assertWinLengthAndSheet(
     expectedMs + steps * 16,
   );
   const closed = assertAllSettled(srv, 1);
-  if (raiseBet) {
-    expect(BigInt(closed[0]!.bet)).toBeGreaterThan(100n);
-  }
+  expect(BigInt(closed[0]!.bet)).toBeGreaterThan(100n);
 }
 
 const compactWinRect: Rect = { x: 480, y: 405, width: 100, height: 28 };
@@ -654,6 +676,10 @@ async function assertCleanSettledCompact(
     countGoldIn(raw, { x: 160, y: 80, width: 467, height: 240 }),
     `${label}: no gold boxes left`,
   ).toBe(0);
+  expect(
+    countWhiteIn(raw, compactWinRect),
+    `${label}: paid amount visible`,
+  ).toBeGreaterThan(20);
   return cropRect(raw, compactWinRect);
 }
 
@@ -661,25 +687,25 @@ test.describe("wins in three sizes", () => {
   test("small win lasts 1.3 s at a raised bet with gold boxes and no dark sheet", async ({
     page,
   }) => {
-    await assertWinLengthAndSheet(page, "small", 1300, 0, 2, true);
+    await assertWinLengthAndSheet(page, "small", 1300, 0, 2);
   });
 
-  test("medium win lasts 2.2 s with smooth 22% dark sheet and gold boxes", async ({
+  test("medium win lasts 2.2 s at a raised bet with smooth 22% dark sheet and gold boxes", async ({
     page,
   }) => {
-    await assertWinLengthAndSheet(page, "medium", 2200, 0.22, 2, false);
+    await assertWinLengthAndSheet(page, "medium", 2200, 0.22, 2);
   });
 
-  test("big win lasts 2.7 s with smooth 46% dark sheet and gold boxes", async ({
+  test("big win lasts 2.7 s at a raised bet with smooth 46% dark sheet and gold boxes", async ({
     page,
   }) => {
-    await assertWinLengthAndSheet(page, "big", 2700, 0.46, 2, false);
+    await assertWinLengthAndSheet(page, "big", 2700, 0.46, 2);
   });
 
-  test("two-line medium win lasts 2.8 s with smooth 22% dark sheet and gold boxes", async ({
+  test("two-line medium win lasts 2.8 s at a raised bet with smooth 22% dark sheet and gold boxes", async ({
     page,
   }) => {
-    await assertWinLengthAndSheet(page, "multi2", 2800, 0.22, 3, false);
+    await assertWinLengthAndSheet(page, "multi2", 2800, 0.22, 3);
   });
 
   test("second line of round 188 eases new cells open and dims prior boxes smoothly", async ({
@@ -792,8 +818,13 @@ test.describe("wins in three sizes", () => {
     );
     let sawMidLine2 = false;
     for (let i = 1; i < line2Fracs.length; i++) {
+      const step = line2Fracs[i]! - line2Fracs[i - 1]!;
       expect(
-        line2Fracs[i]! - line2Fracs[i - 1]!,
+        step,
+        `line 2 box arrival fell at frame ${i} (${line2Fracs[i - 1]!.toFixed(2)} -> ${line2Fracs[i]!.toFixed(2)})`,
+      ).toBeGreaterThanOrEqual(-0.03);
+      expect(
+        Math.abs(step),
         `line 2 box arrival jump at frame ${i}`,
       ).toBeLessThanOrEqual(0.5);
       if (line2Fracs[i]! > 0.1 && line2Fracs[i]! < 0.85) sawMidLine2 = true;
@@ -849,8 +880,13 @@ test.describe("wins in three sizes", () => {
       const curFrac =
         (pixelAt(frame, goldPt.x, goldPt.y)[0] - restGoldR) / goldSpan;
       const curBg = pixelAt(frame, bgPoint.x, bgPoint.y);
+      const drop = prevFrac - curFrac;
       expect(
-        prevFrac - curFrac,
+        drop,
+        `box leaving rose at ${t} ms (${prevFrac.toFixed(2)} -> ${curFrac.toFixed(2)})`,
+      ).toBeGreaterThanOrEqual(-0.03);
+      expect(
+        Math.abs(drop),
         `box leaving jump at ${t} ms (${prevFrac.toFixed(2)} -> ${curFrac.toFixed(2)})`,
       ).toBeLessThanOrEqual(0.14);
       const bgJump = Math.max(
@@ -904,8 +940,9 @@ test.describe("wins in three sizes", () => {
     await startVerifiedSpin(page, srv);
     await page.clock.runFor(spinEndMs + 400);
     await page.setViewportSize({ width: 480, height: 800 });
-    await page.clock.runFor(3400);
+    await page.clock.runFor(3000);
     await expect(up).toBeEnabled();
+    await page.clock.runFor(800);
     await page.setViewportSize(compact);
     await page.clock.runFor(100);
     const naturalBigAmount = cropRect(await grabRaw(page), compactWinRect);
@@ -965,8 +1002,9 @@ test.describe("wins in three sizes", () => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await holdTime(page);
     await startVerifiedSpin(page, srv);
-    await page.clock.runFor(spinEndMs + 3600);
+    await page.clock.runFor(spinEndMs + 3200);
     await expect(up).toBeEnabled();
+    await page.clock.runFor(800);
     const naturalBigAmount = cropRect(await grabRaw(page), compactWinRect);
     expect(
       afterReloadAmount.equals(naturalBigAmount),

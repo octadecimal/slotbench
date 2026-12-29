@@ -10,6 +10,7 @@ import { Container, WebGLRenderer } from "pixi.js";
 import { fitScene, type Scene } from "../../scene/index.ts";
 import { buildScene } from "./build-scene.ts";
 import type { CanvasCorners } from "./drawn-part.ts";
+import type { StageMotion } from "./motion.ts";
 import { loadTextures } from "./textures.ts";
 
 export type { CanvasCorners };
@@ -18,14 +19,18 @@ export interface StageOptions {
   /** The stage fills it, at the size that the page gives it. */
   readonly canvas: HTMLCanvasElement;
   readonly clock: Clock;
-  /** Must hold every image of the scenes. */
+  /** Must hold every required image of the scenes. */
   readonly assets: Assets;
+  /** Optional on-demand image loader for animation-only pictures. */
+  readonly loadImage?: (id: string) => Promise<Uint8Array<ArrayBuffer>>;
   /** Every scene that can be brought on, by the id that the game uses. */
   readonly scenes: Readonly<Record<string, Scene>>;
   /** The scenes that are on stage from the start, front first. */
   readonly onStage: readonly string[];
   /** A scene's starting look, when it starts away from normal. */
   readonly initialLooks?: ReadonlyMap<string, string>;
+  /** Per-scene idle clip overrides by element id. Null disables idle; omitted defaults to `idle`. */
+  readonly idle?: ReadonlyMap<string, Readonly<Record<string, string | null>>>;
   /** Called after the stage renders, including on resize and context restoration. */
   readonly afterDraw?: () => void;
 }
@@ -85,14 +90,16 @@ async function openStage(
     canvas,
     clock,
     assets,
+    loadImage,
     scenes,
     onStage,
     initialLooks,
+    idle,
     afterDraw,
   }: StageOptions,
   taken: (() => void)[],
 ): Promise<Omit<PageStage, "stop">> {
-  const { textures, reelMasks, close } = await loadTextures(
+  const { textures, reelMasks, close, decodeExtra } = await loadTextures(
     Object.values(scenes),
     assets,
   );
@@ -111,26 +118,76 @@ async function openStage(
   });
   const root = new Container();
 
+  let stageMotion: StageMotion | undefined;
   let waiting = false;
-  const draw = () => {
+  let drawing = false;
+  let stepTime: number | undefined;
+  let cancelDraw: (() => void) | undefined;
+  let lastWidth = -1;
+  let lastHeight = -1;
+  let lastDpr = -1;
+  const sizeChanged = () =>
+    canvas.clientWidth !== lastWidth ||
+    canvas.clientHeight !== lastHeight ||
+    devicePixelRatio !== lastDpr;
+  let applyFit = () => {};
+  const draw = (time?: number) => {
     waiting = false;
+    cancelDraw?.();
+    cancelDraw = undefined;
+    const drawTime = time ?? stepTime;
+    stepTime = undefined;
     if (stopped) return;
-    renderer.render(root);
+    drawing = true;
+    try {
+      if (sizeChanged()) {
+        try {
+          applyFit();
+        } finally {
+          stageMotion?.drawNow(drawTime ?? clock.now());
+          renderer.render(root);
+        }
+      } else {
+        stageMotion?.drawNow(drawTime ?? clock.now());
+        renderer.render(root);
+      }
+    } finally {
+      drawing = false;
+    }
     if (afterDraw && !renderer.context.isLost) afterDraw();
   };
-  // Draws once for everything that changes together, before the page is shown.
-  const changed = () => {
+  const flushDraw = (frameTime?: number) => {
+    cancelDraw = undefined;
+    if (waiting) draw(frameTime);
+  };
+  taken.push(() => {
+    cancelDraw?.();
+    cancelDraw = undefined;
+  });
+  // Draw once per frame, in the same frame after `eachFrame` listeners and all of their
+  // microtasks have run, and before the browser paints, at that frame's timestamp.
+  // Changes outside a frame coalesce into one microtask so they draw once before the next
+  // paint (and without needing time to advance when tests hold the clock).
+  const changed = (at?: number) => {
+    if (stopped || drawing) return;
+    if (at !== undefined) stepTime = at;
     if (waiting) return;
     waiting = true;
-    queueMicrotask(() => {
-      if (waiting) draw();
-    });
+    const cancel = clock.afterFrame?.(flushDraw);
+    if (cancel) {
+      cancelDraw = cancel;
+    } else {
+      queueMicrotask(() => flushDraw());
+    }
   };
 
   // The browser may take the graphics away for a while, and phones often do. What it
   // gives back is blank. Pixi listens first, so it is ready to draw again by now.
-  canvas.addEventListener("webglcontextrestored", changed);
-  taken.push(() => canvas.removeEventListener("webglcontextrestored", changed));
+  const onContextRestored = () => changed();
+  canvas.addEventListener("webglcontextrestored", onContextRestored);
+  taken.push(() =>
+    canvas.removeEventListener("webglcontextrestored", onContextRestored),
+  );
 
   const portrait =
     canvas.clientWidth > 0 && canvas.clientHeight > canvas.clientWidth;
@@ -140,6 +197,7 @@ async function openStage(
       return [
         id,
         {
+          id,
           fillsSafeArea: scene.portrait !== undefined,
           built: buildScene(
             scene,
@@ -156,14 +214,74 @@ async function openStage(
     new Map([...built].map(([id, { built }]) => [id, built.elements])),
   );
 
-  const fit = () => {
+  // Only load animation pictures and the motion player when a scene carries validated
+  // animations. Every animation-only resource and the player import sit in one `try`:
+  // any failure warns once naming what failed and leaves that scene resting.
+  const animatedEntries = Object.entries(scenes).filter(
+    ([, scene]) => scene.motion !== undefined,
+  );
+  if (animatedEntries.length > 0) {
+    const fetchOptional =
+      loadImage ?? ((id: string) => Promise.resolve(assets.image(id)));
+    const motionScenes: Record<string, Scene> = {};
+    for (const [id, scene] of animatedEntries) {
+      const extraIds = new Set<string>([
+        ...(scene.document.animation?.pictures ?? []),
+        ...(scene.motion?.pictures ?? []),
+      ]);
+      try {
+        await decodeExtra(extraIds, fetchOptional);
+        motionScenes[id] = scene;
+      } catch (error) {
+        console.warn(
+          `Animation disabled for scene "${id}": ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+    if (Object.keys(motionScenes).length > 0) {
+      try {
+        const { createStageMotion } = await import("./motion.ts");
+        stageMotion = createStageMotion(
+          motionScenes,
+          built,
+          textures,
+          changed,
+          () => clock.now(),
+        );
+        taken.push(() => stageMotion?.destroy());
+      } catch (error) {
+        console.warn(
+          `Animation disabled: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+  }
+
+  applyFit = () => {
     const { clientWidth: width, clientHeight: height } = canvas;
+    const dpr = devicePixelRatio;
+    lastWidth = width;
+    lastHeight = height;
+    lastDpr = dpr;
     // A canvas that is not shown has no size, and WebGL needs one.
-    renderer.resize(Math.max(1, width), Math.max(1, height), devicePixelRatio);
+    renderer.resize(Math.max(1, width), Math.max(1, height), dpr);
     if (width === 0 || height === 0) return;
-    const turned = [...built.values()].filter(({ built }) =>
-      built.turn(height > width),
-    );
+    const turned: {
+      readonly id: string;
+      readonly built: ReturnType<typeof buildScene>;
+    }[] = [];
+    for (const entry of built.values()) {
+      const tall = height > width;
+      const next =
+        tall && scenes[entry.id]?.portrait ? "portrait" : "landscape";
+      if (entry.built.layoutName !== next) {
+        stageMotion?.beforeViewChange(entry.id);
+        if (entry.built.turn(tall)) {
+          stageMotion?.afterViewChange(entry.id);
+          turned.push(entry);
+        }
+      }
+    }
     for (const { fillsSafeArea, built: scene } of built.values()) {
       const { size, safeArea } = scene.layout;
       const { scale, x, y } = fitScene(
@@ -175,11 +293,20 @@ async function openStage(
       container.scale.set(scale);
       container.position.set(x, y);
     }
-    changed();
     for (const { built } of turned) built.layoutChanged();
   };
-  fit();
-  const resizes = new ResizeObserver(fit);
+  applyFit();
+  changed();
+  const resizes = new ResizeObserver(() => {
+    if (!sizeChanged()) return;
+    if (canvas.clientWidth === 0 || canvas.clientHeight === 0) {
+      applyFit();
+      return;
+    }
+    // `renderer.resize` clears the canvas; draw synchronously inside the ResizeObserver
+    // callback so the browser never paints an empty frame on resize or turn.
+    draw();
+  });
   taken.push(() => resizes.disconnect());
   resizes.observe(canvas);
 
@@ -203,6 +330,7 @@ async function openStage(
     onStage,
     reducedMotion: () => reduced,
     ...(initialLooks && { initialLooks }),
+    ...(stageMotion && { createClips: stageMotion.createClips(idle) }),
     looks: new Map(
       Object.entries(scenes).map(([id, scene]) => [
         id,
@@ -210,7 +338,13 @@ async function openStage(
       ]),
     ),
     showLook(id, look) {
-      built.get(id)?.built.setLook(look);
+      const entry = built.get(id);
+      if (!entry) return;
+      if (stageMotion) {
+        stageMotion.changeLook(id, look, () => entry.built.setLook(look));
+      } else {
+        entry.built.setLook(look);
+      }
     },
     report(failure) {
       console.error(failure);
@@ -225,8 +359,8 @@ async function openStage(
     },
   });
 
-  // Ends its motions, so that the clock can rest.
-  taken.push(() => stage.running.snap());
+  // Ends its motions, clips and idle loops, so that the clock can rest.
+  taken.push(() => stage.dispose?.());
 
   return {
     ...stage,
