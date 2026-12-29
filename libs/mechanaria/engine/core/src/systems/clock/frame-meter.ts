@@ -18,6 +18,8 @@ export interface FrameSample {
   readonly workMs: number;
   /** Whether the stage actually rendered (`afterDraw`) during this due frame. */
   readonly drawn: boolean;
+  /** Browser `requestAnimationFrame` timestamp for this frame, when available. */
+  readonly rafTime?: number;
 }
 
 export interface MovementStretch {
@@ -224,6 +226,7 @@ export function createFrameMeter(
         endMs: frame.endMs,
         workMs: Math.max(0, frame.endMs - frame.startMs),
         drawn: drewThisFrame,
+        ...(frame.rafTime !== undefined && { rafTime: frame.rafTime }),
       };
       drewThisFrame = false;
       if (recording > 0) {

@@ -11,6 +11,8 @@ export interface ClockFrame {
   readonly startMs: number;
   readonly endMs: number;
   readonly moving: boolean;
+  /** Browser `requestAnimationFrame` timestamp for this frame, when available. */
+  readonly rafTime?: number;
 }
 
 /** Time for the engine and the modules. Both sides have a clock. */

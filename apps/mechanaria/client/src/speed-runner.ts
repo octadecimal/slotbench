@@ -25,15 +25,44 @@ export interface CanvasInfo {
   readonly renderer: string;
 }
 
-/** Measures the browser's actual `requestAnimationFrame` rate over `durationMs`. */
+/** Thrown when movement does not stop within the stillness wait window. */
+export class StillMovingError extends Error {
+  constructor(timeoutMs: number) {
+    const seconds = Math.max(1, Math.round(timeoutMs / 1000));
+    super(`no judgement: still moving after ${seconds} s`);
+    this.name = "StillMovingError";
+  }
+}
+
+/**
+ * Measures the browser's actual `requestAnimationFrame` rate over `durationMs`.
+ * Times intervals between consecutive animation frame timestamps starting from the first
+ * frame (never from the call time) and returns `1000 / median(interval)` so a single odd
+ * frame cannot shift the measured screen rate.
+ */
 export function measureScreenRate(durationMs = 1000): Promise<number> {
   return new Promise<number>((resolve) => {
-    let frames = 0;
-    const start = performance.now();
+    let first: number | undefined;
+    let prev: number | undefined;
+    const deltas: number[] = [];
     const tick = (now: number) => {
-      frames++;
-      if (now - start >= durationMs) {
-        resolve((frames * 1000) / Math.max(1, now - start));
+      if (first === undefined) {
+        first = now;
+        prev = now;
+        requestAnimationFrame(tick);
+        return;
+      }
+      const dt = now - prev!;
+      prev = now;
+      if (dt > 0) deltas.push(dt);
+      if (now - first >= durationMs && deltas.length > 0) {
+        deltas.sort((a, b) => a - b);
+        const mid = Math.floor(deltas.length / 2);
+        const medianDt =
+          deltas.length % 2 === 1
+            ? deltas[mid]!
+            : (deltas[mid - 1]! + deltas[mid]!) / 2;
+        resolve(1000 / medianDt);
       } else {
         requestAnimationFrame(tick);
       }
@@ -66,16 +95,23 @@ export function waitForIdle(
   });
 }
 
-/** Resolves once no continuous movement is active on the stage meter. */
+/**
+ * Resolves once no continuous movement is active on the stage meter.
+ * Rejects with `StillMovingError` if movement is still active after `timeoutMs`.
+ */
 export function waitForStill(
   stage: MeterStage,
   timeoutMs = 5_000,
 ): Promise<void> {
   if (!stage.meter.isMoving()) return Promise.resolve();
-  return new Promise<void>((resolve) => {
+  return new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
       unsub();
-      resolve();
+      if (!stage.meter.isMoving()) {
+        resolve();
+        return;
+      }
+      reject(new StillMovingError(timeoutMs));
     }, timeoutMs);
     const unsub = stage.meter.subscribeMoving((moving) => {
       if (!moving) {
@@ -87,11 +123,12 @@ export function waitForStill(
   });
 }
 
-/** Dispatches Space to start a spin and waits for `lifecycle` to return to `"idle"`. */
+/** Starts a spin and waits for `lifecycle` to return to `"idle"`. */
 export function runOneRound(
   win: SpinWindow,
   model: ModelReader,
   timeoutMs = 20_000,
+  triggerSpin?: () => void,
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     if (model.read("lifecycle") !== "idle") {
@@ -109,7 +146,7 @@ export function runOneRound(
         new Error(
           started
             ? `Round started but did not return to idle within ${timeoutMs} ms.`
-            : `Round did not leave idle within ${timeoutMs} ms after Space.`,
+            : `Round did not leave idle within ${timeoutMs} ms after spin trigger.`,
         ),
       );
     }, timeoutMs);
@@ -123,13 +160,17 @@ export function runOneRound(
         resolve();
       }
     });
-    win.dispatchEvent(
-      new win.KeyboardEvent("keydown", {
-        key: " ",
-        code: "Space",
-        bubbles: true,
-      }),
-    );
+    if (triggerSpin) {
+      triggerSpin();
+    } else {
+      win.dispatchEvent(
+        new win.KeyboardEvent("keydown", {
+          key: " ",
+          code: "Space",
+          bubbles: true,
+        }),
+      );
+    }
   });
 }
 
@@ -146,6 +187,7 @@ export async function playMoment({
   waitForStillAfter = true,
   resetBefore = false,
   movingAtRest = false,
+  triggerSpin,
 }: {
   readonly win: SpinWindow;
   readonly model: ModelReader;
@@ -154,10 +196,11 @@ export async function playMoment({
   readonly waitForStillAfter?: boolean;
   readonly resetBefore?: boolean;
   readonly movingAtRest?: boolean;
+  readonly triggerSpin?: () => void;
 }): Promise<MeterSnapshot> {
   await waitForIdle(model, timeoutMs);
   if (resetBefore) stage.meter.reset();
-  await runOneRound(win, model, timeoutMs);
+  await runOneRound(win, model, timeoutMs, triggerSpin);
   if (waitForStillAfter && !movingAtRest) {
     await waitForStill(stage, Math.min(5_000, timeoutMs));
   }

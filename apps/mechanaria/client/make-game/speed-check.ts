@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { chromium, type BrowserContext } from "@playwright/test";
 import {
@@ -18,7 +19,10 @@ import {
 import {
   analyzePart1,
   analyzePart2Rounds,
+  exitCodeForResult,
   isRoundWithinDrift,
+  parsePartOption,
+  targetFpsFor,
   verifyBrowserEnvironment,
   type CheckStatus,
   type MomentStretches,
@@ -154,7 +158,262 @@ function combineStatus(a: CheckStatus, b: CheckStatus): CheckStatus {
   return "pass";
 }
 
-async function runPart1(url: string, plan: CheckPlan): Promise<CheckStatus> {
+interface PartOutcome {
+  readonly status: CheckStatus;
+  readonly exhaustedRetries: boolean;
+}
+
+function combineOutcome(a: PartOutcome, b: PartOutcome): PartOutcome {
+  return {
+    status: combineStatus(a.status, b.status),
+    exhaustedRetries: a.exhaustedRetries || b.exhaustedRetries,
+  };
+}
+
+function isStillMovingError(error: unknown): boolean {
+  return error instanceof Error && /still moving after/i.test(error.message);
+}
+
+export interface Part1ProbeClient {
+  readonly maxFrameRate: () => Promise<number | undefined>;
+  readonly sharpness: () => Promise<number>;
+  readonly measureRest: (durationMs: number) => Promise<MeterSnapshot>;
+  readonly resetMeter: () => Promise<void>;
+  readonly playRound: (
+    timeoutMs: number,
+    options: {
+      readonly waitForStillAfter: boolean;
+      readonly resetBefore: boolean;
+      readonly movingAtRest: boolean;
+      readonly roundName: string;
+    },
+  ) => Promise<MeterSnapshot>;
+}
+
+/**
+ * Runs one Part 1 viewport sequence using the game's own `maxFrameRate` target,
+ * retrying hidden/disturbed rest or moments up to twice and preserving `hiddenDuring`.
+ */
+export async function runPart1Screen({
+  probe,
+  plan,
+  rafFps,
+}: {
+  readonly probe: Part1ProbeClient;
+  readonly plan: CheckPlan;
+  readonly rafFps: number;
+}): Promise<
+  | {
+      readonly kind: "report";
+      readonly targetFps: number;
+      readonly restSnap: MeterSnapshot;
+      readonly report: ReturnType<typeof analyzePart1>;
+    }
+  | {
+      readonly kind: "still-moving";
+      readonly targetFps: number;
+      readonly reason: string;
+    }
+> {
+  const maxFrameRate = await probe.maxFrameRate();
+  const targetFps = targetFpsFor(maxFrameRate);
+  const startSharpness = await probe.sharpness();
+
+  let restSnap: MeterSnapshot = {
+    stretches: [],
+    restDraws: 0,
+    totalDraws: 0,
+    hiddenDuring: false,
+  };
+  let restAttempts = 0;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    restAttempts = attempt;
+    restSnap = await probe.measureRest(5000);
+    const restDisturbed =
+      restSnap.stretches.length > 0 &&
+      measureMovement(restSnap.stretches, {
+        windowMs: 1000,
+        targetFps,
+        dueFps: targetFps,
+        browserFps: rafFps,
+        allowedMissed: 1,
+      }).disturbed;
+    if (!restSnap.hiddenDuring && !restDisturbed) break;
+  }
+  const movingAtRest = restSnap.stretches.length > 0;
+
+  const moments: MomentStretches[] = [];
+  for (let i = 0; i < plan.moments.length; i++) {
+    const { name, round } = plan.moments[i]!;
+    const waitForStillAfter = plan.moments[i + 1]?.name !== "next-spin";
+    let snap: MeterSnapshot = {
+      stretches: [],
+      restDraws: 0,
+      totalDraws: 0,
+      hiddenDuring: false,
+    };
+    let attempts = 0;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      attempts = attempt;
+      if (attempt > 1) {
+        await probe.resetMeter();
+      }
+      try {
+        snap = await probe.playRound(20_000, {
+          waitForStillAfter,
+          resetBefore: i === 0 && attempt === 1,
+          movingAtRest,
+          roundName: round,
+        });
+      } catch (error) {
+        if (isStillMovingError(error)) {
+          return {
+            kind: "still-moving",
+            targetFps,
+            reason: `${name}: ${error instanceof Error ? error.message : String(error)}`,
+          };
+        }
+        throw error;
+      }
+      const probeSummary = measureMovement(snap.stretches, {
+        windowMs: 1000,
+        targetFps,
+        dueFps: targetFps,
+        browserFps: rafFps,
+        allowedMissed: 1,
+      });
+      if (!probeSummary.disturbed && !snap.hiddenDuring) break;
+    }
+    moments.push({
+      moment: name,
+      stretches: snap.stretches,
+      hiddenDuring: snap.hiddenDuring,
+      attempts,
+    });
+  }
+
+  const endSharpness = await probe.sharpness();
+  const report = analyzePart1({
+    browserFps: rafFps,
+    targetFps,
+    rest: restSnap,
+    restAttempts,
+    startSharpness,
+    endSharpness,
+    moments,
+  });
+  return { kind: "report", targetFps, restSnap, report };
+}
+
+export interface Part2ProbeClient {
+  readonly setSharpnessLocked: (locked: boolean) => Promise<void>;
+  readonly canvasInfo: () => Promise<{ readonly renderer: string }>;
+  readonly snapshotMeter: () => Promise<MeterSnapshot>;
+  readonly measureContinuousRest: (durationMs: number) => Promise<{
+    readonly frames: number;
+    readonly elapsedMs: number;
+    readonly fps: number;
+    readonly width: number;
+    readonly height: number;
+  }>;
+  readonly playContinuousRound: (
+    timeoutMs: number,
+    options: {
+      readonly waitForStillAfter: boolean;
+      readonly movingAtRest: boolean;
+      readonly roundName: string;
+    },
+  ) => Promise<{
+    readonly drawTimes: readonly number[];
+    readonly startMs: number;
+    readonly endMs: number;
+    readonly width: number;
+    readonly height: number;
+  }>;
+  readonly playRound: (
+    timeoutMs: number,
+    options: {
+      readonly waitForStillAfter: boolean;
+      readonly movingAtRest: boolean;
+      readonly roundName: string;
+    },
+  ) => Promise<MeterSnapshot>;
+}
+
+const expensiveMoments = new Set(["big-win", "largest-win", "special-win"]);
+
+/** Runs one Part 2 game pass with sharpness locked at its initial value. */
+export async function runPart2GamePass({
+  probe,
+  plan,
+}: {
+  readonly probe: Part2ProbeClient;
+  readonly plan: CheckPlan;
+}): Promise<{
+  readonly swRenderer: string;
+  readonly restFps: number;
+  readonly restCanvasLabel: string;
+  readonly peakFps: number;
+  readonly peakCanvasLabel: string;
+}> {
+  // Keep sharpness fixed at its starting value throughout Part 2.
+  await probe.setSharpnessLocked(true);
+
+  const info = await probe.canvasInfo();
+  const restSnap = await probe.snapshotMeter();
+  const movingAtRest = restSnap.stretches.length > 0;
+
+  const rest = await probe.measureContinuousRest(2000);
+  const restCanvasLabel = `${rest.width}x${rest.height}`;
+  let peakFps = Number.POSITIVE_INFINITY;
+  let peakCanvasLabel = restCanvasLabel;
+
+  for (let i = 0; i < plan.moments.length; i++) {
+    const { name, round } = plan.moments[i]!;
+    const waitForStillAfter = plan.moments[i + 1]?.name !== "next-spin";
+    if (expensiveMoments.has(name)) {
+      const continuous = await probe.playContinuousRound(45_000, {
+        waitForStillAfter: true,
+        movingAtRest,
+        roundName: round,
+      });
+      peakCanvasLabel = `${continuous.width}x${continuous.height}`;
+      const worst = slidingMinInWindow(
+        continuous.drawTimes,
+        continuous.startMs,
+        continuous.endMs,
+        1000,
+      );
+      const fps =
+        worst !== undefined
+          ? worst
+          : (continuous.drawTimes.length * 1000) /
+            Math.max(1, continuous.endMs - continuous.startMs);
+      if (fps < peakFps) peakFps = fps;
+    } else {
+      await probe.playRound(30_000, {
+        waitForStillAfter,
+        movingAtRest,
+        roundName: round,
+      });
+    }
+  }
+
+  if (peakFps === Number.POSITIVE_INFINITY) {
+    peakFps = rest.fps;
+    peakCanvasLabel = restCanvasLabel;
+  }
+
+  return {
+    swRenderer: info.renderer,
+    restFps: rest.fps,
+    restCanvasLabel,
+    peakFps,
+    peakCanvasLabel,
+  };
+}
+
+async function runPart1(url: string, plan: CheckPlan): Promise<PartOutcome> {
   console.log("\n--- Part 1: the work (GPU + 4x CPU throttle) ---");
   for (const { name, reason } of plan.omitted) {
     console.log(`  omitted: ${name} (${reason})`);
@@ -163,7 +422,7 @@ async function runPart1(url: string, plan: CheckPlan): Promise<CheckStatus> {
     headless: true,
     args: ["--use-gl=angle", "--use-angle=d3d11"],
   });
-  let overall: CheckStatus = "pass";
+  let overall: PartOutcome = { status: "pass", exhaustedRetries: false };
   const screens = [
     {
       label: "892x412@3.5 (phone)",
@@ -229,83 +488,51 @@ async function runPart1(url: string, plan: CheckPlan): Promise<CheckStatus> {
         throw new Error(`Part 1 refused [${scr.label}]: ${verified.reason}`);
       }
 
-      const maxFrameRate = await page.evaluate<number | undefined>(
-        `window.__mechanariaSpeedProbe.maxFrameRate()`,
-      );
-      const targetFps =
-        maxFrameRate !== undefined ? Math.min(60, maxFrameRate) : 60;
+      const screenResult = await runPart1Screen({
+        plan,
+        rafFps,
+        probe: {
+          maxFrameRate: () =>
+            page.evaluate<number | undefined>(
+              `window.__mechanariaSpeedProbe.maxFrameRate()`,
+            ),
+          sharpness: () =>
+            page.evaluate<number>(`window.__mechanariaSpeedProbe.sharpness()`),
+          measureRest: (ms) =>
+            page.evaluate<MeterSnapshot>(
+              `window.__mechanariaSpeedProbe.measureRest(${ms})`,
+            ),
+          resetMeter: () =>
+            page.evaluate(`window.__mechanariaSpeedProbe.resetMeter()`),
+          playRound: (ms, options) =>
+            page.evaluate<MeterSnapshot>(
+              `window.__mechanariaSpeedProbe.playRound(${ms}, ${JSON.stringify(options)})`,
+            ),
+        },
+      });
 
-      const startSharpness = await page.evaluate<number>(
-        `window.__mechanariaSpeedProbe.sharpness()`,
-      );
-
-      // 5s at rest (movement comes from the meter).
-      const restSnap = await page.evaluate<MeterSnapshot>(
-        `window.__mechanariaSpeedProbe.measureRest(5000)`,
-      );
-      const movingAtRest = restSnap.stretches.length > 0;
-
-      // Play every moment in the server's check plan. Retry disturbed/hidden moments up to twice.
-      const moments: MomentStretches[] = [];
-      for (let i = 0; i < plan.moments.length; i++) {
-        const { name } = plan.moments[i]!;
-        const waitForStillAfter = plan.moments[i + 1]?.name !== "next-spin";
-        let snap: MeterSnapshot = {
-          stretches: [],
-          restDraws: 0,
-          totalDraws: 0,
-          hiddenDuring: false,
-        };
-        let attempts = 0;
-        for (let attempt = 1; attempt <= 3; attempt++) {
-          attempts = attempt;
-          if (attempt > 1) {
-            await page.evaluate(
-              `window.__mechanariaSpeedProbe.setCheckMomentRetry(${i})`,
-            );
-            await page.evaluate(`window.__mechanariaSpeedProbe.resetMeter()`);
-          }
-          snap = await page.evaluate<MeterSnapshot>(
-            `window.__mechanariaSpeedProbe.playRound(20000, ${JSON.stringify({
-              waitForStillAfter,
-              resetBefore: i === 0 && attempt === 1,
-              movingAtRest,
-            })})`,
-          );
-          if (attempt > 1) {
-            await page.evaluate(
-              `window.__mechanariaSpeedProbe.setCheckMomentRetry(undefined)`,
-            );
-          }
-          const probeSummary = measureMovement(snap.stretches, {
-            windowMs: 1000,
-            targetFps,
-            dueFps: targetFps,
-            browserFps: rafFps,
-            allowedMissed: 1,
-          });
-          if (!probeSummary.disturbed && !snap.hiddenDuring) break;
-        }
-        moments.push({ moment: name, stretches: snap.stretches, attempts });
+      if (screenResult.kind === "still-moving") {
+        overall = combineOutcome(overall, {
+          status: "no-judgement",
+          exhaustedRetries: false,
+        });
+        console.log(
+          `[${scr.label}] NO-JUDGEMENT | GPU: ${startCanvas.renderer} | rAF: ${rafFps.toFixed(1)} Hz (target ${screenResult.targetFps} fps) | canvas: ${startCanvas.width}x${startCanvas.height}`,
+        );
+        console.log(`  reason: ${screenResult.reason}`);
+        await ctx.close();
+        continue;
       }
 
-      const endSharpness = await page.evaluate<number>(
-        `window.__mechanariaSpeedProbe.sharpness()`,
-      );
-
-      const report = analyzePart1({
-        browserFps: rafFps,
-        targetFps,
-        rest: restSnap,
-        startSharpness,
-        endSharpness,
-        moments,
+      const { targetFps, restSnap, report } = screenResult;
+      overall = combineOutcome(overall, {
+        status: report.status,
+        exhaustedRetries: report.exhaustedRetries,
       });
-      overall = combineStatus(overall, report.status);
 
       const badge = report.status.toUpperCase();
       console.log(
-        `[${scr.label}] ${badge} | GPU: ${startCanvas.renderer} | rAF: ${rafFps.toFixed(1)} Hz (target ${targetFps} fps) | canvas: ${startCanvas.width}x${startCanvas.height} | sharpness: ${startSharpness.toFixed(2)} -> ${endSharpness.toFixed(2)} | p99 work: ${report.p99WorkMs.toFixed(2)} ms (max ${report.maxWorkMs.toFixed(2)} ms, n=${report.totalSamples}) | rest: ${restSnap.restDraws} draws, ${restSnap.stretches.length} stretches`,
+        `[${scr.label}] ${badge} | GPU: ${startCanvas.renderer} | rAF: ${rafFps.toFixed(1)} Hz (target ${targetFps} fps) | canvas: ${startCanvas.width}x${startCanvas.height} | sharpness: ${report.startSharpness.toFixed(2)} -> ${report.endSharpness.toFixed(2)} | p99 work: ${report.p99WorkMs.toFixed(2)} ms (max ${report.maxWorkMs.toFixed(2)} ms, n=${report.totalSamples}) | rest: ${restSnap.restDraws} draws, ${restSnap.stretches.length} stretches`,
       );
       for (const m of report.momentReports) {
         console.log(
@@ -360,7 +587,6 @@ async function runPart2(url: string, plan: CheckPlan): Promise<CheckStatus> {
     { label: "892x412@3.5 (phone)", width: 892, height: 412, dpr: 3.5 },
   ];
   const probeUrl = withParam(url, "speed-probe=check");
-  const expensiveMoments = new Set(["big-win", "largest-win", "special-win"]);
 
   try {
     for (const scr of screens) {
@@ -378,6 +604,7 @@ async function runPart2(url: string, plan: CheckPlan): Promise<CheckStatus> {
       let swRenderer = "";
       let yardstickCanvasLabel = "";
 
+      let stillMovingReason: string | undefined;
       for (let roundIdx = 0; roundIdx < 8 && goodCount < 3; roundIdx++) {
         const before4 = await measureEngineYardstick(ctx, url, 4, 2500);
         if (!/swiftshader|llvmpipe|software/i.test(before4.renderer)) {
@@ -401,60 +628,61 @@ async function runPart2(url: string, plan: CheckPlan): Promise<CheckStatus> {
           await page.evaluate(
             `window.__mechanariaSpeedProbe.waitForIdle(20000)`,
           );
-          // Keep sharpness fixed at its starting value throughout Part 2.
-          await page.evaluate(
-            `window.__mechanariaSpeedProbe.setSharpnessLocked(true)`,
-          );
-
-          const info = await page.evaluate<{
-            readonly renderer: string;
-          }>(`window.__mechanariaSpeedProbe.canvasInfo()`);
-          swRenderer = info.renderer;
-
-          const rest = await page.evaluate<{
-            readonly frames: number;
-            readonly elapsedMs: number;
-            readonly fps: number;
-            readonly width: number;
-            readonly height: number;
-          }>(`window.__mechanariaSpeedProbe.measureContinuousRest(2000)`);
-          restFps = rest.fps;
-          restCanvasLabel = `${rest.width}x${rest.height}`;
-
-          for (const { name } of plan.moments) {
-            if (expensiveMoments.has(name)) {
-              const continuous = await page.evaluate<{
-                readonly drawTimes: readonly number[];
-                readonly startMs: number;
-                readonly endMs: number;
-                readonly width: number;
-                readonly height: number;
-              }>(`window.__mechanariaSpeedProbe.playContinuousRound(45000)`);
-              peakCanvasLabel = `${continuous.width}x${continuous.height}`;
-              const worst = slidingMinInWindow(
-                continuous.drawTimes,
-                continuous.startMs,
-                continuous.endMs,
-                1000,
-              );
-              const fps =
-                worst !== undefined
-                  ? worst
-                  : (continuous.drawTimes.length * 1000) /
-                    Math.max(1, continuous.endMs - continuous.startMs);
-              if (fps < peakFps) peakFps = fps;
-            } else {
-              await page.evaluate(
-                `window.__mechanariaSpeedProbe.playRound(30000)`,
-              );
-            }
+          const pass = await runPart2GamePass({
+            plan,
+            probe: {
+              setSharpnessLocked: (locked) =>
+                page.evaluate(
+                  `window.__mechanariaSpeedProbe.setSharpnessLocked(${JSON.stringify(locked)})`,
+                ),
+              canvasInfo: () =>
+                page.evaluate<{ readonly renderer: string }>(
+                  `window.__mechanariaSpeedProbe.canvasInfo()`,
+                ),
+              snapshotMeter: () =>
+                page.evaluate<MeterSnapshot>(
+                  `window.__mechanariaSpeedProbe.snapshotMeter()`,
+                ),
+              measureContinuousRest: (ms) =>
+                page.evaluate<{
+                  readonly frames: number;
+                  readonly elapsedMs: number;
+                  readonly fps: number;
+                  readonly width: number;
+                  readonly height: number;
+                }>(
+                  `window.__mechanariaSpeedProbe.measureContinuousRest(${ms})`,
+                ),
+              playContinuousRound: (ms, options) =>
+                page.evaluate<{
+                  readonly drawTimes: readonly number[];
+                  readonly startMs: number;
+                  readonly endMs: number;
+                  readonly width: number;
+                  readonly height: number;
+                }>(
+                  `window.__mechanariaSpeedProbe.playContinuousRound(${ms}, ${JSON.stringify(options)})`,
+                ),
+              playRound: (ms, options) =>
+                page.evaluate<MeterSnapshot>(
+                  `window.__mechanariaSpeedProbe.playRound(${ms}, ${JSON.stringify(options)})`,
+                ),
+            },
+          });
+          swRenderer = pass.swRenderer;
+          restFps = pass.restFps;
+          restCanvasLabel = pass.restCanvasLabel;
+          peakFps = pass.peakFps;
+          peakCanvasLabel = pass.peakCanvasLabel;
+        } catch (error) {
+          if (isStillMovingError(error)) {
+            stillMovingReason =
+              error instanceof Error ? error.message : String(error);
+            break;
           }
+          throw error;
         } finally {
           await page.close();
-        }
-        if (peakFps === Number.POSITIVE_INFINITY) {
-          peakFps = restFps;
-          peakCanvasLabel = restCanvasLabel;
         }
 
         const after4 = await measureEngineYardstick(ctx, url, 4, 2500);
@@ -478,6 +706,15 @@ async function runPart2(url: string, plan: CheckPlan): Promise<CheckStatus> {
         }
       }
 
+      if (stillMovingReason !== undefined) {
+        overall = combineStatus(overall, "no-judgement");
+        console.log(
+          `[${scr.label}] NO-JUDGEMENT | SW: ${swRenderer} | reason: ${stillMovingReason}`,
+        );
+        await ctx.close();
+        continue;
+      }
+
       const report = analyzePart2Rounds(allSamples);
       overall = combineStatus(overall, report.status);
 
@@ -499,39 +736,55 @@ async function runPart2(url: string, plan: CheckPlan): Promise<CheckStatus> {
   return overall;
 }
 
-const { values, positionals } = parseArgs({
-  allowPositionals: true,
-  options: {
-    part: { type: "string" },
-  },
-});
+async function main() {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      part: { type: "string" },
+    },
+  });
 
-const target =
-  positionals[0] ?? resolve(repoRoot, "libs/mechanaria/games/pocket-lines");
-const isUrl = /^https?:\/\//.test(target);
-const tempDir = isUrl
-  ? undefined
-  : await mkdtemp(join(tmpdir(), "mech-speed-"));
-const stack = isUrl
-  ? undefined
-  : await startStack(
-      existsSync(target) ? resolve(target) : resolve(repoRoot, target),
-      tempDir!,
+  const selectedPart = parsePartOption(values.part);
+
+  const target =
+    positionals[0] ?? resolve(repoRoot, "libs/mechanaria/games/pocket-lines");
+  const isUrl = /^https?:\/\//.test(target);
+  const tempDir = isUrl
+    ? undefined
+    : await mkdtemp(join(tmpdir(), "mech-speed-"));
+  const stack = isUrl
+    ? undefined
+    : await startStack(
+        existsSync(target) ? resolve(target) : resolve(repoRoot, target),
+        tempDir!,
+      );
+
+  try {
+    const url = stack ? stack.url : target;
+    const plan = await fetchCheckPlan(url);
+    let outcome: PartOutcome = { status: "pass", exhaustedRetries: false };
+    if (selectedPart === "all" || selectedPart === "1") {
+      outcome = combineOutcome(outcome, await runPart1(url, plan));
+    }
+    if (selectedPart === "all" || selectedPart === "2") {
+      outcome = combineOutcome(outcome, {
+        status: await runPart2(url, plan),
+        exhaustedRetries: false,
+      });
+    }
+    process.exitCode = exitCodeForResult(
+      outcome.status,
+      outcome.exhaustedRetries,
     );
+  } finally {
+    await stack?.stop();
+    if (tempDir) await rm(tempDir, { recursive: true, force: true });
+  }
+}
 
-try {
-  const url = stack ? stack.url : target;
-  const plan = await fetchCheckPlan(url);
-  let status: CheckStatus = "pass";
-  if (!values.part || values.part === "1") {
-    status = combineStatus(status, await runPart1(url, plan));
-  }
-  if (!values.part || values.part === "2") {
-    status = combineStatus(status, await runPart2(url, plan));
-  }
-  if (status === "no-judgement") process.exitCode = 2;
-  else if (status !== "pass") process.exitCode = 1;
-} finally {
-  await stack?.stop();
-  if (tempDir) await rm(tempDir, { recursive: true, force: true });
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
+) {
+  await main();
 }

@@ -7,6 +7,7 @@ import {
   readCanvasInfo,
   runOneRound,
   waitForIdle,
+  waitForStill,
   type CanvasInfo,
   type SpinWindow,
 } from "./speed-runner.ts";
@@ -23,6 +24,7 @@ export interface SpeedProbeApi {
       readonly waitForStillAfter?: boolean;
       readonly resetBefore?: boolean;
       readonly movingAtRest?: boolean;
+      readonly roundName?: string;
     },
   ) => Promise<MeterSnapshot>;
   readonly measureRest: (durationMs: number) => Promise<MeterSnapshot>;
@@ -33,7 +35,14 @@ export interface SpeedProbeApi {
     readonly width: number;
     readonly height: number;
   }>;
-  readonly playContinuousRound: (timeoutMs: number) => Promise<{
+  readonly playContinuousRound: (
+    timeoutMs: number,
+    options?: {
+      readonly waitForStillAfter?: boolean;
+      readonly movingAtRest?: boolean;
+      readonly roundName?: string;
+    },
+  ) => Promise<{
     readonly drawTimes: readonly number[];
     readonly startMs: number;
     readonly endMs: number;
@@ -43,7 +52,7 @@ export interface SpeedProbeApi {
   readonly sharpness: () => number;
   readonly maxFrameRate: () => number | undefined;
   readonly setSharpnessLocked: (locked: boolean) => void;
-  readonly setCheckMomentRetry: (momentIndex: number | undefined) => void;
+  readonly setCheckRound: (roundName: string | undefined) => void;
   readonly canvasInfo: () => CanvasInfo;
   readonly measureRaf: (durationMs: number) => Promise<number>;
 }
@@ -76,12 +85,14 @@ export function attachSpeedProbe({
   page,
   model,
   stage,
-  setCheckMomentRetry = () => {},
+  setCheckRound = () => {},
+  triggerSpin,
 }: {
   readonly page: ProbeDocument;
   readonly model: ModelReader;
   readonly stage: ProbeStage;
-  readonly setCheckMomentRetry?: (momentIndex: number | undefined) => void;
+  readonly setCheckRound?: (roundName: string | undefined) => void;
+  readonly triggerSpin?: () => void;
 }): () => void {
   const win = page.defaultView;
   if (!win) return () => {};
@@ -93,16 +104,23 @@ export function attachSpeedProbe({
     resetMeter: () => stage.meter.reset(),
     snapshotMeter: () => stage.meter.snapshot(),
     takeMeter: () => stage.meter.take(),
-    playRound: (timeoutMs, options) =>
-      playMoment({
-        win,
-        model,
-        stage,
-        timeoutMs,
-        waitForStillAfter: options?.waitForStillAfter ?? true,
-        resetBefore: options?.resetBefore ?? false,
-        movingAtRest: options?.movingAtRest ?? false,
-      }),
+    async playRound(timeoutMs, options) {
+      if (options?.roundName !== undefined) setCheckRound(options.roundName);
+      try {
+        return await playMoment({
+          win,
+          model,
+          stage,
+          timeoutMs,
+          waitForStillAfter: options?.waitForStillAfter ?? true,
+          resetBefore: options?.resetBefore ?? false,
+          movingAtRest: options?.movingAtRest ?? false,
+          ...(triggerSpin !== undefined && { triggerSpin }),
+        });
+      } finally {
+        if (options?.roundName !== undefined) setCheckRound(undefined);
+      }
+    },
     async measureRest(durationMs) {
       await waitForIdle(model, 10_000);
       stage.meter.reset();
@@ -111,7 +129,17 @@ export function attachSpeedProbe({
     },
     async measureContinuousRest(durationMs) {
       await waitForIdle(model, 10_000);
-      stage.draw();
+      // Warm up 2 animation frames so timing matches the yardstick's rAF cadence.
+      await new Promise<void>((resolve) => {
+        let warm = 0;
+        const step = () => {
+          stage.draw();
+          warm++;
+          if (warm >= 2) resolve();
+          else requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      });
       let frames = 0;
       let width = 0;
       let height = 0;
@@ -140,21 +168,21 @@ export function attachSpeedProbe({
         height,
       };
     },
-    async playContinuousRound(timeoutMs) {
+    async playContinuousRound(timeoutMs, options) {
       await waitForIdle(model, timeoutMs);
+      if (options?.roundName !== undefined) setCheckRound(options.roundName);
       const drawTimes: number[] = [];
       const canvas = page.querySelector("canvas");
       let width = canvas?.width ?? 0;
       let height = canvas?.height ?? 0;
       let running = true;
-      // Track animation frame sequence so at most ONE picture is ever counted per
-      // browser animation frame, even when a clip is already moving at the start or
-      // movement starts/stops mid-frame.
-      let frameSeq = 0;
-      let lastCountedSeq = -1;
-      const recordOnceForFrame = (atMs: number) => {
-        if (lastCountedSeq === frameSeq) return;
-        lastCountedSeq = frameSeq;
+      // Deduplicate by browser animation frame timestamp (`rafTime`) so at most ONE
+      // picture is counted per browser frame, regardless of whether a clip's clock
+      // callback runs before or after `pump` in that frame.
+      let lastCountedRafTime: number | undefined;
+      const recordOnceForFrame = (rafTime: number, atMs: number) => {
+        if (lastCountedRafTime === rafTime) return;
+        lastCountedRafTime = rafTime;
         drawTimes.push(atMs);
         if (canvas) {
           width = canvas.width;
@@ -162,25 +190,36 @@ export function attachSpeedProbe({
         }
       };
       const unsubFrame = stage.meter.subscribeFrame((sample) => {
-        if (sample.drawn) recordOnceForFrame(sample.endMs);
+        if (sample.drawn) {
+          recordOnceForFrame(sample.rafTime ?? sample.startMs, sample.endMs);
+        }
       });
       const startMs = performance.timeOrigin + performance.now();
-      const pump = () => {
+      const pump = (rafTime: number) => {
         if (!running) return;
-        frameSeq++;
         // Read the meter's present moving state directly instead of waiting for a change.
-        if (!stage.meter.isMoving() && lastCountedSeq !== frameSeq) {
+        if (!stage.meter.isMoving() && lastCountedRafTime !== rafTime) {
           stage.draw();
-          recordOnceForFrame(performance.timeOrigin + performance.now());
+          recordOnceForFrame(
+            rafTime,
+            performance.timeOrigin + performance.now(),
+          );
         }
         requestAnimationFrame(pump);
       };
       requestAnimationFrame(pump);
       try {
-        await runOneRound(win, model, timeoutMs);
+        await runOneRound(win, model, timeoutMs, triggerSpin);
+        if (
+          (options?.waitForStillAfter ?? true) &&
+          !(options?.movingAtRest ?? false)
+        ) {
+          await waitForStill(stage, Math.min(5_000, timeoutMs));
+        }
       } finally {
         running = false;
         unsubFrame();
+        if (options?.roundName !== undefined) setCheckRound(undefined);
       }
       const endMs = performance.timeOrigin + performance.now();
       drawTimes.sort((a, b) => a - b);
@@ -189,7 +228,7 @@ export function attachSpeedProbe({
     sharpness: () => stage.sharpness(),
     maxFrameRate: () => stage.maxFrameRate,
     setSharpnessLocked: (locked) => stage.setSharpnessLocked(locked),
-    setCheckMomentRetry,
+    setCheckRound,
     canvasInfo: () => readCanvasInfo(page),
     measureRaf: (durationMs) => measureScreenRate(durationMs),
   };

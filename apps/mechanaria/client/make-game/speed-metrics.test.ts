@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   analyzePart1,
   analyzePart2Rounds,
+  exitCodeForResult,
+  parsePartOption,
+  targetFpsFor,
   verifyBrowserEnvironment,
 } from "./speed-metrics.ts";
 
@@ -196,10 +199,10 @@ describe("analyzePart1", () => {
     expect(report.disturbed).toBe(false);
   });
 
-  it("A6: fails and says why when a moment is disturbed on all 3 attempts", () => {
+  it("A6 + Fault 3: hidden or disturbed in all 3 attempts is no-judgement with exit code 1, and hidden rest is caught", () => {
     const s1 = makeStretch(0, 1000, 60);
     const s2 = makeStretch(1300, 1000, 60);
-    const report = analyzePart1({
+    const disturbed3 = analyzePart1({
       browserFps: 60,
       targetFps: 60,
       rest: { stretches: [], restDraws: 0, totalDraws: 0, hiddenDuring: false },
@@ -215,8 +218,112 @@ describe("analyzePart1", () => {
         },
       ],
     });
-    expect(report.status).toBe("fail");
-    expect(report.reasons.join(" ")).toMatch(/all 3 attempts/i);
+    expect(disturbed3.status).toBe("no-judgement");
+    expect(disturbed3.exhaustedRetries).toBe(true);
+    expect(
+      exitCodeForResult(disturbed3.status, disturbed3.exhaustedRetries),
+    ).toBe(1);
+    expect(disturbed3.reasons.join(" ")).toMatch(/all 3 attempts/i);
+
+    const disturbed1 = analyzePart1({
+      browserFps: 60,
+      targetFps: 60,
+      rest: { stretches: [], restDraws: 0, totalDraws: 0, hiddenDuring: false },
+      startSharpness: 1.5,
+      endSharpness: 1.5,
+      moments: [
+        {
+          moment: "big-win",
+          attempts: 1,
+          stretches: [
+            { startMs: 0, endMs: 2300, frames: [...s1.frames, ...s2.frames] },
+          ],
+        },
+      ],
+    });
+    expect(disturbed1.status).toBe("no-judgement");
+    expect(disturbed1.exhaustedRetries).toBe(false);
+    expect(
+      exitCodeForResult(disturbed1.status, disturbed1.exhaustedRetries),
+    ).toBe(2);
+
+    const hidden3 = analyzePart1({
+      browserFps: 60,
+      targetFps: 60,
+      rest: { stretches: [], restDraws: 0, totalDraws: 0, hiddenDuring: false },
+      startSharpness: 1.5,
+      endSharpness: 1.5,
+      moments: [
+        {
+          moment: "big-win",
+          hiddenDuring: true,
+          attempts: 3,
+          stretches: [makeStretch(0, 2000, 60, 4)],
+        },
+      ],
+    });
+    expect(hidden3.status).toBe("no-judgement");
+    expect(hidden3.exhaustedRetries).toBe(true);
+    expect(exitCodeForResult(hidden3.status, hidden3.exhaustedRetries)).toBe(1);
+    expect(hidden3.reasons.join(" ")).toMatch(/hidden.*all 3 attempts/i);
+
+    const hiddenRest = analyzePart1({
+      browserFps: 60,
+      targetFps: 60,
+      rest: { stretches: [], restDraws: 0, totalDraws: 0, hiddenDuring: true },
+      restAttempts: 3,
+      startSharpness: 1.5,
+      endSharpness: 1.5,
+      moments: [{ moment: "spin", stretches: [makeStretch(0, 2000, 60, 4)] }],
+    });
+    expect(hiddenRest.status).toBe("no-judgement");
+    expect(hiddenRest.exhaustedRetries).toBe(true);
+    expect(
+      exitCodeForResult(hiddenRest.status, hiddenRest.exhaustedRetries),
+    ).toBe(1);
+    expect(hiddenRest.pass).toBe(false);
+    expect(hiddenRest.reasons.join(" ")).toMatch(/rest.*hidden/i);
+  });
+
+  it("Fault 7: fails when idle movement at rest is slow, and respects maxFrameRate < 60", () => {
+    const slowRest = analyzePart1({
+      browserFps: 60,
+      targetFps: 60,
+      rest: {
+        stretches: [makeStretch(0, 3000, 60, 4, 2)], // 30 fps at rest while moving!
+        restDraws: 0,
+        totalDraws: 90,
+        hiddenDuring: false,
+      },
+      startSharpness: 1.5,
+      endSharpness: 1.5,
+      moments: [{ moment: "spin", stretches: [makeStretch(0, 2000, 60, 4)] }],
+    });
+    expect(slowRest.status).toBe("fail");
+    expect(slowRest.reasons.join(" ")).toMatch(/Idle movement at rest fell/i);
+
+    // Target respects maxFrameRate < 60 (never fixed at 60)
+    expect(targetFpsFor(45)).toBe(45);
+    expect(targetFpsFor(120)).toBe(60);
+    expect(targetFpsFor(undefined)).toBe(60);
+
+    const capped45 = analyzePart1({
+      browserFps: 60,
+      targetFps: targetFpsFor(45),
+      rest: cleanRest,
+      startSharpness: 1.5,
+      endSharpness: 1.5,
+      moments: [{ moment: "spin", stretches: [makeStretch(0, 2000, 45, 4)] }],
+    });
+    expect(capped45.status).toBe("pass");
+  });
+
+  it("Fault 8: parsePartOption rejects unknown --part values naming allowed options", () => {
+    expect(parsePartOption(undefined)).toBe("all");
+    expect(parsePartOption("1")).toBe("1");
+    expect(parsePartOption("2")).toBe("2");
+    expect(() => parsePartOption("3")).toThrow(/Allowed values: 1, 2/);
+    expect(() => parsePartOption("bogus")).toThrow(/Allowed values: 1, 2/);
   });
 
   it("B1 + F6: fails on rest draws with nothing moving, allows smooth idle movement at rest, fails on sharpness drop", () => {

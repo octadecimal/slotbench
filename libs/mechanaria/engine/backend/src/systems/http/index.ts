@@ -29,7 +29,8 @@ const bodyLimit = 4096;
 const sendWaitMs = 500;
 
 export interface CheckRequestMeta {
-  readonly momentIndex?: number;
+  /** Requested recorded round name from `x-mechanaria-check-round` (required on `/api/check/spin`). */
+  readonly roundName?: string;
 }
 
 export interface PlayerServerParts {
@@ -220,13 +221,19 @@ export async function servePlayers({
 
     let body: Json;
     if (isCheckPath) {
-      const rawMoment = request.headers["x-mechanaria-check-moment"];
-      const parsedMoment =
-        typeof rawMoment === "string" && /^\d+$/.test(rawMoment)
-          ? Number.parseInt(rawMoment, 10)
+      const rawRound = request.headers["x-mechanaria-check-round"];
+      const roundName =
+        typeof rawRound === "string" && rawRound.trim().length > 0
+          ? rawRound.trim()
           : undefined;
+      if (asked.for === "spin" && roundName === undefined) {
+        throw badRequest(
+          400,
+          "Check spin requires an x-mechanaria-check-round header.",
+        );
+      }
       body = await answerCheck(asked, gone, {
-        ...(parsedMoment !== undefined && { momentIndex: parsedMoment }),
+        ...(roundName !== undefined && { roundName }),
       });
     } else {
       body = await answer(asked, gone);

@@ -72,7 +72,7 @@ export async function openGame(
       ephemeralStore.set(key, value);
     },
   };
-  let retryMomentIndex: number | undefined;
+  let requestedCheckRound: string | undefined;
   let checkUnsupportedError: Error | undefined;
   const checkUnsupportedListeners = new Set<(error: Error) => void>();
   const notifyCheckUnsupported = (error: Error) => {
@@ -87,6 +87,10 @@ export async function openGame(
     checkUnsupportedListeners.add(listener);
     return () => void checkUnsupportedListeners.delete(listener);
   };
+  if (wantsCheck) {
+    // Human keyboard/pointer/button presses must do nothing during `?check`.
+    input.setUserInputBlocked(true);
+  }
   const network = createNetwork({
     clock: clock.system,
     storage: () =>
@@ -94,7 +98,7 @@ export async function openGame(
     report,
     ...(useCheckEndpoints && {
       check: {
-        retryMoment: () => retryMomentIndex,
+        roundName: () => requestedCheckRound,
         unsupported: notifyCheckUnsupported,
       },
     }),
@@ -151,9 +155,10 @@ export async function openGame(
         page,
         model,
         stage,
-        setCheckMomentRetry: (index) => {
-          retryMomentIndex = index;
+        setCheckRound: (roundName) => {
+          requestedCheckRound = roundName;
         },
+        triggerSpin: input.triggerSpin,
         onCheckUnsupported,
       });
     });
@@ -164,9 +169,10 @@ export async function openGame(
         page,
         model,
         stage,
-        setCheckMomentRetry: (index) => {
-          retryMomentIndex = index;
+        setCheckRound: (roundName) => {
+          requestedCheckRound = roundName;
         },
+        triggerSpin: input.triggerSpin,
       });
     });
   }

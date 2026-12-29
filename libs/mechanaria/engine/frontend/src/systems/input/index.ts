@@ -13,6 +13,10 @@ import type { PageStage } from "../stage/index.ts";
 export interface PageInput extends RunningSystem<Input> {
   /** Hears nothing more, and takes its buttons off the page. */
   readonly stop: () => void;
+  /** Blocks or unblocks human pointer, keyboard, and button presses (used during `?check`). */
+  readonly setUserInputBlocked: (blocked: boolean) => void;
+  /** Triggers a spin directly without synthesizing a human keyboard event. */
+  readonly triggerSpin: () => void;
 }
 
 /** What takes the keys itself, so that Space there is a space or a choice. */
@@ -37,6 +41,7 @@ export function createInput({
   const listening = new AbortController();
   const { signal } = listening;
 
+  let userInputBlocked = false;
   const pageButtons = page.createElement("div");
   pageButtons.className = "page-buttons";
   canvas.after(pageButtons);
@@ -47,7 +52,14 @@ export function createInput({
       button = page.createElement("button");
       button.type = "button";
       // From a screen reader. The keys are heard below.
-      button.addEventListener("click", () => presses.press(area), { signal });
+      button.addEventListener(
+        "click",
+        () => {
+          if (userInputBlocked) return;
+          presses.press(area);
+        },
+        { signal },
+      );
       buttons.set(area, button);
       pageButtons.append(button);
     }
@@ -71,6 +83,7 @@ export function createInput({
   canvas.addEventListener(
     "pointerdown",
     (event) => {
+      if (userInputBlocked) return;
       // Not a second finger, and not another button of the mouse.
       if (press || !event.isPrimary || event.button !== 0) return;
       const area = areaAt(event);
@@ -125,6 +138,7 @@ export function createInput({
       // would press it only when Space goes up, when a press may mean something else.
       event.preventDefault();
       if (isSpace) isSpaceTaken = true;
+      if (userInputBlocked) return;
       const { repeat, shiftKey, ctrlKey, altKey, metaKey } = event;
       if (repeat || shiftKey || ctrlKey || altKey || metaKey) return;
       if (area) presses.press(area);
@@ -149,6 +163,13 @@ export function createInput({
     contract: input,
     system: presses.system,
     running,
+    setUserInputBlocked(blocked: boolean) {
+      userInputBlocked = blocked;
+      if (blocked) end(false);
+    },
+    triggerSpin() {
+      announce("spinPressed");
+    },
     stop() {
       end(false);
       listening.abort();

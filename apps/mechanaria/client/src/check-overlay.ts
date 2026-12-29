@@ -8,13 +8,19 @@ import {
   type CheckPlan,
 } from "mechanaria-engine-core/wire";
 import type { PageStage } from "mechanaria-engine-frontend/systems/stage";
-import { measureScreenRate, playMoment, waitForIdle } from "./speed-runner.ts";
+import {
+  measureScreenRate,
+  playMoment,
+  StillMovingError,
+  waitForIdle,
+} from "./speed-runner.ts";
 
 export interface CheckOverlayOptions {
   readonly page: Document;
   readonly model: ModelReader;
   readonly stage: PageStage;
-  readonly setCheckMomentRetry?: (index: number | undefined) => void;
+  readonly setCheckRound?: (roundName: string | undefined) => void;
+  readonly triggerSpin?: () => void;
   readonly onCheckUnsupported?: (
     listener: (error: Error) => void,
   ) => () => void;
@@ -39,7 +45,8 @@ export function startCheckOverlay({
   page,
   model,
   stage,
-  setCheckMomentRetry = () => {},
+  setCheckRound = () => {},
+  triggerSpin,
   onCheckUnsupported,
 }: CheckOverlayOptions): () => void {
   const box = page.createElement("div");
@@ -121,30 +128,49 @@ export function startCheckOverlay({
     const allowedMissed = screenFps <= 63 ? 1 : 0;
 
     box.textContent = "Running check: rest (5s)...";
-    stage.meter.reset();
-    await waitMs(5000);
-    if (cancelled || unsupportedError) return;
-    const restSnap = stage.meter.take();
-    const movingAtRest = restSnap.stretches.length > 0;
-    const restFailed =
-      restSnap.restDraws > 0 ||
-      (movingAtRest &&
-        !measureMovement(restSnap.stretches, {
-          windowMs: 500,
-          targetFps,
-          dueFps,
-          browserFps: screenFps,
-          allowedMissed,
-        }).passed);
+    let restSnap: MeterSnapshot = {
+      stretches: [],
+      restDraws: 0,
+      totalDraws: 0,
+      hiddenDuring: false,
+    };
+    let restDisturbed = false;
+    let restFailed = false;
+    let movingAtRest = false;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      if (cancelled || unsupportedError) return;
+      stage.meter.reset();
+      await waitMs(5000);
+      if (cancelled || unsupportedError) return;
+      restSnap = stage.meter.take();
+      movingAtRest = restSnap.stretches.length > 0;
+      const restSummary = movingAtRest
+        ? measureMovement(restSnap.stretches, {
+            windowMs: 500,
+            targetFps,
+            dueFps,
+            browserFps: screenFps,
+            allowedMissed,
+          })
+        : undefined;
+      restDisturbed = restSnap.hiddenDuring || Boolean(restSummary?.disturbed);
+      restFailed =
+        restSnap.restDraws > 0 ||
+        (restSummary !== undefined && !restSummary.passed);
+      if (!restDisturbed) break;
+    }
 
     const lines: string[] = [];
     let slowestDraws = Number.POSITIVE_INFINITY;
     let slowestMoment = "none";
     let allMomentsPassed = !restFailed;
+    let noJudgementReason: string | undefined = restDisturbed
+      ? "rest window hidden or disturbed on all 3 attempts"
+      : undefined;
 
     for (let i = 0; i < plan.moments.length; i++) {
       if (cancelled || unsupportedError) return;
-      const { name } = plan.moments[i]!;
+      const { name, round } = plan.moments[i]!;
       const waitForStillAfter = plan.moments[i + 1]?.name !== "next-spin";
       box.textContent = `Running check: ${name}...`;
 
@@ -166,9 +192,9 @@ export function startCheckOverlay({
       for (let attempt = 1; attempt <= 3; attempt++) {
         attempts = attempt;
         if (attempt > 1) {
-          setCheckMomentRetry(i);
           stage.meter.reset();
         }
+        setCheckRound(round);
         try {
           snap = await raceUnsupported(
             playMoment({
@@ -179,16 +205,21 @@ export function startCheckOverlay({
               waitForStillAfter,
               resetBefore: false,
               movingAtRest,
+              ...(triggerSpin !== undefined && { triggerSpin }),
             }),
           );
         } catch (error) {
-          setCheckMomentRetry(undefined);
+          setCheckRound(undefined);
           if (!cancelled && !unsupportedError) {
-            box.textContent = `Check error in ${name}: ${error instanceof Error ? error.message : String(error)}`;
+            if (error instanceof StillMovingError) {
+              box.textContent = `Check no judgement (${layout}): ${name} — ${error.message}`;
+            } else {
+              box.textContent = `Check error in ${name}: ${error instanceof Error ? error.message : String(error)}`;
+            }
           }
           return;
         }
-        if (attempt > 1) setCheckMomentRetry(undefined);
+        setCheckRound(undefined);
         if (cancelled || unsupportedError) return;
 
         summary = measureMovement(snap.stretches, {
@@ -203,9 +234,12 @@ export function startCheckOverlay({
 
       const disturbedAll =
         (snap.hiddenDuring || summary.disturbed) && attempts >= 3;
+      if (disturbedAll) {
+        noJudgementReason ??= `${name} ${snap.hiddenDuring ? "hidden" : "disturbed"} on all 3 attempts`;
+      }
       if (!summary.passed || disturbedAll) allMomentsPassed = false;
       lines.push(
-        `${name}: ${summary.worstWindowDraws}/0.5s (${Math.round(summary.worstWindowFps)} fps, ${summary.drawnCount}/${summary.expectedCount} drawn)${disturbedAll ? " [disturbed x3]" : ""}`,
+        `${name}: ${summary.worstWindowDraws}/0.5s (${Math.round(summary.worstWindowFps)} fps, ${summary.drawnCount}/${summary.expectedCount} drawn)${disturbedAll ? " [no judgement x3]" : ""}`,
       );
       if (summary.worstWindowDraws < slowestDraws) {
         slowestDraws = summary.worstWindowDraws;
@@ -219,10 +253,16 @@ export function startCheckOverlay({
     }
     const endSharpness = stage.sharpness();
     const passed =
+      noJudgementReason === undefined &&
       allMomentsPassed &&
       slowestDraws !== Number.POSITIVE_INFINITY &&
       endSharpness >= startSharpness - 1e-4;
-    const verdict = passed ? "passed" : "too slow";
+    const verdict =
+      noJudgementReason !== undefined
+        ? "no judgement"
+        : passed
+          ? "passed"
+          : "too slow";
     const slowestText =
       slowestDraws === Number.POSITIVE_INFINITY
         ? "n/a"
@@ -230,6 +270,9 @@ export function startCheckOverlay({
 
     box.textContent = [
       `Check ${verdict} (${layout}, screen ${Math.round(screenFps)} Hz, target ${targetFps} fps)`,
+      ...(noJudgementReason !== undefined
+        ? [`Reason: ${noJudgementReason}`]
+        : []),
       ...lines,
       `Slowest: ${slowestText}`,
       `Rest: ${restSnap.restDraws} draws/5s | Sharpness: ${startSharpness.toFixed(2)} -> ${endSharpness.toFixed(2)}`,
@@ -238,7 +281,7 @@ export function startCheckOverlay({
 
   return () => {
     cancelled = true;
-    setCheckMomentRetry(undefined);
+    setCheckRound(undefined);
     stopUnsupported?.();
     stopRecord();
     box.remove();

@@ -184,6 +184,7 @@ function assertCheckReportFits(
   const minAllowedHalfSec =
     Math.floor((500 * targetFps) / 1000) - (screenHz <= 63 ? 1 : 0);
 
+  const effectiveFps = Math.min(screenHz, targetFps);
   const momentLines = [
     ...text.matchAll(
       /^([a-z-]+): (\d+)\/0\.5s \((\d+) fps, (\d+)\/(\d+) drawn\)/gm,
@@ -192,11 +193,17 @@ function assertCheckReportFits(
   expect(momentLines.map((m) => m[1])).toEqual(expectedMoments);
   let allMomentsOk = true;
   for (const m of momentLines) {
+    const name = m[1]!;
     const worstDraws = Number(m[2]);
     const drawn = Number(m[4]);
     const expected = Number(m[5]);
-    expect(expected, `due pictures for ${m[1]}`).toBeGreaterThan(0);
-    expect(drawn, `drawn pictures for ${m[1]}`).toBeGreaterThan(0);
+    const minDue =
+      name === "spin" || name === "next-spin"
+        ? Math.floor(0.8 * effectiveFps)
+        : Math.floor(2.0 * effectiveFps);
+    expect(expected, `due pictures for ${name}`).toBeGreaterThanOrEqual(minDue);
+    expect(drawn, `drawn pictures for ${name}`).toBeGreaterThan(0);
+    expect(drawn, `drawn <= due for ${name}`).toBeLessThanOrEqual(expected);
     if (worstDraws < minAllowedHalfSec) allMomentsOk = false;
   }
 
@@ -341,11 +348,15 @@ test("F1 + F2: ?check runs twice on a --check preview (portrait and landscape) w
       });
       const page = await ctx.newPage();
       const spinTotals: string[] = [];
+      const requestedRounds: (string | undefined)[] = [];
       let normalSpinCalls = 0;
       let inflightApi = 0;
       page.on("request", (req) => {
         const path = new URL(req.url()).pathname;
         if (path === "/api/spin") normalSpinCalls++;
+        if (path === "/api/check/spin") {
+          requestedRounds.push(req.headers()["x-mechanaria-check-round"]);
+        }
         if (path.startsWith("/api/")) inflightApi++;
       });
       page.on("requestfinished", (req) => {
@@ -375,14 +386,23 @@ test("F1 + F2: ?check runs twice on a --check preview (portrait and landscape) w
       // Wait for initial API calls and state before stepping held time (F1).
       await expect.poll(() => inflightApi).toBe(0);
       await expect(result).toContainText(/Measuring screen rate|Running check/);
+      let pressedSpaceDuringRest = false;
       for (let i = 0; i < 120; i++) {
         await expect.poll(() => inflightApi).toBe(0);
         const text = (await result.textContent()) ?? "";
         if (text.includes("Check passed") || text.includes("Check too slow")) {
           break;
         }
+        // Fault 4: pressing Space during `?check` rest must do nothing and not shift rounds.
+        if (!pressedSpaceDuringRest && text.includes("Running check: rest")) {
+          pressedSpaceDuringRest = true;
+          await page.keyboard.press("Space");
+          await page.clock.runFor(200);
+          expect(requestedRounds).toEqual([]);
+        }
         await page.clock.runFor(500);
       }
+      expect(pressedSpaceDuringRest).toBe(true);
       const finalText = (await result.textContent()) ?? "";
       assertCheckReportFits(finalText, view.label, [
         "spin",
@@ -391,6 +411,7 @@ test("F1 + F2: ?check runs twice on a --check preview (portrait and landscape) w
       ]);
       expect(finalText).toContain("big-win: left out");
       expect(normalSpinCalls).toBe(0);
+      expect(requestedRounds).toEqual(["loss", "largest-win", "loss"]);
       expect(spinTotals).toEqual(["0", "4000000", "0"]);
       await ctx.close();
     }
@@ -535,7 +556,7 @@ test("F4 + B2: hidden page draws nothing for 5 s, returns with rendered reels un
   page,
 }) => {
   const folder = await copyGame(temp);
-  await server.start({ rounds: "loss" });
+  await server.start({ rounds: "loss,loss" });
   const { dev, url } = await startClient(folder);
   try {
     await page.clock.install();
@@ -543,13 +564,25 @@ test("F4 + B2: hidden page draws nothing for 5 s, returns with rendered reels un
     await waitForProbe(page);
     await holdTime(page);
 
-    // Capture resting canvas pixels before starting a spin.
-    const restShot = await page.locator("canvas").screenshot();
+    // Play the first identical loss round uninterrupted to capture the exact expected settled frame.
     await startRound(page);
-    // Advance 250 ms into the spin (reels moving) and capture before hiding.
+    await page.clock.runFor(1700);
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__mechanariaSpeedProbe!.lifecycle()),
+      )
+      .toBe("idle");
+    const expectedSettled = await page.locator("canvas").screenshot();
+
+    // Start the second identical loss round, advance 250 ms into the spin, and confirm reels moved.
+    await startRound(page);
     await page.clock.runFor(250);
     const midSpinBeforeHide = await page.locator("canvas").screenshot();
-    const diffSpin = await comparePngPixels(page, restShot, midSpinBeforeHide);
+    const diffSpin = await comparePngPixels(
+      page,
+      expectedSettled,
+      midSpinBeforeHide,
+    );
     expect(diffSpin.meanAbsDiff).toBeGreaterThan(2);
 
     await page.evaluate(() => {
@@ -569,7 +602,8 @@ test("F4 + B2: hidden page draws nothing for 5 s, returns with rendered reels un
     expect(snap.totalDraws).toBe(0);
     expect(snap.hiddenDuring).toBe(true);
 
-    // Coming back from hidden renders a visible non-blank scene and ?fps never shows lowest 0.
+    // Coming back from hidden renders the exact settled scene in place (not blank, not shifted off-center)
+    // and ?fps never shows lowest 0.
     await page.evaluate(() => {
       Object.defineProperty(document, "hidden", {
         configurable: true,
@@ -581,10 +615,17 @@ test("F4 + B2: hidden page draws nothing for 5 s, returns with rendered reels un
     const afterReturn = await page.locator("canvas").screenshot();
     const returnCheck = await comparePngPixels(
       page,
-      midSpinBeforeHide,
+      expectedSettled,
       afterReturn,
     );
     expect(returnCheck.nonBlackRatioB).toBeGreaterThan(0.5);
+    expect(returnCheck.meanAbsDiff).toBeLessThan(2.5);
+    const movedFromMidSpin = await comparePngPixels(
+      page,
+      midSpinBeforeHide,
+      afterReturn,
+    );
+    expect(movedFromMidSpin.meanAbsDiff).toBeGreaterThan(2);
 
     const fpsText = (await page.locator("#mechanaria-fps").textContent()) ?? "";
     expect(fpsText).not.toContain("lowest 0");
@@ -742,10 +783,59 @@ test("F3: sharpness step-down re-renders immediately matching pre-step pixels wi
   const page = await ctx.newPage();
   try {
     await page.clock.install();
-    // Drive at 40 Hz (25 ms/frame < 54 fps) so sharpness steps down after warmup + 1 s.
+    // Drive at 40 Hz (25 ms/frame < 54 fps) so sharpness steps down after warmup + 1 s,
+    // and audit that WebGL actually draws synchronously after `canvas.width` shrinks
+    // (before any subsequent animation frame runs).
     await page.addInitScript(() => {
+      const audit = {
+        drawCalls: 0,
+        shrunk: false,
+        drawsInSameCallback: 0,
+      };
+      (
+        window as Window & {
+          __resizeAudit?: typeof audit;
+        }
+      ).__resizeAudit = audit;
+
+      const wrapGl = (proto: {
+        drawElements?: (...args: never[]) => void;
+        drawArrays?: (...args: never[]) => void;
+      }) => {
+        if (proto.drawElements) {
+          const orig = proto.drawElements;
+          proto.drawElements = function (...args: never[]) {
+            audit.drawCalls++;
+            orig.apply(this, args);
+          };
+        }
+        if (proto.drawArrays) {
+          const orig = proto.drawArrays;
+          proto.drawArrays = function (...args: never[]) {
+            audit.drawCalls++;
+            orig.apply(this, args);
+          };
+        }
+      };
+      if (typeof WebGL2RenderingContext !== "undefined") {
+        wrapGl(WebGL2RenderingContext.prototype);
+      }
+      if (typeof WebGLRenderingContext !== "undefined") {
+        wrapGl(WebGLRenderingContext.prototype);
+      }
+
       window.requestAnimationFrame = (cb) =>
-        window.setTimeout(() => cb(performance.now()), 25);
+        window.setTimeout(() => {
+          const canvas = document.querySelector("canvas");
+          const wBefore = canvas?.width ?? 0;
+          const drawsBefore = audit.drawCalls;
+          cb(performance.now());
+          const wAfter = canvas?.width ?? 0;
+          if (wBefore > 0 && wAfter > 0 && wAfter < wBefore && !audit.shrunk) {
+            audit.shrunk = true;
+            audit.drawsInSameCallback = audit.drawCalls - drawsBefore;
+          }
+        }, 25);
       window.cancelAnimationFrame = (id) => window.clearTimeout(id);
     });
     await page.goto(`${url}?speed-probe`);
@@ -767,6 +857,22 @@ test("F3: sharpness step-down re-renders immediately matching pre-step pixels wi
       );
       if (widthNow < startWidth) {
         stepped = true;
+        const audit = await page.evaluate(
+          () =>
+            (
+              window as Window & {
+                __resizeAudit?: {
+                  readonly shrunk: boolean;
+                  readonly drawsInSameCallback: number;
+                };
+              }
+            ).__resizeAudit,
+        );
+        expect(audit?.shrunk).toBe(true);
+        expect(
+          audit?.drawsInSameCallback ?? 0,
+          "must re-render immediately in the same callback after sharpness resize",
+        ).toBeGreaterThan(0);
         const shot = await page.locator("canvas").screenshot();
         // Compare actual pixels immediately after step-down against the frame right before it.
         const cmp = await comparePngPixels(page, prevShot, shot);

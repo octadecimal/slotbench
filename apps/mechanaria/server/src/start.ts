@@ -108,8 +108,15 @@ export async function startServer(
       "Only a local server for trying things out can rehearse recorded rounds.",
     );
   }
-  if (options.check && options.check.picks.length === 0) {
+  if (options.check && options.check.rounds.size === 0) {
     throw new Error("Check rehearsal requires at least one recorded round.");
+  }
+  if (options.check) {
+    for (const { round } of options.check.plan.moments) {
+      if (!options.check.rounds.has(round)) {
+        throw new Error(`Check rehearsal plan names unknown round "${round}".`);
+      }
+    }
   }
 
   const game = mustPass("The game", checkGame(options.game));
@@ -117,9 +124,9 @@ export async function startServer(
     options.math instanceof Uint8Array
       ? readMathPackage(options.math, game.math.identity)
       : options.math;
-  const checkPicks = options.check?.picks;
+  const checkRounds = options.check?.rounds;
   const pickedRoundStorage = new AsyncLocalStorage<RecordedRound>();
-  const math: MathPackage = checkPicks
+  const math: MathPackage = checkRounds
     ? {
         ...baseMath,
         pick() {
@@ -235,7 +242,6 @@ export async function startServer(
     }
 
     const requests = new Set<Promise<unknown>>();
-    const checkSessionCursors = new Map<string, number>();
     const checkPickedByRequest = new Map<string, RecordedRound>();
     const handleRequest = async (
       asked: Parameters<Operator["answer"]>[0],
@@ -247,24 +253,23 @@ export async function startServer(
       const limit =
         asked.for === "session" ? limitOf(time.system, gone) : undefined;
       let answer: Promise<Awaited<ReturnType<Operator["answer"]>>>;
-      if (checkPicks && asked.for === "spin") {
+      if (checkRounds && asked.for === "spin") {
         const { sessionId, requestId } = asked.message;
         const reqKey = `${sessionId}:${requestId}`;
         let chosen = checkPickedByRequest.get(reqKey);
         if (!chosen) {
-          const explicit = checkMeta?.momentIndex;
-          if (
-            explicit !== undefined &&
-            explicit >= 0 &&
-            explicit < checkPicks.length
-          ) {
-            chosen = checkPicks[explicit]!;
-            checkSessionCursors.set(sessionId, explicit + 1);
-          } else {
-            const cursor = checkSessionCursors.get(sessionId) ?? 0;
-            chosen = checkPicks[cursor % checkPicks.length]!;
-            checkSessionCursors.set(sessionId, cursor + 1);
+          const requestedRound = checkMeta?.roundName;
+          const byName =
+            requestedRound !== undefined
+              ? checkRounds.get(requestedRound)
+              : undefined;
+          if (!byName) {
+            return {
+              error: "bad-request" as const,
+              message: `Unknown check round "${requestedRound ?? ""}".`,
+            };
           }
+          chosen = byName;
           checkPickedByRequest.set(reqKey, chosen);
         }
         answer = pickedRoundStorage.run(chosen, () =>
@@ -276,18 +281,6 @@ export async function startServer(
       requests.add(answer);
       try {
         const body = await answer;
-        if (
-          checkPicks &&
-          asked.for === "session" &&
-          asked.message.sessionId === undefined &&
-          body !== null &&
-          typeof body === "object" &&
-          !Array.isArray(body) &&
-          "sessionId" in body &&
-          typeof body.sessionId === "string"
-        ) {
-          checkSessionCursors.set(body.sessionId, 0);
-        }
         // What it read may be older than what the journal holds.
         return broken ? unavailable : body;
       } catch (failure) {

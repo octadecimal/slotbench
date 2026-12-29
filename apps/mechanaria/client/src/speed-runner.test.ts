@@ -7,7 +7,12 @@ import {
   type ProbeStage,
   type SpeedProbeApi,
 } from "./speed-probe.ts";
-import { playMoment, type SpinWindow } from "./speed-runner.ts";
+import {
+  measureScreenRate,
+  playMoment,
+  waitForStill,
+  type SpinWindow,
+} from "./speed-runner.ts";
 
 function fakeModel(initial = "idle") {
   let lifecycle = initial;
@@ -161,7 +166,9 @@ describe("speed-runner & speed-probe", () => {
       model.setLifecycle("playing");
     });
 
-    const roundPromise = probe.playContinuousRound(5000);
+    const roundPromise = probe.playContinuousRound(5000, {
+      movingAtRest: true,
+    });
     await Promise.resolve();
 
     // Drive 60 browser animation frames where the already-moving clock renders every frame.
@@ -178,5 +185,245 @@ describe("speed-runner & speed-probe", () => {
     expect(res.drawTimes).toHaveLength(60);
     expect(stageDraws).toBe(0);
     detach();
+  });
+
+  it("Fault 1: playContinuousRound never double-counts frame 60 when a clip callback runs before pump and stops on frame 60", async () => {
+    let now = 1000;
+    const meter = createFrameMeter(() => now);
+    const model = fakeModel("idle");
+    const env = fakeWindowAndPage();
+    let stageDraws = 0;
+    const stage: ProbeStage = {
+      meter,
+      draw: () => {
+        stageDraws++;
+        meter.onStageDraw();
+      },
+      sharpness: () => 1.5,
+      maxFrameRate: undefined,
+      setSharpnessLocked: () => {},
+    };
+
+    const rafQueue: ((t: number) => void)[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: (t: number) => void) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+
+    // Clip is ALREADY registered before playContinuousRound schedules `pump`.
+    meter.onMovingChange(true, now);
+
+    const detach = attachSpeedProbe({
+      page: env.page,
+      model: model.reader,
+      stage,
+    });
+    const probe = env.win.__mechanariaSpeedProbe!;
+
+    env.onSpin(() => {
+      model.setLifecycle("playing");
+    });
+
+    const roundPromise = probe.playContinuousRound(5000, {
+      movingAtRest: true,
+    });
+    await Promise.resolve();
+
+    // Drive 60 browser animation frames where the clip's clock runs BEFORE `pump`
+    // in every frame, and on frame 60 the clip stops (moving -> false) before `pump` runs!
+    for (let i = 1; i <= 60; i++) {
+      now += 16;
+      const frameTime = now;
+      // 1. Clock runs first in this animation frame:
+      meter.onStageDraw();
+      meter.onClockFrame({
+        startMs: frameTime,
+        endMs: frameTime + 2,
+        moving: true,
+      });
+      if (i === 60) {
+        meter.onMovingChange(false, frameTime + 2);
+      }
+      // 2. Then `pump` runs in the SAME animation frame with the same browser timestamp:
+      const batch = rafQueue.splice(0);
+      for (const cb of batch) cb(frameTime);
+    }
+    model.setLifecycle("idle");
+
+    const res = await roundPromise;
+    expect(res.drawTimes).toHaveLength(60);
+    expect(stageDraws).toBe(0);
+    detach();
+  });
+
+  it("Fault 1b: playContinuousRound never double-counts when pump draws first and a clock frame also completes on the same rafTime", async () => {
+    let now = 1000;
+    const meter = createFrameMeter(() => now);
+    const model = fakeModel("idle");
+    const env = fakeWindowAndPage();
+    const stage: ProbeStage = {
+      meter,
+      draw: () => {
+        meter.onStageDraw();
+      },
+      sharpness: () => 1.5,
+      maxFrameRate: undefined,
+      setSharpnessLocked: () => {},
+    };
+
+    const rafQueue: ((t: number) => void)[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: (t: number) => void) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+
+    const detach = attachSpeedProbe({
+      page: env.page,
+      model: model.reader,
+      stage,
+    });
+    const probe = env.win.__mechanariaSpeedProbe!;
+
+    env.onSpin(() => {
+      model.setLifecycle("playing");
+    });
+
+    const roundPromise = probe.playContinuousRound(5000);
+    await Promise.resolve();
+
+    // Frame 1: pump runs while not moving (draws + records), then a clip starts and
+    // finishes a drawn frame with the SAME browser rafTime.
+    now += 16;
+    const frameTime = now;
+    for (const cb of rafQueue.splice(0)) cb(frameTime);
+    meter.onMovingChange(true, frameTime);
+    meter.onStageDraw();
+    meter.onClockFrame({
+      startMs: frameTime,
+      endMs: frameTime + 2,
+      moving: true,
+      rafTime: frameTime,
+    });
+    meter.onMovingChange(false, frameTime + 2);
+    model.setLifecycle("idle");
+
+    const res = await roundPromise;
+    expect(res.drawTimes).toHaveLength(1);
+    detach();
+  });
+
+  it("Fault 2a: playContinuousRound keeps measuring through post-idle fade-out until movement stops", async () => {
+    let now = 1000;
+    const meter = createFrameMeter(() => now);
+    const model = fakeModel("idle");
+    const env = fakeWindowAndPage();
+    const stage: ProbeStage = {
+      meter,
+      draw: () => {
+        meter.onStageDraw();
+      },
+      sharpness: () => 1.5,
+      maxFrameRate: undefined,
+      setSharpnessLocked: () => {},
+    };
+
+    const rafQueue: ((t: number) => void)[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: (t: number) => void) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+
+    const detach = attachSpeedProbe({
+      page: env.page,
+      model: model.reader,
+      stage,
+    });
+    const probe = env.win.__mechanariaSpeedProbe!;
+
+    let resolved = false;
+    env.onSpin(() => {
+      model.setLifecycle("playing");
+      meter.onMovingChange(true, now);
+    });
+
+    const roundPromise = probe.playContinuousRound(5000).then((r) => {
+      resolved = true;
+      return r;
+    });
+    await Promise.resolve();
+
+    // 20 frames during active round, then round returns to idle while fade continues.
+    for (let i = 0; i < 20; i++) {
+      now += 16;
+      meter.onStageDraw();
+      meter.onClockFrame({ startMs: now, endMs: now + 2, moving: true });
+      for (const cb of rafQueue.splice(0)) cb(now);
+    }
+    model.setLifecycle("idle");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(resolved).toBe(false);
+
+    // 10 more frames during post-idle fade-out before movement finally stops.
+    for (let i = 0; i < 10; i++) {
+      now += 16;
+      meter.onStageDraw();
+      meter.onClockFrame({ startMs: now, endMs: now + 2, moving: true });
+      for (const cb of rafQueue.splice(0)) cb(now);
+    }
+    meter.onMovingChange(false, now);
+
+    const res = await roundPromise;
+    expect(resolved).toBe(true);
+    expect(res.drawTimes).toHaveLength(30);
+    detach();
+  });
+
+  it("Fault 2b: waitForStill rejects with no-judgement error when still moving after timeout", async () => {
+    const now = 1000;
+    const meter = createFrameMeter(() => now);
+    meter.onMovingChange(true, now);
+    await expect(waitForStill({ meter }, 20)).rejects.toThrow(
+      /no judgement: still moving after/i,
+    );
+  });
+
+  it("Fault 6: measureScreenRate measures between frames (exact 60 Hz, immune to 1 odd frame)", async () => {
+    const queue: ((t: number) => void)[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: (t: number) => void) => {
+      queue.push(cb);
+      return queue.length;
+    });
+    const origPerfNow = performance.now.bind(performance);
+    let fakeNow = 5000;
+    vi.spyOn(performance, "now").mockImplementation(() => fakeNow);
+
+    try {
+      // Simulate calling measureScreenRate 2 ms before the first vsync at exact 60.00 Hz.
+      const p1 = measureScreenRate(1000);
+      fakeNow += 2;
+      for (let i = 0; i < 65 && queue.length > 0; i++) {
+        const batch = queue.splice(0);
+        for (const cb of batch) cb(fakeNow);
+        fakeNow += 1000 / 60;
+      }
+      const exact60 = await p1;
+      expect(exact60).toBeGreaterThan(59.9);
+      expect(exact60).toBeLessThan(60.1);
+
+      // Now include one odd 80 ms hiccup frame among 60 Hz frames; rate must stay 60.00 Hz.
+      const p2 = measureScreenRate(1000);
+      fakeNow += 1;
+      for (let i = 0; i < 65 && queue.length > 0; i++) {
+        const batch = queue.splice(0);
+        for (const cb of batch) cb(fakeNow);
+        fakeNow += i === 10 ? 80 : 1000 / 60;
+      }
+      const withGlitch = await p2;
+      expect(withGlitch).toBeGreaterThan(59.9);
+      expect(withGlitch).toBeLessThan(60.1);
+    } finally {
+      vi.spyOn(performance, "now").mockImplementation(origPerfNow);
+    }
   });
 });

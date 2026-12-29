@@ -41,6 +41,7 @@ export function createClock(options?: ClockOptions): PageClock {
   let due = 0;
   let frameTime = 0;
   let frameStartMs = 0;
+  let frameRafTime: number | undefined;
   let frameMoving = false;
   let moving = false;
   let asked: number | undefined;
@@ -100,6 +101,7 @@ export function createClock(options?: ClockOptions): PageClock {
     inFrame = true;
     frameStartMs = now();
     frameTime = frameStartMs;
+    frameRafTime = rafTime;
     frameMoving = listeners.size > 0;
     for (const run of [...listeners]) if (listeners.has(run)) run(frameTime);
   };
@@ -110,6 +112,7 @@ export function createClock(options?: ClockOptions): PageClock {
         startMs: frameStartMs,
         endMs,
         moving: frameMoving,
+        ...(frameRafTime !== undefined && { rafTime: frameRafTime }),
       };
       for (const observer of [...frameObservers]) observer(info);
     }

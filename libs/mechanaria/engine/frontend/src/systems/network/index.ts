@@ -44,7 +44,7 @@ export interface NetworkOptions {
    * so a check run can never place a bet on a server without `--check`.
    */
   readonly check?: {
-    readonly retryMoment?: () => number | undefined;
+    readonly roundName?: () => string | undefined;
     readonly unsupported?: (failure: Error) => void;
   };
   /** For tests. */
@@ -173,18 +173,25 @@ export function createNetwork({
         if (post) {
           json = await post(path, message, signal);
         } else {
-          const retryMoment =
-            check && path === spinPath ? check.retryMoment?.() : undefined;
+          const roundName =
+            check && path === spinPath ? check.roundName?.() : undefined;
           const res = await postJson(
             address(path),
             message,
             signal,
             game?.fingerprint,
-            retryMoment !== undefined
-              ? { "x-mechanaria-check-moment": String(retryMoment) }
+            roundName !== undefined
+              ? { "x-mechanaria-check-round": roundName }
               : undefined,
           );
-          if (check && res.status === 404) return "check-unsupported";
+          if (check && res.status === 404) {
+            // A restarted `--check` server with a fresh data folder returns 404
+            // `unknown-session`; a normal server without `--check` returns 404 `bad-request`.
+            const err = checkWireError(res.json);
+            if (!err.ok || err.value.error !== "unknown-session") {
+              return "check-unsupported";
+            }
+          }
           json = res.json;
         }
       }
@@ -334,6 +341,13 @@ export function createNetwork({
         (typeof one === "object" && one.outcome === "pending"),
     );
     memory.write({ sessionId });
+    // If a `--check` server restarted with an empty journal, re-open a check session and
+    // re-send the exact requested round name instead of dropping the spin.
+    if (check && answer === "unknown-session") {
+      memory.write({});
+      const reopened = await openSession();
+      return spin(reopened.sessionId, asked);
+    }
     // It was never opened, because the session or its rules are not what they were.
     if (typeof answer === "string") return begin();
     return () => {

@@ -1,55 +1,114 @@
-import { slidingMinInWindow } from "mechanaria-engine-core/systems/clock";
+import {
+  measureMovement,
+  type FrameSample,
+} from "mechanaria-engine-core/systems/clock";
 import type { PageStage } from "mechanaria-engine-frontend/systems/stage";
+import { measureScreenRate } from "./speed-runner.ts";
+
+export interface FpsOverlayElement {
+  id: string;
+  readonly style: { cssText: string };
+  textContent: string | null;
+  remove(): void;
+}
+
+export type FpsOverlayStage = Pick<
+  PageStage,
+  "meter" | "sharpness" | "maxFrameRate"
+>;
 
 export interface FpsOverlayOptions {
   readonly page: Document;
-  readonly stage: PageStage;
+  readonly stage: FpsOverlayStage;
 }
 
 /**
- * Shows live stage draws per second, lowest sliding 500 ms window so far (wherever it
- * begins), and current sharpness when `?fps` is in the URL.
+ * Shows live stage draws per second, lowest sliding 500 ms window (including short
+ * stretches and drops right before movement ends, via the shared `measureMovement`),
+ * and current sharpness when `?fps` is in the URL.
  */
 export function startFpsOverlay({
   page,
   stage,
 }: FpsOverlayOptions): () => void {
   const box = page.createElement("div");
+  page.body.appendChild(box);
+  return attachFpsOverlay({ box, stage });
+}
+
+/** Attaches the live `?fps` meter logic to an already-mounted box element. */
+export function attachFpsOverlay({
+  box,
+  stage,
+}: {
+  readonly box: FpsOverlayElement;
+  readonly stage: FpsOverlayStage;
+}): () => void {
   box.id = "mechanaria-fps";
   box.style.cssText =
     "position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 4px);transform:translateX(-50%);z-index:50;font:600 12px/1.4 system-ui,sans-serif;color:#fff;background:rgba(11,15,20,0.82);padding:2px 9px;border-radius:9px;pointer-events:none;white-space:nowrap";
   const limitSuffix =
     stage.maxFrameRate !== undefined ? `, limit ${stage.maxFrameRate}` : "";
+  const targetFps =
+    stage.maxFrameRate !== undefined ? Math.min(60, stage.maxFrameRate) : 60;
   box.textContent = `... fps, lowest ..., sharpness ${stage.sharpness().toFixed(2)}${limitSuffix}`;
-  page.body.appendChild(box);
+
+  let stopped = false;
+  let screenFps = Math.max(60, targetFps);
+  void measureScreenRate(1000).then((rate) => {
+    if (!stopped && rate > 0) screenFps = rate;
+  });
 
   let stretchStart = 0;
-  let stretchDraws: number[] = [];
-  let lowestHalfSec = Number.POSITIVE_INFINITY;
+  let stretchFrames: FrameSample[] = [];
+  let lowestFps = Number.POSITIVE_INFINITY;
+  let lastLiveFps: number | undefined;
   let lastPaint = 0;
 
-  const updateLowest = (endMs: number) => {
-    if (stretchStart === 0 || endMs - stretchStart < 500) return;
-    const minDraws = slidingMinInWindow(stretchDraws, stretchStart, endMs, 500);
-    if (minDraws !== undefined && minDraws * 2 < lowestHalfSec) {
-      lowestHalfSec = minDraws * 2;
+  const paint = () => {
+    const liveText = lastLiveFps === undefined ? "..." : String(lastLiveFps);
+    const lowText =
+      lowestFps === Number.POSITIVE_INFINITY ? "..." : String(lowestFps);
+    box.textContent = `${liveText} fps, lowest ${lowText}, sharpness ${stage.sharpness().toFixed(2)}${limitSuffix}`;
+  };
+
+  const evaluateStretch = (endMs: number) => {
+    if (stretchStart === 0 || endMs <= stretchStart) return;
+    const dueFps =
+      stage.maxFrameRate !== undefined
+        ? Math.min(screenFps, stage.maxFrameRate)
+        : screenFps;
+    const summary = measureMovement(
+      [{ startMs: stretchStart, endMs, frames: stretchFrames }],
+      {
+        windowMs: 500,
+        targetFps,
+        dueFps,
+        browserFps: Math.max(screenFps, targetFps),
+        allowedMissed: screenFps <= 63 ? 1 : 0,
+      },
+    );
+    if (summary.durationMs > 0 && !summary.disturbed) {
+      const rounded = Math.round(summary.worstWindowFps);
+      if (rounded < lowestFps) lowestFps = rounded;
     }
   };
 
   const stopMoving = stage.meter.subscribeMoving((isMoving, atMs) => {
     if (isMoving) {
       stretchStart = atMs;
-      stretchDraws = [];
+      stretchFrames = [];
     } else {
-      updateLowest(atMs);
+      evaluateStretch(atMs);
       stretchStart = 0;
-      stretchDraws = [];
+      stretchFrames = [];
+      paint();
     }
   });
 
   const stopFrame = stage.meter.subscribeFrame((sample) => {
     if (stretchStart === 0) stretchStart = sample.startMs;
-    if (sample.drawn) stretchDraws.push(sample.startMs);
+    stretchFrames.push(sample);
     const now = sample.endMs;
     if (now - stretchStart < 500) return;
     if (lastPaint > 0 && now - lastPaint < 150) return;
@@ -58,20 +117,18 @@ export function startFpsOverlay({
     // Live fps over the trailing 500 ms window.
     const cutoff = now - 500;
     let recent = 0;
-    for (let i = stretchDraws.length - 1; i >= 0; i--) {
-      if (stretchDraws[i]! < cutoff) break;
-      recent++;
+    for (let i = stretchFrames.length - 1; i >= 0; i--) {
+      const f = stretchFrames[i]!;
+      if (f.startMs < cutoff) break;
+      if (f.drawn) recent++;
     }
-    const currentFps = recent * 2;
-    updateLowest(now);
-    const lowText =
-      lowestHalfSec === Number.POSITIVE_INFINITY
-        ? "..."
-        : String(lowestHalfSec);
-    box.textContent = `${currentFps} fps, lowest ${lowText}, sharpness ${stage.sharpness().toFixed(2)}${limitSuffix}`;
+    lastLiveFps = recent * 2;
+    evaluateStretch(now);
+    paint();
   });
 
   return () => {
+    stopped = true;
     stopFrame();
     stopMoving();
     box.remove();

@@ -6,9 +6,33 @@ import {
 
 export type CheckStatus = "pass" | "fail" | "no-judgement" | "invalid";
 
+/** Target pictures per second for Part 1: 60 or the game's `maxFrameRate`, whichever is lower. */
+export function targetFpsFor(maxFrameRate: number | undefined): number {
+  return maxFrameRate !== undefined ? Math.min(60, maxFrameRate) : 60;
+}
+
+/** Validates `--part` CLI option, throwing an error naming allowed values on unknown input. */
+export function parsePartOption(part: string | undefined): "all" | "1" | "2" {
+  if (part === undefined) return "all";
+  if (part === "1" || part === "2") return part;
+  throw new Error(`Unknown --part value "${part}". Allowed values: 1, 2.`);
+}
+
+/** Maps a check outcome to its CLI exit code (exhausted hidden/disturbed retries exit 1). */
+export function exitCodeForResult(
+  status: CheckStatus,
+  exhaustedRetries = false,
+): number {
+  if (status === "pass") return 0;
+  if (status === "no-judgement") return exhaustedRetries ? 1 : 2;
+  return 1;
+}
+
 export interface MomentStretches {
   readonly moment: string;
   readonly stretches: readonly MovementStretch[];
+  /** True if the page was hidden during this moment. */
+  readonly hiddenDuring?: boolean;
   /** Number of attempts taken for this moment (1..3 when retried after disturbance/hide). */
   readonly attempts?: number;
 }
@@ -33,6 +57,8 @@ export interface Part1Input {
   readonly targetFps: number;
   /** Snapshot recorded during the 5 s rest window. Movement comes from the meter. */
   readonly rest: MeterSnapshot;
+  /** Number of attempts taken for the rest window (1..3 when retried after disturbance/hide). */
+  readonly restAttempts?: number;
   readonly startSharpness: number;
   readonly endSharpness: number;
   readonly moments: readonly MomentStretches[];
@@ -41,6 +67,7 @@ export interface Part1Input {
 export interface Part1Report {
   readonly status: CheckStatus;
   readonly pass: boolean;
+  readonly exhaustedRetries: boolean;
   readonly reasons: readonly string[];
   readonly momentReports: readonly MomentReport[];
   readonly slowestFps: number;
@@ -87,6 +114,7 @@ export function analyzePart1({
   browserFps,
   targetFps,
   rest,
+  restAttempts = 1,
   startSharpness,
   endSharpness,
   moments,
@@ -97,6 +125,7 @@ export function analyzePart1({
   let slowestMoment = "none";
   const allWork: number[] = [];
   let disturbedUnresolved = false;
+  let exhaustedRetries = false;
   let impossible = false;
 
   if (rest.restDraws > 0) {
@@ -104,6 +133,7 @@ export function analyzePart1({
       `Drew ${rest.restDraws} pictures while at rest with nothing moving.`,
     );
   }
+  let restDisturbed = false;
   if (rest.stretches.length > 0) {
     const restSummary = measureMovement(rest.stretches, {
       windowMs: 1000,
@@ -112,21 +142,41 @@ export function analyzePart1({
       browserFps,
       allowedMissed: 1,
     });
+    restDisturbed = restSummary.disturbed;
     if (restSummary.impossibleRate) {
       impossible = true;
       reasons.push(
         `Invalid measurement at rest: ${restSummary.worstWindowFps.toFixed(1)} fps exceeds browser rate ${browserFps.toFixed(1)} Hz.`,
       );
     }
-    if (!restSummary.passed) {
+    if (!restSummary.passed && !rest.hiddenDuring && !restSummary.disturbed) {
       reasons.push(
         `Idle movement at rest fell to ${restSummary.worstWindowDraws} pictures/s (required >= ${targetFps - 1}).`,
       );
     }
     for (const w of restSummary.workMs) allWork.push(w);
   }
+  if (rest.hiddenDuring || restDisturbed) {
+    disturbedUnresolved = true;
+    const cause = rest.hiddenDuring
+      ? "hidden"
+      : "disturbed (>150 ms unexplained stall)";
+    if (restAttempts >= 3) {
+      exhaustedRetries = true;
+      reasons.push(
+        `Rest window was ${cause} on all 3 attempts (no judgement).`,
+      );
+    } else {
+      reasons.push(`Rest window was ${cause}; run again.`);
+    }
+  }
 
-  for (const { moment, stretches, attempts = 1 } of moments) {
+  for (const {
+    moment,
+    stretches,
+    hiddenDuring = false,
+    attempts = 1,
+  } of moments) {
     const summary = measureMovement(stretches, {
       windowMs: 1000,
       targetFps,
@@ -134,6 +184,7 @@ export function analyzePart1({
       browserFps,
       allowedMissed: 1,
     });
+    const momentDisturbed = summary.disturbed || hiddenDuring;
     momentReports.push({
       moment,
       durationMs: summary.durationMs,
@@ -143,8 +194,8 @@ export function analyzePart1({
       worstWindowDraws: summary.worstWindowDraws,
       worstWindowFps: summary.worstWindowFps,
       hasFullWindow: summary.hasFullWindow,
-      passed: summary.passed,
-      disturbed: summary.disturbed,
+      passed: summary.passed && !momentDisturbed,
+      disturbed: momentDisturbed,
       attempts,
     });
 
@@ -154,26 +205,37 @@ export function analyzePart1({
         `Invalid measurement in ${moment}: ${summary.worstWindowFps.toFixed(1)} fps exceeds browser rate ${browserFps.toFixed(1)} Hz.`,
       );
     }
-    if (summary.disturbed) {
+    if (momentDisturbed) {
+      disturbedUnresolved = true;
+      const cause = hiddenDuring
+        ? "hidden"
+        : "disturbed (>150 ms unexplained stall)";
       if (attempts >= 3) {
+        exhaustedRetries = true;
         reasons.push(
-          `Moment "${moment}" was disturbed (>150 ms unexplained stall) on all 3 attempts.`,
+          `Moment "${moment}" was ${cause} on all 3 attempts (no judgement).`,
         );
       } else {
-        disturbedUnresolved = true;
         reasons.push(
-          `External disturbance (>150 ms unexplained stall) detected during ${moment}; run again.`,
+          `External ${hiddenDuring ? "page hide" : "disturbance (>150 ms unexplained stall)"} detected during ${moment}; run again.`,
         );
       }
     }
     if (summary.durationMs === 0) {
-      reasons.push(`No movement recorded during ${moment}.`);
+      if (!momentDisturbed) {
+        reasons.push(`No movement recorded during ${moment}.`);
+      }
     } else if (summary.worstWindowFps < slowestFps) {
       slowestFps = summary.worstWindowFps;
       slowestMoment = moment;
     }
 
-    if (summary.durationMs > 0 && !summary.passed && !summary.impossibleRate) {
+    if (
+      summary.durationMs > 0 &&
+      !summary.passed &&
+      !summary.impossibleRate &&
+      !momentDisturbed
+    ) {
       reasons.push(
         `Slowest stretch in ${moment} drew ${summary.worstWindowDraws} equivalent pictures/s (required >= ${targetFps - 1}, missed ${summary.missedCount}).`,
       );
@@ -219,6 +281,7 @@ export function analyzePart1({
   return {
     status,
     pass: status === "pass",
+    exhaustedRetries,
     reasons,
     momentReports,
     slowestFps,
