@@ -43,30 +43,48 @@ function waitForOutput(
 ) {
   return new Promise<string>((res, rej) => {
     let out = "";
-    const timer = setTimeout(
-      () => rej(new Error(`Timeout waiting for ${pattern}\n${out}`)),
-      timeoutMs,
-    );
+    const cleanup = () => {
+      clearTimeout(timer);
+      proc.stdout?.off("data", onData);
+      proc.stderr?.off("data", onData);
+      proc.off("exit", onExit);
+      proc.off("error", onError);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      rej(new Error(`Timeout waiting for ${pattern}\n${out}`));
+    }, timeoutMs);
     const onData = (chunk: Buffer) => {
       out += chunk.toString();
       const clean = out.replace(ansiPattern, "");
       if (pattern.test(clean)) {
-        clearTimeout(timer);
-        proc.stdout?.off("data", onData);
-        proc.stderr?.off("data", onData);
+        cleanup();
         res(clean);
       }
     };
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+      cleanup();
+      rej(
+        new Error(
+          `Process exited (${String(code ?? signal)}) before ${pattern}\n${out}`,
+        ),
+      );
+    };
+    const onError = (error: Error) => {
+      cleanup();
+      rej(new Error(`Process failed to start: ${error.message}\n${out}`));
+    };
     proc.stdout?.on("data", onData);
     proc.stderr?.on("data", onData);
-    proc.once("exit", (code) => {
-      clearTimeout(timer);
-      rej(new Error(`Process exited ${code} before ${pattern}\n${out}`));
-    });
+    proc.once("exit", onExit);
+    proc.once("error", onError);
   });
 }
 
 async function startStack(gameFolder: string, dataDir: string) {
+  const childEnv: NodeJS.ProcessEnv = { ...process.env };
+  delete childEnv["NODE_ENV"];
+
   const serverProc = spawn(
     process.execPath,
     [
@@ -79,7 +97,7 @@ async function startStack(gameFolder: string, dataDir: string) {
       String(serverPort),
       "--check",
     ],
-    { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"] },
+    { cwd: repoRoot, env: childEnv, stdio: ["ignore", "pipe", "pipe"] },
   );
   await waitForOutput(serverProc, /http:\/\/127\.0\.0\.1:/);
 
@@ -89,7 +107,7 @@ async function startStack(gameFolder: string, dataDir: string) {
     {
       cwd: resolve(repoRoot, "apps/mechanaria/client"),
       env: {
-        ...process.env,
+        ...childEnv,
         MECHANARIA_GAME: gameFolder,
         MECHANARIA_SERVER_PORT: String(serverPort),
         MECHANARIA_CLIENT_PORT: String(clientPort),

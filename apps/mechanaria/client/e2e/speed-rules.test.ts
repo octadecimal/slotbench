@@ -55,6 +55,8 @@ async function startClient(folder: string, portForServer = serverPort) {
 }
 
 function startCheckServer(folder: string, port: string, dataDir: string) {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env["NODE_ENV"];
   const proc = spawn(
     process.execPath,
     [
@@ -67,31 +69,52 @@ function startCheckServer(folder: string, port: string, dataDir: string) {
       port,
       "--check",
     ],
-    { cwd: repoRoot, stdio: ["ignore", "pipe", "pipe"] },
+    { cwd: repoRoot, env, stdio: ["ignore", "pipe", "pipe"] },
   );
   const ready = new Promise<void>((res, rej) => {
     let out = "";
-    const timer = setTimeout(
-      () => rej(new Error(`Server timeout:\n${out}`)),
-      15_000,
-    );
+    const cleanup = () => {
+      clearTimeout(timer);
+      proc.stdout.off("data", onData);
+      proc.stderr.off("data", onData);
+      proc.off("exit", onExit);
+      proc.off("error", onError);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      rej(new Error(`Server timeout:\n${out}`));
+    }, 15_000);
     const onData = (chunk: Buffer) => {
       out += chunk.toString();
       if (/http:\/\/127\.0\.0\.1:/.test(out.replace(ansiPattern, ""))) {
-        clearTimeout(timer);
-        proc.stdout.off("data", onData);
-        proc.stderr.off("data", onData);
+        cleanup();
         res();
       }
     };
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+      cleanup();
+      rej(
+        new Error(
+          `Server exited before listening (code=${String(code)}, signal=${String(signal)}):\n${out}`,
+        ),
+      );
+    };
+    const onError = (error: Error) => {
+      cleanup();
+      rej(new Error(`Server failed to start: ${error.message}\n${out}`));
+    };
     proc.stdout.on("data", onData);
     proc.stderr.on("data", onData);
+    proc.once("exit", onExit);
+    proc.once("error", onError);
   });
   return {
     ready,
     async stop() {
-      proc.kill();
-      await new Promise((r) => setTimeout(r, 200));
+      if (proc.exitCode === null && proc.signalCode === null) {
+        proc.kill();
+        await new Promise((r) => setTimeout(r, 200));
+      }
     },
   };
 }
