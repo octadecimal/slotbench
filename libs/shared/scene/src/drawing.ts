@@ -54,6 +54,7 @@ export type DrawSceneOptions = {
   look?: string | undefined;
   lighting?: false;
   ground?: NonNullable<BuiltScene["layouts"]["landscape"]["ground"]>;
+  height?: number;
   sun?: { direction: number; rise: number };
 };
 
@@ -637,6 +638,13 @@ function drawValidatedScene(
     throw new RangeError("Invalid preview ground");
   }
   const layout = ground ? { ...savedLayout, ground } : savedLayout;
+  const previewHeight = options?.height;
+  if (
+    previewHeight !== undefined &&
+    (!Number.isFinite(previewHeight) || previewHeight <= 0)
+  ) {
+    throw new RangeError("Invalid preview height");
+  }
   let look: Look | undefined;
   if (options?.look !== undefined) {
     look = looks?.find((l) => l.id === options.look);
@@ -709,7 +717,16 @@ function drawValidatedScene(
     if (element.kind === "light") {
       if (options?.lighting !== false) {
         if (isLamp(element))
-          lighting = sceneLight(element, node, layout, look, parent, placement);
+          lighting = sceneLight(
+            previewHeight !== undefined
+              ? { ...element, height: previewHeight }
+              : element,
+            node,
+            layout,
+            look,
+            parent,
+            placement,
+          );
         if (isSun(element))
           daylight = sceneSun(
             element,

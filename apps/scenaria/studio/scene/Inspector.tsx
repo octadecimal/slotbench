@@ -6,23 +6,24 @@ import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import { tour } from '../tours/controls.ts';
 import { pictureProtectionReason } from './protection.ts';
 
-export function NumberField({ label, value, commit, min, max }: {
-  label: string; value: number; commit: (n: number) => void; min?: number; max?: number;
+export function NumberField({ label, value, commit, min, max, maxDecimals }: {
+  label: string; value: number; commit: (n: number) => void; min?: number; max?: number; maxDecimals?: number;
 }) {
   const id = useId();
   const [draft, setDraft] = useState<string>();
+  const shown = maxDecimals === undefined ? value : Math.round(value * 10 ** maxDecimals) / 10 ** maxDecimals;
   const invalid = draft !== undefined && (!draft || !Number.isFinite(Number(draft))
     || (min !== undefined && Number(draft) < min) || (max !== undefined && Number(draft) > max));
   return <label>{label}
     <Field type="number" step="any" min={min} max={max} aria-label={label} aria-invalid={invalid}
-      aria-describedby={invalid ? id : undefined} value={draft ?? value}
+      aria-describedby={invalid ? id : undefined} value={draft ?? shown}
       onChange={e => setDraft(e.target.value)}
       onKeyDown={event => {
         if (event.key === 'Enter') event.currentTarget.blur();
         if (event.key === 'Escape') { event.stopPropagation(); setDraft(undefined); }
       }}
       onBlur={() => {
-        if (draft !== undefined && !invalid && Number(draft) !== value) commit(Number(draft));
+        if (draft !== undefined && !invalid && Number(draft) !== shown) commit(Number(draft));
         setDraft(undefined);
       }} />
     {invalid && <FieldError id={id}>Check the range</FieldError>}
