@@ -82,6 +82,14 @@
       },
       "dependsOn": ["^build"]
     },
+    "speed-check": {
+      "command": "node make-game/speed-check.ts",
+      "cache": false,
+      "options": {
+        "cwd": "{projectRoot}"
+      },
+      "dependsOn": ["^build"]
+    },
     "dev": {
       "command": "vite",
       "cache": false,
