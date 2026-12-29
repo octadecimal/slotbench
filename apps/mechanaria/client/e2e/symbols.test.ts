@@ -161,7 +161,7 @@ test("spinning the whole game with nine windows keeps symbols and shadows inside
     }
   }
 
-  // Turn to portrait (180 x 320) in the middle of the spin and verify canvas size & moving symbols.
+  // A turn keeps the symbols moving in the new layout.
   await page.setViewportSize({ width: 180, height: 320 });
   await page.clock.runFor(48);
   const portraitA = await page.locator("canvas").screenshot();

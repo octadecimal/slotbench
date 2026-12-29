@@ -1,10 +1,12 @@
 import {
   reelOf,
+  reelTravel,
   removed,
   type Box,
   type DrawingNode,
   type Pose,
   type ReelGrid,
+  type ReelPart,
   type Shape,
   type StageElement,
   type StagePart,
@@ -299,11 +301,20 @@ export class DrawnPart implements StagePart {
   }
 }
 
+export class DrawnReel extends DrawnPart implements ReelPart {
+  readonly #travel = reelTravel((x, y) => super.move(x, y));
+  override move(x: number, y: number) {
+    this.#travel.move(x, y);
+  }
+  readonly roll = this.#travel.roll;
+  readonly onRoll = this.#travel.onRoll;
+}
+
 export class DrawnElement extends DrawnPart implements StageElement {
   grid: ReelGrid;
   readonly pickable: boolean;
   readonly #id: string;
-  readonly #reels: readonly DrawnPart[];
+  readonly #reels: readonly DrawnReel[];
 
   constructor(
     id: string,
@@ -311,7 +322,7 @@ export class DrawnElement extends DrawnPart implements StageElement {
     rest: Box,
     changed: () => void,
     grid: ReelGrid,
-    reels: readonly DrawnPart[],
+    reels: readonly DrawnReel[],
     pickable: boolean,
     symbols: () => ReadonlyMap<string, SymbolLook>,
   ) {

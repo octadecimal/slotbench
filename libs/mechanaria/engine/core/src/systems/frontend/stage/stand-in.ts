@@ -4,6 +4,7 @@ import type {
   DrawingNode,
   Pose,
   ReelGrid,
+  ReelPart,
   Shape,
   StageElement,
   StagePart,
@@ -11,7 +12,7 @@ import type {
   TextLook,
   TextNode,
 } from "./contract.ts";
-import { reelBoxes, reelGrid } from "./grid.ts";
+import { reelBoxes, reelGrid, reelTravel } from "./grid.ts";
 import { elementFinder, reelOf, removed } from "./find.ts";
 import { runStage, type StageRun } from "./run-stage.ts";
 
@@ -31,6 +32,7 @@ export interface StandInScene {
     readonly rows: number;
     readonly symbols?: readonly string[];
     readonly rest?: readonly (readonly string[])[];
+    readonly stripPadding?: ReelGrid["stripPadding"];
   };
 }
 
@@ -208,10 +210,19 @@ class RecordedPart implements StagePart {
   }
 }
 
+class RecordedReel extends RecordedPart implements ReelPart {
+  readonly #travel = reelTravel((x, y) => super.move(x, y));
+  override move(x: number, y: number) {
+    this.#travel.move(x, y);
+  }
+  readonly roll = this.#travel.roll;
+  readonly onRoll = this.#travel.onRoll;
+}
+
 class RecordedElement extends RecordedPart implements StageElement {
   grid: ReelGrid;
   readonly #name: string;
-  readonly #reels: readonly RecordedPart[];
+  readonly #reels: readonly RecordedReel[];
 
   constructor(
     name: string,
@@ -225,7 +236,7 @@ class RecordedElement extends RecordedPart implements StageElement {
     this.#reels =
       reels?.element === name
         ? reelBoxes(this.grid).map(
-            (box) => new RecordedPart(box, true, grid.symbols),
+            (box) => new RecordedReel(box, true, grid.symbols),
           )
         : [];
   }
@@ -269,16 +280,19 @@ function measure(
   return {
     visible,
     rest: { x: -width / 2, y: -height / 2, width, height },
-    grid: reelGrid(
-      {
-        ...opening,
-        x: opening.x - x - width / 2,
-        y: opening.y - y - height / 2,
-      },
-      columns,
-      rows,
-      new Set(symbols),
-      rest,
-    ),
+    grid: {
+      ...reelGrid(
+        {
+          ...opening,
+          x: opening.x - x - width / 2,
+          y: opening.y - y - height / 2,
+        },
+        columns,
+        rows,
+        new Set(symbols),
+        rest,
+      ),
+      ...(reels?.stripPadding && { stripPadding: reels.stripPadding }),
+    },
   };
 }

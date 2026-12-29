@@ -201,6 +201,87 @@ for (const layout of ["landscape", "portrait"] as const) {
     });
 }
 
+test.describe("spin captures", () => {
+  for (const [game, layout, size, round, film] of [
+    ["pocket-lines", "portrait", { width: 480, height: 800 }, "win", true],
+    [
+      "sample-six",
+      "landscape",
+      { width: 1200, height: 675 },
+      "line-win",
+      false,
+    ],
+    ["sample-six", "portrait", { width: 480, height: 800 }, "line-win", true],
+  ] as const) {
+    test(`${game} reuses decoded art while spinning in ${layout}`, async ({
+      browser,
+    }, info) => {
+      const folder = await copy(game);
+      const dev = await client(folder);
+      const context = await browser.newContext({
+        viewport: size,
+        ...(film && { recordVideo: { dir: info.outputPath(), size } }),
+      });
+      try {
+        const page = await context.newPage();
+        const address = dev.resolvedUrls?.local[0];
+        if (!address) throw new Error("The client did not start.");
+        await page.addInitScript(() => {
+          let decodes = 0;
+          document.addEventListener("DOMContentLoaded", () => {
+            document.documentElement.dataset["decodes"] = String(decodes);
+          });
+          window.createImageBitmap = new Proxy(
+            window.createImageBitmap.bind(window),
+            {
+              apply(target, receiver, args): Promise<ImageBitmap> {
+                document.documentElement.dataset["decodes"] = String(++decodes);
+                return Reflect.apply(
+                  target,
+                  receiver,
+                  args,
+                ) as Promise<ImageBitmap>;
+              },
+            },
+          );
+        });
+        await server.start({ game: folder, rounds: round });
+        const ready = session(page);
+        await page.goto(address);
+        await ready;
+        const up = page.getByRole("button", { name: "Raise the bet" });
+        await expect(up).toBeEnabled();
+        const decodes = await page.locator("html").getAttribute("data-decodes");
+        expect(Number(decodes)).toBeGreaterThan(0);
+        // Record a moment of rest before the spin, and leave the browser clock running.
+        if (film) await page.waitForTimeout(400);
+        const answer = page.waitForResponse(
+          (response) => new URL(response.url()).pathname === "/api/spin",
+        );
+        await page.keyboard.press("Space");
+        await answer;
+        await expect(up).toBeDisabled();
+        await page.waitForTimeout(225);
+        await page
+          .locator("canvas")
+          .screenshot({ path: info.outputPath(`${game}-${layout}.png`) });
+        await expect(up).toBeEnabled();
+        await expect
+          .poll(() => Number(server.closed()[0]?.total))
+          .toBeGreaterThan(0);
+        if (film) await page.waitForTimeout(700);
+        await expect(page.locator("html")).toHaveAttribute(
+          "data-decodes",
+          decodes ?? "",
+        );
+      } finally {
+        await context.close();
+        await dev.close();
+      }
+    });
+  }
+});
+
 test("the browser measurements catch broken frame, mask, spinning tile and resting symbol layers", async ({
   page,
 }) => {

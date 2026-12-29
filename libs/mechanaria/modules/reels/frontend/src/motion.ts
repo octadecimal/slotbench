@@ -1,6 +1,6 @@
 // How far a reel has moved down from rest, as functions of time. Distances are in cells
-// and times in milliseconds. A reel shows its symbols once more above, so it looks the
-// same after its own length, and starts over from rest there.
+// and times in milliseconds. Reels without a list repeat their grid above the opening,
+// so their distance can start over each time they move by a full grid.
 
 /** How long a reel takes to come to full speed. */
 export const speedUpMs = 250;
