@@ -107,6 +107,19 @@ function variantMatrix(element: Element, rig: Rig): Matrix {
   };
 }
 
+function hasRigPartTextures(
+  rig: Rig,
+  textures: ReadonlyMap<string, Texture>,
+): boolean {
+  return rig.parts.every(
+    (part) =>
+      textures.has(part.pictureId) &&
+      Object.values(part.pictures ?? {}).every((alt) =>
+        textures.has(alt.pictureId),
+      ),
+  );
+}
+
 function rigHasEffectTextures(
   rig: Rig,
   kind: "shadow" | "glow",
@@ -343,7 +356,7 @@ export function createStageMotion(
           if (!slot || slot.shown() !== rig.target.id) return undefined;
           const look = built.symbolLook(rig.target.id);
           if (!look) return undefined;
-          if (!rig.parts.every((part) => textures.has(part.pictureId))) {
+          if (!hasRigPartTextures(rig, textures)) {
             return undefined;
           }
           boundSymbolParents.set(
@@ -383,15 +396,7 @@ export function createStageMotion(
             layers: existing.rigLayers,
           };
         }
-        if (
-          !rig.parts.every(
-            (part) =>
-              textures.has(part.pictureId) &&
-              Object.values(part.pictures ?? {}).every((alt) =>
-                textures.has(alt.pictureId),
-              ),
-          )
-        ) {
+        if (!hasRigPartTextures(rig, textures)) {
           return undefined;
         }
         const layoutName = built.layoutName;

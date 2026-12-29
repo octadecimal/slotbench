@@ -48,46 +48,39 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
         const clipName = data["clip"] as string;
         const mySnap = snapEpoch;
         const rawPositions = data["positions"];
-        if (!cells || !board) {
-          if (!Array.isArray(rawPositions)) {
-            if (snapEpoch === mySnap) {
-              announce("clipEnded", {
+        const endPos = (
+          position: Json,
+          symbol: string | null,
+          reason: "missing" | "refused",
+          problem: string,
+        ) => {
+          const result: Data = cells
+            ? {
+                ...cells.endSymbolClip({
+                  clip: clipName,
+                  symbol,
+                  position,
+                  reason,
+                  problem,
+                }),
+              }
+            : {
                 clip: clipName,
-                subject: { kind: "symbol", scene: null, symbol: null },
-                position: rawPositions ?? null,
+                subject: { kind: "symbol", scene: null, symbol },
+                position,
                 play: 0,
-                reason: "refused",
-                problem: "positions must be a list of reel positions.",
-              });
-            }
-            return { clip: clipName };
-          }
-          for (const raw of rawPositions as readonly Json[]) {
-            if (snapEpoch !== mySnap) break;
-            const parsed = parseReelPosition(raw, { allowNegative: true });
-            const pos = parsed.ok ? parsed.position : undefined;
-            announce("clipEnded", {
-              clip: clipName,
-              subject: { kind: "symbol", scene: null, symbol: null },
-              position: pos ?? raw,
-              play: 0,
-              reason: pos ? "missing" : "refused",
-              problem: pos
-                ? "The symbols module has no cells reference."
-                : "Position must be [column, row] or { column, row }.",
-            });
-          }
-          return { clip: clipName };
-        }
+                reason,
+                problem,
+              };
+          if (snapEpoch === mySnap) announce("clipEnded", result);
+        };
         if (!Array.isArray(rawPositions)) {
-          const result = cells.endSymbolClip({
-            clip: clipName,
-            symbol: null,
-            position: rawPositions ?? null,
-            reason: "refused",
-            problem: "positions must be a list of reel positions.",
-          });
-          if (snapEpoch === mySnap) announce("clipEnded", { ...result });
+          endPos(
+            rawPositions ?? null,
+            null,
+            "refused",
+            "positions must be a list of reel positions.",
+          );
           return { clip: clipName };
         }
         const blend = data["blend"] as number | undefined;
@@ -98,60 +91,59 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
           const parsed = parseReelPosition(raw, { allowNegative: true });
           const pos = parsed.ok ? parsed.position : undefined;
           if (!pos) {
-            const result = cells.endSymbolClip({
-              clip: clipName,
-              symbol: null,
-              position: raw,
-              reason: "refused",
-              problem: "Position must be [column, row] or { column, row }.",
-            });
-            if (snapEpoch === mySnap) announce("clipEnded", { ...result });
+            endPos(
+              raw,
+              null,
+              "refused",
+              "Position must be [column, row] or { column, row }.",
+            );
+            continue;
+          }
+          if (!cells || !board) {
+            endPos(
+              pos,
+              null,
+              "missing",
+              "The symbols module has no cells reference.",
+            );
             continue;
           }
           const cell = board.cellAt(pos.column, pos.row);
           if (!cell) {
-            const result = cells.endSymbolClip({
-              clip: clipName,
-              symbol: null,
-              position: pos,
-              reason: "refused",
-              problem: `Position (${pos.column}, ${pos.row}) is outside the grid.`,
-            });
-            if (snapEpoch === mySnap) announce("clipEnded", { ...result });
+            endPos(
+              pos,
+              null,
+              "refused",
+              `Position (${pos.column}, ${pos.row}) is outside the grid.`,
+            );
             continue;
           }
           const currentSymbol = cell.currentSymbol();
           if (moving[pos.column]) {
-            const result = cells.endSymbolClip({
-              clip: clipName,
-              symbol: currentSymbol,
-              position: pos,
-              reason: "refused",
-              problem: `Reel ${pos.column} is still moving.`,
-            });
-            if (snapEpoch === mySnap) announce("clipEnded", { ...result });
+            endPos(
+              pos,
+              currentSymbol,
+              "refused",
+              `Reel ${pos.column} is still moving.`,
+            );
             continue;
           }
           if (currentSymbol === null) {
-            const result = cells.endSymbolClip({
-              clip: clipName,
-              symbol: null,
-              position: pos,
-              reason: "missing",
-              problem: `Cell (${pos.column}, ${pos.row}) is empty.`,
-            });
-            if (snapEpoch === mySnap) announce("clipEnded", { ...result });
+            endPos(
+              pos,
+              null,
+              "missing",
+              `Cell (${pos.column}, ${pos.row}) is empty.`,
+            );
             continue;
           }
           if (!cells.grid.symbols.has(currentSymbol)) {
-            const result = cells.endSymbolClip({
-              clip: clipName,
-              symbol: currentSymbol,
-              position: pos,
-              reason: "missing",
-              problem: `Symbol "${currentSymbol}" has no picture in this scene.`,
-            });
-            if (snapEpoch === mySnap) announce("clipEnded", { ...result });
+            endPos(
+              pos,
+              currentSymbol,
+              "missing",
+              `Symbol "${currentSymbol}" has no picture in this scene.`,
+            );
             continue;
           }
           const done = cell.node

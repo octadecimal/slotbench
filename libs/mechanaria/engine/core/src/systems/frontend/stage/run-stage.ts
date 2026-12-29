@@ -220,26 +220,42 @@ export function runStage(parts: StageParts): StageRun {
           parts.setSymbolLifted?.(scene, pos, lifted),
       }),
     });
+    const fallbackEndSymbol = (request: {
+      readonly scene: string;
+      readonly clip: string;
+      readonly symbol: string | null;
+      readonly position: Json;
+      readonly reason: "missing" | "refused";
+      readonly problem: string;
+    }): SymbolClipResult => {
+      const result: SymbolClipResult = {
+        clip: request.clip,
+        subject: {
+          kind: "symbol",
+          scene: request.scene,
+          symbol: request.symbol,
+        },
+        position: request.position,
+        play: ++fallbackPlay,
+        reason: request.reason,
+        problem: request.problem,
+      };
+      announce("clipEnded", { ...result });
+      return result;
+    };
     const symbolHost: SymbolClipHost = {
       playSymbolClip(request) {
         if (clips) return clips.playSymbolClip(request);
-        const result: SymbolClipResult = {
-          clip: request.clip,
-          subject: {
-            kind: "symbol",
-            scene: request.scene,
-            symbol: request.symbol,
-          },
-          position: request.position,
-          play: ++fallbackPlay,
-          reason: "missing",
-          problem:
-            request.symbol === null
-              ? `Cell (${request.position.column}, ${request.position.row}) has no symbol to animate.`
-              : `Symbol "${request.symbol}" in scene "${request.scene}" has no clip "${request.clip}".`,
-        };
-        announce("clipEnded", { ...result });
-        return Promise.resolve(result);
+        return Promise.resolve(
+          fallbackEndSymbol({
+            ...request,
+            reason: "missing",
+            problem:
+              request.symbol === null
+                ? `Cell (${request.position.column}, ${request.position.row}) has no symbol to animate.`
+                : `Symbol "${request.symbol}" in scene "${request.scene}" has no clip "${request.clip}".`,
+          }),
+        );
       },
       stopSymbolClips(scene, position, clip, cut) {
         clips?.stopSymbolClips(scene, position, clip, cut);
@@ -248,21 +264,9 @@ export function runStage(parts: StageParts): StageRun {
         clips?.cutSymbolEase(scene, position);
       },
       endSymbolClip(request) {
-        if (clips) return clips.endSymbolClip(request);
-        const result: SymbolClipResult = {
-          clip: request.clip,
-          subject: {
-            kind: "symbol",
-            scene: request.scene,
-            symbol: request.symbol,
-          },
-          position: request.position,
-          play: ++fallbackPlay,
-          reason: request.reason,
-          problem: request.problem,
-        };
-        announce("clipEnded", { ...result });
-        return result;
+        return clips
+          ? clips.endSymbolClip(request)
+          : fallbackEndSymbol(request);
       },
     };
     parts.bindSymbolClips?.(symbolHost);

@@ -1433,7 +1433,7 @@ describe("symbol clips on stand-in stage", () => {
       if (event === "clipEnded" && data["clip"] === "short-a") {
         order.push("end:short-a");
       } else if (event === "clipMarker" && data["clip"] === "marked-b") {
-        order.push(`marker:${String(data["marker"])}`);
+        order.push(`marker:${data["marker"] as string}`);
       }
     });
     const pA = stage.running.call("playSceneClip", {
