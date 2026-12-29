@@ -16,7 +16,7 @@ import {
 } from "pixi.js";
 
 const stampScale = 2;
-const glowStampScale = 0.25;
+const glowStampScale = 0.5;
 
 function stampScaleFor(stamp: Extract<Shape, { shape: "stamp" }>): number {
   return stamp.key.startsWith("glow:") ? glowStampScale : stampScale;
@@ -419,8 +419,12 @@ export class BoxLayer {
         ? (() => {
             const img = ctx.getImageData(0, 0, width, height);
             const data = img.data;
-            for (let i = 3; i < data.length; i += 4) {
-              data[i] = 0;
+            for (let i = 0; i < data.length; i += 4) {
+              const a = data[i + 3]! / 255;
+              data[i] = Math.round(data[i]! * a);
+              data[i + 1] = Math.round(data[i + 1]! * a);
+              data[i + 2] = Math.round(data[i + 2]! * a);
+              data[i + 3] = 0;
             }
             return new Texture({
               source: new BufferImageSource({
