@@ -1170,11 +1170,15 @@ test("corners 15-cell win and reducedMotion have no single-frame white flash acr
   }
 });
 
-// Ten moments in all, from the start of the spin to the leaving. They are split because CI draws without a graphics card.
+// Ten moments in all, from the start of the spin to the leaving. The later the moment, the
+// more is drawn before it, and CI draws without a graphics card. So each late one is a test of its own.
 const skipDelays: readonly (readonly number[])[] = [
   [320, 100, 600, 1200],
-  [1450, 1800, 2400],
-  [3100, 3850, 4150],
+  [1450, 1800],
+  [2400],
+  [3100],
+  [3850],
+  [4150],
 ];
 
 for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
