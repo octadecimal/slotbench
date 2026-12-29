@@ -1845,3 +1845,182 @@ export function updateSubjectBones() {
   player.destroy();
   return { firstX, afterGainX, afterLossX };
 }
+
+export function stanceShadowAndGlow() {
+  const base = makeRigFixtureScene();
+  const crop = base.variants[0]!.crop;
+  const scene = BuiltScene.parse({
+    ...base,
+    variants: [
+      ...base.variants,
+      {
+        id: "gl-v",
+        assetId: "gl-a",
+        sourceId: "gl-s",
+        crop,
+        pivot: { x: 50, y: 90 },
+      },
+    ],
+    hierarchy: {
+      roots: [...base.hierarchy.roots, "hero-glow"],
+      elements: [
+        ...base.hierarchy.elements,
+        {
+          id: "hero-glow",
+          name: "Hero Glow",
+          kind: "glow",
+          tint: "#ffffff",
+          assetId: "gl-a",
+          variantId: "gl-v",
+          castBy: "hero",
+        },
+      ],
+    },
+    layouts: {
+      ...base.layouts,
+      landscape: {
+        ...base.layouts.landscape,
+        placements: {
+          ...base.layouts.landscape.placements,
+          "hero-glow": {
+            position: { x: -4, y: -6 },
+            scaleX: 1,
+            scaleY: 1,
+            rotation: 0,
+            visible: true,
+            opacity: 0.8,
+          },
+        },
+      },
+      ...(base.layouts.portrait && {
+        portrait: {
+          ...base.layouts.portrait,
+          placements: {
+            ...base.layouts.portrait.placements,
+            "hero-glow": {
+              position: { x: -4, y: -6 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 0.8,
+            },
+          },
+        },
+      }),
+    },
+  });
+  const rig: Rig = {
+    target: { kind: "element", id: "hero" },
+    variant: scene.variants.find((v) => v.id === "hero-land")!,
+    bones: [
+      { id: "body", name: "Body", joint: { x: 80, y: 160 } },
+      { id: "arm", name: "Arm", parentId: "body", joint: { x: 60, y: 80 } },
+    ],
+    stance: {
+      size: { width: 160, height: 160 },
+      offset: { x: -10, y: 5 },
+      scale: 0.5,
+      turns: { arm: -1.1 },
+    },
+    parts: [
+      {
+        id: "body",
+        pictureId: "hero-land",
+        region: { x: 0, y: 0, width: 160, height: 160 },
+        mesh: {
+          vertices: [
+            [20, 20, [["body", 1]]],
+            [140, 20, [["body", 1]]],
+            [20, 140, [["body", 1]]],
+          ],
+          indices: [0, 1, 2],
+        },
+      },
+    ],
+  };
+  const hop: Movement = {
+    kind: "movement",
+    id: "hop",
+    name: "Hop",
+    target: { kind: "element", id: "hero" },
+    length: 1000,
+    strength: 1,
+    hold: 0,
+    easing: "even",
+    whole: [
+      { at: 0, pose: [18, -12, 0, 1, 1] },
+      { at: 1, pose: [18, -12, 0, 1, 1] },
+    ],
+    bones: [],
+  };
+  const motion = readMotion({ schemaVersion: 1, rigs: [rig], clips: [hop] });
+  const stage = new Container();
+  const shadowBox = stage.addChild(new Container());
+  shadowBox.position.set(10, 12);
+  const glowBox = stage.addChild(new Container());
+  glowBox.position.set(-4, -6);
+  const rest = new Container();
+  const parent = stage.addChild(new Container());
+  const snap = (c: Container) => ({
+    x: c.position.x,
+    y: c.position.y,
+    sx: c.scale.x,
+    sy: c.scale.y,
+    rot: c.rotation,
+  });
+  const initShadow = snap(shadowBox);
+  const initGlow = snap(glowBox);
+  const player = playMotion(
+    {
+      layout: scene,
+      pictures: new Map([["hero-land", Texture.WHITE]]),
+      shownPictures: scenePictures(scene, "landscape"),
+      front: () => undefined,
+      artwork: (place) =>
+        place.kind === "element" && place.id === "hero-shadow"
+          ? shadowBox
+          : place.kind === "element" && place.id === "hero-glow"
+            ? glowBox
+            : undefined,
+      rig: () => ({
+        parent,
+        rest,
+        layers: [
+          {
+            kind: "artwork",
+            transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+            opacity: 1,
+            tint: "#ffffff",
+          },
+        ],
+      }),
+    },
+    motion,
+  );
+  const atBindShadow = snap(shadowBox);
+  const atBindGlow = snap(glowBox);
+  player.draw(0);
+  const atRestShadow = snap(shadowBox);
+  const atRestGlow = snap(glowBox);
+  player.play("Hop", 100, { target: { kind: "element", id: "hero" } });
+  player.draw(500);
+  const atMoveShadow = snap(shadowBox);
+  const atMoveGlow = snap(glowBox);
+  player.draw(1300);
+  const atEndShadow = snap(shadowBox);
+  const atEndGlow = snap(glowBox);
+  player.destroy();
+  return {
+    initShadow,
+    initGlow,
+    atBindShadow,
+    atBindGlow,
+    atRestShadow,
+    atRestGlow,
+    atMoveShadow,
+    atMoveGlow,
+    atEndShadow,
+    atEndGlow,
+  };
+}

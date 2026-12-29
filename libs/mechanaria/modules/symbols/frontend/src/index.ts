@@ -40,44 +40,132 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
 function symbolsOn(
   area: StageElement,
 ): (grid: Json, isResting: boolean) => void {
-  const { opening, rows, cells, symbols, rest } = area.grid;
+  const { opening, rows, cells, symbols, rest, stripPadding } = area.grid;
+  const list = [...symbols];
+  const listed = list.length > 0;
+  const height = opening.height / rows;
   const strips = cells.map((own, column) => {
     const part = area.reel(column);
     // Attach from the top down so lower rows lie in front of upper ones.
-    const boxes = [
-      ...own.map((cell) => ({ ...cell, y: cell.y - opening.height })),
-      ...own,
-    ];
-    const cellsOnReel = boxes.map((cell) => ({
-      cell,
-      drawing: part.attachDrawing(),
-      picture: part.attachSymbol({
+    const rollingAbove = stripPadding?.above ?? 1;
+    const above = Math.max(rows, rollingAbove);
+    const below = stripPadding?.below ?? 0;
+    const top = own[0]!;
+    const boxes = listed
+      ? Array.from(
+          { length: above + rows + below },
+          (_, i) =>
+            own[i - above] ?? {
+              ...top,
+              y: top.y + (i - above) * height,
+            },
+        )
+      : [
+          ...own.map((cell) => ({ ...cell, y: cell.y - opening.height })),
+          ...own,
+        ];
+    const slots = boxes.map((cell) => {
+      const drawing = part.attachDrawing();
+      const picture = part.attachSymbol({
         x: cell.x + cell.width / 2,
         y: cell.y + cell.height / 2,
-      }),
-      word: part.attachText({
+      });
+      const word = part.attachText({
         size: cell.height / 5,
         color: ink,
         within: inside(cell, 0.66),
-      }),
-    }));
-    return (ids: Reel) => {
-      const idAt = (place: number) => ids[place % rows];
-      for (const [
-        place,
-        { cell, drawing, picture, word },
-      ] of cellsOnReel.entries()) {
-        const id = idAt(place);
-        if (id && symbols.has(id)) {
-          drawing.draw([]);
-          picture.show(id);
-          word.write("");
-        } else {
-          picture.show(undefined);
-          drawing.draw([id ? symbolShape(id, cell) : emptyShape(cell)]);
-          word.write(id ?? "");
+      });
+      let shown: string | null | undefined;
+      return (id: string | null | undefined) => {
+        if (id === shown) return;
+        const hadPicture =
+          shown !== undefined && shown !== null && symbols.has(shown);
+        const hasPicture = id !== undefined && id !== null && symbols.has(id);
+        if (hasPicture || hadPicture) picture.show(hasPicture ? id : undefined);
+        if (!hasPicture || (shown !== undefined && !hadPicture)) {
+          drawing.draw(
+            id === undefined || hasPicture
+              ? []
+              : [id === null ? emptyShape(cell) : symbolShape(id, cell)],
+          );
+          word.write(hasPicture ? "" : (id ?? ""));
         }
+        shown = id;
+      };
+    });
+    if (!listed)
+      return (ids: Reel) => {
+        for (const [i, draw] of slots.entries()) draw(ids[i % rows] ?? null);
+      };
+
+    let current: Reel = [];
+    let start: Reel | undefined;
+    let landing: Reel | undefined;
+    let moved = false;
+    let phase: number | undefined;
+    const fromList = (cell: number) => {
+      const index = (column + (phase ?? 0) - cell - 1) % list.length;
+      return list[index < 0 ? index + list.length : index];
+    };
+    const atRest = () => {
+      for (const [i, draw] of slots.entries()) {
+        const row = i - above;
+        draw(
+          moved
+            ? row >= -rows && row < rows
+              ? (current[(row + rows) % rows] ?? null)
+              : undefined
+            : (row < 0 &&
+                  row >= -rollingAbove &&
+                  (rollingAbove > 1 || phase !== undefined)) ||
+                (row >= rows && phase !== undefined)
+              ? fromList(row)
+              : row >= 0 && row < rows
+                ? (current[row] ?? null)
+                : undefined,
+        );
       }
+    };
+    part.onRoll((frame) => {
+      if (!frame || frame === "move" || frame.settled) {
+        moved = frame === "move";
+        if (frame !== "move")
+          phase = frame
+            ? ((phase ?? 0) + frame.distance) % list.length
+            : undefined;
+        start = landing = undefined;
+        atRest();
+        return;
+      }
+      moved = false;
+      start ??= current;
+      const { distance, landsAt } = frame;
+      // Keep the landing grid once its first picture can reach the opening.
+      if (
+        landsAt !== undefined &&
+        distance + rows + rollingAbove - 1 > landsAt
+      ) {
+        landing ??= current;
+      }
+      const whole = Math.floor(distance);
+      const resultGrid =
+        landsAt === undefined ? undefined : (landing ?? current);
+      for (const [i, draw] of slots.entries()) {
+        if (i < above - rollingAbove) {
+          draw(undefined);
+          continue;
+        }
+        const cell = i - above - whole;
+        const result = cell + (landsAt ?? 0);
+        if (resultGrid && result >= 0 && result < rows)
+          draw(resultGrid[result] ?? null);
+        else if (cell >= 0 && cell < rows) draw(start[cell] ?? null);
+        else draw(cell < 0 || phase !== undefined ? fromList(cell) : undefined);
+      }
+    });
+    return (ids: Reel) => {
+      current = ids;
+      if (!start) atRest();
     };
   });
 

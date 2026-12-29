@@ -10,10 +10,77 @@ const readoutWidths = {
 } as const;
 
 type Band = Pick<Box, "x" | "width">;
-interface Obstacle extends Box {
+export interface Obstacle extends Box {
   id: string;
   shadow?: Box | undefined;
   across?: (top: number, bottom: number) => Band | undefined;
+}
+
+function viewFit(name: LayoutName, safe: Box, size: Size) {
+  const portrait = name === "portrait";
+  const view = portrait
+    ? { width: 390, height: 664 }
+    : { width: 640, height: 360 };
+  const fit = Math.min(
+    Math.max(view.width / size.width, view.height / size.height),
+    view.width / safe.width,
+    view.height / safe.height,
+  );
+  return { portrait, fit, clearance: 6 / fit };
+}
+
+function expandObstacles(pieces: readonly Obstacle[]): Obstacle[] {
+  return pieces
+    .flatMap(({ id, shadow, ...piece }) =>
+      shadow
+        ? [
+            { ...piece, id },
+            { ...shadow, id },
+          ]
+        : [{ ...piece, id }],
+    )
+    .filter(({ width, height }) => width > 0 && height > 0);
+}
+
+function bandsIn(
+  y: number,
+  height: number,
+  clearance: number,
+  obstacles: readonly Obstacle[],
+) {
+  const top = y - clearance;
+  const bottom = y + height + clearance;
+  return obstacles
+    .flatMap((piece) => {
+      if (piece.y >= bottom - 1e-9 || piece.y + piece.height <= top + 1e-9)
+        return [];
+      const span = piece.across ? piece.across(top, bottom) : piece;
+      return span ? [{ ...span, id: piece.id }] : [];
+    })
+    .sort((a, b) => a.x - b.x);
+}
+
+function freeIntervals(
+  safe: Box,
+  top: number,
+  height: number,
+  needed: number,
+  clearance: number,
+  obstacles: readonly Obstacle[],
+) {
+  const right = safe.x + safe.width;
+  const intervals: { start: number; end: number }[] = [];
+  let left = safe.x;
+  for (const piece of [
+    ...bandsIn(top, height, clearance, obstacles),
+    { x: right + clearance, width: 0 },
+  ]) {
+    const end = Math.min(right, piece.x - clearance);
+    if (end - left + 1e-8 >= needed) intervals.push({ start: left, end });
+    if (end === right) break;
+    left = Math.max(left, piece.x + piece.width + clearance);
+  }
+  return intervals;
 }
 
 export function placeControls(
@@ -27,16 +94,7 @@ export function placeControls(
   amounts?: { bet: string; win: string },
   frame: readonly Obstacle[] = [],
 ) {
-  const portrait = name === "portrait";
-  const view = portrait
-    ? { width: 390, height: 664 }
-    : { width: 640, height: 360 };
-  const fit = Math.min(
-    Math.max(view.width / size.width, view.height / size.height),
-    view.width / safe.width,
-    view.height / safe.height,
-  );
-  const clearance = 6 / fit;
+  const { portrait, fit, clearance } = viewFit(name, safe, size);
   const gap = (portrait ? 6 : 2) / fit;
   const base = original.layouts.landscape.placements;
   const width = (id: string) =>
@@ -82,47 +140,28 @@ export function placeControls(
   if (minimumWidth > safe.width) fail("readouts", minimumWidth - safe.width);
   if (last < first) fail("spin-button", first - last);
 
-  const blocked: Obstacle[] = pieces
-    .flatMap(({ id, shadow, ...piece }) =>
-      shadow
-        ? [
-            { ...piece, id },
-            { ...shadow, id },
-          ]
-        : [{ ...piece, id }],
-    )
-    .filter(({ width, height }) => width > 0 && height > 0);
+  const blocked = expandObstacles(pieces);
   const center = safe.x + safe.width / 2;
-  const right = safe.x + safe.width;
-  const bands = (y: number, height: number, obstacles = blocked) => {
-    const top = y - clearance;
-    const bottom = y + height + clearance;
-    return obstacles
-      .flatMap((piece) => {
-        if (piece.y >= bottom || piece.y + piece.height <= top) return [];
-        const span = piece.across ? piece.across(top, bottom) : piece;
-        return span ? [{ ...span, id: piece.id }] : [];
-      })
-      .sort((a, b) => a.x - b.x);
-  };
+  const bands = (y: number, height: number, obstacles = blocked) =>
+    bandsIn(y, height, clearance, obstacles);
   function freeBand(
     top: number,
     height: number,
     needed: number,
     obstacles = blocked,
   ) {
-    let left = safe.x;
     let best: { center: number; width: number } | undefined;
-    for (const piece of [
-      ...bands(top, height, obstacles),
-      { x: right + clearance, width: 0 },
-    ]) {
-      const end = Math.min(right, piece.x - clearance);
-      if (end - left + 1e-8 >= needed && end - left > (best?.width ?? 0)) {
-        best = { center: (left + end) / 2, width: end - left };
+    for (const { start, end } of freeIntervals(
+      safe,
+      top,
+      height,
+      needed,
+      clearance,
+      obstacles,
+    )) {
+      if (end - start > (best?.width ?? 0)) {
+        best = { center: (start + end) / 2, width: end - start };
       }
-      if (end === right) break;
-      left = Math.max(left, piece.x + piece.width + clearance);
     }
     return best;
   }
@@ -216,6 +255,7 @@ export function placeControls(
       warn(`${name}/controls: too little room beside piece "${id}".`);
   };
   if (!rowSpot) warnCoverage(rowTop, rowHeight, rowCenter, rowWidth);
+  const boxes: Obstacle[] = [];
   let x = rowCenter - rowWidth / 2;
   for (const [id, minimum, scale] of entries) {
     const width =
@@ -224,7 +264,19 @@ export function placeControls(
         : id === "win-readout"
           ? widths[2] / fit
           : minimum;
-    put(id, x + width / 2, rowTop + rowHeight / 2, scale);
+    const cx = x + width / 2;
+    const cy = rowTop + rowHeight / 2;
+    const boxHeight = id.endsWith("-readout")
+      ? readoutHeight[name] / fit
+      : width;
+    boxes.push({
+      id,
+      x: cx - width / 2,
+      y: cy - boxHeight / 2,
+      width,
+      height: boxHeight,
+    });
+    put(id, cx, cy, scale);
     x += width + gap;
   }
   if (portrait) {
@@ -232,12 +284,16 @@ export function placeControls(
     const top = yBottom - spin;
     const uprightCenter = freeBand(top, spin, spin)?.center;
     if (uprightCenter === undefined) warnCoverage(top, spin, center, spin);
-    put(
-      "spin-button",
-      uprightCenter ?? center,
-      yBottom - spin / 2,
-      spin / width("spin-1"),
-    );
+    const cx = uprightCenter ?? center;
+    const cy = yBottom - spin / 2;
+    boxes.push({
+      id: "spin-button",
+      x: cx - spin / 2,
+      y: cy - spin / 2,
+      width: spin,
+      height: spin,
+    });
+    put("spin-button", cx, cy, spin / width("spin-1"));
   }
   // The face sits inside the word row and the hit box stays 44px wide at 360px.
   if (portrait) {
@@ -249,5 +305,168 @@ export function placeControls(
       };
     }
   }
-  return { placements: result, widths };
+  return { placements: result, widths, boxes };
+}
+
+export function placeSpecialWin(
+  name: LayoutName,
+  safe: Box,
+  opening: Box,
+  obstacles: readonly Obstacle[],
+  plate: { width: number; height: number; visible: Box },
+  warn: (message: string) => void = console.warn,
+  size: Size = safe,
+  controls: readonly Box[] = [],
+  logo: readonly Box[] = [],
+): {
+  placement: Placement;
+  side: "above" | "below" | "over";
+  scale: number;
+  cssHeight: number;
+} {
+  const { fit, clearance } = viewFit(name, safe, size);
+  const blocked = expandObstacles(obstacles);
+  const hasSlanted = blocked.some((o) => o.across !== undefined);
+  const maxScale = Math.min(
+    (0.84 * opening.width) / plate.width,
+    (0.5 * opening.height) / plate.height,
+  );
+  const vis = plate.visible;
+  const reelsCenter = opening.x + opening.width / 2;
+
+  const tryFit = (yMin: number, yMax: number, scale: number) => {
+    if (scale <= 0) return undefined;
+    const visW = vis.width * scale;
+    const visH = vis.height * scale;
+    if (yMax - yMin < visH - 1e-8) return undefined;
+    const leftOffset = (vis.x - plate.width / 2) * scale;
+    const topOffset = (vis.y - plate.height / 2) * scale;
+    const maxTop = yMax - visH;
+    const candidates = new Set<number>([yMin, maxTop]);
+    if (hasSlanted) {
+      for (let y = yMin; y < maxTop; y += 1 / fit) candidates.add(y);
+    }
+    for (const o of blocked) {
+      const below = o.y + o.height + clearance;
+      if (below >= yMin && below <= maxTop) candidates.add(below);
+      const above = o.y - clearance - visH;
+      if (above >= yMin && above <= maxTop) candidates.add(above);
+    }
+    const centeredLeft = reelsCenter + leftOffset;
+    const valid: { visTop: number; visLeft: number; dist: number }[] = [];
+    for (const visTop of candidates) {
+      const intervals = freeIntervals(
+        safe,
+        visTop,
+        visH,
+        visW,
+        clearance,
+        blocked,
+      );
+      if (!intervals.length) continue;
+      let bestLeft = 0;
+      let bestDist = Infinity;
+      for (const { start, end } of intervals) {
+        if (centeredLeft >= start - 1e-8 && centeredLeft + visW <= end + 1e-8) {
+          bestLeft = centeredLeft;
+          bestDist = 0;
+          break;
+        }
+        const clamped = Math.min(Math.max(centeredLeft, start), end - visW);
+        const dist = Math.abs(clamped - centeredLeft);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestLeft = clamped;
+        }
+      }
+      valid.push({ visTop, visLeft: bestLeft, dist: bestDist });
+    }
+    if (!valid.length) return undefined;
+    const minDist = Math.min(...valid.map((v) => v.dist));
+    const best = valid
+      .filter((v) => v.dist <= minDist + 1e-6)
+      .sort((a, b) => a.visTop - b.visTop);
+    const midTop = (best[0]!.visTop + best.at(-1)!.visTop) / 2;
+    const chosen = best.reduce((a, b) =>
+      Math.abs(b.visTop - midTop) < Math.abs(a.visTop - midTop) ? b : a,
+    );
+    return {
+      scale,
+      cx: chosen.visLeft - leftOffset,
+      cy: chosen.visTop - topOffset,
+    };
+  };
+
+  const bestIn = (yMin: number, yMax: number) => {
+    const full = tryFit(yMin, yMax, maxScale);
+    if (full) return full;
+    if (yMax - yMin <= 0) return undefined;
+    let lo = 0;
+    let hi = maxScale;
+    let best: { scale: number; cx: number; cy: number } | undefined;
+    for (let i = 0; i < 32; i++) {
+      const mid = (lo + hi) / 2;
+      const attempt = tryFit(yMin, yMax, mid);
+      if (attempt) {
+        best = attempt;
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    return best;
+  };
+
+  const logoAbove = logo
+    .filter((o) => o.y + o.height <= opening.y + 1e-6)
+    .reduce((max, o) => Math.max(max, o.y + o.height + clearance), safe.y);
+  const above = bestIn(logoAbove, opening.y - clearance);
+  const belowMax = controls.length
+    ? Math.min(...controls.map((c) => c.y)) - clearance
+    : safe.y + safe.height;
+  const below = bestIn(opening.y + opening.height + clearance, belowMax);
+
+  if (!above && !below) {
+    warn(`${name}/special-win: covers symbols because no place is free.`);
+    const cssHeight = vis.height * maxScale * fit;
+    return {
+      side: "over",
+      scale: maxScale,
+      cssHeight,
+      placement: {
+        position: {
+          x: reelsCenter - safe.x,
+          y: opening.y + opening.height / 2 - safe.y,
+        },
+        scaleX: maxScale,
+        scaleY: maxScale,
+        visible: false,
+        opacity: 1,
+        rotation: 0,
+      },
+    };
+  }
+
+  const side: "above" | "below" =
+    above && (!below || above.scale + 1e-6 >= below.scale) ? "above" : "below";
+  const winner = (side === "above" ? above : below)!;
+  const cssHeight = vis.height * winner.scale * fit;
+  if (cssHeight < 28 - 1e-6) {
+    warn(
+      `${name}/special-win: only ${cssHeight.toFixed(1)} CSS px tall (minimum 28 CSS px).`,
+    );
+  }
+  return {
+    side,
+    scale: winner.scale,
+    cssHeight,
+    placement: {
+      position: { x: winner.cx - safe.x, y: winner.cy - safe.y },
+      scaleX: winner.scale,
+      scaleY: winner.scale,
+      visible: false,
+      opacity: 1,
+      rotation: 0,
+    },
+  };
 }

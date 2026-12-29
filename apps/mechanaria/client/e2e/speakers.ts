@@ -7,6 +7,8 @@ declare global {
     speakers: AnalyserNode[];
     /** How long each sound is that has started, in milliseconds, in their order. */
     startedSounds: number[];
+    /** How many of them have played to their end, or were stopped. */
+    endedSounds: number;
   }
 }
 
@@ -15,6 +17,7 @@ export async function listenToSpeakers(page: Page) {
   await page.addInitScript(() => {
     window.speakers = [];
     window.startedSounds = [];
+    window.endedSounds = 0;
     const heard = new WeakMap<BaseAudioContext, AnalyserNode>();
     const connect = Reflect.get(AudioNode.prototype, "connect") as (
       ...to: unknown[]
@@ -45,6 +48,7 @@ export async function listenToSpeakers(page: Page) {
       function (this: AudioBufferSourceNode, ...given: unknown[]) {
         const { duration = 0 } = this.buffer ?? {};
         window.startedSounds.push(Math.round(duration * 1000));
+        this.addEventListener("ended", () => window.endedSounds++);
         Reflect.apply(start, this, given);
       },
     );
@@ -68,6 +72,10 @@ export const loudness = (page: Page) =>
 
 export const startedSounds = (page: Page) =>
   page.evaluate(() => window.startedSounds.length);
+
+/** How many sounds have started and not ended. One counts from its start, heard or not yet. */
+export const playingSounds = (page: Page) =>
+  page.evaluate(() => window.startedSounds.length - window.endedSounds);
 
 /** The sounds that have started, by their ids. The demo has no two of one length. */
 export async function soundsInOrder(page: Page) {

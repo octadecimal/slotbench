@@ -34,6 +34,15 @@ async function withEditor(page: Page, enabled: boolean, check: (readScene: () =>
   }
 }
 
+async function saveCommand(page: Page, action: () => Promise<unknown>) {
+  const pending = page.waitForResponse(
+    response => response.url().endsWith('/commands') && response.request().method() === 'POST',
+  );
+  await action();
+  expect((await pending).ok()).toBe(true);
+  await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
+}
+
 test('lighting is hidden in the default editor', async ({ page }) => {
   await page.setViewportSize({ width: 1500, height: 900 });
   await withEditor(page, false, async () => {
@@ -83,13 +92,7 @@ test('lamp, sun, ground and measured frame choice save through the editor', asyn
     await page.reload();
     const layers = page.locator('.workbench-layers');
     const add = page.getByLabel('Add light');
-    const command = () => page.waitForResponse(response => response.url().endsWith('/commands') && response.request().method() === 'POST');
-    const edit = async (action: () => Promise<unknown>) => {
-      const pending = command();
-      await action();
-      expect((await pending).ok()).toBe(true);
-      await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
-    };
+    const edit = (action: () => Promise<unknown>) => saveCommand(page, action);
     await edit(() => add.selectOption('lamp'));
     const marker = page.getByRole('button', { name: 'Move lamp', exact: true });
     await expect(marker).toBeVisible();
@@ -158,34 +161,39 @@ test('turning the sun and moving the lamp by touch on a phone each commit once',
     const page = await context.newPage();
     await withEditor(page, true, async readScene => {
       await page.getByRole('button', { name: 'Show Inspector' }).click();
-      await page.getByLabel('Add light').selectOption('sun');
+      await saveCommand(page, () => page.getByLabel('Add light').selectOption('sun'));
       const dial = page.getByRole('slider', { name: 'Direction' });
       await expect(dial).toHaveAttribute('aria-valuenow', '45');
-      await expect.poll(async () => (await readScene()).hierarchy.elements.find(isSun)?.sun.direction).toBe(45);
+      expect((await readScene()).hierarchy.elements.find(isSun)?.sun.direction).toBe(45);
       await dial.scrollIntoViewIfNeeded();
       const box = (await dial.boundingBox())!;
       const x = box.x + box.width / 2, y = box.y + box.height / 2;
       const touch = await context.newCDPSession(page);
       let writes = 0;
-      page.on('request', request => { if (request.url().endsWith('/commands')) writes++; });
+      page.on('request', request => {
+        if (request.url().endsWith('/commands') && request.method() === 'POST') writes++;
+      });
       await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x + 12, y }] });
       for (const [dx, dy] of [[0, 12], [-12, 0], [0, -12], [12, 0], [0, 12]] as const) {
         await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx, y: y + dy }] });
       }
       expect(writes).toBe(0);
-      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-      await expect.poll(async () => (await readScene()).hierarchy.elements.find(isSun)?.sun.direction).toBe(90);
+      expect((await readScene()).hierarchy.elements.find(isSun)?.sun.direction).toBe(45);
+      await saveCommand(page, () => touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }));
+      expect((await readScene()).hierarchy.elements.find(isSun)?.sun.direction).toBe(90);
       expect(writes).toBe(1);
-      await page.getByLabel('Add light').selectOption('lamp');
-      await expect.poll(async () => (await readScene()).hierarchy.elements.some(isLamp)).toBe(true);
+      await saveCommand(page, () => page.getByLabel('Add light').selectOption('lamp'));
+      expect((await readScene()).hierarchy.elements.some(isLamp)).toBe(true);
       await page.getByRole('button', { name: 'Hide Inspector' }).click();
       const marker = page.getByRole('button', { name: 'Move lamp', exact: true });
+      await expect(marker).toBeVisible();
       const lampBox = (await marker.boundingBox())!;
       const before = await readScene();
       const lamp = before.hierarchy.elements.find(isLamp)!;
       const position = before.layouts.landscape.placements[lamp.id]!.position;
       const start = { x: lampBox.x + lampBox.width / 2, y: lampBox.y + lampBox.height / 2 };
       const initialWrites = writes;
+      expect(initialWrites).toBe(2);
       await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
       for (const delta of [12, 20, 32]) {
         await touch.send('Input.dispatchTouchEvent', {
@@ -193,8 +201,9 @@ test('turning the sun and moving the lamp by touch on a phone each commit once',
         });
       }
       expect(writes).toBe(initialWrites);
-      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-      await expect.poll(async () => (await readScene()).layouts.landscape.placements[lamp.id]!.position).not.toEqual(position);
+      expect((await readScene()).layouts.landscape.placements[lamp.id]!.position).toEqual(position);
+      await saveCommand(page, () => touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }));
+      expect((await readScene()).layouts.landscape.placements[lamp.id]!.position).not.toEqual(position);
       expect(writes).toBe(initialWrites + 1);
     });
   } finally {

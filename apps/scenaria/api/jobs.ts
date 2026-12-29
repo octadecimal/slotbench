@@ -46,6 +46,7 @@ export function jobController(
   db: ReturnType<typeof openDatabase>, artworkRoot: string | undefined,
   requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, local?: LocalDesign, trial?: Trial,
   defaultMaterialRouting = false, wholeGame = false, guidedConcepts = false, localConceptDefault?: Workflow,
+  localTighterEdge = false,
 ) {
   const store = artworkRoot && artworkStore(db, artworkRoot);
   const streams = new Set<() => void>();
@@ -101,8 +102,11 @@ export function jobController(
         }
         if (action.kind === 'retry' || action.kind === 'resume') {
           const current = getJob(tx, project, id);
-          if (current && JobPayload.safeParse(current.payload).data?.kind === 'step') {
+          const payload = current ? JobPayload.safeParse(current.payload).data : undefined;
+          if (payload?.kind === 'step') {
             if (!wholeGame) throw new WholeGameDisabled('wholeGame is disabled');
+          } else if (payload?.kind === 'repairSplit' && payload.tighter) {
+            if (!localTighterEdge) throw new ForbiddenException('Trying a tighter edge is only available in the local app.');
           } else {
             const group = current?.comparisonId;
             if (group) authorizeComparison(tx, project, group, trial);

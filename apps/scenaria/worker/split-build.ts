@@ -3,7 +3,7 @@ import { isDeepStrictEqual as equal } from 'node:util';
 import { Artwork, artworkStore } from '../../../libs/scenaria/artwork/index.ts';
 import { reservedSplit } from '../../../libs/scenaria/concepts/index.ts';
 import { removalWords } from '../../../libs/scenaria/concept-layers/assembly.ts';
-import type { Picture } from '../../../libs/scenaria/concept-layers/index.ts';
+import { scale, type Picture } from '../../../libs/scenaria/concept-layers/index.ts';
 import {
   FrozenApproval, OperationInput, SplitAgain, type ApprovedBreakdown, type OperationResult,
 } from '../../../libs/scenaria/contracts/index.ts';
@@ -13,9 +13,10 @@ import { ProviderError } from '../../../libs/scenaria/provider/index.ts';
 import { InvalidLayerArtwork } from '../../../libs/scenaria/provider/layers.ts';
 import type { Decision, Job } from '../../../libs/scenaria/queue/index.ts';
 import { editScene, initialize, openScene } from '../../../libs/scenaria/revisions/index.ts';
+import { assessReelEdge, edgeWarningText } from '../../../libs/scenaria/reel-art/index.ts';
 import { checkGridFit, provisionalSymbols } from '../../../libs/scenaria/scene/index.ts';
 import {
-  isSplitPlan, pictureFiles, readState, saveSplit, saveState, splitMethodText, SplitProgress, splitStageText, stagePictures, type SavedSplit,
+  isSplitPlan, pictureFiles, readSplit, readState, saveSplit, saveState, splitMethodText, SplitProgress, splitStageText, stagePictures, type SavedSplit,
 } from '../../../libs/scenaria/splits/index.ts';
 import { assembleSplitScene, layerElement } from '../../../libs/scenaria/splits/scene.ts';
 import { applyStage, assembleLayers, planStages, stagesLeft, startState, withoutReels } from '../../../libs/scenaria/splits/stages.ts';
@@ -134,7 +135,7 @@ async function saveLayers(store: Store, job: Job, plan: ApprovedBreakdown, progr
   const { concept, state, files } = await before(store, job.projectId, plan, progress);
   const { input, layers } = assembleLayers(state, concept.pixels, plan.source);
   const split: SavedSplit = saveSplit(progress.method, plan.conceptId, input, layers, files);
-  return { split, mask: input.reelMask.pixels, ...await layerRecords(store, job.projectId, split, layers, files, name => layerElement(plan, name)) };
+  return { split, bare: state.bare, mask: input.reelMask.pixels, ...await layerRecords(store, job.projectId, split, layers, files, name => layerElement(plan, name)) };
 }
 
 const unchanged = 'The scene hasn’t changed.';
@@ -152,14 +153,18 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
     if (!db.read(tx => authorized(tx, job, guard))) return { kind: 'blocked' };
     const saved = await savedPictures(() => saveLayers(store, job, plan, progress));
     if (!saved) return damaged;
-    const { split, mask, variants, publish } = saved;
-    if (Task.parse(job.payload).kind === 'splitAgain') return advance(progress, 1, (tx, { projectId, id }) => {
-      for (const insert of publish) insert(tx);
-      publishResult(tx, projectId, id, { kind: 'split', split });
-      if (!split.layers.frame) reportIssue(tx, projectId, id, unseparated(plan));
-      appendChat(tx, projectId, id, { kind: 'summary',
-        text: `The split with ${splitMethodText[split.method].name} is ready. ${unchanged} Compare the splits to use this one.` });
-    });
+    const { split, bare, mask, variants, publish } = saved;
+    if (Task.parse(job.payload).kind === 'splitAgain') {
+      const edgeWarning = edgeWarningText(assessReelEdge(bare, mask, plan.source, plan.grid.columns), true);
+      return advance(progress, 1, (tx, { projectId, id }) => {
+        for (const insert of publish) insert(tx);
+        publishResult(tx, projectId, id, { kind: 'split', split });
+        if (!split.layers.frame) reportIssue(tx, projectId, id, unseparated(plan));
+        appendChat(tx, projectId, id, { kind: 'summary',
+          text: `The split with ${splitMethodText[split.method].name} is ready. ${unchanged} Compare the splits to use this one.` });
+        if (edgeWarning) appendChat(tx, projectId, id, { kind: 'summary', text: edgeWarning });
+      });
+    }
     const fit = checkGridFit(plan.grid, plan.source, mask);
     const fittedOpening = fit.kind === 'misfit' && fit.opening ? fit.opening : undefined;
     const reelsId = plan.elements.find(e => e.kind === 'reels')?.id;
@@ -181,14 +186,19 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
     });
   }
 
-  function finish(job: Job, plan: ApprovedBreakdown, progress: SplitProgress): Decision {
+  async function finish(job: Job, plan: ApprovedBreakdown, progress: SplitProgress): Promise<Decision> {
     const result = db.read(tx => authorized(tx, job, guard) && readJob(tx, job.projectId, job.id).result);
     if (!result || result.kind !== 'build' || !result.split) return { kind: 'blocked' };
+    const saved = await savedPictures(() => readSplit(store, job.projectId, result.split!));
+    if (!saved) return damaged;
+    const { state: { bare } } = await before(store, job.projectId, plan, progress);
+    const edgeWarning = edgeWarningText(assessReelEdge(bare, scale(saved.input.reelMask, plan.source, 1), plan.source, plan.grid.columns), false);
     const whole = result.split.layers.frame !== undefined;
     return advance(progress, 1, (tx, { projectId, id }) => {
       if (!whole) reportIssue(tx, projectId, id, unseparated(plan));
       appendChat(tx, projectId, id, { kind: 'summary',
         text: 'Scene ready for editing. Spin the reels and compare the layers with the approved concept.' });
+      if (edgeWarning) appendChat(tx, projectId, id, { kind: 'summary', text: edgeWarning });
     });
   }
 
@@ -208,7 +218,7 @@ export function splitHandler(db: Database, root: string, guard: Guard, allowed: 
         resolve(stages.length || !first ? { kind: 'blocked' } : advance(started, 0.01, (tx, { projectId, id }) =>
           publishResult(tx, projectId, id, { kind: 'splitStage', stage: first.stage, pictures: {} })));
       }) };
-      if (job.progress >= 0.9) return { local: () => new Promise(resolve => { resolve(finish(job, approval, progress)); }) };
+      if (job.progress >= 0.9) return { local: () => finish(job, approval, progress) };
       return request(job, approval, progress)?.input ?? { local: () => assemble(job, approval, progress) };
     },
     async prepare(job, result) {

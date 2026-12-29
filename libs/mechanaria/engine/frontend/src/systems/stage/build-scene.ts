@@ -14,8 +14,8 @@ import {
   type SceneElement,
   type SceneSymbolImage,
 } from "../../scene/index.ts";
-import { identity, relative } from "../../scene/matrix.ts";
-import { DrawnElement, DrawnPart, type SymbolLook } from "./drawn-part.ts";
+import { boxThrough, identity, relative } from "../../scene/matrix.ts";
+import { DrawnElement, DrawnReel, type SymbolLook } from "./drawn-part.ts";
 
 const pixiMatrix = ({ a, b, c, d, tx, ty }: Matrix) =>
   new PixiMatrix(a, b, c, d, tx, ty);
@@ -112,6 +112,30 @@ export function buildScene(
     portrait: [] as (() => void)[],
   };
 
+  const cellHeight = scene.grid.opening.height / scene.grid.rows;
+  let above = 1;
+  let below = 0;
+  for (const layout of [
+    scene,
+    ...[...(scene.looks?.values() ?? [])].map(({ landscape }) => landscape),
+  ]) {
+    for (const { symbol, shadow } of layout.symbols.values()) {
+      for (const image of shadow ? [symbol, shadow] : [symbol]) {
+        const box = boxThrough(image.transform, {
+          x: 0,
+          y: 0,
+          width: image.width,
+          height: image.height,
+        });
+        above = Math.max(
+          above,
+          Math.ceil((box.y + box.height) / cellHeight + 0.5),
+        );
+        below = Math.max(below, Math.ceil(-box.y / cellHeight - 0.5));
+      }
+    }
+  }
+
   function build(
     element: SceneElement,
     uprightElement: SceneElement | undefined,
@@ -119,6 +143,10 @@ export function buildScene(
   ): Container {
     const { id, kind, children } = element;
     const first = landscape.place(id);
+    const reelGrid =
+      kind === "reels" && first.grid.symbols.size > 0
+        ? { ...first.grid, stripPadding: { above, below } }
+        : first.grid;
     const container = new Container();
     for (const child of children
       .map((child, i) => build(child, uprightElement?.children[i], id))
@@ -141,7 +169,7 @@ export function buildScene(
             const cells = new Container();
             shadowLayer.addChild(shadows);
             reelLayer.addChild(cells);
-            return new DrawnPart(cells, rest, changed, symbolLooks, shadows);
+            return new DrawnReel(cells, rest, changed, symbolLooks, shadows);
           })
         : [];
     const mask =
@@ -170,7 +198,7 @@ export function buildScene(
       container,
       first.own,
       changed,
-      first.grid,
+      reelGrid,
       reels,
       kind !== "overlay",
       symbolLooks,
@@ -200,7 +228,7 @@ export function buildScene(
         container.rotation = rotation;
         if (mask instanceof Sprite && matrix) mask.setFromMatrix(matrix);
         // The reels and their mask keep their own landscape coordinates.
-        part.grid = kind === "reels" ? first.grid : grid;
+        part.grid = kind === "reels" ? reelGrid : grid;
         part.setRest(kind === "reels" ? first.own : own, rest);
       };
     };

@@ -68,6 +68,11 @@
               ]
             }
           ]
+        },
+        {
+          "block": "call",
+          "target": "highlight",
+          "trigger": "hold"
         }
       ]
     },
@@ -109,6 +114,20 @@
         "round": "spin-started"
       },
       "phase": "before",
+      "do": [
+        {
+          "block": "call",
+          "target": "highlight",
+          "trigger": "clear"
+        }
+      ]
+    },
+    "clearAfter": {
+      "title": "Clear the marks when the round ends",
+      "on": {
+        "round": "round-completed"
+      },
+      "phase": "after",
       "do": [
         {
           "block": "call",

@@ -110,7 +110,7 @@ A scene has one small optional field, `animation`. It names the motion document,
 - **The motion document is stored beside the scene, and the scene names it by its checksum.** A reader that finds no document, or one with another checksum, says so and plays nothing. So the two can never disagree. The checksum is over the compact JSON, so formatting and line endings do not matter. A game's folder holds it as `scene/motion-<first 8 characters>.json`. Scenaria holds it compressed in its database, from [animatica-studio Slice 18](animatica-studio.md#slice-18-let-scenaria-save-animations).
 - **Why it is not inside the scene.** Scenaria stores the whole scene again for every edit, and its editor checks the whole scene for every frame of a drag. A 200 KB document inside it would add about 100 MB of history in 500 edits.
 - **`fitted` shows when artwork changed.** Its picture then differs from the one that the scene shows. Scenaria can show Decision 19's state from these ids alone.
-- **One subject can have several rigs, one for each picture.** A character may have another picture in the upright layout or in the bonus look. The player picks the rig that was made for the picture on screen. When there is none, the scene's own picture is shown and rests.
+- **One subject can have several rigs, one for each picture.** A character may have another picture in the portrait layout or in the bonus look. The player picks the rig that was made for the picture on screen. When there is none, the scene's own picture is shown and rests.
 - **The document is checked by `readMotion` in `libs/shared/motion`,** never by the scene schema. So Scenaria never refuses to open or edit a scene because of its animation. That includes a picture in `pictures` that is missing: it is checked when animations are saved, and reported when a scene is opened.
 - **Two places name the picture that an animation was made for:** `fitted`, which Scenaria can read, and the rig's own record. One save writes both. The rig's record is the one that counts, and `problems` reports a difference.
 - A missing element, an unknown symbol or a changed picture is never a schema error. `problems(scene, motion)` lists them, and the player leaves out what it cannot play.
@@ -164,7 +164,7 @@ At rest, a rig still equals the scene's own drawing. For a rig with a stance, th
 
 These fields are optional. No game has a motion document yet, so the format's version stays 1.
 
-What this way does not do yet: legs and hands that move alone, a tail as its own part, a prop in a hand, and birds. Asking in words for arms halfway down gave level arms again. The light of the picture made for cutting stays on a part when it turns. In a painted scene the parts also need the color of the scene's own character, or they look pasted in. [Slice 11](#slice-11-prove-parts-and-joints) measures how often it works. [Slice 11b](#slice-11b-joints-that-bend-and-a-stance) and [Slice 11c](#slice-11c-show-another-picture-of-a-part) add the three things.
+What this way does not do yet: showing the other side of a limb when it twists ([Later](#later)), legs and hands that move alone, a tail as its own part, a prop in a hand, and birds. Asking in words for arms halfway down gave level arms again. The light of the picture made for cutting stays on a part when it turns. In a painted scene the parts also need the color of the scene's own character, or they look pasted in. [Slice 11](#slice-11-prove-parts-and-joints) measures how often it works. [Slice 11b](#slice-11b-joints-that-bend-and-a-stance) and [Slice 11c](#slice-11c-show-another-picture-of-a-part) add the three things.
 
 ### Playing any moment
 
@@ -226,6 +226,7 @@ Each has a slice that measures it. None is assumed.
 | Making a motion from words. Known moves work well enough to build on. Writing keyframes directly failed in this trial | [Slice 10](#slice-10-prove-motion-from-words). [Words to motion](#words-to-motion) says what would make us look again |
 | Saying in words what a redraw changed, which the mockup shows as a list. No model was good enough in [Slice 10](#slice-10-prove-motion-from-words) | The list is left out, and the two pictures stand alone |
 | Finding parts without help. A second trial did it for two upright characters and failed on a bird | [Slice 11](#slice-11-prove-parts-and-joints). The editor always asks for a check, whatever it finds |
+| Showing the other side of a limb when it twists, such as the palm of a raised hand | [Later](#later), after Slice 13. A trial with one character comes first |
 | The same named joints on two versions of one character | [Slice 11](#slice-11-prove-parts-and-joints), before the editor refits by itself |
 | Speed on real phones. The trial measured only software drawing on a PC | [Slice 14](#slice-14-measure-on-real-phones) |
 | Blending between clips, which Spine's runtime gave for free | [Slice 1](#slice-1-rigs-and-movements), drawn in Slice 4 |
@@ -402,7 +403,7 @@ It also brings the motion library up to [the shared scene format](shared-scene-f
 - Places in both layouts. A place on the reels still names a reel and a row, never a symbol.
 - A moment also gives the movement of the whole piece, for a shadow with its own picture.
 
-**Verify** Tests cover each problem alone, all of them together, and a scene without any. They cover a character with one picture in both layouts, with two, and with a second picture that has no rig, two rigs for one picture, a clip for a bone that only one rig has, a place on a cell in the upright layout, and a symbol with a dot in its id. An element and a symbol with the same id are never mixed up.
+**Verify** Tests cover each problem alone, all of them together, and a scene without any. They cover a character with one picture in both layouts, with two, and with a second picture that has no rig, two rigs for one picture, a clip for a bone that only one rig has, a place on a cell in the portrait layout, and a symbol with a dot in its id. An element and a symbol with the same id are never mixed up.
 
 ### Slice 8: One connection to the image host
 
@@ -661,6 +662,11 @@ The slice covers:
 
 None of these is authorized.
 
+- **An arm that twists.** The owner about a character in parts, on Dec 28, 2026: *"The problem is, when raising arms, it's natural to have palms facing the camera, where as at rest palms face away from the camera; the arms twist. Right now, it's always palms facing away from the camera"*. Turning a flat limb never shows its other side. This holds for every character in parts, and comes after [Slice 13](#slice-13-animated-symbols-on-the-reels).
+  - The motion format has or gets what it needs. A bone can already get narrower for a moment, and [Slice 11c](#slice-11c-show-another-picture-of-a-part) changes a part's picture at a set time.
+  - Narrowing is even across the limb at any angle when the limb lies straight in the picture made for cutting and the bone that gets narrower has no turn of its own in the stance. A forearm with a joint at the elbow is such a bone. An arm with only a shoulder joint is not, because the stance turns it.
+  - Open are the joint at the elbow, and the second drawing with the palm forward and the arm in the same place. Nobody has made either for a cut character yet.
+  - A trial with one character comes first. The design follows its result.
 - **Making a character's parts as a picture job,** and ready moves for a character, such as breathe, blink, look around, gather and cheer. Slice 11 decides first which steps are good enough. Storing such a character also needs Scenaria to replace the picture of a prop whose shadow or glow has its own picture, which it refuses today. Planned after Slice 11, together with what [animatica-studio Slices 15 and 16](animatica-studio.md#slice-15-propose-a-cut) then need to change.
 
 - **Spine export.** Our rigs map onto Spine's format, and its runtime played them in the trial. Opening them in Spine's editor, its binary form, and what its license asks of an exporter are untested.

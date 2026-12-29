@@ -14,7 +14,7 @@ import { repairSplit } from '../../../libs/scenaria/splits/repair-request.ts';
 import { renderBuild } from '../worker/build.ts';
 import { builtScene, splitSetup, splitSize as size, type SplitSetup } from './split-setup.ts';
 
-export type Marks = SubmitRepair['marks'];
+export type Marks = NonNullable<SubmitRepair['marks']>;
 export const stroke = (mode: Marks[number]['mode'], radius: number, ...points: [number, number][]): Marks[number] =>
   ({ mode, radius, points: points.map(([x, y]) => ({ x, y })) });
 

@@ -1,4 +1,5 @@
 import {
+  Application,
   CanvasSource,
   Container,
   Matrix,
@@ -7,8 +8,10 @@ import {
   Sprite,
   Texture,
 } from "pixi.js";
+import { z } from "zod";
 import { momentAt } from "@slotbench/motion";
 import { createRigDrawing } from "@slotbench/motion/pixi";
+import { buildRig, renderRigRest } from "../src/build.js";
 import { openPanel, openRig, picture, picturesFor } from "../demo/drawing.js";
 import {
   fixture,
@@ -33,6 +36,7 @@ import {
   updateAndForget,
   translucentGlow,
   winFrames,
+  stanceShadowAndGlow,
 } from "./player-probe.js";
 
 function canvas(width: number, height: number) {
@@ -296,6 +300,581 @@ export async function releaseResources(resolution: number) {
   return result;
 }
 
+const ProbeFixtureSpec = z.object({
+  size: z.object({ width: z.number(), height: z.number() }),
+  parts: z.array(
+    z.object({
+      id: z.string(),
+      file: z.string(),
+      bones: z.array(z.string()),
+      region: z.object({
+        x: z.number(),
+        y: z.number(),
+        width: z.number(),
+        height: z.number(),
+      }),
+    }),
+  ),
+  bones: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      parentId: z.string().optional(),
+      joint: z.object({ x: z.number(), y: z.number() }),
+      tip: z.object({ x: z.number(), y: z.number() }),
+    }),
+  ),
+});
+
+type EdgeSegment = { a: [number, number]; b: [number, number] };
+
+function excludedEdgeSegments(
+  rig: ReturnType<typeof buildRig>["rig"],
+  partPoints: readonly (readonly [number, number][])[],
+): EdgeSegment[] {
+  const edgeSegments: EdgeSegment[] = [];
+  rig.parts.forEach((part, pi) => {
+    const pts = partPoints[pi]!;
+    const ix = part.mesh.indices;
+    const counts = new Map<
+      string,
+      { a: number; b: number; count: number; hasPos: boolean; hasNeg: boolean }
+    >();
+    for (let k = 0; k < ix.length; k += 3) {
+      const i0 = ix[k]!;
+      const i1 = ix[k + 1]!;
+      const i2 = ix[k + 2]!;
+      const p0 = pts[i0]!;
+      const p1 = pts[i1]!;
+      const p2 = pts[i2]!;
+      const area =
+        (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0]);
+      if (Math.abs(area) < 1e-9) continue;
+      for (const [u, v] of [
+        [i0, i1],
+        [i1, i2],
+        [i2, i0],
+      ] as const) {
+        const key = `${Math.min(u, v)}-${Math.max(u, v)}`;
+        const entry = counts.get(key) ?? {
+          a: u,
+          b: v,
+          count: 0,
+          hasPos: false,
+          hasNeg: false,
+        };
+        entry.count++;
+        if (area > 0) entry.hasPos = true;
+        else entry.hasNeg = true;
+        counts.set(key, entry);
+      }
+    }
+    for (const { a, b, count, hasPos, hasNeg } of counts.values()) {
+      if (count === 1 || (hasPos && hasNeg)) {
+        edgeSegments.push({ a: pts[a]!, b: pts[b]! });
+      }
+    }
+  });
+  return edgeSegments;
+}
+
+function isExcludedByMask(
+  edgeSegments: readonly EdgeSegment[],
+  x: number,
+  y: number,
+): boolean {
+  const px = x + 0.5;
+  const py = y + 0.5;
+  for (const { a, b } of edgeSegments) {
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const lenSq = dx * dx + dy * dy;
+    const t =
+      lenSq > 0
+        ? Math.max(
+            0,
+            Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / lenSq),
+          )
+        : 0;
+    if (Math.hypot(px - a[0] - t * dx, py - a[1] - t * dy) <= 1 / 16) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export async function compareStanceRest(
+  rig: ReturnType<typeof buildRig>["rig"],
+  atlasPic: NonNullable<ReturnType<typeof buildRig>["packed"]>["picture"],
+) {
+  const elemSize = rig.variant.crop.output;
+  const restPixels = renderRigRest(rig, new Map([["atlas", atlasPic]]));
+
+  const app = new Application();
+  await app.init({
+    width: elemSize.width,
+    height: elemSize.height,
+    preference: "webgl",
+    resolution: 1,
+    autoStart: false,
+    antialias: false,
+    preserveDrawingBuffer: true,
+    backgroundAlpha: 0,
+  });
+  const atlasCanvas = canvas(atlasPic.width, atlasPic.height);
+  atlasCanvas
+    .getContext("2d")!
+    .putImageData(
+      new ImageData(
+        new Uint8ClampedArray(atlasPic.data),
+        atlasPic.width,
+        atlasPic.height,
+      ),
+      0,
+      0,
+    );
+  const tex = new Texture({
+    source: new CanvasSource({
+      resource: atlasCanvas,
+      resolution: 1,
+      autoGenerateMipmaps: true,
+    }),
+  });
+  const drawing = createRigDrawing(app.stage, new Map([["atlas", tex]]), rig, [
+    {
+      kind: "artwork",
+      transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+      opacity: 1,
+      tint: "#ffffff",
+    },
+  ]);
+  const idle = {
+    kind: "movement" as const,
+    id: "idle",
+    name: "idle",
+    target: rig.target,
+    length: 1000,
+    strength: 0,
+    hold: 0,
+    easing: "even" as const,
+    bones: [],
+  };
+  drawing.draw(momentAt({ schemaVersion: 1, rigs: [rig], clips: [] }, idle, 0));
+  app.render();
+  const readCanvas = canvas(elemSize.width, elemSize.height);
+  const readCtx = readCanvas.getContext("2d")!;
+  readCtx.drawImage(app.canvas, 0, 0);
+  const pixiData = readCtx.getImageData(
+    0,
+    0,
+    elemSize.width,
+    elemSize.height,
+  ).data;
+
+  const moment = momentAt(
+    { schemaVersion: 1, rigs: [rig], clips: [] },
+    idle,
+    0,
+  )!;
+  const edgeSegments = excludedEdgeSegments(
+    rig,
+    moment.parts.map((p) => p.points),
+  );
+
+  const { width, height, data: restData } = restPixels;
+  let maxInterior = 0;
+  let sumAll = 0;
+  let visiblePixels = 0;
+  let excludedPixels = 0;
+  let maxAt:
+    { x: number; y: number; pixi: number[]; rest: number[] } | undefined;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      const isVisible = restData[i + 3]! > 0 || pixiData[i + 3]! > 0;
+      if (isVisible) visiblePixels++;
+      const nearEdge = isVisible && isExcludedByMask(edgeSegments, x, y);
+      if (nearEdge) excludedPixels++;
+      const pA = pixiData[i + 3]! / 255;
+      const rA = restData[i + 3]! / 255;
+      for (let c = 0; c < 4; c++) {
+        const pVal = c < 3 ? pixiData[i + c]! * pA : pixiData[i + 3]!;
+        const rVal = c < 3 ? restData[i + c]! * rA : restData[i + 3]!;
+        const diff = Math.abs(pVal - rVal);
+        sumAll += diff;
+        if (!nearEdge && diff > maxInterior) {
+          maxInterior = diff;
+          maxAt = {
+            x,
+            y,
+            pixi: Array.from(pixiData.subarray(i, i + 4)),
+            rest: Array.from(restData.subarray(i, i + 4)),
+          };
+        }
+      }
+    }
+  }
+  const meanAll = sumAll / (width * height * 4);
+  drawing.destroy();
+  tex.destroy(true);
+  app.destroy();
+  return {
+    maxInterior,
+    meanAll,
+    visiblePixels,
+    excludedPixels,
+    maxAt,
+    pixiData: Array.from(pixiData),
+    restData: Array.from(restData),
+    edgeSegments,
+  };
+}
+
+export async function restDrawingAgreement() {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const loadPic = async (base: string, file: string) => {
+    const img = new Image();
+    img.src = base + file;
+    await img.decode();
+    const c = canvas(img.width, img.height);
+    const ctx = c.getContext("2d")!;
+    ctx.drawImage(img, 0, 0);
+    return {
+      width: img.width,
+      height: img.height,
+      data: ctx.getImageData(0, 0, img.width, img.height).data,
+    };
+  };
+  const runChar = async (
+    name: "frog-soft2" | "raccoon-soft2",
+    scale: number,
+    elemSize: { width: number; height: number },
+    offset: { x: number; y: number },
+  ) => {
+    const base = `/src/fixtures/${name}/`;
+    const spec = ProbeFixtureSpec.parse(
+      await (await fetch(base + "rig.json")).json(),
+    );
+    const original = await loadPic(base, "original.png");
+    const parts = await Promise.all(
+      spec.parts.map(async (p) => ({
+        id: p.id,
+        region: p.region,
+        picture: await loadPic(base, p.file),
+        boneIds: p.bones,
+        ...(spec.bones.find((b) => b.id === p.bones[0])?.parentId && {
+          softJoint: true,
+        }),
+      })),
+    );
+    const { rig, packed } = buildRig({
+      target: { kind: "element", id: name },
+      variant: {
+        id: `${name}-v`,
+        assetId: `${name}-a`,
+        sourceId: `${name}-s`,
+        crop: {
+          source: elemSize,
+          region: { x: 0, y: 0, ...elemSize },
+          output: elemSize,
+        },
+        pivot: { x: elemSize.width / 2, y: elemSize.height - 10 },
+      },
+      picture: original,
+      bones: spec.bones,
+      stance: {
+        size: spec.size,
+        offset,
+        scale,
+        turns: { "left-arm": rad(-65), "right-arm": rad(65) },
+      },
+      cuts: { pictureId: "atlas", parts },
+    });
+    const res = await compareStanceRest(rig, packed!.picture);
+    return {
+      maxInterior: res.maxInterior,
+      meanAll: res.meanAll,
+      visiblePixels: res.visiblePixels,
+      excludedPixels: res.excludedPixels,
+      maxAt: res.maxAt,
+      comparedAt: (x: number, y: number) => {
+        const i = (y * elemSize.width + x) * 4;
+        const visible = res.restData[i + 3]! > 0 || res.pixiData[i + 3]! > 0;
+        return visible && !isExcludedByMask(res.edgeSegments, x, y);
+      },
+    };
+  };
+
+  const frog60Res = await runChar(
+    "frog-soft2",
+    0.6,
+    { width: 140, height: 160 },
+    { x: -7, y: 4 },
+  );
+  const raccoon60Res = await runChar(
+    "raccoon-soft2",
+    0.6,
+    { width: 140, height: 160 },
+    { x: -7, y: 4 },
+  );
+  const frogLargeRes = await runChar(
+    "frog-soft2",
+    1.15,
+    { width: 280, height: 320 },
+    { x: -7, y: 12 },
+  );
+  const strip = ({
+    maxInterior,
+    meanAll,
+    visiblePixels,
+    excludedPixels,
+    maxAt,
+  }: typeof frog60Res) => ({
+    maxInterior,
+    meanAll,
+    visiblePixels,
+    excludedPixels,
+    maxAt,
+  });
+  return {
+    frog60: strip(frog60Res),
+    raccoon60: strip(raccoon60Res),
+    frogLarge: strip(frogLargeRes),
+    raccoon60Pixel65_63Compared: raccoon60Res.comparedAt(65, 63),
+  };
+}
+
+export function comparisonMaskCheck() {
+  const size = { width: 12, height: 12 };
+  const makeRig = (indices: number[]): ReturnType<typeof buildRig>["rig"] => ({
+    target: { kind: "element", id: "mask-test" },
+    variant: {
+      id: "m-v",
+      assetId: "m-a",
+      sourceId: "m-s",
+      crop: { source: size, region: { x: 0, y: 0, ...size }, output: size },
+      pivot: { x: 6, y: 6 },
+    },
+    bones: [
+      { id: "body", name: "Body", joint: { x: 2, y: 6 } },
+      { id: "arm", name: "Arm", parentId: "body", joint: { x: 6, y: 6 } },
+    ],
+    stance: { size, offset: { x: 0, y: 0 }, scale: 1, turns: { arm: 0.5 } },
+    parts: [
+      {
+        id: "arm",
+        pictureId: "atlas",
+        region: { x: 0, y: 0, ...size },
+        packed: { size, region: { x: 0, y: 0, ...size } },
+        softJoint: "arm",
+        mesh: {
+          vertices: [
+            [0, 0, [["body", 1]]],
+            [
+              5.5,
+              0,
+              [
+                ["body", 0.5],
+                ["arm", 0.5],
+              ],
+            ],
+            [
+              5.5,
+              10,
+              [
+                ["body", 0.5],
+                ["arm", 0.5],
+              ],
+            ],
+            [10, 5, [["arm", 1]]],
+          ],
+          indices,
+        },
+      },
+    ],
+  });
+  // Shared edge (5.5, 0)-(5.5, 10) passes through pixel (5, 5)'s center (5.5, 5.5).
+  const sameWindingRig = makeRig([0, 1, 2, 1, 3, 2]);
+  const samePts: [number, number][] = [
+    [0, 0],
+    [5.5, 0],
+    [5.5, 10],
+    [10, 5],
+  ];
+  const sameSegs = excludedEdgeSegments(sameWindingRig, [samePts]);
+  // Opposite winding: second triangle folds back to x = 1 (negative signed area).
+  const oppositePts: [number, number][] = [
+    [0, 0],
+    [5.5, 0],
+    [5.5, 10],
+    [1, 5],
+  ];
+  const oppositeSegs = excludedEdgeSegments(sameWindingRig, [oppositePts]);
+  return {
+    sameWindingSharedEdgeCompared: !isExcludedByMask(sameSegs, 5, 5),
+    oppositeWindingSharedEdgeExcluded: isExcludedByMask(oppositeSegs, 5, 5),
+  };
+}
+
+export async function packedNeighborLeakage() {
+  const solid = (r: number, g: number, b: number) => {
+    const data = new Uint8Array(128 * 128 * 4);
+    for (let i = 0; i < 128 * 128; i++) {
+      data.set([r, g, b, 255], i * 4);
+    }
+    return { width: 128, height: 128, data };
+  };
+  const cutSize = { width: 320, height: 128 };
+  const results = [];
+  for (const scale of [0.25, 0.2]) {
+    const elemSize = {
+      width: Math.round(320 * scale),
+      height: Math.round(128 * scale),
+    };
+    const { rig, packed } = buildRig({
+      target: { kind: "element", id: "blocks" },
+      variant: {
+        id: "blocks-v",
+        assetId: "blocks-a",
+        sourceId: "blocks-s",
+        crop: {
+          source: elemSize,
+          region: { x: 0, y: 0, ...elemSize },
+          output: elemSize,
+        },
+        pivot: { x: 0, y: 0 },
+      },
+      picture: {
+        width: cutSize.width,
+        height: cutSize.height,
+        data: new Uint8Array(cutSize.width * cutSize.height * 4).fill(255),
+      },
+      bones: [
+        {
+          id: "root",
+          name: "Root",
+          joint: { x: 0, y: 0 },
+          tip: { x: 100, y: 0 },
+        },
+      ],
+      stance: { size: cutSize, offset: { x: 0, y: 0 }, scale, turns: {} },
+      cuts: {
+        pictureId: "atlas",
+        parts: [
+          {
+            id: "red",
+            region: { x: 0, y: 0, width: 128, height: 128 },
+            picture: solid(255, 0, 0),
+            boneIds: ["root"],
+          },
+          {
+            id: "blue",
+            region: { x: 192, y: 0, width: 128, height: 128 },
+            picture: solid(0, 0, 255),
+            boneIds: ["root"],
+          },
+        ],
+      },
+    });
+    const res = await compareStanceRest(rig, packed!.picture);
+    const lastRow = elemSize.height - 1;
+    const redWidth = Math.floor(128 * scale);
+    let maxBluePixi = 0;
+    let maxBlueRest = 0;
+    for (let x = 0; x < redWidth; x++) {
+      const i = (lastRow * elemSize.width + x) * 4;
+      maxBluePixi = Math.max(maxBluePixi, res.pixiData[i + 2]!);
+      maxBlueRest = Math.max(maxBlueRest, res.restData[i + 2]!);
+    }
+    results.push({ scale, maxBluePixi, maxBlueRest });
+  }
+  return results;
+}
+
+export async function foldedTwoColorHandBuiltAtlas() {
+  // Hand-built 128x128 atlas containing a 51x51 two-color part whose blue half
+  // folds over its red half at stance rest (does not exercise buildRig packing).
+  const w = 51;
+  const h = 51;
+  const picData = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (x < 25) picData.set([220, 40, 40, 255], i);
+      else picData.set([40, 40, 220, 255], i);
+    }
+  }
+  const elemSize = { width: 40, height: 40 };
+  const rig: Parameters<typeof renderRigRest>[0] = {
+    target: { kind: "element", id: "fold" },
+    variant: {
+      id: "fold-v",
+      assetId: "fold-a",
+      sourceId: "fold-s",
+      crop: {
+        source: elemSize,
+        region: { x: 0, y: 0, ...elemSize },
+        output: elemSize,
+      },
+      pivot: { x: 20, y: 20 },
+    },
+    bones: [
+      { id: "root", name: "Root", joint: { x: 25, y: 25 } },
+      { id: "fold", name: "Fold", parentId: "root", joint: { x: 25, y: 25 } },
+    ],
+    stance: {
+      size: { width: w, height: h },
+      offset: { x: 0, y: 0 },
+      scale: 0.6,
+      turns: { fold: Math.PI },
+    },
+    parts: [
+      {
+        id: "folded",
+        pictureId: "atlas",
+        region: { x: 0, y: 0, width: w, height: h },
+        packed: {
+          size: { width: 128, height: 128 },
+          region: { x: 16, y: 16, width: w, height: h },
+        },
+        mesh: {
+          vertices: [
+            [2, 2, [["root", 1]]],
+            [24, 2, [["root", 1]]],
+            [24, 48, [["root", 1]]],
+            [2, 48, [["root", 1]]],
+            [26, 2, [["fold", 1]]],
+            [48, 2, [["fold", 1]]],
+            [48, 48, [["fold", 1]]],
+            [26, 48, [["fold", 1]]],
+          ],
+          // First quad (red, root) stays; second quad (blue, fold) rotates 180° onto it.
+          indices: [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7],
+        },
+      },
+    ],
+  };
+  const atlasData = new Uint8Array(128 * 128 * 4);
+  for (let y = 0; y < h; y++) {
+    atlasData.set(
+      picData.subarray(y * w * 4, (y + 1) * w * 4),
+      ((16 + y) * 128 + 16) * 4,
+    );
+  }
+  const res = await compareStanceRest(rig, {
+    width: 128,
+    height: 128,
+    data: atlasData,
+  });
+  return {
+    maxInterior: res.maxInterior,
+    meanAll: res.meanAll,
+    excludedPixels: res.excludedPixels,
+    visiblePixels: res.visiblePixels,
+    maxAt: res.maxAt,
+  };
+}
+
 const motionProbe = {
   sheet,
   restDifference,
@@ -317,6 +896,11 @@ const motionProbe = {
   rotatedZeroScaleGroups,
   updateSubjectBones,
   translucentGlow,
+  restDrawingAgreement,
+  comparisonMaskCheck,
+  packedNeighborLeakage,
+  foldedTwoColorHandBuiltAtlas,
+  stanceShadowAndGlow,
 };
 declare global {
   interface Window {

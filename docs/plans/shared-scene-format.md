@@ -14,9 +14,9 @@ Proposed on Dec 27, 2026, after a trial on three made-up games and a trial of on
 
 A scene in the shared format (`@slotbench/scene`, in `libs/shared/scene`) holds one landscape layout and one set of pictures. Its symbols are three shapes that code draws. A real game needs more, and three products wait for it.
 
-The first trial made pictures for three made-up games from one concept picture each. Each game needed an upright version with its background repainted tall, symbols painted large and drawn small, and a second mood of the same place for the bonus. One needed a dark soft edge over each cell. And today a shadow must have the size and place of its prop's picture, so it cannot fall far to one side or lie across the frame.
+The first trial made pictures for three made-up games from one concept picture each. Each game needed a portrait version with its background repainted tall, symbols painted large and drawn small, and a second mood of the same place for the bonus. One needed a dark soft edge over each cell. And today a shadow must have the size and place of its prop's picture, so it cannot fall far to one side or lie across the frame.
 
-A second trial put one of those games into Mechanaria's engine by hand, in landscape and upright. It played, and [the list of what it lacked](#what-the-engine-trial-lacked-and-who-owns-it) is below. It also confirmed what works today and needs no change: a mask with several separate windows, and separate props with their own shadows.
+A second trial put one of those games into Mechanaria's engine by hand, in landscape and portrait. It played, and [the list of what it lacked](#what-the-engine-trial-lacked-and-who-owns-it) is below. It also confirmed what works today and needs no change: a mask with several separate windows, and separate props with their own shadows.
 
 Animatica's [foundation plan](animatica-foundation.md) already planned two changes to the format, one for animations and one for symbols. Doing those first and the rest later would change the format, and set a new limit for rollbacks, again and again.
 
@@ -36,7 +36,7 @@ The owner made these. Slices cite them by number.
 10. A light in the scene casts the shadows of the pieces around it. After trying a small demo with a lantern that can be dragged: *"Well damn then. Let's make that a feature in Scenaria then!"* Before that: *"I just want to caution against us forgetting about the ultimate task at hand here."* (Dec 27, 2026). So it is small, and nothing waits for it.
 11. The light gives soft, moving shadows, and the pictures stay as they are painted. On a demo that also shaded every piece like a solid body: *"Looks cool, but ends up looking like some 3d demo and we lose that premium slot game feel. I'm really looking for just the dynamic, soft shadows, and a cool tech demo doesn't hurt. That said, it does have its place for some elements or scenes, for example the graveyard symbols look pretty cool. It'd be nice to adjust these"* (Dec 27, 2026). So such shading is a separate small slice, off at the start and set for each piece or symbol.
 12. A light is a choice for each scene: not everyone wants one and not every game needs one. It can also be the sun by day, because *"soft, subtle shadows that match the light source sell a picture"*. Shadows have an amount of their own, from 0 to 1 (Dec 28, 2026).
-13. Slices 5, 5a, 6, 7 and 8 are released. Asked whether Mechanaria may learn to play these games for real, with symbols as pictures with shadows that spin past properly, upright on a phone and turned in the middle of a round, and with another look in a bonus round: *"Absolutely!"* (Dec 28, 2026). The games stay local, and no live site changes.
+13. Slices 5, 5a, 6, 7 and 8 are released. Asked whether Mechanaria may learn to play these games for real, with symbols as pictures with shadows that spin past properly, in portrait on a phone and turned in the middle of a round, and with another look in a bonus round: *"Absolutely!"* (Dec 28, 2026). The games stay local, and no live site changes.
 
 ## Decided for the owner, can be changed
 
@@ -46,10 +46,10 @@ Under Decision 9 these were chosen without asking. Each can still be changed. Af
 - **A shadow in the format is a finished picture.** Its angle, blur and strength are Scenaria's own record. An unproven method (Decision 4) then cannot change the format. The one exception is a piece that takes its shadow from [the scene's light](#a-light-in-the-scene) (Decision 10), because such a shadow has to move.
 - **The bonus is a second look of the same scene,** not a second scene.
 - **A tint is one flat color.** Anything richer is another picture.
-- **In the upright layout, the right shape wins over the right mood.** When a bonus look has no upright picture of its own, the normal upright one shows, with a warning ([Which picture shows](#which-picture-shows)).
+- **In the portrait layout, the right shape wins over the right mood.** When a bonus look has no portrait picture of its own, the normal portrait one shows, with a warning ([Which picture shows](#which-picture-shows)).
 - **Symbol ids are the math's own,** including ids with a dot.
 - **Pictures are drawn smoothly in scenes with the new parts,** so that large symbols do not look jagged when they are drawn small.
-- **On a screen of another shape, the background fills the window** instead of leaving black bars, for a scene with an upright layout. A scene with one layout keeps today's look.
+- **On a screen of another shape, the background fills the window** instead of leaving black bars, for a scene with a portrait layout. A scene with one layout keeps today's look.
 - **A spinning reel shows all symbols in a fixed order** that never depends on the result.
 - **Pocket Lines' two symbol pictures are drawn as SVG,** like the rest of its placeholder art. No image model is needed.
 
@@ -103,13 +103,13 @@ type OwnShadow = { kind: "shadow" | "glow"; id; name; lock?; tint; assetId; vari
 
 ### Layouts
 
-- The upright layout has its own size, safe area and one placement for every element. The tree and the depth order are shared (Decision 1).
+- The portrait layout has its own size, safe area and one placement for every element. The tree and the depth order are shared (Decision 1).
 - **The grid and the reel mask stay in landscape pixels.** The reels element's own coordinates are landscape pixels, minus the landscape safe area's corner, in both layouts. So the placement of the reels moves and scales the opening, the mask and the symbols together. The overlay is an element of its own with its own placement in each layout. Only the group around both moves all of them together. The mask's file keeps the landscape size.
-- **Both layouts share one grid,** so its cells keep their proportions. The reels must therefore be scaled by the same amount in both directions in the upright layout. An uneven scale stretches cells and symbols. It gives a [warning](#which-picture-shows) and no error, because half-finished work must be storable. Cells of its own for the upright layout could come later as an optional field.
+- **Both layouts share one grid,** so its cells keep their proportions. The reels must therefore be scaled by the same amount in both directions in the portrait layout. An uneven scale stretches cells and symbols. It gives a [warning](#which-picture-shows) and no error, because half-finished work must be storable. Cells of its own for the portrait layout could come later as an optional field.
 - Today's edits change the landscape placements only.
 - **The safe area is what must always be seen. The rest is background for screens of another shape.** That is what it was [designed to mean](mockups/workspace/README.md): the part outside it is artwork for wider or taller screens. The format has it already, so filling the window needs no new field. In code today, though, it only moves the point from which places are measured. Scenaria sets it to the whole picture, and only the shared fixture, which Pocket Lines uses, has a margin around it.
-- **So Mechanaria gets a new way to fit a scene that has an upright layout.** The scene grows until it fills the window, or until its safe area touches an edge. Then each direction is placed by itself. Where the scene is larger than the window, the safe area is centered, and moved only as far as needed so that no gap opens. Where the scene is smaller, the whole scene is centered and nothing of it is cut. A scene with one layout is fitted as today, so existing games do not change. A trial of this rule on 200,000 random sizes never cut the safe area, and never drew a scene smaller than today.
-- A background without a margin still leaves bars. Painting it larger than the safe area is a job of Scenaria's whole-game plan. As an example, an upright scene of 1080 × 2400 with a safe area of 1080 × 1920 fills both a long phone and a 9:16 screen.
+- **So Mechanaria gets a new way to fit a scene that has a portrait layout.** The scene grows until it fills the window, or until its safe area touches an edge. Then each direction is placed by itself. Where the scene is larger than the window, the safe area is centered, and moved only as far as needed so that no gap opens. Where the scene is smaller, the whole scene is centered and nothing of it is cut. A scene with one layout is fitted as today, so existing games do not change. A trial of this rule on 200,000 random sizes never cut the safe area, and never drew a scene smaller than today.
+- A background without a margin still leaves bars. Painting it larger than the safe area is a job of Scenaria's whole-game plan. As an example, a portrait scene of 1080 × 2400 with a safe area of 1080 × 1920 fills both a long phone and a 9:16 screen.
 
 ### Pieces, shadows and glows
 
@@ -140,16 +140,16 @@ type OwnShadow = { kind: "shadow" | "glow"; id; name; lock?; tint; assetId; vari
 | Layout | The first one that names the element |
 | --- | --- |
 | Landscape | the look's `pictures`, then the element's own |
-| Upright | the look's `portraitPictures`, then the layout's `pictures`, then the look's `pictures`, then the element's own |
+| Portrait | the look's `portraitPictures`, then the layout's `pictures`, then the look's `pictures`, then the element's own |
 
 - The normal look is not listed. A scene without `looks` has only that one.
 - Keys can be any element with a `variantId`, including a shadow with its own picture. So a shadow can be painted for each layout and look.
-- **The upright order leaves one gap on purpose.** A bonus look may repaint the background in landscape only, while the normal upright background is a tall picture. The upright bonus then shows the normal background, which a tint can bring closer to the mood. It fills the screen. The other order would show a landscape picture in an upright place, with empty bands.
-- That gap is a warning and never an error, because an artist fills in a look one picture at a time and every step is stored. `sceneWarnings(scene)` lists each element that has a look picture and an upright picture but no upright picture for that look. It also names reels with an uneven scale in the upright layout. Mechanaria's game check shows the list, and Scenaria's whole-game plan can.
+- **The portrait order leaves one gap on purpose.** A bonus look may repaint the background in landscape only, while the normal portrait background is a tall picture. The portrait bonus then shows the normal background, which a tint can bring closer to the mood. It fills the screen. The other order would show a landscape picture in a portrait place, with empty bands.
+- That gap is a warning and never an error, because an artist fills in a look one picture at a time and every step is stored. `sceneWarnings(scene)` lists each element that has a look picture and a portrait picture but no portrait picture for that look. It also names reels with an uneven scale in the portrait layout. Mechanaria's game check shows the list, and Scenaria's whole-game plan can.
 - **Tints** multiply the picture's color. A key is a prop, whose artwork alone is colored, or a background, frame, foreground, panel, overlay or the reels. Any other key is refused.
-- **A tint colors a picture only when that picture does not come from the look itself.** A picture painted for the bonus already has its mood. So a look can repaint the landscape background and tint only the normal upright one. For a symbol, its own entry's tint wins over the tint of the reels, and an entry has a picture or a tint, not both.
+- **A tint colors a picture only when that picture does not come from the look itself.** A picture painted for the bonus already has its mood. So a look can repaint the landscape background and tint only the normal portrait one. For a symbol, its own entry's tint wins over the tint of the reels, and an entry has a picture or a tint, not both.
 - **Known limit:** a plain shadow or glow keeps its color in every look. One that must change needs its own picture.
-- A symbol has no separate upright picture. A look does not move or hide anything.
+- A symbol has no separate portrait picture. A look does not move or hide anything.
 
 ### Animations
 
@@ -175,7 +175,7 @@ type Layout = { /* ... */ ground?: { top: number; depth: number } };
 - **It may be a child of a prop,** at most one, as a shadow or a glow may. Then it moves with the lantern. It may also stand anywhere else in the tree, such as for a moon in the background.
 - **`lit` is the piece's choice.** It says only where the shadow comes from, and never changes the picture. With it, and with a light that is on, the piece's own shadow is not drawn. That is its child, or the one that names it with `castBy`. It stays in the scene, so switching back brings it back unchanged. Without a light that is on, a piece with `lit` shows its own shadow. The prop that carries the light cannot be `lit`. Its own glow and every other glow stay as they are.
 - **Only props can be `lit`,** and with Slice 9b a frame. The reels, a panel and the background keep what is painted.
-- **`ground` says how the floor is seen in a layout.** `top` is where it ends, such as the horizon, in pixels of the whole layout, from 0 to its height. `depth` is how flat it looks, from 0.1 to 1, where 1 is seen from straight above. Without `ground`, `depth` is 0.3 and `top` is a third of the way down. In the upright layout the field comes after `pictures`.
+- **`ground` says how the floor is seen in a layout.** `top` is where it ends, such as the horizon, in pixels of the whole layout, from 0 to its height. `depth` is how flat it looks, from 0.1 to 1, where 1 is seen from straight above. Without `ground`, `depth` is 0.3 and `top` is a third of the way down. In the portrait layout the field comes after `pictures`.
 - **A look can change the strength and the color,** such as a weak lantern by day and a strong one in the bonus. Its strength, from 0 to 1, takes the place of the light's own opacity. Its parents' opacity still counts. A strength of 0 is off. The entry names at least one of the two and is refused in a scene without a light. An edit that removes the light removes these entries too, and its undo brings them back.
 
 How it is drawn:
@@ -218,10 +218,10 @@ type Look = { /* ... */ sun?: { strength: number } };
 
 ### Drawing
 
-- `drawScene(scene, offset, { layout, look })` draws any combination. Without the last argument it gives today's result. An upright layout or a look that the scene does not have is an error that names it.
+- `drawScene(scene, offset, { layout, look })` draws any combination. Without the last argument it gives today's result. A portrait layout or a look that the scene does not have is an error that names it.
 - **What a sprite says about symbols.** A sprite of kind `reels` is a symbol, and `stored` marks one with a stored picture. A symbol's shadow has the new kind `symbolShadow`. It carries the reels' id and the same mask, so it is cut, hidden and shown alone with them. It is not a cell, and a click never lands on it.
 - `drawScene` also returns the cells of the grid. Today Mechanaria and the motion library find the cells by looking at the symbols' sprites, and that stops working when a symbol is smaller than its cell.
-- **Smooth drawing.** Both of Scenaria's drawings pick the nearest pixel today. A symbol painted at 300 pixels and shown at 120 would look jagged. In a scene with an upright layout, symbols, looks or a light, also one that is off, pictures are drawn smoothly. A scene with none of these is drawn exactly as before.
+- **Smooth drawing.** Both of Scenaria's drawings pick the nearest pixel today. A symbol painted at 300 pixels and shown at 120 would look jagged. In a scene with a portrait layout, symbols, looks or a light, also one that is off, pictures are drawn smoothly. A scene with none of these is drawn exactly as before.
 - **Smooth means the same steps everywhere,** the ones that Mechanaria's graphics already take. Colors are first multiplied by their transparency, so that edges do not turn dark. A picture that shrinks is halved as often as needed, and the two nearest sizes are mixed. In a trial with a hard-edged picture, two drawings that took these steps were at most 1 of 255 apart. A plain average of the pixels was up to 95 apart, so it cannot stand in.
 - **The limit for two drawings of one smooth scene:** no color is more than 8 of 255 apart, and the average is at most 1. It is measured on the whole game of Slice 1, whose pieces have a clear border, because graphics cards draw the outer edge of a picture in their own way. One kind of pixel is left out of the first number: a pixel whose center lies within 1/16 of a pixel of the outer edge of a picture that is drawn there. A graphics card rounds the corners of a picture to about that step, so it may count such a pixel in or out. The average includes every pixel.
 
@@ -270,7 +270,7 @@ One game of the first trial was played in Mechanaria's engine by hand, with work
 - **Released (Decision 13):** Slices 5, 5a, 6 and 7, one after the other, because each changes Mechanaria's stage. Slice 8 follows Slice 6. **So that the first real game is played soon,** [its plan](mechanaria-play-a-game.md#what-can-start-together) goes in between: its Slice 3 beside or after Slice 5a, its Slices 2, 3a and 4 after Slice 6, and then Slices 7 and 8 here.
 - **Slice 9 is released.** It starts after Slice 6 of Scenaria's whole-game plan, because both change how edits are kept. Slice 9b follows it, then Slice 6a there. Only those and Slices 9a and 10 here wait for it. Slice 10 does not wait for Slice 9a.
 - **Scenaria's whole-game plan** can be written now. Its picture making needs only Slice 1. Its first stored scene needs Slices 3 and 4 and the list above.
-- **[Scenaria's shared interface](scenaria-shared-ui.md) Slices 2 to 6** own `apps/scenaria/studio`, `libs/scenaria/ui` and the existing files in `apps/scenaria/tests`. No slice here edits those. New tests are new files. Three things in the studio are left for Scenaria's whole-game plan. The spin preview passes no symbol list to `reelLength`. A redesign is still offered for pieces that Slice 4 protects. And `Canvas.tsx` drops the upright layout from the scene that it draws during a drag, which would switch smooth drawing off. Until that plan stores a scene with new parts, none of them can show.
+- **[Scenaria's shared interface](scenaria-shared-ui.md) Slices 2 to 6** own `apps/scenaria/studio`, `libs/scenaria/ui` and the existing files in `apps/scenaria/tests`. No slice here edits those. New tests are new files. Three things in the studio are left for Scenaria's whole-game plan. The spin preview passes no symbol list to `reelLength`. A redesign is still offered for pieces that Slice 4 protects. And `Canvas.tsx` drops the portrait layout from the scene that it draws during a drag, which would switch smooth drawing off. Until that plan stores a scene with new parts, none of them can show.
 
 Every slice merges on green (Decision 9). The plan format would propose `after testing` for a slice with a risk, and the owner's words win. A slice with something new to see still gives the owner a preview or captures.
 
@@ -300,12 +300,12 @@ Rules:
 - **Risk:** shared protocol
 - **Touches:** `libs/shared/scene/**`, `libs/shared/motion/src/place-layout.ts`, `libs/shared/motion/src/place.test.ts`, `libs/mechanaria/engine/frontend/src/scene/**`
 
-`drawScene` says where every picture goes, for each layout and look, and Scenaria, Animatica and Mechanaria take it from there. `sceneWarnings` lists what a look or an upright layout still lacks.
+`drawScene` says where every picture goes, for each layout and look, and Scenaria, Animatica and Mechanaria take it from there. `sceneWarnings` lists what a look or a portrait layout still lacks.
 
 Rules:
 
 - `drawScene` returns `{ nodes, sprites, cells, smooth }`. Read the grid's cells from `cells`, never from the symbols' sprites. They are in scene coordinates.
-- `smooth` is true when the scene has an upright layout, symbols or looks. Code that passes on only the sprites must pass on `smooth` too.
+- `smooth` is true when the scene has a portrait layout, symbols or looks. Code that passes on only the sprites must pass on `smooth` too.
 - A sprite of kind `reels` is a symbol, and `stored: true` marks one with a stored picture. All `symbolShadow` sprites come before all symbols, with the reels' id and mask.
 - In both layouts the reels' coordinates are landscape pixels, minus the corner of the landscape safe area, and the mask keeps the landscape size.
 - A tint colors a picture only when that picture does not come from the look itself. A symbol's own tint in a look wins over the tint of the reels.
@@ -340,13 +340,13 @@ No edit, undo, saved version, restore, split, job, backup or recovery loses or b
 Rules:
 
 - Every edit command of today works on a scene with new parts, in landscape. An order that puts the overlay behind the reels is refused.
-- `canChangePicture` in `libs/scenaria/scene/commands.ts` is the only check for whether one piece can get another picture. It refuses an overlay, shadow or glow, a piece with another picture for the upright layout or a look, and a piece that owns a shadow or glow with its own picture, as its child or through `castBy`. Redesigns, comparisons, choosing a variant and restores all ask it.
-- **Split again**, **Compare splits** and split corrections keep the scene's symbols, with their pictures, and its animation. They are refused when the scene has an upright layout, a look, an overlay, or a shadow or glow with its own picture. A new job is refused before it is queued.
+- `canChangePicture` in `libs/scenaria/scene/commands.ts` is the only check for whether one piece can get another picture. It refuses an overlay, shadow or glow, a piece with another picture for the portrait layout or a look, and a piece that owns a shadow or glow with its own picture, as its child or through `castBy`. Redesigns, comparisons, choosing a variant and restores all ask it.
+- **Split again**, **Compare splits** and split corrections keep the scene's symbols, with their pictures, and its animation. They are refused when the scene has a portrait layout, a look, an overlay, or a shadow or glow with its own picture. A new job is refused before it is queued.
 - A restore applies the differences that an edit command can make exactly: place, size, visibility, order, pivot, tint and opacity, also on an overlay, shadow or glow. It refuses any other difference in a new part, except in `animation`. A restore keeps the current `animation`.
 - A test lists every field of the format. It fails when compare and restore do not know a new one.
 - Before anything writes a new part, everything in [Compatibility and rollback](#compatibility-and-rollback) is updated. The [hosting guide](../../apps/scenaria/hosted/README.md) has the list too.
 
-### Slice 5: Mechanaria plays upright
+### Slice 5: Mechanaria plays in portrait
 
 - **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
@@ -355,18 +355,18 @@ Rules:
 
 Picked for a build by the user on Dec 28, 2026.
 
-**Outcome** A game with an upright layout opens in it on an upright screen, plays there, and fills the window.
+**Outcome** A game with a portrait layout opens in it on a portrait screen, plays there, and fills the window.
 
-**Changes for members** None yet. Pocket Lines gets an upright layout in Slice 6.
+**Changes for members** None yet. Pocket Lines gets a portrait layout in Slice 6.
 
 The slice covers:
 
-- The reader reads both layouts. When a game opens, the stage takes the upright one if its area is taller than wide and the scene has one. Until Slice 5a it keeps that layout, also when the window changes.
+- The reader reads both layouts. When a game opens, the stage takes the portrait one if its area is taller than wide and the scene has one. Until Slice 5a it keeps that layout, also when the window changes.
 - The stage draws overlays, shadows with their own picture, and the picture that each layout names.
 - **The background fills the window** by the rule in [Layouts](#layouts), in both orientations. The part of the scene outside the safe area may be cut, and the safe area never is. A press still finds the right element.
 - The pictures of both layouts are loaded at the start.
 
-**Verify** Outside the reel windows, which Slice 6 fills, the stage at rest matches the reference pictures of both layouts from Slice 3 within the [limit](#drawing), in the normal look. A round is played in the upright layout. Tests of the fit use a window of the same shape, a wider, a taller and a square one, with a safe area in the middle, one at each edge and one that is the whole scene. Where bars remain, nothing of the scene is cut in that direction. Pocket Lines, which has one layout, is drawn exactly as before in each of them. Every existing Mechanaria test passes. The pull request has captures of the whole game at a desktop and a phone size, upright and landscape.
+**Verify** Outside the reel windows, which Slice 6 fills, the stage at rest matches the reference pictures of both layouts from Slice 3 within the [limit](#drawing), in the normal look. A round is played in the portrait layout. Tests of the fit use a window of the same shape, a wider, a taller and a square one, with a safe area in the middle, one at each edge and one that is the whole scene. Where bars remain, nothing of the scene is cut in that direction. Pocket Lines, which has one layout, is drawn exactly as before in each of them. Every existing Mechanaria test passes. The pull request has captures of the whole game at a desktop and a phone size, portrait and landscape.
 
 ### Slice 5a: Turn in the middle of a round
 
@@ -401,7 +401,7 @@ Picked for a build by the user on Dec 28, 2026.
 
 **Outcome** Pocket Lines shows its symbols as pictures with shadows, spins them, and plays in both layouts.
 
-**Changes for members** The demo's cherry and lemon are pictures instead of shapes with a name on them. Before the first spin, the reels show symbols and not empty cells. On an upright phone the demo fills the screen. In a landscape window of another shape than 16:9, its background fills more of the window and the game is drawn up to 11% larger.
+**Changes for members** The demo's cherry and lemon are pictures instead of shapes with a name on them. Before the first spin, the reels show symbols and not empty cells. On a portrait phone the demo fills the screen. In a landscape window of another shape than 16:9, its background fills more of the window and the game is drawn up to 11% larger.
 
 The slice covers:
 
@@ -409,11 +409,11 @@ The slice covers:
 - **Before the first round the reels show the scene's grid at rest,** until the first result takes its place. Today they show empty cells. A round that is taken up again shows its own grid.
 - The Symbols module uses pictures when the scene lists the symbol, and its simple shape with a name otherwise. The game check no longer reports the shapes as drawn by code when every symbol of the math has a picture. It warns about each one that has none.
 - The shadows of all reels are behind the symbols of all reels, also while the reels move at different speeds. The mask cuts both. The overlay stays still in front of them.
-- **Pocket Lines' own scene,** which it has from [animatica-foundation Slice 11a](animatica-foundation.md#slice-11a-give-pocket-lines-a-scene-of-its-own), gets two symbol pictures, their shadows, and an upright layout. The shared fixture does not change. The grid at rest names the game's own symbols.
+- **Pocket Lines' own scene,** which it has from [animatica-foundation Slice 11a](animatica-foundation.md#slice-11a-give-pocket-lines-a-scene-of-its-own), gets two symbol pictures, their shadows, and a portrait layout. The shared fixture does not change. The grid at rest names the game's own symbols.
 
 Foundation [Slice 13](animatica-foundation.md#slice-13-animated-symbols-on-the-reels) adds the clips later.
 
-**Verify** A new player sees the grid at rest, and Pocket Lines' own holds no win. A player who comes back in the middle of a round sees that round. Tests cover a symbol with and without a picture in one grid, a symbol that is not in the grid at rest, a dot in an id, the same symbol in five cells, a picture that is not square, and a cell without a symbol. A browser test spins the whole game with nine windows and finds no symbol pixel outside them at ten moments, and the overlay unchanged. At rest the whole game matches its reference pictures within the [limit](#drawing), now with its symbols. The pull request has captures and a short clip of a spin and a win, landscape and upright, and a local preview for the owner.
+**Verify** A new player sees the grid at rest, and Pocket Lines' own holds no win. A player who comes back in the middle of a round sees that round. Tests cover a symbol with and without a picture in one grid, a symbol that is not in the grid at rest, a dot in an id, the same symbol in five cells, a picture that is not square, and a cell without a symbol. A browser test spins the whole game with nine windows and finds no symbol pixel outside them at ten moments, and the overlay unchanged. At rest the whole game matches its reference pictures within the [limit](#drawing), now with its symbols. The pull request has captures and a short clip of a spin and a win, landscape and portrait, and a local preview for the owner.
 
 ### Slice 7: Switch to the bonus look
 
@@ -483,7 +483,7 @@ The slice covers:
 
 - **A page for measuring,** started by a command and never part of the app: a background of 2304 × 1344, six `lit` pieces of 500 × 800 and a light that moves by itself. It shows the time for each frame with and without the light, and for making the pictures. Its pictures are made up, so it can be opened on a phone.
 
-**Verify** All reference pictures of today stay the same, byte for byte, and so does the stored form of every scene without a light. New reference pictures show the light left, right, in front of and behind a piece, near, far, off, in the second look and in upright. The browser and the worker agree on each within the [limit](#drawing). A light that moves in small steps past a piece at its own depth, over its foot and through every step of softness never makes a shadow jump or pulse: no pixel changes by more than a stated amount from one step to the next. A light exactly on a foot. A prop that is turned, scaled unevenly, or inside such a group. A foot, a flame and a light's ground point above the horizon, and a shadow that would pass it. A piece without a shadow of its own, and one with its shadow outside and `castBy`. A light that goes off brings each piece's own shadow back, and the scene stays smooth. Values out of range, two lights, a light on a `lit` prop and a look's light without a light are refused by name. An older release refuses such a scene, shown with the frozen schema. The measuring page runs in the automatic browser test, which reports its times and has no limit. The limits for the owner's phone are checked in [Slice 10](#slice-10-mechanaria-shows-the-light), before a player sees a light: a frame of the moving light takes at most 16 milliseconds, of which the light takes at most 4, and making the pictures takes at most 500, once.
+**Verify** All reference pictures of today stay the same, byte for byte, and so does the stored form of every scene without a light. New reference pictures show the light left, right, in front of and behind a piece, near, far, off, in the second look and in portrait. The browser and the worker agree on each within the [limit](#drawing). A light that moves in small steps past a piece at its own depth, over its foot and through every step of softness never makes a shadow jump or pulse: no pixel changes by more than a stated amount from one step to the next. A light exactly on a foot. A prop that is turned, scaled unevenly, or inside such a group. A foot, a flame and a light's ground point above the horizon, and a shadow that would pass it. A piece without a shadow of its own, and one with its shadow outside and `castBy`. A light that goes off brings each piece's own shadow back, and the scene stays smooth. Values out of range, two lights, a light on a `lit` prop and a look's light without a light are refused by name. An older release refuses such a scene, shown with the frozen schema. The measuring page runs in the automatic browser test, which reports its times and has no limit. The limits for the owner's phone are checked in [Slice 10](#slice-10-mechanaria-shows-the-light), before a player sees a light: a frame of the moving light takes at most 16 milliseconds, of which the light takes at most 4, and making the pictures takes at most 500, once.
 
 ### Slice 9b: Daylight, and how strong a shadow is
 
@@ -500,7 +500,7 @@ The slice covers:
 - What Slice 9 refuses and keeps for a lamp holds for a sun as well: edits, restores, splits, Mechanaria's reader and `wholeGame`. **Every check now asks which kind of light it is, and looks at all lights of the scene and not at the first one.** A sun's strength can be edited and restored as a lamp's can, and a color for it is refused.
 - The shared calculation also takes a direction and a rise that are not stored yet, as it takes a place for the lamp, so that turning the sun does not check the whole scene again.
 
-**Verify** The lamp's reference pictures of Slice 9 stay the same with every amount at 1. New ones show the sun from four sides, low and high, in both layouts, at amounts 0, 0.5 and 1, with a frame, and with the lamp on. The browser and the worker agree within the [limit](#drawing). A direction that turns in small steps through a full circle, and an amount that goes from 0 to 1, never make a shadow jump. No light passes through a frame's opening, and the gap between a frame's legs stays open. The paint under a shadow keeps its texture: a striped ground still shows its stripes. A look with the sun off and the lamp on, and the other way round. At full strength, two shadows that fade into each other are as dark as one where both cover the ground fully, and at most 7 of 255 darker at a soft edge. A picture of the frame without a foot, in upright and in a look. With no light on, a piece with an amount of 0 shows its own shadow. A second sun, a sun inside a prop, a color for a sun, a foot outside its picture, a look's sun without a sun, and values out of range are refused by name. The measuring page can show the sun, with six pieces and a frame. The limits of Slice 9 are for it too, and Slice 10 checks them.
+**Verify** The lamp's reference pictures of Slice 9 stay the same with every amount at 1. New ones show the sun from four sides, low and high, in both layouts, at amounts 0, 0.5 and 1, with a frame, and with the lamp on. The browser and the worker agree within the [limit](#drawing). A direction that turns in small steps through a full circle, and an amount that goes from 0 to 1, never make a shadow jump. No light passes through a frame's opening, and the gap between a frame's legs stays open. The paint under a shadow keeps its texture: a striped ground still shows its stripes. A look with the sun off and the lamp on, and the other way round. At full strength, two shadows that fade into each other are as dark as one where both cover the ground fully, and at most 7 of 255 darker at a soft edge. A picture of the frame without a foot, in portrait and in a look. With no light on, a piece with an amount of 0 shows its own shadow. A second sun, a sun inside a prop, a color for a sun, a foot outside its picture, a look's sun without a sun, and values out of range are refused by name. The measuring page can show the sun, with six pieces and a frame. The limits of Slice 9 are for it too, and Slice 10 checks them.
 
 ### Slice 9a: Shading for a piece or a symbol
 
