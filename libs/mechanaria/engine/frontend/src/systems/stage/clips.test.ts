@@ -2366,15 +2366,16 @@ describe("symbol clips on real Pixi stage", () => {
             Math.abs(beforeStop.height - scenario.restHeight),
           ).toBeGreaterThan(20);
 
-          // Spin starts: clip ends immediately, playing is empty, cell returns inside mask.
+          // Timed stop on a single cell: clip ends immediately, playing is empty,
+          // and the cell stays lifted above the mask until its 120 ms ease-out ends.
           cell0.stopClips();
           const result = await play;
           expect(result.reason).toBe("stopped");
           expect(stage.running.read("playing")).toEqual([]);
-          expect(slot0.cell.parent).toBe(homeSlot0);
+          expect(slot0.cell.parent).toBe(built.liftedLayer);
           draw();
 
-          // Frame 0 (same frame as spin start): pose has not jumped!
+          // Frame 0 (same frame as stop): pose has not jumped!
           const atStop = measureCell0();
           expect(Math.abs(atStop.height - beforeStop.height)).toBeLessThan(1);
           expect(Math.abs(atStop.centerY - beforeStop.centerY)).toBeLessThan(1);
@@ -2402,20 +2403,25 @@ describe("symbol clips on real Pixi stage", () => {
                 Math.abs(cur.height - scenario.restHeight),
               ).toBeGreaterThan(0.5);
               expect(sprite0.renderable).toBe(false);
+              expect(slot0.cell.parent).toBe(built.liftedLayer);
             }
             prev = cur;
           }
-          // First frame >= 120 ms: completely back at rest sprite.
+          // First clock frame >= 120 ms: completely back at rest sprite and inside homeSlot.
+          clock.advance(16);
+          draw();
           expect(sprite0.renderable).toBe(true);
-          expect(prev.height).toBe(scenario.restHeight);
+          expect(slot0.cell.parent).toBe(homeSlot0);
+          expect(measureCell0().height).toBe(scenario.restHeight);
         } finally {
           dispose();
         }
       }
     }
 
-    // Snap during the 120 ms ease-out cuts immediately and silently to rest,
-    // and an explicit cut (used when a fast strip shifts by a full cell) clears immediately.
+    // Snap, explicit cut, and spin start (column stop) lower the cell back into
+    // the mask immediately; snap and cut also clear the pose immediately while
+    // spin start continues easing inside the mask.
     const { clock, stage, built, draw, dispose } = openRealStage(
       scene,
       textures,
@@ -2427,7 +2433,9 @@ describe("symbol clips on real Pixi stage", () => {
       });
       const cell0 = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
       cell0.show("cherry");
-      const sprite0 = built.symbolSlot(0, 0)!.cell.children[0]!;
+      const slot0 = built.symbolSlot(0, 0)!;
+      const homeSlot0 = slot0.homeSlot;
+      const sprite0 = slot0.cell.children[0]!;
 
       const p1 = cell0.playClip("win", { blend: 0 });
       clock.advance(450);
@@ -2437,9 +2445,11 @@ describe("symbol clips on real Pixi stage", () => {
       clock.advance(40);
       draw();
       expect(sprite0.renderable).toBe(false);
+      expect(slot0.cell.parent).toBe(built.liftedLayer);
       stage.running.snap();
       draw();
       expect(sprite0.renderable).toBe(true);
+      expect(slot0.cell.parent).toBe(homeSlot0);
 
       const p2 = cell0.playClip("win", { blend: 0 });
       clock.advance(450);
@@ -2449,7 +2459,21 @@ describe("symbol clips on real Pixi stage", () => {
       clock.advance(40);
       draw();
       expect(sprite0.renderable).toBe(false);
+      expect(slot0.cell.parent).toBe(built.liftedLayer);
       cell0.stopClips(undefined, { cut: true });
+      draw();
+      expect(sprite0.renderable).toBe(true);
+      expect(slot0.cell.parent).toBe(homeSlot0);
+
+      const p3 = cell0.playClip("win", { blend: 0 });
+      clock.advance(450);
+      draw();
+      area.stopSymbolClips({ columns: [0] });
+      await p3;
+      draw();
+      expect(slot0.cell.parent).toBe(homeSlot0);
+      expect(sprite0.renderable).toBe(false);
+      clock.advance(120);
       draw();
       expect(sprite0.renderable).toBe(true);
     } finally {
@@ -3003,7 +3027,6 @@ describe("symbol clips on real Pixi stage", () => {
         blend: 0,
       });
       rawClock.advance(200);
-      draw();
       const peakY = heroMesh()!.geometry.positions[1]!;
       expect(peakY).toBeGreaterThan(restY + 5);
 
@@ -3016,13 +3039,11 @@ describe("symbol clips on real Pixi stage", () => {
 
       expect(activeFrameListeners).toBe(1);
       rawClock.advance(40);
-      draw();
       const midEaseY = heroMesh()!.geometry.positions[1]!;
       expect(midEaseY).toBeLessThan(peakY);
       expect(midEaseY).toBeGreaterThan(restY);
 
       rawClock.advance(80);
-      draw();
       expect(heroMesh()!.geometry.positions[1]!).toBeCloseTo(restY, 3);
       expect(activeFrameListeners).toBe(0);
       const ticksAfter = totalFrameTicks;
@@ -3110,7 +3131,6 @@ describe("symbol clips on real Pixi stage", () => {
         blend: 0,
       });
       rawClock.advance(200);
-      draw();
       const peakY = heroMesh()!.geometry.positions[1]!;
       expect(peakY).toBeGreaterThan(restY + 5);
 
@@ -3122,13 +3142,11 @@ describe("symbol clips on real Pixi stage", () => {
 
       expect(activeFrameListeners).toBe(1);
       rawClock.advance(40);
-      draw();
       const midEaseY = heroMesh()!.geometry.positions[1]!;
       expect(midEaseY).toBeLessThan(peakY);
       expect(midEaseY).toBeGreaterThan(restY);
 
       rawClock.advance(80);
-      draw();
       expect(heroMesh()!.geometry.positions[1]!).toBeCloseTo(restY, 3);
       expect(activeFrameListeners).toBe(0);
       const ticksAfter = totalFrameTicks;
@@ -3243,7 +3261,6 @@ describe("symbol clips on real Pixi stage", () => {
       });
       const doneCol1 = c1.playClip("win", { blend: 0 });
       rawClock.advance(360);
-      draw();
       const mesh0 = symbolMesh(built, 0, 0);
       const mesh1 = symbolMesh(built, 1, 0);
       expect((mesh0!.geometry as MeshGeometry).positions[1]!).toBeLessThan(-40);
@@ -3266,17 +3283,335 @@ describe("symbol clips on real Pixi stage", () => {
       // Cut column 0 only (spin starts on column 0): column 0 cuts to rest immediately,
       // while column 1 keeps easing!
       area.stopSymbolClips({ columns: [0], cut: true });
-      draw();
       expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(true);
       expect(built.symbolSlot(1, 0)!.cell.children[0]!.renderable).toBe(false);
 
       rawClock.advance(120);
-      draw();
       expect(built.symbolSlot(1, 0)!.cell.children[0]!.renderable).toBe(true);
       expect(activeFrameListeners).toBe(0);
     } finally {
       stage.dispose?.();
       stageMotion.destroy();
+    }
+  });
+
+  it("finding 3: cutting one column of a multi-column sequence cuts only that column and leaves other column and element easing", async () => {
+    const { scene: baseScene, textures } = await buildSymbolFixture();
+    const frameRig: MotionDocument["rigs"][number] = {
+      ...baseScene.motion!.document.rigs[0]!,
+      target: { kind: "element", id: "frame" },
+      variant: {
+        ...baseScene.motion!.document.rigs[0]!.variant,
+        id: "frame-1",
+      },
+      parts: baseScene.motion!.document.rigs[0]!.parts.map((p) => ({
+        ...p,
+        pictureId: "frame-1",
+      })),
+    };
+    const frameMove: Clip = {
+      kind: "movement",
+      id: "frame-shift",
+      name: "shift",
+      target: { kind: "element", id: "frame" },
+      length: 900,
+      hold: 0,
+      easing: "even",
+      strength: 1,
+      whole: [
+        { at: 0, pose: [0, 0, 0, 1, 1] },
+        { at: 400 / 900, pose: [80, 0, 0, 1, 1] },
+        { at: 1, pose: [80, 0, 0, 1, 1] },
+      ],
+      bones: [],
+    };
+    const multiSeq: Clip = {
+      kind: "sequence",
+      id: "seq-multi",
+      name: "seq-multi",
+      length: 900,
+      markers: [],
+      blocks: [
+        {
+          id: "b0",
+          clipId: "cherry-win",
+          start: 0,
+          length: 900,
+          place: { kind: "reel", column: 0, row: 0 },
+        },
+        {
+          id: "b1",
+          clipId: "cherry-win",
+          start: 0,
+          length: 900,
+          place: { kind: "reel", column: 1, row: 0 },
+        },
+        {
+          id: "b2",
+          clipId: "frame-shift",
+          start: 0,
+          length: 900,
+        },
+      ],
+    };
+    const motionDoc: MotionDocument = {
+      ...baseScene.motion!.document,
+      rigs: [...baseScene.motion!.document.rigs, frameRig],
+      clips: [...baseScene.motion!.document.clips, frameMove, multiSeq],
+    };
+    const scene: Scene = {
+      ...baseScene,
+      motion: {
+        ...baseScene.motion!,
+        document: motionDoc,
+        clips: [
+          ...baseScene.motion!.clips,
+          {
+            name: "shift",
+            subject: { kind: "element", id: "frame" },
+            length: 900,
+            repeating: false,
+          },
+          {
+            name: "seq-multi",
+            subject: { kind: "scene" },
+            length: 900,
+            repeating: false,
+          },
+        ],
+      },
+    };
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      const area = stage.system.element({ scene: scene.id, element: "reels" });
+      const c0 = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      const c1 = area.reel(1).attachSymbol({ x: 220, y: 80 }, 0);
+      c0.show("cherry");
+      c1.show("cherry");
+      const frameX = () => {
+        const mesh = built.rigParent("frame")?.children[0]?.children[0]
+          ?.children[0] as Mesh | undefined;
+        return mesh!.geometry.positions[0]!;
+      };
+      const restFrameX = frameX();
+
+      const done = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "seq-multi",
+        blend: 0,
+      });
+      clock.advance(400);
+      draw();
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(false);
+      expect(built.symbolSlot(1, 0)!.cell.children[0]!.renderable).toBe(false);
+      expect(frameX() - restFrameX).toBeCloseTo(80, 1);
+      await stage.running.call("stopClip", {
+        scene: scene.id,
+        clip: "seq-multi",
+      });
+      await done;
+
+      clock.advance(60);
+      area.stopSymbolClips({ columns: [0], cut: true });
+      draw();
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(true);
+      expect(built.symbolSlot(1, 0)!.cell.children[0]!.renderable).toBe(false);
+      expect(frameX() - restFrameX).toBeCloseTo(40, 1);
+
+      clock.advance(60);
+      draw();
+      expect(built.symbolSlot(1, 0)!.cell.children[0]!.renderable).toBe(true);
+      expect(frameX() - restFrameX).toBeCloseTo(0, 1);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("finding 4: a newer play and column cut never revive an older stopped symbol easing, including after swap to lemon", async () => {
+    const { scene, textures } = await buildSymbolFixture();
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      const area = stage.system.element({ scene: scene.id, element: "reels" });
+      const c0 = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      c0.show("cherry");
+
+      const pWin = c0.playClip("win", { blend: 0 });
+      clock.advance(450);
+      draw();
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(false);
+      c0.stopClips();
+      await pWin;
+
+      clock.advance(20); // t=470
+      draw();
+      const pLand = c0.playClip("land");
+      c0.stopClips(); // starts and stops at 470
+      await pLand;
+      draw();
+
+      clock.advance(40); // t=510
+      area.stopSymbolClips({ columns: [0], cut: true });
+      draw();
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(true);
+
+      c0.show("lemon");
+      clock.advance(16);
+      draw();
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("finding 5: reducedMotion swap never leaves cherry hiding lemon, strength-0 mid-blend eases to exact rest, and cutting last ease stops ticker", async () => {
+    const { scene, textures } = await buildSymbolFixture();
+    // 5(a): reduced motion, win stopped at 450, swapped to lemon at 470 -> lemon visible, no frames after.
+    let reduced = true;
+    const rawClock = createStandInClock();
+    let activeFrameListeners = 0;
+    const countedClock = {
+      now: () => rawClock.system.now(),
+      after: (ms: number, run: () => void) => rawClock.system.after(ms, run),
+      eachFrame(listener: (now: number) => void) {
+        activeFrameListeners += 1;
+        let removed = false;
+        const off = rawClock.system.eachFrame((now) => listener(now));
+        return () => {
+          if (removed) return;
+          removed = true;
+          activeFrameListeners -= 1;
+          off();
+        };
+      },
+    };
+    let symbolHost: SymbolClipHost | undefined;
+    const built = buildScene(
+      scene,
+      textures,
+      () => {},
+      undefined,
+      false,
+      scene.id,
+      () => symbolHost,
+    );
+    const stageMotion = createStageMotion(
+      { [scene.id]: scene },
+      new Map([[scene.id, { built }]]),
+      textures,
+      () => stageMotion.drawNow(),
+      () => countedClock.now(),
+    );
+    const stage = runStage({
+      element: elementFinder(new Map([[scene.id, built.elements]])),
+      clock: countedClock,
+      scenes: [scene.id],
+      onStage: [scene.id],
+      reducedMotion: () => reduced,
+      createClips: stageMotion.createClips(),
+      bindSymbolClips(host) {
+        symbolHost = host;
+      },
+      setSymbolLifted(id, position, lifted) {
+        stageMotion.setSymbolLifted(id, position, lifted);
+      },
+      arrange() {},
+    });
+    try {
+      const area = stage.system.element({ scene: scene.id, element: "reels" });
+      const c0 = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      c0.show("cherry");
+
+      const p1 = c0.playClip("win", { blend: 0 });
+      rawClock.advance(450);
+      c0.stopClips();
+      await p1;
+      expect(activeFrameListeners).toBe(0);
+      rawClock.advance(20);
+      c0.show("lemon");
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(true);
+
+      // 5(b): win (strength 1) stopped at 450, land (strength 0) at 470 stopped at 510 -> eases to 630, exact rest, ticker stops.
+      reduced = false;
+      c0.show("cherry");
+      const p2 = c0.playClip("win", { blend: 0 });
+      rawClock.advance(450);
+      c0.stopClips();
+      await p2;
+      rawClock.advance(20);
+      reduced = true;
+      const p3 = c0.playClip("land");
+      rawClock.advance(40);
+      c0.stopClips();
+      await p3;
+      expect(activeFrameListeners).toBe(1);
+      // First 16 ms clock frame at or after stop + 120 ms draws exact rest and stops ticking.
+      rawClock.advance(136);
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(true);
+      expect(activeFrameListeners).toBe(0);
+
+      // Cutting the last easing stops the ticker immediately.
+      reduced = false;
+      const p4 = c0.playClip("win", { blend: 0 });
+      rawClock.advance(450);
+      c0.stopClips();
+      await p4;
+      expect(activeFrameListeners).toBe(1);
+      area.stopSymbolClips({ columns: [0], cut: true });
+      expect(activeFrameListeners).toBe(0);
+    } finally {
+      stage.dispose?.();
+      stageMotion.destroy();
+    }
+  });
+
+  it("finding 6: replacing a cell while its clip plays renews binding, rest handles, and lift without a second play", async () => {
+    const { scene, textures } = await buildSymbolFixture();
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      const area = stage.system.element({ scene: scene.id, element: "reels" });
+      const first = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      first.show("cherry");
+      const firstSlot = built.symbolSlot(0, 0)!;
+      const firstHome = firstSlot.homeSlot;
+
+      const done = first.playClip("win", { blend: 0 });
+      clock.advance(200);
+      draw();
+      expect(firstSlot.cell.parent).toBe(built.liftedLayer);
+      expect(firstSlot.sprite.renderable).toBe(false);
+
+      // Replace cell (0, 0) while `win` is STILL playing, without calling play again!
+      const second = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      second.show("cherry");
+      const secondSlot = built.symbolSlot(0, 0)!;
+      const secondHome = secondSlot.homeSlot;
+
+      clock.advance(250);
+      draw();
+      expect(firstSlot.cell.parent).toBe(firstHome);
+      expect(firstSlot.sprite.renderable).toBe(true);
+      expect(secondSlot.cell.parent).toBe(built.liftedLayer);
+      expect(secondSlot.sprite.renderable).toBe(false);
+      const mesh = symbolMesh(built, 0, 0);
+      expect(mesh).toBeDefined();
+      expect((mesh!.geometry as MeshGeometry).positions[1]!).toBeLessThan(-40);
+
+      clock.advance(500);
+      draw();
+      await done;
+      expect(secondSlot.cell.parent).toBe(secondHome);
+      expect(secondSlot.sprite.renderable).toBe(true);
+    } finally {
+      dispose();
     }
   });
 });

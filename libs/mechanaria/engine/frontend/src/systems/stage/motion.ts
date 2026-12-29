@@ -1,4 +1,4 @@
-import type { MotionDocument, Rig } from "@slotbench/motion";
+import type { MotionDocument, Rig, RigTarget } from "@slotbench/motion";
 import {
   playMotion,
   type MotionPlayer,
@@ -192,14 +192,6 @@ interface BoundRig {
   readonly followers: readonly string[];
 }
 
-interface SymbolPlayMeta {
-  readonly playerId: number;
-  readonly positions: readonly {
-    readonly column: number;
-    readonly row: number;
-  }[];
-}
-
 interface ScenePlayer {
   readonly scene: Scene;
   readonly motion: MotionDocument;
@@ -207,14 +199,14 @@ interface ScenePlayer {
   readonly motionScene: MotionScene;
   readonly player: MotionPlayer;
   readonly playIds: Map<number, number>;
-  readonly symbolPlays: Map<number, SymbolPlayMeta>;
-  readonly symbolEaseIds: Map<string, number>;
+  readonly symbolTargets: readonly RigTarget[];
   readonly symbolRest: Map<string, SymbolCellRestState>;
   readonly liftedOrder: WeakMap<Container, readonly [number, number]>;
   readonly liftedCleanup: Map<string, () => void>;
   readonly restGroups: RestGroup[];
   readonly boundRigs: Map<string, BoundRig>;
   readonly suppressed: Set<string>;
+  readonly unsubSlotChange: () => void;
 }
 
 export interface StageMotion {
@@ -501,22 +493,59 @@ export function createStageMotion(
     };
 
     const player = playMotion(motionScene, motion);
-    players.set(sceneId, {
+    const seenSymbols = new Set<string>();
+    const symbolTargets: RigTarget[] = [];
+    for (const rig of motion.rigs) {
+      if (rig.target.kind === "symbol" && !seenSymbols.has(rig.target.id)) {
+        seenSymbols.add(rig.target.id);
+        symbolTargets.push(rig.target);
+      }
+    }
+    const entry: ScenePlayer = {
       scene,
       motion,
       built,
       motionScene,
       player,
       playIds: new Map(),
-      symbolPlays: new Map(),
-      symbolEaseIds: new Map(),
+      symbolTargets,
       symbolRest,
       liftedOrder: new WeakMap(),
       liftedCleanup: new Map(),
       restGroups,
       boundRigs,
       suppressed,
-    });
+      unsubSlotChange: () => {},
+    };
+    const unsubSlotChange = built.onSymbolSlotChange(
+      (next, prev, column, row) => {
+        if (destroyed) return;
+        const key = `${column}:${row}`;
+        const state = entry.symbolRest.get(key);
+        if (state && state.slot !== next) {
+          state.hiddenByRigs.clear();
+          if (!state.slot.sprite.destroyed) state.slot.sprite.renderable = true;
+          for (const h of state.handles.values()) {
+            if (!h.destroyed) h.destroy();
+          }
+          state.handles.clear();
+          entry.symbolRest.delete(key);
+        }
+        const wasLifted = entry.liftedCleanup.has(key);
+        if (wasLifted) {
+          unliftSlot(entry, key, prev);
+          if (next) liftSlot(entry, key, next);
+        }
+        if (!next) {
+          const now = clockNow();
+          for (const symTarget of entry.symbolTargets) {
+            entry.player.cut(symTarget, now, { column, row });
+          }
+        }
+        changed();
+      },
+    );
+    players.set(sceneId, { ...entry, unsubSlotChange });
   }
 
   let destroyed = false;
@@ -533,54 +562,48 @@ export function createStageMotion(
     entry.symbolRest.clear();
   };
 
-  const setSymbolLifted = (
-    sceneId: string,
-    position: { readonly column: number; readonly row: number },
-    lifted: boolean,
-  ) => {
-    if (destroyed) return;
-    const entry = players.get(sceneId);
-    if (!entry) return;
+  function unliftSlot(
+    entry: ScenePlayer,
+    key: string,
+    slot: SymbolCellSlot | undefined,
+  ) {
+    const cleanup = entry.liftedCleanup.get(key);
+    if (cleanup) {
+      entry.liftedCleanup.delete(key);
+      cleanup();
+    }
     const liftLayer = entry.built.liftedLayer;
-    const slot = entry.built.symbolSlot(position.column, position.row);
-    const key = `${position.column}:${position.row}`;
-    if (!lifted) {
-      const cleanup = entry.liftedCleanup.get(key);
-      if (cleanup) {
-        entry.liftedCleanup.delete(key);
-        cleanup();
+    if (
+      slot &&
+      liftLayer &&
+      !liftLayer.destroyed &&
+      !slot.cell.destroyed &&
+      slot.cell.parent === liftLayer
+    ) {
+      liftLayer.removeChild(slot.cell);
+      if (!slot.homeSlot.destroyed) {
+        slot.cell.position.set(0, 0);
+        slot.cell.alpha = 1;
+        slot.cell.visible = true;
+        slot.homeSlot.addChild(slot.cell);
       }
-      if (
-        slot &&
-        liftLayer &&
-        !liftLayer.destroyed &&
-        !slot.cell.destroyed &&
-        slot.cell.parent === liftLayer
-      ) {
-        liftLayer.removeChild(slot.cell);
-        if (!slot.homeSlot.destroyed) {
-          slot.cell.position.set(0, 0);
-          slot.cell.alpha = 1;
-          slot.cell.visible = true;
-          slot.homeSlot.addChild(slot.cell);
-        }
-        changed();
-      }
-      return;
+      changed();
     }
-    if (!slot || !liftLayer || liftLayer.destroyed || slot.cell.destroyed) {
-      return;
-    }
+  }
+
+  function liftSlot(entry: ScenePlayer, key: string, slot: SymbolCellSlot) {
+    const liftLayer = entry.built.liftedLayer;
+    if (!liftLayer || liftLayer.destroyed || slot.cell.destroyed) return;
     if (entry.liftedCleanup.has(key)) return;
     const index = liftLayer.children.findIndex((child) => {
       const other = entry.liftedOrder.get(child);
       return (
         other !== undefined &&
-        (position.column < other[0] ||
-          (position.column === other[0] && position.row < other[1]))
+        (slot.column < other[0] ||
+          (slot.column === other[0] && slot.row < other[1]))
       );
     });
-    entry.liftedOrder.set(slot.cell, [position.column, position.row]);
+    entry.liftedOrder.set(slot.cell, [slot.column, slot.row]);
     liftLayer.addChildAt(
       slot.cell,
       index < 0 ? liftLayer.children.length : index,
@@ -595,6 +618,24 @@ export function createStageMotion(
     entry.liftedCleanup.set(key, unsub);
     syncReelPose();
     changed();
+  }
+
+  const setSymbolLifted = (
+    sceneId: string,
+    position: { readonly column: number; readonly row: number },
+    lifted: boolean,
+  ) => {
+    if (destroyed) return;
+    const entry = players.get(sceneId);
+    if (!entry) return;
+    const slot = entry.built.symbolSlot(position.column, position.row);
+    const key = `${position.column}:${position.row}`;
+    if (!lifted) {
+      unliftSlot(entry, key, slot);
+      return;
+    }
+    if (!slot) return;
+    liftSlot(entry, key, slot);
   };
 
   const syncBoundBands = (entry: ScenePlayer) => {
@@ -687,53 +728,11 @@ export function createStageMotion(
     changed();
   };
 
-  const cellEaseKey = (pos: {
-    readonly column: number;
-    readonly row: number;
-  }) => `${pos.column}:${pos.row}`;
-
-  const symbolPositionsFor = (
-    entry: ScenePlayer,
-    clipName: string,
-    subject: { readonly kind: string },
-    position?: { readonly column: number; readonly row: number },
-  ): { readonly column: number; readonly row: number }[] => {
-    if (subject.kind === "symbol") return position ? [position] : [];
-    if (subject.kind !== "scene") return [];
-    const seq = entry.motion.clips.find(
-      (c) => c.name === clipName && c.kind === "sequence",
-    );
-    if (!seq || seq.kind !== "sequence") return [];
-    const byId = new Map(entry.motion.clips.map((c) => [c.id, c]));
-    const positions: { readonly column: number; readonly row: number }[] = [];
-    for (const block of seq.blocks) {
-      const child = byId.get(block.clipId);
-      if (child?.kind !== "movement" || child.target.kind !== "symbol") {
-        continue;
-      }
-      if (block.place?.kind === "reel") {
-        positions.push({ column: block.place.column, row: block.place.row });
-      } else if (block.place?.kind === "game" && position) {
-        positions.push(position);
-      }
-    }
-    return positions;
-  };
-
   const hooks: StageMotionHooks = {
     play(sceneId, playId, options) {
       if (destroyed) return;
       const entry = players.get(sceneId);
       if (!entry) return;
-      const symbolPositions = symbolPositionsFor(
-        entry,
-        options.clip,
-        options.subject,
-        options.position,
-      );
-      for (const pos of symbolPositions) {
-        entry.symbolEaseIds.delete(cellEaseKey(pos));
-      }
       const playerId = entry.player.play(options.clip, options.start, {
         ...((options.subject.kind === "element" ||
           options.subject.kind === "symbol") && { target: options.subject }),
@@ -743,12 +742,6 @@ export function createStageMotion(
       });
       if (playerId !== undefined) {
         entry.playIds.set(playId, playerId);
-        if (symbolPositions.length > 0) {
-          entry.symbolPlays.set(playId, {
-            playerId,
-            positions: symbolPositions,
-          });
-        }
       }
     },
     stop(sceneId, playId, time) {
@@ -757,42 +750,35 @@ export function createStageMotion(
       if (!entry) return;
       const playerId = entry.playIds.get(playId);
       if (playerId === undefined) return;
-      const symbolMeta = entry.symbolPlays.get(playId);
       entry.playIds.delete(playId);
-      entry.symbolPlays.delete(playId);
-      const easeUntil = entry.player.stop(playerId, time);
-      if (easeUntil !== undefined && symbolMeta) {
-        for (const pos of symbolMeta.positions) {
-          entry.symbolEaseIds.set(cellEaseKey(pos), playerId);
-        }
-      }
-      return easeUntil;
+      return entry.player.stop(playerId, time);
     },
-    cutSymbolEase(sceneId, target) {
-      if (destroyed) return;
+    cutSymbolEase(sceneId, target, time) {
+      if (destroyed) return undefined;
       const entry = players.get(sceneId);
-      if (!entry) return;
+      if (!entry || entry.symbolTargets.length === 0) return undefined;
+      const positions: { readonly column: number; readonly row: number }[] = [];
       if ("columns" in target) {
-        const colSet = new Set(target.columns);
-        for (const [key, easeId] of [...entry.symbolEaseIds]) {
-          const col = Number(key.slice(0, key.indexOf(":")));
-          if (colSet.has(col)) {
-            entry.symbolEaseIds.delete(key);
-            entry.player.stop(easeId);
+        for (const column of target.columns) {
+          for (let row = 0; row < entry.scene.grid.rows; row += 1) {
+            positions.push({ column, row });
           }
         }
-        return;
+      } else {
+        positions.push(target);
       }
-      const key = cellEaseKey(target);
-      const easeId = entry.symbolEaseIds.get(key);
-      if (easeId === undefined) return;
-      entry.symbolEaseIds.delete(key);
-      entry.player.stop(easeId);
+      if (positions.length === 0) return undefined;
+      let remaining: number | undefined;
+      for (const pos of positions) {
+        for (const symTarget of entry.symbolTargets) {
+          remaining = entry.player.cut(symTarget, time, pos);
+        }
+      }
+      return { remaining };
     },
     end(sceneId, playId) {
       const entry = players.get(sceneId);
       entry?.playIds.delete(playId);
-      entry?.symbolPlays.delete(playId);
     },
     clear(sceneId) {
       if (destroyed) return;
@@ -800,15 +786,11 @@ export function createStageMotion(
         const entry = players.get(sceneId);
         if (!entry) return;
         entry.playIds.clear();
-        entry.symbolPlays.clear();
-        entry.symbolEaseIds.clear();
         entry.player.clear();
         return;
       }
       for (const entry of players.values()) {
         entry.playIds.clear();
-        entry.symbolPlays.clear();
-        entry.symbolEaseIds.clear();
         entry.player.clear();
       }
     },
@@ -956,13 +938,12 @@ export function createStageMotion(
       if (destroyed) return;
       destroyed = true;
       for (const entry of players.values()) {
+        entry.unsubSlotChange();
         for (const cleanup of entry.liftedCleanup.values()) cleanup();
         entry.liftedCleanup.clear();
         entry.player.destroy();
         clearSymbolRest(entry);
         entry.playIds.clear();
-        entry.symbolPlays.clear();
-        entry.symbolEaseIds.clear();
         entry.boundRigs.clear();
         entry.suppressed.clear();
         for (const rest of entry.restGroups.splice(0)) {

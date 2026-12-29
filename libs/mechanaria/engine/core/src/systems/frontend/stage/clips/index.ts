@@ -37,13 +37,16 @@ export interface StageMotionHooks {
   /** Stops a clip in the player. Omit `time` on snap/sceneOff/dispose for an immediate cut.
    * Returns the time until which any movement still eases to rest, or undefined. */
   stop(scene: string, play: number, time?: number): number | undefined;
-  /** Cuts any lingering symbol ease-out pose on a grid cell or reel columns without emitting an event. */
+  /** Cuts any lingering symbol ease-out pose on a grid cell or reel columns without emitting an event.
+   * Returns `{ remaining }` with the latest remaining ease-out time in the scene after `time`,
+   * or `undefined` when nothing was cut. */
   cutSymbolEase?(
     scene: string,
     target:
       | { readonly column: number; readonly row: number }
       | { readonly columns: readonly number[] },
-  ): void;
+    time: number,
+  ): { readonly remaining?: number | undefined } | undefined;
   /** Releases tracking for a clip that ended naturally (keeping its blend-out in the player). */
   end?(scene: string, play: number): void;
   /** Clears all playing clips and retained blend history for one scene or all scenes. */
@@ -193,14 +196,28 @@ export function createStageClips(
   const activePlays = new Map<number, ActivePlay>();
   const idlesByScene = new Map<string, Map<string, ActiveIdle>>();
   const liftedCells = new Set<string>();
+  const liftedEaseUntil = new Map<
+    string,
+    {
+      readonly scene: string;
+      readonly position: { readonly column: number; readonly row: number };
+      readonly until: number;
+    }
+  >();
 
   const recordEaseUntil = (scene: string, until: number) => {
-    const prev = easeUntilByScene.get(scene) ?? 0;
+    const prev = easeUntilByScene.get(scene) ?? -Infinity;
     if (until > prev) easeUntilByScene.set(scene, until);
   };
-  const pruneEase = (now: number) => {
-    for (const [scene, until] of easeUntilByScene) {
-      if (now >= until) easeUntilByScene.delete(scene);
+  const applyCutResult = (
+    scene: string,
+    result: { readonly remaining?: number | undefined } | undefined,
+  ) => {
+    if (!result) return;
+    if (result.remaining !== undefined) {
+      easeUntilByScene.set(scene, result.remaining);
+    } else {
+      easeUntilByScene.delete(scene);
     }
   };
   const hasActiveEase = (now: number) => {
@@ -218,6 +235,7 @@ export function createStageClips(
   const syncLifted = (
     scene: string,
     pos: { readonly column: number; readonly row: number },
+    now = clock.now(),
   ) => {
     const hasActive = [...activePlays.values()].some(
       (active) =>
@@ -228,13 +246,42 @@ export function createStageClips(
         active.position?.row === pos.row,
     );
     const key = cellKey(scene, pos);
+    const ease = liftedEaseUntil.get(key);
+    const easing = ease !== undefined && now < ease.until;
+    if (ease !== undefined && !easing) liftedEaseUntil.delete(key);
+    const shouldLift = hasActive || easing;
     const wasLifted = liftedCells.has(key);
-    if (hasActive && !wasLifted) {
+    if (shouldLift && !wasLifted) {
       liftedCells.add(key);
       setSymbolLifted?.(scene, pos, true);
-    } else if (!hasActive && wasLifted) {
+    } else if (!shouldLift && wasLifted) {
       liftedCells.delete(key);
       setSymbolLifted?.(scene, pos, false);
+    }
+  };
+
+  const clearLiftedEase = (
+    predicate: (entry: {
+      readonly scene: string;
+      readonly position: { readonly column: number; readonly row: number };
+    }) => boolean,
+  ) => {
+    for (const [key, entry] of [...liftedEaseUntil]) {
+      if (!predicate(entry)) continue;
+      liftedEaseUntil.delete(key);
+      syncLifted(entry.scene, entry.position);
+    }
+  };
+
+  const pruneEase = (now: number) => {
+    for (const [scene, until] of easeUntilByScene) {
+      if (now >= until) easeUntilByScene.delete(scene);
+    }
+    for (const [key, entry] of [...liftedEaseUntil]) {
+      if (now >= entry.until) {
+        liftedEaseUntil.delete(key);
+        syncLifted(entry.scene, entry.position, now);
+      }
     }
   };
 
@@ -255,16 +302,20 @@ export function createStageClips(
     active: ActivePlay,
     outcome:
       | { readonly kind: "finished" }
-      | { readonly kind: "stopped" | "sceneOff"; readonly time?: number }
+      | {
+          readonly kind: "stopped" | "sceneOff";
+          readonly time?: number;
+          readonly keepLifted?: boolean;
+        }
       | { readonly kind: "silent" },
   ): number | undefined => {
     if (active.done) return undefined;
     active.done = true;
     activePlays.delete(active.play);
-    if (active.clip.subject.kind === "symbol" && active.position) {
-      syncLifted(active.scene, active.position);
-    }
     if (outcome.kind === "finished") {
+      if (active.clip.subject.kind === "symbol" && active.position) {
+        syncLifted(active.scene, active.position);
+      }
       config.motion?.end?.(active.scene, active.play);
       const result: SymbolClipResult = {
         ...active.payload,
@@ -274,6 +325,10 @@ export function createStageClips(
       if (active.announceEnd) announce("clipEnded", { ...result });
       return undefined;
     } else if (outcome.kind === "silent") {
+      if (active.clip.subject.kind === "symbol" && active.position) {
+        liftedEaseUntil.delete(cellKey(active.scene, active.position));
+        syncLifted(active.scene, active.position);
+      }
       config.motion?.stop(active.scene, active.play);
       return undefined;
     } else {
@@ -282,6 +337,26 @@ export function createStageClips(
         active.play,
         outcome.time,
       );
+      if (active.clip.subject.kind === "symbol" && active.position) {
+        const key = cellKey(active.scene, active.position);
+        if (
+          outcome.kind === "stopped" &&
+          outcome.time !== undefined &&
+          outcome.keepLifted !== false &&
+          easeUntil !== undefined &&
+          easeUntil > outcome.time
+        ) {
+          const prev = liftedEaseUntil.get(key)?.until ?? -Infinity;
+          liftedEaseUntil.set(key, {
+            scene: active.scene,
+            position: active.position,
+            until: Math.max(prev, easeUntil),
+          });
+        } else {
+          liftedEaseUntil.delete(key);
+        }
+        syncLifted(active.scene, active.position);
+      }
       const result: SymbolClipResult = {
         ...active.payload,
         reason: outcome.kind,
@@ -549,6 +624,7 @@ export function createStageClips(
     for (const active of [...activePlays.values()]) {
       terminatePlay(active, { kind: "silent" });
     }
+    clearLiftedEase(() => true);
     for (const scene of [...idlesByScene.keys()]) {
       stopIdleForScene(scene);
     }
@@ -866,12 +942,25 @@ export function createStageClips(
     },
     stopSymbolClips(scene, target, clip, cut) {
       const now = clock.now();
-      if (cut && target) {
-        config.motion?.cutSymbolEase?.(scene, target);
-      }
       const columnSet =
         target && "columns" in target ? new Set(target.columns) : undefined;
       const position = target && !("columns" in target) ? target : undefined;
+      if (target && (cut || columnSet !== undefined)) {
+        clearLiftedEase(
+          (entry) =>
+            entry.scene === scene &&
+            (columnSet !== undefined
+              ? columnSet.has(entry.position.column)
+              : entry.position.column === position?.column &&
+                entry.position.row === position?.row),
+        );
+      }
+      if (cut && target) {
+        applyCutResult(
+          scene,
+          config.motion?.cutSymbolEase?.(scene, target, now),
+        );
+      }
       const matched = [...activePlays.values()].filter(
         (active) =>
           !active.done &&
@@ -886,14 +975,20 @@ export function createStageClips(
           (clip === undefined || active.clip.name === clip),
       );
       if (matched.length === 0) {
-        if (cut && target) config.motion?.step(now);
+        if (cut && target) {
+          config.motion?.step(now);
+          syncTicker();
+        }
         return;
       }
       const epoch = motionEpoch;
+      const keepLifted = !cut && columnSet === undefined;
       for (const active of matched) {
         const easeUntil = terminatePlay(
           active,
-          cut ? { kind: "stopped" } : { kind: "stopped", time: now },
+          cut
+            ? { kind: "stopped" }
+            : { kind: "stopped", time: now, keepLifted },
         );
         if (easeUntil !== undefined && epoch === motionEpoch) {
           recordEaseUntil(scene, easeUntil);
@@ -903,7 +998,18 @@ export function createStageClips(
       syncTicker();
     },
     cutSymbolEase(scene, position) {
-      config.motion?.cutSymbolEase?.(scene, position);
+      clearLiftedEase(
+        (entry) =>
+          entry.scene === scene &&
+          entry.position.column === position.column &&
+          entry.position.row === position.row,
+      );
+      const now = clock.now();
+      applyCutResult(
+        scene,
+        config.motion?.cutSymbolEase?.(scene, position, now),
+      );
+      syncTicker();
     },
     endSymbolClip({ scene, clip, symbol, position, reason, problem }) {
       const play = ++nextPlay;
@@ -1039,6 +1145,7 @@ export function createStageClips(
       for (const active of onScene) {
         terminatePlay(active, { kind: "sceneOff" });
       }
+      clearLiftedEase((entry) => entry.scene === scene);
       config.motion?.clear?.(scene);
       config.motion?.step(clock.now());
       syncTicker();
