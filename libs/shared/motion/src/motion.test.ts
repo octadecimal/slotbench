@@ -4,6 +4,7 @@ import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
   clipEnd,
+  clipSubject,
   markersBetween,
   momentAt,
   motionChecksum,
@@ -464,10 +465,10 @@ describe("momentAt", () => {
     expect(pointAt(incoming, 120, 0, options)?.[0]).toBeCloseTo(52);
   });
 
-  it("drops an oldest fourth predecessor and keeps different rigs independent", () => {
+  it("blends through a fourth predecessor smoothly and keeps different rigs independent", () => {
     const incoming = clip("current");
     const earlier = [
-      { clip: clip("drop", 1000), start: -40 },
+      { clip: clip("first", 1000), start: -40 },
       { clip: clip("oldest", 40), start: -30 },
       { clip: clip("middle", 60), start: -20 },
       { clip: clip("latest", 100), start: -10 },
@@ -479,7 +480,7 @@ describe("momentAt", () => {
         start: -5,
       },
     ];
-    expect(pointAt(incoming, 0, 0, { earlier })?.[0]).toBeCloseTo(52.0555556);
+    expect(pointAt(incoming, 0, 0, { earlier })?.[0]).toBeCloseTo(602.0555556);
   });
 
   it("blends a restarted clip from its own previous play and respects equal-start order", () => {
@@ -971,4 +972,56 @@ it("interrupts one of four rigs and returns at the same moments in either seek d
   ]);
   expect(drawMovement(fox!, again, 460)?.parts[0]?.points[0]?.[0]).toBe(24);
   expect(drawMovement(fox!, again, 520)?.parts[0]?.points[0]?.[0]).toBe(44);
+});
+
+it("answers clipSubject with the target for movements and scene for all other clips", () => {
+  expect(clipSubject(clip("m"))).toEqual(target);
+  expect(
+    clipSubject({
+      kind: "effect",
+      id: "e",
+      name: "e",
+      place: { kind: "element", id: "fox" },
+      length: 500,
+      recipe: {
+        kind: "particles",
+        emission: { kind: "burst", count: 1 },
+        life: [100, 100],
+        speed: [0, 0],
+        angle: [0, 0],
+        drag: 0,
+        gravity: 0,
+        spin: [0, 0],
+        spread: [0, 0],
+        size: [[0, 1]],
+        opacity: [[0, 1]],
+        color: [[0, 0xffffff]],
+        sprite: { kind: "picture", pictureId: "variant" },
+      },
+    }),
+  ).toEqual({ kind: "scene" });
+  expect(
+    clipSubject({
+      kind: "frames",
+      id: "f",
+      name: "f",
+      place: { kind: "screen" },
+      sheet: "s",
+      columns: 1,
+      count: 1,
+      fps: 10,
+      length: 100,
+      repeat: false,
+    }),
+  ).toEqual({ kind: "scene" });
+  expect(
+    clipSubject({
+      kind: "sequence",
+      id: "s",
+      name: "s",
+      length: 500,
+      blocks: [],
+      markers: [],
+    }),
+  ).toEqual({ kind: "scene" });
 });

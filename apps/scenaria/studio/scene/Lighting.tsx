@@ -1,9 +1,9 @@
 import { isLamp, isSun, propContact } from '@slotbench/scene';
 import { SelectField } from '@slotbench/ui/field';
-import { useRef, type CSSProperties, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import type { BuiltScene, Element, Layout, Placement } from '../../../../libs/scenaria/contracts/index.ts';
-import { lightKindOf, readSceneLight, type SetLightShadows } from '../../../../libs/scenaria/scene/lights.ts';
-import { Button, capturePointer } from '../../../../libs/scenaria/ui/index.tsx';
+import { flameOnProp, lightKindOf, readSceneLight, tieSceneLight, type SetLightShadows } from '../../../../libs/scenaria/scene/lights.ts';
+import { Button, capturePointer, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import type { Artwork } from './Canvas.tsx';
 import { ColorField, NumberField } from './Inspector.tsx';
 import type { Change } from './revisions.ts';
@@ -77,6 +77,17 @@ export function AddSceneLight({ scene, element, disabled, select, edit }: Contro
 }
 
 export function SceneLightingFields({ scene, element, disabled, artwork, edit, preview, draft }: Controls & { draft?: LightingDraft | undefined }) {
+  const [tieError, setTieError] = useState('');
+  useEffect(() => { setTieError(''); }, [scene.revisionId, element?.id]);
+  const tie = (lampId: string, nextParentId: string | undefined) => {
+    const result = tieSceneLight(scene, lampId, nextParentId);
+    if (!result.ok) {
+      setTieError(result.reason);
+      return;
+    }
+    setTieError('');
+    edit({ target: lampId, edit: result.edit });
+  };
   const lightKind = lightKindOf(element);
   const ground = scene.layouts.landscape.ground ?? { top: scene.layouts.landscape.size.height / 3, depth: 0.3 };
   const background = scene.hierarchy.elements.find(node => node.kind === 'background')!;
@@ -96,8 +107,32 @@ export function SceneLightingFields({ scene, element, disabled, artwork, edit, p
     const { id } = element;
     const saved = readSceneLight(scene, id)!;
     const writeLight = (light: typeof saved | null) => edit({ target: id, edit: { type: 'SetSceneLight', lightKind, light } });
-    const pieces = scene.hierarchy.elements.filter(node => node.kind === 'prop' && !carries(scene, node));
+    const props = scene.hierarchy.elements.filter(node => node.kind === 'prop');
+    const pieces = props.filter(node => !carries(scene, node));
+    const parentNode = saved.parent ? scene.hierarchy.elements.find(node => node.id === saved.parent) : undefined;
+    const nearId = isLamp(element) && !saved.parent ? flameOnProp(scene, id, artwork(scene)) : undefined;
+    const nearProp = nearId ? props.find(node => node.id === nearId) : undefined;
+    const otherLit = props.some(node => node.id !== saved.parent && Boolean(node.lit));
     return <fieldset className="scene-fields" disabled={disabled}>
+      {isLamp(element) && <>
+        <label>Moves with
+          <SelectField value={saved.parent ?? ''} onChange={event => tie(id, event.target.value || undefined)}>
+            <option value="">Nothing, it stands alone</option>
+            {parentNode?.kind === 'group' && <option value={parentNode.id}>{parentNode.name}</option>}
+            {props.map(prop => <option key={prop.id} value={prop.id}>{prop.name}</option>)}
+          </SelectField>
+        </label>
+        {parentNode && <div className="la-tied">
+          <p>Move {parentNode.name} or the light, and both go.</p>
+          <Button size="small" onClick={() => tie(id, undefined)}>Untie</Button>
+        </div>}
+        {!saved.parent && nearProp && <div className="la-hint">
+          <p>The light is on {nearProp.name}.{nearProp.lit ? ' Its shadow then comes from the picture.' : ''}</p>
+          <Button size="small" tone="primary" onClick={() => tie(id, nearProp.id)}>Tie them together</Button>
+        </div>}
+        {otherLit && <p className="la-note">A piece that carries the lamp takes its shadow from the picture.</p>}
+        {tieError && <FieldError id="lighting-tie-error">{tieError}</FieldError>}
+      </>}
       <NumberField label="Strength" value={saved.landscape.opacity} min={0} max={1}
         commit={opacity => writeLight({ ...saved, landscape: { ...saved.landscape, opacity } })} />
       {isLamp(element) && <>
@@ -131,6 +166,8 @@ export function SceneLightingFields({ scene, element, disabled, artwork, edit, p
   if ((element.kind !== 'frame' && element.kind !== 'prop')
     || !element.lit && !scene.hierarchy.elements.some(node => node.kind === 'light')) return null;
   const carrier = carries(scene, element);
+  const lamp = element.kind === 'prop' ? scene.hierarchy.elements.find(isLamp) : undefined;
+  const lampSaved = lamp ? readSceneLight(scene, lamp.id) : undefined;
   function setShadow(amount: number | null, measure = false) {
     if (measure && element?.kind === 'frame') {
       edit({ target: element.id, edit: { type: 'SetLightShadows',
@@ -146,7 +183,15 @@ export function SceneLightingFields({ scene, element, disabled, artwork, edit, p
         <option value="picture">From the picture</option><option value="light">From the light</option>
       </SelectField>
     </label>
-    {carrier && <p>This piece carries the lamp.</p>}
+    {carrier && lamp && <div className="la-tied">
+      <p>The lamp moves with this piece.</p>
+      <Button size="small" onClick={() => tie(lamp.id, undefined)}>Untie</Button>
+    </div>}
+    {!carrier && lamp && !lampSaved?.parent && <>
+      <Button onClick={() => tie(lamp.id, element.id)}>Tie the lamp to it</Button>
+      {element.lit && <p className="la-note">Its shadow then comes from the picture.</p>}
+    </>}
+    {tieError && <FieldError id="lighting-tie-error">{tieError}</FieldError>}
     {element.lit && <NumberField label="Amount" value={element.lit.amount} min={0} max={1} commit={setShadow} />}
   </fieldset>;
 }

@@ -237,11 +237,16 @@ one, which is the rollback floor; those commits predate Slice 21a and already ca
 A stored scene with a lamp, a sun, a piece marked lit, or a ground setting
 requires shared scene format Slices 9 and 9b and Scenaria whole-game Slice 6a
 on the hosted app, the separately installed worker, and every local app and
-worker that reads it. This is also the rollback floor for backups containing
-lighting edits or those scene records. The lighting editor is enabled in the
-isolated demonstration only. The hosted and regular local app keep lighting
-writes disabled pending the reader rollout. The check on a physical phone belongs
-to Slice 10 of the
+worker that reads it. Slice 6b adds demo-only lamp tying/untying and tied-lamp
+dragging without changing the stored scene format (`BuiltScene`), so Slice 6a /
+format 9+9b readers can still read saved 6b scene documents. The regular
+rollout is unchanged: regular local builds have `wholeGame` on and
+`sceneLighting` off, while hosted builds keep both `wholeGame` and
+`sceneLighting` off. Demo-only histories or backups that contain a Slice 6b
+`SetSceneLight` receipt with `carrier` (tying or untying a `lit` prop) require
+Slice 6b to replay or restore, because Slice 6a's strict `SetSceneLight`
+schema rejects `carrier`. The lighting editor is enabled in the isolated
+demonstration only. The check on a physical phone belongs to Slice 10 of the
 [shared scene format](../../../docs/plans/shared-scene-format.md#slice-10-mechanaria-shows-the-light),
 before a player sees a light. Use the measurement page for it. From the repository
 root, run the following and open <http://127.0.0.1:4320/>. The server uses synthetic pictures.

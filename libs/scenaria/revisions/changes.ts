@@ -5,7 +5,7 @@ import {
   SceneConflict, showSplit, shownSplit, snapshotOverlay, type Edit, type EditCommand,
 } from '../scene/index.ts';
 import { castEffects, ownEffects, pieceArtworkAssets, propSnapshot, readPicture, snapshotNodes } from '../scene/pieces.ts';
-import { lightKindOf, readSceneLight } from '../scene/lights.ts';
+import { lightKindOf, readSceneLight, tieSceneLight } from '../scene/lights.ts';
 
 export type Change = Pick<EditCommand, 'target' | 'edit' | 'expected'>;
 
@@ -71,7 +71,7 @@ export function independent(scene: BuiltScene, a: Change, b: Change) {
   const lightingTargets = ({ edit, target }: Change) => {
     if (edit.type === 'SetLightShadows') return edit.pieces.map(p => p.id);
     if (edit.type === 'SetSceneLight') return [target, ...lights.filter(e => lightKindOf(e) === edit.lightKind).map(e => e.id),
-      ...(edit.light?.parent ? [edit.light.parent] : [])];
+      ...(edit.light?.parent ? [edit.light.parent] : []), ...(edit.carrier ? [edit.carrier.id] : [])];
     if (edit.type === 'SetPiecePictures') return edit.pictures.map(p => p.id);
     if (edit.type === 'SetLook' || edit.type === 'RemoveLook') {
       const look = edit.type === 'SetLook' ? edit.look : undefined;
@@ -366,7 +366,11 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
   if (allowLighting) {
     for (const node of from.hierarchy.elements) {
       const lightKind = lightKindOf(node);
-      if (lightKind && lightKindOf(target.hierarchy.elements.find(e => e.id === node.id)) !== lightKind) {
+      if (!lightKind) continue;
+      const targetNode = target.hierarchy.elements.find(e => e.id === node.id);
+      const targetParent = targetNode ? target.hierarchy.elements.find(e => 'children' in e && e.children.includes(node.id)) : undefined;
+      const missingTargetCarrier = targetParent?.kind === 'prop' && !from.hierarchy.elements.some(e => e.id === targetParent.id);
+      if (lightKindOf(targetNode) !== lightKind || missingTargetCarrier) {
         stageLight({ target: node.id, edit: { type: 'SetSceneLight', lightKind, light: null } });
       }
     }
@@ -385,18 +389,25 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
     for (const node of target.hierarchy.elements) {
       const lightKind = lightKindOf(node);
       if (!lightKind) continue;
-      const saved = readSceneLight(lightBase, node.id);
+      const initialSaved = readSceneLight(lightBase, node.id);
       const wanted = readSceneLight(target, node.id)!;
       if (wanted.parent && lightBase.hierarchy.elements.some(e => e.id === wanted.parent && e.kind === 'prop' && e.lit)) {
         stageLight({ target: wanted.parent, edit: { type: 'SetLightShadows', pieces: [{ id: wanted.parent, amount: null }] } });
       }
+      if (initialSaved && lightKind === 'lamp' && initialSaved.parent !== wanted.parent) {
+        const reparent = tieSceneLight(lightBase, node.id, wanted.parent, { allowGroup: true });
+        stageLight({ target: node.id, edit: reparent.ok ? reparent.edit : { type: 'SetSceneLight', lightKind, light: null } });
+      }
+      const saved = readSceneLight(lightBase, node.id);
       const sameParent = saved && saved.parent === wanted.parent;
+      const rotationChanged = Boolean(sameParent && (saved.landscape.rotation !== wanted.landscape.rotation
+        || (lightBase.layouts.portrait && saved.portrait?.rotation !== wanted.portrait?.rotation)));
       const portrait = lightBase.layouts.portrait
-        && (sameParent && saved.portrait || wanted.portrait || wanted.landscape);
+        && (sameParent && !rotationChanged && saved.portrait || wanted.portrait || wanted.landscape);
       const element = { ...wanted.element };
       if (saved?.element.lock) element.lock = saved.element.lock;
       else delete element.lock;
-      const adjusted = { element, landscape: sameParent ? saved.landscape : wanted.landscape,
+      const adjusted = { element, landscape: sameParent && !rotationChanged ? saved.landscape : wanted.landscape,
         ...(portrait && { portrait }), ...(wanted.parent && { parent: wanted.parent }),
         ...(sameParent && { index: saved.index }), ...(saved?.looks && { looks: saved.looks }) };
       if (!equal(saved, adjusted)) {
