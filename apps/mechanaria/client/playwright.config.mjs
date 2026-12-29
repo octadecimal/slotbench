@@ -13,7 +13,8 @@ const withServer = [
 ];
 // Each of these starts a page and a server of its own, on per-worker ports.
 const folderTests = ["**/folder-play.test.ts"];
-const winTests = ["**/win-sizes.test.ts", "**/win-boxes.test.ts"];
+const winTests = ["**/win-sizes.test.ts"];
+const boxTests = ["**/win-boxes.test.ts"];
 const url = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
@@ -37,11 +38,12 @@ export default defineConfig({
   projects: [
     {
       name: "pages",
-      testIgnore: [...withServer, ...folderTests, ...winTests],
+      testIgnore: [...withServer, ...folderTests, ...winTests, ...boxTests],
     },
     { name: "server", testMatch: withServer, workers: 1 },
     { name: "folder", testMatch: folderTests, workers: 2 },
     { name: "wins", testMatch: winTests, workers: 2 },
+    { name: "boxes", testMatch: boxTests, workers: 1 },
   ],
   webServer: {
     command: "vite",

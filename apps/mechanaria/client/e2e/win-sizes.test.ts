@@ -1550,7 +1550,6 @@ stage.running.call = (action, data) => {
     // Pocket Lines landscape (1600x900 scaled 0.3 to 480x270): safeArea (80,45) + hud (0,713) +
     // spin-button (1250,0) = (1330,758) -> (399, 227.4), opaque circle radius 18.3 px.
     const spinClip: Rect = { x: 375, y: 202, width: 48, height: 50 };
-    const reelsClip: Rect = { x: 120, y: 39, width: 240, height: 144 };
     const countSounds = async (id: string) =>
       (await soundsInOrder(page)).filter((s) => s === id).length;
 
