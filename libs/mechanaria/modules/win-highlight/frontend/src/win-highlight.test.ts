@@ -469,14 +469,16 @@ describe("win sizes, dark sheet, and soft leaving", () => {
     stage.setReducedMotion(true);
     stage.holdReducedMotion(true);
     void mark([0, 0]);
-    // At reducedMotion (strength 0), box appears immediately at full opacity without fade-in.
+    // At reducedMotion (strength 0), box fades in softly instead of jumping to full opacity in one frame.
     clock.advance(16);
+    expect(outlines()[0]?.opacity).toBeLessThan(1);
+    clock.advance(160);
     expect(outlines()[0]?.opacity).toBe(1);
     // Changing live reducedMotion while held does not affect the current round.
     stage.setReducedMotion(false);
     await running.call("clear");
     void mark([1, 0]);
-    clock.advance(16);
+    clock.advance(176);
     expect(outlines()[0]?.opacity).toBe(1);
     // Releasing the round hold lets the next round read the new live setting.
     await running.call("clear");
@@ -724,7 +726,9 @@ describe("gilded and corners boxes", () => {
     void mark([0, 1], [1, 1], [2, 1]);
     // At 50 ms: only reel 0 has started (reel 1 starts at 110 ms, reel 2 at 220 ms).
     clock.advance(50);
-    expect(shapes().filter((s) => s.shape === "rectangle")).toHaveLength(3);
+    expect(
+      shapes().filter((s) => s.shape === "stamp" && s.reveal !== undefined),
+    ).toHaveLength(1);
     expect(glowShapes()).toHaveLength(1);
 
     // At 200 ms: reel 0 and reel 1 have started, reel 2 has not.
@@ -747,7 +751,7 @@ describe("gilded and corners boxes", () => {
     // By 800 ms, all reels have settled to scale 1 and running light is active.
     clock.advance(200);
     const settledStamps = shapes().filter((s) => s.shape === "stamp");
-    expect(settledStamps).toHaveLength(12);
+    expect(settledStamps).toHaveLength(3);
     for (const s of settledStamps) {
       if (s.shape === "stamp") expect(s.scaleX).toBeCloseTo(1, 5);
     }
@@ -782,7 +786,7 @@ describe("gilded and corners boxes", () => {
     });
     void mark([0, 1]);
     clock.advance(50);
-    expect(shapes().some((s) => s.shape === "corners")).toBe(true);
+    expect(shapes().some((s) => s.shape === "stamp")).toBe(true);
 
     clock.advance(550);
     await settle();
@@ -820,7 +824,7 @@ describe("gilded and corners boxes", () => {
     void still.mark([0, 1], [4, 1]);
     still.clock.advance(350);
     const stillStamps = still.shapes().filter((s) => s.shape === "stamp");
-    expect(stillStamps).toHaveLength(8);
+    expect(stillStamps).toHaveLength(2);
     for (const s of stillStamps) {
       if (s.shape === "stamp") expect(s.scaleX).toBe(1);
     }
@@ -967,14 +971,14 @@ describe("gilded and corners boxes", () => {
     await settle();
     expect(sheets()).toHaveLength(1);
     const settledBefore = shapes().filter((s) => s.shape === "stamp").length;
-    expect(settledBefore).toBe(8);
+    expect(settledBefore).toBe(2);
 
     // Line 2 shares [0, 1] and adds [2, 0]: at 80 ms (mid-160ms opening), two sheets ease [2, 0] open
     // while [0, 1] and [1, 1] remain settled stamps without re-arriving.
     void mark([0, 1], [2, 0]);
     clock.advance(80);
     expect(sheets()).toHaveLength(2);
-    expect(shapes().filter((s) => s.shape === "stamp").length).toBe(8);
+    expect(shapes().filter((s) => s.shape === "stamp").length).toBe(2);
 
     // After 160 ms, back to one sheet with all three cells open.
     clock.advance(80);
@@ -1070,13 +1074,13 @@ describe("gilded and corners boxes", () => {
     expect(at400).not.toEqual(atJump);
     expect(at800).not.toEqual(at400);
 
-    // Jumping and then snapping freezes to a still state.
+    // Jumping and then snapping in hold keeps light, sheen, and pulse moving; clear + snap stops.
     running.replay?.apply("mark", { positions: [[0, 0]] });
     running.replay?.apply("hold", {});
     running.snap();
     const snapped = shapes();
-    clock.advance(400);
-    expect(shapes()).toEqual(snapped);
+    clock.advance(750);
+    expect(shapes()).not.toEqual(snapped);
     await running.call("clear");
   });
 
@@ -1326,5 +1330,55 @@ describe("gilded and corners boxes", () => {
     expect(
       b.shapes().some((s) => s.shape === "rectangle" && s.blend === "add"),
     ).toBe(false);
+  });
+
+  it("eases a second line in and dims the first softly with reducedMotion or strength 0 without jumping", async () => {
+    for (const kind of ["gilded", "corners"] as const) {
+      for (const mode of ["reducedMotion", "strength0"] as const) {
+        const ctx = open({
+          kind,
+          strength: mode === "strength0" ? 0 : 1,
+          time: 600,
+          withEngineFields: true,
+        });
+        if (mode === "reducedMotion") ctx.stage.setReducedMotion(true);
+
+        const cellOpacities = () => {
+          const map = new Map<number, number>();
+          for (const s of ctx.shapes()) {
+            if (s.shape !== "stamp") continue;
+            const key = Math.round(s.x);
+            if (!map.has(key)) map.set(key, s.opacity ?? 1);
+            expect(s.scaleX ?? 1).toBe(1);
+          }
+          return map;
+        };
+
+        void ctx.mark([0, 0]);
+        let prev = cellOpacities();
+        for (let t = 16; t <= 600; t += 16) {
+          ctx.clock.advance(16);
+          const cur = cellOpacities();
+          for (const [k, op] of cur) {
+            expect(Math.abs(op - (prev.get(k) ?? 0))).toBeLessThanOrEqual(0.1);
+          }
+          prev = cur;
+        }
+        await settle();
+
+        void ctx.mark([1, 0]);
+        for (let t = 16; t <= 600; t += 16) {
+          ctx.clock.advance(16);
+          const cur = cellOpacities();
+          for (const k of new Set([...prev.keys(), ...cur.keys()])) {
+            expect(
+              Math.abs((cur.get(k) ?? 0) - (prev.get(k) ?? 0)),
+              `${kind} ${mode} step ${t}`,
+            ).toBeLessThanOrEqual(0.1);
+          }
+          prev = cur;
+        }
+      }
+    }
   });
 });

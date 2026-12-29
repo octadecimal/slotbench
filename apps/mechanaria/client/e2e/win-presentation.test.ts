@@ -166,3 +166,30 @@ test("the workbench whole round draws default gilded boxes using defaultRoots", 
     (await compare(page, reelShot, restReels, nothing)).different,
   ).toBeGreaterThan(5000);
 });
+
+test("win-highlight card without recorded rounds draws a box when mark is triggered", async ({
+  page,
+}) => {
+  const highlightLib = "mechanaria-win-highlight-frontend";
+  const choices = {
+    settings: { kind: "gilded" },
+    references: {
+      root: on("reel-area"),
+      cells: on("win-outlines"),
+      glow: on("table"),
+    },
+  };
+  await page.clock.install();
+  await page.goto(
+    `/workbench.html?only=${highlightLib}&${highlightLib}=${JSON.stringify(choices)}`,
+  );
+  const card = page.getByRole("article", { name: "Win highlight" });
+  await expect(card).toBeVisible();
+  await expect(card.getByRole("form", { name: "Send a round" })).toHaveCount(0);
+  await holdTime(page);
+  const before = await picture(page);
+  await card.getByLabel("positions").fill("[[0,0],[1,1]]");
+  await card.getByRole("button", { name: "mark", exact: true }).click();
+  await page.clock.runFor(600);
+  expect(await changed(page, before)).toBeGreaterThan(1000);
+});

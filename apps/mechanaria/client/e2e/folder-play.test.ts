@@ -1450,36 +1450,20 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
   }
 
   for (const mode of ["served", "built"] as const) {
-    test(`every animation-only failure opens cleanly and completes a round in the ${mode} game while required art stays strict`, async ({
-      page,
-    }) => {
-      test.setTimeout(120_000);
-      await page.setViewportSize({ width: 640, height: 360 });
-      const folder = await copy("pocket-lines");
-      const spinBytes = await readFile(join(folder, "assets/images/spin.png"));
-      const halfBytes = spinBytes.subarray(0, Math.floor(spinBytes.length / 2));
-      await addOrphanAnimationPicture(folder, spinBytes);
-
-      const opened =
-        mode === "served"
-          ? { srv: await client(folder), out: undefined }
-          : await openBuilt(folder, "built-valid");
-      const address = opened.srv.resolvedUrls?.local[0];
-      if (!address) throw new Error(`The ${mode} client did not start.`);
-
+    const playBrokenCheck = async (
+      page: Page,
+      url: string,
+      expectedWarning: RegExp,
+      roundCount: number,
+    ) => {
       const warnings: string[] = [];
-      page.on("console", (msg) => {
+      const onConsole = (msg: { type: () => string; text: () => string }) => {
         if (msg.type() === "warning" && !msg.text().startsWith("[.WebGL-")) {
           warnings.push(msg.text());
         }
-      });
-
-      const openAndPlayRound = async (
-        url: string,
-        expectedWarning: RegExp,
-        roundCount: number,
-      ) => {
-        warnings.length = 0;
+      };
+      page.on("console", onConsole);
+      try {
         const ready = session(page);
         await page.goto(url);
         await ready;
@@ -1497,7 +1481,27 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
         await spin;
         await expect(up).toBeEnabled();
         await expect.poll(() => server.closed()).toHaveLength(roundCount);
-      };
+        return warnings;
+      } finally {
+        page.off("console", onConsole);
+      }
+    };
+
+    test(`animation-only request failures open cleanly and complete a round in the ${mode} game while required art stays strict`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 640, height: 360 });
+      const folder = await copy("pocket-lines");
+      const spinBytes = await readFile(join(folder, "assets/images/spin.png"));
+      const halfBytes = spinBytes.subarray(0, Math.floor(spinBytes.length / 2));
+      await addOrphanAnimationPicture(folder, spinBytes);
+
+      const opened =
+        mode === "served"
+          ? { srv: await client(folder), out: undefined }
+          : await openBuilt(folder, "built-valid");
+      const address = opened.srv.resolvedUrls?.local[0];
+      if (!address) throw new Error(`The ${mode} client did not start.`);
 
       const importPatterns: {
         readonly label: string;
@@ -1539,21 +1543,27 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
         await page.route("**/game/assets/images/orphan.png", (route) =>
           route.abort(),
         );
-        await openAndPlayRound(address, /orphan\.png/, ++roundsCompleted);
+        await playBrokenCheck(
+          page,
+          address,
+          /orphan\.png/,
+          ++roundsCompleted,
+        );
         await page.unroute("**/game/assets/images/orphan.png");
 
         // 2. Animation-only half a picture served to browser (decode failure).
         await page.route("**/game/assets/images/orphan.png", (route) =>
           route.fulfill({ contentType: "image/png", body: halfBytes }),
         );
-        await openAndPlayRound(address, /orphan/, ++roundsCompleted);
+        await playBrokenCheck(page, address, /orphan/, ++roundsCompleted);
         await page.unroute("**/game/assets/images/orphan.png");
 
         // 3. Motion JSON file aborted in browser.
         await page.route(/\/game\/scene\/motion-[0-9a-f]{8}\.json$/, (route) =>
           route.abort(),
         );
-        await openAndPlayRound(
+        await playBrokenCheck(
+          page,
           address,
           /scene\/motion-[0-9a-f]{8}\.json/,
           ++roundsCompleted,
@@ -1563,7 +1573,8 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
         // 4. Each dynamic JavaScript import for animation aborted individually.
         for (const { pattern } of importPatterns) {
           await page.route(pattern, (route) => route.abort());
-          await openAndPlayRound(
+          await playBrokenCheck(
+            page,
             address,
             /motion|Failed to fetch dynamically imported module|import/i,
             ++roundsCompleted,
@@ -1583,12 +1594,24 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
       } finally {
         await opened.srv.close();
       }
+    });
 
-      // 6. Folder with missing or truncated animation-only picture at read/build time
-      // must still serve/build and open cleanly in the browser — both when named in
-      // animation.pictures and when named ONLY inside the motion file's rig parts.
-      for (const source of ["scene-pictures", "motion-only"] as const) {
-        for (const variant of ["missing-file", "half-file"] as const) {
+    for (const source of ["scene-pictures", "motion-only"] as const) {
+      for (const variant of ["missing-file", "half-file"] as const) {
+        test(`broken ${source} ${variant} opens cleanly and completes a round in the ${mode} game`, async ({
+          page,
+        }) => {
+          await page.setViewportSize({ width: 640, height: 360 });
+          const spinBytes = await readFile(
+            join(
+              await copy("pocket-lines"),
+              "assets/images/spin.png",
+            ),
+          );
+          const halfBytes = spinBytes.subarray(
+            0,
+            Math.floor(spinBytes.length / 2),
+          );
           const brokenRoot = await mkdtemp(join(temp, `${source}-${variant}-`));
           const brokenFolder = await copyGame(brokenRoot, "pocket-lines");
           if (source === "scene-pictures") {
@@ -1645,10 +1668,9 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
             const brokenUrl = broken.srv.resolvedUrls?.local[0];
             if (!brokenUrl)
               throw new Error("Broken folder server did not start.");
-            await server.kill();
-            server.forget();
             await server.start({ game: brokenFolder, rounds: "win" });
-            await openAndPlayRound(
+            const warnings = await playBrokenCheck(
+              page,
               brokenUrl,
               /scene\/motion-[0-9a-f]{8}\.json/,
               1,
@@ -1657,8 +1679,8 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
           } finally {
             await broken.srv.close();
           }
-        }
+        });
       }
-    });
+    }
   }
 });

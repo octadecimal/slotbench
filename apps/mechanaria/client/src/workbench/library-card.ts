@@ -154,6 +154,13 @@ function graphControls(
     .find((r) => BigInt(r.total) > BigInt(r.wager));
   if (firstCelebrated) {
     writeRoundSettled(graph, firstCelebrated, "100");
+  } else {
+    const sample: Record<string, Json> = {};
+    if ("settled.bet" in graph.model.fields) sample["settled.bet"] = "100";
+    if ("settled.win" in graph.model.fields) sample["settled.win"] = "500";
+    if ("settled.winMultiple" in graph.model.fields)
+      sample["settled.winMultiple"] = { numerator: "5", denominator: "1" };
+    if (Object.keys(sample).length > 0) graph.model.writeMany(sample);
   }
   const say = (what: string) => note(title, what);
   const { form: sendRound, cut } = createRoundForm(graph, rounds, say);

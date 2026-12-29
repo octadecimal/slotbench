@@ -311,100 +311,38 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
 
   if (input.kind === "gilded") {
     const cfg = boxRules.gilded;
-    if (state.on >= 1) {
-      const pad = Math.ceil(11 * scale);
-      const band = Math.ceil(
-        pad + cfg.innerInset * scale + cfg.innerWidth * scale,
-      );
-      const frameDefs = cachedDefs(
-        `gilded:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
-        () => gildedFrameShapes(-w0 / 2, -h0 / 2, w0, h0, r0, scale, base),
-      );
-      const fullW = w0 + 2 * pad;
-      const sideH = Math.max(1, h0 + 2 * pad - 2 * band);
-      for (const region of [
-        {
-          tag: "t",
-          bounds: { x: -w0 / 2 - pad, y: -h0 / 2 - pad, width: fullW, height: band },
-        },
-        {
-          tag: "b",
-          bounds: { x: -w0 / 2 - pad, y: h0 / 2 + pad - band, width: fullW, height: band },
-        },
-        {
-          tag: "l",
-          bounds: { x: -w0 / 2 - pad, y: -h0 / 2 - pad + band, width: band, height: sideH },
-        },
-        {
-          tag: "r",
-          bounds: { x: w0 / 2 + pad - band, y: -h0 / 2 - pad + band, width: band, height: sideH },
-        },
-      ] as const) {
-        shapes.push({
-          shape: "stamp",
-          key: `gilded-${region.tag}:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
-          bounds: region.bounds,
-          x: cx,
-          y: cy,
-          scaleX: state.s,
-          scaleY: state.s,
-          opacity: state.al,
-          shapes: frameDefs,
-        });
-      }
-    } else {
-      const bw = w0 * state.s;
-      const bh = h0 * state.s;
-      const br = r0 * state.s;
-      const bx = cx - bw / 2;
-      const by = cy - bh / 2;
-      const sc = scale * state.s;
-      const per = roundedRectPerimeter(bw, bh, br);
-      const dash = [per * state.on, per * 2];
-      const innerInset = cfg.innerInset * sc;
-      const outerOutset = cfg.outerOutset * sc;
-      shapes.push(
-        {
-          shape: "rectangle",
-          x: bx - outerOutset,
-          y: by - outerOutset,
-          width: bw + 2 * outerOutset,
-          height: bh + 2 * outerOutset,
-          corner: br + outerOutset,
-          line: cfg.outerColor,
-          lineWidth: cfg.outerWidth * sc,
-          opacity: cfg.outerAlpha * state.al,
-          dash,
-          lineCap: "round",
-        },
-        {
-          shape: "rectangle",
-          x: bx,
-          y: by,
-          width: bw,
-          height: bh,
-          corner: br,
-          line: input.color,
-          lineWidth: cfg.mainWidth * sc,
-          opacity: state.al,
-          dash,
-          lineCap: "round",
-        },
-        {
-          shape: "rectangle",
-          x: bx + innerInset,
-          y: by + innerInset,
-          width: bw - 2 * innerInset,
-          height: bh - 2 * innerInset,
-          corner: Math.max(0, br - innerInset),
-          line: "#fffae4",
-          lineWidth: cfg.innerWidth * sc,
-          opacity: state.al,
-          dash,
-          lineCap: "round",
-        },
-      );
-    }
+    const pad = Math.ceil(11 * scale);
+    const frameDefs = cachedDefs(
+      `gilded:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
+      () => gildedFrameShapes(-w0 / 2, -h0 / 2, w0, h0, r0, scale, base),
+    );
+    shapes.push({
+      shape: "stamp",
+      key: `gilded:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
+      bounds: {
+        x: -w0 / 2 - pad,
+        y: -h0 / 2 - pad,
+        width: w0 + 2 * pad,
+        height: h0 + 2 * pad,
+      },
+      x: cx,
+      y: cy,
+      scaleX: state.s,
+      scaleY: state.s,
+      opacity: state.al,
+      shapes: frameDefs,
+      ...(state.on < 1
+        ? {
+            reveal: {
+              width: w0,
+              height: h0,
+              corner: r0,
+              inset: (cfg.innerInset + cfg.innerWidth + 2) * scale,
+              progress: state.on,
+            },
+          }
+        : {}),
+    });
 
     if (state.on >= 1 && input.strength > cfg.runningLight.minStrength) {
       const bw = w0 * state.s;
@@ -466,159 +404,71 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
     r0 + 1 * scale,
     cfg.armPerShortSide * Math.min(w0, h0),
   );
-  if (state.on >= 1) {
-    const pad = Math.ceil(11 * scale);
-    const cornerExtent = Math.ceil(pad + fullArm + cfg.mainWidth * scale);
-    const cornerDefs = cachedDefs(
-      `corners:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
-      () =>
-        cornersFrameShapes(
-          -w0 / 2,
-          -h0 / 2,
-          w0,
-          h0,
-          r0,
-          fullArm,
-          scale,
-          base,
-        ),
-    );
-    for (const region of [
-      {
-        tag: "tl",
-        bounds: {
-          x: -w0 / 2 - pad,
-          y: -h0 / 2 - pad,
-          width: cornerExtent,
-          height: cornerExtent,
-        },
+  const pad = Math.ceil(11 * scale);
+  const cornerExtent = Math.ceil(pad + fullArm + cfg.mainWidth * scale * 0.5);
+  const cornerDefs = cachedDefs(
+    `corners:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
+    () =>
+      cornersFrameShapes(
+        -w0 / 2,
+        -h0 / 2,
+        w0,
+        h0,
+        r0,
+        fullArm,
+        scale,
+        base,
+      ),
+  );
+  for (const region of [
+    {
+      tag: "tl",
+      bounds: {
+        x: -w0 / 2 - pad,
+        y: -h0 / 2 - pad,
+        width: cornerExtent,
+        height: cornerExtent,
       },
-      {
-        tag: "tr",
-        bounds: {
-          x: w0 / 2 + pad - cornerExtent,
-          y: -h0 / 2 - pad,
-          width: cornerExtent,
-          height: cornerExtent,
-        },
+    },
+    {
+      tag: "tr",
+      bounds: {
+        x: w0 / 2 + pad - cornerExtent,
+        y: -h0 / 2 - pad,
+        width: cornerExtent,
+        height: cornerExtent,
       },
-      {
-        tag: "bl",
-        bounds: {
-          x: -w0 / 2 - pad,
-          y: h0 / 2 + pad - cornerExtent,
-          width: cornerExtent,
-          height: cornerExtent,
-        },
+    },
+    {
+      tag: "bl",
+      bounds: {
+        x: -w0 / 2 - pad,
+        y: h0 / 2 + pad - cornerExtent,
+        width: cornerExtent,
+        height: cornerExtent,
       },
-      {
-        tag: "br",
-        bounds: {
-          x: w0 / 2 + pad - cornerExtent,
-          y: h0 / 2 + pad - cornerExtent,
-          width: cornerExtent,
-          height: cornerExtent,
-        },
+    },
+    {
+      tag: "br",
+      bounds: {
+        x: w0 / 2 + pad - cornerExtent,
+        y: h0 / 2 + pad - cornerExtent,
+        width: cornerExtent,
+        height: cornerExtent,
       },
-    ] as const) {
-      shapes.push({
-        shape: "stamp",
-        key: `corners-${region.tag}:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
-        bounds: region.bounds,
-        x: cx,
-        y: cy,
-        scaleX: state.s,
-        scaleY: state.s,
-        opacity: state.al,
-        shapes: cornerDefs,
-      });
-    }
-  } else {
-    const bw = w0 * state.s;
-    const bh = h0 * state.s;
-    const br = r0 * state.s;
-    const bx = cx - bw / 2;
-    const by = cy - bh / 2;
-    const sc = scale * state.s;
-    const arm = Math.max(
-      br + 1 * sc,
-      cfg.armPerShortSide * Math.min(bw, bh) * state.on,
-    );
-    const rivetR = cfg.rivet.radius * sc;
-    const rivetInset = cfg.rivet.insetPerCorner * br + cfg.rivet.insetAdd * sc;
-    const highlightR = rivetR * 0.45;
-    const highlightOff = cfg.rivet.lightOffset * sc;
-    shapes.push(
-      {
-        shape: "corners",
-        x: bx,
-        y: by + cfg.shadowOffsetY * sc,
-        width: bw,
-        height: bh,
-        corner: br,
-        arm,
-        line: "#000000",
-        lineWidth: (cfg.mainWidth + 2.5) * sc,
-        lineCap: "round",
-        lineJoin: "round",
-        opacity: cfg.shadowAlpha * 0.4 * state.al,
-      },
-      {
-        shape: "corners",
-        x: bx,
-        y: by,
-        width: bw,
-        height: bh,
-        corner: br,
-        arm,
-        line: input.color,
-        lineWidth: cfg.mainWidth * sc,
-        lineCap: "round",
-        lineJoin: "round",
-        opacity: state.al,
-      },
-      {
-        shape: "corners",
-        x: bx,
-        y: by,
-        width: bw,
-        height: bh,
-        corner: br,
-        arm,
-        line: cfg.innerColor,
-        lineWidth: cfg.innerWidth * sc,
-        lineCap: "round",
-        lineJoin: "round",
-        opacity: cfg.innerAlpha * state.al,
-      },
-    );
-    for (const [rx, ry] of [
-      [bx + rivetInset, by + rivetInset],
-      [bx + bw - rivetInset, by + rivetInset],
-      [bx + bw - rivetInset, by + bh - rivetInset],
-      [bx + rivetInset, by + bh - rivetInset],
-    ] as const) {
-      shapes.push(
-        {
-          shape: "ellipse",
-          x: rx - rivetR,
-          y: ry - rivetR,
-          width: 2 * rivetR,
-          height: 2 * rivetR,
-          fill: input.color,
-          opacity: state.al,
-        },
-        {
-          shape: "ellipse",
-          x: rx - highlightOff - highlightR,
-          y: ry - highlightOff - highlightR,
-          width: 2 * highlightR,
-          height: 2 * highlightR,
-          fill: "#fffff5",
-          opacity: state.al,
-        },
-      );
-    }
+    },
+  ] as const) {
+    shapes.push({
+      shape: "stamp",
+      key: `corners-${region.tag}:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
+      bounds: region.bounds,
+      x: cx,
+      y: cy,
+      scaleX: state.s,
+      scaleY: state.s,
+      opacity: state.al,
+      shapes: cornerDefs,
+    });
   }
 
   if (input.strength > cfg.sheen.minStrength) {

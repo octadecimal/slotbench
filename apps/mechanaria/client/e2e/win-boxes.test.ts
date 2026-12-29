@@ -786,13 +786,17 @@ test("jump to the count of round 265 continues light and pulse and leaves cleanl
     await page.clock.runFor(1600);
     await expect(raise).toBeEnabled();
 
-    // Jump to the count step (hold = 4), go on, and check +400 and +800 ms.
+    // Jump to the count step (award-applied), go on, and check +400 and +800 ms.
+    const countStep = r265.events.findIndex(
+      (e) => e.payload.kind === "award-applied",
+    );
+    expect(countStep).toBeGreaterThan(4);
     await startRound(page);
-    await page.clock.runFor(50);
-    await page.evaluate(() => {
+    await page.clock.runFor(32);
+    await page.evaluate((step) => {
       const jump = Reflect.get(window, "jumpToStep") as (s: number) => void;
-      jump(4);
-    });
+      jump(step);
+    }, countStep);
     const atJump = await snapRegion();
     await page.clock.runFor(400);
     const at400 = await snapRegion();
@@ -807,13 +811,15 @@ test("jump to the count of round 265 continues light and pulse and leaves cleanl
       (await compare(page, at800, at400, winAmountBox)).different,
     ).toBeGreaterThan(20);
 
-    // Let the count finish and leave cleanly.
-    await page.clock.runFor(2700);
+    // Real reload in the middle of the count settles cleanly to the resting screen.
+    const reloaded = session(page);
+    await page.reload();
+    await reloaded;
     await expect(raise).toBeEnabled();
-    const afterLeave = await snapRegion();
+    const afterReload = await snapRegion();
     await page.clock.runFor(200);
     expect(
-      (await compare(page, await snapRegion(), afterLeave, winAmountBox))
+      (await compare(page, await snapRegion(), afterReload, winAmountBox))
         .different,
     ).toBe(0);
   } finally {
@@ -938,7 +944,18 @@ for (const kind of ["gilded", "corners"] as const) {
       expect(
         (await compare(page, await snapRegion(), evenSnap0, winAmountBox))
           .different,
-        `${kind} 1x bet stays quiet after reload`,
+        `${kind} 1x bet stays quiet after snap`,
+      ).toBe(0);
+
+      const reloaded = session(page);
+      await page.reload();
+      await reloaded;
+      const evenReload0 = await snapRegion();
+      await page.clock.runFor(200);
+      expect(
+        (await compare(page, await snapRegion(), evenReload0, winAmountBox))
+          .different,
+        `${kind} 1x bet stays quiet after real reload`,
       ).toBe(0);
 
       await page.clock.runFor(1600);
@@ -971,26 +988,27 @@ async function countSpikePixels(
   next: Buffer,
 ): Promise<number> {
   const [a, b, c] = await Promise.all([
-    sharp(prev).raw().toBuffer(),
-    sharp(cur).raw().toBuffer(),
-    sharp(next).raw().toBuffer(),
+    sharp(prev).raw().toBuffer({ resolveWithObject: true }),
+    sharp(cur).raw().toBuffer({ resolveWithObject: true }),
+    sharp(next).raw().toBuffer({ resolveWithObject: true }),
   ]);
+  const ch = b.info.channels;
   let spikes = 0;
-  for (let i = 0; i < b.length; i += 4) {
+  for (let i = 0; i < b.data.length; i += ch) {
     const ab = Math.max(
-      Math.abs(a[i]! - b[i]!),
-      Math.abs(a[i + 1]! - b[i + 1]!),
-      Math.abs(a[i + 2]! - b[i + 2]!),
+      Math.abs(a.data[i]! - b.data[i]!),
+      Math.abs(a.data[i + 1]! - b.data[i + 1]!),
+      Math.abs(a.data[i + 2]! - b.data[i + 2]!),
     );
     const cb = Math.max(
-      Math.abs(c[i]! - b[i]!),
-      Math.abs(c[i + 1]! - b[i + 1]!),
-      Math.abs(c[i + 2]! - b[i + 2]!),
+      Math.abs(c.data[i]! - b.data[i]!),
+      Math.abs(c.data[i + 1]! - b.data[i + 1]!),
+      Math.abs(c.data[i + 2]! - b.data[i + 2]!),
     );
     const ac = Math.max(
-      Math.abs(a[i]! - c[i]!),
-      Math.abs(a[i + 1]! - c[i + 1]!),
-      Math.abs(a[i + 2]! - c[i + 2]!),
+      Math.abs(a.data[i]! - c.data[i]!),
+      Math.abs(a.data[i + 1]! - c.data[i + 1]!),
+      Math.abs(a.data[i + 2]! - c.data[i + 2]!),
     );
     if (ab > 80 && cb > 80 && ac <= 25) spikes++;
   }

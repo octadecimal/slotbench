@@ -87,10 +87,25 @@ export function createRoundForm(
   let events: readonly RecordedEvent[] = [];
   let sent = 0;
   let cut = () => {};
+  const clearSettled = () => {
+    const entries: Record<string, Json> = {};
+    if ("settled.bet" in graph.model.fields) entries["settled.bet"] = "0";
+    if ("settled.win" in graph.model.fields) entries["settled.win"] = "0";
+    if ("settled.winMultiple" in graph.model.fields)
+      entries["settled.winMultiple"] = { numerator: "0", denominator: "1" };
+    if (Object.keys(entries).length > 0) {
+      graph.model.writeMany(entries);
+    }
+  };
   const syncSettled = () => {
     const round = checked[choice.selectedIndex]?.[1];
     if (!round || !bet.checkValidity()) return;
-    writeRoundSettled(graph, round, bet.value);
+    try {
+      writeRoundSettled(graph, round, bet.value);
+    } catch (error) {
+      clearSettled();
+      note(`failed: ${messageOf(error)}`);
+    }
   };
   form.addEventListener("change", () => {
     events = [];

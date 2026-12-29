@@ -17,6 +17,7 @@ import {
 
 const stampScale = 2;
 const glowStampScale = 0.5;
+const ringSegments = 72;
 
 function stampScaleFor(stamp: Extract<Shape, { shape: "stamp" }>): number {
   return stamp.key.startsWith("glow:") ? glowStampScale : stampScale;
@@ -39,24 +40,27 @@ export function isSimpleShape(shape: Shape): boolean {
 }
 
 /**
- * Draws plain shapes via Pixi Graphics and enhanced/cached shapes (gradients,
- * shadows, dashes, additive blend, corners, and stamps) via cached 2D canvas
- * textures + GPU additive Graphics so repeated boxes only move and fade sprites each frame.
+ * Draws plain shapes via Pixi Graphics (cached when unchanged) and enhanced
+ * shapes via cached stamps and GPU meshes under normal premultiplied blending.
  */
 export class BoxLayer {
   readonly container = new Container();
   readonly #sheet = new Graphics();
-  readonly #addGraphics = new Graphics({ blendMode: "add" });
   #clipMask: Graphics | undefined;
   #clipKey = "";
   readonly #stamps = new Map<string, Texture>();
   readonly #sprites: Sprite[] = [];
-  readonly #spriteMasks: (Graphics | undefined)[] = [];
-  readonly #spriteMaskKeys: string[] = [];
-  readonly #dynamicSprites: Sprite[] = [];
-  readonly #dynamicCanvases: HTMLCanvasElement[] = [];
+  readonly #revealMeshes: Mesh[] = [];
+  readonly #revealRings = new Map<
+    string,
+    {
+      readonly innerX: Float32Array;
+      readonly innerY: Float32Array;
+      readonly outerX: Float32Array;
+      readonly outerY: Float32Array;
+    }
+  >();
   readonly #lightMeshes: Mesh[] = [];
-  readonly #lightStripKeys: string[] = [];
   readonly #lightStripBases = new Map<
     string,
     {
@@ -71,7 +75,6 @@ export class BoxLayer {
   #sheenTexture: Texture | undefined;
   readonly #drawSimple: (graphics: Graphics, shape: Shape) => void;
   #sheetKey = "";
-  #hasAddGraphics = false;
   #destroyed = false;
 
   constructor(drawSimple: (graphics: Graphics, shape: Shape) => void) {
@@ -82,15 +85,10 @@ export class BoxLayer {
 
   draw(shapes: readonly Shape[]): void {
     if (this.#destroyed) return;
-    if (this.#hasAddGraphics) {
-      this.#addGraphics.clear();
-      this.#hasAddGraphics = false;
-    }
     let spriteIndex = 0;
-    let dynamicIndex = 0;
+    let revealIndex = 0;
     let lightIndex = 0;
     let sheenIndex = 0;
-    let hasAddGraphics = false;
     const prevStampCount = this.#stamps.size;
 
     const firstClip = shapes[0]?.shape === "stamp" ? shapes[0].clip : undefined;
@@ -136,49 +134,20 @@ export class BoxLayer {
     }
 
     const usedStampKeys = new Set<string>();
-
     const simpleShapes: Shape[] = [];
-    const normalDashShapes: Extract<Shape, { shape: "rectangle" }>[] = [];
-    const addDashShapes: Extract<Shape, { shape: "rectangle" }>[] = [];
-    const cornerShapes: Extract<Shape, { shape: "corners" }>[] = [];
-    const flushDashes = (
-      graphics: Graphics,
-      list: Extract<Shape, { shape: "rectangle" }>[],
-    ) => {
-      if (list.length === 0) return;
-      drawBatchedDashedRects(graphics, list);
-      list.length = 0;
-    };
-
-    const dynamicRuns: {
-      blend: "normal" | "add";
-      shapes: Shape[];
-    }[] = [];
-
-    const flushDynamic = () => {
-      for (const run of dynamicRuns) {
-        const sprite = this.#renderDynamicRun(
-          dynamicIndex++,
-          run.shapes,
-          run.blend,
-        );
-        if (sprite) {
-          this.container.addChild(sprite);
-        }
-      }
-      dynamicRuns.length = 0;
-    };
 
     for (const shape of shapes) {
-      if (isSimpleShape(shape) && dynamicRuns.length === 0) {
+      if (isSimpleShape(shape)) {
         simpleShapes.push(shape);
         continue;
       }
       if (shape.shape === "stamp") {
-        flushDynamic();
         usedStampKeys.add(shape.key);
-        const sIdx = spriteIndex++;
-        const sprite = this.#acquireSprite(sIdx);
+        if (shape.reveal && shape.reveal.progress < 1) {
+          this.#drawRevealMesh(revealIndex++, shape);
+          continue;
+        }
+        const sprite = this.#acquireSprite(spriteIndex++);
         const texture = this.#getStampTexture(shape);
         const res = stampScaleFor(shape);
         const sx = shape.scaleX ?? 1;
@@ -196,50 +165,9 @@ export class BoxLayer {
             ? "add"
             : "normal";
         sprite.visible = true;
-        if (shape.clip && !sharedClip) {
-          let mask = this.#spriteMasks[sIdx];
-          if (!mask) {
-            mask = new Graphics();
-            this.#spriteMasks[sIdx] = mask;
-          }
-          const key = `${shape.clip.x},${shape.clip.y},${shape.clip.width},${shape.clip.height},${shape.clip.corner ?? 0}`;
-          if (this.#spriteMaskKeys[sIdx] !== key) {
-            this.#spriteMaskKeys[sIdx] = key;
-            mask
-              .clear()
-              .roundRect(
-                shape.clip.x,
-                shape.clip.y,
-                shape.clip.width,
-                shape.clip.height,
-                shape.clip.corner ?? 0,
-              )
-              .fill("#ffffff");
-          }
-          mask.visible = true;
-          this.container.addChild(mask);
-          sprite.mask = mask;
-        } else {
-          sprite.mask = null;
-          const mask = this.#spriteMasks[sIdx];
-          if (mask) {
-            mask.clear();
-            mask.visible = false;
-            this.#spriteMaskKeys[sIdx] = "";
-          }
-        }
         if (sprite.parent !== this.container) {
           this.container.addChild(sprite);
         }
-        continue;
-      }
-      if (
-        shape.shape === "corners" &&
-        typeof shape.line === "string" &&
-        !shape.shadow &&
-        !shape.clip
-      ) {
-        cornerShapes.push(shape);
         continue;
       }
       if (
@@ -259,77 +187,21 @@ export class BoxLayer {
         shape.fill.kind === "linear"
       ) {
         this.#drawSheenMesh(sheenIndex++, shape);
-        continue;
-      }
-      if (
-        shape.shape === "rectangle" &&
-        shape.dash &&
-        typeof shape.line === "string"
-      ) {
-        if (shape.blend === "add") {
-          addDashShapes.push(shape);
-          hasAddGraphics = true;
-        } else {
-          normalDashShapes.push(shape);
-        }
-        continue;
-      }
-      if (
-        shape.blend === "add" &&
-        shape.shape === "polygon" &&
-        typeof shape.fill === "string" &&
-        !shape.clip
-      ) {
-        this.#addGraphics.poly(
-          shape.points.map(([px, py]) => ({ x: px, y: py })),
-        );
-        this.#addGraphics.fill({
-          color: shape.fill,
-          alpha: shape.opacity ?? 1,
-        });
-        hasAddGraphics = true;
-        continue;
-      }
-      const blend = shape.blend === "add" ? "add" : "normal";
-      const last = dynamicRuns.at(-1);
-      if (last && last.blend === blend) {
-        last.shapes.push(shape);
-      } else {
-        dynamicRuns.push({ blend, shapes: [shape] });
       }
     }
-    flushDynamic();
-    const nextSheetKey = computeSheetKey(
-      simpleShapes,
-      cornerShapes,
-      normalDashShapes,
-    );
+
+    const nextSheetKey = computeSheetKey(simpleShapes);
     if (nextSheetKey !== this.#sheetKey) {
       this.#sheetKey = nextSheetKey;
       this.#sheet.clear();
       for (const s of simpleShapes) this.#drawSimple(this.#sheet, s);
-      drawBatchedCorners(this.#sheet, cornerShapes);
-      flushDashes(this.#sheet, normalDashShapes);
-    }
-    flushDashes(this.#addGraphics, addDashShapes);
-    this.#hasAddGraphics = hasAddGraphics;
-    if (hasAddGraphics && this.#addGraphics.parent !== this.container) {
-      this.container.addChild(this.#addGraphics);
     }
 
     for (let i = spriteIndex; i < this.#sprites.length; i++) {
-      const s = this.#sprites[i]!;
-      s.mask = null;
-      s.visible = false;
-      const m = this.#spriteMasks[i];
-      if (m) {
-        m.clear();
-        m.visible = false;
-        this.#spriteMaskKeys[i] = "";
-      }
+      this.#sprites[i]!.visible = false;
     }
-    for (let i = dynamicIndex; i < this.#dynamicSprites.length; i++) {
-      this.#dynamicSprites[i]!.visible = false;
+    for (let i = revealIndex; i < this.#revealMeshes.length; i++) {
+      this.#revealMeshes[i]!.visible = false;
     }
     for (let i = lightIndex; i < this.#lightMeshes.length; i++) {
       this.#lightMeshes[i]!.visible = false;
@@ -337,6 +209,7 @@ export class BoxLayer {
     for (let i = sheenIndex; i < this.#sheenMeshes.length; i++) {
       this.#sheenMeshes[i]!.visible = false;
     }
+
     if (this.#stamps.size > prevStampCount && usedStampKeys.size > 0) {
       const usedSizes = new Set<string>();
       for (const k of usedStampKeys) {
@@ -355,9 +228,6 @@ export class BoxLayer {
     if (this.#destroyed) return;
     this.#destroyed = true;
     this.container.mask = null;
-    for (const s of this.#sprites) {
-      s.mask = null;
-    }
     for (const texture of this.#stamps.values()) {
       texture.destroy(true);
     }
@@ -367,17 +237,11 @@ export class BoxLayer {
     }
     this.#lightTextures.clear();
     this.#lightStripBases.clear();
+    this.#revealRings.clear();
     this.#sheenTexture?.destroy(true);
     this.#sheenTexture = undefined;
-    for (const sprite of this.#dynamicSprites) {
-      sprite.texture.destroy(true);
-    }
-    this.#spriteMasks.length = 0;
-    this.#spriteMaskKeys.length = 0;
-    this.#dynamicSprites.length = 0;
-    this.#dynamicCanvases.length = 0;
+    this.#revealMeshes.length = 0;
     this.#lightMeshes.length = 0;
-    this.#lightStripKeys.length = 0;
     this.#sheenMeshes.length = 0;
     this.#sprites.length = 0;
     if (!this.container.destroyed) {
@@ -446,6 +310,132 @@ export class BoxLayer {
     return texture;
   }
 
+  #drawRevealMesh(
+    index: number,
+    stamp: Extract<Shape, { shape: "stamp" }>,
+  ): void {
+    const rev = stamp.reveal;
+    if (!rev || rev.progress <= 0.001) {
+      const existing = this.#revealMeshes[index];
+      if (existing) existing.visible = false;
+      return;
+    }
+    const texture = this.#getStampTexture(stamp);
+    const outset = Math.max(0, -stamp.bounds.x - rev.width / 2);
+    const ringKey = `${rev.width.toFixed(2)}:${rev.height.toFixed(2)}:${rev.corner.toFixed(2)}:${rev.inset.toFixed(2)}:${outset.toFixed(2)}`;
+    let ring = this.#revealRings.get(ringKey);
+    if (!ring) {
+      if (this.#revealRings.size >= 8) this.#revealRings.clear();
+      ring = buildRingSamples(
+        rev.width,
+        rev.height,
+        rev.corner,
+        rev.inset,
+        outset,
+      );
+      this.#revealRings.set(ringKey, ring);
+    }
+
+    let mesh = this.#revealMeshes[index];
+    if (!mesh) {
+      const indices = new Uint32Array(ringSegments * 6);
+      for (let i = 0; i < ringSegments; i++) {
+        const v = i * 2;
+        const t = i * 6;
+        indices[t] = v;
+        indices[t + 1] = v + 1;
+        indices[t + 2] = v + 2;
+        indices[t + 3] = v + 1;
+        indices[t + 4] = v + 3;
+        indices[t + 5] = v + 2;
+      }
+      const geo = new MeshGeometry({
+        positions: new Float32Array((ringSegments + 1) * 4),
+        uvs: new Float32Array((ringSegments + 1) * 4),
+        indices,
+      });
+      mesh = new Mesh({ geometry: geo, texture });
+      mesh.blendMode = "normal";
+      this.#revealMeshes[index] = mesh;
+      this.container.addChild(mesh);
+    } else if (mesh.texture !== texture) {
+      mesh.texture = texture;
+    }
+
+    const exact = Math.min(ringSegments, rev.progress * ringSegments);
+    const fullSteps = Math.floor(exact);
+    const frac = exact - fullSteps;
+    const bx = stamp.bounds.x;
+    const by = stamp.bounds.y;
+    const bw = stamp.bounds.width;
+    const bh = stamp.bounds.height;
+    const pos = mesh.geometry.positions;
+    const uvs = mesh.geometry.uvs;
+
+    let lastIx = 0;
+    let lastIy = 0;
+    let lastOx = 0;
+    let lastOy = 0;
+    for (let k = 0; k <= fullSteps; k++) {
+      const rIdx = k % ringSegments;
+      lastIx = ring.innerX[rIdx]!;
+      lastIy = ring.innerY[rIdx]!;
+      lastOx = ring.outerX[rIdx]!;
+      lastOy = ring.outerY[rIdx]!;
+      const pIdx = k * 4;
+      pos[pIdx] = lastIx;
+      pos[pIdx + 1] = lastIy;
+      pos[pIdx + 2] = lastOx;
+      pos[pIdx + 3] = lastOy;
+      uvs[pIdx] = (lastIx - bx) / bw;
+      uvs[pIdx + 1] = (lastIy - by) / bh;
+      uvs[pIdx + 2] = (lastOx - bx) / bw;
+      uvs[pIdx + 3] = (lastOy - by) / bh;
+    }
+    let nextStart = fullSteps + 1;
+    if (frac > 0.001 && fullSteps < ringSegments) {
+      const nIdx = (fullSteps + 1) % ringSegments;
+      lastIx = lastIx + frac * (ring.innerX[nIdx]! - lastIx);
+      lastIy = lastIy + frac * (ring.innerY[nIdx]! - lastIy);
+      lastOx = lastOx + frac * (ring.outerX[nIdx]! - lastOx);
+      lastOy = lastOy + frac * (ring.outerY[nIdx]! - lastOy);
+      const pIdx = nextStart * 4;
+      pos[pIdx] = lastIx;
+      pos[pIdx + 1] = lastIy;
+      pos[pIdx + 2] = lastOx;
+      pos[pIdx + 3] = lastOy;
+      uvs[pIdx] = (lastIx - bx) / bw;
+      uvs[pIdx + 1] = (lastIy - by) / bh;
+      uvs[pIdx + 2] = (lastOx - bx) / bw;
+      uvs[pIdx + 3] = (lastOy - by) / bh;
+      nextStart++;
+    }
+    const lastU = (lastIx - bx) / bw;
+    const lastV = (lastIy - by) / bh;
+    const lastOU = (lastOx - bx) / bw;
+    const lastOV = (lastOy - by) / bh;
+    for (let k = nextStart; k <= ringSegments; k++) {
+      const pIdx = k * 4;
+      pos[pIdx] = lastIx;
+      pos[pIdx + 1] = lastIy;
+      pos[pIdx + 2] = lastOx;
+      pos[pIdx + 3] = lastOy;
+      uvs[pIdx] = lastU;
+      uvs[pIdx + 1] = lastV;
+      uvs[pIdx + 2] = lastOU;
+      uvs[pIdx + 3] = lastOV;
+    }
+    mesh.geometry.getBuffer("aPosition").update();
+    mesh.geometry.getBuffer("aUV").update();
+    mesh.position.set(stamp.x, stamp.y);
+    mesh.scale.set(stamp.scaleX ?? 1, stamp.scaleY ?? 1);
+    mesh.alpha = stamp.opacity ?? 1;
+    mesh.visible = true;
+    if (mesh.parent !== this.container) {
+      this.container.addChild(mesh);
+    }
+  }
+
   #drawLightMesh(
     index: number,
     shape: Extract<Shape, { shape: "rectangle" }>,
@@ -463,7 +453,7 @@ export class BoxLayer {
     let base = this.#lightStripBases.get(stripKey);
     if (!base) {
       if (this.#lightStripBases.size >= 8) this.#lightStripBases.clear();
-      base = buildLightStripBase(w, h, r, halfStrip);
+      base = buildRingSamples(w, h, r, halfStrip, halfStrip);
       this.#lightStripBases.set(stripKey, base);
     }
 
@@ -485,8 +475,10 @@ export class BoxLayer {
       this.#lightTextures.set(texKey, texture);
     }
 
-    const n = 72;
-    const span = Math.min(n, Math.ceil(lengthRatio * n) + 1);
+    const span = Math.min(
+      ringSegments,
+      Math.ceil(lengthRatio * ringSegments) + 1,
+    );
     const vertPairs = span + 1;
     let mesh = this.#lightMeshes[index];
     if (!mesh || mesh.geometry.positions.length !== vertPairs * 4) {
@@ -510,24 +502,23 @@ export class BoxLayer {
       mesh = new Mesh({ geometry: geo, texture });
       mesh.blendMode = "normal";
       this.#lightMeshes[index] = mesh;
-      this.#lightStripKeys[index] = stripKey;
       this.container.addChild(mesh);
     } else if (mesh.texture !== texture) {
       mesh.texture = texture;
     }
 
     const uStart = (((-(shape.dashOffset ?? 0) % per) + per) % per) / per;
-    const sample0 = Math.floor(uStart * n);
+    const sample0 = Math.floor(uStart * ringSegments);
     const pos = mesh.geometry.positions;
     const uvs = mesh.geometry.uvs;
     for (let k = 0; k <= span; k++) {
-      const ringIdx = (sample0 + k) % n;
+      const ringIdx = (sample0 + k) % ringSegments;
       const pIdx = k * 4;
       pos[pIdx] = base.innerX[ringIdx]!;
       pos[pIdx + 1] = base.innerY[ringIdx]!;
       pos[pIdx + 2] = base.outerX[ringIdx]!;
       pos[pIdx + 3] = base.outerY[ringIdx]!;
-      const u = ((sample0 + k) / n - uStart) / lengthRatio;
+      const u = ((sample0 + k) / ringSegments - uStart) / lengthRatio;
       uvs[pIdx] = u;
       uvs[pIdx + 1] = 0;
       uvs[pIdx + 2] = u;
@@ -564,406 +555,105 @@ export class BoxLayer {
     const uAt = (px: number, py: number) =>
       ((px - fill.x0) * dx + (py - fill.y0) * dy) / len2;
 
+    const u0 = uAt(x, y);
+    const u1 = uAt(x + w, y);
+    const u2 = uAt(x + w, y + h);
+    const u3 = uAt(x, y + h);
+    if (
+      (u0 <= 0 && u1 <= 0 && u2 <= 0 && u3 <= 0) ||
+      (u0 >= 1 && u1 >= 1 && u2 >= 1 && u3 >= 1)
+    ) {
+      const existing = this.#sheenMeshes[index];
+      if (existing) existing.visible = false;
+      return;
+    }
+
+    const poly = clipBandPoly([
+      [x, y, u0],
+      [x + w, y, u1],
+      [x + w, y + h, u2],
+      [x, y + h, u3],
+    ]);
+    if (poly.length < 3) {
+      const existing = this.#sheenMeshes[index];
+      if (existing) existing.visible = false;
+      return;
+    }
+
     let mesh = this.#sheenMeshes[index];
     if (!mesh) {
       const geo = new MeshGeometry({
-        positions: new Float32Array([x, y, x + w, y, x + w, y + h, x, y + h]),
-        uvs: new Float32Array([
-          uAt(x, y),
-          0.5,
-          uAt(x + w, y),
-          0.5,
-          uAt(x + w, y + h),
-          0.5,
-          uAt(x, y + h),
-          0.5,
-        ]),
-        indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+        positions: new Float32Array(12),
+        uvs: new Float32Array(12),
+        indices: new Uint32Array([0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5]),
       });
       mesh = new Mesh({ geometry: geo, texture: this.#sheenTexture });
       mesh.blendMode = "normal";
       this.#sheenMeshes[index] = mesh;
       this.container.addChild(mesh);
-    } else {
-      const pos = mesh.geometry.positions;
-      pos[0] = x;
-      pos[1] = y;
-      pos[2] = x + w;
-      pos[3] = y;
-      pos[4] = x + w;
-      pos[5] = y + h;
-      pos[6] = x;
-      pos[7] = y + h;
-      mesh.geometry.getBuffer("aPosition").update();
-      const uvs = mesh.geometry.uvs;
-      uvs[0] = uAt(x, y);
-      uvs[1] = 0.5;
-      uvs[2] = uAt(x + w, y);
-      uvs[3] = 0.5;
-      uvs[4] = uAt(x + w, y + h);
-      uvs[5] = 0.5;
-      uvs[6] = uAt(x, y + h);
-      uvs[7] = 0.5;
-      mesh.geometry.getBuffer("aUV").update();
     }
+
+    const pos = mesh.geometry.positions;
+    const uvs = mesh.geometry.uvs;
+    const last = poly[poly.length - 1]!;
+    for (let i = 0; i < 6; i++) {
+      const p = poly[i] ?? last;
+      pos[i * 2] = p[0];
+      pos[i * 2 + 1] = p[1];
+      uvs[i * 2] = p[2];
+      uvs[i * 2 + 1] = 0.5;
+    }
+    mesh.geometry.getBuffer("aPosition").update();
+    mesh.geometry.getBuffer("aUV").update();
     mesh.alpha = shape.opacity ?? 1;
     mesh.visible = true;
     if (mesh.parent !== this.container) {
       this.container.addChild(mesh);
     }
   }
+}
 
-  #renderDynamicRun(
-    index: number,
-    shapes: readonly Shape[],
-    blend: "normal" | "add",
-  ): Sprite | undefined {
-    const bounds = measureShapes(shapes);
-    if (!bounds || bounds.width <= 0 || bounds.height <= 0) return undefined;
-
-    const width = Math.max(1, Math.ceil(bounds.width));
-    const height = Math.max(1, Math.ceil(bounds.height));
-    let canvas = this.#dynamicCanvases[index];
-    let sprite = this.#dynamicSprites[index];
-    if (!canvas) {
-      canvas = document.createElement("canvas");
-      this.#dynamicCanvases[index] = canvas;
-    }
-    if (canvas.width !== width || canvas.height !== height) {
-      canvas.width = width;
-      canvas.height = height;
-      if (sprite) {
-        sprite.texture.destroy(true);
-        sprite.texture = new Texture({
-          source: new ImageSource({
-            resource: canvas,
-            autoGenerateMipmaps: false,
-          }),
-        });
+function computeSheetKey(simple: readonly Shape[]): string {
+  if (simple.length === 0) return "";
+  let key = `${simple.length}`;
+  for (const s of simple) {
+    if (s.shape === "rectangle") {
+      key += `;R:${s.x.toFixed(1)},${s.y.toFixed(1)},${s.width.toFixed(1)},${s.height.toFixed(1)},${(s.corner ?? 0).toFixed(1)},${String(s.fill ?? "")},${String(s.line ?? "")},${(s.lineWidth ?? 0).toFixed(2)},${(s.opacity ?? 1).toFixed(4)}`;
+      if (s.holes) {
+        for (const hole of s.holes) {
+          key += `,H:${hole.x.toFixed(1)},${hole.y.toFixed(1)},${hole.width.toFixed(1)},${hole.height.toFixed(1)},${(hole.corner ?? 0).toFixed(1)}`;
+        }
       }
-    }
-    const ctx = canvas.getContext("2d");
-    if (ctx) {
-      ctx.clearRect(0, 0, width, height);
-      ctx.save();
-      ctx.translate(-bounds.x, -bounds.y);
-      for (const shape of shapes) {
-        drawCanvasShape(ctx, shape);
-      }
-      ctx.restore();
-    }
-    if (!sprite) {
-      sprite = new Sprite({
-        texture: new Texture({
-          source: new ImageSource({
-            resource: canvas,
-            autoGenerateMipmaps: false,
-          }),
-        }),
-      });
-      this.#dynamicSprites[index] = sprite;
-    } else {
-      sprite.texture.source.update();
-    }
-    sprite.position.set(bounds.x, bounds.y);
-    sprite.scale.set(1, 1);
-    sprite.alpha = 1;
-    sprite.blendMode = blend;
-    sprite.visible = true;
-    return sprite;
-  }
-}
-
-/**
- * Traces dashed rounded-rect segments directly into Pixi Graphics on the GPU,
- * grouping strokes by style so all boxes' running lights build in 1-2 meshes.
- */
-function drawBatchedDashedRects(
-  graphics: Graphics,
-  shapes: readonly Extract<Shape, { shape: "rectangle" }>[],
-): void {
-  const steps = 6;
-  const first = shapes[0];
-  if (!first) return;
-
-  // Fast path: check if all shapes share style (true for all 15 lights in a held line).
-  const firstColor = typeof first.line === "string" ? first.line : "#ffffff";
-  const firstW = first.lineWidth ?? 1;
-  const firstA = first.opacity ?? 1;
-  const firstCap = first.lineCap ?? "round";
-  const firstShadow = first.shadow;
-  let uniform = true;
-  for (let i = 1; i < shapes.length; i++) {
-    const s = shapes[i]!;
-    if (
-      (typeof s.line === "string" ? s.line : "#ffffff") !== firstColor ||
-      (s.lineWidth ?? 1) !== firstW ||
-      (s.opacity ?? 1) !== firstA ||
-      (s.lineCap ?? "round") !== firstCap ||
-      (s.shadow !== undefined) !== (firstShadow !== undefined) ||
-      (s.shadow &&
-        firstShadow &&
-        (s.shadow.color !== firstShadow.color ||
-          s.shadow.blur !== firstShadow.blur ||
-          (s.shadow.opacity ?? s.opacity ?? 1) !==
-            (firstShadow.opacity ?? firstA)))
-    ) {
-      uniform = false;
-      break;
+    } else if (s.shape === "ellipse") {
+      key += `;E:${s.x.toFixed(1)},${s.y.toFixed(1)},${s.width.toFixed(1)},${s.height.toFixed(1)},${String(s.fill ?? "")},${(s.opacity ?? 1).toFixed(4)}`;
+    } else if (s.shape === "polygon") {
+      key += `;P:${s.points.length},${String(s.fill ?? "")},${(s.opacity ?? 1).toFixed(4)}`;
     }
   }
-
-  if (uniform) {
-    if (firstShadow) {
-      for (const s of shapes) traceDashRect(graphics, s, steps);
-      graphics.stroke({
-        color: firstShadow.color,
-        width: firstW + firstShadow.blur * 1.35,
-        alpha: (firstShadow.opacity ?? firstA) * 0.09,
-        cap: firstCap,
-        join: "round",
-      });
-    }
-    for (const s of shapes) traceDashRect(graphics, s, steps);
-    graphics.stroke({
-      color: firstColor,
-      width: firstW,
-      alpha: firstA,
-      cap: firstCap,
-      join: "round",
-    });
-    return;
-  }
-
-  const groups = new Map<
-    string,
-    {
-      color: string;
-      width: number;
-      alpha: number;
-      cap: "butt" | "round" | "square";
-      items: Extract<Shape, { shape: "rectangle" }>[];
-      shadowColor?: string;
-      shadowWidth?: number;
-      shadowAlpha?: number;
-    }
-  >();
-  for (const s of shapes) {
-    const color = typeof s.line === "string" ? s.line : "#ffffff";
-    const width = s.lineWidth ?? 1;
-    const alpha = s.opacity ?? 1;
-    const cap = s.lineCap ?? "round";
-    const key = `${color}:${width.toFixed(1)}:${alpha.toFixed(2)}:${cap}:${s.shadow ? s.shadow.color : ""}`;
-    let g = groups.get(key);
-    if (!g) {
-      g = {
-        color,
-        width,
-        alpha,
-        cap,
-        items: [],
-        ...(s.shadow
-          ? {
-              shadowColor: s.shadow.color,
-              shadowWidth: width + s.shadow.blur * 1.35,
-              shadowAlpha: (s.shadow.opacity ?? alpha) * 0.09,
-            }
-          : {}),
-      };
-      groups.set(key, g);
-    }
-    g.items.push(s);
-  }
-  for (const g of groups.values()) {
-    if (g.shadowColor !== undefined) {
-      for (const s of g.items) traceDashRect(graphics, s, steps);
-      graphics.stroke({
-        color: g.shadowColor,
-        width: g.shadowWidth!,
-        alpha: g.shadowAlpha!,
-        cap: g.cap,
-        join: "round",
-      });
-    }
-    for (const s of g.items) traceDashRect(graphics, s, steps);
-    graphics.stroke({
-      color: g.color,
-      width: g.width,
-      alpha: g.alpha,
-      cap: g.cap,
-      join: "round",
-    });
-  }
-}
-
-function drawBatchedCorners(
-  graphics: Graphics,
-  shapes: readonly Extract<Shape, { shape: "corners" }>[],
-): void {
-  if (shapes.length === 0) return;
-  const groups = new Map<
-    string,
-    {
-      color: string;
-      width: number;
-      alpha: number;
-      cap: "butt" | "round" | "square";
-      join: "miter" | "round" | "bevel";
-      items: Extract<Shape, { shape: "corners" }>[];
-    }
-  >();
-  for (const s of shapes) {
-    const color = typeof s.line === "string" ? s.line : "#ffffff";
-    const width = s.lineWidth ?? 1;
-    const alpha = s.opacity ?? 1;
-    const cap = s.lineCap ?? "round";
-    const join = s.lineJoin ?? "round";
-    const key = `${color}:${width.toFixed(1)}:${alpha.toFixed(2)}:${cap}:${join}`;
-    let g = groups.get(key);
-    if (!g) {
-      g = { color, width, alpha, cap, join, items: [] };
-      groups.set(key, g);
-    }
-    g.items.push(s);
-  }
-  for (const g of groups.values()) {
-    for (const s of g.items) {
-      traceCornersPath(graphics, s.x, s.y, s.width, s.height, s.corner, s.arm);
-    }
-    graphics.stroke({
-      color: g.color,
-      width: g.width,
-      alpha: g.alpha,
-      cap: g.cap,
-      join: g.join,
-    });
-  }
-}
-
-function traceDashRect(
-  graphics: Graphics,
-  shape: Extract<Shape, { shape: "rectangle" }>,
-  steps: number,
-): void {
-  const { x, y, width: w, height: h, corner = 0, dash, dashOffset = 0 } = shape;
-  const onLen = dash?.[0] ?? 0;
-  if (onLen <= 0 || w <= 0 || h <= 0) return;
-  const r = Math.min(corner, w / 2, h / 2);
-  const per = roundedRectPerimeter(w, h, r);
-  if (per <= 0) return;
-  const start = ((-dashOffset % per) + per) % per;
-  const stepLen = Math.min(onLen, per) / steps;
-  const sw = Math.max(0, w - 2 * r);
-  const sh = Math.max(0, h - 2 * r);
-  const arc = (Math.PI / 2) * r;
-  for (let i = 0; i <= steps; i++) {
-    let d = (start + i * stepLen) % per;
-    let px = x;
-    let py = y;
-    if (d < sw) {
-      px = x + r + d;
-      py = y;
-    } else if ((d -= sw) < arc) {
-      const a = -Math.PI / 2 + (d / arc) * (Math.PI / 2);
-      px = x + w - r + Math.cos(a) * r;
-      py = y + r + Math.sin(a) * r;
-    } else if ((d -= arc) < sh) {
-      px = x + w;
-      py = y + r + d;
-    } else if ((d -= sh) < arc) {
-      const a = (d / arc) * (Math.PI / 2);
-      px = x + w - r + Math.cos(a) * r;
-      py = y + h - r + Math.sin(a) * r;
-    } else if ((d -= arc) < sw) {
-      px = x + w - r - d;
-      py = y + h;
-    } else if ((d -= sw) < arc) {
-      const a = Math.PI / 2 + (d / arc) * (Math.PI / 2);
-      px = x + r + Math.cos(a) * r;
-      py = y + h - r + Math.sin(a) * r;
-    } else if ((d -= arc) < sh) {
-      px = x;
-      py = y + h - r - d;
-    } else {
-      d -= sh;
-      const a = Math.PI + (arc > 0 ? (d / arc) * (Math.PI / 2) : 0);
-      px = x + r + Math.cos(a) * r;
-      py = y + r + Math.sin(a) * r;
-    }
-    if (i === 0) graphics.moveTo(px, py);
-    else graphics.lineTo(px, py);
-  }
-}
-
-function measureShapes(shapes: readonly Shape[]): Box | undefined {
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const shape of shapes) {
-    if (shape.shape === "stamp") continue;
-    const pad =
-      (shape.lineWidth ?? 0) +
-      (shape.shadow
-        ? shape.shadow.blur * 2 +
-          Math.abs(shape.shadow.offsetY ?? 0) +
-          Math.abs(shape.shadow.offsetX ?? 0)
-        : 0) +
-      4;
-    if (shape.shape === "polygon") {
-      for (const p of shape.points) {
-        minX = Math.min(minX, p.x - pad);
-        minY = Math.min(minY, p.y - pad);
-        maxX = Math.max(maxX, p.x + pad);
-        maxY = Math.max(maxY, p.y + pad);
-      }
-    } else {
-      minX = Math.min(minX, shape.x - pad);
-      minY = Math.min(minY, shape.y - pad);
-      maxX = Math.max(maxX, shape.x + shape.width + pad);
-      maxY = Math.max(maxY, shape.y + shape.height + pad);
-    }
-  }
-  if (!Number.isFinite(minX)) return undefined;
-  return {
-    x: Math.floor(minX),
-    y: Math.floor(minY),
-    width: Math.ceil(maxX - Math.floor(minX)),
-    height: Math.ceil(maxY - Math.floor(minY)),
-  };
+  return key;
 }
 
 function drawCanvasShape(ctx: CanvasRenderingContext2D, shape: Shape): void {
   if (shape.shape === "stamp") return;
   ctx.save();
-  if (shape.opacity !== undefined) {
+  if (shape.opacity !== undefined && shape.opacity < 1) {
     ctx.globalAlpha *= shape.opacity;
   }
   if (shape.blend === "add") {
     ctx.globalCompositeOperation = "lighter";
-  }
-  if (shape.clip) {
-    ctx.beginPath();
-    ctx.roundRect(
-      shape.clip.x,
-      shape.clip.y,
-      shape.clip.width,
-      shape.clip.height,
-      shape.clip.corner ?? 0,
-    );
-    ctx.clip();
   }
   if (shape.shadow) {
     ctx.shadowColor = colorWithOpacity(
       shape.shadow.color,
       shape.shadow.opacity ?? 1,
     );
-    ctx.shadowBlur = shape.shadow.blur * stampScale;
-    ctx.shadowOffsetX = (shape.shadow.offsetX ?? 0) * stampScale;
-    ctx.shadowOffsetY = (shape.shadow.offsetY ?? 0) * stampScale;
+    ctx.shadowBlur = shape.shadow.blur;
+    ctx.shadowOffsetX = shape.shadow.offsetX ?? 0;
+    ctx.shadowOffsetY = shape.shadow.offsetY ?? 0;
   }
 
-  tracePath(ctx, shape);
+  ctx.beginPath();
+  traceCanvasShape(ctx, shape);
 
   if (shape.fill !== undefined) {
     ctx.fillStyle = toCanvasPaint(ctx, shape.fill);
@@ -976,40 +666,30 @@ function drawCanvasShape(ctx: CanvasRenderingContext2D, shape: Shape): void {
   if (shape.line !== undefined) {
     ctx.strokeStyle = toCanvasPaint(ctx, shape.line);
     ctx.lineWidth = shape.lineWidth ?? 1;
-    if (shape.lineCap) ctx.lineCap = shape.lineCap;
-    if (shape.lineJoin) ctx.lineJoin = shape.lineJoin;
-    if (shape.dash) {
-      ctx.setLineDash([...shape.dash]);
-      ctx.lineDashOffset = shape.dashOffset ?? 0;
-    }
+    ctx.lineCap = shape.lineCap ?? "butt";
+    ctx.lineJoin = shape.lineJoin ?? "miter";
     ctx.stroke();
   }
   ctx.restore();
 }
 
-function tracePath(ctx: CanvasRenderingContext2D, shape: Shape): void {
-  ctx.beginPath();
+function traceCanvasShape(ctx: CanvasRenderingContext2D, shape: Shape): void {
   switch (shape.shape) {
     case "rectangle": {
-      ctx.roundRect(
-        shape.x,
-        shape.y,
-        shape.width,
-        shape.height,
-        shape.corner ?? 0,
-      );
+      const r = shape.corner ?? 0;
+      ctx.roundRect(shape.x, shape.y, shape.width, shape.height, r);
       if (shape.openings) {
-        for (const opening of shape.openings) {
-          if (opening.shape === "rectangle") {
+        for (const hole of shape.openings) {
+          if (hole.shape === "rectangle") {
             ctx.roundRect(
-              opening.x,
-              opening.y,
-              opening.width,
-              opening.height,
-              opening.corner ?? 0,
+              hole.x,
+              hole.y,
+              hole.width,
+              hole.height,
+              hole.corner ?? 0,
             );
           } else {
-            const [first, ...rest] = opening.points;
+            const [first, ...rest] = hole.points;
             if (first) {
               ctx.moveTo(first.x, first.y);
               for (const p of rest) ctx.lineTo(p.x, p.y);
@@ -1104,95 +784,31 @@ function colorWithOpacity(color: string, opacity: number): string {
   return color;
 }
 
-function traceCornersPath(
-  graphics: Graphics,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  corner: number,
-  arm: number,
-): void {
-  const r = Math.min(corner, w / 2, h / 2);
-  const L = Math.max(r + 0.5, arm);
-  graphics.moveTo(x, y + L);
-  graphics.lineTo(x, y + r);
-  graphics.quadraticCurveTo(x, y, x + r, y);
-  graphics.lineTo(x + L, y);
-
-  graphics.moveTo(x + w - L, y);
-  graphics.lineTo(x + w - r, y);
-  graphics.quadraticCurveTo(x + w, y, x + w, y + r);
-  graphics.lineTo(x + w, y + L);
-
-  graphics.moveTo(x + w, y + h - L);
-  graphics.lineTo(x + w, y + h - r);
-  graphics.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  graphics.lineTo(x + w - L, y + h);
-
-  graphics.moveTo(x + L, y + h);
-  graphics.lineTo(x + r, y + h);
-  graphics.quadraticCurveTo(x, y + h, x, y + h - r);
-  graphics.lineTo(x, y + h - L);
-}
-
-function computeSheetKey(
-  simple: readonly Shape[],
-  corners: readonly Extract<Shape, { shape: "corners" }>[],
-  dashes: readonly Extract<Shape, { shape: "rectangle" }>[],
-): string {
-  if (simple.length === 0 && corners.length === 0 && dashes.length === 0) {
-    return "";
-  }
-  let key = `${simple.length}|${corners.length}|${dashes.length}`;
-  for (const s of simple) {
-    if (s.shape === "rectangle") {
-      key += `;R:${s.x.toFixed(1)},${s.y.toFixed(1)},${s.width.toFixed(1)},${s.height.toFixed(1)},${(s.corner ?? 0).toFixed(1)},${String(s.fill ?? "")},${String(s.line ?? "")},${(s.lineWidth ?? 0).toFixed(2)},${(s.opacity ?? 1).toFixed(4)}`;
-      if (s.holes) {
-        for (const hole of s.holes) {
-          key += `,H:${hole.x.toFixed(1)},${hole.y.toFixed(1)},${hole.width.toFixed(1)},${hole.height.toFixed(1)},${(hole.corner ?? 0).toFixed(1)}`;
-        }
-      }
-    } else if (s.shape === "ellipse") {
-      key += `;E:${s.x.toFixed(1)},${s.y.toFixed(1)},${s.width.toFixed(1)},${s.height.toFixed(1)},${String(s.fill ?? "")},${(s.opacity ?? 1).toFixed(4)}`;
-    } else if (s.shape === "polygon") {
-      key += `;P:${s.points.length},${String(s.fill ?? "")},${(s.opacity ?? 1).toFixed(4)}`;
-    }
-  }
-  for (const c of corners) {
-    key += `;C:${c.x.toFixed(1)},${c.y.toFixed(1)},${c.width.toFixed(1)},${c.height.toFixed(1)},${c.arm.toFixed(2)},${String(c.line ?? "")},${(c.opacity ?? 1).toFixed(4)}`;
-  }
-  for (const d of dashes) {
-    key += `;D:${d.x.toFixed(1)},${d.y.toFixed(1)},${d.width.toFixed(1)},${d.height.toFixed(1)},${(d.dash?.[0] ?? 0).toFixed(2)},${(d.dashOffset ?? 0).toFixed(2)},${String(d.line ?? "")},${(d.opacity ?? 1).toFixed(4)}`;
-  }
-  return key;
-}
-
-function buildLightStripBase(
+function buildRingSamples(
   w: number,
   h: number,
   r: number,
-  halfStrip: number,
+  halfIn: number,
+  halfOut: number,
 ): {
   readonly innerX: Float32Array;
   readonly innerY: Float32Array;
   readonly outerX: Float32Array;
   readonly outerY: Float32Array;
 } {
-  const n = 72;
   const per = roundedRectPerimeter(w, h, r);
-  const innerX = new Float32Array(n);
-  const innerY = new Float32Array(n);
-  const outerX = new Float32Array(n);
-  const outerY = new Float32Array(n);
+  const innerX = new Float32Array(ringSegments);
+  const innerY = new Float32Array(ringSegments);
+  const outerX = new Float32Array(ringSegments);
+  const outerY = new Float32Array(ringSegments);
   const sw = Math.max(0, w - 2 * r);
   const sh = Math.max(0, h - 2 * r);
   const arc = (Math.PI / 2) * r;
   const hw = w / 2;
   const hh = h / 2;
 
-  for (let i = 0; i < n; i++) {
-    let d = ((i / n) * per) % per;
+  for (let i = 0; i < ringSegments; i++) {
+    let d = ((i / ringSegments) * per) % per;
     let px = 0;
     let py = 0;
     let nx = 0;
@@ -1243,10 +859,10 @@ function buildLightStripBase(
       px = -hw + r + nx * r;
       py = -hh + r + ny * r;
     }
-    innerX[i] = px - nx * halfStrip;
-    innerY[i] = py - ny * halfStrip;
-    outerX[i] = px + nx * halfStrip;
-    outerY[i] = py + ny * halfStrip;
+    innerX[i] = px - nx * halfIn;
+    innerY[i] = py - ny * halfIn;
+    outerX[i] = px + nx * halfOut;
+    outerY[i] = py + ny * halfOut;
   }
 
   return { innerX, innerY, outerX, outerY };
@@ -1342,4 +958,46 @@ function parseHexRgb(hex: string): readonly [number, number, number] {
     ];
   }
   return [255, 255, 255];
+}
+
+function clipBandPoly(
+  pts: readonly (readonly [number, number, number])[],
+): [number, number, number][] {
+  const clipHalf = (
+    input: readonly (readonly [number, number, number])[],
+    inside: (u: number) => boolean,
+    targetU: number,
+  ): [number, number, number][] => {
+    const out: [number, number, number][] = [];
+    for (let i = 0; i < input.length; i++) {
+      const cur = input[i]!;
+      const prev = input[(i + input.length - 1) % input.length]!;
+      const curIn = inside(cur[2]);
+      const prevIn = inside(prev[2]);
+      if (curIn) {
+        if (!prevIn) {
+          const t = (targetU - prev[2]) / (cur[2] - prev[2]);
+          out.push([
+            prev[0] + t * (cur[0] - prev[0]),
+            prev[1] + t * (cur[1] - prev[1]),
+            targetU,
+          ]);
+        }
+        out.push([cur[0], cur[1], cur[2]]);
+      } else if (prevIn) {
+        const t = (targetU - prev[2]) / (cur[2] - prev[2]);
+        out.push([
+          prev[0] + t * (cur[0] - prev[0]),
+          prev[1] + t * (cur[1] - prev[1]),
+          targetU,
+        ]);
+      }
+    }
+    return out;
+  };
+  return clipHalf(
+    clipHalf(pts, (u) => u >= 0, 0),
+    (u) => u <= 1,
+    1,
+  );
 }

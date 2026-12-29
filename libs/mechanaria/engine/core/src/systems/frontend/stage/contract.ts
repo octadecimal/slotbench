@@ -293,6 +293,7 @@ export type Shape = {
   readonly line?: Paint;
   readonly lineWidth?: number;
   readonly opacity?: number;
+  /** When `"add"`, additive shapes draw in front of normal shapes at the same layer. */
   readonly blend?: "normal" | "add";
   readonly lineCap?: "butt" | "round";
   readonly lineJoin?: "miter" | "round";
@@ -325,6 +326,14 @@ export type Shape = {
       readonly y: number;
       readonly scaleX?: number;
       readonly scaleY?: number;
+      /** Reveals the stamp progressively clockwise around its outline (`0..1`) during arrival. */
+      readonly reveal?: {
+        readonly width: number;
+        readonly height: number;
+        readonly corner: number;
+        readonly inset: number;
+        readonly progress: number;
+      };
     }
 );
 

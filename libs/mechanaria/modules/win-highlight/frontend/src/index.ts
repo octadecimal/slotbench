@@ -122,7 +122,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const cellOpacityAt = (key: string, at: number): number => {
     const fade = cellFades.get(key);
     if (!fade) return 0;
-    if (fade.duration <= 0 || strength() === 0) return fade.to;
+    if (fade.duration <= 0) return fade.to;
     const share = Math.min(1, Math.max(0, (at - fade.start) / fade.duration));
     return fade.from + (fade.to - fade.from) * easeOut(share);
   };
@@ -143,14 +143,11 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       const existing = cellFades.get(key);
       if (existing && existing.to === to) continue;
       // Only a brand-new box uses the arrival time; an existing box always eases over cellFadeMs.
-      const duration =
-        strength() === 0
-          ? 0
-          : isActive
-            ? existing
-              ? cellFadeMs
-              : activeDuration
-            : otherDuration;
+      const duration = isActive
+        ? existing
+          ? cellFadeMs
+          : activeDuration
+        : otherDuration;
       const from = existing
         ? cellOpacityAt(key, at)
         : isActive
@@ -173,7 +170,6 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
 
   const anyCellFading = (at: number): boolean => {
     if (openingStateAt(at) !== undefined) return true;
-    if (strength() === 0) return false;
     for (const fade of cellFades.values()) {
       if (fade.duration > 0 && at - fade.start < fade.duration) return true;
     }
@@ -371,7 +367,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
             now === -Infinity || activeKind === "plain"
               ? now
               : strength() === 0
-                ? (winStart ?? now)
+                ? now
                 : now + reel * boxRules.columnStaggerMs,
         });
       }
@@ -429,8 +425,10 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       const stillFadingIn = (at: number) =>
         activeKind !== "plain" &&
         strength() === 0 &&
-        sheetStart !== undefined &&
-        at - sheetStart < sheetFadeMs;
+        ((sheetStart !== undefined && at - sheetStart < sheetFadeMs) ||
+          kept.some(
+            (e) => e.startedAt !== -Infinity && at - e.startedAt < boxRules.stillFadeMs,
+          ));
       if (
         animate &&
         (anyCellFading(drawAt) ||
@@ -462,8 +460,10 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     const stillFadingIn = (at: number) =>
       activeKind !== "plain" &&
       strength() === 0 &&
-      sheetStart !== undefined &&
-      at - sheetStart < sheetFadeMs;
+      ((sheetStart !== undefined && at - sheetStart < sheetFadeMs) ||
+        kept.some(
+          (e) => e.startedAt !== -Infinity && at - e.startedAt < boxRules.stillFadeMs,
+        ));
     if (
       animate &&
       (anyCellFading(now) ||
@@ -696,7 +696,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         sheetOpening = undefined;
         if (replayed) {
           replayed = false;
-          showHeld(true, false);
+          showHeld(true, true);
           return;
         }
         clearNow();
