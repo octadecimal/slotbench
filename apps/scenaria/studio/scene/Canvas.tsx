@@ -235,14 +235,12 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     if (!drag && !ringDrag) return;
     function onKey(event: globalThis.KeyboardEvent) {
       if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
       if (ringDrag) setRingDrag(undefined);
       if (drag) setDrag(undefined);
       lighting?.preview();
     }
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, [drag, ringDrag, lighting]);
   useEffect(() => {
     const canvas = document.createElement('canvas');
