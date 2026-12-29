@@ -43,7 +43,12 @@ export type CharacterKindSpec = {
   readonly requiredHandMarkJoints: readonly string[];
   readonly optionalHandMarkJoints: readonly string[];
   readonly intendedOverlaps: readonly IntendedOverlapRule[];
+  /** Optional plain hint for the UI; never an error and never blocks cutting. */
+  readonly cuttingHint?: string;
 };
+
+export const FOUR_LEGS_CUTTING_HINT =
+  "Cutting works best for characters that stand on two legs. A four-legged animal may come out standing upright or with a leg too many, so look at the picture before you go on.";
 
 export type Slice10BoneSpec = {
   readonly name: string;
@@ -62,6 +67,7 @@ function makeKindSpec(params: {
   rightBoneName: string;
   leftJointDesc: string;
   rightJointDesc: string;
+  cuttingHint?: string;
 }): CharacterKindSpec {
   const parts: readonly KindPartSpec[] = Object.freeze([
     { id: "head", prompt: "head", required: true, jointId: "neck" },
@@ -175,6 +181,7 @@ function makeKindSpec(params: {
     ),
     optionalHandMarkJoints: Object.freeze(["tail-root"]),
     intendedOverlaps,
+    ...(params.cuttingHint ? { cuttingHint: params.cuttingHint } : {}),
   });
 }
 
@@ -216,6 +223,7 @@ export const CHARACTER_KINDS: Readonly<
     rightBoneName: "Right front leg",
     leftJointDesc: "left front leg shoulder (viewer's left)",
     rightJointDesc: "right front leg shoulder (viewer's right)",
+    cuttingHint: FOUR_LEGS_CUTTING_HINT,
   }),
 });
 

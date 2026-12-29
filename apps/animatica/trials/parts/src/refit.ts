@@ -831,8 +831,27 @@ export function evaluateRefitPair(params: {
     });
   };
 
+  const placementsEqual = (
+    a: typeof jointPlacements,
+    b: typeof jointPlacements,
+  ): boolean =>
+    a.length === b.length &&
+    a.every((pa, idx) => {
+      const pb = b[idx];
+      return (
+        pb !== undefined &&
+        pa.name === pb.name &&
+        pa.joint.x === pb.joint.x &&
+        pa.joint.y === pb.joint.y &&
+        pa.tip?.x === pb.tip?.x &&
+        pa.tip?.y === pb.tip?.y
+      );
+    });
+
   const gapCheck = runSingleBodyGapCheck(jointPlacements);
-  const markedGapCheck = runSingleBodyGapCheck(markedJointPlacements);
+  const markedGapCheck = placementsEqual(jointPlacements, markedJointPlacements)
+    ? gapCheck
+    : runSingleBodyGapCheck(markedJointPlacements);
   const gapComparison = compareRefitGapsAgainstMarked(gapCheck, markedGapCheck);
 
   const badness = evaluateRefitBadness({

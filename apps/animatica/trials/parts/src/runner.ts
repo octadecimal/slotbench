@@ -51,7 +51,13 @@ import {
   prepareLlamaJointsRequest,
   type LlamaJointsRequestBody,
 } from "./joints.js";
-import { readAndVerifyMarksFile } from "./marks.js";
+import { getSlice10BonesForKind } from "./kinds.js";
+import {
+  getPicturePresence,
+  HandMarksFileSchema,
+  readAndVerifyMarksFile,
+  type PicturePresence,
+} from "./marks.js";
 import {
   loadPendingComfyReply,
   parseAndWriteComfyResult,
@@ -116,6 +122,7 @@ export type RunnerResult = {
   reconciled: string[];
   remade: Array<{ jobId: string; reason: string; archivedPath?: string }>;
   skippedExisting: string[];
+  skippedAbsent: string[];
   skippedFailed: string[];
   skippedNotPossible: string[];
   failed: Array<{ jobId: string; reason: string }>;
@@ -192,6 +199,7 @@ async function prepareLlamaJob(
   outputDir: string,
   llamaModel: string,
   expectedInputChecksums?: Readonly<Record<string, string>>,
+  pictureHasTail?: boolean,
 ): Promise<PreparedLlamaJob> {
   const inputBuffers = new Map<string, Buffer>();
   const inputChecksums: Record<string, string> = {};
@@ -209,11 +217,15 @@ async function prepareLlamaJob(
     inputBuffers.get(job.inputRelPath) ??
     readFileSync(join(outputDir, job.inputRelPath));
   const nativeSize = await getImageDimensions(inputBytes);
+  const bones =
+    pictureHasTail !== undefined
+      ? getSlice10BonesForKind(job.character.kind, pictureHasTail)
+      : job.bones;
   const prepared = await prepareLlamaJointsRequest({
     imageBytes: inputBytes,
     characterName: job.character.name,
     characterKind: job.character.kind,
-    bones: job.bones,
+    bones,
     seed: job.seed,
     model: llamaModel,
   });
@@ -224,7 +236,7 @@ async function prepareLlamaJob(
     requestHash: computeLlamaJointsRequestHash({
       characterName: job.character.name,
       characterKind: job.character.kind,
-      bones: job.bones,
+      bones,
       seed: job.seed,
       nativeSize,
       model: llamaModel,
@@ -300,6 +312,7 @@ export async function runCardJobs(
       reconciled: [],
       remade: [],
       skippedExisting: [],
+      skippedAbsent: [],
       skippedFailed: [],
       skippedNotPossible: [],
       failed: [],
@@ -362,6 +375,7 @@ export async function runCardJobs(
       archivedPath?: string;
     }> = [];
     const skippedExisting: string[] = [];
+    const skippedAbsent: string[] = [];
     const skippedFailed: string[] = [];
     const skippedNotPossible: string[] = [];
     const failed: Array<{ jobId: string; reason: string }> = [];
@@ -385,6 +399,7 @@ export async function runCardJobs(
         reconciled,
         remade,
         skippedExisting,
+        skippedAbsent,
         skippedFailed,
         skippedNotPossible,
         failed,
@@ -674,6 +689,7 @@ export async function runCardJobs(
     }
 
     for (let idx = 0; idx < jobs.length; idx++) {
+      await new Promise<void>((r) => setImmediate(r));
       const job = jobs[idx];
       if (!job) continue;
 
@@ -703,6 +719,25 @@ export async function runCardJobs(
           width: 1024,
           height: 1024,
         };
+        let recoveryPresence: PicturePresence | undefined;
+        if (job.stage === "B" && job.marksRequirement) {
+          const mp = join(options.outputDir, job.marksRequirement.marksRelPath);
+          if (existsSync(mp)) {
+            try {
+              const parsedMarks = HandMarksFileSchema.safeParse(
+                JSON.parse(readFileSync(mp, "utf8")),
+              );
+              if (parsedMarks.success) {
+                recoveryPresence = getPicturePresence(
+                  job.character,
+                  parsedMarks.data,
+                );
+              }
+            } catch {
+              // Recovery will fail drift check if marks changed
+            }
+          }
+        }
         const missingNow = job.requiredInputs.find(
           (rel) => !existsSync(join(options.outputDir, rel)),
         );
@@ -727,12 +762,16 @@ export async function runCardJobs(
                             options.expectedInputChecksums,
                         }
                       : {}),
+                    ...(recoveryPresence
+                      ? { pictureHasTail: recoveryPresence.hasTail }
+                      : {}),
                   })
                 : await prepareLlamaJob(
                     job,
                     options.outputDir,
                     llamaModel,
                     options.expectedInputChecksums,
+                    recoveryPresence?.hasTail,
                   );
             const inputsMatch = sameStringRecord(
               existing.inputChecksums,
@@ -958,6 +997,9 @@ export async function runCardJobs(
                 comfyUrl,
                 fetchFn,
                 timeoutMs,
+                ...(recoveryPresence
+                  ? { pictureHasTail: recoveryPresence.hasTail }
+                  : {}),
               });
               if (r.status === "missed") return { ok: false, missed: true };
               return { ok: true, value: r };
@@ -1124,6 +1166,7 @@ export async function runCardJobs(
         }
       }
 
+      let picturePresence: PicturePresence | undefined;
       if (job.stage === "B" && job.marksRequirement) {
         const req = job.marksRequirement;
         const poseEntry = req.poseJobId
@@ -1151,6 +1194,11 @@ export async function runCardJobs(
             },
           });
         }
+        picturePresence = getPicturePresence(job.character, marksCheck.marks);
+        if (job.kind === "find-tail" && !picturePresence.hasTail) {
+          skippedAbsent.push(job.jobId);
+          continue;
+        }
       }
 
       const missingInput = job.requiredInputs.find(
@@ -1176,12 +1224,16 @@ export async function runCardJobs(
                 ...(options.expectedInputChecksums
                   ? { expectedInputChecksums: options.expectedInputChecksums }
                   : {}),
+                ...(picturePresence
+                  ? { pictureHasTail: picturePresence.hasTail }
+                  : {}),
               })
             : await prepareLlamaJob(
                 job,
                 options.outputDir,
                 llamaModel,
                 options.expectedInputChecksums,
+                picturePresence?.hasTail,
               );
       } catch (err) {
         if (err instanceof InputChecksumMismatchError) {
@@ -1206,6 +1258,13 @@ export async function runCardJobs(
       // 3. Resume verification for completed entries
       if (existing?.status === "completed") {
         const expectedSize = existing.nativeSize ?? prepared.nativeSize;
+        const expectedBones =
+          job.backend === "llama" && picturePresence
+            ? getSlice10BonesForKind(
+                job.character.kind,
+                picturePresence.hasTail,
+              )
+            : undefined;
         const outputCheck = await verifyOutputOnDisk({
           job,
           outputDir: options.outputDir,
@@ -1215,6 +1274,7 @@ export async function runCardJobs(
           ...(existing.outputFiles
             ? { expectedOutputFiles: existing.outputFiles }
             : {}),
+          ...(expectedBones ? { expectedBones } : {}),
         });
         if (job.stage === "A" && !outputCheck.valid) {
           return makeStopResult(idx, {

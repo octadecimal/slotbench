@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import sharp from "sharp";
 import { z } from "zod";
+import { writeBytesAtomic } from "./card-turn.js";
 import {
   CHARACTER_KINDS,
   getRequiredHandMarkJoints,
@@ -23,6 +24,18 @@ const PointTupleSchema = z.tuple([
 
 const OutlinePointsSchema = z.array(PointTupleSchema).min(12).max(40);
 
+export const AbsentItemSchema = z.enum(["tail", "prop"]);
+export type AbsentItem = z.infer<typeof AbsentItemSchema>;
+
+export const HandMarksAbsentEntrySchema = z
+  .object({
+    item: AbsentItemSchema,
+    why: z.string().trim().min(3),
+  })
+  .strict();
+
+export type HandMarksAbsentEntry = z.infer<typeof HandMarksAbsentEntrySchema>;
+
 export const HandMarksPayloadSchema = z.object({
   characterId: z.string().min(1),
   mode: z.enum(["full", "joints-only"]),
@@ -34,11 +47,45 @@ export const HandMarksPayloadSchema = z.object({
   markedAt: z.string().min(1),
   correctedOnce: z.boolean(),
   carryingArm: z.string().min(1).optional(),
+  absent: z
+    .array(HandMarksAbsentEntrySchema)
+    .min(1)
+    .refine(
+      (list) => new Set(list.map((e) => e.item)).size === list.length,
+      "absent list must not contain duplicate items",
+    )
+    .optional(),
   parts: z.record(z.string().min(1), OutlinePointsSchema).optional(),
   joints: z.record(z.string().min(1), PointTupleSchema),
 });
 
 export type HandMarksPayload = z.infer<typeof HandMarksPayloadSchema>;
+
+export type PicturePresence = {
+  hasTail: boolean;
+  hasProp: boolean;
+  absentTail: HandMarksAbsentEntry | null;
+  absentProp: HandMarksAbsentEntry | null;
+};
+
+/**
+ * Single source of truth answering "does this picture show a tail, a prop?"
+ * from the character table (`hasTail`, `hasProp`) and the picture's verified marks (`absent`).
+ */
+export function getPicturePresence(
+  table: { hasTail: boolean; hasProp: boolean },
+  marks?: Pick<HandMarksPayload, "absent"> | null,
+): PicturePresence {
+  const absentList = marks?.absent ?? [];
+  const absentTail = absentList.find((e) => e.item === "tail") ?? null;
+  const absentProp = absentList.find((e) => e.item === "prop") ?? null;
+  return {
+    hasTail: table.hasTail && absentTail === null,
+    hasProp: table.hasProp && absentProp === null,
+    absentTail,
+    absentProp,
+  };
+}
 
 export const HandMarksFileSchema = HandMarksPayloadSchema.extend({
   marksSha256: z.string().regex(/^[0-9a-f]{64}$/),
@@ -315,6 +362,24 @@ export async function checkHandMarks(
     }
   }
 
+  const tableHasTail = Boolean(options.requireTail);
+  const tableHasProp = Boolean(options.requireProp);
+  const presence = getPicturePresence(
+    { hasTail: tableHasTail, hasProp: tableHasProp },
+    data,
+  );
+
+  if (presence.absentTail && !tableHasTail) {
+    errors.push(
+      `absent "tail" is not allowed because this character has no tail`,
+    );
+  }
+  if (presence.absentProp && !tableHasProp) {
+    errors.push(
+      `absent "prop" is not allowed because this picture has no prop`,
+    );
+  }
+
   const normalizedJointIds = new Set<string>();
   const seenJointAlias = new Map<string, string>();
   for (const [jId, [x, y]] of Object.entries(data.joints)) {
@@ -335,25 +400,34 @@ export async function checkHandMarks(
     }
   }
 
-  // Point 11: Carrying arm for props MUST be explicitly recorded in marks.json (never guessed).
+  if (presence.absentTail && normalizedJointIds.has("tail-root")) {
+    errors.push(
+      `"tail" is listed in absent, so joint "tail-root" must not be marked`,
+    );
+  }
+
+  // Point 11: Carrying arm for props MUST be explicitly recorded in marks.json (never guessed),
+  // unless "prop" is listed in `absent` (in which case carryingArm must not be set).
   const [leftLimb, rightLimb] = CHARACTER_KINDS[kind].limbPair;
-  if (data.carryingArm !== undefined) {
+  if (presence.absentProp && data.carryingArm !== undefined) {
+    errors.push(
+      `"prop" is listed in absent, so carryingArm "${data.carryingArm}" must not be set`,
+    );
+  } else if (data.carryingArm !== undefined) {
     const canonCarry = normalizePartId(data.carryingArm, kind);
     if (canonCarry !== leftLimb && canonCarry !== rightLimb) {
       errors.push(
         `invalid carryingArm "${data.carryingArm}" for kind "${kind}": expected "${leftLimb}" or "${rightLimb}"`,
       );
     }
-  } else if (data.mode === "full" && options.requireProp) {
+  } else if (data.mode === "full" && presence.hasProp) {
     errors.push(
       `missing required carryingArm for character with prop (expected "${leftLimb}" or "${rightLimb}")`,
     );
   }
 
   const reqJoints = getRequiredHandMarkJoints(kind, {
-    ...(options.requireTail !== undefined
-      ? { requireTail: options.requireTail }
-      : {}),
+    requireTail: presence.hasTail,
   });
   for (const reqJoint of reqJoints) {
     if (!normalizedJointIds.has(reqJoint)) {
@@ -377,6 +451,17 @@ export async function checkHandMarks(
           continue;
         }
         seenCanonicalParts.add(canonicalId);
+
+        if (presence.absentTail && canonicalId === "tail") {
+          errors.push(
+            `"tail" is listed in absent, so part "tail" must not be marked`,
+          );
+        }
+        if (presence.absentProp && canonicalId === "prop") {
+          errors.push(
+            `"prop" is listed in absent, so part "prop" must not be marked`,
+          );
+        }
 
         for (const [idx, [x, y]] of pts.entries()) {
           if (x < 0 || x >= data.width || y < 0 || y >= data.height) {
@@ -403,12 +488,8 @@ export async function checkHandMarks(
       }
 
       const reqParts = getRequiredHandMarkParts(kind, {
-        ...(options.requireTail !== undefined
-          ? { requireTail: options.requireTail }
-          : {}),
-        ...(options.requireProp !== undefined
-          ? { requireProp: options.requireProp }
-          : {}),
+        requireTail: presence.hasTail,
+        requireProp: presence.hasProp,
       });
       for (const reqPart of reqParts) {
         if (!seenCanonicalParts.has(reqPart)) {
@@ -720,6 +801,91 @@ const PART_COLORS: Readonly<Record<string, string>> = {
   tail: "#c77dff",
   prop: "#f77f00",
 };
+
+const AbsentNotesInputSchema = z.array(
+  z.object({
+    marks: z.string().min(1),
+    absent: z.array(AbsentItemSchema).min(1).optional(),
+    why: z.string().trim().min(3).optional(),
+    note: z.string().optional(),
+  }),
+);
+
+/**
+ * Apply `absent` entries from a JSON notes file (e.g. `absent.json`) into the named
+ * `marks.json` files inside `outputDir`, verify each file's prior seal first, and re-seal
+ * ONLY those files atomically. Notes without `absent` are left untouched.
+ */
+export function applyAbsentToMarksDir(
+  outputDir: string,
+  absentJsonPath: string,
+): {
+  updated: Array<{
+    marksRelPath: string;
+    absent: HandMarksAbsentEntry[];
+    previousSha256: string;
+    newSha256: string;
+  }>;
+  skippedNotes: number;
+} {
+  const entries = AbsentNotesInputSchema.parse(
+    JSON.parse(readFileSync(absentJsonPath, "utf8")),
+  );
+  const updated: Array<{
+    marksRelPath: string;
+    absent: HandMarksAbsentEntry[];
+    previousSha256: string;
+    newSha256: string;
+  }> = [];
+  let skippedNotes = 0;
+
+  for (const entry of entries) {
+    if (!entry.absent || entry.absent.length === 0) {
+      skippedNotes++;
+      continue;
+    }
+    if (!entry.why) {
+      throw new Error(
+        `Entry for ${entry.marks} specifies absent items without a "why" reason`,
+      );
+    }
+    const rel = normalizeRelPath(entry.marks);
+    const fullPath = join(outputDir, rel);
+    if (!isInsideBaseDir(outputDir, fullPath)) {
+      throw new Error(`Marks path escapes output directory: ${entry.marks}`);
+    }
+    if (!existsSync(fullPath)) {
+      throw new Error(`Missing marks file: ${fullPath}`);
+    }
+    const parsed = HandMarksFileSchema.parse(
+      JSON.parse(readFileSync(fullPath, "utf8")),
+    );
+    const { marksSha256: prevMarksSha, ...payload } = parsed;
+    const expectedPrev = computeMarksSha256(payload);
+    if (prevMarksSha !== expectedPrev) {
+      throw new Error(
+        `Existing marksSha256 mismatch on ${rel}: file=${prevMarksSha}, expected=${expectedPrev}`,
+      );
+    }
+    const absentEntries: HandMarksAbsentEntry[] = entry.absent.map((item) => ({
+      item,
+      why: entry.why!,
+    }));
+    const sealed = sealHandMarks({
+      ...payload,
+      absent: absentEntries,
+    });
+    writeBytesAtomic(fullPath, JSON.stringify(sealed, null, 2));
+    updated.push({
+      marksRelPath: rel,
+      absent: absentEntries,
+      previousSha256: prevMarksSha,
+      newSha256: sealed.marksSha256,
+    });
+  }
+
+  return { updated, skippedNotes };
+}
 
 /**
  * Draw hand-marked part outlines and labeled joint points over the picture.

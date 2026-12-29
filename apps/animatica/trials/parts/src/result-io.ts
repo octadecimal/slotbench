@@ -34,7 +34,7 @@ import type {
   StageBComfyJobSpec,
 } from "./fixed-set.js";
 import { parseLlamaChatCompletionJoints } from "./joints.js";
-import type { Point2D } from "./kinds.js";
+import type { Point2D, Slice10BoneSpec } from "./kinds.js";
 
 export const FindPartsSavedSchema = z.object({
   sideConvention: z.string(),
@@ -497,6 +497,7 @@ export async function verifyOutputOnDisk(params: {
   nativeSize: NativeSize;
   expectedSha256?: string;
   expectedOutputFiles?: Record<string, string>;
+  expectedBones?: readonly Slice10BoneSpec[];
 }): Promise<{
   valid: boolean;
   reason?: string;
@@ -554,7 +555,9 @@ export async function verifyOutputOnDisk(params: {
           actualSha256: actualSha,
         };
       }
-      const expected = new Set(params.job.bones.map((b) => b.name));
+      const expected = new Set(
+        (params.expectedBones ?? params.job.bones).map((b) => b.name),
+      );
       const actual = Object.keys(parsed.rawJoints);
       if (
         actual.length !== expected.size ||

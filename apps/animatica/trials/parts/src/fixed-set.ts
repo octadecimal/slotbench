@@ -355,7 +355,8 @@ export type StageBComfyJobKind =
   | "changed-color"
   | "changed-pose"
   | "find-parts-names"
-  | "find-parts-points";
+  | "find-parts-points"
+  | "separate-thing";
 
 export type CuttingWay = "arms-out";
 export const DEFAULT_CUTTING_WAY: CuttingWay = "arms-out";
@@ -895,6 +896,139 @@ export function buildAllMarksTargets(
     }
   }
   return targets;
+}
+
+export type SeparateThingTarget = {
+  readonly id: string;
+  readonly characterId: string;
+  readonly cutIdx: 1 | 2;
+  readonly item: "prop" | "tail";
+  readonly thingLabel: string;
+  readonly thingPhrase: string;
+};
+
+/**
+ * The six cutting pictures where the painter left out a held thing or a tail,
+ * tried as separate pictures of their own using each cutting picture's own seed.
+ */
+export const SEPARATE_THINGS_LIST: readonly SeparateThingTarget[] =
+  Object.freeze([
+    {
+      id: "04-rabbit-cook-cut-1-prop",
+      characterId: "04-rabbit-cook",
+      cutIdx: 1,
+      item: "prop",
+      thingLabel: "the wooden spoon",
+      thingPhrase: "the rabbit cook's wooden spoon",
+    },
+    {
+      id: "04-rabbit-cook-cut-2-prop",
+      characterId: "04-rabbit-cook",
+      cutIdx: 2,
+      item: "prop",
+      thingLabel: "the wooden spoon",
+      thingPhrase: "the rabbit cook's wooden spoon",
+    },
+    {
+      id: "07-gardener-woman-cut-1-prop",
+      characterId: "07-gardener-woman",
+      cutIdx: 1,
+      item: "prop",
+      thingLabel: "the hanging lantern",
+      thingPhrase: "the old gardener woman's hanging lantern",
+    },
+    {
+      id: "07-gardener-woman-cut-2-prop",
+      characterId: "07-gardener-woman",
+      cutIdx: 2,
+      item: "prop",
+      thingLabel: "the hanging lantern",
+      thingPhrase: "the old gardener woman's hanging lantern",
+    },
+    {
+      id: "06-tabby-cat-cut-2-tail",
+      characterId: "06-tabby-cat",
+      cutIdx: 2,
+      item: "tail",
+      thingLabel: "the tail",
+      thingPhrase: "the striped tabby cat's raised tail",
+    },
+    {
+      id: "08-mouse-waistcoat-cut-1-tail",
+      characterId: "08-mouse-waistcoat",
+      cutIdx: 1,
+      item: "tail",
+      thingLabel: "the tail",
+      thingPhrase: "the small mouse's long thin tail",
+    },
+  ]);
+
+export function buildSeparateThingPrompt(
+  ch: CharacterDef,
+  target: Pick<SeparateThingTarget, "item" | "thingPhrase">,
+): string {
+  const exclude =
+    target.item === "tail"
+      ? "the character's body, any hand, or any second object"
+      : "the character, any hand, or any second object";
+  return `Show only ${target.thingPhrase} alone and whole, centered and large, in the same style, colors, and lighting, on the same plain background, without the ${ch.rigWhat} and without a hand. Do not include ${exclude}.`;
+}
+
+/**
+ * Separate-things trial: 6 single-try Kontext edits (each using its cutting picture's own seed)
+ * plus 6 BiRefNet outline jobs. Stored under `separate-things/` with its own manifest so
+ * zero existing Stage A / Stage B requests, pictures, checksums, or verdicts change.
+ */
+export function buildSeparateThingsJobs(
+  acceptedFinished: Readonly<Record<string, string>>,
+  characterId?: string,
+): StageBComfyJobSpec[] {
+  const byId = new Map(TWELVE_CHARACTERS.map((c) => [c.id, c]));
+  const targets = characterId
+    ? SEPARATE_THINGS_LIST.filter((t) => t.characterId === characterId)
+    : SEPARATE_THINGS_LIST;
+  const jobs: StageBComfyJobSpec[] = [];
+  for (const target of targets) {
+    const ch = byId.get(target.characterId);
+    if (!ch) {
+      throw new Error(
+        `Unknown character "${target.characterId}" in SEPARATE_THINGS_LIST`,
+      );
+    }
+    const finishedPath = resolveAuthorizedFinishedRelPath(ch, acceptedFinished);
+    const outDir = `separate-things/${ch.id}/cut-${String(target.cutIdx)}`;
+    const thingPath = `${outDir}/thing.png`;
+    const outlinePath = `${outDir}/outline.png`;
+
+    jobs.push({
+      jobId: `separate-thing-${ch.id}-cut-${String(target.cutIdx)}`,
+      backend: "comfy",
+      stage: "B",
+      kind: "separate-thing",
+      character: ch,
+      seed: ch.baseSeed + target.cutIdx * 1000,
+      prompt: buildSeparateThingPrompt(ch, target),
+      requiredInputs: [finishedPath],
+      inputRelPath: finishedPath,
+      outputRelPath: thingPath,
+      expectedSeconds: 40,
+    });
+
+    jobs.push({
+      jobId: `separate-thing-${ch.id}-cut-${String(target.cutIdx)}-outline`,
+      backend: "comfy",
+      stage: "B",
+      kind: "outline",
+      character: ch,
+      seed: 0,
+      prompt: "outline",
+      requiredInputs: [thingPath],
+      inputRelPath: thingPath,
+      outputRelPath: outlinePath,
+      expectedSeconds: 6,
+    });
+  }
+  return jobs;
 }
 
 export function buildStageBJobs(

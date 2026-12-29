@@ -5,8 +5,11 @@ import { join } from "node:path";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import {
+  applyAbsentToMarksDir,
   checkHandMarks,
+  computeMarksSha256,
   findDuplicateJsonKeys,
+  getPicturePresence,
   readAndVerifyMarksFile,
   renderGridPicture,
   renderMarksOverlay,
@@ -557,6 +560,258 @@ describe("unified marks reader, overlap depth, kind checks, and overlays", () =>
         { baseDir: dir, kind: "upright", requireProp: true, nowMs: fixedNow },
       );
       expect(tamperedCarrying.valid).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("validates absent items, keeps checksums without absent, rejects absent+marked or disallowed absent, and applies absent.json", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "parts-marks-absent-"));
+    try {
+      const basePath = join(dir, "base.png");
+      await sharp({
+        create: {
+          width: 256,
+          height: 256,
+          channels: 4,
+          background: { r: 40, g: 45, b: 55, alpha: 255 },
+        },
+      })
+        .png()
+        .toFile(basePath);
+      const imageSha256 = createHash("sha256")
+        .update(readFileSync(basePath))
+        .digest("hex");
+      const fixedNow = Date.parse("2026-12-29T10:00:00Z");
+
+      const baseCatPayload: HandMarksPayload = {
+        characterId: "06-tabby-cat",
+        mode: "full",
+        imageRelPath: "base.png",
+        imageSha256,
+        width: 256,
+        height: 256,
+        orderIndex: 1,
+        markedAt: "2026-12-29T03:00:00Z",
+        correctedOnce: true,
+        parts: {
+          head: makePolygonPoints(128, 40, 20, 20, 12),
+          body: makePolygonPoints(128, 140, 25, 45, 14),
+          "left-front-leg": makePolygonPoints(70, 120, 18, 10, 12),
+          "right-front-leg": makePolygonPoints(186, 120, 18, 10, 12),
+        },
+        joints: {
+          neck: [128, 65],
+          "left-shoulder": [95, 115],
+          "right-shoulder": [161, 115],
+        },
+      };
+
+      // Checksum without absent matches raw payload JSON without any absent key
+      const sealedWithoutAbsent = sealHandMarks(baseCatPayload);
+      expect("absent" in sealedWithoutAbsent).toBe(false);
+      expect(sealedWithoutAbsent.marksSha256).toBe(
+        computeMarksSha256(baseCatPayload),
+      );
+
+      // Without absent, missing tail is refused
+      expect(
+        (
+          await checkHandMarks(sealedWithoutAbsent, {
+            baseDir: dir,
+            kind: "four-legs",
+            requireTail: true,
+            requireProp: false,
+            nowMs: fixedNow,
+          })
+        ).valid,
+      ).toBe(false);
+
+      // With absent: [{ item: "tail", why }], cat without tail passes and getPicturePresence reports hasTail=false
+      const catAbsentTail = sealHandMarks({
+        ...baseCatPayload,
+        absent: [
+          {
+            item: "tail",
+            why: "Painter stood the cat upright and omitted the tail.",
+          },
+        ],
+      });
+      expect(
+        getPicturePresence({ hasTail: true, hasProp: false }, catAbsentTail)
+          .hasTail,
+      ).toBe(false);
+      expect(
+        (
+          await checkHandMarks(catAbsentTail, {
+            baseDir: dir,
+            kind: "four-legs",
+            requireTail: true,
+            requireProp: false,
+            nowMs: fixedNow,
+          })
+        ).valid,
+      ).toBe(true);
+
+      // Absent tail + marked tail-root joint or tail part is refused
+      const absentTailWithJoint = sealHandMarks({
+        ...baseCatPayload,
+        absent: [{ item: "tail", why: "No tail visible in the picture." }],
+        joints: { ...baseCatPayload.joints, "tail-root": [128, 180] },
+      });
+      const resTailJoint = await checkHandMarks(absentTailWithJoint, {
+        baseDir: dir,
+        kind: "four-legs",
+        requireTail: true,
+        nowMs: fixedNow,
+      });
+      expect(resTailJoint.valid).toBe(false);
+      expect(resTailJoint.errors.join(" ")).toContain("tail-root");
+
+      const absentTailWithPart = sealHandMarks({
+        ...baseCatPayload,
+        absent: [{ item: "tail", why: "No tail visible in the picture." }],
+        parts: {
+          ...baseCatPayload.parts,
+          tail: makePolygonPoints(180, 180, 14, 14, 12),
+        },
+      });
+      const resTailPart = await checkHandMarks(absentTailWithPart, {
+        baseDir: dir,
+        kind: "four-legs",
+        requireTail: true,
+        nowMs: fixedNow,
+      });
+      expect(resTailPart.valid).toBe(false);
+      expect(resTailPart.errors.join(" ")).toContain('part "tail"');
+
+      // Absent prop needs no carryingArm; absent prop WITH carryingArm or prop part is refused
+      const gardenerAbsentProp = sealHandMarks({
+        ...baseCatPayload,
+        characterId: "07-gardener-woman",
+        parts: {
+          head: makePolygonPoints(128, 40, 20, 20, 12),
+          body: makePolygonPoints(128, 140, 25, 45, 14),
+          "left-arm": makePolygonPoints(70, 120, 18, 10, 12),
+          "right-arm": makePolygonPoints(186, 120, 18, 10, 12),
+        },
+        absent: [
+          {
+            item: "prop",
+            why: "Both hands are empty; lantern was omitted.",
+          },
+        ],
+      });
+      expect(
+        (
+          await checkHandMarks(gardenerAbsentProp, {
+            baseDir: dir,
+            kind: "upright",
+            requireTail: false,
+            requireProp: true,
+            nowMs: fixedNow,
+          })
+        ).valid,
+      ).toBe(true);
+
+      const absentPropWithCarry = sealHandMarks({
+        ...baseCatPayload,
+        characterId: "07-gardener-woman",
+        carryingArm: "left-arm",
+        parts: {
+          head: makePolygonPoints(128, 40, 20, 20, 12),
+          body: makePolygonPoints(128, 140, 25, 45, 14),
+          "left-arm": makePolygonPoints(70, 120, 18, 10, 12),
+          "right-arm": makePolygonPoints(186, 120, 18, 10, 12),
+        },
+        absent: [{ item: "prop", why: "Hands empty." }],
+      });
+      expect(
+        (
+          await checkHandMarks(absentPropWithCarry, {
+            baseDir: dir,
+            kind: "upright",
+            requireTail: false,
+            requireProp: true,
+            nowMs: fixedNow,
+          })
+        ).valid,
+      ).toBe(false);
+
+      // Disallowed absent (character has no tail / no prop) and duplicate absent entries refused
+      expect(
+        (
+          await checkHandMarks(catAbsentTail, {
+            baseDir: dir,
+            kind: "four-legs",
+            requireTail: false,
+            requireProp: false,
+            nowMs: fixedNow,
+          })
+        ).valid,
+      ).toBe(false);
+
+      const dupAbsent = {
+        ...baseCatPayload,
+        absent: [
+          { item: "tail", why: "reason one" },
+          { item: "tail", why: "reason two" },
+        ],
+        marksSha256: "a".repeat(64),
+      };
+      expect(
+        (
+          await checkHandMarks(dupAbsent, {
+            kind: "four-legs",
+            requireTail: true,
+          })
+        ).valid,
+      ).toBe(false);
+
+      // applyAbsentToMarksDir updates only files with `absent`, re-seals cleanly, skips notes
+      writeFileSync(
+        join(dir, "cat-marks.json"),
+        JSON.stringify(sealedWithoutAbsent, null, 2),
+      );
+      const absentFile = join(dir, "absent.json");
+      writeFileSync(
+        absentFile,
+        JSON.stringify(
+          [
+            {
+              marks: "cat-marks.json",
+              absent: ["tail"],
+              why: "Omitted tail in cutting pose.",
+            },
+            {
+              marks: "other-note.json",
+              note: "Informational note only.",
+            },
+          ],
+          null,
+          2,
+        ),
+      );
+      const applied = applyAbsentToMarksDir(dir, absentFile);
+      expect(applied.updated).toHaveLength(1);
+      expect(applied.skippedNotes).toBe(1);
+      const verified = await readAndVerifyMarksFile({
+        baseDir: dir,
+        marksRelPath: "cat-marks.json",
+        expectedCharacterId: "06-tabby-cat",
+        expectedKind: "four-legs",
+        expectedMode: "full",
+        expectedImageRelPath: "base.png",
+        requireTail: true,
+        requireProp: false,
+        nowMs: fixedNow,
+      });
+      expect(verified.valid).toBe(true);
+      if (verified.valid) {
+        expect(verified.marks.absent).toEqual([
+          { item: "tail", why: "Omitted tail in cutting pose." },
+        ]);
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

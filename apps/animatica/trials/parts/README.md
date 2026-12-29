@@ -63,9 +63,17 @@ Reproducible TypeScript implementation for `animatica-foundation/11` ("Prove par
      ```powershell
      node apps/animatica/trials/parts/dist/cli.js changed-pictures C:\code\animatica-parts-trial
      ```
-   - **Check hand-marks** (validate sealed `marks.json` across finished, cutting, and changed pictures via the single marks reader: JSON, seal, kind, pose path, checksum, timestamp, geometry, and `<= 12 px` interior overlap depth):
+   - **Apply `absent.json` to marks** (adds `absent` entries from a notes file and re-seals only those files):
+     ```powershell
+     node apps/animatica/trials/parts/dist/cli.js apply-absent C:\code\animatica-parts-trial C:\code\animatica-parts-marks\absent.json
+     ```
+   - **Check hand-marks** (validate sealed `marks.json` across finished, cutting, and changed pictures via the single marks reader: JSON, seal, kind, pose path, checksum, timestamp, geometry, `absent` rules, and `<= 12 px` interior overlap depth):
      ```powershell
      node apps/animatica/trials/parts/dist/cli.js check-marks C:\code\animatica-parts-trial
+     ```
+   - **Paint missing held things or tails on their own** (6 single-try Kontext edits + 6 outlines in `separate-things/`, with its own manifest and `separate-things/review.html` side-by-side comparison):
+     ```powershell
+     node apps/animatica/trials/parts/dist/cli.js separate-things C:\code\animatica-parts-trial
      ```
    - **Place joints** (all 48 Slice 10 `Qwen4-35B-A3B` requests — 24 cutting poses + 24 changed pictures — through the shared card runner after verifying sealed marks):
      ```powershell
@@ -98,6 +106,15 @@ Reproducible TypeScript implementation for `animatica-foundation/11` ("Prove par
 - **No-head edit stayed in place (`in-place`):** Mean RGB/alpha shift of the unchanged body/arm core against `original` must be `< 5.0` (with at least 1 sampled pixel).
 - **Joint distance from hand marks (`joint-errors`):** Distance from placed joints to hand-marked joints divided by character height is recorded (`< 5%` for refit matching).
 - **Hand corrections needed (`corrections`):** Zero hand corrections allowed.
+
+## What the cutting pictures showed
+
+Recorded in [docs/plans/evidence/animatica-foundation/parts-trial/RESULTS.md](../../../../docs/plans/evidence/animatica-foundation/parts-trial/RESULTS.md) (one try for each picture, counts from `absent.json` and `fixed-set.ts`):
+
+- Held thing missing in 4 of 4 cutting pictures (`04-rabbit-cook` `cut-1`/`cut-2`, `07-gardener-woman` `cut-1`/`cut-2`); tail missing in 2 of 12 (`06-tabby-cat` `cut-2`, `08-mouse-waistcoat` `cut-1`).
+- Four-legged animals: `06-tabby-cat` `cut-2` and `12-triceratops` `cut-1`/`cut-2` stand upright on two legs; `06-tabby-cat` `cut-1` has five legs (0 of 4 as it was).
+- Tail piece cut off behind a boot, leg, or wrist in 5 cutting pictures (`01-fox-wizard` `cut-1`/`cut-2`, `03-pirate-parrot` `cut-1`/`cut-2`, `08-mouse-waistcoat` `cut-2`).
+- Hint for `four-legs` (also in `CHARACTER_KINDS["four-legs"].cuttingHint`): _"Cutting works best for characters that stand on two legs. A four-legged animal may come out standing upright or with a leg too many, so look at the picture before you go on."_
 
 ## What is left
 

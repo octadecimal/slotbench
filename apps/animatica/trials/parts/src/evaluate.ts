@@ -17,7 +17,7 @@ import {
   type RunnerManifest,
   type RunnerManifestEntry,
 } from "./card-turn.js";
-import { prepareComfyJob } from "./comfy-requests.js";
+import { computeComfyJobRequestIdentity } from "./comfy-requests.js";
 import {
   buildStageBJobs,
   DEFAULT_CUTTING_WAY,
@@ -30,17 +30,22 @@ import type { RgbaPicture } from "./gaps.js";
 import { computeLlamaJointsRequestHash } from "./joints.js";
 import {
   CHARACTER_KINDS,
+  getSlice10BonesForKind,
   isDecisionJoint,
   mapPartsByKind,
+  normalizeJointId,
   normalizeJointMap,
   normalizePartId,
   type CharacterKind,
   type Point2D,
 } from "./kinds.js";
 import {
+  getPicturePresence,
   readAndVerifyMarksFile,
   validateMarksOrderBatch,
+  type AbsentItem,
   type HandMarksFile,
+  type PicturePresence,
   type VerifiedMarksReadResult,
 } from "./marks.js";
 import {
@@ -77,6 +82,11 @@ import {
   tryBuildRigFromDir,
   type RigBuildResult,
 } from "./rigbuild.js";
+import {
+  SEPARATE_THINGS_MANIFEST_REL,
+  writeSeparateThingsReview,
+  type SeparateThingsReport,
+} from "./separate-things.js";
 
 export { computePartsLookChecksum } from "./measurements.js";
 
@@ -123,6 +133,18 @@ export type BetterWayChoice = {
   slice9Points: MethodKindSummary;
 };
 
+export type AbsentItemSummary = {
+  item: AbsentItem;
+  absentCount: number;
+  expectedCuttingPictures: number;
+  expectedAllPictures: number;
+  pictures: Array<{
+    picture: string;
+    marksPath: string;
+    why: string;
+  }>;
+};
+
 export type TrialEvidence = {
   outputDir: string;
   generatedAt: string;
@@ -138,6 +160,11 @@ export type TrialEvidence = {
     notNeededRows: number;
     notMeasuredRows: number;
   };
+  absentSummary: {
+    tail: AbsentItemSummary;
+    prop: AbsentItemSummary;
+  };
+  separateThings?: SeparateThingsReport;
   rows: EvidenceRow[];
 };
 
@@ -366,6 +393,7 @@ type VerifiedSilhouette =
 class EvidenceDoor {
   private readonly jobById: Map<string, StageBJobSpec>;
   private readonly artifactCache = new Map<string, VerifiedArtifact>();
+  private marksMap = new Map<string, VerifiedMarksReadResult>();
 
   constructor(
     readonly outputDir: string,
@@ -376,6 +404,10 @@ class EvidenceDoor {
   ) {
     const stageBJobs = buildStageBJobs(accepted, characterId);
     this.jobById = new Map(stageBJobs.map((j) => [j.jobId, j]));
+  }
+
+  setVerifiedMarks(marksMap: Map<string, VerifiedMarksReadResult>): void {
+    this.marksMap = marksMap;
   }
 
   static open(
@@ -609,14 +641,28 @@ class EvidenceDoor {
       };
     }
 
+    let picturePresence: PicturePresence | undefined;
+    if (job.stage === "B" && job.marksRequirement) {
+      const m = this.marksMap.get(job.marksRequirement.marksRelPath);
+      if (m?.valid) {
+        picturePresence = getPicturePresence(job.character, m.marks);
+      }
+    }
+    const expectedLlamaBones =
+      job.backend === "llama" && picturePresence
+        ? getSlice10BonesForKind(job.character.kind, picturePresence.hasTail)
+        : undefined;
+
     try {
       let expectedRequestHash: string;
       if (job.backend === "comfy") {
-        const prepared = await prepareComfyJob({
+        const prepared = await computeComfyJobRequestIdentity({
           job,
           outputDir: this.outputDir,
-          attemptPrefix: entry.pendingPrefix ?? "verify-",
           editOutputSize: entry.nativeSize.width,
+          ...(picturePresence
+            ? { pictureHasTail: picturePresence.hasTail }
+            : {}),
         });
         if (
           prepared.nativeSize.width !== entry.nativeSize.width ||
@@ -649,7 +695,7 @@ class EvidenceDoor {
         expectedRequestHash = computeLlamaJointsRequestHash({
           characterName: job.character.name,
           characterKind: job.character.kind,
-          bones: job.bones,
+          bones: expectedLlamaBones ?? job.bones,
           seed: job.seed,
           nativeSize: entry.nativeSize,
           ...(model ? { model } : {}),
@@ -676,6 +722,7 @@ class EvidenceDoor {
       nativeSize: entry.nativeSize,
       expectedSha256: entry.sha256,
       ...(entry.outputFiles ? { expectedOutputFiles: entry.outputFiles } : {}),
+      ...(expectedLlamaBones ? { expectedBones: expectedLlamaBones } : {}),
     });
     if (!diskCheck.valid) {
       return {
@@ -711,18 +758,20 @@ class EvidenceDoor {
   }
 
   /**
-   * Review-4 point 4: an unscheduled `find-tail.png` on a character without a tail is an error naming the file.
+   * Review-4 point 4: an unscheduled `find-tail.png` on a picture that shows no tail
+   * (either character has no tail or `marks.json` lists `"tail"` as absent) is an error naming the file.
    */
   checkNoUnscheduledTail(
     ch: CharacterDef,
     cutRel: string,
+    presence: PicturePresence,
   ): { ok: true } | { ok: false; reason: string } {
-    if (ch.hasTail) return { ok: true };
+    if (presence.hasTail) return { ok: true };
     const tailRel = `${cutRel}/find-tail.png`;
     if (existsSync(join(this.outputDir, tailRel))) {
       return {
         ok: false,
-        reason: `unexpected unscheduled input: ${tailRel} (character ${ch.id} has no tail)`,
+        reason: `unexpected unscheduled input: ${tailRel} (${presence.absentTail ? "tail is marked absent in marks.json" : `character ${ch.id} has no tail`})`,
       };
     }
     return { ok: true };
@@ -1038,7 +1087,7 @@ function buildBonesFromJoints(params: {
     },
   ];
 
-  if (params.includeTail && character.hasTail && norm["tail-root"]) {
+  if (params.includeTail && norm["tail-root"]) {
     const tr = norm["tail-root"];
     allJoints["tail-root"] = tr;
     bones.push({
@@ -1061,6 +1110,7 @@ function buildSingleBodyRigForFinished(params: {
   outline: OutlineSource;
   rect: { x: number; y: number; width: number; height: number };
   marks: HandMarksFile;
+  presence: PicturePresence;
 }): { rig: Rig; allJoints: Record<string, Point2D> } {
   const { bones, allJoints } = buildBonesFromJoints({
     character: params.character,
@@ -1068,7 +1118,7 @@ function buildSingleBodyRigForFinished(params: {
     height: params.picture.height,
     rect: params.rect,
     joints: params.marks.joints,
-    includeTail: true,
+    includeTail: params.presence.hasTail,
   });
   const cutout = buildCutoutRgba(params.picture, params.outline);
   const built = buildRig({
@@ -1235,6 +1285,28 @@ function createInitialRows(
   return rows;
 }
 
+function stripTailFromRig(rig: Rig): Rig {
+  return {
+    ...rig,
+    bones: rig.bones.filter((b) => normalizeJointId(b.id) !== "tail-root"),
+  };
+}
+
+function stripTailFromJointMap(
+  map: Readonly<Record<string, Point2D>>,
+): Record<string, Point2D> {
+  const out: Record<string, Point2D> = {};
+  for (const [k, v] of Object.entries(map)) {
+    if (normalizeJointId(k) === "tail-root") continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
 function summarizeCutVerdictReasons(verdict: WholePictureEvaluation): string[] {
   return verdict.rows
     .filter(
@@ -1284,12 +1356,17 @@ export async function evaluateTrialDirectory(
     rowId: string,
     ev: ReturnType<typeof evaluateRefitPair>,
     list: RefitPairEvaluation[],
+    tailOmittedReason?: string,
   ) => {
     list.push(ev);
+    const allReasons = [
+      ...ev.badReasons,
+      ...(tailOmittedReason ? [tailOmittedReason] : []),
+    ];
     updateRow(rowId, {
       value: Number.isFinite(ev.refitNumber) ? ev.refitNumber : null,
       status: !ev.measurable ? "can't be measured" : ev.bad ? "fail" : "pass",
-      ...(ev.badReasons.length > 0 ? { reason: ev.badReasons.join("; ") } : {}),
+      ...(allReasons.length > 0 ? { reason: allReasons.join("; ") } : {}),
       details: {
         unalignedRefitNumber: ev.unalignedRefitNumber,
         leftRightSwapped: ev.leftRightSwapped,
@@ -1298,9 +1375,32 @@ export async function evaluateTrialDirectory(
         markedMaxNewGapPixels: ev.markedGapCheck.maxNewGapPixels,
         markedMaxNewGapPlace: ev.gapComparison.maxMarkedGapPlace,
         gapByJoint: ev.gapComparison.perJoint,
+        ...(tailOmittedReason
+          ? {
+              tailOmittedFromRefit: true,
+              tailOmittedReason,
+            }
+          : {}),
       },
     });
   };
+
+  const absentTailPictures: AbsentItemSummary["pictures"] = [];
+  const absentPropPictures: AbsentItemSummary["pictures"] = [];
+  let tailExpectedCutting = 0;
+  let tailExpectedAll = 0;
+  let propExpectedCutting = 0;
+  let propExpectedAll = 0;
+  for (const ch of characters) {
+    if (ch.hasTail) {
+      tailExpectedCutting += 2;
+      tailExpectedAll += 5;
+    }
+    if (ch.hasProp) {
+      propExpectedCutting += 2;
+      propExpectedAll += 2;
+    }
+  }
 
   const finalize = (): { evidence: TrialEvidence; exitCode: number } => {
     const totalRows = rows.length;
@@ -1318,6 +1418,15 @@ export async function evaluateTrialDirectory(
       totalRows > 0 && notMeasuredRows === 0 ? "complete" : "incomplete";
     const allMeasuredPassed =
       status === "complete" && failedRows === 0 && cantBeMeasuredRows === 0;
+    const separateThingsManifestPath = join(
+      outputDir,
+      SEPARATE_THINGS_MANIFEST_REL,
+    );
+    const separateThings = existsSync(separateThingsManifestPath)
+      ? writeSeparateThingsReview(outputDir, {
+          ...(options.nowMs !== undefined ? { nowMs: options.nowMs } : {}),
+        })
+      : undefined;
     const evidence: TrialEvidence = {
       outputDir,
       generatedAt: new Date(options.nowMs ?? Date.now()).toISOString(),
@@ -1333,6 +1442,23 @@ export async function evaluateTrialDirectory(
         notNeededRows,
         notMeasuredRows,
       },
+      absentSummary: {
+        tail: {
+          item: "tail",
+          absentCount: absentTailPictures.length,
+          expectedCuttingPictures: tailExpectedCutting,
+          expectedAllPictures: tailExpectedAll,
+          pictures: absentTailPictures,
+        },
+        prop: {
+          item: "prop",
+          absentCount: absentPropPictures.length,
+          expectedCuttingPictures: propExpectedCutting,
+          expectedAllPictures: propExpectedAll,
+          pictures: absentPropPictures,
+        },
+      },
+      ...(separateThings ? { separateThings } : {}),
       rows,
     };
     // Review-4 point 5: ALWAYS replace evidence.json when outputDir exists, even on incomplete runs.
@@ -1477,6 +1603,52 @@ export async function evaluateTrialDirectory(
   for (const [path, errs] of orderErrorsByPath.entries()) {
     marksMap.set(path, { valid: false, path, errors: errs });
   }
+  door.setVerifiedMarks(marksMap);
+
+  const recordAbsentFromMarks = (
+    ch: CharacterDef,
+    pictureLabel: string,
+    marksPath: string,
+  ) => {
+    const res = marksMap.get(marksPath);
+    if (!res?.valid) return;
+    const presence = getPicturePresence(ch, res.marks);
+    if (presence.absentTail) {
+      absentTailPictures.push({
+        picture: pictureLabel,
+        marksPath: res.path,
+        why: presence.absentTail.why,
+      });
+    }
+    if (presence.absentProp) {
+      absentPropPictures.push({
+        picture: pictureLabel,
+        marksPath: res.path,
+        why: presence.absentProp.why,
+      });
+    }
+  };
+  for (const ch of characters) {
+    recordAbsentFromMarks(
+      ch,
+      `${ch.id}:finished`,
+      `stage-a/${ch.id}/marks.json`,
+    );
+    for (const cutIdx of [1, 2] as const) {
+      recordAbsentFromMarks(
+        ch,
+        `${ch.id}:cut-${String(cutIdx)}`,
+        `stage-b/${ch.id}/cut-${String(cutIdx)}/marks.json`,
+      );
+    }
+    for (const redrawIdx of [1, 2] as const) {
+      recordAbsentFromMarks(
+        ch,
+        `${ch.id}:redraw-${String(redrawIdx)}`,
+        `stage-b/${ch.id}/redraw-${String(redrawIdx)}/marks.json`,
+      );
+    }
+  }
 
   const refitPairsWay1: RefitPairEvaluation[] = [];
   const refitPairsWay2: RefitPairEvaluation[] = [];
@@ -1543,6 +1715,7 @@ export async function evaluateTrialDirectory(
         posePic?: RgbaPicture;
         silhouette?: Extract<VerifiedSilhouette, { ok: true }>;
         marks?: HandMarksFile;
+        presence?: PicturePresence;
         rig?: Rig;
         allJoints?: Record<string, Point2D>;
         rigErr?: string;
@@ -1553,6 +1726,7 @@ export async function evaluateTrialDirectory(
 
     // 1. Evaluate both cutting poses
     for (const cutIdx of [1, 2] as const) {
+      await yieldToEventLoop();
       const sub = `cut-${String(cutIdx)}`;
       const picLabel = `${ch.id}:${sub}`;
       const cutRel = `stage-b/${ch.id}/${sub}`;
@@ -1588,10 +1762,12 @@ export async function evaluateTrialDirectory(
       }
 
       const marks = marksRes.marks;
+      const presence = getPicturePresence(ch, marks);
       const size = poseSize.width;
       const posePic = await door.loadRgbaPicture(poseArt.absPath);
       cutContext[cutIdx].posePic = posePic;
       cutContext[cutIdx].marks = marks;
+      cutContext[cutIdx].presence = presence;
 
       // Verified silhouette (Review-4 point 3: height comes ONLY from this verified outline!)
       const outlineArt = await door.getJobArtifact(
@@ -1608,10 +1784,10 @@ export async function evaluateTrialDirectory(
           size,
         );
       }
-      const carryingArm = marks.carryingArm;
+      const carryingArm = presence.hasProp ? marks.carryingArm : undefined;
 
       // 1A. Trial cut rows (prescribed inputs from ROW_REQUIREMENTS.trialCut)
-      const tailGuard = door.checkNoUnscheduledTail(ch, cutRel);
+      const tailGuard = door.checkNoUnscheduledTail(ch, cutRel, presence);
       const findHeadId = `stage-b-${ch.id}-${sub}-find-head`;
       const noheadId = `stage-b-${ch.id}-${sub}-nohead`;
       const noheadOutlineId = `stage-b-${ch.id}-${sub}-nohead-outline`;
@@ -1622,7 +1798,7 @@ export async function evaluateTrialDirectory(
         noheadId,
         noheadOutlineId,
         headonlyId,
-        ...(ch.hasTail ? [findTailId] : []),
+        ...(presence.hasTail ? [findTailId] : []),
       ];
       const rigArts = await door.requireJobs(reqRigJobIds, poseSize);
 
@@ -1655,7 +1831,7 @@ export async function evaluateTrialDirectory(
               noheadPath: rigArts.artifacts[noheadId]!.absPath,
               noheadOutlinePath: rigArts.artifacts[noheadOutlineId]!.absPath,
               headonlyPath: rigArts.artifacts[headonlyId]!.absPath,
-              findTailPath: ch.hasTail
+              findTailPath: presence.hasTail
                 ? rigArts.artifacts[findTailId]!.absPath
                 : null,
             },
@@ -1886,6 +2062,7 @@ export async function evaluateTrialDirectory(
           statsMap: slice9PointsStatsByKind,
         },
       ] as const) {
+        await yieldToEventLoop();
         const fpArt = await door.getJobArtifact(fpSpec.jobId, poseSize);
         // Prescribed inputs from ROW_REQUIREMENTS: outline, slice10-joints (NO silent fallback!), find-parts output
         const fpMissing = !silhouette.ok
@@ -2056,34 +2233,59 @@ export async function evaluateTrialDirectory(
       previousRig: Rig;
       oldSil: Extract<VerifiedSilhouette, { ok: true }>;
       oldJoints: Record<string, Point2D>;
+      oldHasTail: boolean;
+      oldLabel: string;
       newPic: RgbaPicture;
       newSil: Extract<VerifiedSilhouette, { ok: true }>;
       newMarks: HandMarksFile;
+      newHasTail: boolean;
+      newLabel: string;
       jointsJobId: string;
       newSize: NativeSize;
     }) => {
+      await yieldToEventLoop();
+      const tailOnlyOnOneSide = p.oldHasTail !== p.newHasTail;
+      const omitTail = !p.oldHasTail || !p.newHasTail;
+      const tailOmittedReason = tailOnlyOnOneSide
+        ? `tail absent in ${!p.oldHasTail ? p.oldLabel : p.newLabel}; tail takes no part in this refit`
+        : undefined;
+      const effectivePrevRig = omitTail
+        ? stripTailFromRig(p.previousRig)
+        : p.previousRig;
+      const effectiveOldJoints = omitTail
+        ? stripTailFromJointMap(p.oldJoints)
+        : p.oldJoints;
+      const effectiveMarkedJoints = omitTail
+        ? stripTailFromJointMap(p.newMarks.joints)
+        : p.newMarks.joints;
+
       const cutout = buildCutoutRgba(p.newPic, p.newSil.outline);
       const moved = moveJointsByOutlineRect(
-        p.oldJoints,
+        effectiveOldJoints,
         p.oldSil.rect,
         p.newSil.rect,
       );
       const eval1 = evaluateRefitPair({
         pairId: p.pairId,
         kind: ch.kind,
-        previousRig: p.previousRig,
+        previousRig: effectivePrevRig,
         oldOutline: p.oldSil.outline,
         newOutline: p.newSil.outline,
         newPicture: cutout,
         newVariant: makeVariant(`${p.pairId}-w1`, cutout.width, cutout.height),
         placedJoints: moved,
-        markedChangedJoints: p.newMarks.joints,
+        markedChangedJoints: effectiveMarkedJoints,
         changedCharacterHeight: p.newSil.height,
         bandScale: cutout.width / 1024,
         stepDeg,
       });
       if (!eval1.measurable) anyRefitPairUnmeasurable = true;
-      applyRefitRow(`${p.pairId}:refit-outline-rect`, eval1, refitPairsWay1);
+      applyRefitRow(
+        `${p.pairId}:refit-outline-rect`,
+        eval1,
+        refitPairsWay1,
+        tailOmittedReason,
+      );
 
       const s10Art = await door.getJobArtifact(p.jointsJobId, p.newSize);
       if (!s10Art.ok) {
@@ -2093,10 +2295,18 @@ export async function evaluateTrialDirectory(
         });
       } else {
         const saved = door.readVerifiedSlice10Joints(s10Art);
+        const effectiveModelJoints = omitTail
+          ? stripTailFromJointMap(saved.joints)
+          : saved.joints;
+        const effectiveModelTips = saved.tips
+          ? omitTail
+            ? stripTailFromJointMap(saved.tips)
+            : saved.tips
+          : undefined;
         const eval2 = evaluateRefitPair({
           pairId: p.pairId,
           kind: ch.kind,
-          previousRig: p.previousRig,
+          previousRig: effectivePrevRig,
           oldOutline: p.oldSil.outline,
           newOutline: p.newSil.outline,
           newPicture: cutout,
@@ -2105,15 +2315,20 @@ export async function evaluateTrialDirectory(
             cutout.width,
             cutout.height,
           ),
-          placedJoints: saved.joints,
-          ...(saved.tips ? { placedTips: saved.tips } : {}),
-          markedChangedJoints: p.newMarks.joints,
+          placedJoints: effectiveModelJoints,
+          ...(effectiveModelTips ? { placedTips: effectiveModelTips } : {}),
+          markedChangedJoints: effectiveMarkedJoints,
           changedCharacterHeight: p.newSil.height,
           bandScale: cutout.width / 1024,
           stepDeg,
         });
         if (!eval2.measurable) anyRefitPairUnmeasurable = true;
-        applyRefitRow(`${p.pairId}:refit-slice10-model`, eval2, refitPairsWay2);
+        applyRefitRow(
+          `${p.pairId}:refit-slice10-model`,
+          eval2,
+          refitPairsWay2,
+          tailOmittedReason,
+        );
       }
     };
 
@@ -2150,9 +2365,11 @@ export async function evaluateTrialDirectory(
         updateRow(row2, { value: null, status: "can't be measured", reason });
       } else if (
         c1.silhouette &&
+        c1.presence &&
         c2.posePic &&
         c2.silhouette &&
         c2.marks &&
+        c2.presence &&
         c2.poseSize
       ) {
         await evalBothRefitWays({
@@ -2160,9 +2377,13 @@ export async function evaluateTrialDirectory(
           previousRig: c1.rig,
           oldSil: c1.silhouette,
           oldJoints: c1.allJoints,
+          oldHasTail: c1.presence.hasTail,
+          oldLabel: "cut-1",
           newPic: c2.posePic,
           newSil: c2.silhouette,
           newMarks: c2.marks,
+          newHasTail: c2.presence.hasTail,
+          newLabel: "cut-2",
           jointsJobId: `stage-b-${ch.id}-cut-2-joints`,
           newSize: c2.poseSize,
         });
@@ -2185,6 +2406,7 @@ export async function evaluateTrialDirectory(
           silhouette: Extract<VerifiedSilhouette, { ok: true }>;
           rig: Rig;
           allJoints: Record<string, Point2D>;
+          presence: PicturePresence;
         }
       | undefined;
     const finishedErr = !finArt.ok
@@ -2197,17 +2419,20 @@ export async function evaluateTrialDirectory(
 
     if (!finishedErr && finArt.ok && finSil.ok && finMarksRes?.valid) {
       const finPic = await door.loadRgbaPicture(finArt.absPath);
+      const finPresence = getPicturePresence(ch, finMarksRes.marks);
       const built = buildSingleBodyRigForFinished({
         character: ch,
         picture: finPic,
         outline: finSil.outline,
         rect: finSil.rect,
         marks: finMarksRes.marks,
+        presence: finPresence,
       });
       finishedBase = {
         silhouette: finSil,
         rig: built.rig,
         allJoints: built.allJoints,
+        presence: finPresence,
       };
     }
 
@@ -2257,14 +2482,19 @@ export async function evaluateTrialDirectory(
       }
 
       const changedPic = await door.loadRgbaPicture(changedArt.absPath);
+      const changedPresence = getPicturePresence(ch, changedMarksRes.marks);
       await evalBothRefitWays({
         pairId,
         previousRig: finishedBase.rig,
         oldSil: finishedBase.silhouette,
         oldJoints: finishedBase.allJoints,
+        oldHasTail: finishedBase.presence.hasTail,
+        oldLabel: "finished",
         newPic: changedPic,
         newSil: changedSil,
         newMarks: changedMarksRes.marks,
+        newHasTail: changedPresence.hasTail,
+        newLabel: sub,
         jointsJobId: `stage-b-${ch.id}-${sub}-joints`,
         newSize: changedArt.nativeSize,
       });
@@ -2391,6 +2621,7 @@ export async function evaluateTrialDirectory(
           d.status === "fail"
             ? `${String(d.passedCount)} of ${String(d.totalCount)} passed (< ${String(UPRIGHT_AUTO_CUT_MIN_PASS)})${cantNote ? `; ${cantNote}` : ""}`
             : cantNote;
+        const cuttingHint = CHARACTER_KINDS[kind].cuttingHint;
         updateRow(`cohort:kind-decision:${kind}`, {
           value: d.passedCount,
           status: d.status,
@@ -2401,6 +2632,7 @@ export async function evaluateTrialDirectory(
             autoCutApproved: d.autoCutApproved,
             rule: d.rule,
             cantBeMeasuredPictures: d.cantBeMeasuredPictures,
+            ...(cuttingHint ? { cuttingHint } : {}),
           },
         });
 

@@ -6,10 +6,20 @@ import {
   buildCuttingPicturesJobs,
   buildJointsJobs,
   buildPartsExtractionJobs,
+  buildSeparateThingsJobs,
+  SEPARATE_THINGS_LIST,
   TWELVE_CHARACTERS,
 } from "./fixed-set.js";
 import { DEFAULT_LLAMA_URL } from "./joints.js";
-import { readAndVerifyMarksFile, validateMarksOrderBatch } from "./marks.js";
+import {
+  applyAbsentToMarksDir,
+  readAndVerifyMarksFile,
+  validateMarksOrderBatch,
+} from "./marks.js";
+import {
+  SEPARATE_THINGS_MANIFEST_REL,
+  writeSeparateThingsReview,
+} from "./separate-things.js";
 import {
   copyFirstThreeFinishedPictures,
   DEFAULT_CARD_STOP_PATH,
@@ -349,6 +359,20 @@ export async function runCli(
     return { exitCode: runnerResultExitCode(res), output: res };
   }
 
+  if (cmd === "apply-absent") {
+    const absentJsonPath = parsed.positional[2];
+    if (!absentJsonPath) {
+      return failEarly("Usage: apply-absent <outputDir> <absentJsonPath>");
+    }
+    try {
+      const res = applyAbsentToMarksDir(outDir, absentJsonPath);
+      log(res);
+      return { exitCode: 0, output: res };
+    } catch (err) {
+      return failEarly(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   if (cmd === "check-marks") {
     const scope = parsed.marksScope ?? "all";
     let accepted: Record<string, string> = {};
@@ -443,6 +467,30 @@ export async function runCli(
     return { exitCode: runnerResultExitCode(res), output: res };
   }
 
+  if (cmd === "separate-things") {
+    const targetCharIds = parsed.characterId
+      ? [parsed.characterId]
+      : [...new Set(SEPARATE_THINGS_LIST.map((t) => t.characterId))];
+    let accepted: ReturnType<typeof resolveAcceptedFinishedWithChecksums>;
+    try {
+      accepted = resolveAcceptedFinishedWithChecksums(outDir, targetCharIds);
+    } catch (err) {
+      return failEarly(err instanceof Error ? err.message : String(err));
+    }
+    const jobs = buildSeparateThingsJobs(accepted.paths, parsed.characterId);
+    const res = await runCardJobs(jobs, {
+      ...makeCardOptions(accepted.checksumsByPath),
+      manifestPath: join(outDir, SEPARATE_THINGS_MANIFEST_REL),
+    });
+    const report = writeSeparateThingsReview(outDir, {
+      acceptedFinished: accepted.paths,
+      ...(overrides.nowMs ? { nowMs: overrides.nowMs() } : {}),
+    });
+    const out = { ...res, separateThings: report };
+    log(out);
+    return { exitCode: runnerResultExitCode(res), output: out };
+  }
+
   if (cmd === "evaluate") {
     const { evaluateTrialDirectory } = await import("./evaluate.js");
     const res = await evaluateTrialDirectory(outDir, {
@@ -460,7 +508,7 @@ export async function runCli(
 
   if (!overrides.silent) {
     console.error(
-      "Usage: node dist/cli.js <verify-frozen|copy-first-three|run-stage-a|cutting-pictures|changed-pictures|check-marks|joints|parts|evaluate> [outputDir] [--reset-failures] [--retry-failed] [--character <id>] [--scope all|cutting|changed|finished] [--max-minutes <n>]",
+      "Usage: node dist/cli.js <verify-frozen|copy-first-three|run-stage-a|cutting-pictures|changed-pictures|apply-absent|check-marks|joints|parts|separate-things|evaluate> [outputDir] [--reset-failures] [--retry-failed] [--character <id>] [--scope all|cutting|changed|finished] [--max-minutes <n>]",
     );
   }
   return { exitCode: 1, output: { error: "unknown command", command: cmd } };

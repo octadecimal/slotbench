@@ -311,12 +311,133 @@ const JointsInputFileSchema = z.object({
   joints: z.record(z.string(), z.tuple([z.number(), z.number()])),
 });
 
+/**
+ * Fast request-hash & native-size verifier for `EvidenceDoor`: validates required input
+ * dimensions and recomputes the exact same `requestHash` as `prepareComfyJob` without
+ * re-encoding upload buffers via `buildFindPartsJob`.
+ */
+export async function computeComfyJobRequestIdentity(params: {
+  job: StageAJobSpec | StageBComfyJobSpec;
+  outputDir: string;
+  editOutputSize?: number;
+  pictureHasTail?: boolean;
+}): Promise<{ nativeSize: NativeSize; requestHash: string }> {
+  const { job, outputDir } = params;
+  if (job.stage === "A") {
+    const nativeSize: NativeSize = { width: job.width, height: job.height };
+    return {
+      nativeSize,
+      requestHash: sha256Buffer(
+        JSON.stringify({
+          backend: "comfy",
+          stage: "A",
+          kind: job.kind,
+          prompt: job.prompt,
+          seed: job.seed,
+          nativeSize,
+        }),
+      ),
+    };
+  }
+
+  const inputDims = await getImageDimensions(
+    readFileSync(join(outputDir, job.inputRelPath)),
+  );
+
+  if (job.kind === "outline" || job.kind === "nohead-outline") {
+    return {
+      nativeSize: inputDims,
+      requestHash: sha256Buffer(
+        JSON.stringify({
+          backend: "comfy",
+          kind: job.kind,
+          nativeSize: inputDims,
+        }),
+      ),
+    };
+  }
+
+  if (job.kind === "find-head" || job.kind === "find-tail") {
+    return {
+      nativeSize: inputDims,
+      requestHash: sha256Buffer(
+        JSON.stringify({
+          backend: "comfy",
+          kind: job.kind,
+          prompt: job.prompt,
+          nativeSize: inputDims,
+        }),
+      ),
+    };
+  }
+
+  if (job.kind === "find-parts-names" || job.kind === "find-parts-points") {
+    let jointsMap: Record<string, Point2D> | undefined;
+    if (job.kind === "find-parts-points") {
+      if (!job.jointsRelPath) {
+        throw new Error(`Job ${job.jobId} missing jointsRelPath`);
+      }
+      jointsMap = JointsInputFileSchema.parse(
+        JSON.parse(readFileSync(join(outputDir, job.jointsRelPath), "utf8")),
+      ).joints;
+    }
+    const queries = buildFindPartsQueriesForKind({
+      kind: job.character.kind,
+      hasTail: params.pictureHasTail ?? job.character.hasTail,
+      mode: job.kind === "find-parts-points" ? "points" : "names",
+      ...(jointsMap ? { joints: jointsMap } : {}),
+    });
+    if (!job.outlineRelPath) {
+      throw new Error(`Job ${job.jobId} missing outlineRelPath`);
+    }
+    const outlineDims = await getImageDimensions(
+      readFileSync(join(outputDir, job.outlineRelPath)),
+    );
+    if (
+      outlineDims.width !== inputDims.width ||
+      outlineDims.height !== inputDims.height
+    ) {
+      throw new ImageHostError(
+        "failed",
+        `Outline dimensions (${String(outlineDims.width)}x${String(outlineDims.height)}) do not match picture dimensions (${String(inputDims.width)}x${String(inputDims.height)})`,
+      );
+    }
+    return {
+      nativeSize: inputDims,
+      requestHash: sha256Buffer(
+        JSON.stringify({
+          backend: "comfy",
+          kind: job.kind,
+          queries,
+          nativeSize: inputDims,
+        }),
+      ),
+    };
+  }
+
+  const editDim = params.editOutputSize ?? 1024;
+  const nativeSize: NativeSize = { width: editDim, height: editDim };
+  return {
+    nativeSize,
+    requestHash: sha256Buffer(
+      JSON.stringify({
+        backend: "comfy",
+        kind: job.kind,
+        prompt: job.prompt,
+        seed: job.seed,
+        nativeSize,
+      }),
+    ),
+  };
+}
+
 export async function prepareComfyJob(params: {
   job: StageAJobSpec | StageBComfyJobSpec;
   outputDir: string;
   attemptPrefix: string;
   editOutputSize?: number;
   expectedInputChecksums?: Readonly<Record<string, string>>;
+  pictureHasTail?: boolean;
 }): Promise<PreparedComfyJob> {
   const { job, outputDir, attemptPrefix } = params;
   const maxFileBytes = 16 * 1024 * 1024;
@@ -504,7 +625,7 @@ export async function prepareComfyJob(params: {
     }
     const queries = buildFindPartsQueriesForKind({
       kind: job.character.kind,
-      hasTail: job.character.hasTail,
+      hasTail: params.pictureHasTail ?? job.character.hasTail,
       mode: job.kind === "find-parts-points" ? "points" : "names",
       ...(jointsMap ? { joints: jointsMap } : {}),
     });
@@ -742,6 +863,7 @@ export async function reconcilePendingComfyJob(params: {
   comfyUrl: string;
   fetchFn: typeof fetch;
   timeoutMs: number;
+  pictureHasTail?: boolean;
 }): Promise<
   | { status: "recovered-raw"; hostResult: ImageHostResult }
   | { status: "failed-host"; reason: string }
@@ -754,7 +876,7 @@ export async function reconcilePendingComfyJob(params: {
     params.job.kind === "find-parts-names" ||
     params.job.kind === "find-parts-points";
   const expectedPicCount = isFindParts
-    ? params.job.character.hasTail
+    ? (params.pictureHasTail ?? params.job.character.hasTail)
       ? 5
       : 4
     : 1;
