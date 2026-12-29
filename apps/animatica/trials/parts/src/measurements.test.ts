@@ -689,6 +689,36 @@ describe("Slice 11 measurements, gaps, and refits (Findings 6-17, 19, 20)", () =
     expect(transparentHead.passed).toBe(false);
     expect(transparentHead.reason).toContain("no visible pixels");
 
+    // Memory retention: steps never retain rendered RGBA; keepWorstRendered controls worstStep/worstNotchStep
+    const defaultGaps = checkSoftJointGaps({
+      rig,
+      partPictures,
+      restPicture,
+      size,
+      stepDeg: 30,
+      bandScale: size / 1024,
+    });
+    expect(defaultGaps.steps.length).toBeGreaterThan(0);
+    expect(defaultGaps.steps.every((s) => s.rendered === undefined)).toBe(true);
+    expect(defaultGaps.worstStep?.rendered).toBeInstanceOf(Uint8Array);
+    expect(defaultGaps.worstNotchStep?.rendered).toBeInstanceOf(Uint8Array);
+
+    const leanGaps = checkSoftJointGaps({
+      rig,
+      partPictures,
+      restPicture,
+      size,
+      stepDeg: 30,
+      bandScale: size / 1024,
+      keepWorstRendered: false,
+    });
+    expect(leanGaps.steps.every((s) => s.rendered === undefined)).toBe(true);
+    expect(leanGaps.worstStep?.rendered).toBeUndefined();
+    expect(leanGaps.worstNotchStep?.rendered).toBeUndefined();
+    expect(leanGaps.maxNewGapPixels).toBe(defaultGaps.maxNewGapPixels);
+    expect(leanGaps.openNotchPixels).toBe(defaultGaps.openNotchPixels);
+    expect(leanGaps.passed).toBe(defaultGaps.passed);
+
     // Head-only rig (missing left/right limb bones) fails production gap check
     const headOnlyRig: Rig = {
       ...rig,

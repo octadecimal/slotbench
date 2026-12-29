@@ -821,6 +821,7 @@ export function evaluateRefitPair(params: {
       size: params.newPicture.width,
       kind,
       notchRadii,
+      keepWorstRendered: false,
       ...(params.requireAllMovableBones !== undefined
         ? { requireAllMovableBones: params.requireAllMovableBones }
         : {}),

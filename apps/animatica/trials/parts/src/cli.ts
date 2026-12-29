@@ -69,6 +69,7 @@ type ParsedCli = {
   llamaUrl?: string;
   cardStopPath?: string;
   maxMinutes?: number;
+  workers?: number;
   characterId?: string;
   marksScope?: "all" | "cutting" | "changed" | "finished";
 };
@@ -83,6 +84,7 @@ function parseCliFlags(
   let llamaUrl: string | undefined;
   let cardStopPath: string | undefined;
   let maxMinutes: number | undefined;
+  let workers: number | undefined;
   let characterId: string | undefined;
   let marksScope: "all" | "cutting" | "changed" | "finished" | undefined;
 
@@ -133,6 +135,20 @@ function parseCliFlags(
       }
       maxMinutes = num;
       i++;
+    } else if (a === "--workers") {
+      const v = takeValue(i + 1);
+      if (v === null) {
+        return { ok: false, error: `Option ${a} requires a value` };
+      }
+      const num = Number(v);
+      if (!Number.isInteger(num) || num < 1 || num > 4) {
+        return {
+          ok: false,
+          error: `Invalid --workers "${v}": expected an integer from 1 to 4`,
+        };
+      }
+      workers = num;
+      i++;
     } else if (a === "--character") {
       const v = takeValue(i + 1);
       if (v === null) {
@@ -180,6 +196,7 @@ function parseCliFlags(
       ...(llamaUrl ? { llamaUrl } : {}),
       ...(cardStopPath ? { cardStopPath } : {}),
       ...(maxMinutes !== undefined ? { maxMinutes } : {}),
+      ...(workers !== undefined ? { workers } : {}),
       ...(characterId ? { characterId } : {}),
       ...(marksScope ? { marksScope } : {}),
     },
@@ -491,10 +508,42 @@ export async function runCli(
     return { exitCode: runnerResultExitCode(res), output: out };
   }
 
+  if (cmd === "__eval-char") {
+    const characterId = parsed.positional[2];
+    const stepDeg = Number(parsed.positional[3] ?? 5);
+    const seamBandPx = Number(parsed.positional[4] ?? 12);
+    const nowMs = Number(parsed.positional[5] ?? Date.now());
+    const extraErrsRaw = parsed.positional[6] ?? "{}";
+    if (!characterId || !KNOWN_CHARACTER_IDS.has(characterId)) {
+      return failEarly(`Unknown characterId "${characterId ?? ""}"`);
+    }
+    const parsedErrs: unknown = JSON.parse(extraErrsRaw);
+    const extraMarksErrors: Record<string, string[]> = {};
+    if (parsedErrs && typeof parsedErrs === "object") {
+      for (const [k, v] of Object.entries(parsedErrs)) {
+        if (Array.isArray(v)) {
+          extraMarksErrors[k] = v.map((x) => String(x));
+        }
+      }
+    }
+    const { evaluateCharacterChunk } = await import("./evaluate.js");
+    const chunk = await evaluateCharacterChunk(outDir, characterId, {
+      stepDeg,
+      seamBandPx,
+      nowMs,
+      extraMarksErrors,
+    });
+    if (!overrides.silent) {
+      process.stdout.write(JSON.stringify(chunk));
+    }
+    return { exitCode: 0, output: chunk };
+  }
+
   if (cmd === "evaluate") {
     const { evaluateTrialDirectory } = await import("./evaluate.js");
     const res = await evaluateTrialDirectory(outDir, {
       ...(parsed.characterId ? { characterId: parsed.characterId } : {}),
+      ...(parsed.workers !== undefined ? { workers: parsed.workers } : {}),
       ...(overrides.stepDeg !== undefined
         ? { stepDeg: overrides.stepDeg }
         : {}),

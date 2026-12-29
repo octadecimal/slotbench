@@ -34,7 +34,8 @@ export type GapStepResult = {
   poseSpacePlace: RegionPlace | null;
   openNotchPixels: number;
   openNotchPlace: RegionPlace | null;
-  rendered: Uint8Array;
+  /** Populated only on `worstStep` and `worstNotchStep` when `keepWorstRendered !== false`. */
+  rendered?: Uint8Array;
   passed: boolean;
 };
 
@@ -539,12 +540,15 @@ export function checkSoftJointGaps(params: {
   /** @deprecated Alias for `requireAllMovableBones`. */
   requireArmOrWingBones?: boolean;
   notchRadii?: Readonly<Record<string, number>>;
+  /** Keep the rendered RGBA buffer on `worstStep` and `worstNotchStep` only (default true; false keeps none). */
+  keepWorstRendered?: boolean;
 }): GapCheckResult {
   const kind = params.kind ?? "upright";
   const maxHolePixels = params.maxHolePixels ?? MAX_ALLOWED_HOLE_PIXELS;
   const stepDeg = params.stepDeg ?? 5;
   const requireAllMovable =
     params.requireAllMovableBones ?? params.requireArmOrWingBones ?? true;
+  const keepWorstRendered = params.keepWorstRendered ?? true;
 
   const emptyFail = (reason: string): GapCheckResult => ({
     passed: false,
@@ -709,7 +713,6 @@ export function checkSoftJointGaps(params: {
         poseSpacePlace: classified.poseSpacePlace,
         openNotchPixels: classified.openNotchPixels,
         openNotchPlace: classified.openNotchPlace,
-        rendered,
         passed: classified.maxNewGapPixels <= maxHolePixels,
       };
       steps.push(stepRes);
@@ -735,7 +738,7 @@ export function checkSoftJointGaps(params: {
         classified.openNotchPixels > globalMaxNotch
       ) {
         globalMaxNotch = Math.max(globalMaxNotch, classified.openNotchPixels);
-        worstNotchStep = stepRes;
+        worstNotchStep = keepWorstRendered ? { ...stepRes, rendered } : stepRes;
       }
 
       if (
@@ -746,7 +749,7 @@ export function checkSoftJointGaps(params: {
       ) {
         globalMaxNewGap = Math.max(globalMaxNewGap, classified.maxNewGapPixels);
         globalMaxNewGapWidth = classified.maxNewGapWidthPx;
-        worstStep = stepRes;
+        worstStep = keepWorstRendered ? { ...stepRes, rendered } : stepRes;
       } else {
         globalMaxNewGap = Math.max(globalMaxNewGap, classified.maxNewGapPixels);
       }

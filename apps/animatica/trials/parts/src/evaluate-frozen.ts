@@ -191,7 +191,7 @@ async function evaluateFrozenOne(
   let worstNotchCropPath: string | null = null;
   if (evalRes.gaps) {
     mkdirSync(worstOutDir, { recursive: true });
-    if (evalRes.gaps.worstStep) {
+    if (evalRes.gaps.worstStep?.rendered) {
       worstGapPath = join(
         worstOutDir,
         `${character}-worst-gap-${evalRes.gaps.worstStep.boneId}-${evalRes.gaps.worstStep.angleDeg}.png`,
@@ -215,7 +215,7 @@ async function evaluateFrozenOne(
         );
       }
     }
-    if (evalRes.gaps.worstNotchStep) {
+    if (evalRes.gaps.worstNotchStep?.rendered) {
       worstNotchPath = join(
         worstOutDir,
         `${character}-worst-notch-${evalRes.gaps.worstNotchStep.boneId}-${evalRes.gaps.worstNotchStep.angleDeg}.png`,
