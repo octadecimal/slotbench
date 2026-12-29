@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { contains, Dimensions, Id, Region, SymbolId } from '@slotbench/scene';
-import { OperationInput, validOperation, Workflow } from './operations.ts';
+import { OperationInput, SymbolLook, validOperation, Workflow } from './operations.ts';
 
 const nonEmptyText = z.string().trim().min(1).max(8192);
 const stepName = z.string().trim().min(1).max(128);
@@ -61,6 +61,8 @@ export const StepJob = z.strictObject({
   count: z.union([z.literal(1), z.literal(3)]).default(3),
   plan: GamePlan.optional(),
   areas: z.array(StepArea).min(1).optional(),
+  look: SymbolLook.optional(),
+  settingsVersion: z.string().min(1).optional(),
 }).refine(({ operation }) => validOperation(operation), 'Operation lies outside the source')
   .refine(({ operation, areas }) => !areas || !('dimensions' in operation)
     || areas.every(area => contains(operation.dimensions, area.region)),
@@ -78,7 +80,9 @@ export const StepJob = z.strictObject({
     }
     if (operation.kind === 'concept') {
       const { width, height } = operation.dimensions;
-      return width <= 2048 && height <= 2048 && width * height <= 1_572_864
+      return workflow.id === 'flux-concept'
+        && count === 3
+        && width <= 2048 && height <= 2048 && width * height <= 1_572_864
         && width % 16 === 0 && height % 16 === 0;
     }
     return true;
@@ -130,8 +134,22 @@ export const TryEntry = z.discriminatedUnion('status', [
 ]);
 export type TryEntry = z.infer<typeof TryEntry>;
 
+export const SymbolPickArtifact = z.strictObject({
+  jobId: Id,
+  variantId: Id,
+  pieceIndex: z.int().nonnegative(),
+  finishedId: Id,
+  shadowId: Id,
+});
+export type SymbolPickArtifact = z.infer<typeof SymbolPickArtifact>;
+
 export const PickChoice = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('try'), jobId: Id, variantId: Id }),
+  z.strictObject({
+    kind: z.literal('try'),
+    jobId: Id,
+    variantId: Id,
+    symbols: z.record(SymbolId, SymbolPickArtifact).optional(),
+  }),
   z.strictObject({ kind: z.literal('keep') }),
 ]);
 export type PickChoice = z.infer<typeof PickChoice>;

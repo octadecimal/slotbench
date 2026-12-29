@@ -4,9 +4,9 @@ import sharp from 'sharp';
 import { z } from 'zod';
 import { Artwork, artworkStore, DamagedFile, findArtwork, UnknownFile } from '../../../libs/scenaria/artwork/index.ts';
 import {
-  StepJob, type Dimensions, type OperationResult, type PlaceDiagnostic, type Region,
+  isSymbolStageOperation, StepJob, type Dimensions, type OperationResult, type PlaceDiagnostic, type Region,
 } from '../../../libs/scenaria/contracts/index.ts';
-import { publishResult } from '../../../libs/scenaria/jobs/index.ts';
+import { appendChat, publishResult } from '../../../libs/scenaria/jobs/index.ts';
 import type { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { conceptGuideSpec, ProviderError } from '../../../libs/scenaria/provider/index.ts';
 import { InvalidLayerArtwork } from '../../../libs/scenaria/provider/layers.ts';
@@ -115,6 +115,14 @@ export function stepResolver(db: Database, root: string, wholeGame: boolean): Jo
           prior = { maskId, sourceId: operation.sourceId, region: crop.region, alpha };
         } else if (layerEntry && isDesignProcessing(layerEntry.processing)) {
           throw new InvalidLayerArtwork();
+        }
+      }
+      if (isSymbolStageOperation(operation)) {
+        const srcArt = db.read(tx => findArtwork(tx, job.projectId, sourceFileId));
+        if (!srcArt || srcArt.workflow.id !== 'flux-concept'
+          || operation.dimensions.width > 2048 || operation.dimensions.height > 2048
+          || operation.dimensions.width * operation.dimensions.height > 1_572_864) {
+          throw new ProviderError('failed', 'Source artwork is not an eligible concept');
         }
       }
       const image = await readImage(store, job.projectId, sourceFileId);
@@ -253,6 +261,13 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
       const symbolFiles: { id: string; bytes: Buffer }[] = [];
       let symbolReferences: string[] = 'references' in payload.operation ? [...payload.operation.references] : [];
 
+      if (operation.kind === 'concept' && (payload.look !== undefined || payload.settingsVersion !== undefined)) {
+        extraSettings = {
+          ...(payload.settingsVersion !== undefined && { settingsVersion: payload.settingsVersion }),
+          ...(payload.look !== undefined && { look: payload.look }),
+        };
+      }
+
       if (operation.kind === 'symbolSheet' || operation.kind === 'enlargeBoard') {
         symbolReferences = [operation.sourceId];
         if (result.layer?.unmasked) {
@@ -267,7 +282,7 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
           : (payload.plan?.grid ?? { columns: 5, rows: 3 });
         const opening = operation.kind === 'enlargeBoard'
           ? operation.region
-          : (operation.referenceRegion ?? conceptGuideSpec.opening);
+          : (operation.boardOpening ?? conceptGuideSpec.opening);
         const cellSize = {
           width: Math.max(32, Math.floor((opening.width * 2) / grid.columns)),
           height: Math.max(32, Math.floor((opening.height * 2) / grid.rows)),
@@ -285,6 +300,9 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
 
         if (operation.kind === 'symbolSheet') {
           const separation = separateSheetSymbols(result.rgba, result.dimensions);
+          if (separation.pieces.length === 0) {
+            return recordFailure(job, 'Symbol sheet returned no usable pieces.') ?? { kind: 'blocked' };
+          }
           for (const piece of separation.pieces) {
             rawPieces.push({
               index: piece.index,
@@ -351,12 +369,15 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
         }
 
         if (rawSource && rawPieces.length > 0) {
+          const useNone = operation.kind === 'enlargeBoard' && operation.finishMode === 'none';
           const sceneStats = measureScene(rawSource.rgba, rawSource.dimensions, opening);
           const setStats = measureSymbolSet(rawPieces);
-          const finishPlan = computeMatchedFinish(sceneStats, setStats);
+          const finishPlan = useNone
+            ? { settingsVersion: SYMBOL_SETTINGS_VERSION, mode: 'none' as const }
+            : computeMatchedFinish(sceneStats, setStats);
           measures = {
             ...measures,
-            limitsReached: [...finishPlan.limitsReached],
+            ...('limitsReached' in finishPlan && { limitsReached: [...finishPlan.limitsReached] }),
           };
           extraSettings.finishPlan = z.json().parse(finishPlan);
 
@@ -450,7 +471,10 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
 
     publish: publishStep,
 
-    stopped() {
+    stopped(tx, job, _now, reason, message) {
+      if (wholeGame && reason && message) {
+        appendChat(tx, job.projectId, job.id, { kind: 'summary', text: message });
+      }
       return 'blocked';
     },
   };

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { artworkStore } from '../../../libs/scenaria/artwork/index.ts';
+import { artworkStore, getArtwork } from '../../../libs/scenaria/artwork/index.ts';
 import {
   GamePlan, JobResult, OperationInput, StepJob, SymbolLook,
 } from '../../../libs/scenaria/contracts/index.ts';
@@ -46,7 +46,7 @@ function setupDb(t: TestContext) {
   return { dir, artRoot, db, ownerId, projectId };
 }
 
-function makeSolidRgba(width: number, height: number, r: number, g: number, b: number, a = 255): Uint8Array {
+function makeSolidRgba(width: number, height: number, r: number, g: number, b: number, a = 255) {
   const out = new Uint8Array(width * height * 4);
   for (let i = 0; i < out.length; i += 4) {
     out[i] = r;
@@ -606,6 +606,7 @@ void test('stand-in host: missing dependency, wrong size, empty picture, dropped
         sourceId: conceptId,
         dimensions: { width: 64, height: 64 },
         outputDimensions: { width: 1152, height: 672 },
+        promptVersion: 'v1',
         prompt: validPrompt,
         look: sampleLook,
         symbolNames: samplePlan.symbols.map(s => s.name),
@@ -629,6 +630,7 @@ void test('stand-in host: missing dependency, wrong size, empty picture, dropped
         sourceId: conceptId,
         dimensions: { width: 64, height: 64 },
         outputDimensions: { width: 1152, height: 672 },
+        promptVersion: 'v1',
         prompt: validPrompt,
         look: sampleLook,
         symbolNames: samplePlan.symbols.map(s => s.name),
@@ -652,6 +654,7 @@ void test('stand-in host: missing dependency, wrong size, empty picture, dropped
         sourceId: conceptId,
         dimensions: { width: 64, height: 64 },
         outputDimensions: { width: 1152, height: 672 },
+        promptVersion: 'v1',
         prompt: validPrompt,
         look: sampleLook,
         symbolNames: samplePlan.symbols.map(s => s.name),
@@ -885,4 +888,291 @@ void test('blocker invariants: workflow/count/dimensions/source/prompt/retry and
     { bright: 150, spread: 30, sat: 0.5 },
   );
   assert.deepEqual(fin.limits, DEFAULT_FINISH_LIMITS);
+});
+
+void test('second-review regressions: concept source eligibility, unique 6-piece selection, independent boardOpening, retry/count guards, empty sheet, and historical prompt', async t => {
+  const { artRoot, db, projectId } = setupDb(t);
+  const store = artworkStore(db, artRoot);
+  const validSheetPrompt = buildSymbolSheetPrompt({
+    symbolNames: samplePlan.symbols.map(s => s.name),
+    look: sampleLook,
+    boardState: 'empty_reels',
+    hasFigure: true,
+  });
+
+  // 1. Oversized 2560x1440 or non-concept workflow source is rejected by StepJob / submitJob
+  const nonConceptId = randomUUID();
+  const nonConceptBytes = await sharp(makeSolidRgba(1152, 672, 120, 120, 120, 255), {
+    raw: { width: 1152, height: 672, channels: 4 },
+  }).png().toBuffer();
+  await store.publish(projectId, {
+    variant: {
+      id: nonConceptId, assetId: nonConceptId, sourceId: nonConceptId,
+      pivot: { x: 576, y: 336 },
+      crop: { source: { width: 1152, height: 672 }, output: { width: 1152, height: 672 }, region: { x: 0, y: 0, width: 1152, height: 672 } },
+    },
+    prompt: 'plate', provider: 'comfyui', model: 'test', workflow: { id: 'flux-plate', version: 'v6' },
+    settings: {}, references: [], derivatives: [],
+  }, [{ id: nonConceptId, bytes: nonConceptBytes }]);
+
+  assert.throws(() => db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
+    kind: 'step',
+    step: 'sheet',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: nonConceptId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      prompt: validSheetPrompt,
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'empty_reels',
+      hasFigure: true,
+    },
+    count: 3,
+  }), null, undefined, { wholeGame: true })));
+
+  // Oversized 2560x1440 symbolSheet dimensions rejected by OperationInput/StepJob
+  assert.throws(() => StepJob.parse({
+    kind: 'step',
+    step: 'sheet',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: nonConceptId,
+      dimensions: { width: 2560, height: 1440 },
+      outputDimensions: { width: 1152, height: 672 },
+      prompt: validSheetPrompt,
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'empty_reels',
+      hasFigure: true,
+    },
+    count: 3,
+  }));
+
+  // 2. evaluateSymbolSelection rejects 1-symbol list and rejects reusing 1 pieceIndex for all 6 symbols
+  const shortCheck = evaluateSymbolSelection(['sym-1'], [{ pieceIndex: 0, symbolId: 'sym-1', usable: true }]);
+  assert.equal(shortCheck.canTakeSet, false);
+
+  const reusedCheck = evaluateSymbolSelection(
+    ['sym-1', 'sym-2', 'sym-3', 'sym-4', 'sym-5', 'sym-6'],
+    [
+      { pieceIndex: 0, symbolId: 'sym-1', usable: true },
+      { pieceIndex: 0, symbolId: 'sym-2', usable: true },
+      { pieceIndex: 0, symbolId: 'sym-3', usable: true },
+      { pieceIndex: 0, symbolId: 'sym-4', usable: true },
+      { pieceIndex: 0, symbolId: 'sym-5', usable: true },
+      { pieceIndex: 0, symbolId: 'sym-6', usable: true },
+    ],
+    new Set([0, 1, 2, 3, 4, 5]),
+  );
+  assert.equal(reusedCheck.canTakeSet, false);
+
+  // 3. One-try concept with sheet workflow is rejected by StepJob
+  assert.throws(() => StepJob.parse({
+    kind: 'step',
+    step: 'arbitrary-label',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'concept',
+      prompt: 'test',
+      dimensions: { width: 1152, height: 672 },
+      references: [],
+    },
+    count: 1,
+    plan: samplePlan,
+  }));
+
+  // 4. Child retry of a completed deterministic lift is rejected by submitJob
+  const conceptId = randomUUID();
+  await store.publish(projectId, {
+    variant: {
+      id: conceptId, assetId: conceptId, sourceId: conceptId,
+      pivot: { x: 576, y: 336 },
+      crop: { source: { width: 1152, height: 672 }, output: { width: 1152, height: 672 }, region: { x: 0, y: 0, width: 1152, height: 672 } },
+    },
+    prompt: 'concept', provider: 'comfyui', model: 'test', workflow: { id: 'flux-concept', version: 'v5' },
+    settings: {}, references: [], derivatives: [],
+  }, [{ id: conceptId, bytes: nonConceptBytes }]);
+
+  const liftOp = {
+    kind: 'enlargeBoard' as const,
+    sourceId: conceptId,
+    dimensions: { width: 1152, height: 672 },
+    region: { x: 312, y: 166, width: 528, height: 328 },
+    outputDimensions: { width: 2112, height: 1312 },
+    grid: { columns: 5, rows: 3 },
+  };
+  const liftJob = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
+    kind: 'step',
+    step: 'lift-board',
+    workflow: enlargeBoardWorkflow,
+    operation: liftOp,
+    count: 1,
+    plan: samplePlan,
+  }), null, undefined, { wholeGame: true }));
+  db.write(tx => {
+    tx.run(`UPDATE worker_jobs SET job = json_set(job, '$.state', 'completed') WHERE id = ?`, liftJob.id);
+  });
+  assert.throws(() => db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
+    kind: 'step',
+    step: 'lift-board',
+    firstJobId: liftJob.id,
+    workflow: enlargeBoardWorkflow,
+    operation: liftOp,
+    count: 1,
+    plan: samplePlan,
+  }), null, undefined, { wholeGame: true })));
+
+  // 5. Fully transparent (0-piece) sheet PNG fails the try instead of succeeding with 0 pieces
+  const emptyPng = await sharp(makeSolidRgba(1152, 672, 0, 0, 0, 0), {
+    raw: { width: 1152, height: 672, channels: 4 },
+  }).png().toBuffer();
+  const emptySheetEndpoint = await startComfyDouble(t, { outputSize: { width: 1152, height: 672 } });
+  const worker = creativeWorker(db, artRoot, { wholeGame: true });
+  const ops = worker.provider(emptySheetEndpoint);
+  const fakeEmptyOps = {
+    ...ops,
+    async run(input: OperationInput, signal: AbortSignal) {
+      const res = await ops.run(input, signal);
+      return {
+        ...res,
+        rgba: makeSolidRgba(1152, 672, 0, 0, 0, 0),
+        layer: res.layer ? { ...res.layer, original: new Uint8Array(emptyPng) } : undefined,
+      };
+    },
+  };
+  const emptySheetJob = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
+    kind: 'step',
+    step: 'sheet',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      prompt: validSheetPrompt,
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'empty_reels',
+      hasFigure: true,
+    },
+    count: 3,
+    plan: samplePlan,
+  }), null, undefined, { wholeGame: true }));
+  await runTurn(db, fakeEmptyOps, worker.handler);
+  await runTurn(db, fakeEmptyOps, worker.handler);
+  await runTurn(db, fakeEmptyOps, worker.handler);
+  const emptySheetRow = db.read(tx => tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', projectId, emptySheetJob.id));
+  const emptySheetRes = JobResult.parse(JSON.parse(String(emptySheetRow!.result)));
+  assert.equal(emptySheetRes.kind, 'tries');
+  assert.equal(emptySheetRes.tries[0]?.status, 'failed');
+
+  // 6. Historical promptVersion != 'v1' still parses without invalidating stored jobs
+  const historical = OperationInput.safeParse({
+    requestId: randomUUID(),
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      promptVersion: 'v0-historical',
+      prompt: 'Earlier historical wording from v0',
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'empty_reels',
+      hasFigure: true,
+    },
+  });
+  assert.equal(historical.success, true);
+
+  // 7. referenceRegion crop does not change boardOpening fitting or matched finish
+  const sheetJobA = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
+    kind: 'step',
+    step: 'sheet-ref-a',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      referenceRegion: { x: 0, y: 0, width: 800, height: 450 },
+      boardOpening: { x: 312, y: 166, width: 528, height: 328 },
+      outputDimensions: { width: 1152, height: 672 },
+      prompt: buildSymbolSheetPrompt({
+        symbolNames: samplePlan.symbols.map(s => s.name),
+        look: sampleLook,
+        boardState: 'with_symbols',
+        hasFigure: true,
+      }),
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'with_symbols',
+      hasFigure: true,
+    },
+    count: 3,
+    plan: samplePlan,
+  }), null, undefined, { wholeGame: true }));
+  const sheetJobB = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
+    kind: 'step',
+    step: 'sheet-ref-b',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      boardOpening: { x: 312, y: 166, width: 528, height: 328 },
+      outputDimensions: { width: 1152, height: 672 },
+      prompt: buildSymbolSheetPrompt({
+        symbolNames: samplePlan.symbols.map(s => s.name),
+        look: sampleLook,
+        boardState: 'with_symbols',
+        hasFigure: true,
+      }),
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'with_symbols',
+      hasFigure: true,
+    },
+    count: 3,
+    plan: samplePlan,
+  }), null, undefined, { wholeGame: true }));
+
+  const pieceSheetRgba = makeSolidRgba(1152, 672, 0, 0, 0, 0);
+  fillRect(pieceSheetRgba, 1152, 100, 100, 220, 220, [200, 100, 50, 255]);
+  const pieceSheetPng = await sharp(pieceSheetRgba, { raw: { width: 1152, height: 672, channels: 4 } }).png().toBuffer();
+  const fakeSheetOps = {
+    ...ops,
+    async run(input: OperationInput, signal: AbortSignal) {
+      const res = await ops.run(input, signal);
+      return {
+        ...res,
+        rgba: pieceSheetRgba,
+        layer: res.layer ? { ...res.layer, original: new Uint8Array(pieceSheetPng) } : undefined,
+      };
+    },
+  };
+  await runTurn(db, fakeSheetOps, worker.handler);
+  await runTurn(db, fakeSheetOps, worker.handler);
+  const resA = JobResult.parse(JSON.parse(String(db.read(tx => tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', projectId, sheetJobA.id))!.result)));
+  const resB = JobResult.parse(JSON.parse(String(db.read(tx => tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', projectId, sheetJobB.id))!.result)));
+  const SheetSettingsSchema = z.object({
+    finishPlan: z.unknown(),
+    pieces: z.array(z.object({ finishedId: z.string() })),
+  });
+  assert.equal(resA.kind, 'tries');
+  assert.equal(resB.kind, 'tries');
+  const tryA = resA.tries[0];
+  const tryB = resB.tries[0];
+  assert.equal(tryA?.status, 'ready');
+  assert.equal(tryB?.status, 'ready');
+  const artA = SheetSettingsSchema.parse(db.read(tx => getArtwork(tx, projectId, tryA.variantId)).settings);
+  const artB = SheetSettingsSchema.parse(db.read(tx => getArtwork(tx, projectId, tryB.variantId)).settings);
+  assert.deepEqual(artA.finishPlan, artB.finishPlan);
+  const finImgA = await store.read(projectId, artA.pieces[0]!.finishedId);
+  const finImgB = await store.read(projectId, artB.pieces[0]!.finishedId);
+  assert.equal(finImgA.width, finImgB.width);
+  assert.equal(finImgA.height, finImgB.height);
 });

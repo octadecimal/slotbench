@@ -16,8 +16,8 @@ import {
 } from '../../../libs/scenaria/provider/index.ts';
 import { getJob } from '../../../libs/scenaria/queue/index.ts';
 import {
-  applySymbolFinish, buildSymbolConceptInstructions, buildSymbolSheetPrompt,
-  createSymbolShadow, evaluateSymbolSelection, fitSymbolToCell, mergeSymbolPicks,
+  buildSymbolConceptInstructions, buildSymbolSheetPrompt,
+  evaluateSymbolSelection, mergeSymbolPicks,
   SYMBOL_SETTINGS_VERSION, type SymbolFinishMode,
 } from '../../../libs/scenaria/symbols/index.ts';
 import { listSteps, pickStepTry, requestMoreTries } from '../../../libs/scenaria/tries/steps.ts';
@@ -59,6 +59,23 @@ const AssignmentFile = z.strictObject({
     symbolId: z.string().min(1).nullable(),
   })),
 });
+
+const InputSpec = z.strictObject({
+  plan: GamePlan,
+  look: SymbolLook,
+  boardState: z.enum(['with_symbols', 'empty_reels']).optional(),
+  hasFigure: z.boolean().optional(),
+});
+
+function readJobMessage(db: Awaited<ReturnType<typeof openApiDatabase>>, projectId: string, jobId: string): string | undefined {
+  const row = db.read(tx => tx.get(
+    `SELECT entry ->> '$.message.text' AS text FROM project_chat
+     WHERE project = ? AND entry ->> '$.jobId' = ? AND entry ->> '$.message.kind' = 'summary'
+     ORDER BY rowid DESC LIMIT 1`,
+    projectId, jobId,
+  ));
+  return row?.text ? String(row.text) : undefined;
+}
 
 function ensureProject(db: Awaited<ReturnType<typeof openApiDatabase>>) {
   const existing = db.read(tx => tx.get('SELECT id FROM projects LIMIT 1'));
@@ -163,10 +180,12 @@ export async function runSymbolsCli(argv: string[]) {
       if (!values.job || !values.assignments || !values.input) {
         throw new Error('--mode pick requires --job FIRST_JOB_ID, --assignments FILE.json, and --input FILE.json');
       }
-      const InputSpec = z.strictObject({ plan: GamePlan, look: SymbolLook });
       const { plan } = InputSpec.parse(JSON.parse(readFileSync(resolve(values.input), 'utf8')));
       const assignmentInput = AssignmentFile.parse(JSON.parse(readFileSync(resolve(values.assignments), 'utf8')));
       const expectedIds = plan.conceptSymbols ?? plan.symbols.slice(0, 6).map(s => s.id);
+      if (expectedIds.length !== 6 || new Set(expectedIds).size !== 6) {
+        throw new Error(`Expected 6 distinct symbol IDs, got ${expectedIds.length}`);
+      }
       const expectedSet = new Set(expectedIds);
 
       // Validate step chain and plan match in DB
@@ -195,6 +214,7 @@ export async function runSymbolsCli(argv: string[]) {
 
       const picksPath = join(outDir, 'picks.json');
       const PickRecord = z.strictObject({
+        jobId: z.string().min(1),
         pieceIndex: z.int().nonnegative(),
         variantId: z.string().min(1),
         finishedId: z.string().min(1),
@@ -210,8 +230,8 @@ export async function runSymbolsCli(argv: string[]) {
         if (!expectedSet.has(symbolId)) {
           throw new Error(`Stale pick for unknown symbol ${symbolId} in picks.json`);
         }
-        if (!readyVariants.has(pick.variantId)) {
-          throw new Error(`Stale pick variant ${pick.variantId} does not belong to step ${values.job}`);
+        if (readyVariants.get(pick.variantId) !== pick.jobId) {
+          throw new Error(`Stale pick variant ${pick.variantId} (job ${pick.jobId}) does not belong to step ${values.job}`);
         }
         const pickArt = db.read(tx => getArtwork(tx, projectId, pick.variantId));
         const pickPieces = ArtworkSymbolSettings.parse(pickArt.settings).pieces ?? [];
@@ -248,6 +268,7 @@ export async function runSymbolsCli(argv: string[]) {
           usedKeys.add(key);
         }
         incoming.set(a.symbolId, {
+          jobId: assignmentInput.tryJobId,
           pieceIndex: a.pieceIndex,
           variantId: assignmentInput.tryVariantId,
           finishedId: piece.finishedId,
@@ -269,7 +290,12 @@ export async function runSymbolsCli(argv: string[]) {
       if (check.canTakeSet) {
         db.write(tx => pickStepTry(tx, projectId, values.job!, {
           requestId: randomUUID(),
-          choice: { kind: 'try', jobId: assignmentInput.tryJobId, variantId: assignmentInput.tryVariantId },
+          choice: {
+            kind: 'try',
+            jobId: assignmentInput.tryJobId,
+            variantId: assignmentInput.tryVariantId,
+            symbols: Object.fromEntries(merged),
+          },
           replaces: null,
         }, { wholeGame: true }));
       }
@@ -317,12 +343,6 @@ export async function runSymbolsCli(argv: string[]) {
       throw new Error('Supply --input FILE.json');
     }
 
-    const InputSpec = z.strictObject({
-      plan: GamePlan,
-      look: SymbolLook,
-      boardState: z.enum(['with_symbols', 'empty_reels']).optional(),
-      hasFigure: z.boolean().optional(),
-    });
     const spec = InputSpec.parse(JSON.parse(readFileSync(resolve(values.input), 'utf8')));
     const { plan, look } = spec;
     const opening = parseRegion(values['board-region']);
@@ -335,18 +355,20 @@ export async function runSymbolsCli(argv: string[]) {
         workflow: localConceptWorkflowDefault,
         operation: {
           kind: 'concept',
-          prompt: plan.idea ?? plan.title,
-          instructions,
+          prompt: instructions,
           dimensions: { width: 1152, height: 672 },
           references: [],
         },
         count: 3,
         plan,
+        look,
+        settingsVersion: SYMBOL_SETTINGS_VERSION,
       }), null, undefined, { wholeGame: true }));
       for (let i = 0; i < 3; i++) {
         await runTurn(db, ops, worker.handler);
       }
       const finalJob = db.read(tx => getJob(tx, projectId, job.id))!;
+      const blockedMessage = readJobMessage(db, projectId, job.id);
       const row = db.read(tx => tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', projectId, job.id));
       const result = row ? JobResult.parse(JSON.parse(String(row.result))) : undefined;
       let readyCount = 0;
@@ -364,11 +386,14 @@ export async function runSymbolsCli(argv: string[]) {
         jobId: job.id,
         state: finalJob.state,
         blockedReason: finalJob.blockedReason,
+        ...(blockedMessage && { blockedMessage }),
+        settingsVersion: SYMBOL_SETTINGS_VERSION,
+        look,
         instructions,
         result,
       }, null, 2));
       if (finalJob.state !== 'completed' || readyCount === 0) {
-        throw new Error(`Concept job ${job.id} failed (state=${finalJob.state}, reason=${finalJob.blockedReason ?? 'none'})`);
+        throw new Error(`Concept job ${job.id} failed (state=${finalJob.state}, reason=${blockedMessage ?? finalJob.blockedReason ?? 'none'})`);
       }
       console.log(`Concept tries saved to ${outDir}`);
       return;
@@ -419,7 +444,9 @@ export async function runSymbolsCli(argv: string[]) {
           sourceId: conceptId,
           dimensions: conceptDims,
           ...(refRegion && { referenceRegion: refRegion }),
+          boardOpening: opening,
           outputDimensions: { width: 1152, height: 672 },
+          promptVersion: SYMBOL_SETTINGS_VERSION,
           prompt,
           look,
           symbolNames,
@@ -434,6 +461,7 @@ export async function runSymbolsCli(argv: string[]) {
         await runTurn(db, ops, worker.handler);
       }
       const finalJob = db.read(tx => getJob(tx, projectId, job.id))!;
+      const blockedMessage = readJobMessage(db, projectId, job.id);
       const row = db.read(tx => tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', projectId, job.id));
       const result = row ? JobResult.parse(JSON.parse(String(row.result))) : undefined;
       let readyCount = 0;
@@ -450,11 +478,12 @@ export async function runSymbolsCli(argv: string[]) {
         jobId: job.id,
         state: finalJob.state,
         blockedReason: finalJob.blockedReason,
+        ...(blockedMessage && { blockedMessage }),
         prompt,
         result,
       }, null, 2));
       if (finalJob.state !== 'completed' || readyCount === 0) {
-        throw new Error(`Sheet job ${job.id} failed (state=${finalJob.state}, reason=${finalJob.blockedReason ?? 'none'})`);
+        throw new Error(`Sheet job ${job.id} failed (state=${finalJob.state}, reason=${blockedMessage ?? finalJob.blockedReason ?? 'none'})`);
       }
       console.log(`Sheet tries saved to ${outDir}`);
       return;
@@ -473,6 +502,7 @@ export async function runSymbolsCli(argv: string[]) {
           region: opening,
           outputDimensions,
           grid: plan.grid,
+          finishMode,
         },
         count: 1,
         plan,
@@ -480,6 +510,7 @@ export async function runSymbolsCli(argv: string[]) {
 
       await runTurn(db, ops, worker.handler);
       const finalJob = db.read(tx => getJob(tx, projectId, job.id))!;
+      const blockedMessage = readJobMessage(db, projectId, job.id);
       const row = db.read(tx => tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', projectId, job.id));
       const result = row ? JobResult.parse(JSON.parse(String(row.result))) : undefined;
       const entry = result?.kind === 'tries' ? result.tries[0] : undefined;
@@ -493,31 +524,18 @@ export async function runSymbolsCli(argv: string[]) {
           const rawFile = await store.read(projectId, settings.unmaskedId);
           writeFileSync(join(outDir, 'board-enlarged.png'), rawFile.bytes);
         }
-        const cellSize = {
-          width: Math.max(32, Math.floor((opening.width * 2) / plan.grid.columns)),
-          height: Math.max(32, Math.floor((opening.height * 2) / plan.grid.rows)),
-        };
         for (const piece of settings.pieces ?? []) {
           const raw = await store.read(projectId, piece.rawId);
+          const fin = await store.read(projectId, piece.finishedId);
+          const shd = await store.read(projectId, piece.shadowId);
           writeFileSync(join(outDir, `place-${piece.index}-raw.png`), raw.bytes);
-          if (finishMode === 'none') {
-            const { data, info: rawInfo } = await sharp(raw.bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-            const rawRgba = applySymbolFinish(new Uint8Array(data), { width: rawInfo.width, height: rawInfo.height }, { mode: 'none' });
-            const fitted = await fitSymbolToCell(rawRgba, { width: rawInfo.width, height: rawInfo.height }, cellSize);
-            const shadowRgba = createSymbolShadow(fitted.rgba, fitted.dimensions);
-            await sharp(fitted.rgba, { raw: { ...fitted.dimensions, channels: 4 } }).png().toFile(join(outDir, `place-${piece.index}-finished.png`));
-            await sharp(shadowRgba, { raw: { ...fitted.dimensions, channels: 4 } }).png().toFile(join(outDir, `place-${piece.index}-shadow.png`));
-          } else {
-            const fin = await store.read(projectId, piece.finishedId);
-            const shd = await store.read(projectId, piece.shadowId);
-            writeFileSync(join(outDir, `place-${piece.index}-finished.png`), fin.bytes);
-            writeFileSync(join(outDir, `place-${piece.index}-shadow.png`), shd.bytes);
-          }
+          writeFileSync(join(outDir, `place-${piece.index}-finished.png`), fin.bytes);
+          writeFileSync(join(outDir, `place-${piece.index}-shadow.png`), shd.bytes);
         }
         writeFileSync(join(outDir, 'lift-finish.json'), JSON.stringify({
           settingsVersion: SYMBOL_SETTINGS_VERSION,
           finishMode,
-          finishPlan: finishMode === 'none' ? { settingsVersion: SYMBOL_SETTINGS_VERSION, mode: 'none' } : settings.finishPlan,
+          finishPlan: settings.finishPlan,
           usableCount: settings.usableCount,
           places: settings.places,
           pieces: settings.pieces ?? [],
@@ -528,10 +546,11 @@ export async function runSymbolsCli(argv: string[]) {
         jobId: job.id,
         state: finalJob.state,
         blockedReason: finalJob.blockedReason,
+        ...(blockedMessage && { blockedMessage }),
         result,
       }, null, 2));
       if (finalJob.state !== 'completed' || entry?.status !== 'ready') {
-        throw new Error(`Lift job ${job.id} failed (state=${finalJob.state}, reason=${entry?.status === 'failed' ? entry.reason : (finalJob.blockedReason ?? 'none')})`);
+        throw new Error(`Lift job ${job.id} failed (state=${finalJob.state}, reason=${entry?.status === 'failed' ? entry.reason : (blockedMessage ?? finalJob.blockedReason ?? 'none')})`);
       }
       console.log(`Lifted board saved to ${outDir}`);
       return;

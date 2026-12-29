@@ -152,7 +152,9 @@ const Operation = z.discriminatedUnion('kind', [
     kind: z.literal('symbolSheet'),
     ...source,
     referenceRegion: Region.optional(),
+    boardOpening: Region.optional(),
     outputDimensions: Dimensions,
+    promptVersion: z.string().min(1).default('v1'),
     prompt,
     look: SymbolLook,
     symbolNames: z.array(z.string().trim().min(1).max(240)).length(6),
@@ -165,6 +167,7 @@ const Operation = z.discriminatedUnion('kind', [
     region: Region,
     outputDimensions: Dimensions,
     grid: z.strictObject({ columns: z.int().min(1).max(12), rows: z.int().min(1).max(12) }),
+    finishMode: z.enum(['matched', 'none']).default('matched'),
   }),
 ]);
 
@@ -190,17 +193,28 @@ export function validOperation(operation: z.infer<typeof Operation>): boolean {
     case 'refine': return operation.marks.every(stroke => stroke.points.every(({ x, y }) =>
       x >= 0 && x < dimensions.width && y >= 0 && y < dimensions.height));
     case 'symbolSheet':
-      return (operation.boardState === 'with_symbols' || operation.referenceRegion === undefined)
+      return dimensions.width <= 2048
+        && dimensions.height <= 2048
+        && dimensions.width * dimensions.height <= 1_572_864
+        && dimensions.width % 16 === 0
+        && dimensions.height % 16 === 0
+        && (operation.boardState === 'with_symbols' || operation.referenceRegion === undefined)
         && (!operation.referenceRegion || contains(dimensions, operation.referenceRegion))
+        && (!operation.boardOpening || contains(dimensions, operation.boardOpening))
         && new Set(operation.symbolNames.map(n => n.trim().toLowerCase())).size === 6
-        && operation.prompt === formatSymbolSheetPrompt(operation)
+        && (operation.promptVersion !== 'v1' || operation.prompt === formatSymbolSheetPrompt(operation))
         && operation.outputDimensions.width <= 2048
         && operation.outputDimensions.height <= 2048
         && operation.outputDimensions.width * operation.outputDimensions.height <= 1_572_864
         && operation.outputDimensions.width % 16 === 0
         && operation.outputDimensions.height % 16 === 0;
     case 'enlargeBoard':
-      return contains(dimensions, operation.region)
+      return dimensions.width <= 2048
+        && dimensions.height <= 2048
+        && dimensions.width * dimensions.height <= 1_572_864
+        && dimensions.width % 16 === 0
+        && dimensions.height % 16 === 0
+        && contains(dimensions, operation.region)
         && operation.outputDimensions.width === operation.region.width * 4
         && operation.outputDimensions.height === operation.region.height * 4
         && operation.outputDimensions.width <= 3072

@@ -244,6 +244,8 @@ void test('CLI fails explicitly on offline host or missing dependency and never 
     '--comfy', endpoint,
   ]));
   assert.equal(getSubmissions(), 0);
+  const missingSummary = readFileSync(join(dir, 'out-missing', 'lift-summary.json'), 'utf8');
+  assert.match(missingSummary, /4x-UltraSharp\.pth/);
 });
 
 void test('CLI exports concept PNGs, rejects invalid finish on sheet, and persists DB across runs', async t => {
@@ -393,10 +395,17 @@ void test('CLI sheet -> pick (missing) -> more -> pick (preserving picks) -> lif
     '--assignments', badVariantAssign, '--out', sheetOut, '--db', dbPath, '--artwork', artDir, '--comfy', endpoint,
   ]));
 
-  // Pick 5 symbols (sym-6 missing)
+  // Pick 5 symbols (sym-6 missing) using the same input file with boardState and hasFigure
+  const sheetInputPath = join(dir, 'sheet-input.json');
+  writeFileSync(sheetInputPath, JSON.stringify({
+    plan: samplePlan,
+    look: sampleLook,
+    boardState: 'empty_reels',
+    hasFigure: true,
+  }));
   await runSymbolsCli([
     '--mode', 'pick',
-    '--input', inputPath,
+    '--input', sheetInputPath,
     '--job', sheetSummary.jobId,
     '--assignments', assignValid1,
     '--out', sheetOut,
@@ -498,5 +507,33 @@ void test('CLI sheet -> pick (missing) -> more -> pick (preserving picks) -> lif
     assert.ok(shadowFile.bytes.length > 0);
   } finally {
     checkDb.close();
+  }
+
+  // Lift board with --finish none: verify persisted finishedId matches exported pixels & mode=none
+  const liftNoneOut = join(dir, 'lift-none-out');
+  await runSymbolsCli([
+    '--mode', 'lift',
+    '--input', inputPath,
+    '--concept', conceptPng,
+    '--board-region', '100,100,125,75',
+    '--finish', 'none',
+    '--out', liftNoneOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', endpoint,
+  ]);
+  const liftNoneFinish = z.object({
+    finishMode: z.literal('none'),
+    pieces: z.array(z.object({ index: z.number(), finishedId: z.string() })),
+  }).parse(JSON.parse(readFileSync(join(liftNoneOut, 'lift-finish.json'), 'utf8')));
+  const checkDb2 = openDatabase(dbPath);
+  try {
+    const projRow = checkDb2.read(tx => tx.get('SELECT id FROM projects LIMIT 1'));
+    const storeNone = artworkStore(checkDb2, artDir);
+    const storedFin = await storeNone.read(String(projRow!.id), liftNoneFinish.pieces[0]!.finishedId);
+    const exportedFin = readFileSync(join(liftNoneOut, 'place-0-finished.png'));
+    assert.deepEqual(exportedFin, storedFin.bytes);
+  } finally {
+    checkDb2.close();
   }
 });

@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { withStagedArtwork } from '../../../libs/scenaria/artwork/index.ts';
-import { isConceptLayerOperation, OperationInput, type ImageOperations, type OperationResult, type ReportOperationSteps, type Workflow } from '../../../libs/scenaria/contracts/index.ts';
+import { isConceptLayerOperation, isSymbolStageOperation, OperationInput, type ImageOperations, type OperationResult, type ReportOperationSteps, type Workflow } from '../../../libs/scenaria/contracts/index.ts';
 import { writeLiveSteps } from '../../../libs/scenaria/jobs/progress.ts';
 import type { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import {
@@ -111,7 +111,8 @@ async function bounded<T>(
 async function missing(provider: Provider, { operation }: OperationInput, workflow: Workflow,
   reason: 'unknown_workflow' | 'missing_dependency'): Promise<Decision> {
   if ((operation.kind === 'concept' && reason !== 'missing_dependency')
-    || (!isConceptLayerOperation(operation) && operation.kind !== 'reelArea' && operation.kind !== 'concept' && !isFillWorkflow(workflow))) {
+    || (!isConceptLayerOperation(operation) && !isSymbolStageOperation(operation)
+      && operation.kind !== 'reelArea' && operation.kind !== 'concept' && !isFillWorkflow(workflow))) {
     return { kind: 'blocked', reason };
   }
   const found = await provider.dependencies?.(workflow).catch(() => undefined);

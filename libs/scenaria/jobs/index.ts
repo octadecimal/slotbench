@@ -361,6 +361,8 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
         const first = requireJob(tx, project, payload.firstJobId);
         const firstPayload = JobPayload.parse(first.payload);
         if (firstPayload.kind !== 'step' || firstPayload.step !== payload.step || firstPayload.firstJobId !== undefined
+          || firstPayload.operation.kind === 'enlargeBoard'
+          || payload.operation.kind === 'enlargeBoard'
           || !isDeepStrictEqual(payload.workflow, firstPayload.workflow)
           || !isDeepStrictEqual(payload.operation, firstPayload.operation)
           || (payload.plan !== undefined && !isDeepStrictEqual(payload.plan, firstPayload.plan))
@@ -384,7 +386,8 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
       checkFiles(tx, project, files);
       if (operation.kind === 'symbolSheet' || operation.kind === 'enlargeBoard') {
         const art = findArtwork(tx, project, operation.sourceId);
-        if (art && !isDeepStrictEqual(art.variant.crop.output, operation.dimensions)) {
+        if (!art || art.workflow.id !== 'flux-concept'
+          || !isDeepStrictEqual(art.variant.crop.output, operation.dimensions)) {
           throw new InvalidTransition();
         }
       }

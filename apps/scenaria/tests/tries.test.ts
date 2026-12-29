@@ -232,8 +232,24 @@ void test('all specified record shapes validate and reject invalid inputs', () =
   assert.equal(stepPayload.kind, 'step');
   assert.equal(stepPayload.count, 3);
 
-  // Accepts count 1 (single-try steps) and rejects non-1/3 counts, out-of-bounds operation, and out-of-bounds area.
-  assert.equal(StepJob.parse({ ...conceptStepInput(), count: 1 }).count, 1);
+  // Accepts count 1 on single-try enlargeBoard steps and rejects count 1/2 on concept steps, out-of-bounds operation, and out-of-bounds area.
+  assert.equal(
+    StepJob.parse({
+      ...conceptStepInput(),
+      operation: {
+        kind: 'enlargeBoard',
+        sourceId: 'art-1',
+        dimensions: { width: 1152, height: 672 },
+        region: { x: 312, y: 166, width: 528, height: 328 },
+        outputDimensions: { width: 2112, height: 1312 },
+        grid: { columns: 5, rows: 3 },
+      },
+      workflow: { id: 'ultrasharp-board', version: 'v1' },
+      count: 1,
+    }).count,
+    1,
+  );
+  assert.throws(() => StepJob.parse({ ...conceptStepInput(), count: 1 }));
   assert.throws(() => StepJob.parse({ ...conceptStepInput(), count: 2 }));
   assert.throws(() => StepJob.parse({
     kind: 'step',

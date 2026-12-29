@@ -19,10 +19,26 @@ export function evaluateSymbolSelection(
   assignments: readonly PieceAssignment[],
   validPieceIndices?: ReadonlySet<number>,
 ): SelectionCheck {
+  if (expectedIds.length !== 6 || new Set(expectedIds).size !== 6) {
+    return {
+      canTakeSet: false,
+      missing: [...expectedIds],
+      duplicates: [],
+      assignedBySymbol: new Map(),
+    };
+  }
   const assignedBySymbol = new Map<string, number[]>();
+  const usedPieces = new Set<number>();
+  let reusedPiece = false;
+
   for (const item of assignments) {
     if (!item.usable || !item.symbolId) continue;
     if (validPieceIndices && !validPieceIndices.has(item.pieceIndex)) continue;
+    if (usedPieces.has(item.pieceIndex)) {
+      reusedPiece = true;
+      continue;
+    }
+    usedPieces.add(item.pieceIndex);
     const list = assignedBySymbol.get(item.symbolId) ?? [];
     list.push(item.pieceIndex);
     assignedBySymbol.set(item.symbolId, list);
@@ -40,7 +56,7 @@ export function evaluateSymbolSelection(
   }
 
   return {
-    canTakeSet: missing.length === 0,
+    canTakeSet: !reusedPiece && missing.length === 0,
     missing,
     duplicates,
     assignedBySymbol,
