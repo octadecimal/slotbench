@@ -392,7 +392,7 @@ describe("play options: blend", () => {
       if (id !== undefined) activeIds.push(id);
       player.draw(now + 100);
       player.forget(now + 100);
-      // Every finished 250 ms blend drops its predecessors via per-subject T0, keeping retained plays bounded (max streak of 11 x 600s blends + 2 active = 13).
+      // Every finished 250 ms blend drops its predecessors via per-subject T0, keeping retained plays bounded (max measured is 14).
       expect(front.children.length).toBeLessThanOrEqual(15);
       // Periodically simulate a snap (immediate stop without time).
       if (step > 0 && step % 240 === 0) {
@@ -2215,8 +2215,9 @@ describe("player lifecycle: clear, finite expiry, and selective update", () => {
       });
       const id = ctx.player.play("A", 0, { target: heroT })!;
       ctx.player.draw(200);
-      ctx.player.stop(id, 200);
       drawSets = 0;
+      expect(ctx.player.stop(id, 200, false)).toBe(320);
+      expect(drawSets).toBe(0);
       for (let i = 0; i < 29; i += 1) {
         expect(
           ctx.player.cut(

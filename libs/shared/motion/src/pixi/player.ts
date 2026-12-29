@@ -73,7 +73,7 @@ export type PlayOptions = Pick<
 export type MotionPlayer = {
   play(name: string, start: number, options?: PlayOptions): number | undefined;
   draw(time: number): void;
-  stop(id: number, time?: number): number | undefined;
+  stop(id: number, time?: number, redraw?: boolean): number | undefined;
   /** Drop ended movements and easing for one subject up to `time`, leaving active plays untouched.
    * Pass `redraw = false` when batching cuts to defer drawing until the final cut.
    * Returns the latest remaining ease-out time in the player after `time`, or undefined. */
@@ -588,7 +588,7 @@ export function playMotion(
       return id;
     },
     draw,
-    stop(id, time) {
+    stop(id, time, redraw = true) {
       const play = plays.get(id);
       if (!play) return;
       let easeUntil: number | undefined;
@@ -601,7 +601,7 @@ export function playMotion(
         play.end = Math.min(play.end, time);
         easeUntil = easeAfter(play.stop, id);
       }
-      if (lastTime !== undefined) draw(lastTime);
+      if (redraw && lastTime !== undefined) draw(lastTime);
       return easeUntil;
     },
     cut(target, time, position, redraw = true) {
