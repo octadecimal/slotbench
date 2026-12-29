@@ -17,10 +17,12 @@ export interface SelectionCheck {
 export function evaluateSymbolSelection(
   expectedIds: readonly string[],
   assignments: readonly PieceAssignment[],
+  validPieceIndices?: ReadonlySet<number>,
 ): SelectionCheck {
   const assignedBySymbol = new Map<string, number[]>();
   for (const item of assignments) {
     if (!item.usable || !item.symbolId) continue;
+    if (validPieceIndices && !validPieceIndices.has(item.pieceIndex)) continue;
     const list = assignedBySymbol.get(item.symbolId) ?? [];
     list.push(item.pieceIndex);
     assignedBySymbol.set(item.symbolId, list);

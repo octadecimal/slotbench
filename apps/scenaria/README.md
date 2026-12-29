@@ -188,11 +188,15 @@ to probe or run Slice 13 symbol workflows against a local ComfyUI host (`--comfy
 node --import tsx tools/symbols-run.ts --check-only --comfy http://127.0.0.1:8188
 node --import tsx tools/symbols-run.ts --mode concept --input INPUT.json --out OUTPUT --comfy http://127.0.0.1:8188
 node --import tsx tools/symbols-run.ts --mode sheet --input INPUT.json --concept CONCEPT.png --out OUTPUT --comfy http://127.0.0.1:8188
+node --import tsx tools/symbols-run.ts --mode pick --input INPUT.json --job FIRST_JOB_ID --assignments ASSIGNMENTS.json --out OUTPUT --comfy http://127.0.0.1:8188
+node --import tsx tools/symbols-run.ts --mode more --job FIRST_JOB_ID --out OUTPUT --comfy http://127.0.0.1:8188
 node --import tsx tools/symbols-run.ts --mode lift --input INPUT.json --concept CONCEPT.png --board-region 312,166,528,328 --out OUTPUT --comfy http://127.0.0.1:8188
 ```
 
 `INPUT.json` holds `{ plan, look, boardState?, hasFigure? }` where `look` has all five fields
-(`style`, `line`, `form`, `material`, `light`). Pass `--finish none` to skip the matched finish.
+(`style`, `line`, `form`, `material`, `light`). The database (`--db`, default `<out>/scenaria.sqlite`)
+and artwork directory (`--artwork`, default `<out>/art`) persist across runs. Pass `--finish none`
+for lifted boards (`--mode lift`) to skip the matched finish; symbol sheets always use `matched`.
 
 ## Shared boundaries
 

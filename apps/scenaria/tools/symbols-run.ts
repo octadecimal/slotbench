@@ -1,26 +1,27 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { isDeepStrictEqual } from 'node:util';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { artworkStore } from '../../../libs/scenaria/artwork/index.ts';
+import { artworkStore, getArtwork } from '../../../libs/scenaria/artwork/index.ts';
 import {
   GamePlan, JobResult, StepJob, SymbolLook, type Region,
 } from '../../../libs/scenaria/contracts/index.ts';
 import { submitJob } from '../../../libs/scenaria/jobs/index.ts';
-import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
-import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
-import { createProject, insertAccount, projectMigrations } from '../../../libs/scenaria/projects/index.ts';
+import { createProject, insertAccount } from '../../../libs/scenaria/projects/index.ts';
 import {
   enlargeBoardWorkflow, localConceptWorkflowDefault, symbolSheetWorkflow,
 } from '../../../libs/scenaria/provider/index.ts';
+import { getJob } from '../../../libs/scenaria/queue/index.ts';
 import {
-  applySymbolFinish, buildSymbolConceptInstructions, buildSymbolSheetPrompt, computeMatchedFinish,
-  createSymbolShadow, extractBoardPlaces, measureScene, measureSymbolSet, separateSheetSymbols,
-  type SymbolFinishMode,
+  applySymbolFinish, buildSymbolConceptInstructions, buildSymbolSheetPrompt,
+  createSymbolShadow, evaluateSymbolSelection, fitSymbolToCell, mergeSymbolPicks,
+  SYMBOL_SETTINGS_VERSION, type SymbolFinishMode,
 } from '../../../libs/scenaria/symbols/index.ts';
+import { listSteps, pickStepTry, requestMoreTries } from '../../../libs/scenaria/tries/steps.ts';
+import { migrateApiDatabase, openApiDatabase } from '../api/database.ts';
 import { creativeWorker } from '../worker/creative.ts';
 import { runTurn } from '../worker/runner.ts';
 
@@ -30,6 +31,71 @@ function parseRegion(value: string): Region {
     throw new Error('Expected region as x,y,width,height');
   }
   return { x: parts[0]!, y: parts[1]!, width: parts[2]!, height: parts[3]! };
+}
+
+const PieceSetting = z.object({
+  index: z.int().nonnegative(),
+  rawId: z.string().min(1),
+  finishedId: z.string().min(1),
+  shadowId: z.string().min(1),
+  region: z.object({ x: z.int(), y: z.int(), width: z.int().positive(), height: z.int().positive() }),
+  touchesEdge: z.boolean().optional(),
+});
+
+const ArtworkSymbolSettings = z.object({
+  unmaskedId: z.string().min(1).optional(),
+  finishPlan: z.unknown().optional(),
+  warning: z.string().optional(),
+  pieces: z.array(PieceSetting).optional(),
+  places: z.array(z.unknown()).optional(),
+  usableCount: z.int().nonnegative().optional(),
+});
+
+const AssignmentFile = z.strictObject({
+  tryJobId: z.string().min(1),
+  tryVariantId: z.string().min(1),
+  assignments: z.array(z.strictObject({
+    pieceIndex: z.int().nonnegative(),
+    symbolId: z.string().min(1).nullable(),
+  })),
+});
+
+function ensureProject(db: Awaited<ReturnType<typeof openApiDatabase>>) {
+  const existing = db.read(tx => tx.get('SELECT id FROM projects LIMIT 1'));
+  if (existing) return String(existing.id);
+  const owner = db.read(tx => tx.get('SELECT id FROM accounts LIMIT 1'));
+  const ownerId = owner ? String(owner.id) : db.write(tx => insertAccount(tx, 'artist', 'unused'));
+  return db.write(tx => createProject(tx, ownerId, { requestId: 'cli-proj', name: 'Symbols Run' }).project.projectId);
+}
+
+async function exportSheetTry(
+  store: ReturnType<typeof artworkStore>,
+  projectId: string,
+  variantId: string,
+  tryDir: string,
+  settings: z.infer<typeof ArtworkSymbolSettings>,
+) {
+  mkdirSync(tryDir, { recursive: true });
+  const cutFile = await store.read(projectId, variantId);
+  writeFileSync(join(tryDir, 'sheet-cut.png'), cutFile.bytes);
+  if (settings.unmaskedId) {
+    const rawFile = await store.read(projectId, settings.unmaskedId);
+    writeFileSync(join(tryDir, 'sheet-unsegmented.png'), rawFile.bytes);
+  }
+  for (const piece of settings.pieces ?? []) {
+    const raw = await store.read(projectId, piece.rawId);
+    const fin = await store.read(projectId, piece.finishedId);
+    const shd = await store.read(projectId, piece.shadowId);
+    writeFileSync(join(tryDir, `piece-${piece.index}-raw.png`), raw.bytes);
+    writeFileSync(join(tryDir, `piece-${piece.index}-finished.png`), fin.bytes);
+    writeFileSync(join(tryDir, `piece-${piece.index}-shadow.png`), shd.bytes);
+  }
+  writeFileSync(join(tryDir, 'finish.json'), JSON.stringify({
+    settingsVersion: SYMBOL_SETTINGS_VERSION,
+    finishPlan: settings.finishPlan,
+    warning: settings.warning,
+    pieces: settings.pieces ?? [],
+  }, null, 2));
 }
 
 export async function runSymbolsCli(argv: string[]) {
@@ -42,6 +108,10 @@ export async function runSymbolsCli(argv: string[]) {
       input: { type: 'string' },
       concept: { type: 'string' },
       out: { type: 'string' },
+      db: { type: 'string' },
+      artwork: { type: 'string' },
+      job: { type: 'string' },
+      assignments: { type: 'string' },
       finish: { type: 'string', default: 'matched' },
       'board-region': { type: 'string', default: '312,166,528,328' },
       'ref-region': { type: 'string' },
@@ -52,18 +122,30 @@ export async function runSymbolsCli(argv: string[]) {
     throw new Error('Expected --comfy http://127.0.0.1:PORT');
   }
 
-  const workDir = join(tmpdir(), `scenaria-symbols-${randomUUID()}`);
-  mkdirSync(workDir, { recursive: true });
-  const db = openDatabase(join(workDir, 'scenaria.sqlite'));
-  db.migrate(projectMigrations);
-  const ownerId = db.write(tx => insertAccount(tx, 'artist', 'unused'));
-  const { projectId } = db.write(tx => createProject(tx, ownerId, { requestId: 'cli-proj', name: 'Symbols Run' }).project);
-  db.migrate(appMigrations);
+  if (values.finish !== 'matched' && values.finish !== 'none') {
+    throw new Error(`Invalid --finish ${values.finish}; expected matched or none`);
+  }
+  if (values.mode === 'sheet' && values.finish === 'none') {
+    throw new Error('--finish none is only supported for lifted boards (--mode lift), not symbol sheets');
+  }
+  const finishMode: SymbolFinishMode = values.finish;
 
-  const worker = creativeWorker(db, join(workDir, 'art'), { wholeGame: true });
-  const ops = worker.provider(values.comfy);
+  if (!values['check-only'] && !values.out) {
+    throw new Error('Supply --out DIRECTORY (or --check-only)');
+  }
 
+  const outDir = values.out ? resolve(values.out) : resolve('.');
+  if (values.out) mkdirSync(outDir, { recursive: true });
+  const dbPath = values.db ? resolve(values.db) : join(outDir, 'scenaria.sqlite');
+  const artDir = values.artwork ? resolve(values.artwork) : join(outDir, 'art');
+
+  const db = await openApiDatabase(dbPath);
   try {
+    await migrateApiDatabase(db);
+    const projectId = ensureProject(db);
+    const worker = creativeWorker(db, artDir, { wholeGame: true });
+    const ops = worker.provider(values.comfy);
+    const store = artworkStore(db, artDir);
     if (values['check-only']) {
       const workflows = [localConceptWorkflowDefault, symbolSheetWorkflow, enlargeBoardWorkflow];
       const results = await Promise.all(workflows.map(async wf => ({
@@ -71,12 +153,168 @@ export async function runSymbolsCli(argv: string[]) {
         deps: await ops.dependencies(wf),
       })));
       console.log(JSON.stringify(results, null, 2));
-      if (results.some(r => r.deps.status !== 'ready')) process.exitCode = 1;
+      if (results.some(r => r.deps.status !== 'ready')) {
+        throw new Error('One or more required workflows are not ready');
+      }
       return;
     }
 
-    if (!values.input || !values.out) {
-      throw new Error('Supply --input FILE.json and --out DIRECTORY (or --check-only)');
+    if (values.mode === 'pick') {
+      if (!values.job || !values.assignments || !values.input) {
+        throw new Error('--mode pick requires --job FIRST_JOB_ID, --assignments FILE.json, and --input FILE.json');
+      }
+      const InputSpec = z.strictObject({ plan: GamePlan, look: SymbolLook });
+      const { plan } = InputSpec.parse(JSON.parse(readFileSync(resolve(values.input), 'utf8')));
+      const assignmentInput = AssignmentFile.parse(JSON.parse(readFileSync(resolve(values.assignments), 'utf8')));
+      const expectedIds = plan.conceptSymbols ?? plan.symbols.slice(0, 6).map(s => s.id);
+      const expectedSet = new Set(expectedIds);
+
+      // Validate step chain and plan match in DB
+      const { steps } = db.read(tx => listSteps(tx, projectId, { wholeGame: true }));
+      const stepSummary = steps.find(s => s.firstJobId === values.job);
+      if (!stepSummary) {
+        throw new Error(`Unknown step job ${values.job}`);
+      }
+      if (stepSummary.plan && !isDeepStrictEqual(stepSummary.plan, plan)) {
+        throw new Error('Input plan does not match the recorded plan for this step');
+      }
+      const readyVariants = new Map<string, string>();
+      for (const j of stepSummary.jobs) {
+        for (const t of j.tries) {
+          if (t.status === 'ready') readyVariants.set(t.variantId, j.id);
+        }
+      }
+      if (readyVariants.get(assignmentInput.tryVariantId) !== assignmentInput.tryJobId) {
+        throw new Error(`Variant ${assignmentInput.tryVariantId} does not belong to ready tries of job ${values.job}`);
+      }
+
+      const art = db.read(tx => getArtwork(tx, projectId, assignmentInput.tryVariantId));
+      const settings = ArtworkSymbolSettings.parse(art.settings);
+      const pieces = settings.pieces ?? [];
+      const pieceByIndex = new Map(pieces.map(p => [p.index, p]));
+
+      const picksPath = join(outDir, 'picks.json');
+      const PickRecord = z.strictObject({
+        pieceIndex: z.int().nonnegative(),
+        variantId: z.string().min(1),
+        finishedId: z.string().min(1),
+        shadowId: z.string().min(1),
+      });
+      const existingPicks = existsSync(picksPath)
+        ? new Map(Object.entries(z.record(z.string(), PickRecord).parse(JSON.parse(readFileSync(picksPath, 'utf8')))))
+        : new Map<string, z.infer<typeof PickRecord>>();
+
+      // Validate existing picks against this step's ready tries and unique (variantId, pieceIndex)
+      const usedKeys = new Set<string>();
+      for (const [symbolId, pick] of existingPicks) {
+        if (!expectedSet.has(symbolId)) {
+          throw new Error(`Stale pick for unknown symbol ${symbolId} in picks.json`);
+        }
+        if (!readyVariants.has(pick.variantId)) {
+          throw new Error(`Stale pick variant ${pick.variantId} does not belong to step ${values.job}`);
+        }
+        const pickArt = db.read(tx => getArtwork(tx, projectId, pick.variantId));
+        const pickPieces = ArtworkSymbolSettings.parse(pickArt.settings).pieces ?? [];
+        const matchedPiece = pickPieces.find(p => p.index === pick.pieceIndex);
+        if (!matchedPiece || matchedPiece.finishedId !== pick.finishedId || matchedPiece.shadowId !== pick.shadowId) {
+          throw new Error(`Stale or invalid piece ${pick.pieceIndex} for variant ${pick.variantId} in picks.json`);
+        }
+        const key = `${pick.variantId}:${pick.pieceIndex}`;
+        if (usedKeys.has(key)) {
+          throw new Error(`Duplicate piece ${key} in existing picks.json`);
+        }
+        usedKeys.add(key);
+      }
+
+      // Validate incoming assignments
+      const incoming = new Map<string, z.infer<typeof PickRecord>>();
+      for (const a of assignmentInput.assignments) {
+        if (!a.symbolId) continue;
+        if (!expectedSet.has(a.symbolId)) {
+          throw new Error(`Unknown symbolId ${a.symbolId}; expected one of ${expectedIds.join(', ')}`);
+        }
+        const piece = pieceByIndex.get(a.pieceIndex);
+        if (!piece) {
+          throw new Error(`Invalid pieceIndex ${a.pieceIndex} for variant ${assignmentInput.tryVariantId}`);
+        }
+        if (incoming.has(a.symbolId)) {
+          throw new Error(`Duplicate assignment for symbol ${a.symbolId}`);
+        }
+        const key = `${assignmentInput.tryVariantId}:${a.pieceIndex}`;
+        if (!existingPicks.has(a.symbolId) && usedKeys.has(key)) {
+          throw new Error(`Piece ${key} is already assigned to another symbol`);
+        }
+        if (!existingPicks.has(a.symbolId)) {
+          usedKeys.add(key);
+        }
+        incoming.set(a.symbolId, {
+          pieceIndex: a.pieceIndex,
+          variantId: assignmentInput.tryVariantId,
+          finishedId: piece.finishedId,
+          shadowId: piece.shadowId,
+        });
+      }
+
+      const merged = mergeSymbolPicks(existingPicks, incoming);
+      const mergedAssignments = [...merged.entries()].map(([symbolId], idx) => ({
+        pieceIndex: idx,
+        symbolId,
+        usable: true,
+      }));
+      const validMergedIndices = new Set(mergedAssignments.map(a => a.pieceIndex));
+      const check = evaluateSymbolSelection(expectedIds, mergedAssignments, validMergedIndices);
+
+      writeFileSync(picksPath, JSON.stringify(Object.fromEntries(merged), null, 2));
+
+      if (check.canTakeSet) {
+        db.write(tx => pickStepTry(tx, projectId, values.job!, {
+          requestId: randomUUID(),
+          choice: { kind: 'try', jobId: assignmentInput.tryJobId, variantId: assignmentInput.tryVariantId },
+          replaces: null,
+        }, { wholeGame: true }));
+      }
+      writeFileSync(join(outDir, 'pick-status.json'), JSON.stringify({
+        complete: check.canTakeSet,
+        missing: check.missing,
+        duplicates: check.duplicates,
+        pickedCount: merged.size,
+      }, null, 2));
+      return;
+    }
+
+    if (values.mode === 'more') {
+      if (!values.job) throw new Error('--mode more requires --job FIRST_JOB_ID');
+      const moreJob = db.write(tx => requestMoreTries(
+        tx,
+        projectId,
+        values.job!,
+        { requestId: randomUUID() },
+        { wholeGame: true },
+      ));
+      for (let i = 0; i < 3; i++) {
+        await runTurn(db, ops, worker.handler);
+      }
+      const finalJob = db.read(tx => getJob(tx, projectId, moreJob.id))!;
+      const row = db.read(tx => tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', projectId, moreJob.id));
+      const result = row ? JobResult.parse(JSON.parse(String(row.result))) : undefined;
+      if (result?.kind === 'tries') {
+        for (const entry of result.tries) {
+          if (entry.status !== 'ready') continue;
+          const art = db.read(tx => getArtwork(tx, projectId, entry.variantId));
+          const settings = ArtworkSymbolSettings.parse(art.settings);
+          await exportSheetTry(store, projectId, entry.variantId, join(outDir, `more-${moreJob.id}-try-${entry.index}`), settings);
+        }
+      }
+      const readyCount = result?.kind === 'tries' ? result.tries.filter(t => t.status === 'ready').length : 0;
+      writeFileSync(join(outDir, 'more-summary.json'), JSON.stringify({ jobId: moreJob.id, state: finalJob.state, result }, null, 2));
+      if (finalJob.state !== 'completed' || readyCount === 0) {
+        throw new Error(`More-tries job ${moreJob.id} did not complete with ready tries (state=${finalJob.state})`);
+      }
+      return;
+    }
+
+    if (!values.input) {
+      throw new Error('Supply --input FILE.json');
     }
 
     const InputSpec = z.strictObject({
@@ -87,40 +325,7 @@ export async function runSymbolsCli(argv: string[]) {
     });
     const spec = InputSpec.parse(JSON.parse(readFileSync(resolve(values.input), 'utf8')));
     const { plan, look } = spec;
-    const finishMode: SymbolFinishMode = values.finish === 'none' ? 'none' : 'matched';
-    const outDir = resolve(values.out);
-    mkdirSync(outDir, { recursive: true });
-
-    const store = artworkStore(db, join(workDir, 'art'));
     const opening = parseRegion(values['board-region']);
-
-    let conceptId: string | undefined;
-    let conceptRgba: Uint8Array | undefined;
-    let conceptDims = { width: 1152, height: 672 };
-
-    if (values.concept) {
-      const bytes = readFileSync(resolve(values.concept));
-      const { data, info } = await sharp(bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-      conceptRgba = new Uint8Array(data);
-      conceptDims = { width: info.width, height: info.height };
-      conceptId = randomUUID();
-      await store.publish(projectId, {
-        variant: {
-          id: conceptId,
-          assetId: conceptId,
-          sourceId: conceptId,
-          pivot: { x: conceptDims.width / 2, y: conceptDims.height / 2 },
-          crop: { source: conceptDims, output: conceptDims, region: { x: 0, y: 0, ...conceptDims } },
-        },
-        prompt: 'concept',
-        provider: 'comfyui',
-        model: 'concept',
-        workflow: localConceptWorkflowDefault,
-        settings: {},
-        references: [],
-        derivatives: [],
-      }, [{ id: conceptId, bytes }]);
-    }
 
     if (values.mode === 'concept') {
       const instructions = buildSymbolConceptInstructions(plan, look);
@@ -130,7 +335,7 @@ export async function runSymbolsCli(argv: string[]) {
         workflow: localConceptWorkflowDefault,
         operation: {
           kind: 'concept',
-          prompt: plan.placeAndMood,
+          prompt: plan.idea ?? plan.title,
           instructions,
           dimensions: { width: 1152, height: 672 },
           references: [],
@@ -141,18 +346,60 @@ export async function runSymbolsCli(argv: string[]) {
       for (let i = 0; i < 3; i++) {
         await runTurn(db, ops, worker.handler);
       }
+      const finalJob = db.read(tx => getJob(tx, projectId, job.id))!;
       const row = db.read(tx => tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', projectId, job.id));
       const result = row ? JobResult.parse(JSON.parse(String(row.result))) : undefined;
-      writeFileSync(join(outDir, 'concept-summary.json'), JSON.stringify({ jobId: job.id, instructions, result }, null, 2));
+      let readyCount = 0;
+      if (result?.kind === 'tries') {
+        for (const entry of result.tries) {
+          if (entry.status !== 'ready') continue;
+          readyCount++;
+          const file = await store.read(projectId, entry.variantId);
+          const tryDir = join(outDir, `try-${entry.index}`);
+          mkdirSync(tryDir, { recursive: true });
+          writeFileSync(join(tryDir, 'concept.png'), file.bytes);
+        }
+      }
+      writeFileSync(join(outDir, 'concept-summary.json'), JSON.stringify({
+        jobId: job.id,
+        state: finalJob.state,
+        blockedReason: finalJob.blockedReason,
+        instructions,
+        result,
+      }, null, 2));
+      if (finalJob.state !== 'completed' || readyCount === 0) {
+        throw new Error(`Concept job ${job.id} failed (state=${finalJob.state}, reason=${finalJob.blockedReason ?? 'none'})`);
+      }
       console.log(`Concept tries saved to ${outDir}`);
       return;
     }
 
-    if (!conceptId || !conceptRgba) {
+    if (!values.concept) {
       throw new Error(`--concept FILE.png is required for mode=${values.mode}`);
     }
-
-    const sceneStats = measureScene(conceptRgba, conceptDims, opening);
+    const conceptBytes = readFileSync(resolve(values.concept));
+    const { info } = await sharp(conceptBytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const conceptDims = { width: info.width, height: info.height };
+    if (conceptDims.width > 2048 || conceptDims.height > 2048 || conceptDims.width * conceptDims.height > 1_572_864) {
+      throw new Error(`Concept dimensions ${conceptDims.width}x${conceptDims.height} exceed 2048x2048 / 1,572,864 px limit`);
+    }
+    const conceptId = randomUUID();
+    await store.publish(projectId, {
+      variant: {
+        id: conceptId,
+        assetId: conceptId,
+        sourceId: conceptId,
+        pivot: { x: conceptDims.width / 2, y: conceptDims.height / 2 },
+        crop: { source: conceptDims, output: conceptDims, region: { x: 0, y: 0, ...conceptDims } },
+      },
+      prompt: 'concept',
+      provider: 'comfyui',
+      model: 'concept',
+      workflow: localConceptWorkflowDefault,
+      settings: {},
+      references: [],
+      derivatives: [],
+    }, [{ id: conceptId, bytes: conceptBytes }]);
 
     if (values.mode === 'sheet') {
       const symbolById = new Map(plan.symbols.map(s => [s.id, s.name]));
@@ -182,35 +429,33 @@ export async function runSymbolsCli(argv: string[]) {
         count: 3,
         plan,
       }), null, undefined, { wholeGame: true }));
+
       for (let i = 0; i < 3; i++) {
         await runTurn(db, ops, worker.handler);
       }
+      const finalJob = db.read(tx => getJob(tx, projectId, job.id))!;
       const row = db.read(tx => tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', projectId, job.id));
       const result = row ? JobResult.parse(JSON.parse(String(row.result))) : undefined;
+      let readyCount = 0;
       if (result?.kind === 'tries') {
         for (const entry of result.tries) {
           if (entry.status !== 'ready') continue;
-          const file = await store.read(projectId, entry.variantId);
-          const { data, info } = await sharp(file.bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-          const sep = separateSheetSymbols(new Uint8Array(data), { width: info.width, height: info.height });
-          const setStats = measureSymbolSet(sep.pieces);
-          const finishPlan = finishMode === 'matched'
-            ? computeMatchedFinish(sceneStats, setStats)
-            : { settingsVersion: 'v1', mode: 'none' as const };
-          const tryDir = join(outDir, `try-${entry.index}`);
-          mkdirSync(tryDir, { recursive: true });
-          await sharp(file.bytes).toFile(join(tryDir, 'sheet-raw.png'));
-          for (const piece of sep.pieces) {
-            const finished = applySymbolFinish(piece.rgba, piece.dimensions, finishPlan);
-            const shadow = createSymbolShadow(finished, piece.dimensions);
-            await sharp(piece.rgba, { raw: { ...piece.dimensions, channels: 4 } }).png().toFile(join(tryDir, `piece-${piece.index}-raw.png`));
-            await sharp(finished, { raw: { ...piece.dimensions, channels: 4 } }).png().toFile(join(tryDir, `piece-${piece.index}-finished.png`));
-            await sharp(shadow, { raw: { ...piece.dimensions, channels: 4 } }).png().toFile(join(tryDir, `piece-${piece.index}-shadow.png`));
-          }
-          writeFileSync(join(tryDir, 'finish.json'), JSON.stringify({ finishPlan, warning: sep.warning }, null, 2));
+          readyCount++;
+          const art = db.read(tx => getArtwork(tx, projectId, entry.variantId));
+          const settings = ArtworkSymbolSettings.parse(art.settings);
+          await exportSheetTry(store, projectId, entry.variantId, join(outDir, `try-${entry.index}`), settings);
         }
       }
-      writeFileSync(join(outDir, 'sheet-summary.json'), JSON.stringify({ jobId: job.id, prompt, result }, null, 2));
+      writeFileSync(join(outDir, 'sheet-summary.json'), JSON.stringify({
+        jobId: job.id,
+        state: finalJob.state,
+        blockedReason: finalJob.blockedReason,
+        prompt,
+        result,
+      }, null, 2));
+      if (finalJob.state !== 'completed' || readyCount === 0) {
+        throw new Error(`Sheet job ${job.id} failed (state=${finalJob.state}, reason=${finalJob.blockedReason ?? 'none'})`);
+      }
       console.log(`Sheet tries saved to ${outDir}`);
       return;
     }
@@ -232,27 +477,62 @@ export async function runSymbolsCli(argv: string[]) {
         count: 1,
         plan,
       }), null, undefined, { wholeGame: true }));
+
       await runTurn(db, ops, worker.handler);
+      const finalJob = db.read(tx => getJob(tx, projectId, job.id))!;
       const row = db.read(tx => tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', projectId, job.id));
       const result = row ? JobResult.parse(JSON.parse(String(row.result))) : undefined;
-      if (result?.kind === 'tries' && result.tries[0]?.status === 'ready') {
-        const file = await store.read(projectId, result.tries[0].variantId);
-        const { data, info } = await sharp(file.bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-        const extraction = extractBoardPlaces(new Uint8Array(data), { width: info.width, height: info.height }, plan.grid);
-        const usablePieces = extraction.places.filter(p => p.piece).map(p => p.piece!);
-        const setStats = measureSymbolSet(usablePieces);
-        const finishPlan = finishMode === 'matched'
-          ? computeMatchedFinish(sceneStats, setStats)
-          : { settingsVersion: 'v1', mode: 'none' as const };
-        for (const place of extraction.places) {
-          if (!place.piece) continue;
-          const finished = applySymbolFinish(place.piece.rgba, place.piece.dimensions, finishPlan);
-          await sharp(place.piece.rgba, { raw: { ...place.piece.dimensions, channels: 4 } }).png().toFile(join(outDir, `place-${place.index}-raw.png`));
-          await sharp(finished, { raw: { ...place.piece.dimensions, channels: 4 } }).png().toFile(join(outDir, `place-${place.index}-finished.png`));
+      const entry = result?.kind === 'tries' ? result.tries[0] : undefined;
+
+      if (entry?.status === 'ready') {
+        const art = db.read(tx => getArtwork(tx, projectId, entry.variantId));
+        const settings = ArtworkSymbolSettings.parse(art.settings);
+        const cutFile = await store.read(projectId, entry.variantId);
+        writeFileSync(join(outDir, 'board-cut.png'), cutFile.bytes);
+        if (settings.unmaskedId) {
+          const rawFile = await store.read(projectId, settings.unmaskedId);
+          writeFileSync(join(outDir, 'board-enlarged.png'), rawFile.bytes);
         }
-        writeFileSync(join(outDir, 'lift-finish.json'), JSON.stringify({ finishPlan, usableCount: extraction.usableCount }, null, 2));
+        const cellSize = {
+          width: Math.max(32, Math.floor((opening.width * 2) / plan.grid.columns)),
+          height: Math.max(32, Math.floor((opening.height * 2) / plan.grid.rows)),
+        };
+        for (const piece of settings.pieces ?? []) {
+          const raw = await store.read(projectId, piece.rawId);
+          writeFileSync(join(outDir, `place-${piece.index}-raw.png`), raw.bytes);
+          if (finishMode === 'none') {
+            const { data, info: rawInfo } = await sharp(raw.bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+            const rawRgba = applySymbolFinish(new Uint8Array(data), { width: rawInfo.width, height: rawInfo.height }, { mode: 'none' });
+            const fitted = await fitSymbolToCell(rawRgba, { width: rawInfo.width, height: rawInfo.height }, cellSize);
+            const shadowRgba = createSymbolShadow(fitted.rgba, fitted.dimensions);
+            await sharp(fitted.rgba, { raw: { ...fitted.dimensions, channels: 4 } }).png().toFile(join(outDir, `place-${piece.index}-finished.png`));
+            await sharp(shadowRgba, { raw: { ...fitted.dimensions, channels: 4 } }).png().toFile(join(outDir, `place-${piece.index}-shadow.png`));
+          } else {
+            const fin = await store.read(projectId, piece.finishedId);
+            const shd = await store.read(projectId, piece.shadowId);
+            writeFileSync(join(outDir, `place-${piece.index}-finished.png`), fin.bytes);
+            writeFileSync(join(outDir, `place-${piece.index}-shadow.png`), shd.bytes);
+          }
+        }
+        writeFileSync(join(outDir, 'lift-finish.json'), JSON.stringify({
+          settingsVersion: SYMBOL_SETTINGS_VERSION,
+          finishMode,
+          finishPlan: finishMode === 'none' ? { settingsVersion: SYMBOL_SETTINGS_VERSION, mode: 'none' } : settings.finishPlan,
+          usableCount: settings.usableCount,
+          places: settings.places,
+          pieces: settings.pieces ?? [],
+        }, null, 2));
       }
-      writeFileSync(join(outDir, 'lift-summary.json'), JSON.stringify({ jobId: job.id, result }, null, 2));
+
+      writeFileSync(join(outDir, 'lift-summary.json'), JSON.stringify({
+        jobId: job.id,
+        state: finalJob.state,
+        blockedReason: finalJob.blockedReason,
+        result,
+      }, null, 2));
+      if (finalJob.state !== 'completed' || entry?.status !== 'ready') {
+        throw new Error(`Lift job ${job.id} failed (state=${finalJob.state}, reason=${entry?.status === 'failed' ? entry.reason : (finalJob.blockedReason ?? 'none')})`);
+      }
       console.log(`Lifted board saved to ${outDir}`);
       return;
     }
@@ -260,8 +540,12 @@ export async function runSymbolsCli(argv: string[]) {
     throw new Error(`Unknown --mode ${values.mode}`);
   } finally {
     db.close();
-    rmSync(workDir, { recursive: true, force: true });
   }
 }
 
-if (import.meta.main) await runSymbolsCli(process.argv.slice(2));
+if (import.meta.main) {
+  runSymbolsCli(process.argv.slice(2)).catch(err => {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exitCode = 1;
+  });
+}

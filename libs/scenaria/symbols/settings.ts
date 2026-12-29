@@ -1,9 +1,10 @@
 import { z } from 'zod';
-import { SymbolLook } from '../contracts/operations.ts';
+import { formatSymbolSheetPrompt, SymbolLook } from '../contracts/operations.ts';
 import type { GamePlan } from '../contracts/tries.ts';
 
 export const SYMBOL_SETTINGS_VERSION = 'v1';
 export { SymbolLook };
+export const buildSymbolSheetPrompt = formatSymbolSheetPrompt;
 
 export const FinishLimits = z.strictObject({
   saturation: z.tuple([z.number().positive(), z.number().positive()]),
@@ -62,48 +63,29 @@ function countWord(n: number): string {
   return NUMBER_WORDS[n] ?? String(n);
 }
 
-/**
- * Format the prompt for a 6-symbol sheet following the scene's concept.
- * Uses the exact wording from Slice 13 of the whole-game plan.
- */
-export function buildSymbolSheetPrompt(input: {
-  symbolNames: readonly string[];
-  look: SymbolLook;
-  boardState: 'with_symbols' | 'empty_reels';
-  hasFigure?: boolean;
-}): string {
-  if (input.symbolNames.length !== 6) {
-    throw new RangeError('Expected exactly 6 symbol names for a symbol sheet');
-  }
-  const look = SymbolLook.parse(input.look);
-  const hasFigure = input.hasFigure ?? true;
-  const follow = input.boardState === 'with_symbols'
-    ? (hasFigure ? 'the symbols and the character' : 'the symbols and the frame')
-    : (hasFigure ? 'the character' : 'the frame');
-
-  return `A sheet of six large game symbols in two rows of three on a plain flat dark ground, evenly spaced and not touching: ${input.symbolNames.join(', ')}. `
-    + `Draw them in exactly the same ${look.style} as ${follow} in this picture: ${look.form}, ${look.material}, ${look.light}, and ${look.line}. `
-    + 'Each symbol is large and complete. No frame, no board, no scenery, no text.';
-}
-
-/**
- * Format the concept instructions for a concept with named symbols on reels.
- * Uses the exact wording from "Words that worked" + Slice 13.
- */
 export function buildSymbolConceptInstructions(plan: GamePlan, lookInput: SymbolLook): string {
   const look = SymbolLook.parse(lookInput);
+  if (!plan.host?.trim()) {
+    throw new Error('GamePlan.host is required for symbol concept instructions');
+  }
+  if (!plan.sidePiece?.trim()) {
+    throw new Error('GamePlan.sidePiece is required for symbol concept instructions');
+  }
+  const symbolById = new Map(plan.symbols.map(s => [s.id, s.name]));
+  const conceptIds = plan.conceptSymbols ?? plan.symbols.slice(0, 6).map(s => s.id);
+  const distinctNames = new Set(conceptIds.map(id => (symbolById.get(id) ?? id).trim().toLowerCase()));
+  if (conceptIds.length !== 6 || distinctNames.size !== 6) {
+    throw new Error('Expected 6 distinct concept symbols for symbol concept instructions');
+  }
   const prefix = [plan.placeAndMood, plan.artStyle, plan.colors].filter(Boolean).join(', ');
-  const leftPiece = plan.host ?? 'a small figure standing on the ground';
-  const rightPiece = plan.sidePiece ?? 'a separate solid object';
+  const leftPiece = plan.host.trim();
+  const rightPiece = plan.sidePiece.trim();
   const rawFrame = (plan.frame ?? 'ornate surround').trim();
   const frame = rawFrame.toLowerCase().startsWith('the ') ? rawFrame.slice(4) : rawFrame;
   const columnsWord = countWord(plan.grid.columns);
   const rowsWord = countWord(plan.grid.rows);
-
-  const symbolById = new Map(plan.symbols.map(s => [s.id, s.name]));
-  const conceptIds = plan.conceptSymbols ?? plan.symbols.slice(0, 6).map(s => s.id);
   const sixKinds = conceptIds.map(id => symbolById.get(id) ?? id).join(', ');
-  const target = plan.host ? 'the character' : 'the frame';
+  const target = 'the character';
 
   return `${prefix}. Straight-on landscape slot game illustration. `
     + 'Keep all three pieces fully within the picture, each freestanding with a visible gap around it and completely separate. '

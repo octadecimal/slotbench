@@ -433,26 +433,34 @@ function enlargeBoardGraph(prefix: string): Graph {
     '4': { class_type: 'BiRefNetRMBG', inputs: { image: ['3', 0], ...backgroundRemovalNode('3').inputs } },
     '5': { class_type: 'InvertMask', inputs: { mask: ['4', 1] } },
     '6': { class_type: 'JoinImageWithAlpha', inputs: { image: ['3', 0], alpha: ['5', 0] } },
-    '7': { class_type: 'SaveImage', inputs: { images: ['6', 0], filename_prefix: prefix } },
+    '8': { class_type: 'ImageBatch', inputs: { image1: ['3', 0], image2: ['6', 0] } },
+    '7': { class_type: 'SaveImage', inputs: { images: ['8', 0], filename_prefix: prefix } },
   };
+}
+
+function symbolSheetGraph(record: FluxInputs, prefix: string): Graph {
+  const graph = kontextGraph(record, prefix);
+  graph['16'] = { class_type: 'ImageBatch', inputs: { image1: ['7', 0], image2: ['12', 0] } };
+  graph['8']!.inputs.images = ['16', 0];
+  return graph;
 }
 
 const symbolStages = new Map<string, SymbolStage>([
   [symbolSheetWorkflow.id + '/' + symbolSheetWorkflow.version, {
     kind: 'symbolSheet',
     model: kontext.unet,
-    nodes: [...kontextNodes, ...segmentNodes],
+    nodes: [...kontextNodes, ...segmentNodes, 'ImageBatch'],
     wholeGame: true,
     conceptLayers: kontextFiles,
     settings: kontext,
-    graph: (input, prefix) => kontextGraph({ ...input, model: kontext.unet, settings: kontext }, prefix),
+    graph: (input, prefix) => symbolSheetGraph({ ...input, model: kontext.unet, settings: kontext }, prefix),
     timeoutMs: 300_000,
     maxFileBytes: 8 * 1024 * 1024,
   }],
   [enlargeBoardWorkflow.id + '/' + enlargeBoardWorkflow.version, {
     kind: 'enlargeBoard',
     model: enlargerModel,
-    nodes: ['LoadImage', 'UpscaleModelLoader', 'ImageUpscaleWithModel', 'BiRefNetRMBG', 'InvertMask', 'JoinImageWithAlpha', 'SaveImage'],
+    nodes: ['LoadImage', 'UpscaleModelLoader', 'ImageUpscaleWithModel', 'BiRefNetRMBG', 'InvertMask', 'JoinImageWithAlpha', 'ImageBatch', 'SaveImage'],
     wholeGame: true,
     upscaleModel: enlargerModel,
     settings: { upscaleModel: enlargerModel, segmenter },

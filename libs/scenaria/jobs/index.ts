@@ -361,9 +361,19 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
         const first = requireJob(tx, project, payload.firstJobId);
         const firstPayload = JobPayload.parse(first.payload);
         if (firstPayload.kind !== 'step' || firstPayload.step !== payload.step || firstPayload.firstJobId !== undefined
-          || (payload.plan !== undefined && !isDeepStrictEqual(payload.plan, firstPayload.plan))) {
+          || !isDeepStrictEqual(payload.workflow, firstPayload.workflow)
+          || !isDeepStrictEqual(payload.operation, firstPayload.operation)
+          || (payload.plan !== undefined && !isDeepStrictEqual(payload.plan, firstPayload.plan))
+          || (payload.areas !== undefined && !isDeepStrictEqual(payload.areas, firstPayload.areas))) {
           throw new InvalidTransition();
         }
+        const active = tx.get(
+          `SELECT 1 FROM worker_jobs WHERE project = ? AND job ->> '$.payload.kind' = 'step'
+            AND COALESCE(job ->> '$.payload.firstJobId', id) = ?
+            AND state NOT IN ('completed', 'failed', 'blocked', 'cancelled') LIMIT 1`,
+          project, payload.firstJobId,
+        );
+        if (active) throw new InvalidTransition();
       }
       const { operation } = payload;
       const files = [
@@ -372,6 +382,12 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
         ...('references' in operation ? operation.references : []),
       ];
       checkFiles(tx, project, files);
+      if (operation.kind === 'symbolSheet' || operation.kind === 'enlargeBoard') {
+        const art = findArtwork(tx, project, operation.sourceId);
+        if (art && !isDeepStrictEqual(art.variant.crop.output, operation.dimensions)) {
+          throw new InvalidTransition();
+        }
+      }
       const layerEntry = lookupLayer(payload.workflow);
       if (operation.kind === 'regenerate' && layerEntry && isDesignProcessing(layerEntry.processing)) {
         if (!findArtwork(tx, project, operation.sourceId)?.variant.maskId) {

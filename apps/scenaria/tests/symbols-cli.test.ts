@@ -1,0 +1,502 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { type TestContext } from 'node:test';
+import sharp from 'sharp';
+import { z } from 'zod';
+import { artworkStore, getArtwork } from '../../../libs/scenaria/artwork/index.ts';
+import { GamePlan, SymbolLook } from '../../../libs/scenaria/contracts/index.ts';
+import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
+import { enlargerModel } from '../../../libs/scenaria/provider/index.ts';
+import { runSymbolsCli } from '../tools/symbols-run.ts';
+
+function makeSolidRgba(width: number, height: number, r: number, g: number, b: number, a = 255): Uint8Array {
+  const out = new Uint8Array(width * height * 4);
+  for (let i = 0; i < out.length; i += 4) {
+    out[i] = r;
+    out[i + 1] = g;
+    out[i + 2] = b;
+    out[i + 3] = a;
+  }
+  return out;
+}
+
+const sampleLook = SymbolLook.parse({
+  style: 'bold cartoon style',
+  line: 'thick black outline all around every symbol',
+  form: 'flat cartoon colors with simple shading',
+  material: 'painted wood and enamel',
+  light: 'clear warm afternoon light',
+});
+
+const samplePlan = GamePlan.parse({
+  placeAndMood: 'Open stone terrace, distant hills, clear warm afternoon light',
+  artStyle: 'Bold cartoon illustration',
+  colors: 'Cobalt, gold and terracotta',
+  title: 'Terrace Treasures',
+  host: 'a small stout badger in a cobalt vest, standing, facing the viewer',
+  sidePiece: 'a separate terracotta amphora',
+  frame: 'carved stone surround',
+  grid: { columns: 5, rows: 3 },
+  windows: 'columns',
+  bonusLook: false,
+  symbols: [
+    { id: 'sym-1', name: 'gold crown' },
+    { id: 'sym-2', name: 'red ruby' },
+    { id: 'sym-3', name: 'blue chalice' },
+    { id: 'sym-4', name: 'green emerald' },
+    { id: 'sym-5', name: 'purple ring' },
+    { id: 'sym-6', name: 'orange lantern' },
+  ],
+  conceptSymbols: ['sym-1', 'sym-2', 'sym-3', 'sym-4', 'sym-5', 'sym-6'],
+});
+
+async function startCliComfyDouble(t: TestContext, options: { missingModel?: string; viewPng?: Buffer } = {}) {
+  const promptId = '11111111-1111-4111-8111-111111111111';
+  const PromptBody = z.object({
+    client_id: z.string(),
+    prompt: z.record(z.string(), z.object({
+      class_type: z.string(),
+      inputs: z.record(z.string(), z.unknown()).optional(),
+    })),
+  });
+  let lastSubmission: z.infer<typeof PromptBody> | undefined;
+  let submissions = 0;
+
+  const handle = async (req: http.IncomingMessage, res: http.ServerResponse) => {
+    const url = req.url ?? '/';
+    if (req.method === 'GET' && (url === '/object_info' || url.startsWith('/object_info/'))) {
+      const models = ['flux1-dev-fp8.safetensors', 'flux1-dev-kontext_fp8_scaled.safetensors', enlargerModel]
+        .filter(m => m !== options.missingModel);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        CheckpointLoaderSimple: { input: { required: { ckpt_name: [models] } } },
+        UNETLoader: { input: { required: { unet_name: [models], weight_dtype: [['default']] } } },
+        UpscaleModelLoader: { input: { required: { model_name: [models] } } },
+        CLIPTextEncode: { input: { required: {} } },
+        FluxGuidance: { input: { required: {} } },
+        EmptySD3LatentImage: { input: { required: {} } },
+        KSampler: { input: { required: { sampler_name: [['euler']], scheduler: [['simple']] } } },
+        VAEDecode: { input: { required: {} } },
+        SaveImage: { input: { required: {} } },
+        LoadImage: { input: { required: {} } },
+        VAEEncode: { input: { required: {} } },
+        ReferenceLatent: { input: { required: {} } },
+        Canny: { input: { required: {} } },
+        ControlNetLoader: { input: { required: { control_net_name: [['flux1-dev-controlnet-union-pro-2.0.safetensors']] } } },
+        ControlNetApplyAdvanced: { input: { required: {} } },
+        ImageUpscaleWithModel: { input: { required: {} } },
+        ImageBatch: { input: { required: {} } },
+        BiRefNetRMBG: { input: { required: { model: [['BiRefNet-general']] } } },
+        InvertMask: { input: { required: {} } },
+        JoinImageWithAlpha: { input: { required: {} } },
+      }));
+      return;
+    }
+    if (req.method === 'GET' && url.startsWith('/models/')) {
+      const folder = url.split('/').at(-1)!;
+      const files: Record<string, string[]> = {
+        checkpoints: ['flux1-dev-fp8.safetensors'],
+        diffusion_models: ['flux1-dev-kontext_fp8_scaled.safetensors'],
+        controlnet: ['flux1-dev-controlnet-union-pro-2.0.safetensors'],
+        upscale_models: [enlargerModel],
+        rmbg: [
+          'BiRefNet/BiRefNet-general.safetensors',
+          'BiRefNet/birefnet.py',
+          'BiRefNet/BiRefNet_config.py',
+          'BiRefNet/config.json',
+        ],
+      };
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify((files[folder] ?? []).filter(f => f !== options.missingModel)));
+      return;
+    }
+    if (req.method === 'POST' && url === '/upload/image') {
+      const chunks: Uint8Array[] = [];
+      for await (const chunk of req) {
+        if (chunk instanceof Uint8Array) chunks.push(chunk);
+      }
+      const match = /filename="([^"]+)"/.exec(Buffer.concat(chunks).toString('latin1'));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ name: match?.[1] ?? 'scenaria_upload.png', subfolder: '', type: 'input' }));
+      return;
+    }
+    if (req.method === 'POST' && url === '/prompt') {
+      submissions++;
+      const chunks: Uint8Array[] = [];
+      for await (const chunk of req) {
+        if (chunk instanceof Uint8Array) chunks.push(chunk);
+      }
+      lastSubmission = PromptBody.parse(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ prompt_id: promptId }));
+      return;
+    }
+    if (req.method === 'GET' && url === `/history/${promptId}`) {
+      const submission = lastSubmission;
+      const saveNodes = submission
+        ? Object.keys(submission.prompt).filter(k => submission.prompt[k]?.class_type === 'SaveImage')
+        : ['8'];
+      const outputs = Object.fromEntries(saveNodes.map(n => {
+        const rawPrefix = submission?.prompt[n]?.inputs?.filename_prefix;
+        const prefix = typeof rawPrefix === 'string' ? rawPrefix : 'scenaria_';
+        const hasBatch = submission && Object.values(submission.prompt).some(node => node.class_type === 'ImageBatch');
+        const images = hasBatch
+          ? [
+            { filename: `${prefix}_00001_.png`, subfolder: '', type: 'output' },
+            { filename: `${prefix}_00002_.png`, subfolder: '', type: 'output' },
+          ]
+          : [{ filename: `${prefix}_00001_.png`, subfolder: '', type: 'output' }];
+        return [n, { images }];
+      }));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        [promptId]: {
+          prompt: [1, promptId, submission?.prompt ?? {}, { client_id: submission?.client_id ?? '' }, saveNodes],
+          outputs,
+          status: { completed: true, status_str: 'success' },
+        },
+      }));
+      return;
+    }
+    if (req.method === 'GET' && url.startsWith('/view?')) {
+      const hasUpscale = lastSubmission && Object.values(lastSubmission.prompt).some(node => node.class_type === 'UpscaleModelLoader');
+      const buf = hasUpscale
+        ? await (async () => {
+          const cols = 5, rows = 3, cellW = 100, cellH = 100;
+          const board = makeSolidRgba(cols * cellW, rows * cellH, 0, 0, 0, 0);
+          for (let p = 0; p < 15; p++) {
+            const cx = (p % cols) * cellW;
+            const cy = Math.floor(p / cols) * cellH;
+            for (let dy = 20; dy < 80; dy++) {
+              for (let dx = 20; dx < 80; dx++) {
+                const i = ((cy + dy) * (cols * cellW) + (cx + dx)) * 4;
+                board[i] = 200;
+                board[i + 1] = 150;
+                board[i + 2] = 60;
+                board[i + 3] = 255;
+              }
+            }
+          }
+          return sharp(board, { raw: { width: cols * cellW, height: rows * cellH, channels: 4 } }).png().toBuffer();
+        })()
+        : options.viewPng ?? await sharp(makeSolidRgba(1152, 672, 120, 140, 160, 255), {
+          raw: { width: 1152, height: 672, channels: 4 },
+        }).png().toBuffer();
+      res.writeHead(200, { 'content-type': 'image/png' });
+      res.end(buf);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  };
+
+  const server = http.createServer((req, res) => { void handle(req, res); });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const addr = server.address();
+  assert.ok(addr && typeof addr === 'object');
+  return { endpoint: `http://127.0.0.1:${addr.port}`, getSubmissions: () => submissions };
+}
+
+void test('CLI fails explicitly on offline host or missing dependency and never prints success', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'scenaria-cli-fail-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const inputPath = join(dir, 'input.json');
+  writeFileSync(inputPath, JSON.stringify({ plan: samplePlan, look: sampleLook }));
+
+  // Offline host must reject / fail explicitly (also verify real subprocess exit code != 0)
+  const proc = spawnSync(process.execPath, [
+    '--import', 'tsx',
+    'tools/symbols-run.ts',
+    '--mode', 'concept',
+    '--input', inputPath,
+    '--out', join(dir, 'out-offline-proc'),
+    '--comfy', 'http://127.0.0.1:1',
+  ], { encoding: 'utf8', timeout: 10_000 });
+  assert.notEqual(proc.status, 0);
+
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'concept',
+    '--input', inputPath,
+    '--out', join(dir, 'out-offline'),
+    '--comfy', 'http://127.0.0.1:1',
+  ]));
+
+  // Missing enlarger model must fail explicitly
+  const { endpoint, getSubmissions } = await startCliComfyDouble(t, { missingModel: enlargerModel });
+  const conceptPng = join(dir, 'concept.png');
+  await sharp(makeSolidRgba(1152, 672, 100, 120, 140, 255), {
+    raw: { width: 1152, height: 672, channels: 4 },
+  }).png().toFile(conceptPng);
+
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'lift',
+    '--input', inputPath,
+    '--concept', conceptPng,
+    '--out', join(dir, 'out-missing'),
+    '--comfy', endpoint,
+  ]));
+  assert.equal(getSubmissions(), 0);
+});
+
+void test('CLI exports concept PNGs, rejects invalid finish on sheet, and persists DB across runs', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'scenaria-cli-ok-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const inputPath = join(dir, 'input.json');
+  writeFileSync(inputPath, JSON.stringify({ plan: samplePlan, look: sampleLook }));
+
+  const { endpoint } = await startCliComfyDouble(t);
+  const outDir = join(dir, 'out-concept');
+  await runSymbolsCli([
+    '--mode', 'concept',
+    '--input', inputPath,
+    '--out', outDir,
+    '--comfy', endpoint,
+  ]);
+  assert.equal(existsSync(join(outDir, 'try-1', 'concept.png')), true);
+  assert.equal(existsSync(join(outDir, 'try-2', 'concept.png')), true);
+  assert.equal(existsSync(join(outDir, 'try-3', 'concept.png')), true);
+  assert.equal(existsSync(join(outDir, 'scenaria.sqlite')), true);
+
+  // Reject --finish none on --mode sheet
+  const conceptPng = join(outDir, 'try-1', 'concept.png');
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'sheet',
+    '--input', inputPath,
+    '--concept', conceptPng,
+    '--finish', 'none',
+    '--out', join(dir, 'out-sheet-none'),
+    '--comfy', endpoint,
+  ]));
+
+  const summary = z.object({ jobId: z.string() }).parse(JSON.parse(readFileSync(join(outDir, 'concept-summary.json'), 'utf8')));
+  assert.ok(summary.jobId);
+});
+
+void test('CLI sheet -> pick (missing) -> more -> pick (preserving picks) -> lift exports full artifacts', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'scenaria-cli-e2e-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const inputPath = join(dir, 'input.json');
+  writeFileSync(inputPath, JSON.stringify({ plan: samplePlan, look: sampleLook }));
+
+  // Build a 1152x672 sheet image with 6 distinct separated pieces
+  const sheetRgba = makeSolidRgba(1152, 672, 0, 0, 0, 0);
+  const paintBlock = (x: number, y: number, w: number, h: number, r: number, g: number, b: number) => {
+    for (let dy = 0; dy < h; dy++) {
+      for (let dx = 0; dx < w; dx++) {
+        const i = ((y + dy) * 1152 + (x + dx)) * 4;
+        sheetRgba[i] = r;
+        sheetRgba[i + 1] = g;
+        sheetRgba[i + 2] = b;
+        sheetRgba[i + 3] = 255;
+      }
+    }
+  };
+  paintBlock(100, 100, 100, 100, 220, 40, 40);
+  paintBlock(450, 100, 100, 100, 40, 220, 40);
+  paintBlock(800, 100, 100, 100, 40, 40, 220);
+  paintBlock(100, 400, 100, 100, 220, 220, 40);
+  paintBlock(450, 400, 100, 100, 220, 40, 220);
+  paintBlock(800, 400, 100, 100, 40, 220, 220);
+  const sheetPng = await sharp(sheetRgba, { raw: { width: 1152, height: 672, channels: 4 } }).png().toBuffer();
+
+  const { endpoint } = await startCliComfyDouble(t, { viewPng: sheetPng });
+  const conceptPng = join(dir, 'concept.png');
+  await sharp(makeSolidRgba(1152, 672, 120, 140, 160, 255), {
+    raw: { width: 1152, height: 672, channels: 4 },
+  }).png().toFile(conceptPng);
+  const dbPath = join(dir, 'scenaria.sqlite');
+  const artDir = join(dir, 'art');
+  const sheetOut = join(dir, 'sheet-out');
+
+  await runSymbolsCli([
+    '--mode', 'sheet',
+    '--input', inputPath,
+    '--concept', conceptPng,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', endpoint,
+  ]);
+
+  assert.equal(existsSync(join(sheetOut, 'try-1', 'sheet-unsegmented.png')), true);
+  assert.equal(existsSync(join(sheetOut, 'try-1', 'sheet-cut.png')), true);
+  assert.equal(existsSync(join(sheetOut, 'try-1', 'finish.json')), true);
+
+  const TriesSummarySchema = z.object({
+    jobId: z.string(),
+    result: z.object({ tries: z.array(z.object({ index: z.number(), status: z.string(), variantId: z.string() })) }),
+  });
+  const sheetSummary = TriesSummarySchema.parse(JSON.parse(readFileSync(join(sheetOut, 'sheet-summary.json'), 'utf8')));
+  const firstVariantId = sheetSummary.result.tries[0]!.variantId;
+
+  // Negative pick cases: nonexistent pieceIndex 999, unknown symbolId, mismatched plan, wrong job/variant
+  const badAssign999 = join(dir, 'assign-bad-999.json');
+  writeFileSync(badAssign999, JSON.stringify({
+    tryJobId: sheetSummary.jobId,
+    tryVariantId: firstVariantId,
+    assignments: [{ pieceIndex: 999, symbolId: 'sym-6' }],
+  }));
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'pick', '--input', inputPath, '--job', sheetSummary.jobId,
+    '--assignments', badAssign999, '--out', sheetOut, '--db', dbPath, '--artwork', artDir, '--comfy', endpoint,
+  ]));
+
+  const badAssignSym = join(dir, 'assign-bad-sym.json');
+  writeFileSync(badAssignSym, JSON.stringify({
+    tryJobId: sheetSummary.jobId,
+    tryVariantId: firstVariantId,
+    assignments: [{ pieceIndex: 0, symbolId: 'sym-unknown' }],
+  }));
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'pick', '--input', inputPath, '--job', sheetSummary.jobId,
+    '--assignments', badAssignSym, '--out', sheetOut, '--db', dbPath, '--artwork', artDir, '--comfy', endpoint,
+  ]));
+
+  const badInputPath = join(dir, 'bad-input.json');
+  writeFileSync(badInputPath, JSON.stringify({
+    plan: { ...samplePlan, title: 'Different Title' },
+    look: sampleLook,
+  }));
+  const assignValid1 = join(dir, 'assign1.json');
+  writeFileSync(assignValid1, JSON.stringify({
+    tryJobId: sheetSummary.jobId,
+    tryVariantId: firstVariantId,
+    assignments: [
+      { pieceIndex: 0, symbolId: 'sym-1' },
+      { pieceIndex: 1, symbolId: 'sym-2' },
+      { pieceIndex: 2, symbolId: 'sym-3' },
+      { pieceIndex: 3, symbolId: 'sym-4' },
+      { pieceIndex: 4, symbolId: 'sym-5' },
+    ],
+  }));
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'pick', '--input', badInputPath, '--job', sheetSummary.jobId,
+    '--assignments', assignValid1, '--out', sheetOut, '--db', dbPath, '--artwork', artDir, '--comfy', endpoint,
+  ]));
+
+  const badVariantAssign = join(dir, 'assign-bad-var.json');
+  writeFileSync(badVariantAssign, JSON.stringify({
+    tryJobId: sheetSummary.jobId,
+    tryVariantId: '00000000-0000-4000-8000-000000000999',
+    assignments: [{ pieceIndex: 0, symbolId: 'sym-1' }],
+  }));
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'pick', '--input', inputPath, '--job', sheetSummary.jobId,
+    '--assignments', badVariantAssign, '--out', sheetOut, '--db', dbPath, '--artwork', artDir, '--comfy', endpoint,
+  ]));
+
+  // Pick 5 symbols (sym-6 missing)
+  await runSymbolsCli([
+    '--mode', 'pick',
+    '--input', inputPath,
+    '--job', sheetSummary.jobId,
+    '--assignments', assignValid1,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', endpoint,
+  ]);
+  // Reusing piece 0 from the same variant for sym-6 must be refused
+  const dupPieceAssign = join(dir, 'assign-dup-piece.json');
+  writeFileSync(dupPieceAssign, JSON.stringify({
+    tryJobId: sheetSummary.jobId,
+    tryVariantId: firstVariantId,
+    assignments: [{ pieceIndex: 0, symbolId: 'sym-6' }],
+  }));
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'pick', '--input', inputPath, '--job', sheetSummary.jobId,
+    '--assignments', dupPieceAssign, '--out', sheetOut, '--db', dbPath, '--artwork', artDir, '--comfy', endpoint,
+  ]));
+  const StatusSchema = z.object({ complete: z.boolean(), missing: z.array(z.string()) });
+  const PicksSchema = z.record(z.string(), z.object({ finishedId: z.string(), shadowId: z.string() }));
+  const status1 = StatusSchema.parse(JSON.parse(readFileSync(join(sheetOut, 'pick-status.json'), 'utf8')));
+  assert.equal(status1.complete, false);
+  assert.deepEqual(status1.missing, ['sym-6']);
+  const picksBefore = PicksSchema.parse(JSON.parse(readFileSync(join(sheetOut, 'picks.json'), 'utf8')));
+
+  // Request 3 more tries via --mode more
+  await runSymbolsCli([
+    '--mode', 'more',
+    '--job', sheetSummary.jobId,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', endpoint,
+  ]);
+  assert.equal(existsSync(join(sheetOut, 'more-summary.json')), true);
+  const moreSummary = TriesSummarySchema.parse(JSON.parse(readFileSync(join(sheetOut, 'more-summary.json'), 'utf8')));
+  const moreVariantId = moreSummary.result.tries[0]!.variantId;
+
+  // Pick the 6th symbol from the new tries and confirm first 5 stay identical
+  const assign2 = join(dir, 'assign2.json');
+  writeFileSync(assign2, JSON.stringify({
+    tryJobId: moreSummary.jobId,
+    tryVariantId: moreVariantId,
+    assignments: [
+      { pieceIndex: 0, symbolId: 'sym-1' }, // already picked -> must NOT overwrite
+      { pieceIndex: 5, symbolId: 'sym-6' },
+    ],
+  }));
+  await runSymbolsCli([
+    '--mode', 'pick',
+    '--input', inputPath,
+    '--job', sheetSummary.jobId,
+    '--assignments', assign2,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', endpoint,
+  ]);
+  const status2 = StatusSchema.parse(JSON.parse(readFileSync(join(sheetOut, 'pick-status.json'), 'utf8')));
+  assert.equal(status2.complete, true);
+  assert.deepEqual(status2.missing, []);
+  const picksAfter = PicksSchema.parse(JSON.parse(readFileSync(join(sheetOut, 'picks.json'), 'utf8')));
+  for (const id of ['sym-1', 'sym-2', 'sym-3', 'sym-4', 'sym-5']) {
+    assert.deepEqual(picksAfter[id], picksBefore[id]);
+  }
+  assert.ok(picksAfter['sym-6']);
+
+  // Lift board with 125x75 region -> 500x300 enlarged output, verify all artifacts + shadows + lineage
+  const liftOut = join(dir, 'lift-out');
+  await runSymbolsCli([
+    '--mode', 'lift',
+    '--input', inputPath,
+    '--concept', conceptPng,
+    '--board-region', '100,100,125,75',
+    '--out', liftOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', endpoint,
+  ]);
+  assert.equal(existsSync(join(liftOut, 'board-enlarged.png')), true);
+  assert.equal(existsSync(join(liftOut, 'board-cut.png')), true);
+  assert.equal(existsSync(join(liftOut, 'lift-finish.json')), true);
+  assert.equal(existsSync(join(liftOut, 'place-0-raw.png')), true);
+  assert.equal(existsSync(join(liftOut, 'place-0-finished.png')), true);
+  assert.equal(existsSync(join(liftOut, 'place-0-shadow.png')), true);
+
+  const liftSummary = z.object({
+    result: z.object({ tries: z.array(z.object({ variantId: z.string() })) }),
+  }).parse(JSON.parse(readFileSync(join(liftOut, 'lift-summary.json'), 'utf8')));
+  const liftVariantId = liftSummary.result.tries[0]!.variantId;
+  const checkDb = openDatabase(dbPath);
+  try {
+    const projRow = checkDb.read(tx => tx.get('SELECT id FROM projects LIMIT 1'));
+    const liftArt = checkDb.read(tx => getArtwork(tx, String(projRow!.id), liftVariantId));
+    assert.equal(liftArt.references.length, 1);
+    assert.ok(liftArt.derivatives.length >= 1 + 15 * 3); // unmaskedId + 15 * (raw, finished, shadow)
+    const storeCheck = artworkStore(checkDb, artDir);
+    const shadowFile = await storeCheck.read(String(projRow!.id), liftArt.derivatives[3]!);
+    assert.ok(shadowFile.bytes.length > 0);
+  } finally {
+    checkDb.close();
+  }
+});

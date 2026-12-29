@@ -64,8 +64,34 @@ export const StepJob = z.strictObject({
 }).refine(({ operation }) => validOperation(operation), 'Operation lies outside the source')
   .refine(({ operation, areas }) => !areas || !('dimensions' in operation)
     || areas.every(area => contains(operation.dimensions, area.region)),
-  'Area lies outside the source');
+  'Area lies outside the source')
+  .refine(({ workflow, operation, count }) => {
+    if (operation.kind === 'symbolSheet') {
+      return workflow.id === 'flux-symbol-sheet' && workflow.version === 'v1'
+        && count === 3
+        && operation.outputDimensions.width === 1152
+        && operation.outputDimensions.height === 672;
+    }
+    if (operation.kind === 'enlargeBoard') {
+      return workflow.id === 'ultrasharp-board' && workflow.version === 'v1'
+        && count === 1;
+    }
+    if (operation.kind === 'concept') {
+      const { width, height } = operation.dimensions;
+      return width <= 2048 && height <= 2048 && width * height <= 1_572_864
+        && width % 16 === 0 && height % 16 === 0;
+    }
+    return true;
+  }, 'Invalid workflow, count, or dimensions for step operation');
 export type StepJob = z.infer<typeof StepJob>;
+
+export const PlaceDiagnostic = z.strictObject({
+  index: z.int().nonnegative(),
+  row: z.int().nonnegative(),
+  column: z.int().nonnegative(),
+  status: z.enum(['usable', 'empty', 'multipart', 'tile']),
+});
+export type PlaceDiagnostic = z.infer<typeof PlaceDiagnostic>;
 
 export const TryMeasures = z.strictObject({
   outsideChange: z.number().min(0).optional(),
@@ -80,6 +106,7 @@ export const TryMeasures = z.strictObject({
   usablePlaces: z.int().nonnegative().optional(),
   settingsVersion: z.string().min(1).optional(),
   limitsReached: z.array(z.string().min(1)).optional(),
+  places: z.array(PlaceDiagnostic).optional(),
 });
 export type TryMeasures = z.infer<typeof TryMeasures>;
 
@@ -98,6 +125,7 @@ export const TryEntry = z.discriminatedUnion('status', [
     seed: z.int().nonnegative(),
     reason: z.string().trim().min(1),
     remadeReason: z.string().trim().min(1).optional(),
+    places: z.array(PlaceDiagnostic).optional(),
   }),
 ]);
 export type TryEntry = z.infer<typeof TryEntry>;

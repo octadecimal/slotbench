@@ -102,6 +102,26 @@ export const SymbolLook = z.strictObject({
 });
 export type SymbolLook = z.infer<typeof SymbolLook>;
 
+export function formatSymbolSheetPrompt(input: {
+  symbolNames: readonly string[];
+  look: SymbolLook;
+  boardState: 'with_symbols' | 'empty_reels';
+  hasFigure?: boolean;
+}): string {
+  if (input.symbolNames.length !== 6) {
+    throw new RangeError('Expected exactly 6 symbol names for a symbol sheet');
+  }
+  const look = SymbolLook.parse(input.look);
+  const hasFigure = input.hasFigure ?? true;
+  const follow = input.boardState === 'with_symbols'
+    ? (hasFigure ? 'the symbols and the character' : 'the symbols and the frame')
+    : (hasFigure ? 'the character' : 'the frame');
+
+  return `A sheet of six large game symbols in two rows of three on a plain flat dark ground, evenly spaced and not touching: ${input.symbolNames.join(', ')}. `
+    + `Draw them in exactly the same ${look.style} as ${follow} in this picture: ${look.form}, ${look.material}, ${look.light}, and ${look.line}. `
+    + 'Each symbol is large and complete. No frame, no board, no scenery, no text.';
+}
+
 const ConceptLayerOperation = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('removeForeground'), ...source, prompt }),
   z.strictObject({ kind: z.literal('removeFrame'), ...source, prompt }),
@@ -170,7 +190,10 @@ export function validOperation(operation: z.infer<typeof Operation>): boolean {
     case 'refine': return operation.marks.every(stroke => stroke.points.every(({ x, y }) =>
       x >= 0 && x < dimensions.width && y >= 0 && y < dimensions.height));
     case 'symbolSheet':
-      return (!operation.referenceRegion || contains(dimensions, operation.referenceRegion))
+      return (operation.boardState === 'with_symbols' || operation.referenceRegion === undefined)
+        && (!operation.referenceRegion || contains(dimensions, operation.referenceRegion))
+        && new Set(operation.symbolNames.map(n => n.trim().toLowerCase())).size === 6
+        && operation.prompt === formatSymbolSheetPrompt(operation)
         && operation.outputDimensions.width <= 2048
         && operation.outputDimensions.height <= 2048
         && operation.outputDimensions.width * operation.outputDimensions.height <= 1_572_864
@@ -219,6 +242,7 @@ const bytes = z.instanceof(Uint8Array);
 export const LayerEvidence = z.strictObject({
   operation: OperationInput.shape.operation.refine(operation => operation.kind !== 'concept'),
   original: bytes,
+  unmasked: bytes.optional(),
   // The layered model saves the composite first, followed by three layers back to front.
   additionalPictures: z.tuple([
     z.strictObject({ png: bytes, rgba: bytes }),
@@ -275,6 +299,7 @@ export const OperationResult = z.strictObject({
     if (operation.kind === 'symbolSheet' || operation.kind === 'enlargeBoard') {
       return !variant && !opening && !additionalPictures
         && pngAtSize(layer.original, dimensions)
+        && (!layer.unmasked || pngAtSize(layer.unmasked, dimensions))
         && operation.outputDimensions.width === dimensions.width
         && operation.outputDimensions.height === dimensions.height;
     }

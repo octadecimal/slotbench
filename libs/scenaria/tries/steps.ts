@@ -196,6 +196,9 @@ export function requestMoreTries(
   if (!options?.wholeGame) throw new WholeGameDisabled('wholeGame is disabled');
   const parsed = MoreTriesInput.parse(input);
   const { firstJob, firstPayload } = resolveStep(tx, project, jobId);
+  if (firstPayload.operation.kind === 'enlargeBoard') {
+    throw new InvalidTransition('Deterministic single-try step cannot request more tries');
+  }
 
   const nextPayload: StepJob = {
     kind: 'step',

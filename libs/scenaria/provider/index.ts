@@ -292,7 +292,7 @@ export function createComfyProvider(endpoint: string, {
     const usedSeed = input.seed ?? 0;
     const promptText = operation.kind === 'symbolSheet' ? operation.prompt : 'enlarge board';
     const outputNode = operation.kind === 'enlargeBoard' ? '7' : '8';
-    const { first: { rgba, png } } = await execute(
+    const { first, remaining } = await execute(
       workflowRequirements(stage),
       runPrefix => stage.graph({ seed: usedSeed, dimensions: operation.outputDimensions, prompt: promptText }, runPrefix),
       outputNode,
@@ -300,21 +300,24 @@ export function createComfyProvider(endpoint: string, {
       signal,
       { bytes },
       report,
-      1,
+      2,
       stage.timeoutMs,
       stage.maxFileBytes,
     );
-    if (capture) await capture(input, [png], bytes);
+    const unmasked = first;
+    const cut = remaining[0] ?? first;
+    if (capture) await capture(input, [unmasked.png, cut.png], bytes);
     return OperationResult.parse({
       requestId,
       workflow,
       provider: 'comfyui',
       model: stage.model,
       dimensions: operation.outputDimensions,
-      rgba,
+      rgba: cut.rgba,
       layer: {
         operation,
-        original: png,
+        original: cut.png,
+        unmasked: unmasked.png,
         seed: usedSeed,
         settings: stage.settings,
         processing: workflow.id + '-' + workflow.version,

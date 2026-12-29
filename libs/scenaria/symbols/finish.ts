@@ -33,6 +33,7 @@ export interface MatchedFinishFactors {
 export interface MatchedFinishRecord {
   readonly settingsVersion: string;
   readonly mode: 'matched';
+  readonly limits: FinishLimits;
   readonly scene: SceneMeasurements;
   readonly set: SetMeasurements;
   readonly factors: MatchedFinishFactors;
@@ -252,6 +253,7 @@ export function computeMatchedFinish(
   return {
     settingsVersion,
     mode: 'matched',
+    limits,
     scene,
     set,
     factors: {

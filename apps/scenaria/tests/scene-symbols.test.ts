@@ -154,6 +154,7 @@ async function startComfyDouble(
         VAEEncode: { input: { required: {} } },
         ReferenceLatent: { input: { required: {} } },
         ImageUpscaleWithModel: { input: { required: {} } },
+        ImageBatch: { input: { required: {} } },
         BiRefNetRMBG: { input: { required: { model: [['BiRefNet-general']] } } },
         InvertMask: { input: { required: {} } },
         JoinImageWithAlpha: { input: { required: {} } },
@@ -212,7 +213,14 @@ async function startComfyDouble(
       const outputs = Object.fromEntries(saveNodes.map(n => {
         const rawPrefix = submission?.prompt[n]?.inputs?.filename_prefix;
         const prefix = typeof rawPrefix === 'string' ? rawPrefix : 'scenaria_';
-        return [n, { images: [{ filename: `${prefix}_00001_.png`, subfolder: '', type: 'output' }] }];
+        const hasBatch = submission && Object.values(submission.prompt).some(node => node.class_type === 'ImageBatch');
+        const images = hasBatch
+          ? [
+            { filename: `${prefix}_00001_.png`, subfolder: '', type: 'output' },
+            { filename: `${prefix}_00002_.png`, subfolder: '', type: 'output' },
+          ]
+          : [{ filename: `${prefix}_00001_.png`, subfolder: '', type: 'output' }];
+        return [n, { images }];
       }));
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({
@@ -244,7 +252,10 @@ async function startComfyDouble(
   const server = http.createServer((req, res) => { void handle(req, res); });
 
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => server.close());
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
   const addr = server.address();
   assert.ok(addr && typeof addr === 'object');
   return `http://127.0.0.1:${addr.port}`;
@@ -517,6 +528,13 @@ void test('size limits, licenses, planning rules, and hosted worker refusals', a
     settings: {}, references: [], derivatives: [],
   }, [{ id: conceptId, bytes: conceptBytes }]);
 
+  const validPrompt = buildSymbolSheetPrompt({
+    symbolNames: samplePlan.symbols.map(s => s.name),
+    look: sampleLook,
+    boardState: 'empty_reels',
+    hasFigure: true,
+  });
+
   const job = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
     kind: 'step',
     step: 'symbol-sheet',
@@ -525,8 +543,8 @@ void test('size limits, licenses, planning rules, and hosted worker refusals', a
       kind: 'symbolSheet',
       sourceId: conceptId,
       dimensions: { width: 64, height: 64 },
-      outputDimensions: { width: 64, height: 64 },
-      prompt: 'test',
+      outputDimensions: { width: 1152, height: 672 },
+      prompt: validPrompt,
       look: sampleLook,
       symbolNames: samplePlan.symbols.map(s => s.name),
       boardState: 'empty_reels',
@@ -568,8 +586,14 @@ void test('stand-in host: missing dependency, wrong size, empty picture, dropped
     settings: {}, references: [], derivatives: [],
   }, [{ id: conceptId, bytes: conceptBytes }]);
 
+  const validPrompt = buildSymbolSheetPrompt({
+    symbolNames: samplePlan.symbols.map(s => s.name),
+    look: sampleLook,
+    boardState: 'empty_reels',
+    hasFigure: true,
+  });
   const wrongSizeEndpoint = await startComfyDouble(t, {
-    outputSize: { width: 64, height: 64 },
+    outputSize: { width: 1152, height: 672 },
     badSize: { width: 32, height: 32 },
   });
   const resolveSource = () => Promise.resolve({ source: conceptRgba });
@@ -581,8 +605,8 @@ void test('stand-in host: missing dependency, wrong size, empty picture, dropped
         kind: 'symbolSheet',
         sourceId: conceptId,
         dimensions: { width: 64, height: 64 },
-        outputDimensions: { width: 64, height: 64 },
-        prompt: 'test',
+        outputDimensions: { width: 1152, height: 672 },
+        prompt: validPrompt,
         look: sampleLook,
         symbolNames: samplePlan.symbols.map(s => s.name),
         boardState: 'empty_reels',
@@ -593,7 +617,7 @@ void test('stand-in host: missing dependency, wrong size, empty picture, dropped
   );
 
   const emptyEndpoint = await startComfyDouble(t, {
-    outputSize: { width: 64, height: 64 },
+    outputSize: { width: 1152, height: 672 },
     emptyImage: true,
   });
   await assert.rejects(
@@ -604,8 +628,8 @@ void test('stand-in host: missing dependency, wrong size, empty picture, dropped
         kind: 'symbolSheet',
         sourceId: conceptId,
         dimensions: { width: 64, height: 64 },
-        outputDimensions: { width: 64, height: 64 },
-        prompt: 'test',
+        outputDimensions: { width: 1152, height: 672 },
+        prompt: validPrompt,
         look: sampleLook,
         symbolNames: samplePlan.symbols.map(s => s.name),
         boardState: 'empty_reels',
@@ -616,7 +640,7 @@ void test('stand-in host: missing dependency, wrong size, empty picture, dropped
   );
 
   const dropEndpoint = await startComfyDouble(t, {
-    outputSize: { width: 64, height: 64 },
+    outputSize: { width: 1152, height: 672 },
     dropConnection: true,
   });
   await assert.rejects(
@@ -627,8 +651,8 @@ void test('stand-in host: missing dependency, wrong size, empty picture, dropped
         kind: 'symbolSheet',
         sourceId: conceptId,
         dimensions: { width: 64, height: 64 },
-        outputDimensions: { width: 64, height: 64 },
-        prompt: 'test',
+        outputDimensions: { width: 1152, height: 672 },
+        prompt: validPrompt,
         look: sampleLook,
         symbolNames: samplePlan.symbols.map(s => s.name),
         boardState: 'empty_reels',
@@ -640,7 +664,7 @@ void test('stand-in host: missing dependency, wrong size, empty picture, dropped
 
   // 3. One of three tries fails and the others stay; more tries keep same words and new seeds
   const worker = creativeWorker(db, artRoot, { wholeGame: true });
-  const goodEndpoint = await startComfyDouble(t, { outputSize: { width: 64, height: 64 } });
+  const goodEndpoint = await startComfyDouble(t, { outputSize: { width: 1152, height: 672 } });
   let call = 0;
   const flakyOps = worker.provider(goodEndpoint);
   const customOps = {
@@ -659,13 +683,8 @@ void test('stand-in host: missing dependency, wrong size, empty picture, dropped
       kind: 'symbolSheet',
       sourceId: conceptId,
       dimensions: { width: 64, height: 64 },
-      outputDimensions: { width: 64, height: 64 },
-      prompt: buildSymbolSheetPrompt({
-        symbolNames: samplePlan.symbols.map(s => s.name),
-        look: sampleLook,
-        boardState: 'empty_reels',
-        hasFigure: true,
-      }),
+      outputDimensions: { width: 1152, height: 672 },
+      prompt: validPrompt,
       look: sampleLook,
       symbolNames: samplePlan.symbols.map(s => s.name),
       boardState: 'empty_reels',
@@ -691,4 +710,179 @@ void test('stand-in host: missing dependency, wrong size, empty picture, dropped
   // Request more tries for missing symbol: same words, new seeds
   const more = db.write(tx => requestMoreTries(tx, projectId, stepJob.id, { requestId: randomUUID() }, { wholeGame: true }));
   assert.equal(more.id !== stepJob.id, true);
+});
+
+void test('blocker invariants: workflow/count/dimensions/source/prompt/retry and selection bounds', async t => {
+  const { artRoot, db, projectId } = setupDb(t);
+  const store = artworkStore(db, artRoot);
+  const conceptId = randomUUID();
+  // Publish a 672x1152 portrait picture
+  const wrongDimsBytes = await sharp(makeSolidRgba(672, 1152, 120, 120, 120, 255), {
+    raw: { width: 672, height: 1152, channels: 4 },
+  }).png().toBuffer();
+  await store.publish(projectId, {
+    variant: {
+      id: conceptId, assetId: conceptId, sourceId: conceptId,
+      pivot: { x: 336, y: 576 },
+      crop: { source: { width: 672, height: 1152 }, output: { width: 672, height: 1152 }, region: { x: 0, y: 0, width: 672, height: 1152 } },
+    },
+    prompt: 'concept', provider: 'comfyui', model: 'test', workflow: { id: 'flux-concept', version: 'v5' },
+    settings: {}, references: [], derivatives: [],
+  }, [{ id: conceptId, bytes: wrongDimsBytes }]);
+
+  const validSheetPrompt = buildSymbolSheetPrompt({
+    symbolNames: samplePlan.symbols.map(s => s.name),
+    look: sampleLook,
+    boardState: 'empty_reels',
+    hasFigure: true,
+  });
+
+  // 1. Reject 1-try sheet
+  assert.throws(() => StepJob.parse({
+    kind: 'step',
+    step: 'sheet',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      prompt: validSheetPrompt,
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'empty_reels',
+      hasFigure: true,
+    },
+    count: 1,
+  }));
+
+  // 2. Reject 3-try lift
+  assert.throws(() => StepJob.parse({
+    kind: 'step',
+    step: 'lift',
+    workflow: enlargeBoardWorkflow,
+    operation: {
+      kind: 'enlargeBoard',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      region: { x: 312, y: 166, width: 528, height: 328 },
+      outputDimensions: { width: 2112, height: 1312 },
+      grid: { columns: 5, rows: 3 },
+    },
+    count: 3,
+  }));
+
+  // 3. Reject mismatched workflow for symbolSheet
+  assert.throws(() => StepJob.parse({
+    kind: 'step',
+    step: 'sheet',
+    workflow: enlargeBoardWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      prompt: validSheetPrompt,
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'empty_reels',
+      hasFigure: true,
+    },
+    count: 3,
+  }));
+
+  // 4. Reject empty-reel referenceRegion crop
+  assert.throws(() => StepJob.parse({
+    kind: 'step',
+    step: 'sheet',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      referenceRegion: { x: 0, y: 0, width: 128, height: 128 },
+      outputDimensions: { width: 1152, height: 672 },
+      prompt: validSheetPrompt,
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'empty_reels',
+      hasFigure: true,
+    },
+    count: 3,
+  }));
+
+  // 5. Reject unrelated prompt text that contradicts look
+  assert.throws(() => StepJob.parse({
+    kind: 'step',
+    step: 'sheet',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      prompt: 'unrelated text',
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'empty_reels',
+      hasFigure: true,
+    },
+    count: 3,
+  }));
+
+  // 6. Reject 2560x1440 concept in StepJob
+  assert.throws(() => StepJob.parse({
+    kind: 'step',
+    step: 'concept',
+    workflow: { id: 'flux-concept', version: 'v5' },
+    operation: {
+      kind: 'concept',
+      prompt: 'test',
+      dimensions: { width: 2560, height: 1440 },
+      references: [],
+    },
+    count: 3,
+    plan: samplePlan,
+  }));
+
+  // 7. Reject source with mismatched dimensions (672x1152 vs 1152x672) at submitJob
+  assert.throws(() => db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
+    kind: 'step',
+    step: 'sheet',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      prompt: validSheetPrompt,
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'empty_reels',
+      hasFigure: true,
+    },
+    count: 3,
+  }), null, undefined, { wholeGame: true })));
+
+  // 8. Reject nonexistent pieceIndex 999 in evaluateSymbolSelection
+  const check999 = evaluateSymbolSelection(
+    ['sym-1', 'sym-2', 'sym-3', 'sym-4', 'sym-5', 'sym-6'],
+    [
+      { pieceIndex: 999, symbolId: 'sym-1', usable: true },
+      { pieceIndex: 999, symbolId: 'sym-2', usable: true },
+      { pieceIndex: 999, symbolId: 'sym-3', usable: true },
+      { pieceIndex: 999, symbolId: 'sym-4', usable: true },
+      { pieceIndex: 999, symbolId: 'sym-5', usable: true },
+      { pieceIndex: 999, symbolId: 'sym-6', usable: true },
+    ],
+    new Set([0, 1, 2, 3, 4, 5]),
+  );
+  assert.equal(check999.canTakeSet, false);
+
+  // 9. MatchedFinishRecord includes limits
+  const fin = computeMatchedFinish(
+    { bright: 150, spread: 30, sat: 0.5, light: [1, 1, 1], side: 'left', sideBy: 0 },
+    { bright: 150, spread: 30, sat: 0.5 },
+  );
+  assert.deepEqual(fin.limits, DEFAULT_FINISH_LIMITS);
 });
