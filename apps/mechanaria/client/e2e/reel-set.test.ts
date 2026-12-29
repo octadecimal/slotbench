@@ -31,7 +31,9 @@ test("the reels spin, stop on the sample win, and a snap in the middle shows the
   await card.getByRole("button", { name: "Whole round" }).click();
   await expect(log).toContainText("Reel set the round has ended");
   for (const reel of [0, 1, 2, 3, 4]) {
-    await expect(log).toContainText(`Reel set reelStopped {"reel":${reel}}`);
+    await expect(log).toContainText(
+      `Reel set reelStopped {"reel":${reel},"positions":[[${reel},0],[${reel},1],[${reel},2]]}`,
+    );
   }
   const win = await picture(page);
   expect(await changed(empty)).toBeGreaterThan(clearly);

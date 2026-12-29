@@ -249,6 +249,9 @@ export function createStageMotion(
       view: viewOf(),
       front: (elementId) => built.frontContainer(elementId),
       artwork: (place) => {
+        if (place.kind === "reel") {
+          return built.symbolSlot(place.column, place.row)?.cell;
+        }
         if (place.kind !== "element") return undefined;
         const el = elementsById.get(place.id);
         if (!el) return undefined;
@@ -260,7 +263,38 @@ export function createStageMotion(
         }
         return built.art.get(place.id);
       },
-      rig(rig) {
+      rig(rig, position) {
+        if (rig.target.kind === "symbol") {
+          if (!position) return undefined;
+          const slot = built.symbolSlot(position.column, position.row);
+          if (!slot || slot.shown() !== rig.target.id) return undefined;
+          const look = built.symbolLook(rig.target.id);
+          if (!look) return undefined;
+          if (!rig.parts.every((part) => textures.has(part.pictureId))) {
+            return undefined;
+          }
+          const m = look.symbol.matrix;
+          const layers: readonly RigLayer[] = [
+            {
+              kind: "artwork",
+              transform: {
+                a: m.a,
+                b: m.b,
+                c: m.c,
+                d: m.d,
+                tx: slot.center.x + m.tx,
+                ty: slot.center.y + m.ty,
+              },
+              opacity: 1,
+              tint: look.symbol.tint,
+            },
+          ];
+          return {
+            parent: slot.rigParent,
+            rest: slot.restFor(rig.target.id),
+            layers,
+          };
+        }
         if (rig.target.kind !== "element") return undefined;
         const el = elementsById.get(rig.target.id);
         if (!el) return undefined;
@@ -459,6 +493,7 @@ export function createStageMotion(
       rigs: [],
       clips: entry.motion.clips,
     });
+    entry.built.clearSymbolRest();
     entry.boundRigs.clear();
     entry.suppressed.clear();
     for (const rest of entry.restGroups.splice(0)) {
@@ -492,7 +527,8 @@ export function createStageMotion(
       const entry = players.get(sceneId);
       if (!entry) return;
       const playerId = entry.player.play(options.clip, options.start, {
-        ...(options.subject.kind === "element" && { target: options.subject }),
+        ...((options.subject.kind === "element" ||
+          options.subject.kind === "symbol") && { target: options.subject }),
         ...(options.position && { position: options.position }),
         ...(options.blend !== undefined && { blend: options.blend }),
         ...(options.strength !== undefined && { strength: options.strength }),
@@ -604,6 +640,7 @@ export function createStageMotion(
         }
         entry.motionScene.shownPictures = keptShown;
         entry.player.update(entry.motion);
+        entry.built.clearSymbolRest();
         for (const elementId of replacing) {
           const old = entry.boundRigs.get(elementId);
           if (old) {
@@ -636,6 +673,7 @@ export function createStageMotion(
       }
       entry.motionScene.shownPictures = boundShown;
       entry.player.update(entry.motion);
+      entry.built.clearSymbolRest();
       applyLook();
       entry.player.update(entry.motion);
       entry.motionScene.shownPictures = nextShown;
@@ -669,6 +707,7 @@ export function createStageMotion(
       destroyed = true;
       for (const entry of players.values()) {
         entry.player.destroy();
+        entry.built.clearSymbolRest();
         entry.playIds.clear();
         entry.boundRigs.clear();
         entry.suppressed.clear();

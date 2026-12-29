@@ -80,7 +80,12 @@ function play(
     });
   const isAtRest = () => places().every((place) => place === 0);
   const heard: string[] = [];
+  const movingEvents: boolean[][] = [];
   running.listen((event, data) => {
+    if (event === "movingChanged") {
+      movingEvents.push(data["reels"] as boolean[]);
+      return;
+    }
     const { reel } = data;
     heard.push(typeof reel === "number" ? `${event} ${reel}` : event);
     // What it says of itself is true at every event.
@@ -108,6 +113,7 @@ function play(
     clock,
     running,
     heard,
+    movingEvents,
     playing: audio.playing,
     started: audio.started,
     places,
@@ -546,4 +552,90 @@ it("works without its cells", async () => {
   expect([spin.settled, stop.settled]).toEqual([true, true]);
   expect(heard).toEqual(["spinning", "stopped"]);
   expect(clock.waiting()).toBe(0);
+});
+
+describe("per-reel moving state", () => {
+  it("reports each reel moving from the spin trigger on, before the first frame, while isSpinning stays unchanged", async () => {
+    const { call, running, movingEvents, advance } = play();
+    expect(running.read("movingReels")).toEqual([false, false, false]);
+    expect(running.read("isSpinning")).toBe(false);
+
+    call("spin");
+    // Immediately after trigger, before any frame has run:
+    expect(running.read("movingReels")).toEqual([true, true, true]);
+    expect(running.read("isSpinning")).toBe(false);
+    expect(movingEvents).toEqual([[true, true, true]]);
+
+    await advance(500);
+    expect(running.read("isSpinning")).toBe(true);
+
+    call("stop");
+    // Advance until reel 0 lands while reels 1 and 2 still spin.
+    let sawReel0Stopped = false;
+    await advance(long, () => {
+      const m = running.read("movingReels") as boolean[];
+      if (m[0] === false && m[2] === true) sawReel0Stopped = true;
+    });
+    expect(sawReel0Stopped).toBe(true);
+    expect(running.read("movingReels")).toEqual([false, false, false]);
+    expect(movingEvents).toEqual([
+      [true, true, true],
+      [false, true, true],
+      [false, false, true],
+      [false, false, false],
+    ]);
+  });
+
+  it("announces movingChanged before reelStopped and includes the reel's cell positions", async () => {
+    const { call, running, advance } = play();
+    const order: string[] = [];
+    let positions0: unknown;
+    running.listen((event, data) => {
+      if (event === "movingChanged") {
+        order.push(`moving:${JSON.stringify(data["reels"])}`);
+      } else if (event === "reelStopped") {
+        order.push(`stopped:${Number(data["reel"])}`);
+        if (data["reel"] === 0) positions0 = data["positions"];
+      }
+    });
+    call("spin");
+    await advance(500);
+    call("stop");
+    await advance(long);
+    expect(positions0).toEqual([
+      [0, 0],
+      [0, 1],
+      [0, 2],
+    ]);
+    expect(order).toEqual([
+      "moving:[true,true,true]",
+      "moving:[false,true,true]",
+      "stopped:0",
+      "moving:[false,false,true]",
+      "stopped:1",
+      "moving:[false,false,false]",
+      "stopped:2",
+    ]);
+  });
+
+  it("clears movingReels on stopAtOnce even before the first frame, and silently on snap", async () => {
+    const { call, running, movingEvents, settle } = play();
+    call("spin");
+    expect(running.read("movingReels")).toEqual([true, true, true]);
+    call("stopAtOnce");
+    await settle();
+    expect(running.read("movingReels")).toEqual([false, false, false]);
+    expect(movingEvents).toEqual([
+      [true, true, true],
+      [false, false, false],
+    ]);
+
+    movingEvents.length = 0;
+    call("spin");
+    expect(running.read("movingReels")).toEqual([true, true, true]);
+    running.snap();
+    expect(running.read("movingReels")).toEqual([false, false, false]);
+    // Snap is silent: no second movingChanged event.
+    expect(movingEvents).toEqual([[true, true, true]]);
+  });
 });

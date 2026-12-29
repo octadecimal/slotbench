@@ -1,3 +1,4 @@
+import type { Json } from "mechanaria-engine-core/contract";
 import {
   reelOf,
   reelTravel,
@@ -10,6 +11,9 @@ import {
   type Shape,
   type StageElement,
   type StagePart,
+  type SymbolClipOptions,
+  type SymbolClipResult,
+  type SymbolClipHost,
   type SymbolNode,
   type TextLook,
   type TextNode,
@@ -47,13 +51,62 @@ export type CanvasCorners = readonly [
   CanvasPoint,
 ];
 
+export interface SymbolCellSlot {
+  readonly column: number;
+  readonly row: number;
+  readonly center: { readonly x: number; readonly y: number };
+  readonly cell: Container;
+  readonly rigParent: Container;
+  readonly shown: () => string | undefined;
+  readonly restFor: (key: string) => Container;
+  readonly clearRest: () => void;
+  readonly setLifted: (lifted: boolean) => void;
+  readonly syncReelTransform: () => void;
+}
+
+class CellRestHandle extends Container {
+  readonly #onRenderable: (value: boolean) => void;
+  #renderable = true;
+
+  constructor(onRenderable: (value: boolean) => void) {
+    super();
+    this.#onRenderable = onRenderable;
+  }
+
+  override get renderable(): boolean {
+    return this.#renderable;
+  }
+
+  override set renderable(value: boolean) {
+    this.#renderable = value;
+    this.#onRenderable(value);
+  }
+}
+
+export interface DrawnReelOptions {
+  readonly sceneId: string;
+  readonly column: number;
+  readonly symbolHost: () => SymbolClipHost | undefined;
+  readonly registerCell: (slot: SymbolCellSlot) => () => void;
+  readonly liftCell: (
+    column: number,
+    row: number,
+    cell: Container,
+    lifted: boolean,
+  ) => void;
+}
+
 /** An element or a reel that is drawn by a Pixi container. */
 export class DrawnPart implements StagePart {
   readonly container: Container;
   readonly #changed: () => void;
   readonly #symbols: () => ReadonlyMap<string, SymbolLook>;
   readonly #symbolNodes = new Set<() => void>();
+  readonly #liftedSync = new Set<() => void>();
   readonly #shadowContainer: Container | undefined;
+  readonly #reelOptions: DrawnReelOptions | undefined;
+  readonly #sceneId: string;
+  readonly #symbolHost: () => SymbolClipHost | undefined;
   #rest: Box;
   #atRest: Pose = { x: 0, y: 0, opacity: 1, visible: true };
   #visibility: "trigger" | "module" | undefined;
@@ -67,11 +120,17 @@ export class DrawnPart implements StagePart {
     changed: () => void,
     symbols: () => ReadonlyMap<string, SymbolLook>,
     shadowContainer?: Container,
+    reelOptions?: DrawnReelOptions,
+    sceneId = "",
+    symbolHost: () => SymbolClipHost | undefined = () => undefined,
   ) {
     this.container = container;
     this.#changed = changed;
     this.#symbols = symbols;
     this.#shadowContainer = shadowContainer;
+    this.#reelOptions = reelOptions;
+    this.#sceneId = reelOptions?.sceneId ?? sceneId;
+    this.#symbolHost = reelOptions?.symbolHost ?? symbolHost;
     this.#rest = rest;
     container.addChild(this.#attached);
   }
@@ -135,6 +194,7 @@ export class DrawnPart implements StagePart {
       this.#shadowContainer.alpha = this.#atRest.opacity * opacity;
       this.#shadowContainer.visible = visible;
     }
+    for (const sync of this.#liftedSync) sync();
     this.#changed();
   }
 
@@ -192,13 +252,33 @@ export class DrawnPart implements StagePart {
     };
   }
 
-  attachSymbol(center: { readonly x: number; readonly y: number }): SymbolNode {
+  attachSymbol(
+    center: { readonly x: number; readonly y: number },
+    row?: number,
+  ): SymbolNode {
     const symbolSprite = new Sprite({ visible: false });
     const shadowSprite = new Sprite({ visible: false });
+    const reelOptions = this.#reelOptions;
+    const position =
+      reelOptions && row !== undefined && Number.isInteger(row) && row >= 0
+        ? { column: reelOptions.column, row }
+        : undefined;
+    let homeSlot: Container | undefined;
+    let cellContainer: Container | undefined;
+    let rigParent: Container | undefined;
     let slot: Container | undefined;
     if (this.#shadowContainer) {
       this.#shadowContainer.addChild(shadowSprite);
-      this.#attached.addChild(symbolSprite);
+      if (position) {
+        homeSlot = new Container();
+        cellContainer = new Container();
+        rigParent = new Container();
+        cellContainer.addChild(symbolSprite, rigParent);
+        homeSlot.addChild(cellContainer);
+        this.#attached.addChild(homeSlot);
+      } else {
+        this.#attached.addChild(symbolSprite);
+      }
     } else {
       slot = new Container();
       slot.addChild(shadowSprite, symbolSprite);
@@ -206,6 +286,91 @@ export class DrawnPart implements StagePart {
     }
     let isRemoved = false;
     let shown: string | undefined;
+    let isLifted = false;
+    const hiddenByRigs = new Set<string>();
+    const restHandles = new Map<string, CellRestHandle>();
+    const syncSpriteRenderable = () => {
+      if (!symbolSprite.destroyed) {
+        symbolSprite.renderable = hiddenByRigs.size === 0;
+      }
+    };
+    const syncReelTransform = () => {
+      if (!isLifted || !cellContainer || cellContainer.destroyed) return;
+      cellContainer.position.set(this.container.x, this.container.y);
+      cellContainer.alpha = this.container.alpha;
+      cellContainer.visible = this.container.visible;
+    };
+    const setLifted = (lifted: boolean) => {
+      if (
+        !position ||
+        !reelOptions ||
+        !homeSlot ||
+        !cellContainer ||
+        isRemoved ||
+        lifted === isLifted
+      ) {
+        return;
+      }
+      isLifted = lifted;
+      if (lifted) {
+        reelOptions.liftCell(
+          position.column,
+          position.row,
+          cellContainer,
+          true,
+        );
+        this.#liftedSync.add(syncReelTransform);
+        syncReelTransform();
+      } else {
+        this.#liftedSync.delete(syncReelTransform);
+        reelOptions.liftCell(
+          position.column,
+          position.row,
+          cellContainer,
+          false,
+        );
+        if (!homeSlot.destroyed && !cellContainer.destroyed) {
+          cellContainer.position.set(0, 0);
+          cellContainer.alpha = 1;
+          cellContainer.visible = true;
+          homeSlot.addChild(cellContainer);
+        }
+      }
+      this.#changed();
+    };
+    let unregisterCell: (() => void) | undefined;
+    if (position && reelOptions && cellContainer && rigParent) {
+      unregisterCell = reelOptions.registerCell({
+        column: position.column,
+        row: position.row,
+        center,
+        cell: cellContainer,
+        rigParent,
+        shown: () => shown,
+        restFor: (key) => {
+          let handle = restHandles.get(key);
+          if (!handle || handle.destroyed) {
+            handle = new CellRestHandle((renderable) => {
+              if (renderable) hiddenByRigs.delete(key);
+              else hiddenByRigs.add(key);
+              syncSpriteRenderable();
+            });
+            restHandles.set(key, handle);
+          }
+          return handle;
+        },
+        clearRest: () => {
+          hiddenByRigs.clear();
+          syncSpriteRenderable();
+          for (const handle of restHandles.values()) {
+            if (!handle.destroyed) handle.destroy();
+          }
+          restHandles.clear();
+        },
+        setLifted,
+        syncReelTransform,
+      });
+    }
     const place = (sprite: Sprite, look: SymbolImageLook) => {
       sprite.texture = look.texture;
       sprite.tint = look.tint;
@@ -243,14 +408,91 @@ export class DrawnPart implements StagePart {
         refresh();
         this.#changed();
       },
+      playClip: (clip: string, options?: SymbolClipOptions) => {
+        if (isRemoved) throw removed("symbol");
+        const host = this.#symbolHost();
+        if (!position) {
+          const problem = "Only symbols in the shown grid can play clips.";
+          if (host) {
+            return Promise.resolve(
+              host.endSymbolClip({
+                scene: this.#sceneId,
+                clip,
+                symbol: shown ?? null,
+                position: null,
+                reason: "refused",
+                problem,
+              }),
+            );
+          }
+          return Promise.resolve({
+            clip,
+            subject: {
+              kind: "symbol",
+              scene: this.#sceneId,
+              symbol: shown ?? null,
+            },
+            position: null,
+            play: 0,
+            reason: "refused",
+            problem,
+          });
+        }
+        if (!host) {
+          return Promise.resolve({
+            clip,
+            subject: {
+              kind: "symbol",
+              scene: this.#sceneId,
+              symbol: shown ?? null,
+            },
+            position,
+            play: 0,
+            reason: "missing",
+            problem: "Stage clip runner is not connected.",
+          });
+        }
+        return host.playSymbolClip({
+          scene: this.#sceneId,
+          symbol: shown ?? null,
+          position,
+          clip,
+          ...(options?.blend !== undefined && { blend: options.blend }),
+          ...(options?.strength !== undefined && {
+            strength: options.strength,
+          }),
+          ...(options?.dedupe && { dedupe: true }),
+          ...(options?.onStarted && { onStarted: options.onStarted }),
+          ...(options?.onMarker && { onMarker: options.onMarker }),
+        });
+      },
+      stopClips: (clip?: string) => {
+        if (isRemoved || !position) return;
+        this.#symbolHost()?.stopSymbolClips(this.#sceneId, position, clip);
+      },
       remove: () => {
         if (isRemoved) return;
+        if (position) {
+          this.#symbolHost()?.stopSymbolClips(this.#sceneId, position);
+        }
+        setLifted(false);
         isRemoved = true;
         this.#symbolNodes.delete(refresh);
+        this.#liftedSync.delete(syncReelTransform);
+        unregisterCell?.();
+        for (const handle of restHandles.values()) {
+          if (!handle.destroyed) handle.destroy();
+        }
+        restHandles.clear();
         if (slot) slot.destroy({ children: true });
-        else {
-          symbolSprite.destroy();
-          shadowSprite.destroy();
+        else if (homeSlot && cellContainer) {
+          if (!cellContainer.destroyed)
+            cellContainer.destroy({ children: true });
+          if (!homeSlot.destroyed) homeSlot.destroy({ children: true });
+          if (!shadowSprite.destroyed) shadowSprite.destroy();
+        } else {
+          if (!symbolSprite.destroyed) symbolSprite.destroy();
+          if (!shadowSprite.destroyed) shadowSprite.destroy();
         }
         this.#changed();
       },
@@ -313,10 +555,13 @@ export class DrawnReel extends DrawnPart implements ReelPart {
 export class DrawnElement extends DrawnPart implements StageElement {
   grid: ReelGrid;
   readonly pickable: boolean;
+  readonly #sceneId: string;
   readonly #id: string;
   readonly #reels: readonly DrawnReel[];
+  readonly #symbolHost: () => SymbolClipHost | undefined;
 
   constructor(
+    sceneId: string,
     id: string,
     container: Container,
     rest: Box,
@@ -325,15 +570,49 @@ export class DrawnElement extends DrawnPart implements StageElement {
     reels: readonly DrawnReel[],
     pickable: boolean,
     symbols: () => ReadonlyMap<string, SymbolLook>,
+    symbolHost: () => SymbolClipHost | undefined,
   ) {
-    super(container, rest, changed, symbols);
+    super(
+      container,
+      rest,
+      changed,
+      symbols,
+      undefined,
+      undefined,
+      sceneId,
+      symbolHost,
+    );
+    this.#sceneId = sceneId;
     this.#id = id;
+    this.#symbolHost = symbolHost;
     this.grid = grid;
     this.#reels = reels;
     this.pickable = pickable;
   }
   reel(column: number) {
     return reelOf(this.#id, this.#reels, column);
+  }
+  endSymbolClip(request: {
+    readonly clip: string;
+    readonly symbol: string | null;
+    readonly position: Json;
+    readonly reason: "missing" | "refused";
+    readonly problem: string;
+  }): SymbolClipResult {
+    const host = this.#symbolHost();
+    if (host) return host.endSymbolClip({ scene: this.#sceneId, ...request });
+    return {
+      clip: request.clip,
+      subject: {
+        kind: "symbol",
+        scene: this.#sceneId,
+        symbol: request.symbol,
+      },
+      position: request.position,
+      play: 0,
+      reason: request.reason,
+      problem: request.problem,
+    };
   }
   override layoutChanged() {
     super.layoutChanged();

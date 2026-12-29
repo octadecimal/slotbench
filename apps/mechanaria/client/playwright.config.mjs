@@ -10,6 +10,7 @@ const withServer = [
   "**/round-turn.test.ts",
   "**/game-match.test.ts",
   "**/round-symbols.test.ts",
+  "**/symbol-motion.test.ts",
 ];
 // Each of these starts a page and a server of its own, on free ports.
 const withOwnPage = "**/folder-play.test.ts";

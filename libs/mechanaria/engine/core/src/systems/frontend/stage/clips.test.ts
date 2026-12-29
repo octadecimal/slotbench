@@ -1259,3 +1259,146 @@ describe("stage clip contract on stand-in", () => {
     }
   });
 });
+
+describe("symbol clips on stand-in stage", () => {
+  const openSymbolStage = () => {
+    const clock = createStandInClock();
+    const stage = createStandInStage(clock.system, {
+      table: {
+        elements: {
+          cells: { x: 0, y: 0, width: 500, height: 300 },
+        },
+        reels: {
+          element: "cells",
+          opening: { x: 0, y: 0, width: 500, height: 300 },
+          columns: 5,
+          rows: 3,
+          symbols: ["cherry", "lemon"],
+        },
+        clips: [
+          {
+            name: "land",
+            subject: { kind: "symbol", id: "cherry" },
+            length: 300,
+            repeating: false,
+          },
+          {
+            name: "win",
+            subject: { kind: "symbol", id: "cherry" },
+            length: 900,
+            repeating: false,
+          },
+          {
+            name: "land",
+            subject: { kind: "symbol", id: "lemon" },
+            length: 250,
+            repeating: false,
+          },
+        ],
+      },
+    });
+    const heard: [string, Data][] = [];
+    stage.running.listen((event, data) => heard.push([event, data]));
+    const area = stage.system.element({ scene: "table", element: "cells" });
+    return { clock, stage, area, heard };
+  };
+
+  it("plays five staggered copies of one symbol, lifts in reels' order, and restores cleanly", async () => {
+    const { clock, stage, area, heard } = openSymbolStage();
+    const nodes = [0, 1, 2, 3, 4].map((col) => {
+      const node = area.reel(col).attachSymbol({ x: col * 100 + 50, y: 50 }, 0);
+      node.show("cherry");
+      return node;
+    });
+    // Start in reverse order, 100 ms apart.
+    const plays = [4, 2, 0, 3, 1].map((col, idx) => {
+      if (idx > 0) clock.advance(100);
+      return nodes[col]!.playClip("win");
+    });
+    // Lifted order preserves reels' own order (col 0..4), regardless of start order.
+    expect(stage.lifted("table")).toEqual([
+      { column: 0, row: 0 },
+      { column: 1, row: 0 },
+      { column: 2, row: 0 },
+      { column: 3, row: 0 },
+      { column: 4, row: 0 },
+    ]);
+    expect(stage.running.read("playing")).toHaveLength(5);
+
+    // At t=400 + 512 = 912 ms (frame 57): only col 4 (started at t=0, ends at 900) has finished!
+    clock.advance(512);
+    await settle();
+    expect(stage.running.read("playing")).toHaveLength(4);
+    expect(stage.lifted("table")).toEqual([
+      { column: 0, row: 0 },
+      { column: 1, row: 0 },
+      { column: 2, row: 0 },
+      { column: 3, row: 0 },
+    ]);
+
+    clock.advance(500);
+    const results = await Promise.all(plays);
+    expect(results.every((r) => r.reason === "finished")).toBe(true);
+    expect(stage.running.read("playing")).toEqual([]);
+    expect(stage.lifted("table")).toEqual([]);
+    expect(heard.filter(([e]) => e === "clipEnded")).toHaveLength(5);
+    stage.dispose?.();
+  });
+
+  it("refuses upper-row strip symbols without a grid row and stops via stage.stopClip", async () => {
+    const { clock, stage, area } = openSymbolStage();
+    const upper = area.reel(0).attachSymbol({ x: 50, y: -50 });
+    upper.show("cherry");
+    const upperRes = await upper.playClip("win");
+    expect(upperRes.reason).toBe("refused");
+    expect(stage.lifted("table")).toEqual([]);
+
+    const cell = area.reel(0).attachSymbol({ x: 50, y: 50 }, 0);
+    cell.show("cherry");
+    const done = cell.playClip("win");
+    expect(stage.lifted("table")).toEqual([{ column: 0, row: 0 }]);
+    await stage.running.call("stopClip", { position: [0, 0] });
+    await expect(done).resolves.toMatchObject({
+      clip: "win",
+      position: { column: 0, row: 0 },
+      reason: "stopped",
+    });
+    expect(stage.running.read("playing")).toEqual([]);
+    expect(stage.lifted("table")).toEqual([]);
+
+    // Listener stopping inside clipStarted sees complete state (registered & lifted).
+    let sawLiftedInStart = false;
+    const unlisten = stage.running.listen((event, data) => {
+      if (event === "clipStarted") {
+        sawLiftedInStart = stage.lifted("table").length === 1;
+        void stage.running.call("stopClip", { play: data["play"] as number });
+      }
+    });
+    const stoppedFromStart = await cell.playClip("win");
+    unlisten();
+    expect(sawLiftedInStart).toBe(true);
+    expect(stoppedFromStart.reason).toBe("stopped");
+    expect(stage.lifted("table")).toEqual([]);
+    clock.advance(1000);
+    stage.dispose?.();
+  });
+
+  it("handles silent snap cleanly during a symbol clip", async () => {
+    const { clock, stage, area, heard } = openSymbolStage();
+    const cell = area.reel(1).attachSymbol({ x: 150, y: 50 }, 0);
+    cell.show("cherry");
+    let settled = false;
+    void cell.playClip("win").then(() => {
+      settled = true;
+    });
+    heard.length = 0;
+    stage.running.snap();
+    expect(stage.running.read("playing")).toEqual([]);
+    expect(stage.lifted("table")).toEqual([]);
+    clock.advance(2000);
+    await settle();
+    expect(heard).toEqual([]);
+    expect(settled).toBe(false);
+    stage.dispose?.();
+  });
+});

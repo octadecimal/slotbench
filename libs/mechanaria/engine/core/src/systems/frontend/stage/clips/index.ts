@@ -10,9 +10,13 @@ import type { Clock } from "../../../clock/index.ts";
 import {
   matchingElementClips,
   matchingSceneClips,
+  matchingSymbolClips,
   type ClipFact,
   type ClipMarkerFact,
   type ClipSubject,
+  type SymbolClipMarkerPayload,
+  type SymbolClipPayload,
+  type SymbolClipResult,
 } from "../contract.ts";
 
 export interface StageMotionPlay {
@@ -46,6 +50,26 @@ export interface StageClipDeps {
   readonly find: (target: ReferenceTarget) => unknown;
   readonly announce: (event: string, data?: Data) => void;
   readonly report?: ((failure: Error) => void) | undefined;
+  /** Called when a grid cell's lifted state changes (true while any symbol clip plays there). */
+  readonly setSymbolLifted?:
+    | ((
+        scene: string,
+        position: { readonly column: number; readonly row: number },
+        lifted: boolean,
+      ) => void)
+    | undefined;
+}
+
+export interface StageSymbolClipRequest {
+  readonly scene: string;
+  readonly symbol: string | null;
+  readonly position: { readonly column: number; readonly row: number };
+  readonly clip: string;
+  readonly blend?: number;
+  readonly strength?: number;
+  readonly dedupe?: boolean;
+  readonly onStarted?: (payload: SymbolClipPayload) => void;
+  readonly onMarker?: (payload: SymbolClipMarkerPayload) => void;
 }
 
 export interface StageClipConfig {
@@ -61,6 +85,20 @@ export interface StageClipConfig {
 export interface StageClipRunner {
   playClip(data: Data): Data | Promise<Data>;
   playSceneClip(data: Data): Data | Promise<Data>;
+  playSymbolClip(request: StageSymbolClipRequest): Promise<SymbolClipResult>;
+  stopSymbolClips(
+    scene: string,
+    position?: { readonly column: number; readonly row: number },
+    clip?: string,
+  ): void;
+  endSymbolClip(request: {
+    readonly scene: string;
+    readonly clip: string;
+    readonly symbol: string | null;
+    readonly position: Json;
+    readonly reason: "missing" | "refused";
+    readonly problem: string;
+  }): SymbolClipResult;
   stopClip(data: Data): Data;
   playing(): Json;
   idle(): Json;
@@ -74,6 +112,7 @@ interface ActivePlay {
   readonly play: number;
   readonly scene: string;
   readonly clip: ClipFact;
+  readonly position?: { readonly column: number; readonly row: number };
   readonly start: number;
   readonly end: number;
   readonly payload: {
@@ -82,9 +121,11 @@ interface ActivePlay {
     readonly position: Json;
     readonly play: number;
   };
+  readonly announceEnd?: boolean;
+  readonly onMarker?: (payload: SymbolClipMarkerPayload) => void;
   markerCursor: number;
   done: boolean;
-  readonly resolve: (data: Data) => void;
+  readonly resolve: (data: SymbolClipResult) => void;
 }
 
 interface ActiveIdle {
@@ -169,12 +210,42 @@ export function createStageClips(
   config: StageClipConfig,
   deps: StageClipDeps,
 ): StageClipRunner {
-  const { clock, isOnStage, onStage, find, announce, report } = deps;
+  const { clock, isOnStage, onStage, find, announce, report, setSymbolLifted } =
+    deps;
   let nextPlay = 0;
   let motionEpoch = 0;
   let stopMotionTicker: (() => void) | undefined;
   const activePlays = new Map<number, ActivePlay>();
   const idlesByScene = new Map<string, Map<string, ActiveIdle>>();
+  const liftedCells = new Set<string>();
+
+  const cellKey = (
+    scene: string,
+    pos: { readonly column: number; readonly row: number },
+  ) => `${scene}\0${pos.column}\0${pos.row}`;
+
+  const syncLifted = (
+    scene: string,
+    pos: { readonly column: number; readonly row: number },
+  ) => {
+    const hasActive = [...activePlays.values()].some(
+      (active) =>
+        !active.done &&
+        active.scene === scene &&
+        active.clip.subject.kind === "symbol" &&
+        active.position?.column === pos.column &&
+        active.position?.row === pos.row,
+    );
+    const key = cellKey(scene, pos);
+    const wasLifted = liftedCells.has(key);
+    if (hasActive && !wasLifted) {
+      liftedCells.add(key);
+      setSymbolLifted?.(scene, pos, true);
+    } else if (!hasActive && wasLifted) {
+      liftedCells.delete(key);
+      setSymbolLifted?.(scene, pos, false);
+    }
+  };
 
   const syncTicker = () => {
     const needed = activePlays.size > 0 || idlesByScene.size > 0;
@@ -196,14 +267,27 @@ export function createStageClips(
     if (active.done) return;
     active.done = true;
     activePlays.delete(active.play);
+    if (active.clip.subject.kind === "symbol" && active.position) {
+      syncLifted(active.scene, active.position);
+    }
     if (outcome.kind === "finished") {
       config.motion?.end?.(active.scene, active.play);
-      active.resolve({ ...active.payload, reason: "finished" });
+      const result: SymbolClipResult = {
+        ...active.payload,
+        reason: "finished",
+      };
+      active.resolve(result);
+      if (active.announceEnd) announce("clipEnded", { ...result });
     } else if (outcome.kind === "silent") {
       config.motion?.stop(active.scene, active.play);
     } else {
       config.motion?.stop(active.scene, active.play, outcome.time);
-      active.resolve({ ...active.payload, reason: outcome.kind });
+      const result: SymbolClipResult = {
+        ...active.payload,
+        reason: outcome.kind,
+      };
+      active.resolve(result);
+      if (active.announceEnd) announce("clipEnded", { ...result });
     }
   };
 
@@ -326,11 +410,13 @@ export function createStageClips(
         const item = due[i]!;
         if (item.play.done) continue;
         if (item.order === 0) {
-          announce("clipMarker", {
+          const markerPayload: SymbolClipMarkerPayload = {
             ...item.play.payload,
             marker: item.marker.name,
             at: item.marker.at,
-          });
+          };
+          announce("clipMarker", { ...markerPayload });
+          if (epoch === motionEpoch) item.play.onMarker?.(markerPayload);
         } else {
           terminatePlay(item.play, { kind: "finished" });
           if (i + 1 < due.length) {
@@ -367,7 +453,13 @@ export function createStageClips(
     play: number,
     blend: number | undefined,
     strength: number | undefined,
-  ): Promise<Data> => {
+    extra?: {
+      readonly announceEnd?: boolean;
+      readonly onStarted?: (payload: SymbolClipPayload) => void;
+      readonly onMarker?: (payload: SymbolClipMarkerPayload) => void;
+    },
+  ): Promise<SymbolClipResult> => {
+    const epoch = motionEpoch;
     const start = clock.now();
     const end = clip.repeating ? Infinity : start + clip.length;
     const payload = {
@@ -376,24 +468,31 @@ export function createStageClips(
       position: position ?? null,
       play,
     };
-    let resolvePlay!: (data: Data) => void;
-    const promise = new Promise<Data>((resolve) => {
+    let resolvePlay!: (data: SymbolClipResult) => void;
+    const promise = new Promise<SymbolClipResult>((resolve) => {
       resolvePlay = resolve;
     });
     const active: ActivePlay = {
       play,
       scene,
       clip,
+      ...(position && { position }),
       start,
       end,
       payload,
+      ...(extra?.announceEnd && { announceEnd: true }),
+      ...(extra?.onMarker && { onMarker: extra.onMarker }),
       markerCursor: 0,
       done: false,
       resolve: resolvePlay,
     };
-    // Register and start the play before announcing `clipStarted` or any marker at 0,
-    // so listeners can immediately stop it, start another, take the scene off, or snap.
+    // Register, lift (if a symbol), and start the play before announcing `clipStarted`
+    // or any marker at 0, so listeners can immediately stop it, start another, take
+    // the scene off, or snap.
     activePlays.set(play, active);
+    if (clip.subject.kind === "symbol" && position) {
+      syncLifted(scene, position);
+    }
     config.motion?.play(scene, play, {
       clip: clip.name,
       subject: clip.subject,
@@ -404,16 +503,19 @@ export function createStageClips(
     });
     syncTicker();
     announce("clipStarted", payload);
+    if (epoch === motionEpoch) extra?.onStarted?.(payload);
     if (active.done) return promise;
     if (clip.markers?.length) {
       for (const marker of clip.markers) {
         if (marker.at !== 0) continue;
         if (active.done) return promise;
-        announce("clipMarker", {
+        const markerPayload: SymbolClipMarkerPayload = {
           ...payload,
           marker: marker.name,
           at: marker.at,
-        });
+        };
+        announce("clipMarker", { ...markerPayload });
+        if (epoch === motionEpoch) extra?.onMarker?.(markerPayload);
       }
       if (active.done) return promise;
     }
@@ -530,7 +632,7 @@ export function createStageClips(
         play,
         data["blend"] as number | undefined,
         data["strength"] as number | undefined,
-      );
+      ).then((result) => ({ ...result }));
     },
     playSceneClip(data) {
       const play = ++nextPlay;
@@ -635,7 +737,147 @@ export function createStageClips(
         play,
         data["blend"] as number | undefined,
         data["strength"] as number | undefined,
+      ).then((result) => ({ ...result }));
+    },
+    playSymbolClip(request) {
+      const {
+        scene,
+        symbol,
+        position,
+        clip: clipName,
+        blend,
+        strength,
+        dedupe,
+        onStarted,
+        onMarker,
+      } = request;
+      const play = ++nextPlay;
+      const subject: Json = { kind: "symbol", scene, symbol };
+      const finishImmediate = (
+        reason: "missing" | "refused",
+        problem: string,
+      ): Promise<SymbolClipResult> => {
+        const result: SymbolClipResult = {
+          clip: clipName,
+          subject,
+          position,
+          play,
+          reason,
+          problem,
+        };
+        announce("clipEnded", { ...result });
+        return Promise.resolve(result);
+      };
+      const optionProblem = validateBlendAndStrength(blend, strength);
+      if (optionProblem) {
+        return finishImmediate("refused", optionProblem);
+      }
+      if (!isOnStage(scene)) {
+        return finishImmediate(
+          "refused",
+          `The scene "${scene}" is not on stage.`,
+        );
+      }
+      const grid = config.grids?.get(scene);
+      if (
+        !Number.isInteger(position.column) ||
+        !Number.isInteger(position.row) ||
+        position.column < 0 ||
+        position.row < 0 ||
+        (grid && (position.column >= grid.columns || position.row >= grid.rows))
+      ) {
+        return finishImmediate(
+          "refused",
+          `Position (${position.column}, ${position.row}) is outside the scene grid.`,
+        );
+      }
+      if (symbol === null) {
+        return finishImmediate(
+          "missing",
+          `Cell (${position.column}, ${position.row}) has no symbol to animate.`,
+        );
+      }
+      if (dedupe) {
+        const alreadyPlaying = [...activePlays.values()].some(
+          (active) =>
+            !active.done &&
+            active.scene === scene &&
+            active.clip.subject.kind === "symbol" &&
+            active.clip.subject.id === symbol &&
+            active.clip.name === clipName &&
+            active.position?.column === position.column &&
+            active.position?.row === position.row,
+        );
+        if (alreadyPlaying) {
+          return finishImmediate(
+            "refused",
+            `Symbol "${symbol}" at (${position.column}, ${position.row}) is already playing "${clipName}".`,
+          );
+        }
+      }
+      const matches = matchingSymbolClips(
+        config.clips.get(scene),
+        symbol,
+        clipName,
       );
+      if (matches.length === 0) {
+        return finishImmediate(
+          "missing",
+          `Symbol "${symbol}" in scene "${scene}" has no clip "${clipName}".`,
+        );
+      }
+      if (matches.length > 1) {
+        return finishImmediate(
+          "refused",
+          `Multiple clips named "${clipName}" exist on symbol "${symbol}".`,
+        );
+      }
+      return startClip(
+        scene,
+        matches[0]!,
+        subject,
+        position,
+        play,
+        blend,
+        strength,
+        {
+          announceEnd: true,
+          ...(onStarted && { onStarted }),
+          ...(onMarker && { onMarker }),
+        },
+      );
+    },
+    stopSymbolClips(scene, position, clip) {
+      const now = clock.now();
+      const matched = [...activePlays.values()].filter(
+        (active) =>
+          !active.done &&
+          active.scene === scene &&
+          active.clip.subject.kind === "symbol" &&
+          (position === undefined ||
+            (active.position?.column === position.column &&
+              active.position?.row === position.row)) &&
+          (clip === undefined || active.clip.name === clip),
+      );
+      if (matched.length === 0) return;
+      for (const active of matched) {
+        terminatePlay(active, { kind: "stopped" });
+      }
+      config.motion?.step(now);
+      syncTicker();
+    },
+    endSymbolClip({ scene, clip, symbol, position, reason, problem }) {
+      const play = ++nextPlay;
+      const result: SymbolClipResult = {
+        clip,
+        subject: { kind: "symbol", scene, symbol },
+        position,
+        play,
+        reason,
+        problem,
+      };
+      announce("clipEnded", { ...result });
+      return result;
     },
     stopClip(data) {
       const now = clock.now();
@@ -669,7 +911,11 @@ export function createStageClips(
           : undefined;
       const targetScene = data["scene"] as string | undefined;
       const targetClip = data["clip"] as string | undefined;
-      const targetPos = data["position"];
+      const rawPos = data["position"];
+      const parsedPos =
+        rawPos !== undefined ? parsePosition(rawPos) : undefined;
+      const targetPos: Json | undefined =
+        parsedPos?.ok && parsedPos.position ? parsedPos.position : rawPos;
       const matched = [...activePlays.values()].filter((active) => {
         if (targetEl) {
           if (

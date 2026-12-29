@@ -8,18 +8,40 @@ import {
   type RunningSystem,
 } from "../../../contract/index.ts";
 import type { Clock } from "../../clock/index.ts";
-import type { StageClipDeps, StageClipRunner } from "./clips/index.ts";
+import type {
+  StageClipDeps,
+  StageClipRunner,
+  StageSymbolClipRequest,
+} from "./clips/index.ts";
 import {
   stage,
   type Stage,
   type StageElement,
   type StagePart,
+  type SymbolClipResult,
 } from "./contract.ts";
 import type { elementFinder } from "./find.ts";
 
 export interface RestingElement extends StageElement {
   show(visible: boolean, byTrigger?: boolean): void;
   resetVisibility(): void;
+}
+
+export interface SymbolClipHost {
+  playSymbolClip(request: StageSymbolClipRequest): Promise<SymbolClipResult>;
+  stopSymbolClips(
+    scene: string,
+    position?: { readonly column: number; readonly row: number },
+    clip?: string,
+  ): void;
+  endSymbolClip(request: {
+    readonly scene: string;
+    readonly clip: string;
+    readonly symbol: string | null;
+    readonly position: Json;
+    readonly reason: "missing" | "refused";
+    readonly problem: string;
+  }): SymbolClipResult;
 }
 
 /** What differs between the real stage and its stand-in. */
@@ -37,6 +59,14 @@ export interface StageParts {
   showLook?(scene: string, look: string | undefined): void;
   /** Optional clip runner factory, provided only when at least one scene has animations. */
   createClips?(deps: StageClipDeps): StageClipRunner;
+  /** Connects symbol nodes and reel elements to the stage's single clip runner. */
+  bindSymbolClips?(host: SymbolClipHost): void;
+  /** Called when a grid cell's lifted state changes (true while any symbol clip plays there). */
+  setSymbolLifted?(
+    scene: string,
+    position: { readonly column: number; readonly row: number },
+    lifted: boolean,
+  ): void;
   report?(failure: Error): void;
 }
 
@@ -180,7 +210,54 @@ export function runStage(parts: StageParts): StageRun {
       find,
       announce,
       report: parts.report ? (failure) => parts.report?.(failure) : undefined,
+      ...(parts.setSymbolLifted && {
+        setSymbolLifted: (scene, pos, lifted) =>
+          parts.setSymbolLifted?.(scene, pos, lifted),
+      }),
     });
+    const symbolHost: SymbolClipHost = {
+      playSymbolClip(request) {
+        if (clips) return clips.playSymbolClip(request);
+        const result: SymbolClipResult = {
+          clip: request.clip,
+          subject: {
+            kind: "symbol",
+            scene: request.scene,
+            symbol: request.symbol,
+          },
+          position: request.position,
+          play: ++fallbackPlay,
+          reason: "missing",
+          problem:
+            request.symbol === null
+              ? `Cell (${request.position.column}, ${request.position.row}) has no symbol to animate.`
+              : `Symbol "${request.symbol}" in scene "${request.scene}" has no clip "${request.clip}".`,
+        };
+        announce("clipEnded", { ...result });
+        return Promise.resolve(result);
+      },
+      stopSymbolClips(scene, position, clip) {
+        clips?.stopSymbolClips(scene, position, clip);
+      },
+      endSymbolClip(request) {
+        if (clips) return clips.endSymbolClip(request);
+        const result: SymbolClipResult = {
+          clip: request.clip,
+          subject: {
+            kind: "symbol",
+            scene: request.scene,
+            symbol: request.symbol,
+          },
+          position: request.position,
+          play: ++fallbackPlay,
+          reason: request.reason,
+          problem: request.problem,
+        };
+        announce("clipEnded", { ...result });
+        return result;
+      },
+    };
+    parts.bindSymbolClips?.(symbolHost);
     return {
       triggers: {
         bringOn({ scene, position }) {
