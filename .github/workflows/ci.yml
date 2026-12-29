@@ -290,8 +290,9 @@ jobs:
         run: corepack pnpm exec nx run site:e2e
 
   # The Mechanaria engine: the affected libraries and apps, and the layout of all of them.
-  # The browser tests of the client draw every picture with the processor, so they have a
-  # runner of their own. The other part has the checks and the browser tests of the Studio.
+  # The browser tests of the client draw every picture with the processor, so each project in
+  # its Playwright settings has a runner of its own. The other part has the checks and the
+  # browser tests of the Studio.
   mechanaria:
     name: mechanaria (${{ matrix.part }})
     needs: hygiene
@@ -301,7 +302,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [checks, client]
+        part: [checks, client pages, client server, client folder]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -333,10 +334,11 @@ jobs:
           PROJECTS: ${{ fromJSON(needs.hygiene.outputs.route).projects.mechanaria }}
         run: corepack pnpm exec nx run-many --projects="$PROJECTS" --exclude=mechanaria-client --targets=e2e --parallel=1
       - name: Test the client in a browser
-        if: matrix.part == 'client'
+        if: startsWith(matrix.part, 'client ')
         env:
+          PART: ${{ matrix.part }}
           PROJECTS: ${{ fromJSON(needs.hygiene.outputs.route).projects.mechanaria }}
-        run: corepack pnpm exec nx run-many --projects="$PROJECTS" --exclude='*,!mechanaria-client' --targets=e2e --parallel=1
+        run: corepack pnpm exec nx run-many --projects="$PROJECTS" --exclude='*,!mechanaria-client' --targets=e2e --parallel=1 -- --project="${PART#client }"
 
   # Scenaria: its checks, its browser tests, and the release of the build that they tested.
   scenaria:
@@ -662,6 +664,16 @@ jobs:
           contains(format(',{0},', fromJSON(needs.hygiene.outputs.route).projects.animatica), ',animatica,') ||
           fromJSON(needs.hygiene.outputs.route).projects.animatica == 'tag:product:animatica'
         run: corepack pnpm exec nx run animatica:e2e
+      - name: Build Mechanaria reader prerequisites for Animatica integration
+        if: >-
+          contains(format(',{0},', fromJSON(needs.hygiene.outputs.route).projects.animatica), ',animatica,') ||
+          fromJSON(needs.hygiene.outputs.route).projects.animatica == 'tag:product:animatica'
+        run: corepack pnpm exec nx run-many --projects=emotiona-consumer,shared-scene,shared-motion,animatica-document --targets=build
+      - name: Verify Mechanaria reads Animatica saves
+        if: >-
+          contains(format(',{0},', fromJSON(needs.hygiene.outputs.route).projects.animatica), ',animatica,') ||
+          fromJSON(needs.hygiene.outputs.route).projects.animatica == 'tag:product:animatica'
+        run: node --test scripts/ci/animatica-mechanaria.test.mjs
 
   # Every affected project whose product has no job of its own, and shared libraries.
   # scripts/ci/route-table.mjs says how to give a product its own job.

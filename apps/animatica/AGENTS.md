@@ -21,10 +21,13 @@ Animatica's interface follows the mockup that the owner approved. This is requir
 
 Run these from the repository root.
 
-| Command                                                         | Purpose                                  | Port |
-| --------------------------------------------------------------- | ---------------------------------------- | ---- |
-| `corepack pnpm exec nx run animatica:dev --output-style=static` | Open the demo frame                      | 5293 |
-| `corepack pnpm exec nx run animatica:build`                     | Build the browser app                    |      |
-| `corepack pnpm exec nx run animatica:e2e`                       | Build the app and run the Chromium tests | 5296 |
+| Command                                                          | Purpose                                                                      | Port |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------- | ---- |
+| `corepack pnpm exec nx run animatica:dev --output-style=stream`  | Open a fresh copy of the game folder in `.copy` (Git-ignored). Safe to share | 5293 |
+| `corepack pnpm exec nx run animatica:edit --output-style=stream` | Open the game's own folder. Never share this server; stop it when done       | 5294 |
+| `corepack pnpm exec nx run animatica:build`                      | Build the browser app (server code is excluded)                              |      |
+| `corepack pnpm exec nx run animatica:e2e`                        | Build the app and run the Chromium tests                                     | 5296 |
 
-Set `ANIMATICA_E2E_PORT` to use a different browser test port.
+- **Share only `dev`.** Never share `edit`'s port, and stop `edit` when finished.
+- `ANIMATICA_GAME_FOLDER` names another game folder, resolved from the repository root (defaults to `libs/mechanaria/games/pocket-lines`).
+- `ANIMATICA_PORT` moves `dev`, `ANIMATICA_EDIT_PORT` moves `edit`, and `ANIMATICA_E2E_PORT` moves the browser test port. `dev` and `edit` may not share a port, and Vite's own `--port` is refused.
