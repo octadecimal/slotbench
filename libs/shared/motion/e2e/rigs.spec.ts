@@ -214,7 +214,24 @@ test("requires every named picture of a rig before the first frame, packed, sepa
     symbolThrows: true,
     twoRetriesAllThrew: true,
     atomicCleanup: true,
+    symShadowThrows: true,
+    symGlowThrows: true,
+    portraitAltThrows: true,
+    checkUntouched: true,
   });
+});
+
+test("draws overlapping subjects in each subject's first-rig order (A2 behind B for A1, B, A2)", async ({
+  page,
+}) => {
+  const { center } = await page.evaluate(() =>
+    window.motionProbe.partPicturesSubjectOrder(),
+  );
+  // B (blue) must be on top of A2 (green).
+  expect(center[0]).toBeLessThan(40);
+  expect(center[1]).toBeLessThan(100);
+  expect(center[2]).toBeGreaterThan(200);
+  expect(center[3]).toBe(255);
 });
 
 test("keeps a packed empty alternate picture transparent at one-third and quarter scale in WebGL without neighbor bleed", async ({

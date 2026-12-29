@@ -32,21 +32,40 @@ function writeUvs(
   return uvs;
 }
 
-function rigTexture(pictures: ReadonlyMap<string, Texture>, id: string) {
-  const texture = pictures.get(id);
-  if (!texture) throw new RangeError(`Missing rig picture "${id}"`);
-  return texture;
+function partEffects(rig: Rig, part: Rig["parts"][number]) {
+  const { x, y, width, height } = part.region;
+  const output = rig.variant.crop.output;
+  return (
+    part.effects ??
+    (!part.packed &&
+    rig.parts.length === 1 &&
+    x === 0 &&
+    y === 0 &&
+    width === output.width &&
+    height === output.height
+      ? rig.variant.effects
+      : undefined)
+  );
+}
+
+export function rigPictureIds(rig: Rig): Set<string> {
+  const ids = new Set<string>();
+  for (const part of rig.parts) {
+    ids.add(part.pictureId);
+    if (part.pictures)
+      for (const alt of Object.values(part.pictures)) ids.add(alt.pictureId);
+    const effects = partEffects(rig, part);
+    if (effects) ids.add(effects.shadow).add(effects.glow);
+  }
+  return ids;
 }
 
 export function checkRigPictures(
   pictures: ReadonlyMap<string, Texture>,
   rig: Rig,
 ) {
-  for (const { pictureId, pictures: alts } of rig.parts) {
-    rigTexture(pictures, pictureId);
-    if (alts)
-      for (const alt of Object.values(alts))
-        rigTexture(pictures, alt.pictureId);
+  for (const id of rigPictureIds(rig)) {
+    if (!pictures.get(id)) throw new RangeError(`Missing rig picture "${id}"`);
   }
 }
 
@@ -63,24 +82,13 @@ export function createRigDrawing(
 ) {
   checkRigPictures(pictures, rig);
   const parts = rig.parts.map((part) => {
-    const { x, y, width, height } = part.region;
-    const output = rig.variant.crop.output;
-    const effects =
-      part.effects ??
-      (!part.packed &&
-      rig.parts.length === 1 &&
-      x === 0 &&
-      y === 0 &&
-      width === output.width &&
-      height === output.height
-        ? rig.variant.effects
-        : undefined);
+    const effects = partEffects(rig, part);
     const views = layers.map((layer) => {
       const pictureId =
         layer.kind === "artwork" ? part.pictureId : effects?.[layer.kind];
       return pictureId === undefined
         ? undefined
-        : { layer, texture: rigTexture(pictures, pictureId) };
+        : { layer, texture: pictures.get(pictureId)! };
     });
     return { part, views };
   });

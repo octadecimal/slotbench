@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { BuiltScene } from "@slotbench/scene";
-import { Container, Texture } from "pixi.js";
+import { Container, Mesh, Texture } from "pixi.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { maxEnclosedHoleNear, readPng } from "../test-support/pixels.js";
@@ -2573,5 +2573,667 @@ describe("part pictures (animatica-foundation/11c)", () => {
     });
     expect(problems(parsed)).toEqual([]);
     expect(momentAt(parsed, emptyClip, 500)?.parts[0]?.picture).toBeUndefined();
+  });
+
+  it("keeps subject first-rig draw order (A2 then B for rigs A1, B, A2 when A2 is chosen)", () => {
+    const size = { width: 16, height: 16 };
+    const rect = { x: 0, y: 0, ...size };
+    const orderScene = BuiltScene.parse({
+      projectId: "p",
+      sceneId: "s",
+      state: "built",
+      schemaVersion: 1,
+      revisionId: "1",
+      hierarchy: {
+        roots: ["bg", "a", "b", "reels"],
+        elements: [
+          {
+            id: "bg",
+            name: "BG",
+            kind: "background",
+            assetId: "bg-a",
+            variantId: "bg-v",
+          },
+          {
+            id: "a",
+            name: "A",
+            kind: "prop",
+            assetId: "a-a",
+            variantId: "A1",
+            children: ["a-art"],
+          },
+          { id: "a-art", name: "A art", kind: "artwork" },
+          {
+            id: "b",
+            name: "B",
+            kind: "prop",
+            assetId: "b-a",
+            variantId: "B1",
+            children: ["b-art"],
+          },
+          { id: "b-art", name: "B art", kind: "artwork" },
+          { id: "reels", name: "Reels", kind: "reels" },
+        ],
+      },
+      layouts: {
+        landscape: {
+          size,
+          safeArea: rect,
+          placements: {
+            bg: {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            a: {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            "a-art": {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            b: {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            "b-art": {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            reels: {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+          },
+        },
+      },
+      grid: { opening: rect, columns: 1, rows: 1, symbols: ["sym"] },
+      variants: [
+        {
+          id: "bg-v",
+          assetId: "bg-a",
+          sourceId: "bg-s",
+          crop: { source: size, region: rect, output: size },
+          pivot: { x: 0, y: 0 },
+        },
+        {
+          id: "A1",
+          assetId: "a-a",
+          sourceId: "a-s1",
+          crop: { source: size, region: rect, output: size },
+          pivot: { x: 8, y: 8 },
+        },
+        {
+          id: "A2",
+          assetId: "a-a",
+          sourceId: "a-s2",
+          crop: { source: size, region: rect, output: size },
+          pivot: { x: 8, y: 8 },
+        },
+        {
+          id: "B1",
+          assetId: "b-a",
+          sourceId: "b-s1",
+          crop: { source: size, region: rect, output: size },
+          pivot: { x: 8, y: 8 },
+        },
+      ],
+    });
+    const makeRig = (elId: string, varId: string): Rig => ({
+      target: { kind: "element", id: elId },
+      variant: {
+        id: varId,
+        assetId: `${elId}-a`,
+        sourceId: `${varId}-s`,
+        crop: { source: size, region: rect, output: size },
+        pivot: { x: 8, y: 8 },
+      },
+      bones: [{ id: "root", name: "Root", joint: { x: 8, y: 8 } }],
+      parts: [
+        {
+          id: "part",
+          pictureId: varId,
+          region: rect,
+          mesh: {
+            vertices: [
+              [0, 0, [["root", 1]]],
+              [16, 0, [["root", 1]]],
+              [16, 16, [["root", 1]]],
+              [0, 16, [["root", 1]]],
+            ],
+            indices: [0, 1, 2, 0, 2, 3],
+          },
+        },
+      ],
+    });
+    const texA1 = new Texture({ label: "A1" });
+    const texA2 = new Texture({ label: "A2" });
+    const texB1 = new Texture({ label: "B1" });
+    const sharedParent = new Container();
+    const layers = [
+      {
+        kind: "artwork" as const,
+        transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+        opacity: 1,
+        tint: "#ffffff",
+      },
+    ];
+    const doc = readMotion({
+      schemaVersion: 1,
+      // Exact order: A1, B, A2. With A2 chosen, A2 must still be attached before B!
+      rigs: [makeRig("a", "A1"), makeRig("b", "B1"), makeRig("a", "A2")],
+      clips: [],
+    });
+    const player = playMotion(
+      {
+        layout: orderScene,
+        pictures: new Map([
+          ["A1", texA1],
+          ["A2", texA2],
+          ["B1", texB1],
+        ]),
+        shownPictures: new Map([
+          ["element:a", "A2"],
+          ["element:b", "B1"],
+        ]),
+        front: () => undefined,
+        artwork: () => undefined,
+        rig: () => ({ parent: sharedParent, rest: new Container(), layers }),
+      },
+      doc,
+    );
+    const findMesh = (node: Container): Mesh | undefined => {
+      if (node instanceof Mesh) return node;
+      for (const child of node.children) {
+        const found = findMesh(child);
+        if (found) return found;
+      }
+      return undefined;
+    };
+    expect(sharedParent.children).toHaveLength(2);
+    expect(findMesh(sharedParent.children[0]!)?.texture).toBe(texA2);
+    expect(findMesh(sharedParent.children[1]!)?.texture).toBe(texB1);
+    player.destroy();
+  });
+
+  it("checks shadow, glow, and unchosen-variant named pictures across every rig before attaching anything", () => {
+    const size = { width: 32, height: 32 };
+    const rect = { x: 0, y: 0, ...size };
+    const checkScene = BuiltScene.parse({
+      projectId: "p",
+      sceneId: "s",
+      state: "built",
+      schemaVersion: 1,
+      revisionId: "1",
+      hierarchy: {
+        roots: ["bg", "hero", "reels"],
+        elements: [
+          {
+            id: "bg",
+            name: "BG",
+            kind: "background",
+            assetId: "bg-a",
+            variantId: "bg-v",
+          },
+          {
+            id: "hero",
+            name: "Hero",
+            kind: "prop",
+            assetId: "hero-a",
+            variantId: "hero-land",
+            children: ["hero-art"],
+          },
+          { id: "hero-art", name: "Art", kind: "artwork" },
+          { id: "reels", name: "Reels", kind: "reels" },
+        ],
+      },
+      layouts: {
+        landscape: {
+          size,
+          safeArea: rect,
+          placements: {
+            bg: {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            hero: {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            "hero-art": {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            reels: {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+          },
+        },
+      },
+      grid: { opening: rect, columns: 1, rows: 1, symbols: ["sym"] },
+      variants: [
+        {
+          id: "bg-v",
+          assetId: "bg-a",
+          sourceId: "bg-s",
+          crop: { source: size, region: rect, output: size },
+          pivot: { x: 0, y: 0 },
+        },
+        {
+          id: "hero-land",
+          assetId: "hero-a",
+          sourceId: "h-s1",
+          crop: { source: size, region: rect, output: size },
+          pivot: { x: 16, y: 16 },
+        },
+        {
+          id: "hero-port",
+          assetId: "hero-a",
+          sourceId: "h-s2",
+          crop: { source: size, region: rect, output: size },
+          pivot: { x: 16, y: 16 },
+        },
+      ],
+    });
+    const layers = [
+      {
+        kind: "artwork" as const,
+        transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+        opacity: 1,
+        tint: "#ffffff",
+      },
+    ];
+    const baseRig = (
+      rigTarget: Rig["target"],
+      varId: string,
+      opts?: {
+        effects?: { shadow: string; glow: string };
+        partEffects?: { shadow: string; glow: string };
+        pictures?: Record<string, { pictureId: string }>;
+      },
+    ): Rig => ({
+      target: rigTarget,
+      variant: {
+        id: varId,
+        assetId: `${rigTarget.id}-a`,
+        sourceId: `${varId}-s`,
+        crop: { source: size, region: rect, output: size },
+        pivot: { x: 16, y: 16 },
+        ...(opts?.effects && { effects: opts.effects }),
+      },
+      bones: [{ id: "root", name: "Root", joint: { x: 16, y: 16 } }],
+      parts: [
+        {
+          id: "part",
+          pictureId: varId,
+          region: rect,
+          ...(opts?.partEffects && { effects: opts.partEffects }),
+          ...(opts?.pictures && { pictures: opts.pictures }),
+          mesh: {
+            vertices: [
+              [0, 0, [["root", 1]]],
+              [32, 0, [["root", 1]]],
+              [0, 32, [["root", 1]]],
+            ],
+            indices: [0, 1, 2],
+          },
+        },
+      ],
+    });
+
+    const heroParent = new Container();
+    const heroRest = new Container();
+
+    // 1) Symbol missing its shadow texture (on variant.effects for lone full-output part) fails upfront.
+    const symNoShadow = readMotion({
+      schemaVersion: 1,
+      rigs: [
+        baseRig({ kind: "element", id: "hero" }, "hero-land"),
+        baseRig({ kind: "symbol", id: "sym" }, "sym-v", {
+          effects: { shadow: "sym-shadow-missing", glow: "sym-glow" },
+        }),
+      ],
+      clips: [],
+    });
+    expect(() =>
+      playMotion(
+        {
+          layout: checkScene,
+          pictures: new Map([
+            ["hero-land", Texture.WHITE],
+            ["sym-v", Texture.WHITE],
+            ["sym-glow", Texture.WHITE],
+          ]),
+          shownPictures: new Map([["element:hero", "hero-land"]]),
+          front: () => undefined,
+          artwork: () => undefined,
+          rig: () => ({ parent: heroParent, rest: heroRest, layers }),
+        },
+        symNoShadow,
+      ),
+    ).toThrow(/sym-shadow-missing/);
+    expect(heroParent.children).toHaveLength(0);
+    expect(heroRest.renderable).toBe(true);
+
+    // 2) Symbol missing its glow texture (on part.effects) fails upfront.
+    const symNoGlow = readMotion({
+      schemaVersion: 1,
+      rigs: [
+        baseRig({ kind: "element", id: "hero" }, "hero-land"),
+        baseRig({ kind: "symbol", id: "sym" }, "sym-v", {
+          partEffects: { shadow: "sym-shadow", glow: "sym-glow-missing" },
+        }),
+      ],
+      clips: [],
+    });
+    expect(() =>
+      playMotion(
+        {
+          layout: checkScene,
+          pictures: new Map([
+            ["hero-land", Texture.WHITE],
+            ["sym-v", Texture.WHITE],
+            ["sym-shadow", Texture.WHITE],
+          ]),
+          shownPictures: new Map([["element:hero", "hero-land"]]),
+          front: () => undefined,
+          artwork: () => undefined,
+          rig: () => ({ parent: heroParent, rest: heroRest, layers }),
+        },
+        symNoGlow,
+      ),
+    ).toThrow(/sym-glow-missing/);
+    expect(heroParent.children).toHaveLength(0);
+    expect(heroRest.renderable).toBe(true);
+
+    // 3) Named picture needed only by the unchosen Portrait variant still fails upfront so a screen turn cannot fail later.
+    const portraitAltMissing = readMotion({
+      schemaVersion: 1,
+      rigs: [
+        baseRig({ kind: "element", id: "hero" }, "hero-land", {
+          pictures: { closed: { pictureId: "hero-land-closed" } },
+        }),
+        baseRig({ kind: "element", id: "hero" }, "hero-port", {
+          pictures: { closed: { pictureId: "hero-port-closed-missing" } },
+        }),
+      ],
+      clips: [],
+    });
+    expect(() =>
+      playMotion(
+        {
+          layout: checkScene,
+          pictures: new Map([
+            ["hero-land", Texture.WHITE],
+            ["hero-land-closed", Texture.WHITE],
+            ["hero-port", Texture.WHITE],
+          ]),
+          shownPictures: new Map([["element:hero", "hero-land"]]),
+          front: () => undefined,
+          artwork: () => undefined,
+          rig: () => ({ parent: heroParent, rest: heroRest, layers }),
+        },
+        portraitAltMissing,
+      ),
+    ).toThrow(/hero-port-closed-missing/);
+    expect(heroParent.children).toHaveLength(0);
+    expect(heroRest.renderable).toBe(true);
+  });
+
+  it("rebinds on update() when a named picture's texture changes and shows the right face after a look change", () => {
+    const size = { width: 32, height: 32 };
+    const rect = { x: 0, y: 0, ...size };
+    const lookScene = BuiltScene.parse({
+      projectId: "p",
+      sceneId: "s",
+      state: "built",
+      schemaVersion: 1,
+      revisionId: "1",
+      hierarchy: {
+        roots: ["bg", "hero", "reels"],
+        elements: [
+          {
+            id: "bg",
+            name: "BG",
+            kind: "background",
+            assetId: "bg-a",
+            variantId: "bg-v",
+          },
+          {
+            id: "hero",
+            name: "Hero",
+            kind: "prop",
+            assetId: "hero-a",
+            variantId: "hero-base",
+            children: ["hero-art"],
+          },
+          { id: "hero-art", name: "Art", kind: "artwork" },
+          { id: "reels", name: "Reels", kind: "reels" },
+        ],
+      },
+      layouts: {
+        landscape: {
+          size,
+          safeArea: rect,
+          placements: {
+            bg: {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            hero: {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            "hero-art": {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            reels: {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+          },
+        },
+      },
+      grid: { opening: rect, columns: 1, rows: 1, symbols: ["sym"] },
+      variants: [
+        {
+          id: "bg-v",
+          assetId: "bg-a",
+          sourceId: "bg-s",
+          crop: { source: size, region: rect, output: size },
+          pivot: { x: 0, y: 0 },
+        },
+        {
+          id: "hero-base",
+          assetId: "hero-a",
+          sourceId: "h-s1",
+          crop: { source: size, region: rect, output: size },
+          pivot: { x: 16, y: 16 },
+        },
+        {
+          id: "hero-bonus",
+          assetId: "hero-a",
+          sourceId: "h-s2",
+          crop: { source: size, region: rect, output: size },
+          pivot: { x: 16, y: 16 },
+        },
+      ],
+    });
+    const makeRig = (varId: string, closedId: string): Rig => ({
+      target: { kind: "element", id: "hero" },
+      variant: {
+        id: varId,
+        assetId: "hero-a",
+        sourceId: `${varId}-s`,
+        crop: { source: size, region: rect, output: size },
+        pivot: { x: 16, y: 16 },
+      },
+      bones: [{ id: "root", name: "Root", joint: { x: 16, y: 16 } }],
+      parts: [
+        {
+          id: "head",
+          pictureId: varId,
+          region: rect,
+          pictures: { closed: { pictureId: closedId } },
+          mesh: {
+            vertices: [
+              [0, 0, [["root", 1]]],
+              [32, 0, [["root", 1]]],
+              [0, 32, [["root", 1]]],
+            ],
+            indices: [0, 1, 2],
+          },
+        },
+      ],
+    });
+    const blink: Movement = {
+      kind: "movement",
+      id: "blink",
+      name: "blink",
+      target: { kind: "element", id: "hero" },
+      length: 1000,
+      strength: 1,
+      hold: 0,
+      easing: "even",
+      bones: [],
+      pictures: [
+        {
+          partId: "head",
+          keys: [
+            { at: 0.2, picture: "closed" },
+            { at: 0.5, picture: null },
+          ],
+        },
+      ],
+    };
+    const doc = readMotion({
+      schemaVersion: 1,
+      rigs: [
+        makeRig("hero-base", "hero-base-closed"),
+        makeRig("hero-bonus", "hero-bonus-closed"),
+      ],
+      clips: [blink],
+    });
+    const texBaseOpen = new Texture({ label: "hero-base" });
+    const texBaseClosed1 = new Texture({ label: "hero-base-closed-1" });
+    const texBaseClosed2 = new Texture({ label: "hero-base-closed-2" });
+    const texBonusOpen = new Texture({ label: "hero-bonus" });
+    const texBonusClosed = new Texture({ label: "hero-bonus-closed" });
+    const pictures = new Map([
+      ["hero-base", texBaseOpen],
+      ["hero-base-closed", texBaseClosed1],
+      ["hero-bonus", texBonusOpen],
+      ["hero-bonus-closed", texBonusClosed],
+    ]);
+    const parent = new Container();
+    const rest = new Container();
+    const layers = [
+      {
+        kind: "artwork" as const,
+        transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+        opacity: 1,
+        tint: "#ffffff",
+      },
+    ];
+    const motionScene = {
+      layout: lookScene,
+      pictures,
+      shownPictures: new Map([["element:hero", "hero-base"]]),
+      front: () => undefined,
+      artwork: () => undefined,
+      rig: () => ({ parent, rest, layers }),
+    };
+    const findMesh = (node: Container): Mesh | undefined => {
+      if (node instanceof Mesh) return node;
+      for (const child of node.children) {
+        const found = findMesh(child);
+        if (found) return found;
+      }
+      return undefined;
+    };
+
+    const player = playMotion(motionScene, doc);
+    player.play("blink", 0, { target: { kind: "element", id: "hero" } });
+    player.draw(250);
+    const mesh1 = findMesh(parent);
+    expect(mesh1?.texture).toBe(texBaseClosed1);
+
+    // 1) Replace ONLY the named picture's Texture in `pictures` and call update(doc):
+    // must rebind so the changed face does not stay stuck on texBaseClosed1!
+    pictures.set("hero-base-closed", texBaseClosed2);
+    player.update(doc);
+    player.draw(300);
+    const mesh2 = findMesh(parent);
+    expect(mesh2).not.toBe(mesh1);
+    expect(mesh2?.texture).toBe(texBaseClosed2);
+
+    // 2) Switch look via shownPictures to hero-bonus and call update(doc) mid-blink:
+    // must show the bonus look's closed face, then open bonus face after 500 ms.
+    motionScene.shownPictures = new Map([["element:hero", "hero-bonus"]]);
+    player.update(doc);
+    player.draw(350);
+    const meshBonus = findMesh(parent);
+    expect(meshBonus?.texture).toBe(texBonusClosed);
+    player.draw(600);
+    expect(meshBonus?.texture).toBe(texBonusOpen);
+    player.destroy();
   });
 });

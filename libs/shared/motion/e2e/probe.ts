@@ -1346,9 +1346,140 @@ export function partPicturesMissingUpfront() {
     rest1.renderable &&
     parent2.children.length === 0 &&
     rest2.renderable;
+
+  // Symbol missing shadow (variant.effects), symbol missing glow (part.effects),
+  // and unchosen Portrait variant missing a named picture all fail upfront without attaching anything.
+  const makeRigWith = (
+    rigTarget: { kind: "element" | "symbol"; id: string },
+    varId: string,
+    opts?: {
+      effects?: { shadow: string; glow: string };
+      partEffects?: { shadow: string; glow: string };
+      pictures?: Record<string, { pictureId: string }>;
+    },
+  ) => ({
+    target: rigTarget,
+    variant: {
+      id: varId,
+      assetId: `${rigTarget.id}-a`,
+      sourceId: `${varId}-s`,
+      crop: { source: size, region: rect, output: size },
+      pivot: { x: 16, y: 16 },
+      ...(opts?.effects && { effects: opts.effects }),
+    },
+    bones: [{ id: "root", name: "Root", joint: { x: 16, y: 16 } }],
+    parts: [
+      {
+        id: "part",
+        pictureId: varId,
+        region: rect,
+        ...(opts?.partEffects && { effects: opts.partEffects }),
+        ...(opts?.pictures && { pictures: opts.pictures }),
+        mesh: {
+          vertices: [
+            [0, 0, [["root", 1]]] as [number, number, [string, number][]],
+            [32, 0, [["root", 1]]] as [number, number, [string, number][]],
+            [0, 32, [["root", 1]]] as [number, number, [string, number][]],
+          ],
+          indices: [0, 1, 2],
+        },
+      },
+    ],
+  });
+  const checkParent = new Container();
+  const checkRest = new Container();
+  const symShadowThrows = throwsMissing(
+    () =>
+      playMotion(
+        {
+          layout,
+          pictures: new Map([
+            ["hero-land", Texture.WHITE],
+            ["sym-v", Texture.WHITE],
+            ["sym-glow", Texture.WHITE],
+          ]),
+          shownPictures: new Map([["element:hero", "hero-land"]]),
+          front: () => undefined,
+          artwork: () => undefined,
+          rig: () => ({ parent: checkParent, rest: checkRest, layers }),
+        },
+        readMotion({
+          schemaVersion: 1,
+          rigs: [
+            makeRigWith({ kind: "element", id: "hero" }, "hero-land"),
+            makeRigWith({ kind: "symbol", id: "a" }, "sym-v", {
+              effects: { shadow: "sym-shadow-missing", glow: "sym-glow" },
+            }),
+          ],
+          clips: [],
+        }),
+      ),
+    /sym-shadow-missing/,
+  );
+  const symGlowThrows = throwsMissing(
+    () =>
+      playMotion(
+        {
+          layout,
+          pictures: new Map([
+            ["hero-land", Texture.WHITE],
+            ["sym-v", Texture.WHITE],
+            ["sym-shadow", Texture.WHITE],
+          ]),
+          shownPictures: new Map([["element:hero", "hero-land"]]),
+          front: () => undefined,
+          artwork: () => undefined,
+          rig: () => ({ parent: checkParent, rest: checkRest, layers }),
+        },
+        readMotion({
+          schemaVersion: 1,
+          rigs: [
+            makeRigWith({ kind: "element", id: "hero" }, "hero-land"),
+            makeRigWith({ kind: "symbol", id: "a" }, "sym-v", {
+              partEffects: { shadow: "sym-shadow", glow: "sym-glow-missing" },
+            }),
+          ],
+          clips: [],
+        }),
+      ),
+    /sym-glow-missing/,
+  );
+  const portraitAltThrows = throwsMissing(
+    () =>
+      playMotion(
+        {
+          layout,
+          pictures: new Map([
+            ["hero-land", Texture.WHITE],
+            ["hero-land-closed", Texture.WHITE],
+            ["hero-port", Texture.WHITE],
+          ]),
+          shownPictures: new Map([["element:hero", "hero-land"]]),
+          front: () => undefined,
+          artwork: () => undefined,
+          rig: () => ({ parent: checkParent, rest: checkRest, layers }),
+        },
+        readMotion({
+          schemaVersion: 1,
+          rigs: [
+            makeRigWith({ kind: "element", id: "hero" }, "hero-land", {
+              pictures: { closed: { pictureId: "hero-land-closed" } },
+            }),
+            makeRigWith({ kind: "element", id: "hero" }, "hero-port", {
+              pictures: { closed: { pictureId: "hero-port-closed-missing" } },
+            }),
+          ],
+          clips: [],
+        }),
+      ),
+    /hero-port-closed-missing/,
+  );
+  const checkUntouched =
+    checkParent.children.length === 0 && checkRest.renderable;
   parent.destroy({ children: true });
   parent1.destroy({ children: true });
   parent2.destroy({ children: true });
+  checkParent.destroy({ children: true });
   return {
     separateThrows,
     packedThrows,
@@ -1356,6 +1487,10 @@ export function partPicturesMissingUpfront() {
     symbolThrows,
     twoRetriesAllThrew,
     atomicCleanup,
+    symShadowThrows,
+    symGlowThrows,
+    portraitAltThrows,
+    checkUntouched,
   };
 }
 
@@ -1934,6 +2069,114 @@ export async function partPicturesPackedNoBleed() {
   return results;
 }
 
+export async function partPicturesSubjectOrder() {
+  const size = { width: 16, height: 16 };
+  const rect = { x: 0, y: 0, ...size };
+  const solidTex = (rgb: [number, number, number]) => {
+    const c = canvas(16, 16);
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
+    ctx.fillRect(0, 0, 16, 16);
+    return new Texture({ source: new CanvasSource({ resource: c }) });
+  };
+  const texA1 = solidTex([220, 30, 30]); // red
+  const texB1 = solidTex([30, 80, 230]); // blue
+  const texA2 = solidTex([30, 200, 70]); // green
+  const makeRig = (elId: string, varId: string) => ({
+    target: { kind: "element" as const, id: elId },
+    variant: {
+      id: varId,
+      assetId: `${elId}-a`,
+      sourceId: `${varId}-s`,
+      crop: { source: size, region: rect, output: size },
+      pivot: { x: 8, y: 8 },
+    },
+    bones: [{ id: "root", name: "Root", joint: { x: 8, y: 8 } }],
+    parts: [
+      {
+        id: "part",
+        pictureId: varId,
+        region: rect,
+        mesh: {
+          vertices: [
+            [0, 0, [["root", 1]]] as [number, number, [string, number][]],
+            [16, 0, [["root", 1]]] as [number, number, [string, number][]],
+            [16, 16, [["root", 1]]] as [number, number, [string, number][]],
+            [0, 16, [["root", 1]]] as [number, number, [string, number][]],
+          ],
+          indices: [0, 1, 2, 0, 2, 3],
+        },
+      },
+    ],
+  });
+  const doc = readMotion({
+    schemaVersion: 1,
+    // Exact order: A1, B, A2. With A2 chosen, A2 must draw first (behind) and B on top (blue).
+    rigs: [makeRig("a", "A1"), makeRig("b", "B1"), makeRig("a", "A2")],
+    clips: [],
+  });
+  const app = new Application();
+  await app.init({
+    width: 16,
+    height: 16,
+    preference: "webgl",
+    resolution: 1,
+    autoStart: false,
+    antialias: false,
+    preserveDrawingBuffer: true,
+    backgroundAlpha: 0,
+  });
+  const layers = [
+    {
+      kind: "artwork" as const,
+      transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+      opacity: 1,
+      tint: "#ffffff",
+    },
+  ];
+  const player = playMotion(
+    {
+      layout: {
+        projectId: "p",
+        sceneId: "s",
+        state: "built",
+        schemaVersion: 1,
+        revisionId: "1",
+        hierarchy: { roots: [], elements: [] },
+        layouts: { landscape: { size, safeArea: rect, placements: {} } },
+        grid: { opening: rect, columns: 1, rows: 1, symbols: ["a"] },
+        variants: [],
+      },
+      pictures: new Map([
+        ["A1", texA1],
+        ["B1", texB1],
+        ["A2", texA2],
+      ]),
+      shownPictures: new Map([
+        ["element:a", "A2"],
+        ["element:b", "B1"],
+      ]),
+      front: () => undefined,
+      artwork: () => undefined,
+      rig: () => ({ parent: app.stage, rest: new Container(), layers }),
+    },
+    doc,
+  );
+  player.draw(0);
+  app.render();
+  const read = canvas(16, 16);
+  const ctx = read.getContext("2d")!;
+  ctx.drawImage(app.canvas, 0, 0);
+  const data = ctx.getImageData(8, 8, 1, 1).data;
+  const center = [data[0]!, data[1]!, data[2]!, data[3]!];
+  player.destroy();
+  texA1.destroy(true);
+  texB1.destroy(true);
+  texA2.destroy(true);
+  app.destroy();
+  return { center };
+}
+
 const motionProbe = {
   sheet,
   restDifference,
@@ -1965,6 +2208,7 @@ const motionProbe = {
   partPicturesFrogBlinkAndRelease,
   partPicturesEmptyAndSimultaneous,
   partPicturesPackedNoBleed,
+  partPicturesSubjectOrder,
 };
 declare global {
   interface Window {

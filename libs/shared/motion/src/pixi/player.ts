@@ -28,6 +28,7 @@ import { frameDrawing, particleDrawing } from "./pictures.js";
 import {
   checkRigPictures,
   createRigDrawing,
+  rigPictureIds,
   type RigLayer,
 } from "./rig-drawing.js";
 
@@ -222,18 +223,6 @@ export function playMotion(
     return result;
   }
 
-  function rigPictures(rig: Rig): [string, Texture | undefined][] {
-    const ids = new Set<string>();
-    for (const p of rig.parts) {
-      ids.add(p.pictureId);
-      if (p.effects) ids.add(p.effects.shadow).add(p.effects.glow);
-    }
-    if (rig.variant.effects) {
-      ids.add(rig.variant.effects.shadow).add(rig.variant.effects.glow);
-    }
-    return [...ids].map((id) => [id, scene.pictures.get(id)]);
-  }
-
   function bind(rig: Rig, position?: ReelPosition) {
     const target = targetKey(rig.target);
     const key = rigKey(rig.target, position);
@@ -251,7 +240,10 @@ export function playMotion(
       place,
       parent: binding.parent,
       layers: JSON.stringify(binding.layers),
-      pictures: rigPictures(rig),
+      pictures: [...rigPictureIds(rig)].map((id) => [
+        id,
+        scene.pictures.get(id),
+      ]),
       drawing: createRigDrawing(
         binding.parent,
         scene.pictures,
@@ -268,20 +260,17 @@ export function playMotion(
   }
 
   function bindElements() {
-    const chosen = motion.rigs.filter(
-      (rig) => rigForTarget(rig.target) === rig,
-    );
-    for (const rig of chosen) checkRigPictures(scene.pictures, rig);
-    try {
-      for (const rig of chosen) {
-        if (rig.target.kind !== "element" || rigs.has(rigKey(rig.target)))
-          continue;
-        const view = bind(rig);
-        if (view) showRig(view, drawMovement(rig, [], 0));
-      }
-    } catch (error) {
-      reset();
-      throw error;
+    for (const rig of motion.rigs) checkRigPictures(scene.pictures, rig);
+    const seen = new Set<string>();
+    for (const rig of motion.rigs) {
+      if (rig.target.kind !== "element") continue;
+      const key = targetKey(rig.target);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const chosen = rigForTarget(rig.target);
+      if (!chosen || rigs.has(rigKey(chosen.target))) continue;
+      const view = bind(chosen);
+      if (view) showRig(view, drawMovement(chosen, [], 0));
     }
   }
 
@@ -365,40 +354,20 @@ export function playMotion(
     boxes.clear();
   }
 
-  function movementSubjects(play: Started): string[] {
-    if (play.clip.kind === "movement") {
-      return [rigKey(play.clip.target, play.position)];
-    }
-    if (play.clip.kind !== "sequence") return [];
-    const keys = new Set<string>();
-    for (const block of sequenceEntries(
-      clips,
-      play.clip,
-      play.start,
-      play.position,
-      play.end,
-    ) ?? []) {
-      if (block.clip.kind !== "movement") continue;
-      const pos =
-        block.place.kind === "reel"
-          ? block.place
-          : block.place.kind === "game"
-            ? play.position
-            : undefined;
-      keys.add(rigKey(block.clip.target, pos));
-    }
-    return [...keys];
-  }
-
   function keepPlays(time: number): Set<number> {
     const kept = new Set<number>();
     const bySubject = new Map<string, [number, Started][]>();
     for (const [id, play] of plays) {
       if (play.end > time) kept.add(id);
-      for (const key of movementSubjects(play)) {
-        const list = bySubject.get(key);
-        if (list) list.push([id, play]);
-        else bySubject.set(key, [[id, play]]);
+      const subjects = new Set(
+        movementStarts(clips, [play]).map(({ clip, position }) =>
+          rigKey(clip.target, position),
+        ),
+      );
+      for (const key of subjects) {
+        let list = bySubject.get(key);
+        if (!list) bySubject.set(key, (list = []));
+        list.push([id, play]);
       }
     }
     for (const list of bySubject.values()) {
@@ -438,9 +407,9 @@ export function playMotion(
     const kept = keepPlays(time);
     const starts = movementStarts(
       clips,
-      [...plays]
-        .filter(([id, { start }]) => start <= time && kept.has(id))
-        .map(([, play]) => play),
+      [...kept]
+        .map((id) => plays.get(id)!)
+        .filter(({ start }) => start <= time),
     );
     for (const { clip, start, end, position } of starts) {
       if (clip.target.kind === "symbol" && start <= time && time < end) {
