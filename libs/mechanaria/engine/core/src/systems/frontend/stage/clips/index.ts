@@ -56,6 +56,7 @@ export interface StageClipConfig {
     { readonly columns: number; readonly rows: number }
   >;
   readonly motion?: StageMotionHooks;
+  readonly reducedMotion?: () => boolean;
 }
 
 export interface StageClipRunner {
@@ -207,6 +208,10 @@ export function createStageClips(
     }
   };
 
+  // A clip reads reducedMotion when it starts and keeps that strength until it ends; the stage knows no rounds.
+  const strengthForStart = (strength?: number): number | undefined =>
+    config.reducedMotion?.() ? 0 : strength;
+
   const startIdleForScene = (scene: string) => {
     if (!isOnStage(scene)) return;
     const sceneClips = config.clips.get(scene);
@@ -243,11 +248,13 @@ export function createStageClips(
         clip: clip.name,
         end: clip.repeating ? Infinity : now + clip.length,
       });
+      const idleStrength = strengthForStart();
       config.motion?.play(scene, play, {
         clip: clip.name,
         subject: clip.subject,
         start: now,
         idle: true,
+        ...(idleStrength !== undefined && { strength: idleStrength }),
       });
       startedAny = true;
     }
@@ -394,13 +401,14 @@ export function createStageClips(
     // Register and start the play before announcing `clipStarted` or any marker at 0,
     // so listeners can immediately stop it, start another, take the scene off, or snap.
     activePlays.set(play, active);
+    const playStrength = strengthForStart(strength);
     config.motion?.play(scene, play, {
       clip: clip.name,
       subject: clip.subject,
       start,
       ...(position && { position }),
       ...(blend !== undefined && { blend }),
-      ...(strength !== undefined && { strength }),
+      ...(playStrength !== undefined && { strength: playStrength }),
     });
     syncTicker();
     announce("clipStarted", payload);
@@ -695,8 +703,6 @@ export function createStageClips(
         return true;
       });
       if (matched.length === 0) {
-        const problem = "No matching clip is playing.";
-        report?.(new Error(problem));
         return {
           clip: targetClip ?? "",
           subject: targetEl
@@ -710,7 +716,6 @@ export function createStageClips(
               : null,
           position: targetPos ?? null,
           play: 0,
-          problem,
         };
       }
       for (const active of matched) {

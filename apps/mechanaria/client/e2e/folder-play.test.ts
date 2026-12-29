@@ -1,13 +1,11 @@
 ﻿import { execFile } from "node:child_process";
-import { once } from "node:events";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer as createSocket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { verifyArchive } from "@emotiona/consumer";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { BuiltScene } from "@slotbench/scene";
 import {
   motionChecksum,
@@ -25,7 +23,7 @@ import {
   measureReelPicture,
   tileReels,
 } from "./made-edge.test-support.ts";
-import { createServer } from "./server.ts";
+import { createServer, freePort } from "./server.ts";
 import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
 import { drawLess, holdTime, startRound } from "./time.ts";
 
@@ -47,16 +45,6 @@ test.afterEach(async () => {
   await server.end();
   await rm(temp, { recursive: true });
 });
-
-/** Each test here has a page and a server of its own, so several can run side by side. */
-async function freePort() {
-  const socket = createSocket().listen(0, "127.0.0.1");
-  await once(socket, "listening");
-  const address = socket.address();
-  if (!address || typeof address === "string") throw new Error("No free port.");
-  await new Promise((resolve) => socket.close(resolve));
-  return String(address.port);
-}
 
 async function client(folder: string) {
   const previous = process.env.MECHANARIA_GAME;
@@ -1034,7 +1022,97 @@ test("Sample Six places special-win clear of every forbidden area at all five si
   }
 });
 
-test("Sample Six and Pocket Lines keep all winning gold boxes through count, turn, and jump until round-completed", async ({
+const uniqueCells = (
+  positions: readonly (readonly [number, number])[],
+): [number, number][] => {
+  const seen = new Set<string>();
+  const result: [number, number][] = [];
+  for (const [reel, row] of positions) {
+    const key = `${reel},${row}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push([reel, row]);
+  }
+  return result.sort(([ar, arow], [br, brow]) => ar - br || arow - brow);
+};
+
+async function markedCellsIn(
+  page: Page,
+  targetScene: ReturnType<typeof BuiltScene.parse>,
+  viewport: { width: number; height: number },
+) {
+  const mode = viewport.width > viewport.height ? "landscape" : "portrait";
+  const layout = targetScene.layouts[mode]!;
+  const fit = fitScene(viewport, layout.size, layout.safeArea);
+  const reelArea = layout.placements["reel-area"]!;
+  const open =
+    mode === "landscape"
+      ? {
+          x: fit.x + targetScene.grid.opening.x * fit.scale,
+          y: fit.y + targetScene.grid.opening.y * fit.scale,
+          width: targetScene.grid.opening.width * fit.scale,
+          height: targetScene.grid.opening.height * fit.scale,
+        }
+      : {
+          x:
+            fit.x +
+            (layout.safeArea.x +
+              reelArea.position.x +
+              (targetScene.grid.opening.x -
+                targetScene.layouts.landscape.safeArea.x) *
+                reelArea.scaleX) *
+              fit.scale,
+          y:
+            fit.y +
+            (layout.safeArea.y +
+              reelArea.position.y +
+              (targetScene.grid.opening.y -
+                targetScene.layouts.landscape.safeArea.y) *
+                reelArea.scaleY) *
+              fit.scale,
+          width: targetScene.grid.opening.width * reelArea.scaleX * fit.scale,
+          height: targetScene.grid.opening.height * reelArea.scaleY * fit.scale,
+        };
+  const shot = await page.locator("canvas").screenshot();
+  const { data, info } = await sharp(shot)
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const cellW = open.width / 5;
+  const cellH = open.height / 3;
+  const found: [number, number][] = [];
+  for (let reel = 0; reel < 5; reel++) {
+    for (let row = 0; row < 3; row++) {
+      const x0 = Math.round(open.x + reel * cellW);
+      const y0 = Math.round(open.y + row * cellH);
+      let hasBox = false;
+      for (
+        let dy = Math.round(cellH * 0.15);
+        dy < Math.round(cellH * 0.85) && !hasBox;
+        dy++
+      ) {
+        for (
+          let dx = Math.round(cellW * 0.03);
+          dx < Math.ceil(cellW * 0.1) && !hasBox;
+          dx++
+        ) {
+          const idx = ((y0 + dy) * info.width + (x0 + dx)) * info.channels;
+          if (
+            data[idx]! > 145 &&
+            data[idx + 1]! > 130 &&
+            data[idx + 2]! < 135 &&
+            data[idx]! - data[idx + 2]! > 32
+          ) {
+            hasBox = true;
+          }
+        }
+      }
+      if (hasBox) found.push([reel, row]);
+    }
+  }
+  return found;
+}
+
+test("Sample Six keeps all winning gold boxes through count, turn, and jump until round-completed", async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -1077,95 +1155,6 @@ test("Sample Six and Pocket Lines keep all winning gold boxes through count, tur
   const scene = BuiltScene.parse(
     JSON.parse(await readFile(join(folder, "scene", "scene.json"), "utf8")),
   );
-  const uniqueCells = (
-    positions: readonly (readonly [number, number])[],
-  ): [number, number][] => {
-    const seen = new Set<string>();
-    const result: [number, number][] = [];
-    for (const [reel, row] of positions) {
-      const key = `${reel},${row}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      result.push([reel, row]);
-    }
-    return result.sort(([ar, arow], [br, brow]) => ar - br || arow - brow);
-  };
-
-  const markedCells = async (
-    targetScene: typeof scene,
-    viewport: { width: number; height: number },
-  ) => {
-    const mode = viewport.width > viewport.height ? "landscape" : "portrait";
-    const layout = targetScene.layouts[mode]!;
-    const fit = fitScene(viewport, layout.size, layout.safeArea);
-    const reelArea = layout.placements["reel-area"]!;
-    const open =
-      mode === "landscape"
-        ? {
-            x: fit.x + targetScene.grid.opening.x * fit.scale,
-            y: fit.y + targetScene.grid.opening.y * fit.scale,
-            width: targetScene.grid.opening.width * fit.scale,
-            height: targetScene.grid.opening.height * fit.scale,
-          }
-        : {
-            x:
-              fit.x +
-              (layout.safeArea.x +
-                reelArea.position.x +
-                (targetScene.grid.opening.x -
-                  targetScene.layouts.landscape.safeArea.x) *
-                  reelArea.scaleX) *
-                fit.scale,
-            y:
-              fit.y +
-              (layout.safeArea.y +
-                reelArea.position.y +
-                (targetScene.grid.opening.y -
-                  targetScene.layouts.landscape.safeArea.y) *
-                  reelArea.scaleY) *
-                fit.scale,
-            width: targetScene.grid.opening.width * reelArea.scaleX * fit.scale,
-            height:
-              targetScene.grid.opening.height * reelArea.scaleY * fit.scale,
-          };
-    const shot = await page.locator("canvas").screenshot();
-    const { data, info } = await sharp(shot)
-      .raw()
-      .toBuffer({ resolveWithObject: true });
-    const cellW = open.width / 5;
-    const cellH = open.height / 3;
-    const found: [number, number][] = [];
-    for (let reel = 0; reel < 5; reel++) {
-      for (let row = 0; row < 3; row++) {
-        const x0 = Math.round(open.x + reel * cellW);
-        const y0 = Math.round(open.y + row * cellH);
-        let hasBox = false;
-        for (
-          let dy = Math.round(cellH * 0.15);
-          dy < Math.round(cellH * 0.85) && !hasBox;
-          dy++
-        ) {
-          for (
-            let dx = Math.round(cellW * 0.03);
-            dx < Math.ceil(cellW * 0.1) && !hasBox;
-            dx++
-          ) {
-            const idx = ((y0 + dy) * info.width + (x0 + dx)) * info.channels;
-            if (
-              data[idx]! > 145 &&
-              data[idx + 1]! > 130 &&
-              data[idx + 2]! < 135 &&
-              data[idx]! - data[idx + 2]! > 32
-            ) {
-              hasBox = true;
-            }
-          }
-        }
-        if (hasBox) found.push([reel, row]);
-      }
-    }
-    return found;
-  };
   const dev = await client(folder);
   try {
     const address = dev.resolvedUrls?.local[0];
@@ -1223,18 +1212,18 @@ test("Sample Six and Pocket Lines keep all winning gold boxes through count, tur
       // Allow the 160 ms cell-dim ease to settle when hold begins.
       await page.clock.runFor(200);
       expect(
-        await markedCells(scene, { width: 640, height: 360 }),
+        await markedCellsIn(page, scene, { width: 640, height: 360 }),
         `${name} landscape count`,
       ).toEqual(cells);
       await page.setViewportSize({ width: 390, height: 844 });
       expect(
-        await markedCells(scene, { width: 390, height: 844 }),
+        await markedCellsIn(page, scene, { width: 390, height: 844 }),
         `${name} portrait turn`,
       ).toEqual(cells);
       if (name === "feature-only") {
         await page.clock.runFor(1500);
         expect(
-          await markedCells(scene, { width: 390, height: 844 }),
+          await markedCellsIn(page, scene, { width: 390, height: 844 }),
           `${name} cheer`,
         ).toEqual(cells);
       }
@@ -1249,21 +1238,24 @@ test("Sample Six and Pocket Lines keep all winning gold boxes through count, tur
       }, awardStep);
       expect((await soundsInOrder(page)).length).toBe(soundsBeforeJump);
       expect(
-        await markedCells(scene, { width: 390, height: 844 }),
+        await markedCellsIn(page, scene, { width: 390, height: 844 }),
         `${name} jump`,
       ).toEqual(cells);
       await page.keyboard.press("Space");
       await expect(up).toBeEnabled();
       expect(
-        await markedCells(scene, { width: 390, height: 844 }),
+        await markedCellsIn(page, scene, { width: 390, height: 844 }),
         `${name} ended`,
       ).toEqual([]);
     }
   } finally {
     await dev.close();
   }
+});
 
-  // Also verify Pocket Lines keeps winning gold boxes during the count until round-completed.
+test("Pocket Lines keeps all winning gold boxes through count until round-completed", async ({
+  page,
+}) => {
   const pocketFolder = await copy("pocket-lines");
   const pocketScene = BuiltScene.parse(
     JSON.parse(
@@ -1293,10 +1285,10 @@ test("Sample Six and Pocket Lines keep all winning gold boxes through count, tur
   try {
     const address = pocketDev.resolvedUrls?.local[0];
     if (!address) throw new Error("The client did not start.");
-    await server.kill();
-    server.forget();
-    await server.start({ game: pocketFolder, rounds: "win" });
+    await listenToSpeakers(page);
     await page.setViewportSize({ width: 640, height: 360 });
+    await page.clock.install();
+    await server.start({ game: pocketFolder, rounds: "win" });
     const ready = session(page);
     await page.goto(address);
     await ready;
@@ -1315,13 +1307,13 @@ test("Sample Six and Pocket Lines keep all winning gold boxes through count, tur
       await page.clock.runFor(100);
     }
     expect(
-      await markedCells(pocketScene, { width: 640, height: 360 }),
+      await markedCellsIn(page, pocketScene, { width: 640, height: 360 }),
       "pocket-lines landscape count",
     ).toEqual(pocketCells);
     await page.clock.runFor(16_000);
     await expect(up).toBeEnabled();
     expect(
-      await markedCells(pocketScene, { width: 640, height: 360 }),
+      await markedCellsIn(page, pocketScene, { width: 640, height: 360 }),
       "pocket-lines ended",
     ).toEqual([]);
   } finally {
@@ -1390,13 +1382,15 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
       ).toBe(true);
       await holdTime(page);
       await startRound(page);
-      // Advance through spin, two line highlights (2x line-win), one combined counter count
-      // (which claims consecutive award-applied events), and its win-flourish sequence
-      // whose `chime` marker starts `button-click` (1x button-click).
+      // Advance through spin, two line highlights (2x line-win), and one combined counter count
+      // (which claims consecutive award-applied events). Its non-blocking win-flourish sequence
+      // starts as the button becomes free, so advance past its 620 ms length so its 180 ms
+      // `chime` marker fires `button-click` once and the nod returns to rest.
       for (let i = 0; i < 160 && !(await up.isEnabled()); i += 1) {
         await page.clock.runFor(100);
       }
       await expect(up).toBeEnabled();
+      await page.clock.runFor(700);
       const sounds = await soundsInOrder(page);
       expect(sounds.filter((id) => id === "button-click")).toHaveLength(1);
       expect(server.closed()).toHaveLength(1);

@@ -110,6 +110,7 @@ it("a press in the draft of the demo plays the sample win to its end", async () 
   expect(calls).toEqual([
     "network requestRound 0",
     "Counter reset",
+    "stage stopClip pocket-table win-flourish",
     "Win highlight clear",
     "Reels spin",
     "Reels stop",
@@ -313,17 +314,18 @@ describe("Pocket Lines animations", () => {
     const { engine, press, advance, read, stage, soundsPlayed, reported } =
       openWithStage(rounds.win);
     press();
-    // Advance until win-sparkle and the first win-flourish have started, before its 180 ms chime marker.
+    // Advance until win-sparkle is playing during the count (before win-flourish starts).
     for (let step = 0; step < 30; step += 1) {
       if (
         (stage.running.read("playing") as readonly { clip: string }[]).some(
-          (p) => p.clip === "win-flourish",
+          (p) => p.clip === "win-sparkle",
         )
       ) {
         break;
       }
       await advance(16);
     }
+    expect(read("lifecycle")).toBe("presenting");
     expect(
       (stage.running.read("playing") as readonly unknown[]).length,
     ).toBeGreaterThan(0);
@@ -333,6 +335,51 @@ describe("Pocket Lines animations", () => {
     expect(stage.running.read("playing")).toEqual([]);
     await advance(1_500);
     expect(soundsPlayed).toEqual([]);
+    expect(reported).toEqual([]);
+  });
+
+  it("stops win-flourish on the next spin without waiting or firing a late chime", async () => {
+    const { press, advance, read, stage, soundsPlayed, reported } =
+      openWithStage(rounds.win);
+    press();
+    // Wait until the round becomes idle right as win-flourish starts (non-blocking).
+    for (let step = 0; step < 30; step += 1) {
+      if (
+        read("lifecycle") === "idle" &&
+        (stage.running.read("playing") as readonly { clip: string }[]).some(
+          (p) => p.clip === "win-flourish",
+        )
+      ) {
+        break;
+      }
+      await advance(16);
+    }
+    expect(read("lifecycle")).toBe("idle");
+    expect(
+      (stage.running.read("playing") as readonly { clip: string }[]).some(
+        (p) => p.clip === "win-flourish",
+      ),
+    ).toBe(true);
+    expect(soundsPlayed).toEqual([]);
+
+    // Press Spin 48 ms into the nod (before the 180 ms chime): starts next spin immediately.
+    await advance(48);
+    press();
+    expect(read("lifecycle")).toBe("waiting");
+    // Advance past the stubbed requestRound (5 ms) and Counter reset (5 ms) to spin-started.
+    await advance(32);
+    expect(
+      (stage.running.read("playing") as readonly { clip: string }[]).some(
+        (p) => p.clip === "win-flourish",
+      ),
+    ).toBe(false);
+    // Advance past the old flourish's 180 ms chime without letting the second round finish.
+    await advance(16);
+    expect(soundsPlayed).toEqual([]);
+    // Let the second round finish cleanly: its own flourish chimes once.
+    await advance(2_000);
+    expect(read("lifecycle")).toBe("idle");
+    expect(soundsPlayed).toEqual(["button-click"]);
     expect(reported).toEqual([]);
   });
 });

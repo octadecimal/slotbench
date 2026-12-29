@@ -20,6 +20,7 @@ import { settle } from "../../../graph/stand-ins.test-support.ts";
 import { createEngine } from "../../../walk/index.ts";
 import { answer, rounds, session } from "../../../walk/stage.test-support.ts";
 import { createStandInClock } from "../../clock/index.ts";
+import { createStageClips, type StageMotionPlay } from "./clips/index.ts";
 import { createStandInStage, type ClipFact } from "./index.ts";
 
 const heroA = { scene: "table", element: "hero-a" };
@@ -1257,5 +1258,144 @@ describe("stage clip contract on stand-in", () => {
       engine.stop();
       stage.dispose?.();
     }
+  });
+
+  it("passes strength 0 to motion.play for element, scene, sequence, and idle clips when reducedMotion is true, keeping markers and duration", async () => {
+    const clock = createStandInClock();
+    let reduced = false;
+    const played: StageMotionPlay[] = [];
+    const announced: [string, Data][] = [];
+
+    const runner = createStageClips(
+      {
+        clips: new Map([["table", baseClips]]),
+        grids: new Map([["table", { columns: 3, rows: 2 }]]),
+        reducedMotion: () => reduced,
+        motion: {
+          play: (_scene, _play, options) => played.push(options),
+          stop: () => {},
+          step: () => {},
+        },
+      },
+      {
+        clock: clock.system,
+        isOnStage: (scene) => scene === "table",
+        onStage: () => ["table"],
+        find: () => ({}),
+        announce: (event, data) => announced.push([event, data ?? {}]),
+      },
+    );
+
+    // Normal mode (reduced = false): idle omits strength; element/scene/sequence pass game strength or omit.
+    runner.onSceneOn("table");
+    const idleNormal = played.filter((p) => p.idle);
+    expect(idleNormal).toHaveLength(2);
+    expect(idleNormal.every((p) => p.strength === undefined)).toBe(true);
+
+    const elNormal = runner.playClip({ element: heroA, clip: "jump" });
+    const elStrong = runner.playClip({
+      element: heroB,
+      clip: "jump",
+      strength: 0.6,
+    });
+    const sceneNormal = runner.playSceneClip({
+      scene: "table",
+      clip: "sparkle",
+      position: { column: 1, row: 0 },
+      strength: 0.8,
+    });
+    const seqNormal = runner.playSceneClip({
+      scene: "table",
+      clip: "jump-seq",
+    });
+    expect(played.slice(2).map((p) => [p.clip, p.strength])).toEqual([
+      ["jump", undefined],
+      ["jump", 0.6],
+      ["sparkle", 0.8],
+      ["jump-seq", undefined],
+    ]);
+    clock.advance(1300);
+    await Promise.all([elNormal, elStrong, sceneNormal, seqNormal]);
+
+    // Reduced motion on (reduced = true): idle, element, scene, sequence, and game-given strength all get strength 0.
+    played.length = 0;
+    announced.length = 0;
+    reduced = true;
+    runner.snap(); // restarts idles under reducedMotion = true
+    const idleReduced = played.filter((p) => p.idle);
+    expect(idleReduced).toHaveLength(2);
+    expect(idleReduced.every((p) => p.strength === 0)).toBe(true);
+
+    const elReduced = runner.playClip({ element: heroA, clip: "jump" });
+    const elGameStrength = runner.playClip({
+      element: heroB,
+      clip: "jump",
+      strength: 0.75,
+    });
+    const sceneReduced = runner.playSceneClip({
+      scene: "table",
+      clip: "sparkle",
+      position: { column: 0, row: 1 },
+      strength: 0.5,
+    });
+    const seqReduced = runner.playSceneClip({
+      scene: "table",
+      clip: "jump-seq",
+      strength: 0.9,
+    });
+    expect(played.slice(2).map((p) => [p.clip, p.strength])).toEqual([
+      ["jump", 0],
+      ["jump", 0],
+      ["sparkle", 0],
+      ["jump-seq", 0],
+    ]);
+
+    // Flipping reducedMotion off mid-clip does not retroactively alter already-started clips;
+    // markers, clipStarted, and full clip durations still run to completion.
+    reduced = false;
+    clock.advance(300);
+    await settle();
+    expect(
+      announced.filter(([e]) => e === "clipStarted").map(([, d]) => d["clip"]),
+    ).toEqual(["jump", "jump", "sparkle", "jump-seq"]);
+    expect(
+      announced
+        .filter(([e]) => e === "clipMarker")
+        .map(([, d]) => [d["marker"], d["at"]]),
+    ).toEqual([["takeoff", 260]]);
+
+    clock.advance(1000);
+    const results = await Promise.all([
+      elReduced,
+      elGameStrength,
+      sceneReduced,
+      seqReduced,
+    ]);
+    expect(results.map((r) => r["reason"])).toEqual([
+      "finished",
+      "finished",
+      "finished",
+      "finished",
+    ]);
+    expect(
+      announced
+        .filter(([e]) => e === "clipMarker")
+        .map(([, d]) => [d["marker"], d["at"]]),
+    ).toEqual([
+      ["takeoff", 260],
+      ["landing", 920],
+    ]);
+
+    // A clip started after reducedMotion turns off receives its normal strength again.
+    played.length = 0;
+    const afterOff = runner.playClip({
+      element: heroA,
+      clip: "jump",
+      strength: 0.7,
+    });
+    expect(played[0]?.strength).toBe(0.7);
+    clock.advance(1300);
+    await afterOff;
+    runner.dispose();
   });
 });

@@ -133,6 +133,7 @@ export function createStandInStage(
               clips,
               ...(idle.size > 0 && { idle }),
               ...(grids.size > 0 && { grids }),
+              reducedMotion: () => reduced,
             },
             deps,
           ),

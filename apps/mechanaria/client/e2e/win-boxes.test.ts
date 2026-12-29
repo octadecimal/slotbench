@@ -1,6 +1,4 @@
-import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer as createSocket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,7 +13,7 @@ import sharp from "sharp";
 import { createServer as vite } from "vite";
 import { copyGame, session } from "./game-folder.ts";
 import { compare } from "./pictures.ts";
-import { createServer } from "./server.ts";
+import { createServer, freePort } from "./server.ts";
 import { holdTime, startRound } from "./time.ts";
 
 const configFile = fileURLToPath(
@@ -36,15 +34,6 @@ test.afterEach(async () => {
   await server.end();
   await rm(temp, { recursive: true });
 });
-
-async function freePort() {
-  const socket = createSocket().listen(0, "127.0.0.1");
-  await once(socket, "listening");
-  const address = socket.address();
-  if (!address || typeof address === "string") throw new Error("No free port.");
-  await new Promise((resolve) => socket.close(resolve));
-  return String(address.port);
-}
 
 async function client(folder: string) {
   const previous = process.env.MECHANARIA_GAME;

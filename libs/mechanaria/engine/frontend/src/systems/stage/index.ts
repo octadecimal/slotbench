@@ -330,7 +330,9 @@ async function openStage(
     onStage,
     reducedMotion: () => reduced,
     ...(initialLooks && { initialLooks }),
-    ...(stageMotion && { createClips: stageMotion.createClips(idle) }),
+    ...(stageMotion && {
+      createClips: stageMotion.createClips(idle, () => reduced),
+    }),
     looks: new Map(
       Object.entries(scenes).map(([id, scene]) => [
         id,

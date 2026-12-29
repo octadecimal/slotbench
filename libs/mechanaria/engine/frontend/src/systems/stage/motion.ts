@@ -169,6 +169,7 @@ export interface StageMotion {
   readonly hooks: StageMotionHooks;
   createClips(
     idle?: ReadonlyMap<string, Readonly<Record<string, string | null>>>,
+    reducedMotion?: () => boolean,
   ): (deps: StageClipDeps) => StageClipRunner;
   beforeViewChange(sceneId: string): void;
   afterViewChange(sceneId: string): void;
@@ -548,7 +549,7 @@ export function createStageMotion(
 
   return {
     hooks,
-    createClips(idle) {
+    createClips(idle, reducedMotion) {
       return (deps) =>
         createStageClips(
           {
@@ -556,6 +557,7 @@ export function createStageMotion(
             ...(idle && { idle }),
             grids,
             motion: hooks,
+            ...(reducedMotion && { reducedMotion }),
           },
           deps,
         );
