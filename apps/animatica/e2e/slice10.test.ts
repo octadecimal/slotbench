@@ -2479,6 +2479,355 @@ test.describe("Slice 10: live effects", () => {
     await checkCells("after Back +119ms");
   });
 
+  test("glow shines around Pip the fox in EffectPanel playing and paused, after seek, edits, Undo, and Show the clip itself (Landscape & Portrait, 390 scroll reset)", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot, false);
+    const foxGlow: Clip = {
+      kind: "effect",
+      id: "fx-fox-glow-seq",
+      name: "fox glow",
+      place: { kind: "element", id: "guardian" },
+      length: null,
+      recipe: { kind: "glow", color: 0xffc53a, opacity: 0.55, radius: 60 },
+    };
+    const seqClip: Clip = {
+      kind: "sequence",
+      id: "seq-fox-glow",
+      name: "fox seq",
+      length: 3000,
+      blocks: [
+        { id: "b-fg", clipId: "fx-fox-glow-seq", start: 0, length: 2400 },
+      ],
+      markers: [],
+    };
+    const motion: MotionDocument = {
+      ...(bundle.motion ?? { schemaVersion: 1, rigs: [], clips: [] }),
+      clips: [...(bundle.motion?.clips ?? []), foxGlow, seqClip],
+    };
+    await mountMockStore(page, {
+      ...bundle,
+      motion,
+      title: "Starlight Meadow",
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+
+    const saveBaseline = async (key: string) => {
+      const ok = await page.evaluate((k) => {
+        const canvas = document.querySelector<HTMLCanvasElement>(
+          ".stage-canvas canvas",
+        );
+        if (!canvas || canvas.width === 0 || canvas.height === 0) return false;
+        const id = `__animatica-base-${k}`;
+        let snap = document.getElementById(id);
+        if (!(snap instanceof HTMLCanvasElement)) {
+          snap = document.createElement("canvas");
+          snap.id = id;
+          snap.style.display = "none";
+          document.body.appendChild(snap);
+        }
+        snap.width = canvas.width;
+        snap.height = canvas.height;
+        const ctx = snap.getContext("2d");
+        if (!ctx) return false;
+        ctx.drawImage(canvas, 0, 0);
+        return true;
+      }, key);
+      expect(ok).toBe(true);
+    };
+
+    const compareAroundHere = async (key: string) =>
+      page.evaluate((k) => {
+        const snap = document.getElementById(`__animatica-base-${k}`);
+        const canvas = document.querySelector<HTMLCanvasElement>(
+          ".stage-canvas canvas",
+        );
+        const stage = document.querySelector<HTMLElement>(".stage-box");
+        const here = document.querySelector<HTMLElement>(".here");
+        if (
+          !(snap instanceof HTMLCanvasElement) ||
+          !canvas ||
+          !stage ||
+          !here
+        ) {
+          return { brighterPixels: 0, sumR: 0, sumB: 0 };
+        }
+        const sr = stage.getBoundingClientRect();
+        const hr = here.getBoundingClientRect();
+        const x0 = Math.max(
+          0,
+          Math.floor(((hr.left - sr.left) / sr.width - 0.05) * canvas.width),
+        );
+        const y0 = Math.max(
+          0,
+          Math.floor(((hr.top - sr.top) / sr.height - 0.05) * canvas.height),
+        );
+        const x1 = Math.min(
+          canvas.width,
+          Math.ceil(((hr.right - sr.left) / sr.width + 0.05) * canvas.width),
+        );
+        const y1 = Math.min(
+          canvas.height,
+          Math.ceil(((hr.bottom - sr.top) / sr.height + 0.05) * canvas.height),
+        );
+        const rw = Math.max(1, x1 - x0);
+        const rh = Math.max(1, y1 - y0);
+        const off = document.createElement("canvas");
+        off.width = canvas.width;
+        off.height = canvas.height;
+        const ctx = off.getContext("2d");
+        const baseCtx = snap.getContext("2d");
+        if (!ctx || !baseCtx) return { brighterPixels: 0, sumR: 0, sumB: 0 };
+        ctx.drawImage(canvas, 0, 0);
+        const cur = ctx.getImageData(x0, y0, rw, rh).data;
+        const base = baseCtx.getImageData(x0, y0, rw, rh).data;
+        let brighterPixels = 0;
+        let sumR = 0;
+        let sumB = 0;
+        for (let i = 0; i < cur.length; i += 4) {
+          const dr = (cur[i] ?? 0) - (base[i] ?? 0);
+          const dg = (cur[i + 1] ?? 0) - (base[i + 1] ?? 0);
+          const db = (cur[i + 2] ?? 0) - (base[i + 2] ?? 0);
+          if (dr + dg + db >= 30 && dr >= -2 && dg >= -2 && db >= -2) {
+            brighterPixels += 1;
+            sumR += Math.max(0, dr);
+            sumB += Math.max(0, db);
+          }
+        }
+        return { brighterPixels, sumR, sumB };
+      }, key);
+
+    await pauseIfPlaying(page);
+    await page.evaluate(() => window.__animatica?.seek(400));
+    await saveBaseline("land-400");
+
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await page.evaluate(() => window.__animatica?.seek(400));
+    await saveBaseline("port-400");
+
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    // Advance clock to 1200 ms BEFORE creating Glow (matches real playback!)
+    await page.evaluate(() => window.__animatica?.seek(1200));
+    await page.getByRole("button", { name: "Play everything" }).click();
+
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "New clip for the scene" })
+      .getByRole("button", { name: /^Glow/ })
+      .click();
+    await expect(page.locator("#fx-reach")).toHaveValue("60");
+
+    // 1. Playing right after creation
+    await expect
+      .poll(async () => (await compareAroundHere("land-400")).brighterPixels)
+      .toBeGreaterThan(200);
+
+    // 2. Paused after seeking backward to 0 then 400 (exact same clockMs=400 as unlit baseline!)
+    await pauseIfPlaying(page);
+    await page.evaluate(() => {
+      window.__animatica?.seek(0);
+      window.__animatica?.seek(400);
+    });
+    const afterSeek = await compareAroundHere("land-400");
+    expect(afterSeek.brighterPixels).toBeGreaterThan(200);
+
+    // 3. Changing Reach, Color, and Strength while paused keeps glowing and updates light
+    await page.locator("#fx-reach").fill("140");
+    await expect
+      .poll(async () => (await compareAroundHere("land-400")).brighterPixels)
+      .toBeGreaterThan(afterSeek.brighterPixels);
+
+    await page.getByRole("radio", { name: "Ice" }).click();
+    await expect
+      .poll(async () => {
+        const m = await compareAroundHere("land-400");
+        return m.brighterPixels > 200 && m.sumB > m.sumR;
+      })
+      .toBe(true);
+
+    const beforeStr = await compareAroundHere("land-400");
+    await page.locator("#fx-strength").fill("100");
+    await expect
+      .poll(async () => (await compareAroundHere("land-400")).sumB)
+      .toBeGreaterThan(beforeStr.sumB);
+
+    // 4. Undo while paused still glows
+    await page.keyboard.press("Control+z");
+    await expect(page.locator("#fx-strength")).toHaveValue("55");
+    await expect
+      .poll(async () => (await compareAroundHere("land-400")).brighterPixels)
+      .toBeGreaterThan(200);
+
+    // 5. Portrait layout while paused AND playing (same clockMs=400)
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await expect
+      .poll(async () => (await compareAroundHere("port-400")).brighterPixels)
+      .toBeGreaterThan(100);
+    await page.getByRole("button", { name: "Play everything" }).click();
+    await expect
+      .poll(async () => (await compareAroundHere("port-400")).brighterPixels)
+      .toBeGreaterThan(100);
+
+    // 6. Show the clip itself from a sequence at 390px: resets scroll to top (scrollY === 0) AND shines
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.locator(".crow .clip", { hasText: "fox seq" }).click();
+    await expect(page.locator(".seq-strip")).toBeVisible();
+    await page.locator(".seq-strip .blk").first().click();
+    await page.evaluate(() => window.scrollTo(0, 240));
+    await page.getByRole("button", { name: "Show the clip itself" }).click();
+    await expect(page.locator(".fx-panel")).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+    await pauseIfPlaying(page);
+    await page.evaluate(() => {
+      window.__animatica?.seek(0);
+      window.__animatica?.seek(400);
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await expect
+      .poll(async () => (await compareAroundHere("land-400")).brighterPixels)
+      .toBeGreaterThan(200);
+  });
+
+  test("sheen sweeps visibly on Pip the fox in EffectPanel playing and paused, after seek, edits, and Undo (Landscape & Portrait)", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot, false);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+
+    const saveBaseline = async (key: string) => {
+      const ok = await page.evaluate((k) => {
+        const canvas = document.querySelector<HTMLCanvasElement>(
+          ".stage-canvas canvas",
+        );
+        if (!canvas || canvas.width === 0 || canvas.height === 0) return false;
+        const id = `__animatica-base-${k}`;
+        let snap = document.getElementById(id);
+        if (!(snap instanceof HTMLCanvasElement)) {
+          snap = document.createElement("canvas");
+          snap.id = id;
+          snap.style.display = "none";
+          document.body.appendChild(snap);
+        }
+        snap.width = canvas.width;
+        snap.height = canvas.height;
+        const ctx = snap.getContext("2d");
+        if (!ctx) return false;
+        ctx.drawImage(canvas, 0, 0);
+        return true;
+      }, key);
+      expect(ok).toBe(true);
+    };
+
+    const brighterInsideHere = async (key: string) =>
+      page.evaluate((k) => {
+        const snap = document.getElementById(`__animatica-base-${k}`);
+        const canvas = document.querySelector<HTMLCanvasElement>(
+          ".stage-canvas canvas",
+        );
+        const stage = document.querySelector<HTMLElement>(".stage-box");
+        const here = document.querySelector<HTMLElement>(".here");
+        if (
+          !(snap instanceof HTMLCanvasElement) ||
+          !canvas ||
+          !stage ||
+          !here
+        ) {
+          return 0;
+        }
+        const sr = stage.getBoundingClientRect();
+        const hr = here.getBoundingClientRect();
+        const x0 = Math.max(
+          0,
+          Math.floor(((hr.left - sr.left) / sr.width) * canvas.width),
+        );
+        const y0 = Math.max(
+          0,
+          Math.floor(((hr.top - sr.top) / sr.height) * canvas.height),
+        );
+        const x1 = Math.min(
+          canvas.width,
+          Math.ceil(((hr.right - sr.left) / sr.width) * canvas.width),
+        );
+        const y1 = Math.min(
+          canvas.height,
+          Math.ceil(((hr.bottom - sr.top) / sr.height) * canvas.height),
+        );
+        const rw = Math.max(1, x1 - x0);
+        const rh = Math.max(1, y1 - y0);
+        const off = document.createElement("canvas");
+        off.width = canvas.width;
+        off.height = canvas.height;
+        const ctx = off.getContext("2d");
+        const baseCtx = snap.getContext("2d");
+        if (!ctx || !baseCtx) return 0;
+        ctx.drawImage(canvas, 0, 0);
+        const cur = ctx.getImageData(x0, y0, rw, rh).data;
+        const base = baseCtx.getImageData(x0, y0, rw, rh).data;
+        let brighterPixels = 0;
+        for (let i = 0; i < cur.length; i += 4) {
+          const dr = (cur[i] ?? 0) - (base[i] ?? 0);
+          const dg = (cur[i + 1] ?? 0) - (base[i + 1] ?? 0);
+          const db = (cur[i + 2] ?? 0) - (base[i + 2] ?? 0);
+          if (dr + dg + db >= 30 && dr >= -2 && dg >= -2 && db >= -2) {
+            brighterPixels += 1;
+          }
+        }
+        return brighterPixels;
+      }, key);
+
+    await pauseIfPlaying(page);
+    await page.evaluate(() => window.__animatica?.seek(1250));
+    await saveBaseline("land-1250");
+
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await page.evaluate(() => window.__animatica?.seek(1250));
+    await saveBaseline("port-1250");
+
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await page.evaluate(() => window.__animatica?.seek(2000));
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "New clip for the scene" })
+      .getByRole("button", { name: /^Sheen/ })
+      .click();
+
+    await pauseIfPlaying(page);
+    await page.evaluate(() => {
+      window.__animatica?.seek(0);
+      window.__animatica?.seek(1250);
+    });
+    expect(await brighterInsideHere("land-1250")).toBeGreaterThan(100);
+
+    await page.locator("#fx-swidth").fill("30");
+    await expect
+      .poll(() => brighterInsideHere("land-1250"))
+      .toBeGreaterThan(100);
+    await page.keyboard.press("Control+z");
+    await expect
+      .poll(() => brighterInsideHere("land-1250"))
+      .toBeGreaterThan(100);
+
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await expect
+      .poll(() => brighterInsideHere("port-1250"))
+      .toBeGreaterThan(50);
+  });
+
   for (const [title, root, strip] of [
     ["Starlight Meadow", sampleRoot, true],
     ["Pocket Lines", pocketRoot, false],

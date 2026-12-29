@@ -1703,13 +1703,24 @@ export async function createLivePicture(
       const prev = activeSoloClip;
       activeSoloClip = undefined;
       if (!Number.isFinite(prev.endAt) || prev.loop || clockMs < prev.endAt) {
+        const restartAt =
+          prev.loop && clockMs < prev.startAt ? clockMs : prev.startAt;
+        const dur =
+          prev.clip.kind === "sequence" ? Infinity : clipEnd(prev.clip);
+        const restartEndAt = Number.isFinite(dur) ? restartAt + dur : Infinity;
         const activeIds = playSoloIds(
           prev.clip,
-          prev.startAt,
+          restartAt,
           prefersReducedMotion(),
         );
         if (activeIds.length > 0) {
-          activeSoloClip = { ...prev, activeIds, cycleEnded: false };
+          activeSoloClip = {
+            ...prev,
+            startAt: restartAt,
+            endAt: restartEndAt,
+            activeIds,
+            cycleEnded: false,
+          };
         } else {
           emitStatus();
           onActiveClipChange?.(null);
@@ -1971,13 +1982,17 @@ export async function createLivePicture(
     const duration = isSequence ? Infinity : clipEnd(clip);
     if (duration <= 0) return false;
     let effectiveStartAt = startAt;
-    if (loop && Number.isFinite(duration)) {
-      const cycle = duration + SOLO_LOOP_PAUSE_MS;
-      if (clockMs >= effectiveStartAt + cycle) {
-        effectiveStartAt +=
-          Math.floor((clockMs - effectiveStartAt) / cycle) * cycle;
+    if (loop) {
+      if (Number.isFinite(duration)) {
+        const cycle = duration + SOLO_LOOP_PAUSE_MS;
+        if (clockMs >= effectiveStartAt + cycle) {
+          effectiveStartAt +=
+            Math.floor((clockMs - effectiveStartAt) / cycle) * cycle;
+        } else if (clockMs < effectiveStartAt) {
+          effectiveStartAt = Math.floor(clockMs / cycle) * cycle;
+        }
       } else if (clockMs < effectiveStartAt) {
-        effectiveStartAt = Math.floor(clockMs / cycle) * cycle;
+        effectiveStartAt = clockMs;
       }
     }
     const endAt = Number.isFinite(duration)
@@ -2172,16 +2187,24 @@ export async function createLivePicture(
         }
         forgetAt(clockMs);
       }
-    } else if (activeSoloClip && Number.isFinite(activeSoloClip.endAt)) {
+    } else if (activeSoloClip) {
       if (activeSoloClip.loop) {
         if (
-          clockMs >= activeSoloClip.endAt + SOLO_LOOP_PAUSE_MS ||
+          (Number.isFinite(activeSoloClip.endAt) &&
+            clockMs >= activeSoloClip.endAt + SOLO_LOOP_PAUSE_MS) ||
           clockMs < activeSoloClip.startAt
         ) {
-          const nextStart = clockMs < activeSoloClip.startAt ? 0 : clockMs;
+          const nextStart =
+            clockMs < activeSoloClip.startAt &&
+            Number.isFinite(activeSoloClip.endAt)
+              ? 0
+              : clockMs;
           startSoloClipOnPlayer(activeSoloClip.clip, nextStart, true);
         }
-      } else if (clockMs >= activeSoloClip.endAt) {
+      } else if (
+        Number.isFinite(activeSoloClip.endAt) &&
+        clockMs >= activeSoloClip.endAt
+      ) {
         activeSoloClip = undefined;
         // Forget the ended clip before restarting idles so a natural end cuts back to idle and drops ended plays.
         forgetAt(clockMs);

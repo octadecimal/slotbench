@@ -729,6 +729,9 @@ export function StudioProvider({
           setPlaying(true);
         }
       }
+      if (typeof window !== "undefined" && window.scrollY > 0) {
+        window.scrollTo({ top: 0, behavior: "auto" });
+      }
       onSelectItem?.();
     },
     [onSelectItem],
@@ -750,6 +753,9 @@ export function StudioProvider({
       setActiveClipId(clipId);
       playingRef.current = true;
       setPlaying(true);
+      if (typeof window !== "undefined" && window.scrollY > 0) {
+        window.scrollTo({ top: 0, behavior: "auto" });
+      }
       onSelectItem?.();
     },
     [onSelectItem],
@@ -831,6 +837,9 @@ export function StudioProvider({
           setActiveClipId(targetClip.id);
           setPlaying(true);
         }
+      }
+      if (typeof window !== "undefined" && window.scrollY > 0) {
+        window.scrollTo({ top: 0, behavior: "auto" });
       }
       onSelectItem?.();
     },
