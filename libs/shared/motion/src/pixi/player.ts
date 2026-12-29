@@ -106,6 +106,9 @@ type RigView = {
   rig: Rig;
   position: ReelPosition | undefined;
   place: string | undefined;
+  parent: Container;
+  layers: string;
+  pictures: readonly [string, Texture | undefined][];
   drawing: ReturnType<typeof createRigDrawing>;
   rest: Container;
   renderable: boolean;
@@ -167,11 +170,7 @@ export function playMotion(
     return chooseRig(motion.rigs, target, scene.shownPictures);
   }
 
-  function collectFollowers(
-    rig: Rig,
-    rigParent: Container,
-    layers: readonly RigLayer[],
-  ): Follower[] {
+  function followerContainers(rig: Rig): Container[] {
     if (rig.target.kind !== "element") return [];
     const elements = scene.layout.hierarchy.elements;
     const propOf = new Map<string, string>();
@@ -180,11 +179,7 @@ export function playMotion(
         for (const childId of e.children) propOf.set(childId, e.id);
       }
     }
-    const artLayer = layers.find((l) => l.kind === "artwork") ?? layers[0];
-    if (!artLayer) return [];
-    const { a, b, c, d, tx, ty } = artLayer.transform;
-    const layerMatrix = new Matrix(a, b, c, d, tx, ty);
-    const result: Follower[] = [];
+    const result: Container[] = [];
     for (const el of elements) {
       if (
         (el.kind !== "shadow" && el.kind !== "glow") ||
@@ -198,9 +193,23 @@ export function playMotion(
           : propOf.get(el.id);
       if (casterId !== rig.target.id) continue;
       const container = scene.artwork({ kind: "element", id: el.id });
-      if (!container) continue;
+      if (container) result.push(container);
+    }
+    return result;
+  }
+
+  function collectFollowers(
+    rig: Rig,
+    rigParent: Container,
+    layers: readonly RigLayer[],
+  ): Follower[] {
+    const artLayer = layers.find((l) => l.kind === "artwork") ?? layers[0];
+    if (!artLayer) return [];
+    const { a, b, c, d, tx, ty } = artLayer.transform;
+    const layerMatrix = new Matrix(a, b, c, d, tx, ty);
+    return followerContainers(rig).map((container) => {
       container.updateLocalTransform();
-      result.push({
+      return {
         container,
         rigParent,
         layerMatrix,
@@ -210,9 +219,20 @@ export function playMotion(
         origRotation: container.rotation,
         origSkew: { x: container.skew.x, y: container.skew.y },
         active: false,
-      });
+      };
+    });
+  }
+
+  function rigPictures(rig: Rig): [string, Texture | undefined][] {
+    const ids = new Set<string>();
+    for (const p of rig.parts) {
+      ids.add(p.pictureId);
+      if (p.effects) ids.add(p.effects.shadow).add(p.effects.glow);
     }
-    return result;
+    if (rig.variant.effects) {
+      ids.add(rig.variant.effects.shadow).add(rig.variant.effects.glow);
+    }
+    return [...ids].map((id) => [id, scene.pictures.get(id)]);
   }
 
   function bind(rig: Rig, position?: ReelPosition) {
@@ -230,6 +250,9 @@ export function playMotion(
       rig,
       position,
       place,
+      parent: binding.parent,
+      layers: JSON.stringify(binding.layers),
+      pictures: rigPictures(rig),
       drawing: createRigDrawing(
         binding.parent,
         scene.pictures,
@@ -596,27 +619,36 @@ export function playMotion(
     },
     update(next) {
       if (destroyed) return;
-      if (next === motion) {
-        for (const visual of shown) {
-          if (visual.kind === "outline") visual.view.hide();
-        }
-        for (const [key, view] of rigs) {
-          if (
-            view.rig.target.kind === "element" &&
-            rigForTarget(view.rig.target) === view.rig
-          )
-            continue;
-          showRig(view, undefined);
-          view.drawing.destroy();
-          rigs.delete(key);
-        }
-        boxes.clear();
-        bindElements();
-        return;
-      }
-      reset();
+      for (const play of plays.values()) release(play);
       motion = next;
       clips = clipIndex(next);
+      boxes.clear();
+      for (const [key, view] of rigs) {
+        const chosen =
+          view.rig.target.kind === "element"
+            ? rigForTarget(view.rig.target)
+            : undefined;
+        const binding =
+          chosen === view.rig ? scene.rig(chosen, view.position) : undefined;
+        const nextFollowers =
+          chosen === view.rig ? followerContainers(chosen) : undefined;
+        if (
+          chosen === view.rig &&
+          binding &&
+          binding.parent === view.parent &&
+          binding.rest === view.rest &&
+          JSON.stringify(binding.layers) === view.layers &&
+          view.pictures.every(([id, tex]) => scene.pictures.get(id) === tex) &&
+          nextFollowers?.length === view.followers.length &&
+          nextFollowers.every((c, i) => c === view.followers[i]!.container)
+        ) {
+          view.subjectBones = subjectBoneIds(motion, view.rig.target);
+          continue;
+        }
+        showRig(view, undefined);
+        view.drawing.destroy();
+        rigs.delete(key);
+      }
       bindElements();
       for (const [id, play] of plays) {
         const clip = clips.get(play.clip.id);

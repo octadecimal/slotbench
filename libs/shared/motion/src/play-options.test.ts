@@ -735,4 +735,153 @@ describe("player lifecycle: clear, finite expiry, and selective update", () => {
     expect(sidekickMeshAfter!.geometry.positions[1]).toBeCloseTo(-80);
     player.destroy();
   });
+
+  it("rebinds an element whose container or picture changes on same-document update() while keeping an unchanged element's mesh", () => {
+    const sidekickVariant = {
+      ...variant,
+      id: "sidekick-1",
+      assetId: "sidekick",
+    };
+    const twoScene = BuiltScene.parse({
+      ...scene,
+      hierarchy: {
+        roots: ["hero", "sidekick", "reels", "bg"],
+        elements: [
+          ...scene.hierarchy.elements,
+          {
+            id: "sidekick",
+            name: "sidekick",
+            kind: "prop",
+            assetId: "sidekick",
+            variantId: "sidekick-1",
+            children: ["sidekick-art"],
+          },
+          { id: "sidekick-art", name: "artwork", kind: "artwork" },
+        ],
+      },
+      layouts: {
+        landscape: {
+          ...scene.layouts.landscape,
+          placements: {
+            ...scene.layouts.landscape.placements,
+            sidekick: {
+              position: { x: 100, y: 150 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            "sidekick-art": {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+          },
+        },
+      },
+      variants: [variant, sidekickVariant],
+    });
+    const heroMove = { ...moveA };
+    const doc: MotionDocument = {
+      schemaVersion: 1,
+      rigs: [
+        motion.rigs[0]!,
+        {
+          ...motion.rigs[0]!,
+          target: { kind: "element", id: "sidekick" },
+          variant: sidekickVariant,
+          parts: [{ ...motion.rigs[0]!.parts[0]!, pictureId: "sidekick-1" }],
+        },
+      ],
+      clips: [
+        heroMove,
+        {
+          ...moveB,
+          id: "sidekick-b",
+          name: "b",
+          target: { kind: "element", id: "sidekick" },
+        },
+      ],
+    };
+    let heroParent = new Container();
+    const heroRest = new Container();
+    const sidekickParent = new Container();
+    const sidekickRest = new Container();
+    const pictures = new Map([
+      ["hero-1", new Texture({ label: "hero-1-a" })],
+      ["sidekick-1", new Texture({ label: "sidekick-1" })],
+    ]);
+    const layers = [
+      {
+        kind: "artwork" as const,
+        transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+        tint: "#ffffff",
+        opacity: 1,
+      },
+    ];
+    const findMesh = (node: Container): Mesh | undefined => {
+      if (node instanceof Mesh) return node;
+      for (const child of node.children) {
+        const found = findMesh(child);
+        if (found) return found;
+      }
+      return undefined;
+    };
+
+    const player = playMotion(
+      {
+        layout: twoScene,
+        pictures,
+        front: () => new Container(),
+        artwork: () => new Container(),
+        rig: (rig) => {
+          if (rig.target.kind !== "element") return undefined;
+          return rig.target.id === "hero"
+            ? { parent: heroParent, rest: heroRest, layers }
+            : { parent: sidekickParent, rest: sidekickRest, layers };
+        },
+      },
+      doc,
+    );
+    player.play("a", 0, { target: { kind: "element", id: "hero" }, blend: 0 });
+    player.play("b", 0, {
+      target: { kind: "element", id: "sidekick" },
+      blend: 0,
+    });
+    player.draw(200);
+
+    const oldHeroParent = heroParent;
+    const sidekickMeshBefore = findMesh(sidekickParent);
+    expect(findMesh(oldHeroParent)).toBeDefined();
+    expect(sidekickMeshBefore).toBeDefined();
+
+    // Replace hero's parent container and call update() with the same document object.
+    heroParent = new Container();
+    player.update(doc);
+    player.draw(250);
+
+    expect(findMesh(oldHeroParent)).toBeUndefined();
+    const heroMeshAfterContainer = findMesh(heroParent);
+    expect(heroMeshAfterContainer).toBeDefined();
+    expect(findMesh(sidekickParent)).toBe(sidekickMeshBefore);
+
+    // Replace hero's texture in pictures and edit clip strength in place on the same doc.
+    const nextTex = new Texture({ label: "hero-1-b" });
+    pictures.set("hero-1", nextTex);
+    heroMove.strength = 0.5;
+    player.update(doc);
+    player.draw(300);
+
+    const heroMeshAfterTex = findMesh(heroParent);
+    expect(heroMeshAfterTex).toBeDefined();
+    expect(heroMeshAfterTex).not.toBe(heroMeshAfterContainer);
+    expect(heroMeshAfterTex!.texture).toBe(nextTex);
+    expect(heroMeshAfterTex!.geometry.positions[0]).toBeCloseTo(50);
+    expect(findMesh(sidekickParent)).toBe(sidekickMeshBefore);
+    player.destroy();
+  });
 });
