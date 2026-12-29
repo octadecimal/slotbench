@@ -10,7 +10,9 @@ import {
 import type { PageStage } from "mechanaria-engine-frontend/systems/stage";
 import {
   measureScreenRate,
+  playGameHref,
   playMoment,
+  ScreenRateError,
   StillMovingError,
   waitForIdle,
 } from "./speed-runner.ts";
@@ -60,6 +62,23 @@ export function startCheckOverlay({
   let unsupportedError: Error | undefined;
   const stopRecord = stage.meter.record();
 
+  const showFinal = (text: string) => {
+    if (cancelled) return;
+    box.textContent = "";
+    const body = page.createElement("div");
+    body.className = "mechanaria-check-body";
+    body.textContent = text;
+    const footer = page.createElement("div");
+    footer.className = "mechanaria-check-footer";
+    footer.append("This page only checks the speed. ");
+    const link = page.createElement("a");
+    link.className = "mechanaria-check-play-link";
+    link.href = playGameHref(page.defaultView?.location.href ?? page.baseURI);
+    link.textContent = "Play the game";
+    footer.append(link);
+    box.append(body, footer);
+  };
+
   let rejectUnsupported: ((error: Error) => void) | undefined;
   const unsupportedPromise = new Promise<never>((_, reject) => {
     rejectUnsupported = reject;
@@ -69,9 +88,7 @@ export function startCheckOverlay({
 
   const stopUnsupported = onCheckUnsupported?.((error) => {
     unsupportedError = error;
-    if (!cancelled) {
-      box.textContent = `Check refused: ${error.message}`;
-    }
+    showFinal(`Check refused: ${error.message}`);
     rejectUnsupported?.(error);
   });
 
@@ -87,16 +104,19 @@ export function startCheckOverlay({
     } catch (error) {
       if (!cancelled) {
         const message = error instanceof Error ? error.message : String(error);
-        box.textContent = message.includes("No bets were placed")
-          ? `Check refused: ${message}`
-          : `Check refused: could not verify server (${message}).`;
+        showFinal(
+          message.includes("No bets were placed")
+            ? `Check refused: ${message}`
+            : `Check refused: could not verify server (${message}).`,
+        );
       }
       return;
     }
     if (cancelled || unsupportedError) return;
     if (!plan) {
-      box.textContent =
-        "Check refused: this server does not hand out recorded rounds (start with --check). No bets were placed.";
+      showFinal(
+        "Check refused: this server does not hand out recorded rounds (start with --check). No bets were placed.",
+      );
       return;
     }
 
@@ -107,17 +127,31 @@ export function startCheckOverlay({
       await raceUnsupported(waitForIdle(model, 15_000));
     } catch (error) {
       if (!cancelled && !unsupportedError) {
-        box.textContent = `Check refused: ${error instanceof Error ? error.message : String(error)}`;
+        showFinal(
+          `Check refused: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
       return;
     }
     if (cancelled || unsupportedError) return;
 
-    box.textContent = "Measuring screen rate...";
-    const screenFps = await measureScreenRate(1000);
-    if (cancelled || unsupportedError) return;
-
     const layout = win.innerHeight > win.innerWidth ? "portrait" : "landscape";
+    box.textContent = "Measuring screen rate...";
+    let screenFps: number;
+    try {
+      screenFps = await raceUnsupported(measureScreenRate(1000));
+    } catch (error) {
+      if (!cancelled && !unsupportedError) {
+        const detail = error instanceof Error ? error.message : String(error);
+        showFinal(
+          error instanceof ScreenRateError
+            ? `Check no judgement (${layout}): ${detail}`
+            : `Check error: ${detail}`,
+        );
+      }
+      return;
+    }
+    if (cancelled || unsupportedError) return;
     const startSharpness = stage.sharpness();
     const targetFps =
       stage.maxFrameRate !== undefined ? Math.min(60, stage.maxFrameRate) : 60;
@@ -212,9 +246,13 @@ export function startCheckOverlay({
           setCheckRound(undefined);
           if (!cancelled && !unsupportedError) {
             if (error instanceof StillMovingError) {
-              box.textContent = `Check no judgement (${layout}): ${name} — ${error.message}`;
+              showFinal(
+                `Check no judgement (${layout}): ${name} — ${error.message}`,
+              );
             } else {
-              box.textContent = `Check error in ${name}: ${error instanceof Error ? error.message : String(error)}`;
+              showFinal(
+                `Check error in ${name}: ${error instanceof Error ? error.message : String(error)}`,
+              );
             }
           }
           return;
@@ -268,15 +306,17 @@ export function startCheckOverlay({
         ? "n/a"
         : `${slowestDraws}/0.5s (${slowestDraws * 2} fps) in ${slowestMoment}`;
 
-    box.textContent = [
-      `Check ${verdict} (${layout}, screen ${Math.round(screenFps)} Hz, target ${targetFps} fps)`,
-      ...(noJudgementReason !== undefined
-        ? [`Reason: ${noJudgementReason}`]
-        : []),
-      ...lines,
-      `Slowest: ${slowestText}`,
-      `Rest: ${restSnap.restDraws} draws/5s | Sharpness: ${startSharpness.toFixed(2)} -> ${endSharpness.toFixed(2)}`,
-    ].join("\n");
+    showFinal(
+      [
+        `Check ${verdict} (${layout}, screen ${Math.round(screenFps)} Hz, target ${targetFps} fps)`,
+        ...(noJudgementReason !== undefined
+          ? [`Reason: ${noJudgementReason}`]
+          : []),
+        ...lines,
+        `Slowest: ${slowestText}`,
+        `Rest: ${restSnap.restDraws} draws/5s | Sharpness: ${startSharpness.toFixed(2)} -> ${endSharpness.toFixed(2)}`,
+      ].join("\n"),
+    );
   })();
 
   return () => {

@@ -174,6 +174,13 @@ function isStillMovingError(error: unknown): boolean {
   return error instanceof Error && /still moving after/i.test(error.message);
 }
 
+function isScreenRateError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    /could not measure screen rate/i.test(error.message)
+  );
+}
+
 export interface Part1ProbeClient {
   readonly maxFrameRate: () => Promise<number | undefined>;
   readonly sharpness: () => Promise<number>;
@@ -468,9 +475,25 @@ async function runPart1(url: string, plan: CheckPlan): Promise<PartOutcome> {
       );
       await page.evaluate(`window.__mechanariaSpeedProbe.waitForIdle(15000)`);
 
-      const rafFps = await page.evaluate<number>(
-        `window.__mechanariaSpeedProbe.measureRaf(1000)`,
-      );
+      let rafFps: number;
+      try {
+        rafFps = await page.evaluate<number>(
+          `window.__mechanariaSpeedProbe.measureRaf(1000)`,
+        );
+      } catch (error) {
+        if (isScreenRateError(error)) {
+          overall = combineOutcome(overall, {
+            status: "no-judgement",
+            exhaustedRetries: false,
+          });
+          console.log(
+            `[${scr.label}] NO-JUDGEMENT | reason: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          await ctx.close();
+          continue;
+        }
+        throw error;
+      }
       const startCanvas = await page.evaluate<{
         readonly width: number;
         readonly height: number;

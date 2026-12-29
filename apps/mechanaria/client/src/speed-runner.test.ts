@@ -9,6 +9,7 @@ import {
 } from "./speed-probe.ts";
 import {
   measureScreenRate,
+  playGameHref,
   playMoment,
   waitForStill,
   type SpinWindow,
@@ -425,5 +426,74 @@ describe("speed-runner & speed-probe", () => {
     } finally {
       vi.spyOn(performance, "now").mockImplementation(origPerfNow);
     }
+  });
+
+  it("Round 4 Point 2a: measureScreenRate restarts after a 2 s hidden pause right after frame 1 and reports 60 Hz", async () => {
+    const queue: ((t: number) => void)[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: (t: number) => void) => {
+      queue.push(cb);
+      return queue.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+
+    const visListeners = new Set<() => void>();
+    let hidden = false;
+    vi.stubGlobal("document", {
+      get hidden() {
+        return hidden;
+      },
+      addEventListener(type: string, fn: () => void) {
+        if (type === "visibilitychange") visListeners.add(fn);
+      },
+      removeEventListener(type: string, fn: () => void) {
+        if (type === "visibilitychange") visListeners.delete(fn);
+      },
+    });
+
+    let fakeNow = 1000;
+    const ratePromise = measureScreenRate(1000);
+
+    // Frame 1 runs normally.
+    for (const cb of queue.splice(0)) cb(fakeNow);
+
+    // Immediately hidden for 2 full seconds.
+    hidden = true;
+    for (const fn of [...visListeners]) fn();
+    fakeNow += 2000;
+
+    // Visible again, followed by perfect 60 Hz frames.
+    hidden = false;
+    for (const fn of [...visListeners]) fn();
+    for (let i = 0; i < 70 && queue.length > 0; i++) {
+      for (const cb of queue.splice(0)) cb(fakeNow);
+      fakeNow += 1000 / 60;
+    }
+
+    const rate = await ratePromise;
+    expect(rate).toBeGreaterThan(59.9);
+    expect(rate).toBeLessThan(60.1);
+  });
+
+  it("Round 4 Point 2b: measureScreenRate rejects with no-judgement if 20 visible intervals never arrive", async () => {
+    vi.stubGlobal("requestAnimationFrame", () => 1);
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    vi.stubGlobal("document", {
+      hidden: true,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    });
+
+    await expect(
+      measureScreenRate(100, { minIntervals: 20, maxWaitMs: 40 }),
+    ).rejects.toThrow(/no judgement/i);
+  });
+
+  it("Round 4 Point 1: playGameHref removes only `check` and keeps other query params and hash", () => {
+    expect(playGameHref("http://127.0.0.1:5173/?check")).toBe(
+      "http://127.0.0.1:5173/",
+    );
+    expect(playGameHref("http://127.0.0.1:5173/?fps=1&check&lang=en#top")).toBe(
+      "http://127.0.0.1:5173/?fps=1&lang=en#top",
+    );
   });
 });

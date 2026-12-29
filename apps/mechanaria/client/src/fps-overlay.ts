@@ -55,9 +55,26 @@ export function attachFpsOverlay({
 
   let stopped = false;
   let screenFps = Math.max(60, targetFps);
-  void measureScreenRate(1000).then((rate) => {
-    if (!stopped && rate > 0) screenFps = rate;
-  });
+  const doc = typeof document !== "undefined" ? document : undefined;
+  let retryOnVisible: (() => void) | undefined;
+  const sampleScreenRate = () => {
+    void measureScreenRate(1000).then(
+      (rate) => {
+        if (!stopped && rate > 0) screenFps = rate;
+      },
+      () => {
+        if (stopped || !doc) return;
+        retryOnVisible = () => {
+          if (stopped || doc.hidden) return;
+          doc.removeEventListener("visibilitychange", retryOnVisible!);
+          retryOnVisible = undefined;
+          sampleScreenRate();
+        };
+        doc.addEventListener("visibilitychange", retryOnVisible);
+      },
+    );
+  };
+  sampleScreenRate();
 
   let stretchStart = 0;
   let stretchFrames: FrameSample[] = [];
@@ -129,6 +146,10 @@ export function attachFpsOverlay({
 
   return () => {
     stopped = true;
+    if (retryOnVisible && doc) {
+      doc.removeEventListener("visibilitychange", retryOnVisible);
+      retryOnVisible = undefined;
+    }
     stopFrame();
     stopMoving();
     box.remove();

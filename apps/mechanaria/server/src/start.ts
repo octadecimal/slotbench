@@ -126,7 +126,7 @@ export async function startServer(
       : options.math;
   const checkRounds = options.check?.rounds;
   const pickedRoundStorage = new AsyncLocalStorage<RecordedRound>();
-  const math: MathPackage = checkRounds
+  const checkMath: MathPackage | undefined = checkRounds
     ? {
         ...baseMath,
         pick() {
@@ -139,8 +139,11 @@ export async function startServer(
           return chosen;
         },
       }
-    : baseMath;
-  const libraries = registryFor(math, options.wallet);
+    : undefined;
+  const libraries = registryFor(baseMath, options.wallet);
+  const checkLibraries = checkMath
+    ? registryFor(checkMath, options.wallet)
+    : undefined;
   const { errors, warnings } = gameCheck({
     game,
     side: "backend",
@@ -151,7 +154,7 @@ export async function startServer(
       ),
       engineFields: {},
     },
-    math: math.facts,
+    math: baseMath.facts,
   });
   for (const { at, message } of warnings) log(`Warning, at ${at}: ${message}`);
   if (errors.length > 0) {
@@ -170,14 +173,18 @@ export async function startServer(
     systems: [runStorage([], () => Promise.resolve()), ...shared],
     pickFailed,
   });
-  mustPayWholeUnits(math, rules.betLevels);
+  mustPayWholeUnits(baseMath, rules.betLevels);
 
-  const journalFolder = options.check
-    ? join(options.data, "check")
-    : options.data;
-  await mkdir(journalFolder, { recursive: true });
-  const journal = await openJournal(join(journalFolder, "journal.ndjson"));
+  await mkdir(options.data, { recursive: true });
+  const journal = await openJournal(join(options.data, "journal.ndjson"));
+  let checkJournal: Awaited<ReturnType<typeof openJournal>> | undefined;
+  if (options.check) {
+    const checkFolder = join(options.data, "check");
+    await mkdir(checkFolder, { recursive: true });
+    checkJournal = await openJournal(join(checkFolder, "journal.ndjson"));
+  }
   let operator: Operator | undefined;
+  let checkOperator: Operator | undefined;
   let players: PlayerServer | undefined;
   try {
     const { cutShort } = journal;
@@ -186,17 +193,24 @@ export async function startServer(
         `The last stop cut record ${cutShort.line} short. Nobody was told of it, so it was dropped.`,
       );
     }
-    await mustBeOfMath(
-      journal.system,
-      math.facts.identity,
-      options.check !== undefined,
-    );
+    await mustBeOfMath(journal.system, baseMath.facts.identity, false);
+    if (checkJournal) {
+      await mustBeOfMath(checkJournal.system, baseMath.facts.identity, true);
+    }
     let broken = false;
     journal.running.listen((event, { reason }) => {
       if (event !== "failed") return;
       broken = true;
       log(
         `The journal could not be written: ${JSON.stringify(reason)}. No request is answered until the server is started again.`,
+      );
+    });
+    let checkBroken = false;
+    checkJournal?.running.listen((event, { reason }) => {
+      if (event !== "failed") return;
+      checkBroken = true;
+      log(
+        `The check journal could not be written: ${JSON.stringify(reason)}. No check request is answered until the server is started again.`,
       );
     });
     const paused = later<undefined>();
@@ -216,6 +230,16 @@ export async function startServer(
       pickFailed,
     });
     operator = running;
+    const runningCheck =
+      checkJournal && checkLibraries
+        ? createOperator({
+            game,
+            libraries: checkLibraries,
+            systems: [checkJournal, ...shared],
+            pickFailed,
+          })
+        : undefined;
+    checkOperator = runningCheck;
     // Another wallet keeps its money elsewhere, and the journal has none of its moves.
     if (!options.wallet) {
       const { rounds, balances } = checkBooks(journal.system.records());
@@ -224,7 +248,10 @@ export async function startServer(
       );
     }
 
-    const recovered = recover(running, log);
+    const recovered = Promise.all([
+      recover(running, log),
+      ...(runningCheck ? [recover(runningCheck, log)] : []),
+    ]).then(() => undefined);
     // A failure before the first request stops the start. A later one is only told.
     const isDone = await Promise.race([
       recovered.then(() => true),
@@ -248,33 +275,40 @@ export async function startServer(
       gone: AbortSignal,
       checkMeta?: CheckRequestMeta,
     ) => {
-      if (broken || stopping) return unavailable;
+      const isCheckRequest = checkMeta !== undefined;
+      if (stopping || (isCheckRequest ? checkBroken : broken)) {
+        return unavailable;
+      }
       // A spin goes on by itself, because its money may have moved.
       const limit =
         asked.for === "session" ? limitOf(time.system, gone) : undefined;
       let answer: Promise<Awaited<ReturnType<Operator["answer"]>>>;
-      if (checkRounds && asked.for === "spin") {
-        const { sessionId, requestId } = asked.message;
-        const reqKey = `${sessionId}:${requestId}`;
-        let chosen = checkPickedByRequest.get(reqKey);
-        if (!chosen) {
-          const requestedRound = checkMeta?.roundName;
-          const byName =
-            requestedRound !== undefined
-              ? checkRounds.get(requestedRound)
-              : undefined;
-          if (!byName) {
-            return {
-              error: "bad-request" as const,
-              message: `Unknown check round "${requestedRound ?? ""}".`,
-            };
+      if (isCheckRequest && checkRounds && runningCheck) {
+        if (asked.for === "spin") {
+          const { sessionId, requestId } = asked.message;
+          const reqKey = `${sessionId}:${requestId}`;
+          let chosen = checkPickedByRequest.get(reqKey);
+          if (!chosen) {
+            const requestedRound = checkMeta.roundName;
+            const byName =
+              requestedRound !== undefined
+                ? checkRounds.get(requestedRound)
+                : undefined;
+            if (!byName) {
+              return {
+                error: "bad-request" as const,
+                message: `Unknown check round "${requestedRound ?? ""}".`,
+              };
+            }
+            chosen = byName;
+            checkPickedByRequest.set(reqKey, chosen);
           }
-          chosen = byName;
-          checkPickedByRequest.set(reqKey, chosen);
+          answer = pickedRoundStorage.run(chosen, () =>
+            runningCheck.answer(asked, limit?.end),
+          );
+        } else {
+          answer = runningCheck.answer(asked, limit?.end);
         }
-        answer = pickedRoundStorage.run(chosen, () =>
-          running.answer(asked, limit?.end),
-        );
       } else {
         answer = running.answer(asked, limit?.end);
       }
@@ -282,7 +316,7 @@ export async function startServer(
       try {
         const body = await answer;
         // What it read may be older than what the journal holds.
-        return broken ? unavailable : body;
+        return (isCheckRequest ? checkBroken : broken) ? unavailable : body;
       } catch (failure) {
         if (gone.aborted && limit) return unavailable;
         throw failure;
@@ -317,9 +351,11 @@ export async function startServer(
       const finished = Promise.allSettled([...requests]);
       await Promise.race([finished, paused.promise, wait(stopWaitMs)]);
       running.stop();
+      runningCheck?.stop();
       await listening.cutOff();
       await closed;
       await journal.close();
+      await checkJournal?.close();
       log("Stopped.");
     };
     return {
@@ -329,10 +365,12 @@ export async function startServer(
     };
   } catch (error) {
     operator?.stop();
+    checkOperator?.stop();
     const closed = players?.close();
     await players?.cutOff();
     await closed;
     await journal.close();
+    await checkJournal?.close();
     throw error;
   }
 }

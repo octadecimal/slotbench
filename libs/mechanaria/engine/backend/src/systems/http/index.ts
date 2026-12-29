@@ -198,7 +198,7 @@ export async function servePlayers({
       Object.hasOwn(checkPaths, address);
     const path = isCheckPath
       ? checkPaths[address]
-      : check === undefined && Object.hasOwn(paths, address)
+      : Object.hasOwn(paths, address)
         ? paths[address]
         : undefined;
     if (!path) throw badRequest(404, "There is nothing at this path.");

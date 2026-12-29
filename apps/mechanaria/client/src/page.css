@@ -83,12 +83,42 @@ progress {
   background: rgba(11, 15, 20, 0.94);
   color: #fff;
   font:
-    600 13px/1.45 system-ui,
+    600 12.5px/1.4 system-ui,
     sans-serif;
   text-align: left;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   pointer-events: auto;
+}
+.mechanaria-check-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mechanaria-check-footer {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  white-space: normal;
+}
+.mechanaria-check-play-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: #245b52;
+  color: #fff;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.mechanaria-check-play-link:focus-visible {
+  outline: 2px solid #f0cf8a;
+  outline-offset: 2px;
 }
 [role="alert"] {
   position: absolute;

@@ -34,28 +34,103 @@ export class StillMovingError extends Error {
   }
 }
 
+/** Thrown when the screen refresh rate cannot be measured reliably (e.g. stayed hidden). */
+export class ScreenRateError extends Error {
+  constructor(
+    message = "no judgement: could not measure screen rate (too few visible frames)",
+  ) {
+    super(message);
+    this.name = "ScreenRateError";
+  }
+}
+
+/** Returns the same URL without the `check` query parameter while keeping all other parameters. */
+export function playGameHref(currentHref: string): string {
+  const url = new URL(currentHref);
+  url.searchParams.delete("check");
+  return url.href;
+}
+
+export interface MeasureScreenRateOptions {
+  /** Minimum consecutive visible intervals required before accepting a rate. */
+  readonly minIntervals?: number;
+  /** Maximum total wall time before rejecting with `ScreenRateError`. */
+  readonly maxWaitMs?: number;
+}
+
 /**
  * Measures the browser's actual `requestAnimationFrame` rate over `durationMs`.
- * Times intervals between consecutive animation frame timestamps starting from the first
- * frame (never from the call time) and returns `1000 / median(interval)` so a single odd
- * frame cannot shift the measured screen rate.
+ * Times intervals between consecutive visible animation frame timestamps starting from the
+ * first visible frame, restarts if the page was hidden or stalled, requires at least
+ * `minIntervals` (default 20) intervals, and returns `1000 / median(interval)` so a single
+ * odd frame cannot shift the measured screen rate. Rejects with `ScreenRateError` if enough
+ * visible intervals never arrive within `maxWaitMs`.
  */
-export function measureScreenRate(durationMs = 1000): Promise<number> {
-  return new Promise<number>((resolve) => {
+export function measureScreenRate(
+  durationMs = 1000,
+  options?: MeasureScreenRateOptions,
+): Promise<number> {
+  const minIntervals = options?.minIntervals ?? 20;
+  const maxWaitMs = options?.maxWaitMs ?? Math.max(durationMs * 8, 8_000);
+  return new Promise<number>((resolve, reject) => {
     let first: number | undefined;
     let prev: number | undefined;
+    let rafId: number | undefined;
+    let done = false;
     const deltas: number[] = [];
+
+    const resetSample = () => {
+      first = undefined;
+      prev = undefined;
+      deltas.length = 0;
+    };
+
+    const doc = typeof document !== "undefined" ? document : undefined;
+    const onVisibilityChange = () => {
+      resetSample();
+    };
+    doc?.addEventListener("visibilitychange", onVisibilityChange);
+
+    const cleanup = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (rafId !== undefined) cancelAnimationFrame(rafId);
+      doc?.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new ScreenRateError());
+    }, maxWaitMs);
+
     const tick = (now: number) => {
+      rafId = undefined;
+      if (done) return;
+      if (doc?.hidden) {
+        resetSample();
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
       if (first === undefined) {
         first = now;
         prev = now;
-        requestAnimationFrame(tick);
+        rafId = requestAnimationFrame(tick);
         return;
       }
       const dt = now - prev!;
       prev = now;
+      // A long pause (> 250 ms) before enough visible intervals arrived indicates a hidden
+      // tab or suspend; restart cleanly from this frame instead of reporting ~0 Hz.
+      if (dt > 250 && deltas.length < minIntervals) {
+        first = now;
+        deltas.length = 0;
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
       if (dt > 0) deltas.push(dt);
-      if (now - first >= durationMs && deltas.length > 0) {
+      if (now - first >= durationMs && deltas.length >= minIntervals) {
+        cleanup();
         deltas.sort((a, b) => a - b);
         const mid = Math.floor(deltas.length / 2);
         const medianDt =
@@ -64,10 +139,10 @@ export function measureScreenRate(durationMs = 1000): Promise<number> {
             : (deltas[mid - 1]! + deltas[mid]!) / 2;
         resolve(1000 / medianDt);
       } else {
-        requestAnimationFrame(tick);
+        rafId = requestAnimationFrame(tick);
       }
     };
-    requestAnimationFrame(tick);
+    rafId = requestAnimationFrame(tick);
   });
 }
 

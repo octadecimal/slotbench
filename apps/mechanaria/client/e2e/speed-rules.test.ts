@@ -304,7 +304,7 @@ test("D2: built engine bundle does not include the yardstick code", async () => 
   expect(yardstickJs).toContain("__mechanariaYardstick");
 });
 
-test("?check refuses to place bets against a server without --check", async ({
+test("?check refuses to place bets against a server without --check and Play the game link opens a playable game", async ({
   page,
 }) => {
   const folder = await copyGame(temp);
@@ -315,12 +315,32 @@ test("?check refuses to place bets against a server without --check", async ({
     if (new URL(req.url()).pathname === "/api/spin") spinRequests++;
   });
   try {
-    await page.goto(`${url}?check`);
+    await page.goto(`${url}?check&fps`);
     const result = page.locator("#mechanaria-check-result");
     await expect(result).toBeVisible();
     await expect(result).toContainText("Check refused");
     await expect(result).toContainText("No bets were placed");
+    await expect(result).toContainText("This page only checks the speed.");
     expect(spinRequests).toBe(0);
+
+    const playLink = result.getByRole("link", { name: "Play the game" });
+    await expect(playLink).toBeVisible();
+    const linkBox = await playLink.boundingBox();
+    expect(linkBox).not.toBeNull();
+    expect(linkBox!.height).toBeGreaterThanOrEqual(44);
+    await playLink.focus();
+    await expect(playLink).toBeFocused();
+
+    // Following the link drops `check`, keeps `fps`, and lands on a playable game where a spin starts.
+    await Promise.all([page.waitForNavigation(), page.keyboard.press("Enter")]);
+    const nextUrl = new URL(page.url());
+    expect(nextUrl.searchParams.has("check")).toBe(false);
+    expect(nextUrl.searchParams.has("fps")).toBe(true);
+    await expect(
+      page.getByRole("button", { name: "Spin", exact: true }),
+    ).toBeEnabled();
+    await page.keyboard.press("Space");
+    await expect.poll(() => spinRequests).toBe(1);
   } finally {
     await dev.close();
   }
@@ -522,7 +542,9 @@ test("E: ?check result for Sample Six stays completely inside 390x844 and 892x41
       "special-win",
       "next-spin",
     ]);
+    expect(finalText).toContain("This page only checks the speed.");
 
+    const playLink = result.getByRole("link", { name: "Play the game" });
     for (const view of [
       { width: 390, height: 844 },
       { width: 892, height: 412 },
@@ -535,16 +557,166 @@ test("E: ?check result for Sample Six stays completely inside 390x844 and 892x41
       expect(box!.x + box!.width).toBeLessThanOrEqual(view.width + 0.5);
       expect(box!.y + box!.height).toBeLessThanOrEqual(view.height + 0.5);
 
+      const linkBox = await playLink.boundingBox();
+      expect(linkBox).not.toBeNull();
+      expect(linkBox!.height).toBeGreaterThanOrEqual(44);
+      expect(linkBox!.x).toBeGreaterThanOrEqual(0);
+      expect(linkBox!.y).toBeGreaterThanOrEqual(0);
+      expect(linkBox!.x + linkBox!.width).toBeLessThanOrEqual(view.width + 0.5);
+      expect(linkBox!.y + linkBox!.height).toBeLessThanOrEqual(
+        view.height + 0.5,
+      );
+
       const layoutInfo = await result.evaluate((el) => ({
         fontSize: Number.parseFloat(getComputedStyle(el).fontSize),
         scrollWidth: el.scrollWidth,
         clientWidth: el.clientWidth,
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
       }));
       expect(layoutInfo.fontSize).toBeGreaterThanOrEqual(11);
       expect(layoutInfo.scrollWidth).toBeLessThanOrEqual(
         layoutInfo.clientWidth + 1,
       );
+      expect(layoutInfo.scrollHeight).toBeLessThanOrEqual(
+        layoutInfo.clientHeight + 1,
+      );
     }
+
+    // Keyboard activation of "Play the game" leaves `?check` and lands on a playable game where a spin starts.
+    let normalSpins = 0;
+    page.on("request", (req) => {
+      if (new URL(req.url()).pathname === "/api/spin") normalSpins++;
+    });
+    await playLink.focus();
+    await expect(playLink).toBeFocused();
+    await page.clock.resume();
+    await Promise.all([page.waitForNavigation(), page.keyboard.press("Enter")]);
+    expect(new URL(page.url()).searchParams.has("check")).toBe(false);
+    await expect(
+      page.getByRole("button", { name: "Spin", exact: true }),
+    ).toBeEnabled();
+    await page.keyboard.press("Space");
+    await expect.poll(() => normalSpins).toBe(1);
+  } finally {
+    await ctx.close();
+    await dev.close();
+    await checkSrv.stop();
+  }
+});
+
+test("hidden for 2 s during screen-rate measurement restarts cleanly and reports 60 Hz passed", async ({
+  browser,
+}) => {
+  const folder = await copyGame(temp);
+  const checkPort = await freePort();
+  const checkSrv = startCheckServer(
+    folder,
+    checkPort,
+    join(temp, "hidden-rate-check"),
+  );
+  await checkSrv.ready;
+  const { dev, url } = await startClient(folder, checkPort);
+  const ctx = await browser.newContext({
+    viewport: { width: 200, height: 120 },
+    deviceScaleFactor: 1,
+  });
+  const page = await ctx.newPage();
+  let inflightApi = 0;
+  page.on("request", (req) => {
+    if (new URL(req.url()).pathname.startsWith("/api/")) inflightApi++;
+  });
+  page.on("requestfinished", (req) => {
+    if (new URL(req.url()).pathname.startsWith("/api/")) {
+      inflightApi = Math.max(0, inflightApi - 1);
+    }
+  });
+  page.on("requestfailed", (req) => {
+    if (new URL(req.url()).pathname.startsWith("/api/")) {
+      inflightApi = Math.max(0, inflightApi - 1);
+    }
+  });
+  try {
+    await page.clock.install();
+    // Exact 60 Hz animation frames (16.6667 ms steps) using the held clock.
+    await page.addInitScript(() => {
+      const step = 1000 / 60;
+      let tick = 0;
+      let origin = -1;
+      let frameCbs: ((t: number) => void)[] = [];
+      let timer: number | undefined;
+      let nextId = 1;
+      const active = new Map<number, (t: number) => void>();
+      const schedule = () => {
+        if (timer !== undefined) return;
+        const now = performance.now();
+        if (origin < 0) {
+          origin = now;
+          tick = 0;
+        }
+        tick++;
+        const delay = Math.max(1, origin + tick * step - now);
+        timer = window.setTimeout(() => {
+          timer = undefined;
+          const batch = frameCbs;
+          frameCbs = [];
+          const t = performance.now();
+          for (const cb of batch) cb(t);
+        }, delay);
+      };
+      window.requestAnimationFrame = (cb) => {
+        const id = nextId++;
+        active.set(id, cb);
+        frameCbs.push((t) => {
+          if (active.delete(id)) cb(t);
+        });
+        schedule();
+        return id;
+      };
+      window.cancelAnimationFrame = (id) => {
+        active.delete(id);
+      };
+    });
+    await page.goto(`${url}?check`);
+    const result = page.locator("#mechanaria-check-result");
+    await expect(result).toContainText("Measuring screen rate");
+
+    // Let 1 picture run, then hide for 2 full seconds right after the first picture.
+    await page.clock.runFor(20);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        get: () => true,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.clock.runFor(2000);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        get: () => false,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    // Step the rest of the check at exact 60 Hz until it finishes.
+    for (let i = 0; i < 160; i++) {
+      await expect.poll(() => inflightApi).toBe(0);
+      const text = (await result.textContent()) ?? "";
+      if (
+        text.includes("Check passed") ||
+        text.includes("Check too slow") ||
+        text.includes("Check no judgement")
+      ) {
+        break;
+      }
+      await page.clock.runFor(500);
+    }
+
+    const finalText = (await result.textContent()) ?? "";
+    expect(finalText).toContain("Check passed");
+    expect(finalText).toContain("screen 60 Hz");
+    expect(finalText).toContain("This page only checks the speed.");
   } finally {
     await ctx.close();
     await dev.close();
