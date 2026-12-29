@@ -465,7 +465,7 @@ describe("unified marks reader, overlap depth, kind checks, and overlays", () =>
       });
       expect(afterMethodRes.valid).toBe(false);
       expect(afterMethodRes.errors.join(" ")).toContain(
-        "after method completion time",
+        "not older than method start time",
       );
 
       // Point 9: Duplicate joint alias (Head + neck) rejected

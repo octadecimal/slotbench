@@ -432,12 +432,14 @@ export async function runCardJobs(
       pendingPrefix?: string;
       outputFiles?: Record<string, string>;
       retryReason?: string;
+      startedAt?: string;
     }) => {
       consecutiveFailures = 0;
       manifest.consecutiveFailures = 0;
       const entry: RunnerManifestEntry = {
         ...(params.existing ?? {}),
         jobId: params.job.jobId,
+        kind: params.job.kind,
         backend: params.job.backend,
         status: "completed",
         outputPath: params.job.outputRelPath,
@@ -452,6 +454,11 @@ export async function runCardJobs(
           : {}),
         ...(params.outputFiles ? { outputFiles: params.outputFiles } : {}),
         ...(params.retryReason ? { retryReason: params.retryReason } : {}),
+        ...(params.startedAt
+          ? { startedAt: params.startedAt }
+          : params.existing?.startedAt
+            ? { startedAt: params.existing.startedAt }
+            : {}),
         completedAt: new Date(nowMs()).toISOString(),
       };
       delete entry.pendingRawPath;
@@ -497,12 +504,14 @@ export async function runCardJobs(
         inputChecksums?: Record<string, string>;
         requestHash?: string;
         retryReason?: string;
+        startedAt?: string;
       },
     ): boolean => {
       consecutiveFailures++;
       manifest.consecutiveFailures = consecutiveFailures;
       manifest.entries[job.jobId] = {
         jobId: job.jobId,
+        kind: job.kind,
         backend: job.backend,
         status: "failed",
         outputPath: job.outputRelPath,
@@ -515,6 +524,7 @@ export async function runCardJobs(
           : {}),
         ...(extra?.requestHash ? { requestHash: extra.requestHash } : {}),
         ...(extra?.retryReason ? { retryReason: extra.retryReason } : {}),
+        ...(extra?.startedAt ? { startedAt: extra.startedAt } : {}),
         completedAt: new Date(nowMs()).toISOString(),
       };
       saveManifest(manifestPath, manifest);
@@ -1253,8 +1263,11 @@ export async function runCardJobs(
         job.backend === "comfy"
           ? `${job.outputRelPath}.pending-raw`
           : `${job.outputRelPath}.pending-reply.json`;
+      const jobStartMs = nowMs();
+      const jobStartedAtIso = new Date(jobStartMs).toISOString();
       const pendingEntry: RunnerManifestEntry = {
         jobId: job.jobId,
+        kind: job.kind,
         backend: job.backend,
         status: "pending",
         outputPath: job.outputRelPath,
@@ -1272,7 +1285,8 @@ export async function runCardJobs(
         seed: job.seed,
         durationSeconds: null,
         ...(retryReason ? { retryReason } : {}),
-        completedAt: new Date(nowMs()).toISOString(),
+        startedAt: jobStartedAtIso,
+        completedAt: jobStartedAtIso,
       };
       manifest.entries[job.jobId] = pendingEntry;
       saveManifest(manifestPath, manifest);
@@ -1292,8 +1306,6 @@ export async function runCardJobs(
           byStop ? { stoppedByCardStop: true } : { stoppedByTimeBudget: true },
         );
       }
-
-      const jobStartMs = nowMs();
 
       if (job.backend === "comfy" && prepared.backend === "comfy") {
         let res: Awaited<ReturnType<typeof host.run>>;
@@ -1366,6 +1378,7 @@ export async function runCardJobs(
             durationSeconds,
             mode: "completed",
             pendingPrefix: attemptPrefix,
+            startedAt: jobStartedAtIso,
             ...(written.outputFiles
               ? { outputFiles: written.outputFiles }
               : {}),
@@ -1498,6 +1511,7 @@ export async function runCardJobs(
           requestHash: prepared.requestHash,
           durationSeconds,
           mode: "completed",
+          startedAt: jobStartedAtIso,
         });
       }
     }

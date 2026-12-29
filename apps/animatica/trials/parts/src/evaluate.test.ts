@@ -443,6 +443,7 @@ const EvidenceSchema = z.object({
     passedRows: z.number(),
     failedRows: z.number(),
     cantBeMeasuredRows: z.number(),
+    notNeededRows: z.number(),
     notMeasuredRows: z.number(),
   }),
   rows: z.array(
@@ -453,7 +454,13 @@ const EvidenceSchema = z.object({
       measurement: z.string(),
       value: z.union([z.number(), z.string(), z.boolean(), z.null()]),
       limit: z.string(),
-      status: z.enum(["pass", "fail", "can't be measured", "not measured"]),
+      status: z.enum([
+        "pass",
+        "fail",
+        "can't be measured",
+        "not needed",
+        "not measured",
+      ]),
       reason: z.string().optional(),
       details: z.record(z.string(), z.unknown()).optional(),
     }),
@@ -599,11 +606,50 @@ describe("Finding 20 & evaluate: full 12-character Stage B CLI run and single-fa
         }
       }
 
-      // Ensure subsequent method runs record completedAt >= markIso
-      await new Promise<void>((r) => setTimeout(r, 15));
+      // Ensure subsequent method runs record startedAt > markIso
+      await new Promise<void>((r) => setTimeout(r, 20));
       expect((await runCli(["check-marks", outDir], cliOpts)).exitCode).toBe(0);
       expect((await runCli(["joints", outDir], cliOpts)).exitCode).toBe(0);
       expect((await runCli(["parts", outDir], cliOpts)).exitCode).toBe(0);
+
+      // Run evaluate before recording per-way look verdicts -> incomplete (missing looks) and reports exact expectedPartsSha256 for all 3 ways
+      const preLookRes = await runCli(["evaluate", outDir], cliOpts);
+      expect(preLookRes.exitCode).toBe(1);
+      const preLookEv = asEvidence(preLookRes.output);
+      const lookIso = new Date().toISOString();
+      for (const ch of TWELVE_CHARACTERS) {
+        for (const cutIdx of [1, 2] as const) {
+          const sub = `cut-${cutIdx}`;
+          const cutRel = `stage-b/${ch.id}/${sub}`;
+          const writeLook = (rowKey: string, fileName: string) => {
+            const row = findRow(preLookEv, `${ch.id}:${sub}:${rowKey}`);
+            const sha = z
+              .object({
+                expectedPartsSha256: z.string().regex(/^[0-9a-f]{64}$/),
+              })
+              .parse(row.details).expectedPartsSha256;
+            writeFileSync(
+              join(outDir, `${cutRel}/${fileName}`),
+              JSON.stringify({
+                imageSha256: sha,
+                passed: true,
+                reviewer: "owner",
+                lookedAt: lookIso,
+                sentence: `Clean ${rowKey} parts.`,
+              }),
+            );
+          };
+          writeLook("parts-look", "look-verdict.json");
+          writeLook(
+            "slice9-find-parts-names",
+            "look-verdict-slice9-names.json",
+          );
+          writeLook(
+            "slice9-find-parts-points",
+            "look-verdict-slice9-points.json",
+          );
+        }
+      }
 
       // 2. Full evaluate on clean 12-character output -> exitCode 0, complete, all 416 rows passing
       const fullRes = await runCli(["evaluate", outDir], cliOpts);
@@ -946,8 +992,9 @@ describe("Finding 20 & evaluate: full 12-character Stage B CLI run and single-fa
         "01-fox-wizard",
       );
 
-      // Fault 8 (Point 8): narrow marked arm inside 12 px seam band on non-prop character (sealed before jobs ran) ->
-      // "can't be measured", exitCode 0, status "complete", allMeasuredPassed = false
+      // Fault 8 (Point 8 + Review-4 point 7): narrow marked arm inside 12 px seam band on non-prop character
+      // -> "can't be measured", exitCode 0, status "complete", allMeasuredPassed = false,
+      // AND full 12-char kind sums ARE still published (counting picture as not passed and naming it)!
       await withFault(
         "stage-b/02-brass-robot/cut-1/marks.json",
         (p) => {
@@ -985,8 +1032,19 @@ describe("Finding 20 & evaluate: full 12-character Stage B CLI run and single-fa
           expect(
             findRow(ev, "02-brass-robot:cut-1:wrong-part-share").status,
           ).toBe("can't be measured");
+          expect(findRow(ev, "02-brass-robot:cut-1:parts-look").status).toBe(
+            "not needed",
+          );
+          const uprightDec = findRow(ev, "cohort:kind-decision:upright");
+          expect(uprightDec.status).toBe("pass");
+          expect(uprightDec.value).toBe(15);
+          expect(
+            z
+              .object({ cantBeMeasuredPictures: z.array(z.string()) })
+              .parse(uprightDec.details).cantBeMeasuredPictures,
+          ).toContain("02-brass-robot:cut-1");
+          expect(findRow(ev, "cohort:better-way:upright").status).toBe("pass");
         },
-        "02-brass-robot",
       );
 
       // Fault 9a (Point 9): resealed marks dated 2035 -> exit 1, not measured
@@ -1090,5 +1148,651 @@ describe("Finding 20 & evaluate: full 12-character Stage B CLI run and single-fa
       rmSync(outDir, { recursive: true, force: true });
       rmSync(backupDir, { recursive: true, force: true });
     }
-  }, 180_000);
+  }, 300_000);
+
+  it("catches all Review-4 re-check cases through the real evaluate command (Points 1-5, 7-9)", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-review4-cases-"));
+    const backupDir = mkdtempSync(join(tmpdir(), "parts-review4-bak-"));
+    const cardStopPath = join(outDir, "card-stop.txt");
+    const servers = await createSyntheticStageBServers();
+
+    try {
+      // Seed 2 characters: 01-fox-wizard (upright, hasTail=true) and 02-brass-robot (upright, hasTail=false)
+      const chars = [TWELVE_CHARACTERS[0]!, TWELVE_CHARACTERS[1]!];
+      const manifestPath = join(outDir, "manifest.json");
+      const manifest = loadManifest(manifestPath);
+      const accepted: Record<string, { try: 1; sha256: string }> = {};
+      for (const ch of chars) {
+        const rel = `stage-a/${ch.id}/finished.png`;
+        const fin = join(outDir, rel);
+        mkdirSync(dirname(fin), { recursive: true });
+        writeFileSync(fin, servers.pngPose);
+        const sha = sha256File(fin);
+        manifest.entries[`stage-a-${ch.id}`] = {
+          jobId: `stage-a-${ch.id}`,
+          backend: "comfy",
+          status: "completed",
+          outputPath: rel,
+          sha256: sha,
+          seed: ch.baseSeed,
+          durationSeconds: 1,
+          completedAt: "2026-12-28T22:00:00Z",
+        };
+        accepted[ch.id] = { try: 1, sha256: sha };
+      }
+      saveManifest(manifestPath, manifest);
+      writeFileSync(
+        join(outDir, "accepted.json"),
+        JSON.stringify(accepted, null, 2),
+      );
+
+      const cliOpts = {
+        comfyUrl: servers.comfyUrl,
+        llamaUrl: servers.llamaUrl,
+        cardStopPath,
+        gpuTurnDir: join(outDir, "gpu-turn"),
+        editOutputSize: N,
+        stepDeg: 60,
+        silent: true,
+      };
+
+      for (const ch of chars) {
+        expect(
+          (
+            await runCli(
+              ["cutting-pictures", outDir, "--character", ch.id],
+              cliOpts,
+            )
+          ).exitCode,
+        ).toBe(0);
+        expect(
+          (
+            await runCli(
+              ["changed-pictures", outDir, "--character", ch.id],
+              cliOpts,
+            )
+          ).exitCode,
+        ).toBe(0);
+      }
+
+      const markIso = new Date().toISOString();
+      let ord = 0;
+      const ordByRel = new Map<string, number>();
+      for (const ch of chars) {
+        const finRel = `stage-a/${ch.id}/marks.json`;
+        ordByRel.set(finRel, ord);
+        writeFileSync(
+          join(outDir, finRel),
+          JSON.stringify(
+            makeSealedMarks({
+              outDir,
+              ch,
+              imageRelPath: `stage-a/${ch.id}/finished.png`,
+              mode: "joints-only",
+              markedAt: markIso,
+              orderIndex: ord++,
+            }),
+          ),
+        );
+        for (const cutIdx of [1, 2] as const) {
+          const cutRel = `stage-b/${ch.id}/cut-${cutIdx}`;
+          const mRel = `${cutRel}/marks.json`;
+          ordByRel.set(mRel, ord);
+          writeFileSync(
+            join(outDir, mRel),
+            JSON.stringify(
+              makeSealedMarks({
+                outDir,
+                ch,
+                imageRelPath: `${cutRel}/pose-1.png`,
+                mode: "full",
+                markedAt: markIso,
+                orderIndex: ord++,
+              }),
+            ),
+          );
+          writeFileSync(
+            join(outDir, `${cutRel}/look-verdict.json`),
+            JSON.stringify({
+              imageSha256: sha256File(join(outDir, `${cutRel}/pose-1.png`)),
+              passed: true,
+              reviewer: "owner",
+              lookedAt: markIso,
+              sentence: "Clean synthetic silhouette parts.",
+            }),
+          );
+        }
+        for (const redrawIdx of [1, 2] as const) {
+          const redrawRel = `stage-b/${ch.id}/redraw-${redrawIdx}`;
+          const mRel = `${redrawRel}/marks.json`;
+          ordByRel.set(mRel, ord);
+          writeFileSync(
+            join(outDir, mRel),
+            JSON.stringify(
+              makeSealedMarks({
+                outDir,
+                ch,
+                imageRelPath: `${redrawRel}/changed.png`,
+                mode: "joints-only",
+                markedAt: markIso,
+                orderIndex: ord++,
+              }),
+            ),
+          );
+        }
+      }
+
+      await new Promise<void>((r) => setTimeout(r, 20));
+      for (const ch of chars) {
+        expect(
+          (await runCli(["joints", outDir, "--character", ch.id], cliOpts))
+            .exitCode,
+        ).toBe(0);
+        expect(
+          (await runCli(["parts", outDir, "--character", ch.id], cliOpts))
+            .exitCode,
+        ).toBe(0);
+      }
+
+      // Record per-way look verdicts tied to each way's exact parts checksum (Review-4 point 1)
+      const lookIso2 = new Date().toISOString();
+      for (const ch of chars) {
+        const pre = asEvidence(
+          (await runCli(["evaluate", outDir, "--character", ch.id], cliOpts))
+            .output,
+        );
+        for (const cutIdx of [1, 2] as const) {
+          const sub = `cut-${cutIdx}`;
+          const cutRel = `stage-b/${ch.id}/${sub}`;
+          for (const [rowKey, fileName] of [
+            ["parts-look", "look-verdict.json"],
+            ["slice9-find-parts-names", "look-verdict-slice9-names.json"],
+            ["slice9-find-parts-points", "look-verdict-slice9-points.json"],
+          ] as const) {
+            const sha = z
+              .object({
+                expectedPartsSha256: z.string().regex(/^[0-9a-f]{64}$/),
+              })
+              .parse(
+                findRow(pre, `${ch.id}:${sub}:${rowKey}`).details,
+              ).expectedPartsSha256;
+            writeFileSync(
+              join(outDir, `${cutRel}/${fileName}`),
+              JSON.stringify({
+                imageSha256: sha,
+                passed: true,
+                reviewer: "owner",
+                lookedAt: lookIso2,
+                sentence: `Clean ${rowKey} parts.`,
+              }),
+            );
+          }
+        }
+        // Baseline for this character is now 100% passing (exit 0)
+        const baseCheck = await runCli(
+          ["evaluate", outDir, "--character", ch.id],
+          cliOpts,
+        );
+        expect(baseCheck.exitCode).toBe(0);
+        expect(asEvidence(baseCheck.output).allMeasuredPassed).toBe(true);
+      }
+
+      const withBackup = async (
+        relPaths: readonly string[],
+        fn: () => Promise<void>,
+      ) => {
+        const saved: Array<{ abs: string; bak: string; existed: boolean }> = [];
+        const all = [...new Set([...relPaths, "manifest.json"])];
+        for (const rel of all) {
+          const abs = join(outDir, rel);
+          const bak = join(backupDir, rel.replaceAll("/", "__"));
+          const existed = existsSync(abs);
+          if (existed) copyFileSync(abs, bak);
+          saved.push({ abs, bak, existed });
+        }
+        try {
+          await fn();
+        } finally {
+          for (const s of saved) {
+            if (s.existed) copyFileSync(s.bak, s.abs);
+            else if (existsSync(s.abs)) unlinkSync(s.abs);
+          }
+        }
+      };
+
+      // Point 1: Swapping Slice 9 head and body masks (with updated checksums & manifest) MUST NOT pass!
+      await withBackup(
+        [
+          "stage-b/02-brass-robot/cut-1/find-parts-names.json",
+          "stage-b/02-brass-robot/cut-1/find-parts-names-masks/head-claimed.png",
+          "stage-b/02-brass-robot/cut-1/find-parts-names-masks/body-claimed.png",
+          "stage-b/02-brass-robot/cut-1/find-parts-names-masks/head-exclusive.png",
+          "stage-b/02-brass-robot/cut-1/find-parts-names-masks/body-exclusive.png",
+        ],
+        async () => {
+          const fpPath = join(
+            outDir,
+            "stage-b/02-brass-robot/cut-1/find-parts-names.json",
+          );
+          const fp = z
+            .object({
+              parts: z.array(
+                z
+                  .object({
+                    name: z.string(),
+                    claimedMaskRelPath: z.string(),
+                    claimedMaskSha256: z.string(),
+                    exclusiveMaskRelPath: z.string(),
+                    exclusiveMaskSha256: z.string(),
+                  })
+                  .passthrough(),
+              ),
+            })
+            .passthrough()
+            .parse(JSON.parse(readFileSync(fpPath, "utf8")));
+          const headP = fp.parts.find((p) => p.name === "head")!;
+          const bodyP = fp.parts.find((p) => p.name === "body")!;
+          const hcPath = join(outDir, headP.claimedMaskRelPath);
+          const bcPath = join(outDir, bodyP.claimedMaskRelPath);
+          const hePath = join(outDir, headP.exclusiveMaskRelPath);
+          const bePath = join(outDir, bodyP.exclusiveMaskRelPath);
+          const hcBytes = readFileSync(hcPath);
+          const bcBytes = readFileSync(bcPath);
+          const heBytes = readFileSync(hePath);
+          const beBytes = readFileSync(bePath);
+          writeFileSync(hcPath, bcBytes);
+          writeFileSync(bcPath, hcBytes);
+          writeFileSync(hePath, beBytes);
+          writeFileSync(bePath, heBytes);
+          headP.claimedMaskSha256 = sha256File(hcPath);
+          bodyP.claimedMaskSha256 = sha256File(bcPath);
+          headP.exclusiveMaskSha256 = sha256File(hePath);
+          bodyP.exclusiveMaskSha256 = sha256File(bePath);
+          writeFileSync(fpPath, JSON.stringify(fp, null, 2));
+          const m = loadManifest(manifestPath);
+          const ent =
+            m.entries["stage-b-02-brass-robot-cut-1-find-parts-names"]!;
+          ent.sha256 = sha256File(fpPath);
+          if (ent.outputFiles) {
+            ent.outputFiles[headP.claimedMaskRelPath] = headP.claimedMaskSha256;
+            ent.outputFiles[bodyP.claimedMaskRelPath] = bodyP.claimedMaskSha256;
+            ent.outputFiles[headP.exclusiveMaskRelPath] =
+              headP.exclusiveMaskSha256;
+            ent.outputFiles[bodyP.exclusiveMaskRelPath] =
+              bodyP.exclusiveMaskSha256;
+          }
+          saveManifest(manifestPath, m);
+
+          const res = await runCli(
+            ["evaluate", outDir, "--character", "02-brass-robot"],
+            cliOpts,
+          );
+          expect(res.exitCode).toBe(1);
+          const ev = asEvidence(res.output);
+          const s9Row = findRow(
+            ev,
+            "02-brass-robot:cut-1:slice9-find-parts-names",
+          );
+          expect(s9Row.status).toBe("not measured");
+          expect(s9Row.reason).toContain("imageSha256 mismatch");
+        },
+      );
+
+      // Point 2: Malformed Slice 9 corrections -> not measured (exit 1); 1 correction -> fail (not pass);
+      // trial 1 correction -> fail AND parts-look becomes "not needed" even when look-verdict.json is deleted
+      await withBackup(
+        [
+          "stage-b/02-brass-robot/cut-1/corrections.json",
+          "stage-b/02-brass-robot/cut-1/look-verdict.json",
+          "stage-b/02-brass-robot/cut-1/corrections-slice9-names.json",
+          "stage-b/02-brass-robot/cut-1/corrections-slice9-points.json",
+        ],
+        async () => {
+          writeFileSync(
+            join(outDir, "stage-b/02-brass-robot/cut-1/corrections.json"),
+            JSON.stringify({ correctionCount: 1 }),
+          );
+          unlinkSync(
+            join(outDir, "stage-b/02-brass-robot/cut-1/look-verdict.json"),
+          );
+          writeFileSync(
+            join(
+              outDir,
+              "stage-b/02-brass-robot/cut-1/corrections-slice9-names.json",
+            ),
+            "{broken",
+          );
+          writeFileSync(
+            join(
+              outDir,
+              "stage-b/02-brass-robot/cut-1/corrections-slice9-points.json",
+            ),
+            JSON.stringify({ correctionCount: 1 }),
+          );
+          const res = await runCli(
+            ["evaluate", outDir, "--character", "02-brass-robot"],
+            cliOpts,
+          );
+          expect(res.exitCode).toBe(1);
+          const ev = asEvidence(res.output);
+          expect(findRow(ev, "02-brass-robot:cut-1:corrections").status).toBe(
+            "fail",
+          );
+          expect(findRow(ev, "02-brass-robot:cut-1:parts-look").status).toBe(
+            "not needed",
+          );
+          expect(
+            findRow(ev, "02-brass-robot:cut-1:slice9-find-parts-names").status,
+          ).toBe("not measured");
+          expect(
+            findRow(ev, "02-brass-robot:cut-1:slice9-find-parts-points").status,
+          ).toBe("fail");
+        },
+      );
+
+      // Point 3: 99-px character with 10-px joint error stays 10/99 when headonly is removed, and is withheld when outline is removed
+      await withBackup(
+        [
+          "stage-b/01-fox-wizard/cut-1/slice10-joints.json",
+          "stage-b/01-fox-wizard/cut-1/headonly-1.png",
+          "stage-b/01-fox-wizard/cut-1/outline.png",
+        ],
+        async () => {
+          // inFig runs from y=14 (head cy=30, r=16) to y=112 (body y1=112) => exact height 99 px!
+          // Shift neck by +10 px in slice10-joints.json and update manifest sha256.
+          const jPath = join(
+            outDir,
+            "stage-b/01-fox-wizard/cut-1/slice10-joints.json",
+          );
+          const jObj = z
+            .object({
+              joints: z.record(z.string(), z.tuple([z.number(), z.number()])),
+            })
+            .passthrough()
+            .parse(JSON.parse(readFileSync(jPath, "utf8")));
+          jObj.joints["neck"] = [64, 54]; // marked neck is [64, 44] => 10 px error
+          writeFileSync(jPath, JSON.stringify(jObj, null, 2));
+          const m = loadManifest(manifestPath);
+          m.entries["stage-b-01-fox-wizard-cut-1-joints"]!.sha256 =
+            sha256File(jPath);
+          saveManifest(manifestPath, m);
+
+          // Remove headonly-1.png: joint-errors-slice10 MUST still use 99 px (10/99 = 0.10101), NOT 128 px (0.078125)
+          unlinkSync(
+            join(outDir, "stage-b/01-fox-wizard/cut-1/headonly-1.png"),
+          );
+          const resNoHeadOnly = await runCli(
+            ["evaluate", outDir, "--character", "01-fox-wizard"],
+            cliOpts,
+          );
+          const evNoHeadOnly = asEvidence(resNoHeadOnly.output);
+          const jRow = findRow(
+            evNoHeadOnly,
+            "01-fox-wizard:cut-1:joint-errors-slice10",
+          );
+          expect(jRow.status).toBe("pass");
+          expect(Number(jRow.value)).toBeCloseTo(10 / 99, 5);
+
+          // Point 4a: removing headonly-1.png MUST also make cut-1-vs-cut-2 refits "not measured" (no single-body fallback!)
+          expect(
+            findRow(
+              evNoHeadOnly,
+              "01-fox-wizard:cut-1-vs-cut-2:refit-outline-rect",
+            ).status,
+          ).toBe("not measured");
+          expect(
+            findRow(
+              evNoHeadOnly,
+              "01-fox-wizard:cut-1-vs-cut-2:refit-slice10-model",
+            ).status,
+          ).toBe("not measured");
+
+          // Remove outline.png: joint-errors-slice10 MUST be "not measured" (never fall back to 128 px canvas)
+          unlinkSync(join(outDir, "stage-b/01-fox-wizard/cut-1/outline.png"));
+          const resNoOutline = await runCli(
+            ["evaluate", outDir, "--character", "01-fox-wizard"],
+            cliOpts,
+          );
+          expect(
+            findRow(
+              asEvidence(resNoOutline.output),
+              "01-fox-wizard:cut-1:joint-errors-slice10",
+            ).status,
+          ).toBe("not measured");
+        },
+      );
+
+      // Point 4b: removing cut-1/find-tail.png (tailed char) -> cut-1-vs-cut-2 refits not measured;
+      // removing cut-1/slice10-joints.json -> BOTH Slice 9 rows not measured;
+      // adding unscheduled find-tail.png to tailless char (02-brass-robot) -> error naming find-tail.png
+      await withBackup(
+        [
+          "stage-b/01-fox-wizard/cut-1/find-tail.png",
+          "stage-b/01-fox-wizard/cut-1/slice10-joints.json",
+          "stage-b/02-brass-robot/cut-1/find-tail.png",
+        ],
+        async () => {
+          unlinkSync(join(outDir, "stage-b/01-fox-wizard/cut-1/find-tail.png"));
+          const evNoTail = asEvidence(
+            (
+              await runCli(
+                ["evaluate", outDir, "--character", "01-fox-wizard"],
+                cliOpts,
+              )
+            ).output,
+          );
+          expect(
+            findRow(evNoTail, "01-fox-wizard:cut-1-vs-cut-2:refit-outline-rect")
+              .status,
+          ).toBe("not measured");
+
+          unlinkSync(
+            join(outDir, "stage-b/01-fox-wizard/cut-1/slice10-joints.json"),
+          );
+          const evNoJoints = asEvidence(
+            (
+              await runCli(
+                ["evaluate", outDir, "--character", "01-fox-wizard"],
+                cliOpts,
+              )
+            ).output,
+          );
+          expect(
+            findRow(evNoJoints, "01-fox-wizard:cut-1:slice9-find-parts-names")
+              .status,
+          ).toBe("not measured");
+          expect(
+            findRow(evNoJoints, "01-fox-wizard:cut-1:slice9-find-parts-points")
+              .status,
+          ).toBe("not measured");
+
+          // Add unscheduled find-tail.png to tailless 02-brass-robot
+          writeFileSync(
+            join(outDir, "stage-b/02-brass-robot/cut-1/find-tail.png"),
+            servers.pngPose,
+          );
+          const resExtraTail = await runCli(
+            ["evaluate", outDir, "--character", "02-brass-robot"],
+            cliOpts,
+          );
+          expect(resExtraTail.exitCode).toBe(1);
+          const evExtraTail = asEvidence(resExtraTail.output);
+          const rExtra = findRow(
+            evExtraTail,
+            "02-brass-robot:cut-1:rest-difference",
+          );
+          expect(rExtra.status).toBe("not measured");
+          expect(rExtra.reason).toContain("find-tail.png");
+        },
+      );
+
+      // Point 5: breaking manifest.json AFTER a good run MUST overwrite evidence.json on disk with incomplete
+      await withBackup(["manifest.json"], async () => {
+        writeFileSync(
+          join(outDir, "evidence.json"),
+          JSON.stringify({ status: "complete", stale: true }),
+        );
+        writeFileSync(manifestPath, "{broken manifest");
+        const res = await runCli(
+          ["evaluate", outDir, "--character", "02-brass-robot"],
+          cliOpts,
+        );
+        expect(res.exitCode).toBe(1);
+        const onDisk = asEvidence(
+          JSON.parse(readFileSync(join(outDir, "evidence.json"), "utf8")),
+        );
+        expect(onDisk.status).toBe("incomplete");
+        expect(onDisk.summary.notMeasuredRows).toBe(onDisk.summary.totalRows);
+      });
+
+      // Point 7: head mask covering the entire figure -> in-place has status "can't be measured" & parts-look is "not needed"
+      await withBackup(
+        [
+          "stage-b/02-brass-robot/cut-1/find-head.png",
+          "stage-b/02-brass-robot/cut-1/look-verdict.json",
+        ],
+        async () => {
+          const fhPath = join(
+            outDir,
+            "stage-b/02-brass-robot/cut-1/find-head.png",
+          );
+          copyFileSync(
+            join(outDir, "stage-b/02-brass-robot/cut-1/outline.png"),
+            fhPath,
+          );
+          const m = loadManifest(manifestPath);
+          m.entries["stage-b-02-brass-robot-cut-1-find-head"]!.sha256 =
+            sha256File(fhPath);
+          saveManifest(manifestPath, m);
+          unlinkSync(
+            join(outDir, "stage-b/02-brass-robot/cut-1/look-verdict.json"),
+          );
+
+          const res = await runCli(
+            ["evaluate", outDir, "--character", "02-brass-robot"],
+            cliOpts,
+          );
+          const ev = asEvidence(res.output);
+          expect(findRow(ev, "02-brass-robot:cut-1:in-place").status).toBe(
+            "can't be measured",
+          );
+          expect(findRow(ev, "02-brass-robot:cut-1:parts-look").status).toBe(
+            "not needed",
+          );
+        },
+      );
+
+      // Point 8: changed jobId/seed in manifest AND copied cut-1 joints to cut-2 with updated sha256 MUST fail verification
+      await withBackup(
+        ["stage-b/02-brass-robot/cut-2/slice10-joints.json"],
+        async () => {
+          // 8a: change entry.jobId and entry.seed in manifest
+          const m1 = loadManifest(manifestPath);
+          const e1 = m1.entries["stage-b-02-brass-robot-cut-1-joints"]!;
+          e1.jobId = "stage-b-02-brass-robot-cut-2-joints";
+          e1.seed = m1.entries["stage-b-02-brass-robot-cut-2-joints"]!.seed;
+          saveManifest(manifestPath, m1);
+          const ev8a = asEvidence(
+            (
+              await runCli(
+                ["evaluate", outDir, "--character", "02-brass-robot"],
+                cliOpts,
+              )
+            ).output,
+          );
+          expect(
+            findRow(ev8a, "02-brass-robot:cut-1:joint-errors-slice10").status,
+          ).toBe("not measured");
+        },
+      );
+      await withBackup(
+        ["stage-b/02-brass-robot/cut-2/slice10-joints.json"],
+        async () => {
+          // 8b: copy cut-1/slice10-joints.json over cut-2/slice10-joints.json and update manifest sha256
+          const c2Path = join(
+            outDir,
+            "stage-b/02-brass-robot/cut-2/slice10-joints.json",
+          );
+          copyFileSync(
+            join(outDir, "stage-b/02-brass-robot/cut-1/slice10-joints.json"),
+            c2Path,
+          );
+          const m2 = loadManifest(manifestPath);
+          m2.entries["stage-b-02-brass-robot-cut-2-joints"]!.sha256 =
+            sha256File(c2Path);
+          saveManifest(manifestPath, m2);
+          const ev8b = asEvidence(
+            (
+              await runCli(
+                ["evaluate", outDir, "--character", "02-brass-robot"],
+                cliOpts,
+              )
+            ).output,
+          );
+          expect(
+            findRow(ev8b, "02-brass-robot:cut-2:joint-errors-slice10").status,
+          ).toBe("not measured");
+          expect(
+            findRow(ev8b, "02-brass-robot:cut-1-vs-cut-2:refit-slice10-model")
+              .status,
+          ).toBe("not measured");
+        },
+      );
+
+      // Point 9: marks dated 5 ms before a 10 ms method job's end (5 ms AFTER start) MUST be rejected
+      await withBackup(
+        ["stage-b/02-brass-robot/cut-1/marks.json"],
+        async () => {
+          const m = loadManifest(manifestPath);
+          const jEnt = m.entries["stage-b-02-brass-robot-cut-1-joints"]!;
+          const endMs = Date.parse(jEnt.completedAt);
+          const startMs = endMs - 10;
+          jEnt.startedAt = new Date(startMs).toISOString();
+          jEnt.durationSeconds = 0.01;
+          saveManifest(manifestPath, m);
+
+          const midIso = new Date(endMs - 5).toISOString();
+          const mRel = "stage-b/02-brass-robot/cut-1/marks.json";
+          const mAbs = join(outDir, mRel);
+          writeFileSync(
+            mAbs,
+            JSON.stringify(
+              makeSealedMarks({
+                outDir,
+                ch: TWELVE_CHARACTERS[1]!,
+                imageRelPath: "stage-b/02-brass-robot/cut-1/pose-1.png",
+                mode: "full",
+                markedAt: midIso,
+                orderIndex: ordByRel.get(mRel) ?? 6,
+              }),
+            ),
+          );
+          const newSha = sha256File(mAbs);
+          const m2 = loadManifest(manifestPath);
+          for (const ent of Object.values(m2.entries)) {
+            if (ent.inputChecksums && mRel in ent.inputChecksums) {
+              ent.inputChecksums[mRel] = newSha;
+            }
+          }
+          saveManifest(manifestPath, m2);
+
+          const res9 = await runCli(
+            ["evaluate", outDir, "--character", "02-brass-robot"],
+            cliOpts,
+          );
+          expect(res9.exitCode).toBe(1);
+          expect(
+            findRow(
+              asEvidence(res9.output),
+              "02-brass-robot:cut-1:rest-difference",
+            ).status,
+          ).toBe("not measured");
+        },
+      );
+    } finally {
+      servers.close();
+      rmSync(outDir, { recursive: true, force: true });
+      rmSync(backupDir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

@@ -547,6 +547,13 @@ export async function verifyOutputOnDisk(params: {
           actualSha256: actualSha,
         };
       }
+      if (parsed.seed !== params.job.seed) {
+        return {
+          valid: false,
+          reason: `joints output seed mismatch: file=${String(parsed.seed)}, expected=${String(params.job.seed)}`,
+          actualSha256: actualSha,
+        };
+      }
       const expected = new Set(params.job.bones.map((b) => b.name));
       const actual = Object.keys(parsed.rawJoints);
       if (

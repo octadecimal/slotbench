@@ -241,9 +241,9 @@ export async function checkHandMarks(
     }
     if (options.expectedNotAfterIso) {
       const notAfterMs = Date.parse(options.expectedNotAfterIso);
-      if (!Number.isNaN(notAfterMs) && markedAtMs > notAfterMs) {
+      if (!Number.isNaN(notAfterMs) && markedAtMs >= notAfterMs) {
         errors.push(
-          `markedAt "${data.markedAt}" is after method completion time "${options.expectedNotAfterIso}"`,
+          `markedAt "${data.markedAt}" is not older than method start time "${options.expectedNotAfterIso}"`,
         );
       }
     }

@@ -36,6 +36,20 @@ export type RigBuildOptions = {
   noheadName?: string;
   /** Base filename for head-only image. Defaults to 'headonly-1'. */
   headonlyName?: string;
+  /**
+   * Optional explicit verified paths supplied by `EvidenceDoor` (Review-4 point 4).
+   * When set, `tryBuildRigFromDir` reads ONLY these verified files and never probes
+   * the directory for optional/unscheduled inputs like `find-tail.png`.
+   */
+  verifiedInputs?: {
+    posePath: string;
+    outlinePath: string;
+    findHeadPath: string;
+    noheadPath: string;
+    noheadOutlinePath: string;
+    headonlyPath: string;
+    findTailPath: string | null;
+  };
 };
 
 export type ComponentInfo = {
@@ -330,12 +344,16 @@ export async function tryBuildRigFromDir(
   const NOHEAD = options.noheadName ?? FIXED_RIGBUILD_OPTIONS.noheadName;
   const HO = options.headonlyName ?? FIXED_RIGBUILD_OPTIONS.headonlyName;
 
+  const vIn = options.verifiedInputs;
   const [O, B, Araw, Hraw, Braw] = await Promise.all([
-    readRgb(join(inputDir, `${POSE}.png`), N),
-    readRgb(join(inputDir, `${NOHEAD}.png`), N),
-    readGray(join(inputDir, "outline.png"), N),
-    readGray(join(inputDir, "find-head.png"), N),
-    readGray(join(inputDir, `${NOHEAD}-outline.png`), N),
+    readRgb(vIn ? vIn.posePath : join(inputDir, `${POSE}.png`), N),
+    readRgb(vIn ? vIn.noheadPath : join(inputDir, `${NOHEAD}.png`), N),
+    readGray(vIn ? vIn.outlinePath : join(inputDir, "outline.png"), N),
+    readGray(vIn ? vIn.findHeadPath : join(inputDir, "find-head.png"), N),
+    readGray(
+      vIn ? vIn.noheadOutlinePath : join(inputDir, `${NOHEAD}-outline.png`),
+      N,
+    ),
   ]);
 
   const A = tightAlpha(Araw);
@@ -686,8 +704,8 @@ export async function tryBuildRigFromDir(
     keep: number;
   } | null = null;
 
-  const findTailPath = join(inputDir, "find-tail.png");
-  if (existsSync(findTailPath)) {
+  const findTailPath = vIn ? vIn.findTailPath : join(inputDir, "find-tail.png");
+  if (findTailPath && existsSync(findTailPath)) {
     const Tm = await readGray(findTailPath, N);
     const tm = new Uint8Array(n);
     let c = 0;
@@ -756,7 +774,7 @@ export async function tryBuildRigFromDir(
   const neckInfo: RigBuildStats["neckInfo"] = {};
   let under: Uint8Array | null = null;
   let underMask: Uint8Array | null = null;
-  const headOnlyPath = join(inputDir, `${HO}.png`);
+  const headOnlyPath = vIn ? vIn.headonlyPath : join(inputDir, `${HO}.png`);
   if (existsSync(headOnlyPath)) {
     const P = await readRgb(headOnlyPath, N);
     const bg0 = P[30] ?? 0;
@@ -904,8 +922,8 @@ export async function tryBuildRigFromDir(
   const original = makePart((i) => A[i] ?? 0);
   const headSwaps: Record<string, Buffer> = {};
 
-  const happyPath = join(inputDir, "happy-1.png");
-  if (existsSync(happyPath)) {
+  const happyPath = vIn ? null : join(inputDir, "happy-1.png");
+  if (happyPath && existsSync(happyPath)) {
     const C = await readRgb(happyPath, N);
     headSwaps["happy"] = makePart(
       (i) => (H[i] ? (A[i] ?? 0) : underMask?.[i] ? 1 : 0),
@@ -914,8 +932,8 @@ export async function tryBuildRigFromDir(
   }
 
   let closed: number | null = null;
-  const closedPath = join(inputDir, "closed-1.png");
-  if (existsSync(closedPath)) {
+  const closedPath = vIn ? null : join(inputDir, "closed-1.png");
+  if (closedPath && existsSync(closedPath)) {
     const C = await readRgb(closedPath, N);
     let e = 0;
     let c = 0;
@@ -966,17 +984,20 @@ export async function tryBuildRigFromDir(
       : ["body-back", "left-arm", "right-arm", "head", "body"];
   const order = rawOrder.filter((p) => p !== "body-back" || !backEmpty);
 
-  const made = parseMadeJson(join(inputDir, "made.json"));
-  const swaps: RigJsonSwap[] = (["closed", "happy"] as const)
-    .filter(
-      (k) =>
-        headSwaps[k] !== undefined || existsSync(join(inputDir, `${k}-1.png`)),
-    )
-    .map((k) => ({
-      part: "head" as const,
-      id: k,
-      file: `parts-head-${k}.png`,
-    }));
+  const made = vIn ? [] : parseMadeJson(join(inputDir, "made.json"));
+  const swaps: RigJsonSwap[] = vIn
+    ? []
+    : (["closed", "happy"] as const)
+        .filter(
+          (k) =>
+            headSwaps[k] !== undefined ||
+            existsSync(join(inputDir, `${k}-1.png`)),
+        )
+        .map((k) => ({
+          part: "head" as const,
+          id: k,
+          file: `parts-head-${k}.png`,
+        }));
 
   const rig: RigJson = {
     size: [N, N],

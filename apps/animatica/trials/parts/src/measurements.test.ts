@@ -1835,4 +1835,89 @@ describe("Slice 11 measurements, gaps, and refits (Findings 6-17, 19, 20)", () =
     expect(whole.rows.find((r) => r.id === "body-stump")?.passed).toBe(false);
     expect(whole.overallPassed).toBe(false);
   });
+
+  it("counts all split qualifying pixels per limb together and uses exact Euclidean 12 px distance on diagonal borders (Review-4 point 6 & point 7)", () => {
+    const N = 128;
+    const rectMask = (x0: number, y0: number, x1: number, y1: number) => {
+      const m = new Uint8Array(N * N);
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) m[y * N + x] = 1;
+      }
+      return m;
+    };
+
+    const markedBody = rectMask(44, 44, 84, 112);
+    const markedLeftArm = rectMask(10, 44, 44, 100);
+    const markedRightArm = rectMask(84, 44, 118, 100);
+
+    // 1. Two separated 30-pixel pieces on left-arm (each < 50, total = 60 >= 50) MUST fail!
+    const splitBody = makeRgba(
+      N,
+      (x, y) =>
+        (x >= 44 && x < 84 && y >= 44 && y < 112) ||
+        // Piece A: 6x5 = 30 px at x in [20, 26), y in [48, 53) (dist >= 19 > 12)
+        (x >= 20 && x < 26 && y >= 48 && y < 53) ||
+        // Piece B: 6x5 = 30 px at x in [20, 26), y in [70, 75) (separated by 17 px, dist >= 19 > 12)
+        (x >= 20 && x < 26 && y >= 70 && y < 75),
+    );
+    const splitRes = measureBodyStumps({
+      bodyRgba: splitBody,
+      markedBodyMask: markedBody,
+      markedLimbMasks: {
+        "left-arm": markedLeftArm,
+        "right-arm": markedRightArm,
+      },
+      size: N,
+      kind: "upright",
+    });
+    expect(splitRes.area).toBe(60);
+    expect(splitRes.passed).toBe(false);
+
+    // 2. Exact Euclidean distance at the 12 px diagonal boundary:
+    // Corner of markedBody is (44, 44).
+    // Pixel (34, 38) has dx=10, dy=6 -> exact dist = sqrt(136) = 11.662 <= 12 (MUST NOT count!).
+    // Pixel (34, 37) has dx=10, dy=7 -> exact dist = sqrt(149) = 12.207 > 12 (MUST count!).
+    const diagArm = rectMask(10, 30, 44, 80);
+    // 49 solid pixels strictly > 12 px (7x7 at x in [20, 27), y in [50, 57)) + 1 pixel at (34, 38) (dist 11.662 <= 12)
+    const body49 = makeRgba(
+      N,
+      (x, y) =>
+        (x >= 44 && x < 84 && y >= 44 && y < 112) ||
+        (x >= 20 && x < 27 && y >= 50 && y < 57) ||
+        (x === 34 && y === 38),
+    );
+    const res49 = measureBodyStumps({
+      bodyRgba: body49,
+      markedBodyMask: markedBody,
+      markedLimbMasks: { "left-arm": diagArm, "right-arm": markedRightArm },
+      size: N,
+      kind: "upright",
+    });
+    expect(res49.area).toBe(49);
+    expect(res49.passed).toBe(true);
+
+    // Add 1 pixel at (34, 37) (exact dist 12.207 > 12) -> 50 pixels -> FAILS!
+    const body50 = makeRgba(
+      N,
+      (x, y) =>
+        (x >= 44 && x < 84 && y >= 44 && y < 112) ||
+        (x >= 20 && x < 27 && y >= 50 && y < 57) ||
+        (x === 34 && y === 38) ||
+        (x === 34 && y === 37),
+    );
+    const res50 = measureBodyStumps({
+      bodyRgba: body50,
+      markedBodyMask: markedBody,
+      markedLimbMasks: { "left-arm": diagArm, "right-arm": markedRightArm },
+      size: N,
+      kind: "upright",
+    });
+    expect(res50.area).toBe(50);
+    expect(res50.passed).toBe(false);
+
+    // 3. Point 7: evaluateInPlaceDiff with 0 sampled pixels reports cantBeMeasured: true
+    const noCore = evaluateInPlaceDiff(0, 0);
+    expect(noCore.passed).toBe(false);
+    expect(noCore.cantBeMeasured).toBe(true);
+  });
 });

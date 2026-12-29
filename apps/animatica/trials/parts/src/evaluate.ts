@@ -26,11 +26,12 @@ import {
   type CuttingWay,
   type StageBJobSpec,
 } from "./fixed-set.js";
-import { checkSoftJointGaps, type RgbaPicture } from "./gaps.js";
+import type { RgbaPicture } from "./gaps.js";
 import { computeLlamaJointsRequestHash } from "./joints.js";
 import {
   CHARACTER_KINDS,
   isDecisionJoint,
+  mapPartsByKind,
   normalizeJointMap,
   normalizePartId,
   type CharacterKind,
@@ -43,21 +44,16 @@ import {
   type VerifiedMarksReadResult,
 } from "./marks.js";
 import {
-  compositePartsOver,
-  evaluateWholePicture,
-  measureBodyStumps,
+  computePartsLookChecksum,
+  judgeCutPicture,
   measureJointErrors,
-  measureLeftRightSwapped,
-  measurePartsMissed,
-  measureRestDifference,
-  measureUnclaimedShare,
-  measureWrongPartShare,
-  mergePropIntoCarryingArm,
   rasterizePolygon,
   REFIT_JOINT_LIMIT,
   SEAM_BAND_PX,
   VisualLookVerdictSchema,
+  type CutRowStatus,
   type VisualLookVerdict,
+  type WholePictureEvaluation,
 } from "./measurements.js";
 import {
   deriveRefitLimit,
@@ -76,10 +72,15 @@ import {
   type SavedFindPartsFile,
   type SavedSlice10JointsFile,
 } from "./result-io.js";
-import { FIXED_RIGBUILD_OPTIONS, tryBuildRigFromDir } from "./rigbuild.js";
+import {
+  FIXED_RIGBUILD_OPTIONS,
+  tryBuildRigFromDir,
+  type RigBuildResult,
+} from "./rigbuild.js";
 
-export type EvidenceRowStatus =
-  "pass" | "fail" | "can't be measured" | "not measured";
+export { computePartsLookChecksum } from "./measurements.js";
+
+export type EvidenceRowStatus = CutRowStatus;
 
 export type EvidenceRow = {
   rowId: string;
@@ -103,12 +104,14 @@ export type KindDecisionResult = {
   rule: string | null;
   status: "pass" | "fail";
   limit: string;
+  cantBeMeasuredPictures: string[];
 };
 
 export type MethodKindSummary = {
   passingPictures: number;
   totalPictures: number;
   totalCorrections: number;
+  cantBeMeasuredPictures?: string[];
 };
 
 export type BetterWayChoice = {
@@ -132,6 +135,7 @@ export type TrialEvidence = {
     passedRows: number;
     failedRows: number;
     cantBeMeasuredRows: number;
+    notNeededRows: number;
     notMeasuredRows: number;
   };
   rows: EvidenceRow[];
@@ -153,13 +157,91 @@ const CorrectionsSchema = z
 export const UPRIGHT_AUTO_CUT_MIN_PASS = 12;
 
 /**
- * Pure per-kind decision rule (Point 6):
+ * Single table declaring what verified inputs every evaluation group requires.
+ * `EvidenceDoor` enforces every entry before handing inputs out; no silent fallbacks exist.
+ */
+export const ROW_REQUIREMENTS = Object.freeze({
+  trialCut: [
+    "pose",
+    "outline",
+    "marks",
+    "find-head",
+    "nohead",
+    "nohead-outline",
+    "headonly",
+    "find-tail-if-scheduled-and-absent-otherwise",
+    "corrections.json",
+    "look-verdict.json (tied to trial parts checksum, when numbers pass)",
+  ],
+  slice10JointsOnCut: ["pose", "outline", "marks", "slice10-joints"],
+  slice9Names: [
+    "pose",
+    "outline",
+    "marks",
+    "slice10-joints",
+    "find-parts-names",
+    "corrections-slice9-names.json",
+    "look-verdict-slice9-names.json (tied to names parts checksum, when numbers pass)",
+  ],
+  slice9Points: [
+    "pose",
+    "outline",
+    "marks",
+    "slice10-joints",
+    "find-parts-points",
+    "corrections-slice9-points.json",
+    "look-verdict-slice9-points.json (tied to points parts checksum, when numbers pass)",
+  ],
+  refitCutPairWay1: [
+    "cut-1 verified trial rig",
+    "cut-1 outline",
+    "cut-2 pose",
+    "cut-2 outline",
+    "cut-2 marks",
+  ],
+  refitCutPairWay2: [
+    "cut-1 verified trial rig",
+    "cut-1 outline",
+    "cut-2 pose",
+    "cut-2 outline",
+    "cut-2 marks",
+    "cut-2 slice10-joints",
+  ],
+  refitRedrawWay1: [
+    "finished",
+    "finished-outline",
+    "finished-marks",
+    "changed",
+    "changed-outline",
+    "changed-marks",
+  ],
+  refitRedrawWay2: [
+    "finished",
+    "finished-outline",
+    "finished-marks",
+    "changed",
+    "changed-outline",
+    "changed-marks",
+    "changed slice10-joints",
+  ],
+});
+
+/**
+ * Pure per-kind decision rule:
  * - `upright`: automatic cutting passes when at least 12 of 16 pictures pass.
  * - `bird` and `four-legs`: recorded counts only, no pass/fail rule.
+ * - Pictures with `"can't be measured"` count as not passed and are named in `cantBeMeasuredPictures`.
  */
 export function evaluateKindDecisions(
   countsByKind: Readonly<
-    Record<CharacterKind, { passedCount: number; totalCount: number }>
+    Record<
+      CharacterKind,
+      {
+        passedCount: number;
+        totalCount: number;
+        cantBeMeasuredPictures?: readonly string[];
+      }
+    >
   >,
 ): Record<CharacterKind, KindDecisionResult> {
   const upright = countsByKind.upright;
@@ -176,6 +258,7 @@ export function evaluateKindDecisions(
       rule: `>= ${String(UPRIGHT_AUTO_CUT_MIN_PASS)} of ${String(upright.totalCount)}`,
       status: uprightApproved ? "pass" : "fail",
       limit: `>= ${String(UPRIGHT_AUTO_CUT_MIN_PASS)} of ${String(upright.totalCount)}`,
+      cantBeMeasuredPictures: [...(upright.cantBeMeasuredPictures ?? [])],
     },
     bird: {
       kind: "bird",
@@ -185,6 +268,7 @@ export function evaluateKindDecisions(
       rule: null,
       status: "pass",
       limit: "count only (no rule)",
+      cantBeMeasuredPictures: [...(bird.cantBeMeasuredPictures ?? [])],
     },
     "four-legs": {
       kind: "four-legs",
@@ -194,12 +278,13 @@ export function evaluateKindDecisions(
       rule: null,
       status: "pass",
       limit: "count only (no rule)",
+      cantBeMeasuredPictures: [...(fourLegs.cantBeMeasuredPictures ?? [])],
     },
   };
 }
 
 /**
- * Pure per-kind winner between the trial's method and Slice 9 (Point 7):
+ * Pure per-kind winner between the trial's method and Slice 9:
  * 1. More passing pictures wins.
  * 2. Equal passing pictures -> fewer total corrections wins.
  * 3. Still equal -> the trial's method (`"trial"`) wins.
@@ -253,23 +338,30 @@ export function chooseBetterMethodForKind(params: {
   };
 }
 
-type VerifiedArtifact =
+type VerifiedArtifactOk = {
+  ok: true;
+  absPath: string;
+  relPath: string;
+  entry: RunnerManifestEntry;
+  nativeSize: NativeSize;
+  sha256: string;
+};
+
+type VerifiedArtifact = VerifiedArtifactOk | { ok: false; reason: string };
+
+type VerifiedSilhouette =
   | {
       ok: true;
-      absPath: string;
-      relPath: string;
-      entry: RunnerManifestEntry;
-      nativeSize: NativeSize;
-      sha256: string;
+      outline: OutlineSource;
+      rect: { x: number; y: number; width: number; height: number };
+      height: number;
     }
   | { ok: false; reason: string };
 
 /**
- * Single door for all files opened by the evaluator (Point 5).
- * Nothing outside `EvidenceDoor` reads from disk:
- * - Requires a valid `manifest.json` and `accepted.json`.
- * - Verifies every job artifact by manifest record, input checksums, recomputed requestHash,
- *   output SHA-256, decoded native dimensions, and (for find-parts) every mask file on disk.
+ * Single door for all files opened by the evaluator.
+ * Every job artifact is verified by manifest identity (`jobId`, `kind`, `backend`, `seed`),
+ * input checksums, recomputed `requestHash`, output SHA-256, decoded size, and embedded result metadata.
  */
 class EvidenceDoor {
   private readonly jobById: Map<string, StageBJobSpec>;
@@ -350,6 +442,12 @@ class EvidenceDoor {
         reason: `accepted finished job ${jobId} is not completed in manifest.json`,
       };
     }
+    if (entry.jobId !== jobId) {
+      return {
+        ok: false,
+        reason: `manifest jobId mismatch for ${jobId}: got "${entry.jobId}"`,
+      };
+    }
     const absPath = join(this.outputDir, relPath);
     if (!existsSync(absPath)) {
       return { ok: false, reason: `missing accepted finished file ${relPath}` };
@@ -428,6 +526,31 @@ class EvidenceDoor {
         reason: `job ${jobId} is not completed in manifest.json (status: ${entry?.status ?? "missing"})`,
       };
     }
+    // Review-4 point 8: verify complete job identity (jobId, backend, kind, seed, outputPath)
+    if (entry.jobId !== job.jobId) {
+      return {
+        ok: false,
+        reason: `manifest jobId mismatch for ${jobId}: got "${entry.jobId}", expected "${job.jobId}"`,
+      };
+    }
+    if (entry.backend !== job.backend) {
+      return {
+        ok: false,
+        reason: `manifest backend mismatch for ${jobId}: got "${entry.backend ?? "missing"}", expected "${job.backend}"`,
+      };
+    }
+    if (entry.kind !== undefined && entry.kind !== job.kind) {
+      return {
+        ok: false,
+        reason: `manifest kind mismatch for ${jobId}: got "${entry.kind}", expected "${job.kind}"`,
+      };
+    }
+    if (entry.seed !== job.seed) {
+      return {
+        ok: false,
+        reason: `manifest seed mismatch for ${jobId}: got ${String(entry.seed)}, expected ${String(job.seed)}`,
+      };
+    }
     if (entry.outputPath !== job.outputRelPath) {
       return {
         ok: false,
@@ -463,11 +586,6 @@ class EvidenceDoor {
         reason: `required input missing for ${jobId}: ${missingInput}`,
       };
     }
-
-    const currentInputChecksums = computeInputChecksums(
-      this.outputDir,
-      job.requiredInputs,
-    );
     if (!entry.inputChecksums) {
       return {
         ok: false,
@@ -476,7 +594,7 @@ class EvidenceDoor {
     }
     const inputCheck = sameStringRecord(
       entry.inputChecksums,
-      currentInputChecksums,
+      computeInputChecksums(this.outputDir, job.requiredInputs),
     );
     if (!inputCheck.equal) {
       return {
@@ -484,13 +602,13 @@ class EvidenceDoor {
         reason: `input checksum changed for ${jobId}: ${inputCheck.diffKey ?? "mismatch"}`,
       };
     }
-
     if (!entry.requestHash) {
       return {
         ok: false,
         reason: `manifest entry ${jobId} missing requestHash`,
       };
     }
+
     try {
       let expectedRequestHash: string;
       if (job.backend === "comfy") {
@@ -576,19 +694,78 @@ class EvidenceDoor {
     };
   }
 
-  getEarliestCompletedIso(jobIds: readonly string[]): string | undefined {
+  async requireJobs(
+    jobIds: readonly string[],
+    expectedNativeSize?: NativeSize,
+  ): Promise<
+    | { ok: true; artifacts: Record<string, VerifiedArtifactOk> }
+    | { ok: false; reason: string }
+  > {
+    const artifacts: Record<string, VerifiedArtifactOk> = {};
+    for (const id of jobIds) {
+      const art = await this.getJobArtifact(id, expectedNativeSize);
+      if (!art.ok) return art;
+      artifacts[id] = art;
+    }
+    return { ok: true, artifacts };
+  }
+
+  /**
+   * Review-4 point 4: an unscheduled `find-tail.png` on a character without a tail is an error naming the file.
+   */
+  checkNoUnscheduledTail(
+    ch: CharacterDef,
+    cutRel: string,
+  ): { ok: true } | { ok: false; reason: string } {
+    if (ch.hasTail) return { ok: true };
+    const tailRel = `${cutRel}/find-tail.png`;
+    if (existsSync(join(this.outputDir, tailRel))) {
+      return {
+        ok: false,
+        reason: `unexpected unscheduled input: ${tailRel} (character ${ch.id} has no tail)`,
+      };
+    }
+    return { ok: true };
+  }
+
+  /**
+   * Review-4 point 9: earliest start time across the given method jobs.
+   * Prefers `entry.startedAt`; for older b196ddf9 manifests without `startedAt`,
+   * falls back to `completedAt - durationSeconds * 1000` (or `completedAt`).
+   */
+  getEarliestMethodStartIso(jobIds: readonly string[]): string | undefined {
     let earliestMs = Number.POSITIVE_INFINITY;
-    let earliestIso: string | undefined;
     for (const id of jobIds) {
       const entry = this.manifest.entries[id];
-      if (entry?.status !== "completed") continue;
-      const ms = Date.parse(entry.completedAt);
-      if (!Number.isNaN(ms) && ms < earliestMs) {
-        earliestMs = ms;
-        earliestIso = entry.completedAt;
+      if (!entry) continue;
+      if (entry.status === "not-possible") continue;
+      let startMs = Number.NaN;
+      if (entry.startedAt) {
+        startMs = Date.parse(entry.startedAt);
+      }
+      if (Number.isNaN(startMs)) {
+        const compMs = Date.parse(entry.completedAt);
+        if (!Number.isNaN(compMs)) {
+          startMs =
+            typeof entry.durationSeconds === "number" &&
+            Number.isFinite(entry.durationSeconds) &&
+            entry.durationSeconds >= 0
+              ? compMs - Math.round(entry.durationSeconds * 1000)
+              : compMs;
+        }
+      }
+      if (!Number.isNaN(startMs) && startMs < earliestMs) {
+        earliestMs = startMs;
       }
     }
-    return earliestIso;
+    return Number.isFinite(earliestMs)
+      ? new Date(earliestMs).toISOString()
+      : undefined;
+  }
+
+  getPoseCompletedIso(jobId: string): string | undefined {
+    const entry = this.manifest.entries[jobId];
+    return entry?.status === "completed" ? entry.completedAt : undefined;
   }
 
   async readMarks(params: {
@@ -600,7 +777,7 @@ class EvidenceDoor {
     requireTail: boolean;
     requireProp: boolean;
     poseCompletedAt?: string;
-    earliestMethodCompletedAt?: string;
+    earliestMethodStartAt?: string;
   }): Promise<VerifiedMarksReadResult> {
     return readAndVerifyMarksFile({
       baseDir: this.outputDir,
@@ -614,8 +791,8 @@ class EvidenceDoor {
       ...(params.poseCompletedAt
         ? { expectedNotBeforeIso: params.poseCompletedAt }
         : {}),
-      ...(params.earliestMethodCompletedAt
-        ? { expectedNotAfterIso: params.earliestMethodCompletedAt }
+      ...(params.earliestMethodStartAt
+        ? { expectedNotAfterIso: params.earliestMethodStartAt }
         : {}),
       nowMs: this.nowMs,
     });
@@ -623,13 +800,15 @@ class EvidenceDoor {
 
   readLookVerdict(
     cutRel: string,
-    expectedPoseSha256: string,
+    fileName: string,
+    expectedPartsSha256: string,
   ): { ok: true; verdict: VisualLookVerdict } | { ok: false; reason: string } {
-    const verdictPath = join(this.outputDir, cutRel, "look-verdict.json");
+    const rel = `${cutRel}/${fileName}`;
+    const verdictPath = join(this.outputDir, rel);
     if (!existsSync(verdictPath)) {
       return {
         ok: false,
-        reason: "not looked at yet (missing look-verdict.json)",
+        reason: `not looked at yet (missing ${rel}; expected parts picture checksum ${expectedPartsSha256})`,
       };
     }
     try {
@@ -638,20 +817,20 @@ class EvidenceDoor {
       if (!parsed.success) {
         return {
           ok: false,
-          reason: `invalid look-verdict.json: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`,
+          reason: `invalid ${rel}: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`,
         };
       }
-      if (parsed.data.imageSha256 !== expectedPoseSha256) {
+      if (parsed.data.imageSha256 !== expectedPartsSha256) {
         return {
           ok: false,
-          reason: `look-verdict.json imageSha256 mismatch (got ${parsed.data.imageSha256}, expected ${expectedPoseSha256})`,
+          reason: `${rel} imageSha256 mismatch (got ${parsed.data.imageSha256}, expected parts picture checksum ${expectedPartsSha256})`,
         };
       }
       return { ok: true, verdict: parsed.data };
     } catch (err) {
       return {
         ok: false,
-        reason: `unreadable look-verdict.json: ${err instanceof Error ? err.message : String(err)}`,
+        reason: `unreadable ${rel}: ${err instanceof Error ? err.message : String(err)}`,
       };
     }
   }
@@ -659,18 +838,19 @@ class EvidenceDoor {
   readCorrections(
     cutRel: string,
     fileName = "corrections.json",
-  ): { ok: true; correctionCount: number } | { ok: false; reason: string } {
-    const corrPath = join(this.outputDir, cutRel, fileName);
-    if (!existsSync(corrPath)) return { ok: true, correctionCount: 0 };
+  ): { ok: true; count: number } | { ok: false; reason: string } {
+    const rel = `${cutRel}/${fileName}`;
+    const corrPath = join(this.outputDir, rel);
+    if (!existsSync(corrPath)) return { ok: true, count: 0 };
     try {
       const parsed = CorrectionsSchema.parse(
         JSON.parse(readFileSync(corrPath, "utf8")),
       );
-      return { ok: true, correctionCount: parsed.correctionCount };
+      return { ok: true, count: parsed.correctionCount };
     } catch (err) {
       return {
         ok: false,
-        reason: `invalid ${cutRel}/${fileName}: ${err instanceof Error ? err.message : String(err)}`,
+        reason: `invalid ${rel}: ${err instanceof Error ? err.message : String(err)}`,
       };
     }
   }
@@ -680,14 +860,12 @@ class EvidenceDoor {
   }
 
   readVerifiedSlice10Joints(
-    artifact: Extract<VerifiedArtifact, { ok: true }>,
+    artifact: VerifiedArtifactOk,
   ): SavedSlice10JointsFile {
     return Slice10JointsSavedSchema.parse(this.readJsonRaw(artifact.absPath));
   }
 
-  readVerifiedFindParts(
-    artifact: Extract<VerifiedArtifact, { ok: true }>,
-  ): SavedFindPartsFile {
+  readVerifiedFindParts(artifact: VerifiedArtifactOk): SavedFindPartsFile {
     return FindPartsSavedSchema.parse(this.readJsonRaw(artifact.absPath));
   }
 
@@ -703,8 +881,11 @@ class EvidenceDoor {
     };
   }
 
-  async loadOutlineSource(absPath: string): Promise<OutlineSource> {
-    const pic = await this.loadRgbaPicture(absPath);
+  async loadVerifiedSilhouette(
+    outlineArt: VerifiedArtifact,
+  ): Promise<VerifiedSilhouette> {
+    if (!outlineArt.ok) return outlineArt;
+    const pic = await this.loadRgbaPicture(outlineArt.absPath);
     let hasAlpha = false;
     for (let i = 3; i < pic.data.length; i += 4) {
       if ((pic.data[i] ?? 255) < 255) {
@@ -712,12 +893,20 @@ class EvidenceDoor {
         break;
       }
     }
-    return {
+    const outline: OutlineSource = {
       width: pic.width,
       height: pic.height,
       data: pic.data,
       format: hasAlpha ? "rgba" : "grayscale",
     };
+    const { rect } = extractVisibleMaskAndRect(outline);
+    if (rect.width <= 0 || rect.height <= 0) {
+      return {
+        ok: false,
+        reason: `verified outline has no visible silhouette pixels: ${outlineArt.relPath}`,
+      };
+    }
+    return { ok: true, outline, rect, height: rect.height };
   }
 
   async loadMaskedPartRgba(
@@ -739,13 +928,6 @@ class EvidenceDoor {
       }
     }
     return out;
-  }
-
-  writeEvidence(evidence: TrialEvidence): void {
-    writeBytesAtomic(
-      join(this.outputDir, "evidence.json"),
-      JSON.stringify(evidence, null, 2),
-    );
   }
 }
 
@@ -789,10 +971,13 @@ function buildBonesFromJoints(params: {
   const { character, width, height, rect } = params;
   const norm = normalizeJointMap(params.joints);
   const [leftId, rightId] = CHARACTER_KINDS[character.kind].limbPair;
+  const clampX = (x: number) => Math.max(0, Math.min(width - 1, Math.round(x)));
+  const clampY = (y: number) =>
+    Math.max(0, Math.min(height - 1, Math.round(y)));
 
   const feet: Point2D = norm["feet"] ?? [
     Math.round(rect.x + rect.width / 2),
-    Math.max(0, Math.min(height - 1, rect.y + rect.height - 2)),
+    clampY(rect.y + rect.height - 2),
   ];
   const neck: Point2D = norm["neck"] ?? [
     feet[0],
@@ -813,9 +998,9 @@ function buildBonesFromJoints(params: {
     "left-shoulder": leftSh,
     "right-shoulder": rightSh,
   };
-  const clampX = (x: number) => Math.max(0, Math.min(width - 1, Math.round(x)));
-  const clampY = (y: number) =>
-    Math.max(0, Math.min(height - 1, Math.round(y)));
+  const boneName = (id: string) =>
+    CHARACTER_KINDS[character.kind].bones.find((b) => b.id === id)
+      ?.promptName ?? id;
 
   const bones: Array<{
     id: string;
@@ -839,18 +1024,14 @@ function buildBonesFromJoints(params: {
     },
     {
       id: leftId,
-      name:
-        CHARACTER_KINDS[character.kind].bones.find((b) => b.id === leftId)
-          ?.promptName ?? leftId,
+      name: boneName(leftId),
       joint: { x: leftSh[0], y: leftSh[1] },
       tip: { x: clampX(rect.x + 2), y: leftSh[1] },
       parentId: "body",
     },
     {
       id: rightId,
-      name:
-        CHARACTER_KINDS[character.kind].bones.find((b) => b.id === rightId)
-          ?.promptName ?? rightId,
+      name: boneName(rightId),
       joint: { x: rightSh[0], y: rightSh[1] },
       tip: { x: clampX(rect.x + rect.width - 2), y: rightSh[1] },
       parentId: "body",
@@ -871,22 +1052,21 @@ function buildBonesFromJoints(params: {
       parentId: "body",
     });
   }
-
   return { bones, allJoints };
 }
 
-function buildSingleBodyRigFromMarks(params: {
+function buildSingleBodyRigForFinished(params: {
   character: CharacterDef;
   picture: RgbaPicture;
   outline: OutlineSource;
+  rect: { x: number; y: number; width: number; height: number };
   marks: HandMarksFile;
 }): { rig: Rig; allJoints: Record<string, Point2D> } {
-  const { rect } = extractVisibleMaskAndRect(params.outline);
   const { bones, allJoints } = buildBonesFromJoints({
     character: params.character,
     width: params.picture.width,
     height: params.picture.height,
-    rect,
+    rect: params.rect,
     joints: params.marks.joints,
     includeTail: true,
   });
@@ -903,6 +1083,83 @@ function buildSingleBodyRigFromMarks(params: {
   });
   return { rig: built.rig, allJoints };
 }
+
+function buildRigFromTrialBuild(
+  ch: CharacterDef,
+  sub: string,
+  rigBuild: Extract<RigBuildResult, { ok: true }>,
+  size: number,
+): {
+  rig: Rig;
+  partPictures: Record<string, RgbaPicture>;
+  restPic: RgbaPicture;
+  allJoints: Record<string, Point2D>;
+} {
+  const { outputs } = rigBuild;
+  const restPic: RgbaPicture = {
+    width: size,
+    height: size,
+    data: new Uint8Array(outputs.original),
+  };
+  const partPictures: Record<string, RgbaPicture> = {};
+  for (const p of outputs.rig.parts) {
+    const buf = outputs.retainedParts[p.id];
+    if (buf) {
+      partPictures[p.id] = {
+        width: size,
+        height: size,
+        data: new Uint8Array(buf),
+      };
+    }
+  }
+  const built = buildRig({
+    target: { kind: "element", id: `${ch.id}-${sub}` },
+    variant: makeVariant(`${ch.id}-${sub}`, size, size),
+    picture: restPic,
+    bones: outputs.rig.bones.map((b) => ({
+      id: b.id,
+      name: b.name,
+      joint: { x: b.joint[0], y: b.joint[1] },
+      tip: { x: b.tip[0], y: b.tip[1] },
+      ...(b.parentId ? { parentId: b.parentId } : {}),
+    })),
+    cuts: {
+      pictureId: `${ch.id}-${sub}-packed`,
+      parts: outputs.rig.parts.map((p) => ({
+        id: p.id,
+        region: { x: 0, y: 0, width: size, height: size },
+        picture: partPictures[p.id]!,
+        boneIds: p.bones,
+      })),
+    },
+  });
+  const allJoints: Record<string, Point2D> = {};
+  for (const b of outputs.rig.bones) {
+    if (b.id === "body") allJoints["feet"] = b.joint;
+    else if (b.id === "head") allJoints["neck"] = b.joint;
+    else if (b.id === "left-arm") allJoints["left-shoulder"] = b.joint;
+    else if (b.id === "right-arm") allJoints["right-shoulder"] = b.joint;
+    else if (b.id === "tail") allJoints["tail-root"] = b.joint;
+  }
+  return { rig: built.rig, partPictures, restPic, allJoints };
+}
+
+const CUT_ROW_SPECS: ReadonlyArray<readonly [string, string]> = [
+  ["rest-difference", "< 2%"],
+  ["unclaimed-pixels", "< 2%"],
+  ["parts-missed", "0"],
+  ["left-right-swapped", "false"],
+  ["wrong-part-share", "inspect > 3%"],
+  ["body-stump", "< 50 solid px"],
+  ["parts-look", "visual pass"],
+  ["gaps", "<= 4 px"],
+  ["in-place", "< 5.0"],
+  ["joint-errors-shapes", "recorded"],
+  ["joint-errors-slice10", "recorded"],
+  ["corrections", "0"],
+  ["slice9-find-parts-names", "full mask + turn check"],
+  ["slice9-find-parts-points", "full mask + turn check"],
+];
 
 function createInitialRows(
   characters: readonly CharacterDef[],
@@ -934,76 +1191,9 @@ function createInitialRows(
   for (const ch of characters) {
     for (const cutIdx of [1, 2] as const) {
       const sub = `cut-${String(cutIdx)}`;
-      add(ch.id, ch.kind, sub, "rest-difference", "< 2%", DEFAULT_CUTTING_WAY);
-      add(ch.id, ch.kind, sub, "unclaimed-pixels", "< 2%", DEFAULT_CUTTING_WAY);
-      add(ch.id, ch.kind, sub, "parts-missed", "0", DEFAULT_CUTTING_WAY);
-      add(
-        ch.id,
-        ch.kind,
-        sub,
-        "left-right-swapped",
-        "false",
-        DEFAULT_CUTTING_WAY,
-      );
-      add(
-        ch.id,
-        ch.kind,
-        sub,
-        "wrong-part-share",
-        "inspect > 3%",
-        DEFAULT_CUTTING_WAY,
-      );
-      add(
-        ch.id,
-        ch.kind,
-        sub,
-        "body-stump",
-        "< 50 solid px",
-        DEFAULT_CUTTING_WAY,
-      );
-      add(
-        ch.id,
-        ch.kind,
-        sub,
-        "parts-look",
-        "visual pass",
-        DEFAULT_CUTTING_WAY,
-      );
-      add(ch.id, ch.kind, sub, "gaps", "<= 4 px", DEFAULT_CUTTING_WAY);
-      add(ch.id, ch.kind, sub, "in-place", "< 5.0", DEFAULT_CUTTING_WAY);
-      add(
-        ch.id,
-        ch.kind,
-        sub,
-        "joint-errors-shapes",
-        "recorded",
-        DEFAULT_CUTTING_WAY,
-      );
-      add(
-        ch.id,
-        ch.kind,
-        sub,
-        "joint-errors-slice10",
-        "recorded",
-        DEFAULT_CUTTING_WAY,
-      );
-      add(ch.id, ch.kind, sub, "corrections", "0", DEFAULT_CUTTING_WAY);
-      add(
-        ch.id,
-        ch.kind,
-        sub,
-        "slice9-find-parts-names",
-        "full mask + turn check",
-        DEFAULT_CUTTING_WAY,
-      );
-      add(
-        ch.id,
-        ch.kind,
-        sub,
-        "slice9-find-parts-points",
-        "full mask + turn check",
-        DEFAULT_CUTTING_WAY,
-      );
+      for (const [m, limit] of CUT_ROW_SPECS) {
+        add(ch.id, ch.kind, sub, m, limit, DEFAULT_CUTTING_WAY);
+      }
     }
     for (const pairSub of ["cut-1-vs-cut-2", "redraw-1", "redraw-2"] as const) {
       add(ch.id, ch.kind, pairSub, "refit-outline-rect", "refit check");
@@ -1026,64 +1216,43 @@ function createInitialRows(
       "refit-limit-slice10-model",
       "36 unique measurable pairs",
     );
-    add(
-      "cohort",
-      "upright",
-      "kind-decision",
-      "upright",
-      `>= ${String(UPRIGHT_AUTO_CUT_MIN_PASS)} of 16`,
-      DEFAULT_CUTTING_WAY,
-    );
-    add(
-      "cohort",
-      "bird",
-      "kind-decision",
-      "bird",
-      "count only (no rule)",
-      DEFAULT_CUTTING_WAY,
-    );
-    add(
-      "cohort",
-      "four-legs",
-      "kind-decision",
-      "four-legs",
-      "count only (no rule)",
-      DEFAULT_CUTTING_WAY,
-    );
-    add(
-      "cohort",
-      "upright",
-      "better-way",
-      "upright",
-      "more passing, fewer corrections, else trial",
-      DEFAULT_CUTTING_WAY,
-    );
-    add(
-      "cohort",
-      "bird",
-      "better-way",
-      "bird",
-      "more passing, fewer corrections, else trial",
-      DEFAULT_CUTTING_WAY,
-    );
-    add(
-      "cohort",
-      "four-legs",
-      "better-way",
-      "four-legs",
-      "more passing, fewer corrections, else trial",
-      DEFAULT_CUTTING_WAY,
-    );
+    for (const kind of ["upright", "bird", "four-legs"] as const) {
+      const limit =
+        kind === "upright"
+          ? `>= ${String(UPRIGHT_AUTO_CUT_MIN_PASS)} of 16`
+          : "count only (no rule)";
+      add("cohort", kind, "kind-decision", kind, limit, DEFAULT_CUTTING_WAY);
+      add(
+        "cohort",
+        kind,
+        "better-way",
+        kind,
+        "more passing, fewer corrections, else trial",
+        DEFAULT_CUTTING_WAY,
+      );
+    }
   }
   return rows;
 }
 
+function summarizeCutVerdictReasons(verdict: WholePictureEvaluation): string[] {
+  return verdict.rows
+    .filter(
+      (r) =>
+        r.status === "not measured" ||
+        r.status === "fail" ||
+        r.status === "can't be measured",
+    )
+    .map((r) => `${r.id}: ${r.reason ?? r.status}`);
+}
+
 /**
- * Evaluate a Stage B output folder honestly through the single `EvidenceDoor`:
- * - Every expected row starts as `"not measured"` and changes only when verified evidence is measured.
- * - `"can't be measured"` (no eligible pixel to judge) is tracked separately; the picture fails while the run may still be complete.
- * - Limits, per-kind decisions, and per-kind better-way choices are published ONLY when all base rows are measured, with full unrounded precision.
- * - `"complete"` is derived solely from `notMeasuredRows === 0`; exit code is `0` iff complete.
+ * Evaluate a Stage B output folder through the single `EvidenceDoor` and unified `judgeCutPicture`:
+ * - Every expected row starts as `"not measured"` and updates only when ALL its required inputs pass verification.
+ * - Trial, Slice 9 names, and Slice 9 points are judged by the exact same `judgeCutPicture` function.
+ * - `evidence.json` is ALWAYS overwritten when `outputDir` exists, including incomplete runs.
+ * - `"can't be measured"` does not withhold kind sums (counts as not passed and is named), while
+ *   any unmeasurable refit pair withholds both refit limits.
  */
 export async function evaluateTrialDirectory(
   outputDir: string,
@@ -1111,9 +1280,29 @@ export async function evaluateTrialDirectory(
     if (patch.details !== undefined) row.details = patch.details;
   };
 
-  const finalize = (
-    door: EvidenceDoor | null,
-  ): { evidence: TrialEvidence; exitCode: number } => {
+  const applyRefitRow = (
+    rowId: string,
+    ev: ReturnType<typeof evaluateRefitPair>,
+    list: RefitPairEvaluation[],
+  ) => {
+    list.push(ev);
+    updateRow(rowId, {
+      value: Number.isFinite(ev.refitNumber) ? ev.refitNumber : null,
+      status: !ev.measurable ? "can't be measured" : ev.bad ? "fail" : "pass",
+      ...(ev.badReasons.length > 0 ? { reason: ev.badReasons.join("; ") } : {}),
+      details: {
+        unalignedRefitNumber: ev.unalignedRefitNumber,
+        leftRightSwapped: ev.leftRightSwapped,
+        maxNewGapPixels: ev.gapCheck.maxNewGapPixels,
+        maxNewGapPlace: ev.gapComparison.maxPlacedGapPlace,
+        markedMaxNewGapPixels: ev.markedGapCheck.maxNewGapPixels,
+        markedMaxNewGapPlace: ev.gapComparison.maxMarkedGapPlace,
+        gapByJoint: ev.gapComparison.perJoint,
+      },
+    });
+  };
+
+  const finalize = (): { evidence: TrialEvidence; exitCode: number } => {
     const totalRows = rows.length;
     const notMeasuredRows = rows.filter(
       (r) => r.status === "not measured",
@@ -1121,6 +1310,7 @@ export async function evaluateTrialDirectory(
     const cantBeMeasuredRows = rows.filter(
       (r) => r.status === "can't be measured",
     ).length;
+    const notNeededRows = rows.filter((r) => r.status === "not needed").length;
     const passedRows = rows.filter((r) => r.status === "pass").length;
     const failedRows = rows.filter((r) => r.status === "fail").length;
     const measuredRows = totalRows - notMeasuredRows;
@@ -1140,12 +1330,17 @@ export async function evaluateTrialDirectory(
         passedRows,
         failedRows,
         cantBeMeasuredRows,
+        notNeededRows,
         notMeasuredRows,
       },
       rows,
     };
-    if (door) {
-      door.writeEvidence(evidence);
+    // Review-4 point 5: ALWAYS replace evidence.json when outputDir exists, even on incomplete runs.
+    if (existsSync(outputDir)) {
+      writeBytesAtomic(
+        join(outputDir, "evidence.json"),
+        JSON.stringify(evidence, null, 2),
+      );
     }
     return { evidence, exitCode: status === "complete" ? 0 : 1 };
   };
@@ -1159,23 +1354,44 @@ export async function evaluateTrialDirectory(
       r.status = "not measured";
       r.reason = opened.reason;
     }
-    return finalize(null);
+    return finalize();
   }
   const door = opened.door;
 
   const stepDeg = options.stepDeg ?? 5;
   const seamBandPx = options.seamBandPx ?? SEAM_BAND_PX;
 
-  // Pre-verify ALL marks files across the selected characters so we can enforce
-  // unique orderIndex and blind timestamp windows in one place (Point 9).
+  // Pre-verify ALL marks files with unique orderIndex and blind marking window
+  // ending strictly before the earliest method job START on that character (Review-4 point 9).
   const marksMap = new Map<string, VerifiedMarksReadResult>();
   const verifiedOrderEntries: Array<{ path: string; orderIndex: number }> = [];
 
   for (const ch of characters) {
+    const characterMethodJobIds = [
+      ...[1, 2].flatMap((cutIdx) => [
+        `stage-b-${ch.id}-cut-${String(cutIdx)}-find-head`,
+        `stage-b-${ch.id}-cut-${String(cutIdx)}-nohead`,
+        `stage-b-${ch.id}-cut-${String(cutIdx)}-nohead-outline`,
+        `stage-b-${ch.id}-cut-${String(cutIdx)}-headonly`,
+        ...(ch.hasTail
+          ? [`stage-b-${ch.id}-cut-${String(cutIdx)}-find-tail`]
+          : []),
+        `stage-b-${ch.id}-cut-${String(cutIdx)}-find-parts-names`,
+        `stage-b-${ch.id}-cut-${String(cutIdx)}-find-parts-points`,
+        `stage-b-${ch.id}-cut-${String(cutIdx)}-joints`,
+      ]),
+      ...[1, 2].map(
+        (redrawIdx) => `stage-b-${ch.id}-redraw-${String(redrawIdx)}-joints`,
+      ),
+    ];
+    const earliestMethodStart = door.getEarliestMethodStartIso(
+      characterMethodJobIds,
+    );
+
     const finRel = door.accepted[ch.id] ?? `stage-a/${ch.id}/finished.png`;
     const finAttempt: 1 | 2 = finRel.endsWith("finished-retry-1.png") ? 2 : 1;
     const { jobId: finJobId } = stageAAuthorizedTarget(ch, finAttempt);
-    const finCompletedAt = door.getEarliestCompletedIso([finJobId]);
+    const finCompletedAt = door.getPoseCompletedIso(finJobId);
     const finMarksPath = `stage-a/${ch.id}/marks.json`;
     const finMarks = await door.readMarks({
       marksRelPath: finMarksPath,
@@ -1199,19 +1415,9 @@ export async function evaluateTrialDirectory(
       const sub = `cut-${String(cutIdx)}`;
       const cutRel = `stage-b/${ch.id}/${sub}`;
       const marksPath = `${cutRel}/marks.json`;
-      const poseCompletedAt = door.getEarliestCompletedIso([
+      const poseCompletedAt = door.getPoseCompletedIso(
         `stage-b-${ch.id}-${sub}-pose`,
-      ]);
-      const earliestMethod = door.getEarliestCompletedIso([
-        `stage-b-${ch.id}-${sub}-find-head`,
-        `stage-b-${ch.id}-${sub}-nohead`,
-        `stage-b-${ch.id}-${sub}-nohead-outline`,
-        `stage-b-${ch.id}-${sub}-headonly`,
-        ...(ch.hasTail ? [`stage-b-${ch.id}-${sub}-find-tail`] : []),
-        `stage-b-${ch.id}-${sub}-find-parts-names`,
-        `stage-b-${ch.id}-${sub}-find-parts-points`,
-        `stage-b-${ch.id}-${sub}-joints`,
-      ]);
+      );
       const res = await door.readMarks({
         marksRelPath: marksPath,
         expectedCharacterId: ch.id,
@@ -1221,8 +1427,8 @@ export async function evaluateTrialDirectory(
         requireTail: ch.hasTail,
         requireProp: ch.hasProp,
         ...(poseCompletedAt ? { poseCompletedAt } : {}),
-        ...(earliestMethod
-          ? { earliestMethodCompletedAt: earliestMethod }
+        ...(earliestMethodStart
+          ? { earliestMethodStartAt: earliestMethodStart }
           : {}),
       });
       marksMap.set(marksPath, res);
@@ -1238,12 +1444,9 @@ export async function evaluateTrialDirectory(
       const sub = `redraw-${String(redrawIdx)}`;
       const redrawRel = `stage-b/${ch.id}/${sub}`;
       const marksPath = `${redrawRel}/marks.json`;
-      const poseCompletedAt = door.getEarliestCompletedIso([
+      const poseCompletedAt = door.getPoseCompletedIso(
         `stage-b-${ch.id}-${sub}`,
-      ]);
-      const earliestMethod = door.getEarliestCompletedIso([
-        `stage-b-${ch.id}-${sub}-joints`,
-      ]);
+      );
       const res = await door.readMarks({
         marksRelPath: marksPath,
         expectedCharacterId: ch.id,
@@ -1253,8 +1456,8 @@ export async function evaluateTrialDirectory(
         requireTail: ch.hasTail,
         requireProp: false,
         ...(poseCompletedAt ? { poseCompletedAt } : {}),
-        ...(earliestMethod
-          ? { earliestMethodCompletedAt: earliestMethod }
+        ...(earliestMethodStart
+          ? { earliestMethodStartAt: earliestMethodStart }
           : {}),
       });
       marksMap.set(marksPath, res);
@@ -1277,32 +1480,73 @@ export async function evaluateTrialDirectory(
 
   const refitPairsWay1: RefitPairEvaluation[] = [];
   const refitPairsWay2: RefitPairEvaluation[] = [];
+  let anyRefitPairUnmeasurable = false;
 
-  const trialStatsByKind: Record<CharacterKind, MethodKindSummary> = {
-    upright: { passingPictures: 0, totalPictures: 0, totalCorrections: 0 },
-    bird: { passingPictures: 0, totalPictures: 0, totalCorrections: 0 },
-    "four-legs": { passingPictures: 0, totalPictures: 0, totalCorrections: 0 },
-  };
-  const slice9NamesStatsByKind: Record<CharacterKind, MethodKindSummary> = {
-    upright: { passingPictures: 0, totalPictures: 0, totalCorrections: 0 },
-    bird: { passingPictures: 0, totalPictures: 0, totalCorrections: 0 },
-    "four-legs": { passingPictures: 0, totalPictures: 0, totalCorrections: 0 },
-  };
-  const slice9PointsStatsByKind: Record<CharacterKind, MethodKindSummary> = {
-    upright: { passingPictures: 0, totalPictures: 0, totalCorrections: 0 },
-    bird: { passingPictures: 0, totalPictures: 0, totalCorrections: 0 },
-    "four-legs": { passingPictures: 0, totalPictures: 0, totalCorrections: 0 },
-  };
+  const makeStats = (): Record<
+    CharacterKind,
+    {
+      passingPictures: number;
+      totalPictures: number;
+      totalCorrections: number;
+      cantBeMeasuredPictures: string[];
+    }
+  > => ({
+    upright: {
+      passingPictures: 0,
+      totalPictures: 0,
+      totalCorrections: 0,
+      cantBeMeasuredPictures: [],
+    },
+    bird: {
+      passingPictures: 0,
+      totalPictures: 0,
+      totalCorrections: 0,
+      cantBeMeasuredPictures: [],
+    },
+    "four-legs": {
+      passingPictures: 0,
+      totalPictures: 0,
+      totalCorrections: 0,
+      cantBeMeasuredPictures: [],
+    },
+  });
+
+  const trialStatsByKind = makeStats();
+  const slice9NamesStatsByKind = makeStats();
+  const slice9PointsStatsByKind = makeStats();
+
+  const trialMeasurements = [
+    "rest-difference",
+    "unclaimed-pixels",
+    "parts-missed",
+    "left-right-swapped",
+    "wrong-part-share",
+    "body-stump",
+    "parts-look",
+    "gaps",
+    "in-place",
+    "joint-errors-shapes",
+    "corrections",
+  ] as const;
+
+  const allCutMeasurements = [
+    ...trialMeasurements,
+    "joint-errors-slice10",
+    "slice9-find-parts-names",
+    "slice9-find-parts-points",
+  ] as const;
 
   for (const ch of characters) {
     const cutContext: Record<
       1 | 2,
       {
         posePic?: RgbaPicture;
-        outline?: OutlineSource;
+        silhouette?: Extract<VerifiedSilhouette, { ok: true }>;
         marks?: HandMarksFile;
         rig?: Rig;
         allJoints?: Record<string, Point2D>;
+        rigErr?: string;
+        rigBuildFailedReason?: string;
         poseSize?: NativeSize;
       }
     > = { 1: {}, 2: {} };
@@ -1310,31 +1554,20 @@ export async function evaluateTrialDirectory(
     // 1. Evaluate both cutting poses
     for (const cutIdx of [1, 2] as const) {
       const sub = `cut-${String(cutIdx)}`;
+      const picLabel = `${ch.id}:${sub}`;
       const cutRel = `stage-b/${ch.id}/${sub}`;
       const cutAbs = join(outputDir, cutRel);
       const marksRel = `${cutRel}/marks.json`;
 
-      const cutMeasurements = [
-        "rest-difference",
-        "unclaimed-pixels",
-        "parts-missed",
-        "left-right-swapped",
-        "wrong-part-share",
-        "body-stump",
-        "parts-look",
-        "gaps",
-        "in-place",
-        "joint-errors-shapes",
-        "joint-errors-slice10",
-        "corrections",
-        "slice9-find-parts-names",
-        "slice9-find-parts-points",
-      ] as const;
+      trialStatsByKind[ch.kind].totalPictures++;
+      slice9NamesStatsByKind[ch.kind].totalPictures++;
+      slice9PointsStatsByKind[ch.kind].totalPictures++;
 
       const poseArt = await door.getJobArtifact(`stage-b-${ch.id}-${sub}-pose`);
       if (!poseArt.ok) {
-        for (const m of cutMeasurements) {
-          updateRow(`${ch.id}:${sub}:${m}`, {
+        cutContext[cutIdx].rigErr = poseArt.reason;
+        for (const m of allCutMeasurements) {
+          updateRow(`${picLabel}:${m}`, {
             status: "not measured",
             reason: poseArt.reason,
           });
@@ -1347,8 +1580,9 @@ export async function evaluateTrialDirectory(
       const marksRes = marksMap.get(marksRel);
       if (!marksRes?.valid) {
         const reason = `invalid marks (${marksRel}): ${(marksRes?.errors ?? ["missing"]).join("; ")}`;
-        for (const m of cutMeasurements) {
-          updateRow(`${ch.id}:${sub}:${m}`, { status: "not measured", reason });
+        cutContext[cutIdx].rigErr = reason;
+        for (const m of allCutMeasurements) {
+          updateRow(`${picLabel}:${m}`, { status: "not measured", reason });
         }
         continue;
       }
@@ -1359,14 +1593,13 @@ export async function evaluateTrialDirectory(
       cutContext[cutIdx].posePic = posePic;
       cutContext[cutIdx].marks = marks;
 
+      // Verified silhouette (Review-4 point 3: height comes ONLY from this verified outline!)
       const outlineArt = await door.getJobArtifact(
         `stage-b-${ch.id}-${sub}-outline`,
         poseSize,
       );
-      const outlineSrc = outlineArt.ok
-        ? await door.loadOutlineSource(outlineArt.absPath)
-        : undefined;
-      if (outlineSrc) cutContext[cutIdx].outline = outlineSrc;
+      const silhouette = await door.loadVerifiedSilhouette(outlineArt);
+      if (silhouette.ok) cutContext[cutIdx].silhouette = silhouette;
 
       const markedMasks: Record<string, Uint8Array> = {};
       for (const [pId, pts] of Object.entries(marks.parts ?? {})) {
@@ -1375,274 +1608,225 @@ export async function evaluateTrialDirectory(
           size,
         );
       }
-
-      // Point 11: carryingArm comes STRICTLY from marks.json (never guessed from centroid).
       const carryingArm = marks.carryingArm;
 
-      // Verify ALL scheduled cutting artifacts through the single door (Point 5):
-      // pose, outline, find-head, nohead, nohead-outline, headonly, and (if hasTail) find-tail.
-      const scheduledRigJobIds = [
-        `stage-b-${ch.id}-${sub}-outline`,
-        `stage-b-${ch.id}-${sub}-find-head`,
-        `stage-b-${ch.id}-${sub}-nohead`,
-        `stage-b-${ch.id}-${sub}-nohead-outline`,
-        `stage-b-${ch.id}-${sub}-headonly`,
-        ...(ch.hasTail ? [`stage-b-${ch.id}-${sub}-find-tail`] : []),
+      // 1A. Trial cut rows (prescribed inputs from ROW_REQUIREMENTS.trialCut)
+      const tailGuard = door.checkNoUnscheduledTail(ch, cutRel);
+      const findHeadId = `stage-b-${ch.id}-${sub}-find-head`;
+      const noheadId = `stage-b-${ch.id}-${sub}-nohead`;
+      const noheadOutlineId = `stage-b-${ch.id}-${sub}-nohead-outline`;
+      const headonlyId = `stage-b-${ch.id}-${sub}-headonly`;
+      const findTailId = `stage-b-${ch.id}-${sub}-find-tail`;
+      const reqRigJobIds = [
+        findHeadId,
+        noheadId,
+        noheadOutlineId,
+        headonlyId,
+        ...(ch.hasTail ? [findTailId] : []),
       ];
-      let rigArtifactErr: string | undefined;
-      for (const jId of scheduledRigJobIds) {
-        const a = await door.getJobArtifact(jId, poseSize);
-        if (!a.ok) {
-          rigArtifactErr = a.reason;
-          break;
-        }
-      }
+      const rigArts = await door.requireJobs(reqRigJobIds, poseSize);
 
-      let characterHeight = Math.max(1, size);
-      let shapesJointsForSlice9: Record<string, Point2D> | undefined;
-      let trialCutPassed = false;
-      let trialCutCorrections = 0;
+      const trialInputErr = !silhouette.ok
+        ? silhouette.reason
+        : !tailGuard.ok
+          ? tailGuard.reason
+          : !rigArts.ok
+            ? rigArts.reason
+            : undefined;
 
-      if (rigArtifactErr) {
-        for (const m of [
-          "rest-difference",
-          "unclaimed-pixels",
-          "parts-missed",
-          "left-right-swapped",
-          "wrong-part-share",
-          "body-stump",
-          "parts-look",
-          "gaps",
-          "in-place",
-          "joint-errors-shapes",
-          "corrections",
-        ]) {
-          updateRow(`${ch.id}:${sub}:${m}`, {
+      if (trialInputErr) {
+        cutContext[cutIdx].rigErr = trialInputErr;
+        for (const m of trialMeasurements) {
+          updateRow(`${picLabel}:${m}`, {
             status: "not measured",
-            reason: rigArtifactErr,
+            reason: trialInputErr,
           });
         }
-      } else {
-        const corrRes = door.readCorrections(cutRel);
-        const correctionCount = corrRes.ok ? corrRes.correctionCount : 0;
-        trialCutCorrections = correctionCount;
-
+      } else if (outlineArt.ok && silhouette.ok && rigArts.ok) {
+        const corrRes = door.readCorrections(cutRel, "corrections.json");
         try {
           const rigBuild = await tryBuildRigFromDir(cutAbs, {
             ...FIXED_RIGBUILD_OPTIONS,
             size,
+            verifiedInputs: {
+              posePath: poseArt.absPath,
+              outlinePath: outlineArt.absPath,
+              findHeadPath: rigArts.artifacts[findHeadId]!.absPath,
+              noheadPath: rigArts.artifacts[noheadId]!.absPath,
+              noheadOutlinePath: rigArts.artifacts[noheadOutlineId]!.absPath,
+              headonlyPath: rigArts.artifacts[headonlyId]!.absPath,
+              findTailPath: ch.hasTail
+                ? rigArts.artifacts[findTailId]!.absPath
+                : null,
+            },
           });
-          const top = rigBuild.ok ? rigBuild.outputs.stats.top : rigBuild.top;
-          const bottom = rigBuild.ok
-            ? rigBuild.outputs.stats.bottom
-            : rigBuild.bottom;
-          characterHeight = Math.max(1, bottom - top + 1);
 
           const shapesJoints: Record<string, Point2D> = {};
+          let gapInput: Parameters<typeof judgeCutPicture>[0]["gapInput"];
+
           if (rigBuild.ok) {
+            const built = buildRigFromTrialBuild(ch, sub, rigBuild, size);
+            cutContext[cutIdx].rig = built.rig;
+            cutContext[cutIdx].allJoints = built.allJoints;
             for (const b of rigBuild.outputs.rig.bones) {
               shapesJoints[normalizePartId(b.id, ch.kind)] = b.joint;
             }
-          } else {
-            shapesJoints["feet"] = rigBuild.feet;
-            if (rigBuild.reason !== "empty-head") {
-              shapesJoints["neck"] = rigBuild.neck;
+            const notchRadii: Record<string, number> = {};
+            for (const limb of rigBuild.outputs.stats.limbs) {
+              notchRadii[limb.id] = limb.cap;
+              notchRadii[normalizePartId(limb.id, ch.kind)] = limb.cap;
             }
-            for (const l of rigBuild.limbs ?? []) {
-              shapesJoints[l.id] = l.joint;
-            }
-          }
-          shapesJointsForSlice9 = normalizeJointMap(shapesJoints);
-
-          let gapInput:
-            Parameters<typeof evaluateWholePicture>[0]["gapInput"] | undefined;
-          if (rigBuild.ok) {
-            const { outputs } = rigBuild;
-            const restPic: RgbaPicture = {
-              width: size,
-              height: size,
-              data: new Uint8Array(outputs.original),
-            };
-            const partPictures: Record<string, RgbaPicture> = {};
-            for (const p of outputs.rig.parts) {
-              const buf = outputs.retainedParts[p.id];
-              if (buf) {
-                partPictures[p.id] = {
-                  width: size,
-                  height: size,
-                  data: new Uint8Array(buf),
-                };
-              }
-            }
-            const builtMotion = buildRig({
-              target: { kind: "element", id: ch.id },
-              variant: makeVariant(`${ch.id}-${sub}`, size, size),
-              picture: restPic,
-              bones: outputs.rig.bones.map((b) => ({
-                id: b.id,
-                name: b.name,
-                joint: { x: b.joint[0], y: b.joint[1] },
-                tip: { x: b.tip[0], y: b.tip[1] },
-                ...(b.parentId ? { parentId: b.parentId } : {}),
-              })),
-              cuts: {
-                pictureId: `${ch.id}-${sub}-packed`,
-                parts: outputs.rig.parts.map((p) => ({
-                  id: p.id,
-                  region: { x: 0, y: 0, width: size, height: size },
-                  picture: partPictures[p.id]!,
-                  boneIds: p.bones,
-                })),
-              },
-            });
             gapInput = {
-              rig: builtMotion.rig,
-              partPictures,
-              restPicture: restPic,
+              rig: built.rig,
+              partPictures: built.partPictures,
+              restPicture: built.restPic,
               size,
               kind: ch.kind,
               stepDeg,
               bandScale: size / 1024,
               requireAllMovableBones: true,
+              notchRadii,
             };
-            cutContext[cutIdx].rig = builtMotion.rig;
-            cutContext[cutIdx].allJoints = shapesJointsForSlice9;
+          } else {
+            cutContext[cutIdx].rigBuildFailedReason =
+              `${sub} rig build failed: ${rigBuild.reason}`;
+            shapesJoints["neck"] = rigBuild.neck;
+            for (const l of rigBuild.limbs ?? []) {
+              shapesJoints[normalizePartId(l.id, ch.kind)] = l.joint;
+            }
           }
 
-          const lookRes = door.readLookVerdict(cutRel, poseArt.sha256);
+          const rawTrialParts: Record<string, Uint8Array> = rigBuild.ok
+            ? rigBuild.outputs.retainedParts
+            : rigBuild.parts;
+          const mappedTrialParts = mapPartsByKind(rawTrialParts, ch.kind);
+          const trialPartsSha = computePartsLookChecksum(
+            mappedTrialParts,
+            size,
+          );
+          const trialLookRes = door.readLookVerdict(
+            cutRel,
+            "look-verdict.json",
+            trialPartsSha,
+          );
 
-          const evalRes = evaluateWholePicture({
-            rigBuild,
+          const orderedTrialLayers: Uint8Array[] = rigBuild.ok
+            ? rigBuild.outputs.rig.parts
+                .map((p) => rigBuild.outputs.retainedParts[p.id])
+                .filter((b): b is Buffer => b !== undefined)
+            : Object.values(rawTrialParts);
+
+          const origRgba = rigBuild.ok
+            ? rigBuild.outputs.original
+            : rigBuild.original;
+          const frontBody = rigBuild.ok
+            ? rigBuild.outputs.parts["body"]
+            : rigBuild.parts["body"];
+          const intOverlap = rigBuild.ok
+            ? rigBuild.outputs.intentionalOverlap
+            : rigBuild.intentionalOverlap;
+          const verdict = judgeCutPicture({
+            size,
             kind: ch.kind,
             ...(carryingArm ? { carryingArm } : {}),
+            ...(origRgba ? { originalRgba: origRgba } : {}),
+            producedParts: rawTrialParts,
+            ...(frontBody ? { frontBodyRgba: frontBody } : {}),
+            orderedLayers: orderedTrialLayers,
+            ...(!rigBuild.ok ? { cutFailureReason: rigBuild.reason } : {}),
             markedMasks,
             markedJoints: marks.joints,
             actualJoints: shapesJoints,
-            correctionCount,
-            size,
-            imageSha256: poseArt.sha256,
-            ...(lookRes.ok ? { visualVerdict: lookRes.verdict } : {}),
+            characterHeight: silhouette.height,
+            corrections: corrRes,
+            visualLook: trialLookRes,
+            expectedLookSha256: trialPartsSha,
             ...(gapInput ? { gapInput } : {}),
+            inPlaceInput: {
+              shiftError: rigBuild.ok
+                ? rigBuild.outputs.stats.shift.e
+                : rigBuild.inPlaceShift.e,
+              sampledCorePixels: rigBuild.ok
+                ? rigBuild.outputs.stats.shift.sampledPixels
+                : rigBuild.inPlaceShift.sampledPixels,
+            },
+            ...(intOverlap ? { intentionalOverlap: intOverlap } : {}),
             seamBandPx,
           });
 
-          const rowMap = new Map(evalRes.rows.map((r) => [r.id, r]));
-          const setFromRow = (
-            rowId: string,
-            key: Parameters<typeof rowMap.get>[0],
+          const rowMap = new Map(verdict.rows.map((r) => [r.id, r]));
+          const writeTrialRow = (
+            targetKey: string,
+            sourceId: (typeof verdict.rows)[number]["id"],
+            extraDetails?: Record<string, unknown>,
           ) => {
-            const r = rowMap.get(key);
+            const r = rowMap.get(sourceId);
             if (!r) return;
             const safeVal =
               typeof r.value === "number" && !Number.isFinite(r.value)
                 ? null
                 : r.value;
-            updateRow(rowId, {
+            updateRow(`${picLabel}:${targetKey}`, {
               value: safeVal,
-              status: r.cantBeMeasured
-                ? "can't be measured"
-                : r.passed
-                  ? "pass"
-                  : "fail",
+              status: r.status,
               ...(r.reason ? { reason: r.reason } : {}),
+              ...(extraDetails ? { details: extraDetails } : {}),
             });
           };
 
-          setFromRow(`${ch.id}:${sub}:rest-difference`, "rest-difference");
-          setFromRow(`${ch.id}:${sub}:unclaimed-pixels`, "unclaimed-pixels");
-          setFromRow(`${ch.id}:${sub}:parts-missed`, "parts-missed");
-          setFromRow(
-            `${ch.id}:${sub}:left-right-swapped`,
-            "left-right-swapped",
-          );
-          setFromRow(`${ch.id}:${sub}:wrong-part-share`, "wrong-part-share");
-          updateRow(`${ch.id}:${sub}:body-stump`, {
-            value: evalRes.bodyStump.area,
-            status: evalRes.bodyStump.passed ? "pass" : "fail",
-            ...(evalRes.bodyStump.reason
-              ? { reason: evalRes.bodyStump.reason }
-              : {}),
-            details: {
-              worstLimbId: evalRes.bodyStump.worstLimbId,
-              area: evalRes.bodyStump.area,
-              maxReachPx: evalRes.bodyStump.maxReachPx,
-              place: evalRes.bodyStump.place,
-              perLimb: evalRes.bodyStump.perLimb,
-            },
+          writeTrialRow("rest-difference", "rest-difference");
+          writeTrialRow("unclaimed-pixels", "unclaimed-pixels");
+          writeTrialRow("parts-missed", "parts-missed");
+          writeTrialRow("left-right-swapped", "left-right-swapped");
+          writeTrialRow("wrong-part-share", "wrong-part-share");
+          writeTrialRow("body-stump", "body-stump", {
+            worstLimbId: verdict.bodyStump.worstLimbId,
+            area: verdict.bodyStump.area,
+            maxReachPx: verdict.bodyStump.maxReachPx,
+            place: verdict.bodyStump.place,
+            perLimb: verdict.bodyStump.perLimb,
           });
-          setFromRow(`${ch.id}:${sub}:in-place`, "in-place");
-          setFromRow(`${ch.id}:${sub}:joint-errors-shapes`, "joint-errors");
+          writeTrialRow("parts-look", "parts-look", {
+            expectedPartsSha256: verdict.expectedPartsSha256,
+          });
+          writeTrialRow("gaps", "gaps");
+          writeTrialRow("in-place", "in-place");
+          writeTrialRow("joint-errors-shapes", "joint-errors");
+          writeTrialRow("corrections", "corrections");
 
-          if (!corrRes.ok) {
-            updateRow(`${ch.id}:${sub}:corrections`, {
-              status: "not measured",
-              reason: corrRes.reason,
-            });
-          } else {
-            setFromRow(`${ch.id}:${sub}:corrections`, "corrections");
+          if (verdict.status === "pass") {
+            trialStatsByKind[ch.kind].passingPictures++;
+          } else if (
+            verdict.rows.some((r) => r.status === "can't be measured")
+          ) {
+            trialStatsByKind[ch.kind].cantBeMeasuredPictures.push(picLabel);
           }
-
-          if (!lookRes.ok) {
-            updateRow(`${ch.id}:${sub}:parts-look`, {
-              value: "not looked at yet",
-              status: "not measured",
-              reason: lookRes.reason,
-            });
-          } else {
-            setFromRow(`${ch.id}:${sub}:parts-look`, "parts-look");
+          if (verdict.correctionCount !== null) {
+            trialStatsByKind[ch.kind].totalCorrections +=
+              verdict.correctionCount;
           }
-
-          if (!rigBuild.ok) {
-            updateRow(`${ch.id}:${sub}:gaps`, {
-              value: null,
-              status: "fail",
-              reason: `rig build failed: ${rigBuild.reason}`,
-            });
-          } else {
-            setFromRow(`${ch.id}:${sub}:gaps`, "gaps");
-          }
-
-          trialCutPassed =
-            corrRes.ok &&
-            lookRes.ok &&
-            rigBuild.ok &&
-            evalRes.overallPassed &&
-            !evalRes.rows.some((r) => r.cantBeMeasured);
         } catch (err) {
           const reason = `rig evaluation error: ${err instanceof Error ? err.message : String(err)}`;
-          for (const m of [
-            "rest-difference",
-            "unclaimed-pixels",
-            "parts-missed",
-            "left-right-swapped",
-            "wrong-part-share",
-            "body-stump",
-            "parts-look",
-            "gaps",
-            "in-place",
-            "joint-errors-shapes",
-            "corrections",
-          ]) {
-            updateRow(`${ch.id}:${sub}:${m}`, {
-              status: "not measured",
-              reason,
-            });
+          cutContext[cutIdx].rigErr = reason;
+          for (const m of trialMeasurements) {
+            updateRow(`${picLabel}:${m}`, { status: "not measured", reason });
           }
         }
       }
 
-      trialStatsByKind[ch.kind].totalPictures++;
-      if (trialCutPassed) trialStatsByKind[ch.kind].passingPictures++;
-      trialStatsByKind[ch.kind].totalCorrections += trialCutCorrections;
-
-      // Slice 10 joints evaluation on cutting pose (ONLY via EvidenceDoor)
+      // 1B. Slice 10 joints evaluation on cutting pose (Review-4 point 3: requires verified silhouette!)
       const s10Art = await door.getJobArtifact(
         `stage-b-${ch.id}-${sub}-joints`,
         poseSize,
       );
       let slice10JointsForCut: Record<string, Point2D> | undefined;
-      if (!s10Art.ok) {
-        updateRow(`${ch.id}:${sub}:joint-errors-slice10`, {
+      if (!silhouette.ok) {
+        updateRow(`${picLabel}:joint-errors-slice10`, {
+          status: "not measured",
+          reason: silhouette.reason,
+        });
+      } else if (!s10Art.ok) {
+        updateRow(`${picLabel}:joint-errors-slice10`, {
           status: "not measured",
           reason: s10Art.reason,
         });
@@ -1652,7 +1836,7 @@ export async function evaluateTrialDirectory(
         const errs = measureJointErrors(
           marks.joints,
           saved.joints,
-          characterHeight,
+          silhouette.height,
           REFIT_JOINT_LIMIT,
         );
         const decisionErrs = errs.filter((e) =>
@@ -1667,7 +1851,7 @@ export async function evaluateTrialDirectory(
               : Infinity,
           0,
         );
-        updateRow(`${ch.id}:${sub}:joint-errors-slice10`, {
+        updateRow(`${picLabel}:joint-errors-slice10`, {
           value: Number.isFinite(maxErr) ? maxErr : null,
           status: allPresent ? "pass" : "fail",
           ...(!allPresent
@@ -1678,70 +1862,63 @@ export async function evaluateTrialDirectory(
                   .join("; "),
               }
             : {}),
-          details: { jointErrors: errs },
+          details: {
+            characterHeight: silhouette.height,
+            jointErrors: errs,
+          },
         });
       }
 
-      // Slice 9 full evaluation from verified masks (Point 7):
-      // Recomputes rest-difference, unclaimed, missed (unclear === missed), swapped,
-      // wrong-part-share, and soft-joint turned gaps directly from verified masks.
-      const mergedMarkedForSlice9 = mergePropIntoCarryingArm(
-        markedMasks,
-        carryingArm,
-        ch.kind,
-      );
-      const requiredMarkedForSlice9: Record<string, Uint8Array> = {};
-      for (const reqId of CHARACTER_KINDS[ch.kind].requiredParts) {
-        if (mergedMarkedForSlice9[reqId]) {
-          requiredMarkedForSlice9[reqId] = mergedMarkedForSlice9[reqId]!;
-        }
-      }
-
+      // 1C. Slice 9 (names & points) evaluated by the EXACT SAME `judgeCutPicture` function!
       for (const fpSpec of [
         {
           jobId: `stage-b-${ch.id}-${sub}-find-parts-names`,
           rowKey: "slice9-find-parts-names",
           correctionsFile: "corrections-slice9-names.json",
+          lookFile: "look-verdict-slice9-names.json",
           statsMap: slice9NamesStatsByKind,
         },
         {
           jobId: `stage-b-${ch.id}-${sub}-find-parts-points`,
           rowKey: "slice9-find-parts-points",
           correctionsFile: "corrections-slice9-points.json",
+          lookFile: "look-verdict-slice9-points.json",
           statsMap: slice9PointsStatsByKind,
         },
       ] as const) {
-        fpSpec.statsMap[ch.kind].totalPictures++;
-        const s9Corr = door.readCorrections(cutRel, fpSpec.correctionsFile);
-        fpSpec.statsMap[ch.kind].totalCorrections += s9Corr.ok
-          ? s9Corr.correctionCount
-          : 0;
-
         const fpArt = await door.getJobArtifact(fpSpec.jobId, poseSize);
-        if (!fpArt.ok || !outlineSrc) {
-          updateRow(`${ch.id}:${sub}:${fpSpec.rowKey}`, {
-            status: "not measured",
-            reason: !fpArt.ok
+        // Prescribed inputs from ROW_REQUIREMENTS: outline, slice10-joints (NO silent fallback!), find-parts output
+        const fpMissing = !silhouette.ok
+          ? silhouette.reason
+          : !s10Art.ok || !slice10JointsForCut
+            ? s10Art.ok
+              ? "missing verified slice10 joints"
+              : s10Art.reason
+            : !fpArt.ok
               ? fpArt.reason
-              : `missing verified outline for ${cutRel}`,
+              : undefined;
+
+        if (fpMissing || !silhouette.ok || !fpArt.ok || !slice10JointsForCut) {
+          updateRow(`${picLabel}:${fpSpec.rowKey}`, {
+            status: "not measured",
+            reason: fpMissing ?? "missing verified Slice 9 inputs",
           });
           continue;
         }
 
         const saved = door.readVerifiedFindParts(fpArt);
-        const cutout = buildCutoutRgba(posePic, outlineSrc);
-        const { rect: outlineRect } = extractVisibleMaskAndRect(outlineSrc);
-
-        // Point 7: A required part called "unclear" (or "missing") is a missed part — do not emit a mask for it.
-        const reqParts = CHARACTER_KINDS[ch.kind].requiredParts;
-        const reqPartSet = new Set<string>(reqParts);
+        const cutout = buildCutoutRgba(posePic, silhouette.outline);
+        const reqPartSet = new Set<string>(
+          CHARACTER_KINDS[ch.kind].requiredParts,
+        );
         const producedParts: Record<string, Uint8Array> = {};
-        const unclearParts: string[] = [];
+        const unclearRequiredParts: string[] = [];
+
         for (const p of saved.parts) {
           const canon = normalizePartId(p.name, ch.kind);
           if (p.state !== "found") {
             if (reqPartSet.has(canon)) {
-              unclearParts.push(`${canon} (${p.state})`);
+              unclearRequiredParts.push(`${canon} (${p.state})`);
             }
             continue;
           }
@@ -1751,73 +1928,20 @@ export async function evaluateTrialDirectory(
           );
         }
 
-        const [lName, rName] = CHARACTER_KINDS[ch.kind].limbPair;
-        const drawOrder = ["body", lName, rName, "head", "tail"];
-        const orderedBufs: Uint8Array[] = [];
-        for (const id of drawOrder) {
-          const buf = producedParts[id];
-          if (buf) orderedBufs.push(buf);
-        }
-        const composited = compositePartsOver(orderedBufs, size * size);
-        const restDiff = measureRestDifference(cutout.data, composited);
-        const unclaimed = measureUnclaimedShare(cutout.data, producedParts);
-        const missed = measurePartsMissed(reqParts, producedParts);
-        const mL = requiredMarkedForSlice9[lName];
-        const mR = requiredMarkedForSlice9[rName];
-        const swapped =
-          mL && mR
-            ? measureLeftRightSwapped(
-                mL,
-                mR,
-                producedParts[lName],
-                producedParts[rName],
-              )
-            : false;
-
-        const wrongPartShares = measureWrongPartShare(
-          requiredMarkedForSlice9,
-          producedParts,
-          size,
-          seamBandPx,
-          0.03,
-          undefined,
-          ch.kind,
-        );
-        const wpSeamErrs = wrongPartShares.filter(
-          (w) => w.seamOverlapDepthPx > seamBandPx,
-        );
-        const wpNoEligible = wrongPartShares.filter((w) => w.noEligiblePixels);
-        const wpMaxShare = wrongPartShares.reduce(
-          (m, w) => Math.max(m, w.share),
-          0,
-        );
-        const s9BodyStump = measureBodyStumps({
-          bodyRgba: producedParts["body"],
-          markedBodyMask: requiredMarkedForSlice9["body"],
-          markedLimbMasks: {
-            [lName]: requiredMarkedForSlice9[lName],
-            [rName]: requiredMarkedForSlice9[rName],
-          },
-          size,
-          kind: ch.kind,
-          bandPx: seamBandPx,
-        });
-
-        // Build cut-parts rig from verified Slice 9 masks and run soft-joint turned gap check
-        const rigJoints =
-          slice10JointsForCut ?? shapesJointsForSlice9 ?? marks.joints;
         const { bones } = buildBonesFromJoints({
           character: ch,
           width: size,
           height: size,
-          rect: outlineRect,
-          joints: rigJoints,
+          rect: silhouette.rect,
+          joints: slice10JointsForCut,
           includeTail: false,
         });
-        let s9GapsPassed = false;
-        let s9MaxGapPixels: number | null = null;
-        let s9GapReason: string | undefined;
-        if (missed.length === 0) {
+
+        let gapInput: Parameters<typeof judgeCutPicture>[0]["gapInput"];
+        const allReqPresent = CHARACTER_KINDS[ch.kind].requiredParts.every(
+          (req) => producedParts[req] !== undefined,
+        );
+        if (allReqPresent && unclearRequiredParts.length === 0) {
           const partPics: Record<string, RgbaPicture> = {};
           const cutPartsSpec: Array<{
             id: string;
@@ -1851,7 +1975,7 @@ export async function evaluateTrialDirectory(
               parts: cutPartsSpec,
             },
           });
-          const g = checkSoftJointGaps({
+          gapInput = {
             rig: s9Rig.rig,
             partPictures: partPics,
             restPicture: cutout,
@@ -1860,244 +1984,188 @@ export async function evaluateTrialDirectory(
             stepDeg,
             bandScale: size / 1024,
             requireAllMovableBones: true,
-          });
-          s9GapsPassed = g.passed;
-          s9MaxGapPixels = g.maxNewGapPixels;
-          if (!g.passed) {
-            s9GapReason =
-              g.reason ?? `turned gap ${String(g.maxNewGapPixels)} px > 4 px`;
-          }
-        } else {
-          s9GapReason = `missing parts: ${missed.join(", ")}`;
+          };
         }
 
-        const wpCantBeMeasured =
-          wpSeamErrs.length === 0 && wpNoEligible.length > 0;
-        const reasons: string[] = [];
-        if (!restDiff.passed) {
-          reasons.push(
-            `rest-difference ${(restDiff.share * 100).toFixed(2)}% >= 2%`,
-          );
-        }
-        if (!unclaimed.passed) {
-          reasons.push(
-            `unclaimed ${(unclaimed.share * 100).toFixed(2)}% >= 2%`,
-          );
-        }
-        if (missed.length > 0) {
-          reasons.push(`missed: ${missed.join(", ")}`);
-        }
-        if (unclearParts.length > 0) {
-          reasons.push(`unclear treated as missed: ${unclearParts.join(", ")}`);
-        }
-        if (swapped) reasons.push("left-right swapped");
-        if (wpSeamErrs.length > 0) {
-          reasons.push(`marked seam overlap > ${String(seamBandPx)} px`);
-        }
-        if (wpCantBeMeasured) {
-          reasons.push(
-            `can't be measured: ${wpNoEligible.map((w) => w.partId).join(", ")}`,
-          );
-        }
-        if (!s9GapsPassed && s9GapReason) {
-          reasons.push(`gaps: ${s9GapReason}`);
-        }
-        if (!s9BodyStump.passed && s9BodyStump.reason) {
-          reasons.push(`body-stump: ${s9BodyStump.reason}`);
-        }
+        const partsSha = computePartsLookChecksum(producedParts, size);
+        const corrRes = door.readCorrections(cutRel, fpSpec.correctionsFile);
+        const lookRes = door.readLookVerdict(cutRel, fpSpec.lookFile, partsSha);
 
-        const rowStatus: EvidenceRowStatus =
-          wpCantBeMeasured &&
-          restDiff.passed &&
-          unclaimed.passed &&
-          missed.length === 0 &&
-          !swapped &&
-          s9GapsPassed &&
-          s9BodyStump.passed
-            ? "can't be measured"
-            : reasons.length === 0
-              ? "pass"
-              : "fail";
+        const verdict = judgeCutPicture({
+          size,
+          kind: ch.kind,
+          ...(carryingArm ? { carryingArm } : {}),
+          originalRgba: cutout.data,
+          producedParts,
+          unclearRequiredParts,
+          markedMasks,
+          corrections: corrRes,
+          visualLook: lookRes,
+          expectedLookSha256: partsSha,
+          ...(gapInput ? { gapInput } : {}),
+          seamBandPx,
+        });
 
-        if (rowStatus === "pass") {
+        const reasons = summarizeCutVerdictReasons(verdict);
+        if (verdict.status === "pass") {
           fpSpec.statsMap[ch.kind].passingPictures++;
+        } else if (verdict.rows.some((r) => r.status === "can't be measured")) {
+          fpSpec.statsMap[ch.kind].cantBeMeasuredPictures.push(picLabel);
+        }
+        if (verdict.correctionCount !== null) {
+          fpSpec.statsMap[ch.kind].totalCorrections += verdict.correctionCount;
         }
 
-        updateRow(`${ch.id}:${sub}:${fpSpec.rowKey}`, {
-          value: rowStatus === "can't be measured" ? null : unclaimed.share,
-          status: rowStatus,
+        updateRow(`${picLabel}:${fpSpec.rowKey}`, {
+          value:
+            verdict.status === "not measured" ||
+            verdict.status === "can't be measured"
+              ? null
+              : verdict.unclaimed.share,
+          status: verdict.status,
           ...(reasons.length > 0 ? { reason: reasons.join("; ") } : {}),
           details: {
-            restDifferenceShare: restDiff.share,
-            unclaimedShare: unclaimed.share,
-            missed,
-            unclearParts,
-            swapped,
-            wrongPartMaxShare: wpMaxShare,
+            expectedPartsSha256: verdict.expectedPartsSha256,
+            restDifferenceShare: verdict.restDifference.share,
+            unclaimedShare: verdict.unclaimed.share,
+            missed: verdict.partsMissed,
+            unclearParts: unclearRequiredParts,
+            swapped: verdict.leftRightSwapped,
+            wrongPartMaxShare: verdict.wrongPartShares.reduce(
+              (m, w) => Math.max(m, w.share),
+              0,
+            ),
             bodyStump: {
-              passed: s9BodyStump.passed,
-              area: s9BodyStump.area,
-              maxReachPx: s9BodyStump.maxReachPx,
-              place: s9BodyStump.place,
-              perLimb: s9BodyStump.perLimb,
+              passed: verdict.bodyStump.passed,
+              area: verdict.bodyStump.area,
+              maxReachPx: verdict.bodyStump.maxReachPx,
+              place: verdict.bodyStump.place,
+              perLimb: verdict.bodyStump.perLimb,
             },
-            maxNewGapPixels: s9MaxGapPixels,
-            gapsPassed: s9GapsPassed,
+            maxNewGapPixels: verdict.gaps?.maxNewGapPixels ?? null,
+            gapsPassed: verdict.gaps?.passed ?? false,
+            correctionCount: verdict.correctionCount,
+            rows: verdict.rows,
           },
         });
       }
     }
 
+    const evalBothRefitWays = async (p: {
+      pairId: string;
+      previousRig: Rig;
+      oldSil: Extract<VerifiedSilhouette, { ok: true }>;
+      oldJoints: Record<string, Point2D>;
+      newPic: RgbaPicture;
+      newSil: Extract<VerifiedSilhouette, { ok: true }>;
+      newMarks: HandMarksFile;
+      jointsJobId: string;
+      newSize: NativeSize;
+    }) => {
+      const cutout = buildCutoutRgba(p.newPic, p.newSil.outline);
+      const moved = moveJointsByOutlineRect(
+        p.oldJoints,
+        p.oldSil.rect,
+        p.newSil.rect,
+      );
+      const eval1 = evaluateRefitPair({
+        pairId: p.pairId,
+        kind: ch.kind,
+        previousRig: p.previousRig,
+        oldOutline: p.oldSil.outline,
+        newOutline: p.newSil.outline,
+        newPicture: cutout,
+        newVariant: makeVariant(`${p.pairId}-w1`, cutout.width, cutout.height),
+        placedJoints: moved,
+        markedChangedJoints: p.newMarks.joints,
+        changedCharacterHeight: p.newSil.height,
+        bandScale: cutout.width / 1024,
+        stepDeg,
+      });
+      if (!eval1.measurable) anyRefitPairUnmeasurable = true;
+      applyRefitRow(`${p.pairId}:refit-outline-rect`, eval1, refitPairsWay1);
+
+      const s10Art = await door.getJobArtifact(p.jointsJobId, p.newSize);
+      if (!s10Art.ok) {
+        updateRow(`${p.pairId}:refit-slice10-model`, {
+          status: "not measured",
+          reason: s10Art.reason,
+        });
+      } else {
+        const saved = door.readVerifiedSlice10Joints(s10Art);
+        const eval2 = evaluateRefitPair({
+          pairId: p.pairId,
+          kind: ch.kind,
+          previousRig: p.previousRig,
+          oldOutline: p.oldSil.outline,
+          newOutline: p.newSil.outline,
+          newPicture: cutout,
+          newVariant: makeVariant(
+            `${p.pairId}-w2`,
+            cutout.width,
+            cutout.height,
+          ),
+          placedJoints: saved.joints,
+          ...(saved.tips ? { placedTips: saved.tips } : {}),
+          markedChangedJoints: p.newMarks.joints,
+          changedCharacterHeight: p.newSil.height,
+          bandScale: cutout.width / 1024,
+          stepDeg,
+        });
+        if (!eval2.measurable) anyRefitPairUnmeasurable = true;
+        applyRefitRow(`${p.pairId}:refit-slice10-model`, eval2, refitPairsWay2);
+      }
+    };
+
     // 2. Cutting-pose refit pair: cut-1 -> cut-2
+    // Review-4 point 4: REQUIRES verified cut-1 trial rig (NO fallback to single-body rig from marks!)
     {
       const pairId = `${ch.id}:cut-1-vs-cut-2`;
-      const row1 = `${ch.id}:cut-1-vs-cut-2:refit-outline-rect`;
-      const row2 = `${ch.id}:cut-1-vs-cut-2:refit-slice10-model`;
+      const row1 = `${pairId}:refit-outline-rect`;
+      const row2 = `${pairId}:refit-slice10-model`;
       const c1 = cutContext[1];
       const c2 = cutContext[2];
 
-      if (
-        !c1.posePic ||
-        !c1.outline ||
-        !c1.marks ||
-        !c2.posePic ||
-        !c2.outline ||
-        !c2.marks ||
-        !c2.poseSize
+      const pairMissing =
+        !c1.rig && !c1.rigBuildFailedReason
+          ? (c1.rigErr ?? `missing verified cut-1 rig for ${pairId}`)
+          : !c1.silhouette
+            ? `missing verified cut-1 outline for ${pairId}`
+            : !c2.posePic || !c2.poseSize
+              ? `missing verified cut-2 pose for ${pairId}`
+              : !c2.silhouette
+                ? `missing verified cut-2 outline for ${pairId}`
+                : !c2.marks
+                  ? `missing valid cut-2 marks for ${pairId}`
+                  : undefined;
+
+      if (pairMissing) {
+        updateRow(row1, { status: "not measured", reason: pairMissing });
+        updateRow(row2, { status: "not measured", reason: pairMissing });
+      } else if (c1.rigBuildFailedReason || !c1.rig || !c1.allJoints) {
+        const reason =
+          c1.rigBuildFailedReason ?? `cut-1 rig build failed for ${pairId}`;
+        anyRefitPairUnmeasurable = true;
+        updateRow(row1, { value: null, status: "can't be measured", reason });
+        updateRow(row2, { value: null, status: "can't be measured", reason });
+      } else if (
+        c1.silhouette &&
+        c2.posePic &&
+        c2.silhouette &&
+        c2.marks &&
+        c2.poseSize
       ) {
-        const reason = `missing verified cut-1 or cut-2 pose, outline, or valid marks for ${pairId}`;
-        updateRow(row1, { status: "not measured", reason });
-        updateRow(row2, { status: "not measured", reason });
-      } else {
-        const base =
-          c1.rig && c1.allJoints
-            ? { rig: c1.rig, allJoints: c1.allJoints }
-            : buildSingleBodyRigFromMarks({
-                character: ch,
-                picture: c1.posePic,
-                outline: c1.outline,
-                marks: c1.marks,
-              });
-        const oldRect = extractVisibleMaskAndRect(c1.outline).rect;
-        const newRect = extractVisibleMaskAndRect(c2.outline).rect;
-        const cutout2 = buildCutoutRgba(c2.posePic, c2.outline);
-        const changedHeight = Math.max(1, newRect.height);
-
-        // Way 1: outline-rect moved joints
-        if (
-          oldRect.width <= 0 ||
-          oldRect.height <= 0 ||
-          newRect.width <= 0 ||
-          newRect.height <= 0
-        ) {
-          updateRow(row1, {
-            status: "not measured",
-            reason: `empty outline for ${pairId}`,
-          });
-        } else {
-          const moved = moveJointsByOutlineRect(
-            base.allJoints,
-            oldRect,
-            newRect,
-          );
-          const eval1 = evaluateRefitPair({
-            pairId,
-            kind: ch.kind,
-            previousRig: base.rig,
-            oldOutline: c1.outline,
-            newOutline: c2.outline,
-            newPicture: cutout2,
-            newVariant: makeVariant(
-              `${pairId}-w1`,
-              cutout2.width,
-              cutout2.height,
-            ),
-            placedJoints: moved,
-            markedChangedJoints: c2.marks.joints,
-            changedCharacterHeight: changedHeight,
-            bandScale: cutout2.width / 1024,
-            stepDeg,
-          });
-          refitPairsWay1.push(eval1);
-          updateRow(row1, {
-            value: Number.isFinite(eval1.refitNumber)
-              ? eval1.refitNumber
-              : null,
-            status: !eval1.measurable
-              ? "not measured"
-              : eval1.bad
-                ? "fail"
-                : "pass",
-            ...(eval1.badReasons.length > 0
-              ? { reason: eval1.badReasons.join("; ") }
-              : {}),
-            details: {
-              unalignedRefitNumber: eval1.unalignedRefitNumber,
-              leftRightSwapped: eval1.leftRightSwapped,
-              maxNewGapPixels: eval1.gapCheck.maxNewGapPixels,
-              maxNewGapPlace: eval1.gapComparison.maxPlacedGapPlace,
-              markedMaxNewGapPixels: eval1.markedGapCheck.maxNewGapPixels,
-              markedMaxNewGapPlace: eval1.gapComparison.maxMarkedGapPlace,
-              gapByJoint: eval1.gapComparison.perJoint,
-            },
-          });
-        }
-
-        // Way 2: Slice 10 model joints on cut-2 (ONLY via EvidenceDoor)
-        const s10Cut2Art = await door.getJobArtifact(
-          `stage-b-${ch.id}-cut-2-joints`,
-          c2.poseSize,
-        );
-        if (!s10Cut2Art.ok) {
-          updateRow(row2, {
-            status: "not measured",
-            reason: s10Cut2Art.reason,
-          });
-        } else {
-          const saved = door.readVerifiedSlice10Joints(s10Cut2Art);
-          const eval2 = evaluateRefitPair({
-            pairId,
-            kind: ch.kind,
-            previousRig: base.rig,
-            oldOutline: c1.outline,
-            newOutline: c2.outline,
-            newPicture: cutout2,
-            newVariant: makeVariant(
-              `${pairId}-w2`,
-              cutout2.width,
-              cutout2.height,
-            ),
-            placedJoints: saved.joints,
-            ...(saved.tips ? { placedTips: saved.tips } : {}),
-            markedChangedJoints: c2.marks.joints,
-            changedCharacterHeight: changedHeight,
-            bandScale: cutout2.width / 1024,
-            stepDeg,
-          });
-          refitPairsWay2.push(eval2);
-          updateRow(row2, {
-            value: Number.isFinite(eval2.refitNumber)
-              ? eval2.refitNumber
-              : null,
-            status: !eval2.measurable
-              ? "not measured"
-              : eval2.bad
-                ? "fail"
-                : "pass",
-            ...(eval2.badReasons.length > 0
-              ? { reason: eval2.badReasons.join("; ") }
-              : {}),
-            details: {
-              unalignedRefitNumber: eval2.unalignedRefitNumber,
-              leftRightSwapped: eval2.leftRightSwapped,
-              maxNewGapPixels: eval2.gapCheck.maxNewGapPixels,
-              maxNewGapPlace: eval2.gapComparison.maxPlacedGapPlace,
-              markedMaxNewGapPixels: eval2.markedGapCheck.maxNewGapPixels,
-              markedMaxNewGapPlace: eval2.gapComparison.maxMarkedGapPlace,
-              gapByJoint: eval2.gapComparison.perJoint,
-            },
-          });
-        }
+        await evalBothRefitWays({
+          pairId,
+          previousRig: c1.rig,
+          oldSil: c1.silhouette,
+          oldJoints: c1.allJoints,
+          newPic: c2.posePic,
+          newSil: c2.silhouette,
+          newMarks: c2.marks,
+          jointsJobId: `stage-b-${ch.id}-cut-2-joints`,
+          newSize: c2.poseSize,
+        });
       }
     }
 
@@ -2108,52 +2176,46 @@ export async function evaluateTrialDirectory(
           `stage-b-${ch.id}-finished-outline`,
           finArt.nativeSize,
         )
-      : { ok: false as const, reason: finArt.reason };
+      : finArt;
+    const finSil = await door.loadVerifiedSilhouette(finOutlineArt);
     const finMarksRes = marksMap.get(`stage-a/${ch.id}/marks.json`);
 
     let finishedBase:
       | {
-          outline: OutlineSource;
-          oldRect: ReturnType<typeof extractVisibleMaskAndRect>["rect"];
+          silhouette: Extract<VerifiedSilhouette, { ok: true }>;
           rig: Rig;
           allJoints: Record<string, Point2D>;
         }
       | undefined;
-    let finishedErr: string | undefined;
+    const finishedErr = !finArt.ok
+      ? finArt.reason
+      : !finSil.ok
+        ? finSil.reason
+        : !finMarksRes?.valid
+          ? `invalid finished marks (stage-a/${ch.id}/marks.json): ${(finMarksRes?.errors ?? ["missing"]).join("; ")}`
+          : undefined;
 
-    if (!finArt.ok) {
-      finishedErr = finArt.reason;
-    } else if (!finOutlineArt.ok) {
-      finishedErr = finOutlineArt.reason;
-    } else if (!finMarksRes?.valid) {
-      finishedErr = `invalid finished marks (stage-a/${ch.id}/marks.json): ${(finMarksRes?.errors ?? ["missing"]).join("; ")}`;
-    } else {
+    if (!finishedErr && finArt.ok && finSil.ok && finMarksRes?.valid) {
       const finPic = await door.loadRgbaPicture(finArt.absPath);
-      const finOutline = await door.loadOutlineSource(finOutlineArt.absPath);
-      const oldRect = extractVisibleMaskAndRect(finOutline).rect;
-      if (oldRect.width <= 0 || oldRect.height <= 0) {
-        finishedErr = `finished outline has no visible pixels: stage-a/${ch.id}/outline.png`;
-      } else {
-        const built = buildSingleBodyRigFromMarks({
-          character: ch,
-          picture: finPic,
-          outline: finOutline,
-          marks: finMarksRes.marks,
-        });
-        finishedBase = {
-          outline: finOutline,
-          oldRect,
-          rig: built.rig,
-          allJoints: built.allJoints,
-        };
-      }
+      const built = buildSingleBodyRigForFinished({
+        character: ch,
+        picture: finPic,
+        outline: finSil.outline,
+        rect: finSil.rect,
+        marks: finMarksRes.marks,
+      });
+      finishedBase = {
+        silhouette: finSil,
+        rig: built.rig,
+        allJoints: built.allJoints,
+      };
     }
 
     for (const redrawIdx of [1, 2] as const) {
       const sub = `redraw-${String(redrawIdx)}`;
       const pairId = `${ch.id}:${sub}`;
-      const row1 = `${ch.id}:${sub}:refit-outline-rect`;
-      const row2 = `${ch.id}:${sub}:refit-slice10-model`;
+      const row1 = `${pairId}:refit-outline-rect`;
+      const row2 = `${pairId}:refit-slice10-model`;
 
       if (!finishedBase) {
         const reason = finishedErr ?? "missing verified finished reference";
@@ -2163,147 +2225,57 @@ export async function evaluateTrialDirectory(
       }
 
       const changedArt = await door.getJobArtifact(`stage-b-${ch.id}-${sub}`);
-      if (!changedArt.ok) {
-        updateRow(row1, { status: "not measured", reason: changedArt.reason });
-        updateRow(row2, { status: "not measured", reason: changedArt.reason });
-        continue;
-      }
-      const changedOutlineArt = await door.getJobArtifact(
-        `stage-b-${ch.id}-${sub}-outline`,
-        changedArt.nativeSize,
-      );
-      if (!changedOutlineArt.ok) {
-        updateRow(row1, {
-          status: "not measured",
-          reason: changedOutlineArt.reason,
-        });
-        updateRow(row2, {
-          status: "not measured",
-          reason: changedOutlineArt.reason,
-        });
-        continue;
-      }
+      const changedOutlineArt = changedArt.ok
+        ? await door.getJobArtifact(
+            `stage-b-${ch.id}-${sub}-outline`,
+            changedArt.nativeSize,
+          )
+        : changedArt;
+      const changedSil = await door.loadVerifiedSilhouette(changedOutlineArt);
       const changedMarksRes = marksMap.get(
         `stage-b/${ch.id}/${sub}/marks.json`,
       );
-      if (!changedMarksRes?.valid) {
-        const reason = `invalid changed marks (stage-b/${ch.id}/${sub}/marks.json): ${(changedMarksRes?.errors ?? ["missing"]).join("; ")}`;
+
+      const redrawErr = !changedArt.ok
+        ? changedArt.reason
+        : !changedSil.ok
+          ? changedSil.reason
+          : !changedMarksRes?.valid
+            ? `invalid changed marks (stage-b/${ch.id}/${sub}/marks.json): ${(changedMarksRes?.errors ?? ["missing"]).join("; ")}`
+            : undefined;
+
+      if (
+        redrawErr ||
+        !changedArt.ok ||
+        !changedSil.ok ||
+        !changedMarksRes?.valid
+      ) {
+        const reason = redrawErr ?? `missing verified inputs for ${pairId}`;
         updateRow(row1, { status: "not measured", reason });
         updateRow(row2, { status: "not measured", reason });
         continue;
       }
 
       const changedPic = await door.loadRgbaPicture(changedArt.absPath);
-      const changedOutline = await door.loadOutlineSource(
-        changedOutlineArt.absPath,
-      );
-      const newRect = extractVisibleMaskAndRect(changedOutline).rect;
-      if (newRect.width <= 0 || newRect.height <= 0) {
-        const reason = `changed outline has no visible pixels: stage-b/${ch.id}/${sub}/outline.png`;
-        updateRow(row1, { status: "not measured", reason });
-        updateRow(row2, { status: "not measured", reason });
-        continue;
-      }
-
-      const cutout = buildCutoutRgba(changedPic, changedOutline);
-      const changedHeight = Math.max(1, newRect.height);
-
-      // Way 1: outline-rect moved joints
-      const moved = moveJointsByOutlineRect(
-        finishedBase.allJoints,
-        finishedBase.oldRect,
-        newRect,
-      );
-      const eval1 = evaluateRefitPair({
+      await evalBothRefitWays({
         pairId,
-        kind: ch.kind,
         previousRig: finishedBase.rig,
-        oldOutline: finishedBase.outline,
-        newOutline: changedOutline,
-        newPicture: cutout,
-        newVariant: makeVariant(`${pairId}-w1`, cutout.width, cutout.height),
-        placedJoints: moved,
-        markedChangedJoints: changedMarksRes.marks.joints,
-        changedCharacterHeight: changedHeight,
-        bandScale: cutout.width / 1024,
-        stepDeg,
+        oldSil: finishedBase.silhouette,
+        oldJoints: finishedBase.allJoints,
+        newPic: changedPic,
+        newSil: changedSil,
+        newMarks: changedMarksRes.marks,
+        jointsJobId: `stage-b-${ch.id}-${sub}-joints`,
+        newSize: changedArt.nativeSize,
       });
-      refitPairsWay1.push(eval1);
-      updateRow(row1, {
-        value: Number.isFinite(eval1.refitNumber) ? eval1.refitNumber : null,
-        status: !eval1.measurable
-          ? "not measured"
-          : eval1.bad
-            ? "fail"
-            : "pass",
-        ...(eval1.badReasons.length > 0
-          ? { reason: eval1.badReasons.join("; ") }
-          : {}),
-        details: {
-          unalignedRefitNumber: eval1.unalignedRefitNumber,
-          leftRightSwapped: eval1.leftRightSwapped,
-          maxNewGapPixels: eval1.gapCheck.maxNewGapPixels,
-          maxNewGapPlace: eval1.gapComparison.maxPlacedGapPlace,
-          markedMaxNewGapPixels: eval1.markedGapCheck.maxNewGapPixels,
-          markedMaxNewGapPlace: eval1.gapComparison.maxMarkedGapPlace,
-          gapByJoint: eval1.gapComparison.perJoint,
-        },
-      });
-
-      // Way 2: Slice 10 model joints (ONLY via EvidenceDoor)
-      const s10RedrawArt = await door.getJobArtifact(
-        `stage-b-${ch.id}-${sub}-joints`,
-        changedArt.nativeSize,
-      );
-      if (!s10RedrawArt.ok) {
-        updateRow(row2, {
-          status: "not measured",
-          reason: s10RedrawArt.reason,
-        });
-      } else {
-        const saved = door.readVerifiedSlice10Joints(s10RedrawArt);
-        const eval2 = evaluateRefitPair({
-          pairId,
-          kind: ch.kind,
-          previousRig: finishedBase.rig,
-          oldOutline: finishedBase.outline,
-          newOutline: changedOutline,
-          newPicture: cutout,
-          newVariant: makeVariant(`${pairId}-w2`, cutout.width, cutout.height),
-          placedJoints: saved.joints,
-          ...(saved.tips ? { placedTips: saved.tips } : {}),
-          markedChangedJoints: changedMarksRes.marks.joints,
-          changedCharacterHeight: changedHeight,
-          bandScale: cutout.width / 1024,
-          stepDeg,
-        });
-        refitPairsWay2.push(eval2);
-        updateRow(row2, {
-          value: Number.isFinite(eval2.refitNumber) ? eval2.refitNumber : null,
-          status: !eval2.measurable
-            ? "not measured"
-            : eval2.bad
-              ? "fail"
-              : "pass",
-          ...(eval2.badReasons.length > 0
-            ? { reason: eval2.badReasons.join("; ") }
-            : {}),
-          details: {
-            unalignedRefitNumber: eval2.unalignedRefitNumber,
-            leftRightSwapped: eval2.leftRightSwapped,
-            maxNewGapPixels: eval2.gapCheck.maxNewGapPixels,
-            maxNewGapPlace: eval2.gapComparison.maxPlacedGapPlace,
-            markedMaxNewGapPixels: eval2.markedGapCheck.maxNewGapPixels,
-            markedMaxNewGapPlace: eval2.gapComparison.maxMarkedGapPlace,
-            gapByJoint: eval2.gapComparison.perJoint,
-          },
-        });
-      }
     }
   }
 
-  // 4. Cohort limits, per-kind decisions, and per-kind better-way choices (Points 6 & 7).
-  // Published ONLY when EVERY non-cohort row is measured (no unmeasured rows anywhere).
+  // 4. Cohort limits, per-kind decisions, and per-kind better-way choices.
+  // - Any `"not measured"` base row withholds ALL 8 cohort rows.
+  // - Review-4 point 7: `"can't be measured"` does NOT withhold kind sums or better-way
+  //   (the picture counts as not passed and is named), while an unmeasurable refit pair
+  //   withholds BOTH refit limits because they require all 36 pairs.
   if (includeCohort) {
     const unmeasuredBase = rows.filter(
       (r) => r.characterId !== "cohort" && r.status === "not measured",
@@ -2333,6 +2305,17 @@ export async function evaluateTrialDirectory(
           pairs: refitPairsWay2,
         },
       ] as const) {
+        if (anyRefitPairUnmeasurable) {
+          const badIds = cohort.pairs
+            .filter((p) => !p.measurable)
+            .map((p) => p.pairId);
+          updateRow(cohort.rowId, {
+            value: null,
+            status: "not measured",
+            reason: `withheld: refit limit requires all 36 measurable pairs (can't be measured: ${badIds.join(", ") || "pair"})`,
+          });
+          continue;
+        }
         const derived = deriveRefitLimit(cohort.pairs, {
           expectedPairIds: EXPECTED_REFIT_PAIR_IDS,
         });
@@ -2383,31 +2366,41 @@ export async function evaluateTrialDirectory(
         upright: {
           passedCount: trialStatsByKind.upright.passingPictures,
           totalCount: trialStatsByKind.upright.totalPictures,
+          cantBeMeasuredPictures:
+            trialStatsByKind.upright.cantBeMeasuredPictures,
         },
         bird: {
           passedCount: trialStatsByKind.bird.passingPictures,
           totalCount: trialStatsByKind.bird.totalPictures,
+          cantBeMeasuredPictures: trialStatsByKind.bird.cantBeMeasuredPictures,
         },
         "four-legs": {
           passedCount: trialStatsByKind["four-legs"].passingPictures,
           totalCount: trialStatsByKind["four-legs"].totalPictures,
+          cantBeMeasuredPictures:
+            trialStatsByKind["four-legs"].cantBeMeasuredPictures,
         },
       });
       for (const kind of ["upright", "bird", "four-legs"] as const) {
         const d = kindDecisions[kind];
+        const cantNote =
+          d.cantBeMeasuredPictures.length > 0
+            ? `can't be measured (counted as not passed): ${d.cantBeMeasuredPictures.join(", ")}`
+            : undefined;
+        const failReason =
+          d.status === "fail"
+            ? `${String(d.passedCount)} of ${String(d.totalCount)} passed (< ${String(UPRIGHT_AUTO_CUT_MIN_PASS)})${cantNote ? `; ${cantNote}` : ""}`
+            : cantNote;
         updateRow(`cohort:kind-decision:${kind}`, {
           value: d.passedCount,
           status: d.status,
-          ...(d.status === "fail"
-            ? {
-                reason: `${String(d.passedCount)} of ${String(d.totalCount)} passed (< ${String(UPRIGHT_AUTO_CUT_MIN_PASS)})`,
-              }
-            : {}),
+          ...(failReason ? { reason: failReason } : {}),
           details: {
             passedCount: d.passedCount,
             totalCount: d.totalCount,
             autoCutApproved: d.autoCutApproved,
             rule: d.rule,
+            cantBeMeasuredPictures: d.cantBeMeasuredPictures,
           },
         });
 
@@ -2432,5 +2425,5 @@ export async function evaluateTrialDirectory(
     }
   }
 
-  return finalize(door);
+  return finalize();
 }

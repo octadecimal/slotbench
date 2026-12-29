@@ -43,6 +43,7 @@ export type SupersededRecord = {
 
 export type RunnerManifestEntry = {
   jobId: string;
+  kind?: string | undefined;
   backend?: "comfy" | "llama" | undefined;
   status: "pending" | "completed" | "failed" | "not-possible" | "kept-aside";
   outputPath: string;
@@ -63,6 +64,7 @@ export type RunnerManifestEntry = {
   durationSeconds: number | null;
   reason?: string | undefined;
   retryReason?: string | undefined;
+  startedAt?: string | undefined;
   completedAt: string;
 };
 
@@ -209,6 +211,7 @@ const ManifestSchema = z.object({
     z.string(),
     z.object({
       jobId: z.string(),
+      kind: z.string().optional(),
       backend: z.enum(["comfy", "llama"]).optional(),
       status: z
         .enum(["pending", "completed", "failed", "not-possible", "kept-aside"])
@@ -230,6 +233,7 @@ const ManifestSchema = z.object({
       durationSeconds: z.number().nullable().default(null),
       reason: z.string().optional(),
       retryReason: z.string().optional(),
+      startedAt: z.string().optional(),
       completedAt: z.string(),
     }),
   ),

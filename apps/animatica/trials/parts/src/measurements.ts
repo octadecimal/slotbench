@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
   isDecisionJoint,
@@ -18,7 +19,6 @@ import {
 } from "./gaps.js";
 import {
   chamferDistance,
-  connectedComponents,
   type IntentionalOverlapMasks,
   type RigBuildResult,
 } from "./rigbuild.js";
@@ -113,6 +113,9 @@ export type BodyStumpResult = {
   reason?: string;
 };
 
+export type CutRowStatus =
+  "pass" | "fail" | "can't be measured" | "not needed" | "not measured";
+
 export type TableRowResult = {
   id:
     | "rest-difference"
@@ -129,14 +132,17 @@ export type TableRowResult = {
   label: string;
   value: number | string | boolean | null;
   limit: string;
+  status: CutRowStatus;
   passed: boolean;
-  /** True when no eligible pixel exists to measure this row (Point 8). */
+  /** True when no eligible pixel exists to measure this row (Point 8 / Review-4 point 7). */
   cantBeMeasured?: boolean;
   reason?: string;
 };
 
 export type WholePictureEvaluation = {
+  status: "pass" | "fail" | "can't be measured" | "not measured";
   overallPassed: boolean;
+  expectedPartsSha256: string;
   rows: TableRowResult[];
   restDifference: RestDifferenceResult;
   unclaimed: UnclaimedPixelsResult;
@@ -146,9 +152,14 @@ export type WholePictureEvaluation = {
   bodyStump: BodyStumpResult;
   tailWrongPart: WrongPartMeasurement | null;
   gaps: GapCheckResult | null;
-  inPlace: { diff: number | null; passed: boolean; reason?: string };
+  inPlace: {
+    diff: number | null;
+    passed: boolean;
+    cantBeMeasured?: boolean;
+    reason?: string;
+  } | null;
   jointErrors: JointErrorMeasurement[];
-  correctionCount: number;
+  correctionCount: number | null;
   visualVerdict: VisualLookVerdict | null;
 };
 
@@ -683,17 +694,23 @@ export function measureJointErrors(
 
 /**
  * Evaluate `rigbuild`'s already-computed in-place shift error (`diff < 5.0` passes;
- * `5.0` or no sampled pixels fails).
+ * `5.0` fails; 0 sampled core pixels is `"can't be measured"` — Review-4 point 7).
  */
 export function evaluateInPlaceDiff(
   shiftError: number,
   sampledCorePixels: number,
   limit = IN_PLACE_DIFF_LIMIT,
-): { diff: number | null; passed: boolean; reason?: string } {
+): {
+  diff: number | null;
+  passed: boolean;
+  cantBeMeasured?: boolean;
+  reason?: string;
+} {
   if (sampledCorePixels <= 0 || !Number.isFinite(shiftError)) {
     return {
       diff: null,
       passed: false,
+      cantBeMeasured: true,
       reason: "no sampled core pixels for in-place check",
     };
   }
@@ -706,12 +723,91 @@ export function evaluateInPlaceDiff(
   };
 }
 
+const INF_DIST_SQ = 1e12;
+
+function dt1dSquared(
+  f: Float64Array,
+  n: number,
+  out: Float64Array,
+  v: Int32Array,
+  z: Float64Array,
+): void {
+  let k = -1;
+  for (let q = 0; q < n; q++) {
+    const fq = f[q]!;
+    if (fq >= INF_DIST_SQ) continue;
+    if (k < 0) {
+      k = 0;
+      v[0] = q;
+      z[0] = Number.NEGATIVE_INFINITY;
+      z[1] = Number.POSITIVE_INFINITY;
+      continue;
+    }
+    let s = 0;
+    while (k >= 0) {
+      const vk = v[k]!;
+      s = (fq + q * q - (f[vk]! + vk * vk)) / (2 * q - 2 * vk);
+      if (s <= z[k]!) {
+        k--;
+      } else {
+        break;
+      }
+    }
+    k++;
+    v[k] = q;
+    z[k] = k === 0 ? Number.NEGATIVE_INFINITY : s;
+    z[k + 1] = Number.POSITIVE_INFINITY;
+  }
+  if (k < 0) {
+    out.fill(INF_DIST_SQ, 0, n);
+    return;
+  }
+  let idx = 0;
+  for (let q = 0; q < n; q++) {
+    while (z[idx + 1]! < q) idx++;
+    const vk = v[idx]!;
+    const dq = q - vk;
+    out[q] = dq * dq + f[vk]!;
+  }
+}
+
 /**
- * Point 13: Measure any stump of an arm, wing, or front leg that stayed in the front
- * `body` picture after the cut (not `body-back`):
- * - Solid pixels (`alpha > 128`) in `bodyRgba` that lie inside the marked limb and
- *   strictly more than `bandPx` (12 px) away from the marked body.
- * - The largest 4-connected piece is the stump (area, max reach from marked body, place).
+ * Exact 2D squared Euclidean distance from every pixel to the nearest pixel where `zeroMask[i] !== 0`.
+ */
+export function exactEuclideanDistanceSquared(
+  zeroMask: Uint8Array,
+  size: number,
+): Float64Array {
+  const n = size * size;
+  const tmp = new Float64Array(n);
+  const out = new Float64Array(n);
+  const f = new Float64Array(size);
+  const d = new Float64Array(size);
+  const v = new Int32Array(size);
+  const z = new Float64Array(size + 1);
+
+  for (let y = 0; y < size; y++) {
+    const rowOff = y * size;
+    for (let x = 0; x < size; x++) {
+      f[x] = zeroMask[rowOff + x] ? 0 : INF_DIST_SQ;
+    }
+    dt1dSquared(f, size, d, v, z);
+    for (let x = 0; x < size; x++) tmp[rowOff + x] = d[x]!;
+  }
+  for (let x = 0; x < size; x++) {
+    for (let y = 0; y < size; y++) f[y] = tmp[y * size + x]!;
+    dt1dSquared(f, size, d, v, z);
+    for (let y = 0; y < size; y++) out[y * size + x] = d[y]!;
+  }
+  return out;
+}
+
+/**
+ * Point 13 + Review-4 point 6: Measure any stump of an arm, wing, or front leg that stayed
+ * in the front `body` picture after the cut (not `body-back`):
+ * - Solid pixels (`alpha > 128`) in `bodyRgba` inside the marked limb whose EXACT Euclidean
+ *   distance from `markedBodyMask` is strictly `> bandPx` (12 px, i.e. `distSq > bandPx * bandPx`).
+ * - ALL qualifying pixels of the limb are counted together (split pieces sum together).
  * - `>= 50` solid pixels is a fault (`passed: false`).
  */
 export function measureBodyStumps(params: {
@@ -725,6 +821,7 @@ export function measureBodyStumps(params: {
 }): BodyStumpResult {
   const kind = params.kind ?? "upright";
   const bandPx = params.bandPx ?? SEAM_BAND_PX;
+  const bandSq = bandPx * bandPx;
   const maxAllowed =
     params.maxAllowedStumpPixels ?? MIN_VALID_PART_SOLID_PIXELS;
   const [leftLimb, rightLimb] = LIMB_PAIR_BY_KIND[kind];
@@ -748,8 +845,10 @@ export function measureBodyStumps(params: {
   }
 
   const n = params.size * params.size;
-  const bodyInv = Uint8Array.from(params.markedBodyMask, (v) => (v ? 0 : 1));
-  const distToBody = chamferDistance(bodyInv, params.size);
+  const distSq = exactEuclideanDistanceSquared(
+    params.markedBodyMask,
+    params.size,
+  );
 
   const perLimb: LimbStumpMeasurement[] = [];
   for (const limbId of limbIds) {
@@ -765,66 +864,43 @@ export function measureBodyStumps(params: {
       continue;
     }
 
-    const stumpMask = new Uint8Array(n);
-    let any = false;
-    for (let i = 0; i < n; i++) {
-      if (
-        limbMask[i] &&
-        (params.bodyRgba[i * 4 + 3] ?? 0) > 128 &&
-        (distToBody[i] ?? 0) > bandPx
-      ) {
-        stumpMask[i] = 1;
-        any = true;
-      }
-    }
-
-    if (!any) {
-      perLimb.push({
-        limbId,
-        area: 0,
-        maxReachPx: 0,
-        place: null,
-        passed: true,
-      });
-      continue;
-    }
-
-    const { out } = connectedComponents(stumpMask, params.size);
-    let best = out[0] ?? null;
-    for (const c of out) {
-      if (best === null || c.area > best.area) best = c;
-    }
-    if (!best || best.pixels.length === 0) {
-      perLimb.push({
-        limbId,
-        area: 0,
-        maxReachPx: 0,
-        place: null,
-        passed: true,
-      });
-      continue;
-    }
-
-    let maxReach = 0;
+    let area = 0;
+    let maxDistSq = 0;
     let minX = params.size;
     let minY = params.size;
     let maxX = 0;
     let maxY = 0;
     let sx = 0;
     let sy = 0;
-    for (const p of best.pixels) {
-      const x = p % params.size;
-      const y = (p / params.size) | 0;
+
+    for (let i = 0; i < n; i++) {
+      if (!limbMask[i] || (params.bodyRgba[i * 4 + 3] ?? 0) <= 128) continue;
+      const d2 = distSq[i] ?? 0;
+      if (d2 <= bandSq) continue;
+      area++;
+      const x = i % params.size;
+      const y = (i / params.size) | 0;
       sx += x;
       sy += y;
       if (x < minX) minX = x;
       if (x > maxX) maxX = x;
       if (y < minY) minY = y;
       if (y > maxY) maxY = y;
-      const d = distToBody[p] ?? 0;
-      if (d > maxReach) maxReach = d;
+      if (d2 > maxDistSq) maxDistSq = d2;
     }
-    const area = best.pixels.length;
+
+    if (area === 0) {
+      perLimb.push({
+        limbId,
+        area: 0,
+        maxReachPx: 0,
+        place: null,
+        passed: true,
+      });
+      continue;
+    }
+
+    const maxReachPx = Math.sqrt(maxDistSq);
     const place: RegionPlace = {
       cx: Math.round(sx / area),
       cy: Math.round(sy / area),
@@ -838,12 +914,12 @@ export function measureBodyStumps(params: {
     perLimb.push({
       limbId,
       area,
-      maxReachPx: maxReach,
+      maxReachPx,
       place,
       passed,
       ...(!passed
         ? {
-            reason: `${limbId} stump on body: ${String(area)} solid px (>= ${String(maxAllowed)}), reach ${maxReach.toFixed(1)} px at (${String(place.cx)}, ${String(place.cy)})`,
+            reason: `${limbId} stump on body: ${String(area)} solid px (>= ${String(maxAllowed)}), reach ${maxReachPx.toFixed(1)} px at (${String(place.cx)}, ${String(place.cy)})`,
           }
         : {}),
     });
@@ -879,64 +955,97 @@ export function measureBodyStumps(params: {
 }
 
 /**
- * Evaluate a character picture as a whole against every row of the Slice 11 plan table.
- * - Uses retained rig parts and intentional overlap masks from `rigBuild`.
- * - Maps parts by `kind` (upright / bird / four-legs) and merges `prop` into `carryingArm`.
- * - `tail` is optional and never decides `overallPassed`.
- * - 3% wrong-part triggers closer inspection (`flaggedForLook`); `parts-look` requires
- *   an explicit `visualVerdict` matching `imageSha256`.
- * - Joint errors are recorded as numbers without applying the refit's 5% limit to the original cut.
+ * Deterministic checksum of the cut parts picture for a cutting method (Review-4 point 1).
+ * Swapping any two parts or changing any part pixel changes the SHA-256.
  */
-export function evaluateWholePicture(params: {
-  rigBuild: RigBuildResult;
+export function computePartsLookChecksum(
+  parts: Readonly<Record<string, Uint8Array>>,
+  size: number,
+): string {
+  const h = createHash("sha256");
+  h.update(`parts-look-v1:${String(size)}x${String(size)}\n`);
+  const keys = Object.keys(parts)
+    .filter((k) => k !== "body-back")
+    .sort();
+  for (const k of keys) {
+    const buf = parts[k];
+    if (!buf) continue;
+    h.update(`part:${k}:${String(buf.byteLength)}\n`);
+    h.update(buf);
+  }
+  return h.digest("hex");
+}
+
+export type CutPictureJudgeInput = {
+  size: number;
   kind?: CharacterKind;
   carryingArm?: string;
-  markedMasks: Readonly<Record<string, Uint8Array>>;
-  markedJoints: JointMap;
-  actualJoints: JointMap;
-  correctionCount: number;
-  size: number;
-  imageSha256?: string;
-  visualVerdict?: unknown;
   originalRgba?: Uint8Array;
+  producedParts: Readonly<Record<string, Uint8Array>>;
+  /** Optional explicit front `body` RGBA for body-stump (defaults to `producedParts["body"]`). */
+  frontBodyRgba?: Uint8Array;
+  /** Optional explicit composited draw-order layers (defaults to canonical draw order). */
+  orderedLayers?: readonly Uint8Array[];
+  /** Optional explicit failure reason from rig construction (e.g. `empty-head`, `missing-arms`). */
+  cutFailureReason?: string;
+  /** Optional required parts marked unclear/missing by a part finder. */
+  unclearRequiredParts?: readonly string[];
+  markedMasks: Readonly<Record<string, Uint8Array>>;
+  markedJoints?: JointMap;
+  actualJoints?: JointMap;
+  characterHeight?: number;
+  corrections: { ok: true; count: number } | { ok: false; reason: string };
+  /**
+   * Look verdict evidence for THIS way's parts picture.
+   * When a picture already fails by a number, no look is needed (`status: "not needed"`).
+   */
+  visualLook?:
+    { ok: true; verdict: VisualLookVerdict } | { ok: false; reason: string };
+  /** Override expected look checksum (defaults to `computePartsLookChecksum(producedParts, size)`). */
+  expectedLookSha256?: string;
+  /** Optional raw visual verdict object (for unit-test convenience via `evaluateWholePicture`). */
+  rawVisualVerdict?: unknown;
   gapInput?: Parameters<typeof checkSoftJointGaps>[0];
+  inPlaceInput?: { shiftError: number; sampledCorePixels: number };
   intentionalOverlap?: IntentionalOverlapMasks;
   seamBandPx?: number;
   wrongPartThreshold?: number;
-}): WholePictureEvaluation {
+};
+
+/**
+ * ONE unified verdict function for ANY cut picture (trial, Slice 9 names, Slice 9 points).
+ * Knows nothing about which method produced the parts; applies the exact same rows, limits,
+ * corrections rule (0 to pass; malformed -> not measured), and visual look rule (tied to the
+ * checksum of the picture made from its parts; "not needed" when a picture already fails by a number).
+ */
+export function judgeCutPicture(
+  params: CutPictureJudgeInput,
+): WholePictureEvaluation {
   const kind = params.kind ?? "upright";
   const requiredPartIds = REQUIRED_PARTS_BY_KIND[kind];
   const [leftName, rightName] = LIMB_PAIR_BY_KIND[kind];
-  const { rigBuild } = params;
+  const seamBandPx = params.seamBandPx ?? SEAM_BAND_PX;
+  const wrongPartThreshold =
+    params.wrongPartThreshold ?? WRONG_PART_LOOK_THRESHOLD;
 
-  const rawProducedParts: Record<string, Uint8Array> = rigBuild.ok
-    ? rigBuild.outputs.retainedParts
-    : rigBuild.parts;
-  const producedParts = mapPartsByKind(rawProducedParts, kind);
+  const producedParts = mapPartsByKind(params.producedParts, kind);
+  const expectedPartsSha256 =
+    params.expectedLookSha256 ??
+    computePartsLookChecksum(producedParts, params.size);
 
-  const intentional =
-    params.intentionalOverlap ??
-    (rigBuild.ok
-      ? rigBuild.outputs.intentionalOverlap
-      : rigBuild.intentionalOverlap);
-
-  const originalRgba =
-    params.originalRgba ??
-    (rigBuild.ok ? rigBuild.outputs.original : rigBuild.original);
-
-  const orderedPartBufs: Uint8Array[] = rigBuild.ok
-    ? rigBuild.outputs.rig.parts
-        .map((p) => rigBuild.outputs.retainedParts[p.id])
-        .filter((b): b is Buffer => b !== undefined)
-    : Object.values(rawProducedParts);
+  const orderedLayers: readonly Uint8Array[] =
+    params.orderedLayers ??
+    (["body-back", "body", leftName, rightName, "head", "tail"] as const)
+      .map((id) => producedParts[id])
+      .filter((b): b is Uint8Array => b !== undefined);
 
   const composited = compositePartsOver(
-    orderedPartBufs,
+    orderedLayers,
     params.size * params.size,
   );
 
-  const restDifference: RestDifferenceResult = originalRgba
-    ? measureRestDifference(originalRgba, composited)
+  const restDifference: RestDifferenceResult = params.originalRgba
+    ? measureRestDifference(params.originalRgba, composited)
     : {
         visiblePixels: 0,
         differingPixels: 0,
@@ -945,8 +1054,8 @@ export function evaluateWholePicture(params: {
         reason: "original picture unavailable",
       };
 
-  const unclaimed: UnclaimedPixelsResult = originalRgba
-    ? measureUnclaimedShare(originalRgba, producedParts)
+  const unclaimed: UnclaimedPixelsResult = params.originalRgba
+    ? measureUnclaimedShare(params.originalRgba, producedParts)
     : {
         visiblePixels: 0,
         unclaimedPixels: 0,
@@ -956,7 +1065,11 @@ export function evaluateWholePicture(params: {
       };
 
   const partsMissed = measurePartsMissed(requiredPartIds, producedParts);
-  const partsMissedPassed = rigBuild.ok && partsMissed.length === 0;
+  const unclearParts = params.unclearRequiredParts ?? [];
+  const partsMissedPassed =
+    !params.cutFailureReason &&
+    partsMissed.length === 0 &&
+    unclearParts.length === 0;
 
   const markedWithProp = mergePropIntoCarryingArm(
     params.markedMasks,
@@ -992,13 +1105,13 @@ export function evaluateWholePicture(params: {
     requiredMarkedMasks,
     producedParts,
     params.size,
-    params.seamBandPx ?? SEAM_BAND_PX,
-    params.wrongPartThreshold ?? WRONG_PART_LOOK_THRESHOLD,
-    intentional,
+    seamBandPx,
+    wrongPartThreshold,
+    params.intentionalOverlap,
     kind,
   );
   const seamErrors = wrongPartShares.filter(
-    (w) => w.seamOverlapDepthPx > (params.seamBandPx ?? SEAM_BAND_PX),
+    (w) => w.seamOverlapDepthPx > seamBandPx,
   );
   const noEligibleParts = wrongPartShares.filter((w) => w.noEligiblePixels);
   const wrongPartCantBeMeasured =
@@ -1012,7 +1125,7 @@ export function evaluateWholePicture(params: {
     .map((w) => `${w.partId}: ${w.reason ?? "inspect"}`);
 
   const bodyStump = measureBodyStumps({
-    bodyRgba: producedParts["body"],
+    bodyRgba: params.frontBodyRgba ?? producedParts["body"],
     markedBodyMask: requiredMarkedMasks["body"],
     markedLimbMasks: {
       [leftName]: requiredMarkedMasks[leftName],
@@ -1020,7 +1133,7 @@ export function evaluateWholePicture(params: {
     },
     size: params.size,
     kind,
-    bandPx: params.seamBandPx ?? SEAM_BAND_PX,
+    bandPx: seamBandPx,
   });
 
   const tailWrongPart = tailMask
@@ -1028,49 +1141,41 @@ export function evaluateWholePicture(params: {
         { ...requiredMarkedMasks, tail: tailMask },
         producedParts,
         params.size,
-        params.seamBandPx ?? SEAM_BAND_PX,
-        params.wrongPartThreshold ?? WRONG_PART_LOOK_THRESHOLD,
-        intentional,
+        seamBandPx,
+        wrongPartThreshold,
+        params.intentionalOverlap,
         kind,
       ).find((w) => w.partId === "tail") ?? null)
     : null;
 
-  const gapNotchRadii: Record<string, number> = {
-    ...(params.gapInput?.notchRadii ?? {}),
-  };
-  if (rigBuild.ok && params.gapInput) {
-    for (const limb of rigBuild.outputs.stats.limbs) {
-      gapNotchRadii[limb.id] ??= limb.cap;
-      gapNotchRadii[normalizePartId(limb.id, kind)] ??= limb.cap;
-    }
-  }
   const gaps = params.gapInput
     ? checkSoftJointGaps({
         ...params.gapInput,
         kind: params.gapInput.kind ?? kind,
         requireAllMovableBones: params.gapInput.requireAllMovableBones ?? true,
-        notchRadii: gapNotchRadii,
       })
     : null;
 
-  const shiftError = rigBuild.ok
-    ? rigBuild.outputs.stats.shift.e
-    : rigBuild.inPlaceShift.e;
-  const sampledCorePixels = rigBuild.ok
-    ? rigBuild.outputs.stats.shift.sampledPixels
-    : rigBuild.inPlaceShift.sampledPixels;
-  const inPlace = evaluateInPlaceDiff(shiftError, sampledCorePixels);
+  const inPlace = params.inPlaceInput
+    ? evaluateInPlaceDiff(
+        params.inPlaceInput.shiftError,
+        params.inPlaceInput.sampledCorePixels,
+      )
+    : null;
 
-  const top = rigBuild.ok ? rigBuild.outputs.stats.top : rigBuild.top;
-  const bottom = rigBuild.ok ? rigBuild.outputs.stats.bottom : rigBuild.bottom;
-  const characterHeight = Math.max(1, bottom - top + 1);
-  const jointErrors = measureJointErrors(
-    params.markedJoints,
-    params.actualJoints,
-    characterHeight,
-    REFIT_JOINT_LIMIT,
-  );
-  // Optional joints (e.g. tail-root) are measured and shown, but NEVER decide pass/fail (Decision 8).
+  const hasJointEval =
+    params.markedJoints !== undefined &&
+    params.actualJoints !== undefined &&
+    params.characterHeight !== undefined &&
+    params.characterHeight > 0;
+  const jointErrors = hasJointEval
+    ? measureJointErrors(
+        params.markedJoints!,
+        params.actualJoints!,
+        params.characterHeight!,
+        REFIT_JOINT_LIMIT,
+      )
+    : [];
   const decisionJointErrors = jointErrors.filter((j) =>
     isDecisionJoint(j.jointId, kind),
   );
@@ -1078,26 +1183,22 @@ export function evaluateWholePicture(params: {
     decisionJointErrors.length > 0 &&
     decisionJointErrors.every((j) => !j.missing);
 
-  // Validate look verdict strictly at runtime (hash, passed, reviewer, lookedAt, sentence).
-  const parsedVerdict =
-    params.visualVerdict !== undefined
-      ? VisualLookVerdictSchema.safeParse(params.visualVerdict)
-      : null;
-  const validatedVerdict = parsedVerdict?.success ? parsedVerdict.data : null;
-  const visualVerdictValid =
-    validatedVerdict !== null &&
-    (!params.imageSha256 ||
-      validatedVerdict.imageSha256 === params.imageSha256);
-  const visualVerdictReason =
-    params.visualVerdict === undefined
-      ? "not looked at yet"
-      : !parsedVerdict?.success
-        ? `invalid visual verdict: ${parsedVerdict?.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") ?? "schema error"}`
-        : !visualVerdictValid
-          ? "visual verdict imageSha256 mismatch"
-          : !validatedVerdict?.passed
-            ? (validatedVerdict?.sentence ?? "failed visual look")
-            : undefined;
+  const missedReasonParts: string[] = [];
+  if (params.cutFailureReason) missedReasonParts.push(params.cutFailureReason);
+  if (partsMissed.length > 0) {
+    missedReasonParts.push(`missed: ${partsMissed.join(", ")}`);
+  }
+  if (unclearParts.length > 0) {
+    missedReasonParts.push(
+      `unclear treated as missed: ${unclearParts.join(", ")}`,
+    );
+  }
+
+  const correctionsStatus: CutRowStatus = !params.corrections.ok
+    ? "not measured"
+    : params.corrections.count === 0
+      ? "pass"
+      : "fail";
 
   const rows: TableRowResult[] = [
     {
@@ -1105,6 +1206,7 @@ export function evaluateWholePicture(params: {
       label: "The parts, put together, look like the picture",
       value: restDifference.share,
       limit: "< 2%",
+      status: restDifference.passed ? "pass" : "fail",
       passed: restDifference.passed,
       ...(restDifference.reason ? { reason: restDifference.reason } : {}),
     },
@@ -1113,30 +1215,33 @@ export function evaluateWholePicture(params: {
       label: "Every pixel belongs to a part",
       value: unclaimed.share,
       limit: "< 2%",
+      status: unclaimed.passed ? "pass" : "fail",
       passed: unclaimed.passed,
       ...(unclaimed.reason ? { reason: unclaimed.reason } : {}),
     },
     {
       id: "parts-missed",
       label: "Parts missed",
-      value: partsMissed.length,
+      value: partsMissed.length + unclearParts.length,
       limit: "0",
+      status: partsMissedPassed ? "pass" : "fail",
       passed: partsMissedPassed,
-      ...(!rigBuild.ok
-        ? { reason: rigBuild.reason }
-        : partsMissed.length > 0
-          ? { reason: `missed: ${partsMissed.join(", ")}` }
-          : {}),
+      ...(missedReasonParts.length > 0
+        ? { reason: missedReasonParts.join("; ") }
+        : {}),
     },
     {
       id: "left-right-swapped",
       label: "Left and right swapped",
       value: swappedMeasurable ? leftRightSwapped : null,
       limit: "false",
+      status: swappedMeasurable && !leftRightSwapped ? "pass" : "fail",
       passed: swappedMeasurable && !leftRightSwapped,
       ...(!swappedMeasurable
         ? { reason: `${leftName} or ${rightName} missing for swap check` }
-        : {}),
+        : leftRightSwapped
+          ? { reason: "left and right limbs are swapped" }
+          : {}),
     },
     {
       id: "wrong-part-share",
@@ -1145,6 +1250,11 @@ export function evaluateWholePicture(params: {
         ? null
         : wrongPartShares.reduce((m, w) => Math.max(m, w.share), 0),
       limit: "inspect > 3%",
+      status: wrongPartCantBeMeasured
+        ? "can't be measured"
+        : wrongPartPassed
+          ? "pass"
+          : "fail",
       passed: wrongPartPassed,
       ...(wrongPartCantBeMeasured ? { cantBeMeasured: true } : {}),
       ...(wrongPartCantBeMeasured
@@ -1162,42 +1272,53 @@ export function evaluateWholePicture(params: {
       label: "Arm/wing/front-leg stump on body",
       value: bodyStump.area,
       limit: "< 50 solid px",
+      status: bodyStump.passed ? "pass" : "fail",
       passed: bodyStump.passed,
       ...(bodyStump.reason ? { reason: bodyStump.reason } : {}),
-    },
-    {
-      id: "parts-look",
-      label: "Are the parts right? (visual look)",
-      value: visualVerdictValid ? validatedVerdict.passed : "not looked at yet",
-      limit: "visual pass",
-      passed: visualVerdictValid && Boolean(validatedVerdict?.passed),
-      ...(visualVerdictReason ? { reason: visualVerdictReason } : {}),
     },
     {
       id: "gaps",
       label: "Gaps when turned (5 deg steps, soft-joint)",
       value: gaps ? gaps.maxNewGapPixels : null,
       limit: "<= 4 px",
-      passed: gaps ? gaps.passed : false,
+      status: gaps?.passed ? "pass" : "fail",
+      passed: Boolean(gaps?.passed),
       ...(gaps?.reason
         ? { reason: gaps.reason }
         : !gaps
-          ? { reason: "gap check not run" }
+          ? {
+              reason: params.cutFailureReason
+                ? `rig build failed: ${params.cutFailureReason}`
+                : "gap check not run",
+            }
           : !gaps.passed
             ? {
                 reason: `new gap ${gaps.maxNewGapPixels} px (width ${gaps.maxNewGapWidthPx} px) > 4 px at ${gaps.worstStep?.boneId ?? "?"} ${gaps.worstStep?.angleDeg ?? "?"}°`,
               }
             : {}),
     },
-    {
+  ];
+
+  if (inPlace !== null) {
+    const inPlaceStatus: CutRowStatus = inPlace.cantBeMeasured
+      ? "can't be measured"
+      : inPlace.passed
+        ? "pass"
+        : "fail";
+    rows.push({
       id: "in-place",
       label: "No-head edit stayed in place",
       value: inPlace.diff,
       limit: "< 5.0",
+      status: inPlaceStatus,
       passed: inPlace.passed,
+      ...(inPlace.cantBeMeasured ? { cantBeMeasured: true } : {}),
       ...(inPlace.reason ? { reason: inPlace.reason } : {}),
-    },
-    {
+    });
+  }
+
+  if (hasJointEval) {
+    rows.push({
       id: "joint-errors",
       label: "Joint distance from hand marks (recorded)",
       value: decisionJointErrors.reduce(
@@ -1206,6 +1327,7 @@ export function evaluateWholePicture(params: {
         0,
       ),
       limit: "recorded",
+      status: jointsMeasurable ? "pass" : "fail",
       passed: jointsMeasurable,
       ...(!jointsMeasurable
         ? {
@@ -1216,18 +1338,151 @@ export function evaluateWholePicture(params: {
                 .join("; ") || "no decision joints",
           }
         : {}),
-    },
-    {
-      id: "corrections",
-      label: "Hand corrections needed",
-      value: params.correctionCount,
-      limit: "0",
-      passed: params.correctionCount === 0,
-    },
-  ];
+    });
+  }
+
+  rows.push({
+    id: "corrections",
+    label: "Hand corrections needed",
+    value: params.corrections.ok ? params.corrections.count : null,
+    limit: "0",
+    status: correctionsStatus,
+    passed: correctionsStatus === "pass",
+    ...(!params.corrections.ok
+      ? { reason: params.corrections.reason }
+      : params.corrections.count > 0
+        ? {
+            reason: `${String(params.corrections.count)} hand corrections needed (limit: 0)`,
+          }
+        : {}),
+  });
+
+  // Review-4 point 1: A picture that already fails by a number (or can't be measured) needs no look ("not needed").
+  const failedOrCantBeMeasuredByNumber = rows.some(
+    (r) => r.status === "fail" || r.status === "can't be measured",
+  );
+
+  let resolvedVisualVerdict: VisualLookVerdict | null = null;
+  let lookRow: TableRowResult;
+
+  if (failedOrCantBeMeasuredByNumber) {
+    lookRow = {
+      id: "parts-look",
+      label: "Are the parts right? (visual look)",
+      value: "not needed",
+      limit: "visual pass",
+      status: "not needed",
+      passed: false,
+      reason: "not needed (picture already failed a measured check)",
+    };
+  } else if (params.visualLook !== undefined) {
+    if (!params.visualLook.ok) {
+      lookRow = {
+        id: "parts-look",
+        label: "Are the parts right? (visual look)",
+        value: "not looked at yet",
+        limit: "visual pass",
+        status: "not measured",
+        passed: false,
+        reason: params.visualLook.reason,
+      };
+    } else if (params.visualLook.verdict.imageSha256 !== expectedPartsSha256) {
+      lookRow = {
+        id: "parts-look",
+        label: "Are the parts right? (visual look)",
+        value: "not looked at yet",
+        limit: "visual pass",
+        status: "not measured",
+        passed: false,
+        reason: `visual look checksum mismatch: got ${params.visualLook.verdict.imageSha256}, expected parts picture checksum ${expectedPartsSha256}`,
+      };
+    } else {
+      resolvedVisualVerdict = params.visualLook.verdict;
+      const ok = resolvedVisualVerdict.passed;
+      lookRow = {
+        id: "parts-look",
+        label: "Are the parts right? (visual look)",
+        value: ok,
+        limit: "visual pass",
+        status: ok ? "pass" : "fail",
+        passed: ok,
+        ...(!ok ? { reason: resolvedVisualVerdict.sentence } : {}),
+      };
+    }
+  } else {
+    // Raw visual verdict convenience path (used by evaluateWholePicture unit tests)
+    const parsedVerdict =
+      params.rawVisualVerdict !== undefined
+        ? VisualLookVerdictSchema.safeParse(params.rawVisualVerdict)
+        : null;
+    const validatedVerdict = parsedVerdict?.success ? parsedVerdict.data : null;
+    const hashMatches =
+      validatedVerdict !== null &&
+      validatedVerdict.imageSha256 === expectedPartsSha256;
+    if (params.rawVisualVerdict === undefined) {
+      lookRow = {
+        id: "parts-look",
+        label: "Are the parts right? (visual look)",
+        value: "not looked at yet",
+        limit: "visual pass",
+        status: "not measured",
+        passed: false,
+        reason: "not looked at yet",
+      };
+    } else if (!parsedVerdict?.success) {
+      lookRow = {
+        id: "parts-look",
+        label: "Are the parts right? (visual look)",
+        value: "not looked at yet",
+        limit: "visual pass",
+        status: "not measured",
+        passed: false,
+        reason: `invalid visual verdict: ${parsedVerdict?.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") ?? "schema error"}`,
+      };
+    } else if (!hashMatches) {
+      lookRow = {
+        id: "parts-look",
+        label: "Are the parts right? (visual look)",
+        value: "not looked at yet",
+        limit: "visual pass",
+        status: "not measured",
+        passed: false,
+        reason: "visual verdict imageSha256 mismatch",
+      };
+    } else {
+      resolvedVisualVerdict = validatedVerdict;
+      const ok = validatedVerdict.passed;
+      lookRow = {
+        id: "parts-look",
+        label: "Are the parts right? (visual look)",
+        value: ok,
+        limit: "visual pass",
+        status: ok ? "pass" : "fail",
+        passed: ok,
+        ...(!ok ? { reason: validatedVerdict.sentence } : {}),
+      };
+    }
+  }
+
+  // Place `parts-look` right after `body-stump` to preserve canonical table order.
+  const stumpIdx = rows.findIndex((r) => r.id === "body-stump");
+  rows.splice(stumpIdx + 1, 0, lookRow);
+
+  const hasNotMeasured = rows.some((r) => r.status === "not measured");
+  const hasFail = rows.some((r) => r.status === "fail");
+  const hasCantBeMeasured = rows.some((r) => r.status === "can't be measured");
+  const status: WholePictureEvaluation["status"] = hasNotMeasured
+    ? "not measured"
+    : hasFail
+      ? "fail"
+      : hasCantBeMeasured
+        ? "can't be measured"
+        : "pass";
 
   return {
-    overallPassed: rows.every((r) => r.passed),
+    status,
+    overallPassed: status === "pass",
+    expectedPartsSha256,
     rows,
     restDifference,
     unclaimed,
@@ -1239,7 +1494,103 @@ export function evaluateWholePicture(params: {
     gaps,
     inPlace,
     jointErrors,
-    correctionCount: params.correctionCount,
-    visualVerdict: visualVerdictValid ? validatedVerdict : null,
+    correctionCount: params.corrections.ok ? params.corrections.count : null,
+    visualVerdict: resolvedVisualVerdict,
   };
+}
+
+/**
+ * Evaluate a `RigBuildResult` through the single unified `judgeCutPicture` function.
+ */
+export function evaluateWholePicture(params: {
+  rigBuild: RigBuildResult;
+  kind?: CharacterKind;
+  carryingArm?: string;
+  markedMasks: Readonly<Record<string, Uint8Array>>;
+  markedJoints: JointMap;
+  actualJoints: JointMap;
+  correctionCount: number;
+  size: number;
+  characterHeight?: number;
+  imageSha256?: string;
+  visualVerdict?: unknown;
+  originalRgba?: Uint8Array;
+  gapInput?: Parameters<typeof checkSoftJointGaps>[0];
+  intentionalOverlap?: IntentionalOverlapMasks;
+  seamBandPx?: number;
+  wrongPartThreshold?: number;
+}): WholePictureEvaluation {
+  const kind = params.kind ?? "upright";
+  const { rigBuild } = params;
+  const rawProducedParts: Record<string, Uint8Array> = rigBuild.ok
+    ? rigBuild.outputs.retainedParts
+    : rigBuild.parts;
+  const frontBodyRgba = rigBuild.ok
+    ? rigBuild.outputs.parts["body"]
+    : rigBuild.parts["body"];
+  const orderedLayers: Uint8Array[] = rigBuild.ok
+    ? rigBuild.outputs.rig.parts
+        .map((p) => rigBuild.outputs.retainedParts[p.id])
+        .filter((b): b is Buffer => b !== undefined)
+    : Object.values(rawProducedParts);
+
+  const gapNotchRadii: Record<string, number> = {
+    ...(params.gapInput?.notchRadii ?? {}),
+  };
+  if (rigBuild.ok && params.gapInput) {
+    for (const limb of rigBuild.outputs.stats.limbs) {
+      gapNotchRadii[limb.id] ??= limb.cap;
+      gapNotchRadii[normalizePartId(limb.id, kind)] ??= limb.cap;
+    }
+  }
+
+  const top = rigBuild.ok ? rigBuild.outputs.stats.top : rigBuild.top;
+  const bottom = rigBuild.ok ? rigBuild.outputs.stats.bottom : rigBuild.bottom;
+  const characterHeight =
+    params.characterHeight ?? Math.max(1, bottom - top + 1);
+  const shiftError = rigBuild.ok
+    ? rigBuild.outputs.stats.shift.e
+    : rigBuild.inPlaceShift.e;
+  const sampledCorePixels = rigBuild.ok
+    ? rigBuild.outputs.stats.shift.sampledPixels
+    : rigBuild.inPlaceShift.sampledPixels;
+  const intentionalOverlap =
+    params.intentionalOverlap ??
+    (rigBuild.ok
+      ? rigBuild.outputs.intentionalOverlap
+      : rigBuild.intentionalOverlap);
+  const originalRgba =
+    params.originalRgba ??
+    (rigBuild.ok ? rigBuild.outputs.original : rigBuild.original);
+
+  return judgeCutPicture({
+    size: params.size,
+    kind,
+    ...(params.carryingArm ? { carryingArm: params.carryingArm } : {}),
+    ...(originalRgba ? { originalRgba } : {}),
+    producedParts: rawProducedParts,
+    ...(frontBodyRgba ? { frontBodyRgba } : {}),
+    orderedLayers,
+    ...(!rigBuild.ok ? { cutFailureReason: rigBuild.reason } : {}),
+    markedMasks: params.markedMasks,
+    markedJoints: params.markedJoints,
+    actualJoints: params.actualJoints,
+    characterHeight,
+    corrections: { ok: true, count: params.correctionCount },
+    ...(params.imageSha256 ? { expectedLookSha256: params.imageSha256 } : {}),
+    ...(params.visualVerdict !== undefined
+      ? { rawVisualVerdict: params.visualVerdict }
+      : {}),
+    ...(params.gapInput
+      ? { gapInput: { ...params.gapInput, notchRadii: gapNotchRadii } }
+      : {}),
+    inPlaceInput: { shiftError, sampledCorePixels },
+    ...(intentionalOverlap ? { intentionalOverlap } : {}),
+    ...(params.seamBandPx !== undefined
+      ? { seamBandPx: params.seamBandPx }
+      : {}),
+    ...(params.wrongPartThreshold !== undefined
+      ? { wrongPartThreshold: params.wrongPartThreshold }
+      : {}),
+  });
 }
