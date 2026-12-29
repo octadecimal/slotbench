@@ -39,6 +39,8 @@ import {
   Graphics,
   ImageSource,
   Matrix,
+  Mesh,
+  MeshGeometry,
   Sprite,
   Texture,
 } from "pixi.js";
@@ -84,9 +86,14 @@ export interface LivePictureStats {
   readonly drawCount: number;
   readonly clockMs: number;
   readonly playing: boolean;
+  readonly rafScheduled: boolean;
   readonly activeInstances: number;
   readonly frameIntervalsMs: readonly number[];
   readonly drawDurationsMs: readonly number[];
+  readonly frontChildren: number;
+  readonly elementMeshX: Readonly<
+    Record<string, { readonly atRest: boolean; readonly x: number | null }>
+  >;
 }
 
 let activeLivePictureInstances = 0;
@@ -347,6 +354,8 @@ export async function createLivePicture(
     readonly position?: ReelPosition;
   }[] = [];
   let forgottenAt: number | undefined;
+  let currentElementSlots = new Map<string, ElementSlot>();
+  let currentFronts: readonly Container[] = [];
   let destroyed = false;
   let contextLost = false;
 
@@ -950,6 +959,8 @@ export async function createLivePicture(
     }
 
     sceneRoot.addChild(screenFront);
+    currentElementSlots = elementSlots;
+    currentFronts = [...new Set([screenFront, ...frontByElement.values()])];
     applySoloVisibility();
     applyScale();
 
@@ -1179,8 +1190,7 @@ export async function createLivePicture(
         timeMs >= entry.nextStartMs
       ) {
         if (!forgot) {
-          player.forget(timeMs);
-          forgottenAt = Math.max(forgottenAt ?? -Infinity, timeMs);
+          forgetAt(timeMs);
           forgot = true;
         }
         const startAt = Math.floor(timeMs / entry.duration) * entry.duration;
@@ -1313,6 +1323,47 @@ export async function createLivePicture(
     for (const target of clipEaseTargets(clip)) {
       openEaseTargets.push(target);
     }
+  }
+
+  function forgetAt(timeMs: number) {
+    if (!player) return;
+    player.forget(timeMs);
+    forgottenAt = Math.max(forgottenAt ?? -Infinity, timeMs);
+  }
+
+  /**
+   * Settles all history and easings on any non-forward-time change (backward seek,
+   * Undo/Redo, update, or clip removal): clears the player and restarts only the
+   * currently active clip and idles at their own start times.
+   */
+  function settlePlayer() {
+    openEaseTargets.length = 0;
+    openEaseUntil = undefined;
+    forgottenAt = undefined;
+    if (!player) return;
+    player.clear();
+    for (const entry of idleSchedule) entry.activeId = undefined;
+    if (activeSoloClip) {
+      const prev = activeSoloClip;
+      activeSoloClip = undefined;
+      if (!Number.isFinite(prev.endAt) || clockMs < prev.endAt) {
+        const activeIds = playSoloIds(
+          prev.clip,
+          prev.startAt,
+          prefersReducedMotion(),
+        );
+        if (activeIds.length > 0) {
+          activeSoloClip = { ...prev, activeIds };
+        } else {
+          emitStatus();
+          onActiveClipChange?.(null);
+        }
+      } else {
+        emitStatus();
+        onActiveClipChange?.(null);
+      }
+    }
+    syncIdlesAt(clockMs);
   }
 
   function settleOpenEase() {
@@ -1453,6 +1504,7 @@ export async function createLivePicture(
         }
       }
     }
+    forgetAt(startAt);
 
     emitStatus();
     onActiveClipChange?.(clip.id);
@@ -1515,12 +1567,17 @@ export async function createLivePicture(
     drawScheduled = false;
     if (destroyed || contextLost) return;
     const t0 = recordDuration ? performance.now() : 0;
+    let naturalEnded = false;
     if (
       activeSoloClip &&
       Number.isFinite(activeSoloClip.endAt) &&
       clockMs >= activeSoloClip.endAt
     ) {
-      clearActiveSoloClip(true, false);
+      // Leave naturally-ended clips in the player so replaced older easings cannot revive; forget() drops them after rest is drawn.
+      activeSoloClip = undefined;
+      naturalEnded = true;
+      emitStatus();
+      onActiveClipChange?.(null);
     }
     if (player) {
       syncIdlesAt(clockMs);
@@ -1535,7 +1592,10 @@ export async function createLivePicture(
     if (openEaseUntil !== undefined && clockMs >= openEaseUntil) {
       openEaseTargets.length = 0;
       openEaseUntil = undefined;
+      forgetAt(clockMs);
       emitStatus();
+    } else if (naturalEnded && openEaseUntil === undefined) {
+      forgetAt(clockMs);
     }
     if (!shouldRun()) {
       stopLoop();
@@ -1767,25 +1827,20 @@ export async function createLivePicture(
       currentMotion = nextMotion;
       currentPlayableClipIds = new Set(nextPlayableClipIds);
       currentPlayableIdleIds = new Set(nextPlayableIdleIds);
-      settleOpenEase();
       if (player && nextMotion && currentPlayableClipIds.size > 0) {
         const safeMotion = sanitizeMotionForPlayer(
           nextMotion,
           currentPlayableClipIds,
         );
-        for (const entry of idleSchedule) {
-          if (entry.activeId !== undefined) {
-            player.stop(entry.activeId);
-            entry.activeId = undefined;
-          }
-        }
         player.update(safeMotion);
+        let soloRemoved = false;
         if (activeSoloClip) {
           const updated = safeMotion.clips.find(
             (c) => c.id === activeSoloClip?.clip.id,
           );
           if (!updated || isClipCertainlyStill(safeMotion, updated)) {
-            clearActiveSoloClip(true, false);
+            activeSoloClip = undefined;
+            soloRemoved = true;
           } else {
             activeSoloClip.clip = updated;
             const dur = clipEnd(updated);
@@ -1795,12 +1850,17 @@ export async function createLivePicture(
           }
         }
         idleSchedule = buildIdleSchedule(safeMotion, currentPlayableIdleIds);
-        syncIdlesAt(clockMs);
+        settlePlayer();
+        if (soloRemoved) {
+          onActiveClipChange?.(null);
+        }
       } else if (nextMotion && currentPlayableClipIds.size > 0) {
         const nextMotionScene = buildSceneGraph(currentLayout);
         mountPlayer(nextMotionScene);
       } else {
         clearActiveSoloClip(true, false);
+        openEaseTargets.length = 0;
+        openEaseUntil = undefined;
         if (player) {
           player.destroy();
           player = undefined;
@@ -1816,38 +1876,16 @@ export async function createLivePicture(
 
     seek(timeMs) {
       if (destroyed || !Number.isFinite(timeMs) || timeMs < 0) return;
+      const prevClockMs = clockMs;
       clockMs = timeMs;
       const hadOpenEase = openEaseUntil !== undefined;
-      const needsRebuild =
-        hadOpenEase || (forgottenAt !== undefined && timeMs < forgottenAt);
-      openEaseTargets.length = 0;
-      openEaseUntil = undefined;
+      const needsSettle =
+        hadOpenEase ||
+        timeMs < prevClockMs ||
+        (forgottenAt !== undefined && timeMs < forgottenAt);
       if (player) {
-        if (needsRebuild) {
-          player.clear();
-          forgottenAt = undefined;
-          for (const entry of idleSchedule) entry.activeId = undefined;
-          if (activeSoloClip) {
-            const prev = activeSoloClip;
-            activeSoloClip = undefined;
-            if (!Number.isFinite(prev.endAt) || clockMs < prev.endAt) {
-              const activeIds = playSoloIds(
-                prev.clip,
-                prev.startAt,
-                prefersReducedMotion(),
-              );
-              if (activeIds.length > 0) {
-                activeSoloClip = { ...prev, activeIds };
-              } else {
-                emitStatus();
-                onActiveClipChange?.(null);
-              }
-            } else {
-              emitStatus();
-              onActiveClipChange?.(null);
-            }
-          }
-          syncIdlesAt(clockMs);
+        if (needsSettle) {
+          settlePlayer();
         } else if (currentMotion && currentPlayableIdleIds.size > 0) {
           for (const entry of idleSchedule) {
             if (entry.activeId !== undefined) {
@@ -1865,13 +1903,42 @@ export async function createLivePicture(
     resize: resizeToContainer,
 
     getStats() {
+      const findMeshX = (node: Container): number | null => {
+        if (!node.visible) return null;
+        if (node instanceof Mesh && node.geometry instanceof MeshGeometry) {
+          return node.geometry.positions[0] ?? null;
+        }
+        for (const child of node.children) {
+          const found = findMeshX(child);
+          if (found !== null) return found;
+        }
+        return null;
+      };
+      const elementMeshX: Record<
+        string,
+        { readonly atRest: boolean; readonly x: number | null }
+      > = {};
+      for (const [id, slot] of currentElementSlots) {
+        const atRest = slot.rest.renderable;
+        elementMeshX[id] = {
+          atRest,
+          x: atRest ? null : findMeshX(slot.parent),
+        };
+      }
+      let frontChildren = 0;
+      for (const front of currentFronts) {
+        if (!front.destroyed) frontChildren += front.children.length;
+      }
       return {
         drawCount,
         clockMs,
         playing,
+        rafScheduled: rafId !== undefined,
         activeInstances: activeLivePictureInstances,
         frameIntervalsMs: [...frameIntervalsMs],
         drawDurationsMs: [...drawDurationsMs],
+        frontChildren,
+        elementMeshX,
       };
     },
 

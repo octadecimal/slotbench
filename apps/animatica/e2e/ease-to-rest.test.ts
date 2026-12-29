@@ -538,3 +538,212 @@ test("seeking backward before forget rebuilds idle history to the exact same pic
   await page.evaluate(() => window.__animatica?.seek(300));
   expect(await snap(page)).toBe(at300Before);
 });
+
+test("review-3 A.1 & A.2: replacing with short clip, Undo mid-blend, seek after finished ease, and 300 back-to-back clips leave exact rest mesh, <=2 plays, and zero frames", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.clock.install();
+  const bundle = loadSampleBundle();
+  const clipA = makeShiftClip("guardian-a", "clip A", 100, 1200);
+  const clipB = makeShiftClip("guardian-b", "clip B", 0, 100);
+  const fxSpark: Clip = {
+    kind: "effect",
+    id: "fx-spark",
+    name: "fx spark",
+    length: 40,
+    place: { kind: "element", id: "guardian" },
+    recipe: {
+      kind: "particles",
+      emission: { kind: "burst", count: 2 },
+      life: [20, 40],
+      speed: [10, 20],
+      angle: [0, 6.28],
+      spread: [4, 4],
+      drag: 0,
+      gravity: 0,
+      spin: [0, 0],
+      size: [[0, 4]],
+      opacity: [
+        [0, 1],
+        [1, 0],
+      ],
+      color: [[0, 0xffffff]],
+      sprite: { kind: "picture", pictureId: "guardian-1" },
+    },
+  };
+  const seqPulse: Clip = {
+    kind: "sequence",
+    id: "seq-pulse",
+    name: "seq pulse",
+    length: 40,
+    markers: [],
+    blocks: [
+      { id: "bm", clipId: "guardian-b", start: 0, length: 40 },
+      { id: "bf", clipId: "fx-spark", start: 0, length: 40 },
+    ],
+  };
+  const motion: MotionDocument = {
+    ...bundle.motion,
+    clips: [clipA, clipB, fxSpark, seqPulse],
+  };
+  const sha = await motionChecksum(motion);
+  let savedMotion: MotionDocument | undefined = structuredClone(motion);
+  let savedScene: BuiltScene = {
+    ...bundle.scene,
+    animation: bundle.scene.animation
+      ? { ...bundle.scene.animation, motion: sha }
+      : undefined,
+  };
+  let savedChecksum: string | undefined = sha;
+  let rev = 1;
+  const putSchema = z.object({ motion: z.unknown().optional() });
+  await page.route("**/scene-store", async (route) => {
+    if (route.request().method() === "PUT") {
+      const parsed = putSchema.parse(route.request().postDataJSON());
+      savedMotion =
+        parsed.motion !== undefined ? readMotion(parsed.motion) : undefined;
+      savedChecksum = savedMotion
+        ? await motionChecksum(savedMotion)
+        : undefined;
+      if (savedScene.animation && savedChecksum) {
+        savedScene = {
+          ...savedScene,
+          animation: { ...savedScene.animation, motion: savedChecksum },
+        };
+      }
+      rev += 1;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          revision: `rev-${rev.toString()}`,
+          ...(savedChecksum !== undefined
+            ? { motionChecksum: savedChecksum }
+            : {}),
+        }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        scene: savedScene,
+        ...(savedMotion !== undefined ? { motion: savedMotion } : {}),
+        ...(savedChecksum !== undefined
+          ? { motionChecksum: savedChecksum }
+          : {}),
+        revision: `rev-${rev.toString()}`,
+        pictureFiles: bundle.pictureFiles,
+        title: "Starlight Meadow",
+      }),
+    });
+  });
+  await page.route("**/scene-store/pictures/*", async (route) => {
+    const id = route.request().url().split("/").at(-1) ?? "";
+    const bytes = bundle.pictureBytes.get(id);
+    if (!bytes) {
+      await route.fulfill({ status: 404, body: "Not found" });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: bytes,
+    });
+  });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await page.clock.pauseAt(Date.now() + 1000);
+  await page.clock.runFor(64);
+
+  const restShot = await snap(page);
+  const restX = (await liveStats(page))?.elementMeshX["guardian"]?.x;
+  expect(restX).not.toBeNull();
+  expect(restX).toBeDefined();
+  const foxRow = page
+    .locator(".rail-list button.rail-row", { hasText: "Pip the fox" })
+    .first();
+  const sceneRow = page
+    .locator(".rail-list button.rail-row", { hasText: "Scene" })
+    .first();
+  const btnA = page.locator(".crow .clip", { hasText: "clip A" });
+  const btnB = page.locator(".crow .clip", { hasText: "clip B" });
+
+  // 1a. A stands at X=100, B (100 ms) replaces A at 400 ms -> at 500 ms (natural end of B),
+  // guardian must be at exact rest mesh X (not frozen at +16.667 / +6.667) with 0 more frames.
+  await foxRow.click();
+  await btnA.click();
+  await page.clock.runFor(400);
+  const atAX = (await liveStats(page))?.elementMeshX["guardian"]?.x ?? 0;
+  expect(Math.abs(atAX - (restX ?? 0))).toBeGreaterThan(50);
+  await btnB.click();
+  await page.clock.runFor(112);
+  const afterB = await liveStats(page);
+  expect(afterB?.elementMeshX["guardian"]?.x).toBeCloseTo(restX ?? 0, 4);
+  expect(afterB?.rafScheduled).toBe(false);
+  expect(await snap(page)).toBe(restShot);
+  const draws1a = afterB?.drawCount ?? -1;
+  await page.clock.runFor(320);
+  expect((await liveStats(page))?.drawCount).toBe(draws1a);
+
+  // 1b. A stands at X=100, temp B replaces A at 400 ms, Undo removes B at 425 ms ->
+  // guardian must settle immediately to exact rest mesh X (not freeze at +79.167) with 0 more frames.
+  const tempB = makeShiftClip("guardian-temp-b", "temp B", 0, 200);
+  const added = await page.evaluate(
+    (clip) => window.__animatica?.runCommand({ kind: "add-clip", clip }),
+    tempB,
+  );
+  expect(added).toBe(true);
+  await btnA.click();
+  await page.clock.runFor(400);
+  await page.locator(".crow .clip", { hasText: "temp B" }).click();
+  await page.clock.runFor(32);
+  await page.keyboard.press("Control+z");
+  await page.clock.runFor(32);
+  const afterUndo = await liveStats(page);
+  expect(afterUndo?.elementMeshX["guardian"]?.x).toBeCloseTo(restX ?? 0, 4);
+  expect(afterUndo?.rafScheduled).toBe(false);
+  expect(await snap(page)).toBe(restShot);
+  const draws1b = afterUndo?.drawCount ?? -1;
+  await page.clock.runFor(320);
+  expect((await liveStats(page))?.drawCount).toBe(draws1b);
+
+  // 2a. A stopped at 400 ms, eases to rest at 520 ms, then seek backward to 460 ms ->
+  // finished ease must NOT come back at +50; guardian stays at rest mesh X with 0 more frames.
+  await foxRow.click();
+  await btnA.click();
+  await page.clock.runFor(400);
+  const stopClock = (await liveStats(page))?.clockMs ?? 0;
+  await page.keyboard.press("Escape");
+  await page.clock.runFor(144);
+  const atRest2a = await liveStats(page);
+  expect(atRest2a?.elementMeshX["guardian"]?.x).toBeCloseTo(restX ?? 0, 4);
+  await page.evaluate((t) => window.__animatica?.seek(t), stopClock + 60);
+  const afterSeek2a = await liveStats(page);
+  expect(afterSeek2a?.elementMeshX["guardian"]?.x).toBeCloseTo(restX ?? 0, 4);
+  expect(afterSeek2a?.rafScheduled).toBe(false);
+  expect(await snap(page)).toBe(restShot);
+  const draws2a = afterSeek2a?.drawCount ?? -1;
+  await page.clock.runFor(320);
+  expect((await liveStats(page))?.drawCount).toBe(draws2a);
+
+  // 2b. Without an idle, 300 clips played one after another leave at most 2 plays in the player
+  // (measured via real Pixi front layer children for a movement+effect sequence).
+  await sceneRow.click();
+  const btnPulse = page.locator(".crow .clip", { hasText: "seq pulse" });
+  await expect(btnPulse).toBeVisible();
+  for (let i = 0; i < 300; i += 1) {
+    await btnPulse.dispatchEvent("click");
+    await page.clock.fastForward(24);
+    await page.clock.fastForward(32);
+  }
+  const after300 = await liveStats(page);
+  expect(after300?.frontChildren).toBeLessThanOrEqual(2);
+  expect(after300?.elementMeshX["guardian"]?.x).toBeCloseTo(restX ?? 0, 4);
+  expect(after300?.rafScheduled).toBe(false);
+});
