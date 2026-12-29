@@ -721,7 +721,7 @@ export function ClipList({
             }
 
             return (
-              <div className="crow" key={clip.id}>
+              <div className="crow" key={clip.id} data-clip-id={clip.id}>
                 <button
                   type="button"
                   className="clip"

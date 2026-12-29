@@ -62,10 +62,7 @@ export function SceneStage() {
     playing: studio?.playing ?? false,
     soloTarget: studio?.soloTarget ?? null,
     activeClipId: studio?.activeClipId ?? null,
-    examplePosition:
-      studio && studio.openEffectId !== null
-        ? studio.examplePositionFor(studio.openEffectId)
-        : undefined,
+    examplePositionFor: studio?.examplePositionFor,
   });
   latestRef.current = {
     scene: studio?.docState.scene,
@@ -77,10 +74,7 @@ export function SceneStage() {
     playing: studio?.playing ?? false,
     soloTarget: studio?.soloTarget ?? null,
     activeClipId: studio?.activeClipId ?? null,
-    examplePosition:
-      studio && studio.openEffectId !== null
-        ? studio.examplePositionFor(studio.openEffectId)
-        : undefined,
+    examplePositionFor: studio?.examplePositionFor,
   };
 
   useEffect(() => {
@@ -111,7 +105,11 @@ export function SceneStage() {
         latestRef.current.pictureLabels ?? new Map<string, string>(),
       layout: latestRef.current.layout,
       playing: latestRef.current.playing,
-      examplePosition: latestRef.current.examplePosition,
+      examplePositionFor: (clipId) =>
+        latestRef.current.examplePositionFor?.(clipId) ?? {
+          column: Math.floor(initialScene.grid.columns / 2),
+          row: Math.floor(initialScene.grid.rows / 2),
+        },
       loadPicture,
       onStatus: (status) => {
         if (!cancelled) reportLiveStatus(status);

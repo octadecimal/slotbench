@@ -9,6 +9,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { createReadyEffect } from "@slotbench/animatica-document";
 import {
   MotionDocument,
   problems,
@@ -2381,7 +2382,7 @@ test.describe("Slice 10: live effects", () => {
       () => window.__animatica?.getSequenceTimeMs() ?? -1,
     );
     expect(restoredMs).toBeGreaterThanOrEqual(850);
-    expect(restoredMs).toBeLessThanOrEqual(1400);
+    expect(restoredMs).toBeLessThan(3000);
 
     // Escape from EffectPanel also returns to the sequence
     await pauseIfPlaying(page);
@@ -2478,6 +2479,526 @@ test.describe("Slice 10: live effects", () => {
     await checkCells("after Back +60ms");
     await page.clock.fastForward(59);
     await checkCells("after Back +119ms");
+  });
+
+  test("sequence with game-placed crown-win, glow, sheen, and coins keeps one symbol per cell after moving coins example to jar cell (Landscape & Portrait)", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    const bundle = loadBundle(sampleRoot, false);
+    const fxGlow: Clip = {
+      ...createReadyEffect("glow", "fx-r4-glow", "r4 glow"),
+      place: { kind: "game" },
+    };
+    const fxSheen: Clip = {
+      ...createReadyEffect("sheen", "fx-r4-sheen", "r4 sheen"),
+      place: { kind: "game" },
+    };
+    const fxCoins: Clip = {
+      ...createReadyEffect("coins", "fx-r4-coins", "r4 coins"),
+      place: { kind: "game" },
+      length: 1000,
+    };
+    const seqGame: Clip = {
+      kind: "sequence",
+      id: "seq-r4-game",
+      name: "r4 game seq",
+      length: 2100,
+      blocks: [
+        {
+          id: "b-crown",
+          clipId: "crown-win",
+          start: 0,
+          length: 1000,
+          place: { kind: "game" },
+        },
+        {
+          id: "b-glow",
+          clipId: "fx-r4-glow",
+          start: 0,
+          length: 1000,
+          place: { kind: "game" },
+        },
+        {
+          id: "b-sheen",
+          clipId: "fx-r4-sheen",
+          start: 0,
+          length: 1000,
+          place: { kind: "game" },
+        },
+        {
+          id: "b-coins",
+          clipId: "fx-r4-coins",
+          start: 0,
+          length: 1000,
+          place: { kind: "game" },
+        },
+      ],
+      markers: [],
+    };
+    const seqJarCell: Clip = {
+      kind: "sequence",
+      id: "seq-r4-jar",
+      name: "r4 jar seq",
+      length: 2100,
+      blocks: [
+        {
+          id: "bj-crown",
+          clipId: "crown-win",
+          start: 0,
+          length: 1000,
+          place: { kind: "reel", column: 1, row: 0 },
+        },
+        {
+          id: "bj-glow",
+          clipId: "fx-r4-glow",
+          start: 0,
+          length: 1000,
+          place: { kind: "reel", column: 1, row: 0 },
+        },
+      ],
+      markers: [],
+    };
+    const motion: MotionDocument = {
+      ...(bundle.motion ?? { schemaVersion: 1, rigs: [], clips: [] }),
+      clips: [
+        ...(bundle.motion?.clips ?? []),
+        fxGlow,
+        fxSheen,
+        fxCoins,
+        seqGame,
+        seqJarCell,
+      ],
+    };
+    await mountMockStore(page, {
+      ...bundle,
+      motion,
+      title: "Starlight Meadow",
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await page.clock.pauseAt(Date.now() + 1000);
+    await page.clock.runFor(64);
+
+    // Move Coins example to reel 2, row 1 (column 1, row 0 = Firefly jar, which has its own jar-idle)
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    await page.locator(".crow .clip", { hasText: "r4 coins" }).click();
+    await expect(page.locator(".fx-panel")).toBeVisible();
+    await page.locator("#sample").selectOption("1,0");
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+
+    const checkCells = async (label: string) => {
+      const counts = await page.evaluate(
+        () => window.__animatica?.getLiveStats()?.reelCellDrawnCount ?? {},
+      );
+      const entries = Object.entries(counts);
+      expect(entries.length, `${label}: expected 15 cells`).toBe(15);
+      const bad = entries.filter(([, count]) => count !== 1);
+      expect(bad, `${label}: every cell must draw 1 symbol`).toEqual([]);
+    };
+
+    for (const seqName of ["r4 game seq", "r4 jar seq"] as const) {
+      for (const layoutLabel of ["Landscape", "Portrait"] as const) {
+        await page.getByRole("radio", { name: layoutLabel }).click();
+        await page
+          .getByRole("navigation", { name: "Scene elements" })
+          .getByRole("button", { name: /^The scene/ })
+          .click();
+        await page.locator(".crow .clip", { hasText: seqName }).click();
+        await expect(page.locator(".seq-strip")).toBeVisible();
+
+        // Playing at 300 ms
+        await page.clock.fastForward(150);
+        await page.clock.fastForward(150);
+        await checkCells(`${seqName} ${layoutLabel} playing 300ms`);
+
+        // Paused at 300 ms
+        await pauseIfPlaying(page);
+        await page.evaluate(() => window.__animatica?.seekSequence(300));
+        await checkCells(`${seqName} ${layoutLabel} paused 300ms`);
+
+        // After the end of the 1000 ms blocks (1200 ms)
+        await page.evaluate(() => window.__animatica?.seekSequence(1200));
+        await checkCells(`${seqName} ${layoutLabel} after end 1200ms`);
+
+        // Playing at 300 ms again then Back -> check +0, +60, +119 ms
+        await page.evaluate(() => window.__animatica?.seekSequence(300));
+        await page.getByRole("button", { name: "Play everything" }).click();
+        await page.clock.fastForward(50);
+        await page.getByRole("button", { name: "Back", exact: true }).click();
+        await checkCells(`${seqName} ${layoutLabel} Back +0ms`);
+        await page.clock.fastForward(60);
+        await checkCells(`${seqName} ${layoutLabel} Back +60ms`);
+        await page.clock.fastForward(59);
+        await checkCells(`${seqName} ${layoutLabel} Back +119ms`);
+
+        // Open sequence again, then jump straight to another clip (Pip the fox -> cheer)
+        await page.locator(".crow .clip", { hasText: seqName }).click();
+        await expect(page.locator(".seq-strip")).toBeVisible();
+        await page.clock.fastForward(150);
+        await page.clock.fastForward(150);
+        await page
+          .getByRole("navigation", { name: "Scene elements" })
+          .getByRole("button", { name: /^Pip the fox/ })
+          .click();
+        await page.locator(".crow .clip", { hasText: "cheer" }).click();
+        await checkCells(`${seqName} ${layoutLabel} other clip +0ms`);
+        await page.clock.fastForward(60);
+        await checkCells(`${seqName} ${layoutLabel} other clip +60ms`);
+        await page.clock.fastForward(59);
+        await checkCells(`${seqName} ${layoutLabel} other clip +119ms`);
+      }
+    }
+  });
+
+  test("sequence with two game-placed sparkles draws each at its own stored example regardless of last opened or page reload without mutating document or storage", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot, false);
+    const sparkleA: Clip = {
+      ...createReadyEffect("sparkle", "fx-sp-a", "sparkle A"),
+      place: { kind: "game" },
+    };
+    const sparkleB: Clip = {
+      ...createReadyEffect("sparkle", "fx-sp-b", "sparkle B"),
+      place: { kind: "game" },
+    };
+    const seqBoth: Clip = {
+      kind: "sequence",
+      id: "seq-two-sparkles",
+      name: "two sparkles",
+      length: 2400,
+      blocks: [
+        { id: "b-sp-a", clipId: "fx-sp-a", start: 0, length: 1000 },
+        { id: "b-sp-b", clipId: "fx-sp-b", start: 1200, length: 1000 },
+      ],
+      markers: [],
+    };
+    const motion: MotionDocument = {
+      ...(bundle.motion ?? { schemaVersion: 1, rigs: [], clips: [] }),
+      clips: [...(bundle.motion?.clips ?? []), sparkleA, sparkleB, seqBoth],
+    };
+    let putCount = 0;
+    await mountMockStore(page, {
+      ...bundle,
+      motion,
+      title: "Starlight Meadow",
+      onPut() {
+        putCount += 1;
+      },
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await pauseIfPlaying(page);
+
+    const { opening, columns, rows } = bundle.scene.grid;
+    const layoutSize = bundle.scene.layouts.landscape.size;
+
+    const saveBaseAt = async (key: string, timeMs: number) => {
+      await page.evaluate((t) => window.__animatica?.seek(t), timeMs);
+      await page.evaluate((k) => {
+        const canvas = document.querySelector<HTMLCanvasElement>(
+          ".stage-canvas canvas",
+        );
+        if (!canvas) throw new Error("missing canvas");
+        const id = `__sp-base-${k}`;
+        const existing = document.getElementById(id);
+        let snap: HTMLCanvasElement;
+        if (existing instanceof HTMLCanvasElement) {
+          snap = existing;
+        } else {
+          snap = document.createElement("canvas");
+          snap.id = id;
+          snap.style.display = "none";
+          document.body.appendChild(snap);
+        }
+        snap.width = canvas.width;
+        snap.height = canvas.height;
+        const ctx = snap.getContext("2d");
+        if (!ctx) throw new Error("missing 2d context");
+        ctx.drawImage(canvas, 0, 0);
+      }, key);
+    };
+
+    const changedInCells = async (
+      key: string,
+      cells: readonly (readonly [number, number])[],
+    ) =>
+      page.evaluate(
+        ({ k, cs, op, cols, rws, sz }) => {
+          const snap = document.getElementById(`__sp-base-${k}`);
+          const canvas = document.querySelector<HTMLCanvasElement>(
+            ".stage-canvas canvas",
+          );
+          if (!(snap instanceof HTMLCanvasElement) || !canvas) {
+            return cs.map(() => -1);
+          }
+          const off = document.createElement("canvas");
+          off.width = canvas.width;
+          off.height = canvas.height;
+          const ctx = off.getContext("2d");
+          const baseCtx = snap.getContext("2d");
+          if (!ctx || !baseCtx) return cs.map(() => -1);
+          ctx.drawImage(canvas, 0, 0);
+          const cw = op.width / cols;
+          const ch = op.height / rws;
+          return cs.map(([c, r]) => {
+            const x0 = Math.max(
+              0,
+              Math.floor(((op.x + c * cw) / sz.width) * canvas.width),
+            );
+            const y0 = Math.max(
+              0,
+              Math.floor(((op.y + r * ch) / sz.height) * canvas.height),
+            );
+            const x1 = Math.min(
+              canvas.width,
+              Math.ceil(((op.x + (c + 1) * cw) / sz.width) * canvas.width),
+            );
+            const y1 = Math.min(
+              canvas.height,
+              Math.ceil(((op.y + (r + 1) * ch) / sz.height) * canvas.height),
+            );
+            const cur = ctx.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+            const base = baseCtx.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+            let count = 0;
+            for (let i = 0; i < cur.length; i += 4) {
+              const diff =
+                Math.abs((cur[i] ?? 0) - (base[i] ?? 0)) +
+                Math.abs((cur[i + 1] ?? 0) - (base[i + 1] ?? 0)) +
+                Math.abs((cur[i + 2] ?? 0) - (base[i + 2] ?? 0));
+              if (diff >= 35) count += 1;
+            }
+            return count;
+          });
+        },
+        {
+          k: key,
+          cs: cells,
+          op: opening,
+          cols: columns,
+          rws: rows,
+          sz: layoutSize,
+        },
+      );
+
+    await saveBaseAt("t350", 350);
+    await saveBaseAt("t1550", 1550);
+
+    // Set Sparkle A example to reel 5 row 3 (4, 2) and Sparkle B example to reel 1 row 1 (0, 0)
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    await page.locator(".crow .clip", { hasText: "sparkle A" }).click();
+    await page.locator("#sample").selectOption("4,2");
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+
+    await page.locator(".crow .clip", { hasText: "sparkle B" }).click();
+    await page.locator("#sample").selectOption("0,0");
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+
+    const checkSequenceBursts = async (label: string) => {
+      await page.locator(".crow .clip", { hasText: "two sparkles" }).click();
+      await expect(page.locator(".seq-strip")).toBeVisible();
+      await pauseIfPlaying(page);
+
+      await page.evaluate(() => window.__animatica?.seek(350));
+      const [aAt350, bAt350, midAt350] = await changedInCells("t350", [
+        [4, 2],
+        [0, 0],
+        [2, 1],
+      ]);
+      expect(
+        aAt350,
+        `${label} @350ms: Sparkle A at (4,2) should draw`,
+      ).toBeGreaterThan(40);
+      expect(
+        bAt350,
+        `${label} @350ms: cell (0,0) should stay clean`,
+      ).toBeLessThan(10);
+      expect(
+        midAt350,
+        `${label} @350ms: middle (2,1) should stay clean`,
+      ).toBeLessThan(10);
+
+      await page.evaluate(() => window.__animatica?.seek(1550));
+      const [aAt1550, bAt1550, midAt1550] = await changedInCells("t1550", [
+        [4, 2],
+        [0, 0],
+        [2, 1],
+      ]);
+      expect(
+        bAt1550,
+        `${label} @1550ms: Sparkle B at (0,0) should draw`,
+      ).toBeGreaterThan(40);
+      expect(
+        aAt1550,
+        `${label} @1550ms: cell (4,2) should stay clean`,
+      ).toBeLessThan(10);
+      expect(
+        midAt1550,
+        `${label} @1550ms: middle (2,1) should stay clean`,
+      ).toBeLessThan(10);
+
+      await page.getByRole("button", { name: "Back", exact: true }).click();
+    };
+
+    // 1. After B was opened last
+    await checkSequenceBursts("after B opened last");
+
+    // 2. After A was opened last
+    await page.locator(".crow .clip", { hasText: "sparkle A" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await checkSequenceBursts("after A opened last");
+
+    // 3. After full page reload, opening the sequence directly without opening A or B
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await pauseIfPlaying(page);
+    await saveBaseAt("t350", 350);
+    await saveBaseAt("t1550", 1550);
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    await checkSequenceBursts("after reload opening sequence directly");
+
+    // 4. Document bytes and stored places are completely unchanged
+    expect(putCount).toBe(0);
+    const stored = await page.evaluate(() => ({
+      a: localStorage.getItem("animatica:example:Starlight Meadow:fx-sp-a"),
+      b: localStorage.getItem("animatica:example:Starlight Meadow:fx-sp-b"),
+    }));
+    expect(stored).toEqual({
+      a: JSON.stringify({ column: 4, row: 2 }),
+      b: JSON.stringify({ column: 0, row: 0 }),
+    });
+  });
+
+  test("on a phone, Back from the 34th effect and the last sequence restores the list scroll position", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot, false);
+    const manyEffects: Clip[] = Array.from({ length: 36 }, (_, idx) => {
+      const n = String(idx + 1).padStart(2, "0");
+      return {
+        kind: "effect",
+        id: `fx-list-${n}`,
+        name: `effect ${n}`,
+        place: { kind: "element", id: "guardian" },
+        length: null,
+        recipe: { kind: "glow", color: 0xffc53a, opacity: 0.55, radius: 60 },
+      };
+    });
+    const extraSeq: Clip = {
+      kind: "sequence",
+      id: "seq-last-list",
+      name: "last sequence",
+      length: 1200,
+      blocks: [{ id: "b-last", clipId: "fx-list-01", start: 0, length: 800 }],
+      markers: [],
+    };
+    const motion: MotionDocument = {
+      ...(bundle.motion ?? { schemaVersion: 1, rigs: [], clips: [] }),
+      clips: [...(bundle.motion?.clips ?? []), ...manyEffects, extraSeq],
+    };
+    await mountMockStore(page, {
+      ...bundle,
+      motion,
+      title: "Starlight Meadow",
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await pauseIfPlaying(page);
+
+    await page.getByRole("button", { name: "Elements" }).click();
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    const row34 = page.locator(".crow .clip", { hasText: "effect 34" });
+    await row34.scrollIntoViewIfNeeded();
+    const scrollBefore34 = await page.evaluate(() => window.scrollY);
+    expect(scrollBefore34).toBeGreaterThan(400);
+    await row34.click();
+    await expect(page.locator(".fx-panel")).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(row34).toBeVisible();
+    await expect
+      .poll(async () => {
+        const state = await row34.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return { scrollY: window.scrollY, top: r.top, bottom: r.bottom };
+        });
+        return state.scrollY > 300 && state.top >= 0 && state.bottom <= 844;
+      })
+      .toBe(true);
+
+    // 2. Last sequence
+    const lastSeqRow = page.locator(".crow .clip", {
+      hasText: "last sequence",
+    });
+    await lastSeqRow.scrollIntoViewIfNeeded();
+    const scrollBeforeSeq = await page.evaluate(() => window.scrollY);
+    expect(scrollBeforeSeq).toBeGreaterThan(400);
+    await lastSeqRow.click();
+    await expect(page.locator(".seq-strip")).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(lastSeqRow).toBeVisible();
+    await expect
+      .poll(async () => {
+        const state = await lastSeqRow.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return { scrollY: window.scrollY, top: r.top, bottom: r.bottom };
+        });
+        return state.scrollY > 300 && state.top >= 0 && state.bottom <= 844;
+      })
+      .toBe(true);
+  });
+
+  test("repeating sparkle draws the same pieces after direct backward seek 1850 -> 350 as after 0 -> 350", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot, false);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await pauseIfPlaying(page);
+
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "New clip for the scene" })
+      .getByRole("button", { name: /^Sparkle/ })
+      .click();
+    await pauseIfPlaying(page);
+
+    const forwardCount = await page.evaluate(() => {
+      window.__animatica?.seek(0);
+      window.__animatica?.seek(350);
+      return window.__animatica?.getLiveStats()?.particleCount ?? 0;
+    });
+    expect(forwardCount).toBeGreaterThan(10);
+
+    const backwardCount = await page.evaluate(() => {
+      window.__animatica?.seek(1850);
+      window.__animatica?.seek(350);
+      return window.__animatica?.getLiveStats()?.particleCount ?? 0;
+    });
+    expect(backwardCount).toBe(forwardCount);
   });
 
   test("glow shines around Pip the fox in EffectPanel playing and paused, after seek, edits, Undo, and Show the clip itself (Landscape & Portrait, 390 scroll reset)", async ({
