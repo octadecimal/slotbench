@@ -42,6 +42,7 @@ function open({
     tick: { kind: "effect", loops: true, volume: 1 },
   });
   const model = createModel(engineFields);
+  model.write("settled.celebrates", true);
   if (session) {
     model.write("session.currency", "USD");
     model.write("session.language", "en");
@@ -304,6 +305,7 @@ describe("win sizes, easing, and scale", () => {
       bigTime: 1200,
     });
     model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    model.write("settled.celebrates", true);
     count("1000");
     // 3/4 of 1200 ms is 900 ms. Slows down: first half of 900ms (450ms) covers > half the amount.
     clock.advance(450);
@@ -326,6 +328,7 @@ describe("win sizes, easing, and scale", () => {
       bigTime: 1200,
     });
     model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    model.write("settled.celebrates", true);
     count("1000");
     clock.advance(300);
     const bigMid = scale();
@@ -363,6 +366,7 @@ describe("win sizes, easing, and scale", () => {
     // Portrait readout is only 80x30 (within 56x30), so "$1,250.00" cannot scale up past 1.
     turn(true);
     model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    model.write("settled.celebrates", true);
     count("125000");
     clock.advance(300);
     expect(scale()).toBe(1);
@@ -419,6 +423,7 @@ describe("win sizes, easing, and scale", () => {
     model.write("session.currency", "EUR");
     model.write("session.language", "en");
     model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    model.write("settled.celebrates", true);
     const systems = [clock, stage, audio];
     const running = counter.create({
       settings: {
@@ -453,6 +458,7 @@ describe("win sizes, easing, and scale", () => {
     stage.setReducedMotion(false);
     stage.holdReducedMotion(true);
     model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    model.write("settled.celebrates", true);
     // Toggle live reducedMotion mid-round, then jump via replay.apply + snap.
     stage.setReducedMotion(true);
     running.replay!.apply("countTo", { amount: "800" });
@@ -465,6 +471,7 @@ describe("win sizes, easing, and scale", () => {
   it("refits scaled amount on a turn after a skip", () => {
     const { model, running, scale, turn } = open();
     model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    model.write("settled.celebrates", true);
     // Skip in narrow portrait (80x30 -> scale 1), then turn to wide landscape (200x50 -> scale > 1.1).
     turn(true);
     running.replay!.apply("countTo", { amount: "800" });
@@ -567,6 +574,7 @@ describe("win sizes, easing, and scale", () => {
     model.write("session.currency", "USD");
     model.write("session.language", "en");
     model.write("settled.winMultiple", { numerator: "3", denominator: "1" });
+    model.write("settled.celebrates", true);
     const audio = createStandInAudio(clock.system, {
       tick: { kind: "effect", loops: true, volume: 1 },
     });
@@ -639,5 +647,27 @@ describe("win sizes, easing, and scale", () => {
         true,
       );
     }
+  });
+
+  it("shows the amount in one step at normal size without ticking when settled.celebrates is false", async () => {
+    const { model, running, clock, started, playing, text, scale } = open({
+      countUpTime: 700,
+      mediumTime: 1600,
+      bigTime: 2100,
+      mediumLimit: 3,
+      bigLimit: 8,
+    });
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    model.write("settled.celebrates", true);
+    model.write("settled.celebrates", false);
+    const result = await running.call("countTo", { amount: "500" });
+    expect(result).toEqual({ amount: "500" });
+    expect(text()).toBe("$5.00");
+    expect(scale()).toBe(1);
+    expect(started()).toEqual([]);
+    expect(playing()).toEqual([]);
+    clock.advance(16);
+    expect(text()).toBe("$5.00");
+    expect(scale()).toBe(1);
   });
 });

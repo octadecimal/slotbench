@@ -394,3 +394,76 @@ describe("settled.winMultiple", () => {
     expect(seen).toEqual([["600", { numerator: "3", denominator: "1" }]]);
   });
 });
+
+describe("settled.celebrates", () => {
+  it("starts false, is true only when win > bet, and updates with settled.win across skip, jump, resume, and giveUp", () => {
+    const stage = play(frontend, options);
+    expect(stage.read("settled.celebrates")).toBe(false);
+
+    const seen: unknown[] = [];
+    stage.graph.model.reader.subscribe(["settled.win"], () => {
+      seen.push([stage.read("settled.win"), stage.read("settled.celebrates")]);
+    });
+
+    // 600 / 200 -> true
+    stage.engine.present(answer(rounds.win));
+    expect(stage.read("settled.celebrates")).toBe(true);
+    stage.engine.jumpTo(5);
+    expect(stage.read("settled.celebrates")).toBe(true);
+    stage.engine.skip();
+    expect(stage.read("settled.celebrates")).toBe(true);
+
+    // Capped round pays 120 of bet 200 -> false
+    stage.engine.resumeAt(answer(rounds.capped), 5);
+    expect(stage.read("settled.celebrates")).toBe(false);
+
+    // Exact bet: 120 / 120 -> false (capped round with total = wager)
+    const singleAward = {
+      ...rounds.win,
+      total: rounds.win.wager,
+      events: rounds.win.events.flatMap((e) => {
+        if (e.payload.kind === "win-rules-evaluated") {
+          return [
+            {
+              ...e,
+              payload: {
+                ...e.payload,
+                candidates: e.payload.candidates.slice(0, 1).map((c) => ({
+                  ...c,
+                  amount: rounds.win.wager,
+                  base: rounds.win.wager,
+                })),
+              },
+            },
+          ];
+        }
+        if (e.payload.kind === "award-applied") {
+          if (e.payload.id !== "win-0") return [];
+          return [
+            {
+              ...e,
+              delta: rounds.win.wager,
+              runningTotal: rounds.win.wager,
+              payload: { ...e.payload, requested: rounds.win.wager },
+            },
+          ];
+        }
+        if (e.payload.kind === "round-completed") {
+          return [{ ...e, runningTotal: rounds.win.wager }];
+        }
+        return [e];
+      }),
+    };
+    stage.engine.present(answer(singleAward, { bet: "200" }));
+    expect(stage.read("settled.celebrates")).toBe(false);
+
+    stage.engine.present(answer(rounds.loss));
+    expect(stage.read("settled.celebrates")).toBe(false);
+    expect(seen).toEqual([
+      ["600", true],
+      ["120", false],
+      ["200", false],
+      ["0", false],
+    ]);
+  });
+});

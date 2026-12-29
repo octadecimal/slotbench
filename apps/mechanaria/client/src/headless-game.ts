@@ -1,0 +1,156 @@
+import { mustPass, type Library } from "mechanaria-engine-core/contract";
+import type { Game } from "mechanaria-engine-core/document";
+import { engineFields } from "mechanaria-engine-core/engine";
+import { buildGraph } from "mechanaria-engine-core/graph";
+import { createStandInClock } from "mechanaria-engine-core/systems/clock";
+import { createStandInAssets } from "mechanaria-engine-core/systems/frontend/assets";
+import { createStandInAudio } from "mechanaria-engine-core/systems/frontend/audio";
+import { createStandInInput } from "mechanaria-engine-core/systems/frontend/input";
+import { createStandInStage } from "mechanaria-engine-core/systems/frontend/stage";
+import { createEngine } from "mechanaria-engine-core/walk";
+import { restBoxes, type Scene } from "mechanaria-engine-frontend/scene";
+import {
+  createNetwork,
+  type Post,
+} from "mechanaria-engine-frontend/systems/network";
+import { registry } from "./registry.ts";
+
+/** Lets microtasks that wait for no clock settle. */
+export const settleMicrotasks = async (turns = 40) => {
+  for (let turn = 0; turn < turns; turn += 1) await Promise.resolve();
+};
+
+function elementVisibleAtRest(
+  elements: Scene["elements"],
+  id: string,
+): boolean | undefined {
+  for (const el of elements) {
+    if (el.id === id) return el.placement.visible;
+    if (el.children.length > 0) {
+      const nested = elementVisibleAtRest(el.children, id);
+      if (nested !== undefined) return nested;
+    }
+  }
+  return undefined;
+}
+
+export interface HeadlessGameOptions {
+  readonly game: Game;
+  readonly scenes: Readonly<Record<string, Scene>>;
+  readonly post: Post;
+  readonly libraries?: readonly Library[];
+  readonly reelsCellsByScene?: ReadonlyMap<string, string>;
+  readonly kept?: Map<string, string>;
+}
+
+/**
+ * Opens any Mechanaria game with its real modules and network on stand-in systems
+ * driven by a controllable clock.
+ */
+export function openHeadlessGame({
+  game,
+  scenes,
+  post,
+  libraries = registry,
+  reelsCellsByScene,
+  kept = new Map<string, string>(),
+}: HeadlessGameOptions) {
+  const clock = createStandInClock();
+  const failures: unknown[] = [];
+  const report = (failure: unknown) => failures.push(failure);
+  const stage = createStandInStage(
+    clock.system,
+    Object.fromEntries(
+      Object.entries(scenes).map(([id, scene]) => {
+        const boxes = [...restBoxes(scene)];
+        const { opening, columns, rows } = scene.grid;
+        const reelsEl =
+          reelsCellsByScene?.get(id) ??
+          (boxes.some(([name]) => name === "reel-cells")
+            ? "reel-cells"
+            : boxes[0]![0]);
+        return [
+          id,
+          {
+            elements: Object.fromEntries(
+              boxes.map(([name, { own }]) => [
+                name,
+                {
+                  ...own,
+                  visible: elementVisibleAtRest(scene.elements, name) ?? true,
+                },
+              ]),
+            ),
+            reels: {
+              element: reelsEl,
+              opening,
+              columns,
+              rows,
+              symbols: [...scene.symbols.keys()],
+            },
+            ...(scene.looks && { looks: [...scene.looks.keys()] }),
+            ...(scene.clips && { clips: scene.clips }),
+          },
+        ];
+      }),
+    ),
+    game.stage,
+  );
+  const input = createStandInInput();
+  const audio = createStandInAudio(clock.system, game.sounds, {
+    scenes: game.scenes,
+    stage,
+  });
+  const network = createNetwork({
+    clock: clock.system,
+    storage: () => ({
+      getItem: (key) => kept.get(key) ?? null,
+      setItem: (key, value) => void kept.set(key, value),
+    }),
+    report,
+    post,
+  });
+  const graph = mustPass(
+    "The graph",
+    buildGraph({
+      game,
+      side: "frontend",
+      libraries,
+      systems: [clock, stage, audio, input, network, createStandInAssets({})],
+      engineFields,
+      scenes,
+      report,
+    }),
+  );
+  const engine = createEngine({ graph, clock: clock.system, report });
+  input.running.listen((event) => {
+    if (event === "skipPressed") engine.skip();
+  });
+  const read = (field: string) => graph.model.reader.read(field);
+  return {
+    engine,
+    network,
+    input,
+    audio,
+    stage,
+    graph,
+    clock,
+    failures,
+    model: graph.model.reader,
+    read,
+    /** Every field of the model. */
+    all: () =>
+      Object.fromEntries(
+        Object.keys(graph.model.fields).map((name) => [name, read(name)]),
+      ),
+    /** Lets time pass until something is so. Fails when that takes a minute. */
+    until: async (isSo: () => boolean) => {
+      for (let passed = 0; passed < 60_000; passed += 16) {
+        await settleMicrotasks();
+        if (isSo()) return;
+        clock.advance(16);
+      }
+      throw new Error("This never comes.");
+    },
+  };
+}

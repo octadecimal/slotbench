@@ -9,6 +9,7 @@ import {
 } from "mechanaria-engine-core/wire";
 import { describe, expect, it } from "vitest";
 import { game, openHeadless, session, settle } from "./game.test-support.ts";
+import { scaleRound } from "./scale-round.ts";
 
 const verified = verifyArchive(
   readFileSync(
@@ -146,7 +147,7 @@ describe("a skip", () => {
   });
 
   it("tells no clipEnded or clipStopped on stage or reelSet on skip or jump at every step and mid-clip moment of a win and a loss", async () => {
-    const winRound = first(({ total }) => total !== "0");
+    const winRound = first(({ total, wager }) => BigInt(total) > BigInt(wager));
     const lossRound = first(({ total }) => total === "0");
 
     // 1. Skip mid-clip at landing and win moments (576, 864, 1120, 1856 ms) on a fresh win.
@@ -512,6 +513,285 @@ describe("one reducedMotion value per round across clips, boxes, and amount", ()
       } else {
         expect(relevant.every((c) => c.strength !== 0)).toBe(true);
       }
+      expect(failures).toEqual([]);
+    }
+  });
+});
+
+describe("celebrating only what is won", () => {
+  const lossRound = rounds.find((r) => r.total === "0")!;
+  const acceptedOf = (round: RecordedRound) => {
+    const ev = round.events.find(
+      (e) => e.payload.kind === "win-rules-evaluated",
+    );
+    return ev && ev.payload.kind === "win-rules-evaluated"
+      ? ev.payload.candidates.filter((c) => c.disposition === "accepted")
+      : [];
+  };
+  const singleLineWin = rounds.find(
+    (r) => r.total !== "0" && acceptedOf(r).length === 1,
+  )!;
+  const twoLineWin = rounds.find((r) => acceptedOf(r).length === 2)!;
+  const makeFiveLineWin = (base: RecordedRound): RecordedRound => {
+    const lines: readonly {
+      readonly lineId: string;
+      readonly positions: readonly [number, number][];
+    }[] = [
+      {
+        lineId: "top",
+        positions: [
+          [0, 0],
+          [1, 0],
+          [2, 0],
+        ],
+      },
+      {
+        lineId: "middle",
+        positions: [
+          [0, 1],
+          [1, 1],
+          [2, 1],
+        ],
+      },
+      {
+        lineId: "bottom",
+        positions: [
+          [0, 2],
+          [1, 2],
+          [2, 2],
+        ],
+      },
+      {
+        lineId: "v",
+        positions: [
+          [0, 0],
+          [1, 1],
+          [2, 2],
+        ],
+      },
+      {
+        lineId: "caret",
+        positions: [
+          [0, 2],
+          [1, 1],
+          [2, 0],
+        ],
+      },
+    ];
+    const each = BigInt(base.wager);
+    const total = String(each * BigInt(lines.length));
+    const events: RecordedRound["events"][number][] = [];
+    let sequence = 0;
+    let addedAwards = false;
+    for (const event of base.events) {
+      if (event.payload.kind === "win-rules-evaluated") {
+        const template = event.payload.candidates.find(
+          (c) => c.disposition === "accepted",
+        )!;
+        const candidates = lines.map((line, i) => ({
+          ...template,
+          id: `win-${i}`,
+          lineId: line.lineId,
+          positions: [...line.positions],
+          amount: String(each),
+          base: String(each),
+          disposition: "accepted" as const,
+        }));
+        events.push({
+          ...event,
+          sequence: sequence++,
+          payload: { ...event.payload, candidates },
+        });
+        continue;
+      }
+      if (event.payload.kind === "award-applied") {
+        if (!addedAwards) {
+          addedAwards = true;
+          for (let i = 0; i < lines.length; i++) {
+            const running = String(each * BigInt(i + 1));
+            events.push({
+              ...event,
+              sequence: sequence++,
+              delta: String(each),
+              runningTotal: running,
+              payload: {
+                ...event.payload,
+                id: `win-${i}`,
+                requested: String(each),
+              },
+            });
+          }
+        }
+        continue;
+      }
+      events.push({
+        ...event,
+        sequence: sequence++,
+        ...(addedAwards && { runningTotal: total }),
+      });
+    }
+    return mustPass(
+      "Five-line win",
+      checkRecordedRound({ ...base, total, events }),
+    );
+  };
+  const fiveLineWin = makeFiveLineWin(twoLineWin);
+
+  it("celebrates only when paid > bet across exact boundaries, including multiple lines", async () => {
+    expect(acceptedOf(singleLineWin)).toHaveLength(1);
+    expect(acceptedOf(twoLineWin)).toHaveLength(2);
+    expect(acceptedOf(fiveLineWin)).toHaveLength(5);
+
+    const bet = 100n;
+    const wager = BigInt(singleLineWin.wager);
+    const unit = wager / bet;
+    const cases = [
+      {
+        label: "half",
+        round: scaleRound(singleLineWin, wager / 2n, bet),
+        celebrates: false,
+      },
+      {
+        label: "below-by-1",
+        round: scaleRound(singleLineWin, wager - unit, bet),
+        celebrates: false,
+      },
+      {
+        label: "exact-bet",
+        round: scaleRound(singleLineWin, wager, bet),
+        celebrates: false,
+      },
+      {
+        label: "above-by-1",
+        round: scaleRound(singleLineWin, wager + unit, bet),
+        celebrates: true,
+      },
+      {
+        label: "two-lines-exact-bet",
+        round: scaleRound(twoLineWin, wager, bet),
+        celebrates: false,
+      },
+      {
+        label: "two-lines-above-bet",
+        round: scaleRound(twoLineWin, wager + unit, bet),
+        celebrates: true,
+      },
+      {
+        label: "five-lines-exact-bet",
+        round: scaleRound(fiveLineWin, wager, bet),
+        celebrates: false,
+      },
+      {
+        label: "five-lines-above-bet",
+        round: scaleRound(fiveLineWin, wager + unit, bet),
+        celebrates: true,
+      },
+    ];
+    for (const { label, round, celebrates } of cases) {
+      const { spin, untilIdle, read, stage, audio, failures } =
+        await open(round);
+      await spin();
+      const clipBefore = stage.playedClips.length;
+      const soundBefore = audio.started().length;
+      await untilIdle();
+      expect(read("settled.celebrates"), label).toBe(celebrates);
+      const clips = stage.playedClips
+        .slice(clipBefore)
+        .map((c) => c.clip)
+        .filter((c) => ["win", "win-sparkle", "win-flourish"].includes(c));
+      const sounds = audio
+        .started()
+        .slice(soundBefore)
+        .filter((s) => ["line-win", "count-up-tick"].includes(s));
+      if (celebrates) {
+        expect(clips.length, label).toBeGreaterThan(0);
+        expect(sounds.length, label).toBeGreaterThan(0);
+      } else {
+        expect(clips, label).toEqual([]);
+        expect(sounds, label).toEqual([]);
+      }
+      expect(failures).toEqual([]);
+    }
+  });
+
+  it("leaves nothing behind after skipping a celebrated win while symbols are lifted, followed by a quiet round and a loss", async () => {
+    const bet = 100n;
+    const wager = BigInt(twoLineWin.wager);
+    const bigWin = scaleRound(twoLineWin, wager * 8n, bet);
+    const quietRound = scaleRound(singleLineWin, wager, bet);
+
+    for (const extraAfterLiftMs of [0, 80, 200]) {
+      const { spin, untilIdle, read, stage, audio, clock, input, failures } =
+        await open(bigWin, quietRound, lossRound);
+
+      // 1. Celebrated win: wait until a symbol win clip has actually lifted symbols, then skip.
+      await spin();
+      for (let i = 0; i < 400 && read("lifecycle") === "presenting"; i++) {
+        await settle();
+        if (
+          stage.lifted("pocket-table").length > 0 &&
+          stage.playedClips.some((c) => c.clip === "win")
+        ) {
+          break;
+        }
+        clock.advance(16);
+      }
+      for (let t = 0; t < extraAfterLiftMs; t += 16) {
+        await settle();
+        clock.advance(16);
+      }
+      expect(read("lifecycle"), `offset ${extraAfterLiftMs}ms`).toBe(
+        "presenting",
+      );
+      expect(
+        stage.lifted("pocket-table").length,
+        `lifted before skip at +${extraAfterLiftMs}ms`,
+      ).toBeGreaterThan(0);
+      input.press(spinButton);
+      await untilIdle();
+
+      // 2. Next round at the bet: must be completely quiet with no lingering lifted symbols from the skipped big win
+      const clipsBeforeQuiet = stage.playedClips.length;
+      const soundsBeforeQuiet = audio.started().length;
+      await spin();
+      // Immediately as the new spin starts (inside #908's 120 ms ease window), nothing from the skipped big win stays lifted.
+      expect(stage.lifted("pocket-table")).toEqual([]);
+      await untilIdle();
+      expect(read("settled.celebrates")).toBe(false);
+      expect(stage.lifted("pocket-table")).toEqual([]);
+      expect(
+        stage.playedClips
+          .slice(clipsBeforeQuiet)
+          .filter((c) =>
+            ["win", "win-sparkle", "win-flourish"].includes(c.clip),
+          ),
+      ).toEqual([]);
+      expect(
+        audio
+          .started()
+          .slice(soundsBeforeQuiet)
+          .filter((s) => ["line-win", "count-up-tick"].includes(s)),
+      ).toEqual([]);
+
+      // 3. Next losing round: no leftover outlines, glow, lifted symbols, or win readout
+      await spin();
+      expect(stage.lifted("pocket-table")).toEqual([]);
+      await untilIdle();
+      expect(read("shown.win")).toBe("0");
+      for (let t = 0; t < 400; t += 16) {
+        await settle();
+        clock.advance(16);
+      }
+      expect(stage.lifted("pocket-table")).toEqual([]);
+      const outlines = stage.attached(
+        stage.system.element({
+          scene: "pocket-table",
+          element: "win-outlines",
+        }),
+      );
+      expect(outlines.flatMap((a) => ("shapes" in a ? a.shapes : []))).toEqual(
+        [],
+      );
       expect(failures).toEqual([]);
     }
   });
