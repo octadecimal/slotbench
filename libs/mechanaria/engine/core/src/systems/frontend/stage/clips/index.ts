@@ -33,6 +33,8 @@ export interface StageMotionHooks {
   stop(scene: string, play: number, time?: number): void;
   /** Releases tracking for a clip that ended naturally (keeping its blend-out in the player). */
   end?(scene: string, play: number): void;
+  /** Clears all playing clips and retained blend history for one scene or all scenes. */
+  clear?(scene?: string): void;
   /** Called after markers and ends up to `now` have been dispatched; schedules one draw. */
   step(now: number): void;
 }
@@ -431,6 +433,7 @@ export function createStageClips(
     for (const scene of [...idlesByScene.keys()]) {
       stopIdleForScene(scene);
     }
+    config.motion?.clear?.();
     if (restartIdles) {
       for (const scene of onStage()) startIdleForScene(scene);
     }
@@ -736,6 +739,7 @@ export function createStageClips(
       for (const active of onScene) {
         terminatePlay(active, { kind: "sceneOff" });
       }
+      config.motion?.clear?.(scene);
       config.motion?.step(clock.now());
       syncTicker();
     },

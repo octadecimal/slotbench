@@ -147,14 +147,16 @@ export async function loadSceneMotion(
   const file = filePath ?? motionFileName(animation.motion);
   const warnings: SceneWarning[] = [...(scene.warnings ?? [])];
 
-  if (readProblem !== undefined || rawMotion === undefined) {
-    if (readProblem !== undefined) {
-      warnings.push({
-        kind: "animation",
-        file,
-        message: `${file}: ${readProblem}`,
-      });
-    }
+  if (readProblem !== undefined) {
+    warnings.push({
+      kind: "animation",
+      file,
+      message: `${file}: ${readProblem}`,
+    });
+    return { ...scene, warnings };
+  }
+
+  if (rawMotion === undefined) {
     for (const issue of problems(scene.document, undefined)) {
       warnings.push(formatProblem(file, issue));
     }
@@ -170,9 +172,6 @@ export async function loadSceneMotion(
       file,
       message: `${file}: ${error instanceof Error ? error.message : String(error)}`,
     });
-    for (const issue of problems(scene.document, undefined)) {
-      warnings.push(formatProblem(file, issue));
-    }
     return { ...scene, warnings };
   }
 

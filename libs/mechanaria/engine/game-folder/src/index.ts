@@ -125,10 +125,13 @@ export async function readGameFolder(folder: string) {
         motionBytes = await readFile(path);
       }
     } catch (error) {
-      motionReadProblem =
-        error instanceof Error && "code" in error && error.code === "ENOENT"
-          ? "The scene's animation file is missing."
-          : reason(error);
+      if (!(
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "ENOENT"
+      )) {
+        motionReadProblem = reason(error);
+      }
     }
     if (motionBytes) {
       let parsedMotion: unknown;
@@ -271,7 +274,7 @@ export async function readGameFolder(folder: string) {
               throw new Error("This must be a file.");
             }
             const bytes = await readFile(path);
-            await sharp(bytes).metadata();
+            await sharp(bytes).raw().toBuffer();
             animFiles.set(name, bytes);
           } catch (error) {
             animWarnings.push({

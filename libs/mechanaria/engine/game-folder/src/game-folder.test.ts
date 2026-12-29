@@ -336,12 +336,11 @@ it("warns and plays nothing when the motion file is missing, damaged, or fails i
   });
   const broken = await readGameFolder(folder);
   expect(broken.scene.motion).toBeUndefined();
-  expect(broken.warnings).toContainEqual(
-    expect.objectContaining({
-      kind: "animation",
-      file: brokenFile,
-    }),
-  );
+  expect(broken.warnings).toHaveLength(1);
+  expect(broken.warnings[0]).toMatchObject({
+    kind: "animation",
+    file: brokenFile,
+  });
 });
 
 it("reports motion problems with file and path without stopping the game", async () => {
@@ -402,7 +401,7 @@ it("warns and opens cleanly when only the motion path is linked outside the game
   );
 });
 
-it("warns and skips reading a motion file larger than 2 MiB", async () => {
+it("warns once and skips reading a motion file larger than 2 MiB", async () => {
   const padded = `${" ".repeat(2 * 1024 * 1024 + 64)}${JSON.stringify(sampleMotion)}`;
   const motionFile = await addMotion(folder, sampleMotion, {
     fileContent: padded,
@@ -410,12 +409,36 @@ it("warns and skips reading a motion file larger than 2 MiB", async () => {
   const opened = await readGameFolder(folder);
   expect(opened.scene.motion).toBeUndefined();
   expect(opened.files.has(motionFile)).toBe(false);
-  expect(opened.warnings).toContainEqual(
-    expect.objectContaining({
-      kind: "animation",
-      file: motionFile,
-    }),
+  expect(opened.warnings).toHaveLength(1);
+  expect(opened.warnings[0]).toMatchObject({
+    kind: "animation",
+    file: motionFile,
+  });
+});
+
+it("warns and disables animation when an animation-only PNG is truncated (half a picture)", async () => {
+  const spinBytes = await readFile(join(folder, "assets/images/spin.png"));
+  const halfBytes = spinBytes.subarray(0, Math.floor(spinBytes.length / 2));
+  await writeFile(join(folder, "assets/images/orphan.png"), halfBytes);
+  const manifestPath = join(folder, "assets/manifest.json");
+  const manifest = assetManifestSchema.parse(
+    JSON.parse(await readFile(manifestPath, "utf8")),
   );
+  manifest.images["orphan"] = { levels: [{ file: "images/orphan.png" }] };
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  const motionFile = await addMotion(folder, sampleMotion, {
+    pictures: ["orphan"],
+  });
+
+  const opened = await readGameFolder(folder);
+  expect(opened.scene.motion).toBeUndefined();
+  expect(opened.files.has(motionFile)).toBe(false);
+  expect(opened.files.has("assets/images/orphan.png")).toBe(false);
+  expect(opened.warnings).toHaveLength(1);
+  expect(opened.warnings[0]).toMatchObject({
+    kind: "animation",
+    file: "assets/images/orphan.png",
+  });
 });
 
 it("warns and omits animation without failing when an animation-only picture is missing, broken, or linked", async () => {

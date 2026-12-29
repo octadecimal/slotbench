@@ -22,6 +22,10 @@ declare global {
         x: number,
         y: number,
       ) => readonly [number, number, number];
+      readonly pixelNow: (
+        x: number,
+        y: number,
+      ) => readonly [number, number, number];
     };
   }
 }
@@ -103,6 +107,9 @@ const heroOld = makeVariant("hero-old", 80, 80, { assetId: "hero" });
 const heroNew = makeVariant("hero-new", 80, 80, { assetId: "hero" });
 const heroPort = makeVariant("hero-port", 80, 80, { assetId: "hero" });
 const heroBonus = makeVariant("hero-bonus", 80, 80, { assetId: "hero" });
+const sidekickOld = makeVariant("sidekick-old", 80, 80, {
+  assetId: "sidekick",
+});
 const bgOld = makeVariant("bg-old", 640, 360, {
   assetId: "bg",
   pivot: { x: 0, y: 0 },
@@ -150,16 +157,23 @@ const shiftClip = (
 });
 
 const isPropLayers = mode === "prop-layers";
+const isRiggedLook = mode === "rigged-look";
 const motionDoc: MotionDocument = {
   schemaVersion: 1,
   rigs: [
     boxRig("hero", heroOld),
+    ...(isRiggedLook
+      ? [boxRig("hero", heroBonus), boxRig("sidekick", sidekickOld)]
+      : []),
     boxRig("bg", bgOld),
     boxRig("frame", frameOld),
     boxRig("fg", fgOld),
   ],
   clips: [
     shiftClip("hero-rise", "rise", "hero", 0, -160, 1200),
+    ...(isRiggedLook
+      ? [shiftClip("sidekick-rise", "rise", "sidekick", 0, -160, 1200)]
+      : []),
     shiftClip("bg-shift", "shift", "bg", 100, 0, 1200),
     shiftClip("frame-shift", "shift", "frame", 100, 0, 1200),
     shiftClip("fg-shift", "shift", "fg", 100, 0, 1200),
@@ -174,7 +188,14 @@ const rawScene = BuiltScene.parse({
   schemaVersion: 1,
   revisionId: "1",
   hierarchy: {
-    roots: ["fg", "frame", "hero", "reels", "bg"],
+    roots: [
+      "fg",
+      "frame",
+      ...(isRiggedLook ? ["sidekick"] : []),
+      "hero",
+      "reels",
+      "bg",
+    ],
     elements: [
       {
         id: "fg",
@@ -190,6 +211,23 @@ const rawScene = BuiltScene.parse({
         assetId: "frame",
         variantId: isPropLayers ? "frame-new" : "frame-old",
       },
+      ...(isRiggedLook
+        ? [
+            {
+              id: "sidekick",
+              name: "sidekick",
+              kind: "prop" as const,
+              assetId: "sidekick",
+              variantId: "sidekick-old",
+              children: ["sidekick-art"],
+            },
+            {
+              id: "sidekick-art",
+              name: "artwork",
+              kind: "artwork" as const,
+            },
+          ]
+        : []),
       {
         id: "hero",
         name: "hero",
@@ -216,6 +254,12 @@ const rawScene = BuiltScene.parse({
       placements: {
         fg: place(520, 180),
         frame: place(360, 180),
+        ...(isRiggedLook
+          ? {
+              sidekick: place(260, 260),
+              "sidekick-art": place(0, 0),
+            }
+          : {}),
         hero: place(160, 260),
         "hero-art": place(0, 0),
         reels: place(0, 0),
@@ -229,6 +273,12 @@ const rawScene = BuiltScene.parse({
       placements: {
         fg: place(280, 500),
         frame: place(180, 500),
+        ...(isRiggedLook
+          ? {
+              sidekick: place(260, 320),
+              "sidekick-art": place(0, 0),
+            }
+          : {}),
         hero: place(180, 320),
         "hero-art": place(0, 0),
         reels: place(0, 0),
@@ -253,6 +303,7 @@ const rawScene = BuiltScene.parse({
     ...(isPropLayers ? [heroNew] : [heroOld]),
     heroPort,
     heroBonus,
+    ...(isRiggedLook ? [sidekickOld] : []),
     ...(isPropLayers ? [bgNew, frameNew, fgNew] : [bgOld, frameOld, fgOld]),
     bgPort,
   ],
@@ -265,6 +316,18 @@ const rawScene = BuiltScene.parse({
         variant: "hero-old",
         ...(isPropLayers && { kept: "hero-new" }),
       },
+      ...(isRiggedLook
+        ? [
+            {
+              target: { kind: "element" as const, id: "hero" },
+              variant: "hero-bonus",
+            },
+            {
+              target: { kind: "element" as const, id: "sidekick" },
+              variant: "sidekick-old",
+            },
+          ]
+        : []),
       { target: { kind: "element", id: "bg" }, variant: "bg-old" },
       { target: { kind: "element", id: "frame" }, variant: "frame-old" },
       { target: { kind: "element", id: "fg" }, variant: "fg-old" },
@@ -278,6 +341,7 @@ const pngs = new Map<string, Uint8Array<ArrayBuffer>>([
   ["hero-new", await solidPng(80, 80, "#ffff00")],
   ["hero-port", await solidPng(80, 80, "#00ccff")],
   ["hero-bonus", await solidPng(80, 80, "#ff8800")],
+  ["sidekick-old", await solidPng(80, 80, "#00aa00")],
   ["bg-old", await solidPng(640, 360, "#101820")],
   ["bg-new", await solidPng(640, 360, "#0044ff")],
   ["bg-port", await solidPng(360, 640, "#101820")],
@@ -309,6 +373,25 @@ const stage = await createStage({
 });
 stage.draw();
 
+function readCanvasPixel(
+  canvas: HTMLCanvasElement,
+  x: number,
+  y: number,
+): readonly [number, number, number] {
+  const ctx = new OffscreenCanvas(canvas.width, canvas.height).getContext(
+    "2d",
+  )!;
+  ctx.drawImage(canvas, 0, 0);
+  const scale = canvas.width / canvas.clientWidth;
+  const [r, g, b] = ctx.getImageData(
+    Math.round(x * scale),
+    Math.round(y * scale),
+    1,
+    1,
+  ).data;
+  return [r!, g!, b!];
+}
+
 window.motionProof = {
   stage,
   advance(ms) {
@@ -319,18 +402,10 @@ window.motionProof = {
   },
   pixelAt(x, y) {
     stage.draw();
-    const ctx = new OffscreenCanvas(canvas.width, canvas.height).getContext(
-      "2d",
-    )!;
-    ctx.drawImage(canvas, 0, 0);
-    const scale = canvas.width / canvas.clientWidth;
-    const [r, g, b] = ctx.getImageData(
-      Math.round(x * scale),
-      Math.round(y * scale),
-      1,
-      1,
-    ).data;
-    return [r!, g!, b!];
+    return readCanvasPixel(canvas, x, y);
+  },
+  pixelNow(x, y) {
+    return readCanvasPixel(canvas, x, y);
   },
 };
 document.title = "Ready";

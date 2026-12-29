@@ -19,8 +19,10 @@ export interface StageOptions {
   /** The stage fills it, at the size that the page gives it. */
   readonly canvas: HTMLCanvasElement;
   readonly clock: Clock;
-  /** Must hold every image of the scenes. */
+  /** Must hold every required image of the scenes. */
   readonly assets: Assets;
+  /** Optional on-demand image loader for animation-only pictures. */
+  readonly loadImage?: (id: string) => Promise<Uint8Array<ArrayBuffer>>;
   /** Every scene that can be brought on, by the id that the game uses. */
   readonly scenes: Readonly<Record<string, Scene>>;
   /** The scenes that are on stage from the start, front first. */
@@ -88,6 +90,7 @@ async function openStage(
     canvas,
     clock,
     assets,
+    loadImage,
     scenes,
     onStage,
     initialLooks,
@@ -96,7 +99,7 @@ async function openStage(
   }: StageOptions,
   taken: (() => void)[],
 ): Promise<Omit<PageStage, "stop">> {
-  const { textures, reelMasks, close } = await loadTextures(
+  const { textures, reelMasks, close, decodeExtra } = await loadTextures(
     Object.values(scenes),
     assets,
   );
@@ -211,14 +214,47 @@ async function openStage(
     new Map([...built].map(([id, { built }]) => [id, built.elements])),
   );
 
-  // Only load the motion player when a scene actually carries validated animations, so a
-  // game without animations loads no part of `@slotbench/motion`.
-  if (Object.values(scenes).some((scene) => scene.motion !== undefined)) {
-    const { createStageMotion } = await import("./motion.ts");
-    stageMotion = createStageMotion(scenes, built, textures, changed, () =>
-      clock.now(),
-    );
-    taken.push(() => stageMotion?.destroy());
+  // Only load animation pictures and the motion player when a scene carries validated
+  // animations. Every animation-only resource and the player import sit in one `try`:
+  // any failure warns once naming what failed and leaves that scene resting.
+  const animatedEntries = Object.entries(scenes).filter(
+    ([, scene]) => scene.motion !== undefined,
+  );
+  if (animatedEntries.length > 0) {
+    const fetchOptional =
+      loadImage ?? ((id: string) => Promise.resolve(assets.image(id)));
+    const motionScenes: Record<string, Scene> = {};
+    for (const [id, scene] of animatedEntries) {
+      const extraIds = new Set<string>([
+        ...(scene.document.animation?.pictures ?? []),
+        ...(scene.motion?.pictures ?? []),
+      ]);
+      try {
+        await decodeExtra(extraIds, fetchOptional);
+        motionScenes[id] = scene;
+      } catch (error) {
+        console.warn(
+          `Animation disabled for scene "${id}": ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+    if (Object.keys(motionScenes).length > 0) {
+      try {
+        const { createStageMotion } = await import("./motion.ts");
+        stageMotion = createStageMotion(
+          motionScenes,
+          built,
+          textures,
+          changed,
+          () => clock.now(),
+        );
+        taken.push(() => stageMotion?.destroy());
+      } catch (error) {
+        console.warn(
+          `Animation disabled: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
   }
 
   applyFit = () => {

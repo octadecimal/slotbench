@@ -1505,4 +1505,82 @@ describe("real Pixi stage motion behavior", () => {
       stage2.dispose();
     }
   });
+
+  it("clears retained stopped poses on snap so the first drawing matches a clean snap", async () => {
+    const { scene, textures } = await buildJumpFixture();
+    const dirty = openRealStage(scene, textures);
+    const clean = openRealStage(scene, textures);
+    try {
+      void dirty.stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "jump",
+        blend: 0,
+      });
+      dirty.clock.advance(608);
+      clean.clock.advance(608);
+      dirty.draw();
+      await dirty.stage.running.call("stopClip", {
+        element: { scene: "arena", element: "hero-a" },
+      });
+
+      // Immediate snap on both stages; the first drawing and subsequent frames must match cleanly.
+      dirty.stage.running.snap();
+      clean.stage.running.snap();
+      for (let frame = 0; frame < 4; frame += 1) {
+        if (frame > 0) {
+          dirty.clock.advance(16);
+          clean.clock.advance(16);
+        }
+        dirty.draw();
+        clean.draw();
+        expect(firstVertexY(dirty.built, "hero-a")!).toBeCloseTo(
+          firstVertexY(clean.built, "hero-a")!,
+          4,
+        );
+      }
+    } finally {
+      dirty.dispose();
+      clean.dispose();
+    }
+  });
+
+  it("keeps unchanged hero-b mesh, play, and place when switching to a rigged bonus look for hero-a", async () => {
+    const { scene, textures } = await buildJumpFixture();
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      void stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "jump",
+        blend: 0,
+      });
+      clock.advance(608);
+      draw();
+      const heroBMeshBefore = meshOf(built, "hero-b")!;
+      const heroBYBefore = firstVertexY(built, "hero-b")!;
+      expect(heroBMeshBefore).toBeDefined();
+
+      // Switch to bonus look where hero-a has a different rigged picture and hero-b is unchanged.
+      await stage.running.call("setLook", { scene: "arena", look: "bonus" });
+      draw();
+      expect(meshOf(built, "hero-b")).toBe(heroBMeshBefore);
+      expect(heroBMeshBefore.destroyed).toBe(false);
+      expect(firstVertexY(built, "hero-b")!).toBeCloseTo(heroBYBefore, 4);
+      // Neither element shows its rest sprite while its rig is active.
+      expect(built.art.get("hero-a-art")?.renderable).toBe(false);
+      expect(built.art.get("hero-b-art")?.renderable).toBe(false);
+
+      // Return to normal look: hero-b still keeps the exact same mesh.
+      await stage.running.call("setLook", { scene: "arena" });
+      draw();
+      expect(meshOf(built, "hero-b")).toBe(heroBMeshBefore);
+      expect(heroBMeshBefore.destroyed).toBe(false);
+      expect(built.art.get("hero-a-art")?.renderable).toBe(false);
+      expect(built.art.get("hero-b-art")?.renderable).toBe(false);
+    } finally {
+      dispose();
+    }
+  });
 });

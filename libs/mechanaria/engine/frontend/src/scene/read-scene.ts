@@ -345,10 +345,39 @@ function readLayout(
   };
 }
 
+/** Image ids required by the resting scene itself (variants, masks, and grid mask). */
+export function requiredSceneImages(document: BuiltScene): Set<string> {
+  const ids = new Set<string>();
+  for (const { id, maskId, effects } of document.variants) {
+    ids.add(id);
+    if (maskId) ids.add(maskId);
+    if (effects) {
+      ids.add(effects.shadow);
+      ids.add(effects.glow);
+    }
+  }
+  if (document.grid.maskId) ids.add(document.grid.maskId);
+  return ids;
+}
+
+/** Image ids referenced only by a scene's animations and not by the resting scene. */
+export function animationOnlyImages(scene: Scene): Set<string> {
+  const required = requiredSceneImages(scene.document);
+  const ids = new Set<string>();
+  for (const id of scene.document.animation?.pictures ?? []) {
+    if (!required.has(id)) ids.add(id);
+  }
+  for (const id of scene.motion?.pictures ?? []) {
+    if (!required.has(id)) ids.add(id);
+  }
+  return ids;
+}
+
 /**
  * Lazily loads `@slotbench/motion` only when a scene declares `animation`, reads the
  * motion document returned by `fetchMotion`, validates it, and attaches it to `scene`.
  * A scene without `animation` returns immediately without loading any motion code.
+ * Any fetch, import, or validation failure leaves the scene resting with one warning.
  */
 export async function attachSceneMotion(
   scene: Scene,
@@ -360,7 +389,34 @@ export async function attachSceneMotion(
   const checksum = scene.document.animation?.motion;
   if (checksum === undefined) return scene;
   const motionFile = `scene/motion-${checksum.slice(0, 8)}.json`;
-  const { raw, readProblem } = await fetchMotion(motionFile);
-  const { loadSceneMotion } = await import("../motion/index.ts");
-  return loadSceneMotion(scene, raw, motionFile, readProblem);
+  try {
+    const { raw, readProblem } = await fetchMotion(motionFile);
+    if (readProblem !== undefined) {
+      return {
+        ...scene,
+        warnings: [
+          ...(scene.warnings ?? []),
+          {
+            kind: "animation",
+            file: motionFile,
+            message: `${motionFile}: ${readProblem}`,
+          },
+        ],
+      };
+    }
+    const { loadSceneMotion } = await import("../motion/index.ts");
+    return await loadSceneMotion(scene, raw, motionFile);
+  } catch (error) {
+    return {
+      ...scene,
+      warnings: [
+        ...(scene.warnings ?? []),
+        {
+          kind: "animation",
+          file: motionFile,
+          message: `${motionFile}: ${error instanceof Error ? error.message : String(error)}`,
+        },
+      ],
+    };
+  }
 }

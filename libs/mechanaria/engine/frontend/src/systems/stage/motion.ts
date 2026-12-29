@@ -501,6 +501,20 @@ export function createStageMotion(
     end(sceneId, playId) {
       players.get(sceneId)?.playIds.delete(playId);
     },
+    clear(sceneId) {
+      if (destroyed) return;
+      if (sceneId !== undefined) {
+        const entry = players.get(sceneId);
+        if (!entry) return;
+        entry.playIds.clear();
+        entry.player.clear();
+        return;
+      }
+      for (const entry of players.values()) {
+        entry.playIds.clear();
+        entry.player.clear();
+      }
+    },
     step(now) {
       if (destroyed) return;
       changed(now);
@@ -553,6 +567,7 @@ export function createStageMotion(
         nextLook,
         availableTextures,
       );
+      const replacing = new Set<string>();
       let needsRebind = false;
       for (const rig of entry.motion.rigs) {
         if (rig.target.kind !== "element") continue;
@@ -560,13 +575,45 @@ export function createStageMotion(
         if (wanted !== rig.variant.id) continue;
         if (entry.boundRigs.get(rig.target.id)?.variantId !== rig.variant.id) {
           needsRebind = true;
-          break;
+          replacing.add(rig.target.id);
         }
       }
       if (needsRebind) {
-        beforeViewChange(sceneId);
+        // Release only the rigs whose variant changes before applyLook updates rest
+        // transforms, keeping every unchanged element's mesh, play, and place.
+        const keptShown = new Map<string, string>();
+        for (const [elementId, binding] of entry.boundRigs) {
+          const wanted = nextShown.get(`element:${elementId}`);
+          if (wanted === binding.variantId) {
+            keptShown.set(`element:${elementId}`, binding.variantId);
+          } else {
+            replacing.add(elementId);
+          }
+        }
+        entry.motionScene.shownPictures = keptShown;
+        entry.player.update(entry.motion);
+        for (const elementId of replacing) {
+          const old = entry.boundRigs.get(elementId);
+          if (old) {
+            const idx = entry.restGroups.indexOf(old.rest);
+            if (idx >= 0) entry.restGroups.splice(idx, 1);
+            if (!old.rest.destroyed) old.rest.destroy();
+            entry.boundRigs.delete(elementId);
+          }
+          entry.suppressed.delete(elementId);
+        }
         applyLook();
-        afterViewChange(sceneId);
+        entry.motionScene.shownPictures = nextShown;
+        entry.motionScene.view = {
+          layout: entry.built.layoutName,
+          ...(entry.built.lookId !== undefined && { look: entry.built.lookId }),
+        };
+        entry.player.update(entry.motion);
+        for (const binding of entry.boundRigs.values()) {
+          updateArtworkTint(entry, binding);
+        }
+        syncBoundBands(entry);
+        changed();
         return;
       }
       // Reuse existing rig meshes without destroying or creating any Pixi nodes.

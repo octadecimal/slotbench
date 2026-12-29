@@ -53,30 +53,6 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
       }
       checkSize(id, texture, { width, height });
     }
-    // Decode animation pictures (rig parts, kept prop pictures, effect sheets) ahead of
-    // time too, reusing already-decoded bytes. Missing animation art warns elsewhere and
-    // never stops the game from opening.
-    const extraPictures = new Set<string>();
-    for (const scene of scenes) {
-      for (const id of scene.document.animation?.pictures ?? []) {
-        extraPictures.add(id);
-      }
-      for (const id of scene.motion?.pictures ?? []) {
-        extraPictures.add(id);
-      }
-    }
-    for (const id of extraPictures) {
-      if (textures.has(id)) continue;
-      let bytes: Uint8Array<ArrayBuffer>;
-      try {
-        bytes = assets.image(id);
-      } catch {
-        continue;
-      }
-      const texture = decoded.get(bytes) ?? (await decode(bytes));
-      decoded.set(bytes, texture);
-      textures.set(id, texture);
-    }
     for (const { reelClip } of layouts) {
       const id = reelClip?.imageId;
       if (!reelClip || id === undefined) continue;
@@ -89,7 +65,48 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
     close();
     throw error;
   }
-  return { textures, reelMasks, close };
+
+  /**
+   * Loads and decodes optional animation-only pictures for one scene. If any fails to
+   * fetch or decode, newly created bitmaps are closed before rethrowing.
+   */
+  const decodeExtra = async (
+    ids: Iterable<string>,
+    fetchImage: (id: string) => Promise<Uint8Array<ArrayBuffer>>,
+  ) => {
+    const addedDecoded = new Map<Uint8Array, Texture>();
+    const addedTextures = new Map<string, Texture>();
+    try {
+      for (const id of ids) {
+        if (textures.has(id) || addedTextures.has(id)) continue;
+        const bytes = await fetchImage(id);
+        let texture = decoded.get(bytes) ?? addedDecoded.get(bytes);
+        if (!texture) {
+          try {
+            texture = await decode(bytes);
+          } catch (cause) {
+            throw new Error(
+              `Could not decode animation picture "${id}": ${cause instanceof Error ? cause.message : String(cause)}`,
+              { cause },
+            );
+          }
+          addedDecoded.set(bytes, texture);
+        }
+        addedTextures.set(id, texture);
+      }
+      for (const [bytes, texture] of addedDecoded) decoded.set(bytes, texture);
+      for (const [id, texture] of addedTextures) textures.set(id, texture);
+    } catch (error) {
+      for (const texture of addedDecoded.values()) {
+        const image = texture.source.resource as ImageBitmap;
+        texture.destroy(true);
+        image.close();
+      }
+      throw error;
+    }
+  };
+
+  return { textures, reelMasks, close, decodeExtra };
 }
 
 function checkSize(

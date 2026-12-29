@@ -162,14 +162,25 @@ describe("loadSceneMotion", () => {
     ).toBe(true);
   });
 
-  it("warns on invalid motion JSON without throwing", async () => {
+  it("warns on invalid motion JSON or read problems with a single warning (no duplicate missing-document)", async () => {
     const checksum = await motionChecksum(sampleMotion);
+    const file = motionFileName(checksum);
     const scene = readScene(makeDoc(checksum));
-    const invalid = await loadSceneMotion(scene, { schemaVersion: 99 });
+
+    const invalid = await loadSceneMotion(scene, { schemaVersion: 99 }, file);
     expect(invalid.motion).toBeUndefined();
-    expect(
-      invalid.warnings?.some((w) => w.message.includes("Unsupported")),
-    ).toBe(true);
+    expect(invalid.warnings).toHaveLength(1);
+    expect(invalid.warnings?.[0]?.message).toContain("Unsupported");
+
+    const oversize = await loadSceneMotion(
+      scene,
+      undefined,
+      file,
+      "The scene's animation file is too large.",
+    );
+    expect(oversize.motion).toBeUndefined();
+    expect(oversize.warnings).toHaveLength(1);
+    expect(oversize.warnings?.[0]?.message).toContain("too large");
   });
 
   it("keeps a prop's fitted picture in shownPicturesFor even before kept is recorded", async () => {

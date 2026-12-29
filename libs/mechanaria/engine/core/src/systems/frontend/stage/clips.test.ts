@@ -1021,4 +1021,241 @@ describe("stage clip contract on stand-in", () => {
     expect(clock.waiting()).toBe(0);
     stage.dispose?.();
   });
+
+  it("proves an orchestration calling input.skip on clipMarker ends the round and starts nothing after skip (peer before and after)", async () => {
+    for (const order of ["peer-before", "peer-after"] as const) {
+      const clock = createStandInClock();
+      const stage = createStandInStage(
+        clock.system,
+        {
+          "pocket-table": {
+            elements: Object.fromEntries(
+              scenes["pocket-table"]!.elements.map((e) => [
+                e.id,
+                { x: 0, y: 0, width: 80, height: 80 },
+              ]),
+            ),
+            clips: [
+              {
+                name: "part-one",
+                subject: { kind: "scene" },
+                length: 200,
+                repeating: false,
+                markers: [{ name: "mid", at: 80 }],
+              },
+              {
+                name: "part-two",
+                subject: { kind: "scene" },
+                length: 200,
+                repeating: false,
+              },
+            ],
+          },
+        },
+        ["pocket-table"],
+      );
+      let skipped = false;
+      const startedAfterSkip: string[] = [];
+      const makeInstant = (offer: Offer, trackAudio = false) =>
+        createRunning(offer, () => ({
+          triggers: Object.fromEntries(
+            Object.keys(offer.triggers).map((name) => [
+              name,
+              (data: Data) => {
+                if (trackAudio && name === "play" && skipped) {
+                  startedAfterSkip.push(`audio:${data["sound"] as string}`);
+                }
+                return {};
+              },
+            ]),
+          ),
+        }));
+
+      const skipOrchestration = {
+        title: "Skip on marker then try to start a sound and clip",
+        on: { target: "stage", event: "clipMarker" },
+        phase: "main" as const,
+        do: [
+          {
+            block: "if" as const,
+            condition: {
+              left: { from: "event.marker" },
+              is: "equal" as const,
+              right: { value: "mid" },
+            },
+            then: [
+              {
+                block: "call" as const,
+                target: "input",
+                trigger: "skip",
+                wait: false,
+                with: {},
+              },
+              {
+                block: "call" as const,
+                target: "audio",
+                trigger: "play",
+                wait: false,
+                with: { sound: { value: "button-click" } },
+              },
+              {
+                block: "call" as const,
+                target: "stage",
+                trigger: "playSceneClip",
+                wait: false,
+                with: {
+                  scene: { value: "pocket-table" },
+                  clip: { value: "part-two" },
+                },
+              },
+            ],
+          },
+        ],
+      };
+
+      const peerOrchestration = {
+        title: "Peer listener on the same clipMarker",
+        on: { target: "stage", event: "clipMarker" },
+        phase: "main" as const,
+        do: [
+          {
+            block: "if" as const,
+            condition: {
+              left: { from: "event.marker" },
+              is: "equal" as const,
+              right: { value: "mid" },
+            },
+            then: [
+              {
+                block: "call" as const,
+                target: "audio",
+                trigger: "play",
+                wait: false,
+                with: { sound: { value: "button-click" } },
+              },
+              {
+                block: "call" as const,
+                target: "stage",
+                trigger: "playSceneClip",
+                wait: false,
+                with: {
+                  scene: { value: "pocket-table" },
+                  clip: { value: "part-two" },
+                },
+              },
+            ],
+          },
+        ],
+      };
+
+      const markerOrchestrations =
+        order === "peer-before"
+          ? { peerOnMid: peerOrchestration, skipOnMid: skipOrchestration }
+          : { skipOnMid: skipOrchestration, peerOnMid: peerOrchestration };
+
+      const game = {
+        ...demo,
+        frontend: {
+          ...demo.frontend,
+          orchestrations: {
+            ...demo.frontend.orchestrations,
+            playOnWin: {
+              title: "Play part-one on win",
+              on: { round: "win-rules-evaluated" as const },
+              phase: "after" as const,
+              do: [
+                {
+                  block: "call" as const,
+                  target: "stage",
+                  trigger: "playSceneClip",
+                  wait: true,
+                  with: {
+                    scene: { value: "pocket-table" },
+                    clip: { value: "part-one" },
+                  },
+                },
+              ],
+            },
+            ...markerOrchestrations,
+          },
+        },
+      };
+
+      const systems: RunningSystem<unknown>[] = world.systems.map(
+        (descriptor) =>
+          descriptor.name === "clock"
+            ? clock
+            : descriptor.name === "stage"
+              ? stage
+              : {
+                  contract: { descriptor },
+                  system: {},
+                  running: makeInstant(descriptor, descriptor.name === "audio"),
+                },
+      );
+      const inputSystem = systems.find(
+        (entry) => entry.contract.descriptor.name === "input",
+      )!;
+      const graph = mustPass(
+        "graph",
+        buildGraph({
+          game,
+          side: "frontend",
+          libraries: world.libraries.map((library) =>
+            "descriptor" in library
+              ? defineModule(library.descriptor, (_, descriptor) =>
+                  makeInstant(descriptor),
+                )
+              : library,
+          ),
+          systems,
+          engineFields,
+          scenes,
+          report(failure) {
+            throw failure;
+          },
+        }),
+      );
+      const engine = createEngine({
+        graph,
+        clock: clock.system,
+        report: () => {},
+      });
+
+      // Mirror the client's wiring: input's skipPressed calls engine.skip().
+      inputSystem.running.listen((event) => {
+        if (event === "skipPressed") {
+          skipped = true;
+          engine.skip();
+        }
+      });
+      stage.running.listen((event, data) => {
+        if (event === "clipStarted" && skipped) {
+          startedAfterSkip.push(`clip:${data["clip"] as string}`);
+        }
+      });
+
+      engine.start(session);
+      engine.present(answer(rounds.win));
+      for (let tick = 0; tick < 10 && !skipped; tick += 1) {
+        await settle();
+        clock.advance(20);
+      }
+      await settle();
+      expect(skipped).toBe(true);
+      expect(graph.model.reader.read("lifecycle")).toBe("idle");
+      expect(stage.running.read("playing")).toEqual([]);
+      expect(startedAfterSkip).toEqual([]);
+
+      // Advancing further after skip must also start nothing.
+      clock.advance(1000);
+      await settle();
+      expect(graph.model.reader.read("lifecycle")).toBe("idle");
+      expect(stage.running.read("playing")).toEqual([]);
+      expect(startedAfterSkip).toEqual([]);
+
+      engine.stop();
+      stage.dispose?.();
+    }
+  });
 });

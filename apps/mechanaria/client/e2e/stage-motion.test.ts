@@ -191,3 +191,89 @@ test("hiding, fading, and moving a child artwork updates the live rig mesh in th
   expect(result.movedOrigin).toEqual([0, 68, 255]);
   expect(result.movedDest).toEqual([255, 0, 0]);
 });
+
+test("switching between rigged looks never shows an element twice or not at all on any frame", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.setViewportSize({ width: 640, height: 360 });
+  await page.goto("/e2e/pages/stage-motion.html?mode=rigged-look");
+  await expect
+    .poll(async () => {
+      if (errors.length) throw new Error(errors.join("\n"));
+      return page.title();
+    })
+    .toBe("Ready");
+
+  const result = await page.evaluate(async () => {
+    const { stage, advance, pixelNow } = window.motionProof;
+    void stage.running.call("playClip", {
+      element: { scene: "proof", element: "hero" },
+      clip: "rise",
+      blend: 0,
+    });
+    void stage.running.call("playClip", {
+      element: { scene: "proof", element: "sidekick" },
+      clip: "rise",
+      blend: 0,
+    });
+    // Start at t = 600 ms (both boxes are centered at y = 180, well clear of rest bottom y = 290).
+    let elapsed = 600;
+    advance(elapsed);
+
+    const sameColor = (
+      a: readonly [number, number, number],
+      b: readonly [number, number, number],
+    ) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+    const bg: readonly [number, number, number] = [16, 24, 32];
+    const heroRed: readonly [number, number, number] = [255, 0, 0];
+    const heroOrange: readonly [number, number, number] = [255, 136, 0];
+    const sidekickGreen: readonly [number, number, number] = [0, 170, 0];
+
+    let framesChecked = 0;
+    let doubleFrames = 0;
+    let missingFrames = 0;
+    const afterMicrotaskDraw = async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+
+    for (let step = 0; step < 20; step += 1) {
+      if (step === 6) {
+        await stage.running.call("setLook", { scene: "proof", look: "bonus" });
+      } else if (step === 13) {
+        await stage.running.call("setLook", { scene: "proof" });
+      } else if (step > 0) {
+        elapsed += 20;
+        advance(20);
+      }
+      // Sample the live canvas directly after the stage's own draw, without forcing an extra draw.
+      await afterMicrotaskDraw();
+      const expectedHero = step >= 6 && step < 13 ? heroOrange : heroRed;
+      const movedY = Math.round(260 - (160 * elapsed) / 1200);
+      const heroMoved = pixelNow(160, movedY);
+      const heroRest = pixelNow(160, 290);
+      const sidekickMoved = pixelNow(260, movedY);
+      const sidekickRest = pixelNow(260, 290);
+
+      if (
+        !sameColor(heroMoved, expectedHero) ||
+        !sameColor(sidekickMoved, sidekickGreen)
+      ) {
+        missingFrames += 1;
+      }
+      if (!sameColor(heroRest, bg) || !sameColor(sidekickRest, bg)) {
+        doubleFrames += 1;
+      }
+      framesChecked += 1;
+    }
+    return { framesChecked, doubleFrames, missingFrames };
+  });
+
+  expect(result).toEqual({
+    framesChecked: 20,
+    doubleFrames: 0,
+    missingFrames: 0,
+  });
+});

@@ -2,6 +2,7 @@ import type {
   SceneSounds,
   SoundBank,
 } from "mechanaria-engine-core/systems/frontend/audio";
+import { animationOnlyImages } from "mechanaria-engine-frontend/scene";
 import { createAssets } from "mechanaria-engine-frontend/systems/assets";
 import { createAudio } from "mechanaria-engine-frontend/systems/audio";
 import { createClock } from "mechanaria-engine-frontend/systems/clock";
@@ -49,8 +50,11 @@ export async function startSystems(
   const canvas = page.querySelector("canvas");
   const progress = page.querySelector("progress");
   if (!canvas || !progress) throw new Error("The page has no canvas.");
+  for (const warning of scene.warnings ?? []) console.warn(warning.message);
   const clock = createClock();
-  const assets = createAssets(manifest, assetsAt);
+  const assets = createAssets(manifest, assetsAt, {
+    optionalImages: animationOnlyImages(scene),
+  });
   const stopShowing = clock.system.eachFrame(() => {
     progress.value = assets.running.read("progress") as number;
   });
@@ -64,6 +68,7 @@ export async function startSystems(
       canvas,
       clock: clock.system,
       assets: assets.system,
+      loadImage: assets.loadImage,
       scenes: scenesOf({ scene }),
       onStage,
       ...(idle.size > 0 && { idle }),
