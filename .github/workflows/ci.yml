@@ -302,7 +302,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [checks, client pages, client server, client folder]
+        part: [checks, client pages, client server, client folder, client wins]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -338,7 +338,7 @@ jobs:
         env:
           PART: ${{ matrix.part }}
           PROJECTS: ${{ fromJSON(needs.hygiene.outputs.route).projects.mechanaria }}
-        run: corepack pnpm exec nx run-many --projects="$PROJECTS" --exclude='*,!mechanaria-client' --targets=e2e --parallel=1 -- --project="${PART#client }"
+        run: corepack pnpm exec nx run-many --projects="$PROJECTS" --exclude='*,!mechanaria-client' --targets=e2e --parallel=1 --outputStyle=stream -- --project="${PART#client }"
 
   # Scenaria: its checks, its browser tests, and the release of the build that they tested.
   scenaria:
