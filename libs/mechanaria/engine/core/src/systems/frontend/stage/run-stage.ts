@@ -471,6 +471,7 @@ export function runStage(parts: StageParts): StageRun {
       }
     }
     if (!clip.repeating && clip.length <= 0) {
+      parts.motion?.end?.(scene, play);
       parts.motion?.step(start);
       return { ...payload, reason: "finished" };
     }

@@ -282,7 +282,7 @@ describe("Pocket Lines animations", () => {
         .filter(([event]) => event === "clipMarker")
         .map(([, data]) => data["marker"]),
     ).toEqual(["chime", "chime"]);
-    expect(soundsPlayed).toEqual(["line-win", "line-win"]);
+    expect(soundsPlayed).toEqual(["button-click", "button-click"]);
     expect(reported).toEqual([]);
   });
 

@@ -27,6 +27,15 @@ export function motionFileName(checksum: string): string {
   return `scene/motion-${checksum.slice(0, 8)}.json`;
 }
 
+/** Synchronously parses a raw motion document and extracts its plain clip facts. */
+export function readMotionClips(raw: unknown): readonly ClipFact[] | undefined {
+  try {
+    return extractClipFacts(readMotion(raw));
+  } catch {
+    return undefined;
+  }
+}
+
 /** Collects every picture id referenced by a scene's animations and motion document. */
 export function collectMotionPictures(
   scene: BuiltScene,

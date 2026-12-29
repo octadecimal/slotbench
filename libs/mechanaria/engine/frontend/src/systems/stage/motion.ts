@@ -351,6 +351,9 @@ export function createStageMotion(
         rigs: [],
         clips: entry.motion.clips,
       });
+      for (const rest of entry.restGroups.splice(0)) {
+        if (!rest.destroyed) rest.destroy();
+      }
     },
     afterViewChange(sceneId) {
       if (destroyed) return;

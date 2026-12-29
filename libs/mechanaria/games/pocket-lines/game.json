@@ -225,7 +225,7 @@
                 "trigger": "play",
                 "with": {
                   "sound": {
-                    "value": "line-win"
+                    "value": "button-click"
                   }
                 }
               }
