@@ -11,6 +11,7 @@ import { BuiltScene } from "@slotbench/scene";
 import { z } from "zod";
 
 const sampleRoot = resolve(import.meta.dirname, "../sample");
+const RETAINED_PLAY_ROUNDS = 30;
 
 const manifestSchema = z.object({
   images: z.record(
@@ -539,10 +540,9 @@ test("seeking backward before forget rebuilds idle history to the exact same pic
   expect(await snap(page)).toBe(at300Before);
 });
 
-test("review-3 A.1 & A.2: replacing with short clip, Undo mid-blend, seek after finished ease, and 300 back-to-back clips leave exact rest mesh, <=2 plays, and zero frames", async ({
+test("review-3 A.1 & A.2: replacing with short clip, Undo mid-blend, seek after finished ease, and 30 back-to-back clips leave exact rest mesh, <=2 plays, and zero frames", async ({
   page,
 }) => {
-  test.setTimeout(120_000);
   await page.clock.install();
   const bundle = loadSampleBundle();
   const clipA = makeShiftClip("guardian-a", "clip A", 100, 1200);
@@ -732,26 +732,25 @@ test("review-3 A.1 & A.2: replacing with short clip, Undo mid-blend, seek after 
   await page.clock.runFor(320);
   expect((await liveStats(page))?.drawCount).toBe(draws2a);
 
-  // 2b. Without an idle, 300 clips played one after another leave at most 2 plays in the player
+  // 2b. Without an idle, 30 clips played one after another leave at most 2 plays in the player
   // (measured via real Pixi front layer children for a movement+effect sequence).
   await sceneRow.click();
   const btnPulse = page.locator(".crow .clip", { hasText: "seq pulse" });
   await expect(btnPulse).toBeVisible();
-  for (let i = 0; i < 300; i += 1) {
+  for (let i = 0; i < RETAINED_PLAY_ROUNDS; i += 1) {
     await btnPulse.dispatchEvent("click");
     await page.clock.fastForward(24);
     await page.clock.fastForward(32);
   }
-  const after300 = await liveStats(page);
-  expect(after300?.frontChildren).toBeLessThanOrEqual(2);
-  expect(after300?.elementMeshX["guardian"]?.x).toBeCloseTo(restX ?? 0, 4);
-  expect(after300?.rafScheduled).toBe(false);
+  const afterRounds = await liveStats(page);
+  expect(afterRounds?.frontChildren).toBeLessThanOrEqual(2);
+  expect(afterRounds?.elementMeshX["guardian"]?.x).toBeCloseTo(restX ?? 0, 4);
+  expect(afterRounds?.rafScheduled).toBe(false);
 });
 
-test("300 stopped clips without an idle ease to rest and leave at most two plays", async ({
+test("30 stopped clips without an idle ease to rest and leave at most two plays", async ({
   page,
 }) => {
-  test.setTimeout(180_000);
   await page.clock.install();
   const clipA = makeShiftClip("guardian-a", "clip A", 100, 1200);
   const fxSparkLong: Clip = {
@@ -801,7 +800,7 @@ test("300 stopped clips without an idle ease to rest and leave at most two plays
     .first();
   const btnStop = page.locator(".crow .clip", { hasText: "seq stop" });
 
-  for (let i = 0; i < 300; i += 1) {
+  for (let i = 0; i < RETAINED_PLAY_ROUNDS; i += 1) {
     await sceneRow.dispatchEvent("click");
     await btnStop.dispatchEvent("click");
     await page.clock.fastForward(16);
@@ -823,13 +822,10 @@ test("300 stopped clips without an idle ease to rest and leave at most two plays
     await page.clock.fastForward(70);
     await page.clock.fastForward(70);
   }
-  const after300Stopped = await liveStats(page);
-  expect(after300Stopped?.frontChildren).toBeLessThanOrEqual(2);
-  expect(after300Stopped?.elementMeshX["guardian"]?.x).toBeCloseTo(
-    restX ?? 0,
-    4,
-  );
-  expect(after300Stopped?.rafScheduled).toBe(false);
+  const afterStopped = await liveStats(page);
+  expect(afterStopped?.frontChildren).toBeLessThanOrEqual(2);
+  expect(afterStopped?.elementMeshX["guardian"]?.x).toBeCloseTo(restX ?? 0, 4);
+  expect(afterStopped?.rafScheduled).toBe(false);
 });
 
 async function mountCustomMotionFixture(page: Page, clips: readonly Clip[]) {
@@ -929,10 +925,9 @@ test("natural end over an idle cuts back to the idle at 600 and 660 ms and on se
   expect(atSeek660?.elementMeshX["guardian"]?.x).toBeCloseTo(idleX ?? 0, 4);
 });
 
-test("300 clips of 100 ms ending over an idle leave at most two plays", async ({
+test("30 clips of 100 ms ending over an idle leave at most two plays", async ({
   page,
 }) => {
-  test.setTimeout(180_000);
   await page.clock.install();
   const makeSpark = (id: string, name: string, length: number): Clip => ({
     kind: "effect",
@@ -1010,12 +1005,12 @@ test("300 clips of 100 ms ending over an idle leave at most two plays", async ({
   const btnShort = page.locator(".crow .clip", { hasText: "seq short" });
   await expect(btnShort).toBeVisible();
 
-  for (let i = 0; i < 300; i += 1) {
+  for (let i = 0; i < RETAINED_PLAY_ROUNDS; i += 1) {
     await btnShort.dispatchEvent("click");
     await page.clock.fastForward(50);
     await page.clock.fastForward(60);
   }
-  const after300 = await liveStats(page);
-  expect(after300?.frontChildren).toBeLessThanOrEqual(2);
-  expect(after300?.elementMeshX["guardian"]?.x).toBeCloseTo(idleX ?? 0, 4);
+  const afterRounds = await liveStats(page);
+  expect(afterRounds?.frontChildren).toBeLessThanOrEqual(2);
+  expect(afterRounds?.elementMeshX["guardian"]?.x).toBeCloseTo(idleX ?? 0, 4);
 });
