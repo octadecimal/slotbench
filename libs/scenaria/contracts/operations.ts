@@ -166,7 +166,11 @@ const Operation = z.discriminatedUnion('kind', [
       ctx.addIssue({ code: 'custom', path: ['symbolShapes', i], message: checked.message });
     }
   }
-});
+}).transform((op): typeof op => (
+  op.kind === 'symbolSheet' && op.symbolShapes
+    ? { ...op, symbolShapes: op.symbolShapes.map(s => (typeof s === 'string' ? s.trim() : s)) }
+    : op
+));
 
 export function isSymbolStageOperation<T extends { kind: string }>(
   operation: T,

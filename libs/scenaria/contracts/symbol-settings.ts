@@ -8,7 +8,7 @@ export function validateSymbolShape(
   raw: string,
   symbolLabel: string,
 ): { ok: true; value: string } | { ok: false; message: string } {
-  if (/[\r\n\u2028\u2029]/.test(raw)) {
+  if (/[\r\n\v\f\u0085\u2028\u2029]/.test(raw)) {
     return { ok: false, message: `Shape for "${symbolLabel}" must be one line without line breaks` };
   }
   const trimmed = raw.trim();

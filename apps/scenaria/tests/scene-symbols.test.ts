@@ -2215,7 +2215,11 @@ void test('Slice 13b: optional symbol shape, prompt parity, v2 version, blocking
     GamePlanSymbol.parse({ id: 'sym-1', name: 'gold ingot', shape: '  a long block with sloping sides  ' }),
     { id: 'sym-1', name: 'gold ingot', shape: 'a long block with sloping sides' },
   );
-  for (const badShape of ['', '   ', 'a'.repeat(121), 'a, b', 'a; b', 'a: b', 'a. b', 'line1\nline2', 'line1\rline2', 'line1\u2028line2', 'line1\u2029line2']) {
+  for (const badShape of [
+    '', '   ', 'a'.repeat(121), 'a, b', 'a; b', 'a: b', 'a. b',
+    'line1\nline2', 'line1\rline2', 'line1\u2028line2', 'line1\u2029line2',
+    'line1\u0085line2', 'line1\vline2', 'line1\fline2', 'trailing\u0085', 'trailing\v', 'trailing\f',
+  ]) {
     const parsed = GamePlanSymbol.safeParse({ id: 'sym-1', name: 'gold ingot', shape: badShape });
     assert.equal(parsed.success, false, `Expected shape ${JSON.stringify(badShape)} to be refused`);
     if (!parsed.success) {
@@ -2223,8 +2227,11 @@ void test('Slice 13b: optional symbol shape, prompt parity, v2 version, blocking
     }
   }
 
-  // 1b. OperationInput & StepJob refuse U+2028/U+2029 and commas in symbolShapes and name the plain symbol
-  for (const badSheetShape of ['a, b', 'line1\u2028line2', 'line1\u2029line2']) {
+  // 1b. OperationInput & StepJob refuse U+2028/U+2029/U+0085/\v/\f and commas in symbolShapes and name the plain symbol
+  for (const badSheetShape of [
+    'a, b', 'line1\u2028line2', 'line1\u2029line2',
+    'line1\u0085line2', 'line1\vline2', 'line1\fline2', 'trailing\u0085', 'trailing\v', 'trailing\f',
+  ]) {
     const badSheetOp = OperationInput.safeParse({
       requestId: randomUUID(),
       workflow: symbolSheetWorkflow,
@@ -2274,8 +2281,10 @@ void test('Slice 13b: optional symbol shape, prompt parity, v2 version, blocking
     symbols: samplePlan.symbols.map((s, idx) => idx === 0 ? { ...s, shape: 'a long block with sloping sides' } : s),
   });
   const baseConceptPrompt = buildSymbolConceptInstructions(samplePlan, sampleLook);
-  assert.equal(baseConceptPrompt.includes('shaped like'), false);
-  assert.ok(baseConceptPrompt.includes(`The symbols repeat ${names.join(', ')}.`));
+  assert.equal(
+    baseConceptPrompt,
+    `${samplePlan.placeAndMood}, ${samplePlan.artStyle}, ${samplePlan.colors}. Straight-on landscape slot game illustration. Keep all three pieces fully within the picture, each freestanding with a visible gap around it and completely separate. Nothing overlaps them or obscures their feet or edges. The two side pieces are small, shorter than the board, each shown whole from top to base, standing on the ground beside the board with open ground between it and the board, never in front of the board and never at the picture edge. Place ${samplePlan.host} on the left, the ${samplePlan.frame} in the center, and ${samplePlan.sidePiece} on the right. The center is a wide flat dark reel window holding exactly five tall reel strips side by side, separated only by thin vertical dividers, with no horizontal dividers and no boxes around the symbols. Each reel shows three symbols stacked one above another with even spacing, so the symbols line up in three even rows: five symbols across and three down. The symbols repeat ${names.join(', ')}. Every symbol is bright and clearly lit against the dark reel behind it. Every symbol is drawn in the same ${sampleLook.style} as the character: ${sampleLook.form}, ${sampleLook.material}, ${sampleLook.light}, and ${sampleLook.line}. Leave clear open scenery above the board. No logo, text, letters or numbers anywhere.`,
+  );
   const shapedConceptPrompt = buildSymbolConceptInstructions(shapedPlan, sampleLook);
   assert.ok(shapedConceptPrompt.includes(`${names[0]} shaped like a long block with sloping sides, ${names[1]}`));
 
@@ -2339,6 +2348,39 @@ void test('Slice 13b: optional symbol shape, prompt parity, v2 version, blocking
     count: 3,
     plan: samplePlan, // plan has NO shapes!
   }).success, false);
+
+  // 3b. Padded plan and sheet shapes normalize without mutating caller input and bind in StepJob
+  const callerShapes = ['  a long block with sloping sides  ', null, null, null, null, null] as const;
+  const callerShapesCopy = [...callerShapes];
+  const paddedPlanInput = {
+    ...samplePlan,
+    symbols: samplePlan.symbols.map((s, idx) => idx === 0 ? { ...s, shape: '  a long block with sloping sides  ' } : s),
+  };
+  const paddedStep = StepJob.parse({
+    kind: 'step',
+    step: 'symbol-sheet',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      promptVersion: SYMBOL_SETTINGS_VERSION,
+      prompt: oneShapeSheet,
+      look: sampleLook,
+      symbolNames: names,
+      symbolShapes: callerShapesCopy,
+      boardState: 'empty_reels',
+      hasFigure: true,
+    },
+    count: 3,
+    plan: paddedPlanInput,
+  });
+  assert.deepEqual(callerShapesCopy, [...callerShapes]);
+  assert.equal(
+    paddedStep.operation.kind === 'symbolSheet' ? paddedStep.operation.symbolShapes?.[0] : undefined,
+    'a long block with sloping sides',
+  );
 
   // 4. Waiting v1 sheet AND waiting v1 named concept end as blocked with Chat message, worker continues, and more is refused
   const oldSheetId = randomUUID();

@@ -666,6 +666,7 @@ void test('Slice 13b: agent rules include shape, autofill stays off by default, 
   t.after(async () => { await rm(subDir, { recursive: true, force: true }); });
   const fixture = fileURLToPath(new URL('./fixtures/plan-cli.mjs', import.meta.url));
   await writeFile(join(subDir, 'reply'), JSON.stringify(proposal));
+  const constantInput = ideaData(IdeaRequest.parse(initial));
   const hashes: string[] = [];
   for (const autofillShapes of [false, true]) {
     const traces: SubscriptionTrace[] = [];
@@ -679,7 +680,7 @@ void test('Slice 13b: agent rules include shape, autofill stays off by default, 
       autofillShapes,
       report: trace => { traces.push(trace); },
     });
-    await src.ask(ideaData(IdeaRequest.parse(initial), undefined, { autofillShapes }), signal);
+    await src.ask(constantInput, signal);
     const answerSha = traces.find(tr => tr.phase === 'answer')?.inputSha256;
     assert.ok(answerSha);
     hashes.push(answerSha);
