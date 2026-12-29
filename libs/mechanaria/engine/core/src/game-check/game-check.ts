@@ -16,7 +16,11 @@ import {
   type SceneTree,
 } from "../graph/index.ts";
 import type { MathFacts } from "../math/index.ts";
-import type { ClipFact } from "../systems/frontend/stage/index.ts";
+import {
+  matchingElementClips,
+  matchingSceneClips,
+  type ClipFact,
+} from "../systems/frontend/stage/index.ts";
 import { answersByKind } from "./answers-by-kind.ts";
 import { jumpWarnings } from "./jump-warnings.ts";
 import { symbolProblems } from "./symbol-problems.ts";
@@ -55,15 +59,14 @@ const isAnswered = 51;
 const sameGrid = 53;
 const drawnByCode = 54;
 
-/** Says everything that is wrong with one graph of a game, before it runs. */
-export function gameCheck({
-  game,
-  side,
-  world,
-  math,
-  scenes = {},
-}: CheckedParts): GameCheck {
-  const { top, problems, warnings } = resolveGraph(game, side, world, scenes);
+function collectErrors(
+  game: Game,
+  side: GraphSide,
+  math: MathFacts,
+  scenes: Readonly<Record<string, CheckedScene>>,
+  top: ResolvedGroup,
+  problems: readonly Problem[],
+) {
   const errors = [...problems];
   if (game.math.identity !== math.identity) {
     errors.push({
@@ -73,7 +76,7 @@ export function gameCheck({
     });
   }
   // Only the frontend presents the recorded round and has scenes.
-  if (side === "backend") return { errors, warnings };
+  if (side === "backend") return { errors, blocks: [] as FoundBlock[] };
 
   const kinds = isWhole(top) ? answersByKind(top, math.events) : [];
   const unanswered = kinds
@@ -85,6 +88,7 @@ export function gameCheck({
     }));
   const blocks = orchestrationsIn(top).flatMap(blocksOf);
   return {
+    blocks,
     errors: [
       ...errors,
       ...unanswered,
@@ -94,6 +98,41 @@ export function gameCheck({
         ...lookProblems(blocks, scenes),
       ]),
     ],
+  };
+}
+
+/** Checks only the blocking errors of one graph of a game (without computing warnings). */
+export function gameCheckErrors({
+  game,
+  side,
+  world,
+  math,
+  scenes = {},
+}: CheckedParts): readonly Problem[] {
+  const { top, problems } = resolveGraph(game, side, world, scenes);
+  return collectErrors(game, side, math, scenes, top, problems).errors;
+}
+
+/** Says everything that is wrong with one graph of a game, before it runs. */
+export function gameCheck({
+  game,
+  side,
+  world,
+  math,
+  scenes = {},
+}: CheckedParts): GameCheck {
+  const { top, problems, warnings } = resolveGraph(game, side, world, scenes);
+  const { errors, blocks } = collectErrors(
+    game,
+    side,
+    math,
+    scenes,
+    top,
+    problems,
+  );
+  if (side === "backend") return { errors, warnings };
+  return {
+    errors,
     warnings: [
       ...warnings,
       ...drawnLooks(top, math.symbols, scenes).map(({ at, message }) => ({
@@ -142,12 +181,7 @@ function clipWarnings(
       if (typeof scene !== "string" || typeof elementId !== "string") return [];
       const found = own(scenes, scene);
       if (!found) return [];
-      const matches = (found.clips ?? []).filter(
-        (c) =>
-          c.subject.kind === "element" &&
-          c.subject.id === elementId &&
-          c.name === clip.value,
-      );
+      const matches = matchingElementClips(found.clips, elementId, clip.value);
       if (matches.length === 1) return [];
       return [
         {
@@ -174,9 +208,7 @@ function clipWarnings(
       }
       const found = own(scenes, scene.value);
       if (!found) return [];
-      const matches = (found.clips ?? []).filter(
-        (c) => c.subject.kind === "scene" && c.name === clip.value,
-      );
+      const matches = matchingSceneClips(found.clips, clip.value);
       if (matches.length !== 1) {
         return [
           {
@@ -218,11 +250,10 @@ function clipWarnings(
             ];
           }
           if (clipName === null) return [];
-          const matches = (found.clips ?? []).filter(
-            (c) =>
-              c.subject.kind === "element" &&
-              c.subject.id === elementId &&
-              c.name === clipName,
+          const matches = matchingElementClips(
+            found.clips,
+            elementId,
+            clipName,
           );
           if (matches.length === 1) return [];
           return [

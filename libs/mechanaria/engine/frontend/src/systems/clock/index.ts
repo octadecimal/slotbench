@@ -18,10 +18,11 @@ export interface PageClock extends RunningSystem<Clock> {
 export function createClock(): PageClock {
   const now = () => performance.timeOrigin + performance.now();
   const listeners = new Set<(now: number) => void>();
-  const afters = new Set<() => void>();
+  const afters = new Set<(now: number) => void>();
   const timers = new Set<Timer>();
   let stopped = false;
   let inFrame = false;
+  let frameTime = 0;
   let asked: number | undefined;
   let afterAsked: number | undefined;
 
@@ -33,7 +34,7 @@ export function createClock(): PageClock {
   };
   // Ask for two callbacks in a row: the browser runs both in the same animation frame in
   // order and drains microtasks between them, before painting. So whatever `eachFrame`
-  // listeners or their microtasks change is drawn once in the same frame.
+  // listeners or their microtasks change is drawn once in the same frame, at the same time.
   const ask = () => {
     if (stopped || asked !== undefined || afterAsked !== undefined) return;
     if (listeners.size === 0) return;
@@ -43,17 +44,18 @@ export function createClock(): PageClock {
   const frame = () => {
     asked = undefined;
     inFrame = true;
-    const time = now();
-    for (const run of [...listeners]) if (listeners.has(run)) run(time);
+    frameTime = now();
+    for (const run of [...listeners]) if (listeners.has(run)) run(frameTime);
   };
   const after = () => {
     afterAsked = undefined;
     inFrame = false;
+    const time = frameTime;
     const pending = [...afters];
     afters.clear();
     for (const run of pending) {
       if (stopped) break;
-      run();
+      run(time);
     }
     ask();
   };

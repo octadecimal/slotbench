@@ -80,6 +80,13 @@ const baseClips: readonly ClipFact[] = [
     ],
   },
   {
+    name: "at-zero-seq",
+    subject: { kind: "scene" },
+    length: 500,
+    repeating: false,
+    markers: [{ name: "start-cue", at: 0 }],
+  },
+  {
     name: "cherry-win",
     subject: { kind: "symbol", id: "cherry" },
     length: 500,
@@ -579,5 +586,437 @@ describe("stage clip contract on stand-in", () => {
     expect(messages).toContain(
       'The element "spin-button" in scene "pocket-table" has no idle clip "missing-idle".',
     );
+  });
+
+  it("registers a play before clipStarted or a marker at 0 so listeners can stop, start, takeOff, or snap", async () => {
+    // 1. clipStarted stops the same repeating play without hanging.
+    {
+      const { clock, stage, heard } = openStage();
+      let stopResult: Promise<Data> | undefined;
+      stage.running.listen((event, data) => {
+        if (event === "clipStarted" && data["clip"] === "spin-loop") {
+          stopResult = stage.running.call("stopClip", {
+            play: data["play"] as number,
+          });
+        }
+      });
+      const playDone = stage.running.call("playClip", {
+        element: heroA,
+        clip: "spin-loop",
+      });
+      const stopped = await stopResult;
+      expect(stopped).toBeDefined();
+      expect(stopped?.["problem"]).toBeUndefined();
+      await expect(playDone).resolves.toMatchObject({
+        clip: "spin-loop",
+        reason: "stopped",
+      });
+      expect(stage.running.read("playing")).toEqual([]);
+      expect(heard.filter(([e]) => e === "clipEnded")).toHaveLength(1);
+      clock.advance(500);
+      await settle();
+      expect(heard.filter(([e]) => e === "clipEnded")).toHaveLength(1);
+      stage.dispose?.();
+    }
+
+    // 2. clipStarted starts a second clip cleanly alongside the first.
+    {
+      const { clock, stage } = openStage();
+      let second: Promise<Data> | undefined;
+      stage.running.listen((event, data) => {
+        if (event === "clipStarted" && data["clip"] === "jump") {
+          second = stage.running.call("playSceneClip", {
+            scene: "table",
+            clip: "sparkle",
+            position: { column: 0, row: 0 },
+          });
+        }
+      });
+      const first = stage.running.call("playClip", {
+        element: heroA,
+        clip: "jump",
+      });
+      expect(stage.running.read("playing")).toHaveLength(2);
+      clock.advance(450);
+      await expect(second).resolves.toMatchObject({
+        clip: "sparkle",
+        reason: "finished",
+      });
+      clock.advance(800);
+      await expect(first).resolves.toMatchObject({
+        clip: "jump",
+        reason: "finished",
+      });
+      stage.dispose?.();
+    }
+
+    // 3. clipStarted takes the scene off: the starting clip finishes with sceneOff.
+    {
+      const { stage, heard } = openStage();
+      stage.running.listen((event, data) => {
+        if (event === "clipStarted" && data["clip"] === "spin-loop") {
+          void stage.running.call("takeOff", { scene: "table" });
+        }
+      });
+      const done = stage.running.call("playClip", {
+        element: heroA,
+        clip: "spin-loop",
+      });
+      await expect(done).resolves.toMatchObject({
+        clip: "spin-loop",
+        reason: "sceneOff",
+      });
+      expect(stage.running.read("playing")).toEqual([]);
+      expect(heard.filter(([e]) => e === "clipEnded")).toHaveLength(1);
+      stage.dispose?.();
+    }
+
+    // 4. clipStarted snaps: playing is empty, no marker at 0 fires, no clipEnded fires.
+    {
+      const { clock, stage, heard } = openStage({
+        idle: { "hero-a": null, "hero-b": null },
+      });
+      stage.running.listen((event, data) => {
+        if (event === "clipStarted" && data["clip"] === "at-zero-seq") {
+          stage.running.snap();
+        }
+      });
+      void stage.running.call("playSceneClip", {
+        scene: "table",
+        clip: "at-zero-seq",
+      });
+      await settle();
+      expect(stage.running.read("playing")).toEqual([]);
+      expect(heard.filter(([e]) => e === "clipMarker")).toHaveLength(0);
+      expect(heard.filter(([e]) => e === "clipEnded")).toHaveLength(0);
+      expect(clock.waiting()).toBe(0);
+      stage.dispose?.();
+    }
+
+    // 5. A marker at 0 stops the same play cleanly.
+    {
+      const { stage, heard } = openStage();
+      let stopped: Promise<Data> | undefined;
+      stage.running.listen((event, data) => {
+        if (event === "clipMarker" && data["marker"] === "start-cue") {
+          stopped = stage.running.call("stopClip", {
+            play: data["play"] as number,
+          });
+        }
+      });
+      const done = stage.running.call("playSceneClip", {
+        scene: "table",
+        clip: "at-zero-seq",
+      });
+      expect((await stopped)?.["problem"]).toBeUndefined();
+      await expect(done).resolves.toMatchObject({
+        clip: "at-zero-seq",
+        reason: "stopped",
+      });
+      expect(stage.running.read("playing")).toEqual([]);
+      expect(heard.filter(([e]) => e === "clipEnded")).toHaveLength(1);
+      stage.dispose?.();
+    }
+  });
+
+  it("keeps snap silent and proves rounds finish cleanly with fixed-seed snaps and jumps at every moment", async () => {
+    // Direct silent-snap check: no clipEnded, no clipStopped, empty playing, ticker stopped without idles.
+    {
+      const { clock, stage, heard } = openStage({
+        idle: { "hero-a": null, "hero-b": null },
+      });
+      void stage.running.call("playClip", { element: heroA, clip: "jump" });
+      clock.advance(80);
+      stage.running.snap();
+      await settle();
+      expect(stage.running.read("playing")).toEqual([]);
+      expect(heard.filter(([e]) => e === "clipEnded")).toEqual([]);
+      expect(heard.filter(([e]) => e === "clipStopped")).toEqual([]);
+      expect(clock.waiting()).toBe(0);
+      stage.dispose?.();
+    }
+
+    // Real game graph with a fixed seed: snap & jump before answer, between clips, on a marker, and while waiting on a clip.
+    const clock = createStandInClock();
+    const stage = createStandInStage(
+      clock.system,
+      {
+        "pocket-table": {
+          elements: Object.fromEntries(
+            scenes["pocket-table"]!.elements.map((e) => [
+              e.id,
+              { x: 0, y: 0, width: 80, height: 80 },
+            ]),
+          ),
+          clips: [
+            {
+              name: "idle",
+              subject: { kind: "element", id: "spin-button" },
+              length: Infinity,
+              repeating: true,
+            },
+            {
+              name: "part-one",
+              subject: { kind: "scene" },
+              length: 200,
+              repeating: false,
+              markers: [{ name: "mid", at: 80 }],
+            },
+            {
+              name: "part-two",
+              subject: { kind: "scene" },
+              length: 200,
+              repeating: false,
+            },
+          ],
+        },
+      },
+      ["pocket-table"],
+    );
+    const playedSounds: string[] = [];
+    const instant = (offer: Offer) =>
+      createRunning(offer, () => ({
+        triggers: Object.fromEntries(
+          Object.keys(offer.triggers).map((name) => [
+            name,
+            (data: Data) => {
+              if (offer.name === "audio" && name === "play") {
+                playedSounds.push(data["sound"] as string);
+              }
+              return {};
+            },
+          ]),
+        ),
+      }));
+    const animatedGame = {
+      ...demo,
+      frontend: {
+        ...demo.frontend,
+        orchestrations: {
+          ...demo.frontend.orchestrations,
+          chainedClips: {
+            title: "Play two clips in sequence on win",
+            on: { round: "win-rules-evaluated" as const },
+            phase: "after" as const,
+            do: [
+              {
+                block: "call" as const,
+                target: "stage",
+                trigger: "playSceneClip",
+                wait: true,
+                with: {
+                  scene: { value: "pocket-table" },
+                  clip: { value: "part-one" },
+                },
+              },
+              {
+                block: "call" as const,
+                target: "stage",
+                trigger: "playSceneClip",
+                wait: true,
+                with: {
+                  scene: { value: "pocket-table" },
+                  clip: { value: "part-two" },
+                },
+              },
+            ],
+          },
+          onMidMarker: {
+            title: "Sound on mid marker",
+            on: { target: "stage", event: "clipMarker" },
+            do: [
+              {
+                block: "if" as const,
+                condition: {
+                  left: { from: "event.marker" },
+                  is: "equal" as const,
+                  right: { value: "mid" },
+                },
+                then: [
+                  {
+                    block: "call" as const,
+                    target: "audio",
+                    trigger: "play",
+                    with: { sound: { value: "button-click" } },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    };
+    const systems: RunningSystem<unknown>[] = world.systems.map((descriptor) =>
+      descriptor.name === "clock"
+        ? clock
+        : descriptor.name === "stage"
+          ? stage
+          : {
+              contract: { descriptor },
+              system: {},
+              running: instant(descriptor),
+            },
+    );
+    const graph = mustPass(
+      "graph",
+      buildGraph({
+        game: animatedGame,
+        side: "frontend",
+        libraries: world.libraries.map((library) =>
+          "descriptor" in library
+            ? defineModule(library.descriptor, (_, descriptor) =>
+                instant(descriptor),
+              )
+            : library,
+        ),
+        systems,
+        engineFields,
+        scenes,
+        report(failure) {
+          throw failure;
+        },
+      }),
+    );
+    const engine = createEngine({
+      graph,
+      clock: clock.system,
+      report: () => {},
+    });
+
+    const startedPlays = new Set<number>();
+    const cutPlays = new Set<number>();
+    const endedCounts = new Map<number, number>();
+    let markerSnapArmed = false;
+    stage.running.listen((event, data) => {
+      if (event === "clipStarted") {
+        startedPlays.add(data["play"] as number);
+      } else if (event === "clipEnded") {
+        const play = data["play"] as number;
+        expect(cutPlays.has(play)).toBe(false);
+        expect(data["reason"]).not.toBe("snapped");
+        endedCounts.set(play, (endedCounts.get(play) ?? 0) + 1);
+      } else if (event === "clipMarker" && markerSnapArmed) {
+        markerSnapArmed = false;
+        for (const p of stage.running.read("playing") as readonly Data[]) {
+          cutPlays.add(p["play"] as number);
+        }
+        engine.jumpTo(0);
+      }
+    });
+
+    const recordSnap = () => {
+      for (const p of stage.running.read("playing") as readonly Data[]) {
+        cutPlays.add(p["play"] as number);
+      }
+    };
+
+    // Deterministic fixed-seed PRNG (seed 728351).
+    let state = 728351;
+    const nextInt = (bound: number) => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return state % bound;
+    };
+
+    engine.start(session);
+    const moments = [
+      "before-answer",
+      "during-clip",
+      "on-marker",
+      "between-clips",
+      "complete",
+    ] as const;
+
+    for (let round = 0; round < 30; round += 1) {
+      const mode =
+        moments[round < moments.length ? round : nextInt(moments.length)]!;
+      if (mode === "before-answer") {
+        engine.wait();
+        recordSnap();
+        stage.running.snap();
+        expect(stage.running.read("playing")).toEqual([]);
+        engine.present(answer(rounds.win));
+      } else {
+        engine.present(answer(rounds.win));
+      }
+
+      if (mode === "on-marker") {
+        markerSnapArmed = true;
+      }
+
+      for (let tick = 0; tick < 80; tick += 1) {
+        await settle();
+        const active = stage.running.read("playing") as readonly Data[];
+        if (mode === "during-clip" && active.length > 0 && tick === 2) {
+          const soundsBefore = playedSounds.length;
+          recordSnap();
+          engine.jumpTo(0);
+          await settle();
+          expect(stage.running.read("playing")).toEqual([]);
+          // Nothing from the snapped clip starts after jumping.
+          clock.advance(500);
+          await settle();
+          expect(stage.running.read("playing")).toEqual([]);
+          expect(playedSounds.length).toBe(soundsBefore);
+          // Finish the round cleanly from the jump point.
+          engine.jumpTo(rounds.win.events.length - 1);
+          await settle();
+          break;
+        }
+        if (
+          mode === "between-clips" &&
+          active.some((p) => p["clip"] === "part-two")
+        ) {
+          recordSnap();
+          engine.jumpTo(rounds.win.events.length - 1);
+          await settle();
+          expect(stage.running.read("playing")).toEqual([]);
+          break;
+        }
+        clock.advance(25);
+        if (
+          graph.model.reader.read("lifecycle") === "idle" &&
+          (stage.running.read("playing") as readonly Data[]).length === 0
+        ) {
+          break;
+        }
+      }
+      // Every round finishes cleanly and leaves no active clip running.
+      engine.skip();
+      await settle();
+      expect(graph.model.reader.read("lifecycle")).toBe("idle");
+      expect(stage.running.read("playing")).toEqual([]);
+      expect(stage.running.read("idle")).toEqual([
+        { scene: "pocket-table", element: "spin-button", clip: "idle" },
+      ]);
+    }
+
+    // Every play not cut by a snap ended exactly once; zero cut plays ever announced clipEnded.
+    expect(startedPlays.size).toBeGreaterThan(0);
+    expect(cutPlays.size).toBeGreaterThan(0);
+    for (const play of startedPlays) {
+      if (cutPlays.has(play)) {
+        expect(endedCounts.get(play) ?? 0).toBe(0);
+      } else {
+        expect(endedCounts.get(play)).toBe(1);
+      }
+    }
+    engine.stop();
+    stage.dispose?.();
+  });
+
+  it("removes a finite idle clip when it finishes and stops the clock ticker", async () => {
+    const { clock, stage } = openStage({
+      idle: { "hero-a": "jump", "hero-b": null },
+    });
+    expect(stage.running.read("idle")).toEqual([
+      { scene: "table", element: "hero-a", clip: "jump" },
+    ]);
+    expect(clock.waiting()).toBe(1);
+
+    clock.advance(4000);
+    await settle();
+    expect(stage.running.read("idle")).toEqual([]);
+    expect(clock.waiting()).toBe(0);
+    stage.dispose?.();
   });
 });

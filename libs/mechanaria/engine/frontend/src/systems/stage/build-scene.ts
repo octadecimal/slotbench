@@ -305,6 +305,12 @@ export function buildScene(
       for (const part of elements.values()) part.lookChanged();
       changed();
     },
+    /** Restores an artwork sprite's local transform to its current look/layout rest matrix. */
+    resetArtTransform(id: string) {
+      const sprite = art.get(id);
+      const picture = look[current!].get(id);
+      if (sprite && picture) sprite.setFromMatrix(picture.matrix);
+    },
     /** Tells who listens. Call it after a turn, once the scene also has its new size. */
     layoutChanged() {
       for (const part of elements.values()) part.layoutChanged();

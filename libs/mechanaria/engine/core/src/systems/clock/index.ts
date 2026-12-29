@@ -15,9 +15,10 @@ export interface Clock {
   /**
    * When a frame of the clock is running (between `eachFrame` listeners and the end-of-frame
    * paint slot), queues `run` to execute once in the same frame after all microtasks drain,
-   * and returns the function that calls it off. Returns `undefined` outside a frame.
+   * receiving the exact timestamp sampled for that frame, and returns the function that calls
+   * it off. Returns `undefined` outside a frame.
    */
-  afterFrame?(run: () => void): (() => void) | undefined;
+  afterFrame?(run: (now: number) => void): (() => void) | undefined;
 }
 
 export const clock: SystemContract<Clock> = {

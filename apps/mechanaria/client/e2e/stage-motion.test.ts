@@ -138,3 +138,56 @@ test("a turn and look switch mid-clip rest when the new picture has no rig and r
   expect(afterLook.finished).toEqual([255, 0, 0]);
   expect(afterLook.playing).toEqual([]);
 });
+
+test("hiding, fading, and moving a child artwork updates the live rig mesh in the browser", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.setViewportSize({ width: 640, height: 360 });
+  await page.goto("/e2e/pages/stage-motion.html?mode=prop-layers");
+  await expect
+    .poll(async () => {
+      if (errors.length) throw new Error(errors.join("\n"));
+      return page.title();
+    })
+    .toBe("Ready");
+
+  const result = await page.evaluate(async () => {
+    const { stage, advance, pixelAt } = window.motionProof;
+    void stage.running.call("playClip", {
+      element: { scene: "proof", element: "hero" },
+      clip: "rise",
+      blend: 0,
+    });
+    // Halfway through rise: hero mesh is red at (160, 180) over blue background.
+    advance(600);
+    const visiblePixel = pixelAt(160, 180);
+
+    const heroArt = { scene: "proof", element: "hero-art" };
+    await stage.running.call("hide", { element: heroArt });
+    const hiddenPixel = pixelAt(160, 180);
+
+    await stage.running.call("show", { element: heroArt });
+    await stage.running.call("fade", { element: heroArt, to: 0 });
+    const fadedPixel = pixelAt(160, 180);
+
+    await stage.running.call("fade", { element: heroArt, to: 1 });
+    await stage.running.call("move", { element: heroArt, x: 110, y: 0 });
+    const movedOrigin = pixelAt(160, 180);
+    const movedDest = pixelAt(270, 180);
+    return {
+      visiblePixel,
+      hiddenPixel,
+      fadedPixel,
+      movedOrigin,
+      movedDest,
+    };
+  });
+
+  expect(result.visiblePixel).toEqual([255, 0, 0]);
+  expect(result.hiddenPixel).toEqual([0, 68, 255]);
+  expect(result.fadedPixel).toEqual([0, 68, 255]);
+  expect(result.movedOrigin).toEqual([0, 68, 255]);
+  expect(result.movedDest).toEqual([255, 0, 0]);
+});

@@ -73,7 +73,7 @@
       "finishes": "elementHidden"
     },
     "playClip": {
-      "about": "Plays a clip on an element, by name. Finishes when the clip ends or is stopped.",
+      "about": "Plays a clip on an element, by name. Finishes when the clip ends or is stopped; a snap cuts it short silently without clipEnded.",
       "with": {
         "element": { "type": "element" },
         "clip": { "type": "text" },
@@ -91,13 +91,13 @@
       "finishes": "clipEnded"
     },
     "playSceneClip": {
-      "about": "Plays one of the scene's own clips, with an optional reel position. Finishes when it ends or is stopped.",
+      "about": "Plays one of the scene's own clips, with an optional reel position. Finishes when it ends or is stopped; a snap cuts it short silently without clipEnded.",
       "with": {
         "scene": { "type": "scene" },
         "clip": { "type": "text" },
         "position": {
           "type": "data",
-          "about": "Reel position `{ column, row }` when the clip's place is chosen by the game.",
+          "about": "Reel position `{ column, row }` or `[column, row]` when the clip's place is chosen by the game.",
           "optional": true
         },
         "blend": {
@@ -114,7 +114,7 @@
       "finishes": "clipEnded"
     },
     "stopClip": {
-      "about": "Stops a playing clip by its number, or stops matching clips on an element or scene.",
+      "about": "Stops a playing clip by its number, or stops matching clips on an element or scene. A snap stops all clips silently without clipStopped.",
       "with": {
         "play": {
           "type": "number",
@@ -138,7 +138,7 @@
         },
         "position": {
           "type": "data",
-          "about": "Reel position `{ column, row }` when the clip's place is chosen by the game.",
+          "about": "Reel position `{ column, row }` or `[column, row]` when the clip's place is chosen by the game.",
           "optional": true
         }
       },

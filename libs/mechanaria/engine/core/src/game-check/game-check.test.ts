@@ -273,7 +273,11 @@ describe("the mode map", () => {
       ],
       ["drawn", "nothing", []],
       ["grid-revealed", "answered", ["main: Stop on the grid"]],
-      ["win-rules-evaluated", "answered", ["main: Mark the wins"]],
+      [
+        "win-rules-evaluated",
+        "answered",
+        ["after: Sparkle each winning symbol", "main: Mark the wins"],
+      ],
       [
         "award-applied",
         "answered",

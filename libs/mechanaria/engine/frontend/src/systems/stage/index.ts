@@ -4,7 +4,6 @@ import type { Assets } from "mechanaria-engine-core/systems/frontend/assets";
 import {
   elementFinder,
   runStage,
-  type ClipFact,
   type StageRun,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { Container, WebGLRenderer } from "pixi.js";
@@ -118,43 +117,74 @@ async function openStage(
 
   let stageMotion: StageMotion | undefined;
   let waiting = false;
+  let drawing = false;
+  let stepTime: number | undefined;
   let cancelDraw: (() => void) | undefined;
-  const draw = () => {
+  let lastWidth = -1;
+  let lastHeight = -1;
+  let lastDpr = -1;
+  const sizeChanged = () =>
+    canvas.clientWidth !== lastWidth ||
+    canvas.clientHeight !== lastHeight ||
+    devicePixelRatio !== lastDpr;
+  let applyFit = () => {};
+  const draw = (time?: number) => {
     waiting = false;
     cancelDraw?.();
     cancelDraw = undefined;
+    const drawTime = time ?? stepTime;
+    stepTime = undefined;
     if (stopped) return;
-    stageMotion?.drawNow();
-    renderer.render(root);
+    drawing = true;
+    try {
+      if (sizeChanged()) {
+        try {
+          applyFit();
+        } finally {
+          stageMotion?.drawNow(drawTime ?? clock.now());
+          renderer.render(root);
+        }
+      } else {
+        stageMotion?.drawNow(drawTime ?? clock.now());
+        renderer.render(root);
+      }
+    } finally {
+      drawing = false;
+    }
     if (afterDraw && !renderer.context.isLost) afterDraw();
   };
-  const flushDraw = () => {
+  const flushDraw = (frameTime?: number) => {
     cancelDraw = undefined;
-    if (waiting) draw();
+    if (waiting) draw(frameTime);
   };
   taken.push(() => {
     cancelDraw?.();
     cancelDraw = undefined;
   });
   // Draw once per frame, in the same frame after `eachFrame` listeners and all of their
-  // microtasks have run, and before the browser paints. Changes outside a frame coalesce
-  // into one microtask so they draw once before the next paint (and without needing time
-  // to advance when tests hold the clock).
-  const changed = () => {
-    if (waiting || stopped) return;
+  // microtasks have run, and before the browser paints, at that frame's timestamp.
+  // Changes outside a frame coalesce into one microtask so they draw once before the next
+  // paint (and without needing time to advance when tests hold the clock).
+  const changed = (at?: number) => {
+    if (stopped || drawing) return;
+    if (at !== undefined) stepTime = at;
+    if (waiting) return;
     waiting = true;
     const cancel = clock.afterFrame?.(flushDraw);
     if (cancel) {
       cancelDraw = cancel;
     } else {
-      queueMicrotask(flushDraw);
+      queueMicrotask(() => flushDraw());
     }
   };
 
   // The browser may take the graphics away for a while, and phones often do. What it
   // gives back is blank. Pixi listens first, so it is ready to draw again by now.
-  canvas.addEventListener("webglcontextrestored", changed);
-  taken.push(() => canvas.removeEventListener("webglcontextrestored", changed));
+  const onContextRestored = () => changed();
+  canvas.addEventListener("webglcontextrestored", onContextRestored);
+  taken.push(() =>
+    canvas.removeEventListener("webglcontextrestored", onContextRestored),
+  );
 
   const upright =
     canvas.clientWidth > 0 && canvas.clientHeight > canvas.clientWidth;
@@ -191,10 +221,14 @@ async function openStage(
     taken.push(() => stageMotion?.destroy());
   }
 
-  const fit = (drawNow: boolean) => {
+  applyFit = () => {
     const { clientWidth: width, clientHeight: height } = canvas;
+    const dpr = devicePixelRatio;
+    lastWidth = width;
+    lastHeight = height;
+    lastDpr = dpr;
     // A canvas that is not shown has no size, and WebGL needs one.
-    renderer.resize(Math.max(1, width), Math.max(1, height), devicePixelRatio);
+    renderer.resize(Math.max(1, width), Math.max(1, height), dpr);
     if (width === 0 || height === 0) return;
     const turned: {
       readonly id: string;
@@ -223,36 +257,22 @@ async function openStage(
       container.scale.set(scale);
       container.position.set(x, y);
     }
-    if (drawNow) {
-      // `renderer.resize` clears the canvas; draw synchronously inside the ResizeObserver
-      // callback so the browser never paints an empty frame on resize or turn.
-      try {
-        for (const { built } of turned) built.layoutChanged();
-      } finally {
-        draw();
-      }
-    } else {
-      changed();
-      for (const { built } of turned) built.layoutChanged();
-    }
+    for (const { built } of turned) built.layoutChanged();
   };
-  fit(false);
-  const resizes = new ResizeObserver(() => fit(true));
+  applyFit();
+  changed();
+  const resizes = new ResizeObserver(() => {
+    if (!sizeChanged()) return;
+    if (canvas.clientWidth === 0 || canvas.clientHeight === 0) {
+      applyFit();
+      return;
+    }
+    // `renderer.resize` clears the canvas; draw synchronously inside the ResizeObserver
+    // callback so the browser never paints an empty frame on resize or turn.
+    draw();
+  });
   taken.push(() => resizes.disconnect());
   resizes.observe(canvas);
-
-  const clips = new Map<string, readonly ClipFact[]>();
-  const grids = new Map<
-    string,
-    { readonly columns: number; readonly rows: number }
-  >();
-  for (const [id, scene] of Object.entries(scenes)) {
-    if (scene.motion?.clips.length) clips.set(id, scene.motion.clips);
-    grids.set(id, {
-      columns: scene.grid.columns,
-      rows: scene.grid.rows,
-    });
-  }
 
   const stage = runStage({
     element,
@@ -260,10 +280,7 @@ async function openStage(
     scenes: Object.keys(scenes),
     onStage,
     ...(initialLooks && { initialLooks }),
-    ...(idle && { idle }),
-    ...(clips.size > 0 && { clips }),
-    grids,
-    ...(stageMotion && { motion: stageMotion.hooks }),
+    ...(stageMotion && { createClips: stageMotion.createClips(idle) }),
     looks: new Map(
       Object.entries(scenes).map(([id, scene]) => [
         id,
@@ -273,9 +290,11 @@ async function openStage(
     showLook(id, look) {
       const entry = built.get(id);
       if (!entry) return;
-      stageMotion?.beforeViewChange(id);
-      entry.built.setLook(look);
-      stageMotion?.afterViewChange(id);
+      if (stageMotion) {
+        stageMotion.changeLook(id, look, () => entry.built.setLook(look));
+      } else {
+        entry.built.setLook(look);
+      }
     },
     report(failure) {
       console.error(failure);

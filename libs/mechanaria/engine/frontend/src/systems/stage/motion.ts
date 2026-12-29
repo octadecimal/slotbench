@@ -6,8 +6,14 @@ import {
   type RigLayer,
 } from "@slotbench/motion/pixi";
 import type { Element, Matrix, Placement } from "@slotbench/scene";
-import type { StageMotionHooks } from "mechanaria-engine-core/systems/frontend/stage";
-import { Container, type Sprite, type Texture } from "pixi.js";
+import type {
+  ClipFact,
+  StageClipDeps,
+  StageClipRunner,
+  StageMotionHooks,
+} from "mechanaria-engine-core/systems/frontend/stage";
+import { createStageClips } from "mechanaria-engine-core/systems/frontend/stage/clips";
+import { Container, Mesh, type Sprite, type Texture } from "pixi.js";
 import { shownPicturesFor } from "../../motion/index.ts";
 import type { Scene } from "../../scene/index.ts";
 import { multiply } from "../../scene/matrix.ts";
@@ -131,6 +137,21 @@ function artworkTintFor(
     : "#ffffff";
 }
 
+interface BoundLayer {
+  readonly childId: string;
+  readonly kind: "artwork" | "shadow" | "glow";
+  readonly restOpacity: number;
+}
+
+interface BoundRig {
+  readonly elementId: string;
+  readonly variantId: string;
+  readonly parent: Container;
+  readonly rest: RestGroup;
+  readonly layers: readonly BoundLayer[];
+  readonly followers: readonly string[];
+}
+
 interface ScenePlayer {
   readonly scene: Scene;
   readonly motion: MotionDocument;
@@ -139,13 +160,23 @@ interface ScenePlayer {
   readonly player: MotionPlayer;
   readonly playIds: Map<number, number>;
   readonly restGroups: RestGroup[];
+  readonly boundRigs: Map<string, BoundRig>;
+  readonly suppressed: Set<string>;
 }
 
 export interface StageMotion {
   readonly hooks: StageMotionHooks;
+  createClips(
+    idle?: ReadonlyMap<string, Readonly<Record<string, string | null>>>,
+  ): (deps: StageClipDeps) => StageClipRunner;
   beforeViewChange(sceneId: string): void;
   afterViewChange(sceneId: string): void;
-  drawNow(): void;
+  changeLook(
+    sceneId: string,
+    nextLook: string | undefined,
+    applyLook: () => void,
+  ): void;
+  drawNow(time?: number): void;
   destroy(): void;
 }
 
@@ -157,7 +188,7 @@ export function createStageMotion(
   scenes: Readonly<Record<string, Scene>>,
   builtScenes: ReadonlyMap<string, { readonly built: BuiltStageScene }>,
   textures: ReadonlyMap<string, Texture>,
-  changed: () => void,
+  changed: (at?: number) => void,
   clockNow: () => number,
 ): StageMotion {
   const availableTextures = new Set<string>(textures.keys());
@@ -170,7 +201,32 @@ export function createStageMotion(
     const elementsById = new Map(
       scene.document.hierarchy.elements.map((el) => [el.id, el]),
     );
+    const propOf = new Map<string, string>();
+    for (const el of scene.document.hierarchy.elements) {
+      if (el.kind === "prop") {
+        for (const childId of el.children) propOf.set(childId, el.id);
+      }
+    }
+    const followersOf = (elementId: string): string[] => {
+      const ids: string[] = [];
+      for (const el of scene.document.hierarchy.elements) {
+        if (
+          (el.kind !== "shadow" && el.kind !== "glow") ||
+          !("variantId" in el)
+        ) {
+          continue;
+        }
+        const casterId =
+          "castBy" in el && el.castBy !== undefined
+            ? el.castBy
+            : propOf.get(el.id);
+        if (casterId === elementId) ids.push(el.id);
+      }
+      return ids;
+    };
     const restGroups: RestGroup[] = [];
+    const boundRigs = new Map<string, BoundRig>();
+    const suppressed = new Set<string>();
 
     const viewOf = () => ({
       layout: built.layoutName,
@@ -243,10 +299,11 @@ export function createStageMotion(
           const parent = built.rigParent(el.id, afterChild);
           if (!parent) return undefined;
           const layers: RigLayer[] = [];
+          const boundLayers: BoundLayer[] = [];
           for (const childId of replacedIds) {
             const child = elementsById.get(childId);
             const placement = layoutDoc.placements[childId];
-            if (!child || !placement?.visible) continue;
+            if (!child || !placement) continue;
             if (child.kind === "shadow" || child.kind === "glow") {
               if (!rigHasEffectTextures(rig, child.kind, textures)) continue;
             }
@@ -263,10 +320,23 @@ export function createStageMotion(
               opacity: placement.opacity,
               tint: child.kind === "artwork" ? artTint : child.tint,
             });
+            boundLayers.push({
+              childId,
+              kind: child.kind,
+              restOpacity: placement.opacity,
+            });
           }
           if (layers.length === 0) return undefined;
           const rest = new RestGroup(sprites);
           restGroups.push(rest);
+          boundRigs.set(el.id, {
+            elementId: el.id,
+            variantId: rig.variant.id,
+            parent,
+            rest,
+            layers: boundLayers,
+            followers: followersOf(el.id),
+          });
           return { parent, rest, layers };
         }
 
@@ -276,6 +346,14 @@ export function createStageMotion(
         if (!parent) return undefined;
         const rest = new RestGroup([sprite]);
         restGroups.push(rest);
+        boundRigs.set(el.id, {
+          elementId: el.id,
+          variantId: rig.variant.id,
+          parent,
+          rest,
+          layers: [{ childId: el.id, kind: "artwork", restOpacity: 1 }],
+          followers: followersOf(el.id),
+        });
         return {
           parent,
           rest,
@@ -300,10 +378,101 @@ export function createStageMotion(
       player,
       playIds: new Map(),
       restGroups,
+      boundRigs,
+      suppressed,
     });
   }
 
   let destroyed = false;
+
+  const syncBoundBands = (entry: ScenePlayer) => {
+    for (const binding of entry.boundRigs.values()) {
+      if (entry.suppressed.has(binding.elementId)) {
+        binding.parent.visible = false;
+        binding.rest.renderable = true;
+        for (const followerId of binding.followers) {
+          entry.built.resetArtTransform(followerId);
+        }
+        continue;
+      }
+      binding.parent.visible = true;
+      const root = binding.parent.children[0];
+      if (!root) continue;
+      for (const [index, layer] of binding.layers.entries()) {
+        if (layer.childId === binding.elementId) continue;
+        const band = root.children[index];
+        const part = entry.built.elements.get(layer.childId);
+        if (!band || !part) continue;
+        band.visible = part.pose.visible;
+        band.position.set(part.pose.x, part.pose.y);
+        const alpha = layer.restOpacity * part.pose.opacity;
+        const filter = band.filters?.[0];
+        if (filter && "alpha" in filter) {
+          (filter as { alpha: number }).alpha = alpha;
+        } else {
+          band.alpha = alpha;
+        }
+      }
+    }
+  };
+
+  const updateArtworkTint = (entry: ScenePlayer, binding: BoundRig) => {
+    const root = binding.parent.children[0];
+    if (!root) return;
+    const tint = artworkTintFor(
+      entry.scene,
+      binding.elementId,
+      binding.variantId,
+      entry.built.layoutName,
+      entry.built.lookId,
+    );
+    for (const [index, layer] of binding.layers.entries()) {
+      if (layer.kind !== "artwork") continue;
+      const band = root.children[index];
+      if (!band) continue;
+      for (const child of band.children) {
+        if (child instanceof Mesh) child.tint = tint;
+      }
+    }
+  };
+
+  const beforeViewChange = (sceneId: string) => {
+    if (destroyed) return;
+    const entry = players.get(sceneId);
+    if (!entry) return;
+    // Release active followers before the scene updates rest transforms/looks, while
+    // preserving every active play in `plays`.
+    entry.player.update({
+      schemaVersion: 1,
+      rigs: [],
+      clips: entry.motion.clips,
+    });
+    entry.boundRigs.clear();
+    entry.suppressed.clear();
+    for (const rest of entry.restGroups.splice(0)) {
+      if (!rest.destroyed) rest.destroy();
+    }
+  };
+
+  const afterViewChange = (sceneId: string) => {
+    if (destroyed) return;
+    const entry = players.get(sceneId);
+    if (!entry) return;
+    entry.motionScene.shownPictures = shownPicturesFor(
+      entry.scene.document,
+      entry.motion,
+      entry.built.layoutName,
+      entry.built.lookId,
+      availableTextures,
+    );
+    entry.motionScene.view = {
+      layout: entry.built.layoutName,
+      ...(entry.built.lookId !== undefined && { look: entry.built.lookId }),
+    };
+    entry.player.update(entry.motion);
+    syncBoundBands(entry);
+    changed();
+  };
 
   const hooks: StageMotionHooks = {
     play(sceneId, playId, options) {
@@ -332,53 +501,100 @@ export function createStageMotion(
     end(sceneId, playId) {
       players.get(sceneId)?.playIds.delete(playId);
     },
-    step() {
+    step(now) {
       if (destroyed) return;
-      changed();
+      changed(now);
     },
   };
 
+  const clips = new Map<string, readonly ClipFact[]>();
+  const grids = new Map<
+    string,
+    { readonly columns: number; readonly rows: number }
+  >();
+  for (const [id, scene] of Object.entries(scenes)) {
+    if (scene.motion?.clips.length) clips.set(id, scene.motion.clips);
+    grids.set(id, {
+      columns: scene.grid.columns,
+      rows: scene.grid.rows,
+    });
+  }
+
   return {
     hooks,
-    beforeViewChange(sceneId) {
-      if (destroyed) return;
-      const entry = players.get(sceneId);
-      if (!entry) return;
-      // Release active followers before the scene updates rest transforms/looks, while
-      // preserving every active play in `plays`.
-      entry.player.update({
-        schemaVersion: 1,
-        rigs: [],
-        clips: entry.motion.clips,
-      });
-      for (const rest of entry.restGroups.splice(0)) {
-        if (!rest.destroyed) rest.destroy();
-      }
+    createClips(idle) {
+      return (deps) =>
+        createStageClips(
+          {
+            clips,
+            ...(idle && { idle }),
+            grids,
+            motion: hooks,
+          },
+          deps,
+        );
     },
-    afterViewChange(sceneId) {
-      if (destroyed) return;
+    beforeViewChange,
+    afterViewChange,
+    changeLook(sceneId, nextLook, applyLook) {
+      if (destroyed) {
+        applyLook();
+        return;
+      }
       const entry = players.get(sceneId);
-      if (!entry) return;
-      entry.motionScene.shownPictures = shownPicturesFor(
+      if (!entry) {
+        applyLook();
+        return;
+      }
+      const nextShown = shownPicturesFor(
         entry.scene.document,
         entry.motion,
         entry.built.layoutName,
-        entry.built.lookId,
+        nextLook,
         availableTextures,
       );
+      let needsRebind = false;
+      for (const rig of entry.motion.rigs) {
+        if (rig.target.kind !== "element") continue;
+        const wanted = nextShown.get(`element:${rig.target.id}`);
+        if (wanted !== rig.variant.id) continue;
+        if (entry.boundRigs.get(rig.target.id)?.variantId !== rig.variant.id) {
+          needsRebind = true;
+          break;
+        }
+      }
+      if (needsRebind) {
+        beforeViewChange(sceneId);
+        applyLook();
+        afterViewChange(sceneId);
+        return;
+      }
+      // Reuse existing rig meshes without destroying or creating any Pixi nodes.
+      applyLook();
+      entry.motionScene.shownPictures = nextShown;
       entry.motionScene.view = {
         layout: entry.built.layoutName,
         ...(entry.built.lookId !== undefined && { look: entry.built.lookId }),
       };
-      entry.player.update(entry.motion);
+      for (const binding of entry.boundRigs.values()) {
+        const wanted = nextShown.get(`element:${binding.elementId}`);
+        if (wanted === binding.variantId) {
+          entry.suppressed.delete(binding.elementId);
+          updateArtworkTint(entry, binding);
+        } else {
+          entry.suppressed.add(binding.elementId);
+        }
+      }
+      syncBoundBands(entry);
       changed();
     },
-    drawNow() {
+    drawNow(time) {
       if (destroyed) return;
-      const time = clockNow();
+      const at = time ?? clockNow();
       for (const entry of players.values()) {
-        entry.player.draw(time);
-        entry.player.forget(time);
+        entry.player.draw(at);
+        entry.player.forget(at);
+        syncBoundBands(entry);
       }
     },
     destroy() {
@@ -387,6 +603,8 @@ export function createStageMotion(
       for (const entry of players.values()) {
         entry.player.destroy();
         entry.playIds.clear();
+        entry.boundRigs.clear();
+        entry.suppressed.clear();
         for (const rest of entry.restGroups.splice(0)) {
           if (!rest.destroyed) rest.destroy();
         }

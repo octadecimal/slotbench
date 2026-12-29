@@ -1,4 +1,5 @@
 import type { Clock } from "../../clock/index.ts";
+import { createStageClips } from "./clips/index.ts";
 import type {
   Box,
   ClipFact,
@@ -117,9 +118,17 @@ export function createStandInStage(
       looks: new Map(
         Object.entries(scenes).map(([id, { looks }]) => [id, new Set(looks)]),
       ),
-      ...(clips.size > 0 && { clips }),
-      ...(idle.size > 0 && { idle }),
-      ...(grids.size > 0 && { grids }),
+      ...(clips.size > 0 && {
+        createClips: (deps) =>
+          createStageClips(
+            {
+              clips,
+              ...(idle.size > 0 && { idle }),
+              ...(grids.size > 0 && { grids }),
+            },
+            deps,
+          ),
+      }),
       onStage,
       arrange() {},
     }),

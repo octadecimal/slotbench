@@ -606,29 +606,29 @@ test("ten awaits at a clip marker finish and draw once in the same frame before 
 test("a resize never leaves the canvas empty at the end of the ResizeObserver call", async ({
   page,
 }) => {
-  await expect
-    .poll(() => page.evaluate(() => window.stageDraws))
-    .toBeGreaterThan(0);
-  const observation = page.evaluate(
-    () =>
-      new Promise<{
-        readonly drawsDelta: number;
-        readonly nonEmptyPixels: number;
-        readonly width: number;
-        readonly height: number;
-      }>((resolve) => {
-        const canvas = document.querySelector("canvas")!;
-        let initial = true;
-        let drawsBefore = window.stageDraws;
-        // Registered after the stage's own observer, so it runs immediately after `fit()`
-        // inside the same ResizeObserver delivery before microtasks or paint.
-        const observer = new ResizeObserver(() => {
-          if (initial) {
-            initial = false;
-            drawsBefore = window.stageDraws;
-            return;
-          }
-          observer.disconnect();
+  // Wrap ResizeObserver BEFORE opening the stage so we inspect canvas pixels and draw
+  // counts synchronously at the end of the stage's own observer callback, before any microtask.
+  const result = await page.evaluate(async () => {
+    const Orig = window.ResizeObserver;
+    const observed: {
+      readonly width: number;
+      readonly height: number;
+      readonly drawsDelta: number;
+      readonly nonEmptyPixels: number;
+    }[] = [];
+    let draws = 0;
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText =
+      "position: fixed; left: 0; top: 0; width: 640px; height: 360px;";
+    document.body.append(canvas);
+    let ready = false;
+    window.ResizeObserver = class extends Orig {
+      constructor(cb: ResizeObserverCallback) {
+        super((entries, obs) => {
+          const before = draws;
+          cb(entries, obs);
+          // Runs synchronously inside the ResizeObserver callback BEFORE any microtask drains.
+          if (!ready) return;
           const ctx = new OffscreenCanvas(
             canvas.width,
             canvas.height,
@@ -639,29 +639,111 @@ test("a resize never leaves the canvas empty at the end of the ResizeObserver ca
           for (let i = 3; i < data.length; i += 4) {
             if (data[i]! > 0) nonEmptyPixels += 1;
           }
-          resolve({
-            drawsDelta: window.stageDraws - drawsBefore,
-            nonEmptyPixels,
+          observed.push({
             width: canvas.clientWidth,
             height: canvas.clientHeight,
+            drawsDelta: draws - before,
+            nonEmptyPixels,
           });
         });
-        observer.observe(canvas);
-      }),
-  );
-  // Wait one frame so the initial ResizeObserver observation completes before resizing.
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) =>
+      }
+    };
+    let opened: Awaited<ReturnType<typeof window.openMarkerStage>> | undefined;
+    try {
+      opened = await window.openMarkerStage(canvas, () => {
+        draws += 1;
+      });
+      // Wait for initial layout & ResizeObserver delivery to finish.
+      await new Promise<void>((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      ),
-  );
-  await page.setViewportSize({ width: 900, height: 600 });
-  const seen = await observation;
-  expect(seen.width).toBe(900);
-  expect(seen.height).toBe(600);
-  expect(seen.drawsDelta).toBeGreaterThanOrEqual(1);
-  expect(seen.nonEmptyPixels).toBeGreaterThan(100_000);
+      );
+      ready = true;
+      // Resize the canvas and wait for ResizeObserver to deliver.
+      canvas.style.width = "900px";
+      canvas.style.height = "600px";
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      return observed;
+    } finally {
+      window.ResizeObserver = Orig;
+      opened?.stop();
+      canvas.remove();
+    }
+  });
+  expect(result.length).toBeGreaterThanOrEqual(1);
+  const last = result[result.length - 1]!;
+  expect(last.width).toBe(900);
+  expect(last.height).toBe(600);
+  expect(last.drawsDelta).toBe(1);
+  expect(last.nonEmptyPixels).toBeGreaterThan(100_000);
+});
+
+test("a resize triggered on a clip marker renders once in the new size with no duplicate draw from ResizeObserver", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText =
+      "position: fixed; left: 0; top: 0; width: 640px; height: 360px;";
+    document.body.append(canvas);
+    let draws = 0;
+    const drawSizes: [number, number][] = [];
+    const opened = await window.openMarkerStage(canvas, () => {
+      draws += 1;
+      drawSizes.push([canvas.width, canvas.height]);
+    });
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+    let markerFired = false;
+    let drawsAtMarker = 0;
+    let sizesStart = 0;
+    opened.stage.running.listen((event, data) => {
+      if (event === "clipMarker" && data["marker"] === "takeoff") {
+        markerFired = true;
+        drawsAtMarker = draws;
+        sizesStart = drawSizes.length;
+        // Turn/resize the canvas synchronously inside the marker handler, and stop the
+        // clip so no subsequent animation frame draws before ResizeObserver settles.
+        canvas.style.width = "360px";
+        canvas.style.height = "640px";
+        void opened.stage.running.call("stopClip", {
+          play: data["play"] as number,
+        });
+      }
+    });
+    try {
+      void opened.stage.running.call("playSceneClip", {
+        scene: "first",
+        clip: "swap",
+      });
+      await new Promise<void>((resolve) => {
+        const waitForMarker = () => {
+          if (!markerFired) {
+            requestAnimationFrame(waitForMarker);
+            return;
+          }
+          // Wait for ResizeObserver to fire after this refresh before checking draw count.
+          requestAnimationFrame(() => resolve());
+        };
+        requestAnimationFrame(waitForMarker);
+      });
+      return {
+        drawsDelta: draws - drawsAtMarker,
+        sizes: drawSizes.slice(sizesStart),
+        dpr: devicePixelRatio,
+      };
+    } finally {
+      opened.stop();
+      canvas.remove();
+    }
+  });
+  // Only ONE render occurred for the refresh containing the marker resize, already at 360x640.
+  expect(result.drawsDelta).toBe(1);
+  expect(result.sizes).toEqual([
+    [Math.round(360 * result.dpr), Math.round(640 * result.dpr)],
+  ]);
 });
 
 test("reels spin with one drawing per frame and none when idle", async ({

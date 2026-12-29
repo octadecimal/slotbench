@@ -116,6 +116,13 @@ it("a press in the draft of the demo plays the sample win to its end", async () 
     "Win highlight mark 0,0,1,0,2,0,3,0",
     "Win highlight mark 0,1,1,1,2,1",
     "Win highlight hold",
+    "stage playSceneClip pocket-table win-sparkle 0,0",
+    "stage playSceneClip pocket-table win-sparkle 1,0",
+    "stage playSceneClip pocket-table win-sparkle 2,0",
+    "stage playSceneClip pocket-table win-sparkle 3,0",
+    "stage playSceneClip pocket-table win-sparkle 0,1",
+    "stage playSceneClip pocket-table win-sparkle 1,1",
+    "stage playSceneClip pocket-table win-sparkle 2,1",
     "Counter countTo 400",
     "stage playSceneClip pocket-table win-flourish",
     "Counter countTo 600",
@@ -264,19 +271,28 @@ describe("Pocket Lines animations", () => {
     };
   }
 
-  it("plays win-flourish on a win and starts the chime sound at its marker", async () => {
+  it("plays win-sparkle on each winning cell and win-flourish with chime marker, and none on a loss", async () => {
     const { press, advance, read, stageEvents, soundsPlayed, reported } =
       openWithStage(rounds.win);
     press();
     await advance(16);
     expect(read("lifecycle")).toBe("presenting");
-    await advance(2_000);
+    await advance(2_500);
     expect(read("lifecycle")).toBe("idle");
-    expect(
-      stageEvents
-        .filter(([event]) => event === "clipStarted")
-        .map(([, data]) => data["clip"]),
-    ).toEqual(["win-flourish", "win-flourish"]);
+    const started = stageEvents
+      .filter(([event]) => event === "clipStarted")
+      .map(([, data]) => [data["clip"], data["position"]]);
+    expect(started).toEqual([
+      ["win-sparkle", { column: 0, row: 0 }],
+      ["win-sparkle", { column: 1, row: 0 }],
+      ["win-sparkle", { column: 2, row: 0 }],
+      ["win-sparkle", { column: 3, row: 0 }],
+      ["win-sparkle", { column: 0, row: 1 }],
+      ["win-sparkle", { column: 1, row: 1 }],
+      ["win-sparkle", { column: 2, row: 1 }],
+      ["win-flourish", null],
+      ["win-flourish", null],
+    ]);
     expect(
       stageEvents
         .filter(([event]) => event === "clipMarker")
@@ -284,24 +300,41 @@ describe("Pocket Lines animations", () => {
     ).toEqual(["chime", "chime"]);
     expect(soundsPlayed).toEqual(["button-click", "button-click"]);
     expect(reported).toEqual([]);
+
+    // A losing round plays no sparkles and no flourish.
+    const loss = openWithStage(rounds.loss);
+    loss.press();
+    await loss.advance(2_000);
+    expect(loss.read("lifecycle")).toBe("idle");
+    expect(
+      loss.stageEvents.filter(([event]) => event === "clipStarted"),
+    ).toEqual([]);
+    expect(loss.reported).toEqual([]);
   });
 
-  it("skips a running win-flourish cleanly without firing late markers", async () => {
+  it("skips running win animations cleanly without firing late markers", async () => {
     const { engine, press, advance, read, stage, soundsPlayed, reported } =
       openWithStage(rounds.win);
     press();
-    // Advance until the first win-flourish has started, before its 180 ms chime marker.
+    // Advance until win-sparkle and the first win-flourish have started, before its 180 ms chime marker.
     for (let step = 0; step < 30; step += 1) {
-      if ((stage.running.read("playing") as readonly unknown[]).length > 0)
+      if (
+        (stage.running.read("playing") as readonly { clip: string }[]).some(
+          (p) => p.clip === "win-flourish",
+        )
+      ) {
         break;
+      }
       await advance(16);
     }
-    expect(stage.running.read("playing")).toHaveLength(1);
+    expect(
+      (stage.running.read("playing") as readonly unknown[]).length,
+    ).toBeGreaterThan(0);
     expect(soundsPlayed).toEqual([]);
     engine.skip();
     expect(read("lifecycle")).toBe("idle");
     expect(stage.running.read("playing")).toEqual([]);
-    await advance(1_000);
+    await advance(1_500);
     expect(soundsPlayed).toEqual([]);
     expect(reported).toEqual([]);
   });

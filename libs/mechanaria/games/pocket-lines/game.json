@@ -177,6 +177,64 @@
         },
         "nothing": true
       },
+      "winSparkle": {
+        "title": "Sparkle each winning symbol",
+        "on": {
+          "round": "win-rules-evaluated"
+        },
+        "phase": "after",
+        "do": [
+          {
+            "block": "for-each",
+            "item": "win",
+            "in": {
+              "from": "event.payload.candidates"
+            },
+            "do": [
+              {
+                "block": "if",
+                "condition": {
+                  "left": {
+                    "from": "win.disposition"
+                  },
+                  "is": "equal",
+                  "right": {
+                    "value": "accepted"
+                  }
+                },
+                "then": [
+                  {
+                    "block": "for-each",
+                    "item": "cell",
+                    "in": {
+                      "from": "win.positions"
+                    },
+                    "do": [
+                      {
+                        "block": "call",
+                        "target": "stage",
+                        "trigger": "playSceneClip",
+                        "wait": false,
+                        "with": {
+                          "scene": {
+                            "value": "pocket-table"
+                          },
+                          "clip": {
+                            "value": "win-sparkle"
+                          },
+                          "position": {
+                            "from": "cell"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
       "winFlourish": {
         "title": "Play the win flourish",
         "on": {

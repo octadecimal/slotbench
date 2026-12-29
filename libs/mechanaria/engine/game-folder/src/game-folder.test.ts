@@ -257,6 +257,7 @@ async function addMotion(
     skipFile?: boolean;
     fileContent?: string;
     checksumOverride?: string;
+    pictures?: readonly string[];
   },
 ) {
   const checksum =
@@ -269,7 +270,7 @@ async function addMotion(
   >;
   scene["animation"] = {
     motion: checksum,
-    pictures: [],
+    pictures: options?.pictures ?? [],
     fitted: [],
   };
   await writeFile(scenePath, JSON.stringify(scene));
@@ -374,12 +375,115 @@ it("reports motion problems with file and path without stopping the game", async
   expect(problem).toBeDefined();
 });
 
-it("refuses a motion file linked outside the game folder", async () => {
-  const outside = join(temp, "outside-scene");
-  const sceneDir = join(folder, "scene");
-  await addMotion(folder, sampleMotion);
-  await cp(sceneDir, outside, { recursive: true });
-  await rm(sceneDir, { recursive: true });
-  await symlink(outside, sceneDir, "junction");
-  await expect(readGameFolder(folder)).rejects.toThrow(/outside/);
+it("warns and opens cleanly when only the motion path is linked outside the game folder", async () => {
+  const motionFile = await addMotion(folder, sampleMotion, { skipFile: true });
+  const motionPath = join(folder, motionFile);
+  if (process.platform === "win32") {
+    const outsideDir = join(temp, "outside-motion-dir");
+    await mkdir(outsideDir, { recursive: true });
+    await writeFile(
+      join(outsideDir, "secret.json"),
+      JSON.stringify(sampleMotion),
+    );
+    await symlink(outsideDir, motionPath, "junction");
+  } else {
+    const outsideFile = join(temp, "outside-motion.json");
+    await writeFile(outsideFile, JSON.stringify(sampleMotion));
+    await symlink(outsideFile, motionPath);
+  }
+  const opened = await readGameFolder(folder);
+  expect(opened.scene.motion).toBeUndefined();
+  expect(opened.files.has(motionFile)).toBe(false);
+  expect(opened.warnings).toContainEqual(
+    expect.objectContaining({
+      kind: "animation",
+      file: motionFile,
+    }),
+  );
+});
+
+it("warns and skips reading a motion file larger than 2 MiB", async () => {
+  const padded = `${" ".repeat(2 * 1024 * 1024 + 64)}${JSON.stringify(sampleMotion)}`;
+  const motionFile = await addMotion(folder, sampleMotion, {
+    fileContent: padded,
+  });
+  const opened = await readGameFolder(folder);
+  expect(opened.scene.motion).toBeUndefined();
+  expect(opened.files.has(motionFile)).toBe(false);
+  expect(opened.warnings).toContainEqual(
+    expect.objectContaining({
+      kind: "animation",
+      file: motionFile,
+    }),
+  );
+});
+
+it("warns and omits animation without failing when an animation-only picture is missing, broken, or linked", async () => {
+  // 1. Animation-only picture missing from manifest.json.
+  const motionFile = await addMotion(folder, sampleMotion, {
+    pictures: ["anim-only-pic"],
+  });
+  const missingManifest = await readGameFolder(folder);
+  expect(missingManifest.scene.motion).toBeUndefined();
+  expect(missingManifest.files.has(motionFile)).toBe(false);
+  expect(
+    missingManifest.warnings.some(
+      (w) => w.kind === "animation" && w.message.includes("anim-only-pic"),
+    ),
+  ).toBe(true);
+
+  // 2. Listed in manifest.json but missing on disk.
+  const manifestPath = join(folder, "assets/manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
+    images: Record<string, { levels: { file: string }[] }>;
+  };
+  manifest.images["anim-only-pic"] = {
+    levels: [{ file: "images/anim-only-pic.png" }],
+  };
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  const missingDisk = await readGameFolder(folder);
+  expect(missingDisk.scene.motion).toBeUndefined();
+  expect(missingDisk.files.has(motionFile)).toBe(false);
+  expect(
+    missingDisk.warnings.some(
+      (w) =>
+        w.kind === "animation" && w.file === "assets/images/anim-only-pic.png",
+    ),
+  ).toBe(true);
+
+  // 3. Listed in manifest.json and present on disk, but corrupted image bytes.
+  const animAssetPath = join(folder, "assets/images/anim-only-pic.png");
+  await mkdir(join(folder, "assets/images"), { recursive: true });
+  await writeFile(animAssetPath, "not a png");
+  const brokenPng = await readGameFolder(folder);
+  expect(brokenPng.scene.motion).toBeUndefined();
+  expect(brokenPng.files.has(motionFile)).toBe(false);
+  expect(brokenPng.files.has("assets/images/anim-only-pic.png")).toBe(false);
+  expect(
+    brokenPng.warnings.some(
+      (w) =>
+        w.kind === "animation" && w.file === "assets/images/anim-only-pic.png",
+    ),
+  ).toBe(true);
+
+  // 4. Linked outside the game folder: never read, warns, omits animation, opens game.
+  await rm(animAssetPath);
+  if (process.platform === "win32") {
+    const outsideImgDir = join(temp, "outside-img-dir");
+    await mkdir(outsideImgDir, { recursive: true });
+    await symlink(outsideImgDir, animAssetPath, "junction");
+  } else {
+    const outsideImg = join(temp, "outside-img.png");
+    await writeFile(outsideImg, "not a png");
+    await symlink(outsideImg, animAssetPath);
+  }
+  const linkedImg = await readGameFolder(folder);
+  expect(linkedImg.scene.motion).toBeUndefined();
+  expect(linkedImg.files.has("assets/images/anim-only-pic.png")).toBe(false);
+  expect(
+    linkedImg.warnings.some(
+      (w) =>
+        w.kind === "animation" && w.file === "assets/images/anim-only-pic.png",
+    ),
+  ).toBe(true);
 });

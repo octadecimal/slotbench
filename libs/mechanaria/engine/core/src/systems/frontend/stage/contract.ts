@@ -156,6 +156,30 @@ export interface ClipFact {
   readonly markers?: readonly ClipMarkerFact[];
 }
 
+/** Shared lookup for element clips by element id and name. */
+export function matchingElementClips(
+  clips: readonly ClipFact[] | undefined,
+  elementId: string,
+  name: string,
+): ClipFact[] {
+  return (clips ?? []).filter(
+    (clip) =>
+      clip.subject.kind === "element" &&
+      clip.subject.id === elementId &&
+      clip.name === name,
+  );
+}
+
+/** Shared lookup for scene clips by name. */
+export function matchingSceneClips(
+  clips: readonly ClipFact[] | undefined,
+  name: string,
+): ClipFact[] {
+  return (clips ?? []).filter(
+    (clip) => clip.subject.kind === "scene" && clip.name === name,
+  );
+}
+
 /** The stage as a module sees it. */
 export interface Stage {
   /**
@@ -194,7 +218,7 @@ const reelPosition = {
   type: "data",
   optional: true,
   about:
-    "Reel position `{ column, row }` when the clip's place is chosen by the game.",
+    "Reel position `{ column, row }` or `[column, row]` when the clip's place is chosen by the game.",
 } as const;
 const playIdentity = {
   clip: { type: "text" },
@@ -246,13 +270,13 @@ export const stage: SystemContract<Stage> = {
       hide: { with: element, finishes: "elementHidden" },
       playClip: {
         about:
-          "Plays a clip on an element, by name. Finishes when the clip ends or is stopped.",
+          "Plays a clip on an element, by name. Finishes when the clip ends or is stopped; a snap cuts it short silently without clipEnded.",
         with: { ...element, ...clipName, blend, strength },
         finishes: "clipEnded",
       },
       playSceneClip: {
         about:
-          "Plays one of the scene's own clips, with an optional reel position. Finishes when it ends or is stopped.",
+          "Plays one of the scene's own clips, with an optional reel position. Finishes when it ends or is stopped; a snap cuts it short silently without clipEnded.",
         with: {
           ...scene,
           ...clipName,
@@ -264,7 +288,7 @@ export const stage: SystemContract<Stage> = {
       },
       stopClip: {
         about:
-          "Stops a playing clip by its number, or stops matching clips on an element or scene.",
+          "Stops a playing clip by its number, or stops matching clips on an element or scene. A snap stops all clips silently without clipStopped.",
         with: {
           play: {
             type: "number",

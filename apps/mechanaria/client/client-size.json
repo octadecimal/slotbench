@@ -1,58 +1,28 @@
 {
-  "commit": "42fe6a1805407c1ed1ad1c119047e6de54292f52",
+  "commit": "734414a69c70a19f546d9f6eee394ef2d1b543b0",
   "base": {
-    "raw": 739809,
-    "gzip": 225616,
+    "raw": 732617,
+    "gzip": 220127,
     "files": [
       {
-        "file": "Geometry-BncK8HQf.js",
-        "raw": 140480,
-        "gzip": 42550
+        "file": "browserAll-Dq7G5Amf.js",
+        "raw": 29,
+        "gzip": 49
       },
       {
-        "file": "browserAll-DK0NqXgO.js",
-        "raw": 43660,
-        "gzip": 11155
+        "file": "engine-44Nnrl0N.js",
+        "raw": 721563,
+        "gzip": 215048
       },
       {
-        "file": "defaultFilter.vert-Bj4g9K4z.js",
-        "raw": 652,
-        "gzip": 290
+        "file": "index-Dw-zejF3.js",
+        "raw": 5349,
+        "gzip": 2483
       },
       {
-        "file": "getPo2TextureFromSource-CoetN8Rk.js",
-        "raw": 8070,
-        "gzip": 2767
-      },
-      {
-        "file": "index-6N7Iqw8Q.js",
-        "raw": 14500,
-        "gzip": 5870
-      },
-      {
-        "file": "init-8pWwzWFX.js",
-        "raw": 14883,
-        "gzip": 4619
-      },
-      {
-        "file": "lib-kllSH8F4.js",
-        "raw": 3766,
-        "gzip": 1819
-      },
-      {
-        "file": "rolldown-runtime-Dl_DZoUm.js",
-        "raw": 590,
-        "gzip": 356
-      },
-      {
-        "file": "src-CNnKMBZM.js",
-        "raw": 120017,
-        "gzip": 35522
-      },
-      {
-        "file": "start-systems-4IgWSFQZ.js",
-        "raw": 390394,
-        "gzip": 119503
+        "file": "start-systems-D345lIHk.js",
+        "raw": 2908,
+        "gzip": 1401
       },
       {
         "file": "start-systems-oUa1607o.css",
@@ -60,35 +30,35 @@
         "gzip": 1097
       },
       {
-        "file": "webworkerAll-C5tpY3jO.js",
-        "raw": 58,
-        "gzip": 68
+        "file": "webworkerAll-Dq7G5Amf.js",
+        "raw": 29,
+        "gzip": 49
       }
     ]
   },
   "motionPlayer": {
-    "raw": 53556,
-    "gzip": 19097,
+    "raw": 59283,
+    "gzip": 21210,
     "files": [
       {
-        "file": "motion-BPqqCl_j.js",
-        "raw": 20291,
-        "gzip": 6811
+        "file": "motion-BpV8lebT.js",
+        "raw": 38908,
+        "gzip": 14302
       },
       {
-        "file": "motion-BxvMhjdT.js",
+        "file": "motion-BrbPXhCw.js",
+        "raw": 20320,
+        "gzip": 6837
+      },
+      {
+        "file": "motion-T66d3vGY.js",
         "raw": 55,
         "gzip": 71
-      },
-      {
-        "file": "motion-D8v0cg1H.js",
-        "raw": 33210,
-        "gzip": 12215
       }
     ]
   },
   "total": {
-    "raw": 793365,
-    "gzip": 244713
+    "raw": 791900,
+    "gzip": 241337
   }
 }

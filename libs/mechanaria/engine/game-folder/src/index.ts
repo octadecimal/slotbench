@@ -15,6 +15,7 @@ import {
   loadSceneMotion,
   motionFileName,
 } from "mechanaria-engine-frontend/motion";
+import type { SceneWarning } from "mechanaria-engine-frontend/scene";
 import { readScene } from "mechanaria-engine-frontend/scene";
 import { readMathPackage } from "mechanaria-round-picker-backend";
 import sharp from "sharp";
@@ -33,6 +34,9 @@ const manifestFile = "assets/manifest.json";
 const identityFile = "math/identity.json";
 const factsFile = "math/facts.json";
 const roundsFolder = "math/rounds";
+
+/** Maximum size of a scene motion JSON file read by `readGameFolder` (2 MiB). */
+export const MAX_MOTION_BYTES = 2 * 1024 * 1024;
 
 const parse = (bytes: Buffer): unknown => JSON.parse(bytes.toString("utf8"));
 const reason = (error: unknown) =>
@@ -104,36 +108,26 @@ export async function readGameFolder(folder: string) {
       mustPass("The scene", check(BuiltScene, parse(sceneBytes))),
     );
   let scene = built && checked(sceneFile, () => readScene(built));
+  let motionFile: string | undefined;
   if (built?.animation && scene) {
-    const motionFile = motionFileName(built.animation.motion);
+    motionFile = motionFileName(built.animation.motion);
     let motionBytes: Buffer | undefined;
     let motionReadProblem: string | undefined;
     try {
       const path = await inside(root, motionFile);
-      if (!(await stat(path)).isFile()) {
+      const info = await stat(path);
+      if (!info.isFile()) {
         motionReadProblem = "This must be a file.";
+      } else if (info.size > MAX_MOTION_BYTES) {
+        motionReadProblem = `The scene's animation file is ${info.size} bytes, over the ${MAX_MOTION_BYTES}-byte limit.`;
       } else {
         motionBytes = await readFile(path);
-        files.set(motionFile, motionBytes);
       }
     } catch (error) {
-      if (
-        error instanceof Error &&
-        "code" in error &&
-        error.code === "ENOENT"
-      ) {
-        motionReadProblem = "The scene's animation file is missing.";
-      } else {
-        const message = reason(error);
-        if (
-          message.includes("outside the game folder") ||
-          message.includes("link to another path")
-        ) {
-          problem(motionFile, message);
-        } else {
-          motionReadProblem = message;
-        }
-      }
+      motionReadProblem =
+        error instanceof Error && "code" in error && error.code === "ENOENT"
+          ? "The scene's animation file is missing."
+          : reason(error);
     }
     if (motionBytes) {
       let parsedMotion: unknown;
@@ -151,6 +145,7 @@ export async function readGameFolder(folder: string) {
               motionReadProblem,
             )
           : await loadSceneMotion(scene, parsedMotion, motionFile);
+      if (scene.motion) files.set(motionFile, motionBytes);
     } else {
       scene = await loadSceneMotion(
         scene,
@@ -193,13 +188,6 @@ export async function readGameFolder(folder: string) {
         problem(manifestFile, `No file for sound "${id}" from ${gameFile}.`);
       }
     }
-    const names = new Set(
-      [
-        ...Object.values(manifest.images),
-        ...Object.values(manifest.sounds),
-      ].flatMap(({ levels }) => levels.map(({ file }) => `assets/${file}`)),
-    );
-    for (const name of names) await read(name, true);
     const dimensions = new Map<
       string,
       { width: number; height: number } | undefined
@@ -210,23 +198,36 @@ export async function readGameFolder(folder: string) {
         if (maskId && !dimensions.has(maskId))
           dimensions.set(maskId, crop.output);
         if (effects) {
-          for (const id of [effects.shadow, effects.glow]) {
-            if (!dimensions.has(id)) dimensions.set(id, undefined);
+          for (const effectId of [effects.shadow, effects.glow]) {
+            if (!dimensions.has(effectId)) dimensions.set(effectId, undefined);
           }
         }
-      }
-      for (const id of built.animation?.pictures ?? []) {
-        if (!dimensions.has(id)) dimensions.set(id, undefined);
       }
       if (built.grid.maskId && !dimensions.has(built.grid.maskId)) {
         dimensions.set(built.grid.maskId, built.layouts.landscape.size);
       }
     }
+    const animationOnlyIds = new Set<string>(
+      [
+        ...(built?.animation?.pictures ?? []),
+        ...(scene?.motion?.pictures ?? []),
+      ].filter((id) => !dimensions.has(id)),
+    );
+    const requiredNames = new Set(
+      [
+        ...Object.entries(manifest.images)
+          .filter(([id]) => !animationOnlyIds.has(id))
+          .map(([, entry]) => entry),
+        ...Object.values(manifest.sounds),
+      ].flatMap(({ levels }) => levels.map(({ file }) => `assets/${file}`)),
+    );
+    for (const name of requiredNames) await read(name, true);
     for (const [id] of dimensions) {
       if (!Object.hasOwn(manifest.images, id))
         problem(manifestFile, `No file for picture "${id}" from ${sceneFile}.`);
     }
     for (const [id, { levels }] of Object.entries(manifest.images)) {
+      if (animationOnlyIds.has(id)) continue;
       for (const { file } of levels) {
         const name = `assets/${file}`;
         const bytes = files.get(name);
@@ -243,6 +244,53 @@ export async function readGameFolder(folder: string) {
         } catch (error) {
           problem(name, reason(error));
         }
+      }
+    }
+    if (animationOnlyIds.size > 0 && scene) {
+      const animWarnings: SceneWarning[] = [];
+      const animFiles = new Map<string, Buffer>();
+      for (const id of animationOnlyIds) {
+        const entry = Object.hasOwn(manifest.images, id)
+          ? manifest.images[id]
+          : undefined;
+        if (!entry) {
+          animWarnings.push({
+            kind: "animation",
+            file: manifestFile,
+            message: `${manifestFile}: No file for animation picture "${id}".`,
+          });
+          continue;
+        }
+        for (const { file } of entry.levels) {
+          const name = `assets/${file}`;
+          if (requiredNames.has(name) || animFiles.has(name)) continue;
+          try {
+            const path = await inside(root, name);
+            if (!(await stat(path)).isFile()) {
+              throw new Error("This must be a file.");
+            }
+            const bytes = await readFile(path);
+            await sharp(bytes).metadata();
+            animFiles.set(name, bytes);
+          } catch (error) {
+            animWarnings.push({
+              kind: "animation",
+              file: name,
+              message: `${name}: ${reason(error)}`,
+            });
+          }
+        }
+      }
+      if (animWarnings.length > 0) {
+        // Omit all animations for this scene when any animation-only picture is unusable.
+        if (motionFile) files.delete(motionFile);
+        const { motion: _dropMotion, clips: _dropClips, ...rest } = scene;
+        scene = {
+          ...rest,
+          warnings: [...(scene.warnings ?? []), ...animWarnings],
+        };
+      } else {
+        for (const [name, bytes] of animFiles) files.set(name, bytes);
       }
     }
   }

@@ -150,3 +150,33 @@ it("runs afterFrame in the same frame after eachFrame listeners and microtasks",
     system.afterFrame?.(() => order.push("outside-after")),
   ).toBeUndefined();
 });
+
+it("gives afterFrame the exact time sampled for that frame even if time advances during the frame", async () => {
+  const queue: (() => void)[] = [];
+  vi.stubGlobal("requestAnimationFrame", (run: () => void) => {
+    queue.push(run);
+    return queue.length;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+    queue[id - 1] = () => {};
+  });
+  const { system } = createClock();
+  let frameTime = -1;
+  let drawTime: number | undefined;
+  system.eachFrame((t) => {
+    frameTime = t;
+    system.afterFrame?.((at) => {
+      drawTime = at;
+    });
+  });
+  system.eachFrame(() => {
+    // Another listener advances time before afterFrame runs.
+    vi.setSystemTime(Date.now() + 15);
+  });
+  const frame = queue.splice(0);
+  for (const run of frame) {
+    run();
+    await Promise.resolve();
+  }
+  expect(drawTime).toBe(frameTime);
+});

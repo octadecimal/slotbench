@@ -608,17 +608,12 @@ function openRealStage(
     scenes: [scene.id],
     onStage: [scene.id],
     looks: new Map([[scene.id, new Set(scene.looks?.keys())]]),
-    clips: new Map([[scene.id, scene.motion?.clips ?? []]]),
-    ...(options?.idle && { idle: new Map([[scene.id, options.idle]]) }),
-    grids: new Map([
-      [scene.id, { columns: scene.grid.columns, rows: scene.grid.rows }],
-    ]),
-    motion: stageMotion.hooks,
+    createClips: stageMotion.createClips(
+      options?.idle ? new Map([[scene.id, options.idle]]) : undefined,
+    ),
     arrange() {},
     showLook(id, look) {
-      stageMotion?.beforeViewChange(id);
-      built.setLook(look);
-      stageMotion?.afterViewChange(id);
+      stageMotion.changeLook(id, look, () => built.setLook(look));
     },
   });
   const turn = (tall: boolean) => {
@@ -1157,11 +1152,14 @@ describe("real Pixi stage motion behavior", () => {
       expect(meshOf(built, "hero-a")?.texture.label).toBe("hero-a-land");
       expect(firstVertexY(built, "hero-a")!).toBeLessThan(-30);
 
-      // Switch to bonus look (no rig for hero-a-bonus): rests with bonus picture.
+      // Switch to bonus look (no rig for hero-a-bonus): rests with bonus picture, reusing mesh.
       await stage.running.call("setLook", { scene: "arena", look: "bonus" });
       draw();
-      expect(meshOf(built, "hero-a")).toBeUndefined();
+      expect(meshOf(built, "hero-a")?.parent?.parent?.parent?.visible).toBe(
+        false,
+      );
       expect(built.art.get("hero-a-art")?.texture.label).toBe("hero-a-bonus");
+      expect(built.art.get("hero-a-art")?.renderable).toBe(true);
 
       clock.advance(600);
       await expect(done).resolves.toMatchObject({
@@ -1282,6 +1280,55 @@ describe("real Pixi stage motion behavior", () => {
       clock.advance(600);
       await expect(fullDone).resolves.toMatchObject({ reason: "finished" });
 
+      // Overlapping blend comparison: mid-blend at +200 ms with blend: 400 differs from default 120 ms,
+      // and blend: 0 snaps immediately at +0 ms instead of holding the previous pose.
+      void stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "jump",
+        blend: 0,
+      });
+      clock.advance(600);
+      draw();
+      const midAirY = firstVertexY(built, "hero-a")!;
+      expect(midAirY).toBeLessThan(-40);
+
+      // Start `idle` (near rest, y ~ 0) over `jump` with blend: 400 and sample at +200 ms (past default 120 ms).
+      const slowIdle = stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "idle",
+        blend: 400,
+      });
+      clock.advance(200);
+      draw();
+      const midBlendY = firstVertexY(built, "hero-a")!;
+      // Halfway between mid-air jump and idle: clearly still elevated (default 120 ms would already be at idle ~0).
+      expect(midBlendY).toBeLessThan(-10);
+      await stage.running.call("stopClip", {
+        element: { scene: "arena", element: "hero-a" },
+      });
+      await slowIdle;
+
+      // Now compare blend: 0 at +0 ms over `jump`: jumps immediately to idle (~0) instead of staying in mid-air.
+      void stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "jump",
+        blend: 0,
+      });
+      clock.advance(600);
+      draw();
+      expect(firstVertexY(built, "hero-a")!).toBeLessThan(-40);
+      const instantIdle = stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "idle",
+        blend: 0,
+      });
+      draw();
+      expect(firstVertexY(built, "hero-a")!).toBeGreaterThan(-10);
+      await stage.running.call("stopClip", {
+        element: { scene: "arena", element: "hero-a" },
+      });
+      await instantIdle;
+
       // Strength 0 draws no particles for effects while keeping clip end time.
       const zeroEffect = stage.running.call("playSceneClip", {
         scene: "arena",
@@ -1298,6 +1345,164 @@ describe("real Pixi stage motion behavior", () => {
       });
     } finally {
       dispose();
+    }
+  });
+
+  it("lets a clipStarted listener stop, takeOff, or snap the play on the real stage without hanging", async () => {
+    const { scene, textures } = await buildJumpFixture();
+    const { stage, draw, dispose } = openRealStage(scene, textures);
+    try {
+      let stopDone: Promise<Record<string, unknown>> | undefined;
+      const unlisten = stage.running.listen((event, data) => {
+        if (event === "clipStarted" && data["clip"] === "idle") {
+          stopDone = stage.running.call("stopClip", {
+            play: data["play"] as number,
+          });
+        }
+      });
+      const playDone = stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "idle",
+      });
+      expect((await stopDone)?.["problem"]).toBeUndefined();
+      await expect(playDone).resolves.toMatchObject({
+        clip: "idle",
+        reason: "stopped",
+      });
+      expect(stage.running.read("playing")).toEqual([]);
+      draw();
+      unlisten();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("reflects hide, fade, and move of a child artwork on the rig's band and reuses the same mesh across look changes", async () => {
+    const { scene, textures } = await buildJumpFixture({
+      bonusNoRigForHeroA: true,
+    });
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      void stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "jump",
+        blend: 0,
+      });
+      clock.advance(400);
+      draw();
+      const meshBefore = meshOf(built, "hero-a")!;
+      expect(meshBefore).toBeDefined();
+      const artBand = meshBefore.parent!;
+
+      // Hiding, fading, and moving the child artwork element must apply to the rig band.
+      const heroArt = { scene: "arena", element: "hero-a-art" };
+      await stage.running.call("hide", { element: heroArt });
+      draw();
+      expect(artBand.visible).toBe(false);
+
+      await stage.running.call("show", { element: heroArt });
+      await stage.running.call("fade", { element: heroArt, to: 0 });
+      draw();
+      expect(artBand.visible).toBe(true);
+      expect(artBand.alpha).toBe(0);
+
+      await stage.running.call("fade", { element: heroArt, to: 1 });
+      await stage.running.call("move", { element: heroArt, x: 110, y: -20 });
+      draw();
+      expect(artBand.alpha).toBe(1);
+      expect(artBand.position.x).toBe(110);
+      expect(artBand.position.y).toBe(-20);
+
+      // Switching to bonus look (no rig -> rests) and back reuses the exact same Mesh node.
+      const countNodes = (node: Container): number =>
+        1 + node.children.reduce((sum, child) => sum + countNodes(child), 0);
+      const nodesBefore = countNodes(built.container);
+
+      await stage.running.call("setLook", { scene: "arena", look: "bonus" });
+      draw();
+      expect(built.art.get("hero-a-art")?.renderable).toBe(true);
+      expect(built.art.get("hero-a-art")?.texture.label).toBe("hero-a-bonus");
+      expect(meshBefore.destroyed).toBe(false);
+      // Mesh must not be visible while resting in bonus look.
+      let visibleInChain = true;
+      for (let cur: Container | null = meshBefore; cur; cur = cur.parent) {
+        if (!cur.visible) {
+          visibleInChain = false;
+          break;
+        }
+      }
+      expect(visibleInChain).toBe(false);
+      expect(countNodes(built.container)).toBe(nodesBefore);
+
+      await stage.running.call("setLook", { scene: "arena" });
+      draw();
+      expect(meshOf(built, "hero-a")).toBe(meshBefore);
+      expect(meshBefore.destroyed).toBe(false);
+      expect(countNodes(built.container)).toBe(nodesBefore);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("plays a replacement clip with the same name on the same element without changing the trigger call", async () => {
+    const first = await buildJumpFixture();
+    // Replace the `jump` clip on `hero-a` with a new clip id and opposite displacement (downward +40 px).
+    const replacedDoc: MotionDocument = {
+      ...first.motionDoc,
+      clips: first.motionDoc.clips.map((clip) =>
+        clip.kind === "movement" &&
+        clip.target.kind === "element" &&
+        clip.target.id === "hero-a" &&
+        clip.name === "jump"
+          ? {
+              ...clip,
+              id: "hero-a-jump-v2",
+              whole: [
+                { at: 0, pose: [0, 0, 0, 1, 1] },
+                { at: 0.5, pose: [0, 40, 0, 1, 1] },
+                { at: 1, pose: [0, 0, 0, 1, 1] },
+              ],
+              bones: [],
+            }
+          : clip,
+      ),
+    };
+    const checksum = await motionChecksum(replacedDoc);
+    const secondScene = await loadSceneMotion(
+      readScene({
+        ...first.scene.document,
+        animation: { ...first.scene.document.animation!, motion: checksum },
+      }),
+      replacedDoc,
+    );
+
+    const call = {
+      element: { scene: "arena", element: "hero-a" },
+      clip: "jump",
+      blend: 0,
+    };
+    const stage1 = openRealStage(first.scene, first.textures, {
+      idle: { "hero-a": null, "hero-b": null },
+    });
+    const stage2 = openRealStage(secondScene, first.textures, {
+      idle: { "hero-a": null, "hero-b": null },
+    });
+    try {
+      void stage1.stage.running.call("playClip", call);
+      void stage2.stage.running.call("playClip", call);
+      stage1.clock.advance(600);
+      stage2.clock.advance(600);
+      stage1.draw();
+      stage2.draw();
+      // Original jump rises (y < -40); replacement clip with the same name drops (y > +30).
+      expect(firstVertexY(stage1.built, "hero-a")!).toBeLessThan(-40);
+      expect(firstVertexY(stage2.built, "hero-a")!).toBeGreaterThan(30);
+    } finally {
+      stage1.dispose();
+      stage2.dispose();
     }
   });
 });
