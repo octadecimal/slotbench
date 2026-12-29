@@ -139,13 +139,26 @@ test('Slice 21a: symbols flow — name six, look at sets, swap, check, apply, an
   });
 });
 
-test('Slice 21a: phone 390px layout works without horizontal overflow', async ({ page }) => {
+test('Slice 21a: phone 390px layout works without horizontal overflow and shows swap peek; 768px hides swap peek', async ({ page }) => {
   await withSymbolsPreview(page, false, { width: 390, height: 844 }, async () => {
-    await page.getByRole('button', { name: 'Show Inspector' }).click();
+    const showBtn = page.getByRole('button', { name: 'Show Inspector' });
+    await showBtn.click();
     await page.getByRole('button', { name: 'Runtime reels', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Look at the three sets' })).toBeVisible();
     await page.getByRole('button', { name: 'Look at the three sets' }).click();
     await expect(page.getByRole('button', { name: 'Use Set 1' })).toBeVisible();
+    const overflow390 = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    expect(overflow390).toBe(false);
+
+    if (await showBtn.isVisible()) await showBtn.click();
+    await page.getByRole('button', { name: /Blue anchor/ }).click();
+    await expect(page.getByRole('heading', { name: 'Blue anchor' })).toBeVisible();
+    await expect(page.locator('.wg-peek')).toBeVisible();
+
+    await page.setViewportSize({ width: 768, height: 1024 });
+    if (await showBtn.isVisible()) await showBtn.click();
+    await expect(page.getByRole('heading', { name: 'Blue anchor' })).toBeVisible();
+    await expect(page.locator('.wg-peek')).toBeHidden();
   });
 });
 
@@ -292,7 +305,7 @@ test('Slice 21a: cancel retry before first publication preserves failed slot acr
     await page.getByRole('button', { name: 'Paint Set 2 again' }).click();
     await expect(page.getByText('3 of 3 sets are ready')).toBeVisible({ timeout: 10000 });
     await expect(page.getByText('Set 4')).toHaveCount(0);
-  }, /Harbor Failed/, ['--complete-queued', '--complete-delay=1200']);
+  }, /Harbor Failed/, ['--complete-queued', '--complete-delay=3000']);
 });
 
 test('Slice 21a: live site (wholeGame off) hides symbol painting UI', async ({ page }) => {

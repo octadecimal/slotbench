@@ -1886,7 +1886,59 @@ void test('Slice 21a: blocked no-entry retry takes slot ownership and blocks sta
     );
   });
 
-  // Retry the blocked no-entry child directly -> allowed; stale retry of original firstJobId:2 -> rejected
+  // While blockedRetryId is settled (BEFORE starting its child), stale retry of original firstJobId:2 -> 409
+  const staleBeforeChild = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/${firstJobId}/retry-set`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: { requestId: randomUUID(), tryIndex: 2 },
+  });
+  assert.equal(staleBeforeChild.statusCode, 409);
+
+  // Invalid indices 2/3 on settled blocked single-set retry return 409 without enqueueing
+  const beforeInvalidCount = z.object({ n: z.number() }).parse(
+    db.read(tx => tx.get('SELECT COUNT(*) AS n FROM worker_jobs WHERE project = ?', project.projectId)),
+  );
+  for (const badIndex of [2, 3]) {
+    const badRes = await app.inject({
+      method: 'POST',
+      url: `/projects/${project.projectId}/tries/${blockedRetryId}/retry-set`,
+      headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+      payload: { requestId: randomUUID(), tryIndex: badIndex },
+    });
+    assert.equal(badRes.statusCode, 409);
+  }
+  const afterInvalidCount = z.object({ n: z.number() }).parse(
+    db.read(tx => tx.get('SELECT COUNT(*) AS n FROM worker_jobs WHERE project = ?', project.projectId)),
+  );
+  assert.equal(afterInvalidCount.n, beforeInvalidCount.n);
+
+  // Also cover failed no-entry state: rejects stale ancestor (409) before starting child, and rejects indices 2/3 (409)
+  db.write(tx => {
+    tx.run("UPDATE worker_jobs SET job = json_set(job, '$.state', 'failed') WHERE id = ?", blockedRetryId);
+  });
+  const staleWhileFailed = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/${firstJobId}/retry-set`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: { requestId: randomUUID(), tryIndex: 2 },
+  });
+  assert.equal(staleWhileFailed.statusCode, 409);
+  for (const badIndex of [2, 3]) {
+    const badRes = await app.inject({
+      method: 'POST',
+      url: `/projects/${project.projectId}/tries/${blockedRetryId}/retry-set`,
+      headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+      payload: { requestId: randomUUID(), tryIndex: badIndex },
+    });
+    assert.equal(badRes.statusCode, 409);
+  }
+  const afterFailedInvalidCount = z.object({ n: z.number() }).parse(
+    db.read(tx => tx.get('SELECT COUNT(*) AS n FROM worker_jobs WHERE project = ?', project.projectId)),
+  );
+  assert.equal(afterFailedInvalidCount.n, beforeInvalidCount.n);
+
+  // Retry the failed/blocked no-entry child directly with tryIndex 1 -> succeeds
   const retryBlockedRes = await app.inject({
     method: 'POST',
     url: `/projects/${project.projectId}/tries/${blockedRetryId}/retry-set`,
@@ -1894,12 +1946,4 @@ void test('Slice 21a: blocked no-entry retry takes slot ownership and blocks sta
     payload: { requestId: randomUUID(), tryIndex: 1 },
   });
   assert.equal(retryBlockedRes.statusCode, 201, retryBlockedRes.body);
-
-  const staleAncestorRes = await app.inject({
-    method: 'POST',
-    url: `/projects/${project.projectId}/tries/${firstJobId}/retry-set`,
-    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
-    payload: { requestId: randomUUID(), tryIndex: 2 },
-  });
-  assert.notEqual(staleAncestorRes.statusCode, 201);
 });

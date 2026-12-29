@@ -372,8 +372,9 @@ export function retryFailedSet(
     ? (z.object({ tries: z.array(TryEntry) }).safeParse(targetJob.checkpoint).data?.tries ?? [])
     : [];
   const entry = targetTries.find(t => t.index === parsed.tryIndex);
+  const maxSlots = parseRetrySetRequestId(targetJob.requestId) ? 1 : targetPayload.count;
   const failedSlot = entry?.status === 'failed'
-    || (!entry && (targetJob.state === 'failed' || targetJob.state === 'blocked') && parsed.tryIndex <= targetPayload.count);
+    || (!entry && (targetJob.state === 'failed' || targetJob.state === 'blocked') && parsed.tryIndex <= maxSlots);
   if (!failedSlot) {
     throw new InvalidTransition('Target set is not failed');
   }
