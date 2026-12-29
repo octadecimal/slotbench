@@ -104,7 +104,7 @@ export function createSharpnessController(options?: {
     if (now < warmupUntil) return false;
     if (windowStart === 0) {
       windowStart = now;
-      drawnFrames = sample.drawn ? 1 : 0;
+      drawnFrames = 0;
       return false;
     }
     if (sample.drawn) drawnFrames++;
@@ -116,10 +116,13 @@ export function createSharpnessController(options?: {
     drawnFrames = 0;
 
     if (beforeStep) {
-      if (fps < beforeStep.fps * 1.12) {
+      // The step helped if it reached healthy speed (>= thresholdFps) OR raised fps by >= 12%.
+      const helped = fps >= thresholdFps || fps >= beforeStep.fps * 1.12;
+      if (!helped) {
         step = beforeStep.step;
         settled = true;
         beforeStep = null;
+        resetWindow();
         return true;
       }
       beforeStep = null;
@@ -134,8 +137,9 @@ export function createSharpnessController(options?: {
       if (lowMs >= 1000) {
         beforeStep = { fps, step };
         step++;
-        lowMs = 0;
         warmupUntil = now + 500;
+        // Start a brand-new window after warmup so the warmup pause is not counted in `elapsed`.
+        resetWindow();
         return true;
       }
     } else {
