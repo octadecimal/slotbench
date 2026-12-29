@@ -32,7 +32,7 @@ function keyTime({ length, hold, loop }: Movement, time: number): number {
       time = start + ((time - end) % (end - start));
     }
   }
-  return Math.min(1, time / length);
+  return Math.max(0, Math.min(1, time / length));
 }
 
 function sample(frames: NonNullable<Movement["whole"]>, time: number): Pose {
@@ -54,13 +54,10 @@ export function sampleMovement(movement: Movement, time: number, scale = 1) {
   const pictures =
     strength > 0 && movement.pictures
       ? new Map(
-          movement.pictures.map(({ partId, keys }) => {
-            let pic: string | undefined;
-            for (const { at: keyAt, picture } of keys) {
-              if (keyAt <= raw) pic = picture ?? undefined;
-            }
-            return [partId, pic];
-          }),
+          movement.pictures.map(({ partId, keys }) => [
+            partId,
+            keys.findLast(({ at }) => at <= raw)?.picture ?? undefined,
+          ]),
         )
       : undefined;
   return {

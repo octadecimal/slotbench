@@ -1201,64 +1201,162 @@ export function partPicturesMissingUpfront() {
       tint: "#ffffff",
     },
   ];
-  const throwsMissing = (fn: () => void) => {
+  const throwsMissing = (fn: () => void, idPattern: RegExp) => {
     try {
       fn();
       return false;
     } catch (error) {
       return (
-        error instanceof RangeError && /Missing rig picture/.test(error.message)
+        error instanceof RangeError &&
+        /Missing rig picture/.test(error.message) &&
+        idPattern.test(error.message)
       );
     }
   };
   const parent = new Container();
-  const separateThrows = throwsMissing(() =>
-    createRigDrawing(
-      parent,
-      new Map([["head-open", Texture.WHITE]]),
-      makeRig(false),
-      layers,
-    ),
+  const separateThrows = throwsMissing(
+    () =>
+      createRigDrawing(
+        parent,
+        new Map([["head-open", Texture.WHITE]]),
+        makeRig(false),
+        layers,
+      ),
+    /head-closed-late/,
   );
-  const packedThrows = throwsMissing(() =>
-    createRigDrawing(
-      parent,
-      new Map([["atlas-main", Texture.WHITE]]),
-      makeRig(true),
-      layers,
-    ),
+  const packedThrows = throwsMissing(
+    () =>
+      createRigDrawing(
+        parent,
+        new Map([["atlas-main", Texture.WHITE]]),
+        makeRig(true),
+        layers,
+      ),
+    /atlas-late/,
   );
+  const layout = {
+    projectId: "p",
+    sceneId: "s",
+    state: "built" as const,
+    schemaVersion: 1 as const,
+    revisionId: "1",
+    hierarchy: { roots: [], elements: [] },
+    layouts: {
+      landscape: { size, safeArea: rect, placements: {} },
+    },
+    grid: { opening: rect, columns: 1, rows: 1, symbols: ["a"] },
+    variants: [],
+  };
   const motion = readMotion({
     schemaVersion: 1,
     rigs: [makeRig(false)],
     clips: [],
   });
-  const playerThrows = throwsMissing(() =>
-    playMotion(
-      {
-        layout: {
-          projectId: "p",
-          sceneId: "s",
-          state: "built",
-          schemaVersion: 1,
-          revisionId: "1",
-          hierarchy: { roots: [], elements: [] },
-          layouts: {
-            landscape: { size, safeArea: rect, placements: {} },
-          },
-          grid: { opening: rect, columns: 1, rows: 1, symbols: ["a"] },
-          variants: [],
+  const playerThrows = throwsMissing(
+    () =>
+      playMotion(
+        {
+          layout,
+          pictures: new Map([["head-open", Texture.WHITE]]),
+          front: () => undefined,
+          artwork: () => undefined,
+          rig: () => ({ parent, rest: new Container(), layers }),
         },
-        pictures: new Map([["head-open", Texture.WHITE]]),
-        front: () => undefined,
-        artwork: () => undefined,
-        rig: () => ({ parent, rest: new Container(), layers }),
-      },
-      motion,
-    ),
+        motion,
+      ),
+    /head-closed-late/,
   );
+
+  // Symbol missing its alternate picture must throw at startup naming the picture ID.
+  const symRig = {
+    ...makeRig(false),
+    target: { kind: "symbol" as const, id: "a" },
+  };
+  const symbolThrows = throwsMissing(
+    () =>
+      playMotion(
+        {
+          layout,
+          pictures: new Map([["head-open", Texture.WHITE]]),
+          front: () => undefined,
+          artwork: () => undefined,
+          rig: () => ({ parent, rest: new Container(), layers }),
+        },
+        readMotion({ schemaVersion: 1, rigs: [symRig], clips: [] }),
+      ),
+    /head-closed-late/,
+  );
+
+  // Two elements where the second misses an alternate: 3 retries leave stage untouched.
+  const firstRig = {
+    ...makeRig(false),
+    target: { kind: "element" as const, id: "first" },
+    parts: [
+      {
+        ...makeRig(false).parts[0]!,
+        pictureId: "first-open",
+        pictures: { closed: { pictureId: "first-closed" } },
+      },
+    ],
+  };
+  const secondRig = {
+    ...makeRig(false),
+    target: { kind: "element" as const, id: "second" },
+  };
+  const parent1 = new Container();
+  const rest1 = new Container();
+  const parent2 = new Container();
+  const rest2 = new Container();
+  const twoPics = new Map([
+    ["first-open", Texture.WHITE],
+    ["first-closed", Texture.WHITE],
+    ["head-open", Texture.WHITE],
+  ]);
+  const twoMotion = readMotion({
+    schemaVersion: 1,
+    rigs: [firstRig, secondRig],
+    clips: [],
+  });
+  let twoRetriesAllThrew = true;
+  for (let i = 0; i < 3; i++) {
+    if (
+      !throwsMissing(
+        () =>
+          playMotion(
+            {
+              layout,
+              pictures: twoPics,
+              front: () => undefined,
+              artwork: () => undefined,
+              rig: (r) =>
+                r.target.id === "first"
+                  ? { parent: parent1, rest: rest1, layers }
+                  : { parent: parent2, rest: rest2, layers },
+            },
+            twoMotion,
+          ),
+        /head-closed-late/,
+      )
+    ) {
+      twoRetriesAllThrew = false;
+    }
+  }
+  const atomicCleanup =
+    parent1.children.length === 0 &&
+    rest1.renderable &&
+    parent2.children.length === 0 &&
+    rest2.renderable;
   parent.destroy({ children: true });
-  return { separateThrows, packedThrows, playerThrows };
+  parent1.destroy({ children: true });
+  parent2.destroy({ children: true });
+  return {
+    separateThrows,
+    packedThrows,
+    playerThrows,
+    symbolThrows,
+    twoRetriesAllThrew,
+    atomicCleanup,
+  };
 }
 
 export async function partPicturesFrogBlinkAndRelease() {
@@ -1712,6 +1810,130 @@ export async function partPicturesEmptyAndSimultaneous() {
   return samples;
 }
 
+export async function partPicturesPackedNoBleed() {
+  const size = { width: 16, height: 16 };
+  const rect = { x: 0, y: 0, ...size };
+  const redData = new Uint8Array(16 * 16 * 4);
+  for (let i = 0; i < 16 * 16; i++) redData.set([220, 30, 30, 255], i * 4);
+  const red = { width: 16, height: 16, data: redData };
+  const empty = { width: 16, height: 16, data: new Uint8Array(16 * 16 * 4) };
+  const { rig, packed } = buildRig({
+    target: { kind: "element", id: "bleed-check" },
+    variant: {
+      id: "red-v",
+      assetId: "red-a",
+      sourceId: "red-s",
+      crop: { source: size, region: rect, output: size },
+      pivot: { x: 8, y: 8 },
+    },
+    picture: red,
+    bones: [
+      { id: "part", name: "Part", joint: { x: 8, y: 8 }, tip: { x: 15, y: 8 } },
+    ],
+    cuts: {
+      pictureId: "atlas",
+      parts: [
+        {
+          id: "part",
+          region: rect,
+          picture: red,
+          pictures: { empty },
+          boneIds: ["part"],
+        },
+      ],
+    },
+  });
+  const app = new Application();
+  await app.init({
+    width: 16,
+    height: 16,
+    preference: "webgl",
+    resolution: 1,
+    autoStart: false,
+    antialias: false,
+    preserveDrawingBuffer: true,
+    backgroundAlpha: 0,
+  });
+  const atlasCanvas = canvas(packed!.picture.width, packed!.picture.height);
+  atlasCanvas
+    .getContext("2d")!
+    .putImageData(
+      new ImageData(
+        new Uint8ClampedArray(packed!.picture.data),
+        packed!.picture.width,
+        packed!.picture.height,
+      ),
+      0,
+      0,
+    );
+  const results: {
+    scaleY: number;
+    mipmaps: boolean;
+    maxAlpha: number;
+    drawnPixels: number;
+  }[] = [];
+  for (const mipmaps of [true, false]) {
+    const tex = new Texture({
+      source: new CanvasSource({
+        resource: atlasCanvas,
+        resolution: 1,
+        autoGenerateMipmaps: mipmaps,
+      }),
+    });
+    const drawing = createRigDrawing(
+      app.stage,
+      new Map([["atlas", tex]]),
+      rig,
+      [
+        {
+          kind: "artwork",
+          transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+          opacity: 1,
+          tint: "#ffffff",
+        },
+      ],
+    );
+    for (const scaleY of [1 / 3, 0.25]) {
+      const clip: Movement = {
+        kind: "movement",
+        id: "narrow",
+        name: "narrow",
+        target: rig.target,
+        length: 100,
+        strength: 1,
+        hold: 0,
+        easing: "even",
+        bones: [
+          { boneId: "part", keys: [{ at: 0, pose: [0, 0, 0, 1, scaleY] }] },
+        ],
+        pictures: [{ partId: "part", keys: [{ at: 0, picture: "empty" }] }],
+      };
+      const motion = readMotion({
+        schemaVersion: 1,
+        rigs: [rig],
+        clips: [clip],
+      });
+      drawing.draw(momentAt(motion, clip, 0));
+      app.render();
+      const read = canvas(16, 16);
+      const ctx = read.getContext("2d")!;
+      ctx.drawImage(app.canvas, 0, 0);
+      const data = ctx.getImageData(0, 0, 16, 16).data;
+      let maxAlpha = 0;
+      let drawnPixels = 0;
+      for (let i = 3; i < data.length; i += 4) {
+        if (data[i]! > 0) drawnPixels++;
+        if (data[i]! > maxAlpha) maxAlpha = data[i]!;
+      }
+      results.push({ scaleY, mipmaps, maxAlpha, drawnPixels });
+    }
+    drawing.destroy();
+    tex.destroy(true);
+  }
+  app.destroy();
+  return results;
+}
+
 const motionProbe = {
   sheet,
   restDifference,
@@ -1742,6 +1964,7 @@ const motionProbe = {
   partPicturesMissingUpfront,
   partPicturesFrogBlinkAndRelease,
   partPicturesEmptyAndSimultaneous,
+  partPicturesPackedNoBleed,
 };
 declare global {
   interface Window {

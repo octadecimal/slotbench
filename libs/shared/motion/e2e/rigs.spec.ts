@@ -201,7 +201,7 @@ test("draws alternate part pictures before, during and after a change while keep
   }
 });
 
-test("requires every named picture of a rig before the first frame, packed and separate", async ({
+test("requires every named picture of a rig before the first frame, packed, separate, symbols and multi-element atomic cleanup", async ({
   page,
 }) => {
   const result = await page.evaluate(() =>
@@ -211,7 +211,22 @@ test("requires every named picture of a rig before the first frame, packed and s
     separateThrows: true,
     packedThrows: true,
     playerThrows: true,
+    symbolThrows: true,
+    twoRetriesAllThrew: true,
+    atomicCleanup: true,
   });
+});
+
+test("keeps a packed empty alternate picture transparent at one-third and quarter scale in WebGL without neighbor bleed", async ({
+  page,
+}) => {
+  const results = await page.evaluate(() =>
+    window.motionProbe.partPicturesPackedNoBleed(),
+  );
+  for (const r of results) {
+    expect(r.maxAlpha, `scaleY=${r.scaleY} mipmaps=${r.mipmaps}`).toBe(0);
+    expect(r.drawnPixels, `scaleY=${r.scaleY} mipmaps=${r.mipmaps}`).toBe(0);
+  }
 });
 
 test("draws frog-soft2 blinking while its head turns and releases GPU buffers cleanly", async ({

@@ -300,7 +300,9 @@ const missingPosition: MissingPosition = {
   reason: "missing-position",
 };
 
-/** Calculate a moment at milliseconds relative to the clip's start. */
+/** Calculate a moment at milliseconds relative to the clip's start.
+ * Asked alone, a finished movement holds its final pose and picture after its end;
+ * the player ends finished clips on its own. */
 export function momentAt(
   motion: MotionDocument,
   clip: Movement,

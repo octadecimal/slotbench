@@ -32,6 +32,24 @@ function writeUvs(
   return uvs;
 }
 
+function rigTexture(pictures: ReadonlyMap<string, Texture>, id: string) {
+  const texture = pictures.get(id);
+  if (!texture) throw new RangeError(`Missing rig picture "${id}"`);
+  return texture;
+}
+
+export function checkRigPictures(
+  pictures: ReadonlyMap<string, Texture>,
+  rig: Rig,
+) {
+  for (const { pictureId, pictures: alts } of rig.parts) {
+    rigTexture(pictures, pictureId);
+    if (alts)
+      for (const alt of Object.values(alts))
+        rigTexture(pictures, alt.pictureId);
+  }
+}
+
 /** Pass visible layers in the scene's back-to-front order, with transforms from
  * output pixels to the parent container. The caller owns the textures.
  * The parent determines depth. Recreate the drawing when visible layers change.
@@ -43,11 +61,7 @@ export function createRigDrawing(
   rig: Rig,
   layers: readonly RigLayer[],
 ) {
-  const getTexture = (id: string) => {
-    const texture = pictures.get(id);
-    if (!texture) throw new RangeError(`Missing rig picture "${id}"`);
-    return texture;
-  };
+  checkRigPictures(pictures, rig);
   const parts = rig.parts.map((part) => {
     const { x, y, width, height } = part.region;
     const output = rig.variant.crop.output;
@@ -66,19 +80,9 @@ export function createRigDrawing(
         layer.kind === "artwork" ? part.pictureId : effects?.[layer.kind];
       return pictureId === undefined
         ? undefined
-        : { layer, texture: getTexture(pictureId) };
+        : { layer, texture: rigTexture(pictures, pictureId) };
     });
-    const alts = new Map<
-      string | undefined,
-      { texture: Texture; packed: Rig["parts"][number]["packed"] }
-    >();
-    for (const [name, alt] of Object.entries(part.pictures ?? {})) {
-      alts.set(name, {
-        texture: getTexture(alt.pictureId),
-        packed: alt.packed,
-      });
-    }
-    return { part, views, alts };
+    return { part, views };
   });
   const root = new Container();
   const filters: AlphaFilter[] = [];
@@ -97,7 +101,8 @@ export function createRigDrawing(
     }
     return band;
   });
-  const meshes = parts.map(({ part, views, alts }) => {
+  const meshes = parts.map(({ part, views }) => {
+    const hasAlts = Boolean(part.pictures);
     const positions = new Float32Array(part.mesh.vertices.length * 2);
     for (const [i, [x, y]] of part.mesh.vertices.entries()) {
       positions[2 * i] = x;
@@ -107,7 +112,7 @@ export function createRigDrawing(
     const indices = Uint32Array.from(part.mesh.indices);
     const geometry = new MeshGeometry({ positions, uvs, indices });
     const geos = [geometry];
-    if (alts.size && views.some((v) => v && v.layer.kind !== "artwork")) {
+    if (hasAlts && views.some((v) => v && v.layer.kind !== "artwork")) {
       geos.push(
         new MeshGeometry({ positions, uvs: new Float32Array(uvs), indices }),
       );
@@ -119,23 +124,19 @@ export function createRigDrawing(
       const { a, b, c, d, tx, ty } = layer.transform;
       const isArt = layer.kind === "artwork";
       const mesh = new Mesh({
-        geometry: isArt ? geos[geos.length - 1]! : geometry,
+        geometry: isArt ? geos.at(-1)! : geometry,
         texture,
       });
       mesh.setFromMatrix(new Matrix(a, b, c, d, tx, ty));
       mesh.tint = layer.tint;
       bands[i]!.addChild(mesh);
-      if (isArt) {
-        artMeshes.push(mesh);
-        if (alts.size) alts.set(undefined, { texture, packed: part.packed });
-      }
+      if (isArt && hasAlts) artMeshes.push(mesh);
     }
     return {
       part,
       geos,
       positions,
       artMeshes,
-      alts: alts.has(undefined) ? alts : undefined,
       pic: undefined as string | undefined,
     };
   });
@@ -159,20 +160,23 @@ export function createRigDrawing(
         });
       if (!root.visible || !moment) return;
       for (const [i, item] of meshes.entries()) {
-        const next = moment.parts[i]!;
-        for (const [j, [x, y]] of next.points.entries()) {
-          item.positions[2 * j] = x;
-          item.positions[2 * j + 1] = y;
+        const { part, geos, positions, artMeshes } = item;
+        const { points, picture } = moment.parts[i]!;
+        for (const [j, [x, y]] of points.entries()) {
+          positions[2 * j] = x;
+          positions[2 * j + 1] = y;
         }
-        for (const g of item.geos) g.getBuffer("aPosition").update();
-        if (item.alts && next.picture !== item.pic) {
-          item.pic = next.picture;
+        for (const g of geos) g.getBuffer("aPosition").update();
+        if (artMeshes.length && picture !== item.pic) {
+          item.pic = picture;
+          const alts = part.pictures!;
           const chosen =
-            item.alts.get(next.picture) ?? item.alts.get(undefined)!;
-          for (const mesh of item.artMeshes) mesh.texture = chosen.texture;
-          const artGeo = item.geos[item.geos.length - 1]!;
-          writeUvs(artGeo.uvs, item.part, chosen.packed);
-          artGeo.getBuffer("aUV").update();
+            picture && Object.hasOwn(alts, picture) ? alts[picture]! : part;
+          for (const mesh of artMeshes)
+            mesh.texture = pictures.get(chosen.pictureId)!;
+          const art = geos.at(-1)!;
+          writeUvs(art.uvs, part, chosen.packed);
+          art.getBuffer("aUV").update();
         }
       }
     },

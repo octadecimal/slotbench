@@ -25,7 +25,11 @@ import { targetKey } from "../rig-sample.js";
 import type { Rig, RigTarget } from "../rig.js";
 import { outlineDrawing } from "./outline.js";
 import { frameDrawing, particleDrawing } from "./pictures.js";
-import { createRigDrawing, type RigLayer } from "./rig-drawing.js";
+import {
+  checkRigPictures,
+  createRigDrawing,
+  type RigLayer,
+} from "./rig-drawing.js";
 
 /** The caller destroys the player before its containers and pictures. */
 export type MotionScene = {
@@ -244,16 +248,19 @@ export function playMotion(
   }
 
   function bindElements() {
-    const seen = new Set<string>();
-    for (const rig of motion.rigs) {
-      if (rig.target.kind !== "element") continue;
-      const key = targetKey(rig.target);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const chosen = rigForTarget(rig.target);
-      if (!chosen) continue;
-      const view = bind(chosen);
-      if (view) showRig(view, drawMovement(chosen, [], 0));
+    const chosen = motion.rigs.filter(
+      (rig) => rigForTarget(rig.target) === rig,
+    );
+    for (const rig of chosen) checkRigPictures(scene.pictures, rig);
+    try {
+      for (const rig of chosen) {
+        if (rig.target.kind !== "element") continue;
+        const view = bind(rig);
+        if (view) showRig(view, drawMovement(rig, [], 0));
+      }
+    } catch (error) {
+      clear();
+      throw error;
     }
   }
 

@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { inflateSync } from "node:zlib";
 import { BuiltScene } from "@slotbench/scene";
+import { Container, Texture } from "pixi.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { maxEnclosedHoleNear, readPng } from "../test-support/pixels.js";
 import { buildRig, placeJoints, refitRig, type PixelPicture } from "./build.js";
 import { renderMomentPixels } from "./build-rest.js";
 import {
@@ -17,6 +18,8 @@ import {
   type Rig,
   type Sequence,
 } from "./index.js";
+import { sampleMovement } from "./movement-sample.js";
+import { playMotion } from "./pixi/player.js";
 
 const target = { kind: "element", id: "hero" } as const;
 const rad = (deg: number) => (deg * Math.PI) / 180;
@@ -27,52 +30,6 @@ const pose = (x = 0, y = 0, angle = 0, sx = 1, sy = 1): Pose => [
   sx,
   sy,
 ];
-
-function readPng(file: URL): PixelPicture {
-  const buf = readFileSync(file);
-  let pos = 8;
-  let width = 0;
-  let height = 0;
-  const idat: Buffer[] = [];
-  while (pos < buf.length) {
-    const len = buf.readUInt32BE(pos);
-    const type = buf.toString("ascii", pos + 4, pos + 8);
-    const data = buf.subarray(pos + 8, pos + 8 + len);
-    if (type === "IHDR") {
-      width = data.readUInt32BE(0);
-      height = data.readUInt32BE(4);
-    } else if (type === "IDAT") {
-      idat.push(data);
-    }
-    pos += 12 + len;
-  }
-  const raw = inflateSync(Buffer.concat(idat));
-  const out = new Uint8Array(width * height * 4);
-  const bpp = 4;
-  const stride = width * bpp;
-  for (let y = 0; y < height; y++) {
-    const filter = raw[y * (stride + 1)]!;
-    const row = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1) + 1);
-    for (let x = 0; x < stride; x++) {
-      const a = x >= bpp ? out[y * stride + x - bpp]! : 0;
-      const b = y > 0 ? out[(y - 1) * stride + x]! : 0;
-      const c = x >= bpp && y > 0 ? out[(y - 1) * stride + x - bpp]! : 0;
-      let p = row[x]!;
-      if (filter === 1) p += a;
-      else if (filter === 2) p += b;
-      else if (filter === 3) p += (a + b) >> 1;
-      else if (filter === 4) {
-        const pr = a + b - c;
-        const pa = Math.abs(pr - a);
-        const pb = Math.abs(pr - b);
-        const pc = Math.abs(pr - c);
-        p += pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
-      }
-      out[y * stride + x] = p & 0xff;
-    }
-  }
-  return { width, height, data: out };
-}
 
 function solidPic(
   width: number,
@@ -262,78 +219,6 @@ function loadFrogWithClosedHead() {
     picture: readPng(new URL(part.file, base)),
   }));
   return { spec, original, parts, headClosed };
-}
-
-function maxEnclosedHoleNear(
-  picture: PixelPicture,
-  center: { x: number; y: number },
-  radius: number,
-): number {
-  const { width, height, data } = picture;
-  const solid = new Uint8Array(width * height);
-  for (let i = 0; i < width * height; i++) {
-    if (data[i * 4 + 3]! > 24) solid[i] = 1;
-  }
-  const outside = new Uint8Array(width * height);
-  const queue: number[] = [];
-  const push = (x: number, y: number) => {
-    const idx = y * width + x;
-    if (!solid[idx] && !outside[idx]) {
-      outside[idx] = 1;
-      queue.push(idx);
-    }
-  };
-  for (let x = 0; x < width; x++) {
-    push(x, 0);
-    push(x, height - 1);
-  }
-  for (let y = 0; y < height; y++) {
-    push(0, y);
-    push(width - 1, y);
-  }
-  for (let k = 0; k < queue.length; k++) {
-    const p = queue[k]!;
-    const x = p % width;
-    const y = (p / width) | 0;
-    if (x > 0) push(x - 1, y);
-    if (x + 1 < width) push(x + 1, y);
-    if (y > 0) push(x, y - 1);
-    if (y + 1 < height) push(x, y + 1);
-  }
-  let largest = 0;
-  for (let i = 0; i < width * height; i++) {
-    if (solid[i] || outside[i]) continue;
-    const hole = [i];
-    outside[i] = 1;
-    let sumX = 0;
-    let sumY = 0;
-    for (let k = 0; k < hole.length; k++) {
-      const p = hole[k]!;
-      const x = p % width;
-      const y = (p / width) | 0;
-      sumX += x + 0.5;
-      sumY += y + 0.5;
-      for (const [nx, ny] of [
-        [x - 1, y],
-        [x + 1, y],
-        [x, y - 1],
-        [x, y + 1],
-      ] as const) {
-        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-        const ni = ny * width + nx;
-        if (!solid[ni] && !outside[ni]) {
-          outside[ni] = 1;
-          hole.push(ni);
-        }
-      }
-    }
-    const cx = sumX / hole.length;
-    const cy = sumY / hole.length;
-    if (Math.hypot(cx - center.x, cy - center.y) <= radius) {
-      largest = Math.max(largest, hole.length);
-    }
-  }
-  return largest;
 }
 
 describe("part pictures (animatica-foundation/11c)", () => {
@@ -1241,27 +1126,28 @@ describe("part pictures (animatica-foundation/11c)", () => {
   it("compensates for a fifth-shorter second arm picture across a 100 ms twist without hand-tip jumps and ends at its true proportions", () => {
     // Picture 1 (back of hand): length L1 = 60 px (x = 20..80), height H = 12 px (y = 24..36).
     // Picture 2 (palm): true length L2 = 0.8 * L1 = 48 px, height H = 12 px.
-    // Prepared so its joints and tip lie on Picture 1's (stretched 1.25x along X in cutting pixels).
+    // Prepared so its shoulder (20, 30), elbow (50, 30) and tip (80, 30) lie on Picture 1's.
+    // A bright white 3x3 landmark marks the elbow joint in both pictures so drawn joint continuity is measured.
     const size = { width: 110, height: 60 };
     const region = { x: 10, y: 16, width: 80, height: 28 };
     const shoulder = { x: 20, y: 30 };
     const elbow = { x: 50, y: 30 };
     const tip = { x: 80, y: 30 };
-    const armPic1 = solidPic(region.width, region.height, (x, y) => {
-      const gx = region.x + x;
-      const gy = region.y + y;
-      return gx >= 20 && gx <= 80 && Math.abs(gy - 30) <= 6
-        ? [50, 140, 190, 255]
-        : [0, 0, 0, 0];
-    });
-    // Prepared palm picture: tip aligned at gx = 80, joints aligned at gx = 20 and 50.
-    const armPic2Prepared = solidPic(region.width, region.height, (x, y) => {
-      const gx = region.x + x;
-      const gy = region.y + y;
-      return gx >= 20 && gx <= 80 && Math.abs(gy - 30) <= 6
-        ? [230, 130, 40, 255]
-        : [0, 0, 0, 0];
-    });
+    const drawArm = (
+      rgb: [number, number, number],
+      maxX: number,
+    ): PixelPicture =>
+      solidPic(region.width, region.height, (x, y) => {
+        const gx = region.x + x;
+        const gy = region.y + y;
+        if (gx < 20 || gx > maxX || Math.abs(gy - 30) > 6) return [0, 0, 0, 0];
+        if (Math.abs(gx - elbow.x) <= 2 && Math.abs(gy - elbow.y) <= 2) {
+          return [255, 255, 255, 255];
+        }
+        return [...rgb, 255];
+      });
+    const armPic1 = drawArm([50, 140, 190], 80);
+    const armPic2Prepared = drawArm([230, 130, 40], 80);
     const variant = {
       id: "arm-len-v",
       assetId: "arm-len-a",
@@ -1273,7 +1159,7 @@ describe("part pictures (animatica-foundation/11c)", () => {
       { id: "upper", name: "Upper", joint: shoulder, tip: elbow },
       { id: "forearm", name: "Forearm", parentId: "upper", joint: elbow, tip },
     ];
-    const { rig } = buildRig({
+    const { rig, packed } = buildRig({
       target,
       variant,
       picture: solidPic(size.width, size.height, (x, y) =>
@@ -1324,71 +1210,120 @@ describe("part pictures (animatica-foundation/11c)", () => {
     const motion = readMotion({ schemaVersion: 1, rigs: [rig], clips: [clip] });
     expect(problems(motion)).toEqual([]);
 
-    // Track the vertex closest to the hand tip (80, 30) and the top/bottom edges at the tip.
-    const verts = rig.parts[0]!.mesh.vertices;
-    const tipIndex = verts.reduce(
-      (best, v, idx) =>
-        Math.hypot(v[0] - tip.x, v[1] - tip.y) <
-        Math.hypot(verts[best]![0] - tip.x, verts[best]![1] - tip.y)
-          ? idx
-          : best,
-      0,
-    );
-    const topEdgeIndex = verts.reduce(
-      (best, v, idx) =>
-        Math.hypot(v[0] - 80, v[1] - 24) <
-        Math.hypot(verts[best]![0] - 80, verts[best]![1] - 24)
-          ? idx
-          : best,
-      0,
-    );
-    const botEdgeIndex = verts.reduce(
-      (best, v, idx) =>
-        Math.hypot(v[0] - 80, v[1] - 36) <
-        Math.hypot(verts[best]![0] - 80, verts[best]![1] - 36)
-          ? idx
-          : best,
-      0,
+    const measureDrawn = (frame: PixelPicture) => {
+      // Measure tip (farthest drawn visible pixels from shoulder), elbow landmark centroid,
+      // shoulder anchor (nearest drawn pixel), and drawn arm length & cross-axis thickness.
+      let maxDist = 0;
+      let minDist = Infinity;
+      let elbowSumX = 0;
+      let elbowSumY = 0;
+      let elbowCount = 0;
+      const visible: { x: number; y: number; d: number }[] = [];
+      for (let y = 0; y < frame.height; y++) {
+        for (let x = 0; x < frame.width; x++) {
+          const i = (y * frame.width + x) * 4;
+          if (frame.data[i + 3]! < 128) continue;
+          const px = x + 0.5;
+          const py = y + 0.5;
+          const d = Math.hypot(px - shoulder.x, py - shoulder.y);
+          if (d > maxDist) maxDist = d;
+          if (d < minDist) minDist = d;
+          visible.push({ x: px, y: py, d });
+          if (
+            frame.data[i]! > 220 &&
+            frame.data[i + 1]! > 220 &&
+            frame.data[i + 2]! > 220
+          ) {
+            elbowSumX += px;
+            elbowSumY += py;
+            elbowCount++;
+          }
+        }
+      }
+      // Centroid of pixels within 1.5 px of the farthest drawn extent gives a subpixel-stable tip.
+      const tipPixels = visible.filter((p) => p.d >= maxDist - 1.5);
+      const tipX =
+        tipPixels.reduce((sum, p) => sum + p.x, 0) / tipPixels.length;
+      const tipY =
+        tipPixels.reduce((sum, p) => sum + p.y, 0) / tipPixels.length;
+      // Compute drawn thickness perpendicular to the shoulder->tip axis around the midpoint.
+      const ux =
+        (tipX - shoulder.x) / Math.hypot(tipX - shoulder.x, tipY - shoulder.y);
+      const uy =
+        (tipY - shoulder.y) / Math.hypot(tipX - shoulder.x, tipY - shoulder.y);
+      const vx = -uy;
+      const vy = ux;
+      let minW = Infinity;
+      let maxW = -Infinity;
+      for (const p of visible) {
+        const along = (p.x - shoulder.x) * ux + (p.y - shoulder.y) * uy;
+        if (along > maxDist * 0.3 && along < maxDist * 0.7) {
+          const w = (p.x - shoulder.x) * vx + (p.y - shoulder.y) * vy;
+          if (w < minW) minW = w;
+          if (w > maxW) maxW = w;
+        }
+      }
+      return {
+        tip: [tipX, tipY] as [number, number],
+        elbow: [elbowSumX / elbowCount, elbowSumY / elbowCount] as [
+          number,
+          number,
+        ],
+        elbowCount,
+        length: maxDist,
+        minDist,
+        thickness: maxW - minW + 1,
+      };
+    };
+
+    const atlasMap = new Map([["atlas", packed!.picture]]);
+    const restDrawn = measureDrawn(
+      renderMomentPixels(rig, atlasMap, momentAt(motion, clip, 100)!),
     );
 
-    const restTipDist = Math.hypot(
-      verts[tipIndex]![0] - shoulder.x,
-      verts[tipIndex]![1] - shoulder.y,
-    );
-    const restThickness = Math.hypot(
-      verts[topEdgeIndex]![0] - verts[botEdgeIndex]![0],
-      verts[topEdgeIndex]![1] - verts[botEdgeIndex]![1],
-    );
-
-    // Step every 5 ms across the whole twist (100..200 ms): no jump at the picture switch (150 ms).
-    // Expected max step from rotation (max 20° / 100ms * 1.5 smoothstep = 0.3°/ms -> 1.5°/5ms -> ~1.6 px)
-    // plus scaleX shrink (0.11 / 50ms * 1.5 smoothstep * 60px * 5ms ≈ 1.0 px) -> well under 2.5 px per 5 ms.
+    // Step every 5 ms across the whole twist (100..200 ms): measure the DRAWN tip and elbow landmark.
     let prevTip: [number, number] | undefined;
+    let prevElbow: [number, number] | undefined;
     for (let t = 100; t <= 200; t += 5) {
       const m = momentAt(motion, clip, t)!;
       expect(m.parts[0]!.picture).toBe(t >= 150 ? "palm" : undefined);
-      const curTip = m.parts[0]!.points[tipIndex]!;
-      if (prevTip) {
-        const step = Math.hypot(curTip[0] - prevTip[0], curTip[1] - prevTip[1]);
-        // At t = 150 (exact change), step is purely smooth motion with zero jump.
-        expect(step, `tip jump between t=${t - 5} and t=${t}`).toBeLessThan(
-          2.5,
+      const drawn = measureDrawn(renderMomentPixels(rig, atlasMap, m));
+      expect(drawn.elbowCount, `elbow visible at t=${t}`).toBeGreaterThan(0);
+      expect(drawn.minDist, `shoulder anchor at t=${t}`).toBeLessThan(1.5);
+      if (prevTip && prevElbow) {
+        const tipStep = Math.hypot(
+          drawn.tip[0] - prevTip[0],
+          drawn.tip[1] - prevTip[1],
         );
+        const elbowStep = Math.hypot(
+          drawn.elbow[0] - prevElbow[0],
+          drawn.elbow[1] - prevElbow[1],
+        );
+        expect(
+          tipStep,
+          `drawn tip jump between t=${t - 5} and t=${t}`,
+        ).toBeLessThan(2.5);
+        expect(
+          elbowStep,
+          `drawn elbow jump between t=${t - 5} and t=${t}`,
+        ).toBeLessThan(1.5);
       }
-      prevTip = curTip;
+      prevTip = drawn.tip;
+      prevElbow = drawn.elbow;
     }
 
-    // At the end of the twist (t = 200 ms), the second picture has its true proportions:
-    // length = 0.8 * restTipDist and thickness = 1.0 * restThickness.
-    const endMoment = momentAt(motion, clip, 200)!;
-    expect(endMoment.parts[0]!.picture).toBe("palm");
-    const endTip = endMoment.parts[0]!.points[tipIndex]!;
-    const endLen = Math.hypot(endTip[0] - shoulder.x, endTip[1] - shoulder.y);
-    const endTop = endMoment.parts[0]!.points[topEdgeIndex]!;
-    const endBot = endMoment.parts[0]!.points[botEdgeIndex]!;
-    const endThick = Math.hypot(endTop[0] - endBot[0], endTop[1] - endBot[1]);
-    expect(endLen / restTipDist).toBeCloseTo(0.8, 3);
-    expect(endThick / restThickness).toBeCloseTo(1.0, 3);
+    // At the end of the twist (t = 200 ms), the drawn palm picture has its true proportions:
+    // length = 0.8 * rest length and thickness = 1.0 * rest thickness.
+    const endDrawn = measureDrawn(
+      renderMomentPixels(rig, atlasMap, momentAt(motion, clip, 200)!),
+    );
+    expect(endDrawn.length / restDrawn.length).toBeCloseTo(0.8, 1);
+    expect(Math.abs(endDrawn.length / restDrawn.length - 0.8)).toBeLessThan(
+      0.03,
+    );
+    expect(
+      Math.abs(endDrawn.thickness / restDrawn.thickness - 1.0),
+    ).toBeLessThan(0.1);
   });
 
   it("drops old named pictures on refit to new artwork so problems() flags clips, and rebuilds them when supplied", () => {
@@ -2038,5 +1973,605 @@ describe("part pictures (animatica-foundation/11c)", () => {
         },
       }),
     ).toThrow("no visible pixels");
+  });
+
+  it("keeps a packed empty alternate picture completely transparent at one-third and quarter scale without neighbor bleed", () => {
+    const size = { width: 16, height: 16 };
+    const rect = { x: 0, y: 0, ...size };
+    const red = solidPic(16, 16, () => [220, 30, 30, 255]);
+    const empty = solidPic(16, 16, () => [0, 0, 0, 0]);
+    const { rig, packed } = buildRig({
+      target,
+      variant: {
+        id: "red-v",
+        assetId: "red-a",
+        sourceId: "red-s",
+        crop: { source: size, region: rect, output: size },
+        pivot: { x: 8, y: 8 },
+      },
+      picture: red,
+      bones: [
+        {
+          id: "part",
+          name: "Part",
+          joint: { x: 8, y: 8 },
+          tip: { x: 15, y: 8 },
+        },
+      ],
+      cuts: {
+        pictureId: "atlas",
+        parts: [
+          {
+            id: "part",
+            region: rect,
+            picture: red,
+            pictures: { empty },
+            boneIds: ["part"],
+          },
+        ],
+      },
+    });
+    for (const scaleY of [1 / 3, 0.25]) {
+      const clip: Movement = {
+        kind: "movement",
+        id: "narrow",
+        name: "narrow",
+        target,
+        length: 100,
+        strength: 1,
+        hold: 0,
+        easing: "even",
+        bones: [
+          { boneId: "part", keys: [{ at: 0, pose: pose(0, 0, 0, 1, scaleY) }] },
+        ],
+        pictures: [{ partId: "part", keys: [{ at: 0, picture: "empty" }] }],
+      };
+      const motion = readMotion({
+        schemaVersion: 1,
+        rigs: [rig],
+        clips: [clip],
+      });
+      const frame = renderMomentPixels(
+        rig,
+        new Map([["atlas", packed!.picture]]),
+        momentAt(motion, clip, 0)!,
+      );
+      let maxAlpha = 0;
+      for (let i = 3; i < frame.data.length; i += 4) {
+        if (frame.data[i]! > maxAlpha) maxAlpha = frame.data[i]!;
+      }
+      expect(maxAlpha, `bleed at scaleY=${scaleY}`).toBe(0);
+    }
+  });
+
+  it("rejects missing rig pictures upfront for symbols and multi-element scenes without attaching drawings or hiding rest artwork", () => {
+    const size = { width: 32, height: 32 };
+    const rect = { x: 0, y: 0, ...size };
+    const scene = BuiltScene.parse({
+      projectId: "p",
+      sceneId: "s",
+      state: "built",
+      schemaVersion: 1,
+      revisionId: "1",
+      hierarchy: {
+        roots: ["bg", "reels"],
+        elements: [
+          {
+            id: "bg",
+            name: "BG",
+            kind: "background",
+            assetId: "bg-a",
+            variantId: "bg-v",
+          },
+          { id: "reels", name: "Reels", kind: "reels" },
+        ],
+      },
+      layouts: {
+        landscape: {
+          size,
+          safeArea: rect,
+          placements: {
+            bg: {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            reels: {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+          },
+        },
+      },
+      grid: { opening: rect, columns: 1, rows: 1, symbols: ["sym"] },
+      variants: [
+        {
+          id: "bg-v",
+          assetId: "bg-a",
+          sourceId: "bg-s",
+          crop: { source: size, region: rect, output: size },
+          pivot: { x: 0, y: 0 },
+        },
+      ],
+    });
+    const layers = [
+      {
+        kind: "artwork" as const,
+        transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+        opacity: 1,
+        tint: "#ffffff",
+      },
+    ];
+    const makeRigWithAlt = (
+      rigTarget: Rig["target"],
+      ownPic: string,
+      altPic: string,
+    ): Rig => ({
+      target: rigTarget,
+      variant: {
+        id: `${rigTarget.id}-v`,
+        assetId: `${rigTarget.id}-a`,
+        sourceId: `${rigTarget.id}-s`,
+        crop: { source: size, region: rect, output: size },
+        pivot: { x: 16, y: 16 },
+      },
+      bones: [{ id: "root", name: "Root", joint: { x: 16, y: 16 } }],
+      parts: [
+        {
+          id: "part",
+          pictureId: ownPic,
+          region: rect,
+          pictures: { alt: { pictureId: altPic } },
+          mesh: {
+            vertices: [
+              [0, 0, [["root", 1]]],
+              [32, 0, [["root", 1]]],
+              [0, 32, [["root", 1]]],
+            ],
+            indices: [0, 1, 2],
+          },
+        },
+      ],
+    });
+
+    // 1) Symbol missing its alternate picture must fail at playMotion startup, not at draw(500).
+    const symMotion = readMotion({
+      schemaVersion: 1,
+      rigs: [
+        makeRigWithAlt(
+          { kind: "symbol", id: "sym" },
+          "sym-open",
+          "sym-missing-alt",
+        ),
+      ],
+      clips: [],
+    });
+    expect(() =>
+      playMotion(
+        {
+          layout: scene,
+          pictures: new Map([["sym-open", Texture.WHITE]]),
+          front: () => undefined,
+          artwork: () => undefined,
+          rig: () => ({
+            parent: new Container(),
+            rest: new Container(),
+            layers,
+          }),
+        },
+        symMotion,
+      ),
+    ).toThrow(/sym-missing-alt/);
+
+    // 2) Two elements where the second misses an alternate: 3 failed attempts leave element 1 untouched.
+    const parent1 = new Container();
+    const rest1 = new Container();
+    const parent2 = new Container();
+    const rest2 = new Container();
+    const twoElemMotion = readMotion({
+      schemaVersion: 1,
+      rigs: [
+        makeRigWithAlt(
+          { kind: "element", id: "first" },
+          "first-open",
+          "first-alt",
+        ),
+        makeRigWithAlt(
+          { kind: "element", id: "second" },
+          "second-open",
+          "second-missing-alt",
+        ),
+      ],
+      clips: [],
+    });
+    const pics = new Map([
+      ["first-open", Texture.WHITE],
+      ["first-alt", Texture.WHITE],
+      ["second-open", Texture.WHITE],
+    ]);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      expect(() =>
+        playMotion(
+          {
+            layout: scene,
+            pictures: pics,
+            front: () => undefined,
+            artwork: () => undefined,
+            rig: (r) =>
+              r.target.id === "first"
+                ? { parent: parent1, rest: rest1, layers }
+                : { parent: parent2, rest: rest2, layers },
+          },
+          twoElemMotion,
+        ),
+      ).toThrow(/second-missing-alt/);
+    }
+    expect(parent1.children).toHaveLength(0);
+    expect(rest1.renderable).toBe(true);
+    expect(parent2.children).toHaveLength(0);
+    expect(rest2.renderable).toBe(true);
+
+    // 3) Even a late effect-layer failure on element 2 rolls back element 1 completely across 3 retries.
+    const secondWithShadow = makeRigWithAlt(
+      { kind: "element", id: "second" },
+      "second-open",
+      "second-alt",
+    );
+    secondWithShadow.parts[0]!.effects = {
+      shadow: "second-missing-shadow",
+      glow: "second-open",
+    };
+    const shadowLayers = [
+      {
+        kind: "shadow" as const,
+        transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+        opacity: 0.5,
+        tint: "#000000",
+      },
+      ...layers,
+    ];
+    const shadowMotion = readMotion({
+      schemaVersion: 1,
+      rigs: [
+        makeRigWithAlt(
+          { kind: "element", id: "first" },
+          "first-open",
+          "first-alt",
+        ),
+        secondWithShadow,
+      ],
+      clips: [],
+    });
+    const picsWithSecondAlt = new Map([...pics, ["second-alt", Texture.WHITE]]);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      expect(() =>
+        playMotion(
+          {
+            layout: scene,
+            pictures: picsWithSecondAlt,
+            front: () => undefined,
+            artwork: () => undefined,
+            rig: (r) =>
+              r.target.id === "first"
+                ? { parent: parent1, rest: rest1, layers }
+                : { parent: parent2, rest: rest2, layers: shadowLayers },
+          },
+          shadowMotion,
+        ),
+      ).toThrow(/second-missing-shadow/);
+    }
+    expect(parent1.children).toHaveLength(0);
+    expect(rest1.renderable).toBe(true);
+    expect(parent2.children).toHaveLength(0);
+    expect(rest2.renderable).toBe(true);
+  });
+
+  it("reports duplicate picture tracks even when the rig is missing and names each variant lacking a tracked part or picture", () => {
+    // 1) Duplicate picture track reported even when rig is missing.
+    const noRigClip = makeBlinkClip({
+      pictures: [
+        { partId: "head", keys: [{ at: 0.2, picture: "closed" }] },
+        { partId: "head", keys: [{ at: 0.5, picture: null }] },
+      ],
+    });
+    const noRigDoc = readMotion({
+      schemaVersion: 1,
+      rigs: [],
+      clips: [noRigClip],
+    });
+    expect(problems(noRigDoc).map(({ code, path }) => [code, path])).toEqual([
+      ["missing-rig", ["clips", 0, "target"]],
+      ["duplicate-picture-track", ["clips", 0, "pictures", 1, "partId"]],
+    ]);
+
+    // 2) Three variants: v-land has head+closed, v-port lacks head part entirely, v-bonus has head without closed.
+    const rigLand = makeSimpleRig({ closed: { pictureId: "head-closed" } });
+    rigLand.variant = { ...rigLand.variant, id: "v-land" };
+    const rigPort = makeSimpleRig(undefined);
+    rigPort.variant = { ...rigPort.variant, id: "v-port" };
+    rigPort.parts = rigPort.parts.filter((p) => p.id !== "head");
+    const rigBonus = makeSimpleRig(undefined);
+    rigBonus.variant = { ...rigBonus.variant, id: "v-bonus" };
+
+    const multiDoc = readMotion({
+      schemaVersion: 1,
+      rigs: [rigLand, rigPort, rigBonus],
+      clips: [makeBlinkClip()],
+    });
+    const multiIssues = problems(multiDoc);
+    expect(multiIssues.map(({ code, path }) => [code, path])).toEqual([
+      ["missing-picture-part", ["clips", 0, "pictures", 0, "partId"]],
+      [
+        "missing-part-picture",
+        ["clips", 0, "pictures", 0, "keys", 0, "picture"],
+      ],
+    ]);
+    expect(multiIssues[0]!.message).toContain("v-port");
+    expect(multiIssues[1]!.message).toContain("v-bonus");
+  });
+
+  it("refuses a named picture whose pictureId collides with the own picture, another named picture, shadow or glow, naming both places", () => {
+    const size = { width: 16, height: 16 };
+    const rect = { x: 0, y: 0, ...size };
+    const red = solidPic(16, 16, () => [220, 30, 30, 255]);
+    const green = solidPic(16, 16, () => [30, 200, 60, 255]);
+    const blue = solidPic(16, 16, () => [30, 60, 220, 255]);
+    const variant = {
+      id: "own-id",
+      assetId: "a",
+      sourceId: "s",
+      crop: { source: size, region: rect, output: size },
+      pivot: { x: 8, y: 8 },
+      effects: { shadow: "shadow-id", glow: "glow-id" },
+    };
+    const bones = [
+      { id: "body", name: "Body", joint: { x: 8, y: 8 }, tip: { x: 8, y: 2 } },
+    ];
+
+    // Collides with own picture ID.
+    expect(() =>
+      buildRig({
+        target,
+        variant,
+        picture: red,
+        bones,
+        pictures: { closed: { pictureId: "own-id", picture: green } },
+      }),
+    ).toThrow(/own-id.*own picture.*closed|own-id.*closed.*own picture/i);
+
+    // Collides with another named picture ID.
+    expect(() =>
+      buildRig({
+        target,
+        variant,
+        picture: red,
+        bones,
+        pictures: {
+          closed: { pictureId: "shared-alt", picture: green },
+          happy: { pictureId: "shared-alt", picture: blue },
+        },
+      }),
+    ).toThrow(/shared-alt.*closed.*happy/i);
+
+    // Collides with shadow ID.
+    expect(() =>
+      buildRig({
+        target,
+        variant,
+        picture: red,
+        bones,
+        pictures: { closed: { pictureId: "shadow-id", picture: green } },
+      }),
+    ).toThrow(/shadow-id.*shadow.*closed/i);
+
+    // Collides with glow ID.
+    expect(() =>
+      buildRig({
+        target,
+        variant,
+        picture: red,
+        bones,
+        pictures: { closed: { pictureId: "glow-id", picture: green } },
+      }),
+    ).toThrow(/glow-id.*glow.*closed/i);
+  });
+
+  it("keeps bones and picture from the exact same decision at the end, after the end, with a hold, with a loop, and with a second clip", () => {
+    const rig = makeSimpleRig({
+      palm: { pictureId: "head-palm" },
+      closed: { pictureId: "head-closed" },
+    });
+    const holdClip: Movement = {
+      kind: "movement",
+      id: "hold-clip",
+      name: "hold-clip",
+      target,
+      length: 100,
+      hold: 20,
+      strength: 1,
+      easing: "even",
+      bones: [
+        {
+          boneId: "head",
+          keys: [
+            { at: 0, pose: pose() },
+            { at: 1, pose: pose(0, 0, rad(30)) },
+          ],
+        },
+      ],
+      pictures: [{ partId: "head", keys: [{ at: 1, picture: "palm" }] }],
+    };
+    const loopClip: Movement = {
+      ...holdClip,
+      id: "loop-clip",
+      name: "loop-clip",
+      loop: { start: 0, end: 120 },
+    };
+    const baseClip: Movement = {
+      kind: "movement",
+      id: "base-clip",
+      name: "base-clip",
+      target,
+      length: 1000,
+      hold: 0,
+      strength: 1,
+      easing: "even",
+      bones: [
+        { boneId: "head", keys: [{ at: 0, pose: pose(0, 0, rad(-15)) }] },
+      ],
+      pictures: [{ partId: "head", keys: [{ at: 0, picture: "closed" }] }],
+    };
+    const motion = readMotion({
+      schemaVersion: 1,
+      rigs: [rig],
+      clips: [holdClip, loopClip, baseClip],
+    });
+    const restHead = rig.parts[1]!.mesh.vertices.map(([x, y]) => [x, y]);
+    const endHead = momentAt(motion, holdClip, 100)!.parts[1]!.points;
+
+    // 1) Standalone momentAt with hold: at 119, 120 (end), 121 (+1 ms), 999 (far after),
+    // BOTH bones AND picture stay at the clip's final state.
+    for (const t of [119, 120, 121, 999]) {
+      const m = momentAt(motion, holdClip, t)!;
+      expect(m.parts[1]!.points, `standalone hold bones at t=${t}`).toEqual(
+        endHead,
+      );
+      expect(m.parts[1]!.picture, `standalone hold picture at t=${t}`).toBe(
+        "palm",
+      );
+    }
+
+    // 2) Standalone momentAt with loop: at 119 both at end; at 120 (wrap) BOTH wrap to start!
+    expect(momentAt(motion, loopClip, 119)!.parts[1]!.points).toEqual(endHead);
+    expect(momentAt(motion, loopClip, 119)!.parts[1]!.picture).toBe("palm");
+    expect(momentAt(motion, loopClip, 120)!.parts[1]!.points).toEqual(restHead);
+    expect(momentAt(motion, loopClip, 120)!.parts[1]!.picture).toBeUndefined();
+    expect(momentAt(motion, loopClip, 220)!.parts[1]!.points).toEqual(endHead);
+    expect(momentAt(motion, loopClip, 220)!.parts[1]!.picture).toBe("palm");
+
+    // 3) In sequence / player with finite clipEnd (120 ms), alone and over baseClip:
+    const seqAlone: Sequence = {
+      kind: "sequence",
+      id: "seq-alone",
+      name: "seq-alone",
+      length: 1000,
+      blocks: [{ id: "b1", clipId: "hold-clip", start: 0, length: 120 }],
+      markers: [],
+    };
+    const seqWithBase: Sequence = {
+      kind: "sequence",
+      id: "seq-with-base",
+      name: "seq-with-base",
+      length: 1000,
+      blocks: [
+        { id: "bg", clipId: "base-clip", start: 0, length: 1000 },
+        { id: "fg", clipId: "hold-clip", start: 0, length: 120 },
+      ],
+      markers: [],
+    };
+    const seqMotion = readMotion({
+      schemaVersion: 1,
+      rigs: [rig],
+      clips: [holdClip, baseClip, seqAlone, seqWithBase],
+    });
+    // Alone: at 119 active (endHead + palm), at 120/121/999 ended (no block).
+    const alone119 = momentAt(seqMotion, seqAlone, 119);
+    expect(
+      alone119.kind === "sequence" &&
+        alone119.blocks[0]?.moment.kind === "movement" &&
+        alone119.blocks[0].moment.parts[1]?.picture,
+    ).toBe("palm");
+    for (const t of [120, 121, 999]) {
+      const m = momentAt(seqMotion, seqAlone, t);
+      expect(m.kind === "sequence" && m.blocks).toEqual([]);
+    }
+    // With baseClip underneath: at 119 -> holdClip (endHead + palm);
+    // at 120, 121, 999 -> baseClip wins (blending back from 120..240, baseClip's "closed" picture decides).
+    const over119 = momentAt(seqMotion, seqWithBase, 119);
+    expect(
+      over119.kind === "sequence" &&
+        over119.blocks[0]?.moment.kind === "movement" &&
+        over119.blocks[0].moment.parts[1]?.picture,
+    ).toBe("palm");
+    for (const t of [120, 121, 999]) {
+      const m = momentAt(seqMotion, seqWithBase, t);
+      expect(
+        m.kind === "sequence" &&
+          m.blocks[0]?.moment.kind === "movement" &&
+          m.blocks[0].moment.parts[1]?.picture,
+      ).toBe("closed");
+    }
+
+    // 4) Negative time in sampleMovement agrees for bones and picture (clamped to 0).
+    const neg = sampleMovement(baseClip, -50);
+    expect(neg.bones.get("head")).toEqual(pose(0, 0, rad(-15)));
+    expect(neg.pictures?.get("head")).toBe("closed");
+  });
+
+  it("allows reading empty pictures records and arrays while buildRig omits empty pictures", () => {
+    const size = { width: 16, height: 16 };
+    const rect = { x: 0, y: 0, ...size };
+    const red = solidPic(16, 16, () => [220, 30, 30, 255]);
+    const variant = {
+      id: "empty-rec-v",
+      assetId: "a",
+      sourceId: "s",
+      crop: { source: size, region: rect, output: size },
+      pivot: { x: 8, y: 8 },
+    };
+    const bones = [
+      { id: "body", name: "Body", joint: { x: 8, y: 8 }, tip: { x: 8, y: 2 } },
+    ];
+
+    // Builder omits part.pictures when given an empty record (both cut and uncut).
+    const cutBuilt = buildRig({
+      target,
+      variant,
+      picture: red,
+      bones,
+      cuts: {
+        pictureId: "atlas",
+        parts: [
+          {
+            id: "body",
+            region: rect,
+            picture: red,
+            pictures: {},
+            boneIds: ["body"],
+          },
+        ],
+      },
+    });
+    expect(cutBuilt.rig.parts[0]!.pictures).toBeUndefined();
+    const uncutBuilt = buildRig({
+      target,
+      variant,
+      picture: red,
+      bones,
+      pictures: {},
+    });
+    expect(uncutBuilt.rig.parts[0]!.pictures).toBeUndefined();
+
+    // Reading an empty pictures record on a part or empty pictures array on a clip stays allowed.
+    const emptyClip = makeBlinkClip({ bones: [], pictures: [] });
+    const parsed = readMotion({
+      schemaVersion: 1,
+      rigs: [
+        {
+          ...uncutBuilt.rig,
+          parts: [{ ...uncutBuilt.rig.parts[0]!, pictures: {} }],
+        },
+      ],
+      clips: [emptyClip],
+    });
+    expect(problems(parsed)).toEqual([]);
+    expect(momentAt(parsed, emptyClip, 500)?.parts[0]?.picture).toBeUndefined();
   });
 });

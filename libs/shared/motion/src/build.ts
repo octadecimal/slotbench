@@ -136,9 +136,26 @@ function createParts(input: RigPictureInput, output: Dimensions): DrawPart[] {
   if (!input.cuts) {
     const extraPics: PixelPicture[] = [];
     if (input.pictures) {
+      const usedNames = new Map<string, string>();
       for (const [name, entry] of Object.entries(input.pictures)) {
         Id.parse(name);
         Id.parse(entry.pictureId);
+        const collision =
+          entry.pictureId === input.variant.id
+            ? "own picture"
+            : entry.pictureId === input.variant.effects?.shadow
+              ? "shadow"
+              : entry.pictureId === input.variant.effects?.glow
+                ? "glow"
+                : usedNames.has(entry.pictureId)
+                  ? `named picture "${usedNames.get(entry.pictureId)}"`
+                  : undefined;
+        if (collision) {
+          throw new Error(
+            `Picture ID "${entry.pictureId}" is already used for ${collision} and cannot also be used for named picture "${name}"`,
+          );
+        }
+        usedNames.set(entry.pictureId, name);
         verifySize(entry.picture, output);
         extraPics.push(entry.picture);
       }
@@ -365,6 +382,15 @@ function pack(
   };
 }
 
+function packMargin(
+  stanceScale: number | undefined,
+  hasNamedPictures: boolean,
+): number {
+  if (stanceScale === undefined && !hasNamedPictures) return 1;
+  const scale = (stanceScale ?? 1) * (hasNamedPictures ? 0.25 : 1);
+  return scale < 1 ? Math.max(2, Math.ceil(4 / scale)) : 2;
+}
+
 /** Build a fitted rig without decoding images or changing the input buffers. */
 export function buildRig(input: RigBuildInput): RigBuild {
   const variant = VariantRef.parse(input.variant);
@@ -445,11 +471,12 @@ export function buildRig(input: RigBuildInput): RigBuild {
     return tip ? { ...bone, tip } : bone;
   });
   const fittedById = new Map(fitted.map((bone) => [bone.id, bone]));
-  const margin = input.stance
-    ? input.stance.scale < 1
-      ? Math.max(2, Math.ceil(4 / input.stance.scale))
-      : 2
-    : 1;
+  const hasNamedPictures = Boolean(
+    input.cuts?.parts.some(
+      (part) => part.pictures && Object.keys(part.pictures).length > 0,
+    ),
+  );
+  const margin = packMargin(input.stance?.scale, hasNamedPictures);
   const packed = input.cuts && pack(input.cuts, margin, Boolean(input.stance));
   const rigidMeshes = parts.map(({ region, silhouette, coverage }, index) => {
     const eligible = eligibility[index]!.map(({ id }) => fittedById.get(id)!);

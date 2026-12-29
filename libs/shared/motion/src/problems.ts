@@ -553,26 +553,34 @@ export function problems(
     const subjectRigs = rigsByTarget.get(target) ?? [];
     if (subjectRigs.length === 0) {
       add("missing-rig", "motion", "clips", index, "target");
-      continue;
-    }
-    const ids = new Set(
-      subjectRigs.flatMap((rig) => rig.bones.map(({ id }) => id)),
-    );
-    const tracks = new Set<string>();
-    for (const [i, { boneId }] of clip.bones.entries()) {
-      if (!ids.has(boneId))
-        add(
-          "missing-track-bone",
-          "motion",
-          "clips",
-          index,
-          "bones",
-          i,
-          "boneId",
-        );
-      if (tracks.has(boneId))
-        add("duplicate-track", "motion", "clips", index, "bones", i, "boneId");
-      tracks.add(boneId);
+    } else {
+      const ids = new Set(
+        subjectRigs.flatMap((rig) => rig.bones.map(({ id }) => id)),
+      );
+      const tracks = new Set<string>();
+      for (const [i, { boneId }] of clip.bones.entries()) {
+        if (!ids.has(boneId))
+          add(
+            "missing-track-bone",
+            "motion",
+            "clips",
+            index,
+            "bones",
+            i,
+            "boneId",
+          );
+        if (tracks.has(boneId))
+          add(
+            "duplicate-track",
+            "motion",
+            "clips",
+            index,
+            "bones",
+            i,
+            "boneId",
+          );
+        tracks.add(boneId);
+      }
     }
     if (clip.pictures) {
       const seenParts = new Set<string>();
@@ -589,38 +597,28 @@ export function problems(
           );
         }
         seenParts.add(partId);
-        const rigsWithPart = subjectRigs
-          .map((rig) => rig.parts.find((p) => p.id === partId))
-          .filter((p) => p !== undefined);
-        if (rigsWithPart.length === 0) {
-          add(
-            "missing-picture-part",
-            "motion",
-            "clips",
-            index,
-            "pictures",
-            i,
-            "partId",
-          );
-        } else {
-          for (const [j, { picture }] of keys.entries()) {
-            if (
-              picture !== null &&
-              rigsWithPart.some(
-                (p) => !p.pictures || !Object.hasOwn(p.pictures, picture),
-              )
-            ) {
-              add(
-                "missing-part-picture",
-                "motion",
-                "clips",
-                index,
-                "pictures",
-                i,
-                "keys",
-                j,
-                "picture",
-              );
+        for (const rig of subjectRigs) {
+          const rigPart = rig.parts.find((p) => p.id === partId);
+          if (!rigPart) {
+            issues.push({
+              code: "missing-picture-part",
+              source: "motion",
+              path: ["clips", index, "pictures", i, "partId"],
+              message: `${messages["missing-picture-part"]} (variant "${rig.variant.id}")`,
+            });
+          } else {
+            for (const [j, { picture }] of keys.entries()) {
+              if (
+                picture !== null &&
+                (!rigPart.pictures || !Object.hasOwn(rigPart.pictures, picture))
+              ) {
+                issues.push({
+                  code: "missing-part-picture",
+                  source: "motion",
+                  path: ["clips", index, "pictures", i, "keys", j, "picture"],
+                  message: `${messages["missing-part-picture"]} (variant "${rig.variant.id}")`,
+                });
+              }
             }
           }
         }
