@@ -143,8 +143,11 @@ test("at the narrowest width the detail shortens and no link is cut off", async 
 }) => {
   await page.setViewportSize({ width: 1180, height: 900 });
   await page.goto("/");
-  const link = page.locator(".round-step .ui-orchestration-button");
-  for (const step of [9, 12]) {
+  const links = page.locator(".round-step .ui-orchestration-button");
+  for (const [step, count] of [
+    [9, 1],
+    [12, 2],
+  ] as const) {
     await page
       .getByRole("button", { name: new RegExp(`^Step ${step},`) })
       .click();
@@ -152,11 +155,14 @@ test("at the narrowest width the detail shortens and no link is cut off", async 
     await page.getByRole("tabpanel", { name: "Round" }).evaluate((panel) => {
       panel.scrollLeft = panel.scrollWidth;
     });
-    await expect(link).toBeInViewport({ ratio: 0.99 });
-    expect(
-      await link
-        .locator("span")
-        .evaluate((label) => label.scrollWidth <= label.clientWidth),
-    ).toBe(true);
+    await expect(links).toHaveCount(count);
+    for (const link of await links.all()) {
+      await expect(link).toBeInViewport({ ratio: 0.99 });
+      expect(
+        await link
+          .locator("span")
+          .evaluate((label) => label.scrollWidth <= label.clientWidth),
+      ).toBe(true);
+    }
   }
 });

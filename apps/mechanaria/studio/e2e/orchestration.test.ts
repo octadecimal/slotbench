@@ -9,6 +9,7 @@ const listed = {
     "Count the award up",
     "Start the amount again",
     "Clear the last marks",
+    "Clear the marks when the round ends",
     "Clear everything",
   ],
   HUD: [
