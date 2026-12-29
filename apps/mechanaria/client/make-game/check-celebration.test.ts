@@ -512,4 +512,108 @@ describe("celebration check across all games", async () => {
       ).toBe(true);
     }
   });
+
+  it("catches a lifted symbol carried over after a skipped big win into a quiet round or a loss (#908)", async () => {
+    const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
+    const carryoverMod = defineModule(
+      {
+        name: "mechanaria-carryover-probe-frontend",
+        version: "0.1.0",
+        title: "Carryover probe",
+        about:
+          "Leaves a lifted symbol behind on the spin after a celebrated win.",
+        settings: {},
+        triggers: {
+          noteWin: { finishes: "done" },
+          leakOnSpin: { finishes: "done" },
+        },
+        events: { done: {} },
+        reads: {},
+        references: {
+          root: { kind: "element", title: "Target" },
+          reels: { kind: "element", title: "Reels", part: "reels" },
+        },
+        fields: {},
+        orchestrations: {},
+      },
+      (ctx, desc) => {
+        const st = ctx.system(stage);
+        const clk = ctx.system(clock);
+        const reelsEl = st.element(ctx.references["reels"]);
+        let sawCelebrated = false;
+        return createRunning(desc, () => ({
+          triggers: {
+            noteWin() {
+              sawCelebrated = true;
+            },
+            leakOnSpin() {
+              if (!sawCelebrated || !reelsEl) return;
+              sawCelebrated = false;
+              clk.after(48, () => {
+                const sym = reelsEl.reel(0).attachSymbol({ x: 0, y: 0 }, 0);
+                sym.show("cherry");
+                void sym.playClip("win");
+              });
+            },
+          },
+        }));
+      },
+    );
+    const input = withGame(pocket, (g) => {
+      const fe = g["frontend"] as {
+        children: Record<string, unknown>;
+        orchestrations: Record<string, unknown>;
+      };
+      fe.children["carry"] = {
+        library: "mechanaria-carryover-probe-frontend",
+        version: "0.1.0",
+        references: {
+          root: { scene: "pocket-table", element: "table" },
+          reels: { scene: "pocket-table", element: "reel-cells" },
+        },
+      };
+      fe.orchestrations["rememberBig"] = {
+        title: "Remember celebrated win",
+        on: { round: "win-rules-evaluated" },
+        phase: "after",
+        do: [
+          {
+            block: "if",
+            condition: {
+              left: { from: "settled.celebrates" },
+              is: "equal",
+              right: { value: true },
+            },
+            then: [{ block: "call", target: "carry", trigger: "noteWin" }],
+          },
+        ],
+      };
+      fe.orchestrations["leakAfterSkip"] = {
+        title: "Leak lifted symbol on next spin",
+        on: { round: "grid-revealed" },
+        phase: "before",
+        do: [{ block: "call", target: "carry", trigger: "leakOnSpin" }],
+      };
+    });
+    const problems = await checkCelebration({
+      ...input,
+      extraLibraries: [carryoverMod],
+    });
+    expect(
+      problems.some(
+        (p) =>
+          p.includes("after-skipped-big-win quiet") &&
+          /lifted.*lingered/i.test(p),
+      ),
+      problems.join("\n"),
+    ).toBe(true);
+    expect(
+      problems.some(
+        (p) =>
+          p.includes("after-skipped-big-win loss") &&
+          /lifted.*lingered/i.test(p),
+      ),
+      problems.join("\n"),
+    ).toBe(true);
+  });
 });

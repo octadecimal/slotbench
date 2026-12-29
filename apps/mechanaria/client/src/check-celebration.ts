@@ -1,7 +1,6 @@
 import {
   mustPass,
   sameJson,
-  type Data,
   type Json,
   type Library,
   type ReferenceTarget,
@@ -359,6 +358,7 @@ interface Snapshot {
   readonly texts: ReadonlyMap<string, { text: string; scale: number }>;
   readonly shapes: ReadonlyMap<string, readonly Shape[]>;
   readonly lifted: readonly string[];
+  readonly looks: ReadonlyMap<string, string | null>;
 }
 
 function captureSnapshot(
@@ -397,7 +397,13 @@ function captureSnapshot(
       .lifted(sceneId)
       .map(({ column, row }) => `${sceneId}@${column},${row}`),
   );
-  return { poses, texts, shapes, lifted };
+  const looks = new Map<string, string | null>(
+    stageScenes.map((sceneId) => {
+      const value = stage.running.read("look", { scene: sceneId });
+      return [sceneId, typeof value === "string" ? value : null];
+    }),
+  );
+  return { poses, texts, shapes, lifted, looks };
 }
 
 async function runSingleRound(
@@ -407,6 +413,7 @@ async function runSingleRound(
   libraries: readonly Library[],
   round: RecordedRound,
   minStepsAfterRest?: number,
+  prelude?: { readonly round: RecordedRound; readonly skipAfterMs: number },
 ) {
   const clockSystem = createStandInClock();
   const failures: unknown[] = [];
@@ -447,6 +454,7 @@ async function runSingleRound(
               rows,
               symbols: [...s.symbols.keys()],
             },
+            ...(s.looks && { looks: [...s.looks.keys()] }),
             ...(s.clips && { clips: s.clips }),
           },
         ];
@@ -459,25 +467,6 @@ async function runSingleRound(
     scenes: game.scenes,
     stage: stageSystem,
   });
-  const looksCalled: string[] = [];
-  let currentLook = "rest";
-  const stageProxy = {
-    ...stageSystem,
-    running: {
-      ...stageSystem.running,
-      call(trigger: string, data?: Data) {
-        if (trigger === "setLook") {
-          const nextLook =
-            typeof data?.["look"] === "string" ? data["look"] : "rest";
-          if (nextLook !== currentLook) {
-            currentLook = nextLook;
-            looksCalled.push(nextLook);
-          }
-        }
-        return stageSystem.running.call(trigger, data);
-      },
-    },
-  };
 
   const betLevels = betLevelsOf(game);
   const defaultBet = betLevels[0] ?? "100";
@@ -494,6 +483,9 @@ async function runSingleRound(
     },
   };
   const winMinor = toMinorUnits(round.total, defaultBet, round.wager) ?? "0";
+  const roundQueue = prelude ? [prelude.round, round] : [round];
+  let roundCursor = 0;
+  let runningBalance = 100_000n;
   const networkSystem = createNetwork({
     clock: clockSystem.system,
     storage: () => ({ getItem: () => null, setItem: () => {} }),
@@ -505,14 +497,17 @@ async function runSingleRound(
         typeof req["requestId"] === "string" ? req["requestId"] : "";
       const actualBet =
         typeof req["bet"] === "string" ? req["bet"] : defaultBet;
+      const served =
+        roundQueue[Math.min(roundCursor++, roundQueue.length - 1)]!;
       const actualWin =
-        toMinorUnits(round.total, actualBet, round.wager) ?? "0";
+        toMinorUnits(served.total, actualBet, served.wager) ?? "0";
+      runningBalance = runningBalance - BigInt(actualBet) + BigInt(actualWin);
       return Promise.resolve({
         outcome: "settled",
         requestId,
         bet: actualBet,
-        balance: String(100_000n - BigInt(actualBet) + BigInt(actualWin)),
-        round,
+        balance: String(runningBalance),
+        round: served,
       });
     },
   });
@@ -525,7 +520,7 @@ async function runSingleRound(
       libraries,
       systems: [
         clockSystem,
-        stageProxy,
+        stageSystem,
         audioSystem,
         inputSystem,
         networkSystem,
@@ -537,11 +532,47 @@ async function runSingleRound(
     }),
   );
   const engine = createEngine({ graph, clock: clockSystem.system, report });
+  inputSystem.running.listen((event) => {
+    if (event === "skipPressed") engine.skip();
+  });
   networkSystem.start(engine);
   const read = (field: string) => graph.model.reader.read(field);
   for (let i = 0; i < 100 && read("lifecycle") !== "idle"; i++) {
     await settle();
     clockSystem.advance(16);
+  }
+
+  if (prelude) {
+    const preAward = prelude.round.events.findIndex(
+      (e) => e.payload.kind === "award-applied",
+    );
+    const preTarget =
+      preAward >= 0
+        ? preAward
+        : prelude.round.events.findIndex(
+            (e) => e.payload.kind === "win-rules-evaluated",
+          );
+    inputSystem.press(parts.spinButton);
+    for (let i = 0; i < 200 && read("lifecycle") !== "presenting"; i++) {
+      await settle();
+      clockSystem.advance(16);
+    }
+    for (let i = 0; i < 500; i++) {
+      await settle();
+      if ((read("round.cursor") as number) >= preTarget) break;
+      clockSystem.advance(16);
+    }
+    for (let t = 0; t < prelude.skipAfterMs; t += 16) {
+      await settle();
+      clockSystem.advance(16);
+    }
+    if (read("lifecycle") === "presenting") {
+      inputSystem.press(parts.spinButton);
+    }
+    for (let i = 0; i < 100 && read("lifecycle") !== "idle"; i++) {
+      await settle();
+      clockSystem.advance(16);
+    }
   }
 
   inputSystem.press(parts.spinButton);
@@ -555,7 +586,7 @@ async function runSingleRound(
   );
   let lastClip = stageSystem.playedClips.length;
   let lastSound = audioSystem.started().length;
-  let lastLook = looksCalled.length;
+  const spinLifted: (readonly string[])[] = [];
 
   const buttonOpacities = new Map<string, Set<number>>();
   const recordButtons = () => {
@@ -578,11 +609,17 @@ async function runSingleRound(
   for (let i = 0; i < 500; i++) {
     await settle();
     recordButtons();
+    spinLifted.push(
+      game.stage.flatMap((sceneId) =>
+        stageSystem
+          .lifted(sceneId)
+          .map(({ column, row }) => `${sceneId}@${column},${row}`),
+      ),
+    );
     if ((read("round.cursor") as number) >= winEvalIndex) break;
     clockSystem.advance(16);
     lastClip = stageSystem.playedClips.length;
     lastSound = audioSystem.started().length;
-    lastLook = looksCalled.length;
   }
 
   const restStart = clockSystem.system.now();
@@ -593,7 +630,6 @@ async function runSingleRound(
     readonly snapshot: Snapshot;
     readonly clips: readonly string[];
     readonly sounds: readonly string[];
-    readonly looks: readonly string[];
   }[] = [];
 
   for (let elapsed = 0; elapsed <= 30_000; elapsed += 16) {
@@ -605,8 +641,6 @@ async function runSingleRound(
     lastClip = stageSystem.playedClips.length;
     const sounds = audioSystem.started().slice(lastSound);
     lastSound = audioSystem.started().length;
-    const looks = looksCalled.slice(lastLook);
-    lastLook = looksCalled.length;
 
     steps.push({
       atMs,
@@ -614,7 +648,6 @@ async function runSingleRound(
       snapshot: captureSnapshot(stageSystem, elementsByScene, game.stage),
       clips,
       sounds,
-      looks,
     });
 
     const enoughSteps =
@@ -628,6 +661,7 @@ async function runSingleRound(
     failures,
     idleAtMs,
     buttonOpacities,
+    spinLifted,
     lifecycle: read("lifecycle"),
     settledWin: read("settled.win"),
     shownWin: read("shown.win"),
@@ -665,7 +699,12 @@ export async function checkCelebration({
 
   const bet = betLevelsOf(game)[0] ?? "100";
   const betNum = BigInt(bet);
-  const cases = reps.flatMap(({ label, round, overrideRuleId }) => {
+  const cases: {
+    label: string;
+    round: RecordedRound;
+    isLoss?: boolean;
+    prelude?: { readonly round: RecordedRound; readonly skipAfterMs: number };
+  }[] = reps.flatMap(({ label, round, overrideRuleId }) => {
     const wager = BigInt(round.wager);
     return [
       {
@@ -679,9 +718,46 @@ export async function checkCelebration({
     ];
   });
 
-  for (const { label, round } of cases) {
-    const lossRound = makeLossFrom(round);
-    const quiet = await runSingleRound(game, scenes, parts, libraries, round);
+  // Skip-carryover cases (#908): a big win skipped mid-celebration, immediately followed
+  // by a quiet round or a loss, must leave no lifted symbol or ease-to-rest behind.
+  const firstRep = reps[0]!;
+  const firstWager = BigInt(firstRep.round.wager);
+  const bigWin = scaleRound(
+    firstRep.round,
+    firstWager * 8n,
+    betNum,
+    firstRep.overrideRuleId,
+  );
+  cases.push(
+    {
+      label: `${firstRep.label} after-skipped-big-win quiet`,
+      round: scaleRound(
+        firstRep.round,
+        firstWager,
+        betNum,
+        firstRep.overrideRuleId,
+      ),
+      prelude: { round: bigWin, skipAfterMs: 160 },
+    },
+    {
+      label: `${firstRep.label} after-skipped-big-win loss`,
+      round: makeLossFrom(firstRep.round),
+      isLoss: true,
+      prelude: { round: bigWin, skipAfterMs: 160 },
+    },
+  );
+
+  for (const { label, round, isLoss, prelude } of cases) {
+    const lossRound = isLoss ? round : makeLossFrom(round);
+    const quiet = await runSingleRound(
+      game,
+      scenes,
+      parts,
+      libraries,
+      round,
+      undefined,
+      prelude,
+    );
     const loss = await runSingleRound(
       game,
       scenes,
@@ -690,6 +766,25 @@ export async function checkCelebration({
       lossRound,
       quiet.steps.length,
     );
+
+    const spinLiftIssues = new Set<string>();
+    const spinSteps = Math.max(quiet.spinLifted.length, loss.spinLifted.length);
+    for (let i = 0; i < spinSteps; i++) {
+      const qLifted = quiet.spinLifted[i] ?? [];
+      const lLifted = loss.spinLifted[i] ?? [];
+      const d = diffMultiset(qLifted, lLifted);
+      for (const cell of d.onlyA) {
+        spinLiftIssues.add(
+          `[${label}] Lifted symbol lingered during spin: ${cell}`,
+        );
+      }
+      for (const cell of d.onlyB) {
+        spinLiftIssues.add(
+          `[${label}] Lifted symbol in loss only during spin: ${cell}`,
+        );
+      }
+    }
+    problems.push(...spinLiftIssues);
 
     if (quiet.failures.length > 0) {
       problems.push(
@@ -735,7 +830,7 @@ export async function checkCelebration({
         ? winEval.payload.candidates.filter((c) => c.disposition === "accepted")
             .length
         : 1;
-    if (parts.highlightElements.size > 0) {
+    if (!isLoss && parts.highlightElements.size > 0) {
       const expectedMs = Math.min(
         Math.max(1, acceptedLines) * parts.highlightTime,
         parts.highlightMaxTime,
@@ -794,15 +889,17 @@ export async function checkCelebration({
           foundIssues.add(`[${label}] Sound in quiet only: ${s}`);
         for (const s of sDiff.onlyB)
           foundIssues.add(`[${label}] Sound in loss only: ${s}`);
+      }
 
-        // 3. Looks (both directions)
-        const qLooks = i < quiet.steps.length ? quiet.steps[i]!.looks : [];
-        const lLooks = i < loss.steps.length ? loss.steps[i]!.looks : [];
-        const lDiff = diffMultiset(qLooks, lLooks);
-        for (const lk of lDiff.onlyA)
-          foundIssues.add(`[${label}] Look in quiet only: ${lk}`);
-        for (const lk of lDiff.onlyB)
-          foundIssues.add(`[${label}] Look in loss only: ${lk}`);
+      // 3. Looks (both directions, read live from stage)
+      for (const sceneId of game.stage) {
+        const qLook = q.snapshot.looks.get(sceneId) ?? null;
+        const lLook = l.snapshot.looks.get(sceneId) ?? null;
+        if (qLook !== lLook) {
+          foundIssues.add(
+            `[${label}] Look differed on ${sceneId}: quiet=${qLook ?? "rest"} loss=${lLook ?? "rest"}`,
+          );
+        }
       }
 
       // 4. Lifted symbols (both directions)
@@ -911,12 +1008,20 @@ export async function checkCelebration({
         `[${label}] Win amount counted up through intermediate values: ${[...winValuesSeen].join(", ")}`,
       );
     }
-    if (!sawPlainBox) {
+    if (!isLoss && !sawPlainBox) {
       foundIssues.add(`[${label}] No plain win box was shown.`);
     }
-    if (!winValuesSeen.has(quiet.formattedWin)) {
+    if (!isLoss && !winValuesSeen.has(quiet.formattedWin)) {
       foundIssues.add(
         `[${label}] Win amount ${quiet.formattedWin} was never shown.`,
+      );
+    }
+    if (isLoss && sawPlainBox) {
+      foundIssues.add(`[${label}] Leftover box shown on losing round.`);
+    }
+    if (isLoss && winValuesSeen.size > 0) {
+      foundIssues.add(
+        `[${label}] Leftover win amount shown on losing round: ${[...winValuesSeen].join(", ")}`,
       );
     }
 

@@ -609,12 +609,15 @@ describe("celebrating only what is won", () => {
       if (read("lifecycle") === "presenting") input.press(spinButton);
       await untilIdle();
 
-      // 2. Next round at the bet: must be completely quiet
+      // 2. Next round at the bet: must be completely quiet with no lingering lifted symbols from the skipped big win
       const clipsBeforeQuiet = stage.playedClips.length;
       const soundsBeforeQuiet = audio.started().length;
       await spin();
+      // Immediately as the new spin starts (inside #908's 120 ms ease window), nothing from the skipped big win stays lifted.
+      expect(stage.lifted("pocket-table")).toEqual([]);
       await untilIdle();
       expect(read("settled.celebrates")).toBe(false);
+      expect(stage.lifted("pocket-table")).toEqual([]);
       expect(
         stage.playedClips
           .slice(clipsBeforeQuiet)
@@ -629,10 +632,16 @@ describe("celebrating only what is won", () => {
           .filter((s) => ["line-win", "count-up-tick"].includes(s)),
       ).toEqual([]);
 
-      // 3. Next losing round: no leftover outlines, glow, or win readout
+      // 3. Next losing round: no leftover outlines, glow, lifted symbols, or win readout
       await spin();
+      expect(stage.lifted("pocket-table")).toEqual([]);
       await untilIdle();
       expect(read("shown.win")).toBe("0");
+      for (let t = 0; t < 400; t += 16) {
+        await settle();
+        clock.advance(16);
+      }
+      expect(stage.lifted("pocket-table")).toEqual([]);
       const outlines = stage.attached(
         stage.system.element({
           scene: "pocket-table",

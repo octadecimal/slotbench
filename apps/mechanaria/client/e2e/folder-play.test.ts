@@ -1813,7 +1813,7 @@ test.describe("quiet rounds in the browser", () => {
 
       let quietRoundName = "line-win";
       let quietCells: [number, number][] = [];
-      let quietTotal = "1000000";
+      let quietTotal: string;
       if (gameName === "pocket-lines") {
         quietRoundName = "quiet-win";
         const winJson = JSON.parse(
