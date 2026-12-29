@@ -50,7 +50,8 @@ export function validateRepair(tx: Snapshot, { projectId, payload }: Job, result
   const asked = JobPayload.parse(payload);
   const splits = savedSplits(tx, projectId), repairs = savedRepairs(tx, projectId), split = splits.find(({ id }) => id === result.of);
   const row = asked.kind === 'repairSplit' ? tx.get(`SELECT document ->> '$.grid.maskId' AS mask FROM scene_revisions WHERE id=?`, asked.revisionId) : undefined;
-  if (!split || !row || asked.kind !== 'repairSplit' || asked.layer !== result.layer || asked.fill !== result.fill
+  const askedFill = asked.kind === 'repairSplit' && 'fill' in asked ? asked.fill : undefined;
+  if (!split || !row || asked.kind !== 'repairSplit' || asked.layer !== result.layer || askedFill !== result.fill
     || shownLayers(String(row.mask), splits, repairs)?.of !== split.id
     // The mask's ID tells which layers a scene shows, so no other split or correction can have it.
     || [...splits, ...repairs.map(({ repaired }) => repaired)].filter(({ input }) => input.reelMask === result.repaired.input.reelMask).length !== 1

@@ -72,7 +72,8 @@ export const isEdgeLayer = (layer: RepairLayer | undefined): layer is EdgeLayer 
 
 /** What was asked of a layer: a hidden area painted again, or else a new edge. */
 export const repairKind = { layer: RepairLayer, fill: z.literal(true).exactOptional() };
-export function repairName({ layer, fill }: { layer: RepairLayer; fill?: true }) {
+export function repairName({ layer, fill, tighter }: { layer: RepairLayer; fill?: true; tighter?: true }) {
+  if (tighter) return 'tighter edge of the reel area';
   return fill ? `Local fill of the ${repairLayerText[layer]}` : `new edge of the ${repairLayerText[layer]}`;
 }
 
