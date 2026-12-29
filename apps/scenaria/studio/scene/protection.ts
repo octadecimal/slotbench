@@ -22,7 +22,7 @@ export function pictureProtectionReason(scene: BuiltScene, elementId: string): s
   }
   const reasons: string[] = [];
   if (scene.layouts.portrait?.pictures && Object.hasOwn(scene.layouts.portrait.pictures, elementId)) {
-    reasons.push('another picture in the upright layout');
+    reasons.push('another picture in the portrait layout');
   }
   if (scene.looks?.some(look =>
     (look.pictures && Object.hasOwn(look.pictures, elementId))

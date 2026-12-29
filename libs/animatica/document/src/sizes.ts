@@ -1,4 +1,9 @@
-import { targetKey, type Clip, type MotionDocument } from "@slotbench/motion";
+import {
+  targetKey,
+  type Clip,
+  type MotionDocument,
+  type Rig,
+} from "@slotbench/motion";
 import type { BuiltScene } from "@slotbench/scene";
 import { gzip } from "pako";
 import {
@@ -110,6 +115,49 @@ function uniqueDeliveryBytes(
   return { bytes, files, missing: [...missingSet].sort() };
 }
 
+/** Picture IDs required by a rig's rest pose (variant, effects, and each part's base picture). */
+function rigRestPictureIds(rig: Rig): Set<string> {
+  const ids = new Set<string>();
+  ids.add(rig.variant.id);
+  if (rig.variant.maskId !== undefined) ids.add(rig.variant.maskId);
+  if (rig.variant.effects !== undefined) {
+    ids.add(rig.variant.effects.shadow);
+    ids.add(rig.variant.effects.glow);
+  }
+  for (const part of rig.parts) {
+    ids.add(part.pictureId);
+    if (part.effects !== undefined) {
+      ids.add(part.effects.shadow);
+      ids.add(part.effects.glow);
+    }
+  }
+  return ids;
+}
+
+/** Picture IDs directly used by a clip, including named part pictures on matching rigs. */
+function clipReferencedPictureIds(
+  clip: Clip,
+  rigs: readonly Rig[],
+): Set<string> {
+  const ids = clipPictureIds(clip);
+  if (clip.kind === "movement" && clip.pictures && clip.pictures.length > 0) {
+    const clipTarget = targetKey(clip.target);
+    for (const rig of rigs) {
+      if (targetKey(rig.target) !== clipTarget) continue;
+      for (const entry of clip.pictures) {
+        const part = rig.parts.find((p) => p.id === entry.partId);
+        if (!part?.pictures) continue;
+        for (const key of entry.keys) {
+          if (key.picture === null) continue;
+          const alt = part.pictures[key.picture];
+          if (alt) ids.add(alt.pictureId);
+        }
+      }
+    }
+  }
+  return ids;
+}
+
 function animationPictureIdsFor(
   scene: BuiltScene,
   motion: MotionDocument | undefined,
@@ -187,12 +235,14 @@ export function computeSizes(
 
       const otherAnimIds = new Set<string>();
       for (const other of withoutClips) {
-        for (const id of clipPictureIds(other)) otherAnimIds.add(id);
+        for (const id of clipReferencedPictureIds(other, motion.rigs)) {
+          otherAnimIds.add(id);
+        }
       }
       for (const rig of motion.rigs) {
-        for (const id of rigPictureIds(rig)) otherAnimIds.add(id);
+        for (const id of rigRestPictureIds(rig)) otherAnimIds.add(id);
       }
-      const thisClipIds = clipPictureIds(clip);
+      const thisClipIds = clipReferencedPictureIds(clip, motion.rigs);
       for (const id of scene.animation?.pictures ?? []) {
         if (!thisClipIds.has(id)) otherAnimIds.add(id);
       }
@@ -268,18 +318,26 @@ export function computeSizes(
 
       const otherPicIds = new Set<string>();
       for (const c of remainingClips) {
-        for (const id of clipPictureIds(c)) otherPicIds.add(id);
+        for (const id of clipReferencedPictureIds(c, motion.rigs)) {
+          otherPicIds.add(id);
+        }
       }
       for (const r of remainingRigs) {
         for (const id of rigPictureIds(r)) otherPicIds.add(id);
       }
-      const targetRigPicIds = new Set<string>();
-      for (const r of targetRigs) {
-        for (const id of rigPictureIds(r)) targetRigPicIds.add(id);
-      }
       const targetClipPicIds = new Set<string>();
       for (const c of targetClips) {
-        for (const id of clipPictureIds(c)) targetClipPicIds.add(id);
+        for (const id of clipReferencedPictureIds(c, motion.rigs)) {
+          targetClipPicIds.add(id);
+        }
+      }
+      const targetRigPicIds = new Set<string>();
+      for (const r of targetRigs) {
+        for (const id of rigPictureIds(r)) {
+          if (!targetClipPicIds.has(id) || rigRestPictureIds(r).has(id)) {
+            targetRigPicIds.add(id);
+          }
+        }
       }
 
       const otherRigClipIds = new Set<string>(otherPicIds);

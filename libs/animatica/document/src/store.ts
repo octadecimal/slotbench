@@ -206,6 +206,11 @@ export function rigPictureIds(rig: Rig): Set<string> {
   }
   for (const part of rig.parts) {
     ids.add(part.pictureId);
+    if (part.pictures !== undefined) {
+      for (const alt of Object.values(part.pictures)) {
+        ids.add(alt.pictureId);
+      }
+    }
     if (part.effects !== undefined) {
       ids.add(part.effects.shadow);
       ids.add(part.effects.glow);

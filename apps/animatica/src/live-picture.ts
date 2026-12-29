@@ -14,6 +14,7 @@ import {
 } from "@slotbench/motion";
 import {
   playMotion,
+  rigPictureIds,
   type MotionPlayer,
   type MotionScene,
   type RigLayer,
@@ -1178,27 +1179,10 @@ export async function createLivePicture(
   ): MotionDocument {
     // Only pass rigs whose referenced textures are loaded so one broken rig never throws in createRigDrawing.
     const safeRigs = motion.rigs.filter((rig) => {
-      const output = rig.variant.crop.output;
-      return rig.parts.every((part) => {
-        if (!textures.has(part.pictureId)) return false;
-        const { x, y, width, height } = part.region;
-        const effects =
-          part.effects ??
-          (!part.packed &&
-          rig.parts.length === 1 &&
-          x === 0 &&
-          y === 0 &&
-          width === output.width &&
-          height === output.height
-            ? rig.variant.effects
-            : undefined);
-        if (effects) {
-          if (!textures.has(effects.shadow) || !textures.has(effects.glow)) {
-            return false;
-          }
-        }
-        return true;
-      });
+      for (const picId of rigPictureIds(rig)) {
+        if (!textures.has(picId)) return false;
+      }
+      return true;
     });
     const safeRigTargets = new Set(
       safeRigs.map((rig) => `${rig.target.kind}:${rig.target.id}`),

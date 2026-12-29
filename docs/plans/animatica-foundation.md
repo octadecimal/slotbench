@@ -366,7 +366,7 @@ The slice covers:
 - Sequences, with the depth rules in [Playing any moment](#playing-any-moment).
 - `playMotion(scene, motion)`, which gives every element its rig and plays clips by name. Each playing clip has a number of its own, so two copies of one clip can be stopped apart. Both products use it.
 
-**Verify** A browser test shows a big win made of two movements, a coin shower, a sheen and a frames clip. Seeking to six moments in any order gives the same six pictures. The whole player stays under 12 KB gzip on top of PixiJS (10,954 bytes with the choice of a rig by picture and moving shadows).
+**Verify** A browser test shows a big win made of two movements, a coin shower, a sheen and a frames clip. Seeking to six moments in any order gives the same six pictures. The whole player stays at most 12,500 bytes gzip on top of PixiJS (raised from 12 KB because since Slice 12 the player loads only when a scene has animation).
 
 ### Slice 6: Scenes that carry animations
 

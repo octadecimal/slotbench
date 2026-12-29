@@ -11,8 +11,8 @@ export type JobLayerResolver = (job: Job, ...args: Parameters<LayerResolver>) =>
 // the requested inputs against this job and project before reading pixels.
 export function layerProvider(db: ReturnType<typeof openDatabase>, endpoint: string,
   resolve: JobLayerResolver, localRedesign: boolean | 'control' = false,
-  localConceptLayers = false, capture?: CaptureOperation): ImageOperations {
-  const { available, probe, dependencies } = createComfyProvider(endpoint, { localRedesign, localConceptLayers });
+  localConceptLayers = false, capture?: CaptureOperation, wholeGame = false): ImageOperations {
+  const { available, probe, dependencies } = createComfyProvider(endpoint, { localRedesign, localConceptLayers, wholeGame });
   return {
     available, probe, dependencies,
     async run(input, signal, report) {
@@ -24,7 +24,7 @@ export function layerProvider(db: ReturnType<typeof openDatabase>, endpoint: str
         return job;
       };
       const provider = createComfyProvider(endpoint, {
-        localRedesign, localConceptLayers, ...(capture && { capture }),
+        localRedesign, localConceptLayers, wholeGame, ...(capture && { capture }),
         async resolve(operation, abort) {
           let result;
           try {

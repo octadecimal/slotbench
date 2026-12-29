@@ -167,7 +167,7 @@ export function belong(scenariaCard: string) {
   </div>
   <p>So we worked on wood, glass and metal, until you could almost smell the gunpowder.</p>
   <div class="shots s1">
-    <figure>${row("things", "A wooden rocket, a wooden firework wheel, a round blue bomb, a green flask, leather goggles and a purple potion bottle")}<figcaption>Much better. Please keep away from children.</figcaption></figure>
+    <figure>${row("things", "A wooden rocket, a wooden firework wheel, a round blue bomb, a green flask, leather goggles and a purple potion bottle")}<figcaption>Much better. Now you actually need the goggles.</figcaption></figure>
   </div>
   <p>Then we put them in their game.</p>
   <div class="shots s1">
@@ -185,7 +185,8 @@ export function belong(scenariaCard: string) {
     <p class="sr" role="status"></p>
   </figure>
   <p>The shiniest set never won. Not once in four games.</p>
-  <p>We asked a few AI judges as well. They put the shiny set first in two of the games. Taste is still a job for a person.</p>
+  <p>We asked a few AI judges as well. They put the shiny set first in two of the games.</p>
+  <p class="punch">Taste is still a job for a&nbsp;<em>person</em>.</p>
 
   <h2>The winner with holes in it</h2>
   <p>The fourth game was a flat, papery beach. Here’s the set that took it:</p>
@@ -239,7 +240,7 @@ export function belong(scenariaCard: string) {
 
   <h2>What still isn’t done</h2>
   <p>Scenaria drew both scenes and every symbol in them. It doesn’t put the symbols on the reels yet, so we set these boards by hand.</p>
-  <p>And not every symbol comes out right the first time. We still choose the ones we like.</p>
+  <p>And not every symbol comes out right the first time. So we’re making that part easy: Scenaria draws a few versions, and you pick the ones you love.</p>
 
   <h2>The short version</h2>
   <p>Don’t ask if a symbol looks good. Ask if it looks good <em>here</em>.</p>

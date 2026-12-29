@@ -2370,3 +2370,184 @@ test("nested empty groups draw outer group in front of inner group regardless of
   expect(outerFirst.centerRgb[2] ?? 0).toBeGreaterThan(220);
   expect(Buffer.compare(innerFirst.png, outerFirst.png)).toBe(0);
 });
+
+test("figure blinks with a named picture in both faces, and a broken named picture rests only that figure while naming it in the panel", async ({
+  page,
+}) => {
+  const { default: sharp } = await import("sharp");
+  const bundle = loadSampleBundle();
+  const guardianVariant = bundle.scene.variants.find(
+    (v) => v.id === "guardian-1",
+  );
+  expect(guardianVariant).toBeDefined();
+  if (!guardianVariant) return;
+  const { width, height } = guardianVariant.crop.output;
+  // Build a contrasting closed-eyes picture (bright magenta face patch) of exact guardian output size.
+  const closedPng = await sharp({
+    create: {
+      width,
+      height,
+      channels: 4,
+      background: { r: 255, g: 0, b: 220, alpha: 1 },
+    },
+  })
+    .png()
+    .toBuffer();
+
+  const buildBlinkPayload = async (closedBytes: Buffer) => {
+    const scene = structuredClone(bundle.scene);
+    const motion = structuredClone(bundle.motion);
+    const guardianRig = motion.rigs.find(
+      (r) => r.target.kind === "element" && r.target.id === "guardian",
+    );
+    expect(guardianRig).toBeDefined();
+    if (!guardianRig) throw new Error("guardian rig missing");
+    const firstPart = guardianRig.parts[0];
+    if (!firstPart) throw new Error("guardian part missing");
+    firstPart.pictures = {
+      closed: { pictureId: "guardian-closed" },
+    };
+    const guardianIdle = motion.clips.find((c) => c.id === "guardian-idle");
+    expect(guardianIdle?.kind).toBe("movement");
+    if (guardianIdle?.kind !== "movement")
+      throw new Error("guardian-idle missing");
+    // Length 2800 ms: closed between 700 ms (0.25) and 1820 ms (0.65), open at 200 ms and 2200 ms.
+    guardianIdle.pictures = [
+      {
+        partId: firstPart.id,
+        keys: [
+          { at: 0.25, picture: "closed" },
+          { at: 0.65, picture: null },
+        ],
+      },
+    ];
+    const sha = await motionChecksum(motion);
+    const prevAnimation = scene.animation;
+    if (!prevAnimation) throw new Error("scene.animation missing");
+    scene.animation = {
+      ...prevAnimation,
+      motion: sha,
+      // Do NOT list guardian-closed in scene.animation.pictures: app must find it via rigPictureIds.
+      pictures: prevAnimation.pictures.filter((id) => id !== "guardian-closed"),
+    };
+    const pictureBytes = new Map(bundle.pictureBytes);
+    pictureBytes.set("guardian-closed", closedBytes);
+    const pictureFiles = {
+      ...bundle.pictureFiles,
+      "guardian-closed": {
+        file: "images/guardian-closed.png",
+        bytes: closedBytes.byteLength,
+      },
+    };
+    return { scene, motion, motionChecksum: sha, pictureFiles, pictureBytes };
+  };
+
+  const countMagenta = async (png: Buffer) => {
+    const { data, info } = await sharp(png)
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    let rightMagenta = 0;
+    let leftMagenta = 0;
+    for (let y = 0; y < info.height; y++) {
+      for (let x = 0; x < info.width; x++) {
+        const i = (y * info.width + x) * 4;
+        const r = data[i] ?? 0;
+        const g = data[i + 1] ?? 0;
+        const b = data[i + 2] ?? 0;
+        if (r > 200 && g < 60 && b > 170) {
+          if (x >= info.width * 0.65) rightMagenta++;
+          else if (x < info.width * 0.5) leftMagenta++;
+        }
+      }
+    }
+    return {
+      rightMagenta,
+      leftMagenta,
+      data,
+      width: info.width,
+      height: info.height,
+    };
+  };
+
+  // 1. Working named picture: open at 200 ms, closed (magenta) at 1200 ms in guardian's place, open at 2200 ms.
+  const working = await buildBlinkPayload(closedPng);
+  await mountMockStore(page, { ...working, title: "Starlight Meadow" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await expect(page.locator(".details .warnbox")).toHaveCount(0);
+  await page.getByRole("button", { name: "Pause everything" }).click();
+  await page.getByRole("button", { name: "What moves" }).click();
+
+  await page.evaluate(() => window.__animatica?.seek(200));
+  const before = await countMagenta(
+    await page.locator(".stage-canvas canvas").screenshot(),
+  );
+  await page.evaluate(() => window.__animatica?.seek(1200));
+  const during = await countMagenta(
+    await page.locator(".stage-canvas canvas").screenshot(),
+  );
+  await page.evaluate(() => window.__animatica?.seek(2200));
+  const after = await countMagenta(
+    await page.locator(".stage-canvas canvas").screenshot(),
+  );
+
+  expect(before.rightMagenta).toBe(0);
+  expect(before.leftMagenta).toBe(0);
+  expect(during.rightMagenta).toBeGreaterThan(500);
+  expect(during.leftMagenta).toBe(0);
+  expect(after.rightMagenta).toBe(0);
+  expect(after.leftMagenta).toBe(0);
+
+  // 2. Broken closed-eyes picture: panel names guardian-closed, guardian rests, rest of scene still plays.
+  const broken = await buildBlinkPayload(
+    Buffer.from("corrupt-closed-eyes-png", "utf8"),
+  );
+  await page.unrouteAll();
+  await mountMockStore(page, { ...broken, title: "Starlight Meadow" });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await expect(page.locator(".details .warnbox")).toContainText(
+    "guardian-closed",
+  );
+  await expect(page.locator(".details .warnbox")).toContainText(
+    "can’t be read.",
+  );
+  await expect(page.locator(".details .warnbox")).toContainText(
+    "The rest of the scene plays.",
+  );
+
+  await page.getByRole("button", { name: "Pause everything" }).click();
+  await page.getByRole("button", { name: "What moves" }).click();
+  await page.evaluate(() => window.__animatica?.seek(200));
+  const broken200 = await countMagenta(
+    await page.locator(".stage-canvas canvas").screenshot(),
+  );
+  await page.evaluate(() => window.__animatica?.seek(1200));
+  const broken1200 = await countMagenta(
+    await page.locator(".stage-canvas canvas").screenshot(),
+  );
+
+  expect(broken200.rightMagenta).toBe(0);
+  expect(broken1200.rightMagenta).toBe(0);
+
+  // Guardian (far right) rests identically between 200 ms and 1200 ms, while rest of scene (left/center) moves!
+  let guardianDiffPixels = 0;
+  let restDiffPixels = 0;
+  for (let y = 0; y < broken200.height; y++) {
+    for (let x = 0; x < broken200.width; x++) {
+      const i = (y * broken200.width + x) * 4;
+      const diff =
+        Math.abs((broken200.data[i] ?? 0) - (broken1200.data[i] ?? 0)) +
+        Math.abs((broken200.data[i + 1] ?? 0) - (broken1200.data[i + 1] ?? 0)) +
+        Math.abs((broken200.data[i + 2] ?? 0) - (broken1200.data[i + 2] ?? 0));
+      if (diff > 10) {
+        if (x >= broken200.width * 0.78) guardianDiffPixels++;
+        else if (x < broken200.width * 0.65) restDiffPixels++;
+      }
+    }
+  }
+  expect(guardianDiffPixels).toBe(0);
+  expect(restDiffPixels).toBeGreaterThan(200);
+});
