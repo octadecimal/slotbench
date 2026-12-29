@@ -1119,6 +1119,9 @@ test('direct standing-carrier drag cancels on remote lamp Height edit without st
       const pressLamp = beforePress.hierarchy.elements.find(isLamp)!;
       await page.mouse.move(hostPt.x, hostPt.y);
       await page.mouse.down();
+      const pressRefresh = page.waitForResponse(
+        r => r.url().endsWith('/scene') && r.request().method() === 'GET' && r.ok(),
+      );
       const remotePressHeight = await page.request.post(new URL('/projects/' + beforePress.projectId + '/scene/commands', page.url()).href, {
         headers: { 'x-csrf-token': token },
         data: {
@@ -1141,7 +1144,7 @@ test('direct standing-carrier drag cancels on remote lamp Height edit without st
         },
       });
       expect(remotePressHeight.ok()).toBe(true);
-      await page.waitForTimeout(300);
+      await pressRefresh;
       await page.mouse.move(hostPt.x + 20, hostPt.y, { steps: 3 });
       await page.mouse.up();
       await expect(page.getByText('Drag cancelled. Try again.')).toBeVisible();
@@ -1154,6 +1157,9 @@ test('direct standing-carrier drag cancels on remote lamp Height edit without st
       await page.mouse.move(hostPt.x, hostPt.y);
       await page.mouse.down();
       await page.mouse.move(hostPt.x + 15, hostPt.y, { steps: 3 });
+      const compatRefresh = page.waitForResponse(
+        r => r.url().endsWith('/scene') && r.request().method() === 'GET' && r.ok(),
+      );
       const compatLogo = await page.request.post(new URL('/projects/' + beforeCompat.projectId + '/scene/commands', page.url()).href, {
         headers: { 'x-csrf-token': token },
         data: {
@@ -1166,9 +1172,50 @@ test('direct standing-carrier drag cancels on remote lamp Height edit without st
         },
       });
       expect(compatLogo.ok()).toBe(true);
-      await page.waitForTimeout(200);
+      await compatRefresh;
       await edit(() => page.mouse.up());
       expect((await readScene()).layouts.landscape.placements.host!.position.x).not.toBe(hostPos.x);
+
+      // Stationary carrier resize with remote Height 77 cancels without stale preview or unintended resize save.
+      await layers.getByRole('button', { name: 'Host', exact: true }).click();
+      const beforeResize = await readScene();
+      const resizeScaleBefore = beforeResize.layouts.landscape.placements.host!.scaleX;
+      const resizeLamp = beforeResize.hierarchy.elements.find(isLamp)!;
+      const resizeHandle = page.getByRole('button', { name: 'Resize selection', exact: true });
+      const resizeBox = (await resizeHandle.boundingBox())!;
+      await page.mouse.move(resizeBox.x + resizeBox.width / 2, resizeBox.y + resizeBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(resizeBox.x + resizeBox.width / 2 + 20, resizeBox.y + resizeBox.height / 2 + 20, { steps: 3 });
+
+      const remoteResizeHeight = await page.request.post(new URL('/projects/' + beforeResize.projectId + '/scene/commands', page.url()).href, {
+        headers: { 'x-csrf-token': token },
+        data: {
+          command: {
+            commandId: 'remote-height-carrier-resize',
+            expectedRevision: beforeResize.revisionId,
+            target: resizeLamp.id,
+            edit: {
+              type: 'SetSceneLight',
+              lightKind: 'lamp',
+              light: {
+                element: { ...resizeLamp, height: 77 },
+                parent: 'host',
+                index: 0,
+                landscape: beforeResize.layouts.landscape.placements[resizeLamp.id]!,
+                ...(beforeResize.layouts.portrait && { portrait: beforeResize.layouts.portrait.placements[resizeLamp.id]! }),
+              },
+            },
+          },
+        },
+      });
+      expect(remoteResizeHeight.ok()).toBe(true);
+      await expect(page.getByText('Drag cancelled. Try again.')).toBeVisible();
+      await page.mouse.up();
+      const afterResize = await readScene();
+      expect(afterResize.layouts.landscape.placements.host!.scaleX).toBe(resizeScaleBefore);
+      expect(afterResize.hierarchy.elements.find(isLamp)!.height).toBe(77);
+      await layers.getByRole('button', { name: 'Lamp', exact: true }).click();
+      await expect(heightField).toHaveValue('77');
     });
   } finally {
     await context.close();

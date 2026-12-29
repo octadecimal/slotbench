@@ -335,10 +335,10 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     select(selectionTarget ?? '');
     if (!selectionTarget) return;
     const target = pressedLampId && cur.lampCarrier && pressedLampId === cur.lamp?.id ? cur.lampCarrier.id : selectionTarget;
-    let lampId: string | undefined;
+    const lampId = cur.showLighting && cur.lamp && (target === cur.lamp.id || target === cur.lampCarrier?.id)
+      ? cur.lamp.id : undefined;
     let lampStart: Drag['lampStart'];
-    if (!resize && cur.showLighting && cur.lamp && (target === cur.lamp.id || target === cur.lampCarrier?.id)) {
-      lampId = cur.lamp.id;
+    if (!resize && lampId && cur.lamp) {
       const heightLocked = cur.lamp.lock === 'artwork' || cur.lamp.lock === 'all';
       const stands = cur.lampCarrier ? cur.anchors.get(cur.lampCarrier.id)!.world.ty > cur.ground.top : false;
       if (!heightLocked && (!cur.lampCarrier || !stands)) {
