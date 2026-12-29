@@ -219,6 +219,12 @@ export function buildScene(
               for (const listener of symbolSlotListeners) {
                 listener(undefined, slot, slot.column, slot.row);
               }
+              symbolHost()?.stopSymbolClips(
+                sceneId,
+                { column: slot.column, row: slot.row },
+                undefined,
+                true,
+              );
             }
           };
         }

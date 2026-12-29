@@ -538,8 +538,13 @@ export function createStageMotion(
         }
         if (!next) {
           const now = clockNow();
-          for (const symTarget of entry.symbolTargets) {
-            entry.player.cut(symTarget, now, { column, row });
+          for (let i = 0; i < entry.symbolTargets.length; i += 1) {
+            entry.player.cut(
+              entry.symbolTargets[i]!,
+              now,
+              { column, row },
+              i === entry.symbolTargets.length - 1,
+            );
           }
         }
         changed();
@@ -769,9 +774,12 @@ export function createStageMotion(
       }
       if (positions.length === 0) return undefined;
       let remaining: number | undefined;
+      const total = positions.length * entry.symbolTargets.length;
+      let count = 0;
       for (const pos of positions) {
         for (const symTarget of entry.symbolTargets) {
-          remaining = entry.player.cut(symTarget, time, pos);
+          count += 1;
+          remaining = entry.player.cut(symTarget, time, pos, count === total);
         }
       }
       return { remaining };

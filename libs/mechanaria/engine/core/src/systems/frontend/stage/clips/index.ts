@@ -342,16 +342,16 @@ export function createStageClips(
         if (
           outcome.kind === "stopped" &&
           outcome.time !== undefined &&
-          outcome.keepLifted !== false &&
-          easeUntil !== undefined &&
-          easeUntil > outcome.time
+          outcome.keepLifted !== false
         ) {
-          const prev = liftedEaseUntil.get(key)?.until ?? -Infinity;
-          liftedEaseUntil.set(key, {
-            scene: active.scene,
-            position: active.position,
-            until: Math.max(prev, easeUntil),
-          });
+          if (easeUntil !== undefined && easeUntil > outcome.time) {
+            const prev = liftedEaseUntil.get(key)?.until ?? -Infinity;
+            liftedEaseUntil.set(key, {
+              scene: active.scene,
+              position: active.position,
+              until: Math.max(prev, easeUntil),
+            });
+          }
         } else {
           liftedEaseUntil.delete(key);
         }

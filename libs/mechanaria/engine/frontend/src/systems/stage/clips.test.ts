@@ -3285,8 +3285,17 @@ describe("symbol clips on real Pixi stage", () => {
       area.stopSymbolClips({ columns: [0], cut: true });
       expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(true);
       expect(built.symbolSlot(1, 0)!.cell.children[0]!.renderable).toBe(false);
+      const peak1Y = (symbolMesh(built, 1, 0)!.geometry as MeshGeometry)
+        .positions[1]!;
 
-      rawClock.advance(120);
+      // Mid-ease (~64 ms after stop) reached ONLY through motion.step(now): must move toward rest.
+      rawClock.advance(64);
+      const mid1Y = (symbolMesh(built, 1, 0)!.geometry as MeshGeometry)
+        .positions[1]!;
+      expect(mid1Y).toBeGreaterThan(peak1Y + 5);
+      expect(mid1Y).toBeLessThan(0);
+
+      rawClock.advance(64);
       expect(built.symbolSlot(1, 0)!.cell.children[0]!.renderable).toBe(true);
       expect(activeFrameListeners).toBe(0);
     } finally {
@@ -3610,6 +3619,120 @@ describe("symbol clips on real Pixi stage", () => {
       await done;
       expect(secondSlot.cell.parent).toBe(secondHome);
       expect(secondSlot.sprite.renderable).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("review-2 finding 3 & small things: removing a replaced old cell keeps the new cell's clip running and destroys the old drawing; removing the registered cell cuts its clip; zero-length stop keeps earlier lift; cutting 5x3 draws once", async () => {
+    const { scene, textures } = await buildSymbolFixture();
+    let drawCalls = 0;
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+      {
+        onDraw: () => {
+          drawCalls += 1;
+        },
+      },
+    );
+    try {
+      const area = stage.system.element({ scene: scene.id, element: "reels" });
+      const first = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      first.show("cherry");
+      const firstSlot = built.symbolSlot(0, 0)!;
+
+      // Replace cell (0, 0) with a second cell, start a clip on the second cell,
+      // then remove the old first cell: the second cell's clip must play on and
+      // the first cell's drawing must be completely gone.
+      const second = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      second.show("cherry");
+      const secondSlot = built.symbolSlot(0, 0)!;
+      const playOnSecond = second.playClip("win", { blend: 0 });
+      clock.advance(200);
+      draw();
+      expect(secondSlot.cell.parent).toBe(built.liftedLayer);
+      expect(secondSlot.sprite.renderable).toBe(false);
+
+      first.remove();
+      expect(firstSlot.cell.destroyed).toBe(true);
+      expect(firstSlot.homeSlot.destroyed).toBe(true);
+      expect(stage.running.read("playing")).toHaveLength(1);
+      clock.advance(200);
+      draw();
+      expect(secondSlot.cell.parent).toBe(built.liftedLayer);
+      expect(secondSlot.sprite.renderable).toBe(false);
+
+      // Removing the CURRENTLY REGISTERED cell while its clip plays still cuts it.
+      second.remove();
+      const res = await playOnSecond;
+      expect(res.reason).toBe("stopped");
+      expect(secondSlot.cell.destroyed).toBe(true);
+
+      // Also when an old cell was lifted during its clip and replaced, removing it destroys its drawing cleanly.
+      const third = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      third.show("cherry");
+      const thirdSlot = built.symbolSlot(0, 0)!;
+      const playThird = third.playClip("win", { blend: 0 });
+      clock.advance(200);
+      draw();
+      expect(thirdSlot.cell.parent).toBe(built.liftedLayer);
+      const fourth = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      fourth.show("cherry");
+      third.remove();
+      expect(thirdSlot.cell.destroyed).toBe(true);
+      expect(stage.running.read("playing")).toHaveLength(1);
+      fourth.stopClips(undefined, { cut: true });
+      await playThird;
+
+      // Zero-length stop (land starts and stops immediately at 470 while win eases 450..570)
+      // must keep the cell lifted until win's ease finishes at 570.
+      const pWin = fourth.playClip("win", { blend: 0 });
+      clock.advance(450);
+      draw();
+      fourth.stopClips();
+      await pWin;
+      const fourthSlot = built.symbolSlot(0, 0)!;
+      expect(fourthSlot.cell.parent).toBe(built.liftedLayer);
+      clock.advance(20);
+      const pLand = fourth.playClip("land");
+      fourth.stopClips();
+      await pLand;
+      expect(fourthSlot.cell.parent).toBe(built.liftedLayer);
+      clock.advance(136);
+      draw();
+      expect(fourthSlot.cell.parent).toBe(fourthSlot.homeSlot);
+
+      // Cutting all 5 columns (5x3 cells x 2 symbols = 30 cuts) draws at most once on the player.
+      for (let col = 0; col < 5; col += 1) {
+        for (let row = 0; row < 3; row += 1) {
+          if (col === 0 && row === 0) continue;
+          const cell = area
+            .reel(col)
+            .attachSymbol({ x: 120 + col * 100, y: 80 + row * 100 }, row);
+          cell.show(row % 2 === 0 ? "cherry" : "lemon");
+        }
+      }
+      const pAll = fourth.playClip("win", { blend: 0 });
+      clock.advance(200);
+      draw();
+      fourth.stopClips();
+      await pAll;
+      let playerDraws = 0;
+      let sprRenderable = fourthSlot.sprite.renderable;
+      Object.defineProperty(fourthSlot.sprite, "renderable", {
+        get: () => sprRenderable,
+        set: (v: boolean) => {
+          playerDraws += 1;
+          sprRenderable = v;
+        },
+        configurable: true,
+      });
+      const rigSpies = drawCalls;
+      area.stopSymbolClips({ columns: [0, 1, 2, 3, 4], cut: true });
+      expect(playerDraws).toBe(1);
+      draw();
+      expect(drawCalls - rigSpies).toBe(1);
     } finally {
       dispose();
     }

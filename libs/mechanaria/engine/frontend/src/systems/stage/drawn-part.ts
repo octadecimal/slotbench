@@ -458,14 +458,6 @@ export class DrawnPart implements StagePart {
       },
       remove: () => {
         if (isRemoved) return;
-        if (position) {
-          this.#symbolHost()?.stopSymbolClips(
-            this.#sceneId,
-            position,
-            undefined,
-            true,
-          );
-        }
         isRemoved = true;
         this.#symbolNodes.delete(refresh);
         unregisterCell?.();
