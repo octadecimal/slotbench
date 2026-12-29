@@ -1445,7 +1445,7 @@ describe("gilded and corners boxes", () => {
     );
     expect(sheetBefore).toMatchObject(element.scene);
 
-    stage.turn("portrait");
+    stage.turn(true);
     const sheetAfter = shapes().find(
       (s) => s.shape === "rectangle" && s.fill === "#000000",
     );
