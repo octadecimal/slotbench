@@ -1,0 +1,37 @@
+[data-theme="animatica"] {
+  /* Rose calm */
+  --color-canvas: #0f0f0e;
+  --color-chrome: #151514;
+  --color-card: #1c1c1a;
+  --color-input: #11110f;
+  --color-raised: #262624;
+  --color-raised-hover: #31312e;
+  --color-row-hover: #1f1f1d;
+  --color-line: #2c2c29;
+  --color-line-strong: #4a4a45;
+  --color-foreground: #f4f4f1;
+  --color-secondary: #cccbc5;
+  --color-muted: #adaca5;
+  --color-locked: #8a8982;
+  --color-action: #de6d9d;
+  --color-action-ink: #2a0a1a;
+  --color-action-hover: #ee86b0;
+  --color-action-soft: #3b2030;
+  --color-warning: #ffc384;
+  --color-warning-soft: #382925;
+  --color-warning-line: #5a4030;
+  --color-danger: #ff8f9c;
+  --color-danger-soft: #42201f;
+  --color-scrim: rgba(7, 7, 6, 0.66);
+  --color-shadow: rgba(3, 3, 2, 0.6);
+  --color-skeleton-sheen: #363632;
+  --color-tile-top: #272725;
+  --color-tile-bottom: #1b1b19;
+  --color-scenaria: #ff8a2b;
+  --color-scenaria-soft: #37241a;
+  --color-mechanaria: #a594ff;
+  --color-mechanaria-soft: #2a2552;
+  --color-cream: #fff4e6;
+  --color-part: #7fdcf0;
+  --color-mark: #ff6f9f;
+}
