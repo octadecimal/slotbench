@@ -1,6 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import { colorsAt, compare } from "./pictures.ts";
-import { listenToSpeakers, loudness, startedSounds } from "./speakers.ts";
+import {
+  listenToSpeakers,
+  loudness,
+  soundsInOrder,
+  startedSounds,
+} from "./speakers.ts";
 import { holdTime } from "./time.ts";
 
 const library = "mechanaria-win-presentation-frontend";
@@ -82,29 +87,36 @@ test("the sample win is marked, counted and heard, and a snap ends it", async ({
   expect(await startedSounds(page)).toBeGreaterThan(0);
   await page.clock.runFor(500);
   expect(await goldCells(page)).toBe("0,1 1,1 2,1");
+  // The speakers play in real time. What the marks started has to end before the count is heard.
+  await expect.poll(() => loudness(page)).toBeLessThan(0.001);
+  expect(await soundsInOrder(page)).not.toContain("count-up-tick");
   await page.clock.runFor(500);
   await expect(latest).toContainText("award-applied");
   expect(await goldCells(page)).toBe("0,0 0,1 1,0 1,1 2,0 2,1 3,0");
   expect(await changed(page, rest)).toBeGreaterThan(50);
-  // The speakers play in real time, and the count gives them more to play as time passes.
   await expect
     .poll(async () => {
       await page.clock.runFor(100);
       return loudness(page);
     })
     .toBeGreaterThan(0.02);
+  expect(await soundsInOrder(page)).toContain("count-up-tick");
 
   await snap.click();
+  const heard = await startedSounds(page);
+  await page.clock.runFor(500);
   // Snapping in the workbench stops the held marks as well as the count.
   await expect.poll(() => loudness(page)).toBeLessThan(0.001);
   await expect(next).toBeEnabled();
-  await expect.poll(() => goldCells(page)).toBe("");
+  expect(await goldCells(page)).toBe("");
   expect(await changed(page, rest)).toBe(0);
+  expect(await startedSounds(page)).toBe(heard);
   await next.click();
   await snap.click();
   await next.click();
   await expect(latest).toContainText("the round has ended");
-  await expect.poll(() => goldCells(page)).toBe("");
+  await page.clock.runFor(500);
+  expect(await goldCells(page)).toBe("");
 });
 
 test("the sample loss shows nothing and makes no sound", async ({ page }) => {
