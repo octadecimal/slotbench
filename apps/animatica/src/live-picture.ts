@@ -45,6 +45,7 @@ import {
   Matrix,
   Mesh,
   MeshGeometry,
+  RenderLayer,
   Sprite,
   Texture,
 } from "pixi.js";
@@ -746,7 +747,8 @@ export async function createLivePicture(
       });
     };
     const elementSlots = new Map<string, ElementSlot>();
-    const artworkByKey = new Map<string, Container>();
+    const artworkByKey = new Map<string, Sprite>();
+    let reelGlowLayer: RenderLayer | undefined;
     const frontByElement = new Map<string, Container>();
     const registerFront = (elId: string, front: Container) => {
       frontByElement.set(elId, front);
@@ -808,9 +810,13 @@ export async function createLivePicture(
           }
         }
         bandGroup.addChild(maskedBand);
+        const shadowBand = new Container();
+        const glowLayer = new RenderLayer();
+        reelGlowLayer = glowLayer;
+        const symbolBand = new Container();
         const winFrames = new Graphics();
         winFrames.visible = false;
-        maskedBand.addChild(winFrames);
+        maskedBand.addChild(shadowBand, glowLayer, symbolBand, winFrames);
         const frontSlot = new Container();
         bandGroup.addChild(frontSlot);
         registerFront(reelsElId, frontSlot);
@@ -885,7 +891,7 @@ export async function createLivePicture(
             const cellRest = new Container();
             cellRest.addChild(display);
             cellSlot.addChild(cellRest);
-            maskedBand.addChild(cellSlot);
+            symbolBand.addChild(cellSlot);
             if (matchedCell) {
               const key = `${matchedCell.column.toString()},${matchedCell.row.toString()}`;
               const cellBox = computeSpriteBox(
@@ -924,10 +930,12 @@ export async function createLivePicture(
               if (!symbolPrimaryBounds.has(matchedCell.symbol)) {
                 symbolPrimaryBounds.set(matchedCell.symbol, cellBox);
               }
-              artworkByKey.set(`reel:${key}`, cellRest);
+              artworkByKey.set(`reel:${key}`, display);
             }
           } else {
-            maskedBand.addChild(display);
+            (item.kind === "symbolShadow" ? shadowBand : symbolBand).addChild(
+              display,
+            );
             bandOtherChildren.push(display);
           }
         }
@@ -992,12 +1000,15 @@ export async function createLivePicture(
           slot = { parent, rest, front, layers: [] };
           elementSlots.set(propId, slot);
           registerFront(propId, front);
-          artworkByKey.set(`element:${propId}`, rest);
         }
         frontByElement.set(sprite.elementId, slot.front);
         const tex = textures.get(sprite.imageId);
         if (tex) {
-          slot.rest.addChild(makePixiSprite(sprite, tex));
+          const display = makePixiSprite(sprite, tex);
+          slot.rest.addChild(display);
+          if (sprite.kind === "artwork") {
+            artworkByKey.set(`element:${propId}`, display);
+          }
         }
         if (
           sprite.kind === "artwork" ||
@@ -1032,7 +1043,9 @@ export async function createLivePicture(
       const front = new Container();
       const tex = textures.get(sprite.imageId);
       if (tex) {
-        rest.addChild(makePixiSprite(sprite, tex));
+        const display = makePixiSprite(sprite, tex);
+        rest.addChild(display);
+        artworkByKey.set(`element:${elId}`, display);
       }
       parent.addChild(rest);
       wrapper.addChild(parent, front);
@@ -1059,7 +1072,6 @@ export async function createLivePicture(
         ),
       );
       registerFront(elId, front);
-      artworkByKey.set(`element:${elId}`, rest);
       index += 1;
     }
 
@@ -1104,6 +1116,9 @@ export async function createLivePicture(
       front(elementId) {
         if (elementId === undefined) return screenFront;
         return frontByElement.get(elementId) ?? screenFront;
+      },
+      glowLayer(place) {
+        return place.kind === "reel" ? reelGlowLayer : undefined;
       },
       artwork(place) {
         if (place.kind === "element") {

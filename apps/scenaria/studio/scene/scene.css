@@ -355,8 +355,9 @@
 }
 .scene-lamp-mark {
   position: absolute;
-  width: 44px;
-  height: 44px;
+  z-index: 3;
+  width: 16px;
+  height: 12px;
   display: grid;
   place-items: center;
   transform: translate(-50%, -50%);
@@ -412,3 +413,76 @@
 .la-tied p, .la-hint p { flex: 1 1 150px; margin: 0; }
 .la-hint { padding: 10px; border: 1px solid var(--color-line-strong); border-radius: var(--radius-control); }
 .la-note { margin: 6px 0 0; font-size: var(--text-label); color: var(--color-muted); }
+.wg-warn { color: var(--color-warning); }
+.scene-ring-line {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.scene-ring-line path {
+  stroke: #fff;
+  stroke-width: 2;
+  stroke-dasharray: 5 6;
+  opacity: .7;
+}
+.scene-lamp-ring {
+  position: absolute;
+  z-index: 2;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.scene-lamp-ring::before {
+  content: '';
+  position: absolute;
+  inset: 15px 6px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #0004;
+  box-shadow: 0 0 0 1px #0008;
+}
+.scene-lamp-ring.dark::before {
+  border-color: var(--color-warning);
+  border-style: dashed;
+}
+.scene-lamp-ring:focus-visible {
+  outline: 2px solid var(--color-focus, #fff);
+  border-radius: 50%;
+}
+.la-tip {
+  position: absolute;
+  margin: -12px 0 0 26px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: #1d1a19d9;
+  color: #fff;
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.la-tip.left {
+  margin-left: 0;
+  transform: translateX(calc(-100% - 26px));
+}
+@media (max-width: 757px) {
+  .la-tip { margin-top: -10px; margin-left: 20px; padding: 1px 6px; font-size: 11px; }
+  .workbench-body.overlay[data-lighting-strip='true']:has(.right .workbench-pane:not([hidden])) .workbench-scene {
+    flex: 1 1 0;
+    min-width: 0;
+    height: min(260px, calc((100vw - 44px) * 9 / 16 + 42px));
+  }
+  .workbench-body.overlay[data-lighting-strip='true']:has(.right .workbench-pane:not([hidden])) .workbench-grid {
+    margin: 0 4px 4px;
+  }
+  .workbench-body.overlay[data-lighting-strip='true'] .right .workbench-pane {
+    top: min(260px, calc((100vw - 44px) * 9 / 16 + 42px));
+  }
+}

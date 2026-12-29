@@ -13,6 +13,8 @@ export const SetSceneLight = z.strictObject({
   carrier: z.strictObject({
     id: Id,
     amount: z.number().min(0).max(1).nullable().optional(),
+    position: Point.optional(),
+    layout: z.enum(['landscape', 'portrait']).optional(),
   }).optional(),
 });
 export type SetSceneLight = z.infer<typeof SetSceneLight>;
@@ -62,18 +64,33 @@ export function writeSceneLight(scene: BuiltScene, id: string, edit: SetSceneLig
   const parent = (key?: string) => elements.find(e => e.id === key);
   if (edit.carrier) {
     if (lightKind !== 'lamp') throw new SceneConflict(`Only a lamp can carry a piece shadow choice`);
-    const oldParent = old?.parent;
-    const newParent = light?.parent;
-    const isForwardTie = Boolean(light && newParent === edit.carrier.id && oldParent !== newParent && edit.carrier.amount === null);
-    const isInverseUntie = Boolean(old && oldParent === edit.carrier.id && newParent !== oldParent);
-    if (!isForwardTie && !isInverseUntie) {
-      throw new SceneConflict(`Lamp carrier choice requires tying or untying ${edit.carrier.id}`);
-    }
     const targetCarrier = parent(edit.carrier.id);
     if (targetCarrier?.kind !== 'prop') throw new SceneConflict(`Expected a prop for lamp carrier ${edit.carrier.id}`);
+    const oldParent = old?.parent;
+    const newParent = light?.parent;
+    const hasAmount = edit.carrier.amount !== undefined;
+    const hasPosition = edit.carrier.position !== undefined;
+    if (!hasAmount && !hasPosition) {
+      throw new SceneConflict(`Lamp carrier update requires amount or position on ${edit.carrier.id}`);
+    }
     if (edit.carrier.amount !== undefined) {
+      const isForwardTie = Boolean(light && newParent === edit.carrier.id && oldParent !== newParent && edit.carrier.amount === null);
+      const isInverseUntie = Boolean(old && oldParent === edit.carrier.id && newParent !== oldParent);
+      if (!isForwardTie && !isInverseUntie) {
+        throw new SceneConflict(`Lamp carrier choice requires tying or untying ${edit.carrier.id}`);
+      }
       if (edit.carrier.amount === null) delete targetCarrier.lit;
       else targetCarrier.lit = { amount: edit.carrier.amount };
+    }
+    if (edit.carrier.position !== undefined) {
+      if (!old || !light || oldParent !== edit.carrier.id || newParent !== edit.carrier.id) {
+        throw new SceneConflict(`Lamp carrier move requires ${edit.carrier.id} to carry ${id}`);
+      }
+      const layoutName = edit.carrier.layout ?? 'landscape';
+      const targetLayout = scene.layouts[layoutName];
+      const placement = targetLayout?.placements[edit.carrier.id];
+      if (!placement) throw new SceneConflict(`Missing ${layoutName} placement for ${edit.carrier.id}`);
+      placement.position = edit.carrier.position;
     }
   }
   const carrier = parent(light?.parent);

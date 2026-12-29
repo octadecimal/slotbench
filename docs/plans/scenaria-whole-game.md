@@ -833,15 +833,16 @@ Mockup: [the approved page](mockups/scenaria-whole-game/6b-6d.html), screen 1, a
 
 ### Slice 6c: A high lamp lights the ground
 
-- **Status:** proposed
+- **Status:** authorized on Dec 29, 2026
 - **Merge:** on green
 - **Depends on:** Slice 6b
+- **Gates:** scene documents keep the Slice 6a / format 9+9b floor (`wholeGame` on and `sceneLighting` off in regular local builds; both off in hosted builds); demo-only histories containing a 6c `carrier.position` receipt require Slice 6c to replay or restore
 - **Risk:** data, shared protocol
-- **Touches:** `libs/shared/scene/**`, `libs/scenaria/scene/**`, `libs/scenaria/revisions/**`, `libs/scenaria/renderer/**`, `apps/scenaria/studio/scene/**`, `apps/scenaria/hosted/README.md`, `docs/scenaria/design/README.md`, `docs/plans/shared-scene-format.md`, `apps/scenaria/tests/scene-light.test.ts`, `apps/scenaria/tests/scene-light-edits.test.ts`, `apps/scenaria/tests/whole-game-storage.test.ts`, `apps/scenaria/tests/browser/scene-light.spec.ts`, `apps/scenaria/tests/browser/scene-light-edit.spec.ts`
+- **Touches:** `libs/shared/scene/**`, `libs/scenaria/scene/**`, `libs/scenaria/revisions/**`, `libs/scenaria/renderer/**`, `apps/scenaria/studio/**`, `apps/scenaria/hosted/README.md`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `docs/plans/evidence/scenaria-whole-game/6c/**`, `apps/scenaria/tests/scene-light.test.ts`, `apps/scenaria/tests/scene-light-edits.test.ts`, `apps/scenaria/tests/whole-game-storage.test.ts`, `apps/scenaria/tests/browser/scene-light.spec.ts`, `apps/scenaria/tests/browser/scene-light-edit.spec.ts`
 
 Mockup: [the approved page](mockups/scenaria-whole-game/6b-6d.html), screen 2, at 1440, 768 and 390 pixels. Its scene is drawn for the page. The Night group and the sun in it come in Slice 6d.
 
-**Outcome** A lantern on a pole lights the snow under it, and the user sees and sets where (Decision 37). **Changes for members** None on the live site.
+**Outcome** A lantern on a pole lights the snow under it, and the user sees and sets where (Decision 37). **Changes for members** None on the live site. Evidence: [paired and winter captures](evidence/scenaria-whole-game/6c/README.md).
 
 **Why the ground stays dark today.** The lamp's spot on the ground is its `height` straight below it. A new lamp has a height of a thirtieth of the picture's width, whatever it hangs on. For a lantern that hangs 330 pixels above the snow, even twice that leaves the spot in the sky, and [the format](shared-scene-format.md#a-light-in-the-scene) gives such a light no pool. A larger number helps, but nobody can guess it, and it also made the glow around the lamp grow.
 

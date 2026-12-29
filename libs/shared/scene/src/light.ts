@@ -159,13 +159,13 @@ export function drawLight(
           floorY,
           reach * 2,
           poolEdge * 2,
-          strength * 0.36 * fade(poolEdge / (reach * depth)),
+          strength * 0.36 * fade(poolEdge / (0.5 * reach * depth)),
           tint,
           "screen",
         ),
       );
     }
-    const diameter = Math.min(reach, height * 4);
+    const diameter = Math.min((reach * 2) / 3, height * 4);
     halo = spot(id, x, y, diameter, diameter, strength * 0.8, tint, "screen");
   }
   const light = sun ?? lamp;
