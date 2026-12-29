@@ -2,6 +2,7 @@ import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Clip, MotionDocument } from "@slotbench/motion";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { openSceneFolder } from "./scene-folder.ts";
 import {
   makePng,
@@ -209,41 +210,139 @@ describe("Rule A: one gate before every write across all broken folder kinds and
     },
   );
 
-  it("allows the single repair exception: replacing a symbol whose own owned Animatica picture is missing", async () => {
-    const { repository, gameFolder } = await makePocketLinesRepo();
-    const store = await openSceneFolder(repository, gameFolder);
+  it("Finding 3 (review 3): refuses replacing a symbol even when its own picture (original or Animatica) is missing, naming the picture and recovery steps", async () => {
     const png1 = await makePng(320, 320, { r: 220, g: 40, b: 50 });
     const png2 = await makePng(320, 320, { r: 40, g: 200, b: 80 });
 
-    const r1 = await store.replacePicture({
-      revision: (await store.open()).revision,
-      target: { kind: "symbol", id: "cherry" },
-      expectedPictureId: "cherry-1",
-      png: png1,
-    });
-    if (!r1.ok) throw new Error(r1.message);
-
-    // Delete cherry's own delivery PNG; replacing cherry itself repairs that exact fault!
-    await rm(join(gameFolder, "assets", "images", `${r1.pictureId}.png`));
-    const opened = await store.open();
-
-    // Unrelated operation (addPictures) is still refused.
-    const png64 = await makePng(64, 64, { r: 10, g: 20, b: 30 });
-    expect(
-      await store.addPictures({
+    // Case 3a: original cherry.png is missing -> replacePicture refused without writing.
+    {
+      const { repository, gameFolder } = await makePocketLinesRepo();
+      await rm(join(gameFolder, "assets", "images", "cherry.png"));
+      const before = await snapshotFolder(gameFolder);
+      const store = await openSceneFolder(repository, gameFolder);
+      const opened = await store.open();
+      const res = await store.replacePicture({
         revision: opened.revision,
-        pictures: [{ subject: { kind: "scene" }, png: png64 }],
-      }),
-    ).toMatchObject({ ok: false, why: "refused" });
+        target: { kind: "symbol", id: "cherry" },
+        expectedPictureId: "cherry-1",
+        png: png1,
+      });
+      expect(res).toMatchObject({ ok: false, why: "refused" });
+      if (!res.ok) {
+        expect(res.message).toContain("cherry-1");
+        expect(res.message).toContain("Scenaria");
+      }
+      expectSameSnapshot(
+        before,
+        await snapshotFolder(gameFolder),
+        "missing-original-cherry",
+      );
+    }
 
-    // Replacing cherry repairs it and leaves a completely whole folder!
-    const repaired = await store.replacePicture({
-      revision: opened.revision,
-      target: { kind: "symbol", id: "cherry" },
-      expectedPictureId: r1.pictureId,
-      png: png2,
+    // Case 3b: owned Animatica delivery PNG is missing -> replacePicture also refused without writing.
+    {
+      const { repository, gameFolder } = await makePocketLinesRepo();
+      const store = await openSceneFolder(repository, gameFolder);
+      const r1 = await store.replacePicture({
+        revision: (await store.open()).revision,
+        target: { kind: "symbol", id: "cherry" },
+        expectedPictureId: "cherry-1",
+        png: png1,
+      });
+      if (!r1.ok) throw new Error(r1.message);
+      await rm(join(gameFolder, "assets", "images", `${r1.pictureId}.png`));
+      const before = await snapshotFolder(gameFolder);
+
+      const opened = await store.open();
+      const res = await store.replacePicture({
+        revision: opened.revision,
+        target: { kind: "symbol", id: "cherry" },
+        expectedPictureId: r1.pictureId,
+        png: png2,
+      });
+      expect(res).toMatchObject({ ok: false, why: "refused" });
+      if (!res.ok) {
+        expect(res.message).toContain(r1.pictureId);
+        expect(res.message).toContain("Scenaria");
+      }
+      expectSameSnapshot(
+        before,
+        await snapshotFolder(gameFolder),
+        "missing-animatica-cherry",
+      );
+    }
+  });
+
+  it("Finding 4 (review 3): manifest entry ownership is verified by content — relinquishes ownership if another writer remapped the entry", async () => {
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const manifestPath = join(gameFolder, "assets", "manifest.json");
+    const png64 = await makePng(64, 64, { r: 20, g: 160, b: 220 });
+    let remappedId = "";
+
+    const store = await openSceneFolder(repository, gameFolder, {
+      beforeSwap: async () => {
+        if (remappedId !== "") return;
+        const manifestJson = z
+          .looseObject({
+            images: z.record(
+              z.string(),
+              z.strictObject({
+                levels: z.array(z.strictObject({ file: z.string() })),
+              }),
+            ),
+          })
+          .parse(JSON.parse(await readFile(manifestPath, "utf8")));
+        const addedKey = Object.keys(manifestJson.images).find((k) =>
+          k.startsWith("animatica-scene-"),
+        );
+        if (!addedKey) throw new Error("expected newly added manifest key");
+        remappedId = addedKey;
+        // External writer remaps the newly added manifest ID to point to its own valid PNG.
+        manifestJson.images[addedKey] = {
+          levels: [{ file: "images/cherry.png" }],
+        };
+        await writeFile(
+          manifestPath,
+          `${JSON.stringify(manifestJson, null, 2)}\n`,
+          "utf8",
+        );
+      },
     });
-    expect(repaired.ok).toBe(true);
+
+    const first = await store.addPictures({
+      revision: (await store.open()).revision,
+      pictures: [{ subject: { kind: "scene" }, png: png64 }],
+    });
+    expect(first).toMatchObject({ ok: false, why: "changed-on-disk" });
+    expect(remappedId).not.toBe("");
+
+    // Reopen and save an unrelated clip -> cleanup MUST NOT delete the externally remapped entry!
+    const reopened = await store.open();
+    const saved = await store.saveAnimations({
+      revision: reopened.revision,
+      motion: {
+        schemaVersion: 1,
+        rigs: [],
+        clips: [glowClip("c1", "Unrelated")],
+      },
+      pictures: [],
+      fitted: [],
+    });
+    expect(saved.ok).toBe(true);
+
+    const manifestAfter = z
+      .looseObject({
+        images: z.record(
+          z.string(),
+          z.strictObject({
+            levels: z.array(z.strictObject({ file: z.string() })),
+          }),
+        ),
+      })
+      .parse(JSON.parse(await readFile(manifestPath, "utf8")));
+    expect(manifestAfter.images[remappedId]).toEqual({
+      levels: [{ file: "images/cherry.png" }],
+    });
     await verifyFolderConsistency(repository, gameFolder);
   });
 

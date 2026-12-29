@@ -15,7 +15,10 @@ if (!result.ok) {
 
 process.send?.({ type: "acquired" });
 if (mode === "hold") {
-  // Stay alive holding the OS lock until killed by the parent test.
-  await new Promise<void>(() => undefined);
+  // Keep the test worker alive until killed by the parent (since the lock itself is unref'd).
+  setInterval(() => undefined, 60_000);
+} else if (mode === "hold-unref") {
+  // Do nothing else — verify the unref'd lock does not keep this process alive.
+} else {
+  await result.handle.release();
 }
-await result.handle.release();

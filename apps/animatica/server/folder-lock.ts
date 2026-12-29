@@ -42,7 +42,9 @@ function tryListenExclusive(
   lockAddress: string,
 ): Promise<FolderLockHandle | "busy"> {
   return new Promise((resolve, reject) => {
-    const server = createServer();
+    const server = createServer((socket) => {
+      socket.destroy();
+    });
     let settled = false;
     const onError = (error: unknown) => {
       if (settled) return;
@@ -59,6 +61,7 @@ function tryListenExclusive(
       if (settled) return;
       settled = true;
       server.off("error", onError);
+      server.unref();
       let released = false;
       resolve({
         lockAddress,

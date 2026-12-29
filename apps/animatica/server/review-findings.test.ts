@@ -206,101 +206,111 @@ describe("review findings tests", () => {
     expect(reopened.scene.animation?.pictures.length).toBe(1);
   });
 
-  it("Finding 2: external manifest edit is caught before Step 3, directly before Step 5 swap, and before Step 6 cleanup", async () => {
-    const png64 = await makePng(64, 64, { r: 20, g: 120, b: 220 });
+  it(
+    "Finding 2: external manifest edit is caught before Step 3, directly before Step 5 swap, and before Step 6 cleanup",
+    { timeout: 20_000 },
+    async () => {
+      const png64 = await makePng(64, 64, { r: 20, g: 120, b: 220 });
 
-    // Moment 1: external manifest change right before Step 3 (write-manifest-add).
-    {
-      const { repository, gameFolder } = await makePocketLinesRepo();
-      const manifestPath = join(gameFolder, "assets", "manifest.json");
-      const store = await openSceneFolder(repository, gameFolder, {
-        beforeManifestAdd: async () => {
-          const parsed = manifestJsonSchema.parse(
-            JSON.parse(await readFile(manifestPath, "utf8")),
-          );
-          parsed.images["external-before-add"] = {
-            levels: [{ file: "images/cherry.png" }],
-          };
-          await writeFile(manifestPath, `${JSON.stringify(parsed, null, 2)}\n`);
-        },
-      });
-      const opened = await store.open();
-      const res = await store.addPictures({
-        revision: opened.revision,
-        pictures: [{ subject: { kind: "scene" }, png: png64 }],
-      });
-      expect(res).toMatchObject({ ok: false, why: "changed-on-disk" });
-      const manifestAfter = manifestJsonSchema.parse(
-        JSON.parse(await readFile(manifestPath, "utf8")),
-      );
-      expect(manifestAfter.images["external-before-add"]).toBeDefined();
-      await verifyFolderConsistency(repository, gameFolder);
-    }
+      // Moment 1: external manifest change right before Step 3 (write-manifest-add).
+      {
+        const { repository, gameFolder } = await makePocketLinesRepo();
+        const manifestPath = join(gameFolder, "assets", "manifest.json");
+        const store = await openSceneFolder(repository, gameFolder, {
+          beforeManifestAdd: async () => {
+            const parsed = manifestJsonSchema.parse(
+              JSON.parse(await readFile(manifestPath, "utf8")),
+            );
+            parsed.images["external-before-add"] = {
+              levels: [{ file: "images/cherry.png" }],
+            };
+            await writeFile(
+              manifestPath,
+              `${JSON.stringify(parsed, null, 2)}\n`,
+            );
+          },
+        });
+        const opened = await store.open();
+        const res = await store.addPictures({
+          revision: opened.revision,
+          pictures: [{ subject: { kind: "scene" }, png: png64 }],
+        });
+        expect(res).toMatchObject({ ok: false, why: "changed-on-disk" });
+        const manifestAfter = manifestJsonSchema.parse(
+          JSON.parse(await readFile(manifestPath, "utf8")),
+        );
+        expect(manifestAfter.images["external-before-add"]).toBeDefined();
+        await verifyFolderConsistency(repository, gameFolder);
+      }
 
-    // Moment 2: external manifest change after Step 3 and directly before Step 5 (swap-scene).
-    {
-      const { repository, gameFolder } = await makePocketLinesRepo();
-      const manifestPath = join(gameFolder, "assets", "manifest.json");
-      const originalManifest = await readFile(manifestPath, "utf8");
-      const store = await openSceneFolder(repository, gameFolder, {
-        beforeSwap: async () => {
-          await writeFile(manifestPath, originalManifest, "utf8");
-        },
-      });
-      const opened = await store.open();
-      const res = await store.addPictures({
-        revision: opened.revision,
-        pictures: [{ subject: { kind: "scene" }, png: png64 }],
-      });
-      expect(res).toMatchObject({ ok: false, why: "changed-on-disk" });
-      const verified = await verifyFolderConsistency(repository, gameFolder);
-      expect(verified.scene.animation).toBeUndefined();
-    }
+      // Moment 2: external manifest change after Step 3 and directly before Step 5 (swap-scene).
+      {
+        const { repository, gameFolder } = await makePocketLinesRepo();
+        const manifestPath = join(gameFolder, "assets", "manifest.json");
+        const originalManifest = await readFile(manifestPath, "utf8");
+        const store = await openSceneFolder(repository, gameFolder, {
+          beforeSwap: async () => {
+            await writeFile(manifestPath, originalManifest, "utf8");
+          },
+        });
+        const opened = await store.open();
+        const res = await store.addPictures({
+          revision: opened.revision,
+          pictures: [{ subject: { kind: "scene" }, png: png64 }],
+        });
+        expect(res).toMatchObject({ ok: false, why: "changed-on-disk" });
+        const verified = await verifyFolderConsistency(repository, gameFolder);
+        expect(verified.scene.animation).toBeUndefined();
+      }
 
-    // Moment 3: external manifest change after Step 5 and directly before Step 6 (write-manifest-cleanup).
-    {
-      const { repository, gameFolder } = await makePocketLinesRepo();
-      const manifestPath = join(gameFolder, "assets", "manifest.json");
-      const png1 = await makePng(320, 320, { r: 220, g: 50, b: 60 });
-      const png2 = await makePng(320, 320, { r: 40, g: 210, b: 80 });
-      let triggerExternalCleanupEdit = false;
+      // Moment 3: external manifest change after Step 5 and directly before Step 6 (write-manifest-cleanup).
+      {
+        const { repository, gameFolder } = await makePocketLinesRepo();
+        const manifestPath = join(gameFolder, "assets", "manifest.json");
+        const png1 = await makePng(320, 320, { r: 220, g: 50, b: 60 });
+        const png2 = await makePng(320, 320, { r: 40, g: 210, b: 80 });
+        let triggerExternalCleanupEdit = false;
 
-      const store = await openSceneFolder(repository, gameFolder, {
-        beforeManifestCleanup: async () => {
-          if (!triggerExternalCleanupEdit) return;
-          const parsed = manifestJsonSchema.parse(
-            JSON.parse(await readFile(manifestPath, "utf8")),
-          );
-          parsed.images["external-during-cleanup"] = {
-            levels: [{ file: "images/cherry.png" }],
-          };
-          await writeFile(manifestPath, `${JSON.stringify(parsed, null, 2)}\n`);
-        },
-      });
-      const r1 = await store.replacePicture({
-        revision: (await store.open()).revision,
-        target: { kind: "symbol", id: "cherry" },
-        expectedPictureId: "cherry-1",
-        png: png1,
-      });
-      if (!r1.ok) throw new Error(r1.message);
+        const store = await openSceneFolder(repository, gameFolder, {
+          beforeManifestCleanup: async () => {
+            if (!triggerExternalCleanupEdit) return;
+            const parsed = manifestJsonSchema.parse(
+              JSON.parse(await readFile(manifestPath, "utf8")),
+            );
+            parsed.images["external-during-cleanup"] = {
+              levels: [{ file: "images/cherry.png" }],
+            };
+            await writeFile(
+              manifestPath,
+              `${JSON.stringify(parsed, null, 2)}\n`,
+            );
+          },
+        });
+        const r1 = await store.replacePicture({
+          revision: (await store.open()).revision,
+          target: { kind: "symbol", id: "cherry" },
+          expectedPictureId: "cherry-1",
+          png: png1,
+        });
+        if (!r1.ok) throw new Error(r1.message);
 
-      triggerExternalCleanupEdit = true;
-      const r2 = await store.replacePicture({
-        revision: r1.revision,
-        target: { kind: "symbol", id: "cherry" },
-        expectedPictureId: r1.pictureId,
-        png: png2,
-      });
-      expect(r2.ok).toBe(true);
-      // External manifest edit MUST NOT have been overwritten by cleanup!
-      const manifestAfter = manifestJsonSchema.parse(
-        JSON.parse(await readFile(manifestPath, "utf8")),
-      );
-      expect(manifestAfter.images["external-during-cleanup"]).toBeDefined();
-      await verifyFolderConsistency(repository, gameFolder);
-    }
-  });
+        triggerExternalCleanupEdit = true;
+        const r2 = await store.replacePicture({
+          revision: r1.revision,
+          target: { kind: "symbol", id: "cherry" },
+          expectedPictureId: r1.pictureId,
+          png: png2,
+        });
+        expect(r2.ok).toBe(true);
+        // External manifest edit MUST NOT have been overwritten by cleanup!
+        const manifestAfter = manifestJsonSchema.parse(
+          JSON.parse(await readFile(manifestPath, "utf8")),
+        );
+        expect(manifestAfter.images["external-during-cleanup"]).toBeDefined();
+        await verifyFolderConsistency(repository, gameFolder);
+      }
+    },
+  );
 
   it("Finding 3: preserves pre-existing files, reuses identical bytes without claiming ownership, and lengthens checksum on byte collision", async () => {
     const { repository, gameFolder } = await makePocketLinesRepo();

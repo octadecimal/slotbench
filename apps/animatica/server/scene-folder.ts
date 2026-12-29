@@ -3,7 +3,6 @@ import { mkdir, realpath, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   isAnimaticaPictureId,
-  isVariantStillReferenced,
   makePictureId,
   motionPictureIds,
   referencedPictureIds,
@@ -359,12 +358,8 @@ async function pickPictureId(
 /**
  * Rule A: single gate checked under the lock before every write operation.
  * Returns undefined when the folder is whole, or the refusal reason why not.
- * The sole exception is `exemptPictureId` when replacing a target whose own picture is missing.
  */
-function checkFolderWhole(
-  snapshot: FolderSnapshot,
-  exemptPictureId?: string,
-): string | undefined {
+function checkFolderWhole(snapshot: FolderSnapshot): string | undefined {
   if (snapshot.scene.animation !== undefined) {
     if (snapshot.motionError !== undefined) return snapshot.motionError;
     if (snapshot.motionBytes === undefined) {
@@ -379,9 +374,8 @@ function checkFolderWhole(
     ...Object.keys(snapshot.manifest.images),
   ]);
   for (const id of requiredIds) {
-    if (id === exemptPictureId) continue;
     if (!Object.hasOwn(snapshot.pictureFiles, id)) {
-      return `Picture "${id}" is missing from disk.`;
+      return `Picture "${id}" is missing from disk. Save the scene again in Scenaria, or put the file back.`;
     }
   }
   return undefined;
@@ -567,12 +561,13 @@ export async function openSceneFolder(
   // Validate immediately on startup so broken folders fail fast.
   await readFolderSnapshot(root);
 
-  // Clean-up ownership: filename -> SHA-256 of the exact bytes THIS store wrote.
-  // A file replaced by another store or external writer no longer matches and is never deleted.
+  // Clean-up ownership: filename -> SHA-256 of the exact bytes THIS store wrote,
+  // and manifest ID -> exact JSON of the entry THIS store added.
+  // Anything replaced or remapped by another store or external writer is relinquished.
   const ownedStoredFiles = new Map<string, string>();
   const ownedDeliveryFiles = new Map<string, string>();
   const ownedMotionFiles = new Map<string, string>();
-  const ownedManifestIds = new Set<string>();
+  const ownedManifestEntries = new Map<string, string>();
 
   let last: Promise<unknown> = Promise.resolve();
   /** One operation at a time in one server. */
@@ -605,10 +600,16 @@ export async function openSceneFolder(
     nextScene: BuiltScene,
     keep: ReadonlySet<string>,
   ): Promise<boolean> {
-    for (const id of ownedManifestIds) {
-      if (Object.hasOwn(before.manifest.images, id) && !keep.has(id)) {
-        return true;
+    for (const [id, expectedEntryJson] of [...ownedManifestEntries]) {
+      const currentEntry = before.manifest.images[id];
+      if (
+        currentEntry === undefined ||
+        JSON.stringify(currentEntry) !== expectedEntryJson
+      ) {
+        ownedManifestEntries.delete(id);
+        continue;
       }
+      if (!keep.has(id)) return true;
     }
     const activeMotionFile =
       nextScene.animation !== undefined ? before.motionFileName : undefined;
@@ -690,71 +691,170 @@ export async function openSceneFolder(
     const scenePath = join(sceneDir, "scene.json");
     const manifestPath = join(assetsDir, "manifest.json");
 
-    let activeManifest = before.manifest;
-    let activeManifestText = before.manifestText;
-    let expectedManifestBytes = before.manifestBytes;
-    let writtenManifestBytes: Buffer | undefined;
-    const newlyAddedManifestIds: string[] = [];
-    let activeMotionFile: string | undefined;
+    // Compute the exact complete "after" state (scene, motion, manifest) BEFORE writing anything.
+    const addedImages = { ...before.manifest.images };
+    const newlyAddedManifestEntries: {
+      readonly id: string;
+      readonly json: string;
+    }[] = [];
+    for (const pic of stagedPictures) {
+      if (!Object.hasOwn(addedImages, pic.id)) {
+        const entry = { levels: [{ file: `images/${pic.id}.png` }] };
+        addedImages[pic.id] = entry;
+        newlyAddedManifestEntries.push({
+          id: pic.id,
+          json: JSON.stringify(entry),
+        });
+      }
+    }
+    const manifestWillBeAdded = newlyAddedManifestEntries.length > 0;
+    const afterManifest: AssetManifest = manifestWillBeAdded
+      ? { ...before.manifest, images: addedImages }
+      : before.manifest;
+    const afterManifestText = manifestWillBeAdded
+      ? await inTheFormOf(manifestPath, before.manifestText, afterManifest)
+      : before.manifestText;
+    const afterManifestBytes = manifestWillBeAdded
+      ? Buffer.from(afterManifestText, "utf8")
+      : before.manifestBytes;
 
-    const diskState = async () => {
+    const nextMotionSha = nextScene.animation?.motion;
+    let afterMotionFileName: string | undefined;
+    let afterMotionBytes: Buffer | undefined;
+    let reuseMotionFile = false;
+    if (
+      nextMotion !== undefined &&
+      nextMotionCompact !== undefined &&
+      nextMotionSha
+    ) {
+      const motionBuf = Buffer.from(nextMotionCompact, "utf8");
+      const picked = await pickMotionFileName(
+        sceneDir,
+        nextMotionSha,
+        motionBuf,
+      );
+      if (!picked.ok) return refused(picked.message);
+      afterMotionFileName = picked.fileName;
+      reuseMotionFile = picked.reuse;
+      if (picked.reuse) {
+        const existingMotion = await readIfThere(
+          join(sceneDir, picked.fileName),
+        );
+        afterMotionBytes = existingMotion ?? motionBuf;
+      } else {
+        afterMotionBytes = motionBuf;
+      }
+    }
+
+    const formattedScene = await inTheFormOf(
+      scenePath,
+      before.sceneText,
+      nextScene,
+    );
+    const afterSceneBytes = Buffer.from(formattedScene, "utf8");
+    const sceneChanged = !afterSceneBytes.equals(before.sceneBytes);
+
+    /**
+     * Rule C: single state inspector comparing disk against this save's exact "before" and "after" bytes.
+     * Another program that does not use our lock can still write in the instant between this check and the rename itself.
+     */
+    const inspectDiskState = async (): Promise<
+      "before" | "manifest-ours" | "after" | "somebody-else"
+    > => {
       const nowScene = await readIfThere(scenePath);
-      const nowMotion =
+      const nowManifest = await readIfThere(manifestPath);
+      const nowBeforeMotion =
         before.motionFileName !== undefined
           ? await readIfThere(join(sceneDir, before.motionFileName))
           : undefined;
-      const nowManifest = await readIfThere(manifestPath);
-      return {
-        sceneSame: nowScene !== undefined && nowScene.equals(before.sceneBytes),
-        motionSame:
-          before.motionBytes === undefined
-            ? nowMotion === undefined
-            : nowMotion !== undefined && nowMotion.equals(before.motionBytes),
-        nowManifest,
-      };
+      const nowAfterMotion =
+        afterMotionFileName !== undefined
+          ? await readIfThere(join(sceneDir, afterMotionFileName))
+          : undefined;
+
+      const beforeSceneSame =
+        nowScene !== undefined && nowScene.equals(before.sceneBytes);
+      const beforeMotionSame =
+        before.motionBytes === undefined
+          ? nowBeforeMotion === undefined
+          : nowBeforeMotion !== undefined &&
+            nowBeforeMotion.equals(before.motionBytes);
+      const beforeManifestSame =
+        nowManifest !== undefined && nowManifest.equals(before.manifestBytes);
+
+      const afterSceneSame =
+        nowScene !== undefined && nowScene.equals(afterSceneBytes);
+      const afterMotionSame =
+        afterMotionBytes === undefined
+          ? true
+          : nowAfterMotion !== undefined &&
+            nowAfterMotion.equals(afterMotionBytes);
+      const afterManifestSame =
+        nowManifest !== undefined && nowManifest.equals(afterManifestBytes);
+
+      if (sceneChanged) {
+        if (afterSceneSame && afterMotionSame && afterManifestSame) {
+          return "after";
+        }
+        if (beforeSceneSame && beforeMotionSame && beforeManifestSame) {
+          return "before";
+        }
+        if (
+          manifestWillBeAdded &&
+          beforeSceneSame &&
+          beforeMotionSame &&
+          afterManifestSame
+        ) {
+          return "manifest-ours";
+        }
+        return "somebody-else";
+      }
+
+      if (beforeSceneSame && beforeMotionSame && beforeManifestSame) {
+        return "before";
+      }
+      return "somebody-else";
+    };
+
+    const dropNewManifestOwnership = () => {
+      for (const item of newlyAddedManifestEntries) {
+        ownedManifestEntries.delete(item.id);
+      }
     };
 
     /**
-     * Rule B: one way out of every failure after writing started and before scene swap commits.
-     * Examines what is on disk now and either restores the old manifest, returns the exact
-     * known manifest-only revision, or returns changed-on-disk WITHOUT a revision.
+     * Rule B + Rule C: one way out of every failure before scene swap completes.
+     * Returns `"committed"` when disk already holds exact "after" (e.g. exception right after scene rename).
      */
     const recoverAfterFailure = async (
       why: "refused" | "changed-on-disk",
       message: string,
-    ): Promise<StoreRefused> => {
-      const { sceneSame, motionSame, nowManifest } = await diskState();
-      const manifestSame =
-        nowManifest !== undefined && nowManifest.equals(before.manifestBytes);
-
-      if (sceneSame && motionSame && manifestSame) {
-        for (const id of newlyAddedManifestIds) ownedManifestIds.delete(id);
+    ): Promise<StoreRefused | "committed"> => {
+      const state = await inspectDiskState();
+      if (state === "after") {
+        for (const item of newlyAddedManifestEntries) {
+          ownedManifestEntries.set(item.id, item.json);
+        }
+        return "committed";
+      }
+      if (state === "before") {
+        dropNewManifestOwnership();
         return why === "changed-on-disk" ? changedOnDisk : refused(message);
       }
-
-      if (
-        sceneSame &&
-        motionSame &&
-        writtenManifestBytes !== undefined &&
-        nowManifest !== undefined &&
-        nowManifest.equals(writtenManifestBytes)
-      ) {
-        const expectedWritten = writtenManifestBytes;
+      if (state === "manifest-ours") {
         try {
           const rollback = await atomicReplaceFile(
             manifestPath,
             before.manifestBytes,
             {
-              beforeRename: async () => {
-                const cur = await readIfThere(manifestPath);
-                return cur !== undefined && cur.equals(expectedWritten)
+              beforeRename: async () =>
+                (await inspectDiskState()) === "manifest-ours"
                   ? "proceed"
-                  : "abort";
-              },
+                  : "abort",
             },
           );
           if (rollback === "written") {
-            for (const id of newlyAddedManifestIds) ownedManifestIds.delete(id);
+            dropNewManifestOwnership();
             return why === "changed-on-disk" ? changedOnDisk : refused(message);
           }
           if (rollback === "aborted") return changedOnDisk;
@@ -763,27 +863,22 @@ export async function openSceneFolder(
           console.error("Failed to roll back manifest additions.", error);
         }
 
-        // Rollback could not write (e.g. disk still full): confirm disk still holds ONLY our written manifest.
-        const still = await diskState();
-        if (
-          still.sceneSame &&
-          still.motionSame &&
-          still.nowManifest !== undefined &&
-          still.nowManifest.equals(expectedWritten)
-        ) {
+        // Rollback could not write (e.g. disk still full): confirm disk still holds ONLY our manifest.
+        if ((await inspectDiskState()) === "manifest-ours") {
+          for (const item of newlyAddedManifestEntries) {
+            ownedManifestEntries.set(item.id, item.json);
+          }
           return refused(
             message,
             computeRevision(
               before.sceneBytes,
               before.motionBytes,
-              expectedWritten,
+              afterManifestBytes,
             ),
           );
         }
         return changedOnDisk;
       }
-
-      // Somebody else modified scene, motion, or manifest: never authorize their revision.
       return changedOnDisk;
     };
 
@@ -809,19 +904,21 @@ export async function openSceneFolder(
         const existing = await readIfThere(target);
         if (existing !== undefined) {
           if (!existing.equals(bytes)) {
-            return await recoverAfterFailure(
+            const recovered = await recoverAfterFailure(
               "refused",
               `A different ${label} appeared at that name on disk.`,
             );
+            return recovered === "committed" ? undefined : recovered;
           }
           continue;
         }
         const outcome = await atomicReplaceFile(target, bytes);
         if (outcome === "in-use") {
-          return await recoverAfterFailure(
+          const recovered = await recoverAfterFailure(
             "refused",
             `Another program has a ${label} in use. Save again.`,
           );
+          return recovered === "committed" ? undefined : recovered;
         }
         owned.set(fileName, sha256Buffer(bytes));
         wroteAny = true;
@@ -830,7 +927,7 @@ export async function openSceneFolder(
       return undefined;
     };
 
-    // Steps 1–5: any failure or exception exits through Rule B (`recoverAfterFailure`).
+    // Steps 1–5: any failure or exception exits through Rule B + Rule C (`recoverAfterFailure`).
     try {
       // Step 1: Write new stored pictures (scene/art/<id>.png).
       const storedErr = await writeStagedFiles(
@@ -853,153 +950,90 @@ export async function openSceneFolder(
       if (deliveryErr) return deliveryErr;
 
       // Step 3: Add new entries to assets/manifest.json (ONLY gains names here, never removes).
-      if (stagedPictures.length > 0) {
-        const addedImages = { ...before.manifest.images };
-        for (const pic of stagedPictures) {
-          const file = `images/${pic.id}.png`;
-          if (!Object.hasOwn(addedImages, pic.id)) {
-            addedImages[pic.id] = { levels: [{ file }] };
-            newlyAddedManifestIds.push(pic.id);
-          }
-        }
-        if (newlyAddedManifestIds.length > 0) {
-          await options?.beforeManifestAdd?.();
-          const nextManifest: AssetManifest = {
-            ...before.manifest,
-            images: addedImages,
-          };
-          const formatted = await inTheFormOf(
-            manifestPath,
-            before.manifestText,
-            nextManifest,
+      if (manifestWillBeAdded) {
+        await options?.beforeManifestAdd?.();
+        const outcome = await atomicReplaceFile(
+          manifestPath,
+          afterManifestBytes,
+          {
+            beforeRename: async () =>
+              (await inspectDiskState()) === "before" ? "proceed" : "abort",
+          },
+        );
+        if (outcome === "aborted") {
+          const recovered = await recoverAfterFailure(
+            "changed-on-disk",
+            changedOnDisk.message,
           );
-          const addedManifestBuf = Buffer.from(formatted, "utf8");
-          const outcome = await atomicReplaceFile(
-            manifestPath,
-            addedManifestBuf,
-            {
-              beforeRename: async () => {
-                const currentManifest = await readIfThere(manifestPath);
-                return currentManifest !== undefined &&
-                  currentManifest.equals(expectedManifestBytes)
-                  ? "proceed"
-                  : "abort";
-              },
-            },
+          if (recovered !== "committed") return recovered;
+        } else if (outcome === "in-use") {
+          const recovered = await recoverAfterFailure(
+            "refused",
+            "Another program has the asset manifest in use. Save again.",
           );
-          if (outcome === "aborted") {
-            return await recoverAfterFailure(
-              "changed-on-disk",
-              changedOnDisk.message,
-            );
+          if (recovered !== "committed") return recovered;
+        } else {
+          for (const item of newlyAddedManifestEntries) {
+            ownedManifestEntries.set(item.id, item.json);
           }
-          if (outcome === "in-use") {
-            return await recoverAfterFailure(
-              "refused",
-              "Another program has the asset manifest in use. Save again.",
-            );
-          }
-          for (const id of newlyAddedManifestIds) {
-            ownedManifestIds.add(id);
-          }
-          activeManifest = nextManifest;
-          activeManifestText = formatted;
-          expectedManifestBytes = addedManifestBuf;
-          writtenManifestBytes = addedManifestBuf;
           await options?.afterStep?.("write-manifest-add");
         }
       }
 
       // Step 4: Write new motion document under its collision-safe content-addressed name.
-      const nextMotionSha = nextScene.animation?.motion;
       if (
-        nextMotion !== undefined &&
-        nextMotionCompact !== undefined &&
-        nextMotionSha
+        afterMotionFileName !== undefined &&
+        afterMotionBytes !== undefined &&
+        !reuseMotionFile
       ) {
-        const motionBuf = Buffer.from(nextMotionCompact, "utf8");
-        const picked = await pickMotionFileName(
-          sceneDir,
-          nextMotionSha,
-          motionBuf,
+        const outcome = await atomicReplaceFile(
+          join(sceneDir, afterMotionFileName),
+          afterMotionBytes,
         );
-        if (!picked.ok) {
-          return await recoverAfterFailure("refused", picked.message);
-        }
-        activeMotionFile = picked.fileName;
-        if (!picked.reuse) {
-          const motionPath = join(sceneDir, picked.fileName);
-          const outcome = await atomicReplaceFile(motionPath, motionBuf);
-          if (outcome === "in-use") {
-            return await recoverAfterFailure(
-              "refused",
-              "Another program has the motion document in use. Save again.",
-            );
-          }
-          ownedMotionFiles.set(picked.fileName, sha256Buffer(motionBuf));
+        if (outcome === "in-use") {
+          const recovered = await recoverAfterFailure(
+            "refused",
+            "Another program has the motion document in use. Save again.",
+          );
+          if (recovered !== "committed") return recovered;
+        } else {
+          ownedMotionFiles.set(
+            afterMotionFileName,
+            sha256Buffer(afterMotionBytes),
+          );
           await options?.afterStep?.("write-motion");
         }
       }
 
-      // Step 5: Format scene/scene.json and swap it in one atomic rename.
-      const formattedScene = await inTheFormOf(
-        scenePath,
-        before.sceneText,
-        nextScene,
-      );
-      const nextSceneBuf = Buffer.from(formattedScene, "utf8");
-      const sceneChanged = !nextSceneBuf.equals(before.sceneBytes);
-
+      // Step 5: Swap scene/scene.json in one atomic rename.
       if (sceneChanged) {
         await options?.beforeSwap?.();
         await expectInPlace(root);
         await expectInPlace(sceneDir);
-        const swapResult = await atomicReplaceFile(scenePath, nextSceneBuf, {
-          beforeRename: async () => {
-            // No userspace filesystem call can make rename conditional on the destination's contents, so a change by another program or a folder swap between this check and rename cannot be prevented.
-            const currentSceneBytes = await readIfThere(scenePath);
-            if (
-              !currentSceneBytes ||
-              !currentSceneBytes.equals(before.sceneBytes)
-            ) {
-              return "abort";
-            }
-            if (
-              before.motionFileName !== undefined &&
-              before.motionBytes !== undefined
-            ) {
-              const oldMotionPath = join(sceneDir, before.motionFileName);
-              const currentOldMotion = await readIfThere(oldMotionPath);
-              if (
-                !currentOldMotion ||
-                !currentOldMotion.equals(before.motionBytes)
-              ) {
-                return "abort";
-              }
-            }
-            const currentManifestBytes = await readIfThere(manifestPath);
-            if (
-              !currentManifestBytes ||
-              !currentManifestBytes.equals(expectedManifestBytes)
-            ) {
-              return "abort";
-            }
-            return "proceed";
-          },
+        const expectedPreSwap = manifestWillBeAdded
+          ? "manifest-ours"
+          : "before";
+        const swapResult = await atomicReplaceFile(scenePath, afterSceneBytes, {
+          beforeRename: async () =>
+            (await inspectDiskState()) === expectedPreSwap
+              ? "proceed"
+              : "abort",
         });
         if (swapResult === "aborted") {
-          return await recoverAfterFailure(
+          const recovered = await recoverAfterFailure(
             "changed-on-disk",
             changedOnDisk.message,
           );
-        }
-        if (swapResult === "in-use") {
-          return await recoverAfterFailure(
+          if (recovered !== "committed") return recovered;
+        } else if (swapResult === "in-use") {
+          const recovered = await recoverAfterFailure(
             "refused",
             "Another program has the scene file in use. Save again.",
           );
+          if (recovered !== "committed") return recovered;
+        } else {
+          await options?.afterStep?.("swap-scene");
         }
-        await options?.afterStep?.("swap-scene");
       }
     } catch (error) {
       if (error instanceof SimulatedStopError || error instanceof Unavailable) {
@@ -1010,58 +1044,85 @@ export async function openSceneFolder(
         : error instanceof Error
           ? `Could not finish saving (${error.message}). Save again.`
           : "Could not finish saving. Save again.";
-      return await recoverAfterFailure("refused", message);
+      const recovered = await recoverAfterFailure("refused", message);
+      if (recovered !== "committed") return recovered;
     }
 
-    // Steps 6-9: Clean up ONLY files this store created whose bytes still match what it wrote
-    // (plus the single motion file this save just replaced), and never when needed by scene,
-    // motion, manifest file entries, or undo. Clean-up failures never undo a committed save.
+    // Rule C Place 1: verify disk holds our exact committed state BEFORE any cleanup and BEFORE handing out a revision.
+    const expectedCommittedState = sceneChanged ? "after" : "before";
+    if ((await inspectDiskState()) !== expectedCommittedState) {
+      return changedOnDisk;
+    }
+
+    // Steps 6-9: Clean up ONLY files and manifest entries this store created whose content still matches
+    // (plus the single motion file this save just replaced), and never when needed by scene, motion,
+    // manifest file entries, or undo. Clean-up failures never undo a committed save.
     const keep = referencedPictureIds(nextScene, nextMotion);
     for (const id of keepPictures) keep.add(id);
 
     // Step 6: Remove unused owned entries from manifest BEFORE deleting files on disk.
-    let manifestAfterCleanup = activeManifest;
-    const unusedManifestKeys = [...ownedManifestIds].filter(
-      (id) => Object.hasOwn(activeManifest.images, id) && !keep.has(id),
-    );
+    let manifestAfterCleanup = afterManifest;
+    let finalManifestText = afterManifestText;
+    let finalManifestBytes = afterManifestBytes;
+    let diskManifestForFileCleanup = afterManifest;
+    const removedManifestIds = new Set<string>();
+    const unusedManifestKeys: string[] = [];
+    for (const [id, expectedEntryJson] of [...ownedManifestEntries]) {
+      const currentEntry = afterManifest.images[id];
+      if (
+        currentEntry === undefined ||
+        JSON.stringify(currentEntry) !== expectedEntryJson
+      ) {
+        ownedManifestEntries.delete(id);
+        continue;
+      }
+      if (!keep.has(id)) unusedManifestKeys.push(id);
+    }
     if (unusedManifestKeys.length > 0) {
       const removeSet = new Set(unusedManifestKeys);
+      let cleanedManifest: AssetManifest | undefined;
+      let cleanedText: string | undefined;
+      let cleanedBuf: Buffer | undefined;
+      const adoptCleanedManifest = () => {
+        if (!cleanedManifest || !cleanedText || !cleanedBuf) return;
+        manifestAfterCleanup = cleanedManifest;
+        finalManifestText = cleanedText;
+        finalManifestBytes = cleanedBuf;
+        diskManifestForFileCleanup = cleanedManifest;
+        for (const id of unusedManifestKeys) {
+          ownedManifestEntries.delete(id);
+          removedManifestIds.add(id);
+        }
+      };
       try {
         await options?.beforeManifestCleanup?.();
         const cleanedImages = Object.fromEntries(
-          Object.entries(activeManifest.images).filter(
+          Object.entries(afterManifest.images).filter(
             ([id]) => !removeSet.has(id),
           ),
         );
-        const cleanedManifest: AssetManifest = {
-          ...activeManifest,
+        cleanedManifest = {
+          ...afterManifest,
           images: cleanedImages,
         };
-        const formatted = await inTheFormOf(
+        cleanedText = await inTheFormOf(
           manifestPath,
-          activeManifestText,
+          afterManifestText,
           cleanedManifest,
         );
-        const cleanedBuf = Buffer.from(formatted, "utf8");
+        cleanedBuf = Buffer.from(cleanedText, "utf8");
         const outcome = await atomicReplaceFile(manifestPath, cleanedBuf, {
-          beforeRename: async () => {
-            const currentManifest = await readIfThere(manifestPath);
-            return currentManifest !== undefined &&
-              currentManifest.equals(expectedManifestBytes)
+          beforeRename: async () =>
+            (await inspectDiskState()) === expectedCommittedState
               ? "proceed"
-              : "abort";
-          },
+              : "abort",
         });
         if (outcome === "written") {
-          manifestAfterCleanup = cleanedManifest;
-          expectedManifestBytes = cleanedBuf;
-          for (const id of unusedManifestKeys) {
-            ownedManifestIds.delete(id);
-          }
+          adoptCleanedManifest();
         } else {
-          // Someone else changed manifest.json: re-read so we never delete files they referenced.
+          // Someone else changed disk: re-read manifest only so Steps 8–9 never delete files they referenced.
           const currentSnap = await readFolderSnapshot(root);
-          manifestAfterCleanup = currentSnap.manifest;
+          diskManifestForFileCleanup = currentSnap.manifest;
         }
       } catch (error) {
         if (error instanceof SimulatedStopError) throw error;
@@ -1069,21 +1130,27 @@ export async function openSceneFolder(
           "Failed to clean up unused entries in asset manifest.",
           error,
         );
+        if (
+          cleanedBuf !== undefined &&
+          (await readIfThere(manifestPath))?.equals(cleanedBuf)
+        ) {
+          adoptCleanedManifest();
+        }
       }
       await options?.afterStep?.("write-manifest-cleanup");
     }
 
-    const referencedManifestFiles = manifestFileSet(manifestAfterCleanup);
+    const referencedManifestFiles = manifestFileSet(diskManifestForFileCleanup);
 
     // Step 7: Remove unused owned motion files (only if bytes still match) and the replaced motion file.
     const motionToRemove = new Map<string, string>();
     for (const [name, expectedSha] of ownedMotionFiles) {
-      if (name !== activeMotionFile) motionToRemove.set(name, expectedSha);
+      if (name !== afterMotionFileName) motionToRemove.set(name, expectedSha);
     }
     if (
       before.motionFileName !== undefined &&
       before.motionBytes !== undefined &&
-      before.motionFileName !== activeMotionFile
+      before.motionFileName !== afterMotionFileName
     ) {
       motionToRemove.set(
         before.motionFileName,
@@ -1098,7 +1165,6 @@ export async function openSceneFolder(
             join(sceneDir, name),
             expectedSha,
           );
-          // Whether removed or replaced by another writer, it is no longer owned by this store.
           ownedMotionFiles.delete(name);
           if (removed) removedAnyMotion = true;
         }
@@ -1156,8 +1222,44 @@ export async function openSceneFolder(
       "remove-old-stored-picture",
     );
 
-    const after = await readFolderSnapshot(root);
-    return { ok: true, snapshot: after };
+    // Return the revision and snapshot of THIS save's committed bytes — never one read from an externally changed disk.
+    const committedPictureFiles: Record<string, PictureFile> = {
+      ...before.pictureFiles,
+    };
+    for (const pic of stagedPictures) {
+      committedPictureFiles[pic.id] = {
+        file: `images/${pic.id}.png`,
+        bytes: pic.deliveryBytes.byteLength,
+      };
+    }
+    for (const id of removedManifestIds) {
+      Reflect.deleteProperty(committedPictureFiles, id);
+    }
+
+    const committedRevision = computeRevision(
+      afterSceneBytes,
+      afterMotionBytes,
+      finalManifestBytes,
+    );
+    return {
+      ok: true,
+      snapshot: {
+        sceneBytes: afterSceneBytes,
+        sceneText: formattedScene,
+        scene: nextScene,
+        motionFileName: afterMotionFileName,
+        motionBytes: afterMotionBytes,
+        motion: nextMotion,
+        motionChecksum: nextMotionSha,
+        motionError: undefined,
+        manifestBytes: finalManifestBytes,
+        manifestText: finalManifestText,
+        manifest: manifestAfterCleanup,
+        revision: committedRevision,
+        pictureFiles: committedPictureFiles,
+        title: before.title,
+      },
+    };
   }
 
   return {
@@ -1437,6 +1539,9 @@ export async function openSceneFolder(
           const before = await readFolderSnapshot(root);
           if (request.revision !== before.revision) return changedOnDisk;
 
+          const notWhole = checkFolderWhole(before);
+          if (notWhole !== undefined) return refused(notWhole);
+
           const targetInfo = resolveReplaceTarget(before.scene, request.target);
           if (!targetInfo.ok) return refused(targetInfo.message);
 
@@ -1454,28 +1559,6 @@ export async function openSceneFolder(
               `Current variant "${targetInfo.currentVariantId}" is missing from the scene.`,
             );
           }
-
-          // Rule A sole exception: replacing a target with new PNG bytes when its own picture is missing
-          // (and nothing else in scene or motion still references that missing picture).
-          const probeReplaced = replaceTargetVariant(
-            before.scene,
-            request.target,
-            { ...oldVariant, id: `${oldVariant.id}-probe` },
-          );
-          const canRepairOwnPicture =
-            request.png !== undefined &&
-            !Object.hasOwn(before.pictureFiles, oldVariant.id) &&
-            !isVariantStillReferenced(probeReplaced, oldVariant.id) &&
-            !motionPictureIds(before.motion).has(oldVariant.id) &&
-            !(
-              before.scene.animation?.pictures.includes(oldVariant.id) ?? false
-            );
-
-          const notWhole = checkFolderWhole(
-            before,
-            canRepairOwnPicture ? oldVariant.id : undefined,
-          );
-          if (notWhole !== undefined) return refused(notWhole);
 
           const staged: StagedPicture[] = [];
           let nextVariant: VariantRef;

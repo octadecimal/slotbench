@@ -1,6 +1,7 @@
 import { fork } from "node:child_process";
 import { once } from "node:events";
 import { realpath } from "node:fs/promises";
+import { connect } from "node:net";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
@@ -73,6 +74,32 @@ describe("Finding 1 (review 2): OS-held cross-process lock", () => {
 
     const mine = await acquireFolderLock(folder, 500);
     expect(mine.ok).toBe(true);
-    if (mine.ok) await mine.handle.release();
+    if (!mine.ok) return;
+
+    // 5. Optional: an incoming connection to the lock endpoint is closed at once and does not delay release().
+    const probe = connect(mine.handle.lockAddress);
+    const closed = once(probe, "close");
+    await closed;
+    const releaseStart = Date.now();
+    await mine.handle.release();
+    expect(Date.now() - releaseStart).toBeLessThan(1000);
+
+    // 6. Optional: a held lock listener is unref'd and does not keep a process alive on its own.
+    const unrefChild = fork(worker, [folder, "hold-unref"]);
+    onTestFinished(() => {
+      unrefChild.kill("SIGKILL");
+    });
+    const unrefExit = once(unrefChild, "exit");
+    const unrefMsg: unknown = await once(unrefChild, "message");
+    const [unrefStatus] = z
+      .tuple([lockWorkerMessage], z.unknown())
+      .parse(unrefMsg);
+    expect(unrefStatus.type).toBe("acquired");
+    // Disconnect IPC so only the unref'd lock server remains; process must exit cleanly on its own!
+    unrefChild.disconnect();
+    const [exitCode] = z
+      .tuple([z.number().nullable(), z.unknown()])
+      .parse(await unrefExit);
+    expect(exitCode).toBe(0);
   });
 });
