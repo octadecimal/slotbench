@@ -16,6 +16,8 @@ const repoRoot = resolve(import.meta.dirname, "../../../..");
 const clientPort = 5652;
 const serverPort = 5653;
 
+const ansiPattern = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
+
 function waitForOutput(
   proc: ReturnType<typeof spawn>,
   pattern: RegExp,
@@ -29,7 +31,7 @@ function waitForOutput(
     );
     const onData = (chunk: Buffer) => {
       out += chunk.toString();
-      const clean = out.replace(/\x1b\[[0-9;]*m/g, "");
+      const clean = out.replace(ansiPattern, "");
       if (pattern.test(clean)) {
         clearTimeout(timer);
         proc.stdout?.off("data", onData);
@@ -135,7 +137,12 @@ const initStageProbeScript = `(() => {
   };
 })();`;
 
-function yardstickHtml(width: number, height: number, dpr: number, layers: number) {
+function yardstickHtml(
+  width: number,
+  height: number,
+  dpr: number,
+  layers: number,
+) {
   const maxPoints = 1_750_000;
   const resolution = Math.min(dpr, Math.sqrt(maxPoints / (width * height)));
   const pw = Math.max(1, Math.round(width * resolution));
@@ -188,9 +195,27 @@ async function runPart1(url: string) {
   });
   let allPass = true;
   const screens = [
-    { label: "892x412@3.5 (phone)", width: 892, height: 412, dpr: 3.5, hasTouch: true },
-    { label: "412x892@3.5 (phone)", width: 412, height: 892, dpr: 3.5, hasTouch: true },
-    { label: "1920x1080@1 (desktop)", width: 1920, height: 1080, dpr: 1, hasTouch: false },
+    {
+      label: "892x412@3.5 (phone)",
+      width: 892,
+      height: 412,
+      dpr: 3.5,
+      hasTouch: true,
+    },
+    {
+      label: "412x892@3.5 (phone)",
+      width: 412,
+      height: 892,
+      dpr: 3.5,
+      hasTouch: true,
+    },
+    {
+      label: "1920x1080@1 (desktop)",
+      width: 1920,
+      height: 1080,
+      dpr: 1,
+      hasTouch: false,
+    },
   ];
   try {
     for (const scr of screens) {
@@ -208,7 +233,10 @@ async function runPart1(url: string) {
       await page.locator("canvas").waitFor({ state: "visible" });
       await page.waitForTimeout(1200);
 
-      const envCheck = (await page.evaluate(`(async () => {
+      const envCheck = await page.evaluate<{
+        readonly rafFps: number;
+        readonly renderer: string;
+      }>(`(async () => {
         const rafFps = await new Promise((res) => {
           let n = 0;
           const start = performance.now();
@@ -220,7 +248,7 @@ async function runPart1(url: string) {
           requestAnimationFrame(tick);
         });
         return { rafFps, renderer: window.__speedProbe.renderer };
-      })()`)) as { readonly rafFps: number; readonly renderer: string };
+      })()`);
       const verified = verifyBrowserEnvironment({
         ...envCheck,
         requireGpu: true,
@@ -229,10 +257,13 @@ async function runPart1(url: string) {
         throw new Error(`Part 1 refused [${scr.label}]: ${verified.reason}`);
       }
 
-      const startCanvas = (await page.evaluate(`(() => {
+      const startCanvas = await page.evaluate<{
+        readonly w: number;
+        readonly h: number;
+      }>(`(() => {
         const c = document.querySelector("canvas");
         return { w: c ? c.width : 0, h: c ? c.height : 0 };
-      })()`)) as { readonly w: number; readonly h: number };
+      })()`);
       const startSharpness = startCanvas.w / scr.width;
 
       // Rest 5s
@@ -241,52 +272,65 @@ async function runPart1(url: string) {
         window.__speedProbe.workMs.length = 0;
       })()`);
       await page.waitForTimeout(5000);
-      const restDraws = (await page.evaluate(
+      const restDraws = await page.evaluate<number>(
         `window.__speedProbe.draws.length`,
-      )) as number;
+      );
 
       const moments: MomentSamples[] = [];
       for (const moment of ["spin", "big-win", "next-spin"]) {
-        const startMs = (await page.evaluate(`(() => {
+        const startMs = await page.evaluate<number>(`(() => {
           window.__speedProbe.draws.length = 0;
           window.__speedProbe.workMs.length = 0;
           return performance.now();
-        })()`)) as number;
+        })()`);
         await page.keyboard.press("Space");
         // Wait for the round to start (Raise the bet disables) and finish (re-enables).
-        const raiseBet = page.getByRole("button", { name: "Raise the bet", exact: true });
+        const raiseBet = page.getByRole("button", {
+          name: "Raise the bet",
+          exact: true,
+        });
         await raiseBet.waitFor({ state: "visible" });
         const btnHandle = await raiseBet.elementHandle();
         try {
-          await page.waitForFunction(
-            `btn => btn.disabled`,
-            btnHandle,
-            { timeout: 2000 },
-          );
-          await page.waitForFunction(
-            `btn => !btn.disabled`,
-            btnHandle,
-            { timeout: 10000 },
-          );
+          await page.waitForFunction(`btn => btn.disabled`, btnHandle, {
+            timeout: 2000,
+          });
+          await page.waitForFunction(`btn => !btn.disabled`, btnHandle, {
+            timeout: 10000,
+          });
         } catch {
           await page.waitForTimeout(3000);
         }
-        const { draws, workMs } = (await page.evaluate(`({
+        const { draws, workMs } = await page.evaluate<{
+          readonly draws: number[];
+          readonly workMs: number[];
+        }>(`({
           draws: window.__speedProbe.draws.slice(),
           workMs: window.__speedProbe.workMs.slice(),
-        })`)) as { readonly draws: number[]; readonly workMs: number[] };
+        })`);
         const activeStart =
-          draws.find((t, idx) => idx + 1 < draws.length && draws[idx + 1]! - t < 40) ??
+          draws.find(
+            (t, idx) => idx + 1 < draws.length && draws[idx + 1]! - t < 40,
+          ) ??
           draws[0] ??
           startMs;
         const activeEnd = draws.at(-1) ?? activeStart;
-        moments.push({ moment, draws, workMs, startMs: activeStart, endMs: activeEnd });
+        moments.push({
+          moment,
+          draws,
+          workMs,
+          startMs: activeStart,
+          endMs: activeEnd,
+        });
       }
 
-      const endCanvas = (await page.evaluate(`(() => {
+      const endCanvas = await page.evaluate<{
+        readonly w: number;
+        readonly h: number;
+      }>(`(() => {
         const c = document.querySelector("canvas");
         return { w: c ? c.width : 0, h: c ? c.height : 0 };
-      })()`)) as { readonly w: number; readonly h: number };
+      })()`);
       const endSharpness = endCanvas.w / scr.width;
 
       const report = analyzePart1({
@@ -334,7 +378,7 @@ async function runPart2(url: string) {
   ) => {
     const p = await ctx.newPage();
     await p.setContent(yardstickHtml(width, height, dpr, layers));
-    const fps = (await p.evaluate(`window.__yardstickFps(2000)`)) as number;
+    const fps = await p.evaluate<number>(`window.__yardstickFps(2000)`);
     await p.close();
     return fps;
   };
@@ -348,8 +392,20 @@ async function runPart2(url: string) {
         isMobile: true,
       });
 
-      const before4 = await measureYardstick(ctx, scr.width, scr.height, scr.dpr, 4);
-      const before6 = await measureYardstick(ctx, scr.width, scr.height, scr.dpr, 6);
+      const before4 = await measureYardstick(
+        ctx,
+        scr.width,
+        scr.height,
+        scr.dpr,
+        4,
+      );
+      const before6 = await measureYardstick(
+        ctx,
+        scr.width,
+        scr.height,
+        scr.dpr,
+        6,
+      );
 
       const page = await ctx.newPage();
       await page.addInitScript(initStageProbeScript);
@@ -357,13 +413,17 @@ async function runPart2(url: string) {
       await page.locator("canvas").waitFor({ state: "visible" });
       await page.waitForTimeout(1200);
 
-      const canvasInfo = (await page.evaluate(`(() => {
+      const canvasInfo = await page.evaluate<{
+        readonly cw: number;
+        readonly ch: number;
+        readonly renderer: string;
+      }>(`(() => {
         const c = document.querySelector("canvas");
         return { cw: c ? c.width : 0, ch: c ? c.height : 0, renderer: window.__speedProbe.renderer };
-      })()`)) as { readonly cw: number; readonly ch: number; readonly renderer: string };
+      })()`);
 
       // Continuous rest draw for 2s
-      const restFps = (await page.evaluate(`(async () => {
+      const restFps = await page.evaluate<number>(`(async () => {
         window.__speedProbe.draws.length = 0;
         const start = performance.now();
         await new Promise((res) => {
@@ -375,7 +435,7 @@ async function runPart2(url: string) {
           requestAnimationFrame(tick);
         });
         return (window.__speedProbe.draws.length * 1000) / 2000;
-      })()`)) as number;
+      })()`);
 
       // Play spin + big win
       await page.keyboard.press("Space");
@@ -383,15 +443,27 @@ async function runPart2(url: string) {
       await page.evaluate(`window.__speedProbe.draws.length = 0`);
       await page.keyboard.press("Space");
       await page.waitForTimeout(2500);
-      const peakFps = (await page.evaluate(`(() => {
+      const peakFps = await page.evaluate<number>(`(() => {
         const d = window.__speedProbe.draws;
         if (d.length < 2) return 0;
         return ((d.length - 1) * 1000) / Math.max(1, d[d.length - 1] - d[0]);
-      })()`)) as number;
+      })()`);
       await page.close();
 
-      const after4 = await measureYardstick(ctx, scr.width, scr.height, scr.dpr, 4);
-      const after6 = await measureYardstick(ctx, scr.width, scr.height, scr.dpr, 6);
+      const after4 = await measureYardstick(
+        ctx,
+        scr.width,
+        scr.height,
+        scr.dpr,
+        4,
+      );
+      const after6 = await measureYardstick(
+        ctx,
+        scr.width,
+        scr.height,
+        scr.dpr,
+        6,
+      );
 
       const restYardstickFps = (before4 + after4) / 2;
       const peakYardstickFps = (before6 + after6) / 2;
@@ -427,7 +499,9 @@ const { values, positionals } = parseArgs({
 const target =
   positionals[0] ?? resolve(repoRoot, "libs/mechanaria/games/pocket-lines");
 const isUrl = /^https?:\/\//.test(target);
-const tempDir = isUrl ? undefined : await mkdtemp(join(tmpdir(), "mech-speed-"));
+const tempDir = isUrl
+  ? undefined
+  : await mkdtemp(join(tmpdir(), "mech-speed-"));
 const stack = isUrl
   ? undefined
   : await startStack(
