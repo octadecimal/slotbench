@@ -72,6 +72,9 @@ function open({
     stage: stage.system,
   };
   const model = createModel(withEngineFields ? engineFields : {});
+  if (withEngineFields) {
+    model.write("settled.winMultiple", { numerator: "2", denominator: "1" });
+  }
   const running = winHighlight.create({
     settings: { time, maxTime, mediumLimit, bigLimit, strength, kind, color },
     references,
@@ -1074,8 +1077,8 @@ describe("gilded and corners boxes", () => {
       time: 600,
       withEngineFields: true,
     });
-    // Small win (no sheet): box still fades in from 0 to 0.35 * 0.75 over 350 ms.
-    model.write("settled.winMultiple", { numerator: "1", denominator: "1" });
+    // Small win above the bet (no sheet): box still fades in from 0 to 0.35 * 0.75 over 350 ms.
+    model.write("settled.winMultiple", { numerator: "2", denominator: "1" });
     const stampOpacity = () =>
       shapes().find((s) => s.shape === "stamp")?.opacity ?? 0;
 
@@ -1133,6 +1136,111 @@ describe("gilded and corners boxes", () => {
         expect(op - prevOp).toBeLessThanOrEqual(maxArrivalStep + 1e-4);
         prevOp = op;
       }
+    }
+  });
+
+  it("draws nothing on a zero-pay round and uses quiet plain boxes at or below the bet", async () => {
+    const glowRef = { scene: "table", element: "reels" };
+    for (const kind of ["gilded", "corners"] as const) {
+      const { clock, model, stage, mark, running, shapes } = open({
+        kind,
+        strength: 1,
+        time: 600,
+        references: { cells, glow: glowRef, sound: chime },
+        withEngineFields: true,
+      });
+      const glowEl = stage.system.element(glowRef);
+      const glowShapes = () => {
+        const [first] = stage.attached(glowEl);
+        return first && "shapes" in first ? first.shapes : [];
+      };
+
+      // Zero pay: never draws box, light, glow, or dark sheet on mark, hold, clear, or replay.
+      model.write("settled.winMultiple", { numerator: "0", denominator: "1" });
+      await mark([0, 0]);
+      for (let t = 0; t <= 700; t += 16) {
+        expect(shapes()).toEqual([]);
+        expect(glowShapes()).toEqual([]);
+        clock.advance(16);
+      }
+      await running.call("hold");
+      expect(shapes()).toEqual([]);
+      expect(glowShapes()).toEqual([]);
+      await running.call("clear", { soft: true });
+      clock.advance(750);
+      expect(shapes()).toEqual([]);
+      running.replay?.apply("mark", { positions: [[0, 0]] });
+      expect(shapes()).toEqual([]);
+      running.replay?.apply("hold", {});
+      expect(shapes()).toEqual([]);
+      await running.call("clear");
+
+      // Below the bet (1/2) and exactly the bet (100/100): quiet plain box only, no stamp/glow/sheet.
+      for (const mult of [
+        { numerator: "1", denominator: "2" },
+        { numerator: "100", denominator: "100" },
+      ]) {
+        model.write("settled.winMultiple", mult);
+        const p = mark([0, 0]);
+        expect(shapes()).toEqual([]);
+        expect(glowShapes()).toEqual([]);
+        clock.advance(32);
+        const midPlain = shapes().find(
+          (s) => s.shape === "rectangle" && s.line !== undefined,
+        );
+        expect(midPlain?.opacity ?? 0).toBeGreaterThan(0);
+        expect(midPlain?.opacity ?? 1).toBeLessThan(0.95);
+        clock.advance(600);
+        await p;
+        // No dark sheet, no stamp, no glow, no additive running light.
+        expect(
+          shapes().every(
+            (s) => s.shape === "rectangle" && s.line !== undefined,
+          ),
+        ).toBe(true);
+        expect(glowShapes()).toEqual([]);
+
+        // Jump (replay.apply) and reload (snap) still draw quiet plain box and stay still.
+        running.replay?.apply("mark", { positions: [[0, 0]] });
+        running.replay?.apply("hold", {});
+        expect(
+          shapes().every(
+            (s) => s.shape === "rectangle" && s.line !== undefined,
+          ),
+        ).toBe(true);
+        expect(glowShapes()).toEqual([]);
+        running.snap();
+        expect(
+          shapes().every(
+            (s) => s.shape === "rectangle" && s.line !== undefined,
+          ),
+        ).toBe(true);
+        expect(glowShapes()).toEqual([]);
+        const settledAfterSnap = shapes();
+        clock.advance(300);
+        expect(shapes()).toEqual(settledAfterSnap);
+
+        // Soft leave fades out cleanly.
+        await running.call("clear", { soft: true });
+        clock.advance(350);
+        const leavingOp = shapes()[0]?.opacity ?? 0;
+        expect(leavingOp).toBeGreaterThan(0);
+        expect(leavingOp).toBeLessThan(1);
+        clock.advance(400);
+        expect(shapes()).toEqual([]);
+      }
+
+      // Just above the bet (101/100): game's own gilded/corners box and glow return.
+      model.write("settled.winMultiple", {
+        numerator: "101",
+        denominator: "100",
+      });
+      const above = mark([0, 0]);
+      clock.advance(640);
+      await above;
+      expect(shapes().some((s) => s.shape === "stamp")).toBe(true);
+      expect(glowShapes().length).toBeGreaterThan(0);
+      await running.call("clear");
     }
   });
 });

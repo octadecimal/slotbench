@@ -107,7 +107,7 @@ async function prepareSampleSixRounds(folder: string) {
       JSON.stringify(
         find(
           (r) =>
-            Number(r.total) > 0 &&
+            BigInt(r.total) > BigInt(r.wager) &&
             Number(r.total) / Number(r.wager) < 3 &&
             acceptedCount(r) === 1,
           "small",
@@ -190,7 +190,7 @@ async function preparePocketLinesRounds(folder: string) {
   };
   const small = rounds.find(
     (r) =>
-      Number(r.total) > 0 &&
+      BigInt(r.total) > BigInt(r.wager) &&
       Number(r.total) / Number(r.wager) < 3 &&
       acceptedCount(r) === 1,
   );
@@ -954,7 +954,7 @@ test.describe("wins in three sizes", () => {
     expect(closed.map((r) => r.total)).toEqual([
       "8000000",
       "8000000",
-      "1000000",
+      "2000000",
     ]);
   });
 
@@ -1014,7 +1014,7 @@ test.describe("wins in three sizes", () => {
     expect(closed.map((r) => r.total)).toEqual([
       "8000000",
       "8000000",
-      "1000000",
+      "2000000",
     ]);
   });
 

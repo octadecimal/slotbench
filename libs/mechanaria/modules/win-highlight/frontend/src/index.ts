@@ -42,6 +42,27 @@ const easeInOut = (u: number) =>
 const easeOut = (u: number) => 1 - (1 - u) * (1 - u);
 const smooth = (u: number) => u * u * (3 - 2 * u);
 
+function parseMultiple(
+  multiple: unknown,
+): { numerator: bigint; denominator: bigint } | undefined {
+  if (
+    !multiple ||
+    typeof multiple !== "object" ||
+    !("numerator" in multiple) ||
+    !("denominator" in multiple) ||
+    typeof multiple.numerator !== "string" ||
+    typeof multiple.denominator !== "string"
+  ) {
+    return undefined;
+  }
+  const denominator = BigInt(multiple.denominator);
+  if (denominator <= 0n) return undefined;
+  return {
+    numerator: BigInt(multiple.numerator),
+    denominator,
+  };
+}
+
 export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const { model, references, settings } = context;
   const time = settings["time"] as number;
@@ -173,6 +194,18 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     lastLifecycle = next;
   });
 
+  const isZeroMultiple = () => {
+    const parsed = parseMultiple(model.read("settled.winMultiple"));
+    return parsed !== undefined && parsed.numerator <= 0n;
+  };
+
+  const isAtMostBet = () => {
+    const parsed = parseMultiple(model.read("settled.winMultiple"));
+    return parsed !== undefined && parsed.numerator <= parsed.denominator;
+  };
+
+  const effectiveKind = (): BoxKind => (isAtMostBet() ? "plain" : kind);
+
   model.subscribe(["round.cursor"], () => {
     if (
       held &&
@@ -180,7 +213,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       !holdTimer &&
       !marking &&
       !leaving &&
-      kind !== "plain" &&
+      effectiveKind() !== "plain" &&
       roundStrength > 0
     ) {
       winStart ??= timer.now();
@@ -189,6 +222,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   });
 
   const targetSheetForRound = () => {
+    if (isAtMostBet()) return 0;
     const multiple = model.read("settled.winMultiple");
     if (atLeastMultiple(multiple, bigLimit)) return bigSheet;
     if (atLeastMultiple(multiple, mediumLimit)) return mediumSheet;
@@ -241,6 +275,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     roundWinStart = winStart ?? at,
     opacityFor = (key: string) => cellOpacityAt(key, at),
     openingState = openingStateAt(at),
+    activeKind: BoxKind = effectiveKind(),
   ) => {
     const grid = cells?.grid.cells;
     if (!grid) return;
@@ -266,7 +301,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         throw new Error(`There is no cell in row ${row} of reel ${reel}.`);
       }
       const lineDim = opacityFor(cellKey(reel, row));
-      if (kind === "plain") {
+      if (activeKind === "plain") {
         const opacity = lineDim * out;
         if (opacity > 0) {
           shapes.push(
@@ -290,7 +325,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
 
       if (lineDim <= 0) continue;
       const input = {
-        kind,
+        kind: activeKind,
         color,
         cell,
         reel,
@@ -316,13 +351,14 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   };
 
   const addKept = (positions: readonly Position[], now: number) => {
+    const activeKind = effectiveKind();
     for (const [reel, row] of positions) {
       if (!kept.some((entry) => entry.reel === reel && entry.row === row)) {
         kept.push({
           reel,
           row,
           startedAt:
-            now === -Infinity || kind === "plain"
+            now === -Infinity || activeKind === "plain"
               ? now
               : roundStrength === 0
                 ? (winStart ?? now)
@@ -364,6 +400,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     stopHoldTimer();
     leaveLayout?.();
     leaveLayout = undefined;
+    const activeKind = effectiveKind();
     const now = timer.now();
     if (!held || !kept.length) {
       if (kept.length === 0) {
@@ -380,7 +417,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       };
       drawNow();
       const stillFadingIn = (at: number) =>
-        kind !== "plain" &&
+        activeKind !== "plain" &&
         roundStrength === 0 &&
         sheetStart !== undefined &&
         at - sheetStart < sheetFadeMs;
@@ -388,7 +425,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         animate &&
         (anyCellFading(drawAt) ||
           stillFadingIn(drawAt) ||
-          (kind !== "plain" && roundStrength > 0))
+          (activeKind !== "plain" && roundStrength > 0))
       ) {
         holdTimer = timer.eachFrame((at) => {
           if (marking || leaving) return;
@@ -396,7 +433,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           if (
             !anyCellFading(at) &&
             !stillFadingIn(at) &&
-            (kind === "plain" || roundStrength === 0)
+            (activeKind === "plain" || roundStrength === 0)
           ) {
             stopHoldTimer();
           }
@@ -413,7 +450,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     };
     drawNow();
     const stillFadingIn = (at: number) =>
-      kind !== "plain" &&
+      activeKind !== "plain" &&
       roundStrength === 0 &&
       sheetStart !== undefined &&
       at - sheetStart < sheetFadeMs;
@@ -421,7 +458,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       animate &&
       (anyCellFading(now) ||
         stillFadingIn(now) ||
-        (kind !== "plain" && roundStrength > 0))
+        (activeKind !== "plain" && roundStrength > 0))
     ) {
       holdTimer = timer.eachFrame((at) => {
         if (marking || leaving) return;
@@ -429,7 +466,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         if (
           !anyCellFading(at) &&
           !stillFadingIn(at) &&
-          (kind === "plain" || roundStrength === 0)
+          (activeKind === "plain" || roundStrength === 0)
         ) {
           stopHoldTimer();
         }
@@ -485,6 +522,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     const leavingCells = [...kept];
     const leavingWinStart = winStart ?? start;
     const leavingSizeFactor = sizeFactorForRound();
+    const leavingKind = effectiveKind();
     const startSheetAlpha = currentSheetOpacity(start);
     const leavingOpening = openingStateAt(start);
     const startOpacities = new Map(
@@ -507,7 +545,8 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     }
     const drawFading = (at: number) => {
       const share = Math.min(1, (at - start) / leaveMs);
-      const out = kind === "plain" ? 1 - easeOut(share) : 1 - smooth(share);
+      const out =
+        leavingKind === "plain" ? 1 - easeOut(share) : 1 - smooth(share);
       drawFrom(
         leavingCells,
         startSheetAlpha * out,
@@ -517,6 +556,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         leavingWinStart,
         (key) => startOpacities.get(key) ?? 0,
         leavingOpening,
+        leavingKind,
       );
     };
     leaveLayout = cells?.onLayout(() => drawFading(timer.now()));
@@ -564,6 +604,10 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           held = false;
           leaveLayout?.();
           leaveLayout = undefined;
+          if (isZeroMultiple()) {
+            clearNow();
+            return;
+          }
           const list = positions as readonly Position[];
           // Validate cells before mutating kept state.
           const grid = cells?.grid.cells;
@@ -612,6 +656,10 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           stopLeaving();
           marking?.end();
           replayed = false;
+          if (isZeroMultiple()) {
+            clearNow();
+            return;
+          }
           held = true;
           showHeld(false, true);
         },
@@ -667,7 +715,15 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       apply(trigger, data) {
         replayed = true;
         sheetOpening = undefined;
-        if (trigger === "mark") {
+        if (trigger === "clear" || isZeroMultiple()) {
+          kept = [];
+          held = false;
+          sheetTarget = 0;
+          sheetStart = undefined;
+          winStart = undefined;
+          cellFades.clear();
+          showHeld(true, false);
+        } else if (trigger === "mark") {
           held = false;
           sheetTarget = targetSheetForRound();
           sheetStart = undefined;
@@ -680,14 +736,6 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           sheetStart = undefined;
           winStart ??= timer.now();
           showHeld(true, true);
-        } else if (trigger === "clear") {
-          kept = [];
-          held = false;
-          sheetTarget = 0;
-          sheetStart = undefined;
-          winStart = undefined;
-          cellFades.clear();
-          showHeld(true, false);
         }
       },
     },

@@ -941,3 +941,147 @@ test("jump to the count of round 265 continues light and pulse and leaves cleanl
     await dev.close();
   }
 });
+
+for (const kind of ["gilded", "corners"] as const) {
+  test(`${kind} draws nothing on a loss, quiet plain box at 1x bet including jump and reload, and ${kind} above 1x`, async ({
+    page,
+  }) => {
+    const folder = await copyGame(temp, "sample-six");
+    await setBoxKind(folder, kind, 1);
+    const lossRound = await findSampleSixRound(
+      folder,
+      (r) => BigInt(r.total) === 0n,
+    );
+    const evenRound = await findSampleSixRound(
+      folder,
+      (r) => BigInt(r.total) === BigInt(r.wager),
+    );
+    const aboveRound = await findSampleSixRound(
+      folder,
+      (r) =>
+        BigInt(r.total) > BigInt(r.wager) &&
+        Number(r.total) / Number(r.wager) < 3,
+    );
+    await mkdir(join(folder, "math/rounds"), { recursive: true });
+    await writeFile(
+      join(folder, "math/rounds/loss.json"),
+      JSON.stringify(lossRound),
+    );
+    await writeFile(
+      join(folder, "math/rounds/even.json"),
+      JSON.stringify(evenRound),
+    );
+    await writeFile(
+      join(folder, "math/rounds/above.json"),
+      JSON.stringify(aboveRound),
+    );
+
+    await page.setViewportSize({ width: 640, height: 360 });
+    await server.start({ game: folder, rounds: "loss,even,above" });
+    const dev = await client(folder);
+    await page.route(/\/src\/open-game\.ts(?:\?|$)/, async (route) => {
+      const response = await route.fetch();
+      const source = await response.text();
+      const listener = "input.running.listen(";
+      expect(source).toContain(listener);
+      await route.fulfill({
+        response,
+        body: source.replace(
+          listener,
+          "window.jumpToStep = (step) => { engine.jumpTo(step); engine.walkOn(); }; window.snapInRound = () => input.running.snap(); " +
+            listener,
+        ),
+      });
+    });
+    const ready = session(page);
+    await page.goto(dev.resolvedUrls!.local[0]!);
+    await ready;
+    const raise = page.getByRole("button", {
+      name: "Raise the bet",
+      exact: true,
+    });
+    await expect(raise).toBeEnabled();
+    try {
+      await holdTime(page);
+      const snapRegion = () => page.screenshot({ clip: smallReelBox });
+
+      // 1. Forced loss: check every 16 ms frame from spin start until next spin is free.
+      await startRound(page);
+      for (let t = 0; t < 2000; t += 16) {
+        await page.clock.runFor(16);
+        if (await raise.isEnabled()) break;
+      }
+      await expect(raise).toBeEnabled();
+      const lossRest = await snapRegion();
+      for (let t = 0; t < 600; t += 16) {
+        await page.clock.runFor(16);
+        expect(
+          (await compare(page, await snapRegion(), lossRest, winAmountBox))
+            .different,
+          `${kind} loss after rest +${t}ms`,
+        ).toBe(0);
+      }
+
+      // 2. Win of exactly 1x bet: quiet plain box (stands still, no moving light/sheen/pulse).
+      await startRound(page);
+      await page.clock.runFor(1800);
+      const even0 = await snapRegion();
+      await page.clock.runFor(400);
+      const even400 = await snapRegion();
+      expect(
+        (await compare(page, even400, even0, winAmountBox)).different,
+        `${kind} 1x bet stays quiet during count`,
+      ).toBe(0);
+
+      // Jump and reload in the 1x bet round still show the quiet plain box.
+      const countStep = evenRound.events.findIndex(
+        (e) => e.payload.kind === "award-applied",
+      );
+      await page.evaluate((step) => {
+        const jump = Reflect.get(window, "jumpToStep") as (s: number) => void;
+        jump(step);
+      }, countStep);
+      await page.clock.runFor(200);
+      const evenJump0 = await snapRegion();
+      await page.clock.runFor(200);
+      expect(
+        (await compare(page, await snapRegion(), evenJump0, winAmountBox))
+          .different,
+        `${kind} 1x bet stays quiet after jump`,
+      ).toBe(0);
+
+      await page.evaluate(() => {
+        const snap = Reflect.get(window, "snapInRound") as () => void;
+        snap();
+      });
+      const evenSnap0 = await snapRegion();
+      await page.clock.runFor(200);
+      expect(
+        (await compare(page, await snapRegion(), evenSnap0, winAmountBox))
+          .different,
+        `${kind} 1x bet stays quiet after reload`,
+      ).toBe(0);
+
+      await page.clock.runFor(1600);
+      await expect(raise).toBeEnabled();
+      expect(
+        (await compare(page, even0, await snapRegion(), winAmountBox))
+          .different,
+        `${kind} 1x bet drew a plain box before leaving`,
+      ).toBeGreaterThan(500);
+
+      // 3. Win just above 1x bet: game's own box with moving light/sheen/pulse.
+      await startRound(page);
+      await page.clock.runFor(1800);
+      const above0 = await snapRegion();
+      await page.clock.runFor(400);
+      const above400 = await snapRegion();
+      expect(
+        (await compare(page, above400, above0, winAmountBox)).different,
+        `${kind} above 1x bet animates`,
+      ).toBeGreaterThan(20);
+    } finally {
+      await dev.close();
+    }
+  });
+}
