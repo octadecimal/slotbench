@@ -50,7 +50,12 @@
     "test": {
       "command": "vitest run --dir src && vitest run --dir server",
       "cache": true,
-      "inputs": ["studio", "^library"],
+      "inputs": [
+        "studio",
+        "^library",
+        "{workspaceRoot}/libs/mechanaria/games/pocket-lines/**/*",
+        "{workspaceRoot}/apps/mechanaria/client/client-size.json"
+      ],
       "outputs": [],
       "options": {
         "cwd": "{projectRoot}"
@@ -88,6 +93,12 @@
     "e2e": {
       "command": "playwright test",
       "cache": false,
+      "inputs": [
+        "studio",
+        "^library",
+        "{workspaceRoot}/libs/mechanaria/games/pocket-lines/**/*",
+        "{workspaceRoot}/apps/mechanaria/client/client-size.json"
+      ],
       "dependsOn": ["build"],
       "options": {
         "cwd": "{projectRoot}"

@@ -785,6 +785,7 @@ body {
   margin: 0;
 }
 
+.panel-sec-h b,
 .panel-count {
   color: var(--color-foreground);
   font-weight: 700;
@@ -1012,7 +1013,27 @@ body {
   right: 6px;
   top: 50%;
   transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
   color: var(--color-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.crow .more .ic {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .crow .more:hover,
@@ -1303,6 +1324,11 @@ body {
 
   .crow .clip {
     padding-right: 48px;
+  }
+
+  .crow .more {
+    width: 36px;
+    height: 36px;
   }
 
   .ren input {

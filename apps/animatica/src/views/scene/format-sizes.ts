@@ -2,6 +2,9 @@ import type { DocumentSizes } from "@slotbench/animatica-document";
 
 export function formatKb(bytes: number): string {
   const k = bytes / 1000;
+  if (k < 0.05) {
+    return "under 0.1 KB";
+  }
   return `${k < 10 ? k.toFixed(1) : Math.round(k).toString()} KB`;
 }
 

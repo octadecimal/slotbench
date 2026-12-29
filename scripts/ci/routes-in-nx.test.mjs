@@ -509,7 +509,10 @@ const cases = {
     event: 'push', changes: { 'libs/scenaria/ui/scenaria.css': edit }, version: 'uncounted', runs: scenaria, ships: true,
   },
   'a push of the Pocket Lines scene': {
-    event: 'push', changes: { 'libs/mechanaria/games/pocket-lines/scene/scene.json': edit }, runs: mechanaria, ships: false,
+    event: 'push', changes: { 'libs/mechanaria/games/pocket-lines/scene/scene.json': edit }, runs: ['animatica', ...mechanaria], ships: false,
+  },
+  'a push of the Mechanaria client size': {
+    event: 'push', changes: { 'apps/mechanaria/client/client-size.json': edit }, runs: ['animatica', ...mechanaria], ships: false,
   },
   "a push of Scenaria's packages": {
     event: 'push', changes: { 'pnpm-lock.yaml': updatePackage('fastify') }, version: 'uncounted',
