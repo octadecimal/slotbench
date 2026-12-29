@@ -345,7 +345,9 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           alpha: sheetAlpha,
           opening: openingState
             ? {
-                previous: openingState.previous.map(([r, c]) => [r, c] as const),
+                previous: openingState.previous.map(
+                  ([r, c]) => [r, c] as const,
+                ),
                 progress: openingState.progress,
               }
             : undefined,

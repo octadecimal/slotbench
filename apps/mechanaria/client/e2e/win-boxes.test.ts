@@ -400,104 +400,108 @@ for (const kind of ["gilded", "corners"] as const) {
     page,
   }) => {
     const checkUploads = async (cellsCount: 5 | 15) => {
-    const sub = join(temp, `uploads-${kind}-${cellsCount}`);
-    await mkdir(sub, { recursive: true });
-    const folder = await copyGame(sub, "sample-six");
-    await setBoxKind(folder, kind);
-    const gamePath = join(folder, "game.json");
-    const gameDoc = JSON.parse(await readFile(gamePath, "utf8")) as {
-      frontend: {
-        children: { winPresentation: { settings: Record<string, unknown> } };
-        orchestrations: Record<string, unknown>;
+      const sub = join(temp, `uploads-${kind}-${cellsCount}`);
+      await mkdir(sub, { recursive: true });
+      const folder = await copyGame(sub, "sample-six");
+      await setBoxKind(folder, kind);
+      const gamePath = join(folder, "game.json");
+      const gameDoc = JSON.parse(await readFile(gamePath, "utf8")) as {
+        frontend: {
+          children: { winPresentation: { settings: Record<string, unknown> } };
+          orchestrations: Record<string, unknown>;
+        };
       };
-    };
-    gameDoc.frontend.children.winPresentation.settings["counter.countUpTime"] =
-      50;
-    gameDoc.frontend.children.winPresentation.settings["counter.mediumTime"] =
-      50;
-    gameDoc.frontend.children.winPresentation.settings["counter.bigTime"] = 50;
-    // Keep award-applied held for 5 s so boxes stay active and moving after the 50 ms counter finishes.
-    gameDoc.frontend.orchestrations["holdFeature"] = {
-      title: "Keep win boxes held during upload count",
-      on: { round: "award-applied" },
-      do: [{ block: "wait-for-time", ms: 5000 }],
-    };
-    await writeFile(gamePath, JSON.stringify(gameDoc));
+      gameDoc.frontend.children.winPresentation.settings[
+        "counter.countUpTime"
+      ] = 50;
+      gameDoc.frontend.children.winPresentation.settings["counter.mediumTime"] =
+        50;
+      gameDoc.frontend.children.winPresentation.settings["counter.bigTime"] =
+        50;
+      // Keep award-applied held for 5 s so boxes stay active and moving after the 50 ms counter finishes.
+      gameDoc.frontend.orchestrations["holdFeature"] = {
+        title: "Keep win boxes held during upload count",
+        on: { round: "award-applied" },
+        do: [{ block: "wait-for-time", ms: 5000 }],
+      };
+      await writeFile(gamePath, JSON.stringify(gameDoc));
 
-    const bigRound = await findSampleSixRound(
-      folder,
-      (r) => Number(r.total) / Number(r.wager) >= 8,
-    );
-    const positions: [number, number][] =
-      cellsCount === 5
-        ? [0, 1, 2, 3, 4].map((reel): [number, number] => [reel, 1])
-        : Array.from({ length: 5 }, (_, reel) =>
-            [0, 1, 2].map((row): [number, number] => [reel, row]),
-          ).flat();
-    const round = structuredClone(bigRound);
-    for (const ev of round.events) {
-      if (ev.payload.kind === "win-rules-evaluated") {
-        ev.payload.candidates = ev.payload.candidates.slice(0, 1).map((c) => ({
-          ...c,
-          disposition: "accepted",
-          positions,
-        }));
-      }
-    }
-    await writeFile(
-      join(folder, "math/rounds/big.json"),
-      JSON.stringify(round),
-    );
-
-    await countTextureUploads(page);
-    await page.setViewportSize({ width: 640, height: 360 });
-    const dev = await openGame(page, folder, "big");
-    try {
-      await holdTime(page);
-      const restSnap = await page.screenshot({ clip: smallReelBox });
-      await startRound(page);
-      // Spin (1100 ms) + stagger (440 ms) + arrival (560 ms) + counter (50 ms) all settled by 2200 ms.
-      await page.clock.runFor(2200);
-      const startSnap0 = await page.screenshot({ clip: smallReelBox });
-      await page.clock.runFor(200);
-      const startSnap1 = await page.screenshot({ clip: smallReelBox });
-      expect(
-        (await compare(page, startSnap0, restSnap, winAmountBox)).different,
-        `${kind} ${cellsCount} cells boxes visible at start of upload count`,
-      ).toBeGreaterThan(500);
-      expect(
-        (await compare(page, startSnap1, startSnap0, winAmountBox)).different,
-        `${kind} ${cellsCount} cells boxes moving at start of upload count`,
-      ).toBeGreaterThan(20);
-      await page.evaluate(() => {
-        (globalThis as { __texUploads?: number }).__texUploads = 0;
-      });
-      // Step 16 ms across 2,048 ms (a full 1250 ms running-light lap and 1500+620 ms sheen).
-      for (let t = 0; t < 2048; t += 16) {
-        await page.clock.runFor(16);
-      }
-      const uploads = await page.evaluate(
-        () => (globalThis as { __texUploads?: number }).__texUploads ?? 0,
+      const bigRound = await findSampleSixRound(
+        folder,
+        (r) => Number(r.total) / Number(r.wager) >= 8,
       );
-      const endSnap0 = await page.screenshot({ clip: smallReelBox });
-      await page.clock.runFor(200);
-      const endSnap1 = await page.screenshot({ clip: smallReelBox });
-      expect(
-        (await compare(page, endSnap0, restSnap, winAmountBox)).different,
-        `${kind} ${cellsCount} cells boxes visible at end of upload count`,
-      ).toBeGreaterThan(500);
-      expect(
-        (await compare(page, endSnap1, endSnap0, winAmountBox)).different,
-        `${kind} ${cellsCount} cells boxes moving at end of upload count`,
-      ).toBeGreaterThan(20);
-      expect(uploads, `${kind} ${cellsCount} cells settled uploads`).toBe(0);
-    } finally {
-      await dev.close();
-      await server.end();
-      serverPort = await freePort();
-      server = createServer(serverPort);
-    }
-  };
+      const positions: [number, number][] =
+        cellsCount === 5
+          ? [0, 1, 2, 3, 4].map((reel): [number, number] => [reel, 1])
+          : Array.from({ length: 5 }, (_, reel) =>
+              [0, 1, 2].map((row): [number, number] => [reel, row]),
+            ).flat();
+      const round = structuredClone(bigRound);
+      for (const ev of round.events) {
+        if (ev.payload.kind === "win-rules-evaluated") {
+          ev.payload.candidates = ev.payload.candidates
+            .slice(0, 1)
+            .map((c) => ({
+              ...c,
+              disposition: "accepted",
+              positions,
+            }));
+        }
+      }
+      await writeFile(
+        join(folder, "math/rounds/big.json"),
+        JSON.stringify(round),
+      );
+
+      await countTextureUploads(page);
+      await page.setViewportSize({ width: 640, height: 360 });
+      const dev = await openGame(page, folder, "big");
+      try {
+        await holdTime(page);
+        const restSnap = await page.screenshot({ clip: smallReelBox });
+        await startRound(page);
+        // Spin (1100 ms) + stagger (440 ms) + arrival (560 ms) + counter (50 ms) all settled by 2200 ms.
+        await page.clock.runFor(2200);
+        const startSnap0 = await page.screenshot({ clip: smallReelBox });
+        await page.clock.runFor(200);
+        const startSnap1 = await page.screenshot({ clip: smallReelBox });
+        expect(
+          (await compare(page, startSnap0, restSnap, winAmountBox)).different,
+          `${kind} ${cellsCount} cells boxes visible at start of upload count`,
+        ).toBeGreaterThan(500);
+        expect(
+          (await compare(page, startSnap1, startSnap0, winAmountBox)).different,
+          `${kind} ${cellsCount} cells boxes moving at start of upload count`,
+        ).toBeGreaterThan(20);
+        await page.evaluate(() => {
+          (globalThis as { __texUploads?: number }).__texUploads = 0;
+        });
+        // Step 16 ms across 2,048 ms (a full 1250 ms running-light lap and 1500+620 ms sheen).
+        for (let t = 0; t < 2048; t += 16) {
+          await page.clock.runFor(16);
+        }
+        const uploads = await page.evaluate(
+          () => (globalThis as { __texUploads?: number }).__texUploads ?? 0,
+        );
+        const endSnap0 = await page.screenshot({ clip: smallReelBox });
+        await page.clock.runFor(200);
+        const endSnap1 = await page.screenshot({ clip: smallReelBox });
+        expect(
+          (await compare(page, endSnap0, restSnap, winAmountBox)).different,
+          `${kind} ${cellsCount} cells boxes visible at end of upload count`,
+        ).toBeGreaterThan(500);
+        expect(
+          (await compare(page, endSnap1, endSnap0, winAmountBox)).different,
+          `${kind} ${cellsCount} cells boxes moving at end of upload count`,
+        ).toBeGreaterThan(20);
+        expect(uploads, `${kind} ${cellsCount} cells settled uploads`).toBe(0);
+      } finally {
+        await dev.close();
+        await server.end();
+        serverPort = await freePort();
+        server = createServer(serverPort);
+      }
+    };
 
     for (const cellsCount of [5, 15] as const) {
       await checkUploads(cellsCount);

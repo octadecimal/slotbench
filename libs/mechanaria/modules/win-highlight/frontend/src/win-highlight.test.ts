@@ -1490,7 +1490,9 @@ describe("gilded and corners boxes", () => {
       sizeFactor: 1,
       out: 1,
       lineDim: 1,
-    }).filter((s): s is Extract<Shape, { shape: "stamp" }> => s.shape === "stamp");
+    }).filter(
+      (s): s is Extract<Shape, { shape: "stamp" }> => s.shape === "stamp",
+    );
     const settled = boxShapes({
       kind: "corners",
       color: "#ffe9b0",
@@ -1503,13 +1505,17 @@ describe("gilded and corners boxes", () => {
       sizeFactor: 1,
       out: 1,
       lineDim: 1,
-    }).filter((s): s is Extract<Shape, { shape: "stamp" }> => s.shape === "stamp");
+    }).filter(
+      (s): s is Extract<Shape, { shape: "stamp" }> => s.shape === "stamp",
+    );
 
     expect(early).toHaveLength(4);
     expect(settled).toHaveLength(4);
     for (const s of early) {
       expect(s.reveal).toBeDefined();
-      expect(s.reveal && "kind" in s.reveal ? s.reveal.kind : undefined).toBe("corner");
+      expect(s.reveal && "kind" in s.reveal ? s.reveal.kind : undefined).toBe(
+        "corner",
+      );
       if (s.reveal && "kind" in s.reveal && s.reveal.kind === "corner") {
         expect(s.reveal.arm).toBeLessThan(s.reveal.fullArm);
       }
