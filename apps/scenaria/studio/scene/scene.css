@@ -431,7 +431,7 @@
   position: absolute;
   z-index: 2;
   width: 44px;
-  height: 14px;
+  height: 44px;
   transform: translate(-50%, -50%);
   border: 0;
   padding: 0;
@@ -442,7 +442,7 @@
 .scene-lamp-ring::before {
   content: '';
   position: absolute;
-  inset: 0 6px;
+  inset: 15px 6px;
   border: 2px solid #fff;
   border-radius: 50%;
   background: #0004;

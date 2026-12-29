@@ -58,6 +58,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   const inspection = !current && !conflict ? production?.inspection : undefined;
   const editable = controller.editable && !current && !inspection;
   const [lightPreview, setLightPreview] = useState<{ draft: LightingDraft; revision: string; selected: string }>();
+  useLayoutEffect(() => { setLightPreview(undefined); }, [selected]);
   const draft = editable && lightPreview?.revision === scene.revisionId && lightPreview.selected === selected
     ? lightPreview.draft : undefined;
   const preview = (draft?: LightingDraft) => setLightPreview(draft ? { draft, revision: scene.revisionId, selected } : undefined);

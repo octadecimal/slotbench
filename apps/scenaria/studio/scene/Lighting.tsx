@@ -8,7 +8,10 @@ import type { Artwork } from './Canvas.tsx';
 import { ColorField, NumberField } from './Inspector.tsx';
 import type { Change } from './revisions.ts';
 
-export type LightingDraft = { direction: number; rise: number } | { ground: NonNullable<Layout['ground']> } | { height: number };
+export type LightingDraft =
+  | { direction: number; rise: number }
+  | { ground: NonNullable<Layout['ground']> }
+  | { height: number; flameY?: number | undefined; lampScale?: number | undefined };
 
 type Controls = {
   scene: BuiltScene; element?: Element | undefined; disabled: boolean; artwork: Artwork;
@@ -173,9 +176,12 @@ export function SceneLightingFields({ scene, element, disabled, artwork, edit, p
         const lampScale = (Math.hypot(lampWorld.a, lampWorld.b) + Math.hypot(lampWorld.c, lampWorld.d)) / 2 || 1;
         const minSceneHeight = scene.layouts.landscape.size.height * 0.03;
         const minLampHeight = minSceneHeight / lampScale;
+        const effectiveFlameY = draft && 'flameY' in draft && draft.flameY !== undefined ? draft.flameY : lampWorld.ty;
+        const effectiveScale = draft && 'lampScale' in draft && draft.lampScale !== undefined ? draft.lampScale : lampScale;
         const effectiveHeight = draft && 'height' in draft ? draft.height : element.height;
-        const floorY = lampWorld.ty + effectiveHeight * lampScale;
-        const reachGround = floorY > ground.top;
+        const floorY = effectiveFlameY + effectiveHeight * effectiveScale;
+        const groundTop = draft && 'ground' in draft ? draft.ground.top : ground.top;
+        const reachGround = floorY > groundTop;
         return <>
           <NumberField label="Reach" value={element.reach} min={Number.MIN_VALUE} maxDecimals={1}
             commit={reach => writeLight({ ...saved, element: { ...element, reach } })} />
@@ -188,8 +194,8 @@ export function SceneLightingFields({ scene, element, disabled, artwork, edit, p
                 : 'The ring is above the ground, so the ground stays dark.'}
             </p>
             {!reachGround && <Button size="small" onClick={() => {
-              const targetFloorY = groundRingFloorY(scene.layouts.landscape, landscapeNodes, saved.parent, lampWorld.ty);
-              writeLight({ ...saved, element: { ...element, height: (targetFloorY - lampWorld.ty) / lampScale } });
+              const targetFloorY = groundRingFloorY(scene.layouts.landscape, landscapeNodes, saved.parent, effectiveFlameY);
+              writeLight({ ...saved, element: { ...element, height: (targetFloorY - effectiveFlameY) / effectiveScale } });
             }}>Put it on the ground</Button>}
           </div>
           <ColorField value={element.tint} commit={tint => writeLight({ ...saved, element: { ...element, tint } })} />

@@ -720,3 +720,90 @@ test('Put it on the ground foot rule, hanging prop drag, locked height, lower-ed
     await context.close();
   }
 });
+
+test('Escape during ring drag clears draft/state on reselect, and live ground warning tracks flame position in both directions', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, hasTouch: true });
+  try {
+    const page = await context.newPage();
+    const touch = await context.newCDPSession(page);
+    await withEditor(page, true, async readScene => {
+      const edit = (action: () => Promise<unknown>) => saveCommand(page, action);
+      const layers = page.locator('.workbench-layers');
+      await edit(() => page.getByLabel('Add light').selectOption('lamp'));
+      const heightField = page.getByLabel('Height above the ground', { exact: true });
+      await heightField.fill('60');
+      await edit(() => heightField.press('Enter'));
+
+      const ring = page.getByRole('button', { name: 'Spot on the ground', exact: true });
+      const ringBox = (await ring.boundingBox())!;
+      await page.mouse.move(ringBox.x + ringBox.width / 2, ringBox.y + ringBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(ringBox.x + ringBox.width / 2, ringBox.y + ringBox.height / 2 + 30, { steps: 3 });
+      expect(Number(await heightField.inputValue())).toBeGreaterThan(65);
+
+      // Escape before releasing cancels ring drag and clears draft; reselect keeps saved height 60.
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      expect((await readScene()).hierarchy.elements.find(isLamp)!.height).toBeCloseTo(60, 4);
+      await layers.getByRole('button', { name: 'Host', exact: true }).click();
+      await layers.getByRole('button', { name: 'Lamp', exact: true }).click();
+      expect((await readScene()).hierarchy.elements.find(isLamp)!.height).toBeCloseTo(60, 4);
+      await expect(heightField).toHaveValue('60');
+
+      // Hover + no-op click on ring must not commit an unintended height.
+      const afterEscBox = (await ring.boundingBox())!;
+      await page.mouse.move(afterEscBox.x + afterEscBox.width / 2, afterEscBox.y + afterEscBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.up();
+      expect((await readScene()).hierarchy.elements.find(isLamp)!.height).toBeCloseTo(60, 4);
+
+      // Subsequent touch drag on the ring must work (not ignored).
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: afterEscBox.x + afterEscBox.width / 2, y: afterEscBox.y + afterEscBox.height / 2 }],
+      });
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: afterEscBox.x + afterEscBox.width / 2, y: afterEscBox.y + afterEscBox.height / 2 + 30 }],
+      });
+      await edit(() => touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }));
+      expect((await readScene()).hierarchy.elements.find(isLamp)!.height).toBeGreaterThan(65);
+
+      // Live ground warning for both directions:
+      // 1) Flame above ground (Y ~ 31), Height 60, ground.top = 60 -> drag flame DOWN 40: pool stays lit at ~91.
+      const lampMark = page.getByRole('button', { name: 'Move lamp', exact: true });
+      await lampMark.focus();
+      for (let i = 0; i < 5; i++) await edit(() => lampMark.press('Shift+ArrowUp'));
+      await heightField.fill('60');
+      await edit(() => heightField.press('Enter'));
+      const boardBox = (await page.locator('.scene-board').boundingBox())!;
+      const dy40 = boardBox.height * 40 / 180;
+      const downBox = (await lampMark.boundingBox())!;
+      await page.mouse.move(downBox.x + downBox.width / 2, downBox.y + downBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(downBox.x + downBox.width / 2, downBox.y + downBox.height / 2 + dy40, { steps: 4 });
+      await expect(page.getByText('The ring in the picture shows where it lights the ground. Drag it nearer or farther.')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Put it on the ground', exact: true })).toBeHidden();
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      await layers.getByRole('button', { name: 'Lamp', exact: true }).click();
+
+      // 2) Flame below ground (Y ~ 71), Height 10 (floorY ~ 81 > 60), locked artwork -> drag flame UP 40: crosses to dark!
+      await lampMark.focus();
+      for (let i = 0; i < 4; i++) await edit(() => lampMark.press('Shift+ArrowDown'));
+      await heightField.fill('10');
+      await edit(() => heightField.press('Enter'));
+      await edit(() => page.getByLabel('Protection').selectOption('artwork'));
+      const upBox = (await lampMark.boundingBox())!;
+      await page.mouse.move(upBox.x + upBox.width / 2, upBox.y + upBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(upBox.x + upBox.width / 2, upBox.y + upBox.height / 2 - dy40, { steps: 4 });
+      await expect(page.getByText('The ring is above the ground, so the ground stays dark.')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Put it on the ground', exact: true })).toBeVisible();
+      await edit(() => page.mouse.up());
+      await expect(page.getByRole('button', { name: 'Put it on the ground', exact: true })).toBeVisible();
+    });
+  } finally {
+    await context.close();
+  }
+});

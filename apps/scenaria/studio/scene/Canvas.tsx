@@ -184,6 +184,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   useLayoutEffect(() => {
     if (!drag) return;
     if (selected !== (drag.select ?? drag.target)) {
+      if (drag.nextHeight !== undefined || (lighting?.draft && 'height' in lighting.draft)) lighting?.preview();
       setDrag(undefined);
       return;
     }
@@ -192,14 +193,14 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     if (next) {
       if (next !== drag) setDrag(next);
     } else if (drag.change) {
-      if (drag.nextHeight !== undefined) lighting?.preview();
+      if (drag.nextHeight !== undefined || (lighting?.draft && 'height' in lighting.draft)) lighting?.preview();
       setDrag(undefined);
       setCancelled(true);
     } else {
       // Keep the captured press until we can distinguish a click from a drag.
       setDrag({ ...drag, invalid: true });
     }
-  }, [drag, editable, scene, selected, error]);
+  }, [drag, editable, lighting, scene, selected, error]);
   const draft = lighting?.draft;
   const groundDraft = draft && 'ground' in draft ? draft.ground : undefined;
   const heightDraft = draft && 'height' in draft ? draft.height : undefined;
@@ -210,6 +211,29 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   } : scene;
   const positions = useMemo(() => drag?.change && !drag.resize ? new Map([[drag.target, drag.pose.position]]) : undefined, [drag]);
   const isolate = solo && !before && layout.placements[selected] ? selected : undefined;
+  useLayoutEffect(() => {
+    if (!ringDrag) return;
+    const active = editable && !error && !before && !inspection && !isolate && !!lighting
+      && selected === ringDrag.lampId && ringDrag.revision === scene.revisionId
+      && scene.hierarchy.elements.some(e => e.id === ringDrag.lampId && isLamp(e));
+    if (!active) {
+      lighting?.preview();
+      setRingDrag(undefined);
+    }
+  }, [ringDrag, editable, error, before, inspection, isolate, lighting, selected, scene]);
+  useEffect(() => {
+    if (!drag && !ringDrag) return;
+    function onKey(event: globalThis.KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (ringDrag) setRingDrag(undefined);
+      if (drag) setDrag(undefined);
+      lighting?.preview();
+    }
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [drag, ringDrag, lighting]);
   useEffect(() => {
     const canvas = document.createElement('canvas');
     host.current!.append(canvas);
@@ -320,12 +344,12 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   }
   function cancel(event: PointerEvent<HTMLDivElement>) {
     if (drag?.id !== event.pointerId) return;
-    if (drag.nextHeight !== undefined) showLighting?.preview();
+    if (drag.nextHeight !== undefined || (showLighting?.draft && 'height' in showLighting.draft)) showLighting?.preview();
     setDrag(undefined);
   }
   function finish(event: PointerEvent<HTMLDivElement>) {
     if (drag?.id !== event.pointerId) return;
-    if (drag.nextHeight !== undefined) showLighting?.preview();
+    if (drag.nextHeight !== undefined || (showLighting?.draft && 'height' in showLighting.draft)) showLighting?.preview();
     setDrag(undefined);
     if (event.button === 0 && drag.change && editable) edit(drag.change);
   }
@@ -377,7 +401,15 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
             }
             // Map both ends through the current board rectangle after a refresh.
             const nextDrag = adjust(drag, point(drag), point(event), anchors);
-            if (nextDrag.nextHeight !== undefined) showLighting?.preview({ height: nextDrag.nextHeight });
+            if (showLighting && lamp && (nextDrag.nextHeight !== undefined
+              || nextDrag.target === lamp.id || nextDrag.target === lampCarrier?.id)) {
+              const live = preparedDraw(0, { lighting: false }, new Map([[nextDrag.target, nextDrag.pose.position]])).nodes.get(lamp.id)?.world;
+              const liveScale = live ? (Math.hypot(live.a, live.b) + Math.hypot(live.c, live.d)) / 2 || 1 : undefined;
+              showLighting.preview({
+                height: nextDrag.nextHeight ?? lamp.height,
+                ...(live && { flameY: live.ty, lampScale: liveScale }),
+              });
+            }
             setDrag(nextDrag);
           }}
           onPointerCancel={cancel}
@@ -469,7 +501,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
                 onPointerMove={event => {
                   if (!ringDrag || ringDrag.id !== event.pointerId) return;
                   event.stopPropagation();
-                  if (!editable || ringDrag.revision !== scene.revisionId) return cancelRing(event);
+                  if (!editable || ringDrag.revision !== scene.revisionId || !(event.buttons & 1)) return cancelRing(event);
                   if (!ringDrag.moved && Math.abs(event.clientY - ringDrag.startY) < 4) return;
                   if (!ringDrag.moved) {
                     setRingTipped(true);
@@ -496,6 +528,12 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
                 }}
                 onPointerCancel={cancelRing} onLostPointerCapture={cancelRing}
                 onKeyDown={event => {
+                  if (event.key === 'Escape' && ringDrag) {
+                    event.stopPropagation();
+                    setRingDrag(undefined);
+                    showLighting.preview();
+                    return;
+                  }
                   if (!editable) return;
                   const dy = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
                   if (!dy) return;
