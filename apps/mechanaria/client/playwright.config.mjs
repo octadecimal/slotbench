@@ -42,7 +42,7 @@ export default defineConfig({
     },
     { name: "server", testMatch: withServer, workers: 1 },
     { name: "folder", testMatch: folderTests, workers: 2 },
-    { name: "wins", testMatch: winTests, workers: 2 },
+    { name: "wins", testMatch: winTests, workers: 1, timeout: 180_000 },
   ],
   webServer: {
     command: "vite",

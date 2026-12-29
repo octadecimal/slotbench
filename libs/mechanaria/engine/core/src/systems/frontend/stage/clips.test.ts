@@ -1398,6 +1398,107 @@ describe("stage clip contract on stand-in", () => {
     await afterOff;
     runner.dispose();
   });
+
+  it("passes strength 0 to motion.play for symbol land and win clips under reducedMotion and finishes at the same time", async () => {
+    const clock = createStandInClock();
+    let reduced = false;
+    const played: StageMotionPlay[] = [];
+    const symbolClips: readonly ClipFact[] = [
+      {
+        name: "land",
+        subject: { kind: "symbol", id: "cherry" },
+        length: 300,
+        repeating: false,
+      },
+      {
+        name: "win",
+        subject: { kind: "symbol", id: "cherry" },
+        length: 900,
+        repeating: false,
+      },
+    ];
+    const runner = createStageClips(
+      {
+        clips: new Map([["table", symbolClips]]),
+        grids: new Map([["table", { columns: 5, rows: 3 }]]),
+        reducedMotion: () => reduced,
+        motion: {
+          play: (_scene, _play, options) => played.push(options),
+          stop: () => {},
+          step: () => {},
+        },
+      },
+      {
+        clock: clock.system,
+        isOnStage: (scene) => scene === "table",
+        onStage: () => ["table"],
+        find: () => ({}),
+        announce: () => {},
+      },
+    );
+
+    const runPair = async () => {
+      played.length = 0;
+      const start = clock.system.now();
+      let landEnd = -1;
+      let winEnd = -1;
+      const land = runner
+        .playSymbolClip({
+          scene: "table",
+          symbol: "cherry",
+          position: { column: 0, row: 1 },
+          clip: "land",
+        })
+        .then((res) => {
+          landEnd = clock.system.now() - start;
+          return res;
+        });
+      const win = runner
+        .playSymbolClip({
+          scene: "table",
+          symbol: "cherry",
+          position: { column: 1, row: 1 },
+          clip: "win",
+          strength: 0.75,
+        })
+        .then((res) => {
+          winEnd = clock.system.now() - start;
+          return res;
+        });
+      const strengths = played.map((p) => [p.clip, p.strength]);
+      clock.advance(288);
+      await settle();
+      expect(landEnd).toBe(-1);
+      clock.advance(16);
+      expect((await land).reason).toBe("finished");
+      expect(landEnd).toBe(304);
+
+      clock.advance(576);
+      await settle();
+      expect(winEnd).toBe(-1);
+      clock.advance(32);
+      expect((await win).reason).toBe("finished");
+      expect(winEnd).toBe(912);
+      return { strengths, landEnd, winEnd };
+    };
+
+    const normal = await runPair();
+    expect(normal.strengths).toEqual([
+      ["land", undefined],
+      ["win", 0.75],
+    ]);
+
+    reduced = true;
+    const withReduced = await runPair();
+    expect(withReduced.strengths).toEqual([
+      ["land", 0],
+      ["win", 0],
+    ]);
+    expect(withReduced.landEnd).toBe(normal.landEnd);
+    expect(withReduced.winEnd).toBe(normal.winEnd);
+
+    runner.dispose();
+  });
 });
 
 describe("symbol clips on stand-in stage", () => {

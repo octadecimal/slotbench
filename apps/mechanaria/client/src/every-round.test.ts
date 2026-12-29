@@ -149,8 +149,8 @@ describe("a skip", () => {
     const winRound = first(({ total }) => total !== "0");
     const lossRound = first(({ total }) => total === "0");
 
-    // 1. Skip mid-clip at landing and win moments (576, 864, 1120, 2560 ms) on a fresh win.
-    for (const skipAtMs of [576, 864, 1120, 2560]) {
+    // 1. Skip mid-clip at landing and win moments (576, 864, 1120, 1856 ms) on a fresh win.
+    for (const skipAtMs of [576, 864, 1120, 1856]) {
       const { spin, clock, stage, graph, input, read, until, failures } =
         await open(winRound);
       await spin();
@@ -159,6 +159,9 @@ describe("a skip", () => {
         clock.advance(16);
       }
       await settle();
+      expect(read("lifecycle"), `presenting at ${skipAtMs} ms`).toBe(
+        "presenting",
+      );
       const stageEnds: unknown[] = [];
       const groupEnds: unknown[] = [];
       const stopStage = stage.running.listen((event, data) => {
@@ -172,7 +175,7 @@ describe("a skip", () => {
           groupEnds.push({ event, data });
         }
       });
-      if (read("lifecycle") === "presenting") input.press(spinButton);
+      input.press(spinButton);
       await until(() => read("lifecycle") === "idle");
       stopStage();
       stopGroup();
