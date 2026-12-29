@@ -9,6 +9,7 @@
     "@slotbench/motion": "workspace:*",
     "@slotbench/scene": "workspace:*",
     "@slotbench/ui": "workspace:*",
+    "pixi.js": "8.24.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "zod": "4.6.7"
