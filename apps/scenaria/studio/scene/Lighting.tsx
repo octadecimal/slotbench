@@ -112,7 +112,7 @@ export function SceneLightingFields({ scene, element, disabled, artwork, edit, p
     const parentNode = saved.parent ? scene.hierarchy.elements.find(node => node.id === saved.parent) : undefined;
     const nearId = isLamp(element) && !saved.parent ? flameOnProp(scene, id, artwork(scene)) : undefined;
     const nearProp = nearId ? props.find(node => node.id === nearId) : undefined;
-    const hasLit = props.some(node => Boolean(node.lit));
+    const otherLit = props.some(node => node.id !== saved.parent && Boolean(node.lit));
     return <fieldset className="scene-fields" disabled={disabled}>
       {isLamp(element) && <>
         <label>Moves with
@@ -130,7 +130,7 @@ export function SceneLightingFields({ scene, element, disabled, artwork, edit, p
           <p>The light is on {nearProp.name}.{nearProp.lit ? ' Its shadow then comes from the picture.' : ''}</p>
           <Button size="small" tone="primary" onClick={() => tie(id, nearProp.id)}>Tie them together</Button>
         </div>}
-        {!saved.parent && hasLit && <p className="la-note">A piece that carries the lamp takes its shadow from the picture.</p>}
+        {otherLit && <p className="la-note">A piece that carries the lamp takes its shadow from the picture.</p>}
         {tieError && <FieldError id="lighting-tie-error">{tieError}</FieldError>}
       </>}
       <NumberField label="Strength" value={saved.landscape.opacity} min={0} max={1}

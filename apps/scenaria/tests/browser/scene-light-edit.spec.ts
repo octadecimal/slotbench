@@ -211,69 +211,99 @@ test('turning the sun and moving the lamp by touch on a phone each commit once',
   }
 });
 
-test('tying and untying a lamp to a piece moves both together via mouse, touch and keyboard', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await withEditor(page, true, async readScene => {
-    const edit = (action: () => Promise<unknown>) => saveCommand(page, action);
-    const layers = page.locator('.workbench-layers');
-    await edit(() => page.getByLabel('Add light').selectOption('lamp'));
-    const lamp = (await readScene()).hierarchy.elements.find(isLamp)!;
-    const movesWith = page.getByLabel('Moves with');
-    await expect(movesWith).toBeVisible();
+test('tying and untying a lamp to a piece moves both together via mouse, touch and keyboard', async ({ browser }) => {
+  const context = await browser.newContext({ hasTouch: true, viewport: { width: 1440, height: 900 } });
+  try {
+    const page = await context.newPage();
+    await withEditor(page, true, async readScene => {
+      const edit = (action: () => Promise<unknown>) => saveCommand(page, action);
+      const layers = page.locator('.workbench-layers');
+      await edit(() => page.getByLabel('Add light').selectOption('lamp'));
+      const lamp = (await readScene()).hierarchy.elements.find(isLamp)!;
+      const movesWith = page.getByLabel('Moves with');
+      await expect(movesWith).toBeVisible();
 
-    // Mark Host as lit first, then tie via Moves with -> clears lit, undo brings lit back.
-    await layers.getByRole('button', { name: 'Host', exact: true }).click();
-    await edit(() => page.getByRole('combobox', { name: 'Shadow', exact: true }).selectOption('light'));
-    await expect(page.getByRole('button', { name: 'Tie the lamp to it' })).toBeVisible();
-    await expect(page.getByText('Its shadow then comes from the picture.')).toBeVisible();
-    await edit(() => page.getByRole('button', { name: 'Tie the lamp to it' }).click());
-    const tiedHost = (await readScene()).hierarchy.elements.find(e => e.id === 'host');
-    expect(tiedHost?.kind === 'prop' && tiedHost.children.includes(lamp.id)).toBe(true);
-    expect(tiedHost).not.toHaveProperty('lit');
+      // Mark Host as lit, tie to Spin button first, and verify lamp still warns about another lit prop.
+      await layers.getByRole('button', { name: 'Host', exact: true }).click();
+      await edit(() => page.getByRole('combobox', { name: 'Shadow', exact: true }).selectOption('light'));
+      await expect(page.getByRole('button', { name: 'Tie the lamp to it' })).toBeVisible();
+      await expect(page.getByText('Its shadow then comes from the picture.')).toBeVisible();
+      await layers.getByRole('button', { name: 'Lamp', exact: true }).click();
+      await edit(() => movesWith.selectOption('spin'));
+      await expect(page.getByText('A piece that carries the lamp takes its shadow from the picture.')).toBeVisible();
 
-    // Undo brings lit shadow back and unties lamp.
-    await edit(() => page.getByRole('button', { name: 'Undo', exact: true }).click());
-    const undoneHost = (await readScene()).hierarchy.elements.find(e => e.id === 'host');
-    expect(undoneHost?.kind === 'prop' && undoneHost.lit?.amount).toBe(1);
-    expect((await readScene()).hierarchy.roots.includes(lamp.id)).toBe(true);
+      // Switch directly to lit Host -> clears lit, undo brings lit back, redo re-ties.
+      await edit(() => movesWith.selectOption('host'));
+      const tiedHost = (await readScene()).hierarchy.elements.find(e => e.id === 'host');
+      expect(tiedHost?.kind === 'prop' && tiedHost.children.includes(lamp.id)).toBe(true);
+      expect(tiedHost).not.toHaveProperty('lit');
 
-    // Redo re-ties lamp to Host.
-    await edit(() => page.getByRole('button', { name: 'Redo', exact: true }).click());
-    expect((await readScene()).hierarchy.elements.find(e => e.id === 'host')?.kind === 'prop'
-      && (await readScene()).hierarchy.elements.find(e => e.id === 'host' && 'children' in e && e.children.includes(lamp.id))).toBeTruthy();
+      await edit(() => page.getByRole('button', { name: 'Undo', exact: true }).click());
+      const undoneHost = (await readScene()).hierarchy.elements.find(e => e.id === 'host');
+      expect(undoneHost?.kind === 'prop' && undoneHost.lit?.amount).toBe(1);
 
-    // Dragging the tied lamp mark moves Host (not the lamp's local position).
-    const marker = page.getByRole('button', { name: 'Move lamp', exact: true });
-    await expect(marker).toBeVisible();
-    const beforeDrag = await readScene();
-    const hostPosBefore = beforeDrag.layouts.landscape.placements.host!.position;
-    const lampPosBefore = beforeDrag.layouts.landscape.placements[lamp.id]!.position;
-    const box = (await marker.boundingBox())!;
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(box.x + box.width / 2 + 24, box.y + box.height / 2 + 16, { steps: 5 });
-    await edit(() => page.mouse.up());
-    const afterDrag = await readScene();
-    expect(afterDrag.layouts.landscape.placements.host!.position).not.toEqual(hostPosBefore);
-    expect(afterDrag.layouts.landscape.placements[lamp.id]!.position).toEqual(lampPosBefore);
+      await edit(() => page.getByRole('button', { name: 'Redo', exact: true }).click());
+      expect((await readScene()).hierarchy.elements.find(e => e.id === 'host' && 'children' in e && e.children.includes(lamp.id))).toBeTruthy();
 
-    // Keyboard arrow key on tied lamp mark moves Host.
-    const posBeforeKey = afterDrag.layouts.landscape.placements.host!.position;
-    await edit(() => marker.press('ArrowRight'));
-    const afterKey = await readScene();
-    expect(afterKey.layouts.landscape.placements.host!.position.x).toBeGreaterThan(posBeforeKey.x);
+      // Mouse drag of tied lamp moves Host (not lamp's local position).
+      const marker = page.getByRole('button', { name: 'Move lamp', exact: true });
+      await expect(marker).toBeVisible();
+      const beforeDrag = await readScene();
+      const hostPosBefore = beforeDrag.layouts.landscape.placements.host!.position;
+      const lampPosBefore = beforeDrag.layouts.landscape.placements[lamp.id]!.position;
+      const box = (await marker.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2 + 24, box.y + box.height / 2 + 16, { steps: 5 });
+      await edit(() => page.mouse.up());
+      const afterMouse = await readScene();
+      expect(afterMouse.layouts.landscape.placements.host!.position).not.toEqual(hostPosBefore);
+      expect(afterMouse.layouts.landscape.placements[lamp.id]!.position).toEqual(lampPosBefore);
 
-    // Undo twice returns Host to hostPosBefore.
-    await edit(() => page.getByRole('button', { name: 'Undo', exact: true }).click());
-    await edit(() => page.getByRole('button', { name: 'Undo', exact: true }).click());
-    expect((await readScene()).layouts.landscape.placements.host!.position).toEqual(hostPosBefore);
+      // Touch drag of tied lamp moves Host and commits once on touchEnd.
+      const touch = await context.newCDPSession(page);
+      const touchBox = (await marker.boundingBox())!;
+      const start = { x: touchBox.x + touchBox.width / 2, y: touchBox.y + touchBox.height / 2 };
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+      for (const delta of [10, 18, 26]) {
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: start.x + delta, y: start.y - delta }] });
+      }
+      await edit(() => touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }));
+      const afterTouch = await readScene();
+      expect(afterTouch.layouts.landscape.placements.host!.position).not.toEqual(afterMouse.layouts.landscape.placements.host!.position);
+      expect(afterTouch.layouts.landscape.placements[lamp.id]!.position).toEqual(lampPosBefore);
 
-    // Untie from lamp inspector returns lamp to roots.
-    await edit(() => page.getByRole('button', { name: 'Untie', exact: true }).click());
-    expect((await readScene()).hierarchy.roots.includes(lamp.id)).toBe(true);
+      // Keyboard arrow key on tied lamp moves Host, then Undo and Redo after movement.
+      await edit(() => marker.press('ArrowRight'));
+      const afterKey = await readScene();
+      expect(afterKey.layouts.landscape.placements.host!.position.x).toBeGreaterThan(afterTouch.layouts.landscape.placements.host!.position.x);
+      await edit(() => page.getByRole('button', { name: 'Undo', exact: true }).click());
+      expect((await readScene()).layouts.landscape.placements.host!.position).toEqual(afterTouch.layouts.landscape.placements.host!.position);
+      await edit(() => page.getByRole('button', { name: 'Redo', exact: true }).click());
+      expect((await readScene()).layouts.landscape.placements.host!.position).toEqual(afterKey.layouts.landscape.placements.host!.position);
 
-    // Sun has no Moves with.
-    await edit(() => page.getByLabel('Add light').selectOption('sun'));
-    await expect(page.getByLabel('Moves with')).toHaveCount(0);
-  });
+      // Dragging the prop (Host) itself moves the lamp mark with it.
+      const markerBeforePropDrag = (await marker.boundingBox())!;
+      const boardBox = (await page.locator('.scene-board').boundingBox())!;
+      const hostPt = { x: boardBox.x + boardBox.width * (240 + 40) / 320, y: boardBox.y + boardBox.height * (90 + 40) / 180 };
+      await page.mouse.move(hostPt.x, hostPt.y);
+      await page.mouse.down();
+      await page.mouse.move(hostPt.x - 16, hostPt.y - 12, { steps: 5 });
+      await edit(() => page.mouse.up());
+      const markerAfterPropDrag = (await marker.boundingBox())!;
+      expect(markerAfterPropDrag.x).toBeLessThan(markerBeforePropDrag.x);
+      expect(markerAfterPropDrag.y).toBeLessThan(markerBeforePropDrag.y);
+
+      // Untie from lamp inspector returns lamp to roots.
+      await layers.getByRole('button', { name: 'Lamp', exact: true }).click();
+      await edit(() => page.getByRole('button', { name: 'Untie', exact: true }).click());
+      expect((await readScene()).hierarchy.roots.includes(lamp.id)).toBe(true);
+
+      // Sun has no Moves with.
+      await edit(() => page.getByLabel('Add light').selectOption('sun'));
+      await expect(page.getByLabel('Moves with')).toHaveCount(0);
+    });
+  } finally {
+    await context.close();
+  }
 });
