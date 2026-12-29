@@ -4173,4 +4173,174 @@ describe("symbol clips on real Pixi stage", () => {
       dispose();
     }
   });
+
+  it("leaves no eachFrame listener and draws nothing further after glow or sheen ends, is stopped, is stopped by spin, or has its cell replaced", async () => {
+    const { scene: baseScene, textures } = await buildSymbolFixture();
+    const gameGlow: Clip = {
+      kind: "effect",
+      id: "game-glow",
+      name: "game-glow",
+      length: 300,
+      place: { kind: "game" },
+      recipe: { kind: "glow", color: 0xffb52e, opacity: 0.7, radius: 16 },
+    };
+    const gameSheen: Clip = {
+      kind: "effect",
+      id: "game-sheen",
+      name: "game-sheen",
+      length: 300,
+      place: { kind: "game" },
+      recipe: {
+        kind: "sheen",
+        angle: 0,
+        width: 0.5,
+        color: 0xffffff,
+        opacity: 0.6,
+        period: 300,
+      },
+    };
+    const seqGlow: Clip = {
+      kind: "sequence",
+      id: "seq-glow",
+      name: "seq-glow",
+      length: 300,
+      blocks: [
+        {
+          id: "b-glow",
+          clipId: "game-glow",
+          start: 0,
+          length: 300,
+          place: { kind: "reel", column: 0, row: 0 },
+        },
+      ],
+      markers: [],
+    };
+    const motionDoc: MotionDocument = {
+      ...baseScene.motion!.document,
+      clips: [
+        ...baseScene.motion!.document.clips,
+        gameGlow,
+        gameSheen,
+        seqGlow,
+      ],
+    };
+    const scene: Scene = {
+      ...baseScene,
+      motion: {
+        ...baseScene.motion!,
+        document: motionDoc,
+        clips: extractClipFacts(motionDoc),
+      },
+    };
+
+    const { clock, stage, stepFrame, draws, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      const area = stage.system.element({ scene: scene.id, element: "reels" });
+      let c0 = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      const c1 = area.reel(1).attachSymbol({ x: 220, y: 80 }, 0);
+      c0.show("cherry");
+      c1.show("cherry");
+      await stepFrame(0);
+      expect(clock.waiting()).toBe(0);
+
+      const assertIdle = async (label: string) => {
+        expect(clock.waiting(), `${label}: no eachFrame listener`).toBe(0);
+        const before = draws();
+        for (let i = 0; i < 6; i += 1) {
+          await stepFrame(50);
+        }
+        expect(draws(), `${label}: no further drawing after end`).toBe(before);
+      };
+
+      // 1. Standalone glow plays alone while nothing else moves, draws every step, then rests.
+      const pGlow = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "game-glow",
+        position: { column: 0, row: 0 },
+      });
+      await stepFrame(0);
+      expect(clock.waiting()).toBeGreaterThan(0);
+      const beforePlayDraws = draws();
+      for (let i = 0; i < 5; i += 1) {
+        await stepFrame(50);
+      }
+      expect(draws()).toBe(beforePlayDraws + 5);
+      await stepFrame(60);
+      await pGlow;
+      await assertIdle("standalone glow finished");
+
+      // 2. Standalone sheen finishes -> no eachFrame listener and no further draws (browser R3.1 tests WebGL draw too).
+      const pSheen = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "game-sheen",
+        position: { column: 0, row: 0 },
+      });
+      expect(clock.waiting()).toBeGreaterThan(0);
+      clock.advance(350);
+      await pSheen;
+      await stepFrame(0);
+      await assertIdle("standalone sheen finished");
+
+      // 3. Sequence with glow finishes -> rests cleanly.
+      const pSeq = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "seq-glow",
+      });
+      await stepFrame(100);
+      await stepFrame(250);
+      await pSeq;
+      await assertIdle("sequence glow finished");
+
+      // 4. Standalone glow stopped via stopClip -> final draw then rests cleanly.
+      const pStopGlow = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "game-glow",
+        position: { column: 0, row: 0 },
+      });
+      await stepFrame(100);
+      await stage.running.call("stopClip", {
+        scene: scene.id,
+        clip: "game-glow",
+      });
+      await pStopGlow;
+      await stepFrame(0);
+      await assertIdle("standalone glow stopClip");
+
+      // 5. Standalone glow + sheen stopped by spin (stopSymbolClips) -> final draw then rests cleanly.
+      const pSpinGlow = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "game-glow",
+        position: { column: 0, row: 0 },
+      });
+      const pSpinSheen = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "game-sheen",
+        position: { column: 0, row: 0 },
+      });
+      clock.advance(100);
+      area.stopSymbolClips({ columns: [0] });
+      await Promise.all([pSpinGlow, pSpinSheen]);
+      await stepFrame(0);
+      await assertIdle("spin-stopped glow+sheen");
+
+      // 6. Glow whose cell is removed and replaced mid-play, then ends -> rests cleanly.
+      const pReplace = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "seq-glow",
+      });
+      await stepFrame(100);
+      c0.remove();
+      await stepFrame(20);
+      c0 = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      c0.show("cherry");
+      await stepFrame(200);
+      await pReplace;
+      await assertIdle("cell-replaced glow finished");
+    } finally {
+      dispose();
+    }
+  });
 });
