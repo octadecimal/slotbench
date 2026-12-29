@@ -49,11 +49,14 @@ export async function loadPageGame(
       );
     }
   };
+  const hasPage = page.querySelector('link[href="./game/page.json"]') !== null;
   const [game, pageConfig, baseScene, facts, manifest] = await Promise.all([
     read("game.json", (json) => mustPass("The game", checkGame(json))),
-    readOptional("page.json", (json) =>
-      mustPass("The page", checkPage(json)),
-    ),
+    hasPage
+      ? readOptional("page.json", (json) =>
+          mustPass("The page", checkPage(json)),
+        )
+      : Promise.resolve(undefined),
     read("scene/scene.json", readScene),
     read("math/facts.json", (json) =>
       mustPass("The math facts", checkMathFacts(json)),

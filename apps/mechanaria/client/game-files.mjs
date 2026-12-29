@@ -299,10 +299,13 @@ export async function gameFiles({ folder, preview }) {
           attrs: { type: "application/json", id: "recorded-rounds" },
           children: JSON.stringify(
             Object.fromEntries(
-              [...opened.rounds].sort(
-                ([, a], [, b]) =>
-                  Number(a.total === "0") - Number(b.total === "0"),
-              ),
+              [...opened.rounds].sort(([, a], [, b]) => {
+                if ((a.total === "0") !== (b.total === "0")) {
+                  return Number(a.total === "0") - Number(b.total === "0");
+                }
+                const diff = BigInt(a.total) - BigInt(b.total);
+                return diff < 0n ? -1 : diff > 0n ? 1 : 0;
+              }),
             ),
           ).replaceAll("<", "\\u003c"),
           injectTo: "head",
