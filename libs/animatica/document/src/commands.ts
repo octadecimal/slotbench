@@ -1,10 +1,11 @@
 import {
   Clip,
   MotionDocument,
+  problems as motionProblems,
   Rig,
   rigPictureKey,
-  targetKey,
 } from "@slotbench/motion";
+import { clipPictureIds, rigPictureIds, type PictureFile } from "./store.js";
 
 export type DocumentCommand =
   | { readonly kind: "add-clip"; readonly clip: Clip; readonly rig?: Rig }
@@ -38,10 +39,6 @@ export type ApplyOutcome =
     }
   | { readonly ok: false; readonly message: string };
 
-function clipSubjectKey(clip: Clip): string {
-  return clip.kind === "movement" ? targetKey(clip.target) : "scene";
-}
-
 function emptyMotion(): MotionDocument {
   return { schemaVersion: 1, rigs: [], clips: [] };
 }
@@ -50,19 +47,12 @@ function sameJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-function duplicateNameConflict(
-  clips: readonly Clip[],
-  candidate: Clip,
-  ignoreId?: string,
-): boolean {
-  const subject = clipSubjectKey(candidate);
-  const trimmed = candidate.name.trim();
-  return clips.some(
-    (other) =>
-      other.id !== ignoreId &&
-      clipSubjectKey(other) === subject &&
-      other.name.trim() === trimmed,
+/** Delegates duplicate clip ID and clip name checks to @slotbench/motion's problems(). */
+function clipIdentityProblem(candidate: MotionDocument): string | undefined {
+  const issue = motionProblems(candidate).find(
+    (p) => p.code === "duplicate-clip" || p.code === "duplicate-clip-name",
   );
+  return issue?.message;
 }
 
 function formatZodIssue(error: {
@@ -71,14 +61,30 @@ function formatZodIssue(error: {
   return error.issues.map((issue) => issue.message).join("; ");
 }
 
+function checkPicturesExist(
+  ids: Iterable<string>,
+  pictureFiles: Readonly<Record<string, PictureFile>> | undefined,
+): string | undefined {
+  if (!pictureFiles) return undefined;
+  for (const id of ids) {
+    if (!Object.hasOwn(pictureFiles, id)) {
+      return `Picture "${id}" does not exist.`;
+    }
+  }
+  return undefined;
+}
+
 /**
  * Applies a single command to the motion document, validating every clip and rig
- * through @slotbench/motion schemas so future format fields pass through untouched.
+ * through @slotbench/motion schemas and shared problems() rules.
  */
 export function applyCommand(
   current: MotionDocument | undefined,
   command: DocumentCommand,
-  options?: { readonly collapseEmptyToUndefined?: boolean },
+  options?: {
+    readonly collapseEmptyToUndefined?: boolean;
+    readonly pictureFiles?: Readonly<Record<string, PictureFile>>;
+  },
 ): ApplyOutcome {
   const base = current ?? emptyMotion();
 
@@ -89,17 +95,12 @@ export function applyCommand(
         return { ok: false, message: formatZodIssue(parsedClip.error) };
       }
       const clip = parsedClip.data;
-      if (base.clips.some((existing) => existing.id === clip.id)) {
-        return {
-          ok: false,
-          message: `A clip with id "${clip.id}" already exists.`,
-        };
-      }
-      if (duplicateNameConflict(base.clips, clip)) {
-        return {
-          ok: false,
-          message: `The subject already has a clip named "${clip.name.trim()}".`,
-        };
+      const missingClipPic = checkPicturesExist(
+        clipPictureIds(clip),
+        options?.pictureFiles,
+      );
+      if (missingClipPic !== undefined) {
+        return { ok: false, message: missingClipPic };
       }
       let rigs = base.rigs;
       if (command.rig !== undefined) {
@@ -108,6 +109,13 @@ export function applyCommand(
           return { ok: false, message: formatZodIssue(parsedRig.error) };
         }
         const rig = parsedRig.data;
+        const missingRigPic = checkPicturesExist(
+          rigPictureIds(rig),
+          options?.pictureFiles,
+        );
+        if (missingRigPic !== undefined) {
+          return { ok: false, message: missingRigPic };
+        }
         const key = rigPictureKey(rig.target, rig.variant.id);
         const existingIndex = rigs.findIndex(
           (item) => rigPictureKey(item.target, item.variant.id) === key,
@@ -122,6 +130,10 @@ export function applyCommand(
         rigs,
         clips: [...base.clips, clip],
       });
+      const conflict = clipIdentityProblem(next);
+      if (conflict !== undefined) {
+        return { ok: false, message: conflict };
+      }
       return { ok: true, changed: true, motion: next };
     }
 
@@ -144,18 +156,11 @@ export function applyCommand(
           message: `Clip "${command.clipId}" was not found.`,
         };
       }
-      const renamedCandidate = { ...existing, name: trimmed };
-      const parsed = Clip.safeParse(renamedCandidate);
+      const parsed = Clip.safeParse({ ...existing, name: trimmed });
       if (!parsed.success) {
         return { ok: false, message: formatZodIssue(parsed.error) };
       }
       const updated = parsed.data;
-      if (duplicateNameConflict(base.clips, updated, existing.id)) {
-        return {
-          ok: false,
-          message: `The subject already has a clip named "${trimmed}".`,
-        };
-      }
       if (sameJson(existing, updated)) {
         return { ok: true, changed: false, motion: current };
       }
@@ -163,6 +168,10 @@ export function applyCommand(
         ...base,
         clips: base.clips.map((c, idx) => (idx === index ? updated : c)),
       });
+      const conflict = clipIdentityProblem(next);
+      if (conflict !== undefined) {
+        return { ok: false, message: conflict };
+      }
       return { ok: true, changed: true, motion: next };
     }
 
@@ -192,11 +201,12 @@ export function applyCommand(
           message: `Changed clip id "${updated.id}" must match "${command.clipId}".`,
         };
       }
-      if (duplicateNameConflict(base.clips, updated, existing.id)) {
-        return {
-          ok: false,
-          message: `The subject already has a clip named "${updated.name.trim()}".`,
-        };
+      const missingPic = checkPicturesExist(
+        clipPictureIds(updated),
+        options?.pictureFiles,
+      );
+      if (missingPic !== undefined) {
+        return { ok: false, message: missingPic };
       }
       if (sameJson(existing, updated)) {
         return { ok: true, changed: false, motion: current };
@@ -205,6 +215,10 @@ export function applyCommand(
         ...base,
         clips: base.clips.map((c, idx) => (idx === index ? updated : c)),
       });
+      const conflict = clipIdentityProblem(next);
+      if (conflict !== undefined) {
+        return { ok: false, message: conflict };
+      }
       return { ok: true, changed: true, motion: next };
     }
 
@@ -237,6 +251,13 @@ export function applyCommand(
         return { ok: false, message: formatZodIssue(parsed.error) };
       }
       const rig = parsed.data;
+      const missingRigPic = checkPicturesExist(
+        rigPictureIds(rig),
+        options?.pictureFiles,
+      );
+      if (missingRigPic !== undefined) {
+        return { ok: false, message: missingRigPic };
+      }
       const key = rigPictureKey(rig.target, rig.variant.id);
       const index = base.rigs.findIndex(
         (item) => rigPictureKey(item.target, item.variant.id) === key,

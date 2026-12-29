@@ -7,11 +7,13 @@ export {
 export {
   openDocument,
   type AnimaticaDocument,
+  type DocumentProblem,
   type DocumentState,
   type OpenDocumentOptions,
   type SaveState,
+  type StoreProblem,
 } from "./document.js";
-export { sha256Hex, utf8Bytes } from "./hash.js";
+export { utf8Bytes } from "./hash.js";
 export {
   addedClipDifference,
   computeSizes,
@@ -29,6 +31,7 @@ export {
   makePictureId,
   motionPictureIds,
   referencedPictureIds,
+  rigPictureIds,
   sceneArtworkPictureIds,
   type AddedPicture,
   type AddPicturesRequest,

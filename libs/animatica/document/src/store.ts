@@ -1,4 +1,4 @@
-import type { Clip, MotionDocument } from "@slotbench/motion";
+import type { Clip, MotionDocument, Rig } from "@slotbench/motion";
 import type { BuiltScene, SceneAnimation, VariantRef } from "@slotbench/scene";
 
 export type StoreRefusalReason =
@@ -8,6 +8,8 @@ export interface StoreRefused {
   readonly ok: false;
   readonly why: StoreRefusalReason;
   readonly message: string;
+  /** Present only if a refused write changed disk revision and could not roll back. */
+  readonly revision?: string;
 }
 
 export interface PictureFile {
@@ -36,6 +38,8 @@ export interface OpenedScene {
   readonly scene: BuiltScene;
   readonly motion: MotionDocument | undefined;
   readonly motionChecksum: string | undefined;
+  /** Readable error when the motion file exists on disk but cannot be decoded/parsed. */
+  readonly motionError?: string;
   readonly revision: string;
   readonly pictureFiles: Readonly<Record<string, PictureFile>>;
   readonly clientBytes?: number;
@@ -122,25 +126,30 @@ export interface SceneStore {
   replacePicture(request: ReplacePictureRequest): Promise<ReplacePictureResult>;
 }
 
-/**
- * Pattern for picture IDs created by Animatica's game-folder store.
- * Clean-up only ever removes files matching this pattern.
- */
+/** Pattern for picture IDs created by Animatica's game-folder store (8..64 hex chars). */
 export const ANIMATICA_PICTURE_ID_PATTERN =
-  /^animatica-[a-zA-Z0-9_-]+-[0-9a-f]{8}$/;
+  /^animatica-[a-zA-Z0-9_-]+-[0-9a-f]{8,64}$/;
 
 export function isAnimaticaPictureId(id: string): boolean {
   return ANIMATICA_PICTURE_ID_PATTERN.test(id);
 }
 
-/** Deterministic, valid scene Id built from the subject and the first 8 hex chars of SHA-256. */
+/** Deterministic, valid scene Id built from the subject and the first `prefixLength` hex chars of SHA-256. */
 export function makePictureId(
   subject: PictureSubject,
   checksumHex: string,
+  prefixLength = 8,
 ): string {
-  const shortHash = checksumHex.slice(0, 8).toLowerCase();
-  if (!/^[0-9a-f]{8}$/.test(shortHash)) {
-    throw new Error("Expected an 8-character lowercase hex checksum prefix.");
+  if (
+    !Number.isInteger(prefixLength) ||
+    prefixLength < 8 ||
+    prefixLength > 64
+  ) {
+    throw new Error("Expected a checksum prefix length between 8 and 64.");
+  }
+  const shortHash = checksumHex.slice(0, prefixLength).toLowerCase();
+  if (shortHash.length !== prefixLength || !/^[0-9a-f]+$/.test(shortHash)) {
+    throw new Error("Expected a lowercase hex checksum prefix.");
   }
   const rawSlug = subject.kind === "scene" ? "scene" : subject.id;
   const cleaned = rawSlug
@@ -181,6 +190,25 @@ export function clipPictureIds(clip: Clip): Set<string> {
   return ids;
 }
 
+/** Picture IDs referenced by a single rig. */
+export function rigPictureIds(rig: Rig): Set<string> {
+  const ids = new Set<string>();
+  ids.add(rig.variant.id);
+  if (rig.variant.maskId !== undefined) ids.add(rig.variant.maskId);
+  if (rig.variant.effects !== undefined) {
+    ids.add(rig.variant.effects.shadow);
+    ids.add(rig.variant.effects.glow);
+  }
+  for (const part of rig.parts) {
+    ids.add(part.pictureId);
+    if (part.effects !== undefined) {
+      ids.add(part.effects.shadow);
+      ids.add(part.effects.glow);
+    }
+  }
+  return ids;
+}
+
 /** All picture IDs referenced by a motion document (rigs, parts, effects, clips). */
 export function motionPictureIds(
   motion: MotionDocument | undefined,
@@ -188,19 +216,7 @@ export function motionPictureIds(
   const ids = new Set<string>();
   if (!motion) return ids;
   for (const rig of motion.rigs) {
-    ids.add(rig.variant.id);
-    if (rig.variant.maskId !== undefined) ids.add(rig.variant.maskId);
-    if (rig.variant.effects !== undefined) {
-      ids.add(rig.variant.effects.shadow);
-      ids.add(rig.variant.effects.glow);
-    }
-    for (const part of rig.parts) {
-      ids.add(part.pictureId);
-      if (part.effects !== undefined) {
-        ids.add(part.effects.shadow);
-        ids.add(part.effects.glow);
-      }
-    }
+    for (const id of rigPictureIds(rig)) ids.add(id);
   }
   for (const clip of motion.clips) {
     for (const id of clipPictureIds(clip)) ids.add(id);
