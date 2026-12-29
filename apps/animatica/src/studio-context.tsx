@@ -46,6 +46,8 @@ export interface AnimaticaHarness {
   readonly getLiveStats: () => LivePictureStats | undefined;
   readonly resetLiveStats: () => void;
   readonly seek: (timeMs: number) => void;
+  readonly seekSequence: (timeMs: number) => void;
+  readonly getSequenceTimeMs: () => number | null;
   readonly runCommand: (command: DocumentCommand) => boolean;
   readonly reopenCount: () => number;
   readonly reopen: () => Promise<void>;
@@ -998,6 +1000,11 @@ export function StudioProvider({
       seek: (timeMs) => {
         liveRef.current?.seek(timeMs);
       },
+      seekSequence: (timeMs) => {
+        sequenceTimeMsRef.current = timeMs;
+        liveRef.current?.seekSequence(timeMs);
+      },
+      getSequenceTimeMs: () => liveRef.current?.getSequenceTimeMs() ?? null,
       runCommand: (command) => {
         const doc = docRef.current;
         if (!doc) return false;

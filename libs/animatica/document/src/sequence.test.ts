@@ -836,5 +836,87 @@ describe("sequence commands and rules", () => {
     expect(
       sequenceLengthSliderRange(getSeq(doc.read().motion), openedMax).max,
     ).toBe(60000);
+
+    // Default slider range max is 15000 for sequences <= 15000 ms
+    expect(
+      doc.run({ kind: "set-sequence-length", clipId: "seq", length: 5000 }).ok,
+    ).toBe(true);
+    expect(sequenceLengthSliderRange(getSeq(doc.read().motion)).max).toBe(
+      15000,
+    );
+    expect(
+      doc.run({ kind: "set-sequence-length", clipId: "seq", length: 20000 }).ok,
+    ).toBe(true);
+    expect(sequenceLengthSliderRange(getSeq(doc.read().motion)).max).toBe(
+      20000,
+    );
+
+    // Shortest block length on add-sequence-block is 100 ms
+    expect(
+      doc.run({
+        kind: "add-sequence-block",
+        clipId: "seq",
+        blockId: "b-short",
+        targetClipId: "sym-win",
+        start: 1000,
+        length: 99,
+        place: { kind: "reel", column: 0, row: 0 },
+      }).ok,
+    ).toBe(false);
+
+    // Marker move bounds and removal
+    expect(
+      doc.run({
+        kind: "move-sequence-marker",
+        clipId: "seq",
+        markerIndex: 0,
+        at: -1,
+      }).ok,
+    ).toBe(false);
+    expect(
+      doc.run({
+        kind: "move-sequence-marker",
+        clipId: "seq",
+        markerIndex: 0,
+        at: 20001,
+      }),
+    ).toEqual({
+      ok: false,
+      message: "A marker cannot follow the sequence end.",
+    });
+    expect(
+      doc.run({
+        kind: "move-sequence-marker",
+        clipId: "seq",
+        markerIndex: 0,
+        at: 2500,
+      }).ok,
+    ).toBe(true);
+    expect(getSeq(doc.read().motion).markers[0]?.at).toBe(2500);
+    expect(
+      doc.run({
+        kind: "remove-sequence-marker",
+        clipId: "seq",
+        markerIndex: 0,
+      }).ok,
+    ).toBe(true);
+    expect(getSeq(doc.read().motion).markers).toHaveLength(0);
+
+    // Removing a block removes only that block and rejects unknown ids
+    expect(
+      doc.run({
+        kind: "remove-sequence-block",
+        clipId: "seq",
+        blockId: "no-such-block",
+      }).ok,
+    ).toBe(false);
+    expect(
+      doc.run({
+        kind: "remove-sequence-block",
+        clipId: "seq",
+        blockId: "b1",
+      }).ok,
+    ).toBe(true);
+    expect(getSeq(doc.read().motion).blocks).toHaveLength(0);
   });
 });

@@ -7,15 +7,22 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const repoRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
-const pocketLines = join(repoRoot, "libs", "mechanaria", "games", "pocket-lines");
+const pocketLines = join(
+  repoRoot,
+  "libs",
+  "mechanaria",
+  "games",
+  "pocket-lines",
+);
 const animaticaRequire = createRequire(
   join(repoRoot, "apps", "animatica", "package.json"),
 );
 const sharp = animaticaRequire("sharp");
 
 const { openSceneFolder } = await import(
-  pathToFileURL(join(repoRoot, "apps", "animatica", "server", "scene-folder.ts"))
-    .href,
+  pathToFileURL(
+    join(repoRoot, "apps", "animatica", "server", "scene-folder.ts"),
+  ).href
 );
 const { readGameFolder } = await import(
   pathToFileURL(
@@ -28,7 +35,7 @@ const { readGameFolder } = await import(
       "src",
       "index.ts",
     ),
-  ).href,
+  ).href
 );
 
 async function makePng(width, height, r, g, b) {
@@ -146,4 +153,135 @@ test("Mechanaria reads Pocket Lines after Animatica adds a picture, replaces a p
     '{"preExisting":true}\n',
     "pre-existing unknown motion file must survive saves",
   );
+});
+
+test("Animatica saves an edited sequence to a temp folder, reopens it, and Mechanaria loadSceneMotion reads it cleanly", async (t) => {
+  const { tempRepo, copy } = await copyPocketLines();
+  t.after(() => rm(tempRepo, { recursive: true, force: true }));
+
+  const { openDocument } = await import(
+    pathToFileURL(
+      join(repoRoot, "libs", "animatica", "document", "dist", "index.js"),
+    ).href
+  );
+  const { loadSceneMotion } = await import(
+    pathToFileURL(
+      join(
+        repoRoot,
+        "libs",
+        "mechanaria",
+        "engine",
+        "frontend",
+        "src",
+        "motion",
+        "index.ts",
+      ),
+    ).href
+  );
+  const { readScene } = await import(
+    pathToFileURL(
+      join(
+        repoRoot,
+        "libs",
+        "mechanaria",
+        "engine",
+        "frontend",
+        "src",
+        "scene",
+        "read-scene.ts",
+      ),
+    ).href
+  );
+
+  const store = await openSceneFolder(tempRepo, copy);
+  const doc = await openDocument(store, { autoSave: false });
+  const initialClips = doc.read().motion?.clips ?? [];
+  const targetClip = initialClips.find((c) => c.kind !== "sequence");
+  assert.ok(
+    targetClip,
+    "Pocket Lines should have at least one non-sequence clip",
+  );
+
+  assert.equal(
+    doc.run({
+      kind: "create-sequence",
+      clipId: "seq-review-12",
+      name: "grand celebration",
+      length: 4200,
+    }).ok,
+    true,
+  );
+  assert.equal(
+    doc.run({
+      kind: "add-sequence-block",
+      clipId: "seq-review-12",
+      blockId: "b1",
+      targetClipId: targetClip.id,
+      start: 250,
+      length: 600,
+      ...(targetClip.kind === "movement" && targetClip.target.kind === "symbol"
+        ? { place: { kind: "reel", column: 1, row: 0 } }
+        : {}),
+    }).ok,
+    true,
+  );
+  assert.equal(
+    doc.run({
+      kind: "add-sequence-marker",
+      clipId: "seq-review-12",
+      name: "impact",
+      at: 250,
+    }).ok,
+    true,
+  );
+
+  const saved = await doc.save();
+  assert.equal(saved.status, "saved");
+
+  // Reopen fresh from disk (real checksum, no waiting time)
+  const reopenedStore = await openSceneFolder(tempRepo, copy);
+  const reopened = await reopenedStore.open();
+  const savedSeq = reopened.motion?.clips.find(
+    (c) => c.id === "seq-review-12" && c.kind === "sequence",
+  );
+  assert.ok(savedSeq && savedSeq.kind === "sequence");
+  assert.equal(savedSeq.length, 4200);
+  assert.equal(savedSeq.blocks.length, 1);
+  assert.equal(savedSeq.blocks[0]?.start, 250);
+  assert.equal(savedSeq.markers[0]?.name, "impact");
+
+  // Read with Mechanaria's loadSceneMotion directly from the saved files on disk
+  const rawScene = JSON.parse(
+    await readFile(join(copy, "scene", "scene.json"), "utf8"),
+  );
+  const motionSha = rawScene.animation?.motion;
+  assert.equal(typeof motionSha, "string");
+  const motionFile = `motion-${motionSha.slice(0, 8)}.json`;
+  const rawMotion = JSON.parse(
+    await readFile(join(copy, "scene", motionFile), "utf8"),
+  );
+  const loaded = await loadSceneMotion(
+    readScene(rawScene),
+    rawMotion,
+    `scene/${motionFile}`,
+  );
+  assert.equal(loaded.warnings, undefined);
+  assert.ok(loaded.motion);
+  assert.equal(loaded.motion.checksum, motionSha);
+  const mechSeq = loaded.motion.document.clips.find(
+    (c) => c.id === "seq-review-12" && c.kind === "sequence",
+  );
+  assert.ok(mechSeq && mechSeq.kind === "sequence");
+  assert.equal(mechSeq.length, 4200);
+  assert.equal(mechSeq.markers[0]?.name, "impact");
+  const clipFact = loaded.clips?.find((c) => c.name === "grand celebration");
+  assert.ok(clipFact);
+  assert.equal(clipFact.length, 4200);
+  assert.deepEqual(clipFact.markers, [{ name: "impact", at: 250 }]);
+
+  // Also verify readGameFolder loads the full folder cleanly with no errors or warnings
+  const folderResult = await readGameFolder(copy);
+  assert.equal(folderResult.scene.warnings, undefined);
+  assert.equal(folderResult.scene.motion?.checksum, motionSha);
+  assert.ok(folderResult.files.has(`scene/${motionFile}`));
 });

@@ -1997,6 +1997,17 @@ body {
 }
 
 /* ---- Sequences (Slice 12) ---- */
+.seq-strip {
+  container-type: inline-size;
+  container-name: seqstrip;
+}
+
+@container seqstrip (max-width: 440px) {
+  .seq-strip .sh .opt {
+    display: none;
+  }
+}
+
 .seq-strip .sh {
   position: relative;
   display: flex;
@@ -2019,9 +2030,13 @@ body {
   text-overflow: ellipsis;
 }
 
-.seq-strip .sh > span:not(.sp):not(.opt),
+.seq-strip .sh > span:not(.opt),
 .seq-strip .sh button {
   flex: none;
+}
+
+.seq-strip .sh button {
+  margin-left: auto;
 }
 
 .seq-strip .sh .opt {
@@ -2029,11 +2044,6 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   flex: 0 1 auto;
-}
-
-.seq-strip .sh .sp {
-  flex: 1 1 0;
-  min-width: 0;
 }
 
 .seq-strip .seqwrap {
@@ -2674,14 +2684,6 @@ body {
 
   .seq-strip .grip.grip-out-left {
     margin-left: -20px;
-  }
-
-  .seq-strip .grip.grip-out-right {
-    margin-left: 0;
-  }
-
-  .seq-strip .grip.grip-out-left {
-    margin-left: -12px;
   }
 
   .seq-strip .grip::before {

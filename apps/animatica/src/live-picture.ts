@@ -1249,12 +1249,13 @@ export async function createLivePicture(
       return true;
     });
     const leafClipIds = new Set(leafClips.map((c) => c.id));
-    const safeSequences = motion.clips.filter(
-      (clip) =>
-        clip.kind === "sequence" &&
-        playableClipIds.has(clip.id) &&
-        clip.blocks.some((b) => leafClipIds.has(b.clipId)),
-    );
+    const safeSequences: Clip[] = [];
+    for (const clip of motion.clips) {
+      if (clip.kind !== "sequence") continue;
+      const validBlocks = clip.blocks.filter((b) => leafClipIds.has(b.clipId));
+      if (validBlocks.length === 0) continue;
+      safeSequences.push({ ...clip, blocks: validBlocks });
+    }
     return {
       schemaVersion: motion.schemaVersion,
       rigs: safeRigs,
@@ -1311,9 +1312,15 @@ export async function createLivePicture(
     startAt: number = clockMs,
   ): boolean {
     if (!player || !currentMotion) return false;
-    if (!currentPlayableClipIds.has(clip.id)) return false;
-    if (isClipCertainlyStill(currentMotion, clip)) return false;
     const isSequence = clip.kind === "sequence";
+    if (isSequence) {
+      if (!clip.blocks.some((b) => currentPlayableClipIds.has(b.clipId))) {
+        return false;
+      }
+    } else if (!currentPlayableClipIds.has(clip.id)) {
+      return false;
+    }
+    if (isClipCertainlyStill(currentMotion, clip)) return false;
     const duration = isSequence ? Infinity : clipEnd(clip);
     if (duration <= 0) return false;
     const endAt = Number.isFinite(duration) ? startAt + duration : Infinity;
@@ -1323,7 +1330,9 @@ export async function createLivePicture(
     const tKey =
       clip.kind === "movement"
         ? `${clip.target.kind}:${clip.target.id}`
-        : "scene";
+        : clip.kind === "sequence"
+          ? "sequence"
+          : "scene";
     // Stop idles on this target immediately.
     for (const entry of idleSchedule) {
       if (idleEntryTargetKey(entry) === tKey && entry.activeId !== undefined) {
@@ -1786,15 +1795,6 @@ export async function createLivePicture(
       if (destroyed || !Number.isFinite(timeMs) || timeMs < 0) return;
       clockMs = timeMs;
       // Reset finite idle entries so seeking backward or forward evaluates cleanly.
-      if (player && currentMotion && currentPlayableIdleIds.size > 0) {
-        for (const entry of idleSchedule) {
-          if (entry.activeId !== undefined) {
-            player.stop(entry.activeId);
-            entry.activeId = undefined;
-          }
-        }
-        syncIdlesAt(clockMs);
-      }
       if (activeSoloClip?.clip.kind === "sequence" && player) {
         activeSoloClip.startAt = 0;
         for (const id of activeSoloClip.activeIds) {
@@ -1815,6 +1815,15 @@ export async function createLivePicture(
           needsGamePos ? { position: middleOfReels } : undefined,
         );
         if (id !== undefined) activeSoloClip.activeIds.push(id);
+      }
+      if (player && currentMotion && currentPlayableIdleIds.size > 0) {
+        for (const entry of idleSchedule) {
+          if (entry.activeId !== undefined) {
+            player.stop(entry.activeId);
+            entry.activeId = undefined;
+          }
+        }
+        syncIdlesAt(clockMs);
       }
       renderNow(false);
     },

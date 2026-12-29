@@ -678,9 +678,10 @@ export function SequenceStrip() {
     const owner = beginOrContinueKeyGesture(e, `key-len-${block.id}`);
     if (!owner) return;
     const maxLen = Math.max(BLOCK_MIN_LENGTH_MS, sequence.length - block.start);
+    const visibleLen = Math.min(block.length, maxLen);
     const nextLen = Math.max(
       BLOCK_MIN_LENGTH_MS,
-      Math.min(maxLen, block.length + delta),
+      Math.min(maxLen, visibleLen + delta),
     );
     runGestureCommand(
       {
@@ -774,7 +775,6 @@ export function SequenceStrip() {
         <b>{sequence.name}</b>
         <span>{formatSeconds(sequence.length)}</span>
         <span className="opt">· Each row is one clip</span>
-        <span className="sp" />
         <Button
           ref={addButtonRef}
           type="button"

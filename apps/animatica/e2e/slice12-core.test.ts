@@ -189,9 +189,9 @@ test.describe("Studio Slice 12 core sequence flow", () => {
     await expect(block).toBeVisible();
     await expect(block).toHaveAttribute("aria-pressed", "true");
 
-    // Move by keyboard (0.05 s)
-    await block.focus();
-    await block.press("ArrowRight");
+    // Move by real page.keyboard (newly added block already has focus)
+    await expect(block).toBeFocused();
+    await page.keyboard.press("ArrowRight");
     await expect(page.locator("output[for='s-b-at']")).toHaveText("0.05 s");
 
     // Mouse drag moves the block; Escape cancels with no undo step

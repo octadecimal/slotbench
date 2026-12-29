@@ -155,69 +155,61 @@ test.describe("Studio Slice 12 full sequence suite", () => {
     const store = await mountSampleStore(page);
     await page.goto("/");
 
-    // Open The scene by keyboard
-    const sceneBtn = page.getByRole("button", { name: /The scene/i }).first();
-    await sceneBtn.focus();
-    await sceneBtn.press("Enter");
-
-    // New sequence
-    const newSeqBtn = page.getByRole("button", { name: "New sequence" });
-    await newSeqBtn.focus();
-    await newSeqBtn.press("Enter");
+    // Open The scene and create a new sequence using real clicks & page.keyboard (no script focus)
+    await page
+      .getByRole("button", { name: /The scene/i })
+      .first()
+      .click();
+    await page.getByRole("button", { name: "New sequence" }).click();
 
     const renameInput = page.locator("#ren");
     await expect(renameInput).toBeFocused();
-    await renameInput.fill("celebration win");
-    await renameInput.press("Enter");
+    await page.keyboard.type("celebration win");
+    await page.keyboard.press("Enter");
     await expect(page.locator(".details h2")).toHaveText("celebration win");
 
-    // Add 3 clips by keyboard
+    // Add 3 clips by keyboard (dialog auto-focuses first option; Tab moves to nth option)
     for (let i = 0; i < 3; i++) {
-      const addBtn = page.getByRole("button", { name: "Add clip" });
-      await addBtn.focus();
-      await addBtn.press("Enter");
+      await page.getByRole("button", { name: "Add clip" }).click();
       const dialog = page.getByRole("dialog", { name: "Add a clip" });
       await expect(dialog).toBeVisible();
-      const option = dialog.locator("button:not([aria-label='Close'])").nth(i);
-      await option.focus();
-      await option.press("Enter");
+      for (let t = 0; t < i; t++) {
+        await page.keyboard.press("Tab");
+      }
+      await page.keyboard.press("Enter");
       await expect(dialog).toBeHidden();
     }
     await expect(page.locator(".blk")).toHaveCount(3);
 
-    // Move first block by keyboard
+    // Move first block by real page.keyboard presses
     const blk0 = page.locator(".blk").nth(0);
-    await blk0.focus();
-    await blk0.press("Enter");
-    await blk0.press("ArrowRight");
-    await blk0.press("ArrowRight");
+    await blk0.click();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
     await expect(page.locator("output[for='s-b-at']")).toHaveText("0.10 s");
 
-    // Resize first block by keyboard via grip
-    const grip = page.locator(".grip").first();
-    await grip.focus();
-    await grip.press("ArrowLeft");
-    const lenAfterResize = await page
-      .locator("output[for='s-b-len']")
-      .textContent();
-    expect(lenAfterResize).toBeTruthy();
+    // Resize first block by real page.keyboard via grip (Tab from block reaches its grip!) and check exact size
+    const lenBeforeResize = Number.parseFloat(
+      (await page.locator("output[for='s-b-len']").textContent()) ?? "0",
+    );
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("ArrowLeft");
+    const lenAfterResize = Number.parseFloat(
+      (await page.locator("output[for='s-b-len']").textContent()) ?? "0",
+    );
+    expect(Math.round((lenBeforeResize - lenAfterResize) * 1000)).toBe(50);
 
     // Add marker, rename it, remove it
-    const addMarkerBtn = page.getByRole("button", { name: "Add", exact: true });
-    await addMarkerBtn.focus();
-    await addMarkerBtn.press("Enter");
+    await page.getByRole("button", { name: "Add", exact: true }).click();
     await expect(page.locator(".overl .mark")).toHaveCount(1);
 
-    const moreMarkerBtn = page.getByRole("button", {
-      name: "More for marker 1",
-    });
-    await moreMarkerBtn.focus();
-    await moreMarkerBtn.press("Enter");
-    await page.getByRole("menuitem", { name: "Rename" }).press("Enter");
+    await page.getByRole("button", { name: "More for marker 1" }).click();
+    await page.getByRole("menuitem", { name: "Rename" }).click();
     const mren = page.locator("#mren");
     await expect(mren).toBeFocused();
-    await mren.fill("impact");
-    await mren.press("Enter");
+    await page.keyboard.press("Control+a");
+    await page.keyboard.type("impact");
+    await page.keyboard.press("Enter");
     await expect(page.locator(".overl .mark button").first()).toHaveText(
       "impact",
     );
@@ -388,9 +380,8 @@ test.describe("Studio Slice 12 full sequence suite", () => {
     // Moving Pip the fox · cheer away from 0.20 s to 1.20 s changes what is seen at fixed time 0.50 s
     const guardianBlk = page.locator(".blk", { hasText: "cheer" }).first();
     await guardianBlk.click();
-    await guardianBlk.focus();
     for (let i = 0; i < 20; i++) {
-      await guardianBlk.press("ArrowRight");
+      await page.keyboard.press("ArrowRight");
     }
     await page.evaluate(() => {
       window.__animatica?.seek(500);
@@ -707,9 +698,12 @@ test.describe("Studio Slice 12 full sequence suite", () => {
       expect(m3?.compact).toBe(true);
       expect(m3?.btnWidth).toBe(8);
 
-      // Focusing m-close-2 reveals its full label above the others
+      // Tabbing from m-close-1 to m-close-2 reveals m-close-2's full label above the others (real keyboard, no script focus)
+      const m1Btn = page.getByRole("button", { name: /Marker m-close-1 at/ });
       const m2Btn = page.getByRole("button", { name: /Marker m-close-2 at/ });
-      await m2Btn.focus();
+      await m1Btn.click();
+      await page.keyboard.press("Tab");
+      await expect(m2Btn).toBeFocused();
       const focusedInfo = await m2Btn.evaluate((btn) => {
         const mark = btn.closest(".mark");
         return {
@@ -721,7 +715,7 @@ test.describe("Studio Slice 12 full sequence suite", () => {
       expect(focusedInfo.active).toBe(true);
       expect(focusedInfo.width).toBeGreaterThan(20);
       expect(focusedInfo.zIndex).toBe("5");
-      await m2Btn.blur();
+      await page.keyboard.press("Shift+Tab");
     }
   });
 });
