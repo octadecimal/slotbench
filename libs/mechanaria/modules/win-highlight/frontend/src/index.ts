@@ -180,18 +180,16 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
 
   // Validate required engine fields at creation time.
   model.read("settled.winMultiple");
+  model.read("settled.celebrates");
+
+  const celebrates = () => model.read("settled.celebrates") === true;
 
   const isZeroMultiple = () => {
     const parsed = parseMultiple(model.read("settled.winMultiple"));
     return parsed !== undefined && parsed.numerator <= 0n;
   };
 
-  const isAtMostBet = () => {
-    const parsed = parseMultiple(model.read("settled.winMultiple"));
-    return parsed !== undefined && parsed.numerator <= parsed.denominator;
-  };
-
-  const effectiveKind = (): BoxKind => (isAtMostBet() ? "plain" : kind);
+  const effectiveKind = (): BoxKind => (celebrates() ? kind : "plain");
 
   model.subscribe(["round.cursor"], () => {
     if (
@@ -210,7 +208,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   });
 
   const targetSheetForRound = () => {
-    if (isAtMostBet()) return 0;
+    if (!celebrates()) return 0;
     const multiple = model.read("settled.winMultiple");
     if (atLeastMultiple(multiple, bigLimit)) return bigSheet;
     if (atLeastMultiple(multiple, mediumLimit)) return mediumSheet;
@@ -616,7 +614,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         else drawNow(at);
       });
       marking = { stop, end };
-      sound?.play();
+      if (celebrates()) sound?.play();
     });
 
   const startLeaving = () => {

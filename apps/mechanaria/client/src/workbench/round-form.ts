@@ -93,6 +93,8 @@ export function createRoundForm(
     if ("settled.win" in graph.model.fields) entries["settled.win"] = "0";
     if ("settled.winMultiple" in graph.model.fields)
       entries["settled.winMultiple"] = { numerator: "0", denominator: "1" };
+    if ("settled.celebrates" in graph.model.fields)
+      entries["settled.celebrates"] = false;
     if (Object.keys(entries).length > 0) {
       graph.model.writeMany(entries);
     }

@@ -161,6 +161,8 @@ function graphControls(
     if ("settled.win" in graph.model.fields) sample["settled.win"] = "500";
     if ("settled.winMultiple" in graph.model.fields)
       sample["settled.winMultiple"] = { numerator: "5", denominator: "1" };
+    if ("settled.celebrates" in graph.model.fields)
+      sample["settled.celebrates"] = true;
     if (Object.keys(sample).length > 0) graph.model.writeMany(sample);
   }
   const say = (what: string) => note(title, what);

@@ -60,10 +60,15 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
   let activeStrength = 0;
   let scaledLayout: (() => void) | undefined;
 
+  model.read("settled.celebrates");
+
+  const celebrates = () => model.read("settled.celebrates") === true;
+
   const strengthForRound = () =>
     stageSystem.reducedMotion ? 0 : configuredStrength;
 
   const sizeForRound = (): "small" | "medium" | "big" => {
+    if (!celebrates()) return "small";
     const multiple = model.read("settled.winMultiple");
     if (atLeastMultiple(multiple, bigLimit)) return "big";
     if (atLeastMultiple(multiple, mediumLimit)) return "medium";
@@ -71,6 +76,7 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
   };
 
   const durationForRound = (): number => {
+    if (!celebrates()) return 0;
     const size = sizeForRound();
     if (size === "big") return bigTime;
     if (size === "medium") return mediumTime;
@@ -78,6 +84,7 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
   };
 
   const targetScaleForRound = (strength: number): number => {
+    if (!celebrates()) return 1;
     const size = sizeForRound();
     const extra = size === "big" ? 0.24 : size === "medium" ? 0.14 : 0;
     return 1 + extra * strength;

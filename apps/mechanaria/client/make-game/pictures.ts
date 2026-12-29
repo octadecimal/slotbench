@@ -150,6 +150,12 @@ function picturesRules(doc: PicturesList): Problem[] {
   if (doc.wins) {
     const medium = doc.wins.mediumLimit ?? winRules.limits.medium;
     const big = doc.wins.bigLimit ?? winRules.limits.big;
+    if (medium <= 1) {
+      fail(
+        "wins/mediumLimit",
+        `mediumLimit (${medium}) must be greater than 1.`,
+      );
+    }
     if (medium >= big) {
       fail(
         "wins/bigLimit",

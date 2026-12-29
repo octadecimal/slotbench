@@ -54,6 +54,11 @@ export const engineFields: Fields = {
       "What the whole round pays divided by its bet, as an exact fraction.",
     start: { numerator: "0", denominator: "1" },
   },
+  "settled.celebrates": {
+    type: "boolean",
+    about: "True only when what the round pays is more than its bet.",
+    start: false,
+  },
   "shown.bet": { type: "money", start: "0" },
   "shown.balance": { type: "money", start: "0" },
   "shown.win": { type: "money", start: "0" },
@@ -99,13 +104,19 @@ export function winMultiple(win: string, bet: string): WinMultiple {
   };
 }
 
+/** True only when what the round pays is strictly more than its bet, compared in whole units. */
+export function celebratesWin(win: string, bet: string): boolean {
+  return BigInt(win) > BigInt(bet);
+}
+
 export type SettledValues = {
   readonly "settled.bet": string;
   readonly "settled.win": string;
   readonly "settled.winMultiple": WinMultiple;
+  readonly "settled.celebrates": boolean;
 };
 
-/** Exact settled bet, win, and winMultiple of a recorded round for `bet`. */
+/** Exact settled bet, win, winMultiple, and celebrates of a recorded round for `bet`. */
 export function settledOfRound(
   round: { readonly total: string; readonly wager: string },
   bet: string,
@@ -118,6 +129,7 @@ export function settledOfRound(
     "settled.bet": bet,
     "settled.win": win,
     "settled.winMultiple": winMultiple(win, bet),
+    "settled.celebrates": celebratesWin(win, bet),
   };
 }
 

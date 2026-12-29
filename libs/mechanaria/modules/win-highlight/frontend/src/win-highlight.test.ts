@@ -74,6 +74,7 @@ function open({
   const model = createModel(withEngineFields ? engineFields : {});
   if (withEngineFields) {
     model.write("settled.winMultiple", { numerator: "2", denominator: "1" });
+    model.write("settled.celebrates", true);
   }
   const running = winHighlight.create({
     settings: { time, maxTime, mediumLimit, bigLimit, strength, kind, color },
@@ -1171,6 +1172,7 @@ describe("gilded and corners boxes", () => {
 
       // Zero pay: never draws box, light, glow, or dark sheet on mark, hold, clear, or replay.
       model.write("settled.winMultiple", { numerator: "0", denominator: "1" });
+      model.write("settled.celebrates", false);
       await mark([0, 0]);
       for (let t = 0; t <= 700; t += 16) {
         expect(shapes()).toEqual([]);
@@ -1195,6 +1197,7 @@ describe("gilded and corners boxes", () => {
         { numerator: "100", denominator: "100" },
       ]) {
         model.write("settled.winMultiple", mult);
+        model.write("settled.celebrates", false);
         const p = mark([0, 0]);
         expect(shapes()).toEqual([]);
         expect(glowShapes()).toEqual([]);
@@ -1249,6 +1252,7 @@ describe("gilded and corners boxes", () => {
         numerator: "101",
         denominator: "100",
       });
+      model.write("settled.celebrates", true);
       const above = mark([0, 0]);
       clock.advance(640);
       await above;
@@ -1410,6 +1414,7 @@ describe("gilded and corners boxes", () => {
     });
     const model = createModel(engineFields);
     model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    model.write("settled.celebrates", true);
     const systems: Record<string, unknown> = {
       clock: clock.system,
       audio: audio.system,
@@ -1554,6 +1559,7 @@ describe("gilded and corners boxes", () => {
     });
     const model = createModel(engineFields);
     model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    model.write("settled.celebrates", true);
     const walkListeners = new Set<() => void>();
     const stageWithWalk = {
       ...stage.system,
