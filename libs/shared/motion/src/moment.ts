@@ -145,14 +145,20 @@ function blend(from: Sample, to: Sample, fraction: number): Sample {
 const restSample: Sample = {
   whole: rest,
   bones: new Map(),
-  pictures: new Map(),
+  pictures: undefined,
 };
 
-type MovementStart = {
+const isRest = (s: Sample) =>
+  !s.pictures?.size &&
+  [s.whole, ...s.bones.values()].every((p) => p.every((v, i) => v === rest[i]));
+
+export type MovementStart = {
   clip: Movement;
   start: number;
   end: number;
-  easeEnd: number;
+  stop?: boolean;
+  rest?: boolean;
+  id?: number;
   position: ReelPosition | undefined;
   blend: number;
   strength: number;
@@ -165,13 +171,13 @@ function movementStart(
   position?: ReelPosition,
   blend = blendMs,
   strength = 1,
-  easeEnd = end,
+  stop = false,
 ): MovementStart {
   return {
     clip,
     start,
     end,
-    easeEnd,
+    stop,
     position: clip.target.kind === "symbol" ? position : undefined,
     blend,
     strength,
@@ -183,61 +189,39 @@ function movementKey({ clip, position }: MovementStart) {
 }
 
 export function rigKey(target: RigTarget, position?: ReelPosition) {
-  return JSON.stringify([
-    target.kind,
-    target.id,
-    target.kind === "symbol" && position
-      ? [position.column, position.row]
-      : null,
-  ]);
+  return `${targetKey(target)}\0${target.kind === "symbol" && position ? `${position.column},${position.row}` : ""}`;
 }
 
-function blendedPose(starts: readonly MovementStart[], time: number) {
-  const ordered = [...starts].sort((a, b) => a.start - b.start);
-  function winner(t: number, before = false, ease = false) {
-    for (let index = ordered.length - 1; index >= 0; index--) {
-      const { start, end, easeEnd } = ordered[index]!;
-      const limit = ease ? easeEnd : end;
-      if (!(before ? start < t && t <= limit : start <= t && t < limit))
-        continue;
+const byStart = (a: MovementStart, b: MovementStart) => a.start - b.start;
+
+export function planSubject(
+  starts: readonly MovementStart[],
+  time: number,
+  kept?: Set<number>,
+) {
+  const ordered = [...starts].sort(byStart);
+  const win = (t: number, before = false) => {
+    for (let i = ordered.length - 1; i >= 0; i--) {
+      const { rest: r, start, end, blend } = ordered[i]!;
       if (
-        ease &&
-        ordered
-          .slice(index + 1)
-          .some(
-            (other) =>
-              (before ? other.start < t : other.start <= t) && other.end > end,
-          )
-      ) {
-        return -1;
-      }
-      return index;
+        before
+          ? start < t && t <= end && (!r || t < start + blend)
+          : start <= t && t < end
+      )
+        return i;
     }
     return -1;
-  }
-  const current = winner(time);
-  const easing = current < 0 ? winner(time, false, true) : -1;
-  const top = current >= 0 ? current : easing;
-  if (top < 0) return;
-  const included = new Set([top]);
-
-  function at(
+  };
+  const at = (
     index: number,
     boundary: number,
-    atTime: number,
-    eased: boolean,
-  ): Sample {
+    atTime = boundary,
+    included = new Set([index]),
+  ): Sample => {
     const entry = ordered[index]!;
-    if (eased && entry.easeEnd > entry.end && atTime >= entry.end) {
-      const fraction = (atTime - entry.end) / blendMs;
-      if (fraction >= 1) return restSample;
-      return blend(
-        at(index, entry.end, entry.end, false),
-        restSample,
-        fraction,
-      );
-    }
-    const to = sampleMovement(entry.clip, atTime - entry.start, entry.strength);
+    const to = entry.rest
+      ? restSample
+      : sampleMovement(entry.clip, atTime - entry.start, entry.strength);
     let change = entry.start;
     let duration = entry.blend;
     for (const other of ordered.slice(index + 1)) {
@@ -246,21 +230,55 @@ function blendedPose(starts: readonly MovementStart[], time: number) {
         duration = blendMs;
       }
     }
-    if (duration <= 0 || atTime - change >= duration) return to;
-    const prevLive = winner(change, true, false);
-    const prevEase = prevLive < 0 ? winner(change, true, true) : -1;
-    const previous = prevLive >= 0 ? prevLive : prevEase;
-    if (previous < 0 || (included.size === 4 && !included.has(previous)))
-      return to;
-    included.add(previous);
+    if (atTime - change >= duration) return to;
+    const prev = win(change, true);
+    if (prev < 0 || (included.size === 4 && !included.has(prev))) return to;
+    included.add(prev);
     return blend(
-      at(previous, change, atTime, prevLive < 0),
+      at(prev, change, entry.rest ? change : atTime, included),
       to,
       (atTime - change) / duration,
     );
+  };
+  for (const { stop, end: atStop } of [...ordered].sort(
+    (a, b) => a.end - b.end,
+  )) {
+    if (!stop || win(atStop) >= 0) continue;
+    const prev = win(atStop, true);
+    if (prev < 0 || isRest(at(prev, atStop))) continue;
+    const next = ordered.find((s) => s.start > atStop);
+    ordered.push({
+      ...ordered[prev]!,
+      rest: true,
+      start: atStop,
+      end: Math.min(atStop + blendMs, next?.start ?? Infinity),
+      blend: blendMs,
+    });
+    ordered.sort(byStart);
   }
-
-  return at(top, time, time, current < 0);
+  if (kept) {
+    const visit = (i: number, t: number, d: number) => {
+      if (i < 0 || d > 4) return;
+      const e = ordered[i]!;
+      if (e.id !== undefined) kept.add(e.id);
+      if (e.rest) return visit(win(e.start, true), e.start, d + 1);
+      if (e.start + e.blend > t) visit(win(e.start, true), t, d + 1);
+      for (const o of ordered.slice(i + 1)) {
+        if (o.end <= e.end && (o.end + blendMs > t || e.start + e.blend > t))
+          visit(win(o.end, true), t, d + 1);
+      }
+    };
+    ordered.forEach(
+      (m, i) => m.end > time && visit(i, Math.max(time, m.start), 1),
+    );
+    return [ordered, undefined] as const;
+  }
+  const current = win(time);
+  const raw = current < 0 ? undefined : at(current, time);
+  return [
+    ordered,
+    raw && !(ordered[current]!.strength === 0 && isRest(raw)) ? raw : undefined,
+  ] as const;
 }
 
 export function clipIndex(motion: MotionDocument) {
@@ -275,18 +293,19 @@ function blockMovement(
   position?: ReelPosition,
   blend = blendMs,
   strength = 1,
-  easeEnd = entry.end,
+  end = entry.end,
+  stopped = false,
 ) {
   const place = placedAt(entry.place, position);
   return entry.clip.kind === "movement"
     ? movementStart(
         entry.clip,
         entry.start,
-        entry.end,
+        end,
         place?.kind === "reel" ? place : undefined,
         blend,
         strength,
-        easeEnd,
+        stopped,
       )
     : undefined;
 }
@@ -310,8 +329,7 @@ export function movementStarts(
     if (end <= start) continue;
     const blend = checkBlend(playBlend);
     const strength = checkStrength(playStrength);
-    const stoppedEarly =
-      stop !== undefined && stop < naturalEnd && stop > start;
+    const stoppedEarly = stop !== undefined && stop < naturalEnd;
     if (clip.kind === "movement") {
       starts.push(
         movementStart(
@@ -321,26 +339,27 @@ export function movementStarts(
           position,
           blend,
           strength,
-          stoppedEarly ? end + blendMs : end,
+          stoppedEarly,
         ),
       );
     }
     if (clip.kind === "sequence") {
-      const full = sequenceEntries(clips, clip, start, position, naturalEnd);
-      const naturalById = new Map(full?.map((e) => [e.id, e.end]));
-      for (const block of sequenceEntries(clips, clip, start, position, end) ??
-        []) {
-        const blockNatural = naturalById.get(block.id) ?? block.end;
-        const easeEnd =
-          stoppedEarly && block.start < end && end < blockNatural
-            ? end + blendMs
-            : block.end;
+      for (const block of sequenceEntries(
+        clips,
+        clip,
+        start,
+        position,
+        naturalEnd,
+      ) ?? []) {
+        if (block.start >= end) continue;
+        const blockEnd = Math.min(block.end, end);
         const movement = blockMovement(
           block,
           position,
           blend,
           strength,
-          easeEnd,
+          blockEnd,
+          stoppedEarly && blockEnd < block.end,
         );
         if (movement) starts.push(movement);
       }
@@ -586,7 +605,7 @@ export function drawMovement(
     (entry) =>
       movementKey(entry) === key && validTracks(entry.clip, allowedBones),
   );
-  const pose = blendedPose(candidates, time);
+  const [, pose] = planSubject(candidates, time);
   if (!pose && !includeInactiveSymbol && rig.target.kind === "symbol") return;
   const whole = transform(pose?.whole ?? rest, rig.variant.pivot);
   const root = rig.stance

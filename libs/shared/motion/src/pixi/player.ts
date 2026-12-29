@@ -5,7 +5,6 @@ import type { Clip } from "../clip.js";
 import { clipSubject } from "../clip-subject.js";
 import type { MotionDocument } from "../document.js";
 import {
-  blendMs,
   checkBlend,
   checkStrength,
   chooseRig,
@@ -13,9 +12,11 @@ import {
   drawMovement,
   leafAt,
   movementStarts,
+  planSubject,
   rigKey,
   subjectBoneIds,
   type MovementMoment,
+  type MovementStart,
   type MomentOptions,
 } from "../moment.js";
 import { sequenceEntries } from "../sequence-sample.js";
@@ -73,6 +74,13 @@ export type MotionPlayer = {
   play(name: string, start: number, options?: PlayOptions): number | undefined;
   draw(time: number): void;
   stop(id: number, time?: number): number | undefined;
+  /** Drop ended movements and easing for one subject up to `time`, leaving active plays untouched.
+   * Returns the latest remaining ease-out time in the player after `time`, or undefined. */
+  cut(
+    target: RigTarget,
+    time: number,
+    position?: ReelPosition,
+  ): number | undefined;
   /** Release every playing and retained history. */
   clear(): void;
   /** Release expired playings. Earlier times can no longer be sought. */
@@ -163,12 +171,14 @@ export function playMotion(
   motion: MotionDocument,
 ): MotionPlayer {
   const plays = new Map<number, Started>();
+  const cuts = new Map<string, number>();
   const rigs = new Map<string, RigView>();
   const boxes = new Map<string, ReturnType<typeof resolvePlace>>();
   const order = new WeakMap<Container, [number, number]>();
   const shown = new Set<Visual>();
   let nextId = 0;
   let lastTime: number | undefined;
+  let recheck = false;
   let destroyed = false;
   let clips = clipIndex(motion);
 
@@ -224,27 +234,25 @@ export function playMotion(
     return result;
   }
 
-  function bind(rig: Rig, position?: ReelPosition, recheck = false) {
-    const target = targetKey(rig.target);
+  function bind(rig: Rig, position?: ReelPosition) {
     const key = rigKey(rig.target, position);
     const cached = rigs.get(key);
-    if (cached && !cached.parent.destroyed && !recheck) return cached;
+    const alive = cached && !cached.parent.destroyed && !cached.rest.destroyed;
+    if (alive && !recheck) return cached;
     const binding = scene.rig(rig, position);
     if (cached) {
       if (
-        binding &&
-        binding.parent === cached.parent &&
-        !cached.parent.destroyed &&
+        alive &&
+        binding?.parent === cached.parent &&
         binding.rest === cached.rest
-      ) {
+      )
         return cached;
-      }
       unbind(key, cached);
     }
     if (!binding?.layers.length) return;
     const place =
       rig.target.kind === "element"
-        ? target
+        ? targetKey(rig.target)
         : position && placeKey({ kind: "reel", ...position });
     const view: RigView = {
       rig,
@@ -380,49 +388,32 @@ export function playMotion(
     boxes.clear();
   }
 
-  function keepPlays(time: number): Set<number> {
-    const kept = new Set<number>();
-    const bySubject = new Map<string, [number, Started, number][]>();
+  function subjectMovements(maxStart = Infinity) {
+    const bySubject = new Map<string, MovementStart[]>();
     for (const [id, play] of plays) {
-      const starts = movementStarts(clips, [play]);
-      const end = Math.max(play.end, ...starts.map((s) => s.easeEnd));
-      if (end > time) kept.add(id);
-      const subjects = new Set(
-        starts.map(({ clip, position }) => rigKey(clip.target, position)),
-      );
-      for (const key of subjects) {
-        let list = bySubject.get(key);
-        if (!list) bySubject.set(key, (list = []));
-        list.push([id, play, end]);
+      if (play.start > maxStart) continue;
+      for (const m of movementStarts(clips, [play])) {
+        const key = rigKey(m.clip.target, m.position);
+        const cutAt = cuts.get(key);
+        if (cutAt !== undefined && m.end <= cutAt) continue;
+        m.id = id;
+        const list = bySubject.get(key);
+        if (list) list.push(m);
+        else bySubject.set(key, [m]);
       }
     }
-    for (const list of bySubject.values()) {
-      list.sort(
-        (a, b) => b[2] - a[2] || b[1].start - a[1].start || b[0] - a[0],
-      );
-      const alive: [Started, number][] = [];
-      let ended = 0;
-      for (const [id, play, end] of list) {
-        if (end > time) {
-          alive.push([play, end]);
-        } else if (
-          ended < 3 &&
-          alive.length &&
-          (end + blendMs > time ||
-            alive.some(
-              ([other]) =>
-                other.start <= end &&
-                other.start + (other.blend ?? blendMs) >
-                  Math.min(time, other.end),
-            ))
-        ) {
-          ended += 1;
-          kept.add(id);
-          alive.push([play, end]);
-        }
+    return bySubject;
+  }
+
+  function easeAfter(time: number, playId?: number) {
+    let until = -Infinity;
+    for (const list of subjectMovements().values()) {
+      if (playId !== undefined && !list.some((m) => m.id === playId)) continue;
+      for (const m of planSubject(list, time)[0]) {
+        if (m.rest && m.end > Math.max(time, until)) until = m.end;
       }
     }
-    return kept;
+    return until > -Infinity ? until : undefined;
   }
 
   function draw(time: number) {
@@ -430,23 +421,25 @@ export function playMotion(
     checkTime(time);
     lastTime = time;
 
-    const kept = keepPlays(time);
-    const starts = movementStarts(
-      clips,
-      [...plays].flatMap(([id, play]) =>
-        play.start <= time && kept.has(id) ? [play] : [],
-      ),
-    );
-    for (const { clip, start, easeEnd, position } of starts) {
-      if (clip.target.kind === "symbol" && start <= time && time < easeEnd) {
+    const bySubject = subjectMovements(time);
+    for (const list of bySubject.values()) {
+      const { clip, position } = list[0]!;
+      if (clip.target.kind === "symbol" && planSubject(list, time)[1]) {
         const rig = rigForTarget(clip.target);
         if (rig) bind(rig, position);
       }
     }
+    recheck = false;
     const animated = new Map<string, Container>();
-    for (const view of rigs.values()) {
+    for (const [key, view] of rigs) {
       const { rig, position, place, drawing, subjectBones } = view;
-      const moment = drawMovement(rig, starts, time, position, subjectBones);
+      const moment = drawMovement(
+        rig,
+        bySubject.get(key) ?? [],
+        time,
+        position,
+        subjectBones,
+      );
       showRig(view, moment);
       if (moment && place && drawing.artwork)
         animated.set(place, drawing.artwork);
@@ -574,9 +567,7 @@ export function playMotion(
         const subject = clipSubject(clip);
         return (
           clip.name === name &&
-          (subject.kind === "scene"
-            ? target === undefined
-            : targetKey(subject) === target)
+          (subject.kind === "scene" ? !target : targetKey(subject) === target)
         );
       });
       if (!clip || duplicate) return;
@@ -591,14 +582,7 @@ export function playMotion(
       if (options.blend !== undefined) play.blend = blend;
       if (options.strength !== undefined) play.strength = strength;
       if (options.position) play.position = { ...options.position };
-      for (const { clip: move, position: pos } of movementStarts(clips, [
-        play,
-      ])) {
-        if (move.target.kind === "symbol") {
-          const rig = rigForTarget(move.target);
-          if (rig && rigs.has(rigKey(rig.target, pos))) bind(rig, pos, true);
-        }
-      }
+      recheck = true;
       plays.set(id, play);
       return id;
     },
@@ -614,28 +598,37 @@ export function playMotion(
         checkTime(time);
         play.stop = Math.min(play.stop ?? Infinity, time);
         play.end = Math.min(play.end, time);
-        for (const s of movementStarts(clips, [play])) {
-          if (s.strength > 0 && s.easeEnd > s.end) {
-            easeUntil = Math.max(easeUntil ?? 0, s.easeEnd);
-          }
-        }
+        easeUntil = easeAfter(play.stop, id);
       }
       if (lastTime !== undefined) draw(lastTime);
       return easeUntil;
     },
+    cut(target, time, position) {
+      if (destroyed) return;
+      checkTime(time);
+      const key = rigKey(target, position);
+      cuts.set(key, Math.max(cuts.get(key) ?? -Infinity, time));
+      if (lastTime !== undefined) draw(lastTime);
+      return easeAfter(time);
+    },
     clear() {
       releasePlays();
       plays.clear();
+      cuts.clear();
       if (lastTime !== undefined) draw(lastTime);
     },
     forget(time) {
       checkTime(time);
-      const kept = keepPlays(time);
+      const kept = new Set<number>();
+      for (const [id, play] of plays) if (play.end > time) kept.add(id);
+      for (const list of subjectMovements().values())
+        planSubject(list, time, kept);
       for (const [id, play] of plays) {
         if (kept.has(id)) continue;
         release(play);
         plays.delete(id);
       }
+      if (!plays.size) cuts.clear();
     },
     update(next) {
       if (destroyed) return;
