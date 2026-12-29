@@ -45,10 +45,11 @@ function sample(frames: NonNullable<Movement["whole"]>, time: number): Pose {
   return mixPose(previous.pose, next.pose, soft(t));
 }
 
-export function sampleMovement(movement: Movement, time: number) {
+export function sampleMovement(movement: Movement, time: number, scale = 1) {
   const at = easing[movement.easing](keyTime(movement, time));
+  const strength = movement.strength * scale;
   const sampled = (frames: NonNullable<Movement["whole"]>) =>
-    mixPose(rest, sample(frames, at), movement.strength);
+    mixPose(rest, sample(frames, at), strength);
   return {
     whole: movement.whole ? sampled(movement.whole) : rest,
     bones: new Map(

@@ -20,7 +20,15 @@ import { DrawnElement, DrawnReel, type SymbolLook } from "./drawn-part.ts";
 const pixiMatrix = ({ a, b, c, d, tx, ty }: Matrix) =>
   new PixiMatrix(a, b, c, d, tx, ty);
 
+function invertible(m: Matrix) {
+  const det = m.a * m.d - m.b * m.c;
+  const norm = m.a * m.a + m.b * m.b + m.c * m.c + m.d * m.d;
+  return Number.isFinite(det) && Math.abs(det) > 1e-12 * norm;
+}
+
 type LayoutName = "landscape" | "portrait";
+
+export type BuiltStageScene = ReturnType<typeof buildScene>;
 
 /** Measures both layouts before making the parts that they share. */
 export function buildScene(
@@ -273,6 +281,20 @@ export function buildScene(
       )
       .toReversed(),
   );
+  const fronts = new Map<string, Container>();
+  let screenFront: Container | undefined;
+  const rigParents = new Map<string, Container>();
+  const currentSceneLayout = () =>
+    current === "portrait" && portrait ? portrait.layout : scene;
+  const syncFront = (id: string, front: Container) => {
+    const node = currentSceneLayout().nodes.get(id);
+    if (!node || !invertible(node.world)) {
+      front.visible = false;
+      return;
+    }
+    front.visible = true;
+    front.setFromMatrix(pixiMatrix(node.world).invert());
+  };
   const applyLook = (layout: LayoutName) => {
     for (const [id, sprite] of art) {
       const picture = look[layout].get(id);
@@ -284,6 +306,7 @@ export function buildScene(
     }
   };
   let current: LayoutName | undefined;
+  let lookId: string | undefined;
   /** Gives every part its new rest, and returns whether anything changed. */
   const turn = (tall: boolean) => {
     const next = tall && portrait ? "portrait" : "landscape";
@@ -291,27 +314,85 @@ export function buildScene(
     current = next;
     for (const apply of updates[next]) apply();
     applyLook(next);
+    for (const [id, front] of fronts) syncFront(id, front);
     return true;
   };
   turn(isPortrait);
   return {
     container,
     elements,
+    art,
     turn,
     setLook(id: string | undefined) {
       const next = id === undefined ? normal : looks.get(id);
       if (!next || next === look) return;
       look = next;
+      lookId = id;
       applyLook(current!);
       for (const part of elements.values()) part.lookChanged();
       changed();
+    },
+    /** Restores an artwork sprite's local transform to its current look/layout rest matrix. */
+    resetArtTransform(id: string) {
+      const sprite = art.get(id);
+      const picture = look[current!].get(id);
+      if (sprite && picture) sprite.setFromMatrix(picture.matrix);
     },
     /** Tells who listens. Call it after a turn, once the scene also has its new size. */
     layoutChanged() {
       for (const part of elements.values()) part.layoutChanged();
     },
     get layout() {
-      return current === "portrait" && portrait ? portrait.layout : scene;
+      return currentSceneLayout();
+    },
+    get layoutName(): LayoutName {
+      return current!;
+    },
+    get lookId(): string | undefined {
+      return lookId;
+    },
+    /** Lazily creates the effect slot directly in front of an element, or the screen. */
+    frontContainer(elementId?: string): Container | undefined {
+      if (elementId === undefined) {
+        if (!screenFront) {
+          screenFront = new Container();
+          container.addChild(screenFront);
+        }
+        return screenFront;
+      }
+      const part = elements.get(elementId);
+      if (!part) return undefined;
+      let front = fronts.get(elementId);
+      if (!front) {
+        const node = currentSceneLayout().nodes.get(elementId);
+        if (!node || !invertible(node.world)) return undefined;
+        front = new Container();
+        part.container.addChild(front);
+        fronts.set(elementId, front);
+        syncFront(elementId, front);
+      }
+      return front.visible ? front : undefined;
+    },
+    /** Lazily creates the rig parent directly behind attached nodes for an element. */
+    rigParent(
+      elementId: string,
+      afterChild?: Container,
+    ): Container | undefined {
+      const part = elements.get(elementId);
+      if (!part) return undefined;
+      let parent = rigParents.get(elementId);
+      if (!parent) {
+        parent = new Container();
+        const at = afterChild
+          ? part.container.children.indexOf(afterChild)
+          : -1;
+        // Insert right after the element's own art / replaced children, behind `#attached`.
+        const index =
+          at >= 0 ? at + 1 : Math.max(0, part.container.children.length - 1);
+        part.container.addChildAt(parent, index);
+        rigParents.set(elementId, parent);
+      }
+      return parent;
     },
   };
 }

@@ -1,3 +1,10 @@
+export type {
+  StageClipConfig,
+  StageClipDeps,
+  StageClipRunner,
+  StageMotionHooks,
+  StageMotionPlay,
+} from "./clips/index.ts";
 export * from "./contract.ts";
 export * from "./find.ts";
 export * from "./grid.ts";

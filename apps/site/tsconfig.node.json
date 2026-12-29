@@ -6,6 +6,6 @@
     "allowJs": true,
     "checkJs": true
   },
-  "include": ["*.config.ts", "eslint.config.js", "database.ts", "browser", "scripts", "site/main.js", "site/blog.js", "site/breed.js", "site/breed-games.js"],
+  "include": ["*.config.ts", "eslint.config.js", "database.ts", "browser", "scripts", "site/main.js", "site/blog.js", "site/figure.js", "site/breed.js", "site/breed-games.js", "site/belong.js"],
   "exclude": ["cloudflare.config.ts"]
 }

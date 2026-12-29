@@ -53,6 +53,9 @@ test("every trigger of every system has a button, and a mistake is logged", asyn
     "fade",
     "show",
     "hide",
+    "playClip",
+    "playSceneClip",
+    "stopClip",
     "Snap",
   ]);
   await expect(page.getByRole("article")).toHaveCount(6);

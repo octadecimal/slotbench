@@ -136,15 +136,99 @@ async function builtFiles(out) {
     check(assetManifestSchema, JSON.parse(await read("assets/manifest.json"))),
   );
   const paths = new Set(publicDocs);
-  for (const { levels } of [
-    ...Object.values(manifest.images),
-    ...Object.values(manifest.sounds),
-  ]) {
-    for (const { file } of levels) paths.add(`assets/${file}`);
+  const sceneJson = JSON.parse(await read("scene/scene.json"));
+  const requiredImageIds = new Set();
+  for (const variant of sceneJson?.variants ?? []) {
+    if (typeof variant?.id === "string") requiredImageIds.add(variant.id);
+    if (typeof variant?.maskId === "string")
+      requiredImageIds.add(variant.maskId);
+    if (typeof variant?.effects?.shadow === "string")
+      requiredImageIds.add(variant.effects.shadow);
+    if (typeof variant?.effects?.glow === "string")
+      requiredImageIds.add(variant.effects.glow);
   }
-  return new Map(
-    await Promise.all([...paths].map(async (name) => [name, await read(name)])),
+  if (typeof sceneJson?.grid?.maskId === "string") {
+    requiredImageIds.add(sceneJson.grid.maskId);
+  }
+  const animationOnlyIds = new Set(
+    (Array.isArray(sceneJson?.animation?.pictures)
+      ? sceneJson.animation.pictures
+      : []
+    ).filter((id) => typeof id === "string" && !requiredImageIds.has(id)),
   );
+  const motionHash = sceneJson?.animation?.motion;
+  if (typeof motionHash === "string" && /^[0-9a-f]{64}$/.test(motionHash)) {
+    const motionFile = `scene/motion-${motionHash.slice(0, 8)}.json`;
+    try {
+      const motionBytes = await read(motionFile);
+      paths.add(motionFile);
+      try {
+        const motionJson = JSON.parse(motionBytes.toString("utf8"));
+        for (const rig of motionJson?.rigs ?? []) {
+          for (const id of [
+            rig?.variant?.id,
+            rig?.variant?.effects?.shadow,
+            rig?.variant?.effects?.glow,
+            ...(rig?.parts ?? []).flatMap((part) => [
+              part?.pictureId,
+              part?.effects?.shadow,
+              part?.effects?.glow,
+            ]),
+          ]) {
+            if (typeof id === "string" && !requiredImageIds.has(id)) {
+              animationOnlyIds.add(id);
+            }
+          }
+        }
+        for (const clip of motionJson?.clips ?? []) {
+          const id =
+            clip?.kind === "frames"
+              ? clip.sheet
+              : clip?.kind === "effect" && clip?.recipe?.kind === "particles"
+                ? (clip.recipe.sprite?.pictureId ?? clip.recipe.sprite?.sheet)
+                : undefined;
+          if (typeof id === "string" && !requiredImageIds.has(id)) {
+            animationOnlyIds.add(id);
+          }
+        }
+      } catch {
+        // Invalid motion JSON is handled cleanly by the browser.
+      }
+    } catch (error) {
+      if (!(error instanceof Error && error.code === "ENOENT")) throw error;
+    }
+  }
+  const requiredPaths = new Set(paths);
+  for (const [id, { levels }] of Object.entries(manifest.images)) {
+    for (const { file } of levels) {
+      const name = `assets/${file}`;
+      paths.add(name);
+      if (!animationOnlyIds.has(id)) requiredPaths.add(name);
+    }
+  }
+  for (const { levels } of Object.values(manifest.sounds)) {
+    for (const { file } of levels) {
+      const name = `assets/${file}`;
+      paths.add(name);
+      requiredPaths.add(name);
+    }
+  }
+  const entries = [];
+  for (const name of paths) {
+    try {
+      entries.push([name, await read(name)]);
+    } catch (error) {
+      if (
+        !requiredPaths.has(name) &&
+        error instanceof Error &&
+        error.code === "ENOENT"
+      ) {
+        continue;
+      }
+      throw error;
+    }
+  }
+  return new Map(entries);
 }
 
 export async function gameFiles({ folder, preview }) {
@@ -172,7 +256,13 @@ export async function gameFiles({ folder, preview }) {
     },
     transformIndexHtml(_html, { path }) {
       if (!opened || path.startsWith("/e2e/")) return;
-      const preload = publicDocs.map((file) => ({
+      const preloaded = [
+        ...publicDocs,
+        ...[...opened.files.keys()].filter((file) =>
+          /^scene\/motion-[0-9a-f]{8}\.json$/.test(file),
+        ),
+      ];
+      const preload = preloaded.map((file) => ({
         tag: "link",
         attrs: {
           rel: "preload",

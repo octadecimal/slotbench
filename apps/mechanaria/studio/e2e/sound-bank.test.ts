@@ -151,7 +151,7 @@ for (const [width, chips] of [
         hasText: "bet",
       }),
     ).toHaveCount(chips - 1);
-    await expect(row.getByText("+2", { exact: true })).toBeVisible({
+    await expect(row.getByText("+3", { exact: true })).toBeVisible({
       visible: chips === 1,
     });
     expect(
@@ -194,7 +194,7 @@ test("a sound without a file says so, and has no play button", async ({
   ).toHaveCount(0);
 });
 
-/** Gives Button click a long title and twelve more users, fifteen in all. */
+/** Gives Button click a long title and eleven more users, fifteen in all. */
 async function crowd(page: Page, title: string) {
   await page.route("**/game-file", async (route) => {
     const response = await route.fetch();
@@ -215,7 +215,7 @@ async function crowd(page: Page, title: string) {
       kind: "ambience",
       loops: true,
     };
-    for (let index = 0; index < 12; index += 1) {
+    for (let index = 0; index < 11; index += 1) {
       frontend.orchestrations[`extra${index}`] = {
         title: `Extra ${index}`,
         on: { round: "round-started" },

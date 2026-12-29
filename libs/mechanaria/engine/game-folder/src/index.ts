@@ -11,6 +11,12 @@ import {
   checkRecordedRound,
   type RecordedRound,
 } from "mechanaria-engine-core/wire";
+import {
+  loadSceneMotion,
+  motionFileName,
+  readMotionPictures,
+} from "mechanaria-engine-frontend/motion";
+import type { SceneWarning } from "mechanaria-engine-frontend/scene";
 import { readScene } from "mechanaria-engine-frontend/scene";
 import { readMathPackage } from "mechanaria-round-picker-backend";
 import sharp from "sharp";
@@ -29,6 +35,9 @@ const manifestFile = "assets/manifest.json";
 const identityFile = "math/identity.json";
 const factsFile = "math/facts.json";
 const roundsFolder = "math/rounds";
+
+/** Maximum size of a scene motion JSON file read by `readGameFolder` (2 MiB). */
+export const MAX_MOTION_BYTES = 2 * 1024 * 1024;
 
 const parse = (bytes: Buffer): unknown => JSON.parse(bytes.toString("utf8"));
 const reason = (error: unknown) =>
@@ -99,7 +108,62 @@ export async function readGameFolder(folder: string) {
     checked(sceneFile, () =>
       mustPass("The scene", check(BuiltScene, parse(sceneBytes))),
     );
-  const scene = built && checked(sceneFile, () => readScene(built));
+  const baseScene = built && checked(sceneFile, () => readScene(built));
+  let scene = baseScene;
+  let motionFile: string | undefined;
+  let motionPictures: readonly string[] = [];
+  if (built?.animation && scene) {
+    motionFile = motionFileName(built.animation.motion);
+    let motionBytes: Buffer | undefined;
+    let motionReadProblem: string | undefined;
+    try {
+      const path = await inside(root, motionFile);
+      const info = await stat(path);
+      if (!info.isFile()) {
+        motionReadProblem = "This must be a file.";
+      } else if (info.size > MAX_MOTION_BYTES) {
+        motionReadProblem = `The scene's animation file is ${info.size} bytes, over the ${MAX_MOTION_BYTES}-byte limit.`;
+      } else {
+        motionBytes = await readFile(path);
+      }
+    } catch (error) {
+      if (!(
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "ENOENT"
+      )) {
+        motionReadProblem = reason(error);
+      }
+    }
+    if (motionBytes) {
+      let parsedMotion: unknown;
+      try {
+        parsedMotion = parse(motionBytes);
+      } catch (error) {
+        motionReadProblem = reason(error);
+      }
+      if (motionReadProblem === undefined) {
+        motionPictures = readMotionPictures(built, parsedMotion);
+      }
+      scene =
+        motionReadProblem !== undefined
+          ? await loadSceneMotion(
+              scene,
+              undefined,
+              motionFile,
+              motionReadProblem,
+            )
+          : await loadSceneMotion(scene, parsedMotion, motionFile);
+      if (scene.motion) files.set(motionFile, motionBytes);
+    } else {
+      scene = await loadSceneMotion(
+        scene,
+        undefined,
+        motionFile,
+        motionReadProblem,
+      );
+    }
+  }
   if (game && scene) {
     const sceneNames = Object.keys(game.scenes);
     const declared = sceneNames.includes(scene.id)
@@ -119,7 +183,7 @@ export async function readGameFolder(folder: string) {
   }
 
   const manifestBytes = await read(manifestFile, true);
-  const manifest =
+  let manifest =
     manifestBytes &&
     checked(manifestFile, () =>
       mustPass(
@@ -133,13 +197,6 @@ export async function readGameFolder(folder: string) {
         problem(manifestFile, `No file for sound "${id}" from ${gameFile}.`);
       }
     }
-    const names = new Set(
-      [
-        ...Object.values(manifest.images),
-        ...Object.values(manifest.sounds),
-      ].flatMap(({ levels }) => levels.map(({ file }) => `assets/${file}`)),
-    );
-    for (const name of names) await read(name, true);
     const dimensions = new Map<
       string,
       { width: number; height: number } | undefined
@@ -150,23 +207,37 @@ export async function readGameFolder(folder: string) {
         if (maskId && !dimensions.has(maskId))
           dimensions.set(maskId, crop.output);
         if (effects) {
-          for (const id of [effects.shadow, effects.glow]) {
-            if (!dimensions.has(id)) dimensions.set(id, undefined);
+          for (const effectId of [effects.shadow, effects.glow]) {
+            if (!dimensions.has(effectId)) dimensions.set(effectId, undefined);
           }
         }
-      }
-      for (const id of built.animation?.pictures ?? []) {
-        if (!dimensions.has(id)) dimensions.set(id, undefined);
       }
       if (built.grid.maskId && !dimensions.has(built.grid.maskId)) {
         dimensions.set(built.grid.maskId, built.layouts.landscape.size);
       }
     }
+    const animationOnlyIds = new Set<string>(
+      [
+        ...(built?.animation?.pictures ?? []),
+        ...motionPictures,
+        ...(scene?.motion?.pictures ?? []),
+      ].filter((id) => !dimensions.has(id)),
+    );
+    const requiredNames = new Set(
+      [
+        ...Object.entries(manifest.images)
+          .filter(([id]) => !animationOnlyIds.has(id))
+          .map(([, entry]) => entry),
+        ...Object.values(manifest.sounds),
+      ].flatMap(({ levels }) => levels.map(({ file }) => `assets/${file}`)),
+    );
+    for (const name of requiredNames) await read(name, true);
     for (const [id] of dimensions) {
       if (!Object.hasOwn(manifest.images, id))
         problem(manifestFile, `No file for picture "${id}" from ${sceneFile}.`);
     }
     for (const [id, { levels }] of Object.entries(manifest.images)) {
+      if (animationOnlyIds.has(id)) continue;
       for (const { file } of levels) {
         const name = `assets/${file}`;
         const bytes = files.get(name);
@@ -183,6 +254,63 @@ export async function readGameFolder(folder: string) {
         } catch (error) {
           problem(name, reason(error));
         }
+      }
+    }
+    if (animationOnlyIds.size > 0 && scene) {
+      if (scene.motion) {
+        const animWarnings: SceneWarning[] = [];
+        const animFiles = new Map<string, Buffer>();
+        for (const id of animationOnlyIds) {
+          const entry = Object.hasOwn(manifest.images, id)
+            ? manifest.images[id]
+            : undefined;
+          if (!entry) {
+            animWarnings.push({
+              kind: "animation",
+              file: manifestFile,
+              message: `${manifestFile}: No file for animation picture "${id}".`,
+            });
+            continue;
+          }
+          for (const { file } of entry.levels) {
+            const name = `assets/${file}`;
+            if (requiredNames.has(name) || animFiles.has(name)) continue;
+            try {
+              const path = await inside(root, name);
+              if (!(await stat(path)).isFile()) {
+                throw new Error("This must be a file.");
+              }
+              const bytes = await readFile(path);
+              await sharp(bytes).raw().toBuffer();
+              animFiles.set(name, bytes);
+            } catch (error) {
+              animWarnings.push({
+                kind: "animation",
+                file: name,
+                message: `${name}: ${reason(error)}`,
+              });
+            }
+          }
+        }
+        if (animWarnings.length > 0 && baseScene) {
+          // Omit all animations for this scene when any animation-only picture is unusable.
+          if (motionFile) files.delete(motionFile);
+          scene = {
+            ...baseScene,
+            warnings: [...(scene.warnings ?? []), ...animWarnings],
+          };
+        } else if (animWarnings.length === 0) {
+          for (const [name, bytes] of animFiles) files.set(name, bytes);
+        }
+      }
+      if (!scene.motion) {
+        const trimmedImages = Object.fromEntries(
+          Object.entries(manifest.images).filter(
+            ([id]) => !animationOnlyIds.has(id),
+          ),
+        );
+        manifest = { ...manifest, images: trimmedImages };
+        files.set(manifestFile, Buffer.from(JSON.stringify(manifest)));
       }
     }
   }
@@ -258,6 +386,7 @@ export async function readGameFolder(folder: string) {
     faults.length ||
     !game ||
     !scene ||
+    !sceneBytes ||
     !manifest ||
     !math ||
     !facts ||
@@ -275,6 +404,7 @@ export async function readGameFolder(folder: string) {
     facts,
     rounds,
     files,
+    warnings: scene.warnings ?? [],
     fingerprint: fingerprint([gameBytes, sceneBytes, identityBytes]),
   };
 }

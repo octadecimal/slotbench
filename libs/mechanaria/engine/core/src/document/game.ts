@@ -29,6 +29,15 @@ export const gameSchema = z
             .array(soundIdSchema)
             .default([])
             .describe("The sounds that play while the scene is on stage."),
+          idle: z
+            .record(
+              z.string().regex(/^(?!__proto__$).+/),
+              z.union([z.string().min(1), z.null()]),
+            )
+            .optional()
+            .describe(
+              "The idle clip name for each element while nothing else plays on it. Null disables idle; omitted defaults to `idle`.",
+            ),
         }),
       )
       .describe("Each scene of the game, pinned to one revision."),

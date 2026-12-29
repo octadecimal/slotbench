@@ -1,0 +1,887 @@
+import { BuiltScene } from "@slotbench/scene";
+import { Container, Mesh, MeshGeometry, Sprite, Texture } from "pixi.js";
+import { describe, expect, it } from "vitest";
+import { clipEnd } from "./clip-end.js";
+import type { Clip } from "./clip.js";
+import type { MotionDocument } from "./document.js";
+import { markersBetween } from "./index.js";
+import { momentAt } from "./moment.js";
+import { playMotion } from "./pixi/player.js";
+
+const variant = {
+  id: "hero-1",
+  assetId: "hero",
+  sourceId: "hero-src",
+  crop: {
+    source: { width: 100, height: 100 },
+    region: { x: 0, y: 0, width: 100, height: 100 },
+    output: { width: 100, height: 100 },
+  },
+  pivot: { x: 50, y: 50 },
+};
+
+const scene = BuiltScene.parse({
+  projectId: "test",
+  sceneId: "demo",
+  state: "built",
+  schemaVersion: 1,
+  revisionId: "1",
+  hierarchy: {
+    roots: ["hero", "reels", "bg"],
+    elements: [
+      {
+        id: "hero",
+        name: "hero",
+        kind: "prop",
+        assetId: "hero",
+        variantId: "hero-1",
+        children: ["hero-art"],
+      },
+      { id: "hero-art", name: "artwork", kind: "artwork" },
+      { id: "reels", name: "cells", kind: "reels" },
+      {
+        id: "bg",
+        name: "bg",
+        kind: "background",
+        assetId: "hero",
+        variantId: "hero-1",
+      },
+    ],
+  },
+  layouts: {
+    landscape: {
+      size: { width: 400, height: 300 },
+      safeArea: { x: 0, y: 0, width: 400, height: 300 },
+      placements: {
+        hero: {
+          position: { x: 200, y: 150 },
+          scaleX: 1,
+          scaleY: 1,
+          rotation: 0,
+          visible: true,
+          opacity: 1,
+        },
+        "hero-art": {
+          position: { x: 0, y: 0 },
+          scaleX: 1,
+          scaleY: 1,
+          rotation: 0,
+          visible: true,
+          opacity: 1,
+        },
+        reels: {
+          position: { x: 0, y: 0 },
+          scaleX: 1,
+          scaleY: 1,
+          rotation: 0,
+          visible: true,
+          opacity: 1,
+        },
+        bg: {
+          position: { x: 0, y: 0 },
+          scaleX: 1,
+          scaleY: 1,
+          rotation: 0,
+          visible: true,
+          opacity: 1,
+        },
+      },
+    },
+  },
+  grid: {
+    opening: { x: 0, y: 0, width: 100, height: 100 },
+    columns: 1,
+    rows: 1,
+    symbols: ["a"],
+  },
+  variants: [variant],
+});
+
+const moveA: Clip = {
+  kind: "movement",
+  id: "move-a",
+  name: "a",
+  target: { kind: "element", id: "hero" },
+  length: 1000,
+  hold: 0,
+  strength: 1,
+  easing: "even",
+  whole: [
+    { at: 0, pose: [100, 0, 0, 1, 1] },
+    { at: 1, pose: [100, 0, 0, 1, 1] },
+  ],
+  bones: [],
+};
+
+const moveB: Clip = {
+  kind: "movement",
+  id: "move-b",
+  name: "b",
+  target: { kind: "element", id: "hero" },
+  length: 1000,
+  hold: 0,
+  strength: 0.8,
+  easing: "even",
+  whole: [
+    { at: 0, pose: [0, -100, 0, 1, 1] },
+    { at: 1, pose: [0, -100, 0, 1, 1] },
+  ],
+  bones: [],
+};
+
+const particlesClip: Clip = {
+  kind: "effect",
+  id: "spark",
+  name: "spark",
+  place: { kind: "element", id: "hero" },
+  length: 500,
+  recipe: {
+    kind: "particles",
+    emission: { kind: "burst", count: 4 },
+    life: [500, 500],
+    speed: [10, 10],
+    angle: [0, 0],
+    drag: 0,
+    gravity: 0,
+    spin: [0, 0],
+    spread: [0, 0],
+    size: [[0, 10]],
+    opacity: [[0, 0.8]],
+    color: [[0, 0xffffff]],
+    sprite: { kind: "picture", pictureId: "hero-1" },
+  },
+};
+
+const sheenClip: Clip = {
+  kind: "effect",
+  id: "sheen",
+  name: "sheen",
+  place: { kind: "element", id: "hero" },
+  length: 500,
+  recipe: {
+    kind: "sheen",
+    color: 0xffffff,
+    opacity: 0.8,
+    width: 0.2,
+    angle: 0,
+    period: 500,
+  },
+};
+
+const glowClip: Clip = {
+  kind: "effect",
+  id: "glow",
+  name: "glow",
+  place: { kind: "element", id: "hero" },
+  length: 500,
+  recipe: {
+    kind: "glow",
+    color: 0xffd779,
+    opacity: 0.6,
+    radius: 8,
+  },
+};
+
+const framesClip: Clip = {
+  kind: "frames",
+  id: "burst-frames",
+  name: "burst-frames",
+  place: { kind: "element", id: "hero" },
+  sheet: "hero-1",
+  columns: 2,
+  count: 4,
+  fps: 10,
+  length: 400,
+  repeat: false,
+};
+
+const seqClip: Clip = {
+  kind: "sequence",
+  id: "combo",
+  name: "combo",
+  length: 1000,
+  markers: [{ name: "hit", at: 200 }],
+  blocks: [
+    { id: "m", clipId: "move-b", start: 0, length: 1000 },
+    { id: "p", clipId: "spark", start: 0, length: 500 },
+    { id: "s", clipId: "sheen", start: 0, length: 500 },
+    { id: "g", clipId: "glow", start: 0, length: 500 },
+    { id: "f", clipId: "burst-frames", start: 0, length: 400 },
+  ],
+};
+
+const moveAndSpark: Clip = {
+  kind: "sequence",
+  id: "move-spark",
+  name: "move-spark",
+  length: 1000,
+  markers: [],
+  blocks: [
+    { id: "m", clipId: "move-b", start: 0, length: 1000 },
+    { id: "p", clipId: "spark", start: 0, length: 500 },
+  ],
+};
+
+const motion: MotionDocument = {
+  schemaVersion: 1,
+  rigs: [
+    {
+      target: { kind: "element", id: "hero" },
+      variant,
+      bones: [{ id: "root", name: "root", joint: { x: 50, y: 50 } }],
+      parts: [
+        {
+          id: "body",
+          pictureId: "hero-1",
+          region: { x: 0, y: 0, width: 100, height: 100 },
+          mesh: {
+            vertices: [
+              [0, 0, [["root", 1]]],
+              [100, 0, [["root", 1]]],
+              [100, 100, [["root", 1]]],
+              [0, 100, [["root", 1]]],
+            ],
+            indices: [0, 1, 2, 0, 2, 3],
+          },
+        },
+      ],
+    },
+  ],
+  clips: [
+    moveA,
+    moveB,
+    particlesClip,
+    sheenClip,
+    glowClip,
+    framesClip,
+    seqClip,
+    moveAndSpark,
+  ],
+};
+
+function openPlayer() {
+  const rigParent = new Container();
+  const rest = new Container();
+  const front = new Container();
+  const artwork = new Container();
+  const texture = new Texture({ label: "hero-1" });
+  const player = playMotion(
+    {
+      layout: scene,
+      pictures: new Map([["hero-1", texture]]),
+      front: () => front,
+      artwork: () => artwork,
+      rig: () => ({
+        parent: rigParent,
+        rest,
+        layers: [
+          {
+            kind: "artwork",
+            transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+            tint: "#ffffff",
+            opacity: 1,
+          },
+        ],
+      }),
+    },
+    motion,
+  );
+  const firstVertex = () => {
+    const search = (node: Container): Mesh | undefined => {
+      if (node instanceof Mesh) return node;
+      for (const child of node.children) {
+        const found = search(child);
+        if (found) return found;
+      }
+      return undefined;
+    };
+    const mesh = search(rigParent);
+    if (!mesh || !(mesh.geometry instanceof MeshGeometry)) return undefined;
+    return [mesh.geometry.positions[0]!, mesh.geometry.positions[1]!] as const;
+  };
+  return { player, front, artwork, firstVertex };
+}
+
+describe("play options: blend", () => {
+  it("blends over 120 ms by default, shows at once with blend 0, and honors custom blend durations", () => {
+    const earlier = [{ clip: moveA, start: -500, end: 500 }];
+
+    const def = momentAt(motion, moveB, 60, { earlier });
+    expect(def?.whole.tx).toBeCloseTo(50);
+    expect(def?.whole.ty).toBeCloseTo(-40);
+
+    const instant = momentAt(motion, moveB, 0, { earlier, blend: 0 });
+    expect(instant?.whole.tx).toBeCloseTo(0);
+    expect(instant?.whole.ty).toBeCloseTo(-80);
+
+    const slow = momentAt(motion, moveB, 150, { earlier, blend: 300 });
+    expect(slow?.whole.tx).toBeCloseTo(50);
+    expect(slow?.whole.ty).toBeCloseTo(-40);
+  });
+
+  it("keeps an ended earlier clip alive for custom blend > 120 in playMotion even after forget", () => {
+    const { player, firstVertex } = openPlayer();
+    const idA = player.play("a", 0, {
+      target: { kind: "element", id: "hero" },
+    });
+    expect(idA).toBeDefined();
+    player.stop(idA!, 500);
+    player.play("b", 500, {
+      target: { kind: "element", id: "hero" },
+      blend: 400,
+    });
+    // Past 500 + 120, still halfway through the 400 ms blend at t = 700.
+    player.forget(650);
+    player.draw(700);
+    const [x, y] = firstVertex()!;
+    expect(x).toBeCloseTo(50);
+    expect(y).toBeCloseTo(-40);
+
+    // At t = 900, blend has completed.
+    player.draw(900);
+    const [xEnd, yEnd] = firstVertex()!;
+    expect(xEnd).toBeCloseTo(0);
+    expect(yEnd).toBeCloseTo(-80);
+    player.destroy();
+  });
+
+  it("shows at once with blend 0 in playMotion", () => {
+    const { player, firstVertex } = openPlayer();
+    player.play("a", 0, { target: { kind: "element", id: "hero" } });
+    player.play("b", 200, {
+      target: { kind: "element", id: "hero" },
+      blend: 0,
+    });
+    player.draw(200);
+    const [x, y] = firstVertex()!;
+    expect(x).toBeCloseTo(0);
+    expect(y).toBeCloseTo(-80);
+    player.destroy();
+  });
+
+  it("rejects invalid blend values", () => {
+    const { player } = openPlayer();
+    for (const bad of [-1, Number.NaN, Infinity]) {
+      expect(() => momentAt(motion, moveB, 0, { blend: bad })).toThrow(
+        RangeError,
+      );
+      expect(() =>
+        player.play("b", 0, {
+          target: { kind: "element", id: "hero" },
+          blend: bad,
+        }),
+      ).toThrow(RangeError);
+    }
+    player.destroy();
+  });
+
+  it("bounds retained ended plays to at most 3 predecessors per subject and expires by each play's own blend", () => {
+    const { player, front } = openPlayer();
+    // Fixed-seed 10-minute run: 1,200 triggers at 500 ms intervals with 600,000 ms blends.
+    let state = 728351;
+    const nextInt = (bound: number) => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return state % bound;
+    };
+    const activeIds: number[] = [];
+    for (let step = 0; step < 1200; step += 1) {
+      const now = step * 500;
+      const blend = nextInt(3) === 0 ? 600_000 : 250;
+      const id = player.play("move-spark", now, { blend });
+      if (id !== undefined) activeIds.push(id);
+      player.draw(now + 100);
+      player.forget(now + 100);
+      // At most 2 active overlapping 1000 ms combos + 3 retained ended predecessors = 5.
+      expect(front.children.length).toBeLessThanOrEqual(5);
+      // Periodically simulate a snap (immediate stop without time).
+      if (step > 0 && step % 240 === 0) {
+        for (const active of activeIds.splice(0)) player.stop(active);
+        player.draw(now + 100);
+        player.forget(now + 100);
+        expect(front.children.length).toBe(0);
+      }
+    }
+    // Snap everything at the end: zero plays retained.
+    for (const active of activeIds.splice(0)) player.stop(active);
+    player.draw(600_500);
+    player.forget(600_500);
+    expect(front.children.length).toBe(0);
+
+    // An unrelated play's 600,000 ms blend must not keep another ended play alive past its own blend.
+    const shortId = player.play("move-spark", 700_000, { blend: 120 });
+    expect(shortId).toBeDefined();
+    player.draw(700_100);
+    // Ended at 701,000; an unrelated play starts at 702,000 (after shortId ended) with 600,000 ms blend.
+    const longId = player.play("b", 702_000, {
+      target: { kind: "element", id: "hero" },
+      blend: 600_000,
+    });
+    expect(longId).toBeDefined();
+    player.draw(702_100);
+    player.forget(702_100);
+    // shortId ended at 701,000 (< 702,000) and its 120 ms tail ended at 701,120 -> forgotten!
+    expect(front.children.length).toBe(0);
+    player.destroy();
+  });
+});
+
+describe("play options: strength", () => {
+  it("multiplies movement strength, with 0 returning the rest pose", () => {
+    // moveB has own strength 0.8 and pose y = -100, so full = -80, half = -40, zero = 0.
+    const full = momentAt(motion, moveB, 500);
+    const half = momentAt(motion, moveB, 500, { strength: 0.5 });
+    const zero = momentAt(motion, moveB, 500, { strength: 0 });
+    expect(full?.whole.ty).toBeCloseTo(-80);
+    expect(half?.whole.ty).toBeCloseTo(-40);
+    expect(zero?.whole.ty).toBeCloseTo(0);
+  });
+
+  it("fades particles, sheen, and glow and draws nothing for effects and frames at strength 0", () => {
+    const pHalf = momentAt(motion, particlesClip, 100, { strength: 0.5 });
+    expect(
+      pHalf?.kind === "effect" &&
+        pHalf.recipe.kind === "particles" &&
+        pHalf.recipe.particles.every((p) => Math.abs(p.opacity - 0.4) < 1e-6),
+    ).toBe(true);
+    expect(
+      momentAt(motion, particlesClip, 100, { strength: 0 }),
+    ).toBeUndefined();
+
+    const sHalf = momentAt(motion, sheenClip, 100, { strength: 0.5 });
+    expect(
+      sHalf?.kind === "effect" &&
+        sHalf.recipe.kind === "sheen" &&
+        sHalf.recipe.opacity,
+    ).toBeCloseTo(0.4);
+    expect(momentAt(motion, sheenClip, 100, { strength: 0 })).toBeUndefined();
+
+    const gHalf = momentAt(motion, glowClip, 100, { strength: 0.5 });
+    expect(
+      gHalf?.kind === "effect" &&
+        gHalf.recipe.kind === "glow" &&
+        gHalf.recipe.opacity,
+    ).toBeCloseTo(0.3);
+    expect(momentAt(motion, glowClip, 100, { strength: 0 })).toBeUndefined();
+
+    const fHalf = momentAt(motion, framesClip, 100, { strength: 0.5 });
+    expect(fHalf?.kind).toBe("frames");
+    expect(momentAt(motion, framesClip, 100, { strength: 0 })).toBeUndefined();
+  });
+
+  it("applies strength to every block of a sequence while keeping marker and end times", () => {
+    expect(clipEnd(seqClip)).toBe(1000);
+    expect(markersBetween(seqClip, 0, 500)).toEqual([{ name: "hit", at: 200 }]);
+
+    const zero = momentAt(motion, seqClip, 100, { strength: 0 });
+    expect(zero.kind).toBe("sequence");
+    if (zero.kind === "sequence") {
+      // Only the movement block remains (at rest pose); effects and frames draw nothing.
+      expect(zero.blocks.map((b) => b.id)).toEqual(["m"]);
+      expect(
+        zero.blocks[0]?.moment.kind === "movement" &&
+          zero.blocks[0].moment.whole.ty,
+      ).toBeCloseTo(0);
+    }
+
+    const half = momentAt(motion, seqClip, 100, { strength: 0.5 });
+    expect(half.kind).toBe("sequence");
+    if (half.kind === "sequence") {
+      expect(half.blocks.map((b) => b.id)).toEqual(["m", "p", "s", "g", "f"]);
+      const moveBlock = half.blocks.find((b) => b.id === "m")!.moment;
+      expect(moveBlock.kind === "movement" && moveBlock.whole.ty).toBeCloseTo(
+        -40,
+      );
+      const glowBlock = half.blocks.find((b) => b.id === "g")!.moment;
+      expect(
+        glowBlock.kind === "effect" &&
+          glowBlock.recipe.kind === "glow" &&
+          glowBlock.recipe.opacity,
+      ).toBeCloseTo(0.3);
+    }
+  });
+
+  it("fades particles and hides effects and frames at strength 0 in playMotion", () => {
+    const { player, front, firstVertex } = openPlayer();
+    player.play("combo", 0, { strength: 0 });
+    player.draw(100);
+    expect(firstVertex()![1]).toBeCloseTo(0);
+    expect(front.children).toHaveLength(0);
+    player.destroy();
+
+    const half = openPlayer();
+    half.player.play("spark", 0, { strength: 0.5 });
+    half.player.draw(100);
+    const particleGroup = half.front.children[0]!;
+    const sprites = particleGroup.children.filter(
+      (child): child is Sprite => child instanceof Sprite && child.visible,
+    );
+    expect(sprites.length).toBe(4);
+    expect(sprites[0]!.alpha).toBeCloseTo(0.4);
+    half.player.destroy();
+  });
+
+  it("rejects invalid strength values", () => {
+    const { player } = openPlayer();
+    for (const bad of [-0.1, 1.1, Number.NaN, Infinity]) {
+      expect(() => momentAt(motion, moveB, 0, { strength: bad })).toThrow(
+        RangeError,
+      );
+      expect(() =>
+        player.play("b", 0, {
+          target: { kind: "element", id: "hero" },
+          strength: bad,
+        }),
+      ).toThrow(RangeError);
+    }
+    player.destroy();
+  });
+});
+
+describe("player lifecycle: clear, finite expiry, and selective update", () => {
+  it("drops retained stopped poses on clear() so a new play starts without blending from before the cut", () => {
+    const { player, front, firstVertex } = openPlayer();
+    const idA = player.play("a", 0, {
+      target: { kind: "element", id: "hero" },
+      blend: 0,
+    });
+    expect(idA).toBeDefined();
+    player.play("spark", 0);
+    player.draw(200);
+    expect(firstVertex()![0]).toBeCloseTo(100);
+    expect(front.children.length).toBe(1);
+
+    // Timed stop leaves moveA in retained blend history.
+    player.stop(idA!, 200);
+    player.clear();
+    expect(front.children.length).toBe(0);
+
+    // Starting moveB right at t = 200 with default blend must not blend from moveA (x = 100).
+    player.play("b", 200, { target: { kind: "element", id: "hero" } });
+    player.draw(200);
+    const [x, y] = firstVertex()!;
+    expect(x).toBeCloseTo(0);
+    expect(y).toBeCloseTo(-80);
+    player.destroy();
+  });
+
+  it("releases a finite clip immediately on forget(end) when no other play is active on its subject", () => {
+    const { player, front } = openPlayer();
+    const id = player.play("move-spark", 0);
+    expect(id).toBeDefined();
+    player.draw(100);
+    expect(front.children.length).toBe(1);
+
+    // At t = 1000, move-spark has ended and nothing else is playing on hero.
+    player.draw(1000);
+    player.forget(1000);
+    expect(front.children.length).toBe(0);
+    player.destroy();
+  });
+
+  it("keeps unchanged element meshes when update() is called with the same document after shownPictures changes", () => {
+    const variantB = { ...variant, id: "hero-2", assetId: "hero" };
+    const sidekickVariant = {
+      ...variant,
+      id: "sidekick-1",
+      assetId: "sidekick",
+    };
+    const twoElementScene = BuiltScene.parse({
+      ...scene,
+      hierarchy: {
+        roots: ["hero", "sidekick", "reels", "bg"],
+        elements: [
+          ...scene.hierarchy.elements,
+          {
+            id: "sidekick",
+            name: "sidekick",
+            kind: "prop",
+            assetId: "sidekick",
+            variantId: "sidekick-1",
+            children: ["sidekick-art"],
+          },
+          { id: "sidekick-art", name: "artwork", kind: "artwork" },
+        ],
+      },
+      layouts: {
+        landscape: {
+          ...scene.layouts.landscape,
+          placements: {
+            ...scene.layouts.landscape.placements,
+            sidekick: {
+              position: { x: 100, y: 150 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            "sidekick-art": {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+          },
+        },
+      },
+      variants: [variant, variantB, sidekickVariant],
+    });
+    const twoElementMotion: MotionDocument = {
+      schemaVersion: 1,
+      rigs: [
+        motion.rigs[0]!,
+        {
+          ...motion.rigs[0]!,
+          variant: variantB,
+          parts: [{ ...motion.rigs[0]!.parts[0]!, pictureId: "hero-2" }],
+        },
+        {
+          ...motion.rigs[0]!,
+          target: { kind: "element", id: "sidekick" },
+          variant: sidekickVariant,
+          parts: [{ ...motion.rigs[0]!.parts[0]!, pictureId: "sidekick-1" }],
+        },
+      ],
+      clips: [
+        moveA,
+        {
+          ...moveB,
+          id: "sidekick-b",
+          name: "b",
+          target: { kind: "element", id: "sidekick" },
+        },
+      ],
+    };
+    const parents = new Map<string, Container>([
+      ["hero", new Container()],
+      ["sidekick", new Container()],
+    ]);
+    const rests = new Map<string, Container>([
+      ["hero", new Container()],
+      ["sidekick", new Container()],
+    ]);
+    const shownPictures = new Map<string, string>([
+      ["element:hero", "hero-1"],
+      ["element:sidekick", "sidekick-1"],
+    ]);
+    const tex = new Texture({ label: "shared" });
+    const motionScene = {
+      layout: twoElementScene,
+      pictures: new Map([
+        ["hero-1", tex],
+        ["hero-2", tex],
+        ["sidekick-1", tex],
+      ]),
+      shownPictures,
+      front: () => new Container(),
+      artwork: () => new Container(),
+      rig: (rig: MotionDocument["rigs"][number]) => {
+        if (rig.target.kind !== "element") return undefined;
+        return {
+          parent: parents.get(rig.target.id)!,
+          rest: rests.get(rig.target.id)!,
+          layers: [
+            {
+              kind: "artwork" as const,
+              transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+              tint: "#ffffff",
+              opacity: 1,
+            },
+          ],
+        };
+      },
+    };
+    const findMesh = (node: Container): Mesh | undefined => {
+      if (node instanceof Mesh) return node;
+      for (const child of node.children) {
+        const found = findMesh(child);
+        if (found) return found;
+      }
+      return undefined;
+    };
+
+    const player = playMotion(motionScene, twoElementMotion);
+    player.play("a", 0, {
+      target: { kind: "element", id: "hero" },
+      blend: 0,
+    });
+    player.play("b", 0, {
+      target: { kind: "element", id: "sidekick" },
+      blend: 0,
+    });
+    player.draw(200);
+
+    const heroMeshBefore = findMesh(parents.get("hero")!);
+    const sidekickMeshBefore = findMesh(parents.get("sidekick")!);
+    expect(heroMeshBefore).toBeDefined();
+    expect(sidekickMeshBefore).toBeDefined();
+
+    // Switch only hero's picture; sidekick stays on sidekick-1.
+    motionScene.shownPictures = new Map([
+      ["element:hero", "hero-2"],
+      ["element:sidekick", "sidekick-1"],
+    ]);
+    player.update(twoElementMotion);
+    player.draw(250);
+
+    const heroMeshAfter = findMesh(parents.get("hero")!);
+    const sidekickMeshAfter = findMesh(parents.get("sidekick")!);
+    expect(heroMeshAfter).toBeDefined();
+    expect(heroMeshAfter).not.toBe(heroMeshBefore);
+    expect(sidekickMeshAfter).toBe(sidekickMeshBefore);
+    // Sidekick's active play continues at y = -80 without resetting.
+    expect(sidekickMeshAfter!.geometry.positions[1]).toBeCloseTo(-80);
+    player.destroy();
+  });
+
+  it("rebinds an element whose container or picture changes on same-document update() while keeping an unchanged element's mesh", () => {
+    const sidekickVariant = {
+      ...variant,
+      id: "sidekick-1",
+      assetId: "sidekick",
+    };
+    const twoScene = BuiltScene.parse({
+      ...scene,
+      hierarchy: {
+        roots: ["hero", "sidekick", "reels", "bg"],
+        elements: [
+          ...scene.hierarchy.elements,
+          {
+            id: "sidekick",
+            name: "sidekick",
+            kind: "prop",
+            assetId: "sidekick",
+            variantId: "sidekick-1",
+            children: ["sidekick-art"],
+          },
+          { id: "sidekick-art", name: "artwork", kind: "artwork" },
+        ],
+      },
+      layouts: {
+        landscape: {
+          ...scene.layouts.landscape,
+          placements: {
+            ...scene.layouts.landscape.placements,
+            sidekick: {
+              position: { x: 100, y: 150 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            "sidekick-art": {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+          },
+        },
+      },
+      variants: [variant, sidekickVariant],
+    });
+    const heroMove = { ...moveA };
+    const doc: MotionDocument = {
+      schemaVersion: 1,
+      rigs: [
+        motion.rigs[0]!,
+        {
+          ...motion.rigs[0]!,
+          target: { kind: "element", id: "sidekick" },
+          variant: sidekickVariant,
+          parts: [{ ...motion.rigs[0]!.parts[0]!, pictureId: "sidekick-1" }],
+        },
+      ],
+      clips: [
+        heroMove,
+        {
+          ...moveB,
+          id: "sidekick-b",
+          name: "b",
+          target: { kind: "element", id: "sidekick" },
+        },
+      ],
+    };
+    let heroParent = new Container();
+    const heroRest = new Container();
+    const sidekickParent = new Container();
+    const sidekickRest = new Container();
+    const pictures = new Map([
+      ["hero-1", new Texture({ label: "hero-1-a" })],
+      ["sidekick-1", new Texture({ label: "sidekick-1" })],
+    ]);
+    const layers = [
+      {
+        kind: "artwork" as const,
+        transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+        tint: "#ffffff",
+        opacity: 1,
+      },
+    ];
+    const findMesh = (node: Container): Mesh | undefined => {
+      if (node instanceof Mesh) return node;
+      for (const child of node.children) {
+        const found = findMesh(child);
+        if (found) return found;
+      }
+      return undefined;
+    };
+
+    const player = playMotion(
+      {
+        layout: twoScene,
+        pictures,
+        front: () => new Container(),
+        artwork: () => new Container(),
+        rig: (rig) => {
+          if (rig.target.kind !== "element") return undefined;
+          return rig.target.id === "hero"
+            ? { parent: heroParent, rest: heroRest, layers }
+            : { parent: sidekickParent, rest: sidekickRest, layers };
+        },
+      },
+      doc,
+    );
+    player.play("a", 0, { target: { kind: "element", id: "hero" }, blend: 0 });
+    player.play("b", 0, {
+      target: { kind: "element", id: "sidekick" },
+      blend: 0,
+    });
+    player.draw(200);
+
+    const oldHeroParent = heroParent;
+    const sidekickMeshBefore = findMesh(sidekickParent);
+    expect(findMesh(oldHeroParent)).toBeDefined();
+    expect(sidekickMeshBefore).toBeDefined();
+
+    // Replace hero's parent container and call update() with the same document object.
+    heroParent = new Container();
+    player.update(doc);
+    player.draw(250);
+
+    expect(findMesh(oldHeroParent)).toBeUndefined();
+    const heroMeshAfterContainer = findMesh(heroParent);
+    expect(heroMeshAfterContainer).toBeDefined();
+    expect(findMesh(sidekickParent)).toBe(sidekickMeshBefore);
+
+    // Replace hero's texture in pictures and edit clip strength in place on the same doc.
+    const nextTex = new Texture({ label: "hero-1-b" });
+    pictures.set("hero-1", nextTex);
+    heroMove.strength = 0.5;
+    player.update(doc);
+    player.draw(300);
+
+    const heroMeshAfterTex = findMesh(heroParent);
+    expect(heroMeshAfterTex).toBeDefined();
+    expect(heroMeshAfterTex).not.toBe(heroMeshAfterContainer);
+    expect(heroMeshAfterTex!.texture).toBe(nextTex);
+    expect(heroMeshAfterTex!.geometry.positions[0]).toBeCloseTo(50);
+    expect(findMesh(sidekickParent)).toBe(sidekickMeshBefore);
+    player.destroy();
+  });
+});

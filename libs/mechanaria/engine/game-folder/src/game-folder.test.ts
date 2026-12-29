@@ -12,6 +12,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
+import {
+  motionChecksum,
+  motionFileName,
+  type MotionDocument,
+} from "mechanaria-engine-frontend/motion";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { readGameFolder } from "./index.ts";
 
@@ -243,4 +248,347 @@ it("refuses a junction even when it points within the game", async () => {
   await expect(readGameFolder(folder)).rejects.toThrow(
     /assets\/images\/table\.png:.*link/,
   );
+});
+
+async function addMotion(
+  targetFolder: string,
+  motionDoc: MotionDocument,
+  options?: {
+    skipFile?: boolean;
+    fileContent?: string;
+    checksumOverride?: string;
+    pictures?: readonly string[];
+  },
+) {
+  const checksum =
+    options?.checksumOverride ?? (await motionChecksum(motionDoc));
+  const motionFile = motionFileName(checksum);
+  const scenePath = join(targetFolder, "scene/scene.json");
+  const scene = JSON.parse(await readFile(scenePath, "utf8")) as Record<
+    string,
+    unknown
+  >;
+  scene["animation"] = {
+    motion: checksum,
+    pictures: options?.pictures ?? [],
+    fitted: [],
+  };
+  await writeFile(scenePath, JSON.stringify(scene));
+  if (!options?.skipFile) {
+    await writeFile(
+      join(targetFolder, motionFile),
+      options?.fileContent ?? JSON.stringify(motionDoc),
+    );
+  }
+  return motionFile;
+}
+
+const sampleMotion: MotionDocument = {
+  schemaVersion: 1,
+  rigs: [],
+  clips: [
+    {
+      kind: "sequence",
+      id: "seq-1",
+      name: "flourish",
+      length: 400,
+      markers: [{ name: "chime", at: 100 }],
+      blocks: [],
+    },
+  ],
+};
+
+it("serves a valid scene motion file and exposes its clips", async () => {
+  const motionFile = await addMotion(folder, sampleMotion);
+  const opened = await readGameFolder(folder);
+  expect(opened.files.has(motionFile)).toBe(true);
+  expect(opened.warnings).toEqual([]);
+  expect(opened.scene.clips?.map((clip) => clip.name)).toEqual(["flourish"]);
+});
+
+it("warns and plays nothing when the motion file is missing, damaged, or fails its checksum", async () => {
+  const missingFile = await addMotion(folder, sampleMotion, { skipFile: true });
+  const missing = await readGameFolder(folder);
+  expect(missing.scene.motion).toBeUndefined();
+  expect(missing.warnings).toContainEqual(
+    expect.objectContaining({
+      kind: "animation",
+      file: missingFile,
+      code: "missing-document",
+    }),
+  );
+
+  const wrongFile = await addMotion(folder, sampleMotion, {
+    fileContent: JSON.stringify({ ...sampleMotion, clips: [] }),
+  });
+  const wrong = await readGameFolder(folder);
+  expect(wrong.scene.motion).toBeUndefined();
+  expect(wrong.warnings).toContainEqual(
+    expect.objectContaining({
+      kind: "animation",
+      file: wrongFile,
+      code: "wrong-checksum",
+    }),
+  );
+
+  const brokenFile = await addMotion(folder, sampleMotion, {
+    fileContent: "{not json",
+  });
+  const broken = await readGameFolder(folder);
+  expect(broken.scene.motion).toBeUndefined();
+  expect(broken.warnings).toHaveLength(1);
+  expect(broken.warnings[0]).toMatchObject({
+    kind: "animation",
+    file: brokenFile,
+  });
+});
+
+it("reports motion problems with file and path without stopping the game", async () => {
+  const badMotion: MotionDocument = {
+    schemaVersion: 1,
+    rigs: [],
+    clips: [
+      {
+        kind: "effect",
+        id: "e-missing",
+        name: "bad-effect",
+        place: { kind: "element", id: "no-such-element" },
+        length: 200,
+        recipe: {
+          kind: "glow",
+          color: 0xffffff,
+          opacity: 1,
+          radius: 10,
+        },
+      },
+    ],
+  };
+  const motionFile = await addMotion(folder, badMotion);
+  const opened = await readGameFolder(folder);
+  const problem = opened.warnings.find(
+    (warning) =>
+      warning.kind === "animation" &&
+      warning.file === motionFile &&
+      warning.path?.join("/") === "clips/0/place/id",
+  );
+  expect(problem).toBeDefined();
+});
+
+it("warns and opens cleanly when only the motion path is linked outside the game folder", async () => {
+  const motionFile = await addMotion(folder, sampleMotion, { skipFile: true });
+  const motionPath = join(folder, motionFile);
+  if (process.platform === "win32") {
+    const outsideDir = join(temp, "outside-motion-dir");
+    await mkdir(outsideDir, { recursive: true });
+    await writeFile(
+      join(outsideDir, "secret.json"),
+      JSON.stringify(sampleMotion),
+    );
+    await symlink(outsideDir, motionPath, "junction");
+  } else {
+    const outsideFile = join(temp, "outside-motion.json");
+    await writeFile(outsideFile, JSON.stringify(sampleMotion));
+    await symlink(outsideFile, motionPath);
+  }
+  const opened = await readGameFolder(folder);
+  expect(opened.scene.motion).toBeUndefined();
+  expect(opened.files.has(motionFile)).toBe(false);
+  expect(opened.warnings).toContainEqual(
+    expect.objectContaining({
+      kind: "animation",
+      file: motionFile,
+    }),
+  );
+});
+
+it("warns once and skips reading a motion file larger than 2 MiB", async () => {
+  const padded = `${" ".repeat(2 * 1024 * 1024 + 64)}${JSON.stringify(sampleMotion)}`;
+  const motionFile = await addMotion(folder, sampleMotion, {
+    fileContent: padded,
+  });
+  const opened = await readGameFolder(folder);
+  expect(opened.scene.motion).toBeUndefined();
+  expect(opened.files.has(motionFile)).toBe(false);
+  expect(opened.warnings).toHaveLength(1);
+  expect(opened.warnings[0]).toMatchObject({
+    kind: "animation",
+    file: motionFile,
+  });
+});
+
+it("warns and disables animation when an animation-only PNG is truncated (half a picture)", async () => {
+  const spinBytes = await readFile(join(folder, "assets/images/spin.png"));
+  const halfBytes = spinBytes.subarray(0, Math.floor(spinBytes.length / 2));
+  await writeFile(join(folder, "assets/images/orphan.png"), halfBytes);
+  const manifestPath = join(folder, "assets/manifest.json");
+  const manifest = assetManifestSchema.parse(
+    JSON.parse(await readFile(manifestPath, "utf8")),
+  );
+  manifest.images["orphan"] = { levels: [{ file: "images/orphan.png" }] };
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  const motionFile = await addMotion(folder, sampleMotion, {
+    pictures: ["orphan"],
+  });
+
+  const opened = await readGameFolder(folder);
+  expect(opened.scene.motion).toBeUndefined();
+  expect(opened.files.has(motionFile)).toBe(false);
+  expect(opened.files.has("assets/images/orphan.png")).toBe(false);
+  expect(opened.warnings).toHaveLength(1);
+  expect(opened.warnings[0]).toMatchObject({
+    kind: "animation",
+    file: "assets/images/orphan.png",
+  });
+});
+
+it("drops a motion-only picture from the published manifest when animation is disabled (missing or half file)", async () => {
+  const spinBytes = await readFile(join(folder, "assets/images/spin.png"));
+  const halfBytes = spinBytes.subarray(0, Math.floor(spinBytes.length / 2));
+  const sceneJson = JSON.parse(
+    await readFile(join(folder, "scene/scene.json"), "utf8"),
+  ) as {
+    variants: {
+      id: string;
+      assetId: string;
+      sourceId: string;
+      crop: {
+        source: { width: number; height: number };
+        region: { x: number; y: number; width: number; height: number };
+        output: { width: number; height: number };
+      };
+      pivot: { x: number; y: number };
+    }[];
+  };
+  const spinVariant = sceneJson.variants[0]!;
+  const motionWithOrphanPart: MotionDocument = {
+    schemaVersion: 1,
+    rigs: [
+      {
+        target: { kind: "element", id: "spin-button" },
+        variant: spinVariant,
+        bones: [{ id: "root", name: "root", joint: { x: 10, y: 10 } }],
+        parts: [
+          {
+            id: "body",
+            pictureId: "orphan",
+            region: { x: 0, y: 0, width: 10, height: 10 },
+            mesh: {
+              vertices: [
+                [0, 0, [["root", 1]]],
+                [10, 0, [["root", 1]]],
+                [0, 10, [["root", 1]]],
+              ],
+              indices: [0, 1, 2],
+            },
+          },
+        ],
+      },
+    ],
+    clips: sampleMotion.clips,
+  };
+
+  for (const mode of ["missing", "half"] as const) {
+    const manifestPath = join(folder, "assets/manifest.json");
+    const manifest = assetManifestSchema.parse(
+      JSON.parse(await readFile(manifestPath, "utf8")),
+    );
+    manifest.images["orphan"] = { levels: [{ file: "images/orphan.png" }] };
+    await writeFile(manifestPath, JSON.stringify(manifest));
+    const orphanPath = join(folder, "assets/images/orphan.png");
+    if (mode === "half") {
+      await writeFile(orphanPath, halfBytes);
+    } else {
+      await rm(orphanPath, { force: true });
+    }
+    // Leave animation.pictures EMPTY — only the motion file's rig part names "orphan".
+    const motionFile = await addMotion(folder, motionWithOrphanPart, {
+      pictures: [],
+    });
+
+    const opened = await readGameFolder(folder);
+    expect(opened.scene.motion).toBeUndefined();
+    expect(opened.files.has(motionFile)).toBe(false);
+    expect(opened.files.has("assets/images/orphan.png")).toBe(false);
+    expect(opened.warnings).toContainEqual(
+      expect.objectContaining({
+        kind: "animation",
+        file: "assets/images/orphan.png",
+      }),
+    );
+    expect(Object.hasOwn(opened.manifest.images, "orphan")).toBe(false);
+    const publishedManifest = assetManifestSchema.parse(
+      JSON.parse(opened.files.get("assets/manifest.json")!.toString("utf8")),
+    );
+    expect(Object.hasOwn(publishedManifest.images, "orphan")).toBe(false);
+  }
+});
+
+it("warns and omits animation without failing when an animation-only picture is missing, broken, or linked", async () => {
+  // 1. Animation-only picture missing from manifest.json.
+  const motionFile = await addMotion(folder, sampleMotion, {
+    pictures: ["anim-only-pic"],
+  });
+  const missingManifest = await readGameFolder(folder);
+  expect(missingManifest.scene.motion).toBeUndefined();
+  expect(missingManifest.files.has(motionFile)).toBe(false);
+  expect(
+    missingManifest.warnings.some(
+      (w) => w.kind === "animation" && w.message.includes("anim-only-pic"),
+    ),
+  ).toBe(true);
+
+  // 2. Listed in manifest.json but missing on disk.
+  const manifestPath = join(folder, "assets/manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
+    images: Record<string, { levels: { file: string }[] }>;
+  };
+  manifest.images["anim-only-pic"] = {
+    levels: [{ file: "images/anim-only-pic.png" }],
+  };
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  const missingDisk = await readGameFolder(folder);
+  expect(missingDisk.scene.motion).toBeUndefined();
+  expect(missingDisk.files.has(motionFile)).toBe(false);
+  expect(
+    missingDisk.warnings.some(
+      (w) =>
+        w.kind === "animation" && w.file === "assets/images/anim-only-pic.png",
+    ),
+  ).toBe(true);
+
+  // 3. Listed in manifest.json and present on disk, but corrupted image bytes.
+  const animAssetPath = join(folder, "assets/images/anim-only-pic.png");
+  await mkdir(join(folder, "assets/images"), { recursive: true });
+  await writeFile(animAssetPath, "not a png");
+  const brokenPng = await readGameFolder(folder);
+  expect(brokenPng.scene.motion).toBeUndefined();
+  expect(brokenPng.files.has(motionFile)).toBe(false);
+  expect(brokenPng.files.has("assets/images/anim-only-pic.png")).toBe(false);
+  expect(
+    brokenPng.warnings.some(
+      (w) =>
+        w.kind === "animation" && w.file === "assets/images/anim-only-pic.png",
+    ),
+  ).toBe(true);
+
+  // 4. Linked outside the game folder: never read, warns, omits animation, opens game.
+  await rm(animAssetPath);
+  if (process.platform === "win32") {
+    const outsideImgDir = join(temp, "outside-img-dir");
+    await mkdir(outsideImgDir, { recursive: true });
+    await symlink(outsideImgDir, animAssetPath, "junction");
+  } else {
+    const outsideImg = join(temp, "outside-img.png");
+    await writeFile(outsideImg, "not a png");
+    await symlink(outsideImg, animAssetPath);
+  }
+  const linkedImg = await readGameFolder(folder);
+  expect(linkedImg.scene.motion).toBeUndefined();
+  expect(linkedImg.files.has("assets/images/anim-only-pic.png")).toBe(false);
+  expect(
+    linkedImg.warnings.some(
+      (w) =>
+        w.kind === "animation" && w.file === "assets/images/anim-only-pic.png",
+    ),
+  ).toBe(true);
 });

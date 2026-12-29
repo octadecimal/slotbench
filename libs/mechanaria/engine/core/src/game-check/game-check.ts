@@ -6,6 +6,7 @@ import {
   type World,
 } from "../document/index.ts";
 import {
+  elementWith,
   orchestrationsIn,
   blocksOf,
   resolveGraph,
@@ -15,6 +16,11 @@ import {
   type SceneTree,
 } from "../graph/index.ts";
 import type { MathFacts } from "../math/index.ts";
+import {
+  matchingElementClips,
+  matchingSceneClips,
+  type ClipFact,
+} from "../systems/frontend/stage/index.ts";
 import { answersByKind } from "./answers-by-kind.ts";
 import { jumpWarnings } from "./jump-warnings.ts";
 import { symbolProblems } from "./symbol-problems.ts";
@@ -24,6 +30,7 @@ export interface CheckedScene extends SceneTree {
   readonly grid: { readonly columns: number; readonly rows: number };
   readonly symbols: { has(id: string): boolean } | readonly string[];
   readonly looks?: { has(id: string): boolean } | readonly string[];
+  readonly clips?: readonly ClipFact[];
   readonly warnings?: readonly { readonly message: string }[];
 }
 
@@ -52,15 +59,14 @@ const isAnswered = 51;
 const sameGrid = 53;
 const drawnByCode = 54;
 
-/** Says everything that is wrong with one graph of a game, before it runs. */
-export function gameCheck({
-  game,
-  side,
-  world,
-  math,
-  scenes = {},
-}: CheckedParts): GameCheck {
-  const { top, problems, warnings } = resolveGraph(game, side, world, scenes);
+function collectErrors(
+  game: Game,
+  side: GraphSide,
+  math: MathFacts,
+  scenes: Readonly<Record<string, CheckedScene>>,
+  top: ResolvedGroup,
+  problems: readonly Problem[],
+) {
   const errors = [...problems];
   if (game.math.identity !== math.identity) {
     errors.push({
@@ -70,7 +76,7 @@ export function gameCheck({
     });
   }
   // Only the frontend presents the recorded round and has scenes.
-  if (side === "backend") return { errors, warnings };
+  if (side === "backend") return { errors, blocks: [] as FoundBlock[] };
 
   const kinds = isWhole(top) ? answersByKind(top, math.events) : [];
   const unanswered = kinds
@@ -82,6 +88,7 @@ export function gameCheck({
     }));
   const blocks = orchestrationsIn(top).flatMap(blocksOf);
   return {
+    blocks,
     errors: [
       ...errors,
       ...unanswered,
@@ -91,6 +98,41 @@ export function gameCheck({
         ...lookProblems(blocks, scenes),
       ]),
     ],
+  };
+}
+
+/** Checks only the blocking errors of one graph of a game (without computing warnings). */
+export function gameCheckErrors({
+  game,
+  side,
+  world,
+  math,
+  scenes = {},
+}: CheckedParts): readonly Problem[] {
+  const { top, problems } = resolveGraph(game, side, world, scenes);
+  return collectErrors(game, side, math, scenes, top, problems).errors;
+}
+
+/** Says everything that is wrong with one graph of a game, before it runs. */
+export function gameCheck({
+  game,
+  side,
+  world,
+  math,
+  scenes = {},
+}: CheckedParts): GameCheck {
+  const { top, problems, warnings } = resolveGraph(game, side, world, scenes);
+  const { errors, blocks } = collectErrors(
+    game,
+    side,
+    math,
+    scenes,
+    top,
+    problems,
+  );
+  if (side === "backend") return { errors, warnings };
+  return {
+    errors,
     warnings: [
       ...warnings,
       ...drawnLooks(top, math.symbols, scenes).map(({ at, message }) => ({
@@ -99,6 +141,7 @@ export function gameCheck({
         message,
       })),
       ...once(jumpWarnings(top)),
+      ...once(clipWarnings(blocks, game, scenes)),
       ...Object.entries(scenes).flatMap(([id, scene]) =>
         (scene.warnings ?? []).map(({ message }): Problem => ({
           rule: "schema",
@@ -108,6 +151,123 @@ export function gameCheck({
       ),
     ],
   };
+}
+
+function clipWarnings(
+  blocks: readonly FoundBlock[],
+  game: Game,
+  scenes: Readonly<Record<string, CheckedScene>>,
+): Problem[] {
+  const fromCalls = blocks.flatMap(({ block, at }): Problem[] => {
+    if (block.block !== "call" || block.target !== "stage") return [];
+    if (block.trigger === "playClip") {
+      const { element, clip } = block.with;
+      if (
+        !element ||
+        !("value" in element) ||
+        typeof element.value !== "object" ||
+        element.value === null ||
+        Array.isArray(element.value) ||
+        !clip ||
+        !("value" in clip) ||
+        typeof clip.value !== "string"
+      ) {
+        return [];
+      }
+      const { scene, element: elementId } = element.value as {
+        scene?: unknown;
+        element?: unknown;
+      };
+      if (typeof scene !== "string" || typeof elementId !== "string") return [];
+      const found = own(scenes, scene);
+      if (!found) return [];
+      const matches = matchingElementClips(found.clips, elementId, clip.value);
+      if (matches.length === 1) return [];
+      return [
+        {
+          rule: "schema",
+          at: `${at}/with/clip/value`,
+          message:
+            matches.length === 0
+              ? `The element "${elementId}" in scene "${scene}" has no clip "${clip.value}".`
+              : `Multiple clips named "${clip.value}" exist on element "${elementId}" in scene "${scene}".`,
+        },
+      ];
+    }
+    if (block.trigger === "playSceneClip") {
+      const { scene, clip, position } = block.with;
+      if (
+        !scene ||
+        !("value" in scene) ||
+        typeof scene.value !== "string" ||
+        !clip ||
+        !("value" in clip) ||
+        typeof clip.value !== "string"
+      ) {
+        return [];
+      }
+      const found = own(scenes, scene.value);
+      if (!found) return [];
+      const matches = matchingSceneClips(found.clips, clip.value);
+      if (matches.length !== 1) {
+        return [
+          {
+            rule: "schema",
+            at: `${at}/with/clip/value`,
+            message:
+              matches.length === 0
+                ? `The scene "${scene.value}" has no clip "${clip.value}".`
+                : `Multiple clips named "${clip.value}" exist on scene "${scene.value}".`,
+          },
+        ];
+      }
+      if (matches[0]!.needsPosition && !position) {
+        return [
+          {
+            rule: "schema",
+            at: `${at}/with`,
+            message: `The clip "${clip.value}" in scene "${scene.value}" needs a reel position.`,
+          },
+        ];
+      }
+    }
+    return [];
+  });
+  const fromIdle = Object.entries(game.scenes).flatMap(
+    ([sceneId, { idle }]): Problem[] => {
+      if (!idle) return [];
+      const found = own(scenes, sceneId);
+      if (!found) return [];
+      return Object.entries(idle).flatMap(
+        ([elementId, clipName]): Problem[] => {
+          if (!elementWith(elementId, found.elements)) {
+            return [
+              {
+                rule: "schema",
+                at: `scenes/${sceneId}/idle/${elementId}`,
+                message: `The scene "${sceneId}" has no element "${elementId}".`,
+              },
+            ];
+          }
+          if (clipName === null) return [];
+          const matches = matchingElementClips(
+            found.clips,
+            elementId,
+            clipName,
+          );
+          if (matches.length === 1) return [];
+          return [
+            {
+              rule: "schema",
+              at: `scenes/${sceneId}/idle/${elementId}`,
+              message: `The element "${elementId}" in scene "${sceneId}" has no idle clip "${clipName}".`,
+            },
+          ];
+        },
+      );
+    },
+  );
+  return [...fromCalls, ...fromIdle];
 }
 
 function lookProblems(
