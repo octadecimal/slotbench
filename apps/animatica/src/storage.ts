@@ -7,6 +7,7 @@ import type {
   SaveAnimationsRequest,
   SaveAnimationsResult,
   SceneStore,
+  StoreRefused,
 } from "@slotbench/animatica-document";
 import { MotionDocument } from "@slotbench/motion";
 import { BuiltScene, VariantRef } from "@slotbench/scene";
@@ -24,6 +25,7 @@ const refusedSchema = z.strictObject({
   ok: z.literal(false),
   why: z.enum(["changed-on-disk", "picture-changed", "refused"]),
   message: z.string(),
+  revision: z.string().optional(),
 });
 
 const openedSchema = z.union([
@@ -31,6 +33,7 @@ const openedSchema = z.union([
     scene: BuiltScene,
     motion: MotionDocument.optional(),
     motionChecksum: z.string().optional(),
+    motionError: z.string().optional(),
     revision: z.string(),
     pictureFiles: z.record(z.string(), pictureFileSchema),
     clientBytes: z.number().int().nonnegative().optional(),
@@ -95,6 +98,15 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+function toRefused(parsed: z.infer<typeof refusedSchema>): StoreRefused {
+  return {
+    ok: false,
+    why: parsed.why,
+    message: parsed.message,
+    ...(parsed.revision !== undefined ? { revision: parsed.revision } : {}),
+  };
+}
+
 async function askJson(path: string, request: RequestInit): Promise<unknown> {
   const response = await fetch(path, request);
   if (response.headers.get("content-type") !== "application/json") {
@@ -117,6 +129,9 @@ export const sceneStore: SceneStore = {
       scene: parsed.scene,
       motion: parsed.motion,
       motionChecksum: parsed.motionChecksum,
+      ...(parsed.motionError !== undefined
+        ? { motionError: parsed.motionError }
+        : {}),
       revision: parsed.revision,
       pictureFiles: parsed.pictureFiles,
       ...(parsed.clientBytes !== undefined
@@ -163,7 +178,7 @@ export const sceneStore: SceneStore = {
         body: JSON.stringify(body),
       }),
     );
-    if (!parsed.ok) return parsed;
+    if (!parsed.ok) return toRefused(parsed);
     return {
       ok: true,
       revision: parsed.revision,
@@ -197,7 +212,7 @@ export const sceneStore: SceneStore = {
         body: JSON.stringify(body),
       }),
     );
-    if (!parsed.ok) return parsed;
+    if (!parsed.ok) return toRefused(parsed);
     return {
       ok: true,
       revision: parsed.revision,
@@ -240,6 +255,7 @@ export const sceneStore: SceneStore = {
         body: JSON.stringify(body),
       }),
     );
+    if (!parsed.ok) return toRefused(parsed);
     return parsed;
   },
 };

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { open, readFile, realpath, rename, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { format, resolveConfig } from "prettier";
@@ -157,7 +157,13 @@ export async function atomicReplaceFile(
   await expectInPlace(folder);
   const temporary = join(folder, `.${basename(targetPath)}.${randomUUID()}`);
   try {
-    await writeFile(temporary, content, { flag: "wx", flush: true });
+    const handle = await open(temporary, "wx");
+    try {
+      await handle.writeFile(content);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
     for (const wait of [...renameWaits, undefined]) {
       try {
         await expectInPlace(folder);

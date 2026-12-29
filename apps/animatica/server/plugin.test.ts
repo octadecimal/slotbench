@@ -388,12 +388,14 @@ describe("HTTP endpoint security checks", () => {
 
   it("refuses a body declaring Content-Length above the limit before reading", async () => {
     const { port } = await runningStore();
+    const started = Date.now();
     const res = await askRaw(
       port,
       putHead(port, `Content-Length: ${(LARGEST_BODY_BYTES + 1).toString()}`),
       "{",
     );
     expect(res).toMatch(/^HTTP\/1\.1 413 /);
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 
   it("stops reading a chunked body that exceeds the size limit", async () => {
@@ -401,12 +403,14 @@ describe("HTTP endpoint security checks", () => {
     const chunkSize = 100_000;
     const chunk = `${chunkSize.toString(16)}\r\n${"x".repeat(chunkSize)}\r\n`;
     const count = Math.ceil(LARGEST_BODY_BYTES / chunkSize) + 1;
+    const started = Date.now();
     const res = await askRaw(
       port,
       putHead(port, "Transfer-Encoding: chunked"),
       ...Array.from({ length: count }, () => chunk),
     );
     expect(res).toMatch(/^HTTP\/1\.1 413 /);
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 
   it("times out a body that stops arriving", async () => {
