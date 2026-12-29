@@ -3,6 +3,7 @@ import { colorsAt, compare } from "./pictures.ts";
 import {
   listenToSpeakers,
   loudness,
+  playingSounds,
   soundsInOrder,
   startedSounds,
 } from "./speakers.ts";
@@ -88,6 +89,7 @@ test("the sample win is marked, counted and heard, and a snap ends it", async ({
   await page.clock.runFor(500);
   expect(await goldCells(page)).toBe("0,1 1,1 2,1");
   // The speakers play in real time. What the marks started has to end before the count is heard.
+  await expect.poll(() => playingSounds(page)).toBe(0);
   await expect.poll(() => loudness(page)).toBeLessThan(0.001);
   expect(await soundsInOrder(page)).not.toContain("count-up-tick");
   await page.clock.runFor(500);
