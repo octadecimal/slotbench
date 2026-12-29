@@ -44,6 +44,12 @@ const messages = {
   "missing-rig": "The movement's subject has no rig.",
   "missing-track-bone": "The movement refers to a missing bone.",
   "duplicate-track": "The movement already has a track for this bone.",
+  "duplicate-picture-track":
+    "The movement already has a picture track for this part.",
+  "missing-picture-part":
+    "The movement's picture track refers to a missing part.",
+  "missing-part-picture":
+    "The movement refers to a picture the rig does not have.",
   "missing-element": "The scene element is missing.",
   "missing-clip": "The block's clip is missing.",
   "nested-sequence": "A sequence cannot contain another sequence.",
@@ -305,6 +311,23 @@ export function problems(
           } else if (partIssue === "stance-picture-alias") {
             add(partIssue, "motion", "rigs", index, "parts", i, "pictureId");
           }
+          if (part.pictures) {
+            for (const [name, alt] of Object.entries(part.pictures)) {
+              if (alt.pictureId === rig.variant.id) {
+                add(
+                  "stance-picture-alias",
+                  "motion",
+                  "rigs",
+                  index,
+                  "parts",
+                  i,
+                  "pictures",
+                  name,
+                  "pictureId",
+                );
+              }
+            }
+          }
           if (!contains(rig.stance.size, part.region)) {
             add(
               "stance-region-out-of-bounds",
@@ -530,26 +553,76 @@ export function problems(
     const subjectRigs = rigsByTarget.get(target) ?? [];
     if (subjectRigs.length === 0) {
       add("missing-rig", "motion", "clips", index, "target");
-      continue;
+    } else {
+      const ids = new Set(
+        subjectRigs.flatMap((rig) => rig.bones.map(({ id }) => id)),
+      );
+      const tracks = new Set<string>();
+      for (const [i, { boneId }] of clip.bones.entries()) {
+        if (!ids.has(boneId))
+          add(
+            "missing-track-bone",
+            "motion",
+            "clips",
+            index,
+            "bones",
+            i,
+            "boneId",
+          );
+        if (tracks.has(boneId))
+          add(
+            "duplicate-track",
+            "motion",
+            "clips",
+            index,
+            "bones",
+            i,
+            "boneId",
+          );
+        tracks.add(boneId);
+      }
     }
-    const ids = new Set(
-      subjectRigs.flatMap((rig) => rig.bones.map(({ id }) => id)),
-    );
-    const tracks = new Set<string>();
-    for (const [i, { boneId }] of clip.bones.entries()) {
-      if (!ids.has(boneId))
-        add(
-          "missing-track-bone",
-          "motion",
-          "clips",
-          index,
-          "bones",
-          i,
-          "boneId",
-        );
-      if (tracks.has(boneId))
-        add("duplicate-track", "motion", "clips", index, "bones", i, "boneId");
-      tracks.add(boneId);
+    if (clip.pictures) {
+      const seenParts = new Set<string>();
+      for (const [i, { partId, keys }] of clip.pictures.entries()) {
+        if (seenParts.has(partId)) {
+          add(
+            "duplicate-picture-track",
+            "motion",
+            "clips",
+            index,
+            "pictures",
+            i,
+            "partId",
+          );
+        }
+        seenParts.add(partId);
+        for (const rig of subjectRigs) {
+          const rigPart = rig.parts.find((p) => p.id === partId);
+          if (!rigPart) {
+            issues.push({
+              code: "missing-picture-part",
+              source: "motion",
+              path: ["clips", index, "pictures", i, "partId"],
+              message: `${messages["missing-picture-part"]} (variant "${rig.variant.id}")`,
+            });
+          } else {
+            for (const [j, { picture }] of keys.entries()) {
+              if (
+                picture !== null &&
+                (!rigPart.pictures || !Object.hasOwn(rigPart.pictures, picture))
+              ) {
+                issues.push({
+                  code: "missing-part-picture",
+                  source: "motion",
+                  path: ["clips", index, "pictures", i, "keys", j, "picture"],
+                  message: `${messages["missing-part-picture"]} (variant "${rig.variant.id}")`,
+                });
+              }
+            }
+          }
+        }
+      }
     }
   }
   return issues;

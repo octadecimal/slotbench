@@ -1,5 +1,5 @@
 import { checkPixels, type PixelPicture } from "./build-silhouette.js";
-import { drawMovement } from "./moment.js";
+import { drawMovement, type MovementMoment } from "./moment.js";
 import type { Rig } from "./rig.js";
 
 type MipLevel = {
@@ -166,23 +166,43 @@ export function renderRigRest(
 ): PixelPicture {
   const moment = drawMovement(rig, [], 0, undefined, undefined, true);
   if (!moment) throw new Error("Unable to compute rest moment for rig");
+  return renderMomentPixels(rig, pictures, moment);
+}
+
+/** Rasterize a calculated movement moment into RGBA pixels using bind UVs and the chosen part pictures. */
+export function renderMomentPixels(
+  rig: Rig,
+  pictures: ReadonlyMap<string, PixelPicture>,
+  moment: MovementMoment,
+): PixelPicture {
   const { width, height } = rig.variant.crop.output;
   const pyramids = new Map<string, MipLevel[]>();
-  for (const part of rig.parts) {
-    if (pyramids.has(part.pictureId)) continue;
-    const pic = pictures.get(part.pictureId);
-    if (!pic) throw new RangeError(`Missing rig picture "${part.pictureId}"`);
-    pyramids.set(part.pictureId, buildPyramid(pic));
-  }
+  const resolved = rig.parts.map((part, partIndex) => {
+    const chosen = moment.parts[partIndex]!.picture;
+    const alt =
+      chosen !== undefined &&
+      part.pictures !== undefined &&
+      Object.hasOwn(part.pictures, chosen)
+        ? part.pictures[chosen]
+        : undefined;
+    const pictureId = alt?.pictureId ?? part.pictureId;
+    const packed = alt ? alt.packed : part.packed;
+    if (!pyramids.has(pictureId)) {
+      const pic = pictures.get(pictureId);
+      if (!pic) throw new RangeError(`Missing rig picture "${pictureId}"`);
+      pyramids.set(pictureId, buildPyramid(pic));
+    }
+    return { part, pictureId, packed };
+  });
 
   const out = new Float32Array(width * height * 4);
   const sample0: [number, number, number, number] = [0, 0, 0, 0];
   const sample1: [number, number, number, number] = [0, 0, 0, 0];
 
-  for (const [partIndex, part] of rig.parts.entries()) {
-    const levels = pyramids.get(part.pictureId)!;
+  for (const [partIndex, { part, pictureId, packed }] of resolved.entries()) {
+    const levels = pyramids.get(pictureId)!;
     const points = moment.parts[partIndex]!.points;
-    const { region, packed, mesh } = part;
+    const { region, mesh } = part;
     const { vertices, indices } = mesh;
     const texCoords = vertices.map(([vx, vy]): [number, number] => {
       const u = (vx - region.x) / region.width;

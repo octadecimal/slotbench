@@ -34,6 +34,10 @@ const packed = z
     path: ["region"],
     message: "Region exceeds packed picture dimensions",
   });
+const partPicture = z.strictObject({
+  pictureId: Id,
+  packed: packed.optional(),
+});
 const part = z.strictObject({
   id: Id,
   pictureId: Id,
@@ -43,6 +47,8 @@ const part = z.strictObject({
   effects: z.strictObject({ shadow: Id, glow: Id }).optional(),
   /** Bone ID whose soft-joint weight band this part uses (blending from its parent bone). */
   softJoint: Id.optional(),
+  /** Optional named alternate pictures sharing this part's region, mesh, weights and joints. */
+  pictures: z.record(Id, partPicture).optional(),
   mesh: z.strictObject({
     /** `[x, y, weights]` in element output pixels, or cutting-picture pixels when `stance` is set. */
     vertices: z.array(vertex).min(3),
