@@ -110,7 +110,6 @@ it("a press in the draft of the demo plays the sample win to its end", async () 
   expect(calls).toEqual([
     "network requestRound 0",
     "Counter reset",
-    "stage stopClip pocket-table win-flourish",
     "Win highlight clear",
     "Reels spin",
     "Reels stop",
@@ -338,7 +337,7 @@ describe("Pocket Lines animations", () => {
     expect(reported).toEqual([]);
   });
 
-  it("stops win-flourish on the next spin without waiting or firing a late chime", async () => {
+  it("lets win-flourish finish on its own during the next spin without firing a late chime", async () => {
     const { press, advance, read, stage, soundsPlayed, reported } =
       openWithStage(rounds.win);
     press();
@@ -362,21 +361,23 @@ describe("Pocket Lines animations", () => {
     ).toBe(true);
     expect(soundsPlayed).toEqual([]);
 
-    // Press Spin 48 ms into the nod (before the 180 ms chime): starts next spin immediately.
+    // Press Spin 48 ms into the nod (before the 180 ms chime): starts next spin immediately,
+    // while win-flourish continues softly to its own end without playing a late chime.
     await advance(48);
     press();
     expect(read("lifecycle")).toBe("waiting");
-    // Advance past the stubbed requestRound (5 ms) and Counter reset (5 ms) to spin-started.
     await advance(32);
+    expect(read("lifecycle")).toBe("presenting");
     expect(
       (stage.running.read("playing") as readonly { clip: string }[]).some(
         (p) => p.clip === "win-flourish",
       ),
-    ).toBe(false);
-    // Advance past the old flourish's 180 ms chime without letting the second round finish.
-    await advance(16);
+    ).toBe(true);
+    // Advance past the first flourish's 180 ms chime while the second round is still presenting:
+    // chimeOnFlourish is guarded by lifecycle === "idle", so no late chime sounds.
+    await advance(128);
     expect(soundsPlayed).toEqual([]);
-    // Let the second round finish cleanly: its own flourish chimes once.
+    // Let the second round finish cleanly: only its own flourish chimes once.
     await advance(2_000);
     expect(read("lifecycle")).toBe("idle");
     expect(soundsPlayed).toEqual(["button-click"]);

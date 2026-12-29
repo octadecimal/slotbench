@@ -262,28 +262,6 @@
           }
         ]
       },
-      "stopWinFlourish": {
-        "title": "Stop the win flourish on the next spin",
-        "on": {
-          "round": "spin-started"
-        },
-        "phase": "before",
-        "do": [
-          {
-            "block": "call",
-            "target": "stage",
-            "trigger": "stopClip",
-            "with": {
-              "scene": {
-                "value": "pocket-table"
-              },
-              "clip": {
-                "value": "win-flourish"
-              }
-            }
-          }
-        ]
-      },
       "chimeOnFlourish": {
         "title": "Play a chime on the flourish marker",
         "on": {
