@@ -63,6 +63,8 @@ export type DocumentProblem = MotionProblem | StoreProblem;
 export interface DocumentState {
   readonly scene: BuiltScene;
   readonly motion: MotionDocument | undefined;
+  /** Last committed motion document (equals `motion` when idle, or the pre-gesture snapshot during an active gesture). */
+  readonly committedMotion: MotionDocument | undefined;
   /** Real SHA-256 hex when known (saved/opened), `"not-known"` for unsaved drafts, or undefined when there is no motion. */
   readonly motionChecksum: string | undefined;
   readonly revision: string;
@@ -87,7 +89,10 @@ export interface AnimaticaDocument {
     command: DocumentCommand,
     options?: { readonly gesture?: string },
   ): CommandResult;
-  endGesture(): void;
+  beginGesture(owner: string): boolean;
+  hasActiveGesture(): boolean;
+  endGesture(owner?: string): void;
+  cancelGesture(owner?: string): void;
   undo(): boolean;
   redo(): boolean;
   save(): Promise<SaveState>;
@@ -115,7 +120,13 @@ interface Snapshot {
 interface HistoryEntry {
   readonly before: Snapshot;
   readonly after: Snapshot;
-  readonly gesture?: string;
+}
+
+interface ActiveGesture {
+  readonly owner: string;
+  readonly savedCurrent: Snapshot;
+  readonly savedUndoStack: readonly HistoryEntry[];
+  readonly savedRedoStack: readonly HistoryEntry[];
 }
 
 interface KnownPicture {
@@ -426,7 +437,7 @@ function createDocumentFromOpened(
 
   let undoStack: HistoryEntry[] = [];
   let redoStack: HistoryEntry[] = [];
-  let activeGesture: string | undefined;
+  let activeGesture: ActiveGesture | undefined;
   const knownPictures = new Map<string, KnownPicture>();
   const knownChecksums = new Map<string, string>();
 
@@ -472,9 +483,37 @@ function createDocumentFromOpened(
 
   const listeners = new Set<() => void>();
 
-  const isSyncedWithDisk = (): boolean =>
-    semanticSignature(current.scene, current.motion) ===
-    semanticSignature(diskScene, diskMotion);
+  const committedSnapshot = (): Snapshot =>
+    activeGesture !== undefined ? activeGesture.savedCurrent : current;
+
+  /**
+   * Cancels any active gesture back to the committed state before applying an
+   * awaited store result and recording its single history step.
+   */
+  const applyStoreResult = (
+    buildNext: (committed: Snapshot) => Snapshot,
+  ): void => {
+    if (activeGesture !== undefined) {
+      const saved = activeGesture;
+      activeGesture = undefined;
+      current = hydrateSnapshotChecksum(cloneSnapshot(saved.savedCurrent));
+      undoStack = [...saved.savedUndoStack];
+      redoStack = [...saved.savedRedoStack];
+    }
+    const beforeApply = current;
+    const nextSnapshot = buildNext(beforeApply);
+    current = nextSnapshot;
+    undoStack = [...undoStack, { before: beforeApply, after: nextSnapshot }];
+    redoStack = [];
+  };
+
+  const isSyncedWithDisk = (): boolean => {
+    const committed = committedSnapshot();
+    return (
+      semanticSignature(committed.scene, committed.motion) ===
+      semanticSignature(diskScene, diskMotion)
+    );
+  };
 
   const computeSaveState = (): SaveState => {
     if (inFlightCount > 0) return { status: "saving" };
@@ -517,6 +556,7 @@ function createDocumentFromOpened(
     return {
       scene: snap.scene,
       motion: snap.motion,
+      committedMotion: committedSnapshot().motion,
       motionChecksum: snap.motionChecksum,
       revision: rev,
       title,
@@ -556,6 +596,7 @@ function createDocumentFromOpened(
         if (isAnimaticaPictureId(v.id)) ids.add(v.id);
       }
     };
+    scanSnapshot(committedSnapshot());
     scanSnapshot(current);
     for (const entry of undoStack) {
       scanSnapshot(entry.before);
@@ -578,16 +619,17 @@ function createDocumentFromOpened(
     return result;
   };
 
-  /** Reconciles disk state toward live `current` one atomic store write at a time. */
+  /** Reconciles disk state toward the committed snapshot one atomic store write at a time. */
   const reconcileDiskToCurrent = async (): Promise<boolean> => {
     for (;;) {
+      const target = committedSnapshot();
       const keepPictures = collectKeepPictures();
-      const diff = findDifferingPictureTarget(diskScene, current.scene);
+      const diff = findDifferingPictureTarget(diskScene, target.scene);
       if (diff !== undefined) {
         const known = knownPictures.get(diff.desiredPictureId);
         const variant =
           known?.variant ??
-          current.scene.variants.find((v) => v.id === diff.desiredPictureId);
+          target.scene.variants.find((v) => v.id === diff.desiredPictureId);
         if (!variant) {
           saveFailure = {
             why: "refused",
@@ -618,14 +660,27 @@ function createDocumentFromOpened(
           ...current,
           pictureFiles: { ...res.pictureFiles },
         };
+        if (activeGesture !== undefined) {
+          activeGesture = {
+            ...activeGesture,
+            savedCurrent: {
+              ...activeGesture.savedCurrent,
+              pictureFiles: { ...res.pictureFiles },
+            },
+          };
+        }
         continue;
       }
 
-      const snapshotBeforeSave = current;
+      if (activeGesture !== undefined && isSyncedWithDisk()) {
+        return true;
+      }
+
+      const snapshotBeforeSave = target;
       saveRequested = false;
-      const targetMotion = cloneMotion(current.motion);
-      const targetPictures = [...(current.scene.animation?.pictures ?? [])];
-      const targetFitted = [...(current.scene.animation?.fitted ?? [])];
+      const targetMotion = cloneMotion(target.motion);
+      const targetPictures = [...(target.scene.animation?.pictures ?? [])];
+      const targetFitted = [...(target.scene.animation?.fitted ?? [])];
       const realChecksum =
         targetMotion !== undefined
           ? await computeMotionChecksum(targetMotion)
@@ -653,58 +708,68 @@ function createDocumentFromOpened(
       diskMotionError = undefined;
       saveFailure = undefined;
 
-      // Update checksum, animation block (if untouched during await), variants order,
-      // and pictureFiles on live `current` without clobbering edits made during await.
-      const unchangedDuringAwait = current === snapshotBeforeSave;
-      const stillMatchesSentMotion =
-        JSON.stringify(current.motion ?? null) ===
-        JSON.stringify(targetMotion ?? null);
-      const targetsMatchDisk =
-        findDifferingPictureTarget(diskScene, current.scene) === undefined;
-      let syncedCurrentScene = current.scene;
-      if (targetsMatchDisk) {
-        syncedCurrentScene = {
-          ...syncedCurrentScene,
-          variants: cloneScene(diskScene).variants,
-        };
-      }
-      if (unchangedDuringAwait) {
-        if (diskScene.animation !== undefined) {
-          syncedCurrentScene = {
-            ...syncedCurrentScene,
-            animation: cloneScene(diskScene).animation,
+      const syncSnapshotMetadata = (snap: Snapshot): Snapshot => {
+        const unchanged = snap === snapshotBeforeSave;
+        const stillMatchesSentMotion =
+          JSON.stringify(snap.motion ?? null) ===
+          JSON.stringify(targetMotion ?? null);
+        const targetsMatchDisk =
+          findDifferingPictureTarget(diskScene, snap.scene) === undefined;
+        let syncedScene = snap.scene;
+        if (targetsMatchDisk) {
+          syncedScene = {
+            ...syncedScene,
+            variants: cloneScene(diskScene).variants,
           };
-        } else {
-          const withoutAnimation: BuiltScene = { ...syncedCurrentScene };
-          delete withoutAnimation.animation;
-          syncedCurrentScene = withoutAnimation;
         }
-      } else if (
-        stillMatchesSentMotion &&
-        realChecksum !== undefined &&
-        syncedCurrentScene.animation !== undefined
-      ) {
-        syncedCurrentScene = {
-          ...syncedCurrentScene,
-          animation: {
-            ...syncedCurrentScene.animation,
-            motion: realChecksum,
-          },
+        if (unchanged) {
+          if (diskScene.animation !== undefined) {
+            syncedScene = {
+              ...syncedScene,
+              animation: cloneScene(diskScene).animation,
+            };
+          } else {
+            const withoutAnimation: BuiltScene = { ...syncedScene };
+            delete withoutAnimation.animation;
+            syncedScene = withoutAnimation;
+          }
+        } else if (
+          stillMatchesSentMotion &&
+          realChecksum !== undefined &&
+          syncedScene.animation !== undefined
+        ) {
+          syncedScene = {
+            ...syncedScene,
+            animation: {
+              ...syncedScene.animation,
+              motion: realChecksum,
+            },
+          };
+        }
+        return {
+          ...snap,
+          scene: syncedScene,
+          motionChecksum: stillMatchesSentMotion
+            ? (res.motionChecksum ?? realChecksum)
+            : snap.motionChecksum,
+          pictureFiles: { ...res.pictureFiles },
+        };
+      };
+
+      const committedAfterSave = committedSnapshot();
+      const unchangedDuringAwait = committedAfterSave === snapshotBeforeSave;
+      current = syncSnapshotMetadata(current);
+      if (activeGesture !== undefined) {
+        activeGesture = {
+          ...activeGesture,
+          savedCurrent: syncSnapshotMetadata(activeGesture.savedCurrent),
         };
       }
-      current = {
-        ...current,
-        scene: syncedCurrentScene,
-        motionChecksum: stillMatchesSentMotion
-          ? (res.motionChecksum ?? realChecksum)
-          : current.motionChecksum,
-        pictureFiles: { ...res.pictureFiles },
-      };
 
       if (unchangedDuringAwait || isSyncedWithDisk()) {
         return true;
       }
-      // Live `current` changed while saveAnimations was in flight -> loop and save again.
+      // Committed snapshot changed while saveAnimations was in flight -> loop and save again.
     }
   };
 
@@ -773,16 +838,86 @@ function createDocumentFromOpened(
     const outcome = applyCommand(current.motion, command, {
       collapseEmptyToUndefined: false,
       pictureFiles: current.pictureFiles,
+      grid: current.scene.grid,
+      committedMotion: committedSnapshot().motion,
       ...(subjectName !== undefined ? { subjectName } : {}),
     });
     if (!outcome.ok) return outcome;
     return { ok: true, changed: outcome.changed };
   };
 
+  const beginGesture = (owner: string): boolean => {
+    if (activeGesture !== undefined) {
+      return activeGesture.owner === owner;
+    }
+    activeGesture = {
+      owner,
+      savedCurrent: cloneSnapshot(current),
+      savedUndoStack: [...undoStack],
+      savedRedoStack: [...redoStack],
+    };
+    return true;
+  };
+
+  const cancelGesture = (owner?: string): void => {
+    if (activeGesture === undefined) return;
+    if (owner !== undefined && activeGesture.owner !== owner) return;
+    const saved = activeGesture;
+    activeGesture = undefined;
+    current = hydrateSnapshotChecksum(cloneSnapshot(saved.savedCurrent));
+    undoStack = [...saved.savedUndoStack];
+    redoStack = [...saved.savedRedoStack];
+    if (isSyncedWithDisk() && saveFailure?.why !== "changed-on-disk") {
+      saveFailure = undefined;
+    }
+    publish();
+    if (!isSyncedWithDisk() && saveFailure === undefined) {
+      triggerAutoSave();
+    }
+  };
+
+  const endGesture = (owner?: string): void => {
+    if (activeGesture === undefined) return;
+    if (owner !== undefined && activeGesture.owner !== owner) return;
+    const saved = activeGesture;
+    activeGesture = undefined;
+    const changed =
+      semanticSignature(current.scene, current.motion) !==
+      semanticSignature(saved.savedCurrent.scene, saved.savedCurrent.motion);
+    if (changed) {
+      undoStack = [
+        ...undoStack,
+        { before: saved.savedCurrent, after: current },
+      ];
+      redoStack = [];
+      if (saveFailure?.why !== "changed-on-disk") {
+        saveFailure = undefined;
+      }
+      publish();
+      triggerAutoSave();
+    } else {
+      publish();
+    }
+  };
+
   const run = (
     command: DocumentCommand,
     runOptions?: { readonly gesture?: string },
   ): CommandResult => {
+    const gestureOwner = runOptions?.gesture;
+    let startedImplicitly = false;
+    if (gestureOwner !== undefined) {
+      if (activeGesture !== undefined && activeGesture.owner !== gestureOwner) {
+        return { ok: true, changed: false };
+      }
+      if (activeGesture === undefined) {
+        beginGesture(gestureOwner);
+        startedImplicitly = true;
+      }
+    } else if (activeGesture !== undefined) {
+      cancelGesture();
+    }
+
     const modifiesRigs =
       command.kind === "set-rig" ||
       command.kind === "remove-rig" ||
@@ -791,9 +926,16 @@ function createDocumentFromOpened(
     const outcome = applyCommand(current.motion, command, {
       collapseEmptyToUndefined: false,
       pictureFiles: current.pictureFiles,
+      grid: current.scene.grid,
+      committedMotion: committedSnapshot().motion,
       ...(subjectName !== undefined ? { subjectName } : {}),
     });
-    if (!outcome.ok) return outcome;
+    if (!outcome.ok) {
+      if (startedImplicitly) {
+        activeGesture = undefined;
+      }
+      return outcome;
+    }
     if (!outcome.changed) return { ok: true, changed: false };
 
     const nextMotion = shouldCollapseEmptyMotion(
@@ -819,28 +961,16 @@ function createDocumentFromOpened(
       pictureFiles: current.pictureFiles,
     };
 
-    const gesture = runOptions?.gesture;
-    const top = undoStack.at(-1);
-    if (
-      gesture !== undefined &&
-      gesture === activeGesture &&
-      top !== undefined
-    ) {
-      undoStack = [
-        ...undoStack.slice(0, -1),
-        { before: top.before, after: nextSnapshot, gesture },
-      ];
-    } else {
-      undoStack = [
-        ...undoStack,
-        {
-          before: current,
-          after: nextSnapshot,
-          ...(gesture !== undefined ? { gesture } : {}),
-        },
-      ];
+    if (gestureOwner !== undefined) {
+      current = nextSnapshot;
+      if (saveFailure?.why !== "changed-on-disk") {
+        saveFailure = undefined;
+      }
+      publish();
+      return { ok: true, changed: true };
     }
-    activeGesture = gesture;
+
+    undoStack = [...undoStack, { before: current, after: nextSnapshot }];
     redoStack = [];
     current = nextSnapshot;
     if (saveFailure?.why !== "changed-on-disk") {
@@ -852,9 +982,11 @@ function createDocumentFromOpened(
   };
 
   const undo = (): boolean => {
+    if (activeGesture !== undefined) {
+      cancelGesture();
+    }
     const entry = undoStack.at(-1);
     if (!entry) return false;
-    activeGesture = undefined;
     undoStack = undoStack.slice(0, -1);
     redoStack = [...redoStack, entry];
     current = hydrateSnapshotChecksum(cloneSnapshot(entry.before));
@@ -867,9 +999,11 @@ function createDocumentFromOpened(
   };
 
   const redo = (): boolean => {
+    if (activeGesture !== undefined) {
+      cancelGesture();
+    }
     const entry = redoStack.at(-1);
     if (!entry) return false;
-    activeGesture = undefined;
     redoStack = redoStack.slice(0, -1);
     undoStack = [...undoStack, entry];
     current = hydrateSnapshotChecksum(cloneSnapshot(entry.after));
@@ -884,6 +1018,9 @@ function createDocumentFromOpened(
   const addPictures = async (
     pictures: readonly NewPicture[],
   ): Promise<AddPicturesResult> => {
+    if (activeGesture !== undefined) {
+      cancelGesture();
+    }
     inFlightCount += 1;
     publish();
     try {
@@ -925,42 +1062,37 @@ function createDocumentFromOpened(
         diskMotionError = undefined;
         saveFailure = undefined;
 
-        // Rebase newly added pictures onto LIVE `current` (preserving edits made while awaiting!).
-        const beforeApply = current;
+        // Cancel any active gesture first, then rebase newly added pictures onto committed state.
         const addedIds = result.added.map((a) => a.id);
-        const liveMotion: MotionDocument = current.motion ?? {
-          schemaVersion: 1,
-          rigs: [],
-          clips: [],
-        };
-        const mergedPictures = [
-          ...new Set([
-            ...(current.scene.animation?.pictures ?? []),
-            ...addedIds,
-          ]),
-        ];
-        const liveChecksum = checksumForMotion(liveMotion) ?? UNKNOWN_CHECKSUM;
-        const nextScene: BuiltScene = {
-          ...current.scene,
-          animation: {
-            motion: liveChecksum,
-            pictures: mergedPictures,
-            fitted: [...(current.scene.animation?.fitted ?? [])],
-          },
-        };
-        const nextSnapshot: Snapshot = {
-          scene: nextScene,
-          motion: cloneMotion(liveMotion),
-          motionChecksum: liveChecksum,
-          pictureFiles: { ...current.pictureFiles, ...result.pictureFiles },
-        };
-        current = nextSnapshot;
-        activeGesture = undefined;
-        undoStack = [
-          ...undoStack,
-          { before: beforeApply, after: nextSnapshot },
-        ];
-        redoStack = [];
+        applyStoreResult((committed) => {
+          const liveMotion: MotionDocument = committed.motion ?? {
+            schemaVersion: 1,
+            rigs: [],
+            clips: [],
+          };
+          const mergedPictures = [
+            ...new Set([
+              ...(committed.scene.animation?.pictures ?? []),
+              ...addedIds,
+            ]),
+          ];
+          const liveChecksum =
+            checksumForMotion(liveMotion) ?? UNKNOWN_CHECKSUM;
+          const nextScene: BuiltScene = {
+            ...committed.scene,
+            animation: {
+              motion: liveChecksum,
+              pictures: mergedPictures,
+              fitted: [...(committed.scene.animation?.fitted ?? [])],
+            },
+          };
+          return {
+            scene: nextScene,
+            motion: cloneMotion(liveMotion),
+            motionChecksum: liveChecksum,
+            pictureFiles: { ...committed.pictureFiles, ...result.pictureFiles },
+          };
+        });
 
         // If edits occurred while addPictures was in flight, flush them so disk matches memory!
         if (!isSyncedWithDisk()) {
@@ -982,6 +1114,9 @@ function createDocumentFromOpened(
     readonly target: ReplaceTarget;
     readonly png: Uint8Array;
   }): Promise<ReplacePictureResult> => {
+    if (activeGesture !== undefined) {
+      cancelGesture();
+    }
     inFlightCount += 1;
     publish();
     try {
@@ -1073,32 +1208,28 @@ function createDocumentFromOpened(
         diskScene = cloneScene(result.scene);
         saveFailure = undefined;
 
-        // Rebase ONLY this target's picture swap onto LIVE `current` (preserving concurrent edits!).
-        const beforeApply = current;
-        let rebasedScene = replaceTargetVariant(
-          current.scene,
-          request.target,
-          result.variant,
-        );
-        if (findDifferingPictureTarget(diskScene, rebasedScene) === undefined) {
-          rebasedScene = {
-            ...rebasedScene,
-            variants: cloneScene(diskScene).variants,
+        // Cancel any active gesture first, then rebase ONLY this target's picture swap onto committed state.
+        applyStoreResult((committed) => {
+          let rebasedScene = replaceTargetVariant(
+            committed.scene,
+            request.target,
+            result.variant,
+          );
+          if (
+            findDifferingPictureTarget(diskScene, rebasedScene) === undefined
+          ) {
+            rebasedScene = {
+              ...rebasedScene,
+              variants: cloneScene(diskScene).variants,
+            };
+          }
+          return {
+            scene: rebasedScene,
+            motion: committed.motion,
+            motionChecksum: committed.motionChecksum,
+            pictureFiles: { ...committed.pictureFiles, ...result.pictureFiles },
           };
-        }
-        const nextSnapshot: Snapshot = {
-          scene: rebasedScene,
-          motion: current.motion,
-          motionChecksum: current.motionChecksum,
-          pictureFiles: { ...current.pictureFiles, ...result.pictureFiles },
-        };
-        current = nextSnapshot;
-        activeGesture = undefined;
-        undoStack = [
-          ...undoStack,
-          { before: beforeApply, after: nextSnapshot },
-        ];
-        redoStack = [];
+        });
 
         // If edits occurred while replacePicture was in flight, flush them so disk matches memory!
         if (!isSyncedWithDisk()) {
@@ -1158,9 +1289,12 @@ function createDocumentFromOpened(
     },
     checkCommand,
     run,
-    endGesture() {
-      activeGesture = undefined;
+    beginGesture,
+    hasActiveGesture() {
+      return activeGesture !== undefined;
     },
+    endGesture,
+    cancelGesture,
     undo,
     redo,
     save,

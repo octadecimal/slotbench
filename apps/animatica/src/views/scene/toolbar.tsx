@@ -19,6 +19,7 @@ export function SceneToolbar() {
     openEffectId,
     pickingMode,
     setPickingMode,
+    openSequence,
     select,
     solo,
     canSolo,
@@ -105,7 +106,7 @@ export function SceneToolbar() {
           },
         ]}
       />
-      {!solo && !openEffectClip ? (
+      {!solo && !openEffectClip && !openSequence ? (
         <Button
           type="button"
           size="small"
@@ -161,7 +162,9 @@ export function SceneToolbar() {
           <span className="selection-crumb">
             {openEffectClip
               ? `${selectedItem.name} › ${openEffectClip.name}`
-              : selectedItem.name}
+              : openSequence
+                ? `${selectedItem.name} › ${openSequence.name}`
+                : selectedItem.name}
           </span>
           <IconButton
             type="button"

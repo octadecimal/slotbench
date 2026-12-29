@@ -67,7 +67,7 @@ export function clipSubtext(clip: AnyClipLike): string {
     return parts.join(" · ");
   }
   if (clip.kind === "sequence" && "length" in clip) {
-    return formatSeconds(clip.length);
+    return `${formatSeconds(clip.length)} · on the whole screen`;
   }
   return "";
 }
@@ -174,6 +174,8 @@ export function ClipList({
   panelHeadingRef,
   playOrToggleClip,
   openEffect,
+  openSequenceView,
+  createNewSequence,
   checkCommand,
   runCommand,
   removeClipWithToast,
@@ -188,6 +190,8 @@ export function ClipList({
   readonly panelHeadingRef: RefObject<HTMLHeadingElement | null>;
   readonly playOrToggleClip: (clipId: string) => void;
   readonly openEffect: (clipId: string) => void;
+  readonly openSequenceView: (clipId: string) => void;
+  readonly createNewSequence: () => void;
   readonly checkCommand: (command: DocumentCommand) => CommandResult;
   readonly runCommand: (command: DocumentCommand) => CommandResult;
   readonly removeClipWithToast: (
@@ -466,7 +470,6 @@ export function ClipList({
 
   const isSceneTarget = selectedItem.target.kind === "scene";
   if (selectedItem.clips.length === 0 && !isSceneTarget) return null;
-
   const handlePickReadyEffect = (kind: ReadyEffectKind, baseName: string) => {
     const existingNames = selectedItem.clips.map((c) => c.clip.name);
     const name = freeEffectName(existingNames, baseName);
@@ -532,7 +535,7 @@ export function ClipList({
           ) : null}
         </div>
         {newOpen ? (
-          <>
+          <div className="fx-new">
             <div
               className="addscr"
               onClick={() => {
@@ -593,9 +596,29 @@ export function ClipList({
                     </button>
                   ))}
                 </div>
+                <div className="addg" role="group" aria-label="Several clips">
+                  <span className="eyebrow">Several clips</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewOpen(false);
+                      createNewSequence();
+                    }}
+                  >
+                    <span className="rp rpi" aria-hidden="true">
+                      <StudioIcon name="sequence" className="ic" />
+                    </span>
+                    <span>
+                      <b>Sequence</b>
+                      <small>
+                        Clips of the scene and its elements, arranged in time
+                      </small>
+                    </span>
+                  </button>
+                </div>
               </div>
             </div>
-          </>
+          </div>
         ) : null}
         <div className="clips">
           {selectedItem.clips.map((status) => {
@@ -611,8 +634,11 @@ export function ClipList({
               ? { text: "not known" }
               : formatClipRowKb(sizeEntry.bytes);
             const isEffect = clip.kind === "effect";
+            const isSequence = clip.kind === "sequence";
             const canClickRow =
-              isEffect || (status.playable && !status.stillInLayout);
+              isEffect ||
+              isSequence ||
+              (status.playable && !status.stillInLayout);
             const detail = clipSubtext(clip);
 
             const sheetUrl =
@@ -699,12 +725,14 @@ export function ClipList({
                 <button
                   type="button"
                   className="clip"
-                  aria-pressed={!isEffect && isPlayingThis}
+                  aria-pressed={!isEffect && !isSequence && isPlayingThis}
                   disabled={!canClickRow}
                   onClick={() => {
                     if (!canClickRow) return;
                     if (isEffect) {
                       openEffect(clip.id);
+                    } else if (isSequence) {
+                      openSequenceView(clip.id);
                     } else {
                       playOrToggleClip(clip.id);
                     }
@@ -719,7 +747,10 @@ export function ClipList({
                           {status.problems[0]?.message ??
                             "This clip can’t be played."}
                         </span>
-                      ) : status.stillInLayout ? (
+                      ) : status.stillInLayout &&
+                        !(
+                          clip.kind === "sequence" && clip.blocks.length === 0
+                        ) ? (
                         <span className="clip-meta-text">
                           {status.stillReason ?? "Not shown in this layout."}
                         </span>

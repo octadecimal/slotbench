@@ -4,6 +4,7 @@ import { DownloadMeter } from "./views/scene/download-meter.tsx";
 import { MomentsBar } from "./views/scene/moments-bar.tsx";
 import { SceneRail } from "./views/scene/rail.tsx";
 import { SceneStage } from "./views/scene/stage.tsx";
+import { SequenceStrip } from "./views/scene/sequence-strip.tsx";
 import { SceneToolbar } from "./views/scene/toolbar.tsx";
 
 export type ViewRegion =
@@ -19,6 +20,7 @@ export const views: ViewRegistry = {
   rail: [SceneRail],
   toolbar: [SceneToolbar],
   scene: [SceneStage],
+  time: [SequenceStrip],
   moments: [MomentsBar],
   details: [DetailsPanel],
 };

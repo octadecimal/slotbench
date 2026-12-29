@@ -20,6 +20,8 @@ const ICON_PATHS = {
   effect: "M5 2v6M2 5h6M11 7v6M8 10h6M12 2v2M3 12v2",
   frames: "M2 3h12v10H2zM6 3v10M10 3v10",
   sequence: "M2 4h7M5 8h8M3 12h6",
+  plus: "M8 3v10M3 8h10",
+  flag: "M4 14V2h8l-2 3 2 3H4",
   bones:
     "M4 12L12 4M4 12m-2 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12 4m-2 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
   plus: "M8 3v10M3 8h10",
