@@ -5,10 +5,12 @@ import type {
 import { clipPictureIds, rigPictureIds } from "@slotbench/animatica-document";
 import {
   clipEnd,
+  resolvePlace,
   scenePictures,
   targetKey,
   type Clip,
   type MotionDocument,
+  type Place,
 } from "@slotbench/motion";
 import {
   drawScene,
@@ -55,6 +57,64 @@ export interface ClipStatus {
   readonly clip: Clip;
   readonly playable: boolean;
   readonly problems: readonly DocumentProblem[];
+  readonly stillInLayout: boolean;
+  readonly stillReason: string | undefined;
+}
+
+export type AnyClipLike =
+  Clip | { readonly id: string; readonly name: string; readonly kind: string };
+
+/**
+ * Returns true only when it is certain a clip cannot move anything in the active
+ * layout. In every doubtful case, returns false so playback stays active.
+ */
+export function clipCertainlyStill(
+  drawableScene: BuiltScene,
+  layout: LayoutName,
+  look: string | undefined,
+  drawnElementIds: ReadonlySet<string>,
+  drawnCells: readonly { readonly symbol: string }[],
+  motion: MotionDocument,
+  clip: AnyClipLike,
+  placeOverride?: Place,
+): boolean {
+  if (clip.kind === "movement" && "target" in clip) {
+    if (clip.target.kind === "element") {
+      return !drawnElementIds.has(clip.target.id);
+    }
+    if (placeOverride?.kind === "reel" || placeOverride?.kind === "game") {
+      return false;
+    }
+    return !drawnCells.some((cell) => cell.symbol === clip.target.id);
+  }
+  if ((clip.kind === "frames" || clip.kind === "effect") && "place" in clip) {
+    const place = placeOverride ?? clip.place;
+    if (place.kind === "game") return false;
+    return (
+      resolvePlace(drawableScene, place, undefined, layout, look).kind !==
+      "placed"
+    );
+  }
+  if (clip.kind === "sequence" && "blocks" in clip) {
+    const clipsById = new Map(motion.clips.map((c) => [c.id, c]));
+    return clip.blocks.every((block) => {
+      const child = clipsById.get(block.clipId);
+      return (
+        !child ||
+        clipCertainlyStill(
+          drawableScene,
+          layout,
+          look,
+          drawnElementIds,
+          drawnCells,
+          motion,
+          child,
+          block.place,
+        )
+      );
+    });
+  }
+  return false;
 }
 
 export interface SceneItem {
@@ -874,6 +934,11 @@ export function analyzeScene(
         }
       : undefined;
 
+  const drawnElementIds = new Set<string>(primarySpriteByElement.keys());
+  for (const sprite of drawn.sprites) {
+    drawnElementIds.add(sprite.elementId);
+  }
+
   // Group clips by target key.
   const clipsByTarget = new Map<string, ClipStatus[]>();
   const playableClipIds = new Set<string>();
@@ -882,7 +947,29 @@ export function analyzeScene(
     for (const clip of motion.clips) {
       const probs = clipProblemsMap.get(clip.id) ?? [];
       const playable = probs.length === 0;
-      const status: ClipStatus = { clip, playable, problems: probs };
+      const stillInLayout =
+        playable &&
+        clipCertainlyStill(
+          drawableScene,
+          layout,
+          undefined,
+          drawnElementIds,
+          drawn.cells,
+          motion,
+          clip,
+        );
+      const stillReason = stillInLayout
+        ? layout === "portrait"
+          ? "Not visible in Portrait."
+          : "Not visible in this layout."
+        : undefined;
+      const status: ClipStatus = {
+        clip,
+        playable,
+        problems: probs,
+        stillInLayout,
+        stillReason,
+      };
       const key = clip.kind === "movement" ? targetKey(clip.target) : "scene";
       const list = clipsByTarget.get(key);
       if (list) list.push(status);

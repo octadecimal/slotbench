@@ -5,7 +5,13 @@ import {
   Rig,
   rigPictureKey,
 } from "@slotbench/motion";
-import { clipPictureIds, rigPictureIds, type PictureFile } from "./store.js";
+import type { BuiltScene } from "@slotbench/scene";
+import {
+  clipPictureIds,
+  motionPictureIds,
+  rigPictureIds,
+  type PictureFile,
+} from "./store.js";
 
 export type DocumentCommand =
   | { readonly kind: "add-clip"; readonly clip: Clip; readonly rig?: Rig }
@@ -47,12 +53,74 @@ function sameJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+export interface SequenceUsage {
+  readonly sequenceId: string;
+  readonly sequenceName: string;
+  readonly count: number;
+}
+
+/**
+ * Computes the remaining `scene.animation.pictures` after moving from `previousMotion`
+ * to `nextMotion`: any picture ID referenced by `previousMotion` that is no longer
+ * referenced by `nextMotion` is removed in the same edit step (and restored by Undo).
+ */
+export function pruneAnimationPictures(
+  scene: BuiltScene,
+  previousMotion: MotionDocument | undefined,
+  nextMotion: MotionDocument | undefined,
+): string[] {
+  const existing = scene.animation?.pictures ?? [];
+  if (existing.length === 0) return [];
+  const prevIds = motionPictureIds(previousMotion);
+  const nextIds = motionPictureIds(nextMotion);
+  return existing.filter((id) => nextIds.has(id) || !prevIds.has(id));
+}
+
+export function shouldCollapseEmptyMotion(
+  scene: BuiltScene,
+  previousMotion: MotionDocument | undefined,
+  nextMotion: MotionDocument | undefined,
+  modifiesRigs: boolean,
+): boolean {
+  if (nextMotion === undefined) return true;
+  if (nextMotion.clips.length > 0 || nextMotion.rigs.length > 0) return false;
+  if (scene.animation === undefined) return true;
+  const remainingPictures = pruneAnimationPictures(
+    scene,
+    previousMotion,
+    nextMotion,
+  );
+  return (
+    remainingPictures.length === 0 &&
+    (modifiesRigs || scene.animation.fitted.length === 0)
+  );
+}
+
+/** Lists every sequence in `motion` that plays `clipId`, with how many blocks use it. */
+export function sequencesUsingClip(
+  motion: MotionDocument | undefined,
+  clipId: string,
+): readonly SequenceUsage[] {
+  if (!motion) return [];
+  const usages: SequenceUsage[] = [];
+  for (const clip of motion.clips) {
+    if (clip.kind !== "sequence") continue;
+    const count = clip.blocks.filter((b) => b.clipId === clipId).length;
+    if (count > 0) {
+      usages.push({ sequenceId: clip.id, sequenceName: clip.name, count });
+    }
+  }
+  return usages;
+}
+
 /** Delegates duplicate clip ID and clip name checks to @slotbench/motion's problems(). */
-function clipIdentityProblem(candidate: MotionDocument): string | undefined {
+function clipIdentityProblem(
+  candidate: MotionDocument,
+): { readonly code: string; readonly message: string } | undefined {
   const issue = motionProblems(candidate).find(
     (p) => p.code === "duplicate-clip" || p.code === "duplicate-clip-name",
   );
-  return issue?.message;
+  return issue ? { code: issue.code, message: issue.message } : undefined;
 }
 
 function formatZodIssue(error: {
@@ -84,6 +152,7 @@ export function applyCommand(
   options?: {
     readonly collapseEmptyToUndefined?: boolean;
     readonly pictureFiles?: Readonly<Record<string, PictureFile>>;
+    readonly subjectName?: string;
   },
 ): ApplyOutcome {
   const base = current ?? emptyMotion();
@@ -132,7 +201,7 @@ export function applyCommand(
       });
       const conflict = clipIdentityProblem(next);
       if (conflict !== undefined) {
-        return { ok: false, message: conflict };
+        return { ok: false, message: conflict.message };
       }
       return { ok: true, changed: true, motion: next };
     }
@@ -140,7 +209,7 @@ export function applyCommand(
     case "rename-clip": {
       const trimmed = command.name.trim();
       if (trimmed.length === 0) {
-        return { ok: false, message: "Clip name cannot be empty." };
+        return { ok: false, message: "A clip needs a name." };
       }
       const index = base.clips.findIndex((c) => c.id === command.clipId);
       if (index === -1) {
@@ -170,7 +239,14 @@ export function applyCommand(
       });
       const conflict = clipIdentityProblem(next);
       if (conflict !== undefined) {
-        return { ok: false, message: conflict };
+        if (conflict.code === "duplicate-clip-name") {
+          const subject = options?.subjectName ?? "This subject";
+          return {
+            ok: false,
+            message: `${subject} already has a clip named “${trimmed}”.`,
+          };
+        }
+        return { ok: false, message: conflict.message };
       }
       return { ok: true, changed: true, motion: next };
     }
@@ -217,7 +293,7 @@ export function applyCommand(
       });
       const conflict = clipIdentityProblem(next);
       if (conflict !== undefined) {
-        return { ok: false, message: conflict };
+        return { ok: false, message: conflict.message };
       }
       return { ok: true, changed: true, motion: next };
     }
@@ -230,7 +306,17 @@ export function applyCommand(
           message: `Clip "${command.clipId}" was not found.`,
         };
       }
-      const nextClips = base.clips.filter((_, idx) => idx !== index);
+      const nextClips = base.clips
+        .filter((_, idx) => idx !== index)
+        .map((c) =>
+          c.kind === "sequence" &&
+          c.blocks.some((b) => b.clipId === command.clipId)
+            ? {
+                ...c,
+                blocks: c.blocks.filter((b) => b.clipId !== command.clipId),
+              }
+            : c,
+        );
       if (
         options?.collapseEmptyToUndefined &&
         nextClips.length === 0 &&

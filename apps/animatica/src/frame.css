@@ -83,6 +83,59 @@ body {
   flex: none;
 }
 
+.top-bar .saved.not-saved {
+  color: var(--color-warning);
+  background: var(--color-warning-soft);
+  border: 1px solid var(--color-warning-line);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.save-alert-host {
+  position: fixed;
+  left: 16px;
+  bottom: 64px;
+  z-index: 170;
+  pointer-events: none;
+}
+
+.save-error-toast {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--color-card);
+  border: 1px solid var(--color-warning-line);
+  box-shadow: 0 16px 40px var(--color-shadow);
+  color: var(--color-foreground);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.save-error-toast .ic {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke: var(--color-warning);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .game-name {
   min-width: 0;
   overflow: hidden;
@@ -433,25 +486,59 @@ body {
 /* ---- Scene toolbar ---- */
 .scene-toolbar {
   grid-area: sbar;
+  container-type: inline-size;
+  container-name: sbar;
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 8px;
   padding: 0 10px;
   background: var(--color-chrome);
   border-bottom: 1px solid var(--color-line);
   min-width: 0;
+  overflow: hidden;
 }
 
 .elements-toggle {
   display: none;
+  flex: none;
+  white-space: nowrap;
 }
 
-.layout-switch {
+.view-switch,
+.layout-switch,
+.marks-toggle,
+.selection-clear {
   flex: none;
 }
 
+.view-switch.ui-segmented,
+.layout-switch.ui-segmented {
+  display: inline-flex;
+  width: auto;
+  padding: 2px;
+  gap: 2px;
+}
+
+.view-switch.ui-segmented.ui-segmented > button,
 .layout-switch.ui-segmented.ui-segmented > button {
   white-space: nowrap;
+  flex: 0 0 auto;
+  min-height: 26px;
+  padding: 4px 10px;
+  font: 550 12px/16px var(--font-sans);
+}
+
+.marks-toggle {
+  white-space: nowrap;
+  flex: none;
+}
+
+.selection-clear.button-icon {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
 }
 
 .layout-switch .layout-icon {
@@ -466,6 +553,8 @@ body {
 }
 
 .selection-crumb {
+  flex: 0 1 auto;
+  min-width: 0;
   font-size: 12px;
   color: var(--color-muted);
   white-space: nowrap;
@@ -505,6 +594,63 @@ body {
   border-radius: 8px;
   overflow: hidden;
   box-shadow: 0 16px 40px #000b;
+}
+
+.studio-frame.solo .stage-box {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+}
+
+.studio-frame.solo .stage-canvas {
+  box-shadow: none;
+}
+
+.solotag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+
+.solotag .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 4px;
+  background: var(--color-raised);
+  color: var(--color-secondary);
+  font: 550 11px/1 var(--font-sans);
+  white-space: nowrap;
+}
+
+.solotag .chip .ic {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.solotag .chip-own {
+  background: var(--tint-soft);
+  color: var(--tint-text);
+}
+
+.panel-solo[aria-pressed="true"] {
+  background: var(--color-raised);
+  color: var(--color-foreground);
+  border-color: var(--color-line-strong);
+  box-shadow: inset 0 -2px var(--color-action);
 }
 
 .stage-draw-error {
@@ -730,6 +876,7 @@ body {
   padding: 12px 14px 10px;
   border-bottom: 1px solid var(--color-line);
   flex: none;
+  min-width: 0;
 }
 
 .panel-title {
@@ -739,11 +886,14 @@ body {
   font: 700 15px/20px var(--font-sans);
   letter-spacing: -0.1px;
   min-height: 24px;
+  min-width: 0;
 }
 
 .panel-title h2 {
   font: inherit;
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .panel-back {
@@ -755,11 +905,13 @@ body {
   color: var(--color-muted);
   font-size: 12px;
   line-height: 16px;
+  overflow-wrap: anywhere;
 }
 
 .panel-body {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   overflow: auto;
   display: flex;
   flex-direction: column;
@@ -769,6 +921,7 @@ body {
   padding: 12px 14px;
   border-bottom: 1px solid var(--color-line);
   flex: none;
+  min-width: 0;
 }
 
 .panel-sec-h {
@@ -778,6 +931,7 @@ body {
   margin-bottom: 8px;
   font: 550 12px/16px var(--font-sans);
   color: var(--color-muted);
+  min-width: 0;
 }
 
 .panel-sec-h h3 {
@@ -785,9 +939,12 @@ body {
   margin: 0;
 }
 
+.panel-sec-h b,
 .panel-count {
   color: var(--color-foreground);
   font-weight: 700;
+  flex: none;
+  white-space: nowrap;
 }
 
 .panel-note {
@@ -795,11 +952,14 @@ body {
   font-size: 12px;
   line-height: 16px;
   color: var(--color-muted);
+  overflow-wrap: anywhere;
 }
 
 .panel-warns {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+  min-width: 0;
 }
 
 .warnbox {
@@ -810,17 +970,21 @@ body {
   font-size: 12px;
   line-height: 17px;
   color: #ffe3c6;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .clips {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+  min-width: 0;
 }
 
 .clip {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 6px 8px 6px 6px;
   border: 1px solid var(--color-line);
   border-radius: 8px;
@@ -852,6 +1016,12 @@ body {
   overflow: hidden;
 }
 
+.clip .pic img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
 .clip .pic.att {
   background: var(--color-warning-soft);
 }
@@ -868,7 +1038,7 @@ body {
 
 .clip .tx {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 0;
 }
 
 .clip .tx b {
@@ -879,11 +1049,351 @@ body {
   white-space: nowrap;
 }
 
+/* ---- Download meter, breakdown, clip rows, menu, rename ---- */
+.meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 8px;
+  background: var(--color-input);
+  font-size: 12px;
+  white-space: nowrap;
+  flex: none;
+}
+
+.meter:hover {
+  background: var(--color-raised);
+}
+
+.meter.over {
+  border-color: var(--color-warning-line);
+}
+
+.meter.over .ic,
+.meter.over b {
+  color: var(--color-warning);
+}
+
+.meter .ic {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--color-raised-hover);
+}
+
+.bar i {
+  display: block;
+  height: 100%;
+}
+
+.b-art {
+  background: var(--color-scenaria);
+}
+
+.b-ani {
+  background: var(--color-mark);
+}
+
+.b-ply {
+  background: var(--color-locked);
+}
+
+.meter .bar {
+  width: 92px;
+}
+
+.kv {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  align-items: center;
+  font-size: 12px;
+  min-width: 0;
+}
+
+.kv > span:first-child {
+  color: var(--color-secondary);
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.kv .kv-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv > b {
+  flex: none;
+  white-space: nowrap;
+}
+
+.kv .ic {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sw {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.kb {
+  font: 550 12px/16px var(--font-sans);
+  color: var(--color-secondary);
+  white-space: nowrap;
+  flex: none;
+  text-align: right;
+}
+
+.kb.kb-unknown {
+  white-space: normal;
+  flex: 0 1 auto;
+  overflow-wrap: break-word;
+}
+
+.scene-toolbar .sht {
+  display: none;
+}
+
+.crow {
+  position: relative;
+  min-width: 0;
+}
+
+.crow .clip {
+  padding-right: 38px;
+}
+
+.crow .more {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--color-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.crow .more .ic {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.crow .more:hover,
+.crow .more[aria-expanded="true"] {
+  color: var(--color-foreground);
+  background: var(--color-raised);
+}
+
+.clip[aria-pressed="true"] {
+  border-color: var(--color-line-strong);
+  background: var(--color-raised);
+}
+
 .clip .tx small {
   font-size: 12px;
   line-height: 16px;
   color: var(--color-muted);
+  display: flex;
+  gap: 4px;
+  align-items: flex-start;
+  white-space: normal;
+  min-width: 0;
+}
+
+.clip .clip-meta-text {
+  min-width: 0;
+  flex: 1 1 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.clip .tx small .ic {
+  width: 13px;
+  height: 13px;
+  margin-top: 2px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.clip .pic.pic-frame {
   display: block;
+}
+
+.clip .pic .ic {
+  width: 18px;
+  height: 18px;
+  color: var(--color-locked);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.menu {
+  position: absolute;
+  right: 6px;
+  top: calc(50% + 16px);
+  z-index: 30;
+  min-width: 148px;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-card);
+  border: 1px solid var(--color-line-strong);
+  box-shadow: 0 16px 40px var(--color-shadow);
+  padding: 4px;
+  border-radius: 10px;
+  font-size: var(--text-body);
+}
+
+.menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: var(--control-height);
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--color-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu button:hover,
+.menu button:focus-visible {
+  background: var(--color-raised);
+  color: var(--color-foreground);
+}
+
+.menu .ic {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ren {
+  border-color: var(--color-line-strong);
+  min-width: 0;
+}
+
+.ren input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 6px;
+  background: var(--color-input);
+  color: var(--color-foreground);
+  font: 700 13px/18px var(--font-sans);
+  outline: 2px solid transparent;
+}
+
+.ren input:focus {
+  border-color: var(--color-secondary);
+}
+
+.ren input[aria-invalid="true"] {
+  border-color: var(--color-danger);
+}
+
+.ren small {
+  margin-top: 3px;
+  display: block;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.ren small.bad {
+  color: var(--color-danger);
+}
+
+.remove-confirm-dialog {
+  padding: 16px;
+  gap: 6px;
+  border-radius: 12px;
+  box-sizing: border-box;
+  max-width: 100vw;
+  overflow-wrap: anywhere;
+}
+
+.remove-confirm-dialog .ui-dialog-title,
+.remove-confirm-dialog .ui-dialog-description {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.remove-confirm-dialog .ui-dialog-actions {
+  margin-top: 8px;
+  gap: 10px;
+}
+
+.ui-dialog-actions .danger {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+  border: 1px solid transparent;
+}
+
+.ui-dialog-actions .danger:hover {
+  background: var(--color-danger-soft);
+  filter: brightness(1.1);
 }
 
 @media (761px <= width <= 1240px) {
@@ -893,6 +1403,11 @@ body {
 
   .studio-frame {
     grid-template-columns: 200px minmax(0, 1fr) 320px;
+  }
+
+  .scene-toolbar {
+    padding: 0 8px;
+    gap: 6px;
   }
 }
 
@@ -923,6 +1438,23 @@ body {
     padding: 0 10px;
   }
 
+  .top-bar .spacer {
+    display: none;
+  }
+
+  .game-name {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .meter {
+    height: 36px;
+    padding: 0 10px;
+    gap: 8px;
+  }
+
   .opening-shell .top-bar {
     padding: 0 12px;
   }
@@ -935,8 +1467,14 @@ body {
   .scene-chip,
   .brand span,
   .crumb,
-  .top-bar .saved {
+  .top-bar .saved:not(.not-saved),
+  .meter .bar,
+  .meter .w {
     display: none;
+  }
+
+  .meter {
+    height: 36px;
   }
 
   .opening-shell .brand span {
@@ -950,33 +1488,183 @@ body {
 
   .scene-toolbar {
     height: 48px;
+    gap: 8px;
+    padding: 0 10px;
     position: sticky;
     top: 0;
     z-index: 11;
-    overflow-x: auto;
-    scrollbar-width: none;
   }
 
   .elements-toggle,
   .marks-toggle {
     height: 36px;
     min-height: 36px;
+    padding: 0 8px;
+    font-size: 12px;
   }
 
   .elements-toggle {
     display: inline-flex;
   }
 
-  .layout-switch.ui-segmented {
-    width: auto;
+  .view-switch.ui-segmented.ui-segmented > button {
+    height: 38px;
+    min-height: 38px;
+    padding: 4px 10px;
+    font-size: 12px;
   }
 
   .layout-switch.ui-segmented.ui-segmented > button {
-    min-width: 44px;
-    min-height: 36px;
-    padding: 0 8px;
+    min-width: 40px;
+    height: 38px;
+    min-height: 38px;
+    padding: 4px 10px;
+    font-size: 12px;
     display: grid;
     place-items: center;
+  }
+
+  @media (max-width: 389px) {
+    .scene-toolbar {
+      padding: 0 6px;
+      gap: 6px;
+    }
+
+    .scene-toolbar .view-switch .lng,
+    .scene-toolbar .marks-toggle .lng {
+      display: none;
+    }
+
+    .scene-toolbar .view-switch .sht {
+      display: inline;
+    }
+
+    .scene-toolbar .marks-toggle {
+      width: 36px;
+      padding: 0;
+      justify-content: center;
+    }
+
+    .scene-toolbar .view-switch.ui-segmented.ui-segmented > button {
+      padding: 0 8px;
+      font-size: 12px;
+    }
+
+    .scene-toolbar .layout-switch.ui-segmented.ui-segmented > button {
+      min-width: 36px;
+      padding: 0 4px;
+    }
+  }
+
+  .scene-toolbar .spacer,
+  .scene-toolbar .selection-crumb,
+  .scene-toolbar .selection-clear {
+    display: none;
+  }
+
+  [data-renaming="true"] .scene-toolbar,
+  [data-renaming="true"] .moments-bar {
+    position: static;
+  }
+
+  [data-renaming="true"] .stage {
+    position: relative;
+    top: auto;
+  }
+
+  .studio-frame[data-layout="portrait"] .stage {
+    height: 58dvh;
+    min-height: 58dvh;
+  }
+
+  .studio-frame[data-layout="portrait"] .moments-bar {
+    top: calc(58dvh + 48px);
+  }
+
+  .studio-frame[data-layout="portrait"].has-selection .stage {
+    height: 40dvh;
+    min-height: 40dvh;
+  }
+
+  .studio-frame[data-layout="portrait"].has-selection .moments-bar {
+    top: calc(40dvh + 48px);
+  }
+
+  .crow .clip {
+    padding-right: 48px;
+  }
+
+  .crow .more {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+  }
+
+  .panel-head .panel-back {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+  }
+
+  .panel-solo {
+    height: 36px;
+    min-height: 36px;
+  }
+
+  .studio-frame.solo .stage {
+    height: 270px;
+    min-height: 270px;
+  }
+
+  .studio-frame.solo .moments-bar {
+    top: 318px;
+  }
+
+  .remove-confirm-dialog::before {
+    display: none;
+  }
+
+  .remove-confirm-dialog {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    transform: none;
+    border-radius: 16px 16px 0 0;
+    border-width: 1px 0 0;
+    padding: 16px 16px 24px;
+    gap: 6px;
+  }
+
+  .remove-confirm-dialog .ui-dialog-actions {
+    display: flex;
+    flex-direction: row;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 8px;
+  }
+
+  .remove-confirm-dialog .ui-dialog-actions .button {
+    flex: 1;
+    justify-content: center;
+    height: 44px;
+    min-height: 44px;
+    font-size: 13px;
+    padding: 0 12px;
+  }
+
+  .ren input {
+    height: 36px;
+    font-size: 16px;
+  }
+
+  .menu {
+    top: calc(50% + 20px);
+  }
+
+  .ui-toast-host {
+    left: 10px;
+    bottom: 10px;
   }
 
   .layout-switch .layout-icon {
@@ -984,16 +1672,6 @@ body {
   }
 
   .layout-switch .layout-word {
-    display: none;
-  }
-
-  .selection-crumb {
-    flex: 0 1 auto;
-    min-width: 0;
-  }
-
-  .scene-toolbar:has(.layout-switch) .selection-crumb,
-  .scene-toolbar:has(.layout-switch) .selection-clear {
     display: none;
   }
 
@@ -1102,5 +1780,191 @@ body {
 
   .tag .warn-text.compact-phone {
     display: none;
+  }
+}
+
+/* Container-driven bar compaction: switch points derive from measured control widths + reserve. */
+@media (min-width: 761px) {
+  /* With portrait + selection: collapse layout to icons below 595px content width (needs ~572px full). */
+  @container sbar (max-width: 595px) {
+    .layout-switch:where(:has(~ .selection-crumb)) .layout-icon {
+      display: block;
+    }
+
+    .layout-switch:where(:has(~ .selection-crumb)) .layout-word {
+      display: none;
+    }
+
+    .layout-switch:where(:has(~ .selection-crumb)).ui-segmented.ui-segmented
+      > button {
+      min-width: 40px;
+      padding: 4px 6px;
+      display: grid;
+      place-items: center;
+    }
+  }
+
+  /* With portrait + selection: shorten View + What moves below 525px content width (needs ~505px with layout icons). */
+  @container sbar (max-width: 525px) {
+    .view-switch:where(:has(~ .layout-switch):has(~ .selection-crumb)) .lng,
+    .marks-toggle:where(:has(~ .layout-switch):has(~ .selection-crumb)) .lng {
+      display: none;
+    }
+
+    .view-switch:where(:has(~ .layout-switch):has(~ .selection-crumb)) .sht {
+      display: inline;
+    }
+
+    .marks-toggle:where(:has(~ .layout-switch):has(~ .selection-crumb)) {
+      width: 36px;
+      padding: 0;
+      justify-content: center;
+    }
+  }
+
+  /* With portrait (no selection): collapse layout to icons below 455px content width (needs ~432px full). */
+  @container sbar (max-width: 455px) {
+    .layout-switch .layout-icon {
+      display: block;
+    }
+
+    .layout-switch .layout-word {
+      display: none;
+    }
+
+    .layout-switch.ui-segmented.ui-segmented > button {
+      min-width: 40px;
+      padding: 4px 6px;
+      display: grid;
+      place-items: center;
+    }
+  }
+
+  /* Without portrait + selection: shorten View + What moves below 425px content width (needs ~409px full). */
+  @container sbar (max-width: 425px) {
+    .view-switch:where(:has(~ .selection-crumb)) .lng,
+    .marks-toggle:where(:has(~ .selection-crumb)) .lng {
+      display: none;
+    }
+
+    .view-switch:where(:has(~ .selection-crumb)) .sht {
+      display: inline;
+    }
+
+    .marks-toggle:where(:has(~ .selection-crumb)) {
+      width: 36px;
+      padding: 0;
+      justify-content: center;
+    }
+  }
+
+  /* With portrait + selection: hide crumb + clear below 405px content width (needs ~386px for >= 80px crumb). */
+  @container sbar (max-width: 405px) {
+    .layout-switch ~ .spacer,
+    .layout-switch ~ .selection-crumb,
+    .layout-switch ~ .selection-clear {
+      display: none;
+    }
+  }
+
+  /* With portrait (no selection): shorten View + What moves below 385px content width (needs ~365px). */
+  @container sbar (max-width: 385px) {
+    .view-switch:where(:has(~ .layout-switch)) .lng,
+    .marks-toggle:where(:has(~ .layout-switch)) .lng {
+      display: none;
+    }
+
+    .view-switch:where(:has(~ .layout-switch)) .sht {
+      display: inline;
+    }
+
+    .marks-toggle:where(:has(~ .layout-switch)) {
+      width: 36px;
+      padding: 0;
+      justify-content: center;
+    }
+  }
+
+  /* Without portrait + selection: hide crumb + clear below 310px content width (needs ~290px for >= 80px crumb). */
+  @container sbar (max-width: 310px) {
+    .spacer,
+    .selection-crumb,
+    .selection-clear {
+      display: none;
+    }
+  }
+
+  /* Without portrait (no selection): shorten View + What moves below 285px content width (needs ~269px). */
+  @container sbar (max-width: 285px) {
+    .view-switch .lng,
+    .marks-toggle .lng {
+      display: none;
+    }
+
+    .view-switch .sht {
+      display: inline;
+    }
+
+    .marks-toggle {
+      width: 36px;
+      padding: 0;
+      justify-content: center;
+    }
+  }
+
+  /* Ultra-compact desktop bar (240..285px border-box -> 220..265px content width). */
+  @container sbar (max-width: 265px) {
+    .view-switch.ui-segmented.ui-segmented > button {
+      padding: 4px 5px;
+    }
+
+    .marks-toggle {
+      width: 30px;
+      min-width: 30px;
+      padding: 0;
+    }
+
+    .layout-switch.ui-segmented.ui-segmented > button {
+      min-width: 32px;
+      padding: 4px 4px;
+    }
+  }
+}
+
+@media (max-width: 760px) {
+  /* Phone with portrait: full labels fit above 485px content width (~462px needed); below 485px use short Scene + eye. */
+  @container sbar (max-width: 485px) {
+    .marks-toggle:where(:has(~ .layout-switch)) {
+      width: 36px;
+      padding: 0;
+      justify-content: center;
+    }
+
+    .view-switch:where(:has(~ .layout-switch)) .lng,
+    .marks-toggle:where(:has(~ .layout-switch)) .lng {
+      display: none;
+    }
+
+    .view-switch:where(:has(~ .layout-switch)) .sht {
+      display: inline;
+    }
+  }
+
+  /* Phone without portrait: full labels fit at 390px (370px content width); shorten only if narrower. */
+  @container sbar (max-width: 365px) {
+    .view-switch .lng,
+    .marks-toggle .lng {
+      display: none;
+    }
+
+    .view-switch .sht {
+      display: inline;
+    }
+
+    .marks-toggle {
+      width: 36px;
+      padding: 0;
+      justify-content: center;
+    }
   }
 }

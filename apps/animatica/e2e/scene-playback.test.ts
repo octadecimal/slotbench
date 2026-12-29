@@ -354,15 +354,23 @@ test("idle clips animate across time, equal at same time, hold still when paused
   expect(clockAfterUpdate).toBe(clockBeforeUpdate);
   expect(Buffer.compare(beforeUpdate, afterUpdate)).not.toBe(0);
 
-  // 5. Resuming from pause continues without jumping (clock >= pausedClock1, small delta).
+  // 5. Resuming from pause continues from pausedClock1 without jumping forward by the paused time.
   await page.evaluate((t) => window.__animatica?.seek(t), pausedClock1);
+  await page.waitForTimeout(400);
+  const resumeStartMs = await page.evaluate(() => performance.now());
   await page.getByRole("button", { name: "Play everything" }).click();
   await page.waitForTimeout(180);
-  const resumedClock = await page.evaluate(
-    () => window.__animatica?.getLiveStats()?.clockMs ?? 0,
+  const resumed = await page.evaluate(
+    (startMs) => ({
+      clockMs: window.__animatica?.getLiveStats()?.clockMs ?? 0,
+      elapsedMs: performance.now() - startMs,
+    }),
+    resumeStartMs,
   );
-  expect(resumedClock).toBeGreaterThan(pausedClock1);
-  expect(resumedClock - pausedClock1).toBeLessThan(600);
+  expect(resumed.clockMs).toBeGreaterThan(pausedClock1);
+  expect(resumed.clockMs - pausedClock1).toBeLessThanOrEqual(
+    resumed.elapsedMs + 100,
+  );
 
   // 6. Opening 10 times leaves strictly 1 canvas and 1 active live-picture instance (all prior ones destroyed).
   for (let i = 0; i < 10; i++) {
@@ -1595,7 +1603,7 @@ test("symbol idle clips animate inside their reel cells and DPR=2 canvas renders
   await ctx.close();
 });
 
-test("at 390px with a selection nothing in the toolbar is cut off, hiding crumb and clear only when layout switch is present", async ({
+test("at 390px with a selection nothing in the toolbar is cut off, and crumb and clear stay out of the phone bar", async ({
   page,
 }) => {
   const assertBarFits = async () => {
@@ -1652,7 +1660,8 @@ test("at 390px with a selection nothing in the toolbar is cut off, hiding crumb 
     "Starlight Meadow",
   );
 
-  // 2. Without portrait layout switch: selection crumb and clear button stay in the bar and fit cleanly.
+  // 2. Without portrait layout switch: selection crumb and clear button also stay out of the phone bar
+  // (per k-nolay-390.png; the panel below shows the name and its Back arrow clears selection).
   const noPortrait = loadSampleBundle();
   delete noPortrait.scene.layouts.portrait;
   await page.unroute("**/scene-store");
@@ -1662,12 +1671,13 @@ test("at 390px with a selection nothing in the toolbar is cut off, hiding crumb 
   await page.waitForSelector(".stage-canvas canvas");
   await page.locator('.hit[data-target="element:guardian"] .tag').click();
   await expect(page.locator(".scene-toolbar .layout-switch")).toHaveCount(0);
-  await expect(page.locator(".scene-toolbar .selection-crumb")).toBeVisible();
-  await expect(page.locator(".scene-toolbar .selection-crumb")).toHaveText(
-    "Pip the fox",
-  );
-  await expect(page.locator(".scene-toolbar .selection-clear")).toBeVisible();
+  await expect(page.locator(".scene-toolbar .selection-crumb")).toBeHidden();
+  await expect(page.locator(".scene-toolbar .selection-clear")).toBeHidden();
   await assertBarFits();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(page.locator(".details .panel-head h2")).toHaveText(
+    "Starlight Meadow",
+  );
 });
 
 test("layout with no visible moving elements rests with Play disabled and zero draws, preserves play/pause choice across switches, and keeps sequence with one visible block playing", async ({

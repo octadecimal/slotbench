@@ -32,6 +32,9 @@ export function SceneStage() {
   const loadPicture = studio?.loadPicture;
   const registerLivePicture = studio?.registerLivePicture;
   const reportLiveStatus = studio?.reportLiveStatus;
+  const reportActiveClipChange = studio?.reportActiveClipChange;
+  const reportActiveClipChangeRef = useRef(reportActiveClipChange);
+  reportActiveClipChangeRef.current = reportActiveClipChange;
 
   // Keep latest values in refs for initial mount without tearing down the canvas on layout/play/clip changes.
   const latestRef = useRef({
@@ -42,6 +45,8 @@ export function SceneStage() {
     pictureLabels: studio?.analysis.pictureLabels,
     layout: studio?.layout ?? "landscape",
     playing: studio?.playing ?? false,
+    soloTarget: studio?.soloTarget ?? null,
+    activeClipId: studio?.activeClipId ?? null,
   });
   latestRef.current = {
     scene: studio?.docState.scene,
@@ -51,6 +56,8 @@ export function SceneStage() {
     pictureLabels: studio?.analysis.pictureLabels,
     layout: studio?.layout ?? "landscape",
     playing: studio?.playing ?? false,
+    soloTarget: studio?.soloTarget ?? null,
+    activeClipId: studio?.activeClipId ?? null,
   };
 
   useEffect(() => {
@@ -85,6 +92,9 @@ export function SceneStage() {
       onStatus: (status) => {
         if (!cancelled) reportLiveStatus(status);
       },
+      onActiveClipChange: (clipId) => {
+        if (!cancelled) reportActiveClipChangeRef.current?.(clipId);
+      },
     })
       .then((created) => {
         if (cancelled) {
@@ -94,7 +104,7 @@ export function SceneStage() {
         instance = created;
         controllerRef.current = created;
         registerLivePicture(created);
-        // Apply any layout/playing/motion changes that happened while textures decoded.
+        // Apply any layout/playing/motion/solo/clip changes that happened while textures decoded.
         created.setLayout(latestRef.current.layout);
         created.setPlaying(latestRef.current.playing);
         created.update(
@@ -102,6 +112,13 @@ export function SceneStage() {
           latestRef.current.playableClipIds ?? new Set<string>(),
           latestRef.current.playableIdleClipIds ?? new Set<string>(),
         );
+        created.setSoloTarget(latestRef.current.soloTarget);
+        if (latestRef.current.activeClipId !== null) {
+          const started = created.playClip(latestRef.current.activeClipId);
+          if (!started) {
+            reportActiveClipChangeRef.current?.(null);
+          }
+        }
       })
       .catch(() => {
         if (cancelled) return;
@@ -123,12 +140,18 @@ export function SceneStage() {
     };
   }, [loadPicture, registerLivePicture, reportLiveStatus, sceneGeneration]);
 
-  // Synchronously switch layout after DOM box updates so there is no stretched or blank frame.
+  // Synchronously switch layout or solo box dimensions after DOM updates so there is no stretched or blank frame.
   const layout = studio?.layout;
+  const soloMode = studio?.solo;
   useLayoutEffect(() => {
     if (!layout) return;
     controllerRef.current?.setLayout(layout);
   }, [layout]);
+
+  useLayoutEffect(() => {
+    if (soloMode === undefined) return;
+    controllerRef.current?.resize();
+  }, [soloMode]);
 
   const playing = studio?.playing;
   useEffect(() => {
@@ -277,6 +300,14 @@ export function SceneStage() {
 
   return (
     <div className="stage-wrap">
+      {studio.solo && studio.selectedItem ? (
+        <div className="solotag">
+          <span className="chip chip-own">
+            <StudioIcon name="solo" className="ic" />
+            Solo · {studio.selectedItem.name}
+          </span>
+        </div>
+      ) : null}
       <div className="stage-box" ref={stageBoxRef} style={boxStyle}>
         <div className="stage-canvas" ref={canvasHostRef} aria-hidden="true" />
         {studio.drawError ? (
@@ -290,7 +321,10 @@ export function SceneStage() {
             </section>
           </div>
         ) : null}
-        <div className={showMarks ? "stage-hits" : "stage-hits nomarks"}>
+        <div
+          className={showMarks ? "stage-hits" : "stage-hits nomarks"}
+          hidden={studio.solo}
+        >
           {selection?.kind === "scene" ? (
             <div className="here all plain" aria-hidden="true" />
           ) : null}

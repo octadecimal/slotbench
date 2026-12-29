@@ -12,8 +12,12 @@ import {
 import { BuiltScene, VariantRef } from "@slotbench/scene";
 import {
   applyCommand,
+  pruneAnimationPictures,
+  sequencesUsingClip,
+  shouldCollapseEmptyMotion,
   type CommandResult,
   type DocumentCommand,
+  type SequenceUsage,
 } from "./commands.js";
 import {
   addedClipDifference,
@@ -77,6 +81,7 @@ export interface OpenDocumentOptions {
 export interface AnimaticaDocument {
   read(): DocumentState;
   subscribe(listener: () => void): () => void;
+  checkCommand(command: DocumentCommand): CommandResult;
   run(
     command: DocumentCommand,
     options?: { readonly gesture?: string },
@@ -94,6 +99,7 @@ export interface AnimaticaDocument {
     clip: Clip,
     extraPictureFiles?: Readonly<Record<string, PictureFile>>,
   ): ClipDifference;
+  sequencesUsingClip(clipId: string): readonly SequenceUsage[];
   reload(): Promise<SaveState>;
   keepPictures(): readonly string[];
 }
@@ -228,6 +234,7 @@ function syncSceneWithMotion(
   options?: {
     readonly syncFitted?: boolean;
     readonly checksum?: string;
+    readonly previousMotion?: MotionDocument | undefined;
   },
 ): {
   readonly scene: BuiltScene;
@@ -242,11 +249,16 @@ function syncSceneWithMotion(
   const fitted = options?.syncFitted
     ? syncFittedWithRigs(scene, motion)
     : [...(scene.animation?.fitted ?? [])];
+  const pictures = pruneAnimationPictures(
+    scene,
+    options?.previousMotion,
+    motion,
+  );
   const nextScene: BuiltScene = {
     ...scene,
     animation: {
       motion: checksum,
-      pictures: [...(scene.animation?.pictures ?? [])],
+      pictures,
       fitted,
     },
   };
@@ -397,7 +409,7 @@ function createDocumentFromOpened(
   let diskRevision = initial.revision;
   let diskMotionError = initial.motionError;
 
-  const clientBytes = initial.clientBytes;
+  let clientSize = initial.clientSize;
   const title = initial.title ?? initial.scene.sceneId;
 
   let saveFailure:
@@ -493,7 +505,10 @@ function createDocumentFromOpened(
     let cachedProblems: readonly DocumentProblem[] | undefined;
     const getSizes = () => {
       cachedSizes ??= computeSizes(snap.scene, snap.motion, snap.pictureFiles, {
-        ...(clientBytes !== undefined ? { clientBytes } : {}),
+        ...(clientSize !== undefined ? { clientSize } : {}),
+        ...(diskMotionError !== undefined
+          ? { motionError: diskMotionError }
+          : {}),
         budgetBytes,
       });
       return cachedSizes;
@@ -730,6 +745,39 @@ function createDocumentFromOpened(
     }
   };
 
+  const subjectNameForCommand = (
+    command: DocumentCommand,
+  ): string | undefined => {
+    if (command.kind !== "rename-clip") return undefined;
+    const targetClip = current.motion?.clips.find(
+      (c) => c.id === command.clipId,
+    );
+    if (!targetClip) return undefined;
+    if (targetClip.kind !== "movement") return "The scene";
+    if (targetClip.target.kind === "element") {
+      const targetId = targetClip.target.id;
+      return (
+        current.scene.hierarchy.elements.find((e) => e.id === targetId)?.name ??
+        targetId
+      );
+    }
+    const targetId = targetClip.target.id;
+    return (
+      current.scene.symbols?.find((s) => s.id === targetId)?.name ?? targetId
+    );
+  };
+
+  const checkCommand = (command: DocumentCommand): CommandResult => {
+    const subjectName = subjectNameForCommand(command);
+    const outcome = applyCommand(current.motion, command, {
+      collapseEmptyToUndefined: false,
+      pictureFiles: current.pictureFiles,
+      ...(subjectName !== undefined ? { subjectName } : {}),
+    });
+    if (!outcome.ok) return outcome;
+    return { ok: true, changed: outcome.changed };
+  };
+
   const run = (
     command: DocumentCommand,
     runOptions?: { readonly gesture?: string },
@@ -738,26 +786,34 @@ function createDocumentFromOpened(
       command.kind === "set-rig" ||
       command.kind === "remove-rig" ||
       (command.kind === "add-clip" && command.rig !== undefined);
-    const collapseEmptyToUndefined =
-      current.scene.animation === undefined ||
-      (current.scene.animation.pictures.length === 0 &&
-        (modifiesRigs || current.scene.animation.fitted.length === 0));
+    const subjectName = subjectNameForCommand(command);
     const outcome = applyCommand(current.motion, command, {
-      collapseEmptyToUndefined,
+      collapseEmptyToUndefined: false,
       pictureFiles: current.pictureFiles,
+      ...(subjectName !== undefined ? { subjectName } : {}),
     });
     if (!outcome.ok) return outcome;
     if (!outcome.changed) return { ok: true, changed: false };
 
-    const synced = syncSceneWithMotion(current.scene, outcome.motion, {
+    const nextMotion = shouldCollapseEmptyMotion(
+      current.scene,
+      current.motion,
+      outcome.motion,
+      modifiesRigs,
+    )
+      ? undefined
+      : outcome.motion;
+
+    const synced = syncSceneWithMotion(current.scene, nextMotion, {
       syncFitted: modifiesRigs,
-      ...(outcome.motion !== undefined
-        ? { checksum: checksumForMotion(outcome.motion) ?? UNKNOWN_CHECKSUM }
+      previousMotion: current.motion,
+      ...(nextMotion !== undefined
+        ? { checksum: checksumForMotion(nextMotion) ?? UNKNOWN_CHECKSUM }
         : {}),
     });
     const nextSnapshot: Snapshot = {
       scene: synced.scene,
-      motion: outcome.motion,
+      motion: nextMotion,
       motionChecksum: synced.motionChecksum,
       pictureFiles: current.pictureFiles,
     };
@@ -1075,6 +1131,7 @@ function createDocumentFromOpened(
         diskMotion = cloneMotion(reopened.motion);
         diskRevision = reopened.revision;
         diskMotionError = reopened.motionError;
+        clientSize = reopened.clientSize;
         recordKnownChecksum(reopened.motion, reopened.motionChecksum);
         saveFailure = undefined;
         undoStack = [];
@@ -1098,6 +1155,7 @@ function createDocumentFromOpened(
         listeners.delete(listener);
       };
     },
+    checkCommand,
     run,
     endGesture() {
       activeGesture = undefined;
@@ -1115,6 +1173,9 @@ function createDocumentFromOpened(
         clip,
         extraPictureFiles,
       );
+    },
+    sequencesUsingClip(clipId) {
+      return sequencesUsingClip(current.motion, clipId);
     },
     reload,
     keepPictures: collectKeepPictures,

@@ -34,6 +34,11 @@ export interface NewPicture {
 
 export type FittedEntry = SceneAnimation["fitted"][number];
 
+export interface ClientSize {
+  readonly baseBytes: number;
+  readonly motionPlayerBytes: number;
+}
+
 export interface OpenedScene {
   readonly scene: BuiltScene;
   readonly motion: MotionDocument | undefined;
@@ -42,7 +47,7 @@ export interface OpenedScene {
   readonly motionError?: string;
   readonly revision: string;
   readonly pictureFiles: Readonly<Record<string, PictureFile>>;
-  readonly clientBytes?: number;
+  readonly clientSize?: ClientSize;
   readonly title?: string;
 }
 
