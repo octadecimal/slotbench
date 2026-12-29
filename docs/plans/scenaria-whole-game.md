@@ -58,8 +58,7 @@ You write your idea in a sentence and choose the grid. An agent turns it into a 
 1. **Switch the live site to the split (Slice 1).** You see the garden pond built that way first. It changes your answer of Dec 26 to keep the present way there. That the live site is your own testing for now follows from Decision 27. It still needs your yes to the switch itself, and one update of its worker. The same update can bring Slices 2a and 2b. They have a switch of their own, which still has to be moved to version 5. It uses no license that the live site does not use today. **I recommend to wait:** the pond's scene looks right, but a separate trial of the same concept was refused in all three ways. On three concepts with the guide, Step by step and Combined each worked three times (Slice 2c), and Slice 2f first shows how often the edge of the reels is wrong.
 2. **Release Slices 1 to 11, with 2a and 2b.** Done on Dec 27. Slices 3 and 3a are parked since then, so nothing is downloaded.
 3. **Which models.** Nothing to decide now. Slices 13 and 13a are released (Decision 33). They use the models that made the trial's games, and they are on the image host already.
-4. **The screens.** Mockup revision 7 has eleven screens. It adds the box for the idea and the plan that the agent writes from it. You liked the direction of revision 6, but can only judge a screen by using it (Decision 24), so none is approved. Slices 14, 18, 19, 21, 21a, 22 and 24 to 27 each still wait for your yes to their screen. My proposal for when you release them: a yes to build a screen is enough, it comes to the local app first, and you change it after you have used it. The live site gets a screen only after that.
-5. **A second update of the live site's worker,** before Slice 21a or Slice 15, whichever comes first, stores the first new kind of record.
+4. **The screens.** Mockup revision 7 has eleven screens. It adds the box for the idea and the plan that the agent writes from it. You liked the direction of revision 6, but can only judge a screen by using it (Decision 24), so none is approved. Slices 14, 18, 19, 21, 22 and 24 to 27 each still wait for your yes to their screen. My proposal for when you release them: a yes to build a screen is enough, it comes to the local app first, and you change it after you have used it. The live site gets a screen only after that.
 
 ## Why
 
@@ -118,6 +117,7 @@ The owner's own words, Dec 26 to 28, 2026. Slices cite them by number.
 38. Asked whether one set of symbols at a time on the reels is enough, with all sets small in a row and one key to switch: "Sure we can try that, let's go with what you think is best" (Dec 28, 2026). So Slice 21a shows one at a time, as in its mockup. It is a first try, and they judge it after using it.
 39. After seeing the first two games whose symbols were painted by Slice 13's code, one with outlines and one without: "Yes! While we have some progress to be made with animations, I think we're really starting to nail down our environments, art, and symbols. Huge improvement from where we were 2-3 days ago!" (Dec 28, 2026). So the symbols belong to their scenes, and Slice 21a no longer waits for that look.
 40. Asked whether a symbol's name may have a second line that says its shape: "I don't see the shape note in the editor mock? But yes I agree that's a good feature" (Dec 28, 2026). So Slice 13b is built, and Slice 21a shows the line. They agreed to the feature before they had found it on the page. So the button for it stands clearly beside each name, and its look can still change.
+41. Asked whether to build Slice 21a, and whether to update the live site's worker before it stores the first new kind of record: yes to both (Dec 29, 2026).
 
 ## Decided for the owner, can be changed
 
@@ -1271,10 +1271,10 @@ Rules:
 
 ### Slice 21a: Bring new symbols into today's scene
 
-- **Status:** proposed
+- **Status:** authorized on Dec 29, 2026
 - **Merge:** on green
 - **Depends on:** Slice 8, Slice 8a, Slice 10, Slice 13, Slice 13b
-- **Gates:** each reader runs a release with what [the first gate](#new-records-and-rollback) names, for which the hosted worker needs the owner's word
+- **Gates:** each reader runs a release with what [the first gate](#new-records-and-rollback) names, for which the owner has allowed the update of the hosted worker (Decision 41)
 - **Risk:** data
 - **Touches:** `apps/scenaria/studio/symbols/**`, `apps/scenaria/studio/live/**`, `apps/scenaria/worker/symbols/**`, `apps/scenaria/worker/creative.ts`, `apps/scenaria/api/**`, `libs/scenaria/symbols/**`, `libs/scenaria/planning/**`, `apps/scenaria/tools/local.ts`, `apps/scenaria/hosted/README.md`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `docs/plans/mockups/scenaria-whole-game/21a.html`, `apps/scenaria/tests/symbols.test.ts`, `apps/scenaria/tests/browser/symbols.spec.ts`
 

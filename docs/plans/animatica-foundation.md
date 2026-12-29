@@ -656,7 +656,7 @@ The slice covers:
 - Frame times, memory, heat over ten minutes, and time to first spin with and without the animations.
 - If it is too slow, in this order: fewer particles, smaller meshes, shadow and glow that stay still. Each is a quality level and not a change to a clip.
 
-**Verify** At least 55 frames a second on average, and 95% of frames within 20 ms, on each phone. First spin is at most 150 ms later than without animations on the same connection. The evidence has the numbers for each phone. The owner looks at the round on their own phone.
+**Verify** At least 60 frames a second in every second, and 99% of frames within 20 ms, on each phone, counted as in the [speed check](mechanaria-full-screen-demo.md#speed). A phone that is set to save power is not counted. First spin is at most 150 ms later than without animations on the same connection. The evidence has the numbers for each phone. The owner looks at the round on their own phone.
 
 ## Later
 
