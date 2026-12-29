@@ -1,12 +1,11 @@
 import { mustPass, type Json } from "../contract/index.ts";
 import type { Lifecycle } from "../engine/index.ts";
-import { winMultiple } from "../engine/index.ts";
+import { settledOfRound, winMultiple } from "../engine/index.ts";
 import { stepsOfAnswers, type Graph } from "../graph/index.ts";
 import type { Run } from "../orchestration/index.ts";
 import type { Clock } from "../systems/clock/index.ts";
 import {
   eventsInMinorUnits,
-  toMinorUnits,
   type RecordedEvent,
   type RoundAnswer,
   type Session,
@@ -266,12 +265,8 @@ export function createEngine({
     round: recorded,
   }: Extract<RoundAnswer, { outcome: "settled" }>) => {
     const events = mustPass("The round", eventsInMinorUnits(recorded, bet));
-    const win = toMinorUnits(recorded.total, bet, recorded.wager);
-    if (win === undefined) {
-      throw new Error(
-        `A bet of ${bet} leaves a fraction of ${recorded.total}.`,
-      );
-    }
+    const settled = settledOfRound(recorded, bet);
+    const win = settled["settled.win"];
     const rest = BigInt(balance) - BigInt(win);
     if (rest < 0n) {
       const message = `The balance of ${balance} is less than the win of ${win}.`;
@@ -285,9 +280,7 @@ export function createEngine({
       restoreDisplay: graph.rememberDisplay(),
     };
     writeMany({
-      "settled.bet": bet,
-      "settled.win": win,
-      "settled.winMultiple": winMultiple(win, bet),
+      ...settled,
       "settled.balance": balance,
     });
     write("round.events", events);

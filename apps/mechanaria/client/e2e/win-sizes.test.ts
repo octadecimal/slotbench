@@ -2132,14 +2132,12 @@ stage.running.call = (action, data) => {
           width: colW,
           height: reelsClip.height,
         };
-        const restRaw = await grabRaw(page);
 
         const countSounds = async (id: string) =>
           (await soundsInOrder(page)).filter((s) => s === id).length;
 
         await holdTime(page);
         const stopsBefore = await countSounds("reel-stop");
-        const linesBefore = await countSounds("line-win");
         const spinStart = await page.evaluate(() => Date.now());
         await startVerifiedSpin(page, srv);
 

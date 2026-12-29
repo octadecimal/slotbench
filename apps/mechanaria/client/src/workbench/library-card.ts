@@ -11,7 +11,7 @@ import { engineFields } from "mechanaria-engine-core/engine";
 import { buildGraph, type Graph } from "mechanaria-engine-core/graph";
 import { clock, type Clock } from "mechanaria-engine-core/systems/clock";
 import { createEngine } from "mechanaria-engine-core/walk";
-import type { Session } from "mechanaria-engine-core/wire";
+import { checkRecordedRound, type Session } from "mechanaria-engine-core/wire";
 import {
   card,
   controls,
@@ -32,7 +32,11 @@ import {
   type LibraryGame,
   type Scenes,
 } from "./library-game.ts";
-import { createRoundForm, type Rounds } from "./round-form.ts";
+import {
+  createRoundForm,
+  writeRoundSettled,
+  type Rounds,
+} from "./round-form.ts";
 
 export interface LibraryCardOptions {
   readonly page: Document;
@@ -143,6 +147,14 @@ function graphControls(
 ): Node[] {
   const target = graph.scope.targets[child];
   if (!target) throw new Error("Its graph is empty.");
+  const firstCelebrated = Object.entries(rounds)
+    .map(([name, json]) =>
+      mustPass(`The round "${name}"`, checkRecordedRound(json)),
+    )
+    .find((r) => BigInt(r.total) > BigInt(r.wager));
+  if (firstCelebrated) {
+    writeRoundSettled(graph, firstCelebrated, "100");
+  }
   const say = (what: string) => note(title, what);
   const { form: sendRound, cut } = createRoundForm(graph, rounds, say);
   return [

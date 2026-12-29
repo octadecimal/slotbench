@@ -1,9 +1,11 @@
-import { mustPass } from "mechanaria-engine-core/contract";
+import { mustPass, type Json } from "mechanaria-engine-core/contract";
+import { settledOfRound } from "mechanaria-engine-core/engine";
 import type { Graph } from "mechanaria-engine-core/graph";
 import {
   checkRecordedRound,
   eventsInMinorUnits,
   type RecordedEvent,
+  type RecordedRound,
 } from "mechanaria-engine-core/wire";
 import { messageOf } from "./cards.ts";
 import { element } from "./element.ts";
@@ -19,9 +21,25 @@ export interface RoundForm {
 }
 
 /**
- * Sends the events of a recorded round to a graph. It only sends them: it sets no field
- * of the model, and does not go on to the end of the round after a snap, as the engine does.
+ * Writes the settled values of a recorded round (for fields declared in the graph)
+ * in one step, and sends the round's events to the graph. Does not go on to the end
+ * of the round after a snap, as the engine does.
  */
+export function writeRoundSettled(
+  graph: Graph,
+  round: RecordedRound,
+  bet: string,
+): void {
+  const settled = settledOfRound(round, bet);
+  const entries: Record<string, Json> = {};
+  for (const [field, value] of Object.entries(settled)) {
+    if (field in graph.model.fields) entries[field] = value;
+  }
+  if (Object.keys(entries).length > 0) {
+    graph.model.writeMany(entries);
+  }
+}
+
 export function createRoundForm(
   graph: Graph,
   rounds: Rounds,
@@ -66,9 +84,15 @@ export function createRoundForm(
   let events: readonly RecordedEvent[] = [];
   let sent = 0;
   let cut = () => {};
+  const syncSettled = () => {
+    const round = checked[choice.selectedIndex]?.[1];
+    if (!round || !bet.checkValidity()) return;
+    writeRoundSettled(graph, round, bet.value);
+  };
   form.addEventListener("change", () => {
     events = [];
     sent = 0;
+    syncSettled();
   });
 
   /** Says whether what answers the event came to its end. */
@@ -91,6 +115,7 @@ export function createRoundForm(
     if (sent >= events.length) {
       const round = checked[choice.selectedIndex]?.[1];
       if (!round) return;
+      writeRoundSettled(graph, round, bet.value);
       events = mustPass("The bet", eventsInMinorUnits(round, bet.value));
       sent = 0;
     }
