@@ -4,9 +4,10 @@ import { isConceptLayerOperation, isSymbolStageOperation, OperationInput, type I
 import { writeLiveSteps } from '../../../libs/scenaria/jobs/progress.ts';
 import type { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import {
-  beginDispatch, currentClaim, releaseReservation, reserveNext, settle,
+  beginDispatch, controlJob, currentClaim, releaseReservation, reserveNext, settle,
   type Claim, type Decision, type Job, type Outcome, type Publisher,
 } from '../../../libs/scenaria/queue/index.ts';
+import { parseRetrySetRequestId } from '../../../libs/scenaria/tries/steps.ts';
 import { runOperation } from './index.ts';
 import { InvalidLayerArtwork, ReelAreaRefused } from '../../../libs/scenaria/provider/layers.ts';
 import { isFillWorkflow } from '../../../libs/scenaria/provider/workflows.ts';
@@ -209,7 +210,14 @@ async function dispatchTurn(
   };
   // Keep the outcome in memory while waiting for a writer. A fresh snapshot
   // lets cancellation end the wait, but only settle can authorize publication.
-  const commit = (outcome: Outcome) => transaction(db.write, tx => settle(tx, job, outcome, handler, now()), {
+  const commit = (outcome: Outcome) => transaction(db.write, tx => {
+    const settled = settle(tx, job, outcome, handler, now());
+    if (settled && settled.state === 'queued' && settled.progress > 0 && settled.progress < 1
+      && parseRetrySetRequestId(settled.requestId)) {
+      return controlJob(tx, settled.projectId, settled.id, { kind: 'cancel' });
+    }
+    return settled;
+  }, {
     kind: 'settle',
     stillOwned() {
       try {

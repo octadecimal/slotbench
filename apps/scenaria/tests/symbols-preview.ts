@@ -339,7 +339,13 @@ async function seedProject(name: string, mode: 'completed' | 'painting' | 'faile
     });
     const nextState = mode === 'painting' ? 'running' : 'completed';
     const nextProgress = mode === 'painting' ? 1 / 3 : 1;
-    tx.run("UPDATE worker_jobs SET job = json_set(job, '$.state', ?, '$.progress', ?) WHERE id = ?", nextState, nextProgress, job.id);
+    tx.run(
+      "UPDATE worker_jobs SET job = json_set(job, '$.state', ?, '$.progress', ?, '$.checkpoint', json(?)) WHERE id = ?",
+      nextState,
+      nextProgress,
+      JSON.stringify({ tries: triesEntries }),
+      job.id,
+    );
   });
 }
 
@@ -414,16 +420,19 @@ const url = server.resolvedUrls!.local[0]!;
 const autoCompleteTimer = process.argv.includes('--complete-queued')
   ? setInterval(() => {
     void (async () => {
-      const queued = z.array(z.object({ id: z.string(), project: z.string(), payload: z.string() })).parse(
+      const queued = z.array(z.object({ id: z.string(), project: z.string(), requestId: z.string(), payload: z.string() })).parse(
         db.read(tx => tx.all(`
-          SELECT id, project, json_extract(job, '$.payload') AS payload
+          SELECT id, project, json_extract(job, '$.requestId') AS requestId, json_extract(job, '$.payload') AS payload
           FROM worker_jobs
           WHERE json_extract(job, '$.state') = 'queued'
             AND json_extract(job, '$.payload.step') = 'symbol-sheet'
         `)),
       );
       for (const row of queued) {
+        const isSingleSetRetry = row.requestId.startsWith('retrySet__');
+        const tryCount = isSingleSetRetry ? 1 : 3;
         const payload = z.object({
+          firstJobId: z.string().optional(),
           operation: z.object({
             sourceId: z.string(),
             look: SymbolLook,
@@ -435,7 +444,7 @@ const autoCompleteTimer = process.argv.includes('--complete-queued')
           ['shell', '#f7a3b2'], ['fish', '#8be0c8'], ['bell', '#ffd26e'],
         ];
         const triesEntries: TryEntry[] = [];
-        for (let idx = 0; idx < 3; idx++) {
+        for (let idx = 0; idx < tryCount; idx++) {
           const variantId = randomUUID();
           const records = [];
           const rawFiles = [];
@@ -524,11 +533,13 @@ const autoCompleteTimer = process.argv.includes('--complete-queued')
           publishResult(tx, row.project, row.id, {
             kind: 'tries',
             step: 'symbol-sheet',
-            firstJobId: row.id,
+            firstJobId: payload.firstJobId ?? row.id,
             tries: triesEntries,
           });
           tx.run(
-            "UPDATE worker_jobs SET job = json_set(job, '$.state', 'completed', '$.progress', 1, '$.checkpoint', ?) WHERE id = ?",
+            "UPDATE worker_jobs SET job = json_set(job, '$.state', ?, '$.progress', ?, '$.checkpoint', ?) WHERE id = ?",
+            isSingleSetRetry ? 'cancelled' : 'completed',
+            isSingleSetRetry ? 1 / 3 : 1,
             JSON.stringify({ tries: triesEntries }),
             row.id,
           );

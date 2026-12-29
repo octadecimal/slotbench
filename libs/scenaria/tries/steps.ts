@@ -4,7 +4,7 @@ import { findArtwork } from '../artwork/index.ts';
 import {
   defaultSymbolSettings, formatSymbolSheetPrompt, GamePlan, Id, JobPayload, JobResult, MoreTriesInput, PickTryInput,
   ProjectEvent, Region, StepJob, SYMBOL_SETTINGS_VERSION, SymbolLook, TriesResult, WholeGameDisabled,
-  type Dimensions, type JobState, type StepArea, type TryEntry, type TryPick,
+  type Dimensions, type JobState, type StepArea, TryEntry, type TryPick,
 } from '../contracts/index.ts';
 import {
   appendChat, MissingReference, publishResult, readJob, submitJob,
@@ -271,6 +271,29 @@ export function pickStepTry(
   return readJob(tx, project, firstJob.id);
 }
 
+export const RETRY_SET_PREFIX = 'retrySet__';
+
+export function parseRetrySetRequestId(
+  requestId: string,
+): { targetJobId: string; tryIndex: number; clientRequestId: string } | undefined {
+  if (!requestId.startsWith(RETRY_SET_PREFIX)) return undefined;
+  const parts = requestId.slice(RETRY_SET_PREFIX.length).split('__');
+  if (parts.length !== 3) return undefined;
+  const [targetJobId, rawIndex, clientRequestId] = parts;
+  const tryIndex = Number(rawIndex);
+  if (!targetJobId || !clientRequestId || !Id.safeParse(targetJobId).success
+    || !Number.isInteger(tryIndex) || tryIndex < 1 || tryIndex > 3 || !Id.safeParse(clientRequestId).success) {
+    return undefined;
+  }
+  return { targetJobId, tryIndex, clientRequestId };
+}
+
+export const RetryFailedSetInput = z.strictObject({
+  requestId: Id.max(64),
+  tryIndex: z.int().min(1).max(3),
+});
+export type RetryFailedSetInput = z.infer<typeof RetryFailedSetInput>;
+
 export function requestMoreTries(
   tx: Transaction,
   project: string,
@@ -280,6 +303,9 @@ export function requestMoreTries(
 ) {
   if (!options?.wholeGame) throw new WholeGameDisabled('wholeGame is disabled');
   const parsed = MoreTriesInput.parse(input);
+  if (parsed.requestId.startsWith(RETRY_SET_PREFIX)) {
+    throw new InvalidTransition('Reserved requestId prefix');
+  }
   const { firstJob, firstPayload } = resolveStep(tx, project, jobId);
   if (firstPayload.operation.kind === 'enlargeBoard') {
     throw new InvalidTransition('Deterministic single-try step cannot request more tries');
@@ -318,6 +344,66 @@ export function requestMoreTries(
   return submitJob(tx, project, parsed.requestId, nextPayload, null, undefined, options);
 }
 
+export function retryFailedSet(
+  tx: Transaction,
+  project: string,
+  jobId: string,
+  input: RetryFailedSetInput,
+  options?: { wholeGame?: boolean },
+) {
+  if (!options?.wholeGame) throw new WholeGameDisabled('wholeGame is disabled');
+  const parsed = RetryFailedSetInput.parse(input);
+  if (parsed.requestId.startsWith(RETRY_SET_PREFIX)) {
+    throw new InvalidTransition('Reserved requestId prefix');
+  }
+  const targetJob = getJob(tx, project, jobId);
+  if (!targetJob) throw new MissingReference();
+  const targetPayload = JobPayload.safeParse(targetJob.payload).data;
+  if (!targetPayload || targetPayload.kind !== 'step' || targetPayload.operation.kind !== 'symbolSheet') {
+    throw new InvalidTransition('Target job is not a symbol sheet step');
+  }
+  const { firstJob, firstPayload } = resolveStep(tx, project, jobId);
+  if (firstPayload.operation.kind === 'symbolSheet'
+    && firstPayload.operation.promptVersion !== defaultSymbolSettings.version) {
+    throw new OutdatedStepVersionError('This symbol step uses an older prompt version and cannot retry a set. Please start it again.');
+  }
+
+  const targetTries = targetJob.checkpoint !== null
+    ? (z.object({ tries: z.array(TryEntry) }).safeParse(targetJob.checkpoint).data?.tries ?? [])
+    : [];
+  const entry = targetTries.find(t => t.index === parsed.tryIndex);
+  const failedSlot = entry?.status === 'failed'
+    || (!entry && (targetJob.state === 'failed' || targetJob.state === 'blocked') && parsed.tryIndex <= targetPayload.count);
+  if (!failedSlot) {
+    throw new InvalidTransition('Target set is not failed');
+  }
+
+  const nextPayload: StepJob = {
+    kind: 'step',
+    step: firstPayload.step,
+    firstJobId: firstJob.id,
+    workflow: firstPayload.workflow,
+    operation: firstPayload.operation,
+    count: 3,
+    ...(firstPayload.plan !== undefined && { plan: firstPayload.plan }),
+    ...(firstPayload.areas !== undefined && { areas: firstPayload.areas }),
+    ...(firstPayload.look !== undefined && { look: firstPayload.look }),
+    ...(firstPayload.settingsVersion !== undefined && { settingsVersion: firstPayload.settingsVersion }),
+  };
+
+  const namespacedRequestId = `${RETRY_SET_PREFIX}${targetJob.id}__${parsed.tryIndex}__${parsed.requestId}`;
+  const prior = jobByRequest(tx, project, namespacedRequestId);
+  if (prior) {
+    if (prior.comparisonId !== undefined || !isDeepStrictEqual(prior.payload, nextPayload)) {
+      throw new InvalidTransition('Request ID reused with different payload');
+    }
+    return readJob(tx, project, prior.id);
+  }
+
+  ensureStepSettled(tx, project, firstJob.id);
+  return submitJob(tx, project, namespacedRequestId, nextPayload, null, undefined, options);
+}
+
 export const StartSymbolSheetInput = z.strictObject({
   requestId: Id.max(128),
   sourceId: Id,
@@ -337,6 +423,9 @@ export function startSymbolSheetStep(
 ) {
   if (!options?.wholeGame) throw new WholeGameDisabled('wholeGame is disabled');
   const parsed = StartSymbolSheetInput.parse(input);
+  if (parsed.requestId.startsWith(RETRY_SET_PREFIX)) {
+    throw new InvalidTransition('Reserved requestId prefix');
+  }
   const srcArt = findArtwork(tx, project, parsed.sourceId);
   if (!srcArt) throw new MissingReference();
   if (srcArt.workflow.id !== 'flux-concept') {

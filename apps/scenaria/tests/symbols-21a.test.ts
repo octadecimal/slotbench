@@ -1116,3 +1116,231 @@ void test('Slice 21a: symbol planning preserves long concept prompts beyond 240 
   assert.equal(res.statusCode, 200, res.body);
   assert.ok(capturedPrompt.includes('STYLE_TAIL_PAST_240'), `Expected tail in prompt: ${capturedPrompt}`);
 });
+
+void test('Slice 21a: failed-set 3a single retry runs one provider turn, cancels unused slots, passes recovery, allows repeat retry, and protects namespace', async t => {
+  const { db, artworkRoot } = await openTestDb(t);
+  const passwordHash = await hash('secret123');
+  const ownerId = db.write(tx => insertAccount(tx, 'artist', passwordHash));
+  const project = db.write(tx => createProject(tx, ownerId, { name: 'Retry3aProj', requestId: randomUUID() }).project);
+  const conceptId = randomUUID();
+  const conceptPng = await solidPng(1152, 672, [40, 50, 70, 255]);
+  const store = artworkStore(db, artworkRoot);
+  const stg = await store.stagePublication(project.projectId, {
+    variant: {
+      id: conceptId,
+      assetId: conceptId,
+      sourceId: conceptId,
+      pivot: { x: 576, y: 336 },
+      crop: { source: { width: 1152, height: 672 }, output: { width: 1152, height: 672 }, region: { x: 0, y: 0, width: 1152, height: 672 } },
+    },
+    prompt: 'Harbor at dusk',
+    provider: 'comfyui',
+    model: 'flux-dev',
+    workflow: { id: 'flux-concept', version: 'v2' },
+    references: [],
+    derivatives: [],
+    settings: {},
+  }, [{ id: conceptId, bytes: conceptPng }]);
+  db.write(tx => stg(tx));
+
+  const app = await createApi({ db, origin: ORIGIN, key: randomBytes(32), artworkRoot, wholeGame: true });
+  t.after(async () => { await app.close(); });
+  const session = await signIn(app, 'artist', 'secret123');
+
+  const plan = GamePlan.parse({
+    placeAndMood: 'Harbor at dusk',
+    title: 'Retry3aHarbor',
+    grid: { columns: 5, rows: 3 },
+    windows: 'columns',
+    bonusLook: false,
+    symbols: [
+      { id: 's1', name: 'Lantern' },
+      { id: 's2', name: 'Wheel' },
+      { id: 's3', name: 'Anchor' },
+      { id: 's4', name: 'Shell' },
+      { id: 's5', name: 'Fish' },
+      { id: 's6', name: 'Bell' },
+    ],
+    conceptSymbols: ['s1', 's2', 's3', 's4', 's5', 's6'],
+  });
+  const look = { style: 'Cartoon', line: 'Bold and dark', form: 'Flat', material: 'Matte paint', light: 'Warm' } as const;
+
+  // Namespace protection on ordinary symbol-sheet
+  const reservedStart = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/symbol-sheet`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: {
+      requestId: `retrySet__${randomUUID()}__1__${randomUUID()}`,
+      sourceId: conceptId,
+      plan,
+      look,
+      boardState: 'empty_reels',
+      hasFigure: false,
+    },
+  });
+  assert.notEqual(reservedStart.statusCode, 201);
+
+  const startRes = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/symbol-sheet`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: {
+      requestId: randomUUID(),
+      sourceId: conceptId,
+      plan,
+      look,
+      boardState: 'empty_reels',
+      hasFigure: false,
+    },
+  });
+  assert.equal(startRes.statusCode, 201, startRes.body);
+  const firstJobId = z.object({ id: z.string() }).parse(startRes.json()).id;
+
+  const goodRgba = new Uint8Array(1152 * 672 * 4);
+  for (let i = 0; i < 6; i++) {
+    const ox = 80 + (i % 3) * 340;
+    const oy = 60 + Math.floor(i / 3) * 300;
+    for (let y = 0; y < 200; y++) {
+      for (let x = 0; x < 200; x++) {
+        const idx = ((oy + y) * 1152 + (ox + x)) * 4;
+        goodRgba[idx] = 40 + i * 35;
+        goodRgba[idx + 1] = 180 - i * 20;
+        goodRgba[idx + 2] = 90 + i * 25;
+        goodRgba[idx + 3] = 255;
+      }
+    }
+  }
+  const goodPng = await sharp(goodRgba, { raw: { width: 1152, height: 672, channels: 4 } }).png().toBuffer();
+  const emptyRgba = new Uint8Array(1152 * 672 * 4);
+  const emptyPng = await sharp(emptyRgba, { raw: { width: 1152, height: 672, channels: 4 } }).png().toBuffer();
+
+  const { OperationResult } = await import('../../../libs/scenaria/contracts/index.ts');
+  const { validateInventory } = await import('../hosted/recovery.ts');
+  const { runTurn } = await import('../worker/runner.ts');
+  const { triesHandler } = await import('../worker/tries.ts');
+  const { getJob } = await import('../../../libs/scenaria/queue/index.ts');
+
+  let providerCalls = 0;
+  let returnEmpty = false;
+  const syntheticProvider = {
+    available: () => Promise.resolve(true),
+    run(input: { requestId: string; seed?: number | undefined; operation: unknown }) {
+      providerCalls += 1;
+      const failNow = returnEmpty || providerCalls === 2;
+      return Promise.resolve(OperationResult.parse({
+        provider: 'comfyui',
+        model: 'flux-kontext',
+        workflow: { id: 'flux-symbol-sheet', version: 'v1' },
+        requestId: input.requestId,
+        dimensions: { width: 1152, height: 672 },
+        rgba: failNow ? emptyRgba : goodRgba,
+        layer: {
+          operation: input.operation,
+          ...(input.seed !== undefined && { seed: input.seed }),
+          processing: 'synthetic-symbol-sheet',
+          settings: {},
+          original: new Uint8Array(failNow ? emptyPng : goodPng),
+        },
+      }));
+    },
+  };
+  const handler = triesHandler(db, artworkRoot, true);
+
+  // Initial 3-try job: try 1 ready, try 2 failed, try 3 ready
+  for (let turn = 0; turn < 3; turn++) {
+    assert.equal(await runTurn(db, syntheticProvider, handler), true);
+  }
+  assert.equal(providerCalls, 3);
+  assert.equal(await runTurn(db, syntheticProvider, handler), false);
+  validateInventory(db);
+
+  // Namespace protection on /more
+  const reservedMore = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/${firstJobId}/more`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: { requestId: `retrySet__${firstJobId}__2__${randomUUID()}` },
+  });
+  assert.notEqual(reservedMore.statusCode, 201);
+
+  // Reject retrying ready slot 1
+  const readyRetryRes = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/${firstJobId}/retry-set`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: { requestId: randomUUID(), tryIndex: 1 },
+  });
+  assert.notEqual(readyRetryRes.statusCode, 201);
+
+  // Retry failed slot 2: idempotency with same requestId
+  const retryReq1 = randomUUID();
+  const retryRes1 = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/${firstJobId}/retry-set`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: { requestId: retryReq1, tryIndex: 2 },
+  });
+  assert.equal(retryRes1.statusCode, 201, retryRes1.body);
+  const retryJob1Id = z.object({ id: z.string() }).parse(retryRes1.json()).id;
+
+  const retryRes1Dup = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/${firstJobId}/retry-set`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: { requestId: retryReq1, tryIndex: 2 },
+  });
+  assert.equal(retryRes1Dup.statusCode, 201);
+  assert.equal(z.object({ id: z.string() }).parse(retryRes1Dup.json()).id, retryJob1Id);
+
+  // First retry fails on turn 1 -> settles 1 try, cancels remaining 2 slots, 1 provider call only
+  providerCalls = 0;
+  returnEmpty = true;
+  assert.equal(await runTurn(db, syntheticProvider, handler), true);
+  assert.equal(await runTurn(db, syntheticProvider, handler), false);
+  assert.equal(providerCalls, 1);
+  const retryJob1 = db.read(tx => getJob(tx, project.projectId, retryJob1Id))!;
+  assert.equal(retryJob1.state, 'cancelled');
+  assert.ok(Math.abs(retryJob1.progress - 1 / 3) < 1e-9);
+  validateInventory(db);
+
+  // Repeat retry on the failed retry job -> succeeds in 1 provider turn, cancels unused 2 slots
+  const retryRes2 = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/${retryJob1Id}/retry-set`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: { requestId: randomUUID(), tryIndex: 1 },
+  });
+  assert.equal(retryRes2.statusCode, 201, retryRes2.body);
+  const retryJob2Id = z.object({ id: z.string() }).parse(retryRes2.json()).id;
+
+  providerCalls = 0;
+  returnEmpty = false;
+  assert.equal(await runTurn(db, syntheticProvider, handler), true);
+  assert.equal(await runTurn(db, syntheticProvider, handler), false);
+  assert.equal(providerCalls, 1);
+  const retryJob2 = db.read(tx => getJob(tx, project.projectId, retryJob2Id))!;
+  assert.equal(retryJob2.state, 'cancelled');
+  assert.ok(Math.abs(retryJob2.progress - 1 / 3) < 1e-9);
+  validateInventory(db);
+
+  // Ordinary /more still runs all 3 tries
+  const moreRes = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/${firstJobId}/more`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: { requestId: randomUUID() },
+  });
+  assert.equal(moreRes.statusCode, 201, moreRes.body);
+  const moreJobId = z.object({ id: z.string() }).parse(moreRes.json()).id;
+  providerCalls = 0;
+  for (let turn = 0; turn < 3; turn++) {
+    assert.equal(await runTurn(db, syntheticProvider, handler), true);
+  }
+  assert.equal(await runTurn(db, syntheticProvider, handler), false);
+  assert.equal(providerCalls, 3);
+  const moreJob = db.read(tx => getJob(tx, project.projectId, moreJobId))!;
+  assert.equal(moreJob.state, 'completed');
+  assert.equal(moreJob.progress, 1);
+  validateInventory(db);
+});

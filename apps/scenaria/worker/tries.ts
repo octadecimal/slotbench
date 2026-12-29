@@ -456,48 +456,56 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
             const shadowRgba = createSymbolShadow(fitted.rgba, fitted.dimensions);
             const finishedBytes = await sharp(fitted.rgba, { raw: { ...fitted.dimensions, channels: 4 } }).png().toBuffer();
             const shadowBytes = await sharp(shadowRgba, { raw: { ...fitted.dimensions, channels: 4 } }).png().toBuffer();
-            symbolFiles.push({ id: rawId, bytes: rawBytes });
-            const pieceDims = { width: fitted.dimensions.width, height: fitted.dimensions.height };
-            const pieceCrop = {
-              source: pieceDims,
-              output: pieceDims,
-              region: { x: 0, y: 0, ...pieceDims },
-            };
-            const piecePivot = { x: pieceDims.width / 2, y: pieceDims.height / 2 };
-            pieceRegisters.push(
-              await store.stagePublication(job.projectId, {
-                variant: {
-                  id: finishedId,
-                  assetId: finishedId,
-                  sourceId: finishedId,
-                  pivot: piecePivot,
-                  crop: pieceCrop,
-                },
-                prompt: payload.step,
-                provider: result.provider,
-                model: result.model,
-                workflow: result.workflow,
-                references: [],
-                derivatives: [],
-                settings: { step: payload.step, tryIndex, pieceIndex: piece.index, role: 'finished' },
-              }, [{ id: finishedId, bytes: finishedBytes }]),
-              await store.stagePublication(job.projectId, {
-                variant: {
-                  id: shadowId,
-                  assetId: shadowId,
-                  sourceId: shadowId,
-                  pivot: piecePivot,
-                  crop: pieceCrop,
-                },
-                prompt: payload.step,
-                provider: result.provider,
-                model: result.model,
-                workflow: result.workflow,
-                references: [],
-                derivatives: [],
-                settings: { step: payload.step, tryIndex, pieceIndex: piece.index, role: 'shadow' },
-              }, [{ id: shadowId, bytes: shadowBytes }]),
-            );
+            if (operation.kind === 'enlargeBoard') {
+              symbolFiles.push(
+                { id: rawId, bytes: rawBytes },
+                { id: finishedId, bytes: finishedBytes },
+                { id: shadowId, bytes: shadowBytes },
+              );
+            } else {
+              symbolFiles.push({ id: rawId, bytes: rawBytes });
+              const pieceDims = { width: fitted.dimensions.width, height: fitted.dimensions.height };
+              const pieceCrop = {
+                source: pieceDims,
+                output: pieceDims,
+                region: { x: 0, y: 0, ...pieceDims },
+              };
+              const piecePivot = { x: pieceDims.width / 2, y: pieceDims.height / 2 };
+              pieceRegisters.push(
+                await store.stagePublication(job.projectId, {
+                  variant: {
+                    id: finishedId,
+                    assetId: finishedId,
+                    sourceId: finishedId,
+                    pivot: piecePivot,
+                    crop: pieceCrop,
+                  },
+                  prompt: payload.step,
+                  provider: result.provider,
+                  model: result.model,
+                  workflow: result.workflow,
+                  references: [],
+                  derivatives: [],
+                  settings: { step: payload.step, tryIndex, pieceIndex: piece.index, role: 'finished' },
+                }, [{ id: finishedId, bytes: finishedBytes }]),
+                await store.stagePublication(job.projectId, {
+                  variant: {
+                    id: shadowId,
+                    assetId: shadowId,
+                    sourceId: shadowId,
+                    pivot: piecePivot,
+                    crop: pieceCrop,
+                  },
+                  prompt: payload.step,
+                  provider: result.provider,
+                  model: result.model,
+                  workflow: result.workflow,
+                  references: [],
+                  derivatives: [],
+                  settings: { step: payload.step, tryIndex, pieceIndex: piece.index, role: 'shadow' },
+                }, [{ id: shadowId, bytes: shadowBytes }]),
+              );
+            }
             pieceRecords.push({
               index: piece.index,
               rawId,

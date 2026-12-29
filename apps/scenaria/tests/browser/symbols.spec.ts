@@ -239,14 +239,28 @@ test('Slice 21a: painting state shows progress and ready set', async ({ page }) 
   }, /Harbor Painting/);
 });
 
-test('Slice 21a: failed try shows reason and Paint Set again', async ({ page }) => {
+test('Slice 21a: failed try shows reason and Paint Set again replaces only that slot without phantom slots', async ({ page }) => {
   await withSymbolsPreview(page, false, { width: 1440, height: 900 }, async () => {
     await page.getByRole('button', { name: 'Runtime reels', exact: true }).click();
     await expect(page.getByRole('button', { name: 'View painting status' })).toBeVisible();
     await page.getByRole('button', { name: 'View painting status' }).click();
     await expect(page.getByText('The image host stopped answering. The other sets are safe.', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Paint Set 2 again' })).toBeVisible();
-  }, /Harbor Failed/);
+
+    await page.getByRole('button', { name: 'Paint Set 2 again' }).click();
+    await expect(page.getByText('3 of 3 sets are ready')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText('Set 4')).toHaveCount(0);
+
+    // Reload and verify Set 2 is replaced in-place with no phantom Set 4
+    await page.reload();
+    await expect(page.locator('.scene-board canvas')).toBeVisible();
+    await page.getByRole('button', { name: 'Runtime reels', exact: true }).click();
+    await page.getByRole('button', { name: 'Look at the three sets' }).click();
+    await expect(page.getByRole('button', { name: /^Set 2/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Set 4/ })).toHaveCount(0);
+    await page.getByRole('button', { name: /^Set 2/ }).click();
+    await expect(page.getByText('Set 2 on your reels')).toBeVisible();
+  }, /Harbor Failed/, ['--complete-queued']);
 });
 
 test('Slice 21a: live site (wholeGame off) hides symbol painting UI', async ({ page }) => {

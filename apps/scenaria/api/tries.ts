@@ -5,7 +5,8 @@ import { Id, MoreTriesInput, PickTryInput } from '../../../libs/scenaria/contrac
 import type { openDatabase, Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
 import { ownedProject } from '../../../libs/scenaria/projects/index.ts';
 import {
-  listSteps, OutdatedStepVersionError, pickStepTry, requestMoreTries, StartSymbolSheetInput, startSymbolSheetStep,
+  listSteps, OutdatedStepVersionError, pickStepTry, requestMoreTries, retryFailedSet, RetryFailedSetInput,
+  StartSymbolSheetInput, startSymbolSheetStep,
 } from '../../../libs/scenaria/tries/steps.ts';
 import { command, parse } from './jobs.ts';
 
@@ -82,6 +83,26 @@ export function triesController(
           return db.write(tx => {
             authorize(tx, req, project);
             return requestMoreTries(tx, project, jobId, input, { wholeGame });
+          });
+        } catch (error) {
+          if (error instanceof OutdatedStepVersionError) {
+            throw new ConflictException(error.message);
+          }
+          throw error;
+        }
+      });
+    }
+
+    @Post(':jobId/retry-set')
+    retrySet(@Req() req: FastifyRequest, @Param('project') project: string, @Param('jobId') jobId: string) {
+      db.read(tx => authorize(tx, req, project));
+      if (!Id.safeParse(jobId).success) throw new NotFoundException();
+      const input = parse(RetryFailedSetInput, req.body);
+      return command(() => {
+        try {
+          return db.write(tx => {
+            authorize(tx, req, project);
+            return retryFailedSet(tx, project, jobId, input, { wholeGame });
           });
         } catch (error) {
           if (error instanceof OutdatedStepVersionError) {

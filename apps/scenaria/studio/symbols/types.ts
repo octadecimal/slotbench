@@ -145,6 +145,25 @@ export async function requestMoreSheetTries(
   return readJson(`/projects/${projectId}/tries/${jobId}/more`, JobView, signal, csrf, { requestId });
 }
 
+export async function retryFailedSetTry(
+  projectId: string,
+  jobId: string,
+  csrf: string,
+  body: { requestId: string; tryIndex: number },
+  signal: AbortSignal,
+) {
+  return readJson(`/projects/${projectId}/tries/${jobId}/retry-set`, JobView, signal, csrf, body);
+}
+
+export function parseRetrySetTarget(requestId: string): { targetJobId: string; tryIndex: number } | undefined {
+  if (!requestId.startsWith('retrySet__')) return undefined;
+  const parts = requestId.slice('retrySet__'.length).split('__');
+  if (parts.length !== 3) return undefined;
+  const tryIndex = Number(parts[1]);
+  if (!parts[0] || !Number.isInteger(tryIndex) || tryIndex < 1 || tryIndex > 3) return undefined;
+  return { targetJobId: parts[0], tryIndex };
+}
+
 export async function pickStepSymbolTry(
   projectId: string,
   firstJobId: string,

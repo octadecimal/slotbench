@@ -22,7 +22,9 @@ import {
   OUTLINE_OPTIONS,
   outlineOptionToLookLine,
   postSymbolPlan,
+  parseRetrySetTarget,
   requestMoreSheetTries,
+  retryFailedSetTry,
   startSymbolSheetJob,
   type PlanStatus,
   type SetSymbolCandidate,
@@ -79,6 +81,7 @@ interface PendingRetry {
 
 interface SetTryData {
   setNumber: number;
+  tryIndex: number;
   jobId: string;
   firstJobId: string;
   status: 'ready' | 'failed' | 'busy' | 'queued' | 'interrupted';
@@ -302,42 +305,84 @@ export function useSymbolsFlow({
   }, [wholeGame, hasActiveJob, reloadSteps]);
 
   // Flatten tries across jobs of the latest step into Set 1..N.
+  // Dedicated failed-set retries (retrySet__<targetJobId>__<tryIndex>__...) replace their target slot in-place without phantom slots.
   const sets = useMemo<SetTryData[]>(() => {
     if (!latestStep) return [];
     const symbolIds = latestPlan?.symbols.slice(0, 6).map(s => s.id)
       ?? draftSymbols.map(s => s.id);
     const out: SetTryData[] = [];
+    const slotByKey = new Map<string, number>();
     let counter = 0;
+
+    const toSetData = (
+      setNumber: number,
+      job: StepSummaryView['jobs'][number],
+      entry: StepSummaryView['jobs'][number]['tries'][number],
+    ): SetTryData => {
+      if (entry.status === 'ready') {
+        const detail = job.details?.[entry.variantId];
+        const pieces = detail?.pieces ?? [];
+        const overrides = customAssignments.get(entry.variantId);
+        const assignments = overrides ?? autoAssignPieces(pieces, symbolIds);
+        return {
+          setNumber,
+          tryIndex: entry.index,
+          jobId: job.id,
+          firstJobId: latestStep.firstJobId,
+          status: 'ready',
+          variantId: entry.variantId,
+          pieces,
+          symbolNames: detail?.symbolNames ?? draftSymbols.map(s => s.name),
+          assignments,
+        };
+      }
+      return {
+        setNumber,
+        tryIndex: entry.index,
+        jobId: job.id,
+        firstJobId: latestStep.firstJobId,
+        status: 'failed',
+        reason: entry.reason,
+        pieces: [],
+        symbolNames: draftSymbols.map(s => s.name),
+        assignments: new Map(),
+      };
+    };
+
     for (const job of latestStep.jobs) {
+      const retryTarget = parseRetrySetTarget(job.requestId);
+      if (retryTarget) {
+        const targetKey = `${retryTarget.targetJobId}:${retryTarget.tryIndex}`;
+        const slotIdx = slotByKey.get(targetKey);
+        if (slotIdx !== undefined) {
+          const existing = out[slotIdx]!;
+          const entry = job.tries[0];
+          const updated: SetTryData = entry
+            ? toSetData(existing.setNumber, job, entry)
+            : {
+                setNumber: existing.setNumber,
+                tryIndex: 1,
+                jobId: job.id,
+                firstJobId: latestStep.firstJobId,
+                status: job.state === 'interrupted' ? 'interrupted'
+                  : ['queued', 'waiting', 'running'].includes(job.state) ? 'busy'
+                  : 'failed',
+                ...(job.warning && { reason: job.warning }),
+                pieces: [],
+                symbolNames: draftSymbols.map(s => s.name),
+                assignments: new Map(),
+              };
+          out[slotIdx] = updated;
+          slotByKey.set(`${job.id}:1`, slotIdx);
+        }
+        continue;
+      }
+
       for (const entry of job.tries) {
         counter += 1;
-        if (entry.status === 'ready') {
-          const detail = job.details?.[entry.variantId];
-          const pieces = detail?.pieces ?? [];
-          const overrides = customAssignments.get(entry.variantId);
-          const assignments = overrides ?? autoAssignPieces(pieces, symbolIds);
-          out.push({
-            setNumber: counter,
-            jobId: job.id,
-            firstJobId: latestStep.firstJobId,
-            status: 'ready',
-            variantId: entry.variantId,
-            pieces,
-            symbolNames: detail?.symbolNames ?? draftSymbols.map(s => s.name),
-            assignments,
-          });
-        } else {
-          out.push({
-            setNumber: counter,
-            jobId: job.id,
-            firstJobId: latestStep.firstJobId,
-            status: 'failed',
-            reason: entry.reason,
-            pieces: [],
-            symbolNames: draftSymbols.map(s => s.name),
-            assignments: new Map(),
-          });
-        }
+        const idx = out.length;
+        out.push(toSetData(counter, job, entry));
+        slotByKey.set(`${job.id}:${entry.index}`, idx);
       }
       const remaining = 3 - job.tries.length;
       if (remaining > 0) {
@@ -346,8 +391,11 @@ export function useSymbolsFlow({
           : 'failed';
         for (let r = 0; r < remaining; r++) {
           counter += 1;
+          const tryIndex = job.tries.length + r + 1;
+          const idx = out.length;
           out.push({
             setNumber: counter,
+            tryIndex,
             jobId: job.id,
             firstJobId: latestStep.firstJobId,
             status: r === 0 ? jobStatus : (jobStatus === 'busy' ? 'queued' : jobStatus),
@@ -356,6 +404,7 @@ export function useSymbolsFlow({
             symbolNames: draftSymbols.map(s => s.name),
             assignments: new Map(),
           });
+          slotByKey.set(`${job.id}:${tryIndex}`, idx);
         }
       }
     }
@@ -757,6 +806,17 @@ export function useSymbolsFlow({
       setActionError(err instanceof Error ? err.message : 'Could not request three more sets.');
     }
   }, [latestStep, projectId, csrf, signal, reloadSteps]);
+
+  const retryFailedSet = useCallback(async (jobId: string, tryIndex: number) => {
+    setActionError('');
+    try {
+      await retryFailedSetTry(projectId, jobId, csrf, { requestId: crypto.randomUUID(), tryIndex }, signal);
+      await reloadSteps();
+      setMode('wait');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not retry that set.');
+    }
+  }, [projectId, csrf, signal, reloadSteps]);
 
   const savedScenePicks = useMemo(() => {
     const map = new Map<string, SetSymbolCandidate>();
@@ -1305,7 +1365,7 @@ export function useSymbolsFlow({
                   {set.status === 'busy' && <span className="sy-bar"><i /></span>}
                   {set.status === 'failed' && (
                     <span className="sy-again">
-                      <Button size="small" disabled={hasActiveJob} onClick={() => { void requestMore(); }}>Paint Set {set.setNumber} again</Button>
+                      <Button size="small" disabled={hasActiveJob} onClick={() => { void retryFailedSet(set.jobId, set.tryIndex); }}>Paint Set {set.setNumber} again</Button>
                     </span>
                   )}
                   {set.status === 'interrupted' && (() => {
