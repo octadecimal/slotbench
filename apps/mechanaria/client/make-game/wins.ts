@@ -1,3 +1,5 @@
+import { defaultBoxColor } from "mechanaria-win-highlight-frontend";
+
 /** Default timing, size limits, and movement strength for win presentation. */
 export const winRules = {
   boxTime: 600,
@@ -8,5 +10,5 @@ export const winRules = {
   specialSignFadeMs: 300,
   strength: 1,
   boxKind: "gilded",
-  boxColor: "#ffe9b0",
+  boxColor: defaultBoxColor,
 } as const;

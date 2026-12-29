@@ -1,12 +1,15 @@
-import { readFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BuiltScene, drawScene, transformPoint } from "@slotbench/scene";
 import type { RecordedRound } from "mechanaria-engine-core/wire";
 import { readGameFolder } from "mechanaria-game-folder";
+import { defaultBoxColor } from "mechanaria-win-highlight-frontend";
 import { describe, expect, it } from "vitest";
 import { scenesOf } from "../src/game-parts.ts";
 import { openHeadlessGame, settleMicrotasks } from "../src/headless-game.ts";
 import { makeLossFrom, scaleRound } from "../src/scale-round.ts";
+import { makeGame } from "./make-game.ts";
 import { winRules } from "./wins.ts";
 
 const sampleDir = join(
@@ -424,9 +427,36 @@ describe("made-game soft special win", () => {
     expect(app.failures).toEqual([]);
   });
 
-  it("keeps the look and sign fade times beside the other win rules", () => {
+  it("keeps the look and sign fade times and single default box color beside the other win rules", async () => {
     expect(winRules.specialLookMs).toBe(600);
     expect(winRules.specialSignFadeMs).toBe(300);
+    expect(winRules.boxColor).toBe("#ffc64a");
+    expect(winRules.boxColor).toBe(defaultBoxColor);
+
+    const root = await mkdtemp(join(tmpdir(), "custom-box-color-"));
+    try {
+      const picturesDir = join(root, "pictures");
+      const outDir = join(root, "game");
+      await cp(join(sampleDir, "pictures"), picturesDir, { recursive: true });
+      const list = JSON.parse(
+        await readFile(join(picturesDir, "pictures.json"), "utf8"),
+      ) as { wins?: { boxColor?: string } };
+      list.wins = { ...list.wins, boxColor: "#44cc88" };
+      await writeFile(join(picturesDir, "pictures.json"), JSON.stringify(list));
+      await makeGame(picturesDir, outDir);
+      const made = JSON.parse(
+        await readFile(join(outDir, "game.json"), "utf8"),
+      ) as {
+        frontend: {
+          children: { winPresentation: { settings: Record<string, unknown> } };
+        };
+      };
+      expect(
+        made.frontend.children.winPresentation.settings["highlight.color"],
+      ).toBe("#44cc88");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("counts every twice-drawn picture and its clipped canvas coverage in Sample Six", async () => {

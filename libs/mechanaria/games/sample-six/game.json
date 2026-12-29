@@ -88,7 +88,7 @@
           "highlight.bigLimit": 8,
           "highlight.strength": 1,
           "highlight.kind": "gilded",
-          "highlight.color": "#ffe9b0",
+          "highlight.color": "#ffc64a",
           "counter.countUpTime": 700,
           "counter.mediumTime": 1600,
           "counter.bigTime": 2100,
