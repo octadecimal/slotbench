@@ -255,6 +255,9 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     return sheetTarget * easeInOut(share);
   };
 
+  let cachedSheetKey = "";
+  let cachedSheet: readonly Shape[] = [];
+
   const drawFrom = (
     positions: readonly KeptCell[],
     sheetAlpha: number,
@@ -274,15 +277,32 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     const glowGrid = glow?.grid;
 
     if (sheetAlpha > 0 && cells) {
-      shapes.push(
-        ...sheetShapes(
-          cells.scene,
-          grid,
-          positions.map(({ reel, row }) => [reel, row] as const),
-          sheetAlpha,
-          openingState,
-        ),
-      );
+      if (openingState === undefined) {
+        let posKey = `${sheetAlpha.toFixed(4)}:${grid[0]?.[0]?.x ?? 0},${grid[0]?.[0]?.y ?? 0},${grid[0]?.[0]?.width ?? 0}`;
+        for (const p of positions) posKey += `|${p.reel},${p.row}`;
+        if (posKey !== cachedSheetKey) {
+          cachedSheetKey = posKey;
+          cachedSheet = sheetShapes(
+            cells.scene,
+            grid,
+            positions.map(({ reel, row }) => [reel, row] as const),
+            sheetAlpha,
+            undefined,
+          );
+        }
+        shapes.push(...cachedSheet);
+      } else {
+        cachedSheetKey = "";
+        shapes.push(
+          ...sheetShapes(
+            cells.scene,
+            grid,
+            positions.map(({ reel, row }) => [reel, row] as const),
+            sheetAlpha,
+            openingState,
+          ),
+        );
+      }
     }
 
     for (const { reel, row, startedAt } of positions) {

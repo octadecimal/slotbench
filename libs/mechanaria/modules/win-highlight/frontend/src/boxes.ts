@@ -645,107 +645,31 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
         (cfg.sheen.travelStart +
           (cfg.sheen.travelEnd - cfg.sheen.travelStart) * u) *
           bw;
-      // Gradient normal direction is (bandW, slope); d=0 is x = left - (slope/bandW)*y, d=1 is shifted by +bandW + slope^2/bandW.
-      const k = slope / bandW;
-      const span = bandW + (slope * slope) / bandW;
-      for (const [d0, d1, weight] of [
-        [0.08, 0.92, 0.28],
-        [0.24, 0.76, 0.42],
-        [0.38, 0.62, 0.3],
-      ] as const) {
-        const xTop0 = left + d0 * span;
-        const xTop1 = left + d1 * span;
-        const poly = clipBandToRect(
-          [
-            [xTop0, by],
-            [xTop1, by],
-            [xTop1 - k * bh, by + bh],
-            [xTop0 - k * bh, by + bh],
+      shapes.push({
+        shape: "rectangle",
+        x: clipX,
+        y: clipY,
+        width: clipW,
+        height: clipH,
+        corner: Math.max(0, r0 * state.s - clipInset),
+        fill: {
+          kind: "linear",
+          x0: left,
+          y0: by,
+          x1: left + bandW,
+          y1: by + slope,
+          stops: [
+            { offset: 0, color: "#ffffff", opacity: 0 },
+            { offset: 0.5, color: "#ffffff", opacity: cfg.sheen.alpha },
+            { offset: 1, color: "#ffffff", opacity: 0 },
           ],
-          clipX,
-          clipY,
-          clipX + clipW,
-          clipY + clipH,
-        );
-        if (poly.length >= 3) {
-          shapes.push({
-            shape: "polygon",
-            points: poly,
-            fill: "#ffffff",
-            opacity: cfg.sheen.alpha * state.al * weight,
-            blend: "add",
-          });
-        }
-      }
+        },
+        opacity: state.al,
+        blend: "add",
+      });
     }
   }
   return shapes;
-}
-
-function clipBandToRect(
-  points: readonly (readonly [number, number])[],
-  minX: number,
-  minY: number,
-  maxX: number,
-  maxY: number,
-): [number, number][] {
-  const clipEdge = (
-    pts: readonly (readonly [number, number])[],
-    inside: (p: readonly [number, number]) => boolean,
-    intersect: (
-      a: readonly [number, number],
-      b: readonly [number, number],
-    ) => [number, number],
-  ): [number, number][] => {
-    const out: [number, number][] = [];
-    for (let i = 0; i < pts.length; i++) {
-      const cur = pts[i]!;
-      const prev = pts[(i + pts.length - 1) % pts.length]!;
-      const curIn = inside(cur);
-      const prevIn = inside(prev);
-      if (curIn) {
-        if (!prevIn) out.push(intersect(prev, cur));
-        out.push([cur[0], cur[1]]);
-      } else if (prevIn) {
-        out.push(intersect(prev, cur));
-      }
-    }
-    return out;
-  };
-  let result: [number, number][] = points.map(([x, y]) => [x, y]);
-  result = clipEdge(
-    result,
-    (p) => p[0] >= minX,
-    (a, b) => {
-      const t = (minX - a[0]) / (b[0] - a[0]);
-      return [minX, a[1] + t * (b[1] - a[1])];
-    },
-  );
-  result = clipEdge(
-    result,
-    (p) => p[0] <= maxX,
-    (a, b) => {
-      const t = (maxX - a[0]) / (b[0] - a[0]);
-      return [maxX, a[1] + t * (b[1] - a[1])];
-    },
-  );
-  result = clipEdge(
-    result,
-    (p) => p[1] >= minY,
-    (a, b) => {
-      const t = (minY - a[1]) / (b[1] - a[1]);
-      return [a[0] + t * (b[0] - a[0]), minY];
-    },
-  );
-  result = clipEdge(
-    result,
-    (p) => p[1] <= maxY,
-    (a, b) => {
-      const t = (maxY - a[1]) / (b[1] - a[1]);
-      return [a[0] + t * (b[0] - a[0]), maxY];
-    },
-  );
-  return result;
 }
 
 function gildedFrameShapes(

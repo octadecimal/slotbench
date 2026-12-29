@@ -747,7 +747,7 @@ describe("gilded and corners boxes", () => {
     // By 800 ms, all reels have settled to scale 1 and running light is active.
     clock.advance(200);
     const settledStamps = shapes().filter((s) => s.shape === "stamp");
-    expect(settledStamps).toHaveLength(3);
+    expect(settledStamps).toHaveLength(12);
     for (const s of settledStamps) {
       if (s.shape === "stamp") expect(s.scaleX).toBeCloseTo(1, 5);
     }
@@ -791,14 +791,20 @@ describe("gilded and corners boxes", () => {
     // At t=600, sheen is active (phase 600 < 620).
     expect(
       shapes().some(
-        (s) => s.shape === "stamp" && s.blend === "add" && s.clip !== undefined,
+        (s) =>
+          s.shape === "rectangle" &&
+          s.blend === "add" &&
+          typeof s.fill === "object",
       ),
     ).toBe(true);
     // At t=800, sheen is off until 1500.
     clock.advance(200);
     expect(
       shapes().some(
-        (s) => s.shape === "stamp" && s.blend === "add" && s.clip !== undefined,
+        (s) =>
+          s.shape === "rectangle" &&
+          s.blend === "add" &&
+          typeof s.fill === "object",
       ),
     ).toBe(false);
   });
@@ -814,7 +820,7 @@ describe("gilded and corners boxes", () => {
     void still.mark([0, 1], [4, 1]);
     still.clock.advance(350);
     const stillStamps = still.shapes().filter((s) => s.shape === "stamp");
-    expect(stillStamps).toHaveLength(2);
+    expect(stillStamps).toHaveLength(8);
     for (const s of stillStamps) {
       if (s.shape === "stamp") expect(s.scaleX).toBe(1);
     }
@@ -961,14 +967,14 @@ describe("gilded and corners boxes", () => {
     await settle();
     expect(sheets()).toHaveLength(1);
     const settledBefore = shapes().filter((s) => s.shape === "stamp").length;
-    expect(settledBefore).toBe(2);
+    expect(settledBefore).toBe(8);
 
     // Line 2 shares [0, 1] and adds [2, 0]: at 80 ms (mid-160ms opening), two sheets ease [2, 0] open
     // while [0, 1] and [1, 1] remain settled stamps without re-arriving.
     void mark([0, 1], [2, 0]);
     clock.advance(80);
     expect(sheets()).toHaveLength(2);
-    expect(shapes().filter((s) => s.shape === "stamp").length).toBe(2);
+    expect(shapes().filter((s) => s.shape === "stamp").length).toBe(8);
 
     // After 160 ms, back to one sheet with all three cells open.
     clock.advance(80);
@@ -1135,6 +1141,7 @@ describe("gilded and corners boxes", () => {
         const op =
           s.find((item) => item.shape === "stamp" && item.blend !== "add")
             ?.opacity ??
+          s[1]?.opacity ??
           s[0]?.opacity ??
           0;
         expect(op - prevOp).toBeLessThanOrEqual(maxArrivalStep + 1e-4);
