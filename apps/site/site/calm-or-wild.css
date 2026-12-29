@@ -61,11 +61,18 @@ html:not(.js) :is(#nights, #guess, .mood-interactive) { display: none; }
 #guess [data-name] { font-weight: 600; color: color-mix(in srgb, var(--mood, transparent) 70%, #fff); }
 #guess .view button:is(.calm, .wild) { border-color: var(--mood); box-shadow: inset 0 0 0 1px var(--mood); }
 #guess .spins { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 5px; }
-#guess .spins i { display: grid; place-items: center; aspect-ratio: 1; border-radius: 8px; background: rgb(255 244 230 / .045); font: 600 clamp(11px, 1.3vw, 13px)/1 Outfit, sans-serif; color: #3d2703; }
+#guess .spins i { position: relative; display: grid; place-items: center; aspect-ratio: 1; border-radius: 8px; background: rgb(255 244 230 / .045); font: 600 clamp(11px, 1.3vw, 13px)/1 Outfit, sans-serif; color: #3d2703; }
 #guess .spins i[data-win] { background: rgb(255 207 74 / .1); }
 #guess .spins i[data-win]::before { content: attr(data-win); display: grid; place-items: center; width: 86%; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle at 36% 30%, #ffe9a8, #ffcf4a 45%, #e6a817); }
 #guess .spins i[data-win].small::before { width: 58%; background: #b98d3a; color: #fff4e6; }
-#guess .spins i[data-win].big::before { width: 118%; z-index: 1; background: radial-gradient(circle at 36% 30%, #ffd0a0, #ff8a2b 50%, #e8505b); box-shadow: 0 0 18px rgb(255 138 43 / .6); color: #2a0f05; }
+#guess .spins i[data-win].big::before { position: absolute; width: 118%; z-index: 1; background: radial-gradient(circle at 36% 30%, #ffd0a0, #ff8a2b 50%, #e8505b); box-shadow: 0 0 18px rgb(255 138 43 / .6); color: #2a0f05; font-size: clamp(10px, 1.15vw, 12px); }
+@media (max-width: 699.98px) {
+  /* The words take a line of their own above the buttons. */
+  :is(#nights, #guess) figcaption { flex-wrap: wrap; }
+  :is(#nights, #guess) figcaption > span { order: -1; flex: 1 0 100%; }
+  #guess figcaption > span { min-height: 4.2em; }
+}
+#guess figcaption { min-height: 2.8em; }
 #guess .view:not(.done) button i.new::before { animation: coin-in .25s ease-out; }
 @keyframes coin-in { from { transform: scale(.2); } }
 @media (min-width: 700px) { #guess .view { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

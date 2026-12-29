@@ -39,7 +39,7 @@ const games = [
   { mood: "wild", name: "The wild one", hits: 16, top: 750, coins: [2, 17, 9, 18, 50], note: "Half of it hides in prizes only 1 spin in 476 wins." },
 ] as const;
 
-const prizes = ["under $1", "$1 to $5", "$5 to $20", "$20 to $100", "$100 and up"];
+const prizes = ["under $1", "$1 to $5", "$5 to $20", "$20 to $100", "$100+"];
 
 const sky = ({ mood, name }: typeof games[number]) => `<section class="${mood}">
         <p class="who"><b>${name}</b> <span>96% comes back</span></p>
@@ -132,7 +132,7 @@ export function calmOrWild(emotionaCard: string) {
       ${strip("A")}
       ${strip("B")}
     </div>
-    <figcaption><button class="pause" type="button" aria-label="Play the guessing game" hidden></button><span data-says><span class="mouse">Click the wild one.</span><span class="touch">Tap the wild one.</span> Each square is a spin, and a coin shows what it won.</span><button class="again" type="button" hidden>Deal again</button></figcaption>
+    <figcaption><button class="pause" type="button" aria-label="Play the guessing game" hidden></button><span data-says><span class="mouse">Click the wild one.</span><span class="touch">Tap the wild one.</span> Each square is a spin, and a coin shows what it won. The small ones are under $1.</span><button class="again" type="button" hidden>Deal again</button></figcaption>
     <p class="sr" role="status"></p>
   </figure>
   <p>Less than a penny apart, and you can tell them apart in seconds. That’s exactly what we wanted.</p>
