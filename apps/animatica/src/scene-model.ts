@@ -942,20 +942,8 @@ export function analyzeScene(
   for (const sprite of drawn.sprites) {
     drawnElementIds.add(sprite.elementId);
   }
-  const parentGroupOf = new Map<string, string>();
-  for (const el of scene.hierarchy.elements) {
-    if (el.kind === "group") {
-      for (const childId of el.children) {
-        parentGroupOf.set(childId, el.id);
-      }
-    }
-  }
-  for (const id of [...drawnElementIds]) {
-    let parentId = parentGroupOf.get(id);
-    while (parentId !== undefined) {
-      drawnElementIds.add(parentId);
-      parentId = parentGroupOf.get(parentId);
-    }
+  for (const [id, node] of drawn.nodes) {
+    if (node.visible) drawnElementIds.add(id);
   }
 
   // Group clips by target key.

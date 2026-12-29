@@ -764,6 +764,9 @@ export async function createLivePicture(
     }));
 
     drawnElementIds = new Set<string>();
+    for (const [id, node] of drawn.nodes) {
+      if (node.visible) drawnElementIds.add(id);
+    }
     wrapperByElementId = new Map<string, Container>();
     lightEffectSprites = [];
     reelsBandInfo = undefined;
