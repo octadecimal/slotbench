@@ -1211,21 +1211,44 @@ void test('legacy 6a grouped reparent receipt missing carrier ancestor parts rec
   const tied = db.write(tx => editScene(tx, scope, {
     target: 'lamp', commandId: 'tie-grouped', expectedRevision: added.scene.revisionId, edit: tie.edit,
   }, undefined, options));
+  const untied = db.write(tx => editScene(tx, scope, {
+    ...tied.inverse!, commandId: 'untie-grouped-undo', expectedRevision: tied.scene.revisionId,
+  }, undefined, options));
+  const retied = db.write(tx => editScene(tx, scope, {
+    ...untied.inverse!, commandId: 'retie-grouped-redo', expectedRevision: untied.scene.revisionId,
+  }, undefined, options));
 
-  // Simulate a historical 6a receipt whose inverse.expected lacks the new 'carrier ancestor ...' parts.
+  // Simulate historical 6a tie, undo and redo receipts whose request.expected and inverse.expected lack 'carrier ancestor ...'.
   db.write(tx => {
-    const row = z.object({ seq: z.number(), inverse: z.string() }).parse(
-      tx.get('SELECT seq, inverse FROM scene_receipts WHERE command=?', 'tie-grouped'),
-    );
-    const inv = z.object({
-      target: z.string(),
-      edit: z.unknown(),
-      expected: z.object({ type: z.literal('SceneParts'), parts: z.record(z.string(), z.string()) }),
-    }).parse(JSON.parse(row.inverse));
-    for (const key of Object.keys(inv.expected.parts)) {
-      if (key.startsWith('carrier ancestor ')) delete inv.expected.parts[key];
+    const stripAncestors = (parts: Record<string, string>) => {
+      for (const key of Object.keys(parts)) {
+        if (key.startsWith('carrier ancestor ')) delete parts[key];
+      }
+    };
+    for (const cmdId of ['tie-grouped', 'untie-grouped-undo', 'retie-grouped-redo']) {
+      const row = z.object({ seq: z.number(), request: z.string(), inverse: z.string() }).parse(
+        tx.get('SELECT seq, request, inverse FROM scene_receipts WHERE command=?', cmdId),
+      );
+      const req = z.object({
+        kind: z.literal('manual'),
+        actor: z.string(),
+        command: z.object({
+          target: z.string(),
+          commandId: z.string(),
+          expectedRevision: z.string(),
+          edit: z.unknown(),
+          expected: z.object({ type: z.literal('SceneParts'), parts: z.record(z.string(), z.string()) }).optional(),
+        }),
+      }).parse(JSON.parse(row.request));
+      if (req.command.expected) stripAncestors(req.command.expected.parts);
+      const inv = z.object({
+        target: z.string(),
+        edit: z.unknown(),
+        expected: z.object({ type: z.literal('SceneParts'), parts: z.record(z.string(), z.string()) }),
+      }).parse(JSON.parse(row.inverse));
+      stripAncestors(inv.expected.parts);
+      tx.run('UPDATE scene_receipts SET request=?, inverse=? WHERE seq=?', JSON.stringify(req), JSON.stringify(inv), row.seq);
     }
-    tx.run('UPDATE scene_receipts SET inverse=? WHERE seq=?', JSON.stringify(inv), row.seq);
   });
 
   const remote = memoryStore();
@@ -1235,8 +1258,35 @@ void test('legacy 6a grouped reparent receipt missing carrier ancestor parts rec
   await restorePoint(point, recovered, remote);
   const recoveredDb = openDatabase(join(recovered, 'scenaria.sqlite'));
   try {
-    assert.deepEqual(recoveredDb.read(tx => openScene(tx, scope)).scene, tied.scene);
+    assert.deepEqual(recoveredDb.read(tx => openScene(tx, scope)).scene, retied.scene);
   } finally {
     recoveredDb.close();
   }
+
+  // Tampering with an unrelated part in request.command.expected must still fail recovery.
+  db.write(tx => {
+    const row = z.object({ seq: z.number(), request: z.string() }).parse(
+      tx.get('SELECT seq, request FROM scene_receipts WHERE command=?', 'untie-grouped-undo'),
+    );
+    const req = z.object({
+      kind: z.literal('manual'),
+      actor: z.string(),
+      command: z.object({
+        target: z.string(),
+        commandId: z.string(),
+        expectedRevision: z.string(),
+        edit: z.unknown(),
+        expected: z.object({ type: z.literal('SceneParts'), parts: z.record(z.string(), z.string()) }),
+      }),
+    }).parse(JSON.parse(row.request));
+    req.command.expected.parts['tampered'] = 'bad';
+    tx.run('UPDATE scene_receipts SET request=? WHERE seq=?', JSON.stringify(req), row.seq);
+  });
+  const tamperedRemote = memoryStore();
+  const tamperedRecovered = mkdtempSync(join(tmpdir(), 'wg-6a-tamper-'));
+  t.after(() => rmSync(tamperedRecovered, { recursive: true, force: true }));
+  await assert.rejects(async () => {
+    const tamperedPoint = await backupPoint(dir, tamperedRemote);
+    await restorePoint(tamperedPoint, tamperedRecovered, tamperedRemote);
+  });
 });

@@ -594,6 +594,98 @@ void test('stale tie replay via SceneController, uneven/deleted-host restores, z
   assert.ok(ctrlRemoved.conflict, 'stale tie must not resurrect a removed lamp');
   assert.equal(readSceneLight(ctrlRemoved.conflict, 'lamp'), null);
 
+  // 1c. Queued logo move + tie at reach 100: logo move rebases, then stale tie must not overwrite reach 210 or resurrect removed lamp.
+  const makeRebaseController = (rebasedLogoScene: BuiltScene, conflictAfterRebase: BuiltScene) => {
+    let calls = 0;
+    return new SceneController(withLamp, {
+      ownerId: 'artist',
+      current: () => 'artist',
+      subscribe: () => () => undefined,
+      api: {
+        open: () => Promise.resolve(withLamp),
+        list: () => Promise.resolve([]),
+        compare: () => Promise.reject(new Error('unused')),
+        save: () => {
+          calls++;
+          if (calls === 1) return Promise.resolve(rebasedLogoScene);
+          return Promise.reject(changedScene(conflictAfterRebase));
+        },
+      },
+    }, () => true);
+  };
+  const logoMove: Edit = { type: 'MoveElement', position: { x: 12, y: 14 } };
+  const afterLogoOnReach210 = apply(reach210ByOther, 'logo', logoMove).scene;
+  const ctrlRebaseReach = makeRebaseController(afterLogoOnReach210, afterLogoOnReach210);
+  ctrlRebaseReach.connect();
+  await new Promise(r => setTimeout(r, 20));
+  ctrlRebaseReach.edit({ target: 'logo', edit: logoMove });
+  ctrlRebaseReach.edit({ target: 'lamp', edit: tieHost.edit });
+  await new Promise(r => setTimeout(r, 30));
+  assert.ok(ctrlRebaseReach.conflict);
+  ctrlRebaseReach.resolve(new Set([0]));
+  assert.ok(ctrlRebaseReach.conflict, 'rebased stale tie must not overwrite reach 210');
+  const rebasedConflictLamp = readSceneLight(ctrlRebaseReach.conflict, 'lamp')?.element;
+  assert.ok(rebasedConflictLamp && isLamp(rebasedConflictLamp) && rebasedConflictLamp.reach === 210);
+
+  const afterLogoOnRemoved = apply(removedByOther, 'logo', logoMove).scene;
+  const ctrlRebaseRemoved = makeRebaseController(afterLogoOnRemoved, afterLogoOnRemoved);
+  ctrlRebaseRemoved.connect();
+  await new Promise(r => setTimeout(r, 20));
+  ctrlRebaseRemoved.edit({ target: 'logo', edit: logoMove });
+  ctrlRebaseRemoved.edit({ target: 'lamp', edit: tieHost.edit });
+  await new Promise(r => setTimeout(r, 30));
+  assert.ok(ctrlRebaseRemoved.conflict);
+  ctrlRebaseRemoved.resolve(new Set([0]));
+  assert.ok(ctrlRebaseRemoved.conflict, 'rebased stale tie must not resurrect a removed lamp');
+  assert.equal(readSceneLight(ctrlRebaseRemoved.conflict, 'lamp'), null);
+
+  // 1d. Valid queued tie followed by a reach edit when both are selected after conflict succeeds cleanly.
+  let serverScene = withLamp;
+  let firstChained = true;
+  const ctrlChained = new SceneController(withLamp, {
+    ownerId: 'artist',
+    current: () => 'artist',
+    subscribe: () => () => undefined,
+    api: {
+      open: () => Promise.resolve(serverScene),
+      list: () => Promise.resolve([]),
+      compare: () => Promise.reject(new Error('unused')),
+      save: write => {
+        if (firstChained) {
+          firstChained = false;
+          serverScene = apply(withLamp, 'logo', logoMove).scene;
+          return Promise.reject(changedScene(serverScene));
+        }
+        if (write.path === '/commands') {
+          const applied = applyEdit(serverScene, write.body.command, {
+            actor: 'artist',
+            revisionId: serverScene.revisionId + '-s',
+            ...(write.body.confirmation !== undefined && { confirmation: write.body.confirmation }),
+          });
+          serverScene = applied.scene;
+          write.onInverse?.(applied.inverse);
+        }
+        return Promise.resolve(serverScene);
+      },
+    },
+  }, () => true);
+  ctrlChained.connect();
+  await new Promise(r => setTimeout(r, 20));
+  ctrlChained.edit({ target: 'lamp', edit: tieHost.edit });
+  const chainedLamp = readSceneLight(ctrlChained.scene, 'lamp')!;
+  assert.ok(isLamp(chainedLamp.element));
+  ctrlChained.edit({
+    target: 'lamp',
+    edit: { type: 'SetSceneLight', lightKind: 'lamp', light: { ...chainedLamp, element: { ...chainedLamp.element, reach: 210 } } },
+  });
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(ctrlChained.conflict);
+  ctrlChained.resolve(new Set([0, 1]));
+  await new Promise(r => setTimeout(r, 40));
+  assert.equal(ctrlChained.conflict, undefined);
+  const resolvedChained = readSceneLight(ctrlChained.scene, 'lamp');
+  assert.ok(resolvedChained && resolvedChained.parent === 'host' && isLamp(resolvedChained.element) && resolvedChained.element.reach === 210);
+
   // 2a. Tie standalone lamp with rotation 0.3 and scale 2x1, then restore preceding revision.
   const rotatedStandalone = structuredClone(withLamp);
   rotatedStandalone.layouts.landscape.placements.lamp = {

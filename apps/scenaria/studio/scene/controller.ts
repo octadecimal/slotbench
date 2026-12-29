@@ -2,7 +2,7 @@ import type { BuiltScene } from '../../../../libs/scenaria/contracts/index.ts';
 import { changesBetween, independent } from '../../../../libs/scenaria/revisions/changes.ts';
 import { SnapshotName } from '../../../../libs/scenaria/revisions/snapshot.ts';
 import { applyEdit, LockError, SceneConflict } from '../../../../libs/scenaria/scene/index.ts';
-import { readSceneLight } from '../../../../libs/scenaria/scene/lights.ts';
+import { readSceneLight, type SetSceneLight } from '../../../../libs/scenaria/scene/lights.ts';
 import { AccessUnavailable, Rejected, type Change, type Review, type Revisions, type Write } from './revisions.ts';
 
 export type Session = {
@@ -12,8 +12,22 @@ export type Session = {
   subscribe: (invalidate: (revisionId?: string) => void) => () => void;
 };
 
-type Pending = { change: Change; id: string; override: boolean; inverse?: Change };
+type Pending = {
+  change: Change; id: string; override: boolean; inverse?: Change;
+  priorLamp?: SetSceneLight['light'] | undefined;
+};
 type Confirm = (question: string) => boolean;
+
+function validatePendingLight(next: BuiltScene, item: Pending) {
+  if (item.change.edit.type !== 'SetSceneLight' || !item.change.edit.light) return;
+  const wasSaved = item.priorLamp;
+  if (!wasSaved) return;
+  const nowSaved = readSceneLight(next, item.change.target);
+  if (!nowSaved) throw new SceneConflict('Lamp was removed');
+  if (wasSaved.parent !== item.change.edit.light.parent && nowSaved.parent === item.change.edit.light.parent) {
+    throw new SceneConflict('Lamp parent already changed');
+  }
+}
 
 function prepare(base: BuiltScene, item: Pending, confirm: Confirm) {
   const command = { ...item.change, commandId: item.id, expectedRevision: base.revisionId };
@@ -52,6 +66,7 @@ function replay(saved: BuiltScene, prediction: BuiltScene, queue: Pending[]) {
     let next = saved;
     for (const item of queue) {
       if (changes.some(remote => !independent(saved, remote, item.change))) return;
+      validatePendingLight(next, item);
       const result = prepare(next, item, () => false);
       if (!result) return;
       next = result.scene;
@@ -166,7 +181,14 @@ export class SceneController {
   edit(change: Change, direction?: Stack): true | undefined {
     if (!this.editable) return;
     try {
-      const item: Pending = { change, id: crypto.randomUUID(), override: false };
+      const item: Pending = {
+      change,
+      id: crypto.randomUUID(),
+      override: false,
+      ...(change.edit.type === 'SetSceneLight' && change.edit.light && {
+        priorLamp: readSceneLight(this.scene, change.target),
+      }),
+    };
       const result = prepare(this.scene, item, this.confirm);
       if (!result) return;
       item.inverse = result.inverse;
@@ -300,16 +322,13 @@ export class SceneController {
     try {
       for (const [index, original] of this.queue.entries()) {
         if (!selected.has(index)) continue;
-        if (original.change.edit.type === 'SetSceneLight' && original.change.edit.light) {
-          const wasSaved = readSceneLight(this.base, original.change.target);
-          const nowSaved = readSceneLight(next, original.change.target);
-          if (wasSaved && !nowSaved) throw new SceneConflict('Lamp was removed');
-          if (wasSaved && nowSaved && wasSaved.parent !== original.change.edit.light.parent
-            && nowSaved.parent === original.change.edit.light.parent) {
-            throw new SceneConflict('Lamp parent already changed');
-          }
-        }
-        const item = { change: original.change, id: crypto.randomUUID(), override: false };
+        validatePendingLight(next, original);
+        const item: Pending = {
+          change: original.change,
+          id: crypto.randomUUID(),
+          override: false,
+          ...(original.priorLamp !== undefined && { priorLamp: original.priorLamp }),
+        };
         const result = prepare(next, item, this.confirm);
         if (!result) return;
         next = result.scene;

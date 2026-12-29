@@ -885,6 +885,10 @@ type Operation = Pick<EditCommand, 'target' | 'edit' | 'expected'>;
 
 // Project from the scene, not the submitted values. The inverse can remove
 // records the edit added, so include even inactive variants of those assets.
+export function commandProjection(scene: BuiltScene, operation: Operation): Expected {
+  return projection(scene, operation);
+}
+
 function projection(scene: BuiltScene, { target, edit }: Operation): Expected {
   const parts: Record<string, string> = {};
   const include = (name: string, value: unknown) => { parts[name] = canonical(value ?? null); };
