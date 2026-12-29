@@ -12,6 +12,11 @@ import { fitScene, type Scene } from "../../scene/index.ts";
 import { buildScene } from "./build-scene.ts";
 import type { CanvasCorners } from "./drawn-part.ts";
 import type { StageMotion } from "./motion.ts";
+import {
+  computeResolution,
+  createSharpnessController,
+  type MaxSharpness,
+} from "./sharpness.ts";
 import { loadTextures } from "./textures.ts";
 
 export type { CanvasCorners };
@@ -34,6 +39,10 @@ export interface StageOptions {
   readonly idle?: ReadonlyMap<string, Readonly<Record<string, string | null>>>;
   /** Called after the stage renders, including on resize and context restoration. */
   readonly afterDraw?: () => void;
+  /** Optional frame rate limit, used as the baseline for sharpness stepping. */
+  readonly maxFrameRate?: number | undefined;
+  /** Optional sharpness limits per device class. */
+  readonly maxSharpness?: MaxSharpness | undefined;
 }
 
 export interface PageStage extends StageRun {
@@ -53,6 +62,8 @@ export interface PageStage extends StageRun {
    * nothing once it was stopped.
    */
   readonly draw: () => void;
+  /** Current canvas pixels per scene pixel. */
+  readonly sharpness: () => number;
   /**
    * Draws nothing more, and lets go of the images and the canvas. The browser does not
    * draw on that canvas again, so the next stage needs a new one.
@@ -97,6 +108,8 @@ async function openStage(
     initialLooks,
     idle,
     afterDraw,
+    maxFrameRate,
+    maxSharpness,
   }: StageOptions,
   taken: (() => void)[],
 ): Promise<Omit<PageStage, "stop">> {
@@ -128,6 +141,15 @@ async function openStage(
   let lastWidth = -1;
   let lastHeight = -1;
   let lastDpr = -1;
+  let currentFitScale = 1;
+  let currentResolution = devicePixelRatio;
+  const coarsePointer =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches;
+  const sharpnessController = createSharpnessController(
+    maxFrameRate !== undefined ? { maxFrameRate } : undefined,
+  );
   const isHidden = () =>
     typeof document !== "undefined" && document.hidden === true;
   const sizeChanged = () =>
@@ -148,20 +170,46 @@ async function openStage(
     }
     dirtyWhileHidden = false;
     drawing = true;
+    const renderTime = drawTime ?? clock.now();
     try {
       if (sizeChanged()) {
         try {
           applyFit();
         } finally {
-          stageMotion?.drawNow(drawTime ?? clock.now());
+          stageMotion?.drawNow(renderTime);
           renderer.render(root);
         }
       } else {
-        stageMotion?.drawNow(drawTime ?? clock.now());
+        stageMotion?.drawNow(renderTime);
         renderer.render(root);
       }
     } finally {
       drawing = false;
+    }
+    if (
+      lastWidth > 0 &&
+      lastHeight > 0 &&
+      sharpnessController.onFrame(
+        renderTime,
+        currentResolution,
+        Math.min(1, lastDpr > 0 ? lastDpr : devicePixelRatio),
+      )
+    ) {
+      currentResolution = computeResolution({
+        width: lastWidth,
+        height: lastHeight,
+        dpr: lastDpr,
+        fitScale: currentFitScale,
+        coarsePointer,
+        maxSharpness,
+        step: sharpnessController.step(),
+      });
+      renderer.resize(
+        Math.max(1, lastWidth),
+        Math.max(1, lastHeight),
+        currentResolution,
+      );
+      changed();
     }
     if (afterDraw && !renderer.context.isLost) afterDraw();
   };
@@ -292,9 +340,10 @@ async function openStage(
     lastWidth = width;
     lastHeight = height;
     lastDpr = dpr;
-    // A canvas that is not shown has no size, and WebGL needs one.
-    renderer.resize(Math.max(1, width), Math.max(1, height), dpr);
-    if (width === 0 || height === 0) return;
+    if (width === 0 || height === 0) {
+      renderer.resize(1, 1, dpr);
+      return;
+    }
     const turned: {
       readonly id: string;
       readonly built: ReturnType<typeof buildScene>;
@@ -311,6 +360,7 @@ async function openStage(
         }
       }
     }
+    let primaryFitScale: number | undefined;
     for (const { fillsSafeArea, built: scene } of built.values()) {
       const { size, safeArea } = scene.layout;
       const { scale, x, y } = fitScene(
@@ -318,10 +368,24 @@ async function openStage(
         size,
         fillsSafeArea ? safeArea : undefined,
       );
+      primaryFitScale ??= scale;
       const { container } = scene;
       container.scale.set(scale);
       container.position.set(x, y);
     }
+    currentFitScale = primaryFitScale ?? 1;
+    sharpnessController.reset(clock.now());
+    currentResolution = computeResolution({
+      width,
+      height,
+      dpr,
+      fitScale: currentFitScale,
+      coarsePointer,
+      maxSharpness,
+      step: 0,
+    });
+    // A canvas that is not shown has no size, and WebGL needs one.
+    renderer.resize(Math.max(1, width), Math.max(1, height), currentResolution);
     for (const { built } of turned) built.layoutChanged();
   };
   applyFit();
@@ -402,6 +466,7 @@ async function openStage(
         throw new Error("The browser has taken the graphics context away.");
       }
     },
+    sharpness: () => currentResolution * currentFitScale,
     corners(reference) {
       if (stopped || !("element" in reference)) return undefined;
       return built

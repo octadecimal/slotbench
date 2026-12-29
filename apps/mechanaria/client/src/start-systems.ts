@@ -73,6 +73,12 @@ export async function startSystems(
       scenes: scenesOf({ scene }),
       onStage,
       ...(idle.size > 0 && { idle }),
+      ...(pageConfig?.maxFrameRate !== undefined && {
+        maxFrameRate: pageConfig.maxFrameRate,
+      }),
+      ...(pageConfig?.maxSharpness !== undefined && {
+        maxSharpness: pageConfig.maxSharpness,
+      }),
     });
     const sceneSounds: SceneSounds = plays;
     const audio = await createAudio({

@@ -1,5 +1,5 @@
 import { check, mustPass } from "mechanaria-engine-core/contract";
-import { checkGame, checkPage, type Page } from "mechanaria-engine-core/document";
+import { checkGame, checkPage } from "mechanaria-engine-core/document";
 import { checkMathFacts } from "mechanaria-engine-core/math";
 import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
 import {
@@ -49,7 +49,7 @@ export async function loadPageGame(
       );
     }
   };
-  const [game, page, baseScene, facts, manifest] = await Promise.all([
+  const [game, pageConfig, baseScene, facts, manifest] = await Promise.all([
     read("game.json", (json) => mustPass("The game", checkGame(json))),
     readOptional("page.json", (json) =>
       mustPass("The page", checkPage(json)),
@@ -77,7 +77,7 @@ export async function loadPageGame(
   });
   return {
     game,
-    ...(page !== undefined && { page }),
+    ...(pageConfig !== undefined && { page: pageConfig }),
     scene,
     facts,
     manifest,
