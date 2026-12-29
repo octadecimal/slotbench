@@ -333,13 +333,69 @@ export function playMotion(
     boxes.clear();
   }
 
-  function longestBlend() {
-    let longest = blendMs;
-    for (const play of plays.values()) {
-      if (play.blend !== undefined && play.blend > longest)
-        longest = play.blend;
+  function movementSubjects(play: Started): string[] {
+    if (play.clip.kind === "movement") {
+      return [rigKey(play.clip.target, play.position)];
     }
-    return longest;
+    if (play.clip.kind !== "sequence") return [];
+    const keys = new Set<string>();
+    for (const block of sequenceEntries(
+      clips,
+      play.clip,
+      play.start,
+      play.position,
+      play.end,
+    ) ?? []) {
+      if (block.clip.kind !== "movement") continue;
+      const pos =
+        block.place.kind === "reel"
+          ? block.place
+          : block.place.kind === "game"
+            ? play.position
+            : undefined;
+      keys.add(rigKey(block.clip.target, pos));
+    }
+    return [...keys];
+  }
+
+  function keepPlays(time: number): Set<number> {
+    const kept = new Set<number>();
+    const bySubject = new Map<string, [number, Started][]>();
+    for (const [id, play] of plays) {
+      if (play.end > time) kept.add(id);
+      for (const key of movementSubjects(play)) {
+        const list = bySubject.get(key);
+        if (list) list.push([id, play]);
+        else bySubject.set(key, [[id, play]]);
+      }
+    }
+    for (const list of bySubject.values()) {
+      list.sort(
+        (a, b) => b[1].end - a[1].end || b[1].start - a[1].start || b[0] - a[0],
+      );
+      const alive: Started[] = [];
+      let ended = 0;
+      for (const [id, play] of list) {
+        if (play.end > time) {
+          alive.push(play);
+          continue;
+        }
+        if (ended >= 3) continue;
+        const needed =
+          play.end + blendMs > time ||
+          alive.some(
+            (other) =>
+              other.start <= play.end &&
+              other.start + (other.blend ?? blendMs) > time,
+          );
+        if (needed) {
+          ended += 1;
+          kept.add(id);
+          alive.push(play);
+        }
+      }
+    }
+    return kept;
   }
 
   function draw(time: number) {
@@ -347,12 +403,12 @@ export function playMotion(
     checkTime(time);
     lastTime = time;
 
-    const keepBlend = longestBlend();
+    const kept = keepPlays(time);
     const starts = movementStarts(
       clips,
-      [...plays.values()].filter(
-        ({ start, end }) => start <= time && end + keepBlend > time,
-      ),
+      [...plays]
+        .filter(([id, { start }]) => start <= time && kept.has(id))
+        .map(([, play]) => play),
     );
     for (const { clip, start, end, position } of starts) {
       if (clip.target.kind === "symbol" && start <= time && time < end) {
@@ -524,13 +580,9 @@ export function playMotion(
     },
     forget(time) {
       checkTime(time);
-      const keepBlend = longestBlend();
+      const kept = keepPlays(time);
       for (const [id, play] of plays) {
-        const blend =
-          play.clip.kind === "movement" || play.clip.kind === "sequence"
-            ? keepBlend
-            : 0;
-        if (play.end + blend > time) continue;
+        if (kept.has(id)) continue;
         release(play);
         plays.delete(id);
       }

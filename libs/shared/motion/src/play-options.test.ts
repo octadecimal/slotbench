@@ -210,6 +210,18 @@ const seqClip: Clip = {
   ],
 };
 
+const moveAndSpark: Clip = {
+  kind: "sequence",
+  id: "move-spark",
+  name: "move-spark",
+  length: 1000,
+  markers: [],
+  blocks: [
+    { id: "m", clipId: "move-b", start: 0, length: 1000 },
+    { id: "p", clipId: "spark", start: 0, length: 500 },
+  ],
+};
+
 const motion: MotionDocument = {
   schemaVersion: 1,
   rigs: [
@@ -243,6 +255,7 @@ const motion: MotionDocument = {
     glowClip,
     framesClip,
     seqClip,
+    moveAndSpark,
   ],
 };
 
@@ -359,6 +372,55 @@ describe("play options: blend", () => {
         }),
       ).toThrow(RangeError);
     }
+    player.destroy();
+  });
+
+  it("bounds retained ended plays to at most 3 predecessors per subject and expires by each play's own blend", () => {
+    const { player, front } = openPlayer();
+    // Fixed-seed 10-minute run: 1,200 triggers at 500 ms intervals with 600,000 ms blends.
+    let state = 728351;
+    const nextInt = (bound: number) => {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return state % bound;
+    };
+    const activeIds: number[] = [];
+    for (let step = 0; step < 1200; step += 1) {
+      const now = step * 500;
+      const blend = nextInt(3) === 0 ? 600_000 : 250;
+      const id = player.play("move-spark", now, { blend });
+      if (id !== undefined) activeIds.push(id);
+      player.draw(now + 100);
+      player.forget(now + 100);
+      // At most 2 active overlapping 1000 ms combos + 3 retained ended predecessors = 5.
+      expect(front.children.length).toBeLessThanOrEqual(5);
+      // Periodically simulate a snap (immediate stop without time).
+      if (step > 0 && step % 240 === 0) {
+        for (const active of activeIds.splice(0)) player.stop(active);
+        player.draw(now + 100);
+        player.forget(now + 100);
+        expect(front.children.length).toBe(0);
+      }
+    }
+    // Snap everything at the end: zero plays retained.
+    for (const active of activeIds.splice(0)) player.stop(active);
+    player.draw(600_500);
+    player.forget(600_500);
+    expect(front.children.length).toBe(0);
+
+    // An unrelated play's 600,000 ms blend must not keep another ended play alive past its own blend.
+    const shortId = player.play("move-spark", 700_000, { blend: 120 });
+    expect(shortId).toBeDefined();
+    player.draw(700_100);
+    // Ended at 701,000; an unrelated play starts at 702,000 (after shortId ended) with 600,000 ms blend.
+    const longId = player.play("b", 702_000, {
+      target: { kind: "element", id: "hero" },
+      blend: 600_000,
+    });
+    expect(longId).toBeDefined();
+    player.draw(702_100);
+    player.forget(702_100);
+    // shortId ended at 701,000 (< 702,000) and its 120 ms tail ended at 701,120 -> forgotten!
+    expect(front.children.length).toBe(0);
     player.destroy();
   });
 });
