@@ -1989,9 +1989,11 @@ test.describe("quiet rounds in the browser", () => {
         await holdTime(page);
         const canvas = page.locator("canvas");
 
-        // 1. Play a losing round and capture its settled picture after everything is calm.
+        // 1. Play a losing round and capture both its disabled-button empty win readout and settled calm picture.
         await startRound(page);
         await expect(up).toBeDisabled();
+        expect(await readModel("shown.win")).toBe("0");
+        const lossSpinning = await canvas.screenshot();
         for (let i = 0; i < 120 && !(await up.isEnabled()); i++) {
           await page.clock.runFor(16);
         }
@@ -2019,23 +2021,40 @@ test.describe("quiet rounds in the browser", () => {
         let quietAtReelsRest: Buffer | undefined;
         let quietMidBoxA: Buffer | undefined;
         let quietMidBoxB: Buffer | undefined;
+        let quietBeforeEnd: Buffer | undefined;
+        let lastBeforeEndMs = -1;
         let settledAfterRestMs = 0;
         for (let t = 0; t <= 1200; t += 16) {
+          const readyNow = await up.isEnabled();
           const shownWin = String(await readModel("shown.win"));
-          if (shownWin !== "0" && winValuesSeen.at(-1) !== shownWin) {
+          if (!readyNow) {
+            expect(
+              shownWin,
+              `${gameName} ${layoutName} shown.win must stay empty before boxes end (t=${t}ms)`,
+            ).toBe("0");
+            lastBeforeEndMs = t;
+          } else if (shownWin !== "0" && winValuesSeen.at(-1) !== shownWin) {
             winValuesSeen.push(shownWin);
           }
           if (t === 0) quietAtReelsRest = await canvas.screenshot();
           if (t === 320) quietMidBoxA = await canvas.screenshot();
           if (t === 480) quietMidBoxB = await canvas.screenshot();
-          if (await up.isEnabled()) {
+          if (t === 560) {
+            expect(
+              readyNow,
+              `${gameName} ${layoutName} boxes still running at 560 ms`,
+            ).toBe(false);
+            quietBeforeEnd = await canvas.screenshot();
+          }
+          if (readyNow) {
             settledAfterRestMs = t;
             break;
           }
           await page.clock.runFor(16);
         }
         await expect(up).toBeEnabled();
-        // Plain box holds 600 ms, amount appears in one step with no count-up.
+        // Plain box holds 600 ms, amount stays empty right up until boxes end, then appears in one step with no count-up.
+        expect(lastBeforeEndMs).toBeGreaterThanOrEqual(560);
         expect(settledAfterRestMs).toBeGreaterThanOrEqual(576);
         expect(settledAfterRestMs).toBeLessThanOrEqual(656);
         expect(winValuesSeen).toEqual(["100"]);
@@ -2043,10 +2062,24 @@ test.describe("quiet rounds in the browser", () => {
           await readModel("settled.balance"),
         );
 
-        // Nothing outside the reels changed between reels-rest and mid-box, and the plain box stands still.
-        if (!quietAtReelsRest || !quietMidBoxA || !quietMidBoxB) {
+        // Nothing outside the reels changed between reels-rest and mid-box, the plain box stands still,
+        // and the win readout stays visually empty right before the boxes finish.
+        if (
+          !quietAtReelsRest ||
+          !quietMidBoxA ||
+          !quietMidBoxB ||
+          !quietBeforeEnd
+        ) {
           throw new Error("Missing quiet-round screenshots");
         }
+        expect(
+          await diffPixelsInside(quietAtReelsRest, lossSpinning, winBox),
+          `${gameName} ${layoutName} win readout empty at reels-rest`,
+        ).toBe(0);
+        expect(
+          await diffPixelsInside(quietBeforeEnd, lossSpinning, winBox),
+          `${gameName} ${layoutName} win readout still empty right before boxes end (560 ms)`,
+        ).toBe(0);
         expect(
           await diffPixelsOutside(quietAtReelsRest, quietMidBoxA, [openingBox]),
           `${gameName} ${layoutName} outside reels during plain box vs reels-rest`,

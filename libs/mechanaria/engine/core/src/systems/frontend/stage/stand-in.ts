@@ -52,6 +52,37 @@ export type Attached =
       readonly symbol: string | undefined;
     };
 
+/** Snapshot of one part (an element or a reel) on the stand-in stage. */
+export interface PartSnapshot {
+  readonly rest: Box;
+  readonly scene: Box;
+  readonly visibleAtRest: boolean;
+  readonly pose: Pose;
+  readonly attached: readonly Attached[];
+}
+
+/** Snapshot of one scene element, including its reels when it is a reel area. */
+export interface ElementSnapshot extends PartSnapshot {
+  readonly reels: readonly PartSnapshot[];
+}
+
+/** Snapshot of one scene on the stand-in stage. */
+export interface SceneSnapshot {
+  readonly look: string | null;
+  readonly lifted: readonly { readonly column: number; readonly row: number }[];
+  readonly elements: Readonly<Record<string, ElementSnapshot>>;
+}
+
+/** Complete snapshot of everything the stand-in stage holds at one moment. */
+export interface StageSnapshot {
+  readonly onStage: readonly string[];
+  readonly portrait: boolean;
+  readonly reducedMotion: boolean;
+  readonly playing: Json;
+  readonly idle: Json;
+  readonly scenes: Readonly<Record<string, SceneSnapshot>>;
+}
+
 /** A stage for tests, which draws nothing and remembers everything. */
 export interface StandInStage extends StageRun {
   turn(portrait: boolean): void;
@@ -62,6 +93,8 @@ export interface StandInStage extends StageRun {
   lifted(
     scene: string,
   ): readonly { readonly column: number; readonly row: number }[];
+  /** Everything this stand-in stage holds at the current instant. */
+  snapshot(): StageSnapshot;
   /** Every clip play sent to the motion player, in order. */
   readonly playedClips: readonly StageMotionPlay[];
 }
@@ -133,57 +166,109 @@ export function createStandInStage(
       });
     }
   }
-  return {
-    ...runStage({
-      element: elementFinder(built),
-      clock,
-      scenes: Object.keys(scenes),
-      looks: new Map(
-        Object.entries(scenes).map(([id, { looks }]) => [id, new Set(looks)]),
-      ),
-      ...(clips.size > 0 && {
-        createClips: (deps) =>
-          createStageClips(
-            {
-              clips,
-              ...(idle.size > 0 && { idle }),
-              ...(grids.size > 0 && { grids }),
-              motion: {
-                play: (_scene, _play, options) => {
-                  playedClips.push(options);
-                },
-                stop: () => {},
-                step: () => {},
+  const stageRun = runStage({
+    element: elementFinder(built),
+    clock,
+    scenes: Object.keys(scenes),
+    looks: new Map(
+      Object.entries(scenes).map(([id, { looks }]) => [id, new Set(looks)]),
+    ),
+    ...(clips.size > 0 && {
+      createClips: (deps) =>
+        createStageClips(
+          {
+            clips,
+            ...(idle.size > 0 && { idle }),
+            ...(grids.size > 0 && { grids }),
+            motion: {
+              play: (_scene, _play, options) => {
+                playedClips.push(options);
               },
+              stop: () => {},
+              step: () => {},
             },
-            deps,
-          ),
-      }),
-      bindSymbolClips(nextHost) {
-        symbolHost = nextHost;
-      },
-      setSymbolLifted(scene, position, isLifted) {
-        let cells = liftedByScene.get(scene);
-        if (!cells) {
-          cells = new Map();
-          liftedByScene.set(scene, cells);
-        }
-        const key = `${position.column}:${position.row}`;
-        if (isLifted) cells.set(key, { ...position });
-        else cells.delete(key);
-      },
-      onStage,
-      arrange() {},
-      reducedMotion: () => reduced,
+          },
+          deps,
+        ),
     }),
+    bindSymbolClips(nextHost) {
+      symbolHost = nextHost;
+    },
+    setSymbolLifted(scene, position, isLifted) {
+      let cells = liftedByScene.get(scene);
+      if (!cells) {
+        cells = new Map();
+        liftedByScene.set(scene, cells);
+      }
+      const key = `${position.column}:${position.row}`;
+      if (isLifted) cells.set(key, { ...position });
+      else cells.delete(key);
+    },
+    onStage,
+    arrange() {},
+    reducedMotion: () => reduced,
+  });
+  const liftedOf = (scene: string) =>
+    [...(liftedByScene.get(scene)?.values() ?? [])].sort(
+      (a, b) => a.column - b.column || a.row - b.row,
+    );
+  const clonePlain = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+  const attachedOf = (part: RecordedPart): readonly Attached[] =>
+    [...part.attached.values()].map((entry) => {
+      if ("shapes" in entry) {
+        return { shapes: clonePlain(entry.shapes) };
+      }
+      if ("center" in entry) {
+        return { center: { ...entry.center }, symbol: entry.symbol };
+      }
+      const within =
+        typeof entry.look.within === "function"
+          ? entry.look.within(part.rest)
+          : entry.look.within;
+      return {
+        ...entry,
+        look: {
+          ...entry.look,
+          ...(within !== undefined && { within: { ...within } }),
+        },
+      };
+    });
+  return {
+    ...stageRun,
     setReducedMotion(next) {
       reduced = next;
     },
     playedClips,
-    lifted(scene) {
-      return [...(liftedByScene.get(scene)?.values() ?? [])].sort(
-        (a, b) => a.column - b.column || a.row - b.row,
-      );
+    lifted: liftedOf,
+    snapshot() {
+      const scenesOnStage = stageRun.running.read("scenes");
+      return {
+        onStage: Array.isArray(scenesOnStage)
+          ? scenesOnStage.filter((s): s is string => typeof s === "string")
+          : [],
+        portrait: isPortrait,
+        reducedMotion: reduced,
+        playing: clonePlain(stageRun.running.read("playing")),
+        idle: clonePlain(stageRun.running.read("idle")),
+        scenes: Object.fromEntries(
+          [...built.entries()].map(([sceneId, elementsMap]) => {
+            const lookValue = stageRun.running.read("look", { scene: sceneId });
+            return [
+              sceneId,
+              {
+                look: typeof lookValue === "string" ? lookValue : null,
+                lifted: liftedOf(sceneId).map((c) => ({ ...c })),
+                elements: Object.fromEntries(
+                  [...elementsMap.entries()].map(([name, el]) => [
+                    name,
+                    el.snapshot(attachedOf),
+                  ]),
+                ),
+              },
+            ];
+          }),
+        ),
+      };
     },
     turn(next) {
       if (isPortrait === next) return;
@@ -197,14 +282,7 @@ export function createStandInStage(
       if (!(part instanceof RecordedPart)) {
         throw new Error("It is not a part of this stage.");
       }
-      return [...part.attached.values()].map((entry) => {
-        if (!("look" in entry) || typeof entry.look.within !== "function")
-          return entry;
-        return {
-          ...entry,
-          look: { ...entry.look, within: entry.look.within(part.rest) },
-        };
-      });
+      return attachedOf(part);
     },
   };
 }
@@ -444,6 +522,17 @@ class RecordedPart implements StagePart {
       },
     };
   }
+  partSnapshot(
+    attachedOf: (part: RecordedPart) => readonly Attached[],
+  ): PartSnapshot {
+    return {
+      rest: { ...this.rest },
+      scene: { ...this.scene },
+      visibleAtRest: this.visibleAtRest,
+      pose: { ...this.pose },
+      attached: attachedOf(this),
+    };
+  }
   #attach(what: "text" | "drawing" | "symbol", start: Attached) {
     const node = {};
     this.attached.set(node, start);
@@ -545,6 +634,14 @@ class RecordedElement extends RecordedPart implements StageElement {
   override layoutChanged() {
     super.layoutChanged();
     for (const reel of this.#reels) reel.layoutChanged();
+  }
+  snapshot(
+    attachedOf: (part: RecordedPart) => readonly Attached[],
+  ): ElementSnapshot {
+    return {
+      ...this.partSnapshot(attachedOf),
+      reels: this.#reels.map((reel) => reel.partSnapshot(attachedOf)),
+    };
   }
   reel(column: number) {
     return reelOf(this.#name, this.#reels, column);

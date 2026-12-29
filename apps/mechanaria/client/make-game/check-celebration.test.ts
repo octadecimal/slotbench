@@ -171,7 +171,7 @@ describe("celebration check across all games", async () => {
       true,
     );
     expect(emptyProblems.some((p) => p.includes("was never shown"))).toBe(true);
-  });
+  }, 20_000);
 
   it("catches a late flourish 900 ms after reels rest (B.1)", async () => {
     const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
@@ -512,7 +512,7 @@ describe("celebration check across all games", async () => {
         `${mode}: ${problems.join("\n")}`,
       ).toBe(true);
     }
-  });
+  }, 20_000);
 
   it("catches a lifted symbol carried over after a skipped big win into a quiet round or a loss (#908)", async () => {
     const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
@@ -614,6 +614,710 @@ describe("celebration check across all games", async () => {
           p.includes("after-skipped-big-win loss") &&
           /lifted.*lingered/i.test(p),
       ),
+      problems.join("\n"),
+    ).toBe(true);
+  });
+
+  it("catches a special sound only on line caret of Sample Six (round 105)", async () => {
+    const sample = await readGameFolder(join(gamesRoot, "sample-six"));
+    const problems = await checkCelebration(
+      withGame(sample, (g) => {
+        const orchs = (
+          g["frontend"] as { orchestrations: Record<string, unknown> }
+        ).orchestrations;
+        orchs["caretSound"] = {
+          title: "Sound on caret line only",
+          on: { round: "win-rules-evaluated" },
+          phase: "after",
+          do: [
+            {
+              block: "for-each",
+              item: "win",
+              in: { from: "event.payload.candidates" },
+              do: [
+                {
+                  block: "if",
+                  condition: {
+                    left: { from: "win.lineId" },
+                    is: "equal",
+                    right: { value: "caret" },
+                  },
+                  then: [
+                    {
+                      block: "call",
+                      target: "audio",
+                      trigger: "play",
+                      wait: false,
+                      with: { sound: { value: "special-win" } },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        };
+      }),
+    );
+    expect(
+      problems.some((p) => p.includes("special-win")),
+      problems.join("\n"),
+    ).toBe(true);
+  });
+
+  it("catches a sound at the stop of the last reel when settled.win > 0", async () => {
+    const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
+    const problems = await checkCelebration(
+      withGame(pocket, (g) => {
+        const orchs = (
+          g["frontend"] as { orchestrations: Record<string, unknown> }
+        ).orchestrations;
+        orchs["lastReelStopSound"] = {
+          title: "Play sound when last reel stops on a win",
+          on: { target: "reelSet", event: "reelStopped" },
+          do: [
+            {
+              block: "if",
+              condition: {
+                left: { from: "event.reel" },
+                is: "equal",
+                right: { value: 4 },
+              },
+              then: [
+                {
+                  block: "if",
+                  condition: {
+                    left: { from: "settled.win" },
+                    is: "above",
+                    right: { value: "0" },
+                  },
+                  then: [
+                    {
+                      block: "call",
+                      target: "audio",
+                      trigger: "play",
+                      wait: false,
+                      with: { sound: { value: "line-win" } },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        };
+      }),
+    );
+    expect(
+      problems.some((p) => p.includes("line-win")),
+      problems.join("\n"),
+    ).toBe(true);
+  });
+
+  it("catches reel bounce, extra symbol/text/drawing on a reel, and scene taken off stage for 120 ms", async () => {
+    const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
+    const makeReelFault = (
+      mode: "reel-bounce" | "reel-symbol" | "reel-text" | "reel-drawing",
+    ) =>
+      defineModule(
+        {
+          name: "mechanaria-reel-fault-frontend",
+          version: "0.1.0",
+          title: "Reel fault",
+          about: "Injects one reel-level fault for testing checkCelebration.",
+          settings: {},
+          triggers: { triggerFault: { finishes: "done" } },
+          events: { done: {} },
+          reads: {},
+          references: {
+            root: { kind: "element", title: "Target" },
+            reels: { kind: "element", title: "Reels", part: "reels" },
+          },
+          fields: {},
+          orchestrations: {},
+        },
+        (ctx, desc) => {
+          const st = ctx.system(stage);
+          const reelsEl = st.element(ctx.references["reels"]);
+          return createRunning(desc, () => ({
+            triggers: {
+              triggerFault() {
+                if (!reelsEl) return;
+                const reel0 = reelsEl.reel(0);
+                if (mode === "reel-bounce") {
+                  reel0.move(0, -30);
+                } else if (mode === "reel-symbol") {
+                  const sym = reel0.attachSymbol({ x: 5, y: 5 });
+                  sym.show("cherry");
+                } else if (mode === "reel-text") {
+                  const txt = reel0.attachText({ size: 16, color: "#ffffff" });
+                  txt.write("BONUS");
+                } else {
+                  const dr = reel0.attachDrawing();
+                  dr.draw([
+                    {
+                      shape: "rectangle",
+                      x: 0,
+                      y: 0,
+                      width: 20,
+                      height: 20,
+                      fill: "#ffffff",
+                    },
+                  ]);
+                }
+              },
+            },
+          }));
+        },
+      );
+
+    for (const [mode, pattern] of [
+      ["reel-bounce", /reel/i],
+      ["reel-symbol", /reel/i],
+      ["reel-text", /reel/i],
+      ["reel-drawing", /reel/i],
+    ] as const) {
+      const mod = makeReelFault(mode);
+      const input = withGame(pocket, (g) => {
+        const fe = g["frontend"] as {
+          children: Record<string, unknown>;
+          orchestrations: Record<string, unknown>;
+        };
+        fe.children["reelFault"] = {
+          library: "mechanaria-reel-fault-frontend",
+          version: "0.1.0",
+          references: {
+            root: { scene: "pocket-table", element: "table" },
+            reels: { scene: "pocket-table", element: "reel-cells" },
+          },
+        };
+        fe.orchestrations["runReelFault"] = {
+          title: "Run reel fault",
+          on: { round: "win-rules-evaluated" },
+          phase: "after",
+          do: [
+            {
+              block: "if",
+              condition: {
+                left: { from: "settled.win" },
+                is: "above",
+                right: { value: "0" },
+              },
+              then: [
+                {
+                  block: "call",
+                  target: "reelFault",
+                  trigger: "triggerFault",
+                },
+              ],
+            },
+          ],
+        };
+      });
+      const problems = await checkCelebration({
+        ...input,
+        extraLibraries: [mod],
+      });
+      expect(
+        problems.some((p) => pattern.test(p)),
+        `${mode}: ${problems.join("\n")}`,
+      ).toBe(true);
+    }
+
+    // Scene taken off stage for 120 ms during a quiet return
+    const sceneAwayProblems = await checkCelebration(
+      withGame(pocket, (g) => {
+        const orchs = (
+          g["frontend"] as { orchestrations: Record<string, unknown> }
+        ).orchestrations;
+        orchs["hideSceneBriefly"] = {
+          title: "Take scene off stage for 120 ms",
+          on: { round: "win-rules-evaluated" },
+          phase: "before",
+          do: [
+            {
+              block: "if",
+              condition: {
+                left: { from: "settled.win" },
+                is: "above",
+                right: { value: "0" },
+              },
+              then: [
+                {
+                  block: "call",
+                  target: "stage",
+                  trigger: "takeOff",
+                  with: { scene: { value: "pocket-table" } },
+                },
+                { block: "wait-for-time", ms: 120 },
+                {
+                  block: "call",
+                  target: "stage",
+                  trigger: "bringOn",
+                  with: { scene: { value: "pocket-table" } },
+                },
+              ],
+            },
+          ],
+        };
+      }),
+    );
+    expect(
+      sceneAwayProblems.some((p) => /scene|onStage|pocket-table/i.test(p)),
+      sceneAwayProblems.join("\n"),
+    ).toBe(true);
+  }, 20_000);
+
+  it("catches a 420x190 box with a 24 px line that alternates red and green", async () => {
+    const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
+    const badBoxMod = defineModule(
+      {
+        name: "mechanaria-bad-box-frontend",
+        version: "0.1.0",
+        title: "Bad box",
+        about: "Draws an oversized alternating red/green box on win-outlines.",
+        settings: {},
+        triggers: { drawBadBox: { finishes: "done" } },
+        events: { done: {} },
+        reads: {},
+        references: { root: { kind: "element", title: "Outlines" } },
+        fields: {},
+        orchestrations: {},
+      },
+      (ctx, desc) => {
+        const st = ctx.system(stage);
+        const clk = ctx.system(clock);
+        const el = st.element(ctx.references["root"]);
+        const drawing = el?.attachDrawing();
+        let stopFrames: (() => void) | undefined;
+        return createRunning(desc, () => ({
+          triggers: {
+            drawBadBox() {
+              stopFrames?.();
+              let tick = 0;
+              stopFrames = clk.eachFrame(() => {
+                tick++;
+                drawing?.draw([
+                  {
+                    shape: "rectangle",
+                    x: -210,
+                    y: -95,
+                    width: 420,
+                    height: 190,
+                    line: tick % 2 === 0 ? "#ff0000" : "#00ff00",
+                    lineWidth: 24,
+                  },
+                ]);
+              });
+            },
+          },
+          snap() {
+            stopFrames?.();
+            stopFrames = undefined;
+            drawing?.draw([]);
+          },
+        }));
+      },
+    );
+    const input = withGame(pocket, (g) => {
+      const fe = g["frontend"] as {
+        children: Record<string, unknown>;
+        orchestrations: Record<string, unknown>;
+      };
+      fe.children["badBox"] = {
+        library: "mechanaria-bad-box-frontend",
+        version: "0.1.0",
+        references: {
+          root: { scene: "pocket-table", element: "win-outlines" },
+        },
+      };
+      fe.orchestrations["runBadBox"] = {
+        title: "Draw bad box",
+        on: { round: "win-rules-evaluated" },
+        phase: "before",
+        do: [
+          {
+            block: "if",
+            condition: {
+              left: { from: "settled.win" },
+              is: "above",
+              right: { value: "0" },
+            },
+            then: [{ block: "call", target: "badBox", trigger: "drawBadBox" }],
+          },
+        ],
+      };
+    });
+    const problems = await checkCelebration({
+      ...input,
+      extraLibraries: [badBoxMod],
+    });
+    expect(
+      problems.some((p) => /win-outlines|box|cell|color|size/i.test(p)),
+      problems.join("\n"),
+    ).toBe(true);
+  });
+
+  it('catches "WIN!" beside the balance, 1.35 scale in both rounds, and amount before the boxes', async () => {
+    const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
+    const makeReadoutFault = (mode: "balance-win" | "scale-both") =>
+      defineModule(
+        {
+          name: "mechanaria-readout-fault-frontend",
+          version: "0.1.0",
+          title: "Readout fault",
+          about: "Injects readout faults for testing checkCelebration.",
+          settings: {},
+          triggers: {
+            onStart: { finishes: "done" },
+            onQuiet: { finishes: "done" },
+          },
+          events: { done: {} },
+          reads: {},
+          references: { root: { kind: "element", title: "Target" } },
+          fields: {},
+          orchestrations: {},
+        },
+        (ctx, desc) => {
+          const st = ctx.system(stage);
+          const el = st.element(ctx.references["root"]);
+          // For scale-both, attach the text node at creation (part of restSnapshot with scale 1)
+          // and then scale that SAME node to 1.35 in BOTH loss and quiet rounds so attachment count
+          // matches rest and quiet===loss, forcing comparison against rest scale.
+          const ownText =
+            mode === "scale-both"
+              ? el?.attachText({ size: 22, color: "#ffffff" })
+              : undefined;
+          return createRunning(desc, () => ({
+            triggers: {
+              onStart() {
+                if (mode === "scale-both" && ownText) {
+                  ownText.scale(1.35);
+                  ownText.write("");
+                }
+              },
+              onQuiet() {
+                if (!el) return;
+                if (mode === "balance-win") {
+                  const t = el.attachText({ size: 18, color: "#ffd34d" });
+                  t.write("WIN!");
+                }
+              },
+            },
+          }));
+        },
+      );
+
+    for (const [mode, targetEl, pattern] of [
+      ["balance-win", "balance-value", /balance-value|balance|WIN!/i],
+      ["scale-both", "win-value", /scale.*1\.35/i],
+    ] as const) {
+      const mod = makeReadoutFault(mode);
+      const input = withGame(pocket, (g) => {
+        const fe = g["frontend"] as {
+          children: Record<string, unknown>;
+          orchestrations: Record<string, unknown>;
+        };
+        fe.children["readoutFault"] = {
+          library: "mechanaria-readout-fault-frontend",
+          version: "0.1.0",
+          references: {
+            root: { scene: "pocket-table", element: targetEl },
+          },
+        };
+        fe.orchestrations["runReadoutFault"] = {
+          title: "Run readout fault",
+          on: { round: "win-rules-evaluated" },
+          phase: "before",
+          do: [
+            { block: "call", target: "readoutFault", trigger: "onStart" },
+            {
+              block: "if",
+              condition: {
+                left: { from: "settled.win" },
+                is: "above",
+                right: { value: "0" },
+              },
+              then: [
+                { block: "call", target: "readoutFault", trigger: "onQuiet" },
+              ],
+            },
+          ],
+        };
+      });
+      const problems = await checkCelebration({
+        ...input,
+        extraLibraries: [mod],
+      });
+      expect(
+        problems.some((p) => pattern.test(p)),
+        `${mode}: ${problems.join("\n")}`,
+      ).toBe(true);
+    }
+
+    // Amount shown on the real counter text BEFORE the 600 ms boxes finish
+    const earlyAmountProblems = await checkCelebration(
+      withGame(pocket, (g) => {
+        const orchs = (
+          g["frontend"] as { orchestrations: Record<string, unknown> }
+        ).orchestrations;
+        orchs["showAmountBeforeBoxes"] = {
+          title: "Show win amount before the boxes",
+          on: { round: "win-rules-evaluated" },
+          phase: "before",
+          do: [
+            {
+              block: "if",
+              condition: {
+                left: { from: "settled.win" },
+                is: "above",
+                right: { value: "0" },
+              },
+              then: [
+                {
+                  block: "call",
+                  target: "winPresentation.counter",
+                  trigger: "countTo",
+                  with: { amount: { from: "settled.win" } },
+                },
+              ],
+            },
+          ],
+        };
+      }),
+    );
+    expect(
+      earlyAmountProblems.some((p) => /win-value|before|early|box/i.test(p)),
+      earlyAmountProblems.join("\n"),
+    ).toBe(true);
+  }, 20_000);
+
+  it("catches a single line taking 1,500 ms or 100 ms from the game's own settings", async () => {
+    const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
+    for (const [label, timeMs, maxTimeMs] of [
+      ["1500ms", 1500, 1500],
+      ["100ms", 100, 1200],
+    ] as const) {
+      const problems = await checkCelebration(
+        withGame(pocket, (g) => {
+          const children = (
+            g["frontend"] as {
+              children: Record<string, { settings?: Record<string, unknown> }>;
+            }
+          ).children;
+          const wp = children["winPresentation"]!;
+          wp.settings = {
+            ...wp.settings,
+            "highlight.time": timeMs,
+            "highlight.maxTime": maxTimeMs,
+          };
+        }),
+      );
+      expect(
+        problems.some((p) => /duration|time|ms|600/i.test(p)),
+        `${label}: ${problems.join("\n")}`,
+      ).toBe(true);
+    }
+  });
+
+  it("catches a plain box that pulses 1, 0.8, 1 while standing", async () => {
+    const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
+    const pulsingBoxMod = defineModule(
+      {
+        name: "mechanaria-pulsing-box-frontend",
+        version: "0.1.0",
+        title: "Pulsing plain box",
+        about:
+          "Draws a plain box whose opacity dips 1 -> 0.8 -> 1 while standing.",
+        settings: {},
+        triggers: {
+          showPulsing: {
+            finishes: "done",
+            with: { positions: { type: "data" } },
+          },
+          clear: { finishes: "done" },
+        },
+        events: { done: {} },
+        reads: {},
+        references: { root: { kind: "element", title: "Outlines" } },
+        fields: {},
+        orchestrations: {},
+      },
+      (ctx, desc) => {
+        const st = ctx.system(stage);
+        const clk = ctx.system(clock);
+        const el = st.element(ctx.references["root"]);
+        const drawing = el?.attachDrawing();
+        let stopFrames: (() => void) | undefined;
+        return createRunning(desc, () => ({
+          triggers: {
+            showPulsing(data) {
+              stopFrames?.();
+              const raw =
+                (data["positions"] as [number, number][] | undefined) ?? [];
+              const start = clk.now();
+              const drawAt = (opacity: number) => {
+                if (!el || !drawing) return;
+                const shapes = raw.flatMap(([reel, row]) => {
+                  const cell = el.grid.cells[reel]?.[row];
+                  if (!cell) return [];
+                  const lw = Math.min(cell.width, cell.height) * 0.05;
+                  return [
+                    {
+                      shape: "rectangle" as const,
+                      x: cell.x + lw,
+                      y: cell.y + lw,
+                      width: cell.width - 2 * lw,
+                      height: cell.height - 2 * lw,
+                      corner: 2 * lw,
+                      line: "#ffd34d",
+                      lineWidth: lw,
+                      opacity,
+                    },
+                  ];
+                });
+                drawing.draw(shapes);
+              };
+              drawAt(1);
+              return new Promise<void>((resolve) => {
+                stopFrames = clk.eachFrame((now) => {
+                  const elapsed = now - start;
+                  if (elapsed >= 600) {
+                    stopFrames?.();
+                    stopFrames = undefined;
+                    drawing?.draw([]);
+                    resolve();
+                    return;
+                  }
+                  const op = elapsed >= 200 && elapsed < 400 ? 0.8 : 1;
+                  drawAt(op);
+                });
+              });
+            },
+            clear() {
+              stopFrames?.();
+              stopFrames = undefined;
+              drawing?.draw([]);
+            },
+          },
+          snap() {
+            stopFrames?.();
+            stopFrames = undefined;
+            drawing?.draw([]);
+          },
+        }));
+      },
+    );
+
+    const input = withGame(pocket, (g) => {
+      const fe = g["frontend"] as {
+        children: Record<string, unknown>;
+        orchestrations: Record<string, unknown>;
+      };
+      // Replace winPresentation group with an idle highlight (so win-outlines is still recognized),
+      // the real counter, and our pulsing plain box module on the single-line quiet win.
+      delete fe.children["winPresentation"];
+      fe.children["idleHighlight"] = {
+        library: "mechanaria-win-highlight-frontend",
+        version: "0.1.0",
+        settings: {
+          time: 600,
+          maxTime: 1200,
+          mediumLimit: 3,
+          bigLimit: 5,
+          strength: 1,
+        },
+        references: {
+          root: { scene: "pocket-table", element: "reel-area" },
+          cells: { scene: "pocket-table", element: "win-outlines" },
+          glow: { scene: "pocket-table", element: "table" },
+          sound: { sound: "line-win" },
+        },
+      };
+      fe.children["winCounter"] = {
+        library: "mechanaria-counter-frontend",
+        version: "0.1.0",
+        settings: {
+          mediumLimit: 3,
+          bigLimit: 5,
+        },
+        references: {
+          root: { scene: "pocket-table", element: "win-readout" },
+          tick: { sound: "count-up-tick" },
+        },
+      };
+      fe.children["pulsingBox"] = {
+        library: "mechanaria-pulsing-box-frontend",
+        version: "0.1.0",
+        references: {
+          root: { scene: "pocket-table", element: "win-outlines" },
+        },
+      };
+      // Keep only non-winPresentation orchestrations, then wire pulsingBox + winCounter cleanly.
+      delete fe.orchestrations["winSparkle"];
+      delete fe.orchestrations["winFlourish"];
+      delete fe.orchestrations["chimeOnFlourish"];
+      fe.orchestrations["resetWinCounter"] = {
+        title: "Reset counter on round start",
+        on: { round: "round-started" },
+        phase: "before",
+        do: [
+          { block: "call", target: "pulsingBox", trigger: "clear" },
+          { block: "call", target: "winCounter", trigger: "reset" },
+        ],
+      };
+      fe.orchestrations["presentPulsingQuiet"] = {
+        title: "Present pulsing plain box then show amount",
+        on: { round: "win-rules-evaluated" },
+        phase: "after",
+        do: [
+          {
+            block: "for-each",
+            item: "win",
+            in: { from: "event.payload.candidates" },
+            do: [
+              {
+                block: "if",
+                condition: {
+                  left: { from: "win.disposition" },
+                  is: "equal",
+                  right: { value: "accepted" },
+                },
+                then: [
+                  {
+                    block: "call",
+                    target: "pulsingBox",
+                    trigger: "showPulsing",
+                    with: { positions: { from: "win.positions" } },
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            block: "if",
+            condition: {
+              left: { from: "settled.win" },
+              is: "above",
+              right: { value: "0" },
+            },
+            then: [
+              {
+                block: "call",
+                target: "winCounter",
+                trigger: "countTo",
+                with: { amount: { from: "settled.win" } },
+              },
+            ],
+          },
+        ],
+      };
+    });
+
+    const problems = await checkCelebration({
+      ...input,
+      extraLibraries: [pulsingBoxMod],
+    });
+    expect(
+      problems.some((p) => /pulsed.*standing/i.test(p)),
       problems.join("\n"),
     ).toBe(true);
   });

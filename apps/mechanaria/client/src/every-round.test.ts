@@ -520,14 +520,128 @@ describe("one reducedMotion value per round across clips, boxes, and amount", ()
 
 describe("celebrating only what is won", () => {
   const lossRound = rounds.find((r) => r.total === "0")!;
+  const acceptedOf = (round: RecordedRound) => {
+    const ev = round.events.find(
+      (e) => e.payload.kind === "win-rules-evaluated",
+    );
+    return ev && ev.payload.kind === "win-rules-evaluated"
+      ? ev.payload.candidates.filter((c) => c.disposition === "accepted")
+      : [];
+  };
   const singleLineWin = rounds.find(
-    (r) =>
-      r.total !== "0" &&
-      r.events.filter((e) => e.payload.kind === "award-applied").length === 1,
+    (r) => r.total !== "0" && acceptedOf(r).length === 1,
   )!;
-  const twoLineWin = rounds[52]!;
+  const twoLineWin = rounds.find((r) => acceptedOf(r).length === 2)!;
+  const makeFiveLineWin = (base: RecordedRound): RecordedRound => {
+    const lines: readonly {
+      readonly lineId: string;
+      readonly positions: readonly [number, number][];
+    }[] = [
+      {
+        lineId: "top",
+        positions: [
+          [0, 0],
+          [1, 0],
+          [2, 0],
+        ],
+      },
+      {
+        lineId: "middle",
+        positions: [
+          [0, 1],
+          [1, 1],
+          [2, 1],
+        ],
+      },
+      {
+        lineId: "bottom",
+        positions: [
+          [0, 2],
+          [1, 2],
+          [2, 2],
+        ],
+      },
+      {
+        lineId: "v",
+        positions: [
+          [0, 0],
+          [1, 1],
+          [2, 2],
+        ],
+      },
+      {
+        lineId: "caret",
+        positions: [
+          [0, 2],
+          [1, 1],
+          [2, 0],
+        ],
+      },
+    ];
+    const each = BigInt(base.wager);
+    const total = String(each * BigInt(lines.length));
+    const events: RecordedRound["events"][number][] = [];
+    let sequence = 0;
+    let addedAwards = false;
+    for (const event of base.events) {
+      if (event.payload.kind === "win-rules-evaluated") {
+        const template = event.payload.candidates.find(
+          (c) => c.disposition === "accepted",
+        )!;
+        const candidates = lines.map((line, i) => ({
+          ...template,
+          id: `win-${i}`,
+          lineId: line.lineId,
+          positions: [...line.positions],
+          amount: String(each),
+          base: String(each),
+          disposition: "accepted" as const,
+        }));
+        events.push({
+          ...event,
+          sequence: sequence++,
+          payload: { ...event.payload, candidates },
+        });
+        continue;
+      }
+      if (event.payload.kind === "award-applied") {
+        if (!addedAwards) {
+          addedAwards = true;
+          for (let i = 0; i < lines.length; i++) {
+            const running = String(each * BigInt(i + 1));
+            events.push({
+              ...event,
+              sequence: sequence++,
+              delta: String(each),
+              runningTotal: running,
+              payload: {
+                ...event.payload,
+                id: `win-${i}`,
+                requested: String(each),
+              },
+            });
+          }
+        }
+        continue;
+      }
+      events.push({
+        ...event,
+        sequence: sequence++,
+        ...(addedAwards && { runningTotal: total }),
+      });
+    }
+    return mustPass(
+      "Five-line win",
+      checkRecordedRound({ ...base, total, events }),
+    );
+  };
+  const fiveLineWin = makeFiveLineWin(twoLineWin);
 
   it("celebrates only when paid > bet across exact boundaries, including multiple lines", async () => {
+    expect(acceptedOf(singleLineWin)).toHaveLength(1);
+    expect(acceptedOf(twoLineWin)).toHaveLength(2);
+    expect(acceptedOf(fiveLineWin)).toHaveLength(5);
+
     const bet = 100n;
     const wager = BigInt(singleLineWin.wager);
     const unit = wager / bet;
@@ -562,6 +676,16 @@ describe("celebrating only what is won", () => {
         round: scaleRound(twoLineWin, wager + unit, bet),
         celebrates: true,
       },
+      {
+        label: "five-lines-exact-bet",
+        round: scaleRound(fiveLineWin, wager, bet),
+        celebrates: false,
+      },
+      {
+        label: "five-lines-above-bet",
+        round: scaleRound(fiveLineWin, wager + unit, bet),
+        celebrates: true,
+      },
     ];
     for (const { label, round, celebrates } of cases) {
       const { spin, untilIdle, read, stage, audio, failures } =
@@ -590,23 +714,40 @@ describe("celebrating only what is won", () => {
     }
   });
 
-  it("leaves nothing behind after skipping a celebrated win at several moments, followed by a quiet round and a loss", async () => {
+  it("leaves nothing behind after skipping a celebrated win while symbols are lifted, followed by a quiet round and a loss", async () => {
     const bet = 100n;
     const wager = BigInt(twoLineWin.wager);
     const bigWin = scaleRound(twoLineWin, wager * 8n, bet);
     const quietRound = scaleRound(singleLineWin, wager, bet);
 
-    for (const skipAfterMs of [120, 640, 1200]) {
+    for (const extraAfterLiftMs of [0, 80, 200]) {
       const { spin, untilIdle, read, stage, audio, clock, input, failures } =
         await open(bigWin, quietRound, lossRound);
 
-      // 1. Celebrated win skipped mid-way
+      // 1. Celebrated win: wait until a symbol win clip has actually lifted symbols, then skip.
       await spin();
-      for (let t = 0; t < skipAfterMs; t += 16) {
+      for (let i = 0; i < 400 && read("lifecycle") === "presenting"; i++) {
+        await settle();
+        if (
+          stage.lifted("pocket-table").length > 0 &&
+          stage.playedClips.some((c) => c.clip === "win")
+        ) {
+          break;
+        }
+        clock.advance(16);
+      }
+      for (let t = 0; t < extraAfterLiftMs; t += 16) {
         await settle();
         clock.advance(16);
       }
-      if (read("lifecycle") === "presenting") input.press(spinButton);
+      expect(read("lifecycle"), `offset ${extraAfterLiftMs}ms`).toBe(
+        "presenting",
+      );
+      expect(
+        stage.lifted("pocket-table").length,
+        `lifted before skip at +${extraAfterLiftMs}ms`,
+      ).toBeGreaterThan(0);
+      input.press(spinButton);
       await untilIdle();
 
       // 2. Next round at the bet: must be completely quiet with no lingering lifted symbols from the skipped big win
