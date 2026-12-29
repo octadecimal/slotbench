@@ -290,9 +290,9 @@ describe("BoxLayer", () => {
     const revPos = meshes[0]!.geometry.positions;
     expect(Math.min(...revPos)).toBeLessThan(-40);
     expect(Math.max(...revPos)).toBeGreaterThan(40);
-    // Light mesh spans ~13% of the perimeter (3 vertices across: inner, center, outer) and uses premultiplied normal blending.
+    // Light mesh spans ~13% of the perimeter plus end halo padding (3 vertices across: inner, center, outer).
     expect(meshes[1]!.blendMode).toBe("normal");
-    expect(meshes[1]!.geometry.positions.length).toBeLessThan(200);
+    expect(meshes[1]!.geometry.positions.length).toBeLessThan(300);
   });
 
   it("redraws simple sheet when polygon opening moves without changing point count (A1)", () => {
@@ -547,10 +547,7 @@ describe("BoxLayer", () => {
     const initialMeshes = collectMeshes();
     expect(initialMeshes).toHaveLength(3);
     const oldLightGeo = initialMeshes[1]!.geometry;
-    const oldLightBuffers = [
-      ...oldLightGeo.buffers,
-      oldLightGeo.indexBuffer,
-    ];
+    const oldLightBuffers = [...oldLightGeo.buffers, oldLightGeo.indexBuffer];
 
     // Changing dash ratio replaces light geometry without leaking an extra Mesh child.
     layer.draw([light(0.25)]);
@@ -627,7 +624,10 @@ describe("BoxLayer", () => {
     layer.draw([stamp(50), light(50), stamp(150), light(150)]);
 
     const order: string[] = [];
-    const walk = (node: { children?: readonly unknown[]; visible?: boolean }) => {
+    const walk = (node: {
+      children?: readonly unknown[];
+      visible?: boolean;
+    }) => {
       if (node.visible === false) return;
       if (node instanceof Sprite) order.push("sprite");
       else if (node instanceof Mesh) order.push("mesh");

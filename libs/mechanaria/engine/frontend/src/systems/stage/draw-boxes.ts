@@ -113,9 +113,7 @@ export class BoxLayer {
     const firstClip = shapes[0]?.shape === "stamp" ? shapes[0].clip : undefined;
     const sharedClip =
       firstClip !== undefined &&
-      shapes.every(
-        (s) => s.shape === "stamp" && sameClip(s.clip, firstClip),
-      );
+      shapes.every((s) => s.shape === "stamp" && sameClip(s.clip, firstClip));
     const nextClip: ClipBox | undefined = sharedClip
       ? {
           x: firstClip.x,
@@ -639,15 +637,105 @@ export class BoxLayer {
     const vCapX = xAt(Math.min(arm + endY, fullArm + endX));
 
     // 1. Corner hub + pearl rivet (fixed 1:1)
-    writeQuad(0, bx0, by0, bx0, by0, xr, by0, xr, by0, xr, yr, xr, yr, bx0, yr, bx0, yr);
+    writeQuad(
+      0,
+      bx0,
+      by0,
+      bx0,
+      by0,
+      xr,
+      by0,
+      xr,
+      by0,
+      xr,
+      yr,
+      xr,
+      yr,
+      bx0,
+      yr,
+      bx0,
+      yr,
+    );
     // 2. Horizontal arm body (1:1 up to arm, bounded below by 45-deg diagonal)
-    writeQuad(1, xr, by0, xr, by0, xa, by0, xa, by0, xa, ya, xa, ya, xr, yr, xr, yr);
+    writeQuad(
+      1,
+      xr,
+      by0,
+      xr,
+      by0,
+      xa,
+      by0,
+      xa,
+      by0,
+      xa,
+      ya,
+      xa,
+      ya,
+      xr,
+      yr,
+      xr,
+      yr,
+    );
     // 3. Horizontal arm rounded end cap + end shadow (slides from fullArm to arm)
-    writeQuad(2, xa, by0, xf, by0, hCapX, by0, bx1, by0, hCapX, hCapY, bx1, hCapY, xa, ya, xf, ya);
+    writeQuad(
+      2,
+      xa,
+      by0,
+      xf,
+      by0,
+      hCapX,
+      by0,
+      bx1,
+      by0,
+      hCapX,
+      hCapY,
+      bx1,
+      hCapY,
+      xa,
+      ya,
+      xf,
+      ya,
+    );
     // 4. Vertical arm body (1:1 up to arm, bounded right by 45-deg diagonal)
-    writeQuad(3, bx0, yr, bx0, yr, xr, yr, xr, yr, xa, ya, xa, ya, bx0, ya, bx0, ya);
+    writeQuad(
+      3,
+      bx0,
+      yr,
+      bx0,
+      yr,
+      xr,
+      yr,
+      xr,
+      yr,
+      xa,
+      ya,
+      xa,
+      ya,
+      bx0,
+      ya,
+      bx0,
+      ya,
+    );
     // 5. Vertical arm rounded end cap + end shadow (slides from fullArm to arm)
-    writeQuad(4, bx0, ya, bx0, yf, xa, ya, xa, yf, vCapX, vCapY, vCapX, by1, bx0, vCapY, bx0, by1);
+    writeQuad(
+      4,
+      bx0,
+      ya,
+      bx0,
+      yf,
+      xa,
+      ya,
+      xa,
+      yf,
+      vCapX,
+      vCapY,
+      vCapX,
+      by1,
+      bx0,
+      vCapY,
+      bx0,
+      by1,
+    );
 
     mesh.geometry.getBuffer("aPosition").update();
     mesh.geometry.getBuffer("aUV").update();
@@ -671,14 +759,23 @@ export class BoxLayer {
     const r = Math.min(shape.corner ?? 0, w / 2, h / 2);
     const per = roundedRectPerimeter(w, h, r);
     const onLen = shape.dash?.[0] ?? 0;
-    if (per <= 0 || onLen <= 0 || !shape.shadow || typeof shape.line !== "string") {
+    if (
+      per <= 0 ||
+      onLen <= 0 ||
+      !shape.shadow ||
+      typeof shape.line !== "string"
+    ) {
       const existing = this.#lightMeshes[index];
       if (existing) existing.visible = false;
       return false;
     }
     const coreW = shape.lineWidth ?? 1;
     const blur = shape.shadow.blur;
-    const halfStrip = Math.max(0.5, coreW * 0.5 + blur * 1.4);
+    const halfStrip = Math.max(0.5, coreW * 0.5 + blur * 1.5);
+    const endPad = blur * 1.5;
+    const totalLen = Math.min(per, onLen + 2 * endPad);
+    const totalRatio = totalLen / per;
+    const padBefore = (totalLen - onLen) * 0.5;
     const stripKey = `${w.toFixed(2)}:${h.toFixed(2)}:${r.toFixed(2)}:${halfStrip.toFixed(2)}`;
     let base = this.#lightStripBases.get(stripKey);
     if (!base) {
@@ -687,10 +784,11 @@ export class BoxLayer {
       this.#lightStripBases.set(stripKey, base);
     }
 
-    const lengthRatio = Math.min(1, onLen / per);
     const coreRatio = coreW / halfStrip;
     const blurRatio = blur / halfStrip;
-    const texKey = `${shape.line}:${shape.shadow.color}:${coreRatio.toFixed(3)}:${blurRatio.toFixed(3)}`;
+    const dashRatio = onLen / halfStrip;
+    const totalRatioOfHalf = totalLen / halfStrip;
+    const texKey = `${shape.line}:${shape.shadow.color}:${coreRatio.toFixed(3)}:${blurRatio.toFixed(3)}:${dashRatio.toFixed(2)}:${totalRatioOfHalf.toFixed(2)}`;
     let texture = this.#lightTextures.get(texKey);
     if (!texture) {
       if (this.#lightTextures.size >= 8) {
@@ -702,13 +800,15 @@ export class BoxLayer {
         shape.shadow.color,
         coreRatio,
         blurRatio,
+        dashRatio,
+        totalRatioOfHalf,
       );
       this.#lightTextures.set(texKey, texture);
     }
 
     const span = Math.min(
       ringSegments,
-      Math.ceil(lengthRatio * ringSegments) + 1,
+      Math.ceil(totalRatio * ringSegments) + 1,
     );
     const sampleCount = span + 1;
     const wantedPosLen = sampleCount * 6;
@@ -757,7 +857,8 @@ export class BoxLayer {
       mesh.texture = texture;
     }
 
-    const uStart = (((-(shape.dashOffset ?? 0) % per) + per) % per) / per;
+    const uDashStart = (((-(shape.dashOffset ?? 0) % per) + per) % per) / per;
+    const uStart = (((uDashStart - padBefore / per) % 1) + 1) % 1;
     const sample0 = Math.floor(uStart * ringSegments);
     const pos = mesh.geometry.positions;
     const uvs = mesh.geometry.uvs;
@@ -770,7 +871,7 @@ export class BoxLayer {
       pos[pIdx + 3] = base.centerY[ringIdx]!;
       pos[pIdx + 4] = base.outerX[ringIdx]!;
       pos[pIdx + 5] = base.outerY[ringIdx]!;
-      const u = ((sample0 + k) / ringSegments - uStart) / lengthRatio;
+      const u = ((sample0 + k) / ringSegments - uStart) / totalRatio;
       uvs[pIdx] = u;
       uvs[pIdx + 1] = 0;
       uvs[pIdx + 2] = u;
@@ -1152,21 +1253,39 @@ function pointNormalOnRoundedRect(
   return { px: -hw + r + nx * r, py: -hh + r + ny * r, nx, ny };
 }
 
+function erf(x: number): number {
+  const sign = x < 0 ? -1 : 1;
+  const ax = Math.abs(x);
+  const t = 1 / (1 + 0.3275911 * ax);
+  const y =
+    1 -
+    ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) *
+      t +
+      0.254829592) *
+      t *
+      Math.exp(-ax * ax);
+  return sign * y;
+}
+
 function buildLightTexture(
   lineColor: string,
   shadowColor: string,
   coreRatio: number,
   blurRatio: number,
+  dashRatio: number,
+  totalRatioOfHalf: number,
 ): Texture {
-  const width = 64;
-  const height = 32;
+  const width = 128;
+  const height = 64;
   const data = new Uint8Array(width * height * 4);
   const [lr, lg, lb] = parseHexRgb(lineColor);
   const [sr, sg, sb] = parseHexRgb(shadowColor);
-  const sigmaV = Math.max(0.02, blurRatio * 0.65);
-  const coreHalfV = coreRatio * 0.5;
-  const aaV = 1 / height;
-  const edgeU = 0.2;
+  // Canvas2D shadowBlur uses sigma = blur / 2; compute exact 2D Gaussian convolution of the dash.
+  const coreHalf = coreRatio * 0.5;
+  const sigma = Math.max(0.01, blurRatio * 0.5);
+  const invSqrt2Sigma = 1 / (Math.SQRT2 * sigma);
+  const pad = (totalRatioOfHalf - dashRatio) * 0.5;
+  const aa = 1 / height;
   const smoothstep01 = (t: number) => {
     const c = Math.max(0, Math.min(1, t));
     return c * c * (3 - 2 * c);
@@ -1174,19 +1293,30 @@ function buildLightTexture(
 
   for (let y = 0; y < height; y++) {
     const v = (y + 0.5) / height;
-    const distV = Math.abs(v - 0.5) * 2;
-    const haloBase =
-      0.75 * Math.exp(-(distV * distV) / (2 * sigmaV * sigmaV));
-    const coreBase = smoothstep01((coreHalfV + aaV - distV) / (2 * aaV));
+    const d = (v - 0.5) * 2;
+    const across =
+      0.5 *
+      (erf((d + coreHalf) * invSqrt2Sigma) -
+        erf((d - coreHalf) * invSqrt2Sigma));
     for (let x = 0; x < width; x++) {
       const u = x / (width - 1);
-      const endTaper = smoothstep01(u / edgeU) * smoothstep01((1 - u) / edgeU);
-      const halo = haloBase * endTaper;
-      const core = coreBase * endTaper;
+      const s = u * totalRatioOfHalf - pad;
+      const ds = s < 0 ? -s : s > dashRatio ? s - dashRatio : 0;
+      const dist = Math.hypot(ds, d);
+      const core = smoothstep01((coreHalf + aa - dist) / (2 * aa));
+      const along =
+        0.5 * (erf(s * invSqrt2Sigma) - erf((s - dashRatio) * invSqrt2Sigma));
+      const halo = along * across;
       const idx = (y * width + x) * 4;
-      data[idx] = Math.min(255, Math.round(sr * halo + lr * core));
-      data[idx + 1] = Math.min(255, Math.round(sg * halo + lg * core));
-      data[idx + 2] = Math.min(255, Math.round(sb * halo + lb * core));
+      data[idx] = Math.min(255, Math.round(lr * core + sr * halo * (1 - core)));
+      data[idx + 1] = Math.min(
+        255,
+        Math.round(lg * core + sg * halo * (1 - core)),
+      );
+      data[idx + 2] = Math.min(
+        255,
+        Math.round(lb * core + sb * halo * (1 - core)),
+      );
       data[idx + 3] = 0;
     }
   }
