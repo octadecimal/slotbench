@@ -1882,3 +1882,273 @@ test("picture read warning says 'The scene is shown at rest.' when nothing else 
     "Stone signpost can’t be read. The rest of the scene plays.",
   );
 });
+
+test("sequence with crown-win at fixed reel (2,1) moves even when crown is not in grid", async ({
+  page,
+}) => {
+  const bundle = loadSampleBundle();
+  const crownWin = bundle.motion.clips.find((c) => c.id === "crown-win");
+  expect(crownWin).toBeTruthy();
+  if (!crownWin) return;
+  const stepClip = structuredClone(crownWin);
+  stepClip.name = "crown-step";
+  const motion: MotionDocument = {
+    ...structuredClone(bundle.motion),
+    clips: [
+      stepClip,
+      {
+        kind: "sequence",
+        id: "fixed-reel-seq",
+        name: "idle",
+        length: 1200,
+        blocks: [
+          {
+            id: "b-crown",
+            clipId: stepClip.id,
+            start: 0,
+            length: 1200,
+            place: { kind: "reel", column: 2, row: 1 },
+          },
+        ],
+        markers: [],
+      },
+    ],
+  };
+  const sha = await motionChecksum(motion);
+  const scene = structuredClone(bundle.scene);
+  scene.grid.symbols = scene.grid.symbols.map((s) =>
+    s === "crown" ? "acorn" : s,
+  );
+  scene.animation = {
+    ...(scene.animation ?? { motion: sha, pictures: [], fitted: [] }),
+    motion: sha,
+  };
+
+  await mountMockStore(page, {
+    ...bundle,
+    scene,
+    motion,
+    motionChecksum: sha,
+    title: "Starlight Meadow",
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await expect(
+    page.getByRole("button", { name: "Pause everything" }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: "Pause everything" }).click();
+  await page.getByRole("button", { name: "What moves" }).click();
+  await page.evaluate(() => window.__animatica?.seek(100));
+  const shotA = await page.locator(".stage-canvas canvas").screenshot();
+  await page.evaluate(() => window.__animatica?.seek(600));
+  const shotB = await page.locator(".stage-canvas canvas").screenshot();
+  expect(Buffer.compare(shotA, shotB)).not.toBe(0);
+});
+
+test("frames clip on visible prop child lantern-art renders at the same place as lantern", async ({
+  page,
+}) => {
+  const bundle = loadSampleBundle();
+  const coinBase = bundle.motion.clips.find((c) => c.id === "coin-spin");
+  expect(coinBase?.kind).toBe("frames");
+  if (!coinBase || coinBase.kind !== "frames") return;
+
+  const makeForPlace = async (elementId: string) => {
+    const motion: MotionDocument = {
+      ...structuredClone(bundle.motion),
+      clips: [
+        {
+          ...structuredClone(coinBase),
+          name: "idle",
+          place: { kind: "element", id: elementId },
+        },
+      ],
+    };
+    const sha = await motionChecksum(motion);
+    const scene = structuredClone(bundle.scene);
+    scene.animation = {
+      ...(scene.animation ?? { motion: sha, pictures: [], fitted: [] }),
+      motion: sha,
+    };
+    return { scene, motion, sha };
+  };
+
+  // Capture with place = lantern (parent prop, same front container as Mechanaria).
+  const onProp = await makeForPlace("lantern");
+  await mountMockStore(page, {
+    ...bundle,
+    scene: onProp.scene,
+    motion: onProp.motion,
+    motionChecksum: onProp.sha,
+    title: "Starlight Meadow",
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await expect(
+    page.getByRole("button", { name: "Pause everything" }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: "Pause everything" }).click();
+  await page.getByRole("button", { name: "What moves" }).click();
+  await page.evaluate(() => window.__animatica?.seek(250));
+  const propShot = await page.locator(".stage-canvas canvas").screenshot();
+
+  // Capture with place = lantern-art (visible artwork child of prop).
+  const onChild = await makeForPlace("lantern-art");
+  await page.unrouteAll();
+  await mountMockStore(page, {
+    ...bundle,
+    scene: onChild.scene,
+    motion: onChild.motion,
+    motionChecksum: onChild.sha,
+    title: "Starlight Meadow",
+  });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await expect(
+    page.getByRole("button", { name: "Pause everything" }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: "Pause everything" }).click();
+  await page.getByRole("button", { name: "What moves" }).click();
+  await page.evaluate(() => window.__animatica?.seek(250));
+  const childShot = await page.locator(".stage-canvas canvas").screenshot();
+  await page.evaluate(() => window.__animatica?.seek(550));
+  const childShotLater = await page
+    .locator(".stage-canvas canvas")
+    .screenshot();
+
+  expect(Buffer.compare(childShot, childShotLater)).not.toBe(0);
+  expect(Buffer.compare(childShot, propShot)).toBe(0);
+});
+
+test("frames clip attached to a group whose four children are all hidden stays visible and playing", async ({
+  page,
+}) => {
+  const bundle = loadSampleBundle();
+  const coinBase = bundle.motion.clips.find((c) => c.id === "coin-spin");
+  expect(coinBase?.kind).toBe("frames");
+  if (!coinBase || coinBase.kind !== "frames") return;
+
+  const motion: MotionDocument = {
+    ...structuredClone(bundle.motion),
+    clips: [
+      {
+        ...structuredClone(coinBase),
+        name: "idle",
+        place: { kind: "element", id: "reels-group" },
+      },
+    ],
+  };
+  const sha = await motionChecksum(motion);
+  const scene = structuredClone(bundle.scene);
+  for (const childId of [
+    "reel-frame",
+    "reel-overlay",
+    "reel-cells",
+    "reel-panel",
+  ]) {
+    const p = scene.layouts.landscape.placements[childId];
+    if (p) p.visible = false;
+  }
+  scene.animation = {
+    ...(scene.animation ?? { motion: sha, pictures: [], fitted: [] }),
+    motion: sha,
+  };
+
+  await mountMockStore(page, {
+    ...bundle,
+    scene,
+    motion,
+    motionChecksum: sha,
+    title: "Starlight Meadow",
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await expect(
+    page.getByRole("button", { name: "Pause everything" }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: "Pause everything" }).click();
+  await page.getByRole("button", { name: "What moves" }).click();
+  await page.evaluate(() => window.__animatica?.seek(100));
+  const shotA = await page.locator(".stage-canvas canvas").screenshot();
+  await page.evaluate(() => window.__animatica?.seek(450));
+  const shotB = await page.locator(".stage-canvas canvas").screenshot();
+  expect(Buffer.compare(shotA, shotB)).not.toBe(0);
+});
+
+test("sole idle particles from a broken frames sheet disables Play, emits zero draws, and says 'The scene is shown at rest.'", async ({
+  page,
+}) => {
+  const bundle = loadSampleBundle();
+  const motion: MotionDocument = {
+    ...structuredClone(bundle.motion),
+    clips: [
+      {
+        kind: "effect",
+        id: "coin-particles",
+        name: "idle",
+        place: { kind: "screen" },
+        length: 1500,
+        recipe: {
+          kind: "particles",
+          emission: { kind: "stream", rate: 12 },
+          life: [400, 900],
+          speed: [20, 60],
+          angle: [0, 6.28],
+          drag: 0,
+          gravity: 40,
+          spin: [0, 0],
+          size: [[0, 32]],
+          opacity: [
+            [0, 1],
+            [1, 0],
+          ],
+          color: [[0, 0xffffff]],
+          sprite: {
+            kind: "frames",
+            sheet: "coin-spin-sheet",
+            count: 8,
+            columns: 4,
+            fps: 12,
+          },
+        },
+      },
+    ],
+  };
+  const sha = await motionChecksum(motion);
+  const scene = structuredClone(bundle.scene);
+  scene.animation = {
+    ...(scene.animation ?? { motion: sha, pictures: [], fitted: [] }),
+    motion: sha,
+  };
+  const brokenBytes = new Map(bundle.pictureBytes);
+  brokenBytes.delete("coin-spin-sheet");
+
+  await mountMockStore(page, {
+    ...bundle,
+    scene,
+    motion,
+    motionChecksum: sha,
+    pictureBytes: brokenBytes,
+    title: "Starlight Meadow",
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await expect(
+    page.getByRole("button", { name: "Play everything" }),
+  ).toBeDisabled();
+  const draws1 = await page.evaluate(
+    () => window.__animatica?.getLiveStats()?.drawCount ?? 0,
+  );
+  await page.waitForTimeout(350);
+  const draws2 = await page.evaluate(
+    () => window.__animatica?.getLiveStats()?.drawCount ?? 0,
+  );
+  expect(draws2).toBe(draws1);
+  const warn = page.locator(".details .warnbox").first();
+  await expect(warn).toContainText("The scene is shown at rest.");
+  await expect(warn).not.toContainText("The rest of the scene plays.");
+});
