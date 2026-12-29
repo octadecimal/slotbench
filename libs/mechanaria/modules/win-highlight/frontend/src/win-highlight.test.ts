@@ -6,9 +6,11 @@ import { createStandInClock } from "mechanaria-engine-core/systems/clock";
 import { createStandInAudio } from "mechanaria-engine-core/systems/frontend/audio";
 import {
   createStandInStage,
+  roundedRectPerimeter,
   type Shape,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { describe, expect, it } from "vitest";
+import { arrivalProgress, boxRules, boxShapes } from "./boxes.ts";
 import json from "./descriptor.json" with { type: "json" };
 import { winHighlight } from "./index.ts";
 
@@ -782,16 +784,14 @@ describe("gilded and corners boxes", () => {
     // At t=600, sheen is active (phase 600 < 620).
     expect(
       shapes().some(
-        (s) =>
-          s.shape === "rectangle" && s.blend === "add" && s.clip !== undefined,
+        (s) => s.shape === "stamp" && s.blend === "add" && s.clip !== undefined,
       ),
     ).toBe(true);
     // At t=800, sheen is off until 1500.
     clock.advance(200);
     expect(
       shapes().some(
-        (s) =>
-          s.shape === "rectangle" && s.blend === "add" && s.clip !== undefined,
+        (s) => s.shape === "stamp" && s.blend === "add" && s.clip !== undefined,
       ),
     ).toBe(false);
   });
@@ -805,7 +805,7 @@ describe("gilded and corners boxes", () => {
       withEngineFields: true,
     });
     void still.mark([0, 1], [4, 1]);
-    still.clock.advance(16);
+    still.clock.advance(350);
     const stillStamps = still.shapes().filter((s) => s.shape === "stamp");
     expect(stillStamps).toHaveLength(2);
     for (const s of stillStamps) {
@@ -966,5 +966,173 @@ describe("gilded and corners boxes", () => {
     // After 160 ms, back to one sheet with all three cells open.
     clock.advance(80);
     expect(sheets()).toHaveLength(1);
+  });
+
+  it("advances running light monotonically along roundedRectPerimeter over two laps and eases in over 160 ms", () => {
+    for (const cell of [
+      { x: 0, y: 0, width: 96, height: 97 },
+      { x: 0, y: 0, width: 60, height: 62 },
+      { x: 0, y: 0, width: 28, height: 28 },
+    ]) {
+      const closeOffset =
+        boxRules.arrivalMs *
+        (1 - Math.cbrt(1 - 1 / boxRules.gilded.drawOnFactor));
+      const lightAt = (now: number) =>
+        boxShapes({
+          kind: "gilded",
+          color: "#ffe9b0",
+          cell,
+          reel: 0,
+          now,
+          startedAt: 0,
+          winStart: 0,
+          strength: 1,
+          sizeFactor: 1,
+          out: 1,
+          lineDim: 1,
+        }).find((s) => s.shape === "rectangle" && s.blend === "add");
+
+      // Just after closing: eases in over 160 ms (near 0 at close, full at close + 160).
+      const early = lightAt(closeOffset + 16);
+      const mid = lightAt(closeOffset + 80);
+      const full = lightAt(closeOffset + 160);
+      expect(early?.opacity ?? 0).toBeLessThan(0.15);
+      expect(mid?.opacity ?? 0).toBeGreaterThan(early?.opacity ?? 0);
+      expect(full?.opacity ?? 0).toBeGreaterThan(mid?.opacity ?? 0);
+
+      // Over two laps in 16 ms steps: dash[0] + dash[1] matches roundedRectPerimeter,
+      // and dashOffset only steps forward evenly.
+      let prevOffset = 0;
+      const expectedStep = -(
+        roundedRectPerimeter(
+          cell.width -
+            boxRules.inset * Math.min(cell.width / 96, cell.height / 97),
+          cell.height -
+            boxRules.inset * Math.min(cell.width / 96, cell.height / 97),
+          Math.min(
+            boxRules.cornerRadiusMax *
+              Math.min(cell.width / 96, cell.height / 97),
+            boxRules.cornerRadiusPerWidth *
+              (cell.width -
+                boxRules.inset * Math.min(cell.width / 96, cell.height / 97)),
+          ),
+        ) *
+        (16 / boxRules.gilded.runningLight.lapMs)
+      );
+      for (
+        let t = boxRules.arrivalMs;
+        t <= boxRules.arrivalMs + boxRules.gilded.runningLight.lapMs * 2;
+        t += 16
+      ) {
+        const light = lightAt(t);
+        expect(light).toBeDefined();
+        if (!light || light.shape !== "rectangle" || !light.dash) continue;
+        const per = light.dash[0]! + light.dash[1]!;
+        const offset = light.dashOffset ?? 0;
+        if (prevOffset !== 0) {
+          let delta = offset - prevOffset;
+          if (delta > per / 2) delta -= per;
+          expect(delta).toBeCloseTo(expectedStep, 3);
+        }
+        prevOffset = offset;
+      }
+    }
+  });
+
+  it("continues light, sheen, and pulse after a jump to hold, while snap freezes to a still state", async () => {
+    const { clock, running, shapes } = open({
+      kind: "corners",
+      strength: 1,
+      time: 600,
+      withEngineFields: true,
+    });
+    running.replay?.apply("mark", { positions: [[0, 0]] });
+    running.replay?.apply("hold", {});
+    const atJump = shapes();
+    clock.advance(400);
+    const at400 = shapes();
+    clock.advance(400);
+    const at800 = shapes();
+    // Sheen moves across 400..800 ms (not frozen).
+    expect(at400).not.toEqual(atJump);
+    expect(at800).not.toEqual(at400);
+
+    // Jumping and then snapping freezes to a still state.
+    running.replay?.apply("mark", { positions: [[0, 0]] });
+    running.replay?.apply("hold", {});
+    running.snap();
+    const snapped = shapes();
+    clock.advance(400);
+    expect(shapes()).toEqual(snapped);
+    await running.call("clear");
+  });
+
+  it("fades gilded and corners in over 350 ms with the sheet at strength 0 even without a sheet", async () => {
+    const { clock, model, mark, running, shapes } = open({
+      kind: "gilded",
+      strength: 0,
+      time: 600,
+      withEngineFields: true,
+    });
+    // Small win (no sheet): box still fades in from 0 to 0.35 * 0.75 over 350 ms.
+    model.write("settled.winMultiple", { numerator: "1", denominator: "1" });
+    const stampOpacity = () =>
+      shapes().find((s) => s.shape === "stamp")?.opacity ?? 0;
+
+    void mark([0, 0]);
+    expect(stampOpacity()).toBe(0);
+    clock.advance(175);
+    const mid = stampOpacity();
+    expect(mid).toBeGreaterThan(0.05);
+    expect(mid).toBeLessThan(0.25);
+    clock.advance(175);
+    expect(stampOpacity()).toBeCloseTo(0.35 * 0.75, 2);
+    // No running light at strength 0.
+    expect(
+      shapes().some((s) => s.shape === "rectangle" && s.blend === "add"),
+    ).toBe(false);
+    await running.call("hold");
+    await running.call("clear", { soft: true });
+    clock.advance(352);
+    expect(stampOpacity()).toBeCloseTo((0.35 * 0.75) / 2, 2);
+    clock.advance(352);
+    expect(shapes()).toEqual([]);
+  });
+
+  it("follows 16 ms arrival (560 ms) and leaving (700 ms) curves without jumps", () => {
+    const maxArrivalStep = (3 * 16) / boxRules.arrivalMs;
+    let prev = 0;
+    for (let t = 0; t <= boxRules.arrivalMs; t += 16) {
+      const a = arrivalProgress(t, 0, 1);
+      expect(a).toBeGreaterThanOrEqual(prev);
+      expect(a - prev).toBeLessThanOrEqual(maxArrivalStep + 1e-6);
+      prev = a;
+    }
+    expect(arrivalProgress(boxRules.arrivalMs, 0, 1)).toBe(1);
+    for (const kind of ["gilded", "corners"] as const) {
+      let prevOp = 0;
+      for (let t = 0; t <= boxRules.arrivalMs; t += 16) {
+        const s = boxShapes({
+          kind,
+          color: "#ffe9b0",
+          cell: { x: 0, y: 0, width: 96, height: 97 },
+          reel: 0,
+          now: t,
+          startedAt: 0,
+          winStart: 0,
+          strength: 1,
+          sizeFactor: 1,
+          out: 1,
+          lineDim: 1,
+        });
+        const op =
+          s.find((item) => item.shape === "stamp" && item.blend !== "add")
+            ?.opacity ??
+          s[0]?.opacity ??
+          0;
+        expect(op - prevOp).toBeLessThanOrEqual(maxArrivalStep + 1e-4);
+        prevOp = op;
+      }
+    }
   });
 });

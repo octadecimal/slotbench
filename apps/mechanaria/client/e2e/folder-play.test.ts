@@ -1092,15 +1092,16 @@ async function markedCellsIn(
       ) {
         for (
           let dx = Math.round(cellW * 0.03);
-          dx < Math.ceil(cellW * 0.1) && !hasBox;
+          dx < Math.ceil(cellW * 0.12) && !hasBox;
           dx++
         ) {
           const idx = ((y0 + dy) * info.width + (x0 + dx)) * info.channels;
+          const r = data[idx]!;
+          const g = data[idx + 1]!;
+          const b = data[idx + 2]!;
           if (
-            data[idx]! > 145 &&
-            data[idx + 1]! > 130 &&
-            data[idx + 2]! < 135 &&
-            data[idx]! - data[idx + 2]! > 32
+            (r > 145 && g > 130 && b < 135 && r - b > 32) ||
+            (r > 180 && g > 160 && b < 190 && r - b > 50)
           ) {
             hasBox = true;
           }

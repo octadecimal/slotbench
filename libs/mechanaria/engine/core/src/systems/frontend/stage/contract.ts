@@ -4,6 +4,18 @@ import {
   type SystemContract,
 } from "../../../contract/index.ts";
 
+export function roundedRectPerimeter(
+  width: number,
+  height: number,
+  corner = 0,
+): number {
+  if (width <= 0 || height <= 0) return 0;
+  const r = Math.min(Math.max(0, corner), width / 2, height / 2);
+  const straightW = Math.max(0, width - 2 * r);
+  const straightH = Math.max(0, height - 2 * r);
+  return 2 * (straightW + straightH) + 2 * Math.PI * r;
+}
+
 /** A rectangle, in scene pixels. */
 export interface Box {
   readonly x: number;

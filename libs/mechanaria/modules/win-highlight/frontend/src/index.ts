@@ -173,6 +173,21 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     lastLifecycle = next;
   });
 
+  model.subscribe(["round.cursor"], () => {
+    if (
+      held &&
+      kept.length > 0 &&
+      !holdTimer &&
+      !marking &&
+      !leaving &&
+      kind !== "plain" &&
+      roundStrength > 0
+    ) {
+      winStart ??= timer.now();
+      showHeld(true, true);
+    }
+  });
+
   const targetSheetForRound = () => {
     const multiple = model.read("settled.winMultiple");
     if (atLeastMultiple(multiple, bigLimit)) return bigSheet;
@@ -307,9 +322,11 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           reel,
           row,
           startedAt:
-            kind === "plain" || roundStrength === 0 || now === -Infinity
+            now === -Infinity || kind === "plain"
               ? now
-              : now + reel * boxRules.columnStaggerMs,
+              : roundStrength === 0
+                ? (winStart ?? now)
+                : now + reel * boxRules.columnStaggerMs,
         });
       }
     }
@@ -362,14 +379,25 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         drawFrom(kept, currentSheetOpacity(at), at);
       };
       drawNow();
+      const stillFadingIn = (at: number) =>
+        kind !== "plain" &&
+        roundStrength === 0 &&
+        sheetStart !== undefined &&
+        at - sheetStart < sheetFadeMs;
       if (
         animate &&
-        (anyCellFading(drawAt) || (kind !== "plain" && roundStrength > 0))
+        (anyCellFading(drawAt) ||
+          stillFadingIn(drawAt) ||
+          (kind !== "plain" && roundStrength > 0))
       ) {
         holdTimer = timer.eachFrame((at) => {
           if (marking || leaving) return;
           drawFrom(kept, currentSheetOpacity(at), at);
-          if (!anyCellFading(at) && (kind === "plain" || roundStrength === 0)) {
+          if (
+            !anyCellFading(at) &&
+            !stillFadingIn(at) &&
+            (kind === "plain" || roundStrength === 0)
+          ) {
             stopHoldTimer();
           }
         });
@@ -384,20 +412,31 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       drawFrom(kept, currentSheetOpacity(at), at);
     };
     drawNow();
+    const stillFadingIn = (at: number) =>
+      kind !== "plain" &&
+      roundStrength === 0 &&
+      sheetStart !== undefined &&
+      at - sheetStart < sheetFadeMs;
     if (
       animate &&
-      (anyCellFading(now) || (kind !== "plain" && roundStrength > 0))
+      (anyCellFading(now) ||
+        stillFadingIn(now) ||
+        (kind !== "plain" && roundStrength > 0))
     ) {
       holdTimer = timer.eachFrame((at) => {
         if (marking || leaving) return;
         drawFrom(kept, currentSheetOpacity(at), at);
-        if (!anyCellFading(at) && (kind === "plain" || roundStrength === 0)) {
+        if (
+          !anyCellFading(at) &&
+          !stillFadingIn(at) &&
+          (kind === "plain" || roundStrength === 0)
+        ) {
           stopHoldTimer();
         }
       });
     }
     leaveLayout = cells?.onLayout(drawNow);
-    if (animate) startSheetFade();
+    if (animate && !immediate) startSheetFade();
   };
 
   const mark = (positions: readonly Position[], duration: number) =>
@@ -634,13 +673,13 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           sheetStart = undefined;
           winStart ??= timer.now();
           addKept(data["positions"] as readonly Position[], -Infinity);
-          showHeld(true, false);
+          showHeld(true, true);
         } else if (trigger === "hold") {
           held = true;
           sheetTarget = targetSheetForRound();
           sheetStart = undefined;
           winStart ??= timer.now();
-          showHeld(true, false);
+          showHeld(true, true);
         } else if (trigger === "clear") {
           kept = [];
           held = false;

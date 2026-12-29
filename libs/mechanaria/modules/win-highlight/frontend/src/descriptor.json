@@ -95,7 +95,8 @@
     "glow": {
       "kind": "element",
       "title": "Glow behind symbols",
-      "part": "glow"
+      "part": "glow",
+      "optional": true
     },
     "sound": {
       "kind": "sound",

@@ -234,7 +234,7 @@ The first play showed two faults: the sign for a special win covers the middle r
 - **Merge:** on green
 - **Depends on:** Slice 5
 - **Gates:** the builder can open the file with the trial's rules for a win as numbers, `win-rules.json`, and its checksum is the one in the brief of this slice
-- **Touches:** `libs/mechanaria/modules/win-highlight/**`, `libs/mechanaria/groups/win-presentation/**`, `libs/mechanaria/engine/**`, `libs/mechanaria/games/**`, `apps/mechanaria/**`
+- **Touches:** `libs/mechanaria/modules/win-highlight/**`, `libs/mechanaria/groups/win-presentation/**`, `libs/mechanaria/engine/**`, `libs/mechanaria/games/**`, `apps/mechanaria/**`, `.github/workflows/ci.yml`, `scripts/ci/check.mjs`, `scripts/ci/check.test.mjs`
 
 **Outcome** The winning cells look precious. **Changes for members** The demo's gold boxes are made of light and gold, and move.
 

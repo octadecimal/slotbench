@@ -54,6 +54,16 @@ it("puts a module on the innermost element that has all its parts", () => {
     root: on("win"),
   });
   expect(defaultRoots({ root, face: part("face") }, scenes)).toEqual({});
+  expect(
+    defaultRoots(
+      {
+        root,
+        box: part("box"),
+        missing: { ...part("missing"), optional: true },
+      },
+      scenes,
+    ),
+  ).toEqual({ root: on("win") });
   // Without parts, the first element will do.
   expect(defaultRoots({ root }, scenes)).toEqual({ root: on("lamp") });
   expect(defaultRoots({ label: part("label") }, scenes)).toEqual({});

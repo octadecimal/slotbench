@@ -196,11 +196,17 @@ describe("the workbench", () => {
       const { problems, resolved } = openDraft(library);
       expect(problems).toEqual([]);
       if (!resolved || !("group" in resolved)) throw new Error(library);
-      for (const [name, module] of Object.entries(resolved.children)) {
-        // `highlight` has an optional `glow` place outside `reel-area` in this scene.
-        if (name === "highlight") continue;
+      for (const module of Object.values(resolved.children)) {
         expect(module).toMatchObject({
           references: { root: { scene: "table" } },
+        });
+      }
+      if (library === "win-presentation") {
+        expect(resolved.children["highlight"]).toMatchObject({
+          references: {
+            root: { scene: "table", element: "reel-area" },
+            cells: { scene: "table", element: "reel-cells" },
+          },
         });
       }
     },

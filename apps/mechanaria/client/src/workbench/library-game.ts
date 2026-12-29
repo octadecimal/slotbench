@@ -153,6 +153,7 @@ export function defaultRoots(
     const module = name.slice(0, -root.length);
     const parts = Object.entries(references).flatMap(([other, reference]) =>
       reference.kind === "element" &&
+      !reference.optional &&
       reference.part !== undefined &&
       other.startsWith(module) &&
       !other.slice(module.length).includes(".")

@@ -1,7 +1,8 @@
-import type {
-  Box,
-  Paint,
-  Shape,
+import {
+  roundedRectPerimeter,
+  type Box,
+  type Paint,
+  type Shape,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { Container, Graphics, ImageSource, Sprite, Texture } from "pixi.js";
 
@@ -36,29 +37,45 @@ export class BoxLayer {
   #clipKey = "";
   readonly #stamps = new Map<string, Texture>();
   readonly #sprites: Sprite[] = [];
+  readonly #spriteMasks: Graphics[] = [];
+  readonly #spriteMaskKeys: string[] = [];
   readonly #dynamicSprites: Sprite[] = [];
   readonly #dynamicCanvases: HTMLCanvasElement[] = [];
   readonly #drawSimple: (graphics: Graphics, shape: Shape) => void;
+  #destroyed = false;
 
   constructor(drawSimple: (graphics: Graphics, shape: Shape) => void) {
     this.#drawSimple = drawSimple;
     this.container.addChild(this.#sheet);
+    this.container.once("destroyed", () => this.destroy());
   }
 
   draw(shapes: readonly Shape[]): void {
+    if (this.#destroyed) return;
     this.#sheet.clear();
     this.#addGraphics.clear();
     let spriteIndex = 0;
+    let spriteMaskIndex = 0;
     let dynamicIndex = 0;
     let hasAddGraphics = false;
 
-    const firstClip = shapes.find((s) => s.shape === "stamp" && s.clip)?.clip;
-    const nextClipKey = firstClip
+    const firstClip = shapes[0]?.shape === "stamp" ? shapes[0].clip : undefined;
+    const firstClipKey = firstClip
       ? `${firstClip.x},${firstClip.y},${firstClip.width},${firstClip.height},${firstClip.corner ?? 0}`
       : "";
+    const sharedClip =
+      firstClip !== undefined &&
+      shapes.every(
+        (s) =>
+          s.shape === "stamp" &&
+          s.clip !== undefined &&
+          `${s.clip.x},${s.clip.y},${s.clip.width},${s.clip.height},${s.clip.corner ?? 0}` ===
+            firstClipKey,
+      );
+    const nextClipKey = sharedClip ? firstClipKey : "";
     if (nextClipKey !== this.#clipKey) {
       this.#clipKey = nextClipKey;
-      if (!firstClip) {
+      if (!sharedClip || !firstClip) {
         this.container.mask = null;
         if (this.#clipMask) {
           this.#clipMask.clear();
@@ -130,6 +147,34 @@ export class BoxLayer {
         sprite.alpha = shape.opacity ?? 1;
         sprite.blendMode = shape.blend === "add" ? "add" : "normal";
         sprite.visible = true;
+        if (shape.clip && !sharedClip) {
+          const mIdx = spriteMaskIndex++;
+          let mask = this.#spriteMasks[mIdx];
+          if (!mask) {
+            mask = new Graphics();
+            this.#spriteMasks.push(mask);
+            this.#spriteMaskKeys.push("");
+          }
+          const key = `${shape.clip.x},${shape.clip.y},${shape.clip.width},${shape.clip.height},${shape.clip.corner ?? 0}`;
+          if (this.#spriteMaskKeys[mIdx] !== key) {
+            this.#spriteMaskKeys[mIdx] = key;
+            mask
+              .clear()
+              .roundRect(
+                shape.clip.x,
+                shape.clip.y,
+                shape.clip.width,
+                shape.clip.height,
+                shape.clip.corner ?? 0,
+              )
+              .fill("#ffffff");
+          }
+          mask.visible = true;
+          this.container.addChild(mask);
+          sprite.mask = mask;
+        } else {
+          sprite.mask = null;
+        }
         this.container.addChild(sprite);
         continue;
       }
@@ -157,32 +202,39 @@ export class BoxLayer {
     }
 
     for (let i = spriteIndex; i < this.#sprites.length; i++) {
-      this.#sprites[i]!.visible = false;
+      const s = this.#sprites[i]!;
+      s.mask = null;
+      s.visible = false;
+    }
+    for (let i = spriteMaskIndex; i < this.#spriteMasks.length; i++) {
+      const m = this.#spriteMasks[i]!;
+      m.clear();
+      m.visible = false;
+      this.#spriteMaskKeys[i] = "";
     }
     for (let i = dynamicIndex; i < this.#dynamicSprites.length; i++) {
       this.#dynamicSprites[i]!.visible = false;
     }
     if (usedStampKeys.size > 0) {
+      const usedSizes = new Set(
+        [...usedStampKeys].map((k) => k.split(":")[1] ?? k),
+      );
       for (const [key, texture] of this.#stamps) {
-        if (!usedStampKeys.has(key)) {
+        if (!usedSizes.has(key.split(":")[1] ?? key)) {
           texture.destroy(true);
           this.#stamps.delete(key);
         }
       }
     }
-    const stats = globalThis as {
-      __mechanariaBoxStats?: {
-        stampsCreated: number;
-        dynamicUploads: number;
-        nodes: number;
-      };
-    };
-    if (stats.__mechanariaBoxStats) {
-      stats.__mechanariaBoxStats.nodes = this.container.children.length;
-    }
   }
 
   destroy(): void {
+    if (this.#destroyed) return;
+    this.#destroyed = true;
+    this.container.mask = null;
+    for (const s of this.#sprites) {
+      s.mask = null;
+    }
     for (const texture of this.#stamps.values()) {
       texture.destroy(true);
     }
@@ -190,10 +242,14 @@ export class BoxLayer {
     for (const sprite of this.#dynamicSprites) {
       sprite.texture.destroy(true);
     }
+    this.#spriteMasks.length = 0;
+    this.#spriteMaskKeys.length = 0;
     this.#dynamicSprites.length = 0;
     this.#dynamicCanvases.length = 0;
     this.#sprites.length = 0;
-    this.container.destroy({ children: true });
+    if (!this.container.destroyed) {
+      this.container.destroy({ children: true });
+    }
   }
 
   #acquireSprite(index: number): Sprite {
@@ -231,12 +287,6 @@ export class BoxLayer {
       }),
     });
     this.#stamps.set(stamp.key, texture);
-    const stats = globalThis as {
-      __mechanariaBoxStats?: { stampsCreated: number };
-    };
-    if (stats.__mechanariaBoxStats) {
-      stats.__mechanariaBoxStats.stampsCreated++;
-    }
     return texture;
   }
 
@@ -293,12 +343,6 @@ export class BoxLayer {
     } else {
       sprite.texture.source.update();
     }
-    const stats = globalThis as {
-      __mechanariaBoxStats?: { dynamicUploads: number };
-    };
-    if (stats.__mechanariaBoxStats) {
-      stats.__mechanariaBoxStats.dynamicUploads++;
-    }
     sprite.position.set(bounds.x, bounds.y);
     sprite.scale.set(1 / stampScale, 1 / stampScale);
     sprite.alpha = 1;
@@ -326,10 +370,7 @@ function drawFastDashedRect(
   if (onLen <= 0 || w <= 0 || h <= 0) return;
 
   const r = Math.min(corner, w / 2, h / 2);
-  const straightW = Math.max(0, w - 2 * r);
-  const straightH = Math.max(0, h - 2 * r);
-  const arcLen = (Math.PI / 2) * r;
-  const per = 2 * (straightW + straightH) + 4 * arcLen;
+  const per = roundedRectPerimeter(w, h, r);
   if (per <= 0) return;
 
   const start = ((-dashOffset % per) + per) % per;
@@ -349,8 +390,11 @@ function drawFastDashedRect(
     const glowAlpha = shape.shadow.opacity ?? alpha;
     const blur = shape.shadow.blur;
     for (const [spread, weight] of [
-      [0.75, 0.04],
-      [0.35, 0.07],
+      [2.0, 0.012],
+      [1.45, 0.022],
+      [1.0, 0.036],
+      [0.6, 0.055],
+      [0.3, 0.08],
     ] as const) {
       traceSubpath();
       graphics.stroke({
@@ -474,16 +518,20 @@ function drawCanvasShape(ctx: CanvasRenderingContext2D, shape: Shape): void {
       shape.shadow.color,
       shape.shadow.opacity ?? 1,
     );
-    ctx.shadowBlur = shape.shadow.blur;
-    ctx.shadowOffsetX = shape.shadow.offsetX ?? 0;
-    ctx.shadowOffsetY = shape.shadow.offsetY ?? 0;
+    ctx.shadowBlur = shape.shadow.blur * stampScale;
+    ctx.shadowOffsetX = (shape.shadow.offsetX ?? 0) * stampScale;
+    ctx.shadowOffsetY = (shape.shadow.offsetY ?? 0) * stampScale;
   }
 
   tracePath(ctx, shape);
 
   if (shape.fill !== undefined) {
     ctx.fillStyle = toCanvasPaint(ctx, shape.fill);
-    ctx.fill();
+    if (shape.shape === "rectangle" && shape.openings?.length) {
+      ctx.fill("evenodd");
+    } else {
+      ctx.fill();
+    }
   }
   if (shape.line !== undefined) {
     ctx.strokeStyle = toCanvasPaint(ctx, shape.line);
@@ -510,6 +558,26 @@ function tracePath(ctx: CanvasRenderingContext2D, shape: Shape): void {
         shape.height,
         shape.corner ?? 0,
       );
+      if (shape.openings) {
+        for (const opening of shape.openings) {
+          if (opening.shape === "rectangle") {
+            ctx.roundRect(
+              opening.x,
+              opening.y,
+              opening.width,
+              opening.height,
+              opening.corner ?? 0,
+            );
+          } else {
+            const [first, ...rest] = opening.points;
+            if (first) {
+              ctx.moveTo(first.x, first.y);
+              for (const p of rest) ctx.lineTo(p.x, p.y);
+              ctx.closePath();
+            }
+          }
+        }
+      }
       break;
     }
     case "ellipse": {

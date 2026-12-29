@@ -1,8 +1,9 @@
-import type {
-  Box,
-  ColorStop,
-  LinearGradient,
-  Shape,
+import {
+  roundedRectPerimeter,
+  type Box,
+  type ColorStop,
+  type LinearGradient,
+  type Shape,
 } from "mechanaria-engine-core/systems/frontend/stage";
 
 export type BoxKind = "gilded" | "corners" | "plain";
@@ -10,6 +11,7 @@ export type BoxKind = "gilded" | "corners" | "plain";
 export const boxRules = {
   columnStaggerMs: 110,
   arrivalMs: 560,
+  stillFadeMs: 350,
   leaveMs: 700,
   refWidth: 96,
   refHeight: 97,
@@ -42,6 +44,7 @@ export const boxRules = {
       width: 3.2,
       shadowGlow: 1.1,
       shadowBlur: 12,
+      fadeInMs: 160,
     },
   },
   corners: {
@@ -99,7 +102,12 @@ export function arrivalProgress(
   startedAt: number,
   strength: number,
 ): number {
-  if (strength === 0) return 1;
+  if (strength === 0) {
+    if (startedAt === -Infinity) return 1;
+    if (now < startedAt) return 0;
+    const u = Math.min(1, (now - startedAt) / boxRules.stillFadeMs);
+    return u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+  }
   if (now < startedAt) return 0;
   const u = Math.min(1, (now - startedAt) / boxRules.arrivalMs);
   return 1 - Math.pow(1 - u, 3);
@@ -192,7 +200,8 @@ function boxState(input: BoxRenderInput) {
     input.out;
   const al = a * k0 * input.lineDim;
   if (al <= 0.001) return undefined;
-  const on = Math.min(1, boxRules.gilded.drawOnFactor * a);
+  const on =
+    input.strength === 0 ? 1 : Math.min(1, boxRules.gilded.drawOnFactor * a);
   return { a, s, k0, al, on };
 }
 
@@ -286,7 +295,7 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
   if (input.kind === "gilded") {
     const cfg = boxRules.gilded;
     if (state.on >= 1) {
-      const pad = Math.ceil(12 * scale);
+      const pad = Math.ceil(16 * scale);
       shapes.push({
         shape: "stamp",
         key: `gilded:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
@@ -309,7 +318,7 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
       const br = r0 * state.s;
       const bx = cx - bw / 2;
       const by = cy - bh / 2;
-      const per = 2 * (bw + bh);
+      const per = roundedRectPerimeter(bw, bh, br);
       const dash = [per * state.on, per * 2];
       for (const s of gildedFrameShapes(
         bx,
@@ -334,34 +343,50 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
       const br = r0 * state.s;
       const bx = cx - bw / 2;
       const by = cy - bh / 2;
-      const per = 2 * (bw + bh);
+      const per = roundedRectPerimeter(bw, bh, br);
       const lapShare =
         ((input.now - input.winStart) / cfg.runningLight.lapMs +
           cfg.runningLight.columnOffsetLaps * input.reel) %
         1;
-      shapes.push({
-        shape: "rectangle",
-        x: bx,
-        y: by,
-        width: bw,
-        height: bh,
-        corner: br,
-        line: "#ffffff",
-        lineWidth: cfg.runningLight.width * scale * state.s,
-        lineCap: "round",
-        dash: [
-          cfg.runningLight.lengthOfOutline * per,
-          (1 - cfg.runningLight.lengthOfOutline) * per,
-        ],
-        dashOffset: -per * lapShare,
-        opacity: cfg.runningLight.alpha * state.al,
-        blend: "add",
-        shadow: {
-          color: gcol(base, cfg.runningLight.shadowGlow),
-          opacity: state.al,
-          blur: cfg.runningLight.shadowBlur * scale * state.s,
-        },
-      });
+      let lightIn = 1;
+      if (input.startedAt !== -Infinity) {
+        const closeOffset =
+          boxRules.arrivalMs * (1 - Math.cbrt(1 - 1 / cfg.drawOnFactor));
+        const t = Math.min(
+          1,
+          Math.max(
+            0,
+            (input.now - (input.startedAt + closeOffset)) /
+              cfg.runningLight.fadeInMs,
+          ),
+        );
+        lightIn = t * t * (3 - 2 * t);
+      }
+      if (lightIn > 0.001) {
+        shapes.push({
+          shape: "rectangle",
+          x: bx,
+          y: by,
+          width: bw,
+          height: bh,
+          corner: br,
+          line: "#ffffff",
+          lineWidth: cfg.runningLight.width * scale * state.s,
+          lineCap: "round",
+          dash: [
+            cfg.runningLight.lengthOfOutline * per,
+            (1 - cfg.runningLight.lengthOfOutline) * per,
+          ],
+          dashOffset: -per * lapShare,
+          opacity: cfg.runningLight.alpha * state.al * lightIn,
+          blend: "add",
+          shadow: {
+            color: gcol(base, cfg.runningLight.shadowGlow),
+            opacity: state.al * lightIn,
+            blur: cfg.runningLight.shadowBlur * scale * state.s,
+          },
+        });
+      }
     }
     return shapes;
   }
@@ -373,7 +398,7 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
     cfg.armPerShortSide * Math.min(w0, h0),
   );
   if (state.on >= 1) {
-    const pad = Math.ceil(12 * scale);
+    const pad = Math.ceil(16 * scale);
     shapes.push({
       shape: "stamp",
       key: `corners:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
@@ -429,36 +454,29 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
       const bx = cx - bw / 2;
       const by = cy - bh / 2;
       const clipInset = cfg.sheen.clipInset * scale * state.s;
-      const bandW = cfg.sheen.bandWidthPerBox * bw;
-      const slope = cfg.sheen.slopePerBoxHeight * bh;
+      const bandW0 = cfg.sheen.bandWidthPerBox * w0;
+      const slope0 = cfg.sheen.slopePerBoxHeight * h0;
+      const minX0 = -(h0 * slope0) / bandW0 - 2;
+      const maxX0 = bandW0 + (slope0 * slope0) / bandW0 + 2;
       const left =
         bx +
         (cfg.sheen.travelStart +
           (cfg.sheen.travelEnd - cfg.sheen.travelStart) * u) *
           bw;
       shapes.push({
-        shape: "rectangle",
-        x: bx,
-        y: by,
-        width: bw,
-        height: bh,
-        corner: br,
-        fill: {
-          kind: "linear",
-          x0: left,
-          y0: by,
-          x1: left + bandW,
-          y1: by + slope,
-          stops: [
-            { offset: 0, color: "#ffffff", opacity: 0 },
-            {
-              offset: 0.5,
-              color: "#ffffff",
-              opacity: cfg.sheen.alpha * state.al,
-            },
-            { offset: 1, color: "#ffffff", opacity: 0 },
-          ],
+        shape: "stamp",
+        key: `sheen:${w0.toFixed(2)}x${h0.toFixed(2)}`,
+        bounds: {
+          x: minX0,
+          y: -2,
+          width: maxX0 - minX0,
+          height: h0 + 4,
         },
+        x: left,
+        y: by,
+        scaleX: state.s,
+        scaleY: state.s,
+        opacity: cfg.sheen.alpha * state.al,
         blend: "add",
         clip: {
           x: bx + clipInset,
@@ -467,6 +485,27 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
           height: Math.max(0, bh - 2 * clipInset),
           corner: Math.max(0, br - clipInset),
         },
+        shapes: [
+          {
+            shape: "rectangle",
+            x: minX0,
+            y: 0,
+            width: maxX0 - minX0,
+            height: h0,
+            fill: {
+              kind: "linear",
+              x0: 0,
+              y0: 0,
+              x1: bandW0,
+              y1: slope0,
+              stops: [
+                { offset: 0, color: "#ffffff", opacity: 0 },
+                { offset: 0.5, color: "#ffffff", opacity: 1 },
+                { offset: 1, color: "#ffffff", opacity: 0 },
+              ],
+            },
+          },
+        ],
       });
     }
   }
