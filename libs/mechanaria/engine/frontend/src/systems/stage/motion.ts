@@ -258,6 +258,7 @@ export interface StageMotion {
     applyLook: () => void,
   ): void;
   drawNow(time?: number): void;
+  glowTextures(): readonly Texture[];
   destroy(): void;
 }
 
@@ -1000,6 +1001,11 @@ export function createStageMotion(
         entry.player.forget(at);
         syncBoundBands(entry);
       }
+    },
+    glowTextures() {
+      return [...players.values()].flatMap((entry) =>
+        entry.player.glowTextures(),
+      );
     },
     destroy() {
       if (destroyed) return;

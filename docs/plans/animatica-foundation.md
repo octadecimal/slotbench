@@ -285,7 +285,7 @@ The slice covers:
 The slice covers:
 
 - Particles that burst or keep coming, with life, speed, angle, drag, gravity, spin, size, color and opacity. A particle shows one picture, a built-in shape or a frame of a turning sheet.
-- Sheen and glow as numbers for a shader. They need no picture.
+- Sheen as numbers for a shader, and glow as a soft picture made once from the picture's own shape.
 - Frames clips: sheet, count, speed, and whether they repeat.
 - Effects without an end, as in [Playing any moment](#playing-any-moment).
 - An upper limit of 400 live particles for one effect, checked when a recipe is read. Slice 14 may change it.
@@ -362,11 +362,11 @@ The slice covers:
 
 The slice covers:
 
-- Particles that share one draw call for each picture, frames, and the sheen and glow shaders limited to a picture's own outline.
+- Particles that share one draw call for each picture, frames, the sheen shader limited to a picture's own outline, and glow as a soft picture made once behind its artwork.
 - Sequences, with the depth rules in [Playing any moment](#playing-any-moment).
 - `playMotion(scene, motion)`, which gives every element its rig and plays clips by name. Each playing clip has a number of its own, so two copies of one clip can be stopped apart. Both products use it.
 
-**Verify** A browser test shows a big win made of two movements, a coin shower, a sheen and a frames clip. Seeking to six moments in any order gives the same six pictures. The whole player stays at most 12,500 bytes gzip on top of PixiJS (raised from 12 KB because since Slice 12 the player loads only when a scene has animation).
+**Verify** A browser test shows a big win made of two movements, a coin shower, a sheen and a frames clip. Seeking to six moments in any order gives the same six pictures. The whole player stays at most 13,700 bytes gzip on top of PixiJS (raised from 12,500 B on Dec 29, 2026 for the glow that shines around its picture without a filter and about 200 bytes for Studio 10's live coin).
 
 ### Slice 6: Scenes that carry animations
 
