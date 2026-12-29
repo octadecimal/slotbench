@@ -8,14 +8,14 @@
  */
 export const games = {
   calm: {
-    strips: ["cbdlcscccl", "ldcbclsccc", "clsdb7cccl", "cbd7lscccl", "scbd7clccl"],
+    strips: ["cbclcscd7c", "lccbccsdc7", "clscbccdl7", "cbcclscd7l", "scbccdlc7l"],
     pays: {
-      7: [7.7, 49, 100],
-      c: [0.5, 2, 5],
-      l: [0.7, 2, 25],
-      b: [3, 5.3, 100],
-      s: [3, 25, 100],
-      d: [3.8, 49, 100],
+      7: [10, 49, 100],
+      c: [0.5, 1.5, 5.8],
+      l: [0.7, 1.5, 7.4],
+      b: [2.3, 5, 100],
+      s: [2.3, 25, 100],
+      d: [5, 25, 100],
     },
   },
   wild: {

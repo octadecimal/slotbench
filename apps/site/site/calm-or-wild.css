@@ -56,8 +56,8 @@ html:not(.js) :is(#nights, #guess, .mood-interactive) { display: none; }
 #guess .view button { display: block; width: 100%; padding: 14px; border: 1px solid var(--line); border-radius: 18px; background: #16161c; color: var(--cream); font: 500 16px/1.3 Outfit, sans-serif; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 #guess .view button:not(:disabled):hover { border-color: rgb(255 244 230 / .4); }
 #guess .view button:disabled { cursor: default; color: var(--cream); }
-#guess .top { display: flex; justify-content: space-between; gap: 10px; min-height: 1.3em; margin-bottom: 12px; }
-#guess .top b { font-weight: 600; }
+#guess .game-name { display: flex; justify-content: space-between; gap: 10px; min-height: 1.3em; margin-bottom: 12px; }
+#guess .game-name b { font-weight: 600; }
 #guess [data-name] { font-weight: 600; color: color-mix(in srgb, var(--mood, transparent) 70%, #fff); }
 #guess .view button:is(.calm, .wild) { border-color: var(--mood); box-shadow: inset 0 0 0 1px var(--mood); }
 #guess .spins { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 5px; }
