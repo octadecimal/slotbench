@@ -1474,11 +1474,13 @@ describe("saving concurrency, conflicts, and picture undo", () => {
     const f2Entry = sizes.clips.find((c) => c.clipId === "f2");
     expect(f1Entry?.sharesPicture).toBe(true);
     expect(f2Entry?.sharesPicture).toBe(true);
+    expect(Number(f1Entry?.bytes)).toBeGreaterThan(0);
     expect(Number(f1Entry?.bytes)).toBeLessThan(18_000);
+    expect(Number(f2Entry?.bytes)).toBeGreaterThan(0);
     expect(Number(f2Entry?.bytes)).toBeLessThan(18_000);
     const sceneEl = sizes.elements["scene"];
     expect(sceneEl?.hasSharedPicture).toBe(true);
-    expect(Number(sceneEl?.totalBytes)).toBeGreaterThanOrEqual(18_000);
+    expect(Number(sceneEl?.totalBytes)).toBeGreaterThan(18_000);
     expect(sceneEl?.totalBytes).toBe(
       Number(sceneEl?.meshBytes) + Number(sceneEl?.clipsBytes),
     );
@@ -1832,41 +1834,32 @@ describe("saving concurrency, conflicts, and picture undo", () => {
     expect(soleSizes.animationPictureBytes).toBe(closedBytes);
     const blink1Sole = soleSizes.clips.find((c) => c.clipId === "blink-1");
     const restEntry = soleSizes.clips.find((c) => c.clipId === "rest-clip");
-    expect(Number(blink1Sole?.bytes)).toBeGreaterThanOrEqual(closedBytes);
-    expect(blink1Sole?.sharesPicture).toBe(false);
+    // Named pictures belong to the rig, not to the clip; clip gets no bytes for closedId.
+    expect(Number(blink1Sole?.bytes)).toBeLessThan(closedBytes);
     expect(Number(restEntry?.bytes)).toBeLessThan(closedBytes);
-    expect(restEntry?.sharesPicture).toBe(true);
+    const symElemSole = soleSizes.elements[`symbol:${bigSym.id}`];
+    expect(Number(symElemSole?.meshBytes)).toBeGreaterThanOrEqual(closedBytes);
+    expect(Number(symElemSole?.totalBytes)).toBeGreaterThanOrEqual(closedBytes);
 
-    // Add second clip sharing closedId -> neither clip counts closedBytes individually,
-    // total animationPictureBytes still counts closedBytes once.
+    // Add second clip sharing closedId -> total animationPictureBytes still counts closedBytes once.
     expect(doc.run({ kind: "add-clip", clip: blink2 })).toEqual({
       ok: true,
       changed: true,
     });
     const sharedSizes = doc.read().sizes;
     expect(sharedSizes.animationPictureBytes).toBe(closedBytes);
-    const blink1Shared = sharedSizes.clips.find((c) => c.clipId === "blink-1");
-    const blink2Shared = sharedSizes.clips.find((c) => c.clipId === "blink-2");
-    expect(blink1Shared?.sharesPicture).toBe(true);
-    expect(blink2Shared?.sharesPicture).toBe(true);
-    expect(Number(blink1Shared?.bytes)).toBeLessThan(closedBytes);
-    expect(Number(blink2Shared?.bytes)).toBeLessThan(closedBytes);
 
-    // Remove blink-2 -> blink-1 is sole user again and gets closedBytes back; Undo reverses it.
+    // Remove blink-2 -> blink-1 still gets no bytes for closedId (it belongs to the rig); Undo reverses cleanly.
     expect(doc.run({ kind: "remove-clip", clipId: "blink-2" })).toEqual({
       ok: true,
       changed: true,
     });
-    const afterRemoveOne = doc.read().sizes;
-    expect(
-      Number(afterRemoveOne.clips.find((c) => c.clipId === "blink-1")?.bytes),
-    ).toBeGreaterThanOrEqual(closedBytes);
-    expect(doc.undo()).toBe(true);
     expect(
       Number(doc.read().sizes.clips.find((c) => c.clipId === "blink-1")?.bytes),
     ).toBeLessThan(closedBytes);
+    expect(doc.undo()).toBe(true);
 
-    // Missing named picture -> clip, element, and total are "not-known".
+    // Missing named picture on rig -> movement clip, element, and total are "not-known".
     const missingMotion: MotionDocument = {
       schemaVersion: 1,
       rigs: [rigWithClosedAndRestAlias],
@@ -1880,5 +1873,204 @@ describe("saving concurrency, conflicts, and picture undo", () => {
       "not-known",
     );
     expect(missingSizes.totalBytes).toBe("not-known");
+  });
+
+  it("Group 1: clip and element costs equal real removal deltas, frames sheets prune on remove-clip + Undo, sole animation reports player bytes, missing rig picture marks movements not-known, and reload() refreshes clientSize", async () => {
+    const sheetPicId = "frames-sheet-1";
+    const sheetBytes = 10_900;
+    const baseScene = loadCleanScene();
+    const heroRig = makeRig(baseScene);
+    const sceneWithSheet: BuiltScene = {
+      ...baseScene,
+      animation: {
+        motion: "0".repeat(64),
+        pictures: [sheetPicId],
+        fitted: [],
+      },
+    };
+    const motion: MotionDocument = {
+      schemaVersion: 1,
+      rigs: [heroRig],
+      clips: [
+        makeMovementClip("hero-cheer", "cheer", heroRig.target.id),
+        makeFramesClip("coin-spin", "coin spin", sheetPicId),
+        {
+          kind: "sequence",
+          id: "big-win",
+          name: "big win",
+          length: 1200,
+          blocks: [
+            { id: "b1", clipId: "hero-cheer", start: 0, length: 800 },
+            { id: "b2", clipId: "coin-spin", start: 200, length: 800 },
+          ],
+          markers: [],
+        },
+      ],
+    };
+
+    let currentClientSize:
+      { baseBytes: number; motionPlayerBytes: number } | undefined = {
+      baseBytes: 200_000,
+      motionPlayerBytes: 22_000,
+    };
+    const mem = createMemoryStore(sceneWithSheet, {
+      motion,
+      pictureFiles: {
+        [sheetPicId]: {
+          file: `images/${sheetPicId}.png`,
+          bytes: sheetBytes,
+        },
+      },
+      pictureBytes: { [sheetPicId]: new Uint8Array(sheetBytes) },
+    });
+    const wrappedStore: typeof mem.store = {
+      ...mem.store,
+      async open() {
+        const res = await mem.store.open();
+        return {
+          ...res,
+          ...(currentClientSize !== undefined
+            ? { clientSize: currentClientSize }
+            : {}),
+        };
+      },
+    };
+
+    const doc = await openDocument(wrappedStore);
+    const before = doc.read().sizes;
+
+    // Every clip's reported bytes must equal the exact totalBytes drop when removed via real remove-clip.
+    for (const clipEntry of before.clips) {
+      expect(Number(clipEntry.bytes)).toBeGreaterThan(0);
+      expect(
+        doc.run({ kind: "remove-clip", clipId: clipEntry.clipId }),
+      ).toEqual({
+        ok: true,
+        changed: true,
+      });
+      const afterRemove = doc.read().sizes;
+      expect(Number(before.totalBytes) - Number(afterRemove.totalBytes)).toBe(
+        Number(clipEntry.bytes) +
+          (afterRemove.clips.length === 0
+            ? currentClientSize.motionPlayerBytes
+            : 0),
+      );
+      expect(doc.undo()).toBe(true);
+    }
+
+    // Every element's reported totalBytes must equal the exact drop when all its clips & rigs are removed.
+    for (const [elKey, elEntry] of Object.entries(before.elements)) {
+      const targetClipIds = before.clips
+        .filter((c) => c.targetKey === elKey)
+        .map((c) => c.clipId);
+      const targetRigs =
+        elKey === "scene"
+          ? []
+          : (doc.read().motion?.rigs ?? []).filter(
+              (r) => `${r.target.kind}:${r.target.id}` === elKey,
+            );
+      let steps = 0;
+      for (const cid of targetClipIds) {
+        expect(doc.run({ kind: "remove-clip", clipId: cid })).toEqual({
+          ok: true,
+          changed: true,
+        });
+        steps += 1;
+      }
+      for (const rig of targetRigs) {
+        expect(
+          doc.run({
+            kind: "remove-rig",
+            target: rig.target,
+            variantId: rig.variant.id,
+          }),
+        ).toEqual({ ok: true, changed: true });
+        steps += 1;
+      }
+      const afterRemoveEl = doc.read().sizes;
+      expect(Number(before.totalBytes) - Number(afterRemoveEl.totalBytes)).toBe(
+        Number(elEntry.totalBytes) +
+          (afterRemoveEl.clips.length === 0
+            ? currentClientSize.motionPlayerBytes
+            : 0),
+      );
+      for (let i = 0; i < steps; i++) {
+        expect(doc.undo()).toBe(true);
+      }
+    }
+
+    // Removing coin-spin removes frames-sheet-1 from scene.animation.pictures (and persists on save), and Undo restores it.
+    expect(doc.run({ kind: "remove-clip", clipId: "coin-spin" })).toEqual({
+      ok: true,
+      changed: true,
+    });
+    expect(doc.read().scene.animation?.pictures).not.toContain(sheetPicId);
+    expect(await doc.save()).toEqual({ status: "saved" });
+    const reopenedAfterSave = await openDocument(wrappedStore);
+    expect(reopenedAfterSave.read().scene.animation?.pictures).not.toContain(
+      sheetPicId,
+    );
+    expect(doc.undo()).toBe(true);
+    expect(doc.read().scene.animation?.pictures).toContain(sheetPicId);
+    expect(await doc.save()).toEqual({ status: "saved" });
+
+    // Missing rig picture makes that element's movement clip price "not-known" too, while healthy elements stay known.
+    const missingRigPicMotion: MotionDocument = {
+      schemaVersion: 1,
+      rigs: [heroRig],
+      clips: [
+        makeMovementClip("m-rig-miss", "move-on-broken-rig", heroRig.target.id),
+        makeEffectClip("e-healthy", "healthy-fx"),
+      ],
+    };
+    const openedPics = (await mem.store.open()).pictureFiles;
+    const missingRigFiles = Object.fromEntries(
+      Object.entries(openedPics).filter(([k]) => k !== heroRig.variant.id),
+    );
+    const missingRigSizes = computeSizes(
+      baseScene,
+      missingRigPicMotion,
+      missingRigFiles,
+    );
+    expect(
+      missingRigSizes.clips.find((c) => c.clipId === "m-rig-miss")?.bytes,
+    ).toBe("not-known");
+    expect(
+      Number(
+        missingRigSizes.clips.find((c) => c.clipId === "e-healthy")?.bytes,
+      ),
+    ).toBeGreaterThan(0);
+
+    // Reload refreshes clientSize when it disappears and when it reappears.
+    currentClientSize = undefined;
+    await doc.reload();
+    expect(doc.read().sizes.clientBytes).toBe("not-known");
+    currentClientSize = { baseBytes: 210_000, motionPlayerBytes: 24_000 };
+    await doc.reload();
+    expect(doc.read().sizes.clientBytes).toBe(234_000);
+    expect(doc.read().sizes.motionPlayerBytes).toBe(24_000);
+
+    // Sole-animation check: remove hero-cheer and big-win so only coin-spin remains on scene.
+    expect(doc.run({ kind: "remove-clip", clipId: "hero-cheer" })).toEqual({
+      ok: true,
+      changed: true,
+    });
+    expect(doc.run({ kind: "remove-clip", clipId: "big-win" })).toEqual({
+      ok: true,
+      changed: true,
+    });
+    expect(doc.read().sizes.elements.scene?.soleAnimation).toBe(true);
+    const beforeLast = doc.read().sizes;
+    const lastClipBytes = Number(
+      beforeLast.clips.find((c) => c.clipId === "coin-spin")?.bytes,
+    );
+    expect(doc.run({ kind: "remove-clip", clipId: "coin-spin" })).toEqual({
+      ok: true,
+      changed: true,
+    });
+    const afterLast = doc.read().sizes;
+    expect(Number(beforeLast.totalBytes) - Number(afterLast.totalBytes)).toBe(
+      lastClipBytes + 24_000,
+    );
   });
 });

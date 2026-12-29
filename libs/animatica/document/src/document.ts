@@ -12,7 +12,9 @@ import {
 import { BuiltScene, VariantRef } from "@slotbench/scene";
 import {
   applyCommand,
+  pruneAnimationPictures,
   sequencesUsingClip,
+  shouldCollapseEmptyMotion,
   type CommandResult,
   type DocumentCommand,
   type SequenceUsage,
@@ -231,6 +233,7 @@ function syncSceneWithMotion(
   options?: {
     readonly syncFitted?: boolean;
     readonly checksum?: string;
+    readonly previousMotion?: MotionDocument | undefined;
   },
 ): {
   readonly scene: BuiltScene;
@@ -245,11 +248,16 @@ function syncSceneWithMotion(
   const fitted = options?.syncFitted
     ? syncFittedWithRigs(scene, motion)
     : [...(scene.animation?.fitted ?? [])];
+  const pictures = pruneAnimationPictures(
+    scene,
+    options?.previousMotion,
+    motion,
+  );
   const nextScene: BuiltScene = {
     ...scene,
     animation: {
       motion: checksum,
-      pictures: [...(scene.animation?.pictures ?? [])],
+      pictures,
       fitted,
     },
   };
@@ -400,7 +408,7 @@ function createDocumentFromOpened(
   let diskRevision = initial.revision;
   let diskMotionError = initial.motionError;
 
-  const clientSize = initial.clientSize;
+  let clientSize = initial.clientSize;
   const title = initial.title ?? initial.scene.sceneId;
 
   let saveFailure:
@@ -741,10 +749,6 @@ function createDocumentFromOpened(
       command.kind === "set-rig" ||
       command.kind === "remove-rig" ||
       (command.kind === "add-clip" && command.rig !== undefined);
-    const collapseEmptyToUndefined =
-      current.scene.animation === undefined ||
-      (current.scene.animation.pictures.length === 0 &&
-        (modifiesRigs || current.scene.animation.fitted.length === 0));
     let subjectName: string | undefined;
     if (command.kind === "rename-clip") {
       const targetClip = current.motion?.clips.find(
@@ -767,22 +771,32 @@ function createDocumentFromOpened(
       }
     }
     const outcome = applyCommand(current.motion, command, {
-      collapseEmptyToUndefined,
+      collapseEmptyToUndefined: false,
       pictureFiles: current.pictureFiles,
       ...(subjectName !== undefined ? { subjectName } : {}),
     });
     if (!outcome.ok) return outcome;
     if (!outcome.changed) return { ok: true, changed: false };
 
-    const synced = syncSceneWithMotion(current.scene, outcome.motion, {
+    const nextMotion = shouldCollapseEmptyMotion(
+      current.scene,
+      current.motion,
+      outcome.motion,
+      modifiesRigs,
+    )
+      ? undefined
+      : outcome.motion;
+
+    const synced = syncSceneWithMotion(current.scene, nextMotion, {
       syncFitted: modifiesRigs,
-      ...(outcome.motion !== undefined
-        ? { checksum: checksumForMotion(outcome.motion) ?? UNKNOWN_CHECKSUM }
+      previousMotion: current.motion,
+      ...(nextMotion !== undefined
+        ? { checksum: checksumForMotion(nextMotion) ?? UNKNOWN_CHECKSUM }
         : {}),
     });
     const nextSnapshot: Snapshot = {
       scene: synced.scene,
-      motion: outcome.motion,
+      motion: nextMotion,
       motionChecksum: synced.motionChecksum,
       pictureFiles: current.pictureFiles,
     };
@@ -1100,6 +1114,7 @@ function createDocumentFromOpened(
         diskMotion = cloneMotion(reopened.motion);
         diskRevision = reopened.revision;
         diskMotionError = reopened.motionError;
+        clientSize = reopened.clientSize;
         recordKnownChecksum(reopened.motion, reopened.motionChecksum);
         saveFailure = undefined;
         undoStack = [];

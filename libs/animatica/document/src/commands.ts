@@ -5,7 +5,13 @@ import {
   Rig,
   rigPictureKey,
 } from "@slotbench/motion";
-import { clipPictureIds, rigPictureIds, type PictureFile } from "./store.js";
+import type { BuiltScene } from "@slotbench/scene";
+import {
+  clipPictureIds,
+  motionPictureIds,
+  rigPictureIds,
+  type PictureFile,
+} from "./store.js";
 
 export type DocumentCommand =
   | { readonly kind: "add-clip"; readonly clip: Clip; readonly rig?: Rig }
@@ -51,6 +57,43 @@ export interface SequenceUsage {
   readonly sequenceId: string;
   readonly sequenceName: string;
   readonly count: number;
+}
+
+/**
+ * Computes the remaining `scene.animation.pictures` after moving from `previousMotion`
+ * to `nextMotion`: any picture ID referenced by `previousMotion` that is no longer
+ * referenced by `nextMotion` is removed in the same edit step (and restored by Undo).
+ */
+export function pruneAnimationPictures(
+  scene: BuiltScene,
+  previousMotion: MotionDocument | undefined,
+  nextMotion: MotionDocument | undefined,
+): string[] {
+  const existing = scene.animation?.pictures ?? [];
+  if (existing.length === 0) return [];
+  const prevIds = motionPictureIds(previousMotion);
+  const nextIds = motionPictureIds(nextMotion);
+  return existing.filter((id) => nextIds.has(id) || !prevIds.has(id));
+}
+
+export function shouldCollapseEmptyMotion(
+  scene: BuiltScene,
+  previousMotion: MotionDocument | undefined,
+  nextMotion: MotionDocument | undefined,
+  modifiesRigs: boolean,
+): boolean {
+  if (nextMotion === undefined) return true;
+  if (nextMotion.clips.length > 0 || nextMotion.rigs.length > 0) return false;
+  if (scene.animation === undefined) return true;
+  const remainingPictures = pruneAnimationPictures(
+    scene,
+    previousMotion,
+    nextMotion,
+  );
+  return (
+    remainingPictures.length === 0 &&
+    (modifiesRigs || scene.animation.fitted.length === 0)
+  );
 }
 
 /** Lists every sequence in `motion` that plays `clipId`, with how many blocks use it. */

@@ -12,6 +12,11 @@ export function formatMb(bytes: number): string {
   return (bytes / 1_000_000).toFixed(2);
 }
 
+export function formatOverBudget(bytes: number): string {
+  const mb = bytes / 1_000_000;
+  return mb < 0.005 ? "under 0.01 MB" : `${mb.toFixed(2)} MB`;
+}
+
 export function formatSeconds(ms: number): string {
   const s = ms / 1000;
   const rounded = Math.round(s * 100) / 100;

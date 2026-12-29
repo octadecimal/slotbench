@@ -16,6 +16,7 @@ import {
   barSegments,
   formatKb,
   formatMb,
+  formatOverBudget,
   formatSeconds,
 } from "./format-sizes.ts";
 
@@ -367,8 +368,10 @@ export function DetailsPanel() {
             </div>
             {sizes.overBudgetBytes > 0 ? (
               <div className="warnbox" style={{ marginBottom: 8 }}>
-                <b>{formatMb(sizes.overBudgetBytes)} MB over the budget.</b> The
-                game still works. It only takes longer to load.
+                <b>
+                  {formatOverBudget(sizes.overBudgetBytes)} over the budget.
+                </b>{" "}
+                The game still works. It only takes longer to load.
               </div>
             ) : null}
             <div className="kv">
@@ -810,7 +813,11 @@ export function DetailsPanel() {
             </div>
             {elSizes.hasRig ? (
               <div className="kv">
-                <span>Bending mesh, sent once</span>
+                <span>
+                  {elSizes.hasExtraRigPictures
+                    ? "The bending picture and its extra pictures, downloaded once"
+                    : "Bending mesh, sent once"}
+                </span>
                 <b>
                   {elSizes.meshBytes === "not-known"
                     ? "not known"
@@ -846,6 +853,13 @@ export function DetailsPanel() {
               <p className="panel-note" style={{ marginTop: 4 }}>
                 Frames clips are the costly ones here. Effects and sequences add
                 almost nothing.
+              </p>
+            ) : null}
+            {elSizes.soleAnimation &&
+            sizes.motionPlayerBytes !== "not-known" ? (
+              <p className="panel-note" style={{ marginTop: 4 }}>
+                Without it, the game wouldn't need the animation player either:{" "}
+                {formatKb(sizes.motionPlayerBytes)} less.
               </p>
             ) : null}
           </section>
