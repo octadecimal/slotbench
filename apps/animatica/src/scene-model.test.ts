@@ -225,26 +225,44 @@ describe("scene-model", () => {
   });
 
   test("disambiguates repeated element names from scene hierarchy and numbers indistinguishable duplicates", () => {
-    const pocketScenePath = resolve(
+    const pocketRoot = resolve(
       import.meta.dirname,
-      "../../../libs/mechanaria/games/pocket-lines/scene/scene.json",
+      "../../../libs/mechanaria/games/pocket-lines",
     );
     const pocketScene = BuiltScene.parse(
-      JSON.parse(readFileSync(pocketScenePath, "utf8")),
+      JSON.parse(readFileSync(resolve(pocketRoot, "scene/scene.json"), "utf8")),
     );
+    const motionSha = pocketScene.animation?.motion;
+    const pocketMotion = motionSha
+      ? readMotion(
+          JSON.parse(
+            readFileSync(
+              resolve(pocketRoot, `scene/motion-${motionSha.slice(0, 8)}.json`),
+              "utf8",
+            ),
+          ),
+        )
+      : undefined;
     const pocketState: DocumentState = {
       scene: pocketScene,
-      motion: undefined,
-      motionChecksum: undefined,
+      motion: pocketMotion,
+      motionChecksum: motionSha,
       revision: "rev-pocket",
       title: "Pocket Lines",
       saveState: { status: "saved" },
       canUndo: false,
       canRedo: false,
-      sizes: computeSizes(pocketScene, undefined, {}),
+      sizes: computeSizes(pocketScene, pocketMotion, {}),
       problems: [],
     };
     const analysis = analyzeScene(pocketState, "landscape");
+    expect(analysis.movingCount).toBe(1);
+    expect(analysis.stillCount).toBe(13);
+    expect(analysis.hasAnyPlayableIdle).toBe(false);
+    expect(analysis.itemByKey("scene")?.clipCount).toBe(2);
+    expect(analysis.itemByKey("element:spin-face")?.moves).toBe(true);
+    expect(analysis.itemByKey("element:spin-face")?.clipCount).toBe(1);
+    expect(analysis.itemByKey("element:bet-minus-face")?.moves).toBe(false);
     expect(analysis.items.map((item) => item.name)).toEqual([
       "The scene",
       "win outlines",

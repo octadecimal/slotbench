@@ -916,6 +916,18 @@ test("Pocket Lines disambiguates duplicate names consistently across list, stage
   const scene = BuiltScene.parse(
     JSON.parse(readFileSync(resolve(pocketRoot, "scene/scene.json"), "utf8")),
   );
+  const motionSha = scene.animation?.motion;
+  expect(motionSha).toBeTruthy();
+  const motion = motionSha
+    ? readMotion(
+        JSON.parse(
+          readFileSync(
+            resolve(pocketRoot, `scene/motion-${motionSha.slice(0, 8)}.json`),
+            "utf8",
+          ),
+        ),
+      )
+    : undefined;
   const manifest = manifestSchema.parse(
     JSON.parse(
       readFileSync(resolve(pocketRoot, "assets/manifest.json"), "utf8"),
@@ -933,6 +945,8 @@ test("Pocket Lines disambiguates duplicate names consistently across list, stage
 
   await mountMockStore(page, {
     scene,
+    motion,
+    motionChecksum: motionSha,
     pictureFiles,
     pictureBytes,
     title: "Pocket Lines",
@@ -941,8 +955,19 @@ test("Pocket Lines disambiguates duplicate names consistently across list, stage
   await page.goto("/");
   await page.waitForSelector(".stage-canvas canvas");
 
-  // All elements are still: zero .tag initially, only .pin.off marks.
-  await expect(page.locator(".stage-hits .hit .tag")).toHaveCount(0);
+  // Pocket Lines has Spin button, face (1 non-idle clip) + The scene (2 non-idle clips), no idle clip.
+  await expect(
+    page.getByRole("button", { name: "Play everything" }),
+  ).toBeDisabled();
+  await expect(page.locator(".details .panel-count")).toHaveText("1 of 14");
+  await expect(page.getByRole("radio", { name: "All 14" })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Still 13" })).toBeVisible();
+  await expect(page.locator(".details .warnbox")).toHaveCount(0);
+  await expect(page.locator(".stage-hits .hit .tag")).toHaveCount(1);
+  await expect(
+    page.locator('.hit[data-target="element:spin-face"] .tag'),
+  ).toContainText("Spin button, face · 1");
+  await assertNoTagOverlapAndInBounds(page);
 
   // List displays parent-prefixed names for duplicates and leaves unique names unchanged.
   const railNames = await page
@@ -969,18 +994,40 @@ test("Pocket Lines disambiguates duplicate names consistently across list, stage
   const spinHit = page.locator('.hit[data-target="element:spin-face"]');
   await expect(spinHit).toHaveAttribute(
     "aria-label",
-    "Spin button, face, prop, still",
+    "Spin button, face, prop, 1 clip",
   );
-  await expect(spinHit.locator(".tag")).toContainText(
-    "Spin button, face · still",
+  await expect(spinHit.locator(".tag")).toContainText("Spin button, face · 1");
+  await assertNoTagOverlapAndInBounds(page);
+
+  // Clicking a still duplicate (Bet minus, face) reveals its still tag and matches aria-label.
+  await page
+    .locator(".rail-list button.rail-row", { hasText: "Bet minus, face" })
+    .click();
+  const betMinusHit = page.locator(
+    '.hit[data-target="element:bet-minus-face"]',
   );
+  await expect(betMinusHit).toHaveAttribute(
+    "aria-label",
+    "Bet minus, face, prop, still",
+  );
+  await expect(betMinusHit.locator(".tag")).toContainText(
+    "Bet minus, face · still",
+  );
+  await assertNoTagOverlapAndInBounds(page);
+
+  // Portrait layout at 1440 keeps counts, disabled Play, and non-overlapping tags.
+  await page.getByRole("radio", { name: "Portrait" }).click();
+  await expect(
+    page.getByRole("button", { name: "Play everything" }),
+  ).toBeDisabled();
   await assertNoTagOverlapAndInBounds(page);
 
   // Also check at 390x844 phone width.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(80);
-  await expect(spinHit.locator(".tag")).toContainText(
-    "Spin button, face · still",
+  await expect(spinHit.locator(".tag")).toContainText("Spin button, face · 1");
+  await expect(betMinusHit.locator(".tag")).toContainText(
+    "Bet minus, face · still",
   );
   await assertNoTagOverlapAndInBounds(page);
 });
