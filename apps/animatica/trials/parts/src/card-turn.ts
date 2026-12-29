@@ -9,6 +9,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, extname, join, relative } from "node:path";
 import { z } from "zod";
 import { TWELVE_CHARACTERS, type CharacterDef } from "./fixed-set.js";
@@ -17,8 +18,12 @@ export const DEFAULT_CARD_STOP_PATH =
   "C:\\code\\animatica-briefs\\card-stop.txt";
 export const DEFAULT_EVIDENCE_ROOT = "C:\\code\\animatica-trial\\evidence";
 export const DEFAULT_PIECE_MINUTES = 15;
-export const DEFAULT_GPU_TURN_DIR =
-  "C:\\Users\\dheye\\scenaria-evidence\\workspace-22\\gpu-turn";
+export const DEFAULT_GPU_TURN_DIR = join(
+  homedir(),
+  "scenaria-evidence",
+  "workspace-22",
+  "gpu-turn",
+);
 
 export type CopiedPictureRecord = {
   characterId: string;
