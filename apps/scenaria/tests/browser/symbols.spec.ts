@@ -189,26 +189,30 @@ test('Slice 21a: reload hydrates look/symbols and single-symbol retry preserves 
     await expect(page.locator('.scene-board canvas')).toBeVisible();
     await page.getByRole('button', { name: 'Runtime reels', exact: true }).click();
     await page.getByRole('button', { name: 'Change them' }).click();
+    // Mix Blue anchor from Set 2 before retrying it (pre-retry mixed picks must not shadow the replacement before reload)
     await page.getByRole('button', { name: /Blue anchor/ }).click();
+    await page.getByRole('button', { name: /Blue anchor in Set 2/ }).click();
     await page.getByLabel('shaped like').fill('heavy iron anchor');
     await page.getByRole('button', { name: 'Try this one again' }).click();
     await expect(page.getByText('0 of 3 sets are ready')).toBeVisible();
 
-    // Wait for synthetic completion of the retried job
+    // Wait for synthetic completion and apply WITHOUT reloading first
     await expect(page.getByRole('button', { name: 'Look at them on the reels' })).toBeEnabled({ timeout: 10000 });
     await page.getByRole('button', { name: 'Look at them on the reels' }).click();
-    // Changing sets or reloading before applying must not convert single retry into a full new sheet
-    await page.getByRole('button', { name: /Set 2/ }).click();
-    await expect(page.getByRole('button', { name: 'Use these six' })).toBeVisible();
-    await page.reload();
-    await expect(page.locator('.scene-board canvas')).toBeVisible();
-    await page.getByRole('button', { name: 'Runtime reels', exact: true }).click();
-    await page.getByRole('button', { name: 'Change them' }).click();
     await expect(page.getByRole('button', { name: 'Use these six' })).toBeVisible();
     await page.getByRole('button', { name: 'Use these six' }).click();
     await expect(page.getByText('New symbols are in the scene')).toBeVisible();
 
-    // Reload and verify only Blue anchor changed while the other 5 symbols kept their Set 1 variantIds
+    const afterApplyNoReload = SceneSnapshot.parse(JSON.parse(await page.evaluate(async (pid) => {
+      const res = await fetch(`/projects/${pid}/scene`);
+      return res.text();
+    }, projectId))).scene;
+    expect(afterApplyNoReload.symbols?.length).toBe(6);
+    const beforeMap = new Map(beforeRetry.symbols!.map(s => [s.id, s.variantId]));
+    const noReloadMap = new Map(afterApplyNoReload.symbols!.map(s => [s.id, s.variantId]));
+    expect(noReloadMap.get('anchor')).not.toBe(beforeMap.get('anchor'));
+
+    // Reload and verify the saved scene matches
     await page.reload();
     await expect(page.locator('.scene-board canvas')).toBeVisible();
     const afterRetry = SceneSnapshot.parse(JSON.parse(await page.evaluate(async (pid) => {
@@ -216,9 +220,8 @@ test('Slice 21a: reload hydrates look/symbols and single-symbol retry preserves 
       return res.text();
     }, projectId))).scene;
     expect(afterRetry.symbols?.length).toBe(6);
-    const beforeMap = new Map(beforeRetry.symbols!.map(s => [s.id, s.variantId]));
     const afterMap = new Map(afterRetry.symbols!.map(s => [s.id, s.variantId]));
-    expect(afterMap.get('anchor')).not.toBe(beforeMap.get('anchor'));
+    expect(afterMap.get('anchor')).toBe(noReloadMap.get('anchor'));
     for (const unchangedId of ['lantern', 'wheel', 'shell', 'fish', 'bell']) {
       expect(afterMap.get(unchangedId)).toBe(beforeMap.get(unchangedId));
     }

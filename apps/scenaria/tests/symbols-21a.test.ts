@@ -1219,14 +1219,16 @@ void test('Slice 21a: failed-set 3a single retry runs one provider turn, cancels
   const { validateInventory } = await import('../hosted/recovery.ts');
   const { runTurn } = await import('../worker/runner.ts');
   const { triesHandler } = await import('../worker/tries.ts');
-  const { getJob } = await import('../../../libs/scenaria/queue/index.ts');
+  const { controlJob, getJob } = await import('../../../libs/scenaria/queue/index.ts');
 
   let providerCalls = 0;
   let returnEmpty = false;
+  let onProviderRun: (() => void) | undefined;
   const syntheticProvider = {
     available: () => Promise.resolve(true),
     run(input: { requestId: string; seed?: number | undefined; operation: unknown }) {
       providerCalls += 1;
+      onProviderRun?.();
       const failNow = returnEmpty || providerCalls === 2;
       return Promise.resolve(OperationResult.parse({
         provider: 'comfyui',
@@ -1264,7 +1266,7 @@ void test('Slice 21a: failed-set 3a single retry runs one provider turn, cancels
   });
   assert.notEqual(reservedMore.statusCode, 201);
 
-  // Reject retrying ready slot 1
+  // Reject retrying ready slot 1 and reject requestId containing '__'
   const readyRetryRes = await app.inject({
     method: 'POST',
     url: `/projects/${project.projectId}/tries/${firstJobId}/retry-set`,
@@ -1272,6 +1274,25 @@ void test('Slice 21a: failed-set 3a single retry runs one provider turn, cancels
     payload: { requestId: randomUUID(), tryIndex: 1 },
   });
   assert.notEqual(readyRetryRes.statusCode, 201);
+
+  const badSepRetryRes = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/${firstJobId}/retry-set`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: { requestId: 'bad__sep', tryIndex: 2 },
+  });
+  assert.equal(badSepRetryRes.statusCode, 400);
+
+  // Cancelling a retry job before publication preserves ability to retry the target slot
+  const retryCancelRes = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/${firstJobId}/retry-set`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: { requestId: randomUUID(), tryIndex: 2 },
+  });
+  assert.equal(retryCancelRes.statusCode, 201);
+  const retryCancelJobId = z.object({ id: z.string() }).parse(retryCancelRes.json()).id;
+  db.write(tx => controlJob(tx, project.projectId, retryCancelJobId, { kind: 'cancel' }));
 
   // Retry failed slot 2: idempotency with same requestId
   const retryReq1 = randomUUID();
@@ -1304,25 +1325,67 @@ void test('Slice 21a: failed-set 3a single retry runs one provider turn, cancels
   assert.ok(Math.abs(retryJob1.progress - 1 / 3) < 1e-9);
   validateInventory(db);
 
-  // Repeat retry on the failed retry job -> succeeds in 1 provider turn, cancels unused 2 slots
+  // Repeat retry on the failed retry job with a pause race inside provider.run ->
+  // still cancels unused 2 slots (not paused), 1 provider turn only
+  const retryReq2 = randomUUID();
   const retryRes2 = await app.inject({
     method: 'POST',
     url: `/projects/${project.projectId}/tries/${retryJob1Id}/retry-set`,
     headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
-    payload: { requestId: randomUUID(), tryIndex: 1 },
+    payload: { requestId: retryReq2, tryIndex: 1 },
   });
   assert.equal(retryRes2.statusCode, 201, retryRes2.body);
   const retryJob2Id = z.object({ id: z.string() }).parse(retryRes2.json()).id;
 
   providerCalls = 0;
   returnEmpty = false;
+  onProviderRun = () => {
+    db.write(tx => controlJob(tx, project.projectId, retryJob2Id, { kind: 'pause' }));
+  };
   assert.equal(await runTurn(db, syntheticProvider, handler), true);
+  onProviderRun = undefined;
   assert.equal(await runTurn(db, syntheticProvider, handler), false);
   assert.equal(providerCalls, 1);
   const retryJob2 = db.read(tx => getJob(tx, project.projectId, retryJob2Id))!;
   assert.equal(retryJob2.state, 'cancelled');
   assert.ok(Math.abs(retryJob2.progress - 1 / 3) < 1e-9);
   validateInventory(db);
+
+  // Stale retry of EITHER ancestor (retryJob1Id:1 OR superseded firstJobId:2) with a new requestId is rejected,
+  // while identical replays of retryReq2 and retryReq1 still succeed idempotently
+  const staleRetryRes = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/${retryJob1Id}/retry-set`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: { requestId: randomUUID(), tryIndex: 1 },
+  });
+  assert.notEqual(staleRetryRes.statusCode, 201);
+
+  const staleAncestorRes = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/${firstJobId}/retry-set`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: { requestId: randomUUID(), tryIndex: 2 },
+  });
+  assert.notEqual(staleAncestorRes.statusCode, 201);
+
+  const replayRetryRes2 = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/${retryJob1Id}/retry-set`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: { requestId: retryReq2, tryIndex: 1 },
+  });
+  assert.equal(replayRetryRes2.statusCode, 201);
+  assert.equal(z.object({ id: z.string() }).parse(replayRetryRes2.json()).id, retryJob2Id);
+
+  const replayRetryRes1 = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/${firstJobId}/retry-set`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: { requestId: retryReq1, tryIndex: 2 },
+  });
+  assert.equal(replayRetryRes1.statusCode, 201);
+  assert.equal(z.object({ id: z.string() }).parse(replayRetryRes1.json()).id, retryJob1Id);
 
   // Ordinary /more still runs all 3 tries
   const moreRes = await app.inject({
@@ -1343,4 +1406,341 @@ void test('Slice 21a: failed-set 3a single retry runs one provider turn, cancels
   assert.equal(moreJob.state, 'completed');
   assert.equal(moreJob.progress, 1);
   validateInventory(db);
+});
+
+void test('Slice 21a: second tab starting more tries blocks stale SetSymbols apply until settled while preserving undo, unrelated edits, and idempotent replay', async t => {
+  const { db, artworkRoot } = await openTestDb(t);
+  const passwordHash = await hash('secret123');
+  const ownerId = db.write(tx => insertAccount(tx, 'artist', passwordHash));
+  const project = db.write(tx => createProject(tx, ownerId, { name: 'TwoTabProj', requestId: randomUUID() }).project);
+  const conceptId = randomUUID();
+  const bgId = randomUUID();
+  const frameId = randomUUID();
+  const maskId = randomUUID();
+  const basePng = await solidPng(1152, 672, [40, 50, 70, 255]);
+  const maskPng = await solidPng(1152, 672, [255, 255, 255, 255]);
+
+  const store = artworkStore(db, artworkRoot);
+  for (const [id, bytes, wf, asset] of [
+    [conceptId, basePng, 'flux-concept', conceptId],
+    [bgId, basePng, 'flux-split', bgId],
+    [frameId, basePng, 'flux-split', frameId],
+    [maskId, maskPng, 'flux-split', 'reel-mask'],
+  ] as const) {
+    const stg = await store.stagePublication(project.projectId, {
+      variant: {
+        id,
+        assetId: asset,
+        sourceId: conceptId,
+        pivot: { x: 576, y: 336 },
+        crop: { source: { width: 1152, height: 672 }, output: { width: 1152, height: 672 }, region: { x: 0, y: 0, width: 1152, height: 672 } },
+      },
+      prompt: 'Harbor at dusk',
+      provider: 'comfyui',
+      model: 'flux-dev',
+      workflow: { id: wf, version: 'v2' },
+      references: [],
+      derivatives: [],
+      settings: {},
+    }, [{ id, bytes }]);
+    db.write(tx => stg(tx));
+  }
+
+  const { BuiltScene, OperationResult } = await import('../../../libs/scenaria/contracts/index.ts');
+  const { initialize, openScene } = await import('../../../libs/scenaria/revisions/index.ts');
+  const { runTurn } = await import('../worker/runner.ts');
+  const { triesHandler } = await import('../worker/tries.ts');
+
+  const initRevId = randomUUID();
+  const approval = {
+    projectId: project.projectId,
+    sceneId: project.sceneId,
+    approvalId: 'app-1',
+    planRevision: 1,
+    conceptId,
+    source: { width: 1152, height: 672 },
+    grid: { columns: 5, rows: 3, opening: { x: 330, y: 158, width: 492, height: 396 }, symbols: Array<'sun'>(15).fill('sun') },
+    roots: ['frame', 'reels', 'bg'],
+    elements: [
+      { id: 'frame', name: 'Frame', kind: 'frame' as const, region: { x: 300, y: 128, width: 552, height: 456 } },
+      { id: 'reels', name: 'Runtime reels', kind: 'reels' as const },
+      { id: 'bg', name: 'Background', kind: 'background' as const, region: { x: 0, y: 0, width: 1152, height: 672 } },
+    ],
+  };
+  const initDoc = BuiltScene.parse({
+    schemaVersion: 1,
+    state: 'built',
+    projectId: project.projectId,
+    sceneId: project.sceneId,
+    revisionId: initRevId,
+    layouts: {
+      landscape: {
+        size: { width: 1152, height: 672 },
+        safeArea: { x: 0, y: 0, width: 1152, height: 672 },
+        placements: {
+          frame: { position: { x: 576, y: 336 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1, visible: true },
+          reels: { position: { x: 0, y: 0 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1, visible: true },
+          bg: { position: { x: 576, y: 336 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1, visible: true },
+        },
+      },
+    },
+    grid: { columns: 5, rows: 3, opening: { x: 330, y: 158, width: 492, height: 396 }, symbols: Array<string>(15).fill('sun') },
+    hierarchy: {
+      roots: ['frame', 'reels', 'bg'],
+      elements: [
+        { id: 'frame', kind: 'frame', name: 'Frame', assetId: frameId, variantId: frameId },
+        { id: 'reels', kind: 'reels', name: 'Runtime reels' },
+        { id: 'bg', kind: 'background', name: 'Background', assetId: bgId, variantId: bgId },
+      ],
+    },
+    variants: [
+      { id: frameId, assetId: frameId, sourceId: conceptId, pivot: { x: 576, y: 336 }, crop: { source: { width: 1152, height: 672 }, output: { width: 1152, height: 672 }, region: { x: 0, y: 0, width: 1152, height: 672 } } },
+      { id: bgId, assetId: bgId, sourceId: conceptId, pivot: { x: 576, y: 336 }, crop: { source: { width: 1152, height: 672 }, output: { width: 1152, height: 672 }, region: { x: 0, y: 0, width: 1152, height: 672 } } },
+    ],
+  });
+  db.write(tx => initialize(tx, { ownerId, projectId: project.projectId }, approval, {
+    type: 'InitializeScene',
+    commandId: 'init-1',
+    approvalId: 'app-1',
+    planRevision: 1,
+    document: initDoc,
+  }, 'prompt-1'));
+  const initScene = BuiltScene.parse(db.read(tx => openScene(tx, { ownerId, projectId: project.projectId })).scene);
+
+  const app = await createApi({ db, origin: ORIGIN, key: randomBytes(32), artworkRoot, wholeGame: true });
+  t.after(async () => { await app.close(); });
+  const session = await signIn(app, 'artist', 'secret123');
+
+  const plan = GamePlan.parse({
+    placeAndMood: 'Harbor at dusk',
+    title: 'TwoTabHarbor',
+    grid: { columns: 5, rows: 3 },
+    windows: 'columns',
+    bonusLook: false,
+    symbols: [
+      { id: 's1', name: 'Lantern' },
+      { id: 's2', name: 'Wheel' },
+      { id: 's3', name: 'Anchor' },
+      { id: 's4', name: 'Shell' },
+      { id: 's5', name: 'Fish' },
+      { id: 's6', name: 'Bell' },
+    ],
+    conceptSymbols: ['s1', 's2', 's3', 's4', 's5', 's6'],
+  });
+  const startRes = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/symbol-sheet`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: {
+      requestId: randomUUID(),
+      sourceId: conceptId,
+      plan,
+      look: { style: 'Cartoon', line: 'Bold and dark', form: 'Flat', material: 'Matte paint', light: 'Warm' },
+      boardState: 'empty_reels',
+      hasFigure: false,
+    },
+  });
+  assert.equal(startRes.statusCode, 201);
+  const firstJobId = z.object({ id: z.string() }).parse(startRes.json()).id;
+
+  const sheetRgba = new Uint8Array(1152 * 672 * 4);
+  for (let i = 0; i < 6; i++) {
+    const ox = 80 + (i % 3) * 340;
+    const oy = 60 + Math.floor(i / 3) * 300;
+    for (let y = 0; y < 200; y++) {
+      for (let x = 0; x < 200; x++) {
+        const idx = ((oy + y) * 1152 + (ox + x)) * 4;
+        sheetRgba[idx] = 40 + i * 35;
+        sheetRgba[idx + 1] = 180 - i * 20;
+        sheetRgba[idx + 2] = 90 + i * 25;
+        sheetRgba[idx + 3] = 255;
+      }
+    }
+  }
+  const sheetPng = await sharp(sheetRgba, { raw: { width: 1152, height: 672, channels: 4 } }).png().toBuffer();
+  const syntheticProvider = {
+    available: () => Promise.resolve(true),
+    run(input: { requestId: string; seed?: number | undefined; operation: unknown }) {
+      return Promise.resolve(OperationResult.parse({
+        provider: 'comfyui',
+        model: 'flux-kontext',
+        workflow: { id: 'flux-symbol-sheet', version: 'v1' },
+        requestId: input.requestId,
+        dimensions: { width: 1152, height: 672 },
+        rgba: sheetRgba,
+        layer: {
+          operation: input.operation,
+          ...(input.seed !== undefined && { seed: input.seed }),
+          processing: 'synthetic-symbol-sheet',
+          settings: {},
+          original: new Uint8Array(sheetPng),
+        },
+      }));
+    },
+  };
+  const handler = triesHandler(db, artworkRoot, true);
+  for (let turn = 0; turn < 3; turn++) {
+    assert.equal(await runTurn(db, syntheticProvider, handler), true);
+  }
+
+  const triesRes = await app.inject({
+    method: 'GET',
+    url: `/projects/${project.projectId}/tries`,
+    headers: { cookie: session.cookie },
+  });
+  const triesData = z.object({
+    steps: z.array(z.object({
+      jobs: z.array(z.object({
+        id: z.string(),
+        tries: z.array(z.object({ variantId: z.string().optional() })),
+        details: z.record(z.string(), z.object({
+          pieces: z.array(z.object({
+            index: z.int(),
+            finishedId: z.string(),
+            shadowId: z.string(),
+            dimensions: z.object({ width: z.int(), height: z.int() }),
+          })),
+        })),
+      })),
+    })),
+  }).parse(triesRes.json());
+  const pieces1 = triesData.steps[0]!.jobs[0]!.details[triesData.steps[0]!.jobs[0]!.tries[0]!.variantId!]!.pieces;
+  const { buildSceneSymbolsAndGrid } = await import('../studio/symbols/types.ts');
+  const firstBuilt = buildSceneSymbolsAndGrid(initScene, ['s1'], new Map([['s1', {
+    symbolId: 's1',
+    name: 'Lantern',
+    jobId: firstJobId,
+    variantId: triesData.steps[0]!.jobs[0]!.tries[0]!.variantId!,
+    pieceIndex: pieces1[0]!.index,
+    finishedId: pieces1[0]!.finishedId,
+    shadowId: pieces1[0]!.shadowId,
+    dimensions: pieces1[0]!.dimensions,
+  }]]));
+
+  const firstCmdId = randomUUID();
+  const apply1Res = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/scene/commands`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: {
+      command: {
+        commandId: firstCmdId,
+        expectedRevision: initScene.revisionId,
+        target: 'reels',
+        edit: {
+          type: 'SetSymbols',
+          symbols: firstBuilt.symbols,
+          grid: { columns: 5, rows: 3, symbols: firstBuilt.gridSymbols },
+          variants: firstBuilt.variants,
+        },
+      },
+    },
+  });
+  assert.equal(apply1Res.statusCode, 201);
+  const revAfterApply1 = z.object({ scene: BuiltScene }).parse(apply1Res.json()).scene;
+
+  // Second tab starts /more (unchanged scene revision!)
+  const moreRes = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/${firstJobId}/more`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: { requestId: randomUUID() },
+  });
+  assert.equal(moreRes.statusCode, 201);
+
+  // Stale tab sends SetSymbols -> rejected 409, scene unchanged
+  const sixBuilt = buildSceneSymbolsAndGrid(revAfterApply1, plan.symbols.map(s => s.id), new Map(
+    plan.symbols.map((s, i) => [s.id, {
+      symbolId: s.id,
+      name: s.name,
+      jobId: firstJobId,
+      variantId: triesData.steps[0]!.jobs[0]!.tries[0]!.variantId!,
+      pieceIndex: pieces1[i]!.index,
+      finishedId: pieces1[i]!.finishedId,
+      shadowId: pieces1[i]!.shadowId,
+      dimensions: pieces1[i]!.dimensions,
+    }]),
+  ));
+  const blockedRes = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/scene/commands`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: {
+      command: {
+        commandId: randomUUID(),
+        expectedRevision: revAfterApply1.revisionId,
+        target: 'reels',
+        edit: {
+          type: 'SetSymbols',
+          symbols: sixBuilt.symbols,
+          grid: { columns: 5, rows: 3, symbols: sixBuilt.gridSymbols },
+          variants: sixBuilt.variants,
+        },
+      },
+    },
+  });
+  assert.equal(blockedRes.statusCode, 409);
+  const currentAfterBlock = BuiltScene.parse(db.read(tx => openScene(tx, { ownerId, projectId: project.projectId })).scene);
+  assert.equal(currentAfterBlock.revisionId, revAfterApply1.revisionId);
+
+  // Idempotent replay of firstCmdId and unrelated MoveElement still succeed while painting
+  const replayRes = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/scene/commands`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: {
+      command: {
+        commandId: firstCmdId,
+        expectedRevision: initScene.revisionId,
+        target: 'reels',
+        edit: {
+          type: 'SetSymbols',
+          symbols: firstBuilt.symbols,
+          grid: { columns: 5, rows: 3, symbols: firstBuilt.gridSymbols },
+          variants: firstBuilt.variants,
+        },
+      },
+    },
+  });
+  assert.equal(replayRes.statusCode, 201);
+
+  const unrelatedRes = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/scene/commands`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: {
+      command: {
+        commandId: randomUUID(),
+        expectedRevision: revAfterApply1.revisionId,
+        target: 'frame',
+        edit: { type: 'MoveElement', position: { x: 580, y: 340 } },
+      },
+    },
+  });
+  assert.equal(unrelatedRes.statusCode, 201);
+  const revAfterMove = z.object({ scene: BuiltScene }).parse(unrelatedRes.json()).scene;
+
+  // Once the 3 turns settle, SetSymbols succeeds
+  for (let turn = 0; turn < 3; turn++) {
+    assert.equal(await runTurn(db, syntheticProvider, handler), true);
+  }
+  const settledApplyRes = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/scene/commands`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: {
+      command: {
+        commandId: randomUUID(),
+        expectedRevision: revAfterMove.revisionId,
+        target: 'reels',
+        edit: {
+          type: 'SetSymbols',
+          symbols: sixBuilt.symbols,
+          grid: { columns: 5, rows: 3, symbols: sixBuilt.gridSymbols },
+          variants: sixBuilt.variants,
+        },
+      },
+    },
+  });
+  assert.equal(settledApplyRes.statusCode, 201, settledApplyRes.body);
 });

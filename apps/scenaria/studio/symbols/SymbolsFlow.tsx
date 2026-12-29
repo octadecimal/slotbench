@@ -781,6 +781,8 @@ export function useSymbolsFlow({
       }, signal);
       if (pendingRetryDraft) {
         persistPendingRetry({ ...pendingRetryDraft, retryFirstJobId: startedJob.id });
+        setPicks(new Map());
+        setPicksBaseSet(null);
       }
       await reloadSteps();
       setMode('wait');

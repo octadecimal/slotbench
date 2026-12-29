@@ -289,7 +289,7 @@ export function parseRetrySetRequestId(
 }
 
 export const RetryFailedSetInput = z.strictObject({
-  requestId: Id.max(64),
+  requestId: Id.max(64).refine(v => !v.includes('__'), 'Invalid requestId'),
   tryIndex: z.int().min(1).max(3),
 });
 export type RetryFailedSetInput = z.infer<typeof RetryFailedSetInput>;
@@ -398,6 +398,20 @@ export function retryFailedSet(
       throw new InvalidTransition('Request ID reused with different payload');
     }
     return readJob(tx, project, prior.id);
+  }
+
+  for (const stepJob of stepJobs(tx, project, firstJob.id)) {
+    const target = parseRetrySetRequestId(stepJob.requestId);
+    if (!target || target.targetJobId !== targetJob.id || target.tryIndex !== parsed.tryIndex) continue;
+    if (!TERMINAL_STATES.has(stepJob.state)) {
+      throw new InvalidTransition('Set retry is already in progress');
+    }
+    const stepTries = stepJob.checkpoint !== null
+      ? (z.object({ tries: z.array(TryEntry) }).safeParse(stepJob.checkpoint).data?.tries ?? [])
+      : [];
+    if (stepTries.length > 0) {
+      throw new InvalidTransition('Target set has already been superseded');
+    }
   }
 
   ensureStepSettled(tx, project, firstJob.id);

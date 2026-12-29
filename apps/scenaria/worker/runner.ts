@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { withStagedArtwork } from '../../../libs/scenaria/artwork/index.ts';
-import { isConceptLayerOperation, isSymbolStageOperation, OperationInput, type ImageOperations, type OperationResult, type ReportOperationSteps, type Workflow } from '../../../libs/scenaria/contracts/index.ts';
+import { isConceptLayerOperation, isSymbolStageOperation, OperationInput, StepJob, type ImageOperations, type OperationResult, type ReportOperationSteps, type Workflow } from '../../../libs/scenaria/contracts/index.ts';
 import { writeLiveSteps } from '../../../libs/scenaria/jobs/progress.ts';
 import type { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import {
@@ -212,9 +212,13 @@ async function dispatchTurn(
   // lets cancellation end the wait, but only settle can authorize publication.
   const commit = (outcome: Outcome) => transaction(db.write, tx => {
     const settled = settle(tx, job, outcome, handler, now());
-    if (settled && settled.state === 'queued' && settled.progress > 0 && settled.progress < 1
+    if (settled && (settled.state === 'queued' || settled.state === 'paused')
+      && settled.progress > 0 && settled.progress < 1
       && parseRetrySetRequestId(settled.requestId)) {
-      return controlJob(tx, settled.projectId, settled.id, { kind: 'cancel' });
+      const parsedPayload = StepJob.safeParse(settled.payload).data;
+      if (parsedPayload?.operation.kind === 'symbolSheet' && parsedPayload.firstJobId !== undefined) {
+        return controlJob(tx, settled.projectId, settled.id, { kind: 'cancel' });
+      }
     }
     return settled;
   }, {
