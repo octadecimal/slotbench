@@ -100,6 +100,8 @@ test('Slice 21a: symbols flow — name six, look at sets, swap, check, apply, an
     // State 6: Swap one symbol from Set 2
     await page.getByRole('button', { name: /Blue anchor/ }).click();
     await expect(page.getByRole('heading', { name: 'Blue anchor' })).toBeVisible();
+    await expect(page.locator('.wg-peek')).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Try this one again' })).toBeInViewport();
     await page.getByRole('button', { name: /Blue anchor in Set 2/ }).click();
     await page.getByRole('button', { name: /All six/ }).click();
     await expect(page.getByRole('button', { name: 'Use these six' })).toBeVisible();
@@ -264,6 +266,33 @@ test('Slice 21a: failed try shows reason and Paint Set again replaces only that 
     await page.getByRole('button', { name: /^Set 2/ }).click();
     await expect(page.getByText('Set 2 on your reels')).toBeVisible();
   }, /Harbor Failed/, ['--complete-queued']);
+});
+
+test('Slice 21a: cancel retry before first publication preserves failed slot across reload and retries cleanly', async ({ page }) => {
+  await withSymbolsPreview(page, false, { width: 1440, height: 900 }, async () => {
+    await page.getByRole('button', { name: 'Runtime reels', exact: true }).click();
+    await page.getByRole('button', { name: 'View painting status' }).click();
+    await expect(page.getByRole('button', { name: 'Paint Set 2 again' })).toBeVisible();
+
+    // Start Set 2 retry, then Stop/cancel before publication completes
+    await page.getByRole('button', { name: 'Paint Set 2 again' }).click();
+    await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
+    await page.getByRole('button', { name: 'Stop' }).click();
+    await expect(page.getByRole('button', { name: 'Paint Set 2 again' })).toBeVisible();
+
+    // Reload: cancelled-before-publication retry must still preserve original eligible failed Set 2
+    await page.reload();
+    await expect(page.locator('.scene-board canvas')).toBeVisible();
+    await page.getByRole('button', { name: 'Runtime reels', exact: true }).click();
+    await page.getByRole('button', { name: 'View painting status' }).click();
+    await expect(page.getByRole('button', { name: 'Paint Set 2 again' })).toBeVisible();
+    await expect(page.getByText('Set 4')).toHaveCount(0);
+
+    // Click retry again -> succeeds and replaces Set 2 in-place with no phantom sets
+    await page.getByRole('button', { name: 'Paint Set 2 again' }).click();
+    await expect(page.getByText('3 of 3 sets are ready')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText('Set 4')).toHaveCount(0);
+  }, /Harbor Failed/, ['--complete-queued', '--complete-delay=1200']);
 });
 
 test('Slice 21a: live site (wholeGame off) hides symbol painting UI', async ({ page }) => {

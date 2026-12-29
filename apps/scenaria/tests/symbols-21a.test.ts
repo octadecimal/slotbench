@@ -1743,4 +1743,163 @@ void test('Slice 21a: second tab starting more tries blocks stale SetSymbols app
     },
   });
   assert.equal(settledApplyRes.statusCode, 201, settledApplyRes.body);
+
+  // Real SceneController rejects 409 unsettled_step terminally (not offline/retrying)
+  const { SceneController } = await import('../studio/scene/controller.ts');
+  const { revisions } = await import('../studio/scene/revisions.ts');
+  let commandPosts = 0;
+  let stepSettled = false;
+  const api = revisions((path, body) => {
+    if (path === '/commands' && body) {
+      commandPosts += 1;
+      if (!stepSettled) {
+        return Promise.resolve(new Response(JSON.stringify({
+          code: 'unsettled_step',
+          message: 'Finish or stop symbol painting before applying symbols to the scene.',
+        }), { status: 409, headers: { 'content-type': 'application/json' } }));
+      }
+    }
+    return Promise.resolve(new Response(JSON.stringify({ scene: revAfterMove }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }));
+  });
+  const controller = new SceneController(revAfterMove, {
+    ownerId,
+    current: () => ownerId,
+    api,
+    subscribe: () => () => {},
+  }, () => false);
+  const disconnect = controller.connect();
+  t.after(disconnect);
+  assert.equal(await controller.whenReadyAt(revAfterMove.revisionId, new AbortController().signal), true);
+  const rejectedResult = await controller.applyReviewed(revAfterMove.revisionId, {
+    target: 'reels',
+    edit: {
+      type: 'SetSymbols',
+      symbols: sixBuilt.symbols,
+      grid: { columns: 5, rows: 3, symbols: sixBuilt.gridSymbols },
+      variants: sixBuilt.variants,
+    },
+  });
+  assert.equal(rejectedResult, false, `error=${controller.error} ready=${controller.ready}`);
+  assert.equal(controller.offline, false);
+  assert.equal(controller.dirty, false);
+  assert.ok(controller.error.includes('Finish or stop symbol painting'));
+  assert.equal(commandPosts, 1);
+
+  // After painting settles, controller.retry() must NOT automatically reapply
+  stepSettled = true;
+  controller.retry();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(commandPosts, 1);
+});
+
+void test('Slice 21a: blocked no-entry retry takes slot ownership and blocks stale ancestor replacement', async t => {
+  const { db, artworkRoot } = await openTestDb(t);
+  const passwordHash = await hash('secret123');
+  const ownerId = db.write(tx => insertAccount(tx, 'artist', passwordHash));
+  const project = db.write(tx => createProject(tx, ownerId, { name: 'BlockedAncestorProj', requestId: randomUUID() }).project);
+  const conceptId = randomUUID();
+  const conceptPng = await solidPng(1152, 672, [40, 50, 70, 255]);
+  const stg = await artworkStore(db, artworkRoot).stagePublication(project.projectId, {
+    variant: {
+      id: conceptId,
+      assetId: conceptId,
+      sourceId: conceptId,
+      pivot: { x: 576, y: 336 },
+      crop: { source: { width: 1152, height: 672 }, output: { width: 1152, height: 672 }, region: { x: 0, y: 0, width: 1152, height: 672 } },
+    },
+    prompt: 'Harbor',
+    provider: 'comfyui',
+    model: 'flux-dev',
+    workflow: { id: 'flux-concept', version: 'v2' },
+    references: [],
+    derivatives: [],
+    settings: {},
+  }, [{ id: conceptId, bytes: conceptPng }]);
+  db.write(tx => stg(tx));
+
+  const app = await createApi({ db, origin: ORIGIN, key: randomBytes(32), artworkRoot, wholeGame: true });
+  t.after(async () => { await app.close(); });
+  const session = await signIn(app, 'artist', 'secret123');
+  const plan = GamePlan.parse({
+    placeAndMood: 'Harbor',
+    title: 'BlockedHarbor',
+    grid: { columns: 5, rows: 3 },
+    windows: 'columns',
+    bonusLook: false,
+    symbols: [
+      { id: 's1', name: 'Lantern' },
+      { id: 's2', name: 'Wheel' },
+      { id: 's3', name: 'Anchor' },
+      { id: 's4', name: 'Shell' },
+      { id: 's5', name: 'Fish' },
+      { id: 's6', name: 'Bell' },
+    ],
+    conceptSymbols: ['s1', 's2', 's3', 's4', 's5', 's6'],
+  });
+  const startRes = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/symbol-sheet`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: {
+      requestId: randomUUID(),
+      sourceId: conceptId,
+      plan,
+      look: { style: 'Cartoon', line: 'Bold and dark', form: 'Flat', material: 'Matte paint', light: 'Warm' },
+      boardState: 'empty_reels',
+      hasFigure: false,
+    },
+  });
+  assert.equal(startRes.statusCode, 201);
+  const firstJobId = z.object({ id: z.string() }).parse(startRes.json()).id;
+
+  // Mark slot 2 of firstJobId as failed
+  db.write(tx => {
+    tx.run(
+      "UPDATE worker_jobs SET job = json_set(job, '$.state', 'completed', '$.progress', 1, '$.checkpoint', json(?)) WHERE id = ?",
+      JSON.stringify({
+        tries: [
+          { index: 1, status: 'ready', variantId: conceptId, seed: 1, measures: {} },
+          { index: 2, status: 'failed', seed: 2, reason: 'Empty' },
+          { index: 3, status: 'ready', variantId: conceptId, seed: 3, measures: {} },
+        ],
+      }),
+      firstJobId,
+    );
+  });
+
+  // Start retry of slot 2, then simulate a blocked no-entry retry
+  const retry1Res = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/${firstJobId}/retry-set`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: { requestId: randomUUID(), tryIndex: 2 },
+  });
+  assert.equal(retry1Res.statusCode, 201);
+  const blockedRetryId = z.object({ id: z.string() }).parse(retry1Res.json()).id;
+  db.write(tx => {
+    tx.run(
+      "UPDATE worker_jobs SET job = json_set(job, '$.state', 'blocked') WHERE id = ?",
+      blockedRetryId,
+    );
+  });
+
+  // Retry the blocked no-entry child directly -> allowed; stale retry of original firstJobId:2 -> rejected
+  const retryBlockedRes = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/${blockedRetryId}/retry-set`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: { requestId: randomUUID(), tryIndex: 1 },
+  });
+  assert.equal(retryBlockedRes.statusCode, 201, retryBlockedRes.body);
+
+  const staleAncestorRes = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/${firstJobId}/retry-set`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: { requestId: randomUUID(), tryIndex: 2 },
+  });
+  assert.notEqual(staleAncestorRes.statusCode, 201);
 });

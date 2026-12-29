@@ -417,6 +417,9 @@ const server = await preview({
   },
 });
 const url = server.resolvedUrls!.local[0]!;
+const delayArg = process.argv.find(a => a.startsWith('--complete-delay='));
+const completeDelayMs = delayArg ? Number(delayArg.split('=')[1]) : 0;
+const firstSeenAt = new Map<string, number>();
 const autoCompleteTimer = process.argv.includes('--complete-queued')
   ? setInterval(() => {
     void (async () => {
@@ -429,6 +432,11 @@ const autoCompleteTimer = process.argv.includes('--complete-queued')
         `)),
       );
       for (const row of queued) {
+        if (completeDelayMs > 0) {
+          const seen = firstSeenAt.get(row.id) ?? Date.now();
+          if (!firstSeenAt.has(row.id)) firstSeenAt.set(row.id, seen);
+          if (Date.now() - seen < completeDelayMs) continue;
+        }
         const isSingleSetRetry = row.requestId.startsWith('retrySet__');
         const tryCount = isSingleSetRetry ? 1 : 3;
         const payload = z.object({

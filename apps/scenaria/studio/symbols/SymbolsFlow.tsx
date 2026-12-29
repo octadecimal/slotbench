@@ -84,7 +84,7 @@ interface SetTryData {
   tryIndex: number;
   jobId: string;
   firstJobId: string;
-  status: 'ready' | 'failed' | 'busy' | 'queued' | 'interrupted';
+  status: 'ready' | 'failed' | 'busy' | 'queued' | 'paused' | 'interrupted';
   variantId?: string;
   reason?: string;
   pieces: StepTryPiece[];
@@ -357,6 +357,9 @@ export function useSymbolsFlow({
         if (slotIdx !== undefined) {
           const existing = out[slotIdx]!;
           const entry = job.tries[0];
+          if (!entry && job.state === 'cancelled') {
+            continue;
+          }
           const updated: SetTryData = entry
             ? toSetData(existing.setNumber, job, entry)
             : {
@@ -365,6 +368,7 @@ export function useSymbolsFlow({
                 jobId: job.id,
                 firstJobId: latestStep.firstJobId,
                 status: job.state === 'interrupted' ? 'interrupted'
+                  : job.state === 'paused' ? 'paused'
                   : ['queued', 'waiting', 'running'].includes(job.state) ? 'busy'
                   : 'failed',
                 ...(job.warning && { reason: job.warning }),
@@ -387,6 +391,7 @@ export function useSymbolsFlow({
       const remaining = 3 - job.tries.length;
       if (remaining > 0) {
         const jobStatus = job.state === 'interrupted' ? 'interrupted'
+          : job.state === 'paused' ? 'paused'
           : ['queued', 'waiting', 'running'].includes(job.state) ? 'busy'
           : 'failed';
         for (let r = 0; r < remaining; r++) {
@@ -1321,7 +1326,7 @@ export function useSymbolsFlow({
 
   const renderWaitPage = () => {
     const readyCount = sets.filter(s => s.status === 'ready').length;
-    const anyFailed = sets.some(s => s.status === 'failed' || s.status === 'interrupted');
+    const anyFailed = sets.some(s => s.status === 'failed' || s.status === 'interrupted' || s.status === 'paused');
     const summaryText = readyCount === 1 ? '1 of 3 sets is ready' : `${readyCount} of ${Math.max(3, sets.length)} sets are ready`;
     return (
       <>
@@ -1354,6 +1359,7 @@ export function useSymbolsFlow({
                   : missingIds.length > 1 ? `Ready. ${missingIds.length} missing` : 'Ready')
                 : set.status === 'busy' ? 'Being painted'
                 : set.status === 'queued' ? 'Waits in queue'
+                : set.status === 'paused' ? 'Paused'
                 : (set.reason ?? 'Stopped');
               return (
                 <div key={set.setNumber} className={`wg-try sy-wait ${set.status}`}>
@@ -1632,6 +1638,7 @@ export function useSymbolsFlow({
                 const done = s.status === 'ready';
                 const note = done ? 'Ready to look at'
                   : s.status === 'busy' ? 'Being painted'
+                  : s.status === 'paused' ? 'Paused'
                   : s.status === 'failed' || s.status === 'interrupted' ? `Stopped. ${s.reason ?? ''}`
                   : 'Waits for earlier set';
                 return (

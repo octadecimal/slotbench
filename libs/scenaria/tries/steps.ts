@@ -409,7 +409,7 @@ export function retryFailedSet(
     const stepTries = stepJob.checkpoint !== null
       ? (z.object({ tries: z.array(TryEntry) }).safeParse(stepJob.checkpoint).data?.tries ?? [])
       : [];
-    if (stepTries.length > 0) {
+    if (stepTries.length > 0 || stepJob.state === 'blocked' || stepJob.state === 'failed') {
       throw new InvalidTransition('Target set has already been superseded');
     }
   }
