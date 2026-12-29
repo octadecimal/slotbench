@@ -562,4 +562,166 @@ test.describe("Studio Slice 12 full sequence suite", () => {
       .evaluate((el) => el.clientHeight);
     expect(phoneScrollH).toBeLessThanOrEqual(172);
   });
+
+  test("elements list dots and dashes stay inside their own rows in scene and sequence view at 1440 and 390", async ({
+    page,
+  }) => {
+    await mountSampleStore(page);
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+
+    const assertMarksInRows = async () => {
+      const result = await page.evaluate(() => {
+        const rows = Array.from(document.querySelectorAll(".rail-row"));
+        const bad: string[] = [];
+        let checked = 0;
+        for (const row of rows) {
+          const mark = row.querySelector("i.mark");
+          if (!(mark instanceof HTMLElement)) continue;
+          checked += 1;
+          const rr = row.getBoundingClientRect();
+          const mr = mark.getBoundingClientRect();
+          const cs = getComputedStyle(mark);
+          if (
+            mr.width <= 0 ||
+            mr.height <= 0 ||
+            mr.top < rr.top - 1 ||
+            mr.bottom > rr.bottom + 1 ||
+            mr.left < rr.left - 1 ||
+            mr.right > rr.right + 1 ||
+            cs.position === "absolute"
+          ) {
+            bad.push(
+              `${row.textContent.trim()}: mr=(${mr.left.toFixed(0)},${mr.top.toFixed(0)},${mr.width.toFixed(0)}x${mr.height.toFixed(0)}) rr=(${rr.left.toFixed(0)},${rr.top.toFixed(0)},${rr.width.toFixed(0)}x${rr.height.toFixed(0)}) pos=${cs.position}`,
+            );
+          }
+        }
+        return { checked, bad };
+      });
+      expect(result.checked).toBeGreaterThan(3);
+      expect(result.bad).toEqual([]);
+    };
+
+    // Desktop 1440: scene view
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await assertMarksInRows();
+
+    // Phone 390: Elements drawer in scene view
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Elements" }).click();
+    await expect(page.locator(".rail-row").first()).toBeVisible();
+    await assertMarksInRows();
+
+    // Desktop 1440: sequence view
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page
+      .getByRole("button", { name: /The scene/i })
+      .first()
+      .click();
+    await page.locator(".crow .clip", { hasText: "big win" }).click();
+    await expect(page.locator(".seq-strip")).toBeVisible();
+    await assertMarksInRows();
+
+    // Phone 390: Elements drawer in sequence view
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole("button", { name: "Elements" }).click();
+    await expect(page.locator(".rail-row").first()).toBeVisible();
+    await assertMarksInRows();
+  });
+
+  test("three markers within 0.1 s compact overlapping labels to 8 px flags and reveal on hover/focus at 1440 and 390", async ({
+    page,
+  }) => {
+    await mountSampleStore(page);
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+
+    await page
+      .getByRole("button", { name: /The scene/i })
+      .first()
+      .click();
+    await page.locator(".crow .clip", { hasText: "big win" }).click();
+    await expect(page.locator(".seq-strip")).toBeVisible();
+
+    await page.evaluate(() => {
+      window.__animatica?.runCommand({
+        kind: "add-sequence-marker",
+        clipId: "big-win",
+        name: "m-close-1",
+        at: 1000,
+      });
+      window.__animatica?.runCommand({
+        kind: "add-sequence-marker",
+        clipId: "big-win",
+        name: "m-close-2",
+        at: 1040,
+      });
+      window.__animatica?.runCommand({
+        kind: "add-sequence-marker",
+        clipId: "big-win",
+        name: "m-close-3",
+        at: 1080,
+      });
+    });
+
+    for (const width of [1440, 390]) {
+      const height = width <= 760 ? 844 : 900;
+      await page.setViewportSize({ width, height });
+      await page.waitForTimeout(80);
+
+      // All three names remain readable in the panel
+      for (const name of ["m-close-1", "m-close-2", "m-close-3"]) {
+        await expect(
+          page.locator(".seq-panel .mrow", { hasText: name }),
+        ).toBeVisible();
+      }
+
+      // Dashed line stays on all markers; overlapping m-close-2 and m-close-3 are 8px flags
+      const before = await page.evaluate(() => {
+        const marks = Array.from(
+          document.querySelectorAll<HTMLElement>(".seq-strip .mark"),
+        );
+        return marks.map((m) => {
+          const btn = m.querySelector("button");
+          const cs = getComputedStyle(m);
+          return {
+            label: btn?.getAttribute("aria-label") ?? "",
+            compact: m.classList.contains("compact"),
+            btnWidth: btn ? Math.round(btn.getBoundingClientRect().width) : 0,
+            dashed:
+              cs.borderLeftStyle === "dashed" ||
+              cs.borderRightStyle === "dashed",
+          };
+        });
+      });
+
+      const m1 = before.find((x) => x.label.includes("m-close-1"));
+      const m2 = before.find((x) => x.label.includes("m-close-2"));
+      const m3 = before.find((x) => x.label.includes("m-close-3"));
+      expect(m1?.dashed).toBe(true);
+      expect(m2?.dashed).toBe(true);
+      expect(m3?.dashed).toBe(true);
+      expect(m1?.compact).toBe(false);
+      expect(m2?.compact).toBe(true);
+      expect(m2?.btnWidth).toBe(8);
+      expect(m3?.compact).toBe(true);
+      expect(m3?.btnWidth).toBe(8);
+
+      // Focusing m-close-2 reveals its full label above the others
+      const m2Btn = page.getByRole("button", { name: /Marker m-close-2 at/ });
+      await m2Btn.focus();
+      const focusedInfo = await m2Btn.evaluate((btn) => {
+        const mark = btn.closest(".mark");
+        return {
+          width: Math.round(btn.getBoundingClientRect().width),
+          active: mark?.classList.contains("active") ?? false,
+          zIndex: mark ? getComputedStyle(mark).zIndex : "",
+        };
+      });
+      expect(focusedInfo.active).toBe(true);
+      expect(focusedInfo.width).toBeGreaterThan(20);
+      expect(focusedInfo.zIndex).toBe("5");
+      await m2Btn.blur();
+    }
+  });
 });

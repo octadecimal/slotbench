@@ -349,7 +349,7 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
   const gridRows = docState.scene.grid.rows;
 
   return (
-    <>
+    <div className="seq-panel">
       <div className="panel-head">
         <div className="panel-title">
           <IconButton
@@ -767,6 +767,6 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
           </p>
         </section>
       </div>
-    </>
+    </div>
   );
 }

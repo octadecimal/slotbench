@@ -29,6 +29,46 @@ import { formatSeconds } from "./format-sizes.ts";
 
 const RULER_STEPS_SEC = [1, 2, 5, 10, 30] as const;
 
+let measureCtx: CanvasRenderingContext2D | null | undefined;
+function measureMarkerLabelPx(name: string): number {
+  if (measureCtx === undefined && typeof document !== "undefined") {
+    measureCtx = document.createElement("canvas").getContext("2d");
+  }
+  if (measureCtx) {
+    measureCtx.font = "700 11px Inter, sans-serif";
+    return Math.ceil(measureCtx.measureText(name).width) + 12;
+  }
+  return Math.ceil(name.length * 7) + 12;
+}
+
+function computeCompactMarkerIndices(
+  markers: Sequence["markers"],
+  sequenceLengthMs: number,
+  trackWidthPx: number,
+): ReadonlySet<number> {
+  if (markers.length <= 1 || trackWidthPx <= 0 || sequenceLengthMs <= 0) {
+    return new Set();
+  }
+  const sorted = markers
+    .map((m, idx) => ({ m, idx }))
+    .sort((a, b) => a.m.at - b.m.at || a.idx - b.idx);
+  const compact = new Set<number>();
+  let lastRight = -Infinity;
+  for (const { m, idx } of sorted) {
+    const x = (m.at / sequenceLengthMs) * trackWidthPx;
+    const width = measureMarkerLabelPx(m.name);
+    const flip = m.at / sequenceLengthMs > 0.9;
+    const left = flip ? x - width : x;
+    const right = flip ? x : x + width;
+    if (left < lastRight + 2) {
+      compact.add(idx);
+    } else {
+      lastRight = right;
+    }
+  }
+  return compact;
+}
+
 function pickRulerStepSec(lengthMs: number, widthPx: number): number {
   const lengthSec = lengthMs / 1000;
   const minLabelGapPx = 44;
@@ -81,6 +121,11 @@ export function SequenceStrip() {
   const [addOpenAtMs, setAddOpenAtMs] = useState<number | null>(null);
   const [rulerWidth, setRulerWidth] = useState(600);
   const [scrubTimeMs, setScrubTimeMs] = useState(0);
+  const [hoveredMarkerIdx, setHoveredMarkerIdx] = useState<number | null>(null);
+  const [focusedMarkerIdx, setFocusedMarkerIdx] = useState<number | null>(null);
+  const [draggingMarkerIdx, setDraggingMarkerIdx] = useState<number | null>(
+    null,
+  );
 
   const trackRef = useRef<HTMLDivElement | null>(null);
   const rulerRef = useRef<HTMLDivElement | null>(null);
@@ -91,6 +136,15 @@ export function SequenceStrip() {
   const suppressNextClickRef = useRef(false);
 
   const seqLengthMs = sequence?.length ?? 5000;
+  const compactMarkerIndices = useMemo(
+    () =>
+      computeCompactMarkerIndices(
+        sequence?.markers ?? [],
+        seqLengthMs,
+        rulerWidth,
+      ),
+    [sequence?.markers, seqLengthMs, rulerWidth],
+  );
 
   // Measure ruler width so tick labels never overlap.
   useEffect(() => {
@@ -556,7 +610,7 @@ export function SequenceStrip() {
   const maxRowHeight = "seq-scroll";
 
   return (
-    <>
+    <div className="seq-strip">
       <div className="sh">
         <b>{sequence.name}</b>
         <span>{formatSeconds(sequence.length)}</span>
@@ -735,27 +789,63 @@ export function SequenceStrip() {
           {sequence.markers.map((marker, idx) => {
             const pct = (marker.at / sequence.length) * 100;
             const flip = marker.at / sequence.length > 0.9;
+            const isActive =
+              hoveredMarkerIdx === idx ||
+              focusedMarkerIdx === idx ||
+              draggingMarkerIdx === idx;
+            const isCompact = !isActive && compactMarkerIndices.has(idx);
+            const classes = [
+              "mark",
+              flip ? "flip" : undefined,
+              isCompact ? "compact" : undefined,
+              isActive ? "active" : undefined,
+            ]
+              .filter(Boolean)
+              .join(" ");
             return (
               <div
                 key={`${idx.toString()}:${marker.name}`}
-                className={flip ? "mark flip" : "mark"}
+                className={classes}
                 style={{ left: `${pct.toFixed(4)}%` }}
               >
                 <button
                   type="button"
                   aria-label={`Marker ${marker.name} at ${(marker.at / 1000).toFixed(2)} seconds. Arrow keys move it`}
+                  onPointerEnter={(e) => {
+                    if (e.pointerType !== "touch") setHoveredMarkerIdx(idx);
+                  }}
+                  onPointerLeave={(e) => {
+                    if (e.pointerType !== "touch") {
+                      setHoveredMarkerIdx((prev) =>
+                        prev === idx ? null : prev,
+                      );
+                    }
+                  }}
+                  onFocus={() => {
+                    setFocusedMarkerIdx(idx);
+                  }}
+                  onBlur={() => {
+                    setFocusedMarkerIdx((prev) => (prev === idx ? null : prev));
+                  }}
                   onPointerDown={(e) => {
+                    setDraggingMarkerIdx(idx);
                     handleMarkerPointerDown(e, idx, marker.at);
                   }}
                   onPointerMove={handlePointerMove}
-                  onPointerUp={handlePointerUp}
-                  onPointerCancel={handlePointerCancel}
+                  onPointerUp={(e) => {
+                    setDraggingMarkerIdx(null);
+                    handlePointerUp(e);
+                  }}
+                  onPointerCancel={(e) => {
+                    setDraggingMarkerIdx(null);
+                    handlePointerCancel(e);
+                  }}
                   onKeyDown={(e) => {
                     handleMarkerKeyDown(e, idx, marker.at);
                   }}
                   onKeyUp={endGesture}
                 >
-                  {marker.name}
+                  <span className="mk-lbl">{marker.name}</span>
                 </button>
               </div>
             );
@@ -765,7 +855,7 @@ export function SequenceStrip() {
       </div>
 
       {addOpenAtMs !== null ? (
-        <>
+        <div className="seq-add">
           <div
             className="addscr"
             onClick={() => {
@@ -841,8 +931,8 @@ export function SequenceStrip() {
               )}
             </div>
           </div>
-        </>
+        </div>
       ) : null}
-    </>
+    </div>
   );
 }

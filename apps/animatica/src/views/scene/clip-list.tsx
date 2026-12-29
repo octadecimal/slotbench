@@ -58,7 +58,7 @@ export function clipSubtext(clip: AnyClipLike): string {
     return parts.join(" · ");
   }
   if (clip.kind === "sequence" && "length" in clip) {
-    return formatSeconds(clip.length);
+    return `${formatSeconds(clip.length)} · on the whole screen`;
   }
   return "";
 }
