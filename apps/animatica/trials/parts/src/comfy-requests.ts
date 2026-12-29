@@ -745,6 +745,7 @@ export async function reconcilePendingComfyJob(params: {
 }): Promise<
   | { status: "recovered-raw"; hostResult: ImageHostResult }
   | { status: "failed-host"; reason: string }
+  | { status: "missed" }
   | { status: "unclear" }
 > {
   if (!params.existing.pendingPrefix) return { status: "unclear" };
@@ -758,10 +759,20 @@ export async function reconcilePendingComfyJob(params: {
       : 4
     : 1;
   try {
+    // Check /queue first for our pendingPrefix so a still-running job is never confused with finished.
+    const qRes = await params.fetchFn(`${params.comfyUrl}/queue`, {
+      signal: AbortSignal.timeout(Math.max(1, params.timeoutMs)),
+    });
+    if (!qRes.ok) return { status: "missed" };
+    const qText = await qRes.text();
+    if (qText.includes(params.existing.pendingPrefix)) {
+      return { status: "unclear" };
+    }
+
     const res = await params.fetchFn(`${params.comfyUrl}/history`, {
       signal: AbortSignal.timeout(Math.max(1, params.timeoutMs)),
     });
-    if (!res.ok) return { status: "unclear" };
+    if (!res.ok) return { status: "missed" };
     const historyMap = z
       .record(z.string(), HistoryEntrySchema)
       .safeParse(await res.json());
@@ -807,7 +818,7 @@ export async function reconcilePendingComfyJob(params: {
           `${params.comfyUrl}/view?${qs.toString()}`,
           { signal: AbortSignal.timeout(Math.max(1, params.timeoutMs)) },
         );
-        if (!viewRes.ok) return { status: "unclear" };
+        if (!viewRes.ok) return { status: "missed" };
         const bytes = Buffer.from(await viewRes.arrayBuffer());
         const decoded = await sharp(bytes)
           .ensureAlpha()
@@ -845,6 +856,6 @@ export async function reconcilePendingComfyJob(params: {
     }
     return { status: "unclear" };
   } catch {
-    return { status: "unclear" };
+    return { status: "missed" };
   }
 }

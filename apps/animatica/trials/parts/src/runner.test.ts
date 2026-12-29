@@ -311,6 +311,8 @@ async function createMockComfyServer(options?: {
   missingCheckpoint?: boolean;
   dropAckOnSubmission?: number;
   failOnSubmissions?: ReadonlySet<number>;
+  failQueueCount?: number;
+  failHistoryCount?: number;
   onQueue?: () => void;
   onUpload?: (filename: string) => void;
 }) {
@@ -324,6 +326,8 @@ async function createMockComfyServer(options?: {
 
   let submitted = 0;
   let uploads = 0;
+  let queueCalls = 0;
+  let historyCalls = 0;
   let queueBusy = false;
   let dependencyProbes = 0;
   const historyRecords: Record<string, unknown> = {};
@@ -341,7 +345,16 @@ async function createMockComfyServer(options?: {
   const server = createServer((req, res) => {
     const url = req.url ?? "/";
     if (url === "/queue") {
+      queueCalls++;
       options?.onQueue?.();
+      if (
+        options?.failQueueCount !== undefined &&
+        queueCalls <= options.failQueueCount
+      ) {
+        res.writeHead(502);
+        res.end("Bad Gateway");
+        return;
+      }
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
@@ -544,6 +557,15 @@ async function createMockComfyServer(options?: {
       return;
     }
     if (url === "/history") {
+      historyCalls++;
+      if (
+        options?.failHistoryCount !== undefined &&
+        historyCalls <= options.failHistoryCount
+      ) {
+        res.writeHead(502);
+        res.end("Bad Gateway");
+        return;
+      }
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(historyRecords));
       return;
@@ -580,6 +602,8 @@ async function createMockComfyServer(options?: {
     comfyUrl: `http://127.0.0.1:${addr.port}`,
     validPng: validPng1024,
     getSubmitted: () => submitted,
+    getQueueCalls: () => queueCalls,
+    getHistoryCalls: () => historyCalls,
     getUploadCount: () => uploads,
     getUploadedPayloads: () => new Map(uploadedPayloads),
     getSubmittedGraphs: () => submittedGraphs,
@@ -2685,4 +2709,128 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
       rmSync(outDir, { recursive: true, force: true });
     }
   });
+
+  it("retries missed read-only ComfyUI answers up to 3 times, stops after 4, honors stop file during waits, and never double-paints on missed /prompt answer", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-read-retry-"));
+    const ch = TWELVE_CHARACTERS[0]!;
+    const finRel = `stage-a/${ch.id}/finished.png`;
+    const job = buildCuttingPicturesJobs(defaultFinishedMap(), ch.id).find(
+      (j) => j.jobId === `stage-b-${ch.id}-finished-outline`,
+    )!;
+    const png = await makeSolidPng(64, 64);
+
+    // 1. One missed /queue answer goes on and finishes the job
+    {
+      const dir = join(outDir, "one-miss");
+      mkdirSync(dirname(join(dir, finRel)), { recursive: true });
+      writeFileSync(join(dir, finRel), png);
+      const mock = await createMockComfyServer({ failQueueCount: 1 });
+      try {
+        const res = await runCardJobs([job], {
+          outputDir: dir,
+          comfyUrl: mock.comfyUrl,
+          cardStopPath: join(dir, "card-stop.txt"),
+          gpuTurnDir: join(dir, "gpu-turn"),
+          readOnlyRetryDelaysMs: [1, 1, 1],
+          sleepFn: () => Promise.resolve(),
+        });
+        expect(res.completed).toEqual([job.jobId]);
+        expect(res.stoppedByHostUnavailable).toBe(false);
+        expect(mock.getQueueCalls()).toBe(2);
+        expect(mock.getSubmitted()).toBe(1);
+      } finally {
+        mock.close();
+      }
+    }
+
+    // 2. Four missed /queue answers stop with stoppedByHostUnavailable (0 paints)
+    {
+      const dir = join(outDir, "four-misses");
+      mkdirSync(dirname(join(dir, finRel)), { recursive: true });
+      writeFileSync(join(dir, finRel), png);
+      const mock = await createMockComfyServer({ failQueueCount: 4 });
+      try {
+        const res = await runCardJobs([job], {
+          outputDir: dir,
+          comfyUrl: mock.comfyUrl,
+          cardStopPath: join(dir, "card-stop.txt"),
+          gpuTurnDir: join(dir, "gpu-turn"),
+          readOnlyRetryDelaysMs: [1, 1, 1],
+          sleepFn: () => Promise.resolve(),
+        });
+        expect(res.stoppedByHostUnavailable).toBe(true);
+        expect(res.completed).toHaveLength(0);
+        expect(mock.getQueueCalls()).toBe(4);
+        expect(mock.getSubmitted()).toBe(0);
+      } finally {
+        mock.close();
+      }
+    }
+
+    // 3. Missed answer to the paint (/prompt) request itself leads to EXACTLY ONE paint (recovered from /history even after 1 missed /history)
+    {
+      const dir = join(outDir, "missed-paint");
+      mkdirSync(dirname(join(dir, finRel)), { recursive: true });
+      writeFileSync(join(dir, finRel), png);
+      const mock = await createMockComfyServer({
+        dropAckOnSubmission: 1,
+        failHistoryCount: 1,
+      });
+      try {
+        const r1 = await runCardJobs([job], {
+          outputDir: dir,
+          comfyUrl: mock.comfyUrl,
+          cardStopPath: join(dir, "card-stop.txt"),
+          gpuTurnDir: join(dir, "gpu-turn"),
+          readOnlyRetryDelaysMs: [1, 1, 1],
+          sleepFn: () => Promise.resolve(),
+        });
+        expect(r1.stoppedByUnclearPending).toBe(job.jobId);
+        expect(mock.getSubmitted()).toBe(1);
+
+        const r2 = await runCardJobs([job], {
+          outputDir: dir,
+          comfyUrl: mock.comfyUrl,
+          cardStopPath: join(dir, "card-stop.txt"),
+          gpuTurnDir: join(dir, "gpu-turn"),
+          readOnlyRetryDelaysMs: [1, 1, 1],
+          sleepFn: () => Promise.resolve(),
+        });
+        expect(r2.reconciled).toEqual([job.jobId]);
+        expect(mock.getHistoryCalls()).toBe(2);
+        expect(mock.getSubmitted()).toBe(1);
+      } finally {
+        mock.close();
+      }
+    }
+
+    // 4. Stop file created during retry wait stops cleanly right after wait (only 1 /queue attempt, 0 paints)
+    {
+      const dir = join(outDir, "stop-during-wait");
+      const stopPath = join(dir, "card-stop.txt");
+      mkdirSync(dirname(join(dir, finRel)), { recursive: true });
+      writeFileSync(join(dir, finRel), png);
+      const mock = await createMockComfyServer({ failQueueCount: 4 });
+      try {
+        const res = await runCardJobs([job], {
+          outputDir: dir,
+          comfyUrl: mock.comfyUrl,
+          cardStopPath: stopPath,
+          gpuTurnDir: join(dir, "gpu-turn"),
+          readOnlyRetryDelaysMs: [1, 1, 1],
+          sleepFn: () => {
+            writeFileSync(stopPath, "stop");
+            return Promise.resolve();
+          },
+        });
+        expect(res.stoppedByCardStop).toBe(true);
+        expect(mock.getQueueCalls()).toBe(1);
+        expect(mock.getSubmitted()).toBe(0);
+      } finally {
+        mock.close();
+      }
+    }
+
+    rmSync(outDir, { recursive: true, force: true });
+  }, 30_000);
 });

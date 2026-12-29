@@ -106,6 +106,10 @@ export type {
 } from "./result-io.js";
 
 export const DEFAULT_LLAMA_TIMEOUT_MS = 120_000;
+/** Default backoff delays (3 retries over 30 s) for missed read-only answers (queue, history, status). */
+export const DEFAULT_READ_ONLY_RETRY_DELAYS_MS: readonly number[] = [
+  5_000, 10_000, 15_000,
+];
 
 export type RunnerResult = {
   completed: string[];
@@ -160,6 +164,10 @@ export type RunCardJobsOptions = {
   nowMs?: () => number;
   fetchFn?: typeof fetch;
   hostOptions?: ImageHostOptions;
+  /** Optional retry wait schedule for missed read-only ComfyUI answers (default: 3 retries over 30 s). */
+  readOnlyRetryDelaysMs?: readonly number[];
+  /** Optional sleep function for retry waits (test seam). */
+  sleepFn?: (ms: number) => Promise<void>;
   onSignalExit?: (code: number) => void;
   /** Optional test seam to simulate a post-reply write failure for llama outputs. */
   writeLlamaFile?: (destPath: string, content: string) => void;
@@ -276,6 +284,11 @@ export async function runCardJobs(
   const queueTimeoutMs = options.queueTimeoutMs ?? DEFAULT_QUEUE_TIMEOUT_MS;
   const nowMs = options.nowMs ?? (() => Date.now());
   const fetchFn = options.fetchFn ?? fetch;
+  const readRetryDelays =
+    options.readOnlyRetryDelaysMs ?? DEFAULT_READ_ONLY_RETRY_DELAYS_MS;
+  const sleepFn =
+    options.sleepFn ??
+    ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const writeLlamaFile = options.writeLlamaFile ?? writeBytesAtomic;
   const writeComfyResult = options.writeComfyResult ?? parseAndWriteComfyResult;
   const host = createImageHost(comfyUrl, options.hostOptions);
@@ -305,6 +318,8 @@ export async function runCardJobs(
   }
 
   let gpuTurnToken: string | undefined;
+  let signalReceived = false;
+  const signalAbort = new AbortController();
 
   // Clean up only our own GPU turn folder (verified by ownerToken) and our own output lock on SIGINT/SIGTERM.
   // Note: a hard kill (SIGKILL / TerminateProcess) cannot run signal handlers.
@@ -323,10 +338,14 @@ export async function runCardJobs(
       process.exit();
     });
   const onSigInt = () => {
+    signalReceived = true;
+    signalAbort.abort();
     cleanupOwnedLocks();
     onSignalExit(130);
   };
   const onSigTerm = () => {
+    signalReceived = true;
+    signalAbort.abort();
     cleanupOwnedLocks();
     onSignalExit(143);
   };
@@ -389,6 +408,104 @@ export async function runCardJobs(
     };
     const remainingMsForRequest = (): number =>
       Math.max(1, (maxSeconds - (nowMs() - pieceStartMs) / 1000) * 1000);
+
+    /**
+     * Retry a read-only ComfyUI question (queue, history, status) up to 3 times over ~30 s,
+     * never waiting past the round's own time limit, and re-checking lock & stop file after every wait.
+     * Never used for paint (/prompt) requests.
+     */
+    const askReadOnlyWithRetry = async <T>(params: {
+      idx: number;
+      expectedSeconds: number;
+      checkLock: boolean;
+      checkJobBudget: boolean;
+      ask: (
+        timeoutMs: number,
+      ) => Promise<{ ok: true; value: T } | { ok: false; missed: true }>;
+    }): Promise<
+      | { ok: true; value: T }
+      | { ok: false; stop: RunnerResult }
+      | { ok: false; exhausted: true }
+    > => {
+      const maxRetries = readRetryDelays.length;
+      for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        if (signalReceived) {
+          return { ok: false, exhausted: true };
+        }
+        if (attempt > 0) {
+          const delayMs = readRetryDelays[attempt - 1] ?? 10_000;
+          const remainingMs =
+            (maxSeconds - (nowMs() - pieceStartMs) / 1000) * 1000;
+          if (
+            remainingMs <= 0 ||
+            delayMs >= remainingMs ||
+            (params.checkJobBudget &&
+              (nowMs() - pieceStartMs + delayMs) / 1000 +
+                params.expectedSeconds >
+                maxSeconds)
+          ) {
+            return {
+              ok: false,
+              stop: makeStopResult(params.idx, { stoppedByTimeBudget: true }),
+            };
+          }
+          if (options.sleepFn) {
+            await sleepFn(delayMs);
+          } else {
+            await new Promise<void>((resolve) => {
+              const timer = setTimeout(resolve, delayMs);
+              const onAbort = () => {
+                clearTimeout(timer);
+                resolve();
+              };
+              if (signalAbort.signal.aborted) {
+                onAbort();
+              } else {
+                signalAbort.signal.addEventListener("abort", onAbort, {
+                  once: true,
+                });
+              }
+            });
+          }
+          if (signalReceived) {
+            return { ok: false, exhausted: true };
+          }
+          if (params.checkLock) {
+            const turnStop = ensureGpuTurnOwned(params.idx);
+            if (turnStop) return { ok: false, stop: turnStop };
+          }
+          if (existsSync(cardStopPath)) {
+            return {
+              ok: false,
+              stop: makeStopResult(params.idx, { stoppedByCardStop: true }),
+            };
+          }
+          if (
+            (nowMs() - pieceStartMs) / 1000 >= maxSeconds ||
+            (params.checkJobBudget && isOverBudget(params.expectedSeconds))
+          ) {
+            return {
+              ok: false,
+              stop: makeStopResult(params.idx, { stoppedByTimeBudget: true }),
+            };
+          }
+        }
+        const remMs = (maxSeconds - (nowMs() - pieceStartMs) / 1000) * 1000;
+        if (remMs <= 0) {
+          return {
+            ok: false,
+            stop: makeStopResult(params.idx, { stoppedByTimeBudget: true }),
+          };
+        }
+        try {
+          const res = await params.ask(Math.min(queueTimeoutMs, remMs));
+          if (res.ok) return res;
+        } catch {
+          // Transient missed answer -> retry up to maxRetries
+        }
+      }
+      return { ok: false, exhausted: true };
+    };
 
     const ensureGpuTurnOwned = (idx: number): RunnerResult | null => {
       if (!gpuTurnToken) {
@@ -826,16 +943,31 @@ export async function runCardJobs(
           }
         }
 
-        // 1c. ComfyUI history recovery (does not require current inputs to exist; replaces anything at destPath)
+        // 1c. ComfyUI history recovery (read-only: retries missed answers up to 3 times; never re-submits paint)
         if (job.backend === "comfy") {
-          const rec = await reconcilePendingComfyJob({
-            job,
-            existing,
-            expectedSize,
-            comfyUrl,
-            fetchFn,
-            timeoutMs: queueTimeoutMs,
+          const recAttempt = await askReadOnlyWithRetry({
+            idx,
+            expectedSeconds: job.expectedSeconds,
+            checkLock: Boolean(gpuTurnToken),
+            checkJobBudget: false,
+            ask: async (timeoutMs) => {
+              const r = await reconcilePendingComfyJob({
+                job,
+                existing,
+                expectedSize,
+                comfyUrl,
+                fetchFn,
+                timeoutMs,
+              });
+              if (r.status === "missed") return { ok: false, missed: true };
+              return { ok: true, value: r };
+            },
           });
+          if (!recAttempt.ok) {
+            if ("stop" in recAttempt) return recAttempt.stop;
+            return makeStopResult(idx, { stoppedByUnclearPending: job.jobId });
+          }
+          const rec = recAttempt.value;
           if (rec.status === "recovered-raw") {
             if (driftReason) {
               const archived = saveRecoveredAside({
@@ -1142,12 +1274,25 @@ export async function runCardJobs(
       }
 
       if (prepared.backend === "comfy") {
-        const dep = await host.checkDependencies(
-          prepared.hostJob.requirements,
-          AbortSignal.timeout(
-            Math.min(queueTimeoutMs, remainingMsForRequest()),
-          ),
-        );
+        const depAttempt = await askReadOnlyWithRetry({
+          idx,
+          expectedSeconds: job.expectedSeconds,
+          checkLock: true,
+          checkJobBudget: true,
+          ask: async (timeoutMs) => {
+            const d = await host.checkDependencies(
+              prepared.hostJob.requirements,
+              AbortSignal.timeout(Math.max(1, timeoutMs)),
+            );
+            if (d.status === "offline") return { ok: false, missed: true };
+            return { ok: true, value: d };
+          },
+        });
+        if (!depAttempt.ok) {
+          if ("stop" in depAttempt) return depAttempt.stop;
+          return makeStopResult(idx, { stoppedByHostUnavailable: true });
+        }
+        const dep = depAttempt.value;
         if (dep.status !== "ready") {
           return makeStopResult(idx, {
             stoppedByMissingDependency: {
@@ -1214,14 +1359,18 @@ export async function runCardJobs(
       if (isOverBudget(job.expectedSeconds)) {
         return makeStopResult(idx, { stoppedByTimeBudget: true });
       }
-      let queueEmpty: boolean;
-      try {
-        queueEmpty = await isComfyQueueEmpty(
-          comfyUrl,
-          fetchFn,
-          Math.min(queueTimeoutMs, remainingMsForRequest()),
-        );
-      } catch {
+      const queueAttempt = await askReadOnlyWithRetry({
+        idx,
+        expectedSeconds: job.expectedSeconds,
+        checkLock: true,
+        checkJobBudget: true,
+        ask: async (timeoutMs) => {
+          const empty = await isComfyQueueEmpty(comfyUrl, fetchFn, timeoutMs);
+          return { ok: true, value: empty };
+        },
+      });
+      if (!queueAttempt.ok) {
+        if ("stop" in queueAttempt) return queueAttempt.stop;
         return makeStopResult(
           idx,
           isOverBudget(job.expectedSeconds)
@@ -1229,6 +1378,7 @@ export async function runCardJobs(
             : { stoppedByHostUnavailable: true },
         );
       }
+      const queueEmpty = queueAttempt.value;
       const postQueueTurnStop = ensureGpuTurnOwned(idx);
       if (postQueueTurnStop) return postQueueTurnStop;
       if (existsSync(cardStopPath)) {
