@@ -163,6 +163,12 @@ later preserves the original scene and its artwork.
 symbol set in concept review and on the editable canvas. Keep the exact reel
 geometry from D33. Defer symbol generation and dedicated editing tools.
 
+*Slice 21a (29 December 2026).* In the local app (`wholeGame`), scenes split
+from a concept can paint six symbols on sheets in the scene's style, inspect
+three sets on the reels, swap individual symbols or reassign pieces, and apply
+them to the scene with one undoable `SetSymbols` edit. The hosted app keeps
+the provisional stand-ins until Slice 30.
+
 **D47 · Validate two independent themes.** Run the complete creative loop
 with a familiar reference theme, then repeat it with a fresh prompt the
 owner chooses during testing. Allow guided corrections in both runs.

@@ -39,9 +39,16 @@ export function revisions(request: (path: string, body?: object) => Promise<Resp
     const response = await request(path, body);
     if (response.ok) return response.json();
     if (response.status === 409) {
-      const data = z.object({ code: z.unknown().optional(), saved: z.unknown().optional(), reason: z.string().optional() })
-        .safeParse(await response.json()).data;
+      const data = z.object({
+        code: z.unknown().optional(),
+        saved: z.unknown().optional(),
+        reason: z.string().optional(),
+        message: z.string().optional(),
+      }).safeParse(await response.json()).data;
       if (data?.code === 'locked') throw new Rejected(lockedRestore);
+      if (data?.code === 'unsettled_step') {
+        throw new Rejected(data.message ?? 'Finish or stop symbol painting before applying symbols to the scene.');
+      }
       throw changedScene(BuiltScene.parse(data?.saved), data?.reason);
     }
     if (response.status === 400) throw new Rejected('Invalid request. Check the values and try again.');

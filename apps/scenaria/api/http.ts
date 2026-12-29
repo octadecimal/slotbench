@@ -129,6 +129,7 @@ export async function createApi({
   function capabilities(name?: string) {
     if (!privateDev) return { ...(localMaterialRouting && { localMaterialRouting: true as const }),
       ...(splits && { splitMethods: true as const }), ...(splits && local && { tighterEdge: true as const }),
+      ...(wholeGame && { wholeGame: true as const }),
       ...(sceneLighting && { sceneLighting: true as const }) };
     // Guests only see a pause notice when generation is paused for the whole site.
     const enabled = name === undefined ? generationUser !== undefined : canGenerate(name);
@@ -172,7 +173,7 @@ export async function createApi({
   // Cover 8192 escaped UTF-16 units and 32 bounded reference IDs.
   // Keep the smaller default limit for sessions and other commands.
   server.addHook('onRoute', route => {
-    if (route.method === 'POST' && route.url === '/plan-idea') {
+    if (route.method === 'POST' && (route.url === '/plan-idea' || route.url === '/projects/:project/symbols/plan')) {
       // A full plan and 64 supplied symbols may both contain escaped Unicode.
       route.bodyLimit = 512 * 1024;
     }
@@ -180,7 +181,7 @@ export async function createApi({
       route.bodyLimit = 1024 * 1024;
     }
     if (route.method === 'POST' && ['/projects/:project/jobs', '/projects/:projectId/scene/commands', '/projects/:project/comparisons', '/concepts',
-      '/projects/:project/concepts/draft'].includes(route.url)) {
+      '/projects/:project/concepts/draft', '/projects/:project/tries/symbol-sheet', '/projects/:project/tries/:jobId/pick'].includes(route.url)) {
       route.bodyLimit = 96 * 1024;
     }
   });
@@ -286,7 +287,7 @@ export async function createApi({
     refinementController(db, requireCreativeAccount, localDesign, trial, localMaterialRouting),
     ...(wholeGame ? [
       triesController(db, requireCreativeAccount, wholeGame),
-      planningController(req => db.read(tx => { requireAccount(tx, req); }), ideaPlanner(planSources, localStop)),
+      planningController(req => db.read(tx => { requireAccount(tx, req); }), ideaPlanner(planSources, localStop), db, requireCreativeAccount, artworkRoot),
     ] : []),
   ] })
   class ApiModule {}

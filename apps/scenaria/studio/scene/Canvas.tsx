@@ -96,6 +96,11 @@ export type Inspection = {
   label: string; view: View; before?: View; crop: import('../../../../libs/scenaria/contracts/index.ts').Region;
   overlay?: React.ReactNode; revealed?: boolean; initialSplit?: number; sides?: [string, string] | undefined;
   previewStatus?: string;
+  previewTone?: 'preview' | undefined;
+  statusControls?: React.ReactNode;
+  hideReturnButton?: boolean | undefined;
+  spinScene?: BuiltScene | undefined;
+  allowSpin?: boolean | undefined;
   candidateFocus?: View;
 };
 
@@ -176,17 +181,22 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
       hit.current = undefined;
     };
   }, []);
-  // A comparison or review always shows the reels at rest.
-  const still = !!before || !!inspection;
+  // A comparison or review always shows the reels at rest unless spinning is explicitly enabled.
+  const still = !!before || (!!inspection && !inspection.allowSpin);
+  const spinTarget = inspection?.spinScene ?? scene;
   useLayoutEffect(() => {
     if (!renderer) return;
     if (still) turn.current = { offset: 0 };
     paint.current = () => {
       try {
-        const images = before ? new Map([...artwork(before), ...artwork(display)]) : artwork(display);
+        const images = inspection?.spinScene
+          ? artwork(inspection.spinScene)
+          : before ? new Map([...artwork(before), ...artwork(display)]) : artwork(display);
         const previous = before ? sceneView(before) : inspection?.before;
         const options = { ...(draft && 'direction' in draft && { sun: draft }), ...(groundDraft && { ground: groundDraft }) };
-        const view = inspection?.view ?? (display === scene ? preparedView(isolate, turn.current.offset, options, positions)
+        const view = inspection?.spinScene
+          ? sceneView(inspection.spinScene, undefined, turn.current.offset, options)
+          : inspection?.view ?? (display === scene ? preparedView(isolate, turn.current.offset, options, positions)
           : sceneView(display, isolate, turn.current.offset, options));
         hit.current = renderer.render(view, images, {
           ...(inspection && { crop: inspection.crop }),
@@ -201,7 +211,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     };
     paint.current();
   }, [renderer, display, scene, preparedView, positions, isolate, before, split, artwork, inspection, still, draft, groundDraft]);
-  useSpin({ turn, paint, spinning, still, length: reelLength(scene.grid, scene.symbols) });
+  useSpin({ turn, paint, spinning, still, length: reelLength(spinTarget.grid, spinTarget.symbols) });
 
   function point(event: { clientX: number; clientY: number }) {
     const rect = host.current!.getBoundingClientRect();
@@ -256,13 +266,14 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   const artboardStyle: CSSProperties & { '--art-ratio': number } = { '--art-ratio': layout.size.width / layout.size.height };
   const splitStyle: CSSProperties & { '--split': string } = { '--split': split + '%' };
   return <>
-    <div className="workbench-scene-status">
+    <div className={'workbench-scene-status' + (inspection?.statusControls || inspection?.hideReturnButton ? ' wg-status' : '')}>
       <strong className={chipClassName({ className: inspection ? 'preview' : undefined })}><Dot />{inspection?.previewStatus ?? label}</strong>
+      {inspection?.statusControls}
       {cancelled ? <FieldError id={id + '-drag'}>Drag cancelled. Try again.</FieldError>
-        : inspection?.previewStatus ? <Button onClick={exitInspection} className="comparison-return">Return to current scene <MenuKey>Esc</MenuKey></Button>
-        : <span>{selection ? selection.name + (!inspection && !before && !isolate && currentArtwork
-          ? ' · ' + currentArtwork + ' in scene' : ' selected') : 'Nothing selected'}</span>}
-      <span className="workbench-dimensions">Landscape · {layout.size.width.toLocaleString('en-US')} × {layout.size.height.toLocaleString('en-US')}</span>
+        : inspection?.previewStatus && !inspection.hideReturnButton ? <Button onClick={exitInspection} className="comparison-return">Return to current scene <MenuKey>Esc</MenuKey></Button>
+        : !inspection?.hideReturnButton ? <span>{selection ? selection.name + (!inspection && !before && !isolate && currentArtwork
+          ? ' · ' + currentArtwork + ' in scene' : ' selected') : 'Nothing selected'}</span> : null}
+      {!inspection?.hideReturnButton && <span className="workbench-dimensions">Landscape · {layout.size.width.toLocaleString('en-US')} × {layout.size.height.toLocaleString('en-US')}</span>}
     </div>
     <div className="workbench-grid">
       <div className="artboard" style={artboardStyle}>
