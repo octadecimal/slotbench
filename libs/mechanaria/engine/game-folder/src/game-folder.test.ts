@@ -47,7 +47,11 @@ it("reads the same game in two places and leaves the archive and extra files pri
   expect(opened.scene.id).toBe(Object.keys(opened.game.scenes)[0]);
   expect(opened.fingerprint).toMatch(/^[0-9a-f]{64}$/);
   expect(opened.fingerprint).toBe(original.fingerprint);
-  expect([...opened.rounds.keys()].sort()).toEqual(["big-win", "loss", "win"]);
+  expect([...opened.rounds.keys()].sort()).toEqual([
+    "largest-win",
+    "loss",
+    "win",
+  ]);
   expect([...opened.files.keys()]).toEqual(
     expect.arrayContaining([
       "game.json",

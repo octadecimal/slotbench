@@ -2,7 +2,11 @@ import {
   createRunning,
   type RunningSystem,
 } from "mechanaria-engine-core/contract";
-import { clock, type Clock } from "mechanaria-engine-core/systems/clock";
+import {
+  clock,
+  type Clock,
+  type ClockFrame,
+} from "mechanaria-engine-core/systems/clock";
 
 type Timer = ReturnType<typeof setTimeout>;
 
@@ -28,14 +32,26 @@ export function createClock(options?: ClockOptions): PageClock {
       : undefined;
   const listeners = new Set<(now: number) => void>();
   const afters = new Set<(now: number) => void>();
+  const frameObservers = new Set<(frame: ClockFrame) => void>();
+  const movingObservers = new Set<(moving: boolean, atMs: number) => void>();
   const timers = new Set<Timer>();
   let stopped = false;
   let inFrame = false;
   let skipped = false;
   let due = 0;
   let frameTime = 0;
+  let frameStartMs = 0;
+  let frameMoving = false;
+  let moving = false;
   let asked: number | undefined;
   let afterAsked: number | undefined;
+
+  const setMoving = (next: boolean) => {
+    if (next === moving) return;
+    moving = next;
+    const at = now();
+    for (const observer of [...movingObservers]) observer(moving, at);
+  };
 
   const cancelFrame = () => {
     if (asked !== undefined) cancelAnimationFrame(asked);
@@ -67,7 +83,9 @@ export function createClock(options?: ClockOptions): PageClock {
     }
     skipped = false;
     inFrame = true;
-    frameTime = now();
+    frameStartMs = now();
+    frameTime = frameStartMs;
+    frameMoving = listeners.size > 0;
     for (const run of [...listeners]) if (listeners.has(run)) run(frameTime);
   };
   const after = () => {
@@ -85,6 +103,16 @@ export function createClock(options?: ClockOptions): PageClock {
       if (stopped) break;
       run(time);
     }
+    if (!stopped && frameObservers.size > 0) {
+      const endMs = now();
+      const info: ClockFrame = {
+        startMs: frameStartMs,
+        endMs,
+        moving: frameMoving,
+      };
+      for (const observer of [...frameObservers]) observer(info);
+    }
+    if (listeners.size === 0) setMoving(false);
     ask();
   };
   return {
@@ -113,16 +141,30 @@ export function createClock(options?: ClockOptions): PageClock {
         if (stopped) return () => {};
         const listener = (time: number) => run(time);
         listeners.add(listener);
+        setMoving(true);
         ask();
         return () => {
           listeners.delete(listener);
-          if (asked !== undefined && listeners.size === 0) cancelFrame();
+          if (listeners.size === 0) {
+            if (asked !== undefined) cancelFrame();
+            if (!inFrame && afterAsked === undefined) setMoving(false);
+          }
         };
       },
       afterFrame(run) {
         if (stopped || !inFrame) return undefined;
         afters.add(run);
         return () => void afters.delete(run);
+      },
+      observeFrames(run) {
+        if (stopped) return () => {};
+        frameObservers.add(run);
+        return () => void frameObservers.delete(run);
+      },
+      observeMoving(run) {
+        if (stopped) return () => {};
+        movingObservers.add(run);
+        return () => void movingObservers.delete(run);
       },
     },
     running: createRunning(clock.descriptor, () => ({
@@ -135,7 +177,10 @@ export function createClock(options?: ClockOptions): PageClock {
       for (const timer of timers) clearTimeout(timer);
       timers.clear();
       listeners.clear();
+      setMoving(false);
       afters.clear();
+      frameObservers.clear();
+      movingObservers.clear();
       cancelFrame();
     },
   };

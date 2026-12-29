@@ -3,7 +3,6 @@ import { computeResolution, createSharpnessController } from "./sharpness.ts";
 
 describe("computeResolution", () => {
   it("caps phone sharpness at 1.5 and total points at 1.75M by default", () => {
-    // 412x892 at dpr 3.5: 367,504 CSS px -> sqrt(1.75M / 367504) = 2.182
     const r = computeResolution({
       width: 412,
       height: 892,
@@ -16,7 +15,6 @@ describe("computeResolution", () => {
   });
 
   it("caps desktop sharpness at 2.5 and total points at 5M by default", () => {
-    // 1920x1080 at dpr 1 stays 1
     expect(
       computeResolution({
         width: 1920,
@@ -27,7 +25,6 @@ describe("computeResolution", () => {
       }),
     ).toBe(1);
 
-    // 1280x720 at dpr 3.5 is capped by 5M points (~2.329)
     const r = computeResolution({
       width: 1280,
       height: 720,
@@ -98,12 +95,20 @@ describe("createSharpnessController", () => {
     startMs: number,
     durationMs: number,
     fps: number,
+    drawEvery = 1,
     res = 2,
   ) => {
     let changed = false;
     const dt = 1000 / fps;
+    let index = 0;
     for (let t = startMs; t <= startMs + durationMs; t += dt) {
-      if (ctrl.onFrame(t, res, 1)) changed = true;
+      const drawn = index % drawEvery === 0;
+      index++;
+      if (
+        ctrl.onMoveFrame({ startMs: t, endMs: t + 4, workMs: 4, drawn }, res, 1)
+      ) {
+        changed = true;
+      }
     }
     return changed;
   };
@@ -111,13 +116,11 @@ describe("createSharpnessController", () => {
   it("steps down after 1s below 54 fps, steps back if unhelpful, and resets on resize", () => {
     const ctrl = createSharpnessController();
     ctrl.reset(0);
-    // Warmup 500ms at 40 fps -> no step yet
     expect(drive(ctrl, 0, 490, 40)).toBe(false);
-    // 1000ms+ at 40 fps -> steps down to 1
     expect(drive(ctrl, 500, 1200, 40)).toBe(true);
     expect(ctrl.step()).toBe(1);
 
-    // Next 500ms warmup + 500ms at 40 fps (no improvement -> < 40 * 1.12) -> steps back to 0 and settles
+    // No improvement (< 40 * 1.12) -> steps back to 0 and settles
     expect(drive(ctrl, 1700, 1200, 40)).toBe(true);
     expect(ctrl.step()).toBe(0);
 
@@ -131,14 +134,29 @@ describe("createSharpnessController", () => {
     expect(ctrl.step()).toBe(1);
   });
 
+  it("steps down when stage draws every second picture during 60 Hz movement", () => {
+    const ctrl = createSharpnessController();
+    ctrl.reset(0);
+    expect(drive(ctrl, 500, 1500, 60, 2)).toBe(true);
+    expect(ctrl.step()).toBe(1);
+  });
+
+  it("never lowers sharpness during a 3-second stretch with no continuous movement (sparse updates)", () => {
+    const ctrl = createSharpnessController();
+    ctrl.reset(0);
+    // Simulate sparse discrete updates (10/s for 3s): each ends immediately (no movement)
+    for (let t = 500; t <= 3500; t += 100) {
+      ctrl.onMoveEnd();
+    }
+    expect(ctrl.step()).toBe(0);
+  });
+
   it("uses 0.9 * maxFrameRate when maxFrameRate is under 60", () => {
     const ctrl = createSharpnessController({ maxFrameRate: 30 });
     ctrl.reset(0);
-    // 28 fps is > 27 (0.9 * 30), so it should NOT step down
     expect(drive(ctrl, 500, 2000, 28)).toBe(false);
     expect(ctrl.step()).toBe(0);
 
-    // 24 fps is < 27, so it SHOULD step down
     expect(drive(ctrl, 2500, 1500, 24)).toBe(true);
     expect(ctrl.step()).toBe(1);
   });

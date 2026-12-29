@@ -1,3 +1,5 @@
+import type { FrameSample } from "mechanaria-engine-core/systems/clock";
+
 export interface MaxSharpness {
   readonly phone?: number | undefined;
   readonly desktop?: number | undefined;
@@ -48,14 +50,20 @@ export function computeResolution({
 export interface SharpnessController {
   readonly step: () => number;
   readonly reset: (now: number) => void;
-  readonly onFrame: (
-    now: number,
+  readonly onMoveEnd: () => void;
+  readonly onMoveFrame: (
+    sample: FrameSample,
     currentResolution: number,
     minResolution: number,
   ) => boolean;
 }
 
-/** Tracks active frame rate and steps sharpness down (or back) when needed. */
+/**
+ * Tracks active movement frame rate (using the unified `FrameSample` stream from the clock)
+ * and steps sharpness down (or back) when drawn movement frames stay too slow.
+ * Discrete updates and static holds outside movement never call `onMoveFrame` and never
+ * lower sharpness.
+ */
 export function createSharpnessController(options?: {
   readonly maxFrameRate?: number | undefined;
 }): SharpnessController {
@@ -68,53 +76,44 @@ export function createSharpnessController(options?: {
   let settled = false;
   let beforeStep: { readonly fps: number; readonly step: number } | null = null;
   let warmupUntil = 0;
-  let lastDraw = 0;
   let windowStart = 0;
-  let frames = 0;
+  let drawnFrames = 0;
   let lowMs = 0;
+
+  const resetWindow = () => {
+    windowStart = 0;
+    drawnFrames = 0;
+    lowMs = 0;
+  };
 
   const reset = (now: number) => {
     step = 0;
     settled = false;
     beforeStep = null;
     warmupUntil = now + 500;
-    lastDraw = 0;
-    windowStart = 0;
-    frames = 0;
-    lowMs = 0;
+    resetWindow();
   };
 
-  const onFrame = (
-    now: number,
+  const onMoveFrame = (
+    sample: FrameSample,
     currentResolution: number,
     minResolution: number,
   ): boolean => {
     if (settled || (step >= MAX_STEPS && !beforeStep)) return false;
-    if (now < warmupUntil) {
-      lastDraw = now;
-      return false;
-    }
-    if (lastDraw > 0 && now - lastDraw > 250) {
-      // Returned from rest: start a fresh measurement window without dropping step.
-      windowStart = now;
-      frames = 0;
-      lowMs = 0;
-      lastDraw = now;
-      return false;
-    }
-    lastDraw = now;
+    const now = sample.startMs;
+    if (now < warmupUntil) return false;
     if (windowStart === 0) {
       windowStart = now;
-      frames = 0;
+      drawnFrames = sample.drawn ? 1 : 0;
       return false;
     }
-    frames++;
+    if (sample.drawn) drawnFrames++;
     const elapsed = now - windowStart;
     if (elapsed < 500) return false;
 
-    const fps = (frames * 1000) / elapsed;
+    const fps = (drawnFrames * 1000) / elapsed;
     windowStart = now;
-    frames = 0;
+    drawnFrames = 0;
 
     if (beforeStep) {
       if (fps < beforeStep.fps * 1.12) {
@@ -148,6 +147,7 @@ export function createSharpnessController(options?: {
   return {
     step: () => step,
     reset,
-    onFrame,
+    onMoveEnd: resetWindow,
+    onMoveFrame,
   };
 }

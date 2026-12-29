@@ -105,7 +105,7 @@ it.each([
   ],
   [
     ["--data", "x", "--rounds", "unknown"],
-    'Unknown recorded round "unknown". Choose from big-win, loss, win.',
+    'Unknown recorded round "unknown". Choose from largest-win, loss, win.',
   ],
 ])("says how it is used, given %j", limit, async (given, reason) => {
   const { closed, said } = run(...given);

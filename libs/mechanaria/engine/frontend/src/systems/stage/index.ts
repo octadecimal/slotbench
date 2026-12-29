@@ -1,5 +1,15 @@
 import type { ReferenceTarget } from "mechanaria-engine-core/contract";
-import type { Clock } from "mechanaria-engine-core/systems/clock";
+import {
+  createFrameMeter,
+  measureMovement,
+  slidingMinInWindow,
+  type Clock,
+  type FrameMeter,
+  type FrameSample,
+  type MeterSnapshot,
+  type MovementStretch,
+  type MovementSummary,
+} from "mechanaria-engine-core/systems/clock";
 import type { Assets } from "mechanaria-engine-core/systems/frontend/assets";
 import {
   elementFinder,
@@ -18,8 +28,31 @@ import {
   type MaxSharpness,
 } from "./sharpness.ts";
 import { loadTextures } from "./textures.ts";
+import {
+  createYardstick,
+  type Yardstick,
+  type YardstickOptions,
+  type YardstickResult,
+} from "./yardstick.ts";
 
-export type { CanvasCorners };
+export {
+  createFrameMeter,
+  createYardstick,
+  measureMovement,
+  slidingMinInWindow,
+};
+export type {
+  CanvasCorners,
+  FrameMeter,
+  FrameSample,
+  MaxSharpness,
+  MeterSnapshot,
+  MovementStretch,
+  MovementSummary,
+  Yardstick,
+  YardstickOptions,
+  YardstickResult,
+};
 
 export interface StageOptions {
   /** The stage fills it, at the size that the page gives it. */
@@ -64,6 +97,8 @@ export interface PageStage extends StageRun {
   readonly draw: () => void;
   /** Current canvas pixels per scene pixel. */
   readonly sharpness: () => number;
+  /** Shared movement and draw meter for `?fps`, `?check`, and speed checks. */
+  readonly meter: FrameMeter;
   /**
    * Draws nothing more, and lets go of the images and the canvas. The browser does not
    * draw on that canvas again, so the next stage needs a new one.
@@ -143,12 +178,59 @@ async function openStage(
   let lastDpr = -1;
   let currentFitScale = 1;
   let currentResolution = devicePixelRatio;
+  // Read once at stage creation; a tablet gaining a mouse mid-session is left as-is.
   const coarsePointer =
     typeof window !== "undefined" &&
     typeof window.matchMedia === "function" &&
     window.matchMedia("(pointer: coarse)").matches;
   const sharpnessController = createSharpnessController(
     maxFrameRate !== undefined ? { maxFrameRate } : undefined,
+  );
+  const meter = createFrameMeter(() => clock.now());
+  if (clock.observeMoving) {
+    taken.push(
+      clock.observeMoving((isMoving, atMs) => {
+        meter.onMovingChange(isMoving, atMs);
+        if (!isMoving) sharpnessController.onMoveEnd();
+      }),
+    );
+  }
+  if (clock.observeFrames) {
+    taken.push(
+      clock.observeFrames((frame) => {
+        meter.onClockFrame(frame);
+      }),
+    );
+  }
+  taken.push(
+    meter.subscribeFrame((sample) => {
+      if (stopped || isHidden() || lastWidth <= 0 || lastHeight <= 0) return;
+      if (
+        sharpnessController.onMoveFrame(
+          sample,
+          currentResolution,
+          Math.min(1, lastDpr > 0 ? lastDpr : devicePixelRatio),
+        )
+      ) {
+        currentResolution = computeResolution({
+          width: lastWidth,
+          height: lastHeight,
+          dpr: lastDpr,
+          fitScale: currentFitScale,
+          coarsePointer,
+          maxSharpness,
+          step: sharpnessController.step(),
+        });
+        // `renderer.resize` clears the WebGL canvas; draw immediately in the same
+        // frame so the player never sees a blank frame after a sharpness step.
+        renderer.resize(
+          Math.max(1, lastWidth),
+          Math.max(1, lastHeight),
+          currentResolution,
+        );
+        renderer.render(root);
+      }
+    }),
   );
   const isHidden = () =>
     typeof document !== "undefined" && document.hidden === true;
@@ -186,32 +268,10 @@ async function openStage(
     } finally {
       drawing = false;
     }
-    if (
-      lastWidth > 0 &&
-      lastHeight > 0 &&
-      sharpnessController.onFrame(
-        renderTime,
-        currentResolution,
-        Math.min(1, lastDpr > 0 ? lastDpr : devicePixelRatio),
-      )
-    ) {
-      currentResolution = computeResolution({
-        width: lastWidth,
-        height: lastHeight,
-        dpr: lastDpr,
-        fitScale: currentFitScale,
-        coarsePointer,
-        maxSharpness,
-        step: sharpnessController.step(),
-      });
-      renderer.resize(
-        Math.max(1, lastWidth),
-        Math.max(1, lastHeight),
-        currentResolution,
-      );
-      changed();
+    if (!renderer.context.isLost) {
+      meter.onStageDraw();
+      afterDraw?.();
     }
-    if (afterDraw && !renderer.context.isLost) afterDraw();
   };
   const flushDraw = (frameTime?: number) => {
     cancelDraw = undefined;
@@ -467,6 +527,7 @@ async function openStage(
       }
     },
     sharpness: () => currentResolution * currentFitScale,
+    meter,
     corners(reference) {
       if (stopped || !("element" in reference)) return undefined;
       return built

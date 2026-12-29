@@ -1,19 +1,20 @@
-import type { ModelReader } from "mechanaria-engine-core/contract";
-import type { PageStage } from "mechanaria-engine-frontend/systems/stage";
+import {
+  slidingMinInWindow,
+  type PageStage,
+} from "mechanaria-engine-frontend/systems/stage";
 
 export interface FpsOverlayOptions {
   readonly page: Document;
-  readonly model: ModelReader;
   readonly stage: PageStage;
-  readonly onDraw: (listener: (now: number) => void) => () => void;
 }
 
-/** Shows live stage draws per second, lowest half-second, and sharpness when `?fps` is set. */
+/**
+ * Shows live stage draws per second, lowest sliding 500 ms window so far (wherever it
+ * begins), and current sharpness when `?fps` is in the URL.
+ */
 export function startFpsOverlay({
   page,
-  model,
   stage,
-  onDraw,
 }: FpsOverlayOptions): () => void {
   const box = page.createElement("div");
   box.id = "mechanaria-fps";
@@ -22,44 +23,57 @@ export function startFpsOverlay({
   box.textContent = `... fps, lowest ..., sharpness ${stage.sharpness().toFixed(2)}`;
   page.body.appendChild(box);
 
-  let windowStart = 0;
-  let lastDraw = 0;
-  let count = 0;
-  let lowest = Number.POSITIVE_INFINITY;
-  let currentFps = 0;
+  let stretchStart = 0;
+  let stretchDraws: number[] = [];
+  let lowestHalfSec = Number.POSITIVE_INFINITY;
+  let lastPaint = 0;
 
-  const stopDraw = onDraw((now) => {
-    if (model.read("lifecycle") === "idle") {
-      windowStart = 0;
-      lastDraw = 0;
-      count = 0;
-      return;
+  const updateLowest = (endMs: number) => {
+    if (stretchStart === 0 || endMs - stretchStart < 500) return;
+    const minDraws = slidingMinInWindow(stretchDraws, stretchStart, endMs, 500);
+    if (minDraws !== undefined && minDraws * 2 < lowestHalfSec) {
+      lowestHalfSec = minDraws * 2;
     }
-    if (lastDraw > 0 && now - lastDraw > 250) {
-      windowStart = now;
-      lastDraw = now;
-      count = 1;
-      return;
-    }
-    lastDraw = now;
-    if (windowStart === 0) {
-      windowStart = now;
-      count = 1;
-      return;
-    }
-    count++;
-    const elapsed = now - windowStart;
-    if (elapsed >= 500) {
-      currentFps = Math.round((count * 1000) / elapsed);
-      if (currentFps < lowest) lowest = currentFps;
-      box.textContent = `${currentFps} fps, lowest ${lowest === Number.POSITIVE_INFINITY ? "..." : lowest}, sharpness ${stage.sharpness().toFixed(2)}`;
-      windowStart = now;
-      count = 0;
+  };
+
+  const stopMoving = stage.meter.subscribeMoving((isMoving, atMs) => {
+    if (isMoving) {
+      stretchStart = atMs;
+      stretchDraws = [];
+    } else {
+      updateLowest(atMs);
+      stretchStart = 0;
+      stretchDraws = [];
     }
   });
 
+  const stopFrame = stage.meter.subscribeFrame((sample) => {
+    if (stretchStart === 0) stretchStart = sample.startMs;
+    if (sample.drawn) stretchDraws.push(sample.startMs);
+    const now = sample.endMs;
+    if (now - stretchStart < 500) return;
+    if (lastPaint > 0 && now - lastPaint < 150) return;
+    lastPaint = now;
+
+    // Live fps over the trailing 500 ms window.
+    const cutoff = now - 500;
+    let recent = 0;
+    for (let i = stretchDraws.length - 1; i >= 0; i--) {
+      if (stretchDraws[i]! < cutoff) break;
+      recent++;
+    }
+    const currentFps = recent * 2;
+    updateLowest(now);
+    const lowText =
+      lowestHalfSec === Number.POSITIVE_INFINITY
+        ? "..."
+        : String(lowestHalfSec);
+    box.textContent = `${currentFps} fps, lowest ${lowText}, sharpness ${stage.sharpness().toFixed(2)}`;
+  });
+
   return () => {
-    stopDraw();
+    stopFrame();
+    stopMoving();
     box.remove();
   };
 }

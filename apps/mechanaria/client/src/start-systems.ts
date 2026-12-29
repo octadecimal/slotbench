@@ -26,8 +26,6 @@ interface Given {
   >;
   /** Front first. Every scene, unless it is given. */
   readonly onStage?: readonly string[];
-  /** Called after each stage draw. */
-  readonly onDraw?: () => void;
 }
 
 /** Tells the player why there is no game. */
@@ -48,7 +46,7 @@ export async function startSystems(
     manifest,
     assetsAt,
   }: Pick<PageGame, "page" | "scene" | "manifest" | "assetsAt">,
-  { bank = {}, plays = {}, onStage = [scene.id], onDraw }: Given = {},
+  { bank = {}, plays = {}, onStage = [scene.id] }: Given = {},
 ) {
   const canvas = page.querySelector("canvas");
   const progress = page.querySelector("progress");
@@ -81,7 +79,6 @@ export async function startSystems(
       ...(pageConfig?.maxSharpness !== undefined && {
         maxSharpness: pageConfig.maxSharpness,
       }),
-      ...(onDraw !== undefined && { afterDraw: onDraw }),
     });
     const sceneSounds: SceneSounds = plays;
     const audio = await createAudio({

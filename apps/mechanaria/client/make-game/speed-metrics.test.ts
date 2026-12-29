@@ -1,16 +1,30 @@
+import type { MovementStretch } from "mechanaria-engine-core/systems/clock";
 import { describe, expect, it } from "vitest";
 import {
   analyzePart1,
-  analyzePart2,
+  analyzePart2Rounds,
   verifyBrowserEnvironment,
 } from "./speed-metrics.ts";
 
-function makeFrames(
+function makeStretch(
   startMs: number,
-  count: number,
-  stepMs = 1000 / 60,
-): number[] {
-  return Array.from({ length: count }, (_, i) => startMs + i * stepMs);
+  durationMs: number,
+  fps = 60,
+  workMs = 4,
+  drawEvery = 1,
+): MovementStretch {
+  const step = 1000 / fps;
+  const count = Math.floor(durationMs / step);
+  const frames = Array.from({ length: count }, (_, i) => {
+    const t = startMs + i * step;
+    return {
+      startMs: t,
+      endMs: t + workMs,
+      workMs,
+      drawn: i % drawEvery === 0,
+    };
+  });
+  return { startMs, endMs: startMs + durationMs, frames };
 }
 
 describe("verifyBrowserEnvironment", () => {
@@ -47,75 +61,76 @@ describe("verifyBrowserEnvironment", () => {
 
 describe("analyzePart1", () => {
   it("passes when 60 fps, <=1% over 16.6ms, 0 rest draws, and sharpness held", () => {
-    const draws = makeFrames(0, 120);
     const report = analyzePart1({
+      browserFps: 60,
       targetFps: 60,
       restDraws: 0,
       hasIdleClip: false,
       startSharpness: 1.5,
       endSharpness: 1.5,
       moments: [
-        {
-          moment: "big-win",
-          draws,
-          workMs: draws.map(() => 4),
-          startMs: 0,
-          endMs: 2000,
-        },
+        { moment: "big-win", stretches: [makeStretch(0, 3000, 60, 4)] },
       ],
     });
+    expect(report.status).toBe("pass");
     expect(report.pass).toBe(true);
     expect(report.slowestFps).toBeGreaterThanOrEqual(59);
+    expect(report.slowestFps).toBeLessThanOrEqual(60);
+  });
+
+  it("refuses its own result if reported fps exceeds browser rate", () => {
+    const report = analyzePart1({
+      browserFps: 60,
+      targetFps: 60,
+      restDraws: 0,
+      hasIdleClip: false,
+      startSharpness: 1.5,
+      endSharpness: 1.5,
+      moments: [{ moment: "spin", stretches: [makeStretch(0, 2000, 120, 2)] }],
+    });
+    expect(report.status).toBe("invalid");
+    expect(report.pass).toBe(false);
+    expect(report.reasons.join(" ")).toMatch(/exceeds browser rate/);
   });
 
   it("fails a game that wastes 20 ms on each picture", () => {
-    const draws = makeFrames(0, 120);
     const report = analyzePart1({
+      browserFps: 60,
       targetFps: 60,
       restDraws: 0,
       hasIdleClip: false,
       startSharpness: 1.5,
       endSharpness: 1.5,
       moments: [
-        {
-          moment: "big-win",
-          draws,
-          workMs: draws.map(() => 20),
-          startMs: 0,
-          endMs: 2000,
-        },
+        { moment: "big-win", stretches: [makeStretch(0, 3000, 60, 20)] },
       ],
     });
-    expect(report.pass).toBe(false);
+    expect(report.status).toBe("fail");
     expect(report.reasons.join(" ")).toMatch(/16\.6 ms/);
   });
 
-  it("fails a game whose stage draws every second picture (30 fps) and names the moment", () => {
-    const draws = makeFrames(0, 60, 1000 / 30);
+  it("fails a game whose stage draws every second picture while page runs freely", () => {
     const report = analyzePart1({
+      browserFps: 60,
       targetFps: 60,
       restDraws: 0,
       hasIdleClip: false,
       startSharpness: 1.5,
       endSharpness: 1.5,
       moments: [
-        {
-          moment: "spin",
-          draws,
-          workMs: draws.map(() => 3),
-          startMs: 0,
-          endMs: 2000,
-        },
+        { moment: "spin", stretches: [makeStretch(0, 2000, 60, 3, 2)] },
       ],
     });
-    expect(report.pass).toBe(false);
+    expect(report.status).toBe("fail");
     expect(report.slowestMoment).toBe("spin");
-    expect(report.slowestFps).toBeLessThan(35);
+    expect(report.slowestFps).toBeLessThanOrEqual(30);
   });
 
-  it("marks external disturbance when a frame stalls >150ms without dropping it", () => {
-    const draws = [...makeFrames(0, 60), ...makeFrames(1300, 60)];
+  it("returns no-judgement when an external >150ms stall occurs", () => {
+    const s1 = makeStretch(0, 1000, 60);
+    const s2 = makeStretch(1300, 1000, 60);
     const report = analyzePart1({
+      browserFps: 60,
       targetFps: 60,
       restDraws: 0,
       hasIdleClip: false,
@@ -124,35 +139,106 @@ describe("analyzePart1", () => {
       moments: [
         {
           moment: "big-win",
-          draws,
-          workMs: draws.map(() => 3),
-          startMs: 0,
-          endMs: 2300,
+          stretches: [
+            { startMs: 0, endMs: 2300, frames: [...s1.frames, ...s2.frames] },
+          ],
         },
       ],
     });
+    expect(report.status).toBe("no-judgement");
     expect(report.disturbed).toBe(true);
     expect(report.pass).toBe(false);
   });
 });
 
-describe("analyzePart2", () => {
-  it("fails when rest or peak falls more than 5% below the yardstick", () => {
-    const fail = analyzePart2({
-      restFps: 18,
-      restYardstickFps: 20,
-      peakFps: 15,
-      peakYardstickFps: 15,
-    });
-    expect(fail.pass).toBe(false);
+describe("analyzePart2Rounds", () => {
+  it("fails when median rest or peak is >5% below yardstick", () => {
+    const fail = analyzePart2Rounds([
+      {
+        before4Fps: 40,
+        after4Fps: 40,
+        restFps: 35,
+        before6Fps: 30,
+        after6Fps: 30,
+        peakFps: 30,
+      },
+      {
+        before4Fps: 41,
+        after4Fps: 40,
+        restFps: 36,
+        before6Fps: 31,
+        after6Fps: 30,
+        peakFps: 30,
+      },
+      {
+        before4Fps: 39,
+        after4Fps: 40,
+        restFps: 35,
+        before6Fps: 29,
+        after6Fps: 30,
+        peakFps: 30,
+      },
+    ]);
+    expect(fail.status).toBe("fail");
     expect(fail.reasons[0]).toMatch(/4-layer yardstick/);
 
-    const pass = analyzePart2({
-      restFps: 19.2,
-      restYardstickFps: 20,
-      peakFps: 14.5,
-      peakYardstickFps: 15,
-    });
-    expect(pass.pass).toBe(true);
+    const pass = analyzePart2Rounds([
+      {
+        before4Fps: 40,
+        after4Fps: 40,
+        restFps: 39,
+        before6Fps: 30,
+        after6Fps: 30,
+        peakFps: 29,
+      },
+      {
+        before4Fps: 41,
+        after4Fps: 40,
+        restFps: 40,
+        before6Fps: 31,
+        after6Fps: 30,
+        peakFps: 30,
+      },
+      {
+        before4Fps: 39,
+        after4Fps: 40,
+        restFps: 38.5,
+        before6Fps: 29,
+        after6Fps: 30,
+        peakFps: 29,
+      },
+    ]);
+    expect(pass.status).toBe("pass");
+  });
+
+  it("returns no-judgement when before/after yardstick drifts by more than 5%", () => {
+    const res = analyzePart2Rounds([
+      {
+        before4Fps: 40,
+        after4Fps: 36,
+        restFps: 39,
+        before6Fps: 30,
+        after6Fps: 30,
+        peakFps: 29,
+      },
+      {
+        before4Fps: 40,
+        after4Fps: 36,
+        restFps: 39,
+        before6Fps: 30,
+        after6Fps: 30,
+        peakFps: 29,
+      },
+      {
+        before4Fps: 40,
+        after4Fps: 36,
+        restFps: 39,
+        before6Fps: 30,
+        after6Fps: 30,
+        peakFps: 29,
+      },
+    ]);
+    expect(res.status).toBe("no-judgement");
+    expect(res.reasons[0]).toMatch(/drifted/);
   });
 });

@@ -19,6 +19,7 @@ import {
   checkSessionStart,
   checkSpinRequest,
   checkWireError,
+  type CheckPlan,
   type WireError,
 } from "mechanaria-engine-core/wire";
 
@@ -32,6 +33,7 @@ export interface PlayerServerParts {
   /** 0 takes any free one. */
   readonly port: number;
   readonly fingerprint?: string;
+  readonly check?: CheckPlan;
   /**
    * Answers with a message of the wire contract. A rejection means `unavailable`. The
    * signal says that the client went away before it had the answer.
@@ -127,19 +129,32 @@ export async function servePlayers({
   host,
   port,
   fingerprint,
+  check,
   answer,
   report,
 }: PlayerServerParts): Promise<PlayerServer> {
   const game =
     fingerprint === undefined
       ? undefined
-      : mustPass("The game fingerprint", checkGameFingerprint({ fingerprint }));
+      : mustPass(
+          "The game fingerprint",
+          checkGameFingerprint({
+            fingerprint,
+            ...(check !== undefined && { check }),
+          }),
+        );
+  const gameBody: Json | undefined =
+    game === undefined
+      ? undefined
+      : game.check !== undefined
+        ? { fingerprint: game.fingerprint, check: game.check }
+        : { fingerprint: game.fingerprint };
   const handle = async (request: IncomingMessage, gone: AbortSignal) => {
     const address = (request.url ?? "").split("?", 1)[0] ?? "";
-    if (address === "/api/game" && game) {
+    if (address === "/api/game" && gameBody) {
       if (request.method !== "GET")
         throw badRequest(405, "Send this with GET.", { allow: "GET" });
-      return { status: 200, body: game };
+      return { status: 200, body: gameBody };
     }
     const path = Object.hasOwn(paths, address) ? paths[address] : undefined;
     if (!path) throw badRequest(404, "There is nothing at this path.");

@@ -56,7 +56,10 @@ try {
       : values.rounds === undefined
         ? math
         : rehearse(opened, values.rounds),
-    ...(checked && { onNewSession: () => checked.reset() }),
+    ...(checked && {
+      check: checked.plan,
+      onNewSession: () => checked.reset(),
+    }),
     fingerprint,
     data,
     port,

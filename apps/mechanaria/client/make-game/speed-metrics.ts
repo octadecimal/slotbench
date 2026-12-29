@@ -1,27 +1,45 @@
-export interface MomentSamples {
+import {
+  measureMovement,
+  type MovementStretch,
+} from "mechanaria-engine-core/systems/clock";
+
+export type CheckStatus = "pass" | "fail" | "no-judgement" | "invalid";
+
+export interface MomentStretches {
   readonly moment: string;
-  /** Timestamps (ms) of real stage draws during this active moment. */
-  readonly draws: readonly number[];
-  /** CPU work duration (ms) for each drawn frame. */
-  readonly workMs: readonly number[];
-  readonly startMs: number;
-  readonly endMs: number;
+  readonly stretches: readonly MovementStretch[];
+}
+
+export interface MomentReport {
+  readonly moment: string;
+  readonly durationMs: number;
+  readonly drawnCount: number;
+  readonly expectedCount: number;
+  readonly missedCount: number;
+  readonly worstWindowDraws: number;
+  readonly worstWindowFps: number;
+  readonly hasFullWindow: boolean;
+  readonly disturbed: boolean;
 }
 
 export interface Part1Input {
+  readonly browserFps: number;
   readonly targetFps: number;
   readonly restDraws: number;
   readonly hasIdleClip: boolean;
   readonly startSharpness: number;
   readonly endSharpness: number;
-  readonly moments: readonly MomentSamples[];
+  readonly moments: readonly MomentStretches[];
 }
 
 export interface Part1Report {
+  readonly status: CheckStatus;
   readonly pass: boolean;
   readonly reasons: readonly string[];
+  readonly momentReports: readonly MomentReport[];
   readonly slowestFps: number;
   readonly slowestMoment: string;
+  readonly totalSamples: number;
   readonly overBudgetRatio: number;
   readonly maxWorkMs: number;
   readonly p99WorkMs: number;
@@ -30,7 +48,7 @@ export interface Part1Report {
   readonly disturbed: boolean;
 }
 
-/** Checks that the browser is 60 Hz and (for Part 1) uses a hardware GPU. */
+/** Checks that the browser is ~60 Hz and (for Part 1) uses a hardware GPU. */
 export function verifyBrowserEnvironment({
   rafFps,
   renderer,
@@ -58,29 +76,9 @@ export function verifyBrowserEnvironment({
   return { ok: true };
 }
 
-/** Returns the minimum draw count in any 1-second window inside [startMs, endMs]. */
-export function slowestOneSecond(
-  draws: readonly number[],
-  startMs: number,
-  endMs: number,
-): number {
-  if (endMs - startMs < 1000) {
-    return Math.round((draws.length * 1000) / Math.max(1, endMs - startMs));
-  }
-  let min = Number.POSITIVE_INFINITY;
-  let j = 0;
-  for (let t = startMs; t + 1000 <= endMs; t += 25) {
-    while (j < draws.length && draws[j]! < t) j++;
-    let k = j;
-    while (k < draws.length && draws[k]! < t + 1000) k++;
-    const count = k - j;
-    if (count < min) min = count;
-  }
-  return min === Number.POSITIVE_INFINITY ? 0 : min;
-}
-
-/** Analyzes Part 1 samples for a single viewport. */
+/** Analyzes Part 1 movement stretches for a single viewport. */
 export function analyzePart1({
+  browserFps,
   targetFps,
   restDraws,
   hasIdleClip,
@@ -89,35 +87,70 @@ export function analyzePart1({
   moments,
 }: Part1Input): Part1Report {
   const reasons: string[] = [];
+  const momentReports: MomentReport[] = [];
+  let slowestFps = Number.POSITIVE_INFINITY;
+  let slowestMoment = "none";
+  const allWork: number[] = [];
+  let disturbed = false;
+  let impossible = false;
+
   if (!hasIdleClip && restDraws > 0) {
     reasons.push(
       `Drew ${restDraws} pictures while at rest without an idle clip.`,
     );
   }
 
-  let slowestFps = Number.POSITIVE_INFINITY;
-  let slowestMoment = "none";
-  const allWork: number[] = [];
-  let disturbed = false;
+  for (const { moment, stretches } of moments) {
+    const summary = measureMovement(stretches, {
+      windowMs: 1000,
+      targetFps,
+      browserFps,
+    });
+    momentReports.push({
+      moment,
+      durationMs: summary.durationMs,
+      drawnCount: summary.drawnCount,
+      expectedCount: summary.expectedCount,
+      missedCount: summary.missedCount,
+      worstWindowDraws: summary.worstWindowDraws,
+      worstWindowFps: summary.worstWindowFps,
+      hasFullWindow: summary.hasFullWindow,
+      disturbed: summary.disturbed,
+    });
 
-  for (const { moment, draws, workMs, startMs, endMs } of moments) {
-    const fps = slowestOneSecond(draws, startMs, endMs);
-    if (fps < slowestFps) {
-      slowestFps = fps;
+    if (summary.impossibleRate) {
+      impossible = true;
+      reasons.push(
+        `Invalid measurement in ${moment}: ${summary.worstWindowFps.toFixed(1)} fps exceeds browser rate ${browserFps.toFixed(1)} Hz.`,
+      );
+    }
+    if (summary.disturbed) {
+      disturbed = true;
+      reasons.push(
+        `External disturbance (>150 ms stall) detected during ${moment}; run again.`,
+      );
+    }
+    if (summary.durationMs === 0) {
+      reasons.push(`No movement recorded during ${moment}.`);
+    } else if (summary.worstWindowFps < slowestFps) {
+      slowestFps = summary.worstWindowFps;
       slowestMoment = moment;
     }
-    for (let i = 1; i < draws.length; i++) {
-      if (draws[i]! - draws[i - 1]! > 150) disturbed = true;
+
+    if (summary.hasFullWindow && summary.worstWindowDraws < targetFps - 1) {
+      reasons.push(
+        `Slowest second in ${moment} drew ${summary.worstWindowDraws} pictures (required >= ${targetFps - 1}).`,
+      );
+    } else if (!summary.hasFullWindow && summary.missedCount > 1) {
+      reasons.push(
+        `Short stretch in ${moment} (${Math.round(summary.durationMs)} ms) missed ${summary.missedCount} pictures (required <= 1).`,
+      );
     }
-    for (const w of workMs) allWork.push(w);
+
+    for (const w of summary.workMs) allWork.push(w);
   }
 
   if (slowestFps === Number.POSITIVE_INFINITY) slowestFps = 0;
-  if (slowestFps < targetFps - 1) {
-    reasons.push(
-      `Slowest second had ${slowestFps} pictures in ${slowestMoment} (required >= ${targetFps - 1}).`,
-    );
-  }
 
   const sortedWork = [...allWork].sort((a, b) => a - b);
   const overBudget = sortedWork.filter((w) => w > 16.6).length;
@@ -133,7 +166,7 @@ export function analyzePart1({
 
   if (overBudgetRatio > 0.01) {
     reasons.push(
-      `${(overBudgetRatio * 100).toFixed(1)}% of pictures took over 16.6 ms (max ${maxWorkMs.toFixed(1)} ms).`,
+      `${(overBudgetRatio * 100).toFixed(1)}% of pictures took over 16.6 ms (p99 ${p99WorkMs.toFixed(1)} ms, max ${maxWorkMs.toFixed(1)} ms, n=${sortedWork.length}).`,
     );
   }
 
@@ -143,11 +176,22 @@ export function analyzePart1({
     );
   }
 
+  const status: CheckStatus = impossible
+    ? "invalid"
+    : disturbed
+      ? "no-judgement"
+      : reasons.length === 0
+        ? "pass"
+        : "fail";
+
   return {
-    pass: reasons.length === 0,
+    status,
+    pass: status === "pass",
     reasons,
+    momentReports,
     slowestFps,
     slowestMoment,
+    totalSamples: sortedWork.length,
     overBudgetRatio,
     maxWorkMs,
     p99WorkMs,
@@ -157,41 +201,118 @@ export function analyzePart1({
   };
 }
 
+export interface Part2RoundSample {
+  readonly before4Fps: number;
+  readonly after4Fps: number;
+  readonly restFps: number;
+  readonly before6Fps: number;
+  readonly after6Fps: number;
+  readonly peakFps: number;
+}
+
+export interface Spread {
+  readonly median: number;
+  readonly min: number;
+  readonly max: number;
+}
+
 export interface Part2Report {
+  readonly status: CheckStatus;
   readonly pass: boolean;
   readonly reasons: readonly string[];
+  readonly restGame: Spread;
+  readonly restYardstick: Spread;
+  readonly peakGame: Spread;
+  readonly peakYardstick: Spread;
   readonly restRatio: number;
   readonly peakRatio: number;
 }
 
-/** Analyzes Part 2 (SwiftShader pixel budget) against the 4-layer and 6-layer yardsticks. */
-export function analyzePart2({
-  restFps,
-  restYardstickFps,
-  peakFps,
-  peakYardstickFps,
-}: {
-  readonly restFps: number;
-  readonly restYardstickFps: number;
-  readonly peakFps: number;
-  readonly peakYardstickFps: number;
-}): Part2Report {
+function summarizeSpread(values: readonly number[]): Spread {
+  const sorted = [...values].sort((a, b) => a - b);
+  if (sorted.length === 0) return { median: 0, min: 0, max: 0 };
+  const mid = Math.floor(sorted.length / 2);
+  const median =
+    sorted.length % 2 === 1
+      ? sorted[mid]!
+      : (sorted[mid - 1]! + sorted[mid]!) / 2;
+  return { median, min: sorted[0]!, max: sorted.at(-1)! };
+}
+
+function driftRatio(before: number, after: number): number {
+  const hi = Math.max(before, after);
+  return hi > 0 ? Math.abs(after - before) / hi : 0;
+}
+
+/**
+ * Analyzes 3 rounds of Part 2 (`yardstick -> game -> yardstick`).
+ * Marks `"no-judgement"` if any round's before/after yardstick drifts by >5%.
+ */
+export function analyzePart2Rounds(
+  rounds: readonly Part2RoundSample[],
+): Part2Report {
   const reasons: string[] = [];
-  const restRatio = restYardstickFps > 0 ? restFps / restYardstickFps : 0;
-  const peakRatio = peakYardstickFps > 0 ? peakFps / peakYardstickFps : 0;
+  let drifted = false;
+
+  const before4Med = summarizeSpread(rounds.map((r) => r.before4Fps)).median;
+  const after4Med = summarizeSpread(rounds.map((r) => r.after4Fps)).median;
+  const before6Med = summarizeSpread(rounds.map((r) => r.before6Fps)).median;
+  const after6Med = summarizeSpread(rounds.map((r) => r.after6Fps)).median;
+
+  const d4 = driftRatio(before4Med, after4Med);
+  const d6 = driftRatio(before6Med, after6Med);
+  if (d4 > 0.05) {
+    drifted = true;
+    reasons.push(
+      `4-layer yardstick drifted ${(d4 * 100).toFixed(1)}% (${before4Med.toFixed(1)} -> ${after4Med.toFixed(1)} fps); no judgement.`,
+    );
+  }
+  if (d6 > 0.05) {
+    drifted = true;
+    reasons.push(
+      `6-layer yardstick drifted ${(d6 * 100).toFixed(1)}% (${before6Med.toFixed(1)} -> ${after6Med.toFixed(1)} fps); no judgement.`,
+    );
+  }
+
+  const restGame = summarizeSpread(rounds.map((r) => r.restFps));
+  const restYardstick = summarizeSpread(
+    rounds.map((r) => (r.before4Fps + r.after4Fps) / 2),
+  );
+  const peakGame = summarizeSpread(rounds.map((r) => r.peakFps));
+  const peakYardstick = summarizeSpread(
+    rounds.map((r) => (r.before6Fps + r.after6Fps) / 2),
+  );
+
+  const restRatio =
+    restYardstick.median > 0 ? restGame.median / restYardstick.median : 0;
+  const peakRatio =
+    peakYardstick.median > 0 ? peakGame.median / peakYardstick.median : 0;
+
   if (restRatio < 0.95) {
     reasons.push(
-      `At rest ${restFps.toFixed(1)} fps is under 95% of 4-layer yardstick (${restYardstickFps.toFixed(1)} fps).`,
+      `At rest ${restGame.median.toFixed(1)} fps is under 95% of 4-layer yardstick (${restYardstick.median.toFixed(1)} fps).`,
     );
   }
   if (peakRatio < 0.95) {
     reasons.push(
-      `Peak ${peakFps.toFixed(1)} fps is under 95% of 6-layer yardstick (${peakYardstickFps.toFixed(1)} fps).`,
+      `Most expensive second ${peakGame.median.toFixed(1)} fps is under 95% of 6-layer yardstick (${peakYardstick.median.toFixed(1)} fps).`,
     );
   }
+
+  const status: CheckStatus = drifted
+    ? "no-judgement"
+    : reasons.length === 0
+      ? "pass"
+      : "fail";
+
   return {
-    pass: reasons.length === 0,
+    status,
+    pass: status === "pass",
     reasons,
+    restGame,
+    restYardstick,
+    peakGame,
+    peakYardstick,
     restRatio,
     peakRatio,
   };

@@ -54,24 +54,26 @@ export async function openGame(
   const search = page.defaultView?.location.search ?? "";
   const wantsFps = /[?&]fps\b/.test(search);
   const wantsCheck = /[?&]check\b/.test(search);
-  const drawListeners = new Set<(now: number) => void>();
+  const wantsProbe = /[?&]speed-probe\b/.test(search);
   const systems = await startSystems(page, files, {
     bank: game.sounds,
     onStage: game.stage,
     plays: game.scenes,
-    ...(wantsFps || wantsCheck
-      ? {
-          onDraw: () => {
-            const now = performance.now();
-            for (const listener of drawListeners) listener(now);
-          },
-        }
-      : {}),
   });
   const { stage, assets, audio, clock, input } = systems;
+  // `?check` and `?speed-probe` use an isolated in-memory store so every run starts a
+  // fresh session without mutating or clearing the user's `sessionStorage`.
+  const ephemeralStore = new Map<string, string>();
+  const ephemeralMemory = {
+    getItem: (key: string) => ephemeralStore.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      ephemeralStore.set(key, value);
+    },
+  };
   const network = createNetwork({
     clock: clock.system,
-    storage: () => sessionStorage,
+    storage: () =>
+      wantsCheck || wantsProbe ? ephemeralMemory : sessionStorage,
     report,
     game: {
       fingerprint,
@@ -111,47 +113,24 @@ export async function openGame(
       return game.text[spoken || page.documentElement.lang]?.[key] ?? key;
     },
   });
-  if (wantsCheck) {
-    try {
-      sessionStorage.clear();
-    } catch {
-      // Ignore unavailable storage.
-    }
-  }
   network.start(engine);
   let stopFps: (() => void) | undefined;
   let stopCheck: (() => void) | undefined;
+  let stopProbe: (() => void) | undefined;
   if (wantsFps) {
     void import("./fps-overlay.ts").then(({ startFpsOverlay }) => {
-      stopFps = startFpsOverlay({
-        page,
-        model,
-        stage,
-        onDraw: (fn) => {
-          drawListeners.add(fn);
-          return () => drawListeners.delete(fn);
-        },
-      });
+      stopFps = startFpsOverlay({ page, stage });
     });
   }
   if (wantsCheck) {
     void import("./check-overlay.ts").then(({ startCheckOverlay }) => {
-      stopCheck = startCheckOverlay({
-        page,
-        game,
-        model,
-        stage,
-        onDraw: (fn) => {
-          drawListeners.add(fn);
-          return () => drawListeners.delete(fn);
-        },
-      });
+      stopCheck = startCheckOverlay({ page, model, stage });
     });
   }
-  if (new URLSearchParams(search).get("measure") === "part2") {
-    (page.defaultView as
-      | (Window & { __mechanariaStageDraw?: () => void })
-      | null)!.__mechanariaStageDraw = () => stage.draw();
+  if (wantsProbe) {
+    void import("./speed-probe.ts").then(({ attachSpeedProbe }) => {
+      stopProbe = attachSpeedProbe({ page, model, stage });
+    });
   }
   return {
     model,
@@ -161,7 +140,7 @@ export async function openGame(
     stop() {
       stopFps?.();
       stopCheck?.();
-      drawListeners.clear();
+      stopProbe?.();
       engine.stop();
       network.stop();
       input.stop();

@@ -1,5 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import type { CheckPlan } from "mechanaria-engine-core/wire";
 import { createClock } from "mechanaria-engine-backend/systems/clock";
 import {
   servePlayers,
@@ -54,6 +55,8 @@ export interface ServerOptions {
   readonly pauseAfter?: PausableStep;
   /** Called when a client starts a fresh session (for local `--check` previews). */
   readonly onNewSession?: () => void;
+  /** Advertised on GET /api/game only when this server hands out recorded rounds for `--check`. */
+  readonly check?: CheckPlan;
   /** For tests: a wallet that fails, and systems that a test controls. */
   readonly wallet?: ModuleLibrary;
   readonly clock?: RunningSystem<Clock>;
@@ -200,6 +203,7 @@ export async function startServer(
       ...(options.fingerprint !== undefined && {
         fingerprint: options.fingerprint,
       }),
+      ...(options.check !== undefined && { check: options.check }),
       async answer(asked, gone) {
         if (broken || stopping) return unavailable;
         if (asked.for === "session" && asked.message.sessionId === undefined) {
