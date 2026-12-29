@@ -25,7 +25,7 @@ A feasibility trial on Dec 26, 2026, and a second one on Dec 28, 2026 for [chara
 | [pictures-burst.webp](pictures-burst.webp) | The 16 frames of a burst |
 | [pictures-coin.webp](pictures-coin.webp) | The 12 frames of a turning coin |
 | [motion-trial/RESULTS.md](motion-trial/RESULTS.md) | Slice 10 motion trial: models, settings, automatic scores, cold handoffs, and owner judgment |
-| [parts-trial/RESULTS.md](parts-trial/RESULTS.md) | Slice 11 parts and joints trial: what the cutting pictures showed (counts, names, and four-legs hint) |
+| [parts-trial/RESULTS.md](parts-trial/RESULTS.md) | Slice 11 parts and joints trial: all 12 characters, 24 cutting pictures, 36 refit pairs, proposed 2.67% refit limit, head-left-behind diagnostic, separate-things verdicts, and visual review |
 | [character-frog-parts.webp](character-frog-parts.webp) | From the second trial: a frog and its parts |
 | [character-frog-moving.webp](character-frog-moving.webp) | The frog at rest, blinking, looking around, gathering, cheering and settling, still with hard joints |
 | [character-soft-joint.webp](character-soft-joint.webp) | The frog and a raccoon turned at the arms and the head. For each, a hard joint above and a soft one below |
