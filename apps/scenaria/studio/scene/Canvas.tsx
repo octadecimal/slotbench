@@ -326,17 +326,19 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     // After a native dialog, the next down may precede any hover or loss of capture.
     if (drag && drag.id !== event.pointerId) return;
     const cur = latest.current;
-    const lampId = event.target instanceof HTMLButtonElement ? event.target.dataset.lamp : undefined;
-    const resize = event.target instanceof HTMLButtonElement && !lampId;
+    const pressedLampId = event.target instanceof HTMLButtonElement ? event.target.dataset.lamp : undefined;
+    const resize = event.target instanceof HTMLButtonElement && !pressedLampId;
     const origin = pickPoints.get(event.nativeEvent) ?? point(event);
     setCancelled(false);
     const path = hit.current.hitTest(origin);
-    const selectionTarget = lampId ?? (resize ? selected : event.ctrlKey ? path.at(-1) : path.includes(selected) ? selected : path[0]);
+    const selectionTarget = pressedLampId ?? (resize ? selected : event.ctrlKey ? path.at(-1) : path.includes(selected) ? selected : path[0]);
     select(selectionTarget ?? '');
     if (!selectionTarget) return;
-    const target = lampId && cur.lampCarrier && lampId === cur.lamp?.id ? cur.lampCarrier.id : selectionTarget;
+    const target = pressedLampId && cur.lampCarrier && pressedLampId === cur.lamp?.id ? cur.lampCarrier.id : selectionTarget;
+    let lampId: string | undefined;
     let lampStart: Drag['lampStart'];
     if (!resize && cur.showLighting && cur.lamp && (target === cur.lamp.id || target === cur.lampCarrier?.id)) {
+      lampId = cur.lamp.id;
       const heightLocked = cur.lamp.lock === 'artwork' || cur.lamp.lock === 'all';
       const stands = cur.lampCarrier ? cur.anchors.get(cur.lampCarrier.id)!.world.ty > cur.ground.top : false;
       if (!heightLocked && (!cur.lampCarrier || !stands)) {
@@ -358,12 +360,12 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   }
   function cancel(event: PointerEvent<HTMLDivElement>) {
     if (drag?.id !== event.pointerId) return;
-    if (drag.nextHeight !== undefined || (showLighting?.draft && 'height' in showLighting.draft)) showLighting?.preview();
+    if (drag.nextHeight !== undefined || drag.lampPreview || (showLighting?.draft && 'height' in showLighting.draft)) showLighting?.preview();
     setDrag(undefined);
   }
   function finish(event: PointerEvent<HTMLDivElement>) {
     if (drag?.id !== event.pointerId) return;
-    if (drag.nextHeight !== undefined || (showLighting?.draft && 'height' in showLighting.draft)) showLighting?.preview();
+    if (drag.nextHeight !== undefined || drag.lampPreview || (showLighting?.draft && 'height' in showLighting.draft)) showLighting?.preview();
     setDrag(undefined);
     if (event.button === 0 && drag.change && editable) edit(drag.change);
   }

@@ -1052,3 +1052,125 @@ test('delayed save acknowledgement during stationary ring and flame drags preser
     await context.close();
   }
 });
+
+test('direct standing-carrier drag cancels on remote lamp Height edit without stale preview resurrection, while compatible edits keep dragging', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const page = await context.newPage();
+    await withEditor(page, true, async readScene => {
+      const edit = (action: () => Promise<unknown>) => saveCommand(page, action);
+      const layers = page.locator('.workbench-layers');
+      await edit(() => page.getByLabel('Add light').selectOption('lamp'));
+      const heightField = page.getByLabel('Height above the ground', { exact: true });
+      await layers.getByRole('button', { name: 'Host', exact: true }).click();
+      const yField = page.getByLabel('Y', { exact: true });
+      await yField.fill('130');
+      await edit(() => yField.press('Enter'));
+      await layers.getByRole('button', { name: 'Lamp', exact: true }).click();
+      await edit(() => page.getByLabel('Moves with').selectOption('host'));
+      await heightField.fill('10');
+      await edit(() => heightField.press('Enter'));
+
+      // Press directly on Host's artwork (not the flame button), keeping Host selected.
+      const before = await readScene();
+      const hostPos = before.layouts.landscape.placements.host!.position;
+      const safe = before.layouts.landscape.safeArea;
+      const boardBox = (await page.locator('.scene-board').boundingBox())!;
+      const hostPt = {
+        x: boardBox.x + boardBox.width * (hostPos.x + safe.x) / 320,
+        y: boardBox.y + boardBox.height * (hostPos.y + safe.y - 10) / 180,
+      };
+      await page.mouse.move(hostPt.x, hostPt.y);
+      await page.mouse.down();
+      await page.mouse.move(hostPt.x + 15, hostPt.y, { steps: 3 });
+
+      const token = z.object({ csrfToken: z.string() }).parse(await (await page.request.get(new URL('/session', page.url()).href)).json()).csrfToken;
+      const lamp = before.hierarchy.elements.find(isLamp)!;
+      const remoteHeight = await page.request.post(new URL('/projects/' + before.projectId + '/scene/commands', page.url()).href, {
+        headers: { 'x-csrf-token': token },
+        data: {
+          command: {
+            commandId: 'remote-height-standing-carrier',
+            expectedRevision: before.revisionId,
+            target: lamp.id,
+            edit: {
+              type: 'SetSceneLight',
+              lightKind: 'lamp',
+              light: {
+                element: { ...lamp, height: 88 },
+                parent: 'host',
+                index: 0,
+                landscape: before.layouts.landscape.placements[lamp.id]!,
+                ...(before.layouts.portrait && { portrait: before.layouts.portrait.placements[lamp.id]! }),
+              },
+            },
+          },
+        },
+      });
+      expect(remoteHeight.ok()).toBe(true);
+      await expect(page.getByText('Drag cancelled. Try again.')).toBeVisible();
+      await page.mouse.up();
+      expect((await readScene()).hierarchy.elements.find(isLamp)!.height).toBe(88);
+      await layers.getByRole('button', { name: 'Lamp', exact: true }).click();
+      await expect(heightField).toHaveValue('88');
+
+      // Press directly on standing Host before first motion + remote Height 45 cancels without moving Host.
+      const beforePress = await readScene();
+      const pressLamp = beforePress.hierarchy.elements.find(isLamp)!;
+      await page.mouse.move(hostPt.x, hostPt.y);
+      await page.mouse.down();
+      const remotePressHeight = await page.request.post(new URL('/projects/' + beforePress.projectId + '/scene/commands', page.url()).href, {
+        headers: { 'x-csrf-token': token },
+        data: {
+          command: {
+            commandId: 'remote-height-standing-press',
+            expectedRevision: beforePress.revisionId,
+            target: pressLamp.id,
+            edit: {
+              type: 'SetSceneLight',
+              lightKind: 'lamp',
+              light: {
+                element: { ...pressLamp, height: 45 },
+                parent: 'host',
+                index: 0,
+                landscape: beforePress.layouts.landscape.placements[pressLamp.id]!,
+                ...(beforePress.layouts.portrait && { portrait: beforePress.layouts.portrait.placements[pressLamp.id]! }),
+              },
+            },
+          },
+        },
+      });
+      expect(remotePressHeight.ok()).toBe(true);
+      await page.waitForTimeout(300);
+      await page.mouse.move(hostPt.x + 20, hostPt.y, { steps: 3 });
+      await page.mouse.up();
+      await expect(page.getByText('Drag cancelled. Try again.')).toBeVisible();
+      expect((await readScene()).layouts.landscape.placements.host!.position.x).toBe(hostPos.x);
+      expect((await readScene()).hierarchy.elements.find(isLamp)!.height).toBe(45);
+
+      // Compatible save (remote Logo move) while dragging standing Host keeps Host drag active.
+      const beforeCompat = await readScene();
+      const logoPos = beforeCompat.layouts.landscape.placements.logo!.position;
+      await page.mouse.move(hostPt.x, hostPt.y);
+      await page.mouse.down();
+      await page.mouse.move(hostPt.x + 15, hostPt.y, { steps: 3 });
+      const compatLogo = await page.request.post(new URL('/projects/' + beforeCompat.projectId + '/scene/commands', page.url()).href, {
+        headers: { 'x-csrf-token': token },
+        data: {
+          command: {
+            commandId: 'remote-logo-compat',
+            expectedRevision: beforeCompat.revisionId,
+            target: 'logo',
+            edit: { type: 'MoveElement', layout: 'landscape', position: { x: logoPos.x + 5, y: logoPos.y } },
+          },
+        },
+      });
+      expect(compatLogo.ok()).toBe(true);
+      await page.waitForTimeout(200);
+      await edit(() => page.mouse.up());
+      expect((await readScene()).layouts.landscape.placements.host!.position.x).not.toBe(hostPos.x);
+    });
+  } finally {
+    await context.close();
+  }
+});
