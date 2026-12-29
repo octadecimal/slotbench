@@ -513,6 +513,15 @@ test.beforeAll(async () => {
   };
   arGame.text["ar"] = { ...arGame.text["en"], win: "ربح" };
   await writeFile(arGamePath, JSON.stringify(arGame));
+  const s6GamePath = join(s6Folder, "game.json");
+  const s6Game = JSON.parse(await readFile(s6GamePath, "utf8")) as {
+    frontend: {
+      children: { winPresentation: { settings: Record<string, unknown> } };
+    };
+  };
+  s6Game.frontend.children.winPresentation.settings["highlight.kind"] =
+    "plain";
+  await writeFile(s6GamePath, JSON.stringify(s6Game));
   await clientUrl(s6Folder, "s6");
 });
 
