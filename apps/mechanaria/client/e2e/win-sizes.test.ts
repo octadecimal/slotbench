@@ -1512,11 +1512,36 @@ test.describe("wins in three sizes", () => {
     ];
     const srv = await startGameServer(plFolder, rounds.join(","));
     const url = await clientUrl(plFolder, "pl");
+    if (options.checkStars48) {
+      await page.route(/\/src\/open-game\.ts(?:\?|$)/, async (route) => {
+        const response = await route.fetch();
+        const source = await response.text();
+        const marker = "const graph = mustPass(";
+        expect(source).toContain(marker);
+        const hook = `
+const __origStageCall = stage.running.call.bind(stage.running);
+const __sparklePlays = (window.__sparklePlays = []);
+let __sparkleId = 1;
+stage.running.call = (action, data) => {
+  const res = __origStageCall(action, data);
+  if ((action === "playSceneClip" || action === "playClip") && data && data.clip === "win-sparkle") {
+    const rec = { id: __sparkleId++, startedAt: Date.now(), endedAt: undefined };
+    __sparklePlays.push(rec);
+    Promise.resolve(res).finally(() => { rec.endedAt = Date.now(); });
+  }
+  return res;
+};
+`;
+        await route.fulfill({
+          response,
+          body: source.replace(marker, hook + marker),
+        });
+      });
+    }
     const up = await openGame(page, url, compact, { listenSpeakers: true });
     // Pocket Lines landscape (1600x900 scaled 0.5 to 800x450): safeArea (80,45) + hud (0,713) +
     // spin-button (1250,0) = (1330,758) -> (665, 379), opaque circle radius 30.5 px.
     const spinClip: Rect = { x: 625, y: 338, width: 80, height: 82 };
-    const reelsClip: Rect = { x: 200, y: 65, width: 400, height: 240 };
     const countSounds = async (id: string) =>
       (await soundsInOrder(page)).filter((s) => s === id).length;
 
@@ -1594,14 +1619,49 @@ test.describe("wins in three sizes", () => {
     // 2. Press at each requested offset: every 16 ms frame from the last frame before the press
     //    until the nod's end stays within idleMaxStep, ends at rest, and never chimes late.
     for (const pressAt of pressTimes) {
-      const winStart = await runSmallToFree();
+      type SparklePlay = {
+        id: number;
+        startedAt: number;
+        endedAt: number | undefined;
+      };
+      const readSparkles = () =>
+        page.evaluate(
+          () => (Reflect.get(window, "__sparklePlays") ?? []) as SparklePlay[],
+        );
+
+      await runSmallToFree();
       const clicksAtWinFree = await countSounds("button-click");
       if (pressAt > 16) await page.clock.runFor(pressAt - 16);
       let yBefore = spinFaceY(await grabRaw(page, spinClip));
       await page.clock.runFor(16);
+      const runningBeforePress =
+        options.checkStars48 && pressAt === 48
+          ? (await readSparkles()).filter((p) => p.endedAt === undefined)
+          : [];
+      const totalBeforePress =
+        options.checkStars48 && pressAt === 48
+          ? (await readSparkles()).length
+          : 0;
+      if (options.checkStars48 && pressAt === 48) {
+        expect(runningBeforePress.length).toBeGreaterThan(0);
+      }
       const clicksBeforePress = await countSounds("button-click");
       await startVerifiedSpin(page, srv);
       await expect(up).toBeDisabled();
+
+      if (options.checkStars48 && pressAt === 48) {
+        const afterPress = await readSparkles();
+        expect(afterPress.length, "no new win-sparkle at press").toBe(
+          totalBeforePress,
+        );
+        for (const prev of runningBeforePress) {
+          const same = afterPress.find((p) => p.id === prev.id);
+          expect(
+            same?.endedAt,
+            `win-sparkle #${prev.id} keeps running across press`,
+          ).toBeUndefined();
+        }
+      }
 
       let lastFrame = await grabRaw(page, spinClip);
       let curY = spinFaceY(lastFrame);
@@ -1638,15 +1698,19 @@ test.describe("wins in three sizes", () => {
       ).toBe(pressAt < 180 ? 0 : 1);
 
       if (options.checkStars48 && pressAt === 48) {
-        const now = await page.evaluate(() => Date.now());
-        expect(now - (winStart + 600)).toBeGreaterThanOrEqual(1000);
-        const reelsAfterA = await grabRaw(page, reelsClip);
-        await page.clock.runFor(200);
-        const reelsAfterB = await grabRaw(page, reelsClip);
+        const allSparkles = await readSparkles();
         expect(
-          countDiffPixels(reelsAfterA, reelsAfterB, 0),
-          "stars are gone 1000 ms after starting and do not come back",
-        ).toBe(0);
+          allSparkles.length,
+          "no new win-sparkle started during next spin",
+        ).toBe(totalBeforePress);
+        for (const p of runningBeforePress) {
+          const done = allSparkles.find((x) => x.id === p.id);
+          expect(done?.endedAt, `win-sparkle #${p.id} ended`).toBeDefined();
+          expect(
+            Math.abs(done!.endedAt! - done!.startedAt - 1000),
+            `win-sparkle #${p.id} ended at start + 1000 ms within one frame`,
+          ).toBeLessThanOrEqual(16);
+        }
       }
     }
 
