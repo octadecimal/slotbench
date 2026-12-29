@@ -46,7 +46,7 @@ export const READY_EFFECTS: readonly ReadyEffectMeta[] = [
   {
     kind: "glow",
     label: "Glow",
-    description: "Colored light along a picture's edge",
+    description: "Light around a picture",
     baseName: "glow",
   },
 ];
@@ -470,7 +470,7 @@ export function createReadyEffect(
           kind: "glow",
           color: 0xffc53a,
           opacity: 0.55,
-          radius: 12,
+          radius: 60,
         },
       };
   }

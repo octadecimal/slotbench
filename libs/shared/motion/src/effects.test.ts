@@ -649,8 +649,8 @@ describe("frames", () => {
         doc,
       );
 
-      // Particle effects: no filters anywhere
-      for (const name of ["fx-coin", "fx-sparkle", "fx-ember"]) {
+      // Particle effects and glow: no filters anywhere
+      for (const name of ["fx-coin", "fx-sparkle", "fx-ember", "fx-glow"]) {
         const id = player.play(name, 0);
         expect(id).toBeDefined();
         player.draw(200);
@@ -658,12 +658,15 @@ describe("frames", () => {
         for (const child of front.children) {
           expect(child.filters ?? []).toHaveLength(0);
         }
+        player.draw(1200);
+        expect(art.filters ?? []).toHaveLength(0);
         if (id !== undefined) player.stop(id);
+        expect(art.filters ?? []).toHaveLength(0);
       }
 
-      // Glow and sheen: exactly 1 outline filter each while playing (no BlurFilter), and 0 left after end/stop
-      for (const name of ["fx-glow", "fx-sheen"]) {
-        const id = player.play(name, 0);
+      // Sheen: 1 outline filter while playing (no BlurFilter), and 0 left after end/stop
+      {
+        const id = player.play("fx-sheen", 0);
         expect(id).toBeDefined();
         player.draw(200);
         expect(art.filters ?? []).toHaveLength(1);

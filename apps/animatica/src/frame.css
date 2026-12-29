@@ -2461,7 +2461,7 @@ body {
   color: var(--color-foreground);
 }
 
-.fx-new .addg button span {
+.fx-new .addg button > span:not(.rp) {
   flex: 1;
   min-width: 0;
   overflow: hidden;

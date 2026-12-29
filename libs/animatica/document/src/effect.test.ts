@@ -581,7 +581,8 @@ describe("effect-rules", () => {
       expect(g1.radius).toBe(85);
       expect(g1.opacity).toBe(g0.opacity);
       expect(g1.color).toBe(g0.color);
-      expect(buildEffectFromBase(base, { reachPx: 12 })).toEqual(glow);
+      expect(g0.radius).toBe(60);
+      expect(buildEffectFromBase(base, { reachPx: 60 })).toEqual(glow);
     }
 
     // Rule 12: Particle color actually changes recipe.color stops and strongest color

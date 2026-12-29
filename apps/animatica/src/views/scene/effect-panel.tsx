@@ -18,7 +18,14 @@ import {
   type Place,
 } from "@slotbench/motion";
 import { Button, IconButton } from "@slotbench/ui/button";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { StudioIcon } from "../../icons.tsx";
 import { useStudio } from "../../studio-context.tsx";
 import { formatClipRowKb } from "./format-sizes.ts";
@@ -53,6 +60,17 @@ function valueToPlace(value: string): Place | undefined {
   return undefined;
 }
 
+const SLIDER_KEYS = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
 function EffectSlider({
   id,
   label,
@@ -65,7 +83,12 @@ function EffectSlider({
   stretchRange = true,
   disabledReason,
   onChange,
-  onEndGesture,
+  onPointerDown,
+  onPointerUp,
+  onLostPointerCapture,
+  onKeyDown,
+  onKeyUp,
+  onBlur,
 }: {
   readonly id: string;
   readonly label: string;
@@ -78,7 +101,14 @@ function EffectSlider({
   readonly stretchRange?: boolean;
   readonly disabledReason?: string | undefined;
   readonly onChange: (next: number) => void;
-  readonly onEndGesture: () => void;
+  readonly onPointerDown: (e: ReactPointerEvent<HTMLInputElement>) => void;
+  readonly onPointerUp: (e: ReactPointerEvent<HTMLInputElement>) => void;
+  readonly onLostPointerCapture: (
+    e: ReactPointerEvent<HTMLInputElement>,
+  ) => void;
+  readonly onKeyDown: (e: ReactKeyboardEvent<HTMLInputElement>) => void;
+  readonly onKeyUp: (e: ReactKeyboardEvent<HTMLInputElement>) => void;
+  readonly onBlur: () => void;
 }) {
   const [seenRange, setSeenRange] = useState<{ min: number; max: number }>({
     min: Math.min(min, value),
@@ -113,22 +143,12 @@ function EffectSlider({
           onChange={(e) => {
             onChange(Number(e.currentTarget.value));
           }}
-          onPointerUp={onEndGesture}
-          onBlur={onEndGesture}
-          onKeyUp={(e) => {
-            if (
-              e.key === "ArrowLeft" ||
-              e.key === "ArrowRight" ||
-              e.key === "ArrowUp" ||
-              e.key === "ArrowDown" ||
-              e.key === "Home" ||
-              e.key === "End" ||
-              e.key === "PageUp" ||
-              e.key === "PageDown"
-            ) {
-              onEndGesture();
-            }
-          }}
+          onPointerDown={onPointerDown}
+          onPointerUp={onPointerUp}
+          onLostPointerCapture={onLostPointerCapture}
+          onKeyDown={onKeyDown}
+          onKeyUp={onKeyUp}
+          onBlur={onBlur}
         />
         <output htmlFor={id}>{out}</output>
       </div>
@@ -196,6 +216,35 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
     values: EffectControlValues;
     lastEmittedJson: string;
   } | null>(null);
+  const sliderGestureRef = useRef<{
+    readonly owner: string;
+    readonly sliderId: string;
+    readonly mode: "pointer" | "key";
+    readonly pointerId?: number;
+    readonly key?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!studio) return;
+    const onPointerUp = (e: PointerEvent) => {
+      const g = sliderGestureRef.current;
+      if (!g || g.mode !== "pointer" || g.pointerId !== e.pointerId) return;
+      sliderGestureRef.current = null;
+      studio.endGesture(g.owner);
+    };
+    const onPointerCancel = (e: PointerEvent) => {
+      const g = sliderGestureRef.current;
+      if (!g || g.mode !== "pointer" || g.pointerId !== e.pointerId) return;
+      sliderGestureRef.current = null;
+      studio.cancelGesture(g.owner);
+    };
+    window.addEventListener("pointerup", onPointerUp, true);
+    window.addEventListener("pointercancel", onPointerCancel, true);
+    return () => {
+      window.removeEventListener("pointerup", onPointerUp, true);
+      window.removeEventListener("pointercancel", onPointerCancel, true);
+    };
+  }, [studio]);
 
   if (rememberedClipId !== clip.id) {
     setRememberedClipId(clip.id);
@@ -245,12 +294,18 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
     docState,
     analysis,
     closeEffect,
+    clipReturnTarget,
+    returnFromClipToSequence,
     pickingMode,
     setPickingMode,
     examplePositionFor,
     setExamplePositionFor,
     runCommand,
+    beginGesture,
+    hasActiveGesture,
+    runGestureCommand,
     endGesture,
+    cancelGesture,
     pictureErrors,
   } = studio;
 
@@ -269,17 +324,154 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
     ? "not known"
     : formatClipRowKb(sizeEntry.recipeBytes).text;
 
-  const applyValues = (patch: EffectControlValues, gestureKey?: string) => {
+  const handleSliderPointerDown = (
+    sliderId: string,
+    e: ReactPointerEvent<HTMLInputElement>,
+  ) => {
+    if (e.button !== 0) return;
+    if (hasActiveGesture()) {
+      e.preventDefault();
+      return;
+    }
+    const owner = `effect:${clip.id}:ptr:${sliderId}:${e.pointerId.toString()}`;
+    if (beginGesture(owner)) {
+      sliderGestureRef.current = {
+        owner,
+        sliderId,
+        mode: "pointer",
+        pointerId: e.pointerId,
+      };
+    }
+  };
+
+  const handleSliderPointerUp = (
+    sliderId: string,
+    e: ReactPointerEvent<HTMLInputElement>,
+  ) => {
+    const g = sliderGestureRef.current;
+    if (
+      g &&
+      g.mode === "pointer" &&
+      g.sliderId === sliderId &&
+      g.pointerId === e.pointerId
+    ) {
+      sliderGestureRef.current = null;
+      endGesture(g.owner);
+    }
+  };
+
+  const handleSliderLostPointerCapture = (
+    sliderId: string,
+    e: ReactPointerEvent<HTMLInputElement>,
+  ) => {
+    const g = sliderGestureRef.current;
+    if (
+      g &&
+      g.mode === "pointer" &&
+      g.sliderId === sliderId &&
+      g.pointerId === e.pointerId
+    ) {
+      sliderGestureRef.current = null;
+      cancelGesture(g.owner);
+    }
+  };
+
+  const handleSliderKeyDown = (
+    sliderId: string,
+    e: ReactKeyboardEvent<HTMLInputElement>,
+  ) => {
+    if (!SLIDER_KEYS.has(e.key)) return;
+    if (!e.repeat) {
+      if (hasActiveGesture()) {
+        e.preventDefault();
+        return;
+      }
+      const owner = `effect:${clip.id}:key:${sliderId}:${e.key}`;
+      if (beginGesture(owner)) {
+        sliderGestureRef.current = {
+          owner,
+          sliderId,
+          mode: "key",
+          key: e.key,
+        };
+      }
+    } else {
+      const g = sliderGestureRef.current;
+      if (
+        !g ||
+        g.mode !== "key" ||
+        g.sliderId !== sliderId ||
+        g.key !== e.key
+      ) {
+        e.preventDefault();
+      }
+    }
+  };
+
+  const handleSliderKeyUp = (
+    sliderId: string,
+    e: ReactKeyboardEvent<HTMLInputElement>,
+  ) => {
+    const g = sliderGestureRef.current;
+    if (g && g.mode === "key" && g.sliderId === sliderId && g.key === e.key) {
+      sliderGestureRef.current = null;
+      endGesture(g.owner);
+    }
+  };
+
+  const handleSliderBlur = (sliderId: string) => {
+    const g = sliderGestureRef.current;
+    if (g && g.sliderId === sliderId) {
+      sliderGestureRef.current = null;
+      endGesture(g.owner);
+    }
+  };
+
+  const sliderHandlers = (sliderId: string) => ({
+    onPointerDown: (e: ReactPointerEvent<HTMLInputElement>) => {
+      handleSliderPointerDown(sliderId, e);
+    },
+    onPointerUp: (e: ReactPointerEvent<HTMLInputElement>) => {
+      handleSliderPointerUp(sliderId, e);
+    },
+    onLostPointerCapture: (e: ReactPointerEvent<HTMLInputElement>) => {
+      handleSliderLostPointerCapture(sliderId, e);
+    },
+    onKeyDown: (e: ReactKeyboardEvent<HTMLInputElement>) => {
+      handleSliderKeyDown(sliderId, e);
+    },
+    onKeyUp: (e: ReactKeyboardEvent<HTMLInputElement>) => {
+      handleSliderKeyUp(sliderId, e);
+    },
+    onBlur: () => {
+      handleSliderBlur(sliderId);
+    },
+  });
+
+  const applyValues = (patch: EffectControlValues, sliderId?: string) => {
     const session = baseSessionRef.current;
     if (!session) return;
+    if (sliderId !== undefined) {
+      const g = sliderGestureRef.current;
+      if (g && g.sliderId === sliderId) {
+        if (!hasActiveGesture()) return;
+        const nextValues: EffectControlValues = { ...session.values, ...patch };
+        const nextClip = buildEffectFromBase(session.base, nextValues);
+        session.values = nextValues;
+        session.lastEmittedJson = JSON.stringify(nextClip);
+        runGestureCommand(
+          { kind: "change-clip", clipId: clip.id, clip: nextClip },
+          g.owner,
+        );
+        return;
+      }
+      if (hasActiveGesture()) return;
+    }
     const nextValues: EffectControlValues = { ...session.values, ...patch };
     const nextClip = buildEffectFromBase(session.base, nextValues);
     session.values = nextValues;
     session.lastEmittedJson = JSON.stringify(nextClip);
-    runCommand(
-      { kind: "change-clip", clipId: clip.id, clip: nextClip },
-      gestureKey ? { gesture: `effect:${clip.id}:${gestureKey}` } : undefined,
-    );
+    runCommand({ kind: "change-clip", clipId: clip.id, clip: nextClip });
   };
 
   const changePlace = (nextPlace: Place) => {
@@ -420,15 +612,28 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
     <>
       <div className="panel-head">
         <div className="panel-title">
-          <IconButton
-            type="button"
-            size="small"
-            className="panel-back"
-            label="Back"
-            onClick={closeEffect}
-          >
-            <StudioIcon name="back" />
-          </IconButton>
+          {clipReturnTarget ? (
+            <Button
+              type="button"
+              size="small"
+              variant="secondary"
+              className="panel-back-seq"
+              onClick={returnFromClipToSequence}
+            >
+              <StudioIcon name="back" />
+              Back to {clipReturnTarget.sequenceName}
+            </Button>
+          ) : (
+            <IconButton
+              type="button"
+              size="small"
+              className="panel-back"
+              label="Back"
+              onClick={closeEffect}
+            >
+              <StudioIcon name="back" />
+            </IconButton>
+          )}
           <h2 ref={headingRef} tabIndex={-1}>
             {clip.name}
           </h2>
@@ -599,7 +804,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 onChange={(v) => {
                   applyValues({ amount: v }, "amount");
                 }}
-                onEndGesture={endGesture}
+                {...sliderHandlers("amount")}
               />
               {controls.atLimit ? (
                 <p className="note warnn">
@@ -623,7 +828,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                   onChange={(v) => {
                     applyValues({ speedPct: v }, "speed");
                   }}
-                  onEndGesture={endGesture}
+                  {...sliderHandlers("speed")}
                 />
               ) : null}
 
@@ -639,7 +844,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 onChange={(v) => {
                   applyValues({ widthPct: v }, "width");
                 }}
-                onEndGesture={endGesture}
+                {...sliderHandlers("width")}
               />
 
               {!controls.rising && controls.emissionKind === "stream" ? (
@@ -655,7 +860,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                   onChange={(v) => {
                     applyValues({ spinPct: v }, "spin");
                   }}
-                  onEndGesture={endGesture}
+                  {...sliderHandlers("spin")}
                 />
               ) : null}
 
@@ -671,7 +876,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 onChange={(v) => {
                   applyValues({ sizePct: v }, "size");
                 }}
-                onEndGesture={endGesture}
+                {...sliderHandlers("size")}
               />
 
               {!showPictureSection ? (
@@ -699,7 +904,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 onChange={(v) => {
                   applyValues({ angleDeg: v }, "angle");
                 }}
-                onEndGesture={endGesture}
+                {...sliderHandlers("angle")}
               />
               <EffectSlider
                 id="fx-swidth"
@@ -713,7 +918,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 onChange={(v) => {
                   applyValues({ sheenWidthPct: v }, "sheen-width");
                 }}
-                onEndGesture={endGesture}
+                {...sliderHandlers("sheen-width")}
               />
               <EffectSlider
                 id="fx-strength"
@@ -726,7 +931,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 onChange={(v) => {
                   applyValues({ strengthPct: v }, "strength");
                 }}
-                onEndGesture={endGesture}
+                {...sliderHandlers("strength")}
               />
               <EffectSlider
                 id="fx-every"
@@ -741,7 +946,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 onChange={(v) => {
                   applyValues({ everySec: v }, "every");
                 }}
-                onEndGesture={endGesture}
+                {...sliderHandlers("every")}
               />
               <ColorRow
                 color={controls.color}
@@ -766,7 +971,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 onChange={(v) => {
                   applyValues({ reachPx: v }, "reach");
                 }}
-                onEndGesture={endGesture}
+                {...sliderHandlers("reach")}
               />
               <EffectSlider
                 id="fx-strength"
@@ -779,7 +984,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 onChange={(v) => {
                   applyValues({ strengthPct: v }, "strength");
                 }}
-                onEndGesture={endGesture}
+                {...sliderHandlers("strength")}
               />
               <ColorRow
                 color={controls.color}
@@ -839,7 +1044,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
               onChange={(v) => {
                 applyValues({ lastsMs: Math.round(v * 1000) }, "lasts");
               }}
-              onEndGesture={endGesture}
+              {...sliderHandlers("lasts")}
             />
           ) : null}
 

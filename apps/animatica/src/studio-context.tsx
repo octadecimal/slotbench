@@ -607,7 +607,7 @@ export function StudioProvider({
           setActiveClipId(openEffectId);
         }
       }
-    } else if (live.getActiveSoloClipId() === openEffectId) {
+    } else if (live.getActiveSoloClipId() !== null) {
       live.stopClip();
       setActiveClipId(null);
     }
@@ -1025,14 +1025,11 @@ export function StudioProvider({
     [],
   );
 
-  const runCommand = useCallback(
-    (command: DocumentCommand): CommandResult => {
-      const doc = docRef.current;
-      if (!doc) return { ok: false, message: "No scene is open." };
-      return doc.run(command);
-    },
-    [],
-  );
+  const runCommand = useCallback((command: DocumentCommand): CommandResult => {
+    const doc = docRef.current;
+    if (!doc) return { ok: false, message: "No scene is open." };
+    return doc.run(command);
+  }, []);
 
   const beginGesture = useCallback((owner: string): boolean => {
     return docRef.current?.beginGesture(owner) ?? false;

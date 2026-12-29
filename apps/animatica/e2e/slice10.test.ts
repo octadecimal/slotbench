@@ -9,7 +9,12 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { MotionDocument, problems, readMotion } from "@slotbench/motion";
+import {
+  MotionDocument,
+  problems,
+  readMotion,
+  type Clip,
+} from "@slotbench/motion";
 import { BuiltScene } from "@slotbench/scene";
 import { z } from "zod";
 
@@ -2173,12 +2178,305 @@ test.describe("Slice 10: live effects", () => {
       .click();
     await pauseIfPlaying(page);
     const reach = page.locator("#fx-reach");
-    await expect(reach).toHaveValue("12");
+    await expect(reach).toHaveValue("60");
     await reach.focus();
     await page.keyboard.press("Home");
     await expect(reach).toHaveValue("5");
     await page.keyboard.press("End");
     await expect(reach).toHaveValue("200");
+  });
+
+  test("unified New dialog lists Live effects (Glow 60 px) and Several clips (Sequence)", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot, true);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await pauseIfPlaying(page);
+
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+
+    const dialog = page.getByRole("dialog", { name: "New clip for the scene" });
+    await expect(dialog).toBeVisible();
+    const effectsGroup = dialog.getByRole("group", { name: "Live effects" });
+    await expect(effectsGroup).toBeVisible();
+    await expect(
+      effectsGroup.getByRole("button", { name: /^Glow/ }),
+    ).toContainText("Light around a picture");
+
+    const severalGroup = dialog.getByRole("group", { name: "Several clips" });
+    await expect(severalGroup).toBeVisible();
+    const seqBtn = severalGroup.getByRole("button", { name: /^Sequence/ });
+    await expect(seqBtn).toContainText(
+      "Clips of the scene and its elements, arranged in time",
+    );
+
+    // Glow opens with 60 px reach
+    await effectsGroup.getByRole("button", { name: /^Glow/ }).click();
+    await expect(page.locator("#fx-reach")).toHaveValue("60");
+    await expect(page.locator('output[for="fx-reach"]')).toHaveText("60 px");
+
+    // Back -> New -> Sequence opens the sequence editor
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "New clip for the scene" })
+      .getByRole("button", { name: /^Sequence/ })
+      .click();
+    await expect(page.locator(".seq-strip")).toBeVisible();
+  });
+
+  test("effect sliders adopt Studio 12 gesture model: Escape cancels drag preserving Redo, held arrow is one Undo step", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot, true);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await pauseIfPlaying(page);
+
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "New clip for the scene" })
+      .getByRole("button", { name: /^Glow/ })
+      .click();
+    await pauseIfPlaying(page);
+
+    const reach = page.locator("#fx-reach");
+    await expect(reach).toHaveValue("60");
+
+    // Two separate arrow presses -> 2 Undo steps
+    await reach.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(reach).toHaveValue("61");
+    await page.keyboard.press("ArrowRight");
+    await expect(reach).toHaveValue("62");
+
+    await page.keyboard.press("Control+z");
+    await expect(reach).toHaveValue("61");
+    await page.keyboard.press("Control+z");
+    await expect(reach).toHaveValue("60");
+    // Now Redo stack holds 61 -> 62.
+
+    // Real pointer drag on Reach, then Escape BEFORE mouseup:
+    // restores 60, stays in EffectPanel, adds no Undo step, and preserves Redo!
+    const box = await reach.boundingBox();
+    expect(box).not.toBeNull();
+    if (!box) throw new Error("Missing #fx-reach bounding box");
+    await page.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.85, box.y + box.height / 2, {
+      steps: 4,
+    });
+    const duringDrag = Number(await reach.inputValue());
+    expect(duringDrag).toBeGreaterThan(100);
+
+    await page.keyboard.press("Escape");
+    await expect(reach).toHaveValue("60");
+    await expect(page.locator(".fx-panel")).toBeVisible();
+
+    // Moving slightly more while still holding mouse after cancel must not mutate
+    await page.mouse.move(box.x + box.width * 0.75, box.y + box.height / 2);
+    await page.mouse.up();
+    await expect(reach).toHaveValue("60");
+
+    // Redo still restores 61 (drag cancel preserved Redo and left no Undo step)
+    await page.keyboard.press("Control+Shift+z");
+    await expect(reach).toHaveValue("61");
+
+    // Held arrow key (repeated keydown before keyup) collapses into ONE Undo step
+    await reach.focus();
+    await page.keyboard.down("ArrowRight");
+    await page.keyboard.down("ArrowRight");
+    await page.keyboard.down("ArrowRight");
+    await page.keyboard.up("ArrowRight");
+    await expect(reach).toHaveValue("64");
+    await page.keyboard.press("Control+z");
+    await expect(reach).toHaveValue("61");
+  });
+
+  test("sequence block opening an effect shows Back to sequence and returns with block and time", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot, true);
+    const glowClip: Clip = {
+      kind: "effect",
+      id: "fx-glow-seq",
+      name: "fox glow",
+      place: { kind: "element", id: "guardian" },
+      length: null,
+      recipe: {
+        kind: "glow",
+        color: 0xffc53a,
+        opacity: 0.55,
+        radius: 60,
+      },
+    };
+    const seqClip: Clip = {
+      kind: "sequence",
+      id: "seq-with-fx",
+      name: "glow celebration",
+      length: 3000,
+      blocks: [
+        {
+          id: "blk-fx",
+          clipId: "fx-glow-seq",
+          start: 200,
+          length: 1800,
+        },
+      ],
+      markers: [],
+    };
+    const motion: MotionDocument = {
+      ...(bundle.motion ?? { schemaVersion: 1, rigs: [], clips: [] }),
+      clips: [...(bundle.motion?.clips ?? []), glowClip, seqClip],
+    };
+    await mountMockStore(page, {
+      ...bundle,
+      motion,
+      title: "Starlight Meadow",
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await pauseIfPlaying(page);
+
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    await page.locator(".crow .clip", { hasText: "glow celebration" }).click();
+    await expect(page.locator(".seq-strip")).toBeVisible();
+    await pauseIfPlaying(page);
+
+    await page.evaluate(() => window.__animatica?.seekSequence(900));
+    await page.locator(".seq-strip .blk").first().click();
+    await page.getByRole("button", { name: "Show the clip itself" }).click();
+
+    // Opens EffectPanel with "Back to glow celebration"
+    await expect(page.locator(".fx-panel")).toBeVisible();
+    await expect(page.locator("#fx-reach")).toHaveValue("60");
+    const backBtn = page.getByRole("button", {
+      name: "Back to glow celebration",
+    });
+    await expect(backBtn).toBeVisible();
+
+    await backBtn.click();
+    await expect(page.locator(".seq-strip")).toBeVisible();
+    await expect(
+      page.locator('.seq-strip .blk[aria-pressed="true"]'),
+    ).toHaveCount(1);
+    const restoredMs = await page.evaluate(
+      () => window.__animatica?.getSequenceTimeMs() ?? -1,
+    );
+    expect(restoredMs).toBeGreaterThanOrEqual(850);
+    expect(restoredMs).toBeLessThanOrEqual(1400);
+
+    // Escape from EffectPanel also returns to the sequence
+    await pauseIfPlaying(page);
+    await page.evaluate(() => window.__animatica?.seekSequence(900));
+    await page.getByRole("button", { name: "Show the clip itself" }).click();
+    await expect(page.locator(".fx-panel")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".seq-strip")).toBeVisible();
+    await expect(
+      page.locator('.seq-strip .blk[aria-pressed="true"]'),
+    ).toHaveCount(1);
+  });
+
+  test("sequence with crown win and glow on the same reel place keeps one symbol per cell at 0, 60, and 119 ms after Back", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    const bundle = loadBundle(sampleRoot, false);
+    const glowClip: Clip = {
+      kind: "effect",
+      id: "fx-cell-glow",
+      name: "cell glow",
+      place: { kind: "reel", column: 2, row: 1 },
+      length: null,
+      recipe: {
+        kind: "glow",
+        color: 0xffc53a,
+        opacity: 0.7,
+        radius: 60,
+      },
+    };
+    const seqClip: Clip = {
+      kind: "sequence",
+      id: "seq-crown-glow",
+      name: "crown and glow",
+      length: 2000,
+      blocks: [
+        {
+          id: "blk-crown",
+          clipId: "crown-win",
+          start: 0,
+          length: 1200,
+          place: { kind: "reel", column: 2, row: 1 },
+        },
+        {
+          id: "blk-glow",
+          clipId: "fx-cell-glow",
+          start: 0,
+          length: 1200,
+          place: { kind: "reel", column: 2, row: 1 },
+        },
+      ],
+      markers: [],
+    };
+    const motion: MotionDocument = {
+      ...(bundle.motion ?? { schemaVersion: 1, rigs: [], clips: [] }),
+      clips: [...(bundle.motion?.clips ?? []), glowClip, seqClip],
+    };
+    await mountMockStore(page, {
+      ...bundle,
+      motion,
+      title: "Starlight Meadow",
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await page.clock.pauseAt(Date.now() + 1000);
+    await page.clock.runFor(64);
+
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    await page.locator(".crow .clip", { hasText: "crown and glow" }).click();
+    await expect(page.locator(".seq-strip")).toBeVisible();
+
+    await page.clock.fastForward(100);
+    await page.clock.fastForward(100);
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+
+    const checkCells = async (label: string) => {
+      const counts = await page.evaluate(
+        () => window.__animatica?.getLiveStats()?.reelCellDrawnCount ?? {},
+      );
+      const entries = Object.entries(counts);
+      expect(entries.length, `${label}: expected 15 cells`).toBe(15);
+      const bad = entries.filter(([, count]) => count !== 1);
+      expect(bad, `${label}: every cell must draw 1 symbol`).toEqual([]);
+    };
+
+    await checkCells("after Back +0ms");
+    await page.clock.fastForward(60);
+    await checkCells("after Back +60ms");
+    await page.clock.fastForward(59);
+    await checkCells("after Back +119ms");
   });
 
   for (const [title, root, strip] of [

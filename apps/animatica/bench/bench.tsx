@@ -27,6 +27,7 @@ import {
   Container,
   Graphics,
   Matrix,
+  RenderLayer,
   Sprite,
   Texture,
 } from "pixi.js";
@@ -188,6 +189,8 @@ async function createBenchHarness(host: HTMLElement): Promise<BenchHarness> {
   app.stage.addChild(sceneRoot);
 
   const cellRests = new Map<string, Container>();
+  const cellSprites = new Map<string, Sprite>();
+  let reelGlowLayer: RenderLayer | undefined;
   const cellBoxes = new Map<
     string,
     { x: number; y: number; width: number; height: number }
@@ -233,6 +236,11 @@ async function createBenchHarness(host: HTMLElement): Promise<BenchHarness> {
         }
       }
       bandGroup.addChild(maskedBand);
+      const shadowBand = new Container();
+      const glowLayer = new RenderLayer();
+      reelGlowLayer = glowLayer;
+      const symbolBand = new Container();
+      maskedBand.addChild(shadowBand, glowLayer, symbolBand);
       sceneRoot.addChild(bandGroup);
 
       while (idx < drawn.sprites.length) {
@@ -269,10 +277,11 @@ async function createBenchHarness(host: HTMLElement): Promise<BenchHarness> {
           const cellRest = new Container();
           cellRest.addChild(sp);
           cellSlot.addChild(cellRest);
-          maskedBand.addChild(cellSlot);
+          symbolBand.addChild(cellSlot);
           if (matched) {
             const key = `${matched.column.toString()},${matched.row.toString()}`;
             cellRests.set(key, cellRest);
+            cellSprites.set(key, sp);
             const resolved = resolvePlace(
               scene,
               { kind: "reel", column: matched.column, row: matched.row },
@@ -284,7 +293,7 @@ async function createBenchHarness(host: HTMLElement): Promise<BenchHarness> {
             }
           }
         } else {
-          maskedBand.addChild(sp);
+          (item.kind === "symbolShadow" ? shadowBand : symbolBand).addChild(sp);
         }
       }
       continue;
@@ -303,9 +312,12 @@ async function createBenchHarness(host: HTMLElement): Promise<BenchHarness> {
     front() {
       return sceneRoot;
     },
+    glowLayer(place) {
+      return place.kind === "reel" ? reelGlowLayer : undefined;
+    },
     artwork(place) {
       if (place.kind === "reel") {
-        return cellRests.get(
+        return cellSprites.get(
           `${place.column.toString()},${place.row.toString()}`,
         );
       }
@@ -330,8 +342,8 @@ async function createBenchHarness(host: HTMLElement): Promise<BenchHarness> {
         player.destroy();
         player = null;
       }
-      for (const rest of cellRests.values()) {
-        rest.filters = [];
+      for (const sp of cellSprites.values()) {
+        sp.filters = [];
       }
       if (lit) {
         const doc = buildLitMotion(count);
@@ -346,25 +358,31 @@ async function createBenchHarness(host: HTMLElement): Promise<BenchHarness> {
       }
       app.render();
 
-      // Self-check filter counts across all 15 reel places.
+      // Self-check sheen filter + glow sprite counts across all 15 reel places.
       let litPlaces = 0;
       let unlitPlaces = 0;
-      for (const rest of cellRests.values()) {
-        const filters = rest.filters ?? [];
-        if (filters.length === 0) {
+      for (const [key, sp] of cellSprites) {
+        const rest = cellRests.get(key);
+        const filters = sp.filters ?? [];
+        const glowSprites = rest
+          ? rest.children.filter((c) => c !== sp && !c.destroyed && c.visible)
+              .length
+          : 0;
+        if (filters.length === 0 && glowSprites === 0) {
           unlitPlaces += 1;
         } else if (
-          filters.length === 2 &&
-          filters.every((f) => !(f instanceof BlurFilter))
+          filters.length === 1 &&
+          filters.every((f) => !(f instanceof BlurFilter)) &&
+          glowSprites === 1
         ) {
           litPlaces += 1;
         } else {
-          return `Unexpected filter state on reel place: ${filters.length.toString()} filters`;
+          return `Unexpected light state on reel place ${key}: ${filters.length.toString()} filters, ${glowSprites.toString()} glow sprites`;
         }
       }
       if (lit) {
         if (litPlaces !== count || unlitPlaces !== 15 - count) {
-          return `Expected ${count.toString()} lit places (2 filters each), got ${litPlaces.toString()} lit and ${unlitPlaces.toString()} unlit`;
+          return `Expected ${count.toString()} lit places (1 sheen filter + 1 glow sprite each), got ${litPlaces.toString()} lit and ${unlitPlaces.toString()} unlit`;
         }
       } else {
         if (litPlaces !== 0 || unlitPlaces !== 15) {
