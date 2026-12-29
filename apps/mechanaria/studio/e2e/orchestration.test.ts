@@ -3,7 +3,11 @@ import { z } from "zod";
 
 /** Every orchestration that Pocket Lines' rail lists, by the group that has it. */
 const listed = {
-  "Reel set": ["Spin the reels", "Stop on the grid"],
+  "Reel set": [
+    "Spin the reels",
+    "Stop on the grid",
+    "Tell symbols which reels move",
+  ],
   "Win presentation": [
     "Mark the wins",
     "Count the award up",

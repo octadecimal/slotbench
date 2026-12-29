@@ -1881,7 +1881,7 @@
     }
   ],
   "animation": {
-    "motion": "6dc580de79da8c5255db9ba634ea05dce588f6e436e984aac3cc6f44c199a9e5",
+    "motion": "88ac85d79257b27c49aa993c8f07c2ef634ae1c38d728f00745bdae057887d09",
     "pictures": [],
     "fitted": [
       {
@@ -1898,6 +1898,20 @@
         },
         "layout": "portrait",
         "variant": "spin-1"
+      },
+      {
+        "target": {
+          "kind": "symbol",
+          "id": "cherry"
+        },
+        "variant": "cherry-1"
+      },
+      {
+        "target": {
+          "kind": "symbol",
+          "id": "lemon"
+        },
+        "variant": "lemon-1"
       }
     ]
   }

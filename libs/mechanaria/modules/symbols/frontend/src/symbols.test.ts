@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
-import type { Json } from "mechanaria-engine-core/contract";
+import type { Data, Json } from "mechanaria-engine-core/contract";
 import { createModel } from "mechanaria-engine-core/model";
 import { createStandInClock } from "mechanaria-engine-core/systems/clock";
 import {
   createStandInStage,
   type Box,
+  type ClipFact,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { describe, expect, it } from "vitest";
 import descriptor from "./descriptor.json" with { type: "json" };
@@ -32,20 +33,25 @@ function show(
     readonly symbols?: readonly string[];
     readonly rest?: readonly (readonly string[])[];
     readonly lifecycle?: string;
+    readonly clips?: readonly ClipFact[];
+    readonly columns?: number;
   },
 ) {
+  const columns = options?.columns ?? 2;
+  const areaOpening = { ...opening, width: columns * 100 };
   const clock = createStandInClock();
   const stage = createStandInStage(clock.system, {
     table: {
-      elements: { reels: opening },
+      elements: { reels: areaOpening },
       reels: {
         element: "reels",
-        opening,
-        columns: 2,
+        opening: areaOpening,
+        columns,
         rows: 3,
         ...(options?.symbols && { symbols: options.symbols }),
         ...(options?.rest && { rest: options.rest }),
       },
+      ...(options?.clips && { clips: options.clips }),
     },
   });
   const model = createModel({
@@ -78,7 +84,7 @@ function show(
     attached(column).flatMap((one) =>
       "symbol" in one ? [{ y: one.center.y, symbol: one.symbol }] : [],
     );
-  return { model, running, stage, attached, words, shapes, pictures };
+  return { clock, model, running, stage, attached, words, shapes, pictures };
 }
 
 it("is described as its sample in the core says", () => {
@@ -274,4 +280,484 @@ it("mixes pictured and unpictured symbols in one grid, attaches top down, and us
   ]);
   expect(words(0)).toEqual({ 2: "bell" });
   expect(shapes(0)).toHaveLength(2);
+});
+
+describe("symbol clips", () => {
+  const symbolClips: readonly ClipFact[] = [
+    {
+      name: "land",
+      subject: { kind: "symbol", id: "cherry" },
+      length: 300,
+      repeating: false,
+    },
+    {
+      name: "win",
+      subject: { kind: "symbol", id: "cherry" },
+      length: 900,
+      repeating: false,
+    },
+    {
+      name: "land",
+      subject: { kind: "symbol", id: "lemon" },
+      length: 250,
+      repeating: false,
+    },
+  ];
+
+  const settle = async () => {
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+  };
+
+  it("plays each symbol's own clip in a mixed list and supports a single-position call", async () => {
+    const { clock, running, stage } = show(
+      [
+        ["cherry", "lemon", "cherry"],
+        ["lemon", "cherry", "lemon"],
+      ],
+      { cells: area },
+      { symbols: ["cherry", "lemon"], clips: symbolClips },
+    );
+    const events: [string, Data][] = [];
+    running.listen((event, data) => events.push([event, data]));
+
+    // Single position call
+    const single = running.call("playClip", {
+      clip: "land",
+      positions: [[0, 1]],
+      blend: 60,
+      strength: 0.8,
+    });
+    expect(stage.running.read("playing")).toEqual([
+      {
+        clip: "land",
+        subject: { kind: "symbol", scene: "table", symbol: "lemon" },
+        position: { column: 0, row: 1 },
+        play: 1,
+      },
+    ]);
+    clock.advance(260);
+    await single;
+    expect(events.filter(([e]) => e === "clipEnded")).toEqual([
+      [
+        "clipEnded",
+        {
+          clip: "land",
+          subject: { kind: "symbol", scene: "table", symbol: "lemon" },
+          position: { column: 0, row: 1 },
+          play: 1,
+          reason: "finished",
+        },
+      ],
+    ]);
+
+    // Mixed list: cherry (300 ms) and lemon (250 ms)
+    events.length = 0;
+    let mixedDone = false;
+    void running
+      .call("playClip", {
+        clip: "land",
+        positions: [
+          [0, 0],
+          [1, 0],
+        ],
+      })
+      .then(() => {
+        mixedDone = true;
+      });
+    clock.advance(260);
+    await settle();
+    expect(mixedDone).toBe(false);
+    expect(events.filter(([e]) => e === "clipEnded")).toHaveLength(1);
+    clock.advance(60);
+    await settle();
+    expect(mixedDone).toBe(true);
+    expect(events.filter(([e]) => e === "clipEnded")).toHaveLength(2);
+  });
+
+  it("ends at once for a symbol without a picture, one without the clip, an empty cell, an out-of-bounds position, and a moving reel", async () => {
+    const { running, stage } = show(
+      [
+        ["cherry", null, "bell"],
+        ["lemon", "cherry", "lemon"],
+      ],
+      { cells: area },
+      { symbols: ["cherry", "lemon"], clips: symbolClips },
+    );
+    const ended: Data[] = [];
+    running.listen((event, data) => {
+      if (event === "clipEnded") ended.push(data);
+    });
+    await running.call("setMoving", { reels: [false, true] });
+
+    await running.call("playClip", {
+      clip: "win",
+      positions: [
+        [0, 2], // unpictured symbol ("bell") -> missing
+        [0, 1], // empty cell (null) -> missing
+        [5, 0], // outside grid -> refused
+        [1, 1], // moving reel -> refused
+      ],
+    });
+    expect(ended.map((e) => [e["position"], e["reason"]])).toEqual([
+      [{ column: 0, row: 2 }, "missing"],
+      [{ column: 0, row: 1 }, "missing"],
+      [{ column: 5, row: 0 }, "refused"],
+      [{ column: 1, row: 1 }, "refused"],
+    ]);
+
+    // Symbol with picture ("lemon") but without the "win" clip -> missing
+    ended.length = 0;
+    await running.call("setMoving", { reels: [false, false] });
+    await running.call("playClip", {
+      clip: "win",
+      positions: [[1, 0]],
+    });
+    expect(ended).toEqual([
+      expect.objectContaining({
+        clip: "win",
+        subject: { kind: "symbol", scene: "table", symbol: "lemon" },
+        position: { column: 1, row: 0 },
+        reason: "missing",
+      }),
+    ]);
+    expect(stage.running.read("playing")).toEqual([]);
+  });
+
+  it("plays one clip without restarting when the same cell is in two wins at once", async () => {
+    const { clock, running, stage } = show(
+      [
+        ["cherry", "cherry", "lemon"],
+        ["cherry", "cherry", "lemon"],
+      ],
+      { cells: area },
+      { symbols: ["cherry", "lemon"], clips: symbolClips },
+    );
+    const started: Data[] = [];
+    const ended: Data[] = [];
+    running.listen((event, data) => {
+      if (event === "clipStarted") started.push(data);
+      if (event === "clipEnded") ended.push(data);
+    });
+
+    const first = running.call("playClip", {
+      clip: "win",
+      positions: [
+        [0, 0],
+        [1, 0],
+      ],
+    });
+    clock.advance(200);
+    await settle();
+    const second = running.call("playClip", {
+      clip: "win",
+      positions: [
+        [1, 0],
+        [1, 1],
+      ],
+    });
+    await settle();
+    expect(started).toHaveLength(3);
+    expect(
+      (stage.running.read("playing") as readonly Data[]).map(
+        (p) => p["position"],
+      ),
+    ).toEqual([
+      { column: 0, row: 0 },
+      { column: 1, row: 0 },
+      { column: 1, row: 1 },
+    ]);
+    // Duplicate ask for (1, 0) ended at once as refused without restarting the running clip.
+    expect(ended).toEqual([
+      expect.objectContaining({
+        clip: "win",
+        position: { column: 1, row: 0 },
+        reason: "refused",
+      }),
+    ]);
+
+    // Original (1, 0) clip finishes at 900 ms (frame 57 = 912 ms), not 1100 ms.
+    clock.advance(712);
+    await first;
+    expect(
+      (stage.running.read("playing") as readonly Data[]).map(
+        (p) => p["position"],
+      ),
+    ).toEqual([{ column: 1, row: 1 }]);
+    clock.advance(200);
+    await second;
+    expect(stage.running.read("playing")).toEqual([]);
+  });
+
+  it("stops active clips on moving reels when setMoving runs, and on a new grid, but keeps them across lifecycle changes", async () => {
+    const { model, running, stage } = show(
+      [
+        ["cherry", "cherry", "cherry"],
+        ["cherry", "cherry", "cherry"],
+      ],
+      { cells: area },
+      { symbols: ["cherry"], clips: symbolClips },
+    );
+    const ended: Data[] = [];
+    running.listen((event, data) => {
+      if (event === "clipEnded") ended.push(data);
+    });
+
+    const p0 = running.call("playClip", { clip: "win", positions: [[0, 0]] });
+    const p1 = running.call("playClip", { clip: "win", positions: [[1, 0]] });
+    // Lifecycle change alone does not interrupt active symbol clips.
+    model.write("lifecycle", "presenting");
+    model.write("lifecycle", "idle");
+    expect(stage.running.read("playing")).toHaveLength(2);
+
+    // Reel 0 starts moving -> stops (0, 0) only.
+    await running.call("setMoving", { reels: [true, false] });
+    await p0;
+    expect(ended).toEqual([
+      expect.objectContaining({
+        position: { column: 0, row: 0 },
+        reason: "stopped",
+      }),
+    ]);
+    expect(stage.running.read("playing")).toHaveLength(1);
+
+    // New grid written while (1, 0) plays -> stops (1, 0) cleanly.
+    await running.call("setMoving", { reels: [false, false] });
+    model.write("shown.grid", [
+      ["cherry", "cherry", "cherry"],
+      ["lemon", "cherry", "cherry"],
+    ]);
+    await p1;
+    expect(ended).toHaveLength(2);
+    expect(ended[1]).toMatchObject({
+      position: { column: 1, row: 0 },
+      reason: "stopped",
+    });
+    expect(stage.running.read("playing")).toEqual([]);
+  });
+
+  it("ends a win silently on snap with playing empty and lifted cleared at once", async () => {
+    const { clock, running, stage } = show(
+      [
+        ["cherry", "cherry", "cherry"],
+        ["cherry", "cherry", "cherry"],
+      ],
+      { cells: area },
+      { symbols: ["cherry"], clips: symbolClips },
+    );
+    const events: string[] = [];
+    running.listen((event) => events.push(event));
+
+    let settled = false;
+    void running
+      .call("playClip", {
+        clip: "win",
+        positions: [
+          [0, 0],
+          [1, 0],
+        ],
+      })
+      .then(() => {
+        settled = true;
+      });
+    expect(stage.running.read("playing")).toHaveLength(2);
+    expect(stage.lifted("table")).toEqual([
+      { column: 0, row: 0 },
+      { column: 1, row: 0 },
+    ]);
+
+    events.length = 0;
+    stage.running.snap();
+    running.snap();
+    expect(stage.running.read("playing")).toEqual([]);
+    expect(stage.lifted("table")).toEqual([]);
+    expect(events).toEqual([]);
+    clock.advance(2000);
+    await settle();
+    expect(events).toEqual([]);
+    expect(settled).toBe(false);
+  });
+
+  it("publishes a new grid before stopping active clips, and marks all reels moving in setMoving before stopping clips", async () => {
+    const { model, running, stage } = show(
+      [
+        ["cherry", "cherry", "cherry"],
+        ["cherry", "cherry", "cherry"],
+      ],
+      { cells: area },
+      { symbols: ["cherry", "lemon"], clips: symbolClips },
+    );
+
+    // 1. A listener on stage clipEnded triggered by a grid change sees the NEW symbol ("lemon").
+    const p0 = running.call("playClip", { clip: "win", positions: [[0, 0]] });
+    let followUp: Promise<Data> | undefined;
+    const stop1 = stage.running.listen((event, data) => {
+      if (event === "clipEnded" && data["reason"] === "stopped") {
+        stop1();
+        followUp = running.call("playClip", {
+          clip: "land",
+          positions: [[0, 0]],
+        });
+      }
+    });
+    const startedAfter: Data[] = [];
+    const stop2 = running.listen((event, data) => {
+      if (event === "clipStarted") startedAfter.push(data);
+    });
+    model.write("shown.grid", [
+      ["lemon", "cherry", "cherry"],
+      ["cherry", "cherry", "cherry"],
+    ]);
+    await p0;
+    expect(followUp).toBeDefined();
+    expect(startedAfter).toEqual([
+      expect.objectContaining({
+        clip: "land",
+        subject: { kind: "symbol", scene: "table", symbol: "lemon" },
+      }),
+    ]);
+    stop2();
+    running.snap();
+    stage.running.snap();
+
+    // 2. In setMoving([true, true]), all reels are already marked moving before reel 0's clipEnded fires.
+    model.write("shown.grid", [
+      ["cherry", "cherry", "cherry"],
+      ["cherry", "cherry", "cherry"],
+    ]);
+    const pReel0 = running.call("playClip", {
+      clip: "win",
+      positions: [[0, 0]],
+    });
+    const reel1Ended: Data[] = [];
+    const stop3 = stage.running.listen((event, data) => {
+      if (event === "clipEnded" && data["reason"] === "stopped") {
+        stop3();
+        void running.call("playClip", { clip: "land", positions: [[1, 0]] });
+      }
+    });
+    const stop4 = running.listen((event, data) => {
+      if (event === "clipEnded" && data["clip"] === "land") {
+        reel1Ended.push(data);
+      }
+    });
+    await running.call("setMoving", { reels: [true, true] });
+    await pReel0;
+    await settle();
+    stop4();
+    expect(reel1Ended).toEqual([
+      expect.objectContaining({
+        clip: "land",
+        position: { column: 1, row: 0 },
+        reason: "refused",
+      }),
+    ]);
+  });
+
+  it("ends every asked position as missing when the symbols module has no cells reference", async () => {
+    const { running } = show(
+      [
+        ["cherry", "cherry", "cherry"],
+        ["cherry", "cherry", "cherry"],
+      ],
+      {},
+      { symbols: ["cherry"], clips: symbolClips },
+    );
+    const ended: Data[] = [];
+    running.listen((event, data) => {
+      if (event === "clipEnded") ended.push(data);
+    });
+    await running.call("playClip", {
+      clip: "win",
+      positions: [
+        [0, 0],
+        [1, 1],
+      ],
+    });
+    expect(ended).toEqual([
+      expect.objectContaining({
+        clip: "win",
+        position: { column: 0, row: 0 },
+        reason: "missing",
+      }),
+      expect.objectContaining({
+        clip: "win",
+        position: { column: 1, row: 1 },
+        reason: "missing",
+      }),
+    ]);
+  });
+
+  it("stops only pre-existing plays on a grid change, letting new plays started from clipEnded finish", async () => {
+    const startGrid = [
+      ["cherry", "cherry", "cherry"],
+      ["cherry", "cherry", "cherry"],
+    ];
+    const nextGrid = [
+      ["lemon", "lemon", "lemon"],
+      ["lemon", "lemon", "lemon"],
+    ];
+    const clips: ClipFact[] = [
+      {
+        name: "win",
+        subject: { kind: "symbol", id: "cherry" },
+        length: 900,
+        repeating: false,
+      },
+      {
+        name: "land",
+        subject: { kind: "symbol", id: "lemon" },
+        length: 300,
+        repeating: false,
+      },
+    ];
+    const { clock, model, running, stage } = show(startGrid, undefined, {
+      symbols: ["cherry", "lemon"],
+      clips,
+    });
+    const ended: Data[] = [];
+    let landDone: Promise<unknown> | undefined;
+    stage.running.listen((event, data) => {
+      if (event !== "clipEnded") return;
+      ended.push(data);
+      if (!landDone && data["clip"] === "win" && data["reason"] === "stopped") {
+        landDone = Promise.resolve(
+          running.call("playClip", {
+            clip: "land",
+            positions: [
+              [0, 0],
+              [1, 0],
+              [0, 1],
+            ],
+          }),
+        );
+      }
+    });
+
+    const winDone = running.call("playClip", {
+      clip: "win",
+      positions: [[0, 0]],
+    });
+    clock.advance(200);
+
+    // Changing the grid to lemons must stop only the old cherry win play, NOT the new
+    // lemon land plays started synchronously from its clipEnded listener at (0,0), (1,0), and (0,1).
+    model.write("shown.grid", nextGrid);
+    await winDone;
+
+    const active = stage.running.read("playing") as readonly Data[];
+    expect(active).toHaveLength(3);
+    expect(active.map((p) => p["position"])).toEqual([
+      { column: 0, row: 0 },
+      { column: 1, row: 0 },
+      { column: 0, row: 1 },
+    ]);
+
+    clock.advance(320);
+    await landDone;
+    const landEnds = ended.filter((e) => e["clip"] === "land");
+    expect(landEnds).toHaveLength(3);
+    for (const end of landEnds) {
+      expect(end["reason"]).toBe("finished");
+    }
+  });
 });
