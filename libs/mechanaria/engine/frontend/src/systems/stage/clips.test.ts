@@ -1789,10 +1789,14 @@ describe("real Pixi stage motion behavior", () => {
       draw();
       expect(meshOf(built, "hero-a")?.texture).toBe(texLandClosed);
 
-      // Switch to bonus look mid-blink: stage updates and shows the bonus look's closed face.
+      // Switch to bonus look mid-blink: stage updates and shows the bonus look's closed face,
+      // while hero-b (whose picture stays) keeps the exact same Mesh node with no new nodes created.
+      const heroBMeshBefore = meshOf(built, "hero-b");
+      expect(heroBMeshBefore).toBeDefined();
       await stage.running.call("setLook", { scene: "arena", look: "bonus" });
       draw();
       expect(meshOf(built, "hero-a")?.texture).toBe(texBonusClosed);
+      expect(meshOf(built, "hero-b")).toBe(heroBMeshBefore);
 
       // Past 600 ms: returns to bonus look's open face.
       clock.advance(400); // t = 700 ms

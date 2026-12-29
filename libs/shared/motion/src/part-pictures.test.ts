@@ -3236,4 +3236,310 @@ describe("part pictures (animatica-foundation/11c)", () => {
     expect(meshBonus?.texture).toBe(texBonusOpen);
     player.destroy();
   });
+
+  it("preserves shared-parent depth order across update() for replaced texture, look change, middle of three, and checks pictures atomically before touching bindings", () => {
+    const size = { width: 16, height: 16 };
+    const rect = { x: 0, y: 0, ...size };
+    const orderScene = BuiltScene.parse({
+      projectId: "p",
+      sceneId: "s",
+      state: "built",
+      schemaVersion: 1,
+      revisionId: "1",
+      hierarchy: {
+        roots: ["bg", "a", "b", "c", "reels"],
+        elements: [
+          {
+            id: "bg",
+            name: "BG",
+            kind: "background",
+            assetId: "bg-a",
+            variantId: "bg-v",
+          },
+          {
+            id: "a",
+            name: "A",
+            kind: "prop",
+            assetId: "a-a",
+            variantId: "A1",
+            children: ["a-art"],
+          },
+          { id: "a-art", name: "A art", kind: "artwork" },
+          {
+            id: "b",
+            name: "B",
+            kind: "prop",
+            assetId: "b-a",
+            variantId: "B1",
+            children: ["b-art"],
+          },
+          { id: "b-art", name: "B art", kind: "artwork" },
+          {
+            id: "c",
+            name: "C",
+            kind: "prop",
+            assetId: "c-a",
+            variantId: "C1",
+            children: ["c-art"],
+          },
+          { id: "c-art", name: "C art", kind: "artwork" },
+          { id: "reels", name: "Reels", kind: "reels" },
+        ],
+      },
+      layouts: {
+        landscape: {
+          size,
+          safeArea: rect,
+          placements: {
+            bg: {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            a: {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            "a-art": {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            b: {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            "b-art": {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            c: {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            "c-art": {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+            reels: {
+              position: { x: 0, y: 0 },
+              scaleX: 1,
+              scaleY: 1,
+              rotation: 0,
+              visible: true,
+              opacity: 1,
+            },
+          },
+        },
+      },
+      grid: { opening: rect, columns: 1, rows: 1, symbols: ["sym"] },
+      variants: [
+        {
+          id: "bg-v",
+          assetId: "bg-a",
+          sourceId: "bg-s",
+          crop: { source: size, region: rect, output: size },
+          pivot: { x: 0, y: 0 },
+        },
+        {
+          id: "A1",
+          assetId: "a-a",
+          sourceId: "a-s1",
+          crop: { source: size, region: rect, output: size },
+          pivot: { x: 8, y: 8 },
+        },
+        {
+          id: "A2",
+          assetId: "a-a",
+          sourceId: "a-s2",
+          crop: { source: size, region: rect, output: size },
+          pivot: { x: 8, y: 8 },
+        },
+        {
+          id: "B1",
+          assetId: "b-a",
+          sourceId: "b-s1",
+          crop: { source: size, region: rect, output: size },
+          pivot: { x: 8, y: 8 },
+        },
+        {
+          id: "C1",
+          assetId: "c-a",
+          sourceId: "c-s1",
+          crop: { source: size, region: rect, output: size },
+          pivot: { x: 8, y: 8 },
+        },
+      ],
+    });
+    const makeRig = (elId: string, varId: string, closedId?: string): Rig => ({
+      target: { kind: "element", id: elId },
+      variant: {
+        id: varId,
+        assetId: `${elId}-a`,
+        sourceId: `${varId}-s`,
+        crop: { source: size, region: rect, output: size },
+        pivot: { x: 8, y: 8 },
+      },
+      bones: [{ id: "root", name: "Root", joint: { x: 8, y: 8 } }],
+      parts: [
+        {
+          id: "part",
+          pictureId: varId,
+          region: rect,
+          ...(closedId
+            ? { pictures: { closed: { pictureId: closedId } } }
+            : {}),
+          mesh: {
+            vertices: [
+              [0, 0, [["root", 1]]],
+              [16, 0, [["root", 1]]],
+              [16, 16, [["root", 1]]],
+              [0, 16, [["root", 1]]],
+            ],
+            indices: [0, 1, 2, 0, 2, 3],
+          },
+        },
+      ],
+    });
+    const texA1 = new Texture({ label: "A1" });
+    const texA1Closed1 = new Texture({ label: "A1-closed-1" });
+    const texA1Closed2 = new Texture({ label: "A1-closed-2" });
+    const texA2 = new Texture({ label: "A2" });
+    const texB1 = new Texture({ label: "B1" });
+    const texB1Closed1 = new Texture({ label: "B1-closed-1" });
+    const texB1Closed2 = new Texture({ label: "B1-closed-2" });
+    const texC1 = new Texture({ label: "C1" });
+    const pictures = new Map([
+      ["A1", texA1],
+      ["A1-closed", texA1Closed1],
+      ["A2", texA2],
+      ["B1", texB1],
+      ["B1-closed", texB1Closed1],
+      ["C1", texC1],
+    ]);
+    const sharedParent = new Container();
+    const rests = new Map([
+      ["a", new Container()],
+      ["b", new Container()],
+      ["c", new Container()],
+    ]);
+    const layers = [
+      {
+        kind: "artwork" as const,
+        transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+        opacity: 1,
+        tint: "#ffffff",
+      },
+    ];
+    const doc = readMotion({
+      schemaVersion: 1,
+      rigs: [
+        makeRig("a", "A1", "A1-closed"),
+        makeRig("b", "B1", "B1-closed"),
+        makeRig("c", "C1"),
+        makeRig("a", "A2"),
+      ],
+      clips: [],
+    });
+    const motionScene = {
+      layout: orderScene,
+      pictures,
+      shownPictures: new Map([
+        ["element:a", "A1"],
+        ["element:b", "B1"],
+        ["element:c", "C1"],
+      ]),
+      front: () => undefined,
+      artwork: () => undefined,
+      rig: (r: Rig) => ({
+        parent: sharedParent,
+        rest: rests.get(r.target.id)!,
+        layers,
+      }),
+    };
+    const childLabels = () => {
+      const findMesh = (node: Container): Mesh | undefined => {
+        if (node instanceof Mesh) return node;
+        for (const child of node.children) {
+          const found = findMesh(child);
+          if (found) return found;
+        }
+        return undefined;
+      };
+      return sharedParent.children.map((c) => findMesh(c)?.texture.label);
+    };
+
+    const player = playMotion(motionScene, doc);
+    expect(childLabels()).toEqual(["A1", "B1", "C1"]);
+
+    // 1) Replace A's closed-eyes texture and update: order stays A1, B1, C1 (not B1, C1, A1).
+    pictures.set("A1-closed", texA1Closed2);
+    player.update(doc);
+    expect(childLabels()).toEqual(["A1", "B1", "C1"]);
+
+    // 2) Replace middle figure B's closed-eyes texture and update: order stays A1, B1, C1,
+    // and A behind B is kept untouched.
+    const aChildBeforeBUpdate = sharedParent.children[0];
+    pictures.set("B1-closed", texB1Closed2);
+    player.update(doc);
+    expect(childLabels()).toEqual(["A1", "B1", "C1"]);
+    expect(sharedParent.children[0]).toBe(aChildBeforeBUpdate);
+
+    // 3) Look change switches A from A1 to A2: order stays A2, B1, C1.
+    motionScene.shownPictures = new Map([
+      ["element:a", "A2"],
+      ["element:b", "B1"],
+      ["element:c", "C1"],
+    ]);
+    player.update(doc);
+    expect(childLabels()).toEqual(["A2", "B1", "C1"]);
+
+    // 4) Reordering rigs in next doc updates shared-parent order to match a fresh start.
+    const reorderedDoc = readMotion({
+      schemaVersion: 1,
+      rigs: [doc.rigs[2]!, doc.rigs[1]!, doc.rigs[0]!, doc.rigs[3]!],
+      clips: [],
+    });
+    player.update(reorderedDoc);
+    expect(childLabels()).toEqual(["C1", "B1", "A2"]);
+
+    // 5) Atomic update: missing picture in next doc throws before touching existing bindings.
+    const brokenDoc = readMotion({
+      schemaVersion: 1,
+      rigs: [...reorderedDoc.rigs, makeRig("a", "A3-missing")],
+      clips: [],
+    });
+    const beforeChildren = [...sharedParent.children];
+    expect(() => player.update(brokenDoc)).toThrow(/A3-missing/);
+    expect(sharedParent.children).toEqual(beforeChildren);
+    expect(childLabels()).toEqual(["C1", "B1", "A2"]);
+
+    player.destroy();
+  });
 });

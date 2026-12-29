@@ -259,18 +259,35 @@ export function playMotion(
     return view;
   }
 
+  function unbind(key: string, view: RigView) {
+    showRig(view, undefined);
+    view.drawing.destroy();
+    rigs.delete(key);
+  }
+
+  function checkAll(doc: MotionDocument) {
+    for (const rig of doc.rigs) checkRigPictures(scene.pictures, rig);
+  }
+
   function bindElements() {
-    for (const rig of motion.rigs) checkRigPictures(scene.pictures, rig);
-    const seen = new Set<string>();
+    const done = new Set<string>();
     for (const rig of motion.rigs) {
       if (rig.target.kind !== "element") continue;
-      const key = targetKey(rig.target);
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const rKey = rigKey(rig.target);
+      if (done.has(rKey)) continue;
+      done.add(rKey);
       const chosen = rigForTarget(rig.target);
-      if (!chosen || rigs.has(rigKey(chosen.target))) continue;
-      const view = bind(chosen);
-      if (view) showRig(view, drawMovement(chosen, [], 0));
+      if (!chosen) continue;
+      let view = rigs.get(rKey);
+      if (!view) {
+        view = bind(chosen);
+        if (!view) continue;
+        showRig(view, drawMovement(chosen, [], 0));
+      }
+      for (const [k, other] of rigs) {
+        if (k === rKey) break;
+        if (other.parent === view.parent && !done.has(k)) unbind(k, other);
+      }
     }
   }
 
@@ -279,10 +296,11 @@ export function playMotion(
   }
 
   function restoreFollower(follower: Follower) {
-    follower.container.position.set(follower.origPos.x, follower.origPos.y);
-    follower.container.scale.set(follower.origScale.x, follower.origScale.y);
-    follower.container.rotation = follower.origRotation;
-    follower.container.skew.set(follower.origSkew.x, follower.origSkew.y);
+    const { container, origPos, origScale, origSkew } = follower;
+    container.position.set(origPos.x, origPos.y);
+    container.scale.set(origScale.x, origScale.y);
+    container.rotation = follower.origRotation;
+    container.skew.set(origSkew.x, origSkew.y);
     follower.active = false;
   }
 
@@ -346,11 +364,7 @@ export function playMotion(
 
   function reset() {
     releasePlays();
-    for (const view of rigs.values()) {
-      showRig(view, undefined);
-      view.drawing.destroy();
-    }
-    rigs.clear();
+    for (const [key, view] of rigs) unbind(key, view);
     boxes.clear();
   }
 
@@ -379,17 +393,16 @@ export function playMotion(
       for (const [id, play] of list) {
         if (play.end > time) {
           alive.push(play);
-          continue;
-        }
-        if (ended >= 3 || !alive.length) continue;
-        const needed =
-          play.end + blendMs > time ||
-          alive.some(
-            (other) =>
-              other.start <= play.end &&
-              other.start + (other.blend ?? blendMs) > time,
-          );
-        if (needed) {
+        } else if (
+          ended < 3 &&
+          alive.length &&
+          (play.end + blendMs > time ||
+            alive.some(
+              (other) =>
+                other.start <= play.end &&
+                other.start + (other.blend ?? blendMs) > time,
+            ))
+        ) {
           ended += 1;
           kept.add(id);
           alive.push(play);
@@ -407,9 +420,9 @@ export function playMotion(
     const kept = keepPlays(time);
     const starts = movementStarts(
       clips,
-      [...kept]
-        .map((id) => plays.get(id)!)
-        .filter(({ start }) => start <= time),
+      [...plays].flatMap(([id, play]) =>
+        play.start <= time && kept.has(id) ? [play] : [],
+      ),
     );
     for (const { clip, start, end, position } of starts) {
       if (clip.target.kind === "symbol" && start <= time && time < end) {
@@ -532,6 +545,7 @@ export function playMotion(
     }
   }
 
+  checkAll(motion);
   bindElements();
   return {
     play(name, start, options = {}) {
@@ -595,6 +609,7 @@ export function playMotion(
     },
     update(next) {
       if (destroyed) return;
+      checkAll(next);
       releasePlays();
       motion = next;
       clips = clipIndex(next);
@@ -604,8 +619,7 @@ export function playMotion(
           view.rig.target.kind === "element"
             ? rigForTarget(view.rig.target)
             : undefined;
-        const binding =
-          chosen === view.rig ? scene.rig(chosen, view.position) : undefined;
+        const binding = chosen === view.rig ? scene.rig(chosen) : undefined;
         if (
           binding &&
           binding.parent === view.parent &&
@@ -624,9 +638,7 @@ export function playMotion(
           view.subjectBones = subjectBoneIds(motion, view.rig.target);
           continue;
         }
-        showRig(view, undefined);
-        view.drawing.destroy();
-        rigs.delete(key);
+        unbind(key, view);
       }
       bindElements();
       for (const [id, play] of plays) {

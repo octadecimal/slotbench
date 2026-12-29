@@ -234,6 +234,36 @@ test("draws overlapping subjects in each subject's first-rig order (A2 behind B 
   expect(center[3]).toBe(255);
 });
 
+test("keeps shared-parent depth order in WebGL across update() for replaced texture, look change, and middle of three", async ({
+  page,
+}) => {
+  const { initial, afterReplaceA, afterLookA, afterMiddleB } =
+    await page.evaluate(() =>
+      window.motionProbe.partPicturesUpdateDepthOrder(),
+    );
+  const isRed = (p: number[]) => p[0]! > 190 && p[1]! < 60 && p[2]! < 60;
+  const isCyan = (p: number[]) => p[0]! < 60 && p[1]! > 170 && p[2]! > 190;
+  const isGreen = (p: number[]) => p[0]! < 60 && p[1]! > 170 && p[2]! < 100;
+  const isYellow = (p: number[]) => p[0]! > 210 && p[1]! > 190 && p[2]! < 60;
+  const isBlue = (p: number[]) => p[0]! < 60 && p[1]! < 110 && p[2]! > 200;
+
+  expect(isRed(initial.aOnly)).toBe(true);
+  expect(isGreen(initial.ab)).toBe(true);
+  expect(isBlue(initial.abc)).toBe(true);
+
+  expect(isRed(afterReplaceA.aOnly)).toBe(true);
+  expect(isGreen(afterReplaceA.ab)).toBe(true);
+  expect(isBlue(afterReplaceA.abc)).toBe(true);
+
+  expect(isCyan(afterLookA.aOnly)).toBe(true);
+  expect(isGreen(afterLookA.ab)).toBe(true);
+  expect(isBlue(afterLookA.abc)).toBe(true);
+
+  expect(isCyan(afterMiddleB.aOnly)).toBe(true);
+  expect(isYellow(afterMiddleB.ab)).toBe(true);
+  expect(isBlue(afterMiddleB.abc)).toBe(true);
+});
+
 test("keeps a packed empty alternate picture transparent at one-third and quarter scale in WebGL without neighbor bleed", async ({
   page,
 }) => {

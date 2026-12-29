@@ -2177,6 +2177,181 @@ export async function partPicturesSubjectOrder() {
   return { center };
 }
 
+export async function partPicturesUpdateDepthOrder() {
+  const size = { width: 24, height: 24 };
+  const rect = { x: 0, y: 0, ...size };
+  const solidTex = (rgb: [number, number, number]) => {
+    const c = canvas(24, 24);
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
+    ctx.fillRect(0, 0, 24, 24);
+    return new Texture({ source: new CanvasSource({ resource: c }) });
+  };
+  const texA1 = solidTex([220, 30, 30]); // red
+  const texA1Closed1 = solidTex([200, 50, 200]); // magenta
+  const texA1Closed2 = solidTex([255, 80, 180]); // pink
+  const texA2 = solidTex([30, 200, 220]); // cyan
+  const texB1Green = solidTex([30, 200, 70]); // green
+  const texB1Yellow = solidTex([240, 220, 30]); // yellow
+  const texC1 = solidTex([30, 80, 230]); // blue
+
+  const makeRig = (
+    elId: string,
+    varId: string,
+    x0: number,
+    x1: number,
+    closedId?: string,
+  ) => ({
+    target: { kind: "element" as const, id: elId },
+    variant: {
+      id: varId,
+      assetId: `${elId}-a`,
+      sourceId: `${varId}-s`,
+      crop: { source: size, region: rect, output: size },
+      pivot: { x: 12, y: 12 },
+    },
+    bones: [{ id: "root", name: "Root", joint: { x: 12, y: 12 } }],
+    parts: [
+      {
+        id: "part",
+        pictureId: varId,
+        region: rect,
+        ...(closedId ? { pictures: { closed: { pictureId: closedId } } } : {}),
+        mesh: {
+          vertices: [
+            [x0, 0, [["root", 1]]] as [number, number, [string, number][]],
+            [x1, 0, [["root", 1]]] as [number, number, [string, number][]],
+            [x1, 24, [["root", 1]]] as [number, number, [string, number][]],
+            [x0, 24, [["root", 1]]] as [number, number, [string, number][]],
+          ],
+          indices: [0, 1, 2, 0, 2, 3],
+        },
+      },
+    ],
+  });
+
+  // A covers x=0..16, B covers x=6..20, C covers x=12..24.
+  // Pixel (2, 12) is A only; (8, 12) is A ∩ B (B on top); (14, 12) is A ∩ B ∩ C (C on top).
+  const doc = readMotion({
+    schemaVersion: 1,
+    rigs: [
+      makeRig("a", "A1", 0, 16, "A1-closed"),
+      makeRig("b", "B1", 6, 20),
+      makeRig("c", "C1", 12, 24),
+      makeRig("a", "A2", 0, 16),
+    ],
+    clips: [],
+  });
+
+  const app = new Application();
+  await app.init({
+    width: 24,
+    height: 24,
+    preference: "webgl",
+    resolution: 1,
+    autoStart: false,
+    antialias: false,
+    preserveDrawingBuffer: true,
+    backgroundAlpha: 0,
+  });
+  const layers = [
+    {
+      kind: "artwork" as const,
+      transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+      opacity: 1,
+      tint: "#ffffff",
+    },
+  ];
+  const pictures = new Map([
+    ["A1", texA1],
+    ["A1-closed", texA1Closed1],
+    ["A2", texA2],
+    ["B1", texB1Green],
+    ["C1", texC1],
+  ]);
+  const rests = new Map([
+    ["a", new Container()],
+    ["b", new Container()],
+    ["c", new Container()],
+  ]);
+  const motionScene = {
+    layout: {
+      projectId: "p",
+      sceneId: "s",
+      state: "built" as const,
+      schemaVersion: 1 as const,
+      revisionId: "1",
+      hierarchy: { roots: [], elements: [] },
+      layouts: { landscape: { size, safeArea: rect, placements: {} } },
+      grid: { opening: rect, columns: 1, rows: 1, symbols: ["a"] },
+      variants: [],
+    },
+    pictures,
+    shownPictures: new Map([
+      ["element:a", "A1"],
+      ["element:b", "B1"],
+      ["element:c", "C1"],
+    ]),
+    front: () => undefined,
+    artwork: () => undefined,
+    rig: (r: { target: { id: string } }) => ({
+      parent: app.stage,
+      rest: rests.get(r.target.id)!,
+      layers,
+    }),
+  };
+
+  const samplePixels = () => {
+    player.draw(0);
+    app.render();
+    const read = canvas(24, 24);
+    const ctx = read.getContext("2d")!;
+    ctx.drawImage(app.canvas, 0, 0);
+    const px = (x: number, y: number) => {
+      const d = ctx.getImageData(x, y, 1, 1).data;
+      return [d[0]!, d[1]!, d[2]!, d[3]!];
+    };
+    return { aOnly: px(2, 12), ab: px(8, 12), abc: px(14, 12) };
+  };
+
+  const player = playMotion(motionScene, doc);
+  const initial = samplePixels();
+
+  // 1) Replaced named-picture texture on A: B stays over A, C stays over B.
+  pictures.set("A1-closed", texA1Closed2);
+  player.update(doc);
+  const afterReplaceA = samplePixels();
+
+  // 2) Look change switches A from A1 (red) to A2 (cyan): A2 is behind B (green) and C (blue).
+  motionScene.shownPictures = new Map([
+    ["element:a", "A2"],
+    ["element:b", "B1"],
+    ["element:c", "C1"],
+  ]);
+  player.update(doc);
+  const afterLookA = samplePixels();
+
+  // 3) Replaced texture on middle figure B (green -> yellow): B stays over A2, C (blue) stays over B!
+  pictures.set("B1", texB1Yellow);
+  player.update(doc);
+  const afterMiddleB = samplePixels();
+
+  player.destroy();
+  for (const t of [
+    texA1,
+    texA1Closed1,
+    texA1Closed2,
+    texA2,
+    texB1Green,
+    texB1Yellow,
+    texC1,
+  ]) {
+    t.destroy(true);
+  }
+  app.destroy();
+  return { initial, afterReplaceA, afterLookA, afterMiddleB };
+}
+
 const motionProbe = {
   sheet,
   restDifference,
@@ -2209,6 +2384,7 @@ const motionProbe = {
   partPicturesEmptyAndSimultaneous,
   partPicturesPackedNoBleed,
   partPicturesSubjectOrder,
+  partPicturesUpdateDepthOrder,
 };
 declare global {
   interface Window {

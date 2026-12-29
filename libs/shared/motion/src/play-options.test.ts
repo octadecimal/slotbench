@@ -6,6 +6,7 @@ import type { Clip } from "./clip.js";
 import type { MotionDocument } from "./document.js";
 import { markersBetween } from "./index.js";
 import { momentAt } from "./moment.js";
+import type { Movement } from "./movement.js";
 import { playMotion } from "./pixi/player.js";
 
 const variant = {
@@ -881,6 +882,264 @@ describe("player lifecycle: clear, finite expiry, and selective update", () => {
     expect(heroMeshAfterTex!.texture).toBe(nextTex);
     expect(heroMeshAfterTex!.geometry.positions[0]).toBeCloseTo(50);
     expect(findMesh(sidekickParent)).toBe(sidekickMeshBefore);
+    player.destroy();
+  });
+
+  it("keeps a still-running play in charge when an earlier equal-start play ends, with and without forget", () => {
+    const shortMove: Clip = {
+      kind: "movement",
+      id: "short-10",
+      name: "short",
+      target: { kind: "element", id: "hero" },
+      length: 100,
+      hold: 0,
+      strength: 1,
+      easing: "even",
+      whole: [
+        { at: 0, pose: [10, 0, 0, 1, 1] },
+        { at: 1, pose: [10, 0, 0, 1, 1] },
+      ],
+      bones: [],
+    };
+    const longMove: Clip = {
+      kind: "movement",
+      id: "long-30",
+      name: "long",
+      target: { kind: "element", id: "hero" },
+      length: 1000,
+      hold: 0,
+      strength: 1,
+      easing: "even",
+      whole: [
+        { at: 0, pose: [30, 0, 0, 1, 1] },
+        { at: 1, pose: [30, 0, 0, 1, 1] },
+      ],
+      bones: [],
+    };
+    const doc: MotionDocument = {
+      schemaVersion: 1,
+      rigs: motion.rigs,
+      clips: [shortMove, longMove],
+    };
+
+    for (const doForget of [false, true]) {
+      const rigParent = new Container();
+      const player = playMotion(
+        {
+          layout: scene,
+          pictures: new Map([["hero-1", new Texture({ label: "hero-1" })]]),
+          front: () => new Container(),
+          artwork: () => new Container(),
+          rig: () => ({
+            parent: rigParent,
+            rest: new Container(),
+            layers: [
+              {
+                kind: "artwork",
+                transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+                tint: "#ffffff",
+                opacity: 1,
+              },
+            ],
+          }),
+        },
+        doc,
+      );
+      const xOf = () => {
+        const search = (node: Container): Mesh | undefined => {
+          if (node instanceof Mesh) return node;
+          for (const child of node.children) {
+            const found = search(child);
+            if (found) return found;
+          }
+          return undefined;
+        };
+        const mesh = search(rigParent);
+        return mesh && mesh.geometry instanceof MeshGeometry
+          ? mesh.geometry.positions[0]
+          : undefined;
+      };
+
+      player.play("short", 0, { target: { kind: "element", id: "hero" } });
+      player.play("long", 0, { target: { kind: "element", id: "hero" } });
+      for (const t of [0, 50, 99, 100, 101, 150, 500]) {
+        if (doForget) player.forget(t);
+        player.draw(t);
+        const expected = momentAt(doc, longMove, t, {
+          earlier: [{ clip: shortMove, start: 0, end: 100 }],
+        });
+        expect(xOf(), `forget=${doForget} t=${t}`).toBeCloseTo(
+          expected!.whole.tx,
+          5,
+        );
+        expect(xOf(), `forget=${doForget} t=${t}`).toBeCloseTo(30, 5);
+      }
+      player.destroy();
+    }
+  });
+
+  it("matches momentAt across a fixed-seed random run of overlapping plays with equal and different starts, ends, and blends", () => {
+    const makeMove = (
+      id: string,
+      x: number,
+      y: number,
+      length: number,
+    ): Movement => ({
+      kind: "movement",
+      id,
+      name: id,
+      target: { kind: "element", id: "hero" },
+      length,
+      hold: 0,
+      strength: 1,
+      easing: "even",
+      whole: [
+        { at: 0, pose: [x, y, 0, 1, 1] },
+        { at: 1, pose: [x + 20, y - 10, 0, 1, 1] },
+      ],
+      bones: [],
+    });
+    const clips = [
+      makeMove("m0", 10, 0, 100),
+      makeMove("m1", 30, 15, 300),
+      makeMove("m2", -25, 40, 150),
+      makeMove("m3", 55, -20, 600),
+      makeMove("m4", -10, -35, 80),
+      makeMove("m5", 40, 25, 220),
+    ];
+    const doc: MotionDocument = {
+      schemaVersion: 1,
+      rigs: motion.rigs,
+      clips,
+    };
+
+    let seed = 0x51a7c0de;
+    const nextInt = (max: number) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed % max;
+    };
+
+    const rigParent = new Container();
+    const player = playMotion(
+      {
+        layout: scene,
+        pictures: new Map([["hero-1", new Texture({ label: "hero-1" })]]),
+        front: () => new Container(),
+        artwork: () => new Container(),
+        rig: () => ({
+          parent: rigParent,
+          rest: new Container(),
+          layers: [
+            {
+              kind: "artwork",
+              transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+              tint: "#ffffff",
+              opacity: 1,
+            },
+          ],
+        }),
+      },
+      doc,
+    );
+    const posOf = (): [number, number] | undefined => {
+      const search = (node: Container): Mesh | undefined => {
+        if (node instanceof Mesh) return node;
+        for (const child of node.children) {
+          const found = search(child);
+          if (found) return found;
+        }
+        return undefined;
+      };
+      const mesh = search(rigParent);
+      return mesh && mesh.geometry instanceof MeshGeometry
+        ? [mesh.geometry.positions[0]!, mesh.geometry.positions[1]!]
+        : undefined;
+    };
+
+    type Rec = {
+      clip: (typeof clips)[number];
+      start: number;
+      end: number;
+      blend: number;
+    };
+    const history: Rec[] = [];
+    const blends = [0, 60, 120, 240];
+
+    // Schedule 30 plays with equal and different starts, different ends, timed stops, and mixed blends.
+    let now = 0;
+    let sameStartRun = 0;
+    let maxEnd = 0;
+    let equalStartPairs = 0;
+    for (let i = 0; i < 30; i++) {
+      // ~35% chance of sharing the exact start time with the previous play (up to 2 in a row).
+      if (i > 0 && (sameStartRun >= 1 || nextInt(100) >= 35)) {
+        now += 90 + nextInt(150);
+        sameStartRun = 0;
+      } else if (i > 0) {
+        sameStartRun++;
+        equalStartPairs++;
+      }
+      const eligible = clips.filter((c) => now + clipEnd(c) >= maxEnd);
+      const clip = eligible[nextInt(eligible.length)]!;
+      const blend = blends[nextInt(blends.length)]!;
+      const id = player.play(clip.name, now, {
+        target: { kind: "element", id: "hero" },
+        blend,
+      });
+      expect(id).toBeDefined();
+      let end = now + clipEnd(clip);
+      // 30% chance of an early timed stop that does not end before an earlier play.
+      const minStop = Math.max(now + 25, maxEnd);
+      if (nextInt(100) < 30 && minStop < end) {
+        const stopAt = minStop + nextInt(end - minStop);
+        player.stop(id!, stopAt);
+        end = stopAt;
+      }
+      maxEnd = Math.max(maxEnd, end);
+      history.push({ clip, start: now, end, blend });
+    }
+    expect(equalStartPairs).toBeGreaterThan(0);
+
+    const maxTime = maxEnd + 200;
+    let steps = 0;
+    for (let t = 0; t <= maxTime; t += 15) {
+      player.forget(t);
+      player.draw(t);
+      const actual = posOf()!;
+
+      // Find the winning active clip at time `t` in play order.
+      let winIdx = -1;
+      for (let i = history.length - 1; i >= 0; i--) {
+        const rec = history[i]!;
+        if (rec.start <= t && t < rec.end) {
+          winIdx = i;
+          break;
+        }
+      }
+      if (winIdx < 0) {
+        expect(actual[0], `rest x at t=${t}`).toBeCloseTo(0, 4);
+        expect(actual[1], `rest y at t=${t}`).toBeCloseTo(0, 4);
+      } else {
+        const win = history[winIdx]!;
+        const earlier = history
+          .slice(0, winIdx)
+          .filter((h) => h.start <= win.start)
+          .map((h) => ({
+            clip: h.clip,
+            start: h.start - win.start,
+            end: h.end - win.start,
+            blend: h.blend,
+          }));
+        const expected = momentAt(doc, win.clip, t - win.start, {
+          earlier,
+          blend: win.blend,
+        });
+        expect(actual[0], `x at t=${t}`).toBeCloseTo(expected!.whole.tx, 4);
+        expect(actual[1], `y at t=${t}`).toBeCloseTo(expected!.whole.ty, 4);
+      }
+      steps++;
+    }
+    expect(steps).toBeGreaterThan(200);
     player.destroy();
   });
 });
