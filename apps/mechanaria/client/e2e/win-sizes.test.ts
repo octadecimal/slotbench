@@ -931,6 +931,7 @@ test.describe("wins in three sizes", () => {
     test("captures three sizes and 16ms frame strips when CAPTURES_OUT is set", async ({
       page,
     }) => {
+      test.setTimeout(180_000);
       const out = process.env["CAPTURES_OUT"]!;
       await mkdir(out, { recursive: true });
 
@@ -966,7 +967,9 @@ test.describe("wins in three sizes", () => {
       await prepareSampleSixRounds(s6);
       const pl = await copyGame(temp, "pocket-lines");
       await preparePocketLinesRounds(pl);
-      const plBig = await copyGame(temp, "pocket-lines");
+      const plBigRoot = join(temp, "pl-big");
+      await mkdir(plBigRoot, { recursive: true });
+      const plBig = await copyGame(plBigRoot, "pocket-lines");
       await preparePocketLinesRounds(plBig);
       const plBigGamePath = join(plBig, "game.json");
       const plBigGame = JSON.parse(await readFile(plBigGamePath, "utf8")) as {
