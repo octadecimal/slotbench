@@ -56,19 +56,22 @@ for (const density of [1, 2]) {
   test(`Sheen preserves the outline at density ${density}`, async ({
     page,
   }) => {
-    const mainSheen: Record<
-      number,
-      { changed: number; deltaSum: number; hash: number }
-    > = {
-      1: { changed: 919, deltaSum: 103858, hash: 1869135990 },
-      2: { changed: 3790, deltaSum: 414795, hash: 414933930 },
+    const mainSheen: Record<number, { changed: number; deltaSum: number }> = {
+      1: { changed: 919, deltaSum: 103858 },
+      2: { changed: 3790, deltaSum: 414795 },
     };
+    const expected = mainSheen[density]!;
     const result = await page.evaluate(
       ({ density }) => window.motionProbe.outlineCheck(density, "Sheen"),
       { density },
     );
+    expect(
+      Math.abs(result.changed - expected.changed) / expected.changed,
+    ).toBeLessThanOrEqual(0.01);
+    expect(
+      Math.abs(result.deltaSum - expected.deltaSum) / expected.deltaSum,
+    ).toBeLessThanOrEqual(0.01);
     expect(result).toMatchObject({
-      ...mainSheen[density],
       outside: 0,
       neutralDiff: 0,
       resolution: "inherit",

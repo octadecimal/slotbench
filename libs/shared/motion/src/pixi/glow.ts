@@ -66,9 +66,7 @@ export function glowDrawing() {
   sprite.anchor.set(0.5);
   const m = new Matrix();
   return {
-    hide() {
-      sprite.visible = false;
-    },
+    view: sprite,
     draw(
       entry: GlowEntry,
       color: number,
@@ -121,15 +119,12 @@ export function fitRigTransform(
     r2 = 0,
     dot = 0,
     cross = 0;
-  for (let i = 0; i < rig.parts.length; i++) {
-    const rest = rig.parts[i]!.mesh.vertices;
+  for (const [i, part] of rig.parts.entries()) {
+    const rest = part.mesh.vertices;
     const pts = moment.parts[i]?.points;
-    if (!pts || pts.length !== rest.length) continue;
-    for (let j = 0; j < rest.length; j++) {
-      const rx = rest[j]![0],
-        ry = rest[j]![1],
-        px = pts[j]![0],
-        py = pts[j]![1];
+    if (pts?.length !== rest.length) continue;
+    for (const [j, [rx, ry]] of rest.entries()) {
+      const [px, py] = pts[j]!;
       sx0 += rx;
       sy0 += ry;
       sx1 += px;

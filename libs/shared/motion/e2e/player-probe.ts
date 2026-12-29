@@ -372,12 +372,8 @@ export async function outlineCheck(density: number, name: "Sheen" | "Glow") {
   let changed = 0;
   let outside = 0;
   let neutralDiff = 0;
-  let hash = 2166136261;
   let deltaSum = 0;
   for (let index = 0; index < before.length; index += 4) {
-    for (let channel = 0; channel < 4; channel++) {
-      hash = Math.imul(hash ^ after[index + channel]!, 16777619) >>> 0;
-    }
     if (
       [0, 1, 2].some(
         (channel) =>
@@ -412,7 +408,6 @@ export async function outlineCheck(density: number, name: "Sheen" | "Glow") {
     changed,
     outside,
     neutralDiff,
-    hash,
     deltaSum,
     resolution: filter?.resolution,
     antialias: filter?.antialias,

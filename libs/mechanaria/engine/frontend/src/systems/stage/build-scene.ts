@@ -7,6 +7,7 @@ import {
   Container,
   Graphics,
   Matrix as PixiMatrix,
+  Rectangle,
   RenderLayer,
   Sprite,
   type Texture,
@@ -33,6 +34,45 @@ function invertible(m: Matrix) {
   const det = m.a * m.d - m.b * m.c;
   const norm = m.a * m.a + m.b * m.b + m.c * m.c + m.d * m.d;
   return Number.isFinite(det) && Math.abs(det) > 1e-12 * norm;
+}
+
+interface LocalBox {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+function maskContentBox(texture: Texture): LocalBox {
+  const { width, height } = texture;
+  const resource: unknown = texture.source.resource;
+  if (!(resource instanceof Uint8Array) || resource.length < width * height * 4)
+    return { x: 0, y: 0, width, height };
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < height; y += 1) {
+    const row = y * width * 4;
+    for (let x = 0; x < width; x += 1) {
+      if (resource[row + x * 4]! > 0) {
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) return { x: 0, y: 0, width, height };
+  return { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+}
+
+function unionBox(a: LocalBox, b: LocalBox): LocalBox {
+  const x0 = Math.min(a.x, b.x);
+  const y0 = Math.min(a.y, b.y);
+  const x1 = Math.max(a.x + a.width, b.x + b.width);
+  const y1 = Math.max(a.y + a.height, b.y + b.height);
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
 
 type LayoutName = "landscape" | "portrait";
@@ -82,6 +122,9 @@ export function buildScene(
             mask:
               layout.reelClip &&
               pixiMatrix(relative(node.world, layout.reelClip.transform)),
+            maskMatrix:
+              layout.reelClip &&
+              relative(node.world, layout.reelClip.transform),
           },
         ] as const;
       }),
@@ -287,8 +330,11 @@ export function buildScene(
                 first.grid.opening.height,
               )
               .fill("#ffffff");
+    const maskLocalBox =
+      mask instanceof Sprite && reelMask ? maskContentBox(reelMask) : undefined;
+    let strips: Container | undefined;
     if (mask) {
-      const strips = new Container({ mask });
+      strips = new Container({ mask });
       if (mask instanceof Sprite) container.addChild(mask);
       else strips.addChild(mask);
       if (glowLayer) strips.addChild(shadowLayer, glowLayer, reelLayer);
@@ -330,6 +376,7 @@ export function buildScene(
         grid,
         node,
         mask: matrix,
+        maskMatrix,
       } = measured.place(id);
       const above =
         parent === undefined ? undefined : measured.place(parent).node;
@@ -351,7 +398,25 @@ export function buildScene(
       return () => {
         container.scale.set(scaleX, scaleY);
         container.rotation = rotation;
-        if (mask instanceof Sprite && matrix) mask.setFromMatrix(matrix);
+        if (mask instanceof Sprite && matrix) {
+          mask.setFromMatrix(matrix);
+          if (strips && maskMatrix && maskLocalBox) {
+            // Fix the AlphaMask filter surface to the reel mask's actual opening so lights
+            // or moving symbols never grow the masked container and trigger a new surface.
+            const box = unionBox(
+              first.grid.opening,
+              boxThrough(maskMatrix, maskLocalBox),
+            );
+            const x0 = Math.floor(box.x) - 1;
+            const y0 = Math.floor(box.y) - 1;
+            strips.boundsArea = new Rectangle(
+              x0,
+              y0,
+              Math.ceil(box.x + box.width) - x0 + 1,
+              Math.ceil(box.y + box.height) - y0 + 1,
+            );
+          }
+        }
         // The reels and their mask keep their own landscape coordinates.
         part.grid = kind === "reels" ? reelGrid : grid;
         part.setRest(kind === "reels" ? first.own : own, rest, sceneBox);
