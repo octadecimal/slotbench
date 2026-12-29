@@ -41,6 +41,7 @@ import {
   normalizePartId,
   type CharacterKind,
   type Point2D,
+  type Slice10BoneSpec,
 } from "./kinds.js";
 import {
   getPicturePresence,
@@ -645,22 +646,21 @@ class EvidenceDoor {
     return result;
   }
 
-  private async verifyJobArtifact(
-    jobId: string,
+  private async verifyJobIdentity(
+    job: StageBJobSpec,
+    entry: RunnerManifestEntry,
     expectedNativeSize?: NativeSize,
-  ): Promise<VerifiedArtifact> {
-    const job = this.jobById.get(jobId);
-    if (!job) {
-      return { ok: false, reason: `unknown jobId ${jobId}` };
-    }
-    const entry = this.manifest.entries[jobId];
-    if (entry?.status !== "completed") {
-      return {
-        ok: false,
-        reason: `job ${jobId} is not completed in manifest.json (status: ${entry?.status ?? "missing"})`,
-      };
-    }
-    // Review-4 point 8: verify complete job identity (jobId, backend, kind, seed, outputPath)
+    requireKind = false,
+  ): Promise<
+    | {
+        ok: true;
+        nativeSize: NativeSize;
+        expectedLlamaBones?: readonly Slice10BoneSpec[];
+      }
+    | { ok: false; reason: string }
+  > {
+    const { jobId } = job;
+    // Verify complete job identity (jobId, backend, kind, seed, outputPath, nativeSize, inputs, requestHash)
     if (entry.jobId !== job.jobId) {
       return {
         ok: false,
@@ -673,7 +673,14 @@ class EvidenceDoor {
         reason: `manifest backend mismatch for ${jobId}: got "${entry.backend ?? "missing"}", expected "${job.backend}"`,
       };
     }
-    if (entry.kind !== undefined && entry.kind !== job.kind) {
+    if (requireKind) {
+      if (entry.kind !== job.kind) {
+        return {
+          ok: false,
+          reason: `manifest kind mismatch for ${jobId}: got "${entry.kind ?? "missing"}", expected "${job.kind}"`,
+        };
+      }
+    } else if (entry.kind !== undefined && entry.kind !== job.kind) {
       return {
         ok: false,
         reason: `manifest kind mismatch for ${jobId}: got "${entry.kind}", expected "${job.kind}"`,
@@ -690,9 +697,6 @@ class EvidenceDoor {
         ok: false,
         reason: `manifest outputPath mismatch for ${jobId}: got "${entry.outputPath}", expected "${job.outputRelPath}"`,
       };
-    }
-    if (!entry.sha256) {
-      return { ok: false, reason: `manifest entry ${jobId} missing sha256` };
     }
     if (!entry.nativeSize) {
       return {
@@ -816,15 +820,53 @@ class EvidenceDoor {
       };
     }
 
+    return {
+      ok: true,
+      nativeSize: entry.nativeSize,
+      ...(expectedLlamaBones ? { expectedLlamaBones } : {}),
+    };
+  }
+
+  private async verifyJobArtifact(
+    jobId: string,
+    expectedNativeSize?: NativeSize,
+  ): Promise<VerifiedArtifact> {
+    const job = this.jobById.get(jobId);
+    if (!job) {
+      return { ok: false, reason: `unknown jobId ${jobId}` };
+    }
+    const entry = this.manifest.entries[jobId];
+    if (entry?.status !== "completed") {
+      return {
+        ok: false,
+        reason: `job ${jobId} is not completed in manifest.json (status: ${entry?.status ?? "missing"})`,
+      };
+    }
+    if (!entry.sha256) {
+      return { ok: false, reason: `manifest entry ${jobId} missing sha256` };
+    }
+
+    const idCheck = await this.verifyJobIdentity(
+      job,
+      entry,
+      expectedNativeSize,
+      false,
+    );
+    if (!idCheck.ok) {
+      return idCheck;
+    }
+
     const absPath = join(this.outputDir, job.outputRelPath);
     const diskCheck = await verifyOutputOnDisk({
       job,
       outputDir: this.outputDir,
       destPath: absPath,
-      nativeSize: entry.nativeSize,
+      nativeSize: idCheck.nativeSize,
       expectedSha256: entry.sha256,
       ...(entry.outputFiles ? { expectedOutputFiles: entry.outputFiles } : {}),
-      ...(expectedLlamaBones ? { expectedBones: expectedLlamaBones } : {}),
+      ...(idCheck.expectedLlamaBones
+        ? { expectedBones: idCheck.expectedLlamaBones }
+        : {}),
     });
     if (!diskCheck.valid) {
       return {
@@ -838,7 +880,7 @@ class EvidenceDoor {
       absPath,
       relPath: job.outputRelPath,
       entry,
-      nativeSize: entry.nativeSize,
+      nativeSize: idCheck.nativeSize,
       sha256: entry.sha256,
     };
   }
@@ -847,36 +889,30 @@ class EvidenceDoor {
    * Rule decided by the coordinator after the first full run:
    * if a cutting job genuinely ran on the current verified inputs and settled as
    * `status: "failed"`, the picture counts as failed for that way (with its reason)
-   * and withholds nothing. Missing/pending/not-possible/mismatched-input jobs still
-   * remain `"not measured"`.
+   * and withholds nothing. Uses the same full identity checks (jobId, backend, kind,
+   * seed, outputPath, nativeSize, inputChecksums, requestHash) as completed jobs.
    */
-  checkSettledCutFailure(
+  async checkSettledCutFailure(
     jobId: string,
-  ):
+    expectedNativeSize?: NativeSize,
+  ): Promise<
     | { failedOnCurrentInputs: true; reason: string }
-    | { failedOnCurrentInputs: false } {
+    | { failedOnCurrentInputs: false }
+  > {
     const job = this.jobById.get(jobId);
     const entry = this.manifest.entries[jobId];
     if (!job || entry?.status !== "failed") {
       return { failedOnCurrentInputs: false };
     }
-    if (
-      entry.jobId !== job.jobId ||
-      entry.backend !== job.backend ||
-      entry.seed !== job.seed ||
-      !entry.inputChecksums
-    ) {
+    const idCheck = await this.verifyJobIdentity(
+      job,
+      entry,
+      expectedNativeSize,
+      true,
+    );
+    if (!idCheck.ok) {
       return { failedOnCurrentInputs: false };
     }
-    const missingInput = job.requiredInputs.find(
-      (rel) => !existsSync(join(this.outputDir, rel)),
-    );
-    if (missingInput) return { failedOnCurrentInputs: false };
-    const inputCheck = sameStringRecord(
-      entry.inputChecksums,
-      computeInputChecksums(this.outputDir, job.requiredInputs),
-    );
-    if (!inputCheck.equal) return { failedOnCurrentInputs: false };
     return {
       failedOnCurrentInputs: true,
       reason: `cut failed (${jobId}): ${entry.reason ?? "job failed"} (decided by the coordinator after the first full run: a picture that a way can't cut at all has not passed that way)`,
@@ -1947,12 +1983,16 @@ async function evaluateTrialDirectoryInternal(
 
   const cliEntryPath = join(dirname(fileURLToPath(import.meta.url)), "cli.js");
   const useParallelWorkers =
-    includeCohort &&
-    requestedWorkers > 1 &&
-    characters.length > 1 &&
-    existsSync(cliEntryPath);
+    includeCohort && requestedWorkers > 1 && characters.length > 1;
 
   if (useParallelWorkers) {
+    if (!existsSync(cliEntryPath)) {
+      const reason = `parallel workers requested (--workers ${String(requestedWorkers)}) but built CLI entry was not found at ${cliEntryPath}`;
+      for (const r of rows) {
+        updateRow(r.rowId, { status: "not measured", reason });
+      }
+      return finalize();
+    }
     const orderErrObj: Record<string, string[]> = {};
     for (const [p, errs] of orderErrorsByPath.entries()) {
       orderErrObj[p] = errs;
@@ -1961,6 +2001,9 @@ async function evaluateTrialDirectoryInternal(
     const resultsByIndex: Array<
       z.infer<typeof CharacterEvalChunkSchema> | undefined
     > = Array.from({
+      length: characters.length,
+    });
+    const workerErrorsByIndex: Array<string | undefined> = Array.from({
       length: characters.length,
     });
     let nextIdx = 0;
@@ -1972,23 +2015,28 @@ async function evaluateTrialDirectoryInternal(
         for (const [p, errs] of Object.entries(orderErrObj)) {
           if (p.includes(`/${ch.id}/`)) charErrs[p] = errs;
         }
-        const { stdout } = await execFileAsync(
-          process.execPath,
-          [
-            cliEntryPath,
-            "__eval-char",
-            outputDir,
-            ch.id,
-            String(stepDeg),
-            String(seamBandPx),
-            String(nowFixed),
-            JSON.stringify(charErrs),
-          ],
-          { maxBuffer: 32 * 1024 * 1024 },
-        );
-        resultsByIndex[myIdx] = CharacterEvalChunkSchema.parse(
-          JSON.parse(stdout),
-        );
+        try {
+          const { stdout } = await execFileAsync(
+            process.execPath,
+            [
+              cliEntryPath,
+              "__eval-char",
+              outputDir,
+              ch.id,
+              String(stepDeg),
+              String(seamBandPx),
+              String(nowFixed),
+              JSON.stringify(charErrs),
+            ],
+            { maxBuffer: 32 * 1024 * 1024 },
+          );
+          const parsedJson: unknown = JSON.parse(stdout);
+          resultsByIndex[myIdx] = CharacterEvalChunkSchema.parse(parsedJson);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          workerErrorsByIndex[myIdx] =
+            `character worker failed for ${ch.id}: ${msg}`;
+        }
       }
     };
     await Promise.all(
@@ -1999,7 +2047,18 @@ async function evaluateTrialDirectoryInternal(
     );
     for (let i = 0; i < characters.length; i++) {
       const ch = characters[i]!;
-      const chunk = resultsByIndex[i]!;
+      const chunk = resultsByIndex[i];
+      if (!chunk) {
+        const reason =
+          workerErrorsByIndex[i] ??
+          `character worker produced no result for ${ch.id}`;
+        for (const r of rows) {
+          if (r.characterId === ch.id) {
+            updateRow(r.rowId, { status: "not measured", reason });
+          }
+        }
+        continue;
+      }
       for (const r of chunk.rows) {
         updateRow(r.rowId, {
           value: r.value,
@@ -2312,20 +2371,13 @@ async function evaluateTrialDirectoryInternal(
                 verdict.correctionCount;
             }
           } catch (err) {
-            // Rule decided by the coordinator after the first full run:
-            // all verified inputs were present, so a rig-cutting error counts as failed (never withholds cohort).
-            const reason = `rig build failed: ${err instanceof Error ? err.message : String(err)} (decided by the coordinator after the first full run: a picture that a way can't cut at all has not passed that way)`;
-            cutContext[cutIdx].rigBuildFailedReason = reason;
+            // Only an explicit rig-builder refusal (`rigBuild.ok === false`) counts as a failed cut.
+            // Any thrown error (e.g. a file disappearing after verification or an I/O/decode error)
+            // leaves the picture `"not measured"`, withholds cohort summaries, and exits 1.
+            const reason = `unexpected error measuring ${picLabel}: ${err instanceof Error ? err.message : String(err)}`;
+            cutContext[cutIdx].rigErr = reason;
             for (const m of trialMeasurements) {
-              if (m === "parts-look") {
-                updateRow(`${picLabel}:${m}`, {
-                  value: "not needed",
-                  status: "not needed",
-                  reason: "not needed (picture failed to cut)",
-                });
-              } else {
-                updateRow(`${picLabel}:${m}`, { status: "fail", reason });
-              }
+              updateRow(`${picLabel}:${m}`, { status: "not measured", reason });
             }
           }
         }
@@ -2430,7 +2482,10 @@ async function evaluateTrialDirectoryInternal(
               slice10JointsForCut &&
               !fpArt.ok
             ) {
-              const settledFail = door.checkSettledCutFailure(fpSpec.jobId);
+              const settledFail = await door.checkSettledCutFailure(
+                fpSpec.jobId,
+                poseSize,
+              );
               if (settledFail.failedOnCurrentInputs) {
                 updateRow(`${picLabel}:${fpSpec.rowKey}`, {
                   value: null,

@@ -109,11 +109,11 @@ Reproducible TypeScript implementation for `animatica-foundation/11` ("Prove par
 
 ## Results
 
-Recorded in [docs/plans/evidence/animatica-foundation/parts-trial/RESULTS.md](../../../../docs/plans/evidence/animatica-foundation/parts-trial/RESULTS.md) (all 12 characters, 24 cutting pictures, 36 refit pairs, 322 completed card jobs, and side-by-side visual verdicts):
+Recorded in [docs/plans/evidence/animatica-foundation/parts-trial/RESULTS.md](../../../../docs/plans/evidence/animatica-foundation/parts-trial/RESULTS.md) (all 12 characters, 24 cutting pictures, 36 refit pairs, 322 completed manifest entries — 319 timed card jobs and 3 copied Stage A pictures — and side-by-side visual verdicts):
 
 - **Cutting by itself:** `0 of 24` passed all measured checks across all three cutting ways (`0 of 16` upright vs. the `>= 12` rule; `0 of 4` birds; `0 of 4` four-legged animals). By eye, `0` work by themselves, `10` need a hand (`4` very close), and `14` don't work.
-- **Head left behind in `nohead-1.png` (`10 of 24`):** Caught by eye, not by `in-place` (which passed them with low scores). Comparing the head region between `pose-1.png` and `nohead-1.png` catches 9 of the 10 verbatim copies (`96.1%–100.0%` unchanged vs. `<= 53.9%` for the rest).
-- **Proposed refit limit:** `2.67%` aligned outline difference when moving joints with the outline box (`8` good below, highest good `2.61%`, lowest bad `2.73%`, `12` good above stopped for a look; `0.80%` with Slice 10's model).
+- **Head left behind in `nohead-1.png` (`10 of 24`):** Caught by eye; nine of the ten passed `in-place` (`1.34`–`3.92`), while `12-triceratops:cut-1` failed `in-place` at `17.92`. Comparing the head region between `pose-1.png` and `nohead-1.png` catches 9 of the 10 nearly unchanged heads (`96.1%–100.0%` within `24/255` RGB vs. `<= 53.9%` for the rest).
+- **Proposed refit limit:** `2.67%` aligned outline difference when moving joints with the outline box (`8` good below, highest good `2.61%`, lowest bad `2.73%`, `12` good above stopped for a look; `0.80%` with Slice 10's model). "Still fit" means no worse than before; gaps that the old picture already had can still be there.
 - **Omissions & separate things:** Held props omitted in `4 of 4` cutting pictures, tails omitted in `2 of 12`, `0 of 4` four-legged animals kept four-legged (`four-legs` cutting hint added). Separate one-try follow-up judged by eye: `2 of 4` props usable (`1` after one correction, `1` not), `1 of 2` tails usable.
 
 ## Known runner limits (recorded, not repaired)

@@ -1,20 +1,26 @@
 # Slice 11: Parts and Joints Trial Results
 
-Complete record for `animatica-foundation/11` ("Prove parts and joints") across the fixed 12-character set (`apps/animatica/trials/parts`, 24 cutting pictures, 36 refit pairs, 322 completed graphics-card jobs). Compact machine-readable numbers are in [evidence-summary.json](evidence-summary.json).
+Complete record for `animatica-foundation/11` ("Prove parts and joints") across the fixed 12-character set (`apps/animatica/trials/parts`, 24 cutting pictures, 36 refit pairs, 322 completed manifest entries: 319 timed graphics-card jobs and 3 copied Stage A pictures). Compact machine-readable numbers are in [evidence-summary.json](evidence-summary.json).
 
 ![Slice 11 fixed set — 12 accepted finished characters](twelve-characters.webp)
 
 ## Short answers to the slice's three questions
 
-1. **Can any kind of character be put into parts by itself?** **No — `0 of 24` cutting pictures passed every measured check** under any of the three cutting ways (`0 of 16` upright vs. the `>= 12 of 16` approval rule; `0 of 4` birds; `0 of 4` four-legged animals). Birds and four-legged animals receive findings rather than a rule. On the coordinator's side-by-side look at all 24 pictures, **`0` work by themselves, `10` need a hand (4 very close), and `14` don't work**. This says that automatic cutting does not work from these starting pictures; another trial is already under way with a character painted for cutting from the start.
+1. **Can any kind of character be put into parts by itself?** **No — `0 of 24` cutting pictures passed every measured check** under any of the three cutting ways (`0 of 16` upright vs. the `>= 12 of 16` approval rule; `0 of 4` birds; `0 of 4` four-legged animals). Birds and four-legged animals receive findings rather than a rule. On the coordinator's side-by-side look at all 24 pictures, **`0` work by themselves, `10` need a hand (4 very close), and `14` don't work**. This says that automatic cutting does not work from these starting pictures.
 2. **How far away is cutting, and how much correction is needed?** By numbers alone, closing only the joint gaps (`<= 4 px`) would let **`9 of 24`** pictures pass (`9 of 16` upright, `0 of 4` bird, `0 of 4` four-legs). **By eye, however, only 2 of those 9 (`01-fox-wizard` `cut-1` and `cut-2`) would look right:** 4 of the other 7 have a second head left behind in the "without head" picture (showing four ears when the head turns), and 3 pull pieces of the collar, coat, or shoulders off the body. The three obstacles, in order, are: (1) the painter leaving the old head inside the "without head" picture (`10 of 24`), (2) arms or wings carrying pieces of the body, collar, scarf, coat, tail, or helmet along, and (3) thin gaps when limbs turn.
-3. **Proposed refit limit:** **`2.67%`** (`0.02667`) aligned outline symmetric difference when moving previous joints with the outline rectangle (Way 1), or **`0.80%`** (`0.00798`) when re-finding joints with Slice 10's `Qwen4-35B-A3B` model (Way 2). Way 1's ground is thin: **`8` good pairs** lie below `2.67%` (highest good `2.61%`), the lowest bad pair sits right next to it at **`2.73%`** (`0.12` percentage points higher), and **`12` good pairs** above `2.67%` would still be stopped for a person's look (`20` good / `16` bad total).
+3. **Proposed refit limit:** **`2.67%`** (`0.02667`) aligned outline symmetric difference when moving previous joints with the outline rectangle (Way 1), or **`0.80%`** (`0.00798`) when re-finding joints with Slice 10's `Qwen4-35B-A3B` model (Way 2). Way 1's ground is thin: **`8` good pairs** lie below `2.67%` (highest good `2.61%`), the lowest bad pair sits right next to it at **`2.73%`** (`0.12` percentage points higher), and **`12` good pairs** above `2.67%` would still be stopped for a person's look (`20` good / `16` bad total). **"Still fit" means no worse than before. Gaps that the old picture already had can still be there.**
 
-> **Context from another trial (one character, outside Slice 11):** A panda was moved without cutting anything — its arms, legs, and hat turned as joints inside the single whole drawing. That stayed clean up to about 10 degrees, began to smear around 20 degrees, and tore at 34 degrees. Small movements may therefore not need any cut; cutting is for big turns. Saying "no picture passes" means cutting by itself is not ready yet, not that characters cannot move. This context changes no number, rule, or limit in Slice 11.
+> **Context from another trial (what came out of these lessons, one character, outside Slice 11):**
+> - With these lessons, another trial painted a scarecrow for cutting: one picture with the arms level, thin limbs, sleeves in one color, and nothing across the joints.
+> - It was cut into 15 pieces from that one picture. No picture "without the head" was needed, so no old head can be left behind. Each piece has a rounded end at the joint, made of the picture's own paint.
+> - It does a cartwheel, and no gap shows at elbows and knees bent by 90 degrees.
+> - Still open: the joints were set by eye, and it is one character so far. A comparison of starting poses comes next.
+>
+> **Context from another trial (whole drawing without cutting, one character, outside Slice 11):** A panda was moved without cutting anything — its arms, legs, and hat turned as joints inside the single whole drawing. That stayed clean up to about 10 degrees, began to smear around 20 degrees, and tore at 34 degrees. Small movements may therefore not need any cut; cutting is for big turns. Saying "no picture passes" means cutting by itself is not ready yet, not that characters cannot move. Neither trial changes any number, rule, or verdict in Slice 11.
 
 ## Provenance, frozen rules, post-run rules & trial limits
 
-- **Full trial output (outside Git, read-only):** `C:\code\animatica-parts-trial` (`322 / 322` completed jobs in `manifest.json`; `119.7` minutes total known GPU time across ComfyUI and `llama-server`).
+- **Full trial output (outside Git, read-only):** `C:\code\animatica-parts-trial` (`322` completed entries in `manifest.json`: `319` timed graphics-card jobs totaling `119.7` minutes across ComfyUI and `llama-server`, plus `3` copied Stage A pictures).
 - **Sealed hand marks:** All `60` `marks.json` files (`12` finished + `24` cutting + `24` changed) verified against `C:\code\animatica-briefs\f11-marks-sealed.sha256` (`a5c9e271462524ba717296fdfb8fb8420c2050ff46004c992aef99e4b5aa5def`, `60/60` match).
 - **Visual verdicts (judged by eye, outside the measuring):**
   - 24 cutting pictures: `C:\code\animatica-briefs\verdict-animatica-foundation-11-looks.md` (SHA-256 `a5453ac8387a30ab232090f5587a15775756c4be639430b3f1a1a957dac7075c`, from 24 sheets in `C:\code\animatica-parts-looks`).
@@ -95,29 +101,29 @@ Columns `Rest diff`, `In-place`, `Stump`, `Worst gap`, `Joints (shapes / S10)`, 
 
 When the coordinator inspected the 24 look sheets and `nohead-1.png` pictures by eye, **10 of 24 pictures still had a head inside the "without head" picture** (`03-pirate-parrot` both, `04-rabbit-cook` both, `06-tabby-cat:cut-1`, `07-gardener-woman:cut-2`, `08-mouse-waistcoat` both, and `12-triceratops` both — where `cut-1` lost its frill and got a smaller head painted behind). Because the hidden collar/body layer comes from `nohead-1.png`, a second head sits right behind the moving head. At rest it is covered; when the head turns, the rabbit and mouse show **four ears**, and the triceratops doubles its frill spikes.
 
-- **Why no measurement caught it:** The `in-place` check specifically rewards leaving the rest of the drawing unchanged (`1.34`–`3.92` on 9 of the 10!), and the `gaps` check only flags missing pixels (holes), never extra pixels appearing behind a turning part.
+- **Why no measurement caught it:** The `in-place` check specifically rewards leaving the rest of the drawing unchanged — **nine of the ten passed `in-place` (`1.34`–`3.92`), while `12-triceratops:cut-1` failed `in-place` at `17.92`**. Meanwhile, the `gaps` check only flags missing pixels (holes), never extra pixels appearing behind a turning part.
 - **Most useful finding for whoever builds this next:** **Compare the head's region between the cutting picture and the "without head" picture, and re-ask the painter whenever it hardly changed.**
 
 ### Diagnostic check beside the measuring (does not affect any pass/fail)
 
-For all 24 cutting pictures, we measured the share of pixels inside `find-head.png` (and inside the hand-marked `head` polygon) that remained foreground in `nohead-1-outline.png` AND stayed within `24/255` RGB of `pose-1.png`, sorted highest to lowest. Coordinator's 10 are marked `[x]`.
+For all 24 cutting pictures, we measured the share of pixels inside `find-head.png` (and inside the hand-marked `head` polygon) that remained foreground in `nohead-1-outline.png` AND stayed within `24/255` RGB of `pose-1.png` (so "nearly unchanged", not byte-identical), sorted highest to lowest. Coordinator's 10 are marked `[x]`.
 
 **Does this single number cleanly separate all 10 from the other 14?** **No — it cleanly separates 9 of the 10 (`96.1%–100.0%` vs. `<= 53.9%`), but misses `12-triceratops:cut-1` (`12.2%`) and sits close to `10-yeti` (`50.6%–53.9%`).**
-- **All 9 verbatim head copies** (`04-rabbit-cook` cut-1/2, `06-tabby-cat:cut-1`, `07-gardener-woman:cut-2`, `08-mouse-waistcoat` cut-1/2, `12-triceratops:cut-2`, and `03-pirate-parrot` cut-1/2) land at **`96.1%–100.0%`** unchanged in `find-head.png` (mean RGB diff `1.7`–`5.5`). Every non-flagged picture is `<= 53.9%`, so a simple threshold (such as `>= 75%` unchanged inside `find-head.png`) catches all 9 immediately with zero false positives.
-- **`12-triceratops:cut-1`** drops to **`12.2%`** unchanged (`48.9%` still foreground, mean diff `124.3`) because the painter removed the frill and painted a *new, smaller* head instead of leaving the original pixels untouched (that edit also failed `in-place` at `17.92`).
+- **All 9 nearly unchanged heads** (`04-rabbit-cook` cut-1/2, `06-tabby-cat:cut-1`, `07-gardener-woman:cut-2`, `08-mouse-waistcoat` cut-1/2, `12-triceratops:cut-2`, and `03-pirate-parrot` cut-1/2) land at **`96.1%–100.0%`** nearly unchanged in `find-head.png` (mean RGB diff `1.7`–`5.5`, within the `24/255` band). Every non-flagged picture is `<= 53.9%`, so a simple threshold (such as `>= 75%` nearly unchanged inside `find-head.png`) catches all 9 immediately with zero false positives.
+- **`12-triceratops:cut-1`** drops to **`12.2%`** nearly unchanged (`48.9%` still foreground, mean diff `124.3`) because the painter removed the frill and painted a *new, smaller* head instead of leaving the original pixels nearly unchanged (that edit was the only one of the ten that failed `in-place`, at `17.92`).
 - **`10-yeti:cut-1` (`53.9%`) and `cut-2` (`50.6%`)** sit high among the other 14 because white fur painted where the face was removed happens to match the original white fur around the face (`97%` foreground).
 
-| Coord. 10 | Picture | `find-head` unchanged (`fg & <=24`) | `find-head` still fg | `find-head` mean RGB diff | Marked head unchanged (`fg & <=24`) | Note |
+| Coord. 10 | Picture | `find-head` nearly unchanged (`fg & <=24`) | `find-head` still fg | `find-head` mean RGB diff | Marked head nearly unchanged (`fg & <=24`) | Note |
 | :---: | --- | ---: | ---: | ---: | ---: | --- |
-| `[x]` | `04-rabbit-cook:cut-1` | **100.0%** | 100.0% | 1.9 | 99.9% | Head copied verbatim (four ears) |
-| `[x]` | `04-rabbit-cook:cut-2` | **100.0%** | 100.0% | 1.7 | 99.9% | Head copied verbatim (four ears) |
-| `[x]` | `06-tabby-cat:cut-1` | **100.0%** | 100.0% | 3.0 | 98.7% | Head copied verbatim |
-| `[x]` | `07-gardener-woman:cut-2` | **100.0%** | 100.0% | 1.9 | 99.9% | Head copied verbatim (mostly covered) |
-| `[x]` | `08-mouse-waistcoat:cut-1` | **100.0%** | 100.0% | 1.8 | 99.8% | Head copied verbatim (four ears) |
-| `[x]` | `08-mouse-waistcoat:cut-2` | **100.0%** | 100.0% | 1.7 | 99.9% | Head copied verbatim (four ears) |
-| `[x]` | `12-triceratops:cut-2` | **99.9%** | 100.0% | 2.3 | 99.8% | Head & frill copied verbatim |
-| `[x]` | `03-pirate-parrot:cut-1` | **96.9%** | 100.0% | 5.5 | 42.7% | Face copied verbatim (`find-head` omits hat) |
-| `[x]` | `03-pirate-parrot:cut-2` | **96.1%** | 100.0% | 5.1 | 42.1% | Face copied verbatim (`find-head` omits hat) |
+| `[x]` | `04-rabbit-cook:cut-1` | **100.0%** | 100.0% | 1.9 | 99.9% | Head nearly unchanged (four ears) |
+| `[x]` | `04-rabbit-cook:cut-2` | **100.0%** | 100.0% | 1.7 | 99.9% | Head nearly unchanged (four ears) |
+| `[x]` | `06-tabby-cat:cut-1` | **100.0%** | 100.0% | 3.0 | 98.7% | Head nearly unchanged |
+| `[x]` | `07-gardener-woman:cut-2` | **100.0%** | 100.0% | 1.9 | 99.9% | Head nearly unchanged (mostly covered) |
+| `[x]` | `08-mouse-waistcoat:cut-1` | **100.0%** | 100.0% | 1.8 | 99.8% | Head nearly unchanged (four ears) |
+| `[x]` | `08-mouse-waistcoat:cut-2` | **100.0%** | 100.0% | 1.7 | 99.9% | Head nearly unchanged (four ears) |
+| `[x]` | `12-triceratops:cut-2` | **99.9%** | 100.0% | 2.3 | 99.8% | Head & frill nearly unchanged |
+| `[x]` | `03-pirate-parrot:cut-1` | **96.9%** | 100.0% | 5.5 | 42.7% | Face nearly unchanged (`find-head` omits hat) |
+| `[x]` | `03-pirate-parrot:cut-2` | **96.1%** | 100.0% | 5.1 | 42.1% | Face nearly unchanged (`find-head` omits hat) |
 | — | `10-yeti:cut-1` | 53.9% | 97.3% | 44.2 | 49.2% | White fur fill resembles white fur face |
 | — | `10-yeti:cut-2` | 50.6% | 97.2% | 43.9 | 48.6% | White fur fill resembles white fur face |
 | `[x]` | `12-triceratops:cut-1` | **12.2%** | 48.9% | 124.3 | 11.8% | Frill removed; smaller shifted head repainted |
@@ -135,6 +141,8 @@ For all 24 cutting pictures, we measured the share of pixels inside `find-head.p
 | — | `02-brass-robot:cut-2` | 0.0% | 0.0% | 100.4 | 0.0% | Head removed cleanly |
 
 ## Refit results (all 36 pairs) and proposed limit
+
+**"Still fit" means no worse than before. Gaps that the old picture already had can still be there.** Six of the eight pairs below `2.67%` have gaps larger than `4 px` (for example `627 px` on `04-rabbit-cook:redraw-1` in both the moved joints and the hand-marked joints). They count as good because the joints placed by hand leave a gap of the same size too — so the refit check catches joints that got worse, not pictures without gaps.
 
 - **Way 1 — moving old joints with the outline rectangle (`refit-outline-rect`):**
   - **Proposed limit:** **`2.67%`** (`0.02667`), midpoint between the highest good pair below (`2.61%`, `03-pirate-parrot:redraw-1`) and the lowest bad pair (`2.73%`, `10-yeti:redraw-1`).
@@ -208,20 +216,20 @@ For the 6 missing items, a single-try follow-up asked the painter for the thing 
 
 - **Summary (by eye, outside the measuring):** Held things `2 of 4` usable, `1` after one correction, `1` not; tails `1 of 2` usable. A loose prop works reasonably well; a body part like a tail is harder to ask for alone.
 
-## Graphics-card time (`manifest.json`, 322 completed jobs)
+## Graphics-card time (`manifest.json`, 322 completed entries: 319 timed jobs + 3 copied pictures)
 
-Total known GPU time across all `322` completed jobs was **`119.7` minutes** (`0` unknown timings):
+Total known GPU time across the **`319` timed jobs** was **`119.7` minutes** (mean **`22.5 s`** per timed job; `0` unknown timings). The other `3` completed entries in `manifest.json` are the three Stage A finished pictures copied from the earlier trial (`0 s`, excluded from the averages below):
 
-| Job group | Jobs | Total time | Mean / job |
-| --- | ---: | ---: | ---: |
-| Stage A finished pictures | 12 | 4.5 min | 22.4 s |
-| Stage B poses, redraws & outlines | 108 | 47.6 min | 26.5 s |
-| `find-head` (SAM 3.1) | 24 | 0.9 min | 2.2 s |
-| `nohead` (FLUX.1 Kontext) | 24 | 18.2 min | 45.5 s |
-| `nohead-outline` (BiRefNet) | 24 | 3.1 min | 7.7 s |
-| `headonly` (FLUX.1 Kontext) | 24 | 18.2 min | 45.5 s |
-| `find-tail` (SAM 3.1) | 10 | 0.8 min | 4.6 s |
-| Slice 9 `find-parts-names` (SAM 3.1) | 24 | 2.7 min | 6.7 s |
-| Slice 9 `find-parts-points` (SAM 3.1) | 24 | 2.3 min | 5.8 s |
-| Slice 10 `slice10-joints` (`Qwen4-35B-A3B`) | 48 | 21.4 min | 26.8 s |
-| **Total** | **322** | **119.7 min** | **22.3 s** |
+| Job group | Timed jobs | Copied | Total time | Mean / timed job |
+| --- | ---: | ---: | ---: | ---: |
+| Stage A finished pictures | 9 | 3 | 4.5 min | 29.9 s |
+| Stage B poses, redraws & outlines | 108 | 0 | 47.6 min | 26.5 s |
+| `find-head` (SAM 3.1) | 24 | 0 | 0.9 min | 2.2 s |
+| `nohead` (FLUX.1 Kontext) | 24 | 0 | 18.2 min | 45.5 s |
+| `nohead-outline` (BiRefNet) | 24 | 0 | 3.1 min | 7.7 s |
+| `headonly` (FLUX.1 Kontext) | 24 | 0 | 18.2 min | 45.5 s |
+| `find-tail` (SAM 3.1) | 10 | 0 | 0.8 min | 4.6 s |
+| Slice 9 `find-parts-names` (SAM 3.1) | 24 | 0 | 2.7 min | 6.7 s |
+| Slice 9 `find-parts-points` (SAM 3.1) | 24 | 0 | 2.3 min | 5.8 s |
+| Slice 10 `slice10-joints` (`Qwen4-35B-A3B`) | 48 | 0 | 21.4 min | 26.8 s |
+| **Total** | **319** | **3** | **119.7 min** | **22.5 s** |

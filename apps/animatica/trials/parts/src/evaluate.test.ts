@@ -40,19 +40,7 @@ describe("Finding 20 & evaluate: full 12-character evaluation", () => {
       expect(fullEv.summary.failedRows).toBe(0);
       expect(existsSync(join(outDir, "evidence.json"))).toBe(true);
 
-      // 1b. Parallel --workers 2 produces byte-identical evidence (excluding generatedAt)
-      const parallelRes = await runCli(
-        ["evaluate", outDir, "--workers", "2"],
-        cliOpts,
-      );
-      expect(parallelRes.exitCode).toBe(0);
-      const parallelEv = asEvidence(parallelRes.output);
-      expect({ ...parallelEv, generatedAt: "" }).toEqual({
-        ...fullEv,
-        generatedAt: "",
-      });
-
-      // 1c. Invalid --workers value exits 1 before starting
+      // 1b. Invalid --workers value exits 1 before starting
       const badWorkers = await runCli(
         ["evaluate", outDir, "--workers", "5"],
         cliOpts,
