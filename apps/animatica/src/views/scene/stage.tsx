@@ -155,14 +155,25 @@ export function SceneStage() {
       { readonly x: number; readonly y: number }
     >();
 
+    let reelsMinX = Infinity;
+    let reelsMinY = Infinity;
+    let reelsMaxX = -Infinity;
+    let reelsMaxY = -Infinity;
+
     for (const hit of analysis.hitBoxes) {
-      if (hit.isSymbolCell) continue;
       const elRect: Rect = {
         x: (hit.leftPct / 100) * stageW,
         y: (hit.topPct / 100) * stageH,
         width: (hit.widthPct / 100) * stageW,
         height: (hit.heightPct / 100) * stageH,
       };
+      if (hit.isSymbolCell) {
+        reelsMinX = Math.min(reelsMinX, elRect.x);
+        reelsMinY = Math.min(reelsMinY, elRect.y);
+        reelsMaxX = Math.max(reelsMaxX, elRect.x + elRect.width);
+        reelsMaxY = Math.max(reelsMaxY, elRect.y + elRect.height);
+        continue;
+      }
       if (hit.item.elementKind === "prop") {
         figureObstacles.push({ key: hit.key, rect: elRect });
       }
@@ -194,10 +205,37 @@ export function SceneStage() {
       });
     }
 
+    const stageRect = stageBox.getBoundingClientRect();
+    const pinObstacles: Rect[] = [];
+    for (const pinEl of stageBox.querySelectorAll<HTMLElement>(
+      ".stage-hits .hit .pin:not(.pin-hidden)",
+    )) {
+      const pr = pinEl.getBoundingClientRect();
+      if (pr.width <= 0 || pr.height <= 0) continue;
+      pinObstacles.push({
+        x: pr.left - stageRect.left,
+        y: pr.top - stageRect.top,
+        width: pr.width,
+        height: pr.height,
+      });
+    }
+
+    const reelsRect: Rect | undefined =
+      Number.isFinite(reelsMinX) && reelsMaxX > reelsMinX
+        ? {
+            x: reelsMinX,
+            y: reelsMinY,
+            width: reelsMaxX - reelsMinX,
+            height: reelsMaxY - reelsMinY,
+          }
+        : undefined;
+
     const placements = placeTagRects(
       { width: stageW, height: stageH },
       tagInputs,
       figureObstacles,
+      pinObstacles,
+      reelsRect,
     );
 
     for (const [key, pos] of placements) {

@@ -343,6 +343,71 @@ describe("scene-model", () => {
       foxPos.y + 18 > neighborPos.y;
     expect(overlap).toBe(false);
   });
+
+  test("includes built-in provisional symbols used by mixed grids alongside stored symbols", async () => {
+    const state = await loadSampleState();
+    const mixedScene = structuredClone(state.scene);
+    mixedScene.grid.symbols[0] = "sun";
+    const analysis = analyzeScene({ ...state, scene: mixedScene }, "landscape");
+    const sun = analysis.itemByKey("symbol:sun");
+    expect(sun).toBeDefined();
+    expect(sun?.name).toBe("Sun");
+    expect(sun?.thumbnailProvisional).toBe("sun");
+    expect(sun?.copiesInView).toBe(1);
+    expect(analysis.hitBoxes.some((h) => h.item.key === "symbol:sun")).toBe(
+      true,
+    );
+  });
+
+  test("prefers specific unreadable-motion problem over missing-document and retains orphan target problems", async () => {
+    // 1. Parse error in store produces both missing-document and unreadable-motion; specific store message wins.
+    const parseErrState = await loadSampleState({
+      motion: undefined,
+      extraProblems: [
+        {
+          code: "missing-document",
+          source: "scene",
+          path: ["animation", "motion"],
+          message: "The animation file is missing.",
+        },
+        {
+          code: "unreadable-motion",
+          source: "store",
+          path: ["animation", "motion"],
+          message: "Unexpected token } in motion JSON at line 4.",
+        },
+      ],
+    });
+    const parseAnalysis = analyzeScene(parseErrState, "landscape");
+    expect(parseAnalysis.motionUnusable?.code).toBe("unreadable-motion");
+    expect(parseAnalysis.motionUnusable?.message).toBe(
+      "Unexpected token } in motion JSON at line 4.",
+    );
+
+    // 2. Clip targeting an element ("gone") that is not in the scene stays in brokenClips and is never dropped.
+    const orphanState = await loadSampleState({
+      mutateMotion(m) {
+        const lantern = m.clips.find((c) => c.id === "lantern-idle");
+        if (lantern?.kind === "movement") {
+          lantern.target = { kind: "element", id: "gone" };
+        }
+        return m;
+      },
+    });
+    const orphanAnalysis = analyzeScene(orphanState, "landscape");
+    expect(
+      orphanAnalysis.brokenClips.some(
+        (b) => b.status.clip.id === "lantern-idle",
+      ),
+    ).toBe(true);
+    // Every problem in doc.problems must be accounted for by displayed warnings.
+    const shownProblemCount =
+      orphanAnalysis.brokenClips.reduce(
+        (sum, b) => sum + b.status.problems.length,
+        0,
+      ) + orphanAnalysis.unattachedProblems.length;
+    expect(shownProblemCount).toBe(orphanState.problems.length);
+  });
 });
 
 describe("lint boundary for pixi.js and @slotbench/motion/pixi", () => {

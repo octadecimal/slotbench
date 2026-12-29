@@ -76,27 +76,51 @@ export function DetailsPanel() {
                 {analysis.realItems.length.toString()}
               </b>
             </div>
-            {analysis.brokenClips.length > 0 ? (
+            {analysis.brokenClips.length > 0 ||
+            analysis.unattachedProblems.length > 0 ? (
               <div className="clips">
-                {analysis.brokenClips.map(({ item, status }) => (
-                  <button
-                    key={`${item.key}:${status.clip.id}`}
-                    type="button"
-                    className="clip clip-warn"
-                    onClick={() => {
-                      select(item.target);
-                    }}
+                {analysis.brokenClips.map(({ item, targetLabel, status }) =>
+                  item ? (
+                    <button
+                      key={`${item.key}:${status.clip.id}`}
+                      type="button"
+                      className="clip clip-warn"
+                      onClick={() => {
+                        select(item.target);
+                      }}
+                    >
+                      <span className="pic att" aria-hidden="true">
+                        <StudioIcon name="warn" className="clip-warn-icon" />
+                      </span>
+                      <span className="tx">
+                        <b>
+                          {item.name} · {status.clip.name}
+                        </b>
+                        <small>This clip can’t be played</small>
+                      </span>
+                    </button>
+                  ) : (
+                    <div
+                      key={`orphan:${targetLabel}:${status.clip.id}`}
+                      className="warnbox"
+                    >
+                      <strong>
+                        {targetLabel} · {status.clip.name}
+                      </strong>{" "}
+                      can’t be played. {status.problems[0]?.message}
+                      {status.problems.length > 1
+                        ? ` (${(status.problems.length - 1).toString()} more ${status.problems.length - 1 === 1 ? "problem" : "problems"}.)`
+                        : ""}
+                    </div>
+                  ),
+                )}
+                {analysis.unattachedProblems.map((prob, idx) => (
+                  <div
+                    key={`unattached:${prob.code}:${idx.toString()}`}
+                    className="warnbox"
                   >
-                    <span className="pic att" aria-hidden="true">
-                      <StudioIcon name="warn" className="clip-warn-icon" />
-                    </span>
-                    <span className="tx">
-                      <b>
-                        {item.name} · {status.clip.name}
-                      </b>
-                      <small>This clip can’t be played</small>
-                    </span>
-                  </button>
+                    {prob.message}
+                  </div>
                 ))}
               </div>
             ) : null}

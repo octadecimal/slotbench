@@ -187,6 +187,8 @@ body {
   flex-direction: column;
   height: 100%;
   background: var(--color-canvas);
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .opening-shell .top-bar {
@@ -230,6 +232,8 @@ body {
 
 .opening-action {
   margin-top: 12px;
+  height: 32px;
+  min-height: 32px;
 }
 
 /* ---- Rail ---- */
@@ -346,8 +350,9 @@ body {
 }
 
 .rail-scene-icon {
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
   fill: none;
   stroke: var(--color-secondary);
   stroke-width: 1.2;
@@ -780,10 +785,6 @@ body {
   margin: 0;
 }
 
-.panel-sec-h:last-child {
-  margin-bottom: 0;
-}
-
 .panel-count {
   color: var(--color-foreground);
   font-weight: 700;
@@ -916,11 +917,19 @@ body {
     min-height: 100%;
   }
 
-  .top-bar,
-  .opening-shell .top-bar {
+  .top-bar {
     height: 52px;
     gap: 8px;
     padding: 0 10px;
+  }
+
+  .opening-shell .top-bar {
+    padding: 0 12px;
+  }
+
+  .opening-action {
+    font-size: 13px;
+    line-height: 1;
   }
 
   .scene-chip,
@@ -979,7 +988,7 @@ body {
   }
 
   .selection-crumb {
-    display: none;
+    flex: none;
   }
 
   .rail-filter.ui-segmented {
@@ -1012,6 +1021,14 @@ body {
     padding: 6px 8px;
     border-bottom: 1px solid var(--color-line);
     gap: 6px;
+  }
+
+  .moments-bar .button-icon {
+    width: 32px;
+    min-width: 32px;
+    height: 44px;
+    font-size: 13px;
+    line-height: 1;
   }
 
   .scene-rail {

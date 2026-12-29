@@ -176,6 +176,14 @@ test("selects every kind of element both ways, compares list with document, high
     "Starlight Meadow",
   );
 
+  // The scene itself is selected from the list only (the background covers the entire stage).
+  // Every other kind (background, prop, frame, foreground, panel, overlay, symbol) is selected both ways.
+  await page.locator('.hit[data-target="element:meadow-bg"] .pin').click();
+  await expect(page.locator(".details .panel-head h2")).toHaveText(
+    "Night meadow",
+  );
+  await page.getByRole("button", { name: "Clear selection" }).click();
+
   // Select every stage element kind directly on the stage (clicks on visible tag or still pin).
   for (const [name, key] of [
     ["Night meadow", "element:meadow-bg"],
@@ -445,12 +453,14 @@ test("one broken clip beside working ones keeps working clips playing, shows war
   await expect(warnBox).toContainText("(1 more problem.)");
   await expect(warnBox).toContainText("Pip the fox stands still.");
 
-  // On phone, the warning tag hides the longer "can't play" words so it doesn't cover the reels.
+  // On phone, the warning tag hides the longer "can't play" words so it doesn't cover the reels or reel pins.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("radio", { name: "Landscape" }).click();
+  await page.waitForTimeout(80);
   const foxTag = page.locator('.hit[data-target="element:guardian"] .tag');
   await expect(foxTag.locator(".wn")).toBeVisible();
   await expect(foxTag.locator(".warn-text")).toBeHidden();
+  await assertNoTagOverlapAndInBounds(page);
 });
 
 test("broken motion file shows scene at rest with one sentence in the scene panel", async ({
@@ -707,6 +717,30 @@ async function assertNoTagOverlapAndInBounds(page: Page) {
           a.rect.bottom > b.rect.top + 0.5;
         if (hit) {
           overlaps.push(`${a.target} <-> ${b.target}`);
+        }
+      }
+    }
+
+    const pins = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        ".stage-hits .hit .pin:not(.pin-hidden)",
+      ),
+    )
+      .map((el) => ({
+        target: el.closest(".hit")?.getAttribute("data-target") ?? "",
+        rect: el.getBoundingClientRect(),
+      }))
+      .filter((entry) => entry.rect.width > 0 && entry.rect.height > 0);
+
+    for (const t of tags) {
+      for (const p of pins) {
+        const hitPin =
+          t.rect.left < p.rect.right - 0.5 &&
+          t.rect.right > p.rect.left + 0.5 &&
+          t.rect.top < p.rect.bottom - 0.5 &&
+          t.rect.bottom > p.rect.top + 0.5;
+        if (hitPin) {
+          overlaps.push(`${t.target} tag <-> ${p.target} pin`);
         }
       }
     }
@@ -1113,4 +1147,377 @@ test("WebGL context loss pauses playback with stage warning and resumes on resto
   await expect(
     page.getByRole("button", { name: "Pause everything" }),
   ).toBeEnabled();
+});
+
+test("missing symbol picture never shifts other reel cells into the wrong column/row", async ({
+  page,
+}) => {
+  const bundle = loadSampleBundle();
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // Capture baseline at 420 ms with all symbol pictures present.
+  await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await page.getByRole("button", { name: "Pause everything" }).click();
+  await page.evaluate(() => window.__animatica?.seek(420));
+  const crownBox = await page
+    .locator('.hit[data-target="symbol:crown"]')
+    .first()
+    .boundingBox();
+  const jarBox = await page
+    .locator('.hit[data-target="symbol:jar"]')
+    .first()
+    .boundingBox();
+  expect(crownBox).not.toBeNull();
+  expect(jarBox).not.toBeNull();
+  if (!crownBox || !jarBox) return;
+  const baseCrown = await page.screenshot({ clip: crownBox });
+  const baseJar = await page.screenshot({ clip: jarBox });
+
+  // Now remove sym-acorn-1 and verify crown and jar stay in their exact cells at 420 ms.
+  const withoutAcorn = new Map(bundle.pictureBytes);
+  withoutAcorn.delete("sym-acorn-1");
+  await page.unrouteAll();
+  await mountMockStore(page, {
+    ...bundle,
+    pictureBytes: withoutAcorn,
+    title: "Starlight Meadow",
+  });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await page.getByRole("button", { name: "Pause everything" }).click();
+  await page.evaluate(() => window.__animatica?.seek(420));
+  const afterCrown = await page.screenshot({ clip: crownBox });
+  const afterJar = await page.screenshot({ clip: jarBox });
+  expect(Buffer.compare(baseCrown, afterCrown)).toBe(0);
+  expect(Buffer.compare(baseJar, afterJar)).toBe(0);
+});
+
+test("mixed grid with built-in sun alongside stored symbols lists Sun and renders its hit button", async ({
+  page,
+}) => {
+  const bundle = loadSampleBundle();
+  const mixedScene = structuredClone(bundle.scene);
+  mixedScene.grid.symbols[0] = "sun";
+  await mountMockStore(page, {
+    ...bundle,
+    scene: mixedScene,
+    title: "Starlight Meadow",
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await expect(
+    page.locator(".rail-list button.rail-row .rail-name", { hasText: "Sun" }),
+  ).toHaveCount(1);
+  await expect(page.locator('.hit[data-target="symbol:sun"]')).toHaveCount(1);
+});
+
+test("time T determinism after update(): shorter length, longer length, renamed clip, and clip stopping idle match seek(T)", async ({
+  page,
+}) => {
+  const bundle = loadSampleBundle();
+  const soleCoinMotion = structuredClone(bundle.motion);
+  for (const clip of soleCoinMotion.clips) {
+    if (clip.id === "coin-spin") {
+      clip.name = "idle";
+    } else if (clip.name.trim() === "idle") {
+      clip.name = `non-idle-${clip.id}`;
+    }
+  }
+  const sha = await motionChecksum(soleCoinMotion);
+  const scene: BuiltScene = {
+    ...bundle.scene,
+    animation: {
+      ...(bundle.scene.animation ?? { motion: sha, pictures: [], fitted: [] }),
+      motion: sha,
+    },
+  };
+  await mountMockStore(page, {
+    ...bundle,
+    scene,
+    motion: soleCoinMotion,
+    motionChecksum: sha,
+    title: "Starlight Meadow",
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await page.getByRole("button", { name: "Pause everything" }).click();
+  await page.evaluate(() => window.__animatica?.seek(300));
+
+  const coinTemplate = soleCoinMotion.clips.find((c) => c.id === "coin-spin");
+  expect(coinTemplate?.kind).toBe("frames");
+  if (!coinTemplate || coinTemplate.kind !== "frames") return;
+
+  // 1. Shorter length: 800 -> 200 ms at T = 300 ms
+  await page.evaluate((clip) => {
+    window.__animatica?.runCommand({
+      kind: "change-clip",
+      clipId: "coin-spin",
+      clip: { ...clip, length: 200 },
+    });
+  }, coinTemplate);
+  await page.waitForTimeout(80);
+  const afterShortUpdate = await page
+    .locator(".stage-canvas canvas")
+    .screenshot();
+  await page.evaluate(() => window.__animatica?.seek(300));
+  const afterShortSeek = await page
+    .locator(".stage-canvas canvas")
+    .screenshot();
+  expect(Buffer.compare(afterShortUpdate, afterShortSeek)).toBe(0);
+
+  // 2. Longer length: 200 -> 1400 ms at T = 300 ms
+  await page.evaluate((clip) => {
+    window.__animatica?.runCommand({
+      kind: "change-clip",
+      clipId: "coin-spin",
+      clip: { ...clip, length: 1400 },
+    });
+  }, coinTemplate);
+  await page.waitForTimeout(80);
+  const afterLongUpdate = await page
+    .locator(".stage-canvas canvas")
+    .screenshot();
+  await page.evaluate(() => window.__animatica?.seek(300));
+  const afterLongSeek = await page.locator(".stage-canvas canvas").screenshot();
+  expect(Buffer.compare(afterLongUpdate, afterLongSeek)).toBe(0);
+
+  // 3. Renamed clip stops being idle -> returns immediately to rest matching seek(300)
+  await page.evaluate((clip) => {
+    window.__animatica?.runCommand({
+      kind: "change-clip",
+      clipId: "coin-spin",
+      clip: { ...clip, name: "spin-once" },
+    });
+  }, coinTemplate);
+  await page.waitForTimeout(80);
+  const afterStopIdleUpdate = await page
+    .locator(".stage-canvas canvas")
+    .screenshot();
+  await page.evaluate(() => window.__animatica?.seek(300));
+  const afterStopIdleSeek = await page
+    .locator(".stage-canvas canvas")
+    .screenshot();
+  expect(Buffer.compare(afterStopIdleUpdate, afterStopIdleSeek)).toBe(0);
+  expect(Buffer.compare(afterShortUpdate, afterStopIdleUpdate)).not.toBe(0);
+});
+
+test("DPR changes at fixed CSS size resize backing buffer (with matchMedia renewal) and paused layout switch draws once", async ({
+  page,
+}) => {
+  const bundle = loadSampleBundle();
+  await page.addInitScript({
+    content: `
+      (() => {
+        const origMatchMedia = window.matchMedia.bind(window);
+        const dppxQueries = [];
+        let fakeDpr = 1;
+        Object.defineProperty(window, "devicePixelRatio", {
+          configurable: true,
+          get: () => fakeDpr,
+        });
+        window.matchMedia = (query) => {
+          const m = /^\\(resolution:\\s*([0-9.]+)dppx\\)$/.exec(query);
+          if (!m) return origMatchMedia(query);
+          const target = Number(m[1]);
+          const listeners = new Set();
+          const entry = {
+            query,
+            target,
+            listeners,
+            mql: {
+              media: query,
+              get matches() { return fakeDpr === target; },
+              onchange: null,
+              addEventListener(type, fn, opts) {
+                if (type === "change") listeners.add({ fn, once: Boolean(opts && opts.once) });
+              },
+              removeEventListener(type, fn) {
+                for (const item of listeners) {
+                  if (item.fn === fn) listeners.delete(item);
+                }
+              },
+              addListener(fn) { listeners.add({ fn, once: false }); },
+              removeListener(fn) {
+                for (const item of listeners) {
+                  if (item.fn === fn) listeners.delete(item);
+                }
+              },
+              dispatchEvent() { return true; },
+            },
+          };
+          dppxQueries.push(entry);
+          return entry.mql;
+        };
+        window.addEventListener("test-set-dpr", (ev) => {
+          const next = ev.detail;
+          fakeDpr = next;
+          for (const entry of [...dppxQueries]) {
+            if (entry.target !== next && entry.listeners.size > 0) {
+              for (const item of [...entry.listeners]) {
+                if (item.once) entry.listeners.delete(item);
+                item.fn({ matches: false, media: entry.query });
+              }
+            }
+          }
+        });
+      })();
+    `,
+  });
+  await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await page.getByRole("button", { name: "Pause everything" }).click();
+  await page.waitForTimeout(80);
+
+  // 1. Paused layout switch draws strictly once (coalesced layout + resize + update).
+  const drawsBeforeSwitch = await page.evaluate(
+    () => window.__animatica?.getLiveStats()?.drawCount ?? 0,
+  );
+  await page.getByRole("radio", { name: "Portrait" }).click();
+  await page.waitForTimeout(120);
+  const drawsAfterSwitch = await page.evaluate(
+    () => window.__animatica?.getLiveStats()?.drawCount ?? 0,
+  );
+  expect(drawsAfterSwitch - drawsBeforeSwitch).toBe(1);
+
+  // 2. Changing DPR 1 -> 2 -> 1.5 at the exact same CSS width updates backing pixels and renews matchMedia each time, drawing once per change.
+  const readBacking = () =>
+    page.evaluate(() => {
+      const c = document.querySelector<HTMLCanvasElement>(
+        ".stage-canvas canvas",
+      );
+      return {
+        cssW: Math.round(c?.getBoundingClientRect().width ?? 0),
+        backingW: c?.width ?? 0,
+        dpr: window.devicePixelRatio,
+        draws: window.__animatica?.getLiveStats()?.drawCount ?? 0,
+      };
+    });
+
+  const at1 = await readBacking();
+  expect(at1.dpr).toBe(1);
+  expect(at1.backingW).toBe(at1.cssW);
+
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent("test-set-dpr", { detail: 2 }));
+  });
+  await page.waitForTimeout(80);
+  const at2 = await readBacking();
+  expect(at2.cssW).toBe(at1.cssW);
+  expect(at2.backingW).toBe(at1.cssW * 2);
+  expect(at2.draws - at1.draws).toBe(1);
+
+  // Renewed listener catches the second change (2 -> 1.5) too!
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent("test-set-dpr", { detail: 1.5 }));
+  });
+  await page.waitForTimeout(80);
+  const at15 = await readBacking();
+  expect(at15.cssW).toBe(at1.cssW);
+  expect(at15.backingW).toBe(Math.round(at1.cssW * 1.5));
+  expect(at15.draws - at2.draws).toBe(1);
+});
+
+test("parse-error store response shows specific error and orphan-target clip appears in scene panel warnings", async ({
+  page,
+}) => {
+  const bundle = loadSampleBundle();
+  // 1. Parse-error store response -> specific store message, NOT "The animation file is missing."
+  await mountMockStore(page, {
+    scene: bundle.scene,
+    motionError: "Motion JSON has a syntax error on line 7.",
+    pictureFiles: bundle.pictureFiles,
+    pictureBytes: bundle.pictureBytes,
+    title: "Starlight Meadow",
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await expect(page.locator(".details .warnbox")).toHaveText(
+    "Motion JSON has a syntax error on line 7.",
+  );
+
+  // 2. Clip targeting missing element "gone" appears in the scene panel warnings.
+  const orphanMotion = structuredClone(bundle.motion);
+  const lantern = orphanMotion.clips.find((c) => c.id === "lantern-idle");
+  if (lantern?.kind === "movement") {
+    lantern.target = { kind: "element", id: "gone" };
+  }
+  const nextSha = await motionChecksum(orphanMotion);
+  const orphanScene: BuiltScene = {
+    ...bundle.scene,
+    animation: {
+      ...(bundle.scene.animation ?? {
+        motion: nextSha,
+        pictures: [],
+        fitted: [],
+      }),
+      motion: nextSha,
+    },
+  };
+  await page.unrouteAll();
+  await mountMockStore(page, {
+    ...bundle,
+    scene: orphanScene,
+    motion: orphanMotion,
+    motionChecksum: nextSha,
+    title: "Starlight Meadow",
+  });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await expect(page.locator(".details")).toContainText("idle");
+  await expect(page.locator(".details")).toContainText("gone");
+});
+
+test("symbol idle clips animate inside their reel cells and DPR=2 canvas renders at 2x backing pixels", async ({
+  browser,
+}) => {
+  const bundle = loadSampleBundle();
+  const ctx = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: 2,
+  });
+  const page = await ctx.newPage();
+  await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+
+  // 1. Backing buffer follows deviceScaleFactor=2 (fails if density is forced to 1).
+  const backing = await page.evaluate(() => {
+    const c = document.querySelector<HTMLCanvasElement>(".stage-canvas canvas");
+    return {
+      dpr: window.devicePixelRatio,
+      cssW: Math.round(c?.getBoundingClientRect().width ?? 0),
+      cssH: Math.round(c?.getBoundingClientRect().height ?? 0),
+      backingW: c?.width ?? 0,
+      backingH: c?.height ?? 0,
+    };
+  });
+  expect(backing.dpr).toBe(2);
+  expect(backing.backingW).toBe(backing.cssW * 2);
+  expect(backing.backingH).toBe(backing.cssH * 2);
+
+  // 2. Symbol idle clips (crown, jar, crystal) actually move inside their cells across time.
+  await page.getByRole("button", { name: "Pause everything" }).click();
+  await page.getByRole("button", { name: "What moves" }).click();
+  await page.waitForTimeout(80);
+  for (const symKey of ["symbol:crown", "symbol:jar", "symbol:crystal"]) {
+    const box = await page
+      .locator(`.hit[data-target="${symKey}"]`)
+      .first()
+      .boundingBox();
+    expect(box).not.toBeNull();
+    if (!box) continue;
+    await page.evaluate(() => window.__animatica?.seek(100));
+    const s1 = await page.screenshot({ clip: box });
+    await page.evaluate(() => window.__animatica?.seek(1150));
+    const s2 = await page.screenshot({ clip: box });
+    expect(Buffer.compare(s1, s2)).not.toBe(0);
+  }
+  await ctx.close();
 });

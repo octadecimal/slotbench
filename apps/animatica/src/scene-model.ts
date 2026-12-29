@@ -72,7 +72,8 @@ export type RailEntry =
   | { readonly kind: "item"; readonly item: SceneItem };
 
 export interface BrokenClipSummary {
-  readonly item: SceneItem;
+  readonly item: SceneItem | undefined;
+  readonly targetLabel: string;
   readonly status: ClipStatus;
 }
 
@@ -260,13 +261,16 @@ function rectDistance(a: Rect, b: Rect): number {
 
 /**
  * Places visible stage tags inside the scene box so no two tags overlap,
- * none leaves the scene, tags sit outside their element's picture where there
- * is room, and tags avoid covering any prop's figure/face.
+ * none leaves the scene, none covers a reel or element pin, tags sit outside
+ * their element's picture where there is room, and tags avoid covering any
+ * prop's figure/face.
  */
 export function placeTagRects(
   stage: { readonly width: number; readonly height: number },
   tags: readonly TagPlacementInput[],
   figureObstacles: readonly { readonly key: string; readonly rect: Rect }[],
+  pinObstacles: readonly Rect[] = [],
+  reelsRect?: Rect,
 ): Map<string, { readonly x: number; readonly y: number }> {
   const placements = new Map<
     string,
@@ -315,12 +319,17 @@ export function placeTagRects(
       candidates.push({ x: cx, y: cy, width: tw, height: th });
     };
 
-    // 1. Outside top edge
+    // 1. Outside top edge (including a slightly higher band to clear neighboring pins)
     const aboveY = el.y - th - gap;
     if (aboveY >= padY) {
       addCandidate(elCenterX, aboveY);
       addCandidate(el.x, aboveY);
       addCandidate(el.x + el.width - tw, aboveY);
+    }
+    const highAboveY = aboveY - th - gap;
+    if (highAboveY >= padY) {
+      addCandidate(elCenterX, highAboveY);
+      addCandidate(el.x + el.width - tw, highAboveY);
     }
 
     // 2. Outside bottom edge
@@ -381,14 +390,24 @@ export function placeTagRects(
         if (obs.key === tag.key) continue;
         otherPropOverlap += overlapArea(cand, obs.rect);
       }
+      let pinOverlap = 0;
+      for (const pin of pinObstacles) {
+        pinOverlap += overlapArea(cand, pin);
+      }
+      const reelsOverlap =
+        reelsRect && tag.elementKind === "prop"
+          ? overlapArea(cand, reelsRect)
+          : 0;
       const edgeDist = rectDistance(cand, el);
       const centerDist = Math.hypot(
         cand.x + cand.width / 2 - (el.x + el.width / 2),
         cand.y + cand.height / 2 - (el.y + el.height / 2),
       );
       return (
+        pinOverlap * 20000 +
         ownFaceOverlap * 5000 +
         otherPropOverlap * 2000 +
+        reelsOverlap * 400 +
         ownOverlap * 50 +
         edgeDist * 2 +
         centerDist * 0.05
@@ -398,12 +417,19 @@ export function placeTagRects(
     const pickBest = (
       pool: readonly Rect[],
       requiredGap: number,
+      avoidPins: boolean,
     ): Rect | undefined => {
       let best: Rect | undefined;
       let bestScore = Infinity;
       for (const cand of pool) {
         if (
           placedRects.some((p) => rectsCollideWithGap(cand, p, requiredGap))
+        ) {
+          continue;
+        }
+        if (
+          avoidPins &&
+          pinObstacles.some((pin) => rectsCollideWithGap(cand, pin, 1))
         ) {
           continue;
         }
@@ -416,9 +442,9 @@ export function placeTagRects(
       return best;
     };
 
-    let chosen = pickBest(candidates, gap);
+    let chosen = pickBest(candidates, gap, true);
 
-    // 6. If direct edge slots collide with placed tags, search nudged bands & stage grid.
+    // 6. If direct edge slots collide with placed tags or pins, search nudged bands & stage grid.
     if (!chosen) {
       const extra: Rect[] = [];
       const addExtra = (x: number, y: number) => {
@@ -430,11 +456,18 @@ export function placeTagRects(
         extra.push({ x: cx, y: cy, width: tw, height: th });
       };
 
-      const stepX = Math.max(16, Math.min(48, tw * 0.45));
-      const stepY = Math.max(12, th + gap);
+      const stepX = Math.max(12, Math.min(40, tw * 0.4));
+      const stepY = Math.max(10, th + gap);
 
       // Slide along horizontal bands above & below element
-      for (const bandY of [aboveY, belowY, el.y, el.y + el.height - th]) {
+      for (const bandY of [
+        aboveY,
+        aboveY - th - gap,
+        belowY,
+        belowY + th + gap,
+        el.y,
+        el.y + el.height - th,
+      ]) {
         if (bandY < padY || bandY > maxY) continue;
         for (let x = padX; x <= maxX; x += stepX) {
           addExtra(x, bandY);
@@ -451,7 +484,7 @@ export function placeTagRects(
         addExtra(bandX, maxY);
       }
 
-      // Full stage grid fallback so crowded scenes still guarantee zero overlap
+      // Full stage grid fallback so crowded scenes still guarantee zero overlap with tags or pins
       for (let y = padY; y <= maxY; y += stepY) {
         for (let x = padX; x <= maxX; x += stepX) {
           addExtra(x, y);
@@ -459,10 +492,13 @@ export function placeTagRects(
         addExtra(maxX, y);
       }
 
+      const all = [...candidates, ...extra];
       chosen =
-        pickBest(extra, gap) ??
-        pickBest([...candidates, ...extra], 1) ??
-        pickBest([...candidates, ...extra], 0);
+        pickBest(extra, gap, true) ??
+        pickBest(all, 1, true) ??
+        pickBest(all, gap, false) ??
+        pickBest(all, 1, false) ??
+        pickBest(all, 0, false);
     }
 
     const finalRect = chosen ?? {
@@ -505,6 +541,7 @@ export interface SceneAnalysis {
   readonly movingCount: number;
   readonly stillCount: number;
   readonly brokenClips: readonly BrokenClipSummary[];
+  readonly unattachedProblems: readonly DocumentProblem[];
   readonly playableClipIds: ReadonlySet<string>;
   readonly playableIdleClipIds: ReadonlySet<string>;
   readonly hasAnyPlayableIdle: boolean;
@@ -517,12 +554,6 @@ export interface SceneAnalysis {
 export function isIdleClipName(name: string): boolean {
   return name.trim() === "idle";
 }
-
-const UNUSABLE_CODES = new Set<DocumentProblem["code"]>([
-  "missing-document",
-  "wrong-checksum",
-  "unreadable-motion",
-]);
 
 const RIG_BREAKING_CODES = new Set<DocumentProblem["code"]>([
   "duplicate-rig",
@@ -760,7 +791,10 @@ export function analyzeScene(
       : scene.layouts.landscape;
   const sceneSize = activeLayout.size;
 
-  const motionUnusable = problems.find((p) => UNUSABLE_CODES.has(p.code));
+  const motionUnusable =
+    problems.find((p) => p.code === "unreadable-motion") ??
+    problems.find((p) => p.code === "wrong-checksum") ??
+    problems.find((p) => p.code === "missing-document");
   const shownPictures = scenePictures(scene, layout);
   const clipProblemsMap =
     motion && !motionUnusable
@@ -855,42 +889,6 @@ export function analyzeScene(
     }
   }
 
-  const makeItem = (params: {
-    target: SelectionTarget;
-    name: string;
-    kindLabel: string;
-    elementKind: SceneItem["elementKind"];
-    thumbnailId: string | undefined;
-    thumbnailProvisional?: string | undefined;
-    indented: boolean;
-    inLayout: boolean;
-    copiesInView: number;
-  }): SceneItem => {
-    const key = selectionKey(params.target);
-    const clips = clipsByTarget.get(key) ?? [];
-    const playableClips = clips.filter((c) => c.playable).map((c) => c.clip);
-    const brokenClips = clips.filter((c) => !c.playable);
-    const moves = elementMoves({ playableClips });
-    return {
-      target: params.target,
-      key,
-      name: params.name,
-      kindLabel: params.kindLabel,
-      elementKind: params.elementKind,
-      thumbnailId: params.thumbnailId,
-      thumbnailProvisional: params.thumbnailProvisional,
-      indented: params.indented,
-      clips,
-      playableClips,
-      brokenClips,
-      moves,
-      clipCount: clips.length,
-      hasBrokenClip: brokenClips.length > 0,
-      inLayout: params.inLayout,
-      copiesInView: params.copiesInView,
-    };
-  };
-
   interface RawItemSpec {
     readonly target: SelectionTarget;
     readonly key: string;
@@ -905,6 +903,31 @@ export function analyzeScene(
     readonly copiesInView: number;
     readonly isReal: boolean;
   }
+
+  const makeItem = (spec: RawItemSpec, displayName: string): SceneItem => {
+    const clips = clipsByTarget.get(spec.key) ?? [];
+    const playableClips = clips.filter((c) => c.playable).map((c) => c.clip);
+    const brokenClips = clips.filter((c) => !c.playable);
+    const moves = elementMoves({ playableClips });
+    return {
+      target: spec.target,
+      key: spec.key,
+      name: displayName,
+      kindLabel: spec.kindLabel,
+      elementKind: spec.elementKind,
+      thumbnailId: spec.thumbnailId,
+      thumbnailProvisional: spec.thumbnailProvisional,
+      indented: spec.indented,
+      clips,
+      playableClips,
+      brokenClips,
+      moves,
+      clipCount: clips.length,
+      hasBrokenClip: brokenClips.length > 0,
+      inLayout: spec.inLayout,
+      copiesInView: spec.copiesInView,
+    };
+  };
 
   type RawRailEntry =
     | { readonly kind: "header"; readonly id: string; readonly label: string }
@@ -936,38 +959,36 @@ export function analyzeScene(
     isReal: false,
   });
 
-  // Build symbol list (either scene.symbols or unique grid.symbols for provisional scenes).
+  // Register every symbol in one unified rule: stored symbols first, then any built-in grid symbols.
   const registerSymbolItems = (
     indented: boolean,
     ancestors: readonly string[],
   ) => {
-    if (scene.symbols && scene.symbols.length > 0) {
-      for (const sym of scene.symbols) {
-        const copies = cellsBySymbol.get(sym.id)?.length ?? 0;
-        registerSpec({
-          target: { kind: "symbol", id: sym.id },
-          rawName: sym.name,
-          ancestors,
-          kindLabel: "Symbol",
-          elementKind: "symbol",
-          thumbnailId: shownPictures.get(`symbol:${sym.id}`) ?? sym.variantId,
-          indented,
-          inLayout: reelsVisible && copies > 0,
-          copiesInView: copies,
-          isReal: true,
-        });
-      }
-      return;
-    }
     const seen = new Set<string>();
+    for (const sym of scene.symbols ?? []) {
+      if (seen.has(sym.id)) continue;
+      seen.add(sym.id);
+      const copies = cellsBySymbol.get(sym.id)?.length ?? 0;
+      registerSpec({
+        target: { kind: "symbol", id: sym.id },
+        rawName: sym.name,
+        ancestors,
+        kindLabel: "Symbol",
+        elementKind: "symbol",
+        thumbnailId: shownPictures.get(`symbol:${sym.id}`) ?? sym.variantId,
+        indented,
+        inLayout: reelsVisible && copies > 0,
+        copiesInView: copies,
+        isReal: true,
+      });
+    }
     for (const symId of scene.grid.symbols) {
       if (seen.has(symId)) continue;
       seen.add(symId);
       const copies = cellsBySymbol.get(symId)?.length ?? 0;
-      const label = symId.charAt(0).toUpperCase() + symId.slice(1);
       registerSpec({
         target: { kind: "symbol", id: symId },
-        rawName: label,
+        rawName: capitalizeLeading(symId),
         ancestors,
         kindLabel: "Symbol",
         elementKind: "symbol",
@@ -1095,32 +1116,45 @@ export function analyzeScene(
       continue;
     }
     const { spec } = entry;
-    const item = makeItem({
-      target: spec.target,
-      name: displayNames.get(spec.key) ?? spec.rawName,
-      kindLabel: spec.kindLabel,
-      elementKind: spec.elementKind,
-      thumbnailId: spec.thumbnailId,
-      thumbnailProvisional: spec.thumbnailProvisional,
-      indented: spec.indented,
-      inLayout: spec.inLayout,
-      copiesInView: spec.copiesInView,
-    });
+    const item = makeItem(spec, displayNames.get(spec.key) ?? spec.rawName);
     items.push(item);
     if (spec.isReal) realItems.push(item);
     itemsMap.set(item.key, item);
     railEntries.push({ kind: "item", item });
   }
 
-  // Compute counts & broken clip summaries from realItems + scene.
+  // Compute counts, broken clip summaries (including clips targeting missing elements), and unattached problems.
   const movingCount = realItems.filter((item) => elementMoves(item)).length;
   const stillCount = realItems.length - movingCount;
   const brokenClips: BrokenClipSummary[] = [];
+  const accountedProblems = new Set<DocumentProblem>();
   for (const item of items) {
     for (const status of item.brokenClips) {
-      brokenClips.push({ item, status });
+      brokenClips.push({ item, targetLabel: item.name, status });
+      for (const prob of status.problems) accountedProblems.add(prob);
     }
   }
+  for (const [key, statuses] of clipsByTarget) {
+    if (itemsMap.has(key)) continue;
+    const targetLabel = key.includes(":")
+      ? key.slice(key.indexOf(":") + 1)
+      : key;
+    for (const status of statuses) {
+      if (status.playable) continue;
+      brokenClips.push({ item: undefined, targetLabel, status });
+      for (const prob of status.problems) accountedProblems.add(prob);
+    }
+  }
+  if (motionUnusable) {
+    accountedProblems.add(motionUnusable);
+    if (motionUnusable.code === "unreadable-motion") {
+      // Suppress the redundant missing-document emitted solely because the unreadable file could not parse.
+      for (const prob of problems) {
+        if (prob.code === "missing-document") accountedProblems.add(prob);
+      }
+    }
+  }
+  const unattachedProblems = problems.filter((p) => !accountedProblems.has(p));
 
   // Build hit boxes in DOM order (back-to-front, with frame/panel/overlay below symbols so every kind is clickable).
   const hitBoxes: StageHitBox[] = [];
@@ -1281,6 +1315,7 @@ export function analyzeScene(
     movingCount,
     stillCount,
     brokenClips,
+    unattachedProblems,
     playableClipIds,
     playableIdleClipIds,
     hasAnyPlayableIdle: playableIdleClipIds.size > 0,

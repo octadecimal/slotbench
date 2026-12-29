@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { BuiltScene } from "@slotbench/scene";
+import { BuiltScene, drawScene, transformPoint } from "@slotbench/scene";
 import sharp from "sharp";
 import { z } from "zod";
 
@@ -58,15 +58,10 @@ async function serveFixture(page: Page, sceneFile: string, imagesFile: string) {
     });
   });
 
-  return scene;
+  return { scene, pictureBytes };
 }
 
-async function compareCanvasToReference(
-  page: Page,
-  referencePath: string,
-  width: number,
-  height: number,
-) {
+async function captureCanvasRgba(page: Page, width: number, height: number) {
   // Size the stage-box to exact native scene pixel dimensions with DPR 1 for 1:1 comparison.
   await page.addStyleTag({
     content: `
@@ -91,11 +86,24 @@ async function compareCanvasToReference(
     dataUrl.slice("data:image/png;base64,".length),
     "base64",
   );
-
-  const actual = await sharp(actualBuf)
+  return sharp(actualBuf)
     .ensureAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true });
+}
+
+async function compareWithSharedRule(
+  page: Page,
+  scene: BuiltScene,
+  layout: "landscape" | "portrait",
+  referencePath: string,
+  maskBytes: Buffer | undefined,
+) {
+  const size =
+    layout === "portrait" && scene.layouts.portrait
+      ? scene.layouts.portrait.size
+      : scene.layouts.landscape.size;
+  const actual = await captureCanvasRgba(page, size.width, size.height);
   const expected = await sharp(referencePath)
     .ensureAlpha()
     .raw()
@@ -104,18 +112,101 @@ async function compareCanvasToReference(
   expect(actual.info.width).toBe(expected.info.width);
   expect(actual.info.height).toBe(expected.info.height);
 
-  let maxDiff = 0;
-  let sumDiff = 0;
-  let over8Count = 0;
-  const totalChannels = expected.data.length;
-  for (let i = 0; i < totalChannels; i++) {
-    const diff = Math.abs((actual.data[i] ?? 0) - (expected.data[i] ?? 0));
-    sumDiff += diff;
-    if (diff > maxDiff) maxDiff = diff;
-    if (diff > 8) over8Count += 1;
+  const drawn = drawScene(scene, 0, { layout });
+  const edges = drawn.sprites
+    .filter(({ opacity }) => opacity > 0)
+    .flatMap(({ size: spriteSize, transform }) => {
+      const corners = [
+        { x: 0, y: 0 },
+        { x: spriteSize.width, y: 0 },
+        { x: spriteSize.width, y: spriteSize.height },
+        { x: 0, y: spriteSize.height },
+      ].map((pt) => transformPoint(transform, pt));
+      return corners.map((start, i) => ({
+        start,
+        end: corners[(i + 1) % 4] ?? start,
+      }));
+    });
+
+  // Nearest-sampled reel mask borders may round to the neighboring pixel on GPU.
+  const reelClip = drawn.sprites.find((s) => s.kind === "reels")?.clip;
+  let maskLookup: ((x: number, y: number) => number) | undefined;
+  if (maskBytes && reelClip?.imageId) {
+    const maskRaw = await sharp(maskBytes)
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const { a, b, c, d, tx, ty } = reelClip.transform;
+    const det = a * d - b * c;
+    const maskW = maskRaw.info.width;
+    const maskH = maskRaw.info.height;
+    maskLookup = (x: number, y: number) => {
+      const dx = x - tx;
+      const dy = y - ty;
+      const u = Math.floor((d * dx - c * dy) / det);
+      const v = Math.floor((a * dy - b * dx) / det);
+      if (u < 0 || v < 0 || u >= maskW || v >= maskH) return 0;
+      return maskRaw.data[(v * maskW + u) * 4] ?? 0;
+    };
   }
-  const meanDiff = sumDiff / totalChannels;
-  return { maxDiff, meanDiff, over8Count, totalPixels: width * height };
+  const betweenMaskPixels = (x: number, y: number): boolean => {
+    if (!maskLookup) return false;
+    const near = 1 / 256;
+    const own = maskLookup(x - near, y - near);
+    return (
+      own !== maskLookup(x + near, y - near) ||
+      own !== maskLookup(x - near, y + near) ||
+      own !== maskLookup(x + near, y + near)
+    );
+  };
+
+  let interiorMax = 0;
+  let maxAll = 0;
+  let edgePixels = 0;
+  let sumDiff = 0;
+  const totalPixels = size.width * size.height;
+
+  for (let i = 0; i < totalPixels; i++) {
+    const x = (i % size.width) + 0.5;
+    const y = Math.floor(i / size.width) + 0.5;
+    const nearEdge =
+      drawn.smooth &&
+      (betweenMaskPixels(x, y) ||
+        edges.some(({ start, end }) => {
+          const dx = end.x - start.x;
+          const dy = end.y - start.y;
+          const len2 = dx * dx + dy * dy;
+          const along =
+            len2 > 0
+              ? Math.max(
+                  0,
+                  Math.min(1, ((x - start.x) * dx + (y - start.y) * dy) / len2),
+                )
+              : 0;
+          return (
+            Math.hypot(x - start.x - along * dx, y - start.y - along * dy) <=
+            1 / 16 + 1e-9
+          );
+        }));
+    if (nearEdge) edgePixels += 1;
+    for (let c = 0; c < 3; c++) {
+      const idx = i * 4 + c;
+      const diff = Math.abs(
+        (actual.data[idx] ?? 0) - (expected.data[idx] ?? 0),
+      );
+      sumDiff += diff;
+      if (diff > maxAll) maxAll = diff;
+      if (!nearEdge && diff > interiorMax) interiorMax = diff;
+    }
+  }
+
+  return {
+    compared: totalPixels,
+    edgePixels,
+    interiorMax,
+    maxAll,
+    meanDiff: sumDiff / (totalPixels * 3),
+  };
 }
 
 test("rest drawing matches pocket-table reference.png", async ({ browser }) => {
@@ -124,23 +215,27 @@ test("rest drawing matches pocket-table reference.png", async ({ browser }) => {
     deviceScaleFactor: 1,
   });
   const page = await context.newPage();
-  const scene = await serveFixture(page, "pocket-table.json", "images.json");
+  const { scene } = await serveFixture(
+    page,
+    "pocket-table.json",
+    "images.json",
+  );
   await page.goto("/");
   await page.waitForSelector(".stage-canvas canvas");
-  const { width, height } = scene.layouts.landscape.size;
-  const stats = await compareCanvasToReference(
+  const stats = await compareWithSharedRule(
     page,
+    scene,
+    "landscape",
     resolve(fixturesDir, "reference.png"),
-    width,
-    height,
+    undefined,
   );
   await context.close();
 
   expect(stats.meanDiff).toBeLessThanOrEqual(1);
-  expect(stats.maxDiff).toBeLessThanOrEqual(8);
+  expect(stats.maxAll).toBeLessThanOrEqual(8);
 });
 
-test("rest drawing matches whole-game landscape and portrait references", async ({
+test("rest drawing matches whole-game landscape and portrait references within 1/16 px outer-edge rule", async ({
   browser,
 }) => {
   const context = await browser.newContext({
@@ -148,27 +243,30 @@ test("rest drawing matches whole-game landscape and portrait references", async 
     deviceScaleFactor: 1,
   });
   const page = await context.newPage();
-  const scene = await serveFixture(
+  const { scene, pictureBytes } = await serveFixture(
     page,
     "whole-game.json",
     "whole-game-images.json",
   );
+  const maskBytes = scene.grid.maskId
+    ? pictureBytes.get(scene.grid.maskId)
+    : undefined;
   await page.goto("/");
   await page.waitForSelector(".stage-canvas canvas");
 
-  const landStats = await compareCanvasToReference(
+  const landStats = await compareWithSharedRule(
     page,
+    scene,
+    "landscape",
     resolve(fixturesDir, "whole-game-landscape.png"),
-    scene.layouts.landscape.size.width,
-    scene.layouts.landscape.size.height,
+    maskBytes,
   );
+  expect(landStats.compared - landStats.edgePixels).toBeGreaterThan(40_000);
   expect(landStats.meanDiff).toBeLessThanOrEqual(1);
-  // Smooth WebGL comparisons allow GPU corner-rounding pixels within 1/16 px of a sprite's outer edge.
-  expect(landStats.over8Count / (landStats.totalPixels * 4)).toBeLessThan(0.01);
-
+  expect(landStats.interiorMax).toBeLessThanOrEqual(8);
   await context.close();
 
-  // Portrait layout check.
+  // Portrait layout check with exact 1/16 px sprite outer-edge + mask-border rule (no % allowance).
   const portCtx = await browser.newContext({
     viewport: { width: 1200, height: 900 },
     deviceScaleFactor: 1,
@@ -179,17 +277,16 @@ test("rest drawing matches whole-game landscape and portrait references", async 
   await portPage.waitForSelector(".stage-canvas canvas");
   await portPage.getByRole("radio", { name: "Portrait" }).click();
   await portPage.waitForTimeout(100);
-  const portSize = scene.layouts.portrait?.size;
-  expect(portSize).toBeDefined();
-  if (!portSize) return;
-  const portStats = await compareCanvasToReference(
+  const portStats = await compareWithSharedRule(
     portPage,
+    scene,
+    "portrait",
     resolve(fixturesDir, "whole-game-portrait.png"),
-    portSize.width,
-    portSize.height,
+    maskBytes,
   );
   await portCtx.close();
 
+  expect(portStats.compared - portStats.edgePixels).toBeGreaterThan(40_000);
   expect(portStats.meanDiff).toBeLessThanOrEqual(1);
-  expect(portStats.over8Count / (portStats.totalPixels * 4)).toBeLessThan(0.01);
+  expect(portStats.interiorMax).toBeLessThanOrEqual(8);
 });

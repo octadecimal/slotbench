@@ -22,6 +22,7 @@ import {
   lightEffectPixels,
   lightEffectSource,
   symbolImage,
+  transformPoint,
   type BuiltScene,
   type Clip as SceneClip,
   type Sprite as SceneSprite,
@@ -558,7 +559,14 @@ export async function createLivePicture(
         frontByElement.set(reelsElId, frontSlot);
         sceneRoot.addChild(bandGroup);
 
-        let nonExtraIndex = 0;
+        const cellCenters = drawn.cells.map((cell) => {
+          const center = transformPoint(cell.transform, {
+            x: cell.size.width / 2,
+            y: cell.size.height / 2,
+          });
+          return { cell, cx: center.x, cy: center.y };
+        });
+
         while (index < sprites.length) {
           const item = sprites[index];
           if (
@@ -576,15 +584,30 @@ export async function createLivePicture(
           if (!tex) continue;
           const display = makePixiSprite(item, tex);
           if (item.kind === "reels" && !item.extra) {
-            const cell = drawn.cells[nonExtraIndex];
-            nonExtraIndex += 1;
+            // Identify the cell by its (column, row) geometry, never by counting earlier drawn sprites.
+            const center = transformPoint(item.transform, {
+              x: item.size.width / 2,
+              y: item.size.height / 2,
+            });
+            let matchedCell = cellCenters[0]?.cell;
+            let bestDist = Infinity;
+            for (const candidate of cellCenters) {
+              const dist = Math.hypot(
+                center.x - candidate.cx,
+                center.y - candidate.cy,
+              );
+              if (dist < bestDist) {
+                bestDist = dist;
+                matchedCell = candidate.cell;
+              }
+            }
             const cellSlot = new Container();
             const cellRest = new Container();
             cellRest.addChild(display);
             cellSlot.addChild(cellRest);
             maskedBand.addChild(cellSlot);
-            if (cell) {
-              const key = `${cell.column.toString()},${cell.row.toString()}`;
+            if (matchedCell) {
+              const key = `${matchedCell.column.toString()},${matchedCell.row.toString()}`;
               reelCellSlots.set(key, {
                 parent: cellSlot,
                 rest: cellRest,
@@ -915,7 +938,10 @@ export async function createLivePicture(
     }
   }
 
+  let drawScheduled = false;
+
   function renderNow(recordDuration = false) {
+    drawScheduled = false;
     if (destroyed || contextLost) return;
     const t0 = recordDuration ? performance.now() : 0;
     if (player) {
@@ -928,6 +954,16 @@ export async function createLivePicture(
       drawDurationsMs.push(performance.now() - t0);
       if (drawDurationsMs.length > 600) drawDurationsMs.shift();
     }
+  }
+
+  /** Coalesces layout, resize, DPR, and update changes into one draw before paint. */
+  function requestDraw() {
+    if (destroyed || contextLost || drawScheduled) return;
+    drawScheduled = true;
+    queueMicrotask(() => {
+      if (!drawScheduled) return;
+      renderNow(false);
+    });
   }
 
   function stopLoop() {
@@ -971,12 +1007,16 @@ export async function createLivePicture(
       clockMs += dt;
     }
     lastFrameAt = now;
+    if (app.renderer.resolution !== currentDpr()) {
+      watchDpr();
+      syncRendererSize();
+    }
     renderNow(true);
     scheduleNext();
   }
 
-  function resizeToContainer() {
-    if (destroyed) return;
+  function syncRendererSize(): boolean {
+    if (destroyed) return false;
     const rect = container.getBoundingClientRect();
     const w = Math.max(1, Math.round(rect.width));
     const h = Math.max(1, Math.round(rect.height));
@@ -988,7 +1028,14 @@ export async function createLivePicture(
     ) {
       app.renderer.resize(w, h, dpr);
       applyScale();
-      renderNow(false);
+      return true;
+    }
+    return false;
+  }
+
+  function resizeToContainer() {
+    if (syncRendererSize()) {
+      requestDraw();
     }
   }
 
@@ -1009,10 +1056,30 @@ export async function createLivePicture(
   emitStatus();
   scheduleNext();
 
+  let dprMediaQuery: MediaQueryList | undefined;
+  const onDprChange = () => {
+    watchDpr();
+    resizeToContainer();
+  };
+  const watchDpr = () => {
+    dprMediaQuery?.removeEventListener("change", onDprChange);
+    dprMediaQuery = undefined;
+    if (destroyed || typeof window.matchMedia !== "function") return;
+    const dpr = window.devicePixelRatio || 1;
+    dprMediaQuery = window.matchMedia(`(resolution: ${dpr.toString()}dppx)`);
+    dprMediaQuery.addEventListener("change", onDprChange, { once: true });
+  };
+  watchDpr();
+
   const resizeObserver = new ResizeObserver(() => {
+    watchDpr();
     resizeToContainer();
   });
-  resizeObserver.observe(container);
+  try {
+    resizeObserver.observe(container, { box: "device-pixel-content-box" });
+  } catch {
+    resizeObserver.observe(container);
+  }
 
   const onVisibilityChange = () => {
     if (document.hidden) {
@@ -1027,6 +1094,7 @@ export async function createLivePicture(
     event.preventDefault();
     if (destroyed) return;
     contextLost = true;
+    drawScheduled = false;
     stopLoop();
     emitStatus();
   };
@@ -1034,7 +1102,7 @@ export async function createLivePicture(
     if (destroyed) return;
     contextLost = false;
     emitStatus();
-    renderNow(false);
+    requestDraw();
     if (shouldRun()) scheduleNext();
   };
   canvas.addEventListener("webglcontextlost", onContextLost);
@@ -1061,8 +1129,8 @@ export async function createLivePicture(
       currentLayout = resolved;
       const nextMotionScene = buildSceneGraph(currentLayout);
       mountPlayer(nextMotionScene);
-      resizeToContainer();
-      renderNow(false);
+      syncRendererSize();
+      requestDraw();
       emitStatus();
       if (shouldRun()) scheduleNext();
       else stopLoop();
@@ -1095,7 +1163,7 @@ export async function createLivePicture(
         player = undefined;
         idleSchedule = [];
       }
-      renderNow(false);
+      requestDraw();
       emitStatus();
       if (shouldRun()) scheduleNext();
       else stopLoop();
@@ -1142,9 +1210,12 @@ export async function createLivePicture(
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      drawScheduled = false;
       activeLivePictureInstances = Math.max(0, activeLivePictureInstances - 1);
       stopLoop();
       resizeObserver.disconnect();
+      dprMediaQuery?.removeEventListener("change", onDprChange);
+      dprMediaQuery = undefined;
       document.removeEventListener("visibilitychange", onVisibilityChange);
       canvas.removeEventListener("webglcontextlost", onContextLost);
       canvas.removeEventListener("webglcontextrestored", onContextRestored);

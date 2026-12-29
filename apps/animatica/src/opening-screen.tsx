@@ -1,5 +1,4 @@
 import { Button } from "@slotbench/ui/button";
-import mark from "./brand/mark-small.svg";
 
 export type OpeningErrorKind = "no-scene" | "unreadable";
 
@@ -14,7 +13,6 @@ export function OpeningScreen({
     <div className="opening-shell">
       <header className="top-bar">
         <div className="brand">
-          <img src={mark} width="24" height="24" alt="" />
           <span>Animatica</span>
         </div>
       </header>

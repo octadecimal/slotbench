@@ -237,12 +237,23 @@ export function StudioProvider({
     [docState, layout],
   );
 
-  // Sync motion document updates to live-picture without recreating the canvas.
+  // Sync motion document updates to live-picture without recreating the canvas or redrawing on pure layout switches.
   const prevGenerationRef = useRef<number>(-1);
+  const prevMotionSigRef = useRef<string>("");
   const currentGeneration = phase.kind === "ready" ? phase.generation : -1;
   useEffect(() => {
     if (!docState || !analysis) return;
-    if (prevGenerationRef.current === currentGeneration && liveRef.current) {
+    const motionSig = [
+      docState.motionChecksum ?? "",
+      JSON.stringify(docState.motion ?? null),
+      [...analysis.playableClipIds].sort().join(","),
+      [...analysis.playableIdleClipIds].sort().join(","),
+    ].join("|");
+    if (
+      prevGenerationRef.current === currentGeneration &&
+      prevMotionSigRef.current !== motionSig &&
+      liveRef.current
+    ) {
       liveRef.current.update(
         docState.motion,
         analysis.playableClipIds,
@@ -250,6 +261,7 @@ export function StudioProvider({
       );
     }
     prevGenerationRef.current = currentGeneration;
+    prevMotionSigRef.current = motionSig;
   }, [analysis, currentGeneration, docState]);
 
   // Load thumbnail blob URLs for items in the rail.
