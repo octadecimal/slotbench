@@ -212,7 +212,7 @@ The first play showed two faults: the sign for a special win covers the middle r
 - **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
 - **Depends on:** Slice 4a
-- **Touches:** `apps/mechanaria/**`, `libs/mechanaria/engine/**`, `libs/mechanaria/modules/**`, `libs/mechanaria/groups/win-presentation/**`, `libs/mechanaria/games/**`, `libs/mechanaria/studio/**`, `libs/mechanaria/AGENTS.md`, `.github/workflows/ci.yml`, `scripts/ci/check.mjs`, `scripts/ci/check.test.mjs`, `docs/plans/mechanaria-play-a-game.md`
+- **Touches:** `apps/mechanaria/**`, `libs/mechanaria/engine/**`, `libs/mechanaria/modules/**`, `libs/mechanaria/groups/win-presentation/**`, `libs/mechanaria/games/**`, `libs/mechanaria/studio/**`, `libs/mechanaria/AGENTS.md`, `apps/animatica/src/scene-model.test.ts`, `.github/workflows/ci.yml`, `scripts/ci/check.mjs`, `scripts/ci/check.test.mjs`, `docs/plans/mechanaria-play-a-game.md`
 
 **Outcome** A big win is clearly more than a small one, in every game. **Changes for members** In the demo, a bigger win builds longer, its amount is larger, and the picture around it goes darker.
 
