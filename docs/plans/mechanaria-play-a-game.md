@@ -250,7 +250,7 @@ The first play showed two faults: the sign for a special win covers the middle r
 
 - **Status:** authorized on Dec 28, 2026
 - **Merge:** on green
-- **Depends on:** Slice 5
+- **Depends on:** Slice 5a
 - **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/button/**`, `apps/mechanaria/client/**`, `docs/plans/mechanaria-play-a-game.md`
 
 **Outcome** When the browser takes the graphics away and gives them back, the game looks as before. **Changes for members** In the demo, no button turns black after that. A phone can do this to a page that was in the background.
