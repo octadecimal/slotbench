@@ -195,6 +195,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
 
   model.subscribe(["round.cursor"], () => {
     if (
+      !replayed &&
       held &&
       kept.length > 0 &&
       !holdTimer &&
@@ -857,14 +858,18 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           held = false;
           sheetTarget = targetSheetForRound();
           sheetStart = undefined;
-          winStart ??= timer.now();
+          const at = winStart ?? timer.now();
+          winStart = at;
+          pausedAt = at;
           addKept(data["positions"] as readonly Position[], -Infinity);
           showHeld(true, false);
         } else if (trigger === "hold") {
           held = true;
           sheetTarget = targetSheetForRound();
           sheetStart = undefined;
-          winStart ??= timer.now();
+          const at = winStart ?? timer.now();
+          winStart = at;
+          pausedAt = at;
           showHeld(true, false);
         }
       },
