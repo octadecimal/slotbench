@@ -9,6 +9,7 @@
   },
   "prettier": "mechanaria-tools/prettier.json",
   "dependencies": {
+    "@slotbench/motion": "workspace:*",
     "@slotbench/scene": "workspace:*",
     "mechanaria-engine-core": "workspace:*",
     "mechanaria-engine-frontend": "workspace:*",

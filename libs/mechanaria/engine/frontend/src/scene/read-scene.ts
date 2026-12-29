@@ -1,3 +1,4 @@
+import type { MotionDocument } from "@slotbench/motion";
 import {
   BuiltScene,
   drawScene,
@@ -13,7 +14,10 @@ import {
   type Sprite,
 } from "@slotbench/scene";
 import { check, mustPass } from "mechanaria-engine-core/contract";
-import type { Box } from "mechanaria-engine-core/systems/frontend/stage";
+import type {
+  Box,
+  ClipFact,
+} from "mechanaria-engine-core/systems/frontend/stage";
 import { boxThrough, relative } from "./matrix.ts";
 
 /** Where an element is at rest, from its parent. */
@@ -91,13 +95,34 @@ export interface SceneLayout {
   readonly reelClip?: Clip;
 }
 
+export interface SceneAnimationWarning {
+  readonly kind: "animation";
+  readonly message: string;
+  readonly file?: string;
+  readonly path?: readonly (string | number)[];
+  readonly code?: string;
+}
+
+export type SceneWarning =
+  ReturnType<typeof sceneWarnings>[number] | SceneAnimationWarning;
+
+export interface SceneMotion {
+  readonly document: MotionDocument;
+  readonly checksum: string;
+  readonly clips: readonly ClipFact[];
+  readonly pictures: readonly string[];
+}
+
 export interface Scene extends SceneLayout {
+  readonly document: BuiltScene;
   readonly portrait?: SceneLayout;
   readonly looks?: ReadonlyMap<
     string,
     { readonly landscape: SceneLayout; readonly portrait?: SceneLayout }
   >;
-  readonly warnings?: ReturnType<typeof sceneWarnings>;
+  readonly clips?: readonly ClipFact[];
+  readonly motion?: SceneMotion;
+  readonly warnings?: readonly SceneWarning[];
 }
 
 /** Reads a scene document through `@slotbench/scene`. Throws when it cannot be drawn. */
@@ -122,6 +147,7 @@ export function readScene(json: unknown): Scene {
   const warnings = sceneWarnings(document);
   return {
     ...landscape,
+    document,
     ...(portrait && { portrait }),
     ...(document.looks?.length && {
       looks: new Map(document.looks.map((look) => [look.id, forLook(look)])),

@@ -4,12 +4,14 @@ import type { Assets } from "mechanaria-engine-core/systems/frontend/assets";
 import {
   elementFinder,
   runStage,
+  type ClipFact,
   type StageRun,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { Container, WebGLRenderer } from "pixi.js";
 import { fitScene, type Scene } from "../../scene/index.ts";
 import { buildScene } from "./build-scene.ts";
 import type { CanvasCorners } from "./drawn-part.ts";
+import type { StageMotion } from "./motion.ts";
 import { loadTextures } from "./textures.ts";
 
 export type { CanvasCorners };
@@ -26,6 +28,8 @@ export interface StageOptions {
   readonly onStage: readonly string[];
   /** A scene's starting look, when it starts away from normal. */
   readonly initialLooks?: ReadonlyMap<string, string>;
+  /** Per-scene idle clip overrides by element id. Null disables idle; omitted defaults to `idle`. */
+  readonly idle?: ReadonlyMap<string, Readonly<Record<string, string | null>>>;
   /** Called after the stage renders, including on resize and context restoration. */
   readonly afterDraw?: () => void;
 }
@@ -88,6 +92,7 @@ async function openStage(
     scenes,
     onStage,
     initialLooks,
+    idle,
     afterDraw,
   }: StageOptions,
   taken: (() => void)[],
@@ -111,20 +116,31 @@ async function openStage(
   });
   const root = new Container();
 
+  let stageMotion: StageMotion | undefined;
   let waiting = false;
   const draw = () => {
     waiting = false;
     if (stopped) return;
+    stageMotion?.drawNow();
     renderer.render(root);
     if (afterDraw && !renderer.context.isLost) afterDraw();
   };
-  // Draws once for everything that changes together, before the page is shown.
+  // Hold drawing back until all microtasks triggered in this turn (such as an
+  // orchestration reacting to a clip marker or end with `hide` then `show`) have run,
+  // without counting microtasks, and still draw once when nothing plays.
+  const channel = new MessageChannel();
+  channel.port1.onmessage = () => {
+    if (waiting) draw();
+  };
+  taken.push(() => {
+    channel.port1.onmessage = null;
+    channel.port1.close();
+    channel.port2.close();
+  });
   const changed = () => {
-    if (waiting) return;
+    if (waiting || stopped) return;
     waiting = true;
-    queueMicrotask(() => {
-      if (waiting) draw();
-    });
+    channel.port2.postMessage(undefined);
   };
 
   // The browser may take the graphics away for a while, and phones often do. What it
@@ -140,6 +156,7 @@ async function openStage(
       return [
         id,
         {
+          id,
           fillsSafeArea: scene.portrait !== undefined,
           built: buildScene(
             scene,
@@ -156,14 +173,37 @@ async function openStage(
     new Map([...built].map(([id, { built }]) => [id, built.elements])),
   );
 
+  // Only load the motion player when a scene actually carries validated animations, so a
+  // game without animations loads no part of `@slotbench/motion`.
+  if (Object.values(scenes).some((scene) => scene.motion !== undefined)) {
+    const { createStageMotion } = await import("./motion.ts");
+    stageMotion = createStageMotion(scenes, built, textures, changed, () =>
+      clock.now(),
+    );
+    taken.push(() => stageMotion?.destroy());
+  }
+
   const fit = () => {
     const { clientWidth: width, clientHeight: height } = canvas;
     // A canvas that is not shown has no size, and WebGL needs one.
     renderer.resize(Math.max(1, width), Math.max(1, height), devicePixelRatio);
     if (width === 0 || height === 0) return;
-    const turned = [...built.values()].filter(({ built }) =>
-      built.turn(height > width),
-    );
+    const turned: {
+      readonly id: string;
+      readonly built: ReturnType<typeof buildScene>;
+    }[] = [];
+    for (const entry of built.values()) {
+      const tall = height > width;
+      const next =
+        tall && scenes[entry.id]?.portrait ? "portrait" : "landscape";
+      if (entry.built.layoutName !== next) {
+        stageMotion?.beforeViewChange(entry.id);
+        if (entry.built.turn(tall)) {
+          stageMotion?.afterViewChange(entry.id);
+          turned.push(entry);
+        }
+      }
+    }
     for (const { fillsSafeArea, built: scene } of built.values()) {
       const { size, safeArea } = scene.layout;
       const { scale, x, y } = fitScene(
@@ -183,12 +223,29 @@ async function openStage(
   taken.push(() => resizes.disconnect());
   resizes.observe(canvas);
 
+  const clips = new Map<string, readonly ClipFact[]>();
+  const grids = new Map<
+    string,
+    { readonly columns: number; readonly rows: number }
+  >();
+  for (const [id, scene] of Object.entries(scenes)) {
+    if (scene.motion?.clips.length) clips.set(id, scene.motion.clips);
+    grids.set(id, {
+      columns: scene.grid.columns,
+      rows: scene.grid.rows,
+    });
+  }
+
   const stage = runStage({
     element,
     clock,
     scenes: Object.keys(scenes),
     onStage,
     ...(initialLooks && { initialLooks }),
+    ...(idle && { idle }),
+    ...(clips.size > 0 && { clips }),
+    grids,
+    ...(stageMotion && { motion: stageMotion.hooks }),
     looks: new Map(
       Object.entries(scenes).map(([id, scene]) => [
         id,
@@ -196,7 +253,11 @@ async function openStage(
       ]),
     ),
     showLook(id, look) {
-      built.get(id)?.built.setLook(look);
+      const entry = built.get(id);
+      if (!entry) return;
+      stageMotion?.beforeViewChange(id);
+      entry.built.setLook(look);
+      stageMotion?.afterViewChange(id);
     },
     report(failure) {
       console.error(failure);
@@ -211,8 +272,8 @@ async function openStage(
     },
   });
 
-  // Ends its motions, so that the clock can rest.
-  taken.push(() => stage.running.snap());
+  // Ends its motions, clips and idle loops, so that the clock can rest.
+  taken.push(() => stage.dispose?.());
 
   return {
     ...stage,

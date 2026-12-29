@@ -53,6 +53,30 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
       }
       checkSize(id, texture, { width, height });
     }
+    // Decode animation pictures (rig parts, kept prop pictures, effect sheets) ahead of
+    // time too, reusing already-decoded bytes. Missing animation art warns elsewhere and
+    // never stops the game from opening.
+    const extraPictures = new Set<string>();
+    for (const scene of scenes) {
+      for (const id of scene.document.animation?.pictures ?? []) {
+        extraPictures.add(id);
+      }
+      for (const id of scene.motion?.pictures ?? []) {
+        extraPictures.add(id);
+      }
+    }
+    for (const id of extraPictures) {
+      if (textures.has(id)) continue;
+      let bytes: Uint8Array<ArrayBuffer>;
+      try {
+        bytes = assets.image(id);
+      } catch {
+        continue;
+      }
+      const texture = decoded.get(bytes) ?? (await decode(bytes));
+      decoded.set(bytes, texture);
+      textures.set(id, texture);
+    }
     for (const { reelClip } of layouts) {
       const id = reelClip?.imageId;
       if (!reelClip || id === undefined) continue;

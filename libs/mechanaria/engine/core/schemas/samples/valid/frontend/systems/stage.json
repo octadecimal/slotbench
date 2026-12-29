@@ -71,6 +71,78 @@
     "hide": {
       "with": { "element": { "type": "element" } },
       "finishes": "elementHidden"
+    },
+    "playClip": {
+      "about": "Plays a clip on an element, by name. Finishes when the clip ends or is stopped.",
+      "with": {
+        "element": { "type": "element" },
+        "clip": { "type": "text" },
+        "blend": {
+          "type": "number",
+          "about": "Milliseconds to blend from what plays now. Defaults to 120; 0 shows it at once.",
+          "optional": true
+        },
+        "strength": {
+          "type": "number",
+          "about": "Multiplier from 0 to 1 for the clip's strength. Defaults to 1.",
+          "optional": true
+        }
+      },
+      "finishes": "clipEnded"
+    },
+    "playSceneClip": {
+      "about": "Plays one of the scene's own clips, with an optional reel position. Finishes when it ends or is stopped.",
+      "with": {
+        "scene": { "type": "scene" },
+        "clip": { "type": "text" },
+        "position": {
+          "type": "data",
+          "about": "Reel position `{ column, row }` when the clip's place is chosen by the game.",
+          "optional": true
+        },
+        "blend": {
+          "type": "number",
+          "about": "Milliseconds to blend from what plays now. Defaults to 120; 0 shows it at once.",
+          "optional": true
+        },
+        "strength": {
+          "type": "number",
+          "about": "Multiplier from 0 to 1 for the clip's strength. Defaults to 1.",
+          "optional": true
+        }
+      },
+      "finishes": "clipEnded"
+    },
+    "stopClip": {
+      "about": "Stops a playing clip by its number, or stops matching clips on an element or scene.",
+      "with": {
+        "play": {
+          "type": "number",
+          "about": "The playing number to stop.",
+          "optional": true
+        },
+        "element": {
+          "type": "element",
+          "about": "Stop matching clips on this element.",
+          "optional": true
+        },
+        "scene": {
+          "type": "scene",
+          "about": "Stop matching clips on this scene.",
+          "optional": true
+        },
+        "clip": {
+          "type": "text",
+          "about": "Only stop playings of this clip name.",
+          "optional": true
+        },
+        "position": {
+          "type": "data",
+          "about": "Reel position `{ column, row }` when the clip's place is chosen by the game.",
+          "optional": true
+        }
+      },
+      "finishes": "clipStopped"
     }
   },
   "events": {
@@ -87,7 +159,44 @@
     "moved": { "with": { "element": { "type": "element" } } },
     "faded": { "with": { "element": { "type": "element" } } },
     "elementShown": { "with": { "element": { "type": "element" } } },
-    "elementHidden": { "with": { "element": { "type": "element" } } }
+    "elementHidden": { "with": { "element": { "type": "element" } } },
+    "clipStarted": {
+      "with": {
+        "clip": { "type": "text" },
+        "subject": { "type": "data" },
+        "position": { "type": "data" },
+        "play": { "type": "number" }
+      }
+    },
+    "clipMarker": {
+      "with": {
+        "clip": { "type": "text" },
+        "subject": { "type": "data" },
+        "position": { "type": "data" },
+        "play": { "type": "number" },
+        "marker": { "type": "text" },
+        "at": { "type": "number" }
+      }
+    },
+    "clipEnded": {
+      "with": {
+        "clip": { "type": "text" },
+        "subject": { "type": "data" },
+        "position": { "type": "data" },
+        "play": { "type": "number" },
+        "reason": { "type": "text" },
+        "problem": { "type": "text", "optional": true }
+      }
+    },
+    "clipStopped": {
+      "with": {
+        "clip": { "type": "text" },
+        "subject": { "type": "data" },
+        "position": { "type": "data" },
+        "play": { "type": "number" },
+        "problem": { "type": "text", "optional": true }
+      }
+    }
   },
   "reads": {
     "scenes": {
@@ -97,6 +206,14 @@
     "look": {
       "about": "The scene's current look, or null for normal.",
       "with": { "scene": { "type": "scene" } },
+      "gives": "data"
+    },
+    "playing": {
+      "about": "Active clip playings, each with clip, subject, position and play.",
+      "gives": "data"
+    },
+    "idle": {
+      "about": "Active idle clips on stage, each with scene, element and clip.",
       "gives": "data"
     }
   }

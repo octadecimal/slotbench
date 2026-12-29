@@ -890,6 +890,9 @@ importers:
 
   libs/mechanaria/engine/frontend:
     dependencies:
+      '@slotbench/motion':
+        specifier: workspace:*
+        version: link:../../../shared/motion
       '@slotbench/scene':
         specifier: workspace:*
         version: link:../../../shared/scene
@@ -924,6 +927,9 @@ importers:
 
   libs/mechanaria/engine/game-folder:
     dependencies:
+      '@slotbench/motion':
+        specifier: workspace:*
+        version: link:../../../shared/motion
       '@slotbench/scene':
         specifier: workspace:*
         version: link:../../../shared/scene
