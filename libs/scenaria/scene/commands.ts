@@ -9,7 +9,7 @@ import {
 import { bareSwap, leaving, showSplit, shownSplit, SwapSplit } from './swap.ts';
 import { SceneConflict } from './conflict.ts';
 import {
-  lightKindOf, readLightShadows, readSceneLight, SetLightShadows, SetSceneGround, SetSceneLight,
+  lightKindOf, readLightShadows, readSceneLight, SetLightShadows, SetSceneGround, SetSceneLight, tieSceneLight,
   writeLightShadows, writeSceneLight,
 } from './lights.ts';
 import {
@@ -219,10 +219,12 @@ export function canChangePicture(scene: BuiltScene, elementId: string): boolean 
 
 export class LockError extends Error {
   readonly confirmation: string | undefined;
+  readonly locks: readonly { id: string; name: string; lock: string }[];
 
-  constructor(confirmation?: string) {
+  constructor(confirmation?: string, locks: readonly { id: string; name: string; lock: string }[] = []) {
     super('Edit blocked by a scene lock');
     this.confirmation = confirmation;
+    this.locks = locks;
   }
 }
 
@@ -288,6 +290,33 @@ export function initializeFromPieces(current: SceneDocument, input: InitializeFr
   }
   document.revisionId = revisionId;
   return { scene: document, actor, commandId };
+}
+
+function closeNumber(a: number, b: number) {
+  return Math.abs(a - b) <= 1e-5;
+}
+
+function sameCompensatedPlacement(a: z.infer<typeof Placement>, b: z.infer<typeof Placement>) {
+  return a.visible === b.visible
+    && closeNumber(a.position.x, b.position.x) && closeNumber(a.position.y, b.position.y)
+    && closeNumber(a.rotation, b.rotation)
+    && closeNumber(a.scaleX, b.scaleX) && closeNumber(a.scaleY, b.scaleY)
+    && closeNumber(a.opacity, b.opacity);
+}
+
+function sameCompensatedLight(a: NonNullable<SetSceneLight['light']>, b: NonNullable<SetSceneLight['light']>) {
+  if (!sameCompensatedPlacement(a.landscape, b.landscape)) return false;
+  if (Boolean(a.portrait) !== Boolean(b.portrait)) return false;
+  if (a.portrait && b.portrait && !sameCompensatedPlacement(a.portrait, b.portrait)) return false;
+  const la = a.looks ?? [], lb = b.looks ?? [];
+  if (la.length !== lb.length) return false;
+  return la.every((entry, i) => {
+    const other = lb[i]!;
+    if (entry.id !== other.id) return false;
+    if (entry.light?.tint !== other.light?.tint) return false;
+    if ((entry.light?.strength === undefined) !== (other.light?.strength === undefined)) return false;
+    return entry.light?.strength === undefined || closeNumber(entry.light.strength, other.light!.strength!);
+  });
 }
 
 // Store artist inverses in the session. To undo, add a fresh commandId and
@@ -366,6 +395,13 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
       ? canonical(edit.light.looks ?? []) !== canonical(beforeLight?.looks ?? [])
       : canonical(stripStrength(edit.light.looks)) !== canonical(stripStrength(beforeLight?.looks)))) {
       throw new SceneConflict('Use SetLook to change light settings in a look');
+    }
+    if (edit.light && beforeLight && edit.lightKind === 'lamp' && !sameParent) {
+      const expectedTie = tieSceneLight(current, target, edit.light.parent, { allowGroup: true });
+      if (!expectedTie.ok) throw new SceneConflict(expectedTie.reason);
+      if (!sameCompensatedLight(edit.light, expectedTie.edit.light!)) {
+        throw new SceneConflict('Lamp tie does not match the current scene');
+      }
     }
     writeSceneLight(scene, target, edit);
   } else if (edit.type === 'SetLightShadows') {
@@ -637,7 +673,9 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
     // Bind it to the reviewed command and base. Only a trusted artist can confirm.
     const proposal = JSON.stringify([scene.projectId, scene.sceneId, command, blocked.map(e => [e.id, e.lock])]);
     if (actor !== 'artist') throw new LockError();
-    if (confirmation !== proposal) throw new LockError(proposal);
+    if (confirmation !== proposal) {
+      throw new LockError(proposal, blocked.map(e => ({ id: e.id, name: e.name, lock: e.lock! })));
+    }
   }
   return { scene: result.data, actor, commandId, inverse: inverse.finish(result.data) };
 }
@@ -829,6 +867,14 @@ function projection(scene: BuiltScene, { target, edit }: Operation): Expected {
       include(edit.lightKind + ' in the scene', scene.hierarchy.elements.find(e => lightKindOf(e) === edit.lightKind)?.id);
       include('light portrait layout', Boolean(scene.layouts.portrait));
       affected.add(target);
+      const guardCarrierAncestors = (id: string) => {
+        for (let ancestorId = parents.get(id); ancestorId; ancestorId = parents.get(ancestorId)) {
+          include('carrier ancestor ' + ancestorId, [
+            scene.layouts.landscape.placements[ancestorId],
+            scene.layouts.portrait?.placements[ancestorId],
+          ]);
+        }
+      };
       for (const entry of [saved, edit.light]) {
         if (!entry) continue;
         if (!entry.parent) include('root draw order', scene.hierarchy.roots);
@@ -840,6 +886,7 @@ function projection(scene: BuiltScene, { target, edit }: Operation): Expected {
             lit: carrier?.kind === 'prop' ? carrier.lit : undefined,
             placements: [scene.layouts.landscape.placements[entry.parent], scene.layouts.portrait?.placements[entry.parent]],
           });
+          guardCarrierAncestors(entry.parent);
         }
       }
       if (edit.carrier) {
@@ -851,6 +898,7 @@ function projection(scene: BuiltScene, { target, edit }: Operation): Expected {
           lit: carrier?.kind === 'prop' ? carrier.lit : undefined,
           placements: [scene.layouts.landscape.placements[edit.carrier.id], scene.layouts.portrait?.placements[edit.carrier.id]],
         });
+        guardCarrierAncestors(edit.carrier.id);
       }
       break;
     }

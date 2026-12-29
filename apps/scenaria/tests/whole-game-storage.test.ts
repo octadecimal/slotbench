@@ -11,6 +11,7 @@ import sharp from 'sharp';
 import { BuiltScene as FrozenBuiltScene } from '../../../libs/shared/scene/test-support/frozen-schema.ts';
 import { artworkStore } from '../../../libs/scenaria/artwork/index.ts';
 import { BuiltScene } from '../../../libs/scenaria/contracts/index.ts';
+import { tieSceneLight } from '../../../libs/scenaria/scene/lights.ts';
 import { publishResult, submitJob } from '../../../libs/scenaria/jobs/index.ts';
 import { claimNext } from '../../../libs/scenaria/queue/index.ts';
 import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
@@ -1075,5 +1076,41 @@ void test('adding a standalone lamp conflicts with a concurrent sun insertion', 
     edit: { type: 'SetSceneLight', lightKind: 'sun', light: { ...common,
       element: { id: 'sun', kind: 'light', name: 'Sun', sun: { direction: 20, rise: 45 } },
     } },
+  }, undefined, options)), RevisionConflict);
+});
+
+void test('tying a lamp to a lit prop persists, conflicts with concurrent prop move, and is refused with lighting off', async t => {
+  const { db, scope, initial } = await seedWholeGameDb(t);
+  const options = { wholeGame: true, sceneLighting: true };
+  const placement = { position: { x: 5, y: 8 }, rotation: 0, scaleX: 1, scaleY: 1, opacity: 0.6, visible: true };
+  const common = { index: 0, landscape: placement, portrait: placement };
+  const added = db.write(tx => editScene(tx, scope, {
+    target: 'lamp', commandId: 'add-lamp', expectedRevision: initial.revisionId,
+    edit: { type: 'SetSceneLight', lightKind: 'lamp', light: { ...common,
+      element: { id: 'lamp', kind: 'light', name: 'Lamp', reach: 100, height: 10, tint: '#ffb254' },
+    } },
+  }, undefined, options));
+  const lit = db.write(tx => editScene(tx, scope, {
+    target: 'host', commandId: 'lit-host', expectedRevision: added.scene.revisionId,
+    edit: { type: 'SetLightShadows', pieces: [{ id: 'host', amount: 0.5 }] },
+  }, undefined, options));
+  const tie = tieSceneLight(lit.scene, 'lamp', 'host');
+  assert.equal(tie.ok, true);
+  if (!tie.ok) return;
+
+  // Refused when wholeGame / sceneLighting is off.
+  assert.throws(() => db.write(tx => editScene(tx, scope, {
+    target: 'lamp', commandId: 'tie-off', expectedRevision: lit.scene.revisionId, edit: tie.edit,
+  }, undefined, { wholeGame: false, sceneLighting: false })), WholeGameDisabled);
+
+  // Persists when enabled, and conflicts with a concurrent MoveElement on host.
+  const tied = db.write(tx => editScene(tx, scope, {
+    target: 'lamp', commandId: 'tie-host', expectedRevision: lit.scene.revisionId, edit: tie.edit,
+  }, undefined, options));
+  const tiedHost = tied.scene.hierarchy.elements.find(e => e.id === 'host');
+  assert.ok(tiedHost?.kind === 'prop' && tiedHost.children.includes('lamp') && !tiedHost.lit);
+  assert.throws(() => db.write(tx => editScene(tx, scope, {
+    target: 'host', commandId: 'concurrent-move', expectedRevision: lit.scene.revisionId,
+    edit: { type: 'MoveElement', position: { x: 40, y: 50 } },
   }, undefined, options)), RevisionConflict);
 });

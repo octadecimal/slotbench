@@ -248,7 +248,7 @@ test('a person can do every step, and Next goes on with what they did', async ({
   const asked: string[] = [];
   page.once('dialog', dialog => { asked.push(dialog.message()); void dialog.dismiss(); });
   await button(page, 'Resize selection').press('ArrowUp');
-  expect(asked).toEqual(['Override protection for this adjustment only? The lock will stay on.']);
+  expect(asked).toEqual(['Locked: Stone urn (all lock). Override protection for this adjustment only? The lock will stay on.']);
 });
 
 test('Play all runs every tour in the list, stops for a person, resumes and ends', async ({ page }) => {

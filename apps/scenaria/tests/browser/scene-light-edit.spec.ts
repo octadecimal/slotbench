@@ -299,6 +299,21 @@ test('tying and untying a lamp to a piece moves both together via mouse, touch a
       await edit(() => page.getByRole('button', { name: 'Untie', exact: true }).click());
       expect((await readScene()).hierarchy.roots.includes(lamp.id)).toBe(true);
 
+      // Tied lamp drag on a locked piece or locked lamp names the element and lock.
+      await edit(() => movesWith.selectOption('host'));
+      await edit(() => layers.getByRole('button', { name: 'Lock Host', exact: true }).click());
+      const lockDialogs: string[] = [];
+      page.once('dialog', dialog => { lockDialogs.push(dialog.message()); void dialog.dismiss(); });
+      const lockedBox = (await marker.boundingBox())!;
+      await page.mouse.move(lockedBox.x + lockedBox.width / 2, lockedBox.y + lockedBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(lockedBox.x + lockedBox.width / 2 + 16, lockedBox.y + lockedBox.height / 2, { steps: 4 });
+      await page.mouse.up();
+      expect(lockDialogs.length).toBe(1);
+      expect(lockDialogs[0]).toContain('Host (all lock)');
+      await edit(() => layers.getByRole('button', { name: 'Lock Host', exact: true }).click());
+      await edit(() => page.getByRole('button', { name: 'Untie', exact: true }).click());
+
       // Sun has no Moves with.
       await edit(() => page.getByLabel('Add light').selectOption('sun'));
       await expect(page.getByLabel('Moves with')).toHaveCount(0);

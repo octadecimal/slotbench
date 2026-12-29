@@ -22,7 +22,11 @@ function prepare(base: BuiltScene, item: Pending, confirm: Confirm) {
     return { ...applyEdit(base, command, { actor, revisionId }), body: { command } };
   } catch (error) {
     if (!(error instanceof LockError) || !error.confirmation) throw error;
-    if (!item.override && !confirm('Override protection for this adjustment only? The lock will stay on.')) return;
+    const details = error.locks.map(({ name, lock }) => `${name} (${lock} lock)`).join(', ');
+    const message = details
+      ? `Locked: ${details}. Override protection for this adjustment only? The lock will stay on.`
+      : 'Override protection for this adjustment only? The lock will stay on.';
+    if (!item.override && !confirm(message)) return;
     item.override = true;
     const confirmation = error.confirmation;
     return { ...applyEdit(base, command, { actor, revisionId, confirmation }), body: { command, confirmation } };

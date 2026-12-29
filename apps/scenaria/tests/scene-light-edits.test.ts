@@ -381,3 +381,95 @@ void test('tying refuses opaque-stronger lamp, hidden portrait, mismatched look 
       { actor: 'artist', revisionId: 'stale-move-rev' }), /Expected a current base/);
   }
 });
+
+void test('reparenting validation, unrelated carrier, ancestor undo, and layout-opacity mismatch are guarded', () => {
+  const base = fixture();
+  const host = base.hierarchy.elements.find(e => e.id === 'host');
+  assert.ok(host?.kind === 'prop');
+  const hostArt = base.hierarchy.elements.find(e => e.id === host.children[0]);
+  assert.ok(hostArt?.kind === 'artwork');
+  const lanternArt = { ...hostArt, id: 'lantern-art', name: 'Lantern art' };
+  const second = { ...host, id: 'lantern-prop', name: 'Lantern prop', children: ['lantern-art'] };
+  const group = { kind: 'group' as const, id: 'prop-group', name: 'Prop group', children: ['lantern-prop'] };
+  base.hierarchy.elements.push(lanternArt, second, group);
+  base.hierarchy.roots.push('prop-group');
+  base.layouts.landscape.placements['prop-group'] = {
+    position: { x: 10, y: 12 }, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1, visible: true,
+  };
+  base.layouts.landscape.placements['lantern-prop'] = {
+    position: { x: 4, y: -3 }, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1, visible: true,
+  };
+  base.layouts.landscape.placements['lantern-art'] = structuredClone(base.layouts.landscape.placements[hostArt.id]!);
+  base.layouts.portrait!.placements['prop-group'] = {
+    position: { x: 6, y: 8 }, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1, visible: true,
+  };
+  base.layouts.portrait!.placements['lantern-prop'] = {
+    position: { x: -2, y: 5 }, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1, visible: true,
+  };
+  base.layouts.portrait!.placements['lantern-art'] = structuredClone(base.layouts.portrait!.placements[hostArt.id]!);
+
+  const withLamp = apply(base, 'lamp', lamp('lamp')).scene;
+  const withLook = apply(withLamp, 'bg', {
+    type: 'SetLook', look: { ...withLamp.looks![0]!, light: { strength: 0.3 } },
+  }).scene;
+
+  // Finding 1: raw SetSceneLight reparenting with hidden portrait prop, wrong look strength (0.99), or stale placement is refused.
+  const hiddenPort = apply(withLook, 'host', { type: 'SetVisibility', layout: 'portrait', visible: false }).scene;
+  const currentLamp = readSceneLight(hiddenPort, 'lamp')!;
+  assert.throws(() => apply(hiddenPort, 'lamp', {
+    type: 'SetSceneLight', lightKind: 'lamp',
+    light: { ...currentLamp, parent: 'host', looks: [{ id: withLook.looks![0]!.id, light: { strength: 0.99 } }] },
+  }), /hidden in portrait/i);
+
+  const validTie = tieSceneLight(withLook, 'lamp', 'host');
+  assert.equal(validTie.ok, true);
+  if (!validTie.ok) return;
+  assert.throws(() => apply(withLook, 'lamp', {
+    type: 'SetSceneLight', lightKind: 'lamp',
+    light: {
+      ...validTie.edit.light!,
+      looks: [{ id: withLook.looks![0]!.id, light: { strength: 0.99 } }],
+    },
+  }), /current scene|look/i);
+
+  // Stale tie reapplied after prop moved is refused.
+  const movedHost = apply(withLook, 'host', { type: 'MoveElement', position: { x: 50, y: 50 } }).scene;
+  assert.throws(() => apply(movedHost, 'lamp', validTie.edit), /current scene/i);
+
+  // Finding 2: unrelated carrier on standalone lamp command is refused and does not clear Host's shadow.
+  const withLitHost = apply(withLook, 'host', { type: 'SetLightShadows', pieces: [{ id: 'host', amount: 0.5 }] }).scene;
+  assert.throws(() => apply(withLitHost, 'lamp', {
+    type: 'SetSceneLight', lightKind: 'lamp',
+    light: readSceneLight(withLitHost, 'lamp'),
+    carrier: { id: 'host', amount: null },
+  }), /tying or untying/i);
+  const hostStillLit = withLitHost.hierarchy.elements.find(e => e.id === 'host');
+  assert.ok(hostStillLit?.kind === 'prop' && hostStillLit.lit?.amount === 0.5);
+
+  // Finding 3: moving the carrier's ancestor group after tying blocks the tie inverse.
+  const tieToGrouped = tieSceneLight(withLook, 'lamp', 'lantern-prop');
+  assert.equal(tieToGrouped.ok, true);
+  if (!tieToGrouped.ok) return;
+  const tied = apply(withLook, 'lamp', tieToGrouped.edit);
+  const movedGroup = apply(tied.scene, 'prop-group', { type: 'MoveElement', position: { x: 50, y: 50 } }).scene;
+  assert.throws(() => applyEdit(movedGroup, { ...tied.inverse, commandId: 'undo-after-group-move', expectedRevision: movedGroup.revisionId },
+    { actor: 'artist', revisionId: 'undone-fail' }), /Expected|changed|carrier/i);
+
+  // Finding 4: retie between two props that both have landscape 0.8 and portrait 0.7 with positive look strength is refused.
+  const diffBoth = structuredClone(withLook);
+  diffBoth.layouts.landscape.placements.host!.opacity = 0.8;
+  diffBoth.layouts.portrait!.placements.host!.opacity = 0.7;
+  diffBoth.layouts.landscape.placements['lantern-prop']!.opacity = 0.8;
+  diffBoth.layouts.portrait!.placements['lantern-prop']!.opacity = 0.7;
+  const tieFirst = tieSceneLight(diffBoth, 'lamp', 'host');
+  assert.equal(tieFirst.ok, false);
+  // Even if already tied to host, retie to lantern-prop with same 0.8/0.7 mismatch is refused.
+  const alreadyTied = apply(withLook, 'lamp', validTie.edit).scene;
+  alreadyTied.layouts.landscape.placements.host!.opacity = 0.8;
+  alreadyTied.layouts.portrait!.placements.host!.opacity = 0.7;
+  alreadyTied.layouts.landscape.placements['lantern-prop']!.opacity = 0.8;
+  alreadyTied.layouts.portrait!.placements['lantern-prop']!.opacity = 0.7;
+  const retieMismatch = tieSceneLight(alreadyTied, 'lamp', 'lantern-prop');
+  assert.equal(retieMismatch.ok, false);
+  if (!retieMismatch.ok) assert.match(retieMismatch.reason, /opacity|look/i);
+});

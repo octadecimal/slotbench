@@ -809,15 +809,16 @@ The models and their licenses are then read again, because both change fast. The
 
 ### Slice 6b: Tie a light to its lantern
 
-- **Status:** proposed
+- **Status:** authorized on Dec 29, 2026
 - **Merge:** on green
 - **Depends on:** Slice 6a, Slice 21a
+- **Gates:** each reader runs at least shared scene format Slices 9 and 9b and Scenaria whole-game Slice 6a (`sceneLighting` remains off in hosted and regular local builds)
 - **Risk:** data
-- **Touches:** `libs/scenaria/scene/**`, `libs/scenaria/revisions/**`, `apps/scenaria/studio/scene/**`, `apps/scenaria/studio/live/**`, `apps/scenaria/hosted/README.md`, `docs/scenaria/design/README.md`, `apps/scenaria/tests/scene-light-edits.test.ts`, `apps/scenaria/tests/whole-game-storage.test.ts`, `apps/scenaria/tests/browser/scene-light-edit.spec.ts`
+- **Touches:** `libs/scenaria/scene/**`, `libs/scenaria/revisions/**`, `apps/scenaria/studio/scene/**`, `apps/scenaria/studio/live/**`, `apps/scenaria/hosted/README.md`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `docs/plans/evidence/scenaria-whole-game/6b/**`, `apps/scenaria/tests/scene-light-edits.test.ts`, `apps/scenaria/tests/whole-game-storage.test.ts`, `apps/scenaria/tests/browser/scene-light-edit.spec.ts`
 
 Mockup: [the approved page](mockups/scenaria-whole-game/6b-6d.html), screen 1, at 1440, 768 and 390 pixels. Its scene is drawn for the page. Only this slice's controls count here. The ring comes in Slice 6c, and the Night group and the sun in Slice 6d.
 
-**Outcome** A light and its lantern move together, whichever one is dragged, and the user can tie and untie them at any time (Decision 37). **Changes for members** None on the live site, where `wholeGame` is off.
+**Outcome** In the local lighting demo (`--scene-lighting`), a lamp and its prop move together whichever one is dragged, and the user can tie and untie them at any time without changing the scene format or advancing the Slice 6a rollback floor (Decision 37). **Changes for members** None on the live site, where `wholeGame` and `sceneLighting` stay off. Evidence: [paired captures](evidence/scenaria-whole-game/6b/README.md).
 
 **Half of it exists.** A lamp can already belong to a piece, and then the piece takes it along. But that is chosen only when the lamp is added, with the piece selected. Later it cannot be changed, and a lamp that belongs to a piece has no mark in the picture that could be dragged.
 
