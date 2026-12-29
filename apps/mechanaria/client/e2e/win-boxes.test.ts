@@ -11,9 +11,10 @@ import {
   checkRecordedRound,
   type RecordedRound,
 } from "mechanaria-engine-core/wire";
+import sharp from "sharp";
 import { createServer as vite } from "vite";
 import { copyGame, session } from "./game-folder.ts";
-import { colorsAt, compare } from "./pictures.ts";
+import { compare } from "./pictures.ts";
 import { createServer } from "./server.ts";
 import { holdTime, startRound } from "./time.ts";
 
@@ -83,6 +84,7 @@ async function findSampleSixRound(
 async function setBoxKind(
   folder: string,
   kind: "gilded" | "corners" | "plain",
+  strength?: number,
 ) {
   const gamePath = join(folder, "game.json");
   const game = JSON.parse(await readFile(gamePath, "utf8")) as {
@@ -93,6 +95,10 @@ async function setBoxKind(
     };
   };
   game.frontend.children.winPresentation.settings["highlight.kind"] = kind;
+  if (strength !== undefined) {
+    game.frontend.children.winPresentation.settings["highlight.strength"] =
+      strength;
+  }
   await writeFile(gamePath, JSON.stringify(game, null, 2));
 }
 
@@ -128,22 +134,39 @@ test("gilded and corners draw in landscape and 390px portrait, and keep smooth 1
     await holdTime(page);
     await startRound(page);
 
-    // Reels finish by 1600ms and sheet finishes fading by 1950ms; step through 16ms arrival frames of reel 4.
-    await page.clock.runFor(1960);
-    const edgePoint = [
-      Math.round((350 + 4 * 100 + 6) / 2),
-      Math.round((140 + 1.5 * 90) / 2),
-    ] as const;
-    let prevLuma = 0;
-    for (let i = 0; i < 6; i++) {
-      await page.clock.runFor(16);
-      const [rgb] = await colorsAt(page, [edgePoint]);
-      const luma = (rgb?.[0] ?? 0) + (rgb?.[1] ?? 0) + (rgb?.[2] ?? 0);
-      if (i > 0) {
-        expect(Math.abs(luma - prevLuma)).toBeLessThan(120);
+    // Reels finish by 1200ms and sheet finishes by 1550ms; step through 16ms arrival frames (1660..1724ms) while reel 4 draws on.
+    await page.clock.runFor(1660);
+    const countGold = async () => {
+      const shot = await page.screenshot({ clip: smallReelBox });
+      const { data, info } = await sharp(shot)
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      let gold = 0;
+      for (let i = 0; i < data.length; i += info.channels) {
+        const r = data[i]!;
+        const g = data[i + 1]!;
+        const b = data[i + 2]!;
+        if (r > 200 && g > 170 && b < 160 && r - b > 60) gold++;
       }
-      prevLuma = luma;
+      return gold;
+    };
+    let prevGold = 0;
+    let firstGold = 0;
+    let lastGold = 0;
+    for (let i = 0; i < 5; i++) {
+      const gold = await countGold();
+      if (i === 0) firstGold = gold;
+      if (i > 0) {
+        // Each 16 ms step of the 560 ms arrival grows monotonically and gradually (< 1200 px/step) rather than snapping.
+        expect(gold).toBeGreaterThanOrEqual(prevGold);
+        expect(gold - prevGold).toBeLessThan(1200);
+      }
+      prevGold = gold;
+      lastGold = gold;
+      if (i < 4) await page.clock.runFor(16);
     }
+    // Over 64 ms of arrival, the boxes' own gold pixels must grow (fails if arrival time is 0).
+    expect(lastGold).toBeGreaterThan(firstGold + 50);
 
     // Check 390x844 portrait layout keeps boxes visible and moving after a turn during the count.
     await page.setViewportSize({ width: 390, height: 844 });
@@ -161,6 +184,7 @@ test("gilded and corners draw in landscape and 390px portrait, and keep smooth 1
       width: 0,
       height: 0,
     });
+    // Over 150 ms in 390x844 portrait, the running light advances along the box perimeter (> 200 px change vs 0 if frozen).
     expect(turnMoveDiff.different).toBeGreaterThan(200);
 
     // Skip/press ends win immediately.
@@ -174,11 +198,19 @@ test("gilded and corners draw in landscape and 390px portrait, and keep smooth 1
   }
 });
 
-test("corners reducedMotion holds boxes and glow still during count", async ({
-  page,
-}) => {
-  const folder = await copyGame(temp, "sample-six");
-  await setBoxKind(folder, "corners");
+// At 640x360, the win amount box sits inside (350, 275, 200x85); everything outside must stay pixel-identical.
+const winAmountBox = { x: 350, y: 275, width: 200, height: 85 };
+
+async function assertStillDuringCount(
+  page: Page,
+  kind: "gilded" | "corners",
+  subName: string,
+  strength?: number,
+) {
+  const sub = join(temp, subName);
+  await mkdir(sub, { recursive: true });
+  const folder = await copyGame(sub, "sample-six");
+  await setBoxKind(folder, kind, strength);
   const bigRound = await findSampleSixRound(
     folder,
     (r) => Number(r.total) / Number(r.wager) >= 8,
@@ -188,11 +220,8 @@ test("corners reducedMotion holds boxes and glow still during count", async ({
     JSON.stringify(bigRound),
   );
 
-  // Verify reducedMotion holds boxes still (200ms apart during hold differ only in count or 0).
-  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 640, height: 360 });
-  await page.clock.install();
-  const devReduced = await openGame(page, folder, "big");
+  const dev = await openGame(page, folder, "big");
   try {
     await holdTime(page);
     await startRound(page);
@@ -200,12 +229,30 @@ test("corners reducedMotion holds boxes and glow still during count", async ({
     const a = await page.locator("canvas").screenshot();
     await page.clock.runFor(200);
     const b = await page.locator("canvas").screenshot();
-    const diff = await compare(page, b, a, { x: 0, y: 0, width: 0, height: 0 });
-    // At reducedMotion, boxes and glow stand still; only count text updates if still counting.
-    expect(diff.different).toBeLessThan(1500);
+    const diff = await compare(page, b, a, winAmountBox);
+    expect(diff.different).toBe(0);
   } finally {
-    await devReduced.close();
+    await dev.close();
+    await server.end();
+    server = createServer(serverPort);
   }
+}
+
+test("gilded and corners reducedMotion hold boxes and glow still with 0 different pixels outside win amount", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.clock.install();
+  await assertStillDuringCount(page, "gilded", "reduced-gilded");
+  await assertStillDuringCount(page, "corners", "reduced-corners");
+});
+
+test("gilded and corners strength 0 hold boxes and glow still with 0 different pixels outside win amount", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await assertStillDuringCount(page, "gilded", "strength0-gilded", 0);
+  await assertStillDuringCount(page, "corners", "strength0-corners", 0);
 });
 
 test("gilded vs plain under 4x CPU slowdown, and zero per-frame texture uploads once boxes stand", async ({
