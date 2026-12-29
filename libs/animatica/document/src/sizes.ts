@@ -1,10 +1,12 @@
-import type { Clip, MotionDocument } from "@slotbench/motion";
+import { targetKey, type Clip, type MotionDocument } from "@slotbench/motion";
 import type { BuiltScene } from "@slotbench/scene";
 import { gzip } from "pako";
 import {
   clipPictureIds,
   motionPictureIds,
+  rigPictureIds,
   sceneArtworkPictureIds,
+  type ClientSize,
   type PictureFile,
 } from "./store.js";
 
@@ -13,10 +15,29 @@ export const DEFAULT_BUDGET_BYTES = 4_000_000;
 
 export interface ClipSizeEntry {
   readonly clipId: string;
+  readonly targetKey: string;
   readonly name: string;
   readonly kind: Clip["kind"];
   /** Marginal byte cost, or "not-known" when a picture referenced by this clip is missing. */
   readonly bytes: number | "not-known";
+  /** True when this clip references a picture that is also used elsewhere. */
+  readonly sharesPicture: boolean;
+}
+
+export interface ElementSizeEntry {
+  readonly targetKey: string;
+  /** Total marginal byte cost of this element's clips and rigs, or "not-known" if a referenced picture is missing. */
+  readonly totalBytes: number | "not-known";
+  /** Marginal byte cost of this element's rigs/meshes, or "not-known" if a rig picture is missing. */
+  readonly meshBytes: number | "not-known";
+  /** Total marginal byte cost of this element's clips, or "not-known" if a clip picture is missing. */
+  readonly clipsBytes: number | "not-known";
+  /** Whether this element has at least one rig in the motion document. */
+  readonly hasRig: boolean;
+  /** Number of clips belonging to this target. */
+  readonly clipCount: number;
+  /** True when any clip on this element shares a picture with another clip or scene artwork. */
+  readonly hasSharedPicture: boolean;
 }
 
 export interface ClipDifference {
@@ -37,7 +58,7 @@ export interface DocumentSizes {
   readonly rigsBytes: number;
   /** motionBytes + animationPictureBytes, or "not-known" if any animation picture is missing. */
   readonly animationBytes: number | "not-known";
-  /** Real Mechanaria client bytes from foundation Slice 12, or "not-known" until then. */
+  /** Real Mechanaria client bytes (base, plus motionPlayer when the scene has at least one clip), or "not-known". */
   readonly clientBytes: number | "not-known";
   /** Sum of all known byte parts (never counts a missing picture or unknown client as 0 in totalBytes). */
   readonly knownTotalBytes: number;
@@ -50,8 +71,12 @@ export interface DocumentSizes {
   /** Sorted picture IDs referenced by the scene or animations whose delivery files are missing. */
   readonly missingPictures: readonly string[];
   readonly budgetBytes: number;
+  /** Bytes strictly over `budgetBytes`, or 0 when within/on budget or totalBytes is not known. */
+  readonly overBudgetBytes: number;
   /** Marginal byte cost of each clip currently in the motion document. */
   readonly clips: readonly ClipSizeEntry[];
+  /** Per-element/symbol/scene download breakdown, keyed by targetKey ("scene", "element:<id>", "symbol:<id>"). */
+  readonly elements: Readonly<Record<string, ElementSizeEntry>>;
 }
 
 /** Real gzip level-9 byte length of the compact motion document JSON. */
@@ -100,6 +125,7 @@ export function computeSizes(
   motion: MotionDocument | undefined,
   pictureFiles: Readonly<Record<string, PictureFile>>,
   options?: {
+    readonly clientSize?: ClientSize;
     readonly clientBytes?: number;
     readonly budgetBytes?: number;
   },
@@ -136,7 +162,21 @@ export function computeSizes(
       : motionBytes + animationPictureBytes;
 
   const clips: ClipSizeEntry[] = [];
+  const elements: Record<string, ElementSizeEntry> = {};
+
   if (motion) {
+    const clipTargetOf = (clip: Clip): string =>
+      clip.kind === "movement" ? targetKey(clip.target) : "scene";
+
+    const targetKeys = new Set<string>();
+    for (const rig of motion.rigs) {
+      targetKeys.add(targetKey(rig.target));
+    }
+    for (const clip of motion.clips) {
+      targetKeys.add(clipTargetOf(clip));
+    }
+
+    const sharesByClipId = new Map<string, boolean>();
     for (const clip of motion.clips) {
       const withoutClips = motion.clips.filter((c) => c.id !== clip.id);
       const withoutMotion: MotionDocument | undefined =
@@ -148,6 +188,9 @@ export function computeSizes(
       const otherAnimIds = new Set<string>();
       for (const other of withoutClips) {
         for (const id of clipPictureIds(other)) otherAnimIds.add(id);
+      }
+      for (const rig of motion.rigs) {
+        for (const id of rigPictureIds(rig)) otherAnimIds.add(id);
       }
       const thisClipIds = clipPictureIds(clip);
       for (const id of scene.animation?.pictures ?? []) {
@@ -167,20 +210,139 @@ export function computeSizes(
         pictureFiles,
         excludeForClip,
       );
+      let sharesPicture = false;
+      for (const id of thisClipIds) {
+        const info = pictureFiles[id];
+        if (info && excludeForClip.has(info.file)) {
+          sharesPicture = true;
+          break;
+        }
+        if (!info && otherAnimIds.has(id)) {
+          sharesPicture = true;
+          break;
+        }
+      }
+      sharesByClipId.set(clip.id, sharesPicture);
       clips.push({
         clipId: clip.id,
+        targetKey: clipTargetOf(clip),
         name: clip.name,
         kind: clip.kind,
         bytes:
           clipPics.missing.length > 0
             ? "not-known"
             : motionDelta + clipPics.bytes,
+        sharesPicture,
       });
+    }
+
+    for (const key of targetKeys) {
+      const targetClips = motion.clips.filter((c) => clipTargetOf(c) === key);
+      const targetRigs =
+        key === "scene"
+          ? []
+          : motion.rigs.filter((r) => targetKey(r.target) === key);
+      const remainingClips = motion.clips.filter(
+        (c) => clipTargetOf(c) !== key,
+      );
+      const remainingRigs =
+        key === "scene"
+          ? motion.rigs
+          : motion.rigs.filter((r) => targetKey(r.target) !== key);
+
+      const withoutRigsDoc: MotionDocument | undefined =
+        motion.clips.length === 0 && remainingRigs.length === 0
+          ? undefined
+          : { ...motion, rigs: remainingRigs };
+      const meshMotionDelta =
+        targetRigs.length === 0
+          ? 0
+          : motionBytes - motionGzipBytes(withoutRigsDoc);
+
+      const withoutTargetDoc: MotionDocument | undefined =
+        remainingClips.length === 0 && remainingRigs.length === 0
+          ? undefined
+          : { ...motion, rigs: remainingRigs, clips: remainingClips };
+      const totalMotionDelta = motionBytes - motionGzipBytes(withoutTargetDoc);
+      const clipsMotionDelta = totalMotionDelta - meshMotionDelta;
+
+      const otherPicIds = new Set<string>();
+      for (const c of remainingClips) {
+        for (const id of clipPictureIds(c)) otherPicIds.add(id);
+      }
+      for (const r of remainingRigs) {
+        for (const id of rigPictureIds(r)) otherPicIds.add(id);
+      }
+      const targetRigPicIds = new Set<string>();
+      for (const r of targetRigs) {
+        for (const id of rigPictureIds(r)) targetRigPicIds.add(id);
+      }
+      const targetClipPicIds = new Set<string>();
+      for (const c of targetClips) {
+        for (const id of clipPictureIds(c)) targetClipPicIds.add(id);
+      }
+
+      const otherRigClipIds = new Set<string>(otherPicIds);
+      for (const id of targetClipPicIds) otherRigClipIds.add(id);
+      const otherRigPicFiles = uniqueDeliveryBytes(
+        otherRigClipIds,
+        pictureFiles,
+        artwork.files,
+      ).files;
+      const rigPics = uniqueDeliveryBytes(
+        targetRigPicIds,
+        pictureFiles,
+        new Set([...artwork.files, ...otherRigPicFiles]),
+      );
+
+      const otherClipPicFiles = uniqueDeliveryBytes(
+        otherPicIds,
+        pictureFiles,
+        artwork.files,
+      ).files;
+      const clipPics = uniqueDeliveryBytes(
+        targetClipPicIds,
+        pictureFiles,
+        new Set([...artwork.files, ...otherClipPicFiles, ...rigPics.files]),
+      );
+
+      const meshBytes: number | "not-known" =
+        rigPics.missing.length > 0
+          ? "not-known"
+          : meshMotionDelta + rigPics.bytes;
+      const clipsBytes: number | "not-known" =
+        clipPics.missing.length > 0
+          ? "not-known"
+          : clipsMotionDelta + clipPics.bytes;
+      const totalElementBytes: number | "not-known" =
+        meshBytes === "not-known" || clipsBytes === "not-known"
+          ? "not-known"
+          : meshBytes + clipsBytes;
+      const hasSharedPicture = targetClips.some(
+        (c) => sharesByClipId.get(c.id) === true,
+      );
+
+      elements[key] = {
+        targetKey: key,
+        totalBytes: totalElementBytes,
+        meshBytes,
+        clipsBytes,
+        hasRig: targetRigs.length > 0,
+        clipCount: targetClips.length,
+        hasSharedPicture,
+      };
     }
   }
 
+  const hasAnimation = (motion?.clips.length ?? 0) > 0;
   const clientBytes: number | "not-known" =
-    options?.clientBytes !== undefined ? options.clientBytes : "not-known";
+    options?.clientSize !== undefined
+      ? hasAnimation
+        ? options.clientSize.baseBytes + options.clientSize.motionPlayerBytes
+        : options.clientSize.baseBytes
+      : options?.clientBytes !== undefined
+        ? options.clientBytes
+        : "not-known";
   const incompleteReasons: string[] = [];
   for (const id of missingPictures) {
     incompleteReasons.push(`Picture "${id}" is missing.`);
@@ -198,6 +360,10 @@ export function computeSizes(
   const totalBytes: number | "not-known" = incomplete
     ? "not-known"
     : knownTotalBytes;
+  const overBudgetBytes =
+    totalBytes !== "not-known" && totalBytes > budgetBytes
+      ? totalBytes - budgetBytes
+      : 0;
 
   return {
     artworkBytes,
@@ -212,7 +378,9 @@ export function computeSizes(
     incompleteReasons,
     missingPictures,
     budgetBytes,
+    overBudgetBytes,
     clips,
+    elements,
   };
 }
 

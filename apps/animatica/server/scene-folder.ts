@@ -10,6 +10,7 @@ import {
   type AddedPicture,
   type AddPicturesRequest,
   type AddPicturesResult,
+  type ClientSize,
   type OpenedScene,
   type PictureFile,
   type PictureSubject,
@@ -64,6 +65,8 @@ export interface FolderStoreOptions {
   readonly beforeManifestCleanup?: () => void | Promise<void>;
   /** Maximum milliseconds to wait for another process holding the folder lock before refusing. */
   readonly lockWaitMs?: number;
+  /** Optional override path for Mechanaria's client-size.json (used in tests). */
+  readonly clientSizeFile?: string;
 }
 
 export interface SceneFolderStore extends SceneStore {
@@ -95,6 +98,30 @@ type AssetManifest = z.infer<typeof manifestSchema>;
 const gameTitleSchema = z.looseObject({
   title: z.string().min(1).optional(),
 });
+
+const clientSizeFileSchema = z.looseObject({
+  base: z.looseObject({
+    gzip: z.number().int().nonnegative(),
+  }),
+  motionPlayer: z.looseObject({
+    gzip: z.number().int().nonnegative(),
+  }),
+});
+
+async function readClientSize(
+  filePath: string,
+): Promise<ClientSize | undefined> {
+  const bytes = await readIfThere(filePath);
+  if (!bytes) return undefined;
+  const raw = jsonOf(bytes.toString("utf8"));
+  if (raw instanceof SyntaxError) return undefined;
+  const parsed = clientSizeFileSchema.safeParse(raw);
+  if (!parsed.success) return undefined;
+  return {
+    baseBytes: parsed.data.base.gzip,
+    motionPlayerBytes: parsed.data.motionPlayer.gzip,
+  };
+}
 
 const CHECKSUM_PREFIX_LENGTHS = [8, 12, 16, 24, 32, 64] as const;
 
@@ -1407,7 +1434,19 @@ export async function openSceneFolder(
 
     open: () =>
       inTurn(async (): Promise<OpenedScene> => {
-        const snap = await readFolderSnapshot(root);
+        const [snap, clientSize] = await Promise.all([
+          readFolderSnapshot(root),
+          readClientSize(
+            options?.clientSizeFile ??
+              join(
+                repoRoot,
+                "apps",
+                "mechanaria",
+                "client",
+                "client-size.json",
+              ),
+          ),
+        ]);
         return {
           scene: snap.scene,
           motion: snap.motion,
@@ -1417,6 +1456,7 @@ export async function openSceneFolder(
             : {}),
           revision: snap.revision,
           pictureFiles: snap.pictureFiles,
+          ...(clientSize !== undefined ? { clientSize } : {}),
           ...(snap.title !== undefined ? { title: snap.title } : {}),
         };
       }),

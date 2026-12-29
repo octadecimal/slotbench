@@ -459,4 +459,46 @@ describe("scene-folder store", () => {
     const reopened = await store.open();
     expect(reopened.motion?.clips[0]?.id).toBe("one");
   });
+
+  it("reads client-size.json when valid and returns undefined when missing or invalid", async () => {
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const validPath = join(repository, "valid-client-size.json");
+    await writeFile(
+      validPath,
+      JSON.stringify({
+        commit: "abc",
+        base: { raw: 700_000, gzip: 220_000 },
+        motionPlayer: { raw: 60_000, gzip: 21_500 },
+      }),
+    );
+    const validStore = await openSceneFolder(repository, gameFolder, {
+      clientSizeFile: validPath,
+    });
+    expect((await validStore.open()).clientSize).toEqual({
+      baseBytes: 220_000,
+      motionPlayerBytes: 21_500,
+    });
+
+    const missingStore = await openSceneFolder(repository, gameFolder, {
+      clientSizeFile: join(repository, "does-not-exist.json"),
+    });
+    expect((await missingStore.open()).clientSize).toBeUndefined();
+
+    const brokenJsonPath = join(repository, "broken-client-size.json");
+    await writeFile(brokenJsonPath, "{not valid json");
+    const brokenStore = await openSceneFolder(repository, gameFolder, {
+      clientSizeFile: brokenJsonPath,
+    });
+    expect((await brokenStore.open()).clientSize).toBeUndefined();
+
+    const wrongSchemaPath = join(repository, "wrong-schema-client-size.json");
+    await writeFile(
+      wrongSchemaPath,
+      JSON.stringify({ base: { gzip: -5 }, motionPlayer: {} }),
+    );
+    const wrongSchemaStore = await openSceneFolder(repository, gameFolder, {
+      clientSizeFile: wrongSchemaPath,
+    });
+    expect((await wrongSchemaStore.open()).clientSize).toBeUndefined();
+  });
 });

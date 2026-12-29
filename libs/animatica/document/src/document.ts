@@ -12,8 +12,10 @@ import {
 import { BuiltScene, VariantRef } from "@slotbench/scene";
 import {
   applyCommand,
+  sequencesUsingClip,
   type CommandResult,
   type DocumentCommand,
+  type SequenceUsage,
 } from "./commands.js";
 import {
   addedClipDifference,
@@ -94,6 +96,7 @@ export interface AnimaticaDocument {
     clip: Clip,
     extraPictureFiles?: Readonly<Record<string, PictureFile>>,
   ): ClipDifference;
+  sequencesUsingClip(clipId: string): readonly SequenceUsage[];
   reload(): Promise<SaveState>;
   keepPictures(): readonly string[];
 }
@@ -397,7 +400,7 @@ function createDocumentFromOpened(
   let diskRevision = initial.revision;
   let diskMotionError = initial.motionError;
 
-  const clientBytes = initial.clientBytes;
+  const clientSize = initial.clientSize;
   const title = initial.title ?? initial.scene.sceneId;
 
   let saveFailure:
@@ -493,7 +496,7 @@ function createDocumentFromOpened(
     let cachedProblems: readonly DocumentProblem[] | undefined;
     const getSizes = () => {
       cachedSizes ??= computeSizes(snap.scene, snap.motion, snap.pictureFiles, {
-        ...(clientBytes !== undefined ? { clientBytes } : {}),
+        ...(clientSize !== undefined ? { clientSize } : {}),
         budgetBytes,
       });
       return cachedSizes;
@@ -742,9 +745,31 @@ function createDocumentFromOpened(
       current.scene.animation === undefined ||
       (current.scene.animation.pictures.length === 0 &&
         (modifiesRigs || current.scene.animation.fitted.length === 0));
+    let subjectName: string | undefined;
+    if (command.kind === "rename-clip") {
+      const targetClip = current.motion?.clips.find(
+        (c) => c.id === command.clipId,
+      );
+      if (targetClip) {
+        if (targetClip.kind !== "movement") {
+          subjectName = "The scene";
+        } else if (targetClip.target.kind === "element") {
+          const targetId = targetClip.target.id;
+          subjectName =
+            current.scene.hierarchy.elements.find((e) => e.id === targetId)
+              ?.name ?? targetId;
+        } else {
+          const targetId = targetClip.target.id;
+          subjectName =
+            current.scene.symbols?.find((s) => s.id === targetId)?.name ??
+            targetId;
+        }
+      }
+    }
     const outcome = applyCommand(current.motion, command, {
       collapseEmptyToUndefined,
       pictureFiles: current.pictureFiles,
+      ...(subjectName !== undefined ? { subjectName } : {}),
     });
     if (!outcome.ok) return outcome;
     if (!outcome.changed) return { ok: true, changed: false };
@@ -1115,6 +1140,9 @@ function createDocumentFromOpened(
         clip,
         extraPictureFiles,
       );
+    },
+    sequencesUsingClip(clipId) {
+      return sequencesUsingClip(current.motion, clipId);
     },
     reload,
     keepPictures: collectKeepPictures,

@@ -32,6 +32,9 @@ export function SceneStage() {
   const loadPicture = studio?.loadPicture;
   const registerLivePicture = studio?.registerLivePicture;
   const reportLiveStatus = studio?.reportLiveStatus;
+  const reportActiveClipChange = studio?.reportActiveClipChange;
+  const reportActiveClipChangeRef = useRef(reportActiveClipChange);
+  reportActiveClipChangeRef.current = reportActiveClipChange;
 
   // Keep latest values in refs for initial mount without tearing down the canvas on layout/play/clip changes.
   const latestRef = useRef({
@@ -84,6 +87,9 @@ export function SceneStage() {
       loadPicture,
       onStatus: (status) => {
         if (!cancelled) reportLiveStatus(status);
+      },
+      onActiveClipChange: (clipId) => {
+        if (!cancelled) reportActiveClipChangeRef.current?.(clipId);
       },
     })
       .then((created) => {
@@ -290,7 +296,10 @@ export function SceneStage() {
             </section>
           </div>
         ) : null}
-        <div className={showMarks ? "stage-hits" : "stage-hits nomarks"}>
+        <div
+          className={showMarks ? "stage-hits" : "stage-hits nomarks"}
+          hidden={studio.solo}
+        >
           {selection?.kind === "scene" ? (
             <div className="here all plain" aria-hidden="true" />
           ) : null}

@@ -1,8 +1,10 @@
 export {
   applyCommand,
+  sequencesUsingClip,
   type ApplyOutcome,
   type CommandResult,
   type DocumentCommand,
+  type SequenceUsage,
 } from "./commands.js";
 export {
   openDocument,
@@ -21,6 +23,7 @@ export {
   type ClipDifference,
   type ClipSizeEntry,
   type DocumentSizes,
+  type ElementSizeEntry,
 } from "./sizes.js";
 export {
   ANIMATICA_PICTURE_ID_PATTERN,
@@ -37,6 +40,7 @@ export {
   type AddedPicture,
   type AddPicturesRequest,
   type AddPicturesResult,
+  type ClientSize,
   type FittedEntry,
   type NewPicture,
   type OpenedScene,

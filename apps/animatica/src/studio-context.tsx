@@ -1,10 +1,13 @@
 import {
   openDocument,
   type AnimaticaDocument,
+  type CommandResult,
   type DocumentCommand,
   type DocumentState,
   type SceneStore,
+  type SequenceUsage,
 } from "@slotbench/animatica-document";
+import { showToast, dismissToast } from "@slotbench/ui/toast";
 import {
   createContext,
   useCallback,
@@ -20,6 +23,7 @@ import type {
   LivePictureStats,
   LivePictureStatus,
   PictureLoadError,
+  SoloTarget,
 } from "./live-picture.ts";
 import { OpeningScreen, type OpeningErrorKind } from "./opening-screen.tsx";
 import {
@@ -58,6 +62,21 @@ export interface StudioContextValue {
   readonly selection: SelectionTarget | null;
   readonly selectedItem: SceneItem | undefined;
   readonly select: (target: SelectionTarget | null) => void;
+  readonly solo: boolean;
+  readonly canSolo: boolean;
+  readonly soloTarget: SoloTarget;
+  readonly setSolo: (next: boolean) => void;
+  readonly activeClipId: string | null;
+  readonly playOrToggleClip: (clipId: string) => void;
+  readonly reportActiveClipChange: (clipId: string | null) => void;
+  readonly runCommand: (command: DocumentCommand) => CommandResult;
+  readonly removeClipWithToast: (
+    clipId: string,
+    clipName: string,
+  ) => CommandResult;
+  readonly sequencesUsingClip: (clipId: string) => readonly SequenceUsage[];
+  readonly undo: () => boolean;
+  readonly redo: () => boolean;
   readonly showMarks: boolean;
   readonly toggleMarks: () => void;
   readonly playing: boolean;
@@ -72,6 +91,8 @@ export interface StudioContextValue {
   ) => void;
   readonly reportLiveStatus: (status: LivePictureStatus) => void;
   readonly closeRailOnSelect: () => void;
+  readonly scrollToDownload: () => void;
+  readonly downloadSectionRef: React.RefObject<HTMLElement | null>;
 }
 
 const StudioContext = createContext<StudioContextValue | null>(null);
@@ -129,6 +150,8 @@ export function StudioProvider({
   const [phase, setPhase] = useState<OpenPhase>({ kind: "loading" });
   const [layout, setLayoutState] = useState<LayoutName>("landscape");
   const [selection, setSelection] = useState<SelectionTarget | null>(null);
+  const [solo, setSoloState] = useState(false);
+  const [activeClipId, setActiveClipId] = useState<string | null>(null);
   const [showMarks, setShowMarks] = useState(true);
   const [playing, setPlaying] = useState(false);
   const [liveStatus, setLiveStatus] = useState<LivePictureStatus>({
@@ -148,6 +171,9 @@ export function StudioProvider({
   const generationRef = useRef(0);
   const pictureBytesRef = useRef<Map<string, Promise<Uint8Array>>>(new Map());
   const activeThumbUrlsRef = useRef<string[]>([]);
+  const removalToastIdRef = useRef<number | null>(null);
+  const suppressToastDismissRef = useRef(false);
+  const downloadSectionRef = useRef<HTMLElement | null>(null);
 
   const revokeThumbUrls = useCallback(() => {
     for (const url of activeThumbUrlsRef.current.splice(0)) {
@@ -177,7 +203,7 @@ export function StudioProvider({
     setThumbUrls(new Map());
     setPhase({ kind: "loading" });
     try {
-      const opened = await openDocument(store);
+      const opened = await openDocument(store, { autoSave: true });
       if (generationRef.current !== nextGen) return;
       docRef.current = opened;
       const state = opened.read();
@@ -188,6 +214,8 @@ export function StudioProvider({
       const initialAnalysis = analyzeScene(state, initialLayout);
       setLayoutState(initialLayout);
       setSelection(null);
+      setSoloState(false);
+      setActiveClipId(null);
       setShowMarks(true);
       setLiveStatus({
         pictureErrors: [],
@@ -222,6 +250,13 @@ export function StudioProvider({
     if (!activeDoc) return;
     return activeDoc.subscribe(() => {
       const nextState = activeDoc.read();
+      if (
+        !suppressToastDismissRef.current &&
+        removalToastIdRef.current !== null
+      ) {
+        dismissToast(removalToastIdRef.current);
+        removalToastIdRef.current = null;
+      }
       setPhase((prev) =>
         prev.kind === "ready" && prev.document === activeDoc
           ? { ...prev, state: nextState }
@@ -342,11 +377,181 @@ export function StudioProvider({
 
   const select = useCallback(
     (next: SelectionTarget | null) => {
-      setSelection((prev) => (sameSelection(prev, next) ? prev : next));
+      setSelection((prev) => {
+        if (sameSelection(prev, next)) return prev;
+        liveRef.current?.stopClip();
+        setActiveClipId(null);
+        return next;
+      });
+      if (next === null) setSoloState(false);
       if (next !== null) onSelectItem?.();
     },
     [onSelectItem],
   );
+
+  const selectedItem = useMemo(
+    () =>
+      selection && analysis
+        ? analysis.itemByKey(selectionKey(selection))
+        : undefined,
+    [analysis, selection],
+  );
+
+  const canSolo = Boolean(
+    selectedItem &&
+    selectedItem.target.kind !== "scene" &&
+    selectedItem.inLayout,
+  );
+
+  const soloTarget: SoloTarget =
+    solo &&
+    selectedItem &&
+    selectedItem.target.kind !== "scene" &&
+    selectedItem.inLayout
+      ? selectedItem.target
+      : null;
+
+  useEffect(() => {
+    if (solo && !canSolo) {
+      setSoloState(false);
+    }
+  }, [solo, canSolo]);
+
+  useEffect(() => {
+    liveRef.current?.setSoloTarget(soloTarget);
+  }, [soloTarget]);
+
+  const setSolo = useCallback(
+    (next: boolean) => {
+      if (next && !canSolo) return;
+      setSoloState(next);
+    },
+    [canSolo],
+  );
+
+  const playOrToggleClip = useCallback(
+    (clipId: string) => {
+      if (activeClipId === clipId) {
+        liveRef.current?.stopClip();
+        setActiveClipId(null);
+        return;
+      }
+      const started = liveRef.current?.playClip(clipId) ?? false;
+      if (started) {
+        setActiveClipId(clipId);
+        setPlaying(true);
+      }
+    },
+    [activeClipId],
+  );
+
+  const reportActiveClipChange = useCallback(
+    (clipId: string | null) => {
+      setActiveClipId(clipId);
+      if (clipId === null && analysis && !analysis.hasAnyPlayableIdle) {
+        setPlaying(false);
+      }
+    },
+    [analysis],
+  );
+
+  const runCommand = useCallback((command: DocumentCommand): CommandResult => {
+    const doc = docRef.current;
+    if (!doc) return { ok: false, message: "No scene is open." };
+    return doc.run(command);
+  }, []);
+
+  const undo = useCallback((): boolean => {
+    const doc = docRef.current;
+    if (!doc) return false;
+    return doc.undo();
+  }, []);
+
+  const redo = useCallback((): boolean => {
+    const doc = docRef.current;
+    if (!doc) return false;
+    return doc.redo();
+  }, []);
+
+  const removeClipWithToast = useCallback(
+    (clipId: string, clipName: string): CommandResult => {
+      const doc = docRef.current;
+      if (!doc) return { ok: false, message: "No scene is open." };
+      suppressToastDismissRef.current = true;
+      let result: CommandResult;
+      try {
+        result = doc.run({ kind: "remove-clip", clipId });
+      } finally {
+        suppressToastDismissRef.current = false;
+      }
+      if (result.ok && result.changed) {
+        const toastId = showToast({
+          message: `Removed ${clipName}`,
+          status: "passed",
+          action: {
+            label: "Undo",
+            onClick: () => {
+              if (removalToastIdRef.current === toastId) {
+                removalToastIdRef.current = null;
+                doc.undo();
+              }
+            },
+          },
+        });
+        removalToastIdRef.current = toastId;
+      }
+      return result;
+    },
+    [],
+  );
+
+  const sequencesUsingClip = useCallback(
+    (clipId: string): readonly SequenceUsage[] => {
+      const doc = docRef.current;
+      return doc ? doc.sequencesUsingClip(clipId) : [];
+    },
+    [],
+  );
+
+  const scrollToDownload = useCallback(() => {
+    setSelection(null);
+    setSoloState(false);
+    liveRef.current?.stopClip();
+    setActiveClipId(null);
+    requestAnimationFrame(() => {
+      downloadSectionRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
+    });
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+        const key = event.key.toLowerCase();
+        if (key === "z" && !event.shiftKey) {
+          if (undo()) event.preventDefault();
+        } else if ((key === "z" && event.shiftKey) || key === "y") {
+          if (redo()) event.preventDefault();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [redo, undo]);
 
   const toggleMarks = useCallback(() => {
     setShowMarks((prev) => !prev);
@@ -414,20 +619,12 @@ export function StudioProvider({
     };
   }, [openFromStore]);
 
-  const selectedItem = useMemo(
-    () =>
-      selection && analysis
-        ? analysis.itemByKey(selectionKey(selection))
-        : undefined,
-    [analysis, selection],
-  );
-
   const value = useMemo<StudioContextValue | null>(() => {
     if (!docState || !analysis) return null;
     const canPlay =
-      analysis.hasAnyPlayableIdle &&
       liveStatus.drawError === null &&
-      liveStatus.canPlay;
+      (analysis.hasAnyPlayableIdle || activeClipId !== null) &&
+      (liveStatus.canPlay || activeClipId !== null);
     return {
       sceneGeneration: currentGeneration,
       docState,
@@ -437,6 +634,18 @@ export function StudioProvider({
       selection,
       selectedItem,
       select,
+      solo,
+      canSolo,
+      soloTarget,
+      setSolo,
+      activeClipId,
+      playOrToggleClip,
+      reportActiveClipChange,
+      runCommand,
+      removeClipWithToast,
+      sequencesUsingClip,
+      undo,
+      redo,
       showMarks,
       toggleMarks,
       playing,
@@ -451,25 +660,40 @@ export function StudioProvider({
       closeRailOnSelect: () => {
         onSelectItem?.();
       },
+      scrollToDownload,
+      downloadSectionRef,
     };
   }, [
+    activeClipId,
     analysis,
+    canSolo,
     currentGeneration,
     docState,
     liveStatus,
     loadPicture,
     onSelectItem,
+    playOrToggleClip,
     playing,
+    redo,
     registerLivePicture,
+    removeClipWithToast,
+    reportActiveClipChange,
     reportLiveStatus,
+    runCommand,
+    scrollToDownload,
     select,
     selectedItem,
     selection,
+    sequencesUsingClip,
     setLayout,
+    setSolo,
     showMarks,
+    solo,
+    soloTarget,
     thumbnailUrl,
     toggleMarks,
     togglePlaying,
+    undo,
   ]);
 
   if (phase.kind === "error") {

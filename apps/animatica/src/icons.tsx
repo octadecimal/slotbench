@@ -12,6 +12,16 @@ const ICON_PATHS = {
   scene: "M2 3h12v10H2zM2 11l4-4 3 3 2-2 3 3",
   landscape: "M2 4.5h12v7H2z",
   portrait: "M4.5 2h7v12h-7z",
+  solo: "M2 5V2h3M11 2h3v3M14 11v3h-3M5 14H2v-3M8 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4",
+  more: "M3.5 8a.6.6 0 1 0 .1 0M8 8a.6.6 0 1 0 .1 0M12.5 8a.6.6 0 1 0 .1 0",
+  pen: "M11 2.5l2.5 2.5L6 12.5l-3 .5.5-3z",
+  bin: "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5",
+  movement: "M2 11c2-7 4-7 6-3s4 4 6-3",
+  effect: "M5 2v6M2 5h6M11 7v6M8 10h6M12 2v2M3 12v2",
+  frames: "M2 3h12v10H2zM6 3v10M10 3v10",
+  sequence: "M2 4h7M5 8h8M3 12h6",
+  bones:
+    "M4 12L12 4M4 12m-2 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12 4m-2 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;

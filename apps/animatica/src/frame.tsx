@@ -1,6 +1,7 @@
 import type { SceneStore } from "@slotbench/animatica-document";
 import { Button, IconButton } from "@slotbench/ui/button";
 import { Chip } from "@slotbench/ui/chip";
+import { ToastHost } from "@slotbench/ui/toast";
 import { useCallback, useState, type CSSProperties } from "react";
 import mark from "./brand/mark-small.svg";
 import { StudioIcon } from "./icons.tsx";
@@ -44,14 +45,25 @@ function TopBar({ registry }: { readonly registry: ViewRegistry }) {
       ) : null}
       <span className="spacer" />
       <View region="top" registry={registry} />
-      <IconButton label="Undo" type="button" title="Undo (Ctrl+Z)" disabled>
+      <IconButton
+        label="Undo"
+        type="button"
+        title="Undo (Ctrl+Z)"
+        disabled={!studio?.docState.canUndo}
+        onClick={() => {
+          studio?.undo();
+        }}
+      >
         <StudioIcon name="undo" />
       </IconButton>
       <IconButton
         label="Redo"
         type="button"
         title="Redo (Ctrl+Shift+Z)"
-        disabled
+        disabled={!studio?.docState.canRedo}
+        onClick={() => {
+          studio?.redo();
+        }}
       >
         <StudioIcon name="redo" />
       </IconButton>
@@ -101,9 +113,18 @@ export function Frame({
       ? { "--scene-w": sceneSize.width, "--scene-h": sceneSize.height }
       : undefined;
 
+  const frameClasses = [
+    "studio-frame",
+    studio?.solo ? "solo" : undefined,
+    studio?.selectedItem ? "has-selection" : undefined,
+    studio && !studio.analysis.hasPortraitLayout ? "no-portrait" : undefined,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
     <div
-      className="studio-frame"
+      className={frameClasses}
       data-layout={studio?.layout ?? "landscape"}
       style={frameStyle}
     >
@@ -150,6 +171,7 @@ export function Frame({
       <aside className="details" aria-label="Details">
         <View region="details" registry={registry} />
       </aside>
+      <ToastHost />
     </div>
   );
 }

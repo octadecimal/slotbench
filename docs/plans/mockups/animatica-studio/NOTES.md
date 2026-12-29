@@ -3,6 +3,7 @@
 This folder is the visual specification for the slices of the [Animatica studio plan](../../animatica-studio.md). The owner approved revision 4 of the study `animatica-main-screen` on Dec 26, 2026: *"All are approved."*
 
 - **`1.html`, `3.html` to `6.html` and `8.html` to `13.html` are the same page**, one copy for each slice that follows it. A slice's own pull request deletes its copy.
+- **`5-additions.html`** (`5c92e51317f060879fe4d18237ae4cc83d12bbc87a5d1c5a82785aaf31b6e0fb`) holds the seven approved Slice 5 additions (`?s=bar`, `?s=nolay`, `?s=menu`, `?s=rename`, `?s=taken`, `?s=used`, `?s=over`) that `5.html` does not show.
 - **`14.html` to `17.html` and `19.html` do not exist yet.** They will hold revision 5, which Slice 1 of the plan makes and the owner approves. Slices 14 to 17 and 19 cannot start without them. Do not build those slices from revision 4. `18a.html` does not exist yet either. It will hold new screens, which Slice 17a makes and the owner approves.
 - **Follow only the files in this folder.** Revisions 1 to 3, the working folder `main-screen` and the trial's demo are kept as history. They are not specifications.
 - **Open a state by its link**, such as `1.html#E-parts`. The table in the plan names the links for each slice. Everything above the dashed line belongs to the mockup and not to the product.

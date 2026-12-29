@@ -4,6 +4,8 @@ import { StudioIcon } from "../../icons.tsx";
 import type { LayoutName } from "../../scene-model.ts";
 import { useStudio } from "../../studio-context.tsx";
 
+type ViewMode = "scene" | "solo";
+
 export function SceneToolbar() {
   const studio = useStudio();
   if (!studio) return null;
@@ -14,25 +16,70 @@ export function SceneToolbar() {
     setLayout,
     selectedItem,
     select,
+    solo,
+    canSolo,
+    setSolo,
     showMarks,
     toggleMarks,
   } = studio;
 
+  const soloTitle = !selectedItem
+    ? "Select something first"
+    : !canSolo
+      ? selectedItem.target.kind === "scene"
+        ? "Select an element or symbol"
+        : `${selectedItem.name} isn’t in this layout`
+      : undefined;
+
   return (
     <>
-      <Button
-        type="button"
-        size="small"
-        className="marks-toggle"
-        aria-pressed={showMarks}
-        onClick={toggleMarks}
-      >
-        <StudioIcon name="eye" />
-        What moves
-      </Button>
+      <Segmented<ViewMode>
+        className="view-switch"
+        ariaLabel="View"
+        value={solo ? "solo" : "scene"}
+        onChange={(next) => {
+          setSolo(next === "solo");
+        }}
+        options={[
+          {
+            value: "scene",
+            label: (
+              <>
+                <span className="lng">Whole scene</span>
+                <span className="sht">Scene</span>
+              </>
+            ),
+            attributes: {
+              "aria-label": "Whole scene",
+            },
+          },
+          {
+            value: "solo",
+            label: "Solo",
+            disabled: !canSolo,
+            ...(soloTitle !== undefined
+              ? { attributes: { title: soloTitle } }
+              : {}),
+          },
+        ]}
+      />
+      {!solo ? (
+        <Button
+          type="button"
+          size="small"
+          className="marks-toggle"
+          aria-pressed={showMarks}
+          aria-label="What moves"
+          title="What moves"
+          onClick={toggleMarks}
+        >
+          <StudioIcon name="eye" />
+          <span className="lng">What moves</span>
+        </Button>
+      ) : null}
       {analysis.hasPortraitLayout ? (
         <Segmented<LayoutName>
-          className="layout-switch"
+          className="layout-switch lay"
           ariaLabel="Layout"
           value={layout}
           onChange={setLayout}
@@ -41,8 +88,8 @@ export function SceneToolbar() {
               value: "landscape",
               label: (
                 <>
-                  <StudioIcon name="landscape" className="layout-icon" />
-                  <span className="layout-word">Landscape</span>
+                  <StudioIcon name="landscape" className="layout-icon ic" />
+                  <span className="layout-word w">Landscape</span>
                 </>
               ),
               attributes: {
@@ -54,8 +101,8 @@ export function SceneToolbar() {
               value: "portrait",
               label: (
                 <>
-                  <StudioIcon name="portrait" className="layout-icon" />
-                  <span className="layout-word">Portrait</span>
+                  <StudioIcon name="portrait" className="layout-icon ic" />
+                  <span className="layout-word w">Portrait</span>
                 </>
               ),
               attributes: {
@@ -73,7 +120,7 @@ export function SceneToolbar() {
           <IconButton
             type="button"
             size="small"
-            className="selection-clear"
+            className="selection-clear clr"
             label="Clear selection"
             title="Clear selection (Esc)"
             onClick={() => {

@@ -1414,4 +1414,177 @@ describe("saving concurrency, conflicts, and picture undo", () => {
       message: storeMessage,
     });
   });
+
+  it("Slice 5: clientSize adds motionPlayer only when clips exist, and budget/element/sequence-removal rules hold", async () => {
+    const scene = loadCleanScene();
+    const mem = createMemoryStore(scene, {
+      pictureFiles: {
+        "animatica-sheet-11111111": {
+          file: "images/animatica-sheet-11111111.png",
+          bytes: 18_000,
+        },
+      },
+    });
+    const clientSize = { baseBytes: 220_000, motionPlayerBytes: 21_500 };
+    let allFiles: Readonly<Record<string, { file: string; bytes: number }>> = {};
+    const doc = await openDocument({
+      ...mem.store,
+      open: async () => {
+        const o = await mem.store.open();
+        allFiles = o.pictureFiles;
+        return { ...o, clientSize };
+      },
+    });
+
+    // No clips -> baseBytes only
+    expect(doc.read().sizes.clientBytes).toBe(220_000);
+    expect(doc.read().sizes.overBudgetBytes).toBe(0);
+
+    // Add a clip -> baseBytes + motionPlayerBytes
+    const c1 = makeEffectClip("glow-1", "glow-one");
+    expect(doc.run({ kind: "add-clip", clip: c1 })).toEqual({
+      ok: true,
+      changed: true,
+    });
+    expect(doc.read().sizes.clientBytes).toBe(241_500);
+
+    // Remove last clip -> back to baseBytes, Undo -> back to baseBytes + motionPlayerBytes
+    expect(doc.run({ kind: "remove-clip", clipId: "glow-1" })).toEqual({
+      ok: true,
+      changed: true,
+    });
+    expect(doc.read().sizes.clientBytes).toBe(220_000);
+    expect(doc.undo()).toBe(true);
+    expect(doc.read().sizes.clientBytes).toBe(241_500);
+
+    // Two clips sharing a picture on the scene -> shared picture not in either clip, but in scene element total
+    const f1 = makeFramesClip("f1", "splash-one", "animatica-sheet-11111111");
+    const f2 = makeFramesClip("f2", "splash-two", "animatica-sheet-11111111");
+    expect(doc.run({ kind: "add-clip", clip: f1 })).toEqual({
+      ok: true,
+      changed: true,
+    });
+    expect(doc.run({ kind: "add-clip", clip: f2 })).toEqual({
+      ok: true,
+      changed: true,
+    });
+    const sizes = doc.read().sizes;
+    const f1Entry = sizes.clips.find((c) => c.clipId === "f1");
+    const f2Entry = sizes.clips.find((c) => c.clipId === "f2");
+    expect(f1Entry?.sharesPicture).toBe(true);
+    expect(f2Entry?.sharesPicture).toBe(true);
+    expect(Number(f1Entry?.bytes)).toBeLessThan(18_000);
+    expect(Number(f2Entry?.bytes)).toBeLessThan(18_000);
+    const sceneEl = sizes.elements["scene"];
+    expect(sceneEl?.hasSharedPicture).toBe(true);
+    expect(Number(sceneEl?.totalBytes)).toBeGreaterThanOrEqual(18_000);
+    expect(sceneEl?.totalBytes).toBe(
+      Number(sceneEl?.meshBytes) + Number(sceneEl?.clipsBytes),
+    );
+
+    // Sequence using glow-1 (once in seq1, twice in seq2)
+    const seq1: Clip = {
+      kind: "sequence",
+      id: "seq-1",
+      name: "big-win",
+      length: 3000,
+      blocks: [
+        { id: "b1", clipId: "glow-1", start: 100, length: 500 },
+        { id: "b2", clipId: "f1", start: 900, length: 400 },
+      ],
+      markers: [],
+    };
+    const seq2: Clip = {
+      kind: "sequence",
+      id: "seq-2",
+      name: "mega-win",
+      length: 3000,
+      blocks: [
+        { id: "b3", clipId: "glow-1", start: 100, length: 500 },
+        { id: "b4", clipId: "glow-1", start: 800, length: 500 },
+      ],
+      markers: [],
+    };
+    expect(doc.run({ kind: "add-clip", clip: seq1 })).toEqual({
+      ok: true,
+      changed: true,
+    });
+    expect(doc.run({ kind: "add-clip", clip: seq2 })).toEqual({
+      ok: true,
+      changed: true,
+    });
+    expect(doc.sequencesUsingClip("glow-1")).toEqual([
+      { sequenceId: "seq-1", sequenceName: "big-win", count: 1 },
+      { sequenceId: "seq-2", sequenceName: "mega-win", count: 2 },
+    ]);
+
+    // Rename clip: empty, taken, trimmed, keeps id
+    expect(doc.run({ kind: "rename-clip", clipId: "f1", name: "   " })).toEqual(
+      { ok: false, message: "A clip needs a name." },
+    );
+    expect(
+      doc.run({ kind: "rename-clip", clipId: "f1", name: "splash-two" }),
+    ).toEqual({
+      ok: false,
+      message: "The scene already has a clip named “splash-two”.",
+    });
+    expect(
+      doc.run({
+        kind: "rename-clip",
+        clipId: "f1",
+        name: "  splash-renamed  ",
+      }),
+    ).toEqual({ ok: true, changed: true });
+    expect(doc.read().motion?.clips.find((c) => c.id === "f1")?.name).toBe(
+      "splash-renamed",
+    );
+    // Sequence block still points to id "f1"
+    const seq1AfterRename = doc
+      .read()
+      .motion?.clips.find((c) => c.id === "seq-1");
+    expect(
+      seq1AfterRename?.kind === "sequence" && seq1AfterRename.blocks[1]?.clipId,
+    ).toBe("f1");
+
+    // Remove glow-1: removes clip + blocks in both sequences in one step, preserves later block start, Undo restores byte-for-byte
+    const beforeRemoveJson = JSON.stringify(doc.read().motion);
+    expect(doc.run({ kind: "remove-clip", clipId: "glow-1" })).toEqual({
+      ok: true,
+      changed: true,
+    });
+    expect(
+      doc.read().motion?.clips.find((c) => c.id === "glow-1"),
+    ).toBeUndefined();
+    const seq1After = doc.read().motion?.clips.find((c) => c.id === "seq-1");
+    expect(seq1After?.kind === "sequence" ? seq1After.blocks : []).toEqual([
+      { id: "b2", clipId: "f1", start: 900, length: 400 },
+    ]);
+    const seq2After = doc.read().motion?.clips.find((c) => c.id === "seq-2");
+    expect(seq2After?.kind === "sequence" ? seq2After.blocks : []).toEqual([]);
+
+    expect(doc.undo()).toBe(true);
+    expect(JSON.stringify(doc.read().motion)).toBe(beforeRemoveJson);
+
+    // Budget boundary: exact budget is NOT over; +1 byte IS over
+    const exactSizes = computeSizes(
+      scene,
+      doc.read().motion,
+      allFiles,
+      {
+        clientSize,
+        budgetBytes: doc.read().sizes.knownTotalBytes,
+      },
+    );
+    expect(exactSizes.overBudgetBytes).toBe(0);
+    const overSizes = computeSizes(
+      scene,
+      doc.read().motion,
+      allFiles,
+      {
+        clientSize,
+        budgetBytes: doc.read().sizes.knownTotalBytes - 1,
+      },
+    );
+    expect(overSizes.overBudgetBytes).toBe(1);
+  });
 });

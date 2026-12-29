@@ -36,7 +36,12 @@ const openedSchema = z.union([
     motionError: z.string().optional(),
     revision: z.string(),
     pictureFiles: z.record(z.string(), pictureFileSchema),
-    clientBytes: z.number().int().nonnegative().optional(),
+    clientSize: z
+      .strictObject({
+        baseBytes: z.number().int().nonnegative(),
+        motionPlayerBytes: z.number().int().nonnegative(),
+      })
+      .optional(),
     title: z.string().optional(),
   }),
   refusedSchema,
@@ -134,8 +139,8 @@ export const sceneStore: SceneStore = {
         : {}),
       revision: parsed.revision,
       pictureFiles: parsed.pictureFiles,
-      ...(parsed.clientBytes !== undefined
-        ? { clientBytes: parsed.clientBytes }
+      ...(parsed.clientSize !== undefined
+        ? { clientSize: parsed.clientSize }
         : {}),
       ...(parsed.title !== undefined ? { title: parsed.title } : {}),
     };
