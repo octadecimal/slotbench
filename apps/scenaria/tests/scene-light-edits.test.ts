@@ -473,3 +473,62 @@ void test('reparenting validation, unrelated carrier, ancestor undo, and layout-
   assert.equal(retieMismatch.ok, false);
   if (!retieMismatch.ok) assert.match(retieMismatch.reason, /opacity|look/i);
 });
+
+void test('restore across tie, hidden-carrier/uneven-lamp undo, and stale lamp-definition tie guard', () => {
+  const base = fixture();
+  const withLamp = apply(base, 'lamp', lamp('lamp')).scene;
+
+  // 1a. Tie to Host, move Host, then restore standalone revision.
+  const tieHost = tieSceneLight(withLamp, 'lamp', 'host');
+  assert.equal(tieHost.ok, true);
+  if (!tieHost.ok) return;
+  const tied = apply(withLamp, 'lamp', tieHost.edit).scene;
+  const movedHost = apply(tied, 'host', { type: 'MoveElement', position: { x: 60, y: 70 } }).scene;
+  assert.equal(restorable(movedHost, withLamp, sameJson, true), null);
+  let step = 0;
+  const restoredMoved = restoreScene(movedHost, withLamp, sameJson, 'restore', () => 'r1-' + ++step, true, true);
+  assert.ok(sameJson(restoredMoved.scene, { ...withLamp, revisionId: restoredMoved.scene.revisionId }));
+
+  // 1b. Carrier with opacity 0.8 and look strength 0.3, tie to Host, then restore standalone revision.
+  const withLook = apply(withLamp, 'bg', {
+    type: 'SetLook', look: { ...withLamp.looks![0]!, light: { strength: 0.3 } },
+  }).scene;
+  const dimHost = structuredClone(withLook);
+  dimHost.layouts.landscape.placements.host!.opacity = 0.8;
+  dimHost.layouts.portrait!.placements.host!.opacity = 0.8;
+  const tieDim = tieSceneLight(dimHost, 'lamp', 'host');
+  assert.equal(tieDim.ok, true);
+  if (!tieDim.ok) return;
+  const tiedDim = apply(dimHost, 'lamp', tieDim.edit).scene;
+  assert.equal(restorable(tiedDim, dimHost, sameJson, true), null);
+  const restoredDim = restoreScene(tiedDim, dimHost, sameJson, 'restore', () => 'r2-' + ++step, true, true);
+  assert.ok(sameJson(restoredDim.scene, { ...dimHost, revisionId: restoredDim.scene.revisionId }));
+
+  // 2a. Tie, hide Host, untie, then undo untie succeeds.
+  const hiddenHost = apply(tied, 'host', { type: 'SetVisibility', layout: 'landscape', visible: false }).scene;
+  const untieHidden = tieSceneLight(hiddenHost, 'lamp', undefined);
+  assert.equal(untieHidden.ok, true);
+  if (!untieHidden.ok) return;
+  const untied = apply(hiddenHost, 'lamp', untieHidden.edit);
+  const undoneUntie = applyEdit(untied.scene, { ...untied.inverse, commandId: 'undo-hidden-untie', expectedRevision: untied.scene.revisionId },
+    { actor: 'artist', revisionId: 'undone-hidden-untie' });
+  assert.equal(readSceneLight(undoneUntie.scene, 'lamp')?.parent, 'host');
+
+  // 2b. Unevenly scaled standalone lamp: tie then immediate undo retains original scaleX/scaleY/rotation.
+  const uneven = structuredClone(withLamp);
+  uneven.layouts.landscape.placements.lamp = {
+    position: { x: 15, y: 25 }, rotation: 0.3, scaleX: 2, scaleY: 1, opacity: 0.6, visible: true,
+  };
+  const tieUneven = tieSceneLight(uneven, 'lamp', 'host');
+  assert.equal(tieUneven.ok, true);
+  if (!tieUneven.ok) return;
+  const tiedUneven = apply(uneven, 'lamp', tieUneven.edit);
+  const undoneUneven = applyEdit(tiedUneven.scene, { ...tiedUneven.inverse, commandId: 'undo-uneven', expectedRevision: tiedUneven.scene.revisionId },
+    { actor: 'artist', revisionId: 'undone-uneven' });
+  assert.deepEqual(undoneUneven.scene.layouts.landscape.placements.lamp, uneven.layouts.landscape.placements.lamp);
+
+  // 3. Prepare tie at reach 100, change reach to 210, submit old tie against current revision -> refused.
+  const lamp210 = { ...readSceneLight(withLamp, 'lamp')!, element: { ...readSceneLight(withLamp, 'lamp')!.element, reach: 210 } };
+  const changedReach = apply(withLamp, 'lamp', { type: 'SetSceneLight', lightKind: 'lamp', light: lamp210 }).scene;
+  assert.throws(() => apply(changedReach, 'lamp', tieHost.edit), /current scene/i);
+});

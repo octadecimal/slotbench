@@ -5,7 +5,7 @@ import {
   SceneConflict, showSplit, shownSplit, snapshotOverlay, type Edit, type EditCommand,
 } from '../scene/index.ts';
 import { castEffects, ownEffects, pieceArtworkAssets, propSnapshot, readPicture, snapshotNodes } from '../scene/pieces.ts';
-import { lightKindOf, readSceneLight } from '../scene/lights.ts';
+import { lightKindOf, readSceneLight, tieSceneLight } from '../scene/lights.ts';
 
 export type Change = Pick<EditCommand, 'target' | 'edit' | 'expected'>;
 
@@ -385,11 +385,16 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
     for (const node of target.hierarchy.elements) {
       const lightKind = lightKindOf(node);
       if (!lightKind) continue;
-      const saved = readSceneLight(lightBase, node.id);
+      const initialSaved = readSceneLight(lightBase, node.id);
       const wanted = readSceneLight(target, node.id)!;
       if (wanted.parent && lightBase.hierarchy.elements.some(e => e.id === wanted.parent && e.kind === 'prop' && e.lit)) {
         stageLight({ target: wanted.parent, edit: { type: 'SetLightShadows', pieces: [{ id: wanted.parent, amount: null }] } });
       }
+      if (initialSaved && lightKind === 'lamp' && initialSaved.parent !== wanted.parent) {
+        const reparent = tieSceneLight(lightBase, node.id, wanted.parent, { allowGroup: true });
+        stageLight({ target: node.id, edit: reparent.ok ? reparent.edit : { type: 'SetSceneLight', lightKind, light: null } });
+      }
+      const saved = readSceneLight(lightBase, node.id);
       const sameParent = saved && saved.parent === wanted.parent;
       const portrait = lightBase.layouts.portrait
         && (sameParent && saved.portrait || wanted.portrait || wanted.landscape);

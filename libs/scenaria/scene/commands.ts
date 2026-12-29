@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { isLamp, isSun } from '@slotbench/scene';
+import { drawScene, isLamp, isSun } from '@slotbench/scene';
 import { provisionalSymbols } from './symbols.ts';
 import {
   ApprovedBreakdown, BuiltScene, Color, GamePlan, Id, Lock, Look, PieceSource, Placement, Point, PortraitLayout,
@@ -296,18 +296,53 @@ function closeNumber(a: number, b: number) {
   return Math.abs(a - b) <= 1e-5;
 }
 
-function sameCompensatedPlacement(a: z.infer<typeof Placement>, b: z.infer<typeof Placement>) {
-  return a.visible === b.visible
-    && closeNumber(a.position.x, b.position.x) && closeNumber(a.position.y, b.position.y)
-    && closeNumber(a.rotation, b.rotation)
-    && closeNumber(a.scaleX, b.scaleX) && closeNumber(a.scaleY, b.scaleY)
-    && closeNumber(a.opacity, b.opacity);
+function sameWorldPlacement(
+  scene: BuiltScene,
+  layoutKey: 'landscape' | 'portrait',
+  parentId: string | undefined,
+  a: z.infer<typeof Placement>,
+  b: z.infer<typeof Placement>,
+) {
+  const layout = scene.layouts[layoutKey]!;
+  const parent = parentId
+    ? drawScene(scene, 0, { lighting: false, layout: layoutKey }).nodes.get(parentId)!
+    : { world: { a: 1, b: 0, c: 0, d: 1, tx: layout.safeArea.x, ty: layout.safeArea.y }, opacity: 1, visible: true };
+  const world = (p: z.infer<typeof Placement>) => {
+    const m = parent.world;
+    const cos = Math.cos(p.rotation), sin = Math.sin(p.rotation);
+    const ma = m.a * cos * p.scaleX + m.c * sin * p.scaleX;
+    const mb = m.b * cos * p.scaleX + m.d * sin * p.scaleX;
+    const mc = m.a * -sin * p.scaleY + m.c * cos * p.scaleY;
+    const md = m.b * -sin * p.scaleY + m.d * cos * p.scaleY;
+    return {
+      visible: parent.visible && p.visible,
+      opacity: parent.opacity * p.opacity,
+      x: m.a * p.position.x + m.c * p.position.y + m.tx,
+      y: m.b * p.position.x + m.d * p.position.y + m.ty,
+      scale: (Math.hypot(ma, mb) + Math.hypot(mc, md)) / 2,
+    };
+  };
+  const wa = world(a), wb = world(b);
+  return wa.visible === wb.visible
+    && closeNumber(wa.x, wb.x) && closeNumber(wa.y, wb.y)
+    && closeNumber(wa.scale, wb.scale)
+    && closeNumber(wa.opacity, wb.opacity);
 }
 
-function sameCompensatedLight(a: NonNullable<SetSceneLight['light']>, b: NonNullable<SetSceneLight['light']>) {
-  if (!sameCompensatedPlacement(a.landscape, b.landscape)) return false;
+function sameCompensatedLight(
+  scene: BuiltScene,
+  a: NonNullable<SetSceneLight['light']>,
+  b: NonNullable<SetSceneLight['light']>,
+) {
+  const stripLock = (el: typeof a.element) => {
+    const copy = { ...el };
+    delete copy.lock;
+    return copy;
+  };
+  if (canonical(stripLock(a.element)) !== canonical(stripLock(b.element))) return false;
+  if (!sameWorldPlacement(scene, 'landscape', a.parent, a.landscape, b.landscape)) return false;
   if (Boolean(a.portrait) !== Boolean(b.portrait)) return false;
-  if (a.portrait && b.portrait && !sameCompensatedPlacement(a.portrait, b.portrait)) return false;
+  if (a.portrait && b.portrait && !sameWorldPlacement(scene, 'portrait', a.parent, a.portrait, b.portrait)) return false;
   const la = a.looks ?? [], lb = b.looks ?? [];
   if (la.length !== lb.length) return false;
   return la.every((entry, i) => {
@@ -399,7 +434,7 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
     if (edit.light && beforeLight && edit.lightKind === 'lamp' && !sameParent) {
       const expectedTie = tieSceneLight(current, target, edit.light.parent, { allowGroup: true });
       if (!expectedTie.ok) throw new SceneConflict(expectedTie.reason);
-      if (!sameCompensatedLight(edit.light, expectedTie.edit.light!)) {
+      if (!sameCompensatedLight(current, edit.light, expectedTie.edit.light!)) {
         throw new SceneConflict('Lamp tie does not match the current scene');
       }
     }
@@ -867,7 +902,9 @@ function projection(scene: BuiltScene, { target, edit }: Operation): Expected {
       include(edit.lightKind + ' in the scene', scene.hierarchy.elements.find(e => lightKindOf(e) === edit.lightKind)?.id);
       include('light portrait layout', Boolean(scene.layouts.portrait));
       affected.add(target);
+      const reparenting = Boolean(saved && edit.light && saved.parent !== edit.light.parent);
       const guardCarrierAncestors = (id: string) => {
+        if (!reparenting) return;
         for (let ancestorId = parents.get(id); ancestorId; ancestorId = parents.get(ancestorId)) {
           include('carrier ancestor ' + ancestorId, [
             scene.layouts.landscape.placements[ancestorId],

@@ -1114,3 +1114,63 @@ void test('tying a lamp to a lit prop persists, conflicts with concurrent prop m
     edit: { type: 'MoveElement', position: { x: 40, y: 50 } },
   }, undefined, options)), RevisionConflict);
 });
+
+void test('non-reparent 6a lamp add, same-parent edit and remove on grouped prop keep 6a projection and recover through backup', async t => {
+  const custom = wholeGameFixture();
+  const host = custom.hierarchy.elements.find(e => e.id === 'host');
+  assert.ok(host?.kind === 'prop');
+  const hostArt = custom.hierarchy.elements.find(e => e.id === host.children[0]);
+  assert.ok(hostArt?.kind === 'artwork');
+  const lanternArt = { ...hostArt, id: 'lantern-art', name: 'Lantern art' };
+  const second = { ...host, id: 'lantern-prop', name: 'Lantern prop', children: ['lantern-art'] };
+  const group = { kind: 'group' as const, id: 'prop-group', name: 'Prop group', children: ['lantern-prop'] };
+  custom.hierarchy.elements.push(lanternArt, second, group);
+  custom.hierarchy.roots.push('prop-group');
+  const p = { position: { x: 10, y: 12 }, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1, visible: true };
+  custom.layouts.landscape.placements['prop-group'] = p;
+  custom.layouts.landscape.placements['lantern-prop'] = p;
+  custom.layouts.landscape.placements['lantern-art'] = custom.layouts.landscape.placements[hostArt.id]!;
+  custom.layouts.portrait!.placements['prop-group'] = p;
+  custom.layouts.portrait!.placements['lantern-prop'] = p;
+  custom.layouts.portrait!.placements['lantern-art'] = custom.layouts.portrait!.placements[hostArt.id]!;
+
+  const { db, dir, scope, initial } = await seedWholeGameDb(t, custom);
+  const options = { wholeGame: true, sceneLighting: true };
+  const placement = { position: { x: 5, y: 8 }, rotation: 0, scaleX: 1, scaleY: 1, opacity: 0.6, visible: true };
+  const lampDef = { id: 'lamp', kind: 'light' as const, name: 'Lamp', reach: 100, height: 10, tint: '#ffb254' };
+  const addRes = db.write(tx => editScene(tx, scope, {
+    target: 'lamp', commandId: 'add-grouped-lamp', expectedRevision: initial.revisionId,
+    edit: { type: 'SetSceneLight', lightKind: 'lamp', light: {
+      element: lampDef, parent: 'lantern-prop', index: 1, landscape: placement, portrait: placement,
+    } },
+  }, undefined, options));
+  const tweakRes = db.write(tx => editScene(tx, scope, {
+    target: 'lamp', commandId: 'tweak-grouped-lamp', expectedRevision: addRes.scene.revisionId,
+    edit: { type: 'SetSceneLight', lightKind: 'lamp', light: {
+      element: { ...lampDef, reach: 120 }, parent: 'lantern-prop', index: 1, landscape: placement, portrait: placement,
+    } },
+  }, undefined, options));
+  const removeRes = db.write(tx => editScene(tx, scope, {
+    target: 'lamp', commandId: 'remove-grouped-lamp', expectedRevision: tweakRes.scene.revisionId,
+    edit: { type: 'SetSceneLight', lightKind: 'lamp', light: null },
+  }, undefined, options));
+
+  for (const res of [addRes, tweakRes, removeRes]) {
+    const expected = res.inverse?.expected;
+    assert.ok(expected?.type === 'SceneParts');
+    assert.equal(JSON.stringify(expected).includes('carrier ancestor '), false);
+  }
+
+  // Backup and recovery pass validateReplay on all 6a grouped-prop receipts.
+  const remote = memoryStore();
+  const point = await backupPoint(dir, remote);
+  const recovered = mkdtempSync(join(tmpdir(), 'wg-6a-backup-'));
+  t.after(() => rmSync(recovered, { recursive: true, force: true }));
+  await restorePoint(point, recovered, remote);
+  const recoveredDb = openDatabase(join(recovered, 'scenaria.sqlite'));
+  try {
+    assert.deepEqual(recoveredDb.read(tx => openScene(tx, scope)).scene, removeRes.scene);
+  } finally {
+    recoveredDb.close();
+  }
+});
