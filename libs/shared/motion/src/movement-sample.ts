@@ -46,14 +46,28 @@ function sample(frames: NonNullable<Movement["whole"]>, time: number): Pose {
 }
 
 export function sampleMovement(movement: Movement, time: number, scale = 1) {
-  const at = easing[movement.easing](keyTime(movement, time));
+  const raw = keyTime(movement, time);
+  const at = easing[movement.easing](raw);
   const strength = movement.strength * scale;
   const sampled = (frames: NonNullable<Movement["whole"]>) =>
     mixPose(rest, sample(frames, at), strength);
+  const pictures =
+    strength > 0 && movement.pictures
+      ? new Map(
+          movement.pictures.map(({ partId, keys }) => {
+            let pic: string | undefined;
+            for (const { at: keyAt, picture } of keys) {
+              if (keyAt <= raw) pic = picture ?? undefined;
+            }
+            return [partId, pic];
+          }),
+        )
+      : undefined;
   return {
     whole: movement.whole ? sampled(movement.whole) : rest,
     bones: new Map(
       movement.bones.map(({ boneId, keys }) => [boneId, sampled(keys)]),
     ),
+    pictures,
   };
 }

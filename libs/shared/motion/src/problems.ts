@@ -44,6 +44,12 @@ const messages = {
   "missing-rig": "The movement's subject has no rig.",
   "missing-track-bone": "The movement refers to a missing bone.",
   "duplicate-track": "The movement already has a track for this bone.",
+  "duplicate-picture-track":
+    "The movement already has a picture track for this part.",
+  "missing-picture-part":
+    "The movement's picture track refers to a missing part.",
+  "missing-part-picture":
+    "The movement refers to a picture the rig does not have.",
   "missing-element": "The scene element is missing.",
   "missing-clip": "The block's clip is missing.",
   "nested-sequence": "A sequence cannot contain another sequence.",
@@ -305,6 +311,23 @@ export function problems(
           } else if (partIssue === "stance-picture-alias") {
             add(partIssue, "motion", "rigs", index, "parts", i, "pictureId");
           }
+          if (part.pictures) {
+            for (const [name, alt] of Object.entries(part.pictures)) {
+              if (alt.pictureId === rig.variant.id) {
+                add(
+                  "stance-picture-alias",
+                  "motion",
+                  "rigs",
+                  index,
+                  "parts",
+                  i,
+                  "pictures",
+                  name,
+                  "pictureId",
+                );
+              }
+            }
+          }
           if (!contains(rig.stance.size, part.region)) {
             add(
               "stance-region-out-of-bounds",
@@ -550,6 +573,58 @@ export function problems(
       if (tracks.has(boneId))
         add("duplicate-track", "motion", "clips", index, "bones", i, "boneId");
       tracks.add(boneId);
+    }
+    if (clip.pictures) {
+      const seenParts = new Set<string>();
+      for (const [i, { partId, keys }] of clip.pictures.entries()) {
+        if (seenParts.has(partId)) {
+          add(
+            "duplicate-picture-track",
+            "motion",
+            "clips",
+            index,
+            "pictures",
+            i,
+            "partId",
+          );
+        }
+        seenParts.add(partId);
+        const rigsWithPart = subjectRigs
+          .map((rig) => rig.parts.find((p) => p.id === partId))
+          .filter((p) => p !== undefined);
+        if (rigsWithPart.length === 0) {
+          add(
+            "missing-picture-part",
+            "motion",
+            "clips",
+            index,
+            "pictures",
+            i,
+            "partId",
+          );
+        } else {
+          for (const [j, { picture }] of keys.entries()) {
+            if (
+              picture !== null &&
+              rigsWithPart.some(
+                (p) => !p.pictures || !Object.hasOwn(p.pictures, picture),
+              )
+            ) {
+              add(
+                "missing-part-picture",
+                "motion",
+                "clips",
+                index,
+                "pictures",
+                i,
+                "keys",
+                j,
+                "picture",
+              );
+            }
+          }
+        }
+      }
     }
   }
   return issues;

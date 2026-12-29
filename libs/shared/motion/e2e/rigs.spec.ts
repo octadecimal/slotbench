@@ -168,3 +168,97 @@ test("stance packed atlases isolate contrasting neighbors at low scales", async 
     expect(r.maxBlueRest, `scale ${r.scale}`).toBe(0);
   }
 });
+
+test("draws alternate part pictures before, during and after a change while keeping plain shadow and glow unchanged", async ({
+  page,
+}) => {
+  const { packed, separate } = await page.evaluate(() =>
+    window.motionProbe.partPicturesPackedAndSeparate(),
+  );
+  for (const [label, res] of [
+    ["packed", packed],
+    ["separate", separate],
+  ] as const) {
+    // Before: own green square at center, empty at outer margin (10, 10).
+    expect(res.centerBefore[1], `${label} before green`).toBeGreaterThan(180);
+    expect(res.centerBefore[0], `${label} before red`).toBeLessThan(60);
+    expect(res.outerBefore[3], `${label} outer before`).toBe(0);
+    // During: alternate orange-red square covers center AND wider outer margin (10, 10).
+    expect(res.centerDuring[0], `${label} during red`).toBeGreaterThan(200);
+    expect(res.centerDuring[1], `${label} during green`).toBeLessThan(100);
+    expect(res.outerDuring[0], `${label} outer during red`).toBeGreaterThan(
+      200,
+    );
+    expect(res.outerDuring[3], `${label} outer during alpha`).toBeGreaterThan(
+      200,
+    );
+    // After: returns identically to the own picture.
+    expect(res.afterMatchesBefore, `${label} after matches before`).toBe(0);
+    // Plain shadow and glow are visible and completely unchanged while the picture switches.
+    expect(res.shadowVisible, `${label} shadow visible`).toBe(true);
+    expect(res.glowVisible, `${label} glow visible`).toBe(true);
+    expect(res.effectsDiff, `${label} shadow/glow unchanged`).toBe(0);
+  }
+});
+
+test("requires every named picture of a rig before the first frame, packed and separate", async ({
+  page,
+}) => {
+  const result = await page.evaluate(() =>
+    window.motionProbe.partPicturesMissingUpfront(),
+  );
+  expect(result).toEqual({
+    separateThrows: true,
+    packedThrows: true,
+    playerThrows: true,
+  });
+});
+
+test("draws frog-soft2 blinking while its head turns and releases GPU buffers cleanly", async ({
+  page,
+}) => {
+  const result = await page.evaluate(() =>
+    window.motionProbe.partPicturesFrogBlinkAndRelease(),
+  );
+  expect(result.eyeChangedPixels).toBeGreaterThan(50);
+  expect(result.maxAfterDiff).toBe(0);
+  expect(result.leakedBuffers).toBe(0);
+  expect(result.leakedArrays).toBe(0);
+});
+
+test("draws an empty-own-picture vest-edge above the arm only when both switch together", async ({
+  page,
+}) => {
+  const samples = await page.evaluate(() =>
+    window.motionProbe.partPicturesEmptyAndSimultaneous(),
+  );
+  for (const {
+    t,
+    shoulder,
+    maxBodyDiff,
+    checkedBodyPixels,
+    redEdge,
+    goldPalm,
+    tealBack,
+  } of samples) {
+    // Nothing else on the body moves or changes across the entire twist or at the switch.
+    expect(checkedBodyPixels).toBeGreaterThan(400);
+    expect(maxBodyDiff, `body outside arm/edge unchanged at t=${t}`).toBe(0);
+    const wantPalm = t >= 350 && t < 750;
+    if (wantPalm) {
+      // Red vest-edge on top at shoulder (30, 30), gold palm visible, zero back-of-hand pixels.
+      expect(shoulder[0], `shoulder red at t=${t}`).toBeGreaterThan(200);
+      expect(shoulder[1], `shoulder green at t=${t}`).toBeLessThan(60);
+      expect(redEdge, `red vest-edge pixels at t=${t}`).toBeGreaterThan(100);
+      expect(goldPalm, `gold palm pixels at t=${t}`).toBeGreaterThan(200);
+      expect(tealBack, `no back-of-hand pixels at t=${t}`).toBe(0);
+    } else {
+      // Vest-edge is empty; teal back-of-hand shows at shoulder and arm, zero palm/edge pixels.
+      expect(shoulder[0], `shoulder teal red at t=${t}`).toBeLessThan(70);
+      expect(shoulder[1], `shoulder teal green at t=${t}`).toBeGreaterThan(130);
+      expect(redEdge, `no vest-edge pixels at t=${t}`).toBe(0);
+      expect(goldPalm, `no palm pixels at t=${t}`).toBe(0);
+      expect(tealBack, `back-of-hand pixels at t=${t}`).toBeGreaterThan(200);
+    }
+  }
+});

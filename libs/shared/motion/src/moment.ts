@@ -46,7 +46,12 @@ export type MovementMoment = {
   kind: "movement";
   target: RigTarget;
   whole: Matrix;
-  parts: { id: string; points: [x: number, y: number][] }[];
+  parts: {
+    id: string;
+    points: [x: number, y: number][];
+    /** Named alternate picture from `part.pictures`, omitted for the part's own picture. */
+    picture?: string;
+  }[];
 };
 
 export type LeafMoment = MovementMoment | EffectMoment | FramesMoment;
@@ -100,7 +105,10 @@ function validTracks(clip: Movement, boneIds?: ReadonlySet<string>): boolean {
   const tracks = new Set(clip.bones.map(({ boneId }) => boneId));
   return (
     tracks.size === clip.bones.length &&
-    (!boneIds || clip.bones.every(({ boneId }) => boneIds.has(boneId)))
+    (!boneIds || clip.bones.every(({ boneId }) => boneIds.has(boneId))) &&
+    (!clip.pictures ||
+      new Set(clip.pictures.map(({ partId }) => partId)).size ===
+        clip.pictures.length)
   );
 }
 
@@ -129,6 +137,7 @@ function blend(from: Sample, to: Sample, fraction: number): Sample {
         mixPose(from.bones.get(id) ?? rest, to.bones.get(id) ?? rest, fraction),
       ]),
     ),
+    pictures: to.pictures,
   };
 }
 
@@ -538,7 +547,7 @@ export function drawMovement(
   }
 
   const parts: MovementMoment["parts"] = [];
-  for (const { id, mesh } of rig.parts) {
+  for (const { id, mesh, pictures } of rig.parts) {
     if (mesh.indices.some((index) => index >= mesh.vertices.length))
       return undefined;
     const points: MovementMoment["parts"][number]["points"] = [];
@@ -559,7 +568,10 @@ export function drawMovement(
       }
       points.push([x + dx, y + dy]);
     }
-    parts.push({ id, points });
+    const req = pose?.pictures?.get(id);
+    const picture =
+      req && pictures && Object.hasOwn(pictures, req) ? req : undefined;
+    parts.push(picture ? { id, points, picture } : { id, points });
   }
   return { kind: "movement", target: rig.target, whole, parts };
 }

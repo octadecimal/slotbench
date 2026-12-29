@@ -9,8 +9,8 @@ import {
   Texture,
 } from "pixi.js";
 import { z } from "zod";
-import { momentAt } from "@slotbench/motion";
-import { createRigDrawing } from "@slotbench/motion/pixi";
+import { momentAt, readMotion, type Movement } from "@slotbench/motion";
+import { createRigDrawing, playMotion } from "@slotbench/motion/pixi";
 import { buildRig, renderRigRest } from "../src/build.js";
 import { openPanel, openRig, picture, picturesFor } from "../demo/drawing.js";
 import {
@@ -875,6 +875,843 @@ export async function foldedTwoColorHandBuiltAtlas() {
   };
 }
 
+export async function partPicturesPackedAndSeparate() {
+  const size = { width: 64, height: 64 };
+  const region = { x: 8, y: 8, width: 32, height: 32 };
+  const fill = (
+    w: number,
+    h: number,
+    rgba: (x: number, y: number) => [number, number, number, number],
+  ) => {
+    const data = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        data.set(rgba(x, y), (y * w + x) * 4);
+      }
+    }
+    return { width: w, height: h, data };
+  };
+  const picToTex = (pic: {
+    width: number;
+    height: number;
+    data: Uint8Array | Uint8ClampedArray;
+  }) => {
+    const c = canvas(pic.width, pic.height);
+    c.getContext("2d")!.putImageData(
+      new ImageData(new Uint8ClampedArray(pic.data), pic.width, pic.height),
+      0,
+      0,
+    );
+    return new Texture({ source: new CanvasSource({ resource: c }) });
+  };
+
+  // Own picture: solid green square. Alternate picture: solid orange-red square (wider inside region).
+  const ownPic = fill(32, 32, (x, y) =>
+    x >= 4 && x < 28 && y >= 4 && y < 28 ? [40, 200, 80, 255] : [0, 0, 0, 0],
+  );
+  const altPic = fill(32, 32, (x, y) =>
+    x >= 1 && x < 31 && y >= 1 && y < 31 ? [230, 80, 40, 255] : [0, 0, 0, 0],
+  );
+  // Plain shadow & glow: solid white matching ownPic's inner square.
+  const shadowPic = fill(32, 32, (x, y) =>
+    x >= 4 && x < 28 && y >= 4 && y < 28 ? [255, 255, 255, 255] : [0, 0, 0, 0],
+  );
+  const glowPic = fill(32, 32, (x, y) =>
+    x >= 6 && x < 26 && y >= 6 && y < 26 ? [255, 255, 255, 255] : [0, 0, 0, 0],
+  );
+  const layers = [
+    {
+      kind: "shadow" as const,
+      transform: { a: 1, b: 0, c: 0, d: 1, tx: 14, ty: 14 },
+      opacity: 0.7,
+      tint: "#202060",
+    },
+    {
+      kind: "glow" as const,
+      transform: { a: 1, b: 0, c: 0, d: 1, tx: -6, ty: 14 },
+      opacity: 0.8,
+      tint: "#e0e040",
+    },
+    {
+      kind: "artwork" as const,
+      transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+      opacity: 1,
+      tint: "#ffffff",
+    },
+  ];
+  const blinkClip: Movement = {
+    kind: "movement",
+    id: "blink",
+    name: "blink",
+    target: { kind: "element", id: "hero" },
+    length: 1000,
+    strength: 1,
+    hold: 0,
+    easing: "even",
+    bones: [],
+    pictures: [
+      {
+        partId: "head",
+        keys: [
+          { at: 0.2, picture: "closed" },
+          { at: 0.4, picture: null },
+        ],
+      },
+    ],
+  };
+
+  async function runMode(mode: "packed" | "separate") {
+    const app = new Application();
+    await app.init({
+      width: size.width,
+      height: size.height,
+      preference: "webgl",
+      resolution: 1,
+      autoStart: false,
+      antialias: false,
+      preserveDrawingBuffer: true,
+      backgroundAlpha: 0,
+    });
+    const whole = fill(64, 64, (x, y) =>
+      x >= 12 && x < 36 && y >= 12 && y < 36
+        ? [40, 200, 80, 255]
+        : [0, 0, 0, 0],
+    );
+    const variant = {
+      id: "hero-v",
+      assetId: "hero-a",
+      sourceId: "hero-s",
+      crop: { source: size, region: { x: 0, y: 0, ...size }, output: size },
+      pivot: { x: 24, y: 24 },
+      effects: { shadow: "sep-shadow", glow: "sep-glow" },
+    };
+    let rig: ReturnType<typeof buildRig>["rig"];
+    let textures: Map<string, Texture>;
+    if (mode === "packed") {
+      const built = buildRig({
+        target: { kind: "element", id: "hero" },
+        variant,
+        picture: whole,
+        bones: [
+          {
+            id: "head",
+            name: "Head",
+            joint: { x: 24, y: 24 },
+            tip: { x: 24, y: 12 },
+          },
+        ],
+        cuts: {
+          pictureId: "atlas",
+          effects: { shadow: "atlas-shadow", glow: "atlas-glow" },
+          parts: [
+            {
+              id: "head",
+              region,
+              picture: ownPic,
+              effects: { shadow: shadowPic, glow: glowPic },
+              pictures: { closed: altPic },
+              boneIds: ["head"],
+            },
+          ],
+        },
+      });
+      rig = built.rig;
+      textures = new Map([
+        ["atlas", picToTex(built.packed!.picture)],
+        ["atlas-shadow", picToTex(built.packed!.effects!.shadow)],
+        ["atlas-glow", picToTex(built.packed!.effects!.glow)],
+      ]);
+    } else {
+      const built = buildRig({
+        target: { kind: "element", id: "hero" },
+        variant,
+        picture: whole,
+        effects: {
+          shadow: fill(64, 64, (x, y) =>
+            x >= 12 && x < 36 && y >= 12 && y < 36
+              ? [255, 255, 255, 255]
+              : [0, 0, 0, 0],
+          ),
+          glow: fill(64, 64, (x, y) =>
+            x >= 14 && x < 34 && y >= 14 && y < 34
+              ? [255, 255, 255, 255]
+              : [0, 0, 0, 0],
+          ),
+        },
+        pictures: {
+          closed: {
+            pictureId: "sep-closed",
+            picture: fill(64, 64, (x, y) =>
+              x >= 9 && x < 39 && y >= 9 && y < 39
+                ? [230, 80, 40, 255]
+                : [0, 0, 0, 0],
+            ),
+          },
+        },
+        bones: [
+          {
+            id: "head",
+            name: "Head",
+            joint: { x: 24, y: 24 },
+            tip: { x: 24, y: 12 },
+          },
+        ],
+      });
+      rig = {
+        ...built.rig,
+        parts: [{ ...built.rig.parts[0]!, id: "head" }],
+      };
+      textures = new Map([
+        ["hero-v", picToTex(whole)],
+        [
+          "sep-closed",
+          picToTex(
+            fill(64, 64, (x, y) =>
+              x >= 9 && x < 39 && y >= 9 && y < 39
+                ? [230, 80, 40, 255]
+                : [0, 0, 0, 0],
+            ),
+          ),
+        ],
+        [
+          "sep-shadow",
+          picToTex(
+            fill(64, 64, (x, y) =>
+              x >= 12 && x < 36 && y >= 12 && y < 36
+                ? [255, 255, 255, 255]
+                : [0, 0, 0, 0],
+            ),
+          ),
+        ],
+        [
+          "sep-glow",
+          picToTex(
+            fill(64, 64, (x, y) =>
+              x >= 14 && x < 34 && y >= 14 && y < 34
+                ? [255, 255, 255, 255]
+                : [0, 0, 0, 0],
+            ),
+          ),
+        ],
+      ]);
+    }
+    const motion = readMotion({
+      schemaVersion: 1,
+      rigs: [rig],
+      clips: [blinkClip],
+    });
+    const drawing = createRigDrawing(app.stage, textures, rig, layers);
+    const read = () => {
+      app.render();
+      const c = canvas(size.width, size.height);
+      const ctx = c.getContext("2d")!;
+      ctx.drawImage(app.canvas, 0, 0);
+      return ctx.getImageData(0, 0, size.width, size.height).data;
+    };
+    const pixelAt = (buf: Uint8ClampedArray, x: number, y: number) => {
+      const i = (y * size.width + x) * 4;
+      return [buf[i]!, buf[i + 1]!, buf[i + 2]!, buf[i + 3]!];
+    };
+    const maxDiff = (a: Uint8ClampedArray, b: Uint8ClampedArray) => {
+      let max = 0;
+      for (let i = 0; i < a.length; i++)
+        max = Math.max(max, Math.abs(a[i]! - b[i]!));
+      return max;
+    };
+
+    drawing.draw(momentAt(motion, blinkClip, 100));
+    const before = read();
+    // Hide artwork band to verify shadow and glow alone.
+    drawing.artwork!.visible = false;
+    const effectsBefore = read();
+    drawing.artwork!.visible = true;
+
+    drawing.draw(momentAt(motion, blinkClip, 250));
+    const during = read();
+    drawing.artwork!.visible = false;
+    const effectsDuring = read();
+    drawing.artwork!.visible = true;
+
+    drawing.draw(momentAt(motion, blinkClip, 500));
+    const after = read();
+
+    const result = {
+      centerBefore: pixelAt(before, 24, 24),
+      centerDuring: pixelAt(during, 24, 24),
+      outerDuring: pixelAt(during, 10, 10),
+      outerBefore: pixelAt(before, 10, 10),
+      afterMatchesBefore: maxDiff(before, after),
+      effectsDiff: maxDiff(effectsBefore, effectsDuring),
+      shadowVisible: pixelAt(effectsBefore, 45, 45)[3]! > 100,
+      glowVisible: pixelAt(effectsBefore, 10, 45)[3]! > 100,
+    };
+    drawing.destroy();
+    for (const tex of textures.values()) tex.destroy(true);
+    app.destroy();
+    return result;
+  }
+
+  return {
+    packed: await runMode("packed"),
+    separate: await runMode("separate"),
+  };
+}
+
+export function partPicturesMissingUpfront() {
+  const size = { width: 32, height: 32 };
+  const rect = { x: 0, y: 0, ...size };
+  const makeRig = (packed: boolean) => ({
+    target: { kind: "element" as const, id: "hero" },
+    variant: {
+      id: "hero-v",
+      assetId: "hero-a",
+      sourceId: "hero-s",
+      crop: { source: size, region: rect, output: size },
+      pivot: { x: 16, y: 16 },
+    },
+    bones: [{ id: "root", name: "Root", joint: { x: 16, y: 16 } }],
+    parts: [
+      {
+        id: "head",
+        pictureId: packed ? "atlas-main" : "head-open",
+        region: rect,
+        ...(packed && { packed: { size, region: rect } }),
+        pictures: {
+          closed: {
+            pictureId: packed ? "atlas-late" : "head-closed-late",
+            ...(packed && { packed: { size, region: rect } }),
+          },
+        },
+        mesh: {
+          vertices: [
+            [0, 0, [["root", 1]]] as [number, number, [string, number][]],
+            [32, 0, [["root", 1]]] as [number, number, [string, number][]],
+            [0, 32, [["root", 1]]] as [number, number, [string, number][]],
+          ],
+          indices: [0, 1, 2],
+        },
+      },
+    ],
+  });
+  const layers = [
+    {
+      kind: "artwork" as const,
+      transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+      opacity: 1,
+      tint: "#ffffff",
+    },
+  ];
+  const throwsMissing = (fn: () => void) => {
+    try {
+      fn();
+      return false;
+    } catch (error) {
+      return (
+        error instanceof RangeError && /Missing rig picture/.test(error.message)
+      );
+    }
+  };
+  const parent = new Container();
+  const separateThrows = throwsMissing(() =>
+    createRigDrawing(
+      parent,
+      new Map([["head-open", Texture.WHITE]]),
+      makeRig(false),
+      layers,
+    ),
+  );
+  const packedThrows = throwsMissing(() =>
+    createRigDrawing(
+      parent,
+      new Map([["atlas-main", Texture.WHITE]]),
+      makeRig(true),
+      layers,
+    ),
+  );
+  const motion = readMotion({
+    schemaVersion: 1,
+    rigs: [makeRig(false)],
+    clips: [],
+  });
+  const playerThrows = throwsMissing(() =>
+    playMotion(
+      {
+        layout: {
+          projectId: "p",
+          sceneId: "s",
+          state: "built",
+          schemaVersion: 1,
+          revisionId: "1",
+          hierarchy: { roots: [], elements: [] },
+          layouts: {
+            landscape: { size, safeArea: rect, placements: {} },
+          },
+          grid: { opening: rect, columns: 1, rows: 1, symbols: ["a"] },
+          variants: [],
+        },
+        pictures: new Map([["head-open", Texture.WHITE]]),
+        front: () => undefined,
+        artwork: () => undefined,
+        rig: () => ({ parent, rest: new Container(), layers }),
+      },
+      motion,
+    ),
+  );
+  parent.destroy({ children: true });
+  return { separateThrows, packedThrows, playerThrows };
+}
+
+export async function partPicturesFrogBlinkAndRelease() {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const loadPic = async (base: string, file: string) => {
+    const img = new Image();
+    img.src = base + file;
+    await img.decode();
+    const c = canvas(img.width, img.height);
+    const ctx = c.getContext("2d")!;
+    ctx.drawImage(img, 0, 0);
+    return {
+      width: img.width,
+      height: img.height,
+      data: ctx.getImageData(0, 0, img.width, img.height).data,
+    };
+  };
+  const base = "/src/fixtures/frog-soft2/";
+  const spec = ProbeFixtureSpec.parse(
+    await (await fetch(base + "rig.json")).json(),
+  );
+  const original = await loadPic(base, "original.png");
+  const headClosed = await loadPic(base, "head-closed.png");
+  const parts = await Promise.all(
+    spec.parts.map(async (p) => ({
+      id: p.id,
+      region: p.region,
+      picture: await loadPic(base, p.file),
+      boneIds: p.bones,
+      ...(spec.bones.find((b) => b.id === p.bones[0])?.parentId && {
+        softJoint: true,
+      }),
+      ...(p.id === "head" && { pictures: { closed: headClosed } }),
+    })),
+  );
+  const { rig, packed } = buildRig({
+    target: { kind: "element", id: "frog" },
+    variant: {
+      id: "frog-v",
+      assetId: "frog-a",
+      sourceId: "frog-s",
+      crop: {
+        source: spec.size,
+        region: { x: 0, y: 0, ...spec.size },
+        output: spec.size,
+      },
+      pivot: { x: 128, y: 248 },
+    },
+    picture: original,
+    bones: spec.bones,
+    stance: {
+      size: spec.size,
+      offset: { x: 0, y: 0 },
+      scale: 1,
+      turns: { "left-arm": rad(-65), "right-arm": rad(65) },
+    },
+    cuts: { pictureId: "atlas", parts },
+  });
+  const clip: Movement = {
+    kind: "movement",
+    id: "blink-turn",
+    name: "blink-turn",
+    target: { kind: "element", id: "frog" },
+    length: 1000,
+    strength: 1,
+    hold: 0,
+    easing: "even",
+    bones: [
+      {
+        boneId: "head",
+        keys: [
+          { at: 0, pose: [0, 0, rad(-12), 1, 1] },
+          { at: 0.5, pose: [0, 0, rad(12), 1, 1] },
+          { at: 1, pose: [0, 0, rad(-12), 1, 1] },
+        ],
+      },
+    ],
+    pictures: [
+      {
+        partId: "head",
+        keys: [
+          { at: 0.2, picture: "closed" },
+          { at: 0.35, picture: null },
+        ],
+      },
+    ],
+  };
+  const motion = readMotion({ schemaVersion: 1, rigs: [rig], clips: [clip] });
+  const app = new Application();
+  await app.init({
+    width: spec.size.width,
+    height: spec.size.height,
+    preference: "webgl",
+    resolution: 1,
+    autoStart: false,
+    antialias: false,
+    preserveDrawingBuffer: true,
+    backgroundAlpha: 0,
+  });
+  const atlasCanvas = canvas(packed!.picture.width, packed!.picture.height);
+  atlasCanvas
+    .getContext("2d")!
+    .putImageData(
+      new ImageData(
+        new Uint8ClampedArray(packed!.picture.data),
+        packed!.picture.width,
+        packed!.picture.height,
+      ),
+      0,
+      0,
+    );
+  const tex = new Texture({
+    source: new CanvasSource({ resource: atlasCanvas }),
+  });
+  const layers = [
+    {
+      kind: "artwork" as const,
+      transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+      opacity: 1,
+      tint: "#ffffff",
+    },
+  ];
+  const read = () => {
+    app.render();
+    const c = canvas(spec.size.width, spec.size.height);
+    const ctx = c.getContext("2d")!;
+    ctx.drawImage(app.canvas, 0, 0);
+    return ctx.getImageData(0, 0, spec.size.width, spec.size.height).data;
+  };
+  const drawing = createRigDrawing(
+    app.stage,
+    new Map([["atlas", tex]]),
+    rig,
+    layers,
+  );
+  // Compare t = 250 with closed eyes vs the same head turn without the picture switch.
+  const openClip: Movement = { ...clip, id: "open-turn", name: "open-turn" };
+  delete openClip.pictures;
+  drawing.draw(momentAt(motion, openClip, 250));
+  const openAt250 = read();
+  drawing.draw(momentAt(motion, clip, 250));
+  const closedAt250 = read();
+  drawing.draw(momentAt(motion, clip, 500));
+  const afterBlink = read();
+  drawing.draw(momentAt(motion, openClip, 500));
+  const openAt500 = read();
+
+  let eyeChangedPixels = 0;
+  for (let i = 0; i < openAt250.length; i += 4) {
+    if (
+      Math.abs(openAt250[i]! - closedAt250[i]!) +
+        Math.abs(openAt250[i + 1]! - closedAt250[i + 1]!) +
+        Math.abs(openAt250[i + 2]! - closedAt250[i + 2]!) >
+      45
+    ) {
+      eyeChangedPixels++;
+    }
+  }
+  let maxAfterDiff = 0;
+  for (let i = 0; i < afterBlink.length; i++) {
+    maxAfterDiff = Math.max(
+      maxAfterDiff,
+      Math.abs(afterBlink[i]! - openAt500[i]!),
+    );
+  }
+  drawing.destroy();
+
+  // Verify 40 create/draw(switch)/destroy cycles with shadow + artwork release all GPU buffers & VAOs.
+  const gl = app.canvas.getContext("webgl2")!;
+  const buffers = new Set<WebGLBuffer>();
+  const arrays = new Set<WebGLVertexArrayObject>();
+  const createBuffer = gl.createBuffer.bind(gl);
+  const deleteBuffer = gl.deleteBuffer.bind(gl);
+  const createArray = gl.createVertexArray.bind(gl);
+  const deleteArray = gl.deleteVertexArray.bind(gl);
+  gl.createBuffer = () => {
+    const b = createBuffer();
+    if (b) buffers.add(b);
+    return b;
+  };
+  gl.deleteBuffer = (b) => {
+    if (b) buffers.delete(b);
+    deleteBuffer(b);
+  };
+  gl.createVertexArray = () => {
+    const a = createArray();
+    if (a) arrays.add(a);
+    return a;
+  };
+  gl.deleteVertexArray = (a) => {
+    if (a) arrays.delete(a);
+    deleteArray(a);
+  };
+  const shadowLayers = [
+    {
+      kind: "shadow" as const,
+      transform: { a: 1, b: 0, c: 0, d: 1, tx: 4, ty: 4 },
+      opacity: 0.5,
+      tint: "#000000",
+    },
+    ...layers,
+  ];
+  const rigWithEffect = {
+    ...rig,
+    parts: rig.parts.map((p) => ({
+      ...p,
+      effects: { shadow: "atlas", glow: "atlas" },
+    })),
+  };
+  const mOpen = momentAt(motion, clip, 100);
+  const mClosed = momentAt(motion, clip, 250);
+  const cycle = () => {
+    const d = createRigDrawing(
+      app.stage,
+      new Map([["atlas", tex]]),
+      rigWithEffect,
+      shadowLayers,
+    );
+    d.draw(mOpen);
+    app.render();
+    d.draw(mClosed);
+    app.render();
+    d.destroy();
+  };
+  cycle();
+  const warmBuffers = buffers.size;
+  const warmArrays = arrays.size;
+  for (let i = 0; i < 40; i++) cycle();
+
+  const leakedBuffers = buffers.size - warmBuffers;
+  const leakedArrays = arrays.size - warmArrays;
+  tex.destroy(true);
+  app.destroy();
+  return { eyeChangedPixels, maxAfterDiff, leakedBuffers, leakedArrays };
+}
+
+export async function partPicturesEmptyAndSimultaneous() {
+  const size = { width: 80, height: 60 };
+  const fill = (
+    w: number,
+    h: number,
+    rgba: (x: number, y: number) => [number, number, number, number],
+  ) => {
+    const data = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        data.set(rgba(x, y), (y * w + x) * 4);
+      }
+    }
+    return { width: w, height: h, data };
+  };
+  const bodyRegion = { x: 8, y: 8, width: 28, height: 44 };
+  const armRegion = { x: 24, y: 20, width: 48, height: 20 };
+  const edgeRegion = { x: 24, y: 18, width: 14, height: 24 };
+  const emptyEdge = fill(edgeRegion.width, edgeRegion.height, () => [
+    0, 0, 0, 0,
+  ]);
+  const visibleEdge = fill(edgeRegion.width, edgeRegion.height, (x, y) =>
+    x >= 2 && x < 12 && y >= 4 && y < 20 ? [230, 30, 60, 255] : [0, 0, 0, 0],
+  );
+  const bodyPic = fill(bodyRegion.width, bodyRegion.height, () => [
+    50, 90, 170, 255,
+  ]);
+  const armBack = fill(armRegion.width, armRegion.height, () => [
+    40, 160, 150, 255,
+  ]);
+  const armPalm = fill(armRegion.width, armRegion.height, () => [
+    235, 170, 40, 255,
+  ]);
+  const whole = fill(size.width, size.height, (x, y) =>
+    x >= 8 && x < 72 && y >= 8 && y < 52 ? [50, 90, 170, 255] : [0, 0, 0, 0],
+  );
+  const { rig, packed } = buildRig({
+    target: { kind: "element", id: "turtle" },
+    variant: {
+      id: "turtle-v",
+      assetId: "turtle-a",
+      sourceId: "turtle-s",
+      crop: { source: size, region: { x: 0, y: 0, ...size }, output: size },
+      pivot: { x: 22, y: 50 },
+    },
+    picture: whole,
+    bones: [
+      {
+        id: "body",
+        name: "Body",
+        joint: { x: 22, y: 48 },
+        tip: { x: 22, y: 12 },
+      },
+      {
+        id: "arm",
+        name: "Arm",
+        parentId: "body",
+        joint: { x: 30, y: 30 },
+        tip: { x: 68, y: 30 },
+      },
+    ],
+    cuts: {
+      pictureId: "atlas",
+      parts: [
+        { id: "body", region: bodyRegion, picture: bodyPic, boneIds: ["body"] },
+        {
+          id: "arm",
+          region: armRegion,
+          picture: armBack,
+          pictures: { palm: armPalm },
+          boneIds: ["arm"],
+        },
+        {
+          id: "vest-edge",
+          region: edgeRegion,
+          picture: emptyEdge,
+          pictures: { palm: visibleEdge },
+          boneIds: ["body"],
+        },
+      ],
+    },
+  });
+  const clip: Movement = {
+    kind: "movement",
+    id: "twist",
+    name: "twist",
+    target: { kind: "element", id: "turtle" },
+    length: 1000,
+    strength: 1,
+    hold: 0,
+    easing: "even",
+    bones: [
+      {
+        boneId: "arm",
+        keys: [
+          { at: 0, pose: [0, 0, (15 * Math.PI) / 180, 1, 1] },
+          { at: 0.35, pose: [0, 0, 0, 1, 0.6] },
+          { at: 0.5, pose: [0, 0, (-15 * Math.PI) / 180, 1, 1] },
+          { at: 0.75, pose: [0, 0, 0, 1, 0.6] },
+          { at: 1, pose: [0, 0, (15 * Math.PI) / 180, 1, 1] },
+        ],
+      },
+    ],
+    pictures: [
+      {
+        partId: "arm",
+        keys: [
+          { at: 0.35, picture: "palm" },
+          { at: 0.75, picture: null },
+        ],
+      },
+      {
+        partId: "vest-edge",
+        keys: [
+          { at: 0.35, picture: "palm" },
+          { at: 0.75, picture: null },
+        ],
+      },
+    ],
+  };
+  const motion = readMotion({ schemaVersion: 1, rigs: [rig], clips: [clip] });
+  const app = new Application();
+  await app.init({
+    width: size.width,
+    height: size.height,
+    preference: "webgl",
+    resolution: 1,
+    autoStart: false,
+    antialias: false,
+    preserveDrawingBuffer: true,
+    backgroundAlpha: 0,
+  });
+  const atlasCanvas = canvas(packed!.picture.width, packed!.picture.height);
+  atlasCanvas
+    .getContext("2d")!
+    .putImageData(
+      new ImageData(
+        new Uint8ClampedArray(packed!.picture.data),
+        packed!.picture.width,
+        packed!.picture.height,
+      ),
+      0,
+      0,
+    );
+  const tex = new Texture({
+    source: new CanvasSource({ resource: atlasCanvas }),
+  });
+  const drawing = createRigDrawing(app.stage, new Map([["atlas", tex]]), rig, [
+    {
+      kind: "artwork",
+      transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+      opacity: 1,
+      tint: "#ffffff",
+    },
+  ]);
+  const read = () => {
+    app.render();
+    const c = canvas(size.width, size.height);
+    const ctx = c.getContext("2d")!;
+    ctx.drawImage(app.canvas, 0, 0);
+    return ctx.getImageData(0, 0, size.width, size.height).data;
+  };
+  drawing.draw(momentAt(motion, clip, 0));
+  const baseline = read();
+  const sampleAt = (t: number) => {
+    drawing.draw(momentAt(motion, clip, t));
+    const data = read();
+    const px = (x: number, y: number) => {
+      const i = (y * size.width + x) * 4;
+      return [data[i]!, data[i + 1]!, data[i + 2]!, data[i + 3]!];
+    };
+    let maxBodyDiff = 0;
+    let checkedBodyPixels = 0;
+    let redEdge = 0;
+    let goldPalm = 0;
+    let tealBack = 0;
+    for (let y = 0; y < size.height; y++) {
+      for (let x = 0; x < size.width; x++) {
+        const i = (y * size.width + x) * 4;
+        if (x < 21) {
+          if (baseline[i + 3]! > 128) checkedBodyPixels++;
+          for (let c = 0; c < 4; c++) {
+            maxBodyDiff = Math.max(
+              maxBodyDiff,
+              Math.abs(data[i + c]! - baseline[i + c]!),
+            );
+          }
+        }
+        if (data[i + 3]! > 128) {
+          const r = data[i]!;
+          const g = data[i + 1]!;
+          const b = data[i + 2]!;
+          if (r > 200 && g < 60 && b < 90) redEdge++;
+          if (r > 200 && g > 140 && b < 80) goldPalm++;
+          if (r < 70 && g > 130 && b > 120) tealBack++;
+        }
+      }
+    }
+    return {
+      t,
+      shoulder: px(30, 30),
+      maxBodyDiff,
+      checkedBodyPixels,
+      redEdge,
+      goldPalm,
+      tealBack,
+    };
+  };
+  const samples = [0, 200, 349, 350, 420, 500, 620, 749, 750, 900].map(
+    sampleAt,
+  );
+  drawing.destroy();
+  tex.destroy(true);
+  app.destroy();
+  return samples;
+}
+
 const motionProbe = {
   sheet,
   restDifference,
@@ -901,6 +1738,10 @@ const motionProbe = {
   packedNeighborLeakage,
   foldedTwoColorHandBuiltAtlas,
   stanceShadowAndGlow,
+  partPicturesPackedAndSeparate,
+  partPicturesMissingUpfront,
+  partPicturesFrogBlinkAndRelease,
+  partPicturesEmptyAndSimultaneous,
 };
 declare global {
   interface Window {
