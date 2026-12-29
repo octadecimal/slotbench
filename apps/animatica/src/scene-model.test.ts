@@ -256,12 +256,16 @@ describe("scene-model", () => {
       problems: [],
     };
     const analysis = analyzeScene(pocketState, "landscape");
-    expect(analysis.movingCount).toBe(1);
-    expect(analysis.stillCount).toBe(13);
+    expect(analysis.movingCount).toBe(3);
+    expect(analysis.stillCount).toBe(11);
     expect(analysis.hasAnyPlayableIdle).toBe(false);
     expect(analysis.itemByKey("scene")?.clipCount).toBe(2);
     expect(analysis.itemByKey("element:spin-face")?.moves).toBe(true);
     expect(analysis.itemByKey("element:spin-face")?.clipCount).toBe(1);
+    expect(analysis.itemByKey("symbol:cherry")?.moves).toBe(true);
+    expect(analysis.itemByKey("symbol:cherry")?.clipCount).toBe(2);
+    expect(analysis.itemByKey("symbol:lemon")?.moves).toBe(true);
+    expect(analysis.itemByKey("symbol:lemon")?.clipCount).toBe(2);
     expect(analysis.itemByKey("element:bet-minus-face")?.moves).toBe(false);
     expect(analysis.items.map((item) => item.name)).toEqual([
       "The scene",

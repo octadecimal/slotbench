@@ -22,12 +22,28 @@
       "stop": {
         "child": "reels",
         "trigger": "stop"
+      },
+      "playClip": {
+        "child": "symbols",
+        "trigger": "playClip"
       }
     },
     "events": {
       "reelStopped": {
         "child": "reels",
         "event": "reelStopped"
+      },
+      "clipStarted": {
+        "child": "symbols",
+        "event": "clipStarted"
+      },
+      "clipMarker": {
+        "child": "symbols",
+        "event": "clipMarker"
+      },
+      "clipEnded": {
+        "child": "symbols",
+        "event": "clipEnded"
       }
     },
     "settings": {
@@ -72,6 +88,26 @@
           "block": "call",
           "target": "reels",
           "trigger": "stop"
+        }
+      ]
+    },
+    "syncMoving": {
+      "title": "Tell symbols which reels move",
+      "on": {
+        "target": "reels",
+        "event": "movingChanged"
+      },
+      "do": [
+        {
+          "block": "call",
+          "target": "symbols",
+          "trigger": "setMoving",
+          "wait": false,
+          "with": {
+            "reels": {
+              "from": "event.reels"
+            }
+          }
         }
       ]
     }

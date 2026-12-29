@@ -11,6 +11,77 @@
       "default": "shown.grid"
     }
   },
+  "triggers": {
+    "playClip": {
+      "about": "Plays a clip by name on the symbols at these positions.",
+      "with": {
+        "clip": {
+          "type": "text"
+        },
+        "positions": {
+          "type": "data",
+          "about": "A list of reel and row positions, as [column, row] or { column, row }."
+        },
+        "blend": {
+          "type": "number",
+          "optional": true,
+          "about": "Milliseconds to blend from what plays now. Defaults to 120; 0 shows it at once."
+        },
+        "strength": {
+          "type": "number",
+          "optional": true,
+          "about": "Multiplier from 0 to 1 for the clip's strength. Defaults to 1."
+        }
+      },
+      "finishes": "clipsEnded"
+    },
+    "setMoving": {
+      "about": "Tells the symbols which reels are currently moving, ending clips on moving reels.",
+      "with": {
+        "reels": {
+          "type": "data",
+          "about": "A boolean for each reel, true while it moves."
+        }
+      },
+      "finishes": "movingSet"
+    }
+  },
+  "events": {
+    "clipStarted": {
+      "with": {
+        "clip": { "type": "text" },
+        "subject": { "type": "data" },
+        "position": { "type": "data" },
+        "play": { "type": "number" }
+      }
+    },
+    "clipMarker": {
+      "with": {
+        "clip": { "type": "text" },
+        "subject": { "type": "data" },
+        "position": { "type": "data" },
+        "play": { "type": "number" },
+        "marker": { "type": "text" },
+        "at": { "type": "number" }
+      }
+    },
+    "clipEnded": {
+      "with": {
+        "clip": { "type": "text" },
+        "subject": { "type": "data" },
+        "position": { "type": "data" },
+        "play": { "type": "number" },
+        "reason": { "type": "text" },
+        "problem": { "type": "text", "optional": true }
+      }
+    },
+    "clipsEnded": {
+      "with": {
+        "clip": { "type": "text" }
+      }
+    },
+    "movingSet": {}
+  },
   "references": {
     "root": {
       "kind": "element",

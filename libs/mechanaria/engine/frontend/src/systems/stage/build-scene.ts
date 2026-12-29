@@ -1,5 +1,8 @@
 import type { Matrix } from "@slotbench/scene";
-import { reelBoxes } from "mechanaria-engine-core/systems/frontend/stage";
+import {
+  reelBoxes,
+  type SymbolClipHost,
+} from "mechanaria-engine-core/systems/frontend/stage";
 import {
   Container,
   Graphics,
@@ -15,7 +18,12 @@ import {
   type SceneSymbolImage,
 } from "../../scene/index.ts";
 import { boxThrough, identity, relative } from "../../scene/matrix.ts";
-import { DrawnElement, DrawnReel, type SymbolLook } from "./drawn-part.ts";
+import {
+  DrawnElement,
+  DrawnReel,
+  type SymbolCellSlot,
+  type SymbolLook,
+} from "./drawn-part.ts";
 
 const pixiMatrix = ({ a, b, c, d, tx, ty }: Matrix) =>
   new PixiMatrix(a, b, c, d, tx, ty);
@@ -37,6 +45,8 @@ export function buildScene(
   changed: () => void,
   reelMask?: Texture,
   isPortrait = false,
+  sceneId = scene.id,
+  symbolHost: () => SymbolClipHost | undefined = () => undefined,
 ) {
   const paint = (layout: SceneLayout, id: string) => {
     const picture = layout.elementSprites.get(id);
@@ -122,6 +132,11 @@ export function buildScene(
   const art = new Map<string, Sprite>();
   const symbolLooks = () => look.symbols;
   const elements = new Map<string, DrawnElement>();
+  const symbolSlots = new Map<string, SymbolCellSlot>();
+  const hasSymbolClips =
+    scene.motion?.clips.some((clip) => clip.subject.kind === "symbol") ?? false;
+  let liftedLayer: Container | undefined;
+  const slotKey = (column: number, row: number) => `${column}:${row}`;
   const updates = {
     landscape: [] as (() => void)[],
     portrait: [] as (() => void)[],
@@ -177,14 +192,31 @@ export function buildScene(
 
     const shadowLayer = new Container();
     const reelLayer = new Container();
+    const liftLayer =
+      kind === "reels" && hasSymbolClips ? new Container() : undefined;
+    if (liftLayer) liftedLayer = liftLayer;
+    const registerCell = hasSymbolClips
+      ? (slot: SymbolCellSlot) => {
+          const key = slotKey(slot.column, slot.row);
+          symbolSlots.set(key, slot);
+          return () => {
+            if (symbolSlots.get(key) === slot) symbolSlots.delete(key);
+          };
+        }
+      : undefined;
     const reels =
       kind === "reels"
-        ? reelBoxes(first.grid).map((rest) => {
+        ? reelBoxes(first.grid).map((rest, column) => {
             const shadows = new Container();
             const cells = new Container();
             shadowLayer.addChild(shadows);
             reelLayer.addChild(cells);
-            return new DrawnReel(cells, rest, changed, symbolLooks, shadows);
+            return new DrawnReel(cells, rest, changed, symbolLooks, shadows, {
+              sceneId,
+              column,
+              symbolHost,
+              ...(registerCell && { registerCell }),
+            });
           })
         : [];
     const mask =
@@ -206,6 +238,7 @@ export function buildScene(
       else strips.addChild(mask);
       strips.addChild(shadowLayer, reelLayer);
       container.addChild(strips);
+      if (liftLayer) container.addChild(liftLayer);
     }
 
     const findPart = (name: string) => {
@@ -220,6 +253,7 @@ export function buildScene(
     };
 
     const part = new DrawnElement(
+      sceneId,
       id,
       container,
       first.own,
@@ -228,6 +262,7 @@ export function buildScene(
       reels,
       kind !== "overlay",
       symbolLooks,
+      symbolHost,
       findPart,
     );
     elements.set(id, part);
@@ -350,6 +385,15 @@ export function buildScene(
     },
     get lookId(): string | undefined {
       return lookId;
+    },
+    symbolSlot(column: number, row: number): SymbolCellSlot | undefined {
+      return symbolSlots.get(slotKey(column, row));
+    },
+    symbolLook(id: string): SymbolLook | undefined {
+      return look.symbols.get(id);
+    },
+    get liftedLayer(): Container | undefined {
+      return liftedLayer;
     },
     /** Lazily creates the effect slot directly in front of an element, or the screen. */
     frontContainer(elementId?: string): Container | undefined {

@@ -14,14 +14,23 @@ describe("a group's face", () => {
   const wins = faceOf(link("mechanaria-win-presentation-frontend"), world);
 
   it("shows only what the group exposes", () => {
-    expect(Object.keys(reelSet?.triggers ?? {})).toEqual(["spin", "stop"]);
+    expect(Object.keys(reelSet?.triggers ?? {})).toEqual([
+      "spin",
+      "stop",
+      "playClip",
+    ]);
     expect(Object.keys(reelSet?.settings ?? {})).toEqual(["speed", "stagger"]);
     expect(reelSet?.children).toEqual({});
   });
 
   it("shows the finishing event of each trigger it exposes", () => {
     expect(reelSet?.triggers["spin"]?.finishes).toBe("spinning");
+    expect(reelSet?.triggers["playClip"]?.finishes).toBe("clipsEnded");
     expect(Object.keys(reelSet?.events ?? {}).sort()).toEqual([
+      "clipEnded",
+      "clipMarker",
+      "clipStarted",
+      "clipsEnded",
       "reelStopped",
       "spinning",
       "stopped",

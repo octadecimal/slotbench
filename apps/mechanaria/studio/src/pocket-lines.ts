@@ -1,5 +1,5 @@
 import pocketTable from "mechanaria-pocket-lines/scene/scene.json" with { type: "json" };
-import pocketMotion from "mechanaria-pocket-lines/scene/motion-6dc580de.json" with { type: "json" };
+import pocketMotion from "mechanaria-pocket-lines/scene/motion-88ac85d7.json" with { type: "json" };
 import { mustPass } from "mechanaria-engine-core/contract";
 import { checkRoundAnswer } from "mechanaria-engine-core/wire";
 import manifest from "mechanaria-pocket-lines/assets/manifest.json" with { type: "json" };
