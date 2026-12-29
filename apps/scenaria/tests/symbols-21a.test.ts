@@ -683,3 +683,362 @@ void test('Slice 21a: symbol planning rejects non-concept conceptId, surfaces un
   assert.equal(textLook.statusCode, 200);
   assert.match(seenInstructions[0] ?? '', /style, line, form, material, light/);
 });
+
+void test('Slice 21a: real worker settlement with synthetic provider, authoritative SetSymbols save, stale tab rejection, undo, restore, and recovery inventory', async t => {
+  const { db, artworkRoot } = await openTestDb(t);
+  const passwordHash = await hash('secret123');
+  const ownerId = db.write(tx => insertAccount(tx, 'artist', passwordHash));
+  const { project } = db.write(tx => createProject(tx, ownerId, { name: 'RealWorkerHarbor', requestId: randomUUID() }));
+
+  const store = artworkStore(db, artworkRoot);
+  const conceptId = randomUUID();
+  const bgId = randomUUID();
+  const frameId = randomUUID();
+  const maskId = randomUUID();
+  const basePng = await solidPng(1152, 672, [40, 60, 100, 255]);
+  const maskPng = await solidPng(1152, 672, [128, 128, 128, 255]);
+  for (const [id, bytes, wf, asset] of [
+    [conceptId, basePng, 'flux-concept', conceptId],
+    [bgId, basePng, 'flux-split', bgId],
+    [frameId, basePng, 'flux-split', frameId],
+    [maskId, maskPng, 'flux-split', 'reel-mask'],
+  ] as const) {
+    const stg = await store.stagePublication(project.projectId, {
+      variant: {
+        id,
+        assetId: asset,
+        sourceId: id === conceptId ? conceptId : conceptId,
+        pivot: { x: 576, y: 336 },
+        crop: { source: { width: 1152, height: 672 }, output: { width: 1152, height: 672 }, region: { x: 0, y: 0, width: 1152, height: 672 } },
+      },
+      prompt: 'Harbor at dusk',
+      provider: 'comfyui',
+      model: 'flux-dev',
+      workflow: { id: wf, version: 'v2' },
+      references: [],
+      derivatives: [],
+      settings: {},
+    }, [{ id, bytes }]);
+    db.write(tx => stg(tx));
+  }
+
+  const { BuiltScene, OperationResult } = await import('../../../libs/scenaria/contracts/index.ts');
+  const { initialize, openScene } = await import('../../../libs/scenaria/revisions/index.ts');
+  const { validateInventory } = await import('../hosted/recovery.ts');
+  const { runTurn } = await import('../worker/runner.ts');
+  const { triesHandler } = await import('../worker/tries.ts');
+
+  const initRevId = randomUUID();
+  const approval = {
+    projectId: project.projectId,
+    sceneId: project.sceneId,
+    approvalId: 'app-1',
+    planRevision: 1,
+    conceptId,
+    source: { width: 1152, height: 672 },
+    grid: { columns: 5, rows: 3, opening: { x: 330, y: 158, width: 492, height: 396 }, symbols: Array<'sun'>(15).fill('sun') },
+    roots: ['frame', 'reels', 'bg'],
+    elements: [
+      { id: 'frame', name: 'Frame', kind: 'frame' as const, region: { x: 300, y: 128, width: 552, height: 456 } },
+      { id: 'reels', name: 'Runtime reels', kind: 'reels' as const },
+      { id: 'bg', name: 'Background', kind: 'background' as const, region: { x: 0, y: 0, width: 1152, height: 672 } },
+    ],
+  };
+  const initDoc = BuiltScene.parse({
+    schemaVersion: 1,
+    state: 'built',
+    projectId: project.projectId,
+    sceneId: project.sceneId,
+    revisionId: initRevId,
+    layouts: {
+      landscape: {
+        size: { width: 1152, height: 672 },
+        safeArea: { x: 0, y: 0, width: 1152, height: 672 },
+        placements: {
+          frame: { position: { x: 576, y: 336 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1, visible: true },
+          reels: { position: { x: 0, y: 0 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1, visible: true },
+          bg: { position: { x: 576, y: 336 }, scaleX: 1, scaleY: 1, rotation: 0, opacity: 1, visible: true },
+        },
+      },
+    },
+    grid: { columns: 5, rows: 3, opening: { x: 330, y: 158, width: 492, height: 396 }, symbols: Array<string>(15).fill('sun') },
+    hierarchy: {
+      roots: ['frame', 'reels', 'bg'],
+      elements: [
+        { id: 'frame', kind: 'frame', name: 'Frame', assetId: frameId, variantId: frameId },
+        { id: 'reels', kind: 'reels', name: 'Runtime reels' },
+        { id: 'bg', kind: 'background', name: 'Background', assetId: bgId, variantId: bgId },
+      ],
+    },
+    variants: [
+      { id: frameId, assetId: frameId, sourceId: conceptId, pivot: { x: 576, y: 336 }, crop: { source: { width: 1152, height: 672 }, output: { width: 1152, height: 672 }, region: { x: 0, y: 0, width: 1152, height: 672 } } },
+      { id: bgId, assetId: bgId, sourceId: conceptId, pivot: { x: 576, y: 336 }, crop: { source: { width: 1152, height: 672 }, output: { width: 1152, height: 672 }, region: { x: 0, y: 0, width: 1152, height: 672 } } },
+    ],
+  });
+  db.write(tx => initialize(tx, { ownerId, projectId: project.projectId }, approval, {
+    type: 'InitializeScene',
+    commandId: 'init-1',
+    approvalId: 'app-1',
+    planRevision: 1,
+    document: initDoc,
+  }, 'prompt-1'));
+  const initScene = BuiltScene.parse(db.read(tx => openScene(tx, { ownerId, projectId: project.projectId })).scene);
+
+  const app = await createApi({ db, origin: ORIGIN, key: randomBytes(32), artworkRoot, wholeGame: true });
+  t.after(async () => { await app.close(); });
+  const session = await signIn(app, 'artist', 'secret123');
+
+  const plan = GamePlan.parse({
+    placeAndMood: 'Harbor at dusk',
+    title: 'RealWorkerHarbor',
+    grid: { columns: 5, rows: 3 },
+    windows: 'columns',
+    bonusLook: false,
+    symbols: [
+      { id: 's1', name: 'Lantern' },
+      { id: 's2', name: 'Wheel' },
+      { id: 's3', name: 'Anchor' },
+      { id: 's4', name: 'Shell' },
+      { id: 's5', name: 'Fish' },
+      { id: 's6', name: 'Bell' },
+    ],
+    conceptSymbols: ['s1', 's2', 's3', 's4', 's5', 's6'],
+  });
+
+  const jobRes = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/tries/symbol-sheet`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: {
+      requestId: randomUUID(),
+      sourceId: conceptId,
+      plan,
+      look: { style: 'Cartoon', line: 'Bold and dark', form: 'Flat', material: 'Matte paint', light: 'Warm' },
+      boardState: 'empty_reels',
+      hasFigure: false,
+    },
+  });
+  assert.equal(jobRes.statusCode, 201, jobRes.body);
+
+  // Synthetic 1152x672 symbol sheet with 6 distinct 200x200 opaque tiles on transparent ground
+  const sheetRgba = new Uint8Array(1152 * 672 * 4);
+  for (let i = 0; i < 6; i++) {
+    const ox = 80 + (i % 3) * 340;
+    const oy = 60 + Math.floor(i / 3) * 300;
+    for (let y = 0; y < 200; y++) {
+      for (let x = 0; x < 200; x++) {
+        const idx = ((oy + y) * 1152 + (ox + x)) * 4;
+        sheetRgba[idx] = 40 + i * 35;
+        sheetRgba[idx + 1] = 180 - i * 20;
+        sheetRgba[idx + 2] = 90 + i * 25;
+        sheetRgba[idx + 3] = 255;
+      }
+    }
+  }
+  const sheetPng = await sharp(sheetRgba, { raw: { width: 1152, height: 672, channels: 4 } }).png().toBuffer();
+  const syntheticProvider = {
+    available: () => Promise.resolve(true),
+    run(input: { requestId: string; seed?: number | undefined; operation: unknown }) {
+      return Promise.resolve(OperationResult.parse({
+        provider: 'comfyui',
+        model: 'flux-kontext',
+        workflow: { id: 'flux-symbol-sheet', version: 'v1' },
+        requestId: input.requestId,
+        dimensions: { width: 1152, height: 672 },
+        rgba: sheetRgba,
+        layer: {
+          operation: input.operation,
+          ...(input.seed !== undefined && { seed: input.seed }),
+          processing: 'synthetic-symbol-sheet',
+          settings: {},
+          original: new Uint8Array(sheetPng),
+        },
+      }));
+    },
+  };
+  const handler = triesHandler(db, artworkRoot, true);
+  for (let turn = 0; turn < 3; turn++) {
+    const ok = await runTurn(db, syntheticProvider, handler);
+    if (!ok) {
+      const jobs = db.read(tx => tx.all('SELECT job FROM worker_jobs'));
+      assert.fail(`runTurn returned false at turn ${turn}: ${JSON.stringify(jobs)}`);
+    }
+  }
+  validateInventory(db);
+
+  const stepsRes = await app.inject({
+    method: 'GET',
+    url: `/projects/${project.projectId}/tries`,
+    headers: { cookie: session.cookie },
+  });
+  assert.equal(stepsRes.statusCode, 200);
+  const stepParsed = z.object({
+    steps: z.array(z.object({
+      jobs: z.array(z.object({
+        id: z.string(),
+        tries: z.array(z.object({ status: z.string(), variantId: z.string().optional() })),
+        details: z.record(z.string(), z.object({
+          pieces: z.array(z.object({
+            index: z.int(),
+            finishedId: z.string(),
+            shadowId: z.string(),
+            dimensions: z.object({ width: z.int(), height: z.int() }),
+          })),
+        })),
+      })),
+    })),
+  }).safeParse(stepsRes.json());
+  assert.ok(stepParsed.success, stepsRes.body);
+  const stepData = stepParsed.data;
+  const jobId = stepData.steps[0]!.jobs[0]!.id;
+  const firstVariantId = stepData.steps[0]!.jobs[0]!.tries[0]!.variantId!;
+  const secondVariantId = stepData.steps[0]!.jobs[0]!.tries[1]!.variantId!;
+  const pieces1 = stepData.steps[0]!.jobs[0]!.details[firstVariantId]!.pieces;
+  const pieces2 = stepData.steps[0]!.jobs[0]!.details[secondVariantId]!.pieces;
+  assert.equal(pieces1.length, 6);
+  assert.equal(pieces2.length, 6);
+
+  const { buildSceneSymbolsAndGrid } = await import('../studio/symbols/types.ts');
+  const orderedIds = plan.symbols.map(s => s.id);
+
+  // Step A: Pick 1 symbol (s1) from set 1 on the stand-in scene using actual client builder
+  const onePick = new Map([
+    [plan.symbols[0]!.id, {
+      symbolId: plan.symbols[0]!.id,
+      name: plan.symbols[0]!.name,
+      jobId,
+      variantId: firstVariantId,
+      pieceIndex: pieces1[0]!.index,
+      finishedId: pieces1[0]!.finishedId,
+      shadowId: pieces1[0]!.shadowId,
+      dimensions: pieces1[0]!.dimensions,
+    }],
+  ]);
+  const oneBuilt = buildSceneSymbolsAndGrid(initScene, orderedIds, onePick);
+  assert.equal(oneBuilt.symbols.length, 1);
+  assert.deepEqual(
+    oneBuilt.gridSymbols,
+    ['s1', 'sun', 'sun', 'sun', 'sun', 'sun', 's1', 'sun', 'sun', 'sun', 'sun', 'sun', 's1', 'sun', 'sun'],
+  );
+
+  // Authoritative SetSymbols save (no separate job pick write)
+  const oneApplyRes = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/scene/commands`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: {
+      command: {
+        commandId: randomUUID(),
+        expectedRevision: initScene.revisionId,
+        target: 'reels',
+        edit: {
+          type: 'SetSymbols',
+          symbols: oneBuilt.symbols,
+          grid: { columns: 5, rows: 3, symbols: oneBuilt.gridSymbols },
+          variants: oneBuilt.variants,
+        },
+      },
+    },
+  });
+  assert.equal(oneApplyRes.statusCode, 201, oneApplyRes.body);
+  const oneApplied = z.object({ scene: BuiltScene, inverse: z.unknown() }).parse(oneApplyRes.json());
+  validateInventory(db);
+
+  // Step B: Pick the remaining 5 symbols (s2..s6) from set 2; verify s1 finished/shadow & grid cells stay unchanged
+  const fivePicks = new Map(
+    plan.symbols.slice(1).map((s, idx) => {
+      const p = pieces2[idx + 1]!;
+      return [s.id, {
+        symbolId: s.id,
+        name: s.name,
+        jobId,
+        variantId: secondVariantId,
+        pieceIndex: p.index,
+        finishedId: p.finishedId,
+        shadowId: p.shadowId,
+        dimensions: p.dimensions,
+      }] as const;
+    }),
+  );
+  const fiveBuilt = buildSceneSymbolsAndGrid(oneApplied.scene, orderedIds, fivePicks);
+  assert.equal(fiveBuilt.symbols.length, 6);
+  const s1After = fiveBuilt.symbols.find(s => s.id === 's1')!;
+  assert.equal(s1After.variantId, pieces1[0]!.finishedId);
+  assert.equal(s1After.shadow?.variantId, pieces1[0]!.shadowId);
+  for (const id of orderedIds) {
+    assert.ok(fiveBuilt.gridSymbols.includes(id), `Expected ${id} to be visible in grid`);
+  }
+
+  const applyRes = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/scene/commands`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: {
+      command: {
+        commandId: randomUUID(),
+        expectedRevision: oneApplied.scene.revisionId,
+        target: 'reels',
+        edit: {
+          type: 'SetSymbols',
+          symbols: fiveBuilt.symbols,
+          grid: { columns: 5, rows: 3, symbols: fiveBuilt.gridSymbols },
+          variants: fiveBuilt.variants,
+        },
+      },
+    },
+  });
+  assert.equal(applyRes.statusCode, 201, applyRes.body);
+  const appliedRevId = z.object({ scene: z.object({ revisionId: z.string() }), inverse: z.unknown() }).parse(applyRes.json());
+  validateInventory(db);
+
+  // Stale tab with initRevId and confirmation/conflicting SetSymbols is rejected (409)
+  const staleRes = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/scene/commands`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: {
+      command: {
+        commandId: randomUUID(),
+        expectedRevision: initScene.revisionId,
+        target: 'reels',
+        edit: {
+          type: 'SetSymbols',
+          symbols: null,
+          grid: { columns: 5, rows: 3, symbols: Array(15).fill('sun') },
+        },
+      },
+      confirmation: 'stale-tab',
+    },
+  });
+  assert.equal(staleRes.statusCode, 409);
+
+  // Undo & Restore preserve recovery inventory
+  const undoRes = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/scene/commands`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: {
+      command: {
+        commandId: randomUUID(),
+        expectedRevision: appliedRevId.scene.revisionId,
+        ...(z.record(z.string(), z.unknown()).parse(appliedRevId.inverse)),
+      },
+    },
+  });
+  assert.equal(undoRes.statusCode, 201, undoRes.body);
+  const undoneRevId = z.object({ scene: z.object({ revisionId: z.string() }) }).parse(undoRes.json()).scene.revisionId;
+  validateInventory(db);
+
+  const restoreRes = await app.inject({
+    method: 'POST',
+    url: `/projects/${project.projectId}/scene/restore`,
+    headers: { origin: ORIGIN, 'x-csrf-token': session.csrfToken, cookie: session.cookie },
+    payload: {
+      commandId: randomUUID(),
+      expectedRevision: undoneRevId,
+      revisionId: appliedRevId.scene.revisionId,
+    },
+  });
+  assert.equal(restoreRes.statusCode, 201, restoreRes.body);
+  validateInventory(db);
+});

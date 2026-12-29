@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import type { BuiltScene } from '../../../../libs/scenaria/contracts/index.ts';
+import { useEffect, useRef, useState } from 'react';
+import type { BuiltScene, VariantRef } from '../../../../libs/scenaria/contracts/index.ts';
 import { sceneView } from '../../../../libs/scenaria/renderer/index.ts';
 import { composite } from '../../../../libs/scenaria/scene/index.ts';
 
@@ -10,6 +10,7 @@ import { composite } from '../../../../libs/scenaria/scene/index.ts';
 export function SymbolTilePreview({
   scene,
   artwork,
+  preload,
   width = 560,
   height = 330,
   emptySlots = false,
@@ -17,14 +18,17 @@ export function SymbolTilePreview({
 }: {
   scene: BuiltScene;
   artwork: (s: BuiltScene) => ReadonlyMap<string, Uint8Array>;
+  preload?: (variant: VariantRef) => Promise<void>;
   width?: number;
   height?: number;
   emptySlots?: boolean;
   className?: string;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const [tick, setTick] = useState(0);
 
   useEffect(() => {
+    let cancelled = false;
     const canvas = ref.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -32,6 +36,12 @@ export function SymbolTilePreview({
 
     const images = artwork(scene);
     const view = sceneView(scene, undefined, 0);
+    const missing = view.sprites.some(sprite => 'id' in sprite && typeof sprite.id === 'string' && !images.has(sprite.id));
+    if (missing && preload) {
+      void Promise.all(scene.variants.map(v => preload(v))).then(() => {
+        if (!cancelled) setTick(t => t + 1);
+      }, () => {});
+    }
     const opening = scene.grid.opening;
     const sceneSize = scene.layouts.landscape.size;
     const targetRatio = width / height;
@@ -91,7 +101,8 @@ export function SymbolTilePreview({
       ctx.fillStyle = '#1d1a19';
       ctx.fillRect(0, 0, width, height);
     }
-  }, [scene, artwork, width, height, emptySlots]);
+    return () => { cancelled = true; };
+  }, [scene, artwork, preload, width, height, emptySlots, tick]);
 
   return <canvas ref={ref} width={width} height={height} className={className} aria-hidden="true" />;
 }

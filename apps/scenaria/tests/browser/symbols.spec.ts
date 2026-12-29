@@ -241,3 +241,100 @@ test('Slice 21a: live site (wholeGame off) hides symbol painting UI', async ({ p
     await expect(page.getByRole('button', { name: 'Look at the three sets' })).toHaveCount(0);
   });
 });
+
+test('Slice 21a: delayed check reply does not overwrite user shape removal and OpenRouter requires explicit consent', async ({ page }) => {
+  let planLookCalls = 0;
+  await page.route('**/projects/*/tries', async route => {
+    const pid = /\/projects\/([^/]+)\/tries/.exec(route.request().url())?.[1] ?? 'p1';
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ projectId: pid, steps: [] }),
+    });
+  });
+  await page.route('**/plan-idea', async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        subscription: { enabled: false, installed: false, model: 'gemini-4-neon-low' },
+        openrouter: { hasKey: true, model: 'openai/gpt-6.1-terra', estimatedCostUsd: 0.0025 },
+      }),
+    });
+  });
+  await page.route('**/projects/*/symbols/plan', async route => {
+    const body = z.object({ mode: z.string().optional() }).nullable().parse(route.request().postDataJSON());
+    if (body?.mode === 'look') {
+      planLookCalls += 1;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          mode: 'look',
+          usedImage: true,
+          look: { style: 'Storybook cartoon', line: 'Bold and dark', form: 'A little rounded', material: 'Matte paint', light: 'Warm dusk' },
+        }),
+      });
+      return;
+    }
+    if (body?.mode === 'check') {
+      await new Promise(resolve => setTimeout(resolve, 400));
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          mode: 'check',
+          usedImage: false,
+          notes: [{ id: 'lantern', proposedShape: 'tall glass box' }],
+        }),
+      });
+      return;
+    }
+    await route.continue();
+  });
+
+  await withSymbolsPreview(page, false, { width: 1440, height: 900 }, async () => {
+    await page.getByRole('button', { name: 'Runtime reels', exact: true }).click();
+    await page.getByRole('button', { name: 'Paint symbols for this scene' }).click();
+    // OpenRouter must not be auto-selected or call look automatically
+    expect(planLookCalls).toBe(0);
+    await expect(page.getByRole('button', { name: /Use OpenRouter/ })).toBeVisible();
+    await page.getByRole('button', { name: /Use OpenRouter/ }).click();
+    await expect.poll(() => planLookCalls).toBe(1);
+
+    // Trigger delayed check on symbol 1, then remove/add user shape while check is in flight
+    await page.locator('#sym-name-0').fill('Harbor lantern');
+    await page.locator('#sym-name-0').blur();
+    await page.getByRole('button', { name: 'Add the shape of Harbor lantern' }).click();
+    await page.getByRole('button', { name: 'Remove the shape of Harbor lantern' }).click();
+    await page.waitForTimeout(500);
+    // Delayed check reply must not re-add the removed shape
+    await expect(page.getByRole('button', { name: 'Add the shape of Harbor lantern' })).toBeVisible();
+  });
+});
+
+test('Slice 21a: browsing away from mixed picks keeps preview and apply in sync', async ({ page }) => {
+  await withSymbolsPreview(page, false, { width: 1440, height: 900 }, async () => {
+    await page.getByRole('button', { name: 'Runtime reels', exact: true }).click();
+    await page.getByRole('button', { name: 'Look at the three sets' }).click();
+    await expect(page.getByText('Set 1 on your reels')).toBeVisible();
+
+    // Mix Set 1 + Set 2 via symbol swap
+    await page.getByRole('button', { name: /Blue anchor/ }).click();
+    await page.getByRole('button', { name: /Blue anchor in Set 2/ }).click();
+    await page.getByRole('button', { name: /All six/ }).click();
+    await expect(page.getByRole('button', { name: 'Use these six' })).toBeVisible();
+
+    // Browse to Today: Use a set is disabled
+    await page.getByRole('button', { name: /Today/ }).click();
+    await expect(page.getByText('What the scene shows today')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Use a set' })).toBeDisabled();
+
+    // Browse to Set 3: preview and apply both reflect Set 3
+    await page.getByRole('button', { name: /Set 3/ }).click();
+    await expect(page.getByText('Set 3 on your reels')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Use Set 3' })).toBeVisible();
+    await page.getByRole('button', { name: 'Use Set 3' }).click();
+    await expect(page.getByText(/Set 3 applied/)).toBeVisible();
+  });
+});

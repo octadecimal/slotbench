@@ -527,7 +527,11 @@ const autoCompleteTimer = process.argv.includes('--complete-queued')
             firstJobId: row.id,
             tries: triesEntries,
           });
-          tx.run("UPDATE worker_jobs SET job = json_set(job, '$.state', 'completed', '$.progress', 1) WHERE id = ?", row.id);
+          tx.run(
+            "UPDATE worker_jobs SET job = json_set(job, '$.state', 'completed', '$.progress', 1, '$.checkpoint', ?) WHERE id = ?",
+            JSON.stringify({ tries: triesEntries }),
+            row.id,
+          );
         });
       }
     })();

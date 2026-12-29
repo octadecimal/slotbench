@@ -231,13 +231,17 @@ export function buildSceneSymbolsAndGrid(
     }
   }
 
+  const BUILTIN_STANDINS = new Set(['sun', 'moon', 'star']);
   const symbolIdSet = new Set(symbols.map(s => s.id));
   const fallbackPool = activeIds.length > 0 ? activeIds : scene.grid.symbols;
   const totalCells = scene.grid.columns * scene.grid.rows;
   const gridSymbols = Array.from({ length: totalCells }, (_, i) => {
     const current = scene.grid.symbols[i];
     if (current && symbolIdSet.has(current)) return current;
-    return fallbackPool[i % fallbackPool.length]!;
+    const slotId = orderedIds.length > 0 ? orderedIds[i % orderedIds.length] : undefined;
+    if (slotId && symbolIdSet.has(slotId)) return slotId;
+    if (current && BUILTIN_STANDINS.has(current)) return current;
+    return fallbackPool[i % fallbackPool.length] ?? 'sun';
   });
 
   return {
