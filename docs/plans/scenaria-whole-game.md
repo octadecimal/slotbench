@@ -1113,12 +1113,21 @@ The pictures stay out of the repository. The owner gets the page to look at, and
 - **Risk:** data, shared protocol
 - **Touches:** `libs/scenaria/contracts/**`, `libs/scenaria/planning/**`, `libs/scenaria/symbols/**`, `libs/scenaria/tries/**`, `apps/scenaria/worker/**`, `apps/scenaria/tools/**`, `apps/scenaria/hosted/README.md`, `apps/scenaria/README.md`, `apps/scenaria/tests/**`, `docs/plans/scenaria-whole-game.md`
 
-**Outcome** A symbol can carry an optional `shape` (`GamePlanSymbol.shape`, trimmed, 1–120 chars, no `,`, `;`, `:`, `.`, or line breaks) for names that a painter could mistake for another thing, carried on `symbolSheet` as `symbolShapes` and formatted as `"{name} shaped like {shape}"` in sheet and named-concept prompts while leaving unshaped prompts identical to Slice 13. **Changes for members** None; Slice 21a shows the field on screen.
+**Outcome** A symbol can carry an optional `shape` (`GamePlanSymbol.shape`) for names that a painter could mistake for another thing, carried on `symbolSheet` as `symbolShapes` and formatted as `"{name} shaped like {shape}"` in sheet and named-concept prompts while leaving unshaped prompts identical to Slice 13. **Changes for members** None; Slice 21a shows the field on screen.
 
-- **Versioned settings (`v2`) & compatibility:** `SYMBOL_SETTINGS_VERSION` moved to `v2` without changing other defaults. Stored `v1` plans and step requests remain readable, back up, and restore unchanged; waiting `v1` sheets and named concepts end cleanly as `blocked` with a Chat message to start again, and `more` requests for `v1` steps return HTTP 409 with that guidance. CLI pick status reports plain `missingNames` without `shape` text.
-- **Agent shape suggestions:** `AGENT_SHAPE_AUTOFILL_ENABLED` is enabled for existing planning after both trial gates passed:
-  - **Real sheet pairs (Dec 29, 2026):** across the 12 blind-labeled sheets on the two Slice 13 games, ambiguous symbols rose from 6/18 to 16/18 (+5 in each game, 6/0/0 sheet pairs helped/same/hurt) and controls stayed 17/18 to 18/18.
-  - **Six subscription ideas (Dec 29, 2026):** all 6 ideas returned valid plans on the first attempt with 2 conservative false-positives (within the ≤2 threshold), protecting `userShapes` (including removed shapes), existing `shape`s, `userFields`, and `suggestAgain` rules.
+**Real sheet pairs and subscription trials (Dec 29, 2026):**
+
+- **Blind six-pair sheet trial:** across the 12 blind-labeled sheets on the two Slice 13 games, ambiguous symbols rose from 6/18 to 16/18 (+5 per game, 6/0/0 sheet pairs helped/same/hurt) and controls improved from 17/18 to 18/18.
+- **Six subscription ideas (with empty `userShapes` and `userFields`):** all 6 ideas returned valid plans on the first attempt with 2 conservative false-positives (within the threshold).
+- **Offline stand-in tests:** verified `userShapes` (including removed shapes), `userFields`, existing `shape`s, and `suggestAgain` protections, as well as `v1` read/backup/restore, waiting `v1` blocking, HTTP 409 `more` guidance, CLI `missingNames`, and hosted refusal.
+
+Rules:
+
+- `GamePlanSymbol.shape` is trimmed, 1–120 characters, and rejects `,`, `;`, `:`, `.`, and line breaks before trimming, naming the symbol in validation errors; `symbolSheet.symbolShapes` must match the step's plan in the same order.
+- Unshaped sheet and named-concept prompts remain letter-for-letter identical to Slice 13; another shape starts a new step, and picks stay within one step.
+- `SYMBOL_SETTINGS_VERSION` is `v2` with all other defaults unchanged; stored `v1` plans and step requests read, back up, and restore unchanged, while waiting `v1` sheets and named concepts end as `blocked` with a Chat restart message and `more` for `v1` steps returns HTTP 409 with that guidance.
+- CLI pick status reports plain `missingNames` without `shape` text, and the hosted worker still refuses `symbolSheet` and `enlargeBoard`.
+- Agent shape suggestions are enabled by default (`AGENT_SHAPE_AUTOFILL_ENABLED`), never overwrite existing shapes or `userShapes`, preserve symbols and shapes under `userFields` (`symbols`/`conceptSymbols`) or other-field `suggestAgain`, and refuse `suggestAgain` for `symbols` while `userShapes` is non-empty.
 
 ### Slice 14: Pick a try on screen
 
