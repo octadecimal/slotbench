@@ -15,6 +15,7 @@ function TopBar({ registry }: { readonly registry: ViewRegistry }) {
   const title = studio?.docState.title;
   const revisionId = studio?.docState.scene.revisionId;
   const saveState = studio?.docState.saveState;
+  const lastSaveError = studio?.lastSaveError ?? null;
 
   return (
     <header className="top-bar">
@@ -28,10 +29,10 @@ function TopBar({ registry }: { readonly registry: ViewRegistry }) {
             /
           </span>
           <TruncatedName as="h1" className="game-name" name={title} />
-          {saveState?.status === "saved" ? (
-            <Chip className="saved">Saved</Chip>
-          ) : saveState?.status === "not-saved" ? (
+          {lastSaveError !== null ? (
             <Chip className="saved not-saved">Not saved</Chip>
+          ) : saveState?.status === "saved" ? (
+            <Chip className="saved">Saved</Chip>
           ) : null}
           <span className="spacer" />
           <span
@@ -175,23 +176,37 @@ export function Frame({
       <aside className="details" aria-label="Details">
         <View region="details" registry={registry} />
       </aside>
-      <div className="save-alert-host" role="alert" aria-live="assertive">
-        {studio?.docState.saveState.status === "not-saved" ? (
-          <div className="save-error-toast">
+      <div className="save-alert-host">
+        <div
+          className={
+            studio?.lastSaveError !== null &&
+            studio?.lastSaveError !== undefined
+              ? "save-error-toast"
+              : "sr-only"
+          }
+        >
+          {studio?.lastSaveError !== null &&
+          studio?.lastSaveError !== undefined ? (
             <StudioIcon name="warn" className="ic" />
-            <span>{studio.docState.saveState.message}</span>
+          ) : null}
+          <span role="alert" aria-live="assertive">
+            {studio?.lastSaveError ?? ""}
+          </span>
+          {studio?.lastSaveError !== null &&
+          studio?.lastSaveError !== undefined ? (
             <Button
               type="button"
               size="small"
               variant="secondary"
+              disabled={studio.isSaving}
               onClick={() => {
                 void studio.retrySave();
               }}
             >
               Try again
             </Button>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </div>
       <ToastHost />
     </div>

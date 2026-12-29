@@ -773,4 +773,44 @@ describe("scene-folder store", () => {
       );
     }
   });
+
+  it("A.5: unknown clip kind returns plain sentence without raw checker JSON", async () => {
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const sceneDir = join(gameFolder, "scene");
+    const sceneJsonPath = join(sceneDir, "scene.json");
+    const scene = z
+      .object({
+        animation: z.object({ motion: z.string() }).optional(),
+      })
+      .parse(JSON.parse(await readFile(sceneJsonPath, "utf8")));
+    const motionSha = scene.animation?.motion;
+    expect(motionSha).toBeTruthy();
+    if (!motionSha) return;
+    const motionPath = join(sceneDir, `motion-${motionSha.slice(0, 8)}.json`);
+    const motionRaw = z
+      .looseObject({ clips: z.array(z.unknown()) })
+      .parse(JSON.parse(await readFile(motionPath, "utf8")));
+    motionRaw.clips.push({
+      kind: "future-physics",
+      id: "future-1",
+      name: "future",
+    });
+    await writeFile(motionPath, JSON.stringify(motionRaw));
+
+    const store = await openSceneFolder(repository, gameFolder);
+    const opened = await store.open();
+    expect(opened.motion).toBeUndefined();
+    expect(opened.motionError).toBe(
+      "This game's animation file has a kind of clip that Animatica doesn't know.",
+    );
+    expect(opened.motionError).not.toContain("invalid_union");
+
+    // Other invalid motion structure also avoids dumping raw Zod JSON arrays.
+    await writeFile(motionPath, JSON.stringify({ version: 1, clips: "bad" }));
+    const openedBad = await store.open();
+    expect(openedBad.motion).toBeUndefined();
+    expect(openedBad.motionError).toBeDefined();
+    expect(openedBad.motionError).not.toContain("invalid_type");
+    expect(openedBad.motionError).not.toContain("[");
+  });
 });

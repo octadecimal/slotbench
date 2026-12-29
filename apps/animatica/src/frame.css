@@ -89,6 +89,18 @@ body {
   border: 1px solid var(--color-warning-line);
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 .save-alert-host {
   position: fixed;
   left: 16px;
@@ -474,6 +486,8 @@ body {
 /* ---- Scene toolbar ---- */
 .scene-toolbar {
   grid-area: sbar;
+  container-type: inline-size;
+  container-name: sbar;
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
@@ -482,8 +496,7 @@ body {
   background: var(--color-chrome);
   border-bottom: 1px solid var(--color-line);
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
+  overflow: hidden;
 }
 
 .elements-toggle {
@@ -499,11 +512,33 @@ body {
   flex: none;
 }
 
+.view-switch.ui-segmented,
+.layout-switch.ui-segmented {
+  display: inline-flex;
+  width: auto;
+  padding: 2px;
+  gap: 2px;
+}
+
 .view-switch.ui-segmented.ui-segmented > button,
-.layout-switch.ui-segmented.ui-segmented > button,
+.layout-switch.ui-segmented.ui-segmented > button {
+  white-space: nowrap;
+  flex: 0 0 auto;
+  min-height: 26px;
+  padding: 4px 10px;
+  font: 550 12px/16px var(--font-sans);
+}
+
 .marks-toggle {
   white-space: nowrap;
   flex: none;
+}
+
+.selection-clear.button-icon {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
 }
 
 .layout-switch .layout-icon {
@@ -518,6 +553,8 @@ body {
 }
 
 .selection-crumb {
+  flex: 0 1 auto;
+  min-width: 0;
   font-size: 12px;
   color: var(--color-muted);
   white-space: nowrap;
@@ -591,6 +628,17 @@ body {
   color: var(--color-secondary);
   font: 550 11px/1 var(--font-sans);
   white-space: nowrap;
+}
+
+.solotag .chip .ic {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .solotag .chip-own {
@@ -919,7 +967,7 @@ body {
 .clip {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 6px 8px 6px 6px;
   border: 1px solid var(--color-line);
   border-radius: 8px;
@@ -1150,8 +1198,17 @@ body {
   line-height: 16px;
   color: var(--color-muted);
   display: flex;
-  gap: 5px;
+  gap: 4px;
   align-items: center;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.clip .clip-meta-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .clip .tx small .ic {
@@ -1291,6 +1348,11 @@ body {
   .studio-frame {
     grid-template-columns: 200px minmax(0, 1fr) 320px;
   }
+
+  .scene-toolbar {
+    padding: 0 8px;
+    gap: 6px;
+  }
 }
 
 @media (max-width: 760px) {
@@ -1370,20 +1432,25 @@ body {
 
   .scene-toolbar {
     height: 48px;
-    gap: 6px;
-    padding: 0 8px;
+    gap: 8px;
+    padding: 0 10px;
     position: sticky;
     top: 0;
     z-index: 11;
-    overflow-x: auto;
-    scrollbar-width: none;
+  }
+
+  @media (max-width: 375px) {
+    .scene-toolbar {
+      padding: 0 6px;
+      gap: 6px;
+    }
   }
 
   .elements-toggle,
   .marks-toggle {
     height: 36px;
     min-height: 36px;
-    padding: 0 8px;
+    padding: 0 9px;
     font-size: 12px;
   }
 
@@ -1391,49 +1458,26 @@ body {
     display: inline-flex;
   }
 
-  .layout-switch.ui-segmented {
-    width: auto;
-  }
-
-  .view-switch.ui-segmented {
-    width: auto;
-  }
-
   .view-switch.ui-segmented.ui-segmented > button {
-    min-height: 36px;
-    padding: 0 8px;
+    height: 38px;
+    min-height: 38px;
+    padding: 0 9px;
     font-size: 12px;
   }
 
-  .studio-frame.no-portrait .scene-toolbar {
-    gap: 4px;
+  .layout-switch.ui-segmented.ui-segmented > button {
+    min-width: 40px;
+    height: 38px;
+    min-height: 38px;
     padding: 0 6px;
+    display: grid;
+    place-items: center;
   }
 
-  .studio-frame.no-portrait .scene-toolbar .spacer {
+  .scene-toolbar .spacer,
+  .scene-toolbar .selection-crumb,
+  .scene-toolbar .selection-clear {
     display: none;
-  }
-
-  .studio-frame.no-portrait .scene-toolbar .selection-crumb {
-    margin-left: auto;
-    font-size: 11px;
-  }
-
-  .studio-frame.no-portrait .elements-toggle,
-  .studio-frame.no-portrait .marks-toggle {
-    padding: 0 6px;
-    gap: 3px;
-    font-size: 11px;
-  }
-
-  .studio-frame.no-portrait .view-switch.ui-segmented.ui-segmented > button {
-    padding: 0 6px;
-    font-size: 11px;
-  }
-
-  .studio-frame.no-portrait .selection-clear.button-icon {
-    width: 30px;
-    min-width: 30px;
   }
 
   [data-renaming="true"] .scene-toolbar,
@@ -1444,20 +1488,6 @@ body {
   [data-renaming="true"] .stage {
     position: relative;
     top: auto;
-  }
-
-  .studio-frame:not(.no-portrait) .scene-toolbar .lng {
-    display: none;
-  }
-
-  .studio-frame:not(.no-portrait) .scene-toolbar .sht {
-    display: inline;
-  }
-
-  .studio-frame:not(.no-portrait) .marks-toggle {
-    width: 36px;
-    padding: 0;
-    justify-content: center;
   }
 
   .studio-frame[data-layout="portrait"] .stage {
@@ -1535,8 +1565,10 @@ body {
   .remove-confirm-dialog .ui-dialog-actions .button {
     flex: 1;
     justify-content: center;
-    height: 36px;
-    min-height: 36px;
+    height: 44px;
+    min-height: 44px;
+    font-size: 13px;
+    padding: 0 12px;
   }
 
   .ren input {
@@ -1553,29 +1585,11 @@ body {
     bottom: 10px;
   }
 
-  .layout-switch.ui-segmented.ui-segmented > button {
-    min-width: 36px;
-    min-height: 36px;
-    padding: 0 6px;
-    display: grid;
-    place-items: center;
-  }
-
   .layout-switch .layout-icon {
     display: block;
   }
 
   .layout-switch .layout-word {
-    display: none;
-  }
-
-  .selection-crumb {
-    flex: 0 1 auto;
-    min-width: 0;
-  }
-
-  .scene-toolbar:has(.layout-switch) .selection-crumb,
-  .scene-toolbar:has(.layout-switch) .selection-clear {
     display: none;
   }
 
@@ -1683,6 +1697,81 @@ body {
   }
 
   .tag .warn-text.compact-phone {
+    display: none;
+  }
+}
+
+/* Container-driven bar compaction: the bar's own content width decides, never below 12px type. */
+@container sbar (max-width: 540px) {
+  .layout-switch .layout-icon {
+    display: block;
+  }
+
+  .layout-switch .layout-word {
+    display: none;
+  }
+
+  .layout-switch.ui-segmented.ui-segmented > button {
+    min-width: 40px;
+    padding: 4px 6px;
+    display: grid;
+    place-items: center;
+  }
+}
+
+@container sbar (max-width: 460px) {
+  .marks-toggle:has(~ .layout-switch) {
+    width: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .view-switch:has(~ .layout-switch) .lng,
+  .marks-toggle:has(~ .layout-switch) .lng {
+    display: none;
+  }
+
+  .view-switch:has(~ .layout-switch) .sht {
+    display: inline;
+  }
+}
+
+@container sbar (max-width: 355px) {
+  .view-switch .lng,
+  .marks-toggle .lng {
+    display: none;
+  }
+
+  .view-switch .sht {
+    display: inline;
+  }
+
+  .marks-toggle {
+    width: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .elements-toggle {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+
+  .view-switch.ui-segmented.ui-segmented > button {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+
+  .layout-switch.ui-segmented.ui-segmented > button {
+    min-width: 36px;
+    padding: 0 4px;
+  }
+}
+
+@container sbar (max-width: 320px) {
+  .spacer,
+  .selection-crumb,
+  .selection-clear {
     display: none;
   }
 }

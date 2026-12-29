@@ -72,6 +72,8 @@ export interface StudioContextValue {
   readonly checkCommand: (command: DocumentCommand) => CommandResult;
   readonly runCommand: (command: DocumentCommand) => CommandResult;
   readonly retrySave: () => Promise<void>;
+  readonly lastSaveError: string | null;
+  readonly isSaving: boolean;
   readonly removeClipWithToast: (
     clipId: string,
     clipName: string,
@@ -161,6 +163,7 @@ export function StudioProvider({
     canPlay: false,
     drawError: null,
   });
+  const [lastSaveError, setLastSaveError] = useState<string | null>(null);
   const [thumbUrls, setThumbUrls] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
   );
@@ -219,6 +222,7 @@ export function StudioProvider({
       setSoloState(false);
       setActiveClipId(null);
       setShowMarks(true);
+      setLastSaveError(null);
       setLiveStatus({
         pictureErrors: [],
         canPlay: initialAnalysis.hasAnyPlayableIdle,
@@ -270,6 +274,14 @@ export function StudioProvider({
       ) {
         dismissToast(removalToastIdRef.current);
         removalToastIdRef.current = null;
+      }
+      if (
+        nextState.saveState.status === "not-saved" &&
+        nextState.saveState.why !== "unsaved"
+      ) {
+        setLastSaveError(nextState.saveState.message);
+      } else if (nextState.saveState.status === "saved") {
+        setLastSaveError(null);
       }
       setPhase((prev) =>
         prev.kind === "ready" && prev.document === activeDoc
@@ -451,7 +463,13 @@ export function StudioProvider({
 
   const playOrToggleClip = useCallback(
     (clipId: string) => {
-      if (activeClipId === clipId) {
+      const clip = docState?.motion?.clips.find((c) => c.id === clipId);
+      const isRepeating =
+        clip !== undefined &&
+        ((clip.kind === "movement" && clip.loop !== undefined) ||
+          (clip.kind === "frames" && clip.repeat) ||
+          (clip.kind === "effect" && clip.length === null));
+      if (activeClipId === clipId && playing && isRepeating) {
         liveRef.current?.stopClip();
         setActiveClipId(null);
         return;
@@ -465,9 +483,11 @@ export function StudioProvider({
       if (started) {
         setActiveClipId(clipId);
         setPlaying(true);
+      } else if (activeClipId === clipId) {
+        setActiveClipId(null);
       }
     },
-    [activeClipId],
+    [activeClipId, docState?.motion?.clips, playing],
   );
 
   const reportActiveClipChange = useCallback(
@@ -556,9 +576,40 @@ export function StudioProvider({
   const scrollToDownload = useCallback(() => {
     select(null);
     requestAnimationFrame(() => {
-      downloadSectionRef.current?.scrollIntoView({
-        behavior: "smooth",
-        block: "nearest",
+      requestAnimationFrame(() => {
+        const el = downloadSectionRef.current;
+        if (!el) return;
+        const measureStickyBottom = () => {
+          let bottom = 0;
+          for (const node of [
+            document.querySelector(".scene-toolbar"),
+            document.querySelector(".stage"),
+            document.querySelector(".moments-bar"),
+          ]) {
+            if (
+              node instanceof HTMLElement &&
+              getComputedStyle(node).position === "sticky"
+            ) {
+              bottom = Math.max(bottom, node.getBoundingClientRect().bottom);
+            }
+          }
+          return bottom;
+        };
+        const alignToSticky = () => {
+          const stickyBottom = measureStickyBottom();
+          if (stickyBottom <= 0) return false;
+          const delta = el.getBoundingClientRect().top - stickyBottom;
+          if (Math.abs(delta) > 1) {
+            window.scrollBy({ top: delta, behavior: "auto" });
+          }
+          return true;
+        };
+        if (alignToSticky()) {
+          // A second pass accounts for the non-sticky top bar scrolling out of view.
+          alignToSticky();
+        } else {
+          el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
       });
     });
   }, [select]);
@@ -681,6 +732,8 @@ export function StudioProvider({
       checkCommand,
       runCommand,
       retrySave,
+      lastSaveError,
+      isSaving: docState.saveState.status === "saving",
       removeClipWithToast,
       sequencesUsingClip,
       undo,
@@ -709,6 +762,7 @@ export function StudioProvider({
     checkCommand,
     currentGeneration,
     docState,
+    lastSaveError,
     liveStatus,
     loadPicture,
     onSelectItem,

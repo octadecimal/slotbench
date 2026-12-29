@@ -114,7 +114,10 @@ export function SceneStage() {
         );
         created.setSoloTarget(latestRef.current.soloTarget);
         if (latestRef.current.activeClipId !== null) {
-          created.playClip(latestRef.current.activeClipId);
+          const started = created.playClip(latestRef.current.activeClipId);
+          if (!started) {
+            reportActiveClipChangeRef.current?.(null);
+          }
         }
       })
       .catch(() => {
@@ -300,6 +303,7 @@ export function SceneStage() {
       {studio.solo && studio.selectedItem ? (
         <div className="solotag">
           <span className="chip chip-own">
+            <StudioIcon name="solo" className="ic" />
             Solo · {studio.selectedItem.name}
           </span>
         </div>

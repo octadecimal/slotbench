@@ -41,8 +41,10 @@ export function DownloadMeter() {
       </span>{" "}
       {isOver ? <StudioIcon name="warn" className="ic" /> : null}
       <b>{totalLabel}</b>{" "}
-      <span className="meter-muted">of {budgetText} MB</span>{" "}
-      <span className="meter-muted w">· animation {animationLabel}</span>
+      <span className="meter-muted">
+        of {budgetText} MB{" "}
+        <span className="w">· animation {animationLabel}</span>
+      </span>
     </button>
   );
 }

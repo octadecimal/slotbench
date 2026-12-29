@@ -10,6 +10,8 @@ import { z } from "zod";
 declare global {
   interface Window {
     __setMockVVHeight?: (h: number) => void;
+    __alertMutations?: number;
+    __clipPressedOnClick?: boolean;
   }
 }
 
@@ -216,16 +218,33 @@ function formatMb(bytes: number): string {
 }
 
 test.describe("Slice 5: one element and what everything costs", () => {
-  test("Download meter matches real files on disk, tracks last-clip player toggle, and handles missing picture / missing clientSize", async ({
+  test("Download meter matches real files on disk and tracks add, share, remove, and Undo across save and reopen", async ({
     page,
   }) => {
     const bundle = loadBundle(sampleRoot);
     const clientSize = readRealClientSize();
+    let putCount = 0;
+    let lastSaved: {
+      motion?: MotionDocument;
+      pictures?: readonly string[];
+    } = {};
     await mountMockStore(page, {
       ...bundle,
       clientSize,
       title: "Starlight Meadow",
+      onPut(body) {
+        putCount += 1;
+        lastSaved = {
+          ...(body.motion !== undefined ? { motion: body.motion } : {}),
+          ...(body.pictures !== undefined ? { pictures: body.pictures } : {}),
+        };
+        return undefined;
+      },
     });
+    const waitForSave = async (prevCount: number) => {
+      await expect.poll(() => putCount).toBeGreaterThan(prevCount);
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+    };
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
@@ -277,9 +296,7 @@ test.describe("Slice 5: one element and what everything costs", () => {
       `Game code and player${formatKb(expectedClientWithPlayer)}`,
     );
 
-    // Add a second frames clip sharing coin-spin's sheet -> shared sheet not double-counted,
-    // neither clip row charges the sheet; removing one gives the sheet back to the other;
-    // removing both drops the sheet from Animation; Undo of each reverses it.
+    // Add a second frames clip sharing coin-spin's sheet -> save -> reopen -> verify disk & UI bytes.
     const coinClip = bundle.motion.clips.find(
       (c) => c.kind === "frames" && c.id === "coin-spin",
     );
@@ -297,11 +314,18 @@ test.describe("Slice 5: one element and what everything costs", () => {
         id: "coin-spin-2",
         name: "coin spin 2",
       };
+      const putsBeforeAdd = putCount;
       await page.evaluate((clip) => {
         window.__animatica?.runCommand({ kind: "add-clip", clip });
       }, sharedClip);
+      await waitForSave(putsBeforeAdd);
+      expect(lastSaved.motion?.clips.some((c) => c.id === "coin-spin-2")).toBe(
+        true,
+      );
 
-      // Shared -> coin spin row no longer includes the sheet's bytes, shared note appears.
+      // Reopen after adding shared clip -> shared note & non-double-counted bytes persist!
+      await page.reload();
+      await page.locator(".rail-row", { hasText: "The scene" }).click();
       await expect(
         page.locator(".crow .clip", { hasText: "coin spin 2" }),
       ).toBeVisible();
@@ -312,18 +336,31 @@ test.describe("Slice 5: one element and what everything costs", () => {
         "Some pictures are shared with other clips",
       );
 
-      // Remove coin-spin-2 -> coin-spin is sole owner again and shows sheetSize.
+      // Remove coin-spin-2 -> save -> reopen -> coin-spin is sole owner again and shows sheetSize.
+      const putsBeforeRem2 = putCount;
       await page.getByRole("button", { name: "More for coin spin 2" }).click();
       await page.getByRole("menuitem", { name: "Remove" }).click();
+      await waitForSave(putsBeforeRem2);
+      expect(lastSaved.motion?.clips.some((c) => c.id === "coin-spin-2")).toBe(
+        false,
+      );
+      await page.reload();
+      await page.locator(".rail-row", { hasText: "The scene" }).click();
       await expect(
         page.locator(".crow .clip", { hasText: "coin spin" }),
       ).toContainText(formatKb(sheetSize));
 
-      // Remove coin-spin (also in big win) -> Animation drops by sheetSize + coin-spin's gzip motion delta.
+      // Remove coin-spin (also in big win) -> save -> verify sheet dropped on disk & on reopen!
+      const putsBeforeRem1 = putCount;
       await page.getByRole("button", { name: "More for coin spin" }).click();
       await page.getByRole("menuitem", { name: "Remove" }).click();
       await page.getByRole("button", { name: "Remove from both" }).click();
-      await page.locator(".meter").click();
+      await waitForSave(putsBeforeRem1);
+      expect(lastSaved.motion?.clips.some((c) => c.id === "coin-spin")).toBe(
+        false,
+      );
+      expect(lastSaved.pictures?.includes(coinClip.sheet)).toBe(false);
+
       const motionWithoutCoin: MotionDocument = {
         ...bundle.motion,
         clips: bundle.motion.clips
@@ -339,28 +376,42 @@ test.describe("Slice 5: one element and what everything costs", () => {
       };
       const expectedAnimWithoutCoin =
         independentGzip(motionWithoutCoin) + (animPicBytes - sheetSize);
+      await page.locator(".meter").click();
       await expect(page.locator(".details")).toContainText(
         `Animation${formatKb(expectedAnimWithoutCoin)}`,
       );
 
-      // Undo removing coin-spin -> sheet comes back in Animation.
+      // Undo removing coin-spin -> save -> reopen -> sheet & clip restored on disk and in UI!
+      const putsBeforeUndo = putCount;
       await page.getByRole("button", { name: "Undo" }).first().click();
+      await waitForSave(putsBeforeUndo);
+      expect(lastSaved.motion?.clips.some((c) => c.id === "coin-spin")).toBe(
+        true,
+      );
+      expect(lastSaved.pictures?.includes(coinClip.sheet)).toBe(true);
+      await page.reload();
       await expect(page.locator(".details")).toContainText(
         `Animation${formatKb(expectedAnimation)}`,
       );
-
-      // Undo removing coin-spin-2 -> shared again.
-      await page.getByRole("button", { name: "Undo" }).first().click();
-      await page.locator(".rail-row", { hasText: "The scene" }).click();
-      await expect(
-        page.locator(".crow .clip", { hasText: "coin spin 2" }),
-      ).toBeVisible();
-      await expect(page.locator(".details")).toContainText(
-        "Some pictures are shared with other clips",
-      );
-      // Clean up added clip before removing all clips.
-      await page.getByRole("button", { name: "Undo" }).first().click();
     }
+  });
+
+  test("Clicking meter clears selection, removing the last clip drops the animation player, and Undo restores it", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const clientSize = readRealClientSize();
+    const expectedClientWithPlayer =
+      clientSize.baseBytes + clientSize.motionPlayerBytes;
+    await mountMockStore(page, {
+      ...bundle,
+      clientSize,
+      title: "Starlight Meadow",
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.locator(".meter")).toBeVisible();
 
     // Click meter when an item is selected -> clears selection & shows breakdown.
     await page.locator(".rail-row", { hasText: "Hanging lantern" }).click();
@@ -384,6 +435,13 @@ test.describe("Slice 5: one element and what everything costs", () => {
     await expect(page.locator(".details")).toContainText(
       `Game code and player${formatKb(expectedClientWithPlayer)}`,
     );
+  });
+
+  test("Missing clientSize shows not known yet and missing picture shows not known with at least", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const clientSize = readRealClientSize();
 
     // Missing clientSize -> "not known yet" and "at least".
     await mountMockStore(page, {
@@ -391,7 +449,8 @@ test.describe("Slice 5: one element and what everything costs", () => {
       clientSize: undefined,
       title: "Starlight Meadow",
     });
-    await page.reload();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
     await expect(page.locator(".meter")).toContainText("at least");
     await expect(page.locator(".details")).toContainText("not known yet");
 
@@ -658,20 +717,24 @@ test.describe("Slice 5: one element and what everything costs", () => {
     expect(backShot.dataUrl).toBe(wholeShot.dataUrl);
   });
 
-  test("Phone bar fits at 390 and 360 wide, portrait height changes on selection, and rename stays in view with 420px viewport", async ({
+  test("Phone bar fits at 390 and 360 wide and portrait height changes on selection", async ({
     page,
   }) => {
     const bundle = loadBundle(sampleRoot);
     const clientSize = readRealClientSize();
+    await mountMockStore(page, {
+      ...bundle,
+      clientSize,
+      title: "Starlight Meadow",
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await page.waitForSelector(".scene-toolbar");
 
     for (const width of [390, 360]) {
-      await mountMockStore(page, {
-        ...bundle,
-        clientSize,
-        title: "Starlight Meadow",
-      });
       await page.setViewportSize({ width, height: 844 });
-      await page.goto("/");
+      await page.waitForTimeout(50);
 
       const overflowInfo = await page.evaluate(() => {
         const sw = document.documentElement.scrollWidth;
@@ -704,7 +767,21 @@ test.describe("Slice 5: one element and what everything costs", () => {
         .locator(".stage")
         .evaluate((el) => el.getBoundingClientRect().height);
       expect(hSelected).toBeCloseTo(844 * 0.4, -1);
+
+      await page.getByRole("button", { name: "Back", exact: true }).click();
     }
+  });
+
+  test("Phone rename stays in view when visualViewport shrinks to 420px", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const clientSize = readRealClientSize();
+    await mountMockStore(page, {
+      ...bundle,
+      clientSize,
+      title: "Starlight Meadow",
+    });
 
     // Rename row stays in view when ONLY visualViewport shrinks to 420 while page stays 844 high.
     await page.addInitScript(() => {
@@ -750,10 +827,21 @@ test.describe("Slice 5: one element and what everything costs", () => {
     });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
     await page.getByRole("button", { name: "Elements" }).click();
     await page.locator(".rail-row", { hasText: "Golden crown" }).click();
     await page.getByRole("button", { name: "More for win" }).click();
     await page.getByRole("menuitem", { name: "Rename" }).click();
+    // Let initial rename layout settle at full 844px height and reset scroll so row is genuinely below 420px.
+    await page.waitForTimeout(100);
+    await page.evaluate(() => {
+      window.scrollTo(0, 0);
+    });
+    const beforeShrink = await page.locator(".ren").boundingBox();
+    expect(beforeShrink).not.toBeNull();
+    expect(
+      (beforeShrink?.y ?? 0) + (beforeShrink?.height ?? 0),
+    ).toBeGreaterThan(420);
     await page.evaluate(() => {
       window.__setMockVVHeight?.(420);
     });
@@ -820,18 +908,30 @@ test.describe("Slice 5: one element and what everything costs", () => {
         const clipBtns = await page.locator(".crow .clip:not(:disabled)").all();
         for (const btn of clipBtns) {
           await page.evaluate(() => window.__animatica?.seek(0));
-          await btn.click();
-          await expect(btn).toHaveAttribute("aria-pressed", "true");
-          // Pause immediately inside the page so short 300ms clips never finish before seeking.
-          await page.evaluate(() => {
-            const pauseBtn = document.querySelector<HTMLButtonElement>(
-              'button[aria-label="Pause everything"]',
+          // Pause in the same browser turn as the click (right after React commits) so 300ms clips stay active even under 4x CPU throttling.
+          await btn.evaluate((el) => {
+            window.__clipPressedOnClick = false;
+            window.addEventListener(
+              "click",
+              () => {
+                window.__clipPressedOnClick =
+                  el.getAttribute("aria-pressed") === "true";
+                const pauseBtn = document.querySelector<HTMLButtonElement>(
+                  'button[aria-label="Pause everything"]',
+                );
+                if (pauseBtn && !pauseBtn.disabled) {
+                  pauseBtn.click();
+                }
+              },
+              { once: true },
             );
-            if (pauseBtn && !pauseBtn.disabled) {
-              pauseBtn.click();
-            }
-            window.__animatica?.seek(120);
           });
+          await btn.click();
+          const pressedBeforePause = await page.evaluate(() => {
+            window.__animatica?.seek(120);
+            return window.__clipPressedOnClick ?? false;
+          });
+          expect(pressedBeforePause).toBe(true);
           const duringImg = await snapCanvas();
           expect(duringImg).not.toBe(restImg);
           playedCount += 1;
@@ -901,7 +1001,7 @@ test.describe("Slice 5: one element and what everything costs", () => {
     );
   });
 
-  test("Group 2: Undo toast survives auto-save, failed save shows Not saved + Try again + alert, multi-sequence prompt names each sequence and uses Remove from all, rename exposes aria-invalid/describedby", async ({
+  test("Group 2a: multi-sequence prompt names each sequence with Remove from all and Undo toast survives auto-save", async ({
     page,
   }) => {
     const bundle = loadBundle(sampleRoot);
@@ -927,30 +1027,13 @@ test.describe("Slice 5: one element and what everything costs", () => {
     };
 
     let putCount = 0;
-    let failMode: "none" | "refused" | "changed-on-disk" = "none";
-    let lastSavedMotion: MotionDocument | undefined;
     await mountMockStore(page, {
       ...bundle,
       motion: motionWithTwoSeqs,
       clientSize,
       title: "Starlight Meadow",
-      onPut(body) {
+      onPut() {
         putCount += 1;
-        if (failMode === "refused") {
-          return {
-            ok: false,
-            why: "refused",
-            message: "Delivery picture is missing on disk.",
-          };
-        }
-        if (failMode === "changed-on-disk") {
-          return {
-            ok: false,
-            why: "changed-on-disk",
-            message: "The scene folder changed outside Animatica.",
-          };
-        }
-        lastSavedMotion = body.motion;
         return undefined;
       },
     });
@@ -958,7 +1041,7 @@ test.describe("Slice 5: one element and what everything costs", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
 
-    // 1. Multi-sequence remove prompt names each sequence with its count and says "Remove from all".
+    // Multi-sequence remove prompt names each sequence with its count and says "Remove from all".
     await page.locator(".rail-row", { hasText: "Golden crown" }).click();
     await page.getByRole("button", { name: "More for win" }).click();
     await page.getByRole("menuitem", { name: "Remove" }).click();
@@ -988,8 +1071,47 @@ test.describe("Slice 5: one element and what everything costs", () => {
     await expect(
       page.locator(".crow .clip .tx b", { hasText: "win" }),
     ).toBeVisible();
+  });
 
-    // 2. Rename validation uses aria-invalid + aria-describedby.
+  test("Group 2b: rename exposes aria-invalid/describedby and failed saves show Not saved, alert, and working Try again", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const clientSize = readRealClientSize();
+
+    let putCount = 0;
+    let failMode: "none" | "refused" | "changed-on-disk" = "none";
+    let lastSavedMotion: MotionDocument | undefined;
+    await mountMockStore(page, {
+      ...bundle,
+      clientSize,
+      title: "Starlight Meadow",
+      onPut(body) {
+        putCount += 1;
+        if (failMode === "refused") {
+          return {
+            ok: false,
+            why: "refused",
+            message: "Delivery picture is missing on disk.",
+          };
+        }
+        if (failMode === "changed-on-disk") {
+          return {
+            ok: false,
+            why: "changed-on-disk",
+            message: "The scene folder changed outside Animatica.",
+          };
+        }
+        lastSavedMotion = body.motion;
+        return undefined;
+      },
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await page.locator(".rail-row", { hasText: "Golden crown" }).click();
+
+    // Rename validation uses aria-invalid + aria-describedby.
     await page.getByRole("button", { name: "More for win" }).click();
     await page.getByRole("menuitem", { name: "Rename" }).click();
     const renInput = page.locator(".ren input");
@@ -1004,8 +1126,8 @@ test.describe("Slice 5: one element and what everything costs", () => {
     }
     await renInput.press("Escape");
 
-    // 3. Failed save (refused): shows "Not saved" in warning color, alert sentence, Try again button;
-    //    fails again on first Try again, succeeds on second Try again, persists rename on disk.
+    // Failed save (refused): shows "Not saved" in warning color, alert sentence, Try again button;
+    // fails again on first Try again, succeeds on second Try again, persists rename on disk.
     failMode = "refused";
     await page.getByRole("button", { name: "More for win" }).click();
     await page.getByRole("menuitem", { name: "Rename" }).click();
@@ -1041,7 +1163,7 @@ test.describe("Slice 5: one element and what everything costs", () => {
       true,
     );
 
-    // 4. Failed save (changed-on-disk): shows "Not saved" and document's conflict message.
+    // Failed save (changed-on-disk): shows "Not saved" and document's conflict message.
     failMode = "changed-on-disk";
     await page.getByRole("button", { name: "More for sparkle-win" }).click();
     await page.getByRole("menuitem", { name: "Rename" }).click();
@@ -1055,7 +1177,106 @@ test.describe("Slice 5: one element and what everything costs", () => {
     );
   });
 
-  test("Group 3: layout turn keeps clicked clip start time, sequence with game-placed effect draws, Solo during loading holds, Solo of still element draws zero frames, Escape stops clip and paused clip is unpressed", async ({
+  test("Group 3a: Solo and clip chosen during loading hold once stage loads, and Solo of a still element draws zero frames", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const clientSize = readRealClientSize();
+
+    let releaseDelayedPic: () => void = () => {
+      // initialized in Promise executor
+    };
+    const delayedPicGate = new Promise<void>((res) => {
+      releaseDelayedPic = res;
+    });
+    let delayedOnce = false;
+
+    await mountMockStore(page, {
+      ...bundle,
+      clientSize,
+      title: "Starlight Meadow",
+    });
+
+    // Intercept one picture request once to hold live-picture loading.
+    await page.route("**/scene-store/pictures/*", async (route) => {
+      if (!delayedOnce) {
+        delayedOnce = true;
+        await delayedPicGate;
+      }
+      await route.fallback();
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    // Prove loading is still in progress when we click Solo AND a clip.
+    await expect(page.locator(".stage canvas")).toHaveCount(0);
+
+    await page.locator(".rail-row", { hasText: "Hanging lantern" }).click();
+    await page
+      .locator(".details")
+      .getByRole("button", { name: "Solo" })
+      .click();
+    const lanternIdleBtn = page.locator(".crow .clip", { hasText: "idle" });
+    await lanternIdleBtn.click();
+    await expect(page.locator(".stage canvas")).toHaveCount(0);
+
+    releaseDelayedPic();
+    await page.waitForSelector(".stage canvas");
+    await page.waitForTimeout(200);
+
+    // Clip chosen during loading is actually playing, and Solo isolated the lantern (transparent corners + center pixels).
+    await expect(lanternIdleBtn).toHaveAttribute("aria-pressed", "true");
+    const soloCheck = await page.evaluate(() => {
+      const c = document.querySelector<HTMLCanvasElement>(".stage canvas");
+      if (!c || c.width === 0 || c.height === 0) return null;
+      const tmp = document.createElement("canvas");
+      tmp.width = c.width;
+      tmp.height = c.height;
+      const ctx = tmp.getContext("2d");
+      if (!ctx) return null;
+      ctx.drawImage(c, 0, 0);
+      const { width: w, height: h } = tmp;
+      const d = ctx.getImageData(0, 0, w, h).data;
+      const alphaAt = (x: number, y: number) => d[(y * w + x) * 4 + 3] ?? 0;
+      const m = Math.min(8, Math.floor(Math.min(w, h) / 4));
+      return {
+        cornersTransparent: [
+          alphaAt(m, m),
+          alphaAt(w - 1 - m, m),
+          alphaAt(m, h - 1 - m),
+          alphaAt(w - 1 - m, h - 1 - m),
+        ].every((a) => a === 0),
+      };
+    });
+    expect(soloCheck?.cornersTransparent).toBe(true);
+
+    // Solo of a still element emits ZERO draws even when the scene is playing.
+    const playBtn = page.getByRole("button", {
+      name: /^(Play|Pause) everything$/,
+    });
+    if ((await playBtn.getAttribute("aria-label")) === "Play everything") {
+      await playBtn.click();
+    }
+    await page.locator(".rail-row", { hasText: "Stone signpost" }).click();
+    const stillSoloBtn = page
+      .locator(".details")
+      .getByRole("button", { name: "Solo" });
+    if ((await stillSoloBtn.getAttribute("aria-pressed")) !== "true") {
+      await stillSoloBtn.click();
+    }
+    await expect(page.locator(".studio-frame")).toHaveClass(/solo/);
+    await page.waitForTimeout(150);
+    const drawsBefore = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.drawCount ?? -1,
+    );
+    await page.waitForTimeout(350);
+    const drawsAfter = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.drawCount ?? -1,
+    );
+    expect(drawsAfter - drawsBefore).toBe(0);
+  });
+
+  test("Group 3b: layout turn keeps clicked clip start time, paused clip is unpressed, Escape stops clip on canvas, and game-placed sequence draws at held time", async ({
     page,
   }) => {
     const bundle = loadBundle(sampleRoot);
@@ -1089,14 +1310,6 @@ test.describe("Slice 5: one element and what everything costs", () => {
       ],
     };
 
-    let releaseDelayedPic: () => void = () => {
-      // initialized in Promise executor
-    };
-    const delayedPicGate = new Promise<void>((res) => {
-      releaseDelayedPic = res;
-    });
-    let delayedOnce = false;
-
     await mountMockStore(page, {
       ...bundle,
       motion: motionWithGameSeq,
@@ -1104,75 +1317,27 @@ test.describe("Slice 5: one element and what everything costs", () => {
       title: "Starlight Meadow",
     });
 
-    // Intercept one picture request once to delay live-picture initialization.
-    await page.route("**/scene-store/pictures/*", async (route) => {
-      if (!delayedOnce) {
-        delayedOnce = true;
-        await delayedPicGate;
-      }
-      await route.fallback();
-    });
-
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
-
-    // 1. Click Solo during loading -> must hold once canvas finishes loading!
-    await page.locator(".rail-row", { hasText: "Hanging lantern" }).click();
-    await page
-      .locator(".details")
-      .getByRole("button", { name: "Solo" })
-      .click();
-    releaseDelayedPic();
     await page.waitForSelector(".stage canvas");
-    await page.waitForTimeout(300);
 
     const snapCanvas = () =>
       page.evaluate(() => {
         const c = document.querySelector<HTMLCanvasElement>(".stage canvas");
         return c ? c.toDataURL() : "";
       });
-
-    // Pause and compare Solo-from-load with Whole scene at identical clock time.
     const playBtn = page.getByRole("button", {
       name: /^(Play|Pause) everything$/,
     });
-    if ((await playBtn.getAttribute("aria-label")) === "Pause everything") {
-      await playBtn.click();
-    }
-    await page.evaluate(() => window.__animatica?.seek(500));
-    const soloFromLoadImg = await snapCanvas();
-    await page.getByRole("radio", { name: "Whole scene" }).click();
-    await page.waitForTimeout(100);
-    await page.evaluate(() => window.__animatica?.seek(500));
-    const wholeSceneImg = await snapCanvas();
-    expect(soloFromLoadImg).not.toBe(wholeSceneImg);
 
-    // 2. Solo of a still element emits ZERO draws even when the scene was playing.
-    if ((await playBtn.getAttribute("aria-label")) === "Play everything") {
-      await playBtn.click();
-    }
-    await page.locator(".rail-row", { hasText: "Stone signpost" }).click();
-    await page
-      .locator(".details")
-      .getByRole("button", { name: "Solo" })
-      .click();
-    await page.waitForTimeout(150);
-    const drawsBefore = await page.evaluate(
-      () => window.__animatica?.getLiveStats()?.drawCount ?? -1,
-    );
-    await page.waitForTimeout(350);
-    const drawsAfter = await page.evaluate(
-      () => window.__animatica?.getLiveStats()?.drawCount ?? -1,
-    );
-    expect(drawsAfter - drawsBefore).toBe(0);
-    await page.getByRole("radio", { name: "Whole scene" }).click();
-    await page.waitForTimeout(100);
-
-    // 3. Layout turn keeps clicked clip start time: at 720ms into crown's win, Portrait & back matches; ends at 1000ms.
+    // 1. Layout turn keeps clicked clip start time: at 720ms into crown's win, Portrait & back matches; ends at 1000ms.
     await page.locator(".rail-row", { hasText: "Golden crown" }).click();
     if ((await playBtn.getAttribute("aria-label")) === "Pause everything") {
       await playBtn.click();
     }
+    await page.evaluate(() => window.__animatica?.seek(2300));
+    const idleAt2300 = await snapCanvas();
+
     await page.evaluate(() => window.__animatica?.seek(2000));
     const winBtn = page.locator(".crow .clip", { hasText: "win" });
     await winBtn.click();
@@ -1198,41 +1363,290 @@ test.describe("Slice 5: one element and what everything costs", () => {
     await page.evaluate(() => window.__animatica?.seek(3005));
     await expect(winBtn).toHaveAttribute("aria-pressed", "false");
 
-    // 4. Escape clears selection AND stops the active clip.
+    // 2. Escape clears selection AND stops the active clip on the canvas (not just React state!).
+    if ((await playBtn.getAttribute("aria-label")) === "Pause everything") {
+      await playBtn.click();
+    }
+    await page.evaluate(() => window.__animatica?.seek(2000));
     await winBtn.click();
     await expect(winBtn).toHaveAttribute("aria-pressed", "true");
+    await playBtn.click();
+    await page.evaluate(() => window.__animatica?.seek(2300));
+    // Prove win is genuinely playing on canvas before pressing Escape.
+    const winAt2300 = await snapCanvas();
+    expect(winAt2300).not.toBe(idleAt2300);
+
     await page.keyboard.press("Escape");
     await expect(page.locator(".details")).toContainText("Nothing is selected");
+    await page.evaluate(() => window.__animatica?.seek(2300));
+    const afterEscAt2300 = await snapCanvas();
+    expect(afterEscAt2300).toBe(idleAt2300);
     await page.locator(".rail-row", { hasText: "Golden crown" }).click();
     await expect(
       page.locator(".crow .clip", { hasText: "win" }),
     ).toHaveAttribute("aria-pressed", "false");
-
-    // 5. Sequence with a game-placed effect draws visible pixels (not identical to rest).
-    await page.locator(".rail-row", { hasText: "The scene" }).click();
-    if ((await playBtn.getAttribute("aria-label")) === "Pause everything") {
-      await playBtn.click();
-    }
-    await page.evaluate(() => window.__animatica?.seek(5000));
-    const restBeforeSeq = await snapCanvas();
-    const seqBtn = page.locator(".crow .clip", { hasText: "game burst seq" });
-    await seqBtn.click();
-    await playBtn.click();
-    const seqStart = await page.evaluate(
-      () => window.__animatica?.getLiveStats()?.clockMs ?? 0,
-    );
-    await page.evaluate((t) => window.__animatica?.seek(t), seqStart + 300);
-    const duringSeq = await snapCanvas();
-    expect(duringSeq).not.toBe(restBeforeSeq);
   });
 
-  test("Group 4a: toolbar never wraps or overlaps at 360/390/600/800/1024 with or without portrait", async ({
+  test("Group 3c: sequence with a game-placed effect draws visible pixels at a held time (without idle confounders)", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const pocket = loadBundle(pocketRoot);
+    const clientSize = readRealClientSize();
+    const sparkle = pocket.motion.clips.find((c) => c.id === "win-sparkle");
+    expect(sparkle).toBeDefined();
+    if (!sparkle) return;
+
+    // Only the game-placed effect and the sequence playing it (no idle clips that could alter pixels when paused).
+    const motionOnlyGameSeq: MotionDocument = {
+      ...bundle.motion,
+      clips: [
+        { ...sparkle, id: "game-burst", name: "game burst" },
+        {
+          kind: "sequence",
+          id: "game-burst-seq",
+          name: "game burst seq",
+          length: 1000,
+          blocks: [
+            {
+              id: "gb-1",
+              clipId: "game-burst",
+              start: 0,
+              length: 1000,
+            },
+          ],
+          markers: [],
+        },
+      ],
+    };
+
+    await mountMockStore(page, {
+      ...bundle,
+      motion: motionOnlyGameSeq,
+      clientSize,
+      title: "Starlight Meadow",
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await page.waitForSelector(".stage canvas");
+
+    const snapCanvas = () =>
+      page.evaluate(() => {
+        const c = document.querySelector<HTMLCanvasElement>(".stage canvas");
+        return c ? c.toDataURL() : "";
+      });
+
+    await page.locator(".rail-row", { hasText: "The scene" }).click();
+    await page.evaluate(() => window.__animatica?.seek(300));
+    const restAt300 = await snapCanvas();
+
+    await page.evaluate(() => window.__animatica?.seek(0));
+    const seqBtn = page.locator(".crow .clip", { hasText: "game burst seq" });
+    await seqBtn.click();
+    await page.evaluate(() => {
+      const p = document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Pause everything"]',
+      );
+      if (p && !p.disabled) p.click();
+      window.__animatica?.seek(300);
+    });
+    const seqAt300 = await snapCanvas();
+    expect(seqAt300).not.toBe(restAt300);
+  });
+
+  test("B.1: bar fits and passes hit-test at 360/390/600/800/1024/1440 reached by resizing (with and without portrait and selection)", async ({
     page,
   }) => {
     const bundle = loadBundle(sampleRoot);
     const clientSize = readRealClientSize();
 
-    // Check toolbar layout at 360, 390, 600, 800, 1024 with and without portrait layout.
+    const assertToolbarAt = async (
+      width: number,
+      hasPortrait: boolean,
+      hasSelection: boolean,
+    ) => {
+      const check = await page.evaluate(
+        ({ w, portrait, selected }) => {
+          const bar = document.querySelector<HTMLElement>(".scene-toolbar");
+          const topRect = document
+            .querySelector(".top-bar")
+            ?.getBoundingClientRect();
+          if (!bar || !topRect) return { ok: false, reason: "missing bar" };
+          const barRect = bar.getBoundingClientRect();
+          if (bar.scrollWidth > bar.clientWidth + 1) {
+            return {
+              ok: false,
+              reason: `scrollWidth ${bar.scrollWidth.toString()} > clientWidth ${bar.clientWidth.toString()}`,
+            };
+          }
+          const isVis = (el: Element | null) => {
+            if (!(el instanceof HTMLElement)) return false;
+            const s = getComputedStyle(el);
+            if (s.display === "none" || s.visibility === "hidden") return false;
+            const r = el.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+          };
+          const visibleBtns = [...bar.querySelectorAll("button")].filter(isVis);
+          for (const b of visibleBtns) {
+            const r = b.getBoundingClientRect();
+            const fs = parseFloat(getComputedStyle(b).fontSize);
+            if (fs < 12) {
+              return {
+                ok: false,
+                reason: `button "${b.textContent.trim()}" fontSize ${fs.toString()}px < 12px`,
+              };
+            }
+            if (r.height > 44) {
+              return {
+                ok: false,
+                reason: `button "${b.textContent.trim()}" height ${r.height.toString()}px > 44`,
+              };
+            }
+            if (b.scrollWidth > b.clientWidth + 1) {
+              return {
+                ok: false,
+                reason: `button "${b.textContent.trim()}" clipped`,
+              };
+            }
+            if (
+              r.left < barRect.left - 0.5 ||
+              r.right > barRect.right + 0.5 ||
+              r.top < barRect.top - 0.5 ||
+              r.bottom > barRect.bottom + 0.5
+            ) {
+              return {
+                ok: false,
+                reason: `button "${b.textContent.trim()}" outside bar bounds`,
+              };
+            }
+            if (r.top < topRect.bottom - 1 && w > 760) {
+              return {
+                ok: false,
+                reason: `button "${b.textContent.trim()}" overlaps top-bar`,
+              };
+            }
+            const cx = r.left + r.width / 2;
+            const cy = r.top + r.height / 2;
+            const hit = document.elementFromPoint(cx, cy);
+            if (!hit || !b.contains(hit)) {
+              return {
+                ok: false,
+                reason: `button "${b.textContent.trim()}" not hit at center`,
+              };
+            }
+          }
+          // Required controls check.
+          const isPhone = w <= 760;
+          const elementsVis = isVis(bar.querySelector(".elements-toggle"));
+          const viewVis = isVis(bar.querySelector(".view-switch"));
+          const marksVis = isVis(bar.querySelector(".marks-toggle"));
+          const layoutVis = isVis(bar.querySelector(".layout-switch"));
+          const crumbVis = isVis(bar.querySelector(".selection-crumb"));
+          const clearVis = isVis(bar.querySelector(".selection-clear"));
+          if (elementsVis !== isPhone) {
+            return { ok: false, reason: `elementsVis=${String(elementsVis)}` };
+          }
+          if (!viewVis || !marksVis) {
+            return { ok: false, reason: "view or marks missing" };
+          }
+          if (layoutVis !== portrait) {
+            return { ok: false, reason: `layoutVis=${String(layoutVis)}` };
+          }
+          if (isPhone && (crumbVis || clearVis)) {
+            return {
+              ok: false,
+              reason: "crumb or clear shown on phone",
+            };
+          }
+          if (w === 390) {
+            const bs = getComputedStyle(bar);
+            if (bs.paddingLeft !== "10px" || bs.gap !== "8px") {
+              return {
+                ok: false,
+                reason: `phone 390 pad/gap ${bs.paddingLeft}/${bs.gap}`,
+              };
+            }
+            const viewBtnH = Math.round(
+              bar.querySelector(".view-switch button")?.getBoundingClientRect()
+                .height ?? 0,
+            );
+            if (viewBtnH !== 38) {
+              return { ok: false, reason: `viewBtnH=${viewBtnH.toString()}` };
+            }
+            if (portrait) {
+              const layRect = bar
+                .querySelector(".layout-switch button")
+                ?.getBoundingClientRect();
+              if (
+                !layRect ||
+                Math.round(layRect.width) < 40 ||
+                Math.round(layRect.height) !== 38
+              ) {
+                return {
+                  ok: false,
+                  reason: `layout btn ${layRect ? `${Math.round(layRect.width).toString()}x${Math.round(layRect.height).toString()}` : "null"}`,
+                };
+              }
+            } else {
+              const marksText = bar
+                .querySelector(".marks-toggle .lng")
+                ?.getBoundingClientRect().width;
+              if (!marksText || marksText <= 0) {
+                return {
+                  ok: false,
+                  reason: "390 nolay should show full What moves label",
+                };
+              }
+            }
+          }
+          if (w === 360 && !portrait) {
+            const shtW = bar
+              .querySelector(".view-switch .sht")
+              ?.getBoundingClientRect().width;
+            if (!shtW || shtW <= 0) {
+              return { ok: false, reason: "360 nolay should use short Scene" };
+            }
+          }
+          if (w === 800 && (crumbVis || clearVis)) {
+            return {
+              ok: false,
+              reason: "800px bar (280px) should hide crumb and clear",
+            };
+          }
+          if ((w === 1024 || w === 1440) && selected) {
+            const crumbRect = bar
+              .querySelector(".selection-crumb")
+              ?.getBoundingClientRect();
+            const clearRect = bar
+              .querySelector(".selection-clear")
+              ?.getBoundingClientRect();
+            if (!crumbVis || !clearVis || !crumbRect || !clearRect) {
+              return {
+                ok: false,
+                reason: `crumb/clear missing at ${w.toString()}`,
+              };
+            }
+            if (
+              Math.round(clearRect.width) !== 36 ||
+              Math.round(clearRect.height) !== 36
+            ) {
+              return {
+                ok: false,
+                reason: `clear size ${Math.round(clearRect.width).toString()}x${Math.round(clearRect.height).toString()}`,
+              };
+            }
+          }
+          return { ok: true, reason: "" };
+        },
+        { w: width, portrait: hasPortrait, selected: hasSelection },
+      );
+      expect(
+        check,
+        `width=${width.toString()} portrait=${String(hasPortrait)} selected=${String(hasSelection)}`,
+      ).toEqual({ ok: true, reason: "" });
+    };
+
     for (const hasPortrait of [true, false]) {
       const customScene = structuredClone(bundle.scene);
       if (!hasPortrait) {
@@ -1244,80 +1658,110 @@ test.describe("Slice 5: one element and what everything costs", () => {
         clientSize,
         title: "Starlight Meadow",
       });
-      await page.setViewportSize({ width: 1024, height: 844 });
+      await page.setViewportSize({ width: 1440, height: 844 });
       await page.goto("/");
-      await page.locator(".rail-row", { hasText: "Hanging lantern" }).click();
+      await page.waitForSelector(".scene-toolbar");
 
-      for (const width of [1024, 800, 600, 390, 360]) {
+      // Without selection across all 6 widths by resizing.
+      for (const width of [1440, 1024, 800, 600, 390, 360]) {
         await page.setViewportSize({ width, height: 844 });
-        await page.waitForTimeout(80);
+        await page.waitForTimeout(40);
+        await assertToolbarAt(width, hasPortrait, false);
+      }
 
-        const barCheck = await page.evaluate(() => {
-          const topRect = document
-            .querySelector(".top-bar")
-            ?.getBoundingClientRect();
-          const bar = document.querySelector(".scene-toolbar");
-          if (!bar || !topRect) return { ok: false, reason: "missing bar" };
-          const btns = [...bar.querySelectorAll("button")].filter((b) => {
-            const r = b.getBoundingClientRect();
-            return r.width > 0 && r.height > 0;
-          });
-          const rects = btns.map((b) => ({
-            text: b.textContent.trim(),
-            rect: b.getBoundingClientRect(),
-            scrollW: b.scrollWidth,
-            clientW: b.clientWidth,
-          }));
-          for (const item of rects) {
-            if (item.rect.height > 44) {
-              return {
-                ok: false,
-                reason: `button "${item.text}" wrapped/too tall: ${item.rect.height.toString()}px`,
-              };
-            }
-            if (item.scrollW > item.clientW + 1) {
-              return {
-                ok: false,
-                reason: `button "${item.text}" clipped: scrollW=${item.scrollW.toString()} > clientW=${item.clientW.toString()}`,
-              };
-            }
-            if (item.rect.top < topRect.bottom - 1) {
-              return {
-                ok: false,
-                reason: `button "${item.text}" overlaps top-bar`,
-              };
-            }
-          }
-          for (let i = 0; i < rects.length; i++) {
-            for (let j = i + 1; j < rects.length; j++) {
-              const a = rects[i];
-              const b = rects[j];
-              if (
-                a &&
-                b &&
-                a.rect.left < b.rect.right - 1 &&
-                a.rect.right > b.rect.left + 1 &&
-                a.rect.top < b.rect.bottom - 1 &&
-                a.rect.bottom > b.rect.top + 1
-              ) {
-                return {
-                  ok: false,
-                  reason: `buttons "${a.text}" and "${b.text}" overlap`,
-                };
-              }
-            }
-          }
-          return { ok: true, reason: "" };
-        });
-        expect(
-          barCheck,
-          `width=${width.toString()} portrait=${String(hasPortrait)}`,
-        ).toEqual({ ok: true, reason: "" });
+      // With selection across all 6 widths by resizing.
+      await page.setViewportSize({ width: 1440, height: 844 });
+      await page.locator(".rail-row", { hasText: "Hanging lantern" }).click();
+      for (const width of [1440, 1024, 800, 600, 390, 360]) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.waitForTimeout(40);
+        await assertToolbarAt(width, hasPortrait, true);
       }
     }
   });
 
-  test("Group 4b: rename stays uncovered when visualViewport shrinks to 420 and at 720x450, and dialog/remove focus returns cleanly", async ({
+  test("B.2: bar fits and passes hit-test when opened fresh at 360/390/600/800/1024/1440 (with portrait)", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const clientSize = readRealClientSize();
+    await mountMockStore(page, {
+      ...bundle,
+      clientSize,
+      title: "Starlight Meadow",
+    });
+
+    for (const width of [360, 390, 600, 800, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto("/");
+      await page.waitForSelector(".scene-toolbar");
+      const ok = await page.evaluate(() => {
+        const bar = document.querySelector<HTMLElement>(".scene-toolbar");
+        if (!bar) return false;
+        if (bar.scrollWidth > bar.clientWidth + 1) return false;
+        const barRect = bar.getBoundingClientRect();
+        for (const b of bar.querySelectorAll("button")) {
+          const s = getComputedStyle(b);
+          if (s.display === "none") continue;
+          const r = b.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) continue;
+          if (r.left < barRect.left - 0.5 || r.right > barRect.right + 0.5)
+            return false;
+          const hit = document.elementFromPoint(
+            r.left + r.width / 2,
+            r.top + r.height / 2,
+          );
+          if (!hit || !b.contains(hit)) return false;
+        }
+        return true;
+      });
+      expect(ok, `fresh portrait width=${width.toString()}`).toBe(true);
+    }
+  });
+
+  test("B.3: bar fits and passes hit-test when opened fresh at 360/390/600/800/1024/1440 (without portrait)", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const clientSize = readRealClientSize();
+    const customScene = structuredClone(bundle.scene);
+    delete customScene.layouts.portrait;
+    await mountMockStore(page, {
+      ...bundle,
+      scene: customScene,
+      clientSize,
+      title: "Starlight Meadow",
+    });
+
+    for (const width of [360, 390, 600, 800, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto("/");
+      await page.waitForSelector(".scene-toolbar");
+      const ok = await page.evaluate(() => {
+        const bar = document.querySelector<HTMLElement>(".scene-toolbar");
+        if (!bar) return false;
+        if (bar.scrollWidth > bar.clientWidth + 1) return false;
+        const barRect = bar.getBoundingClientRect();
+        for (const b of bar.querySelectorAll("button")) {
+          const s = getComputedStyle(b);
+          if (s.display === "none") continue;
+          const r = b.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) continue;
+          if (r.left < barRect.left - 0.5 || r.right > barRect.right + 0.5)
+            return false;
+          const hit = document.elementFromPoint(
+            r.left + r.width / 2,
+            r.top + r.height / 2,
+          );
+          if (!hit || !b.contains(hit)) return false;
+        }
+        return true;
+      });
+      expect(ok, `fresh nolay width=${width.toString()}`).toBe(true);
+    }
+  });
+
+  test("Group 4b: rename stays uncovered when visualViewport shrinks to 420 at 390/360 and at 720x450", async ({
     page,
   }) => {
     const bundle = loadBundle(sampleRoot);
@@ -1372,18 +1816,35 @@ test.describe("Slice 5: one element and what everything costs", () => {
       title: "Starlight Meadow",
     });
 
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+    await page.getByRole("button", { name: "Elements" }).click();
+    await page.locator(".rail-row", { hasText: "Golden crown" }).click();
+
     for (const vp of [
       { width: 390, height: 844, vvHeight: 420 },
       { width: 360, height: 844, vvHeight: 420 },
       { width: 720, height: 450, vvHeight: 450 },
     ]) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
-      await page.goto("/");
-      await page.getByRole("button", { name: "Elements" }).click();
-      await page.locator(".rail-row", { hasText: "Golden crown" }).click();
+      await page.evaluate((h) => {
+        window.__setMockVVHeight?.(h);
+      }, vp.height);
       await page.getByRole("button", { name: "More for win" }).click();
       await page.getByRole("menuitem", { name: "Rename" }).click();
       if (vp.vvHeight < vp.height) {
+        // Settle layout and verify input starts below 420px before shrinking visualViewport.
+        await page.waitForTimeout(100);
+        await page.evaluate(() => {
+          window.scrollTo(0, 0);
+        });
+        const beforeBottom = await page.evaluate(
+          () =>
+            document.querySelector(".ren input")?.getBoundingClientRect()
+              .bottom ?? 0,
+        );
+        expect(beforeBottom).toBeGreaterThan(vp.vvHeight);
         await page.evaluate((h) => {
           window.__setMockVVHeight?.(h);
         }, vp.vvHeight);
@@ -1409,59 +1870,66 @@ test.describe("Slice 5: one element and what everything costs", () => {
         visCheck,
         `rename visible at ${vp.width.toString()}x${vp.height.toString()} vv=${vp.vvHeight.toString()}`,
       ).toMatchObject({ visible: true, hitInput: true });
-    }
 
-    // 3. Focus return on Keep, Escape, click outside, and after removal (next row -> panel heading).
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".ren input")).toHaveCount(0);
+    }
+  });
+
+  test("Group 4c: dialog Escape, Keep, backdrop click, and clip removal return focus cleanly", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const clientSize = readRealClientSize();
+    await mountMockStore(page, {
+      ...bundle,
+      clientSize,
+      title: "Starlight Meadow",
+    });
+
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     await page.locator(".rail-row", { hasText: "Golden crown" }).click();
 
-    const activeLabel = () =>
-      page.evaluate(() => {
-        const el = document.activeElement;
-        return {
-          tag: el?.tagName ?? "",
-          ariaLabel: el?.getAttribute("aria-label") ?? "",
-          text: (el?.textContent ?? "").trim(),
-        };
-      });
+    const moreWin = page.getByRole("button", { name: "More for win" });
+    const moreIdle = page.getByRole("button", { name: "More for idle" });
+    const panelHeading = page.locator(".details h2");
 
     // Escape in confirm dialog closes ONLY dialog and returns focus to "More for win".
-    await page.getByRole("button", { name: "More for win" }).click();
+    await moreWin.click();
     await page.getByRole("menuitem", { name: "Remove" }).click();
     await expect(page.getByRole("alertdialog")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("alertdialog")).toBeHidden();
-    await expect(page.locator(".details h2")).toHaveText("Golden crown");
-    expect((await activeLabel()).ariaLabel).toBe("More for win");
+    await expect(panelHeading).toHaveText("Golden crown");
+    await expect(moreWin).toBeFocused();
 
     // Keep returns focus to "More for win".
-    await page.getByRole("button", { name: "More for win" }).click();
+    await moreWin.click();
     await page.getByRole("menuitem", { name: "Remove" }).click();
     await page.getByRole("button", { name: "Keep" }).click();
     await expect(page.getByRole("alertdialog")).toBeHidden();
-    expect((await activeLabel()).ariaLabel).toBe("More for win");
+    await expect(moreWin).toBeFocused();
 
     // Click outside backdrop returns focus to "More for win".
-    await page.getByRole("button", { name: "More for win" }).click();
+    await moreWin.click();
     await page.getByRole("menuitem", { name: "Remove" }).click();
     await page.mouse.click(10, 10);
     await expect(page.getByRole("alertdialog")).toBeHidden();
-    expect((await activeLabel()).ariaLabel).toBe("More for win");
+    await expect(moreWin).toBeFocused();
 
     // Confirm remove -> focus moves to remaining clip's "More for idle".
-    await page.getByRole("button", { name: "More for win" }).click();
+    await moreWin.click();
     await page.getByRole("menuitem", { name: "Remove" }).click();
     await page.getByRole("button", { name: "Remove from both" }).click();
     await expect(page.getByRole("alertdialog")).toBeHidden();
-    expect((await activeLabel()).ariaLabel).toBe("More for idle");
+    await expect(moreIdle).toBeFocused();
 
     // Remove last clip ("idle") -> focus moves to panel heading <h2>.
-    await page.getByRole("button", { name: "More for idle" }).click();
+    await moreIdle.click();
     await page.getByRole("menuitem", { name: "Remove" }).click();
-    const afterLastFocus = await activeLabel();
-    expect(afterLastFocus.tag).toBe("H2");
-    expect(afterLastFocus.text).toBe("Golden crown");
+    await expect(panelHeading).toHaveText("Golden crown");
+    await expect(panelHeading).toBeFocused();
   });
 
   test("Group 5: visual parity on phone dialog, 36px phone buttons, 10px/8px phone header & meter, muted meter text, Solo chip/pressed button, frames thumbnail, coin spin length, and repeating effect loops", async ({
@@ -1493,8 +1961,19 @@ test.describe("Slice 5: one element and what everything costs", () => {
     const idleFxRow = page.locator(".crow .clip", { hasText: "idle" });
     await expect(idleFxRow).toContainText("loops");
 
-    // Solo chip "Solo · Hanging lantern" and pressed panel Solo button.
+    // Solo chip "Solo · Hanging lantern" with 12px Solo icon, pressed panel Solo button, and 58px single-line clip row even with "under 0.1 KB".
     await page.locator(".rail-row", { hasText: "Hanging lantern" }).click();
+    const desktopRowMetrics = await page.evaluate(() => {
+      const row = document.querySelector(".crow .clip");
+      const small = row?.querySelector(".tx small");
+      if (!row || !small) return null;
+      return {
+        rowH: Math.round(row.getBoundingClientRect().height),
+        smallH: Math.round(small.getBoundingClientRect().height),
+      };
+    });
+    expect(desktopRowMetrics).toEqual({ rowH: 58, smallH: 16 });
+
     const panelSolo = page
       .locator(".details")
       .getByRole("button", { name: "Solo" });
@@ -1502,13 +1981,20 @@ test.describe("Slice 5: one element and what everything costs", () => {
     await expect(page.locator(".solotag")).toContainText(
       "Solo · Hanging lantern",
     );
+    const soloIconSize = await page.evaluate(() => {
+      const ic = document.querySelector(".solotag .chip .ic");
+      if (!ic) return null;
+      const r = ic.getBoundingClientRect();
+      return { w: Math.round(r.width), h: Math.round(r.height) };
+    });
+    expect(soloIconSize).toEqual({ w: 12, h: 12 });
     await expect(panelSolo).toHaveAttribute("aria-pressed", "true");
     const soloShadow = await panelSolo.evaluate(
       (el) => getComputedStyle(el).boxShadow,
     );
     expect(soloShadow).not.toBe("none");
 
-    // 2. Phone checks (390x844): header/meter padding & gap, 36px buttons, compact side-by-side confirm dialog with Keep first.
+    // 2. Phone checks (390x844): header/meter padding & gap, 36px buttons, compact side-by-side confirm dialog with 44px/13px/12px buttons, and Download scroll below sticky stage.
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
     await page.waitForSelector(".meter");
@@ -1536,6 +2022,32 @@ test.describe("Slice 5: one element and what everything costs", () => {
       meterGap: "8px",
     });
 
+    // Clicking Download on phone lands "Game download" directly under the sticky stage/moments bar.
+    await page.locator(".meter").click();
+    await page.waitForTimeout(150);
+    const dlScroll = await page.evaluate(() => {
+      const dl = [...document.querySelectorAll(".panel-sec")].find((s) =>
+        s.textContent.includes("Game download"),
+      );
+      const moments = document.querySelector(".moments-bar");
+      if (!dl || !moments) return null;
+      const stickyBottom = moments.getBoundingClientRect().bottom;
+      const dlTop = dl.getBoundingClientRect().top;
+      const atBottom =
+        window.scrollY + window.innerHeight >=
+        document.documentElement.scrollHeight - 2;
+      return {
+        dlTop: Math.round(dlTop),
+        stickyBottom: Math.round(stickyBottom),
+        visibleBelowSticky: dlTop >= stickyBottom - 2,
+        alignedOrBottom: Math.abs(dlTop - stickyBottom) <= 8 || atBottom,
+      };
+    });
+    expect(dlScroll).toMatchObject({
+      visibleBelowSticky: true,
+      alignedOrBottom: true,
+    });
+
     await page.getByRole("button", { name: "Elements" }).click();
     await page.locator(".rail-row", { hasText: "Golden crown" }).click();
     const btnHeights = await page.evaluate(() => {
@@ -1550,7 +2062,7 @@ test.describe("Slice 5: one element and what everything costs", () => {
     });
     expect(btnHeights).toEqual({ back: 36, more: 36, solo: 36 });
 
-    // Confirm dialog on phone: <= 215px tall, Keep & Remove side-by-side with Keep first.
+    // Confirm dialog on phone: <= 215px tall, Keep & Remove side-by-side with Keep first, buttons 44px high / 13px / 12px side padding.
     await page.getByRole("button", { name: "More for win" }).click();
     await page.getByRole("menuitem", { name: "Remove" }).click();
     const dlg = page.getByRole("alertdialog");
@@ -1567,15 +2079,285 @@ test.describe("Slice 5: one element and what everything costs", () => {
       const dr = d.getBoundingClientRect();
       const kr = keep.getBoundingClientRect();
       const rr = rem.getBoundingClientRect();
+      const ks = getComputedStyle(keep);
       return {
         height: Math.round(dr.height),
         sameRow: Math.abs(kr.top - rr.top) < 4,
         keepFirst: kr.left < rr.left,
+        btnHeight: Math.round(kr.height),
+        btnFontSize: ks.fontSize,
+        btnPadL: ks.paddingLeft,
+        btnPadR: ks.paddingRight,
       };
     });
     expect(dlgCheck).not.toBeNull();
     expect(dlgCheck?.height).toBeLessThanOrEqual(215);
     expect(dlgCheck?.sameRow).toBe(true);
     expect(dlgCheck?.keepFirst).toBe(true);
+    expect(dlgCheck?.btnHeight).toBe(44);
+    expect(dlgCheck?.btnFontSize).toBe("13px");
+    expect(dlgCheck?.btnPadL).toBe("12px");
+    expect(dlgCheck?.btnPadR).toBe("12px");
+  });
+
+  test("A.1: slow load, click clip hidden in Portrait, turn to Portrait clears pressed state", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const clientSize = readRealClientSize();
+    // Make Pip the fox hidden in Portrait so cheer is unplayable in Portrait.
+    const customScene = structuredClone(bundle.scene);
+    const guardianPlacement =
+      customScene.layouts.portrait?.placements["guardian"];
+    if (guardianPlacement) {
+      guardianPlacement.visible = false;
+    }
+
+    let releasePic: () => void = () => {
+      // initialized in Promise
+    };
+    const gate = new Promise<void>((res) => {
+      releasePic = res;
+    });
+    let delayedOnce = false;
+
+    await mountMockStore(page, {
+      ...bundle,
+      scene: customScene,
+      clientSize,
+      title: "Starlight Meadow",
+    });
+    await page.route("**/scene-store/pictures/*", async (route) => {
+      if (!delayedOnce) {
+        delayedOnce = true;
+        await gate;
+      }
+      await route.fallback();
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    // Stage canvas is NOT ready yet while picture is held back.
+    await expect(page.locator(".stage canvas")).toHaveCount(0);
+
+    await page.locator(".rail-row", { hasText: "Pip the fox" }).click();
+    const cheerBtn = page.locator(".crow .clip", { hasText: "cheer" });
+    await cheerBtn.click();
+    // Turn to Portrait while still loading -> Pip is hidden in Portrait.
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    releasePic();
+    await page.waitForSelector(".stage canvas");
+    await expect(cheerBtn).toBeDisabled();
+    await expect(cheerBtn).toHaveAttribute("aria-pressed", "false");
+
+    // Returning to Landscape keeps cheer unpressed (choice was cleared).
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await expect(cheerBtn).toBeEnabled();
+    await expect(cheerBtn).toHaveAttribute("aria-pressed", "false");
+  });
+
+  test("A.2: clicking a paused clip restarts it from the beginning; only playing repeating clips stop on second click", async ({
+    page,
+  }) => {
+    const sample = loadBundle(sampleRoot);
+    const pocket = loadBundle(pocketRoot);
+    const clientSize = readRealClientSize();
+
+    // 1. Starlight Meadow: crown win (non-repeating) & lantern idle (repeating) while paused.
+    await mountMockStore(page, {
+      ...sample,
+      clientSize,
+      title: "Starlight Meadow",
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await page.waitForSelector(".stage canvas");
+    const playBtn = page.getByRole("button", {
+      name: /^(Play|Pause) everything$/,
+    });
+
+    await page.locator(".rail-row", { hasText: "Golden crown" }).click();
+    const crownWin = page.locator(".crow .clip", { hasText: "win" });
+    await crownWin.click();
+    await expect(crownWin).toHaveAttribute("aria-pressed", "true");
+    await playBtn.click();
+    await expect(crownWin).toHaveAttribute("aria-pressed", "false");
+    await page.evaluate(() => window.__animatica?.seek(200));
+    // Clicking paused crown win restarts it instead of stopping it!
+    await crownWin.click();
+    await expect(crownWin).toHaveAttribute("aria-pressed", "true");
+    await expect(playBtn).toHaveAttribute("aria-label", "Pause everything");
+
+    // Repeating clip (lantern idle): pause while active -> click restarts; click again while playing -> stops.
+    await page.locator(".rail-row", { hasText: "Hanging lantern" }).click();
+    const lanternIdle = page.locator(".crow .clip", { hasText: "idle" });
+    await lanternIdle.click();
+    await expect(lanternIdle).toHaveAttribute("aria-pressed", "true");
+    await playBtn.click();
+    await expect(lanternIdle).toHaveAttribute("aria-pressed", "false");
+    await lanternIdle.click();
+    await expect(lanternIdle).toHaveAttribute("aria-pressed", "true");
+    await expect(playBtn).toHaveAttribute("aria-label", "Pause everything");
+    // Second click while playing stops the repeating clip.
+    await lanternIdle.click();
+    await expect(lanternIdle).toHaveAttribute("aria-pressed", "false");
+
+    // 2. Pocket Lines: cherry win (non-repeating, no idle in game): pause at 200ms -> click restarts and Play stays enabled.
+    await mountMockStore(page, {
+      ...pocket,
+      clientSize,
+      title: "Pocket Lines",
+    });
+    await page.reload();
+    await page.waitForSelector(".stage canvas");
+    await page.locator(".rail-row", { hasText: "Cherry" }).click();
+    const cherryWin = page.locator(".crow .clip", { hasText: "win" });
+    await page.evaluate(() => window.__animatica?.seek(0));
+    await cherryWin.click();
+    await expect(cherryWin).toHaveAttribute("aria-pressed", "true");
+    await page.evaluate(() => {
+      const p = document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Pause everything"]',
+      );
+      if (p && !p.disabled) p.click();
+      window.__animatica?.seek(200);
+    });
+    await expect(cherryWin).toHaveAttribute("aria-pressed", "false");
+    await cherryWin.click();
+    await expect(cherryWin).toHaveAttribute("aria-pressed", "true");
+    await expect(playBtn).toBeEnabled();
+    await expect(playBtn).toHaveAttribute("aria-label", "Pause everything");
+  });
+
+  test("A.3: closing clip menu by clicking non-focusable area returns focus to More button; focusable click keeps focus", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const clientSize = readRealClientSize();
+    await mountMockStore(page, {
+      ...bundle,
+      clientSize,
+      title: "Starlight Meadow",
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await page.locator(".rail-row", { hasText: "Golden crown" }).click();
+
+    const moreWin = page.getByRole("button", { name: "More for win" });
+    await moreWin.click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    // Click non-focusable subtitle text -> menu closes and focus returns to More for win (NOT body).
+    await page.locator(".panel-sub").click();
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(moreWin).toBeFocused();
+
+    // Open menu again, click a focusable button (Solo) -> Solo keeps focus.
+    await moreWin.click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    const soloBtn = page.locator(".details").getByRole("button", {
+      name: "Solo",
+    });
+    await soloBtn.click();
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(soloBtn).toBeFocused();
+  });
+
+  test("A.4: during Try again, Not saved and error message stay visible, button is disabled, and alert announces only once", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const clientSize = readRealClientSize();
+    let holdRetry = false;
+    let releaseRetry: () => void = () => {
+      // initialized per retry
+    };
+    let failSave = true;
+
+    await mountMockStore(page, {
+      ...bundle,
+      clientSize,
+      title: "Starlight Meadow",
+      onPut() {
+        if (failSave) {
+          return {
+            ok: false,
+            why: "refused",
+            message: "Delivery picture is missing on disk.",
+          };
+        }
+        return undefined;
+      },
+    });
+    // Wrap PUT route to hold retry in flight when requested.
+    await page.route("**/scene-store", async (route) => {
+      if (route.request().method() === "PUT" && holdRetry) {
+        await new Promise<void>((res) => {
+          releaseRetry = res;
+        });
+      }
+      await route.fallback();
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await page.locator(".rail-row", { hasText: "Golden crown" }).click();
+
+    // Track mutations to the role="alert" node to verify it is NOT torn down / re-announced during retry.
+    await page.evaluate(() => {
+      const alertEl = document.querySelector('[role="alert"]');
+      window.__alertMutations = 0;
+      if (alertEl) {
+        new MutationObserver(() => {
+          window.__alertMutations = (window.__alertMutations ?? 0) + 1;
+        }).observe(alertEl, {
+          childList: true,
+          characterData: true,
+          subtree: true,
+        });
+      }
+    });
+
+    await page.getByRole("button", { name: "More for win" }).click();
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    await page.locator(".ren input").fill("sparkle-win");
+    await page.locator(".ren input").press("Enter");
+
+    const notSaved = page.locator(".top-bar .saved.not-saved");
+    const alertEl = page.locator('[role="alert"]');
+    const tryAgain = page.getByRole("button", { name: "Try again" });
+    await expect(notSaved).toHaveText("Not saved");
+    await expect(alertEl).toContainText("Delivery picture is missing on disk.");
+    await expect(tryAgain).toBeEnabled();
+
+    const mutsAfterFirstFail = await page.evaluate(
+      () => window.__alertMutations ?? -1,
+    );
+
+    // Hold retry PUT in flight -> Not saved & message MUST stay visible, button disabled, zero extra alert mutations.
+    holdRetry = true;
+    await tryAgain.click();
+    await expect(tryAgain).toBeDisabled();
+    await expect(notSaved).toHaveText("Not saved");
+    await expect(alertEl).toContainText("Delivery picture is missing on disk.");
+    const mutsDuringRetry = await page.evaluate(
+      () => window.__alertMutations ?? -1,
+    );
+    expect(mutsDuringRetry).toBe(mutsAfterFirstFail);
+
+    // Release failing retry -> stays Not saved, Try again re-enables, still no re-announcement.
+    holdRetry = false;
+    releaseRetry();
+    await expect(tryAgain).toBeEnabled();
+    await expect(notSaved).toHaveText("Not saved");
+    const mutsAfterFailRetry = await page.evaluate(
+      () => window.__alertMutations ?? -1,
+    );
+    expect(mutsAfterFailRetry).toBe(mutsAfterFirstFail);
+
+    // Release succeeding retry -> returns to Saved and clears alert.
+    failSave = false;
+    await tryAgain.click();
+    await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+    await expect(alertEl).toHaveText("");
   });
 });

@@ -160,7 +160,26 @@ export function ClipList({
       if (menuRef.current?.contains(target)) return;
       const moreBtn = moreButtonsRef.current.get(menuClipId);
       if (moreBtn?.contains(target)) return;
+      const id = menuClipId;
       setMenuClipId(null);
+      const focusable =
+        target instanceof Element
+          ? target.closest(
+              'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+            )
+          : null;
+      if (!focusable) {
+        const restore = () => {
+          if (
+            document.activeElement === document.body ||
+            document.activeElement === null
+          ) {
+            moreButtonsRef.current.get(id)?.focus();
+          }
+        };
+        window.addEventListener("pointerup", restore, { once: true });
+        setTimeout(restore, 0);
+      }
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -466,15 +485,21 @@ export function ClipList({
                     <b>{clip.name}</b>
                     <small>
                       {!status.playable ? (
-                        (status.problems[0]?.message ??
-                        "This clip can’t be played.")
+                        <span className="clip-meta-text">
+                          {status.problems[0]?.message ??
+                            "This clip can’t be played."}
+                        </span>
                       ) : status.stillInLayout ? (
-                        (status.stillReason ?? "Not shown in this layout.")
+                        <span className="clip-meta-text">
+                          {status.stillReason ?? "Not shown in this layout."}
+                        </span>
                       ) : (
                         <>
                           <StudioIcon name={meta.icon} className="ic" />
-                          {meta.label}
-                          {detail ? ` · ${detail}` : ""}
+                          <span className="clip-meta-text">
+                            {meta.label}
+                            {detail ? ` · ${detail}` : ""}
+                          </span>
                         </>
                       )}
                     </small>

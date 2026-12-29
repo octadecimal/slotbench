@@ -193,6 +193,42 @@ interface StagedPicture {
   readonly reuseDelivery: boolean;
 }
 
+const KNOWN_CLIP_KINDS = new Set(["movement", "frames", "effect", "sequence"]);
+
+function hasUnknownClipKind(raw: unknown): boolean {
+  if (typeof raw !== "object" || raw === null || !("clips" in raw)) {
+    return false;
+  }
+  const clips: unknown = Reflect.get(raw, "clips");
+  if (!Array.isArray(clips)) return false;
+  return clips.some((clip: unknown) => {
+    if (typeof clip !== "object" || clip === null || !("kind" in clip)) {
+      return false;
+    }
+    const kind: unknown = Reflect.get(clip, "kind");
+    return typeof kind === "string" && !KNOWN_CLIP_KINDS.has(kind);
+  });
+}
+
+function formatMotionReadError(raw: unknown, error: unknown): string {
+  if (hasUnknownClipKind(raw)) {
+    return "This game's animation file has a kind of clip that Animatica doesn't know.";
+  }
+  if (error instanceof z.ZodError) {
+    const unknownClipIssue = error.issues.some(
+      (issue) =>
+        issue.code === "invalid_union" &&
+        issue.path[0] === "clips" &&
+        issue.path.at(-1) === "kind",
+    );
+    if (unknownClipIssue) {
+      return "This game's animation file has a kind of clip that Animatica doesn't know.";
+    }
+    return "The motion document is not valid.";
+  }
+  return "The motion document is not valid.";
+}
+
 function parseMotionBytes(bytes: Buffer):
   | {
       readonly ok: true;
@@ -222,10 +258,7 @@ function parseMotionBytes(bytes: Buffer):
   } catch (error) {
     return {
       ok: false,
-      error:
-        error instanceof Error
-          ? `The motion document is invalid. ${error.message}`
-          : "The motion document is invalid.",
+      error: formatMotionReadError(parsedJson, error),
     };
   }
 }
@@ -1871,9 +1904,7 @@ export async function openSceneFolder(
           );
           const parsedScene = BuiltScene.safeParse(updatedScene);
           if (!parsedScene.success) {
-            return refused(
-              `Replacing the picture produced an invalid scene: ${parsedScene.error.issues.map((i) => i.message).join("; ")}`,
-            );
+            return refused("Replacing the picture produced an invalid scene.");
           }
 
           const committed = await commitChanges({
