@@ -120,3 +120,51 @@ test("the demo opens and its slider redraws both rigs", async ({ page }) => {
   expect((await pixels()).every((frame, i) => frame !== before[i])).toBe(true);
   expect(errors).toEqual([]);
 });
+
+test("player rest drawing of a stance rig agrees with renderRigRest within the two-drawings limit", async ({
+  page,
+}) => {
+  const { frog60, raccoon60, frogLarge, raccoon60Pixel65_63Compared } =
+    await page.evaluate(() => window.motionProbe.restDrawingAgreement());
+  const maskCheck = await page.evaluate(() =>
+    window.motionProbe.comparisonMaskCheck(),
+  );
+  expect(maskCheck.sameWindingSharedEdgeCompared).toBe(true);
+  expect(maskCheck.oppositeWindingSharedEdgeExcluded).toBe(true);
+  expect(raccoon60Pixel65_63Compared).toBe(true);
+  for (const [label, res] of [
+    ["frog60", frog60],
+    ["raccoon60", raccoon60],
+    ["frogLarge", frogLarge],
+  ] as const) {
+    expect(res.excludedPixels, label).toBeLessThan(res.visiblePixels * 0.02);
+    expect(
+      res.maxInterior,
+      `${label} ${JSON.stringify(res.maxAt)}`,
+    ).toBeLessThanOrEqual(8);
+    expect(res.meanAll, label).toBeLessThanOrEqual(1);
+  }
+});
+
+test("folded two-color mesh with a hand-built atlas agrees within limits", async ({
+  page,
+}) => {
+  const res = await page.evaluate(() =>
+    window.motionProbe.foldedTwoColorHandBuiltAtlas(),
+  );
+  expect(res.excludedPixels).toBeLessThan(res.visiblePixels * 0.02);
+  expect(res.maxInterior, JSON.stringify(res.maxAt)).toBeLessThanOrEqual(8);
+  expect(res.meanAll).toBeLessThanOrEqual(1);
+});
+
+test("stance packed atlases isolate contrasting neighbors at low scales", async ({
+  page,
+}) => {
+  const results = await page.evaluate(() =>
+    window.motionProbe.packedNeighborLeakage(),
+  );
+  for (const r of results) {
+    expect(r.maxBluePixi, `scale ${r.scale}`).toBe(0);
+    expect(r.maxBlueRest, `scale ${r.scale}`).toBe(0);
+  }
+});
