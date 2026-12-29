@@ -160,7 +160,7 @@ export interface SymbolNode {
     options?: SymbolClipOptions,
   ): Promise<SymbolClipResult>;
   /** Stops active clips on this grid cell (emitting clipEnded with reason "stopped"). */
-  stopClips(clip?: string): void;
+  stopClips(clip?: string, options?: { readonly cut?: boolean }): void;
   remove(): void;
 }
 

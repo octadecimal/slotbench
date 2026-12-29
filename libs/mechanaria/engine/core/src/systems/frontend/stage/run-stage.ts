@@ -33,6 +33,7 @@ export interface SymbolClipHost {
     scene: string,
     position?: { readonly column: number; readonly row: number },
     clip?: string,
+    cut?: boolean,
   ): void;
   endSymbolClip(request: {
     readonly scene: string;
@@ -236,8 +237,8 @@ export function runStage(parts: StageParts): StageRun {
         announce("clipEnded", { ...result });
         return Promise.resolve(result);
       },
-      stopSymbolClips(scene, position, clip) {
-        clips?.stopSymbolClips(scene, position, clip);
+      stopSymbolClips(scene, position, clip, cut) {
+        clips?.stopSymbolClips(scene, position, clip, cut);
       },
       endSymbolClip(request) {
         if (clips) return clips.endSymbolClip(request);

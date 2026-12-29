@@ -334,13 +334,23 @@ class RecordedPart implements StagePart {
           ...(options?.onMarker && { onMarker: options.onMarker }),
         });
       },
-      stopClips: (clip) => {
+      stopClips: (clip, options) => {
         if (!isAlive() || !position) return;
-        this.#symbolHost()?.stopSymbolClips(this.#sceneId, position, clip);
+        this.#symbolHost()?.stopSymbolClips(
+          this.#sceneId,
+          position,
+          clip,
+          options?.cut,
+        );
       },
       remove: () => {
         if (position) {
-          this.#symbolHost()?.stopSymbolClips(this.#sceneId, position);
+          this.#symbolHost()?.stopSymbolClips(
+            this.#sceneId,
+            position,
+            undefined,
+            true,
+          );
         }
         remove();
       },

@@ -153,6 +153,13 @@ interface BoundRig {
   readonly followers: readonly string[];
 }
 
+interface SymbolPlayMeta {
+  readonly playerId: number;
+  readonly clip: string;
+  readonly subject: { readonly kind: "symbol"; readonly id: string };
+  readonly position: { readonly column: number; readonly row: number };
+}
+
 interface ScenePlayer {
   readonly scene: Scene;
   readonly motion: MotionDocument;
@@ -160,6 +167,8 @@ interface ScenePlayer {
   readonly motionScene: MotionScene;
   readonly player: MotionPlayer;
   readonly playIds: Map<number, number>;
+  readonly symbolPlays: Map<number, SymbolPlayMeta>;
+  readonly symbolEaseIds: Map<string, number>;
   readonly restGroups: RestGroup[];
   readonly boundRigs: Map<string, BoundRig>;
   readonly suppressed: Set<string>;
@@ -423,6 +432,8 @@ export function createStageMotion(
       motionScene,
       player,
       playIds: new Map(),
+      symbolPlays: new Map(),
+      symbolEaseIds: new Map(),
       restGroups,
       boundRigs,
       suppressed,
@@ -521,11 +532,25 @@ export function createStageMotion(
     changed();
   };
 
+  const SYMBOL_EASE_OUT_MS = 120;
+  const cellEaseKey = (pos: {
+    readonly column: number;
+    readonly row: number;
+  }) => `${pos.column}:${pos.row}`;
+
   const hooks: StageMotionHooks = {
     play(sceneId, playId, options) {
       if (destroyed) return;
       const entry = players.get(sceneId);
       if (!entry) return;
+      if (options.subject.kind === "symbol" && options.position) {
+        const key = cellEaseKey(options.position);
+        const easing = entry.symbolEaseIds.get(key);
+        if (easing !== undefined) {
+          entry.symbolEaseIds.delete(key);
+          entry.player.stop(easing, options.start);
+        }
+      }
       const playerId = entry.player.play(options.clip, options.start, {
         ...((options.subject.kind === "element" ||
           options.subject.kind === "symbol") && { target: options.subject }),
@@ -535,6 +560,14 @@ export function createStageMotion(
       });
       if (playerId !== undefined) {
         entry.playIds.set(playId, playerId);
+        if (options.subject.kind === "symbol" && options.position) {
+          entry.symbolPlays.set(playId, {
+            playerId,
+            clip: options.clip,
+            subject: options.subject,
+            position: options.position,
+          });
+        }
       }
     },
     stop(sceneId, playId, time) {
@@ -543,11 +576,48 @@ export function createStageMotion(
       if (!entry) return;
       const playerId = entry.playIds.get(playId);
       if (playerId === undefined) return;
+      const symbolMeta = entry.symbolPlays.get(playId);
       entry.playIds.delete(playId);
+      entry.symbolPlays.delete(playId);
+      if (symbolMeta && time !== undefined) {
+        const key = cellEaseKey(symbolMeta.position);
+        const prevEase = entry.symbolEaseIds.get(key);
+        if (prevEase !== undefined) {
+          entry.symbolEaseIds.delete(key);
+          entry.player.stop(prevEase);
+        }
+        // Start a strength-0 ease-out play before stopping the active clip so
+        // `@slotbench/motion/pixi`'s own 120 ms blend eases the interrupted pose
+        // smoothly back to rest while the symbol travels with its strip.
+        const easeId = entry.player.play(symbolMeta.clip, time, {
+          target: symbolMeta.subject,
+          position: symbolMeta.position,
+          blend: SYMBOL_EASE_OUT_MS,
+          strength: 0,
+        });
+        if (easeId !== undefined) {
+          entry.player.stop(easeId, time + SYMBOL_EASE_OUT_MS);
+          entry.symbolEaseIds.set(key, easeId);
+        }
+        entry.player.stop(playerId, time);
+        return;
+      }
       entry.player.stop(playerId, time);
     },
+    cutSymbolEase(sceneId, position) {
+      if (destroyed) return;
+      const entry = players.get(sceneId);
+      if (!entry) return;
+      const key = cellEaseKey(position);
+      const easeId = entry.symbolEaseIds.get(key);
+      if (easeId === undefined) return;
+      entry.symbolEaseIds.delete(key);
+      entry.player.stop(easeId);
+    },
     end(sceneId, playId) {
-      players.get(sceneId)?.playIds.delete(playId);
+      const entry = players.get(sceneId);
+      entry?.playIds.delete(playId);
+      entry?.symbolPlays.delete(playId);
     },
     clear(sceneId) {
       if (destroyed) return;
@@ -555,11 +625,15 @@ export function createStageMotion(
         const entry = players.get(sceneId);
         if (!entry) return;
         entry.playIds.clear();
+        entry.symbolPlays.clear();
+        entry.symbolEaseIds.clear();
         entry.player.clear();
         return;
       }
       for (const entry of players.values()) {
         entry.playIds.clear();
+        entry.symbolPlays.clear();
+        entry.symbolEaseIds.clear();
         entry.player.clear();
       }
     },
@@ -709,6 +783,8 @@ export function createStageMotion(
         entry.player.destroy();
         entry.built.clearSymbolRest();
         entry.playIds.clear();
+        entry.symbolPlays.clear();
+        entry.symbolEaseIds.clear();
         entry.boundRigs.clear();
         entry.suppressed.clear();
         for (const rest of entry.restGroups.splice(0)) {

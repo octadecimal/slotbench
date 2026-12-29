@@ -404,6 +404,14 @@ export class DrawnPart implements StagePart {
         if (id !== undefined && !this.#symbols().has(id)) {
           throw new Error(`The scene has no picture for symbol "${id}".`);
         }
+        if (position && shown !== undefined && id !== shown) {
+          this.#symbolHost()?.stopSymbolClips(
+            this.#sceneId,
+            position,
+            undefined,
+            true,
+          );
+        }
         shown = id;
         refresh();
         this.#changed();
@@ -466,14 +474,24 @@ export class DrawnPart implements StagePart {
           ...(options?.onMarker && { onMarker: options.onMarker }),
         });
       },
-      stopClips: (clip?: string) => {
+      stopClips: (clip?: string, options?: { readonly cut?: boolean }) => {
         if (isRemoved || !position) return;
-        this.#symbolHost()?.stopSymbolClips(this.#sceneId, position, clip);
+        this.#symbolHost()?.stopSymbolClips(
+          this.#sceneId,
+          position,
+          clip,
+          options?.cut,
+        );
       },
       remove: () => {
         if (isRemoved) return;
         if (position) {
-          this.#symbolHost()?.stopSymbolClips(this.#sceneId, position);
+          this.#symbolHost()?.stopSymbolClips(
+            this.#sceneId,
+            position,
+            undefined,
+            true,
+          );
         }
         setLifted(false);
         isRemoved = true;

@@ -187,3 +187,148 @@ test("Pocket Lines plays symbol landing and win clips and snaps cleanly during a
   expect(server.closed()).toHaveLength(2);
   expect(errors).toEqual([]);
 });
+
+test("interrupting land or win with a spin puts the cell back inside the mask immediately, eases smoothly over 120 ms at 16 and 50 ms frames, and matches an unclipped spin afterwards", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.setViewportSize({ width: 640, height: 360 });
+
+  for (const scenario of [
+    { clip: "land", interruptAt: 105, peakDeltaW: 20 },
+    { clip: "grow", interruptAt: 400, peakDeltaW: 64 },
+  ] as const) {
+    for (const frameMs of [16, 50] as const) {
+      await page.goto("/e2e/pages/symbol-motion.html");
+      await expect(page).toHaveTitle("Ready");
+
+      // Capture reference screenshot of a clean spin without any clip at the first frame >= 120 ms.
+      const finalMs = Math.ceil(120 / frameMs) * frameMs;
+      const finalDy = (((28 / 1000) * finalMs * finalMs) / (2 * 250)) * 100;
+      await page.evaluate((dy) => {
+        const { moveReel, draw } = window.symbolMotionProof;
+        moveReel(0, dy);
+        draw();
+      }, finalDy);
+      const cleanSpinShot = await page.locator("canvas").screenshot();
+
+      // Reload fresh and interrupt the clip at its peak with a rolling strip.
+      await page.goto("/e2e/pages/symbol-motion.html");
+      await expect(page).toHaveTitle("Ready");
+
+      const trace = await page.evaluate(
+        ({ clip, interruptAt, stepMs }) => {
+          const { stage, cell, moveReel, advance, draw, pixelAt, redBounds } =
+            window.symbolMotionProof;
+          const speed = 28 / 1000;
+          const speedUpMs = 250;
+          const travelPx = (ms: number) =>
+            (ms < speedUpMs
+              ? (speed * ms * ms) / (2 * speedUpMs)
+              : speed * (ms - speedUpMs / 2)) * 100;
+
+          // Measure cell (1, 0) (col 1, clear of overlay at x=150..210) AND cell (0, 0) (adjacent to mask edge).
+          void cell(0, 0).playClip(clip, { blend: 0 });
+          void cell(1, 0).playClip(clip, { blend: 0 });
+          advance(interruptAt);
+          draw();
+          const beforeCol1 = redBounds(220, 320, 80, 180)!;
+          // Interrupt both with spin start (cell returns inside mask on the same frame).
+          cell(0, 0).stopClips();
+          cell(1, 0).stopClips();
+          draw();
+
+          const playingAfterStop = stage.running.read("playing");
+          // Nothing of cell (0, 0) outside the mask on the very frame the spin starts!
+          const outsideAbove = pixelAt(130, 68);
+          const outsideLeft = pixelAt(108, 130);
+
+          const frames: {
+            readonly elapsed: number;
+            readonly width: number;
+            readonly height: number;
+            readonly relCenterY: number;
+            readonly siblingWidth: number;
+          }[] = [];
+
+          const measureAt = (elapsed: number, dy: number) => {
+            // Opening is y=80..280, col 1 is x=220..320 (centered at x=270, row 0 center y=130+dy).
+            // Sample col 1 across x=190..350 so grow's 144 px width is measured cleanly when clear of neighbors,
+            // and restrict vertically to row 0 (above row 1's top edge y=190+dy).
+            const b = redBounds(220, 320, 80, Math.min(280, 185 + dy))!;
+            // Neighbor cell (3, 0) (col 3, x=420..520) stays completely unbent (width 80 px).
+            const sib = redBounds(420, 520, 80, 180)!;
+            frames.push({
+              elapsed,
+              width: b.width,
+              height: b.height,
+              relCenterY: (b.minY + b.maxY) / 2 - dy,
+              siblingWidth: sib.width,
+            });
+          };
+
+          measureAt(0, 0);
+          let elapsed = 0;
+          while (elapsed < 120) {
+            advance(stepMs);
+            elapsed += stepMs;
+            const dy = travelPx(elapsed);
+            moveReel(0, dy);
+            moveReel(1, dy);
+            draw();
+            measureAt(elapsed, dy);
+          }
+          // Reset col 1 to 0 for pixel comparison with cleanSpinShot (which only moved col 0).
+          moveReel(1, 0);
+          draw();
+
+          return {
+            beforeWidth: beforeCol1.width,
+            playingAfterStop,
+            outsideAbove,
+            outsideLeft,
+            frames,
+          };
+        },
+        {
+          clip: scenario.clip,
+          interruptAt: scenario.interruptAt,
+          stepMs: frameMs,
+        },
+      );
+
+      expect(trace.playingAfterStop).toEqual([]);
+      expect(trace.outsideAbove).toEqual([16, 32, 64]);
+      expect(trace.outsideLeft).toEqual([16, 32, 64]);
+
+      // Frame 0 width matches beforeStop (masked to column width 100 px for grow, exact 100 px for land).
+      const maxStepW = scenario.peakDeltaW * (frameMs / 120) * 1.55 + 3;
+      let prev = trace.frames[0]!;
+      expect(prev.width).toBeGreaterThan(95);
+      for (const frame of trace.frames.slice(1)) {
+        expect(Math.abs(frame.width - prev.width)).toBeLessThanOrEqual(
+          maxStepW,
+        );
+        expect(frame.siblingWidth).toBe(80);
+        if (frame.elapsed <= 64) {
+          // Still visibly easing toward rest width 80 px across the first half of the 120 ms!
+          expect(frame.width).toBeGreaterThan(82);
+        }
+        prev = frame;
+      }
+      // After 120 ms, width is back to exact rest (80 px) and every pixel of the canvas
+      // matches an unclipped spin at the exact same reel offset!
+      expect(prev.width).toBe(80);
+      const afterEaseShot = await page.locator("canvas").screenshot();
+      const diff = await compare(page, afterEaseShot, cleanSpinShot, {
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+      });
+      expect(diff.different).toBe(0);
+    }
+  }
+  expect(errors).toEqual([]);
+});

@@ -270,6 +270,7 @@ function symbolsOn(area: StageElement) {
     let start: Reel | undefined;
     let landing: Reel | undefined;
     let moved = false;
+    let shifted = false;
     let phase: number | undefined;
     const fromList = (cell: number) => {
       const index = (column + (phase ?? 0) - cell - 1) % list.length;
@@ -297,6 +298,7 @@ function symbolsOn(area: StageElement) {
     part.onRoll((frame) => {
       if (!frame || frame === "move" || frame.settled) {
         moved = frame === "move";
+        shifted = false;
         if (frame !== "move")
           phase = frame
             ? ((phase ?? 0) + frame.distance) % list.length
@@ -316,6 +318,14 @@ function symbolsOn(area: StageElement) {
         landing ??= current;
       }
       const whole = Math.floor(distance);
+      if (!shifted && whole > 0) {
+        shifted = true;
+        // Cut any lingering ease-out before slots shift to new symbols (only reachable
+        // at speeds > 34.7 cells/s; at default 28 cells/s whole stays 0 through 133.6 ms).
+        for (const cell of columnCells) {
+          cell.node.stopClips(undefined, { cut: true });
+        }
+      }
       const resultGrid =
         landsAt === undefined ? undefined : (landing ?? current);
       for (const [i, draw] of slots.entries()) {

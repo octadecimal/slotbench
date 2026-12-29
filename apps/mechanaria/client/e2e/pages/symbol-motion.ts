@@ -18,12 +18,26 @@ declare global {
     symbolMotionProof: {
       readonly stage: PageStage;
       readonly cell: (col: number, row: number) => SymbolNode;
+      readonly moveReel: (col: number, dy: number) => void;
       readonly advance: (ms: number) => void;
       readonly draw: () => void;
       readonly pixelAt: (
         x: number,
         y: number,
       ) => readonly [number, number, number];
+      readonly redBounds: (
+        xMin: number,
+        xMax: number,
+        yMin: number,
+        yMax: number,
+      ) => {
+        readonly minX: number;
+        readonly maxX: number;
+        readonly minY: number;
+        readonly maxY: number;
+        readonly width: number;
+        readonly height: number;
+      } | null;
     };
   }
 }
@@ -109,6 +123,22 @@ const motionDoc: MotionDocument = {
     },
   ],
   clips: [
+    {
+      kind: "movement",
+      id: "cherry-land",
+      name: "land",
+      target: { kind: "symbol", id: "cherry" },
+      length: 300,
+      strength: 1,
+      hold: 0,
+      easing: "even",
+      whole: [
+        { at: 0, pose: [0, 0, 0, 1, 1] },
+        { at: 0.35, pose: [0, 12, 0, 1.25, 0.7] },
+        { at: 1, pose: [0, 0, 0, 1, 1] },
+      ],
+      bones: [],
+    },
     {
       kind: "movement",
       id: "cherry-grow",
@@ -282,9 +312,56 @@ function readCanvasPixel(
   return [r!, g!, b!];
 }
 
+function measureRedBounds(
+  xMin: number,
+  xMax: number,
+  yMin: number,
+  yMax: number,
+) {
+  const ctx = new OffscreenCanvas(canvas!.width, canvas!.height).getContext(
+    "2d",
+  )!;
+  ctx.drawImage(canvas!, 0, 0);
+  const scale = canvas!.width / canvas!.clientWidth;
+  const sx = Math.max(0, Math.floor(xMin * scale));
+  const sy = Math.max(0, Math.floor(yMin * scale));
+  const sw = Math.min(canvas!.width - sx, Math.ceil((xMax - xMin) * scale));
+  const sh = Math.min(canvas!.height - sy, Math.ceil((yMax - yMin) * scale));
+  const data = ctx.getImageData(sx, sy, sw, sh).data;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let py = 0; py < sh; py += 1) {
+    for (let px = 0; px < sw; px += 1) {
+      const i = (py * sw + px) * 4;
+      if (data[i]! > 200 && data[i + 1]! < 80 && data[i + 2]! < 80) {
+        const cx = (sx + px) / scale;
+        const cy = (sy + py) / scale;
+        if (cx < minX) minX = cx;
+        if (cx > maxX) maxX = cx;
+        if (cy < minY) minY = cy;
+        if (cy > maxY) maxY = cy;
+      }
+    }
+  }
+  if (!Number.isFinite(minX)) return null;
+  return {
+    minX,
+    maxX,
+    minY,
+    maxY,
+    width: maxX - minX + 1,
+    height: maxY - minY + 1,
+  };
+}
+
 window.symbolMotionProof = {
   stage,
   cell: (col, row) => cells[col]![row]!,
+  moveReel(col, dy) {
+    area.reel(col).move(0, dy);
+  },
   advance(ms) {
     clock.advance(ms);
   },
@@ -294,6 +371,10 @@ window.symbolMotionProof = {
   pixelAt(x, y) {
     stage.draw();
     return readCanvasPixel(x, y);
+  },
+  redBounds(xMin, xMax, yMin, yMax) {
+    stage.draw();
+    return measureRedBounds(xMin, xMax, yMin, yMax);
   },
 };
 document.title = "Ready";

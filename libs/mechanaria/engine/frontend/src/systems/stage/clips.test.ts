@@ -1786,6 +1786,22 @@ describe("symbol clips on real Pixi stage", () => {
       clips: [
         {
           kind: "movement",
+          id: "cherry-land",
+          name: "land",
+          target: { kind: "symbol", id: "cherry" },
+          length: 300,
+          strength: 1,
+          hold: 0,
+          easing: "even",
+          whole: [
+            { at: 0, pose: [0, 0, 0, 1, 1] },
+            { at: 0.35, pose: [0, 14, 0, 1.24, 0.74] },
+            { at: 1, pose: [0, 0, 0, 1, 1] },
+          ],
+          bones: [],
+        },
+        {
+          kind: "movement",
           id: "cherry-win",
           name: "win",
           target: { kind: "symbol", id: "cherry" },
@@ -2146,6 +2162,174 @@ describe("symbol clips on real Pixi stage", () => {
       draw();
       await play;
       expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("eases an interrupted land or win clip smoothly back to rest inside the mask over 120 ms at 16 ms and 50 ms frames, cuts on snap, and never bends another symbol", async () => {
+    const { scene, textures } = await buildSymbolFixture();
+    const speed = 28 / 1000; // default 28 cells/s
+    const speedUpMs = 250;
+    const cellHeight = 100;
+    const travelCells = (ms: number) =>
+      ms < speedUpMs
+        ? (speed * ms * ms) / (2 * speedUpMs)
+        : speed * (ms - speedUpMs / 2);
+
+    for (const scenario of [
+      { clip: "land", interruptAt: 105, restHeight: 100, peakDelta: 26 },
+      { clip: "win", interruptAt: 450, restHeight: 100, peakDelta: 50 },
+    ] as const) {
+      for (const frameMs of [16, 50] as const) {
+        const { clock, stage, built, draw, dispose } = openRealStage(
+          scene,
+          textures,
+        );
+        try {
+          const area = stage.system.element({
+            scene: "sym-arena",
+            element: "reels",
+          });
+          const reel0 = area.reel(0);
+          const cell0 = reel0.attachSymbol({ x: 120, y: 80 }, 0);
+          const cell1 = reel0.attachSymbol({ x: 120, y: 180 }, 1);
+          cell0.show("cherry");
+          cell1.show("lemon");
+          const slot0 = built.symbolSlot(0, 0)!;
+          const slot1 = built.symbolSlot(0, 1)!;
+          const homeSlot0 = slot0.cell.parent!;
+          const sprite0 = slot0.cell.children[0]!;
+          const sprite1 = slot1.cell.children[0]!;
+
+          const play = cell0.playClip(scenario.clip, { blend: 0 });
+          clock.advance(scenario.interruptAt);
+          draw();
+          expect(slot0.cell.parent).toBe(built.liftedLayer);
+
+          const measureCell0 = () => {
+            const mesh = symbolMesh(built, 0, 0);
+            let meshVisible = mesh !== undefined;
+            for (
+              let cur = mesh as
+                { visible: boolean; parent?: unknown } | undefined;
+              cur && cur !== slot0.rigParent;
+              cur = cur.parent as typeof cur
+            ) {
+              if (!cur.visible) {
+                meshVisible = false;
+                break;
+              }
+            }
+            // Never both drawn and never neither drawn.
+            expect(sprite0.renderable !== meshVisible).toBe(true);
+            // Sibling symbol on the same strip stays unbent at rest.
+            expect(sprite1.renderable).toBe(true);
+            expect(symbolMesh(built, 0, 1)).toBeUndefined();
+            if (!meshVisible || !mesh) {
+              return { height: scenario.restHeight, centerY: 80 };
+            }
+            const pos = (mesh.geometry as MeshGeometry).positions;
+            const ys = [pos[1]!, pos[3]!, pos[5]!, pos[7]!];
+            const minY = Math.min(...ys);
+            const maxY = Math.max(...ys);
+            return {
+              height: maxY - minY,
+              centerY: (minY + maxY) / 2,
+            };
+          };
+
+          const beforeStop = measureCell0();
+          expect(
+            Math.abs(beforeStop.height - scenario.restHeight),
+          ).toBeGreaterThan(20);
+
+          // Spin starts: clip ends immediately, playing is empty, cell returns inside mask.
+          cell0.stopClips();
+          const result = await play;
+          expect(result.reason).toBe("stopped");
+          expect(stage.running.read("playing")).toEqual([]);
+          expect(slot0.cell.parent).toBe(homeSlot0);
+          draw();
+
+          // Frame 0 (same frame as spin start): pose has not jumped!
+          const atStop = measureCell0();
+          expect(Math.abs(atStop.height - beforeStop.height)).toBeLessThan(1);
+          expect(Math.abs(atStop.centerY - beforeStop.centerY)).toBeLessThan(1);
+
+          // Step frame by frame while the strip travels down during the 120 ms ease-out.
+          let prev = atStop;
+          let elapsed = 0;
+          const maxStep = scenario.peakDelta * (frameMs / 120) * 1.45 + 2;
+          while (elapsed < 120) {
+            clock.advance(frameMs);
+            elapsed += frameMs;
+            const cellsMoved = travelCells(elapsed);
+            if (elapsed < 120) {
+              // At default 28 cells/s the strip has not moved a full cell before 120 ms.
+              expect(cellsMoved).toBeLessThan(1);
+            }
+            reel0.move(0, cellsMoved * cellHeight);
+            draw();
+            const cur = measureCell0();
+            const deltaH = Math.abs(cur.height - prev.height);
+            expect(deltaH).toBeLessThanOrEqual(maxStep);
+            if (elapsed < 120) {
+              // Still easing toward rest, not yet snapped to rest!
+              expect(
+                Math.abs(cur.height - scenario.restHeight),
+              ).toBeGreaterThan(0.5);
+              expect(sprite0.renderable).toBe(false);
+            }
+            prev = cur;
+          }
+          // First frame >= 120 ms: completely back at rest sprite.
+          expect(sprite0.renderable).toBe(true);
+          expect(prev.height).toBe(scenario.restHeight);
+        } finally {
+          dispose();
+        }
+      }
+    }
+
+    // Snap during the 120 ms ease-out cuts immediately and silently to rest,
+    // and an explicit cut (used when a fast strip shifts by a full cell) clears immediately.
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      const area = stage.system.element({
+        scene: "sym-arena",
+        element: "reels",
+      });
+      const cell0 = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      cell0.show("cherry");
+      const sprite0 = built.symbolSlot(0, 0)!.cell.children[0]!;
+
+      const p1 = cell0.playClip("win", { blend: 0 });
+      clock.advance(450);
+      draw();
+      cell0.stopClips();
+      await p1;
+      clock.advance(40);
+      draw();
+      expect(sprite0.renderable).toBe(false);
+      stage.running.snap();
+      draw();
+      expect(sprite0.renderable).toBe(true);
+
+      const p2 = cell0.playClip("win", { blend: 0 });
+      clock.advance(450);
+      draw();
+      cell0.stopClips();
+      await p2;
+      clock.advance(40);
+      draw();
+      expect(sprite0.renderable).toBe(false);
+      cell0.stopClips(undefined, { cut: true });
+      draw();
+      expect(sprite0.renderable).toBe(true);
     } finally {
       dispose();
     }
