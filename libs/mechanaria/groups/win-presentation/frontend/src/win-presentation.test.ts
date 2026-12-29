@@ -563,11 +563,25 @@ it("counts each paying spin to its own running total instead of jumping to the r
   ]);
   const { present, pass, screen, reported } = open();
   present(twoPayingSpins);
-  // First spin's win-rules-evaluated (60ms * 2) + first award-applied countUp (80ms)
-  await pass(250);
-  expect(screen().amount).toBe("$6.00");
-  await pass(300);
-  expect(screen().amount).toBe("$12.00");
+  // Follow every 16 ms step of spin 1's marks and count: amount must never exceed $6.00 during spin 1.
+  const spin1Amounts: string[] = [];
+  for (let ms = 0; ms < 208; ms += 16) {
+    await pass(16);
+    spin1Amounts.push(screen().amount);
+  }
+  const parse = (s: string) =>
+    s === "" ? 0 : Math.round(Number(s.replace(/[^0-9.]/g, "")) * 100);
+  expect(Math.max(...spin1Amounts.map(parse))).toBe(600);
+  expect(spin1Amounts.at(-1)).toBe("$6.00");
+
+  // Spin 2 rises from $6.00 to $12.00 without exceeding $12.00.
+  const spin2Amounts: string[] = [];
+  for (let ms = 0; ms < 304; ms += 16) {
+    await pass(16);
+    spin2Amounts.push(screen().amount);
+  }
+  expect(Math.max(...spin2Amounts.map(parse))).toBe(1200);
+  expect(spin2Amounts.at(-1)).toBe("$12.00");
   expect(reported).toEqual([]);
 });
 

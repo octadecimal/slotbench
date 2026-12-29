@@ -439,8 +439,16 @@ for (const start of [
             .toBuffer({ resolveWithObject: true });
           let pixels = 0;
           for (let i = 0; i < data.length; i += channels) {
-            if (data[i] === 46 && data[i + 1] === 64 && data[i + 2] === 94)
-              pixels++;
+            const r = data[i]!;
+            const g = data[i + 1]!;
+            const b = data[i + 2]!;
+            const bare = r === 46 && g === 64 && b === 94;
+            // Under the 46% black sheet on a big/feature win, (46, 64, 94) becomes ~(25, 35, 51).
+            const sheeted =
+              Math.abs(r - 25) <= 2 &&
+              Math.abs(g - 35) <= 2 &&
+              Math.abs(b - 51) <= 2;
+            if (bare || sheeted) pixels++;
           }
           return pixels > 1_000;
         };
@@ -506,7 +514,7 @@ for (const start of [
           expect(lineAt).toBeGreaterThanOrEqual(2400);
           expect(lineAt).toBeLessThanOrEqual(2550);
           expect(await soundCount("620 ms")).toBe(0);
-          await page.clock.runFor(200);
+          await page.clock.runFor(320);
           expect(await figure(await picture())).toEqual(restingFigure);
           expect(server.closed().map(({ as, total }) => [as, total])).toEqual([
             ["settled", "0"],

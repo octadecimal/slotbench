@@ -538,16 +538,7 @@ describe("win sizes, dark sheet, and soft leaving", () => {
   it("cuts the outer ring and keeps the middle island dark for the 8 outer cells of 3x3", async () => {
     const { model, mark, sheet, clock } = open({ time: 600 });
     model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
-    void mark(
-      [0, 0],
-      [1, 0],
-      [2, 0],
-      [0, 1],
-      [2, 1],
-      [0, 2],
-      [1, 2],
-      [2, 2],
-    );
+    void mark([0, 0], [1, 0], [2, 0], [0, 1], [2, 1], [0, 2], [1, 2], [2, 2]);
     clock.advance(600);
     await settle();
     const sheetShape = sheet();
@@ -567,5 +558,53 @@ describe("win sizes, dark sheet, and soft leaving", () => {
     // One positive-area outer opening (~80,000) and one negative-area inner island (~-10,000).
     expect(areas.some((a: number) => a > 70000)).toBe(true);
     expect(areas.some((a: number) => a < -9000)).toBe(true);
+  });
+
+  it("eases a returning box over 150 to 200 ms even when three lines share maxTime", async () => {
+    const { model, mark, outlines, clock } = open({
+      time: 600,
+      maxTime: 1200,
+    });
+    // Simulate 3 accepted lines so each mark gets 1200 / 3 = 400 ms (arrival 60 ms).
+    model.write("round.events", [
+      {
+        payload: {
+          kind: "win-rules-evaluated",
+          candidates: [
+            { disposition: "accepted" },
+            { disposition: "accepted" },
+            { disposition: "accepted" },
+          ],
+        },
+      },
+    ]);
+    model.write("round.cursor", 0);
+    const box = (reel: number, row: number) =>
+      outlines().find(
+        (s) =>
+          s.shape === "rectangle" &&
+          Math.abs(s.x - (reel * 100 - 245)) < 1 &&
+          Math.abs(s.y - (row * 100 - 145)) < 1,
+      );
+
+    // Line 1: [0, 0]
+    void mark([0, 0]);
+    clock.advance(400);
+    await settle();
+    // Line 2: [1, 0], so [0, 0] eases down to 0.55.
+    void mark([1, 0]);
+    clock.advance(400);
+    await settle();
+    expect(box(0, 0)?.opacity).toBeCloseTo(0.55, 5);
+
+    // Line 3: [0, 0] (returning) and [2, 0] (new).
+    void mark([0, 0], [2, 0]);
+    clock.advance(64);
+    // New box [2, 0] has finished its 60 ms arrival, while returning box [0, 0] must still be easing (< 0.95).
+    expect(box(2, 0)?.opacity).toBe(1);
+    expect(box(0, 0)?.opacity).toBeGreaterThan(0.55);
+    expect(box(0, 0)?.opacity).toBeLessThan(0.95);
+    clock.advance(112);
+    expect(box(0, 0)?.opacity).toBe(1);
   });
 });

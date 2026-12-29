@@ -38,7 +38,7 @@ Unknown fields are refused everywhere. Places (`x`, `y`, `width`, `height`) are 
 
 - `version`: `1`.
 - `title`: non-empty string (at least one non-space character) shown and spoken by the page.
-- `wins` (optional): `{ mediumLimit?, bigLimit?, strength? }` overriding the default win-size thresholds (`mediumLimit: 3`, `bigLimit: 8`, with `bigLimit >= mediumLimit > 0`) and movement strength (`strength` in `[0, 1]`, default `1`).
+- `wins` (optional): `{ mediumLimit?, bigLimit?, strength? }` overriding the default win-size thresholds (`mediumLimit: 3`, `bigLimit: 8`, with `bigLimit > mediumLimit > 0`) and movement strength (`strength` in `[0, 1]`, default `1`).
 - `symbols`: exact keys `low-1`, `low-2`, `low-3`, `high-1`, `high-2`, `top`, each `{ picture, scale? }`. `scale` (in `[0.5, 1.5]`, defaults to `1`) scales a symbol relative to fitting into 90% of its strip's width and 84% of its row's height, centered. Two symbols may not share a picture. Symbol pictures are trimmed and have no proportions to check; the maker draws the symbols' own shadows.
 - `landscape`, `portrait`: both required. `size` is whole pixels (`width > height` in landscape, `height > width` in portrait).
 - `safeArea` (optional): what must always stay visible; defaults to `size`, must lie inside `size`, and fractions are rounded inward by the maker.

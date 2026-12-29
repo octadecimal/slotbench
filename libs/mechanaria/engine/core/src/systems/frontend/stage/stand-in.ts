@@ -79,7 +79,7 @@ export function createStandInStage(
       if (!portrait) return [];
       const landBounds = size ?? sceneBounds(elements);
       const portBounds = portrait.size ?? sceneBounds(portrait.elements);
-      const uprightReels = reels && {
+      const portraitReels = reels && {
         ...reels,
         opening: moveWith(
           reels.opening,
@@ -88,15 +88,15 @@ export function createStandInStage(
         ),
       };
       return [...(built.get(id) ?? [])].map(([name, part]) => {
-        const upright = portrait.elements[name];
-        if (!upright) throw new Error(`"${name}" has no upright place.`);
+        const portraitPlace = portrait.elements[name];
+        if (!portraitPlace) throw new Error(`"${name}" has no portrait place.`);
         const landscape = measure(elements[name]!, reels, landBounds);
-        const next = measure(upright, uprightReels, portBounds);
+        const next = measure(portraitPlace, portraitReels, portBounds);
         return { part, landscape, next };
       });
     },
   );
-  let upright = false;
+  let isPortrait = false;
   let reduced = false;
   return {
     ...runStage({
@@ -114,10 +114,10 @@ export function createStandInStage(
       reduced = next;
     },
     turn(next) {
-      if (upright === next) return;
-      upright = next;
+      if (isPortrait === next) return;
+      isPortrait = next;
       for (const { part, landscape, next } of turns) {
-        part.place(upright ? next : landscape);
+        part.place(isPortrait ? next : landscape);
       }
       for (const { part } of turns) part.layoutChanged();
     },
@@ -209,7 +209,7 @@ class RecordedPart implements StagePart {
         factor = next;
         update();
       },
-      maxScale: (words, availableHeight) => {
+      maxScale: (words, room) => {
         const box =
           typeof look.within === "function"
             ? look.within(this.rest)
@@ -221,11 +221,26 @@ class RecordedPart implements StagePart {
           box.width / estWidth,
           box.height / estHeight,
         );
-        const room = Math.min(
-          box.width / estWidth,
-          (availableHeight ?? box.height) / estHeight,
-        );
-        return fitScale > 0 ? Math.max(1, room / fitScale) : 1;
+        const maxW =
+          typeof room === "object" && room.width !== undefined
+            ? Math.min(box.width, room.width)
+            : box.width;
+        const limits = [maxW / estWidth];
+        if (typeof room === "number") {
+          limits.push(room / estHeight);
+        } else if (room) {
+          if (room.above !== undefined)
+            limits.push(room.above / (estHeight / 2));
+          if (room.below !== undefined)
+            limits.push(room.below / (estHeight / 2));
+          if (room.above === undefined && room.below === undefined) {
+            limits.push(box.height / estHeight);
+          }
+        } else {
+          limits.push(box.height / estHeight);
+        }
+        const allowed = Math.min(...limits);
+        return fitScale > 0 ? Math.max(1, allowed / fitScale) : 1;
       },
       remove,
     };

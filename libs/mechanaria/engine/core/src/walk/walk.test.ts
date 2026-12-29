@@ -391,8 +391,6 @@ describe("settled.winMultiple", () => {
       seen.push([stage.read("settled.win"), stage.read("settled.winMultiple")]);
     });
     stage.engine.present(answer(rounds.win));
-    expect(seen).toEqual([
-      ["600", { numerator: "3", denominator: "1" }],
-    ]);
+    expect(seen).toEqual([["600", { numerator: "3", denominator: "1" }]]);
   });
 });

@@ -777,14 +777,6 @@ it("regenerates Sample Six from its carved frame, including both looks", async (
       do: [
         {
           block: "call",
-          trigger: "fade",
-          with: {
-            element: { value: { element: "piece-gardener" } },
-            to: { value: 0 },
-          },
-        },
-        {
-          block: "call",
           trigger: "show",
           with: { element: { value: { element: "piece-gardener" } } },
         },

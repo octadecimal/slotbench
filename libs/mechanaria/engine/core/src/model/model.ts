@@ -108,16 +108,22 @@ export function createModel(fields: Fields): Model {
       const prepared = Object.entries(entries).map(
         ([field, value]) => [field, fitting(field, value)] as const,
       );
-      let changed = false;
+      const changed = new Set<string>();
       for (const [field, next] of prepared) {
         if (sameJson(read(field), next)) continue;
         values.set(field, next);
-        changed = true;
-        for (const subscription of subscriptions) {
-          if (subscription.fields.has(field)) untold.add(subscription);
+        changed.add(field);
+      }
+      if (changed.size === 0) return;
+      for (const subscription of subscriptions) {
+        for (const field of changed) {
+          if (subscription.fields.has(field)) {
+            untold.add(subscription);
+            break;
+          }
         }
       }
-      if (changed) tell();
+      tell();
     },
   };
 }

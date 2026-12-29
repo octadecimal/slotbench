@@ -591,7 +591,7 @@ describe("buildScene", () => {
         },
       },
     };
-    const scene = readScene(doc as never);
+    const scene = readScene(doc);
     const textures = makeTextures([
       "back-1",
       "frame-1",
@@ -626,5 +626,60 @@ describe("buildScene", () => {
       width: 200,
       height: 400,
     });
+  });
+
+  it("does not apply parent position or opacity twice to nested reels", () => {
+    const base = sampleDocument();
+    const doc = {
+      ...base,
+      hierarchy: {
+        roots: ["area", "hud", "frame", "back"],
+        elements: [
+          { id: "area", name: "area", kind: "group", children: ["reels"] },
+          ...base.hierarchy.elements,
+        ],
+      },
+      layouts: {
+        landscape: {
+          ...base.layouts.landscape,
+          placements: {
+            ...base.layouts.landscape.placements,
+            area: place(20, 0, { opacity: 0.5 }),
+            reels: place(-160, 0, { opacity: 1 }),
+          },
+        },
+      },
+    };
+    const scene = readScene(doc);
+    const textures = makeTextures([
+      "back-1",
+      "frame-1",
+      "button-1",
+      "button-g",
+      "button-s",
+    ]);
+    const built = buildScene(scene, textures, () => {});
+    const area = built.elements.get("area")!;
+    const reels = built.elements.get("reels")!;
+    expect(area.container.position.x).toBeCloseTo(40);
+    expect(reels.container.position.x).toBeCloseTo(-160);
+    expect(area.container.alpha).toBeCloseTo(0.5);
+    expect(reels.container.alpha).toBeCloseTo(1);
+
+    // The reel containers inside `reels` must sit at local (0, 0) with alpha 1,
+    // so world x is area + reels (-140 relative to safeArea) and world alpha is 0.5.
+    const strips = reels.container.children.find(
+      (child) => child instanceof Container && child.mask != null,
+    ) as Container;
+    const [, shadowLayer, reelLayer] = strips.children as [
+      Graphics,
+      Container,
+      Container,
+    ];
+    expect(reelLayer.children[0]!.position.x).toBeCloseTo(0);
+    expect(reelLayer.children[0]!.position.y).toBeCloseTo(0);
+    expect(reelLayer.children[0]!.alpha).toBeCloseTo(1);
+    expect(shadowLayer.children[0]!.position.x).toBeCloseTo(0);
+    expect(shadowLayer.children[0]!.alpha).toBeCloseTo(1);
   });
 });

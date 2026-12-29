@@ -9,6 +9,7 @@ import {
 } from "mechanaria-engine-core/systems/frontend/stage";
 import descriptor from "./descriptor.json" with { type: "json" };
 import { mergedOpenings } from "./openings.ts";
+export { mergedOpenings };
 
 /** A reel and a row, both from 0. */
 type Position = readonly [reel: number, row: number];
@@ -82,11 +83,22 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       const key = cellKey(reel, row);
       const isActive = activeSet.has(key);
       const to = isActive ? activeTarget : otherTarget;
-      const duration =
-        roundStrength === 0 ? 0 : isActive ? activeDuration : otherDuration;
       const existing = cellFades.get(key);
       if (existing && existing.to === to) continue;
-      const from = existing ? cellOpacityAt(key, at) : isActive ? 0 : otherTarget;
+      // Only a brand-new box uses the arrival time; an existing box always eases over cellFadeMs.
+      const duration =
+        roundStrength === 0
+          ? 0
+          : isActive
+            ? existing
+              ? cellFadeMs
+              : activeDuration
+            : otherDuration;
+      const from = existing
+        ? cellOpacityAt(key, at)
+        : isActive
+          ? 0
+          : otherTarget;
       cellFades.set(key, { from, to, start: at, duration });
     }
   };
