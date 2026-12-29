@@ -302,7 +302,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [checks, client pages, client server, client folder, client wins, client boxes]
+        part: [checks, client pages, client server, client folder, client wins, client boxes, client skips]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
