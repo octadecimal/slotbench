@@ -13,9 +13,9 @@ import {
   BuiltScene, GamePlan, JobPayload, JobResult, StepJob, TriesResult,
   type ImageOperations, type OperationInput,
 } from '../../../libs/scenaria/contracts/index.ts';
-import { appendChat, publishResult, readJob, submitJob } from '../../../libs/scenaria/jobs/index.ts';
+import { appendChat, publishResult, readJob, requestMessage, submitJob } from '../../../libs/scenaria/jobs/index.ts';
 import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
-import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
+import { appendEvent, openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { createProject, insertAccount, projectMigrations } from '../../../libs/scenaria/projects/index.ts';
 import { ProviderError } from '../../../libs/scenaria/provider/index.ts';
 import { designGuide } from '../../../libs/scenaria/provider/design.ts';
@@ -1473,15 +1473,20 @@ void test('Slice 13b: backup/restore preserves historical v1, unshaped v2, and s
     count: 3,
     plan: unshapedPlan,
   });
-  db.write(tx => tx.run(
-    `INSERT INTO worker_jobs(job, turn)
-     VALUES (?, (SELECT COALESCE(MAX(turn), 0) + 1 FROM worker_jobs))`,
-    JSON.stringify({
-      id: v1JobId, projectId, requestId: randomUUID(), payload: v1Payload,
-      state: 'completed', progress: 1, checkpoint: null, attempt: 1, claim: null,
-      reservedUntil: 0, pauseRequested: false, retries: 0, stepRetries: 0, probes: 0, readyAt: 0,
-    }),
-  ));
+  const v1ReqId = randomUUID();
+  db.write(tx => {
+    tx.run(
+      `INSERT INTO worker_jobs(job, turn)
+       VALUES (?, (SELECT COALESCE(MAX(turn), 0) + 1 FROM worker_jobs))`,
+      JSON.stringify({
+        id: v1JobId, projectId, requestId: v1ReqId, payload: v1Payload,
+        state: 'blocked', progress: 0, checkpoint: null, attempt: 1, claim: null,
+        reservedUntil: 0, pauseRequested: false, retries: 0, stepRetries: 0, probes: 0, readyAt: 0,
+      }),
+    );
+    appendEvent(tx, projectId, JSON.stringify({ type: 'job', jobId: v1JobId, state: 'blocked', progress: 0 }));
+    appendChat(tx, projectId, v1JobId, requestMessage(v1Payload, v1ReqId));
+  });
 
   const v2UnshapedJob = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
     kind: 'step',
