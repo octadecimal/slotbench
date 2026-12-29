@@ -83,12 +83,14 @@ export interface StudioContextValue {
   readonly reportActiveClipChange: (clipId: string | null) => void;
   readonly checkCommand: (command: DocumentCommand) => CommandResult;
   readonly runCommand: (command: DocumentCommand) => CommandResult;
+  readonly beginGesture: (owner: string) => boolean;
+  readonly hasActiveGesture: () => boolean;
   readonly runGestureCommand: (
     command: DocumentCommand,
     gesture: string,
   ) => CommandResult;
-  readonly endGesture: () => void;
-  readonly cancelGesture: () => void;
+  readonly endGesture: (owner?: string) => void;
+  readonly cancelGesture: (owner?: string) => void;
   readonly openSequenceId: string | null;
   readonly openSequence: Sequence | undefined;
   readonly selectedBlockId: string | null;
@@ -349,6 +351,11 @@ export function StudioProvider({
     [docState, layout],
   );
 
+  const openSequenceIdRef = useRef(openSequenceId);
+  openSequenceIdRef.current = openSequenceId;
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
+
   // Sync motion document updates to live-picture without recreating the canvas or redrawing on pure layout switches.
   const prevGenerationRef = useRef<number>(-1);
   const prevMotionSigRef = useRef<string>("");
@@ -371,13 +378,16 @@ export function StudioProvider({
         analysis.playableClipIds,
         analysis.playableIdleClipIds,
       );
-      if (
-        openSequenceId !== null &&
-        activeClipId === openSequenceId &&
-        liveRef.current.getSequenceTimeMs() === null
-      ) {
-        if (liveRef.current.playClip(openSequenceId)) {
-          setPlaying(true);
+      const seqId = openSequenceIdRef.current;
+      if (seqId !== null && liveRef.current.getSequenceTimeMs() === null) {
+        if (
+          liveRef.current.mountSequence(
+            seqId,
+            sequenceTimeMsRef.current,
+            playingRef.current,
+          )
+        ) {
+          setActiveClipId(seqId);
         }
       }
     }
@@ -438,23 +448,35 @@ export function StudioProvider({
     };
   }, [loadPicture, revokeThumbUrls, thumbIdsKey]);
 
+  const leaveSequenceView = useCallback(() => {
+    docRef.current?.cancelGesture();
+    setOpenSequenceId(null);
+    setSelectedBlockId(null);
+    setRenamingNewSequence(false);
+    sequenceTimeMsRef.current = 0;
+    liveRef.current?.stopClip();
+    setActiveClipId(null);
+  }, []);
+
   const select = useCallback(
     (next: SelectionTarget | null) => {
-      setOpenSequenceId(null);
-      setSelectedBlockId(null);
-      setRenamingNewSequence(false);
+      const wasInSequence = openSequenceIdRef.current !== null;
+      if (wasInSequence) {
+        leaveSequenceView();
+      }
       setClipReturnTarget(null);
-      sequenceTimeMsRef.current = 0;
       setSelection((prev) => {
         if (sameSelection(prev, next)) return prev;
-        liveRef.current?.stopClip();
-        setActiveClipId(null);
+        if (!wasInSequence) {
+          liveRef.current?.stopClip();
+          setActiveClipId(null);
+        }
         return next;
       });
       if (next === null) setSoloState(false);
       if (next !== null) onSelectItem?.();
     },
-    [onSelectItem],
+    [leaveSequenceView, onSelectItem],
   );
 
   const openSequence = useMemo(() => {
@@ -469,11 +491,7 @@ export function StudioProvider({
   useEffect(() => {
     if (openSequenceId === null) return;
     if (!openSequence) {
-      setOpenSequenceId(null);
-      setSelectedBlockId(null);
-      setRenamingNewSequence(false);
-      liveRef.current?.stopClip();
-      setActiveClipId((prev) => (prev === openSequenceId ? null : prev));
+      leaveSequenceView();
       return;
     }
     if (
@@ -482,7 +500,19 @@ export function StudioProvider({
     ) {
       setSelectedBlockId(null);
     }
-  }, [openSequence, openSequenceId, selectedBlockId]);
+  }, [leaveSequenceView, openSequence, openSequenceId, selectedBlockId]);
+
+  // Clear "Back to <sequence>" if Undo removes that sequence.
+  useEffect(() => {
+    if (!clipReturnTarget) return;
+    const stillExists =
+      docState?.motion?.clips.some(
+        (c) => c.id === clipReturnTarget.sequenceId && c.kind === "sequence",
+      ) ?? false;
+    if (!stillExists) {
+      setClipReturnTarget(null);
+    }
+  }, [clipReturnTarget, docState?.motion?.clips]);
 
   const openSequenceView = useCallback(
     (
@@ -493,6 +523,7 @@ export function StudioProvider({
         readonly timeMs?: number;
       },
     ) => {
+      docRef.current?.cancelGesture();
       setClipReturnTarget(null);
       setSoloState(false);
       setSelection({ kind: "scene" });
@@ -503,11 +534,8 @@ export function StudioProvider({
       sequenceTimeMsRef.current = startTime;
       setActiveClipId(clipId);
       if (liveRef.current) {
-        const started = liveRef.current.playClip(clipId);
+        const started = liveRef.current.mountSequence(clipId, startTime, true);
         if (started) {
-          if (startTime > 0) {
-            liveRef.current.seekSequence(startTime);
-          }
           setPlaying(true);
         }
       }
@@ -517,14 +545,9 @@ export function StudioProvider({
   );
 
   const closeSequenceView = useCallback(() => {
-    setOpenSequenceId(null);
-    setSelectedBlockId(null);
-    setRenamingNewSequence(false);
-    sequenceTimeMsRef.current = 0;
-    liveRef.current?.stopClip();
-    setActiveClipId(null);
+    leaveSequenceView();
     setSelection({ kind: "scene" });
-  }, []);
+  }, [leaveSequenceView]);
 
   const clearRenamingNewSequence = useCallback(() => {
     setRenamingNewSequence(false);
@@ -564,6 +587,7 @@ export function StudioProvider({
       const clampedTime = Math.max(0, Math.min(seq.length, currentTime));
       const nextTarget: SelectionTarget =
         targetClip.kind === "movement" ? targetClip.target : { kind: "scene" };
+      docRef.current?.cancelGesture();
       setOpenSequenceId(null);
       setSelectedBlockId(null);
       setRenamingNewSequence(false);
@@ -597,6 +621,29 @@ export function StudioProvider({
       timeMs: target.timeMs,
     });
   }, [clipReturnTarget, openSequenceView]);
+
+  // Capture-phase Escape and window blur cancel any active gesture first, closing nothing else.
+  useEffect(() => {
+    const onCaptureEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (docRef.current?.hasActiveGesture()) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        docRef.current.cancelGesture();
+      }
+    };
+    const onWindowBlur = () => {
+      if (docRef.current?.hasActiveGesture()) {
+        docRef.current.cancelGesture();
+      }
+    };
+    window.addEventListener("keydown", onCaptureEscape, true);
+    window.addEventListener("blur", onWindowBlur);
+    return () => {
+      window.removeEventListener("keydown", onCaptureEscape, true);
+      window.removeEventListener("blur", onWindowBlur);
+    };
+  }, []);
 
   // Escape clears selection globally (outside inputs and open dialogs) via the single select(null) path.
   useEffect(() => {
@@ -638,6 +685,7 @@ export function StudioProvider({
   ]);
 
   const setLayout = useCallback((next: LayoutName) => {
+    docRef.current?.cancelGesture();
     setLayoutState(next);
   }, []);
 
@@ -735,6 +783,14 @@ export function StudioProvider({
     return doc.run(command);
   }, []);
 
+  const beginGesture = useCallback((owner: string): boolean => {
+    return docRef.current?.beginGesture(owner) ?? false;
+  }, []);
+
+  const hasActiveGesture = useCallback((): boolean => {
+    return docRef.current?.hasActiveGesture() ?? false;
+  }, []);
+
   const runGestureCommand = useCallback(
     (command: DocumentCommand, gesture: string): CommandResult => {
       const doc = docRef.current;
@@ -744,12 +800,12 @@ export function StudioProvider({
     [],
   );
 
-  const endGesture = useCallback(() => {
-    docRef.current?.endGesture();
+  const endGesture = useCallback((owner?: string) => {
+    docRef.current?.endGesture(owner);
   }, []);
 
-  const cancelGesture = useCallback(() => {
-    docRef.current?.cancelGesture();
+  const cancelGesture = useCallback((owner?: string) => {
+    docRef.current?.cancelGesture(owner);
   }, []);
 
   const seekSequence = useCallback((timeMs: number) => {
@@ -863,13 +919,16 @@ export function StudioProvider({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable)
-      ) {
+      const isTextControl =
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        (target instanceof HTMLElement && target.isContentEditable) ||
+        (target instanceof HTMLInputElement &&
+          target.type !== "range" &&
+          target.type !== "checkbox" &&
+          target.type !== "radio" &&
+          target.type !== "button");
+      if (isTextControl) {
         return;
       }
       if ((event.ctrlKey || event.metaKey) && !event.altKey) {
@@ -977,6 +1036,8 @@ export function StudioProvider({
       reportActiveClipChange,
       checkCommand,
       runCommand,
+      beginGesture,
+      hasActiveGesture,
       runGestureCommand,
       endGesture,
       cancelGesture,
@@ -1022,6 +1083,7 @@ export function StudioProvider({
   }, [
     activeClipId,
     analysis,
+    beginGesture,
     canSolo,
     checkCommand,
     clipReturnTarget,
@@ -1033,6 +1095,7 @@ export function StudioProvider({
     endGesture,
     cancelGesture,
     getSequenceTimeMs,
+    hasActiveGesture,
     lastSaveError,
     liveStatus,
     loadPicture,

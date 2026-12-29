@@ -94,6 +94,7 @@ export interface LivePictureController {
   setLayout(layout: LayoutName): void;
   setSoloTarget(target: SoloTarget): void;
   playClip(clipId: string): boolean;
+  mountSequence(clipId: string, timeMs: number, shouldPlay: boolean): boolean;
   stopClip(): void;
   update(
     motion: MotionDocument | undefined,
@@ -608,6 +609,11 @@ export async function createLivePicture(
     return display;
   }
 
+  let currentReelCellSlots = new Map<
+    string,
+    { parent: Container; rest: Container; layers: RigLayer[] }
+  >();
+
   function buildSceneGraph(layout: LayoutName): MotionScene {
     if (sceneRoot) {
       app.stage.removeChild(sceneRoot);
@@ -656,6 +662,7 @@ export async function createLivePicture(
       string,
       { parent: Container; rest: Container; layers: RigLayer[] }
     >();
+    currentReelCellSlots = reelCellSlots;
     const screenFront = new Container();
     screenFrontRef = screenFront;
 
@@ -1142,13 +1149,53 @@ export async function createLivePicture(
     return entry.target ? `${entry.target.kind}:${entry.target.id}` : "scene";
   }
 
+  function occupiedSymbolCellsAt(timeMs: number): ReadonlySet<string> {
+    const occupied = new Set<string>();
+    if (
+      !activeSoloClip ||
+      activeSoloClip.clip.kind !== "sequence" ||
+      !currentMotion
+    ) {
+      return occupied;
+    }
+    const seq = activeSoloClip.clip;
+    const seqElapsed = timeMs - activeSoloClip.startAt;
+    if (seqElapsed < 0 || seqElapsed >= seq.length) {
+      return occupied;
+    }
+    const middleOfReels: ReelPosition = {
+      column: Math.floor(scene.grid.columns / 2),
+      row: Math.floor(scene.grid.rows / 2),
+    };
+    for (const block of seq.blocks) {
+      const bEnd = Math.min(block.start + block.length, seq.length);
+      if (seqElapsed < block.start || seqElapsed >= bEnd) continue;
+      const targetClip = currentMotion.clips.find((c) => c.id === block.clipId);
+      if (
+        targetClip?.kind === "movement" &&
+        targetClip.target.kind === "symbol"
+      ) {
+        const pos = block.place?.kind === "reel" ? block.place : middleOfReels;
+        occupied.add(`${pos.column.toString()},${pos.row.toString()}`);
+      }
+    }
+    return occupied;
+  }
+
   function syncIdlesAt(timeMs: number) {
     if (!player) return;
+    const occupiedCells = occupiedSymbolCellsAt(timeMs);
     let forgot = false;
     for (const entry of idleSchedule) {
+      const cellOccupied =
+        entry.position !== undefined &&
+        occupiedCells.has(
+          `${entry.position.column.toString()},${entry.position.row.toString()}`,
+        );
       if (
-        activeSoloClip &&
-        activeSoloClip.targetKey === idleEntryTargetKey(entry)
+        (activeSoloClip &&
+          activeSoloClip.targetKey === idleEntryTargetKey(entry)) ||
+        cellOccupied
       ) {
         if (entry.activeId !== undefined) {
           player.stop(entry.activeId);
@@ -1382,9 +1429,6 @@ export async function createLivePicture(
       if (elapsed >= period) {
         const cycles = Math.floor(elapsed / period);
         const nextStart = activeSoloClip.startAt + cycles * period;
-        for (const id of activeSoloClip.activeIds) {
-          player.stop(id);
-        }
         activeSoloClip.activeIds.length = 0;
         player.forget(clockMs);
         const needsGamePos = currentMotion
@@ -1412,6 +1456,11 @@ export async function createLivePicture(
     if (player) {
       syncIdlesAt(clockMs);
       player.draw(clockMs);
+      const occupiedCells = occupiedSymbolCellsAt(clockMs);
+      for (const key of occupiedCells) {
+        const slot = currentReelCellSlots.get(key);
+        if (slot) slot.rest.renderable = false;
+      }
     }
     app.render();
     drawCount += 1;
@@ -1631,6 +1680,26 @@ export async function createLivePicture(
       requestDraw();
       emitStatus();
       scheduleNext();
+      return true;
+    },
+
+    mountSequence(clipId, timeMs, shouldPlay) {
+      if (destroyed || !player || !currentMotion) return false;
+      const clip = currentMotion.clips.find(
+        (c) => c.id === clipId && c.kind === "sequence",
+      );
+      if (!clip || clip.kind !== "sequence") return false;
+      const clamped = Math.max(
+        0,
+        Math.min(clip.length, Number.isFinite(timeMs) ? timeMs : 0),
+      );
+      const startAt = clockMs - clamped;
+      if (!startSoloClipOnPlayer(clip, startAt)) return false;
+      playing = shouldPlay;
+      renderNow(false);
+      emitStatus();
+      if (shouldRun()) scheduleNext();
+      else stopLoop();
       return true;
     },
 

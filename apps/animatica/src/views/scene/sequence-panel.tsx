@@ -1,6 +1,8 @@
 import {
   BLOCK_MIN_LENGTH_MS,
   BLOCK_MIN_START_FROM_END_MS,
+  SEQUENCE_MAX_LENGTH_MS,
+  SEQUENCE_STEP_MS,
   clipNeedsBlockPlace,
   roundToSequenceStepMs,
   sequenceLengthSliderRange,
@@ -13,6 +15,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { StudioIcon } from "../../icons.tsx";
 import { selectionKey } from "../../scene-model.ts";
@@ -187,6 +190,64 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
     };
   }, [renamingMarkerIndex]);
 
+  const [openedSliderRange, setOpenedSliderRange] = useState<{
+    readonly seqId: string;
+    readonly maxMs: number;
+  }>(() => ({
+    seqId: sequence.id,
+    maxMs: Math.max(SEQUENCE_MAX_LENGTH_MS, sequence.length),
+  }));
+
+  const effectiveOpenedMaxMs =
+    openedSliderRange.seqId === sequence.id
+      ? Math.max(openedSliderRange.maxMs, sequence.length)
+      : Math.max(SEQUENCE_MAX_LENGTH_MS, sequence.length);
+
+  useEffect(() => {
+    setOpenedSliderRange((prev) => {
+      if (prev.seqId !== sequence.id) {
+        return {
+          seqId: sequence.id,
+          maxMs: Math.max(SEQUENCE_MAX_LENGTH_MS, sequence.length),
+        };
+      }
+      if (sequence.length > prev.maxMs) {
+        return { seqId: sequence.id, maxMs: sequence.length };
+      }
+      return prev;
+    });
+  }, [sequence.id, sequence.length]);
+
+  const sliderGestureRef = useRef<{
+    readonly owner: string;
+    readonly sliderId: string;
+    readonly mode: "pointer" | "key";
+    readonly pointerId?: number;
+    readonly key?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!studio) return;
+    const onPointerUp = (e: PointerEvent) => {
+      const g = sliderGestureRef.current;
+      if (!g || g.mode !== "pointer" || g.pointerId !== e.pointerId) return;
+      sliderGestureRef.current = null;
+      studio.endGesture(g.owner);
+    };
+    const onPointerCancel = (e: PointerEvent) => {
+      const g = sliderGestureRef.current;
+      if (!g || g.mode !== "pointer" || g.pointerId !== e.pointerId) return;
+      sliderGestureRef.current = null;
+      studio.cancelGesture(g.owner);
+    };
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+    return () => {
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+    };
+  }, [studio]);
+
   if (!studio) return null;
 
   const {
@@ -197,6 +258,8 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
     clearRenamingNewSequence,
     checkCommand,
     runCommand,
+    beginGesture,
+    hasActiveGesture,
     runGestureCommand,
     endGesture,
     selectBlock,
@@ -205,6 +268,101 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
     sequenceTimeMsRef,
     thumbnailUrl,
   } = studio;
+
+  const SLIDER_KEYS = new Set([
+    "ArrowLeft",
+    "ArrowRight",
+    "ArrowUp",
+    "ArrowDown",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+  ]);
+
+  const handleSliderPointerDown = (
+    sliderId: string,
+    e: ReactPointerEvent<HTMLInputElement>,
+  ) => {
+    if (e.button !== 0) return;
+    if (hasActiveGesture()) {
+      e.preventDefault();
+      return;
+    }
+    const owner = `slider-ptr:${sliderId}:${e.pointerId.toString()}`;
+    if (beginGesture(owner)) {
+      sliderGestureRef.current = {
+        owner,
+        sliderId,
+        mode: "pointer",
+        pointerId: e.pointerId,
+      };
+    }
+  };
+
+  const handleSliderKeyDown = (
+    sliderId: string,
+    e: ReactKeyboardEvent<HTMLInputElement>,
+  ) => {
+    if (!SLIDER_KEYS.has(e.key)) return;
+    if (!e.repeat) {
+      if (hasActiveGesture()) {
+        e.preventDefault();
+        return;
+      }
+      const owner = `slider-key:${sliderId}:${e.key}`;
+      if (beginGesture(owner)) {
+        sliderGestureRef.current = {
+          owner,
+          sliderId,
+          mode: "key",
+          key: e.key,
+        };
+      }
+    } else {
+      const g = sliderGestureRef.current;
+      if (
+        !g ||
+        g.mode !== "key" ||
+        g.sliderId !== sliderId ||
+        g.key !== e.key
+      ) {
+        e.preventDefault();
+      }
+    }
+  };
+
+  const handleSliderKeyUp = (
+    sliderId: string,
+    e: ReactKeyboardEvent<HTMLInputElement>,
+  ) => {
+    const g = sliderGestureRef.current;
+    if (g && g.mode === "key" && g.sliderId === sliderId && g.key === e.key) {
+      sliderGestureRef.current = null;
+      endGesture(g.owner);
+    }
+  };
+
+  const handleSliderBlur = (sliderId: string) => {
+    const g = sliderGestureRef.current;
+    if (g && g.sliderId === sliderId) {
+      sliderGestureRef.current = null;
+      endGesture(g.owner);
+    }
+  };
+
+  const applySliderCommand = (
+    sliderId: string,
+    cmd: Parameters<typeof runCommand>[0],
+  ) => {
+    const g = sliderGestureRef.current;
+    if (g && g.sliderId === sliderId) {
+      if (!hasActiveGesture()) return;
+      runGestureCommand(cmd, g.owner);
+    } else if (!hasActiveGesture()) {
+      runCommand(cmd);
+    }
+  };
 
   const sizeEntry = docState.sizes.clips.find((c) => c.clipId === sequence.id);
   const sizeInfo =
@@ -329,7 +487,7 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
     }
   };
 
-  const lengthRange = sequenceLengthSliderRange(sequence);
+  const lengthRange = sequenceLengthSliderRange(sequence, effectiveOpenedMaxMs);
   const maxStartMs = Math.max(0, sequence.length - BLOCK_MIN_START_FROM_END_MS);
   const maxBlockLenMs = selectedBlock
     ? Math.max(BLOCK_MIN_LENGTH_MS, sequence.length - selectedBlock.start)
@@ -342,7 +500,7 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
   const showPlaceSelect =
     targetClip !== undefined && clipNeedsBlockPlace(targetClip);
   const matchingMarker = selectedBlock
-    ? sequence.markers.find((m) => Math.abs(m.at - selectedBlock.start) < 30)
+    ? sequence.markers.find((m) => m.at === selectedBlock.start)
     : undefined;
 
   const gridCols = docState.scene.grid.columns;
@@ -485,21 +643,28 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
                   id="s-b-at"
                   min={0}
                   max={maxStartMs}
-                  step={50}
+                  step={SEQUENCE_STEP_MS}
                   value={Math.min(selectedBlock.start, maxStartMs)}
-                  onChange={(e) => {
-                    runGestureCommand(
-                      {
-                        kind: "move-sequence-block",
-                        clipId: sequence.id,
-                        blockId: selectedBlock.id,
-                        start: Number(e.target.value),
-                      },
-                      `slider-b-at-${selectedBlock.id}`,
-                    );
+                  onPointerDown={(e) => {
+                    handleSliderPointerDown(`s-b-at-${selectedBlock.id}`, e);
                   }}
-                  onPointerUp={endGesture}
-                  onBlur={endGesture}
+                  onKeyDown={(e) => {
+                    handleSliderKeyDown(`s-b-at-${selectedBlock.id}`, e);
+                  }}
+                  onKeyUp={(e) => {
+                    handleSliderKeyUp(`s-b-at-${selectedBlock.id}`, e);
+                  }}
+                  onChange={(e) => {
+                    applySliderCommand(`s-b-at-${selectedBlock.id}`, {
+                      kind: "move-sequence-block",
+                      clipId: sequence.id,
+                      blockId: selectedBlock.id,
+                      start: Number(e.target.value),
+                    });
+                  }}
+                  onBlur={() => {
+                    handleSliderBlur(`s-b-at-${selectedBlock.id}`);
+                  }}
                 />
                 <output htmlFor="s-b-at">
                   {(selectedBlock.start / 1000).toFixed(2)} s
@@ -512,21 +677,28 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
                   id="s-b-len"
                   min={BLOCK_MIN_LENGTH_MS}
                   max={maxBlockLenMs}
-                  step={50}
+                  step={SEQUENCE_STEP_MS}
                   value={Math.min(selectedBlock.length, maxBlockLenMs)}
-                  onChange={(e) => {
-                    runGestureCommand(
-                      {
-                        kind: "resize-sequence-block",
-                        clipId: sequence.id,
-                        blockId: selectedBlock.id,
-                        length: Number(e.target.value),
-                      },
-                      `slider-b-len-${selectedBlock.id}`,
-                    );
+                  onPointerDown={(e) => {
+                    handleSliderPointerDown(`s-b-len-${selectedBlock.id}`, e);
                   }}
-                  onPointerUp={endGesture}
-                  onBlur={endGesture}
+                  onKeyDown={(e) => {
+                    handleSliderKeyDown(`s-b-len-${selectedBlock.id}`, e);
+                  }}
+                  onKeyUp={(e) => {
+                    handleSliderKeyUp(`s-b-len-${selectedBlock.id}`, e);
+                  }}
+                  onChange={(e) => {
+                    applySliderCommand(`s-b-len-${selectedBlock.id}`, {
+                      kind: "resize-sequence-block",
+                      clipId: sequence.id,
+                      blockId: selectedBlock.id,
+                      length: Number(e.target.value),
+                    });
+                  }}
+                  onBlur={() => {
+                    handleSliderBlur(`s-b-len-${selectedBlock.id}`);
+                  }}
                 />
                 <output htmlFor="s-b-len">
                   {formatSeconds(Math.min(selectedBlock.length, maxBlockLenMs))}
@@ -591,23 +763,32 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
                   id="s-q-len"
                   min={lengthRange.min}
                   max={lengthRange.max}
-                  step={100}
+                  step={SEQUENCE_STEP_MS}
                   value={sequence.length}
-                  onChange={(e) => {
-                    runGestureCommand(
-                      {
-                        kind: "set-sequence-length",
-                        clipId: sequence.id,
-                        length: Number(e.target.value),
-                      },
-                      `slider-q-len-${sequence.id}`,
-                    );
+                  onPointerDown={(e) => {
+                    handleSliderPointerDown(`s-q-len-${sequence.id}`, e);
                   }}
-                  onPointerUp={endGesture}
-                  onBlur={endGesture}
+                  onKeyDown={(e) => {
+                    handleSliderKeyDown(`s-q-len-${sequence.id}`, e);
+                  }}
+                  onKeyUp={(e) => {
+                    handleSliderKeyUp(`s-q-len-${sequence.id}`, e);
+                  }}
+                  onChange={(e) => {
+                    applySliderCommand(`s-q-len-${sequence.id}`, {
+                      kind: "set-sequence-length",
+                      clipId: sequence.id,
+                      length: Number(e.target.value),
+                    });
+                  }}
+                  onBlur={() => {
+                    handleSliderBlur(`s-q-len-${sequence.id}`);
+                  }}
                 />
                 <output htmlFor="s-q-len">
-                  {(sequence.length / 1000).toFixed(1)} s
+                  {sequence.length % 100 === 0
+                    ? `${(sequence.length / 1000).toFixed(1)} s`
+                    : `${(sequence.length / 1000).toFixed(2)} s`}
                 </output>
               </div>
               <p className="panel-note">

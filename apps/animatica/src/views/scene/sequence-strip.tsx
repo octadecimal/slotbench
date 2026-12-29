@@ -13,7 +13,6 @@ import {
 import type { Clip, Sequence } from "@slotbench/motion";
 import { Button, IconButton } from "@slotbench/ui/button";
 import {
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -110,7 +109,8 @@ interface ActiveDrag {
   readonly startValueMs: number;
   readonly trackLeft: number;
   readonly trackWidth: number;
-  readonly gestureId: string;
+  readonly owner: string;
+  readonly targetEl: HTMLElement;
   moved: boolean;
 }
 
@@ -120,7 +120,6 @@ export function SequenceStrip() {
 
   const [addOpenAtMs, setAddOpenAtMs] = useState<number | null>(null);
   const [rulerWidth, setRulerWidth] = useState(600);
-  const [scrubTimeMs, setScrubTimeMs] = useState(0);
   const [hoveredMarkerIdx, setHoveredMarkerIdx] = useState<number | null>(null);
   const [focusedMarkerIdx, setFocusedMarkerIdx] = useState<number | null>(null);
   const [draggingMarkerIdx, setDraggingMarkerIdx] = useState<number | null>(
@@ -130,10 +129,17 @@ export function SequenceStrip() {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const rulerRef = useRef<HTMLDivElement | null>(null);
   const playheadRef = useRef<HTMLDivElement | null>(null);
+  const timeSliderRef = useRef<HTMLInputElement | null>(null);
   const addButtonRef = useRef<HTMLButtonElement | null>(null);
   const addDialogRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<ActiveDrag | null>(null);
-  const suppressNextClickRef = useRef(false);
+  const keyGestureRef = useRef<{
+    readonly owner: string;
+    readonly key: string;
+    readonly element: HTMLElement;
+  } | null>(null);
+  const suppressedClickElRef = useRef<HTMLElement | null>(null);
+  const pendingFocusBlockIdRef = useRef<string | null>(null);
 
   const seqLengthMs = sequence?.length ?? 5000;
   const compactMarkerIndices = useMemo(
@@ -190,15 +196,47 @@ export function SequenceStrip() {
     };
   }, [addOpenAtMs]);
 
-  // Close Add dialog on Escape.
+  // Close Add dialog on Escape, move focus into it on open, and trap Tab inside it.
   useEffect(() => {
     if (addOpenAtMs === null) return;
+    const dialog = addDialogRef.current;
+    if (dialog) {
+      const firstClipBtn = dialog.querySelector<HTMLButtonElement>(
+        ".addb button:not(:disabled)",
+      );
+      const closeBtn = dialog.querySelector<HTMLButtonElement>(
+        'button[aria-label="Close"]',
+      );
+      (firstClipBtn ?? closeBtn)?.focus();
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
         setAddOpenAtMs(null);
         addButtonRef.current?.focus();
+        return;
+      }
+      if (e.key === "Tab" && addDialogRef.current) {
+        const focusables = Array.from(
+          addDialogRef.current.querySelectorAll<HTMLElement>(
+            'button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (!first || !last) return;
+        const active = document.activeElement;
+        if (e.shiftKey) {
+          if (active === first || !addDialogRef.current.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !addDialogRef.current.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
@@ -207,13 +245,27 @@ export function SequenceStrip() {
     };
   }, [addOpenAtMs]);
 
-  // Update playhead via CSS transform without React re-renders per frame.
+  // Move focus to newly added block after Add dialog closes.
+  useEffect(() => {
+    const targetId = pendingFocusBlockIdRef.current;
+    if (!targetId || addOpenAtMs !== null) return;
+    const btn = document.querySelector<HTMLButtonElement>(
+      `.seq-strip .blk[data-block-id="${CSS.escape(targetId)}"]`,
+    );
+    if (btn) {
+      pendingFocusBlockIdRef.current = null;
+      btn.focus();
+    }
+  }, [addOpenAtMs, sequence?.blocks]);
+
+  // Update playhead and Time slider via direct DOM writes without React re-renders per frame.
   useEffect(() => {
     if (!studio || !sequence) return;
     let rafId = 0;
     const updatePlayhead = () => {
       const ph = playheadRef.current;
       const track = trackRef.current;
+      const slider = timeSliderRef.current;
       if (ph && track) {
         const liveMs = studio.getSequenceTimeMs();
         const tMs = liveMs !== null ? liveMs : studio.sequenceTimeMsRef.current;
@@ -222,6 +274,17 @@ export function SequenceStrip() {
           const x = (tMs / sequence.length) * track.clientWidth;
           ph.style.display = "";
           ph.style.transform = `translateX(${x.toFixed(2)}px)`;
+          if (slider) {
+            const clamped = Math.round(
+              Math.max(0, Math.min(sequence.length, tMs)),
+            );
+            const str = clamped.toString();
+            if (slider.value !== str) slider.value = str;
+            slider.setAttribute(
+              "aria-valuetext",
+              `${(clamped / 1000).toFixed(2)} seconds`,
+            );
+          }
         } else {
           ph.style.display = "none";
         }
@@ -234,29 +297,27 @@ export function SequenceStrip() {
     };
   }, [sequence, studio]);
 
-  const cancelActiveDrag = useCallback(() => {
-    const drag = dragRef.current;
-    if (!drag || !studio) return;
-    dragRef.current = null;
-    if (drag.kind !== "scrub" && drag.moved) {
-      studio.cancelGesture();
-    }
-  }, [studio]);
-
-  // Escape cancels an active pointer drag and leaves no undo step.
+  // Clear local strip drag/key tracking when Escape or blur cancels a gesture.
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && dragRef.current) {
-        e.preventDefault();
-        e.stopPropagation();
-        cancelActiveDrag();
+    const clearLocal = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && (dragRef.current || keyGestureRef.current)) {
+        dragRef.current = null;
+        keyGestureRef.current = null;
+        setDraggingMarkerIdx(null);
       }
     };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
+    const clearOnBlur = () => {
+      dragRef.current = null;
+      keyGestureRef.current = null;
+      setDraggingMarkerIdx(null);
     };
-  }, [cancelActiveDrag]);
+    window.addEventListener("keydown", clearLocal, true);
+    window.addEventListener("blur", clearOnBlur);
+    return () => {
+      window.removeEventListener("keydown", clearLocal, true);
+      window.removeEventListener("blur", clearOnBlur);
+    };
+  }, []);
 
   const rulerTicks = useMemo(() => {
     const stepSec = pickRulerStepSec(seqLengthMs, rulerWidth);
@@ -277,8 +338,11 @@ export function SequenceStrip() {
     selectedBlockId,
     selectBlock,
     runCommand,
+    beginGesture,
+    hasActiveGesture,
     runGestureCommand,
     endGesture,
+    cancelGesture,
     seekSequence,
     getSequenceTimeMs,
     sequenceTimeMsRef,
@@ -289,6 +353,17 @@ export function SequenceStrip() {
   );
   const itemNameByKey = new Map(analysis.items.map((it) => [it.key, it.name]));
 
+  const syncTimeSliderDom = (ms: number) => {
+    const slider = timeSliderRef.current;
+    if (!slider) return;
+    const clamped = Math.round(Math.max(0, Math.min(sequence.length, ms)));
+    slider.value = clamped.toString();
+    slider.setAttribute(
+      "aria-valuetext",
+      `${(clamped / 1000).toFixed(2)} seconds`,
+    );
+  };
+
   const currentLineMs = () => {
     const liveMs = getSequenceTimeMs();
     const t = liveMs !== null ? liveMs : sequenceTimeMsRef.current;
@@ -296,7 +371,7 @@ export function SequenceStrip() {
   };
 
   const handleRulerPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || dragRef.current) return;
     const track = trackRef.current;
     if (!track) return;
     const rect = track.getBoundingClientRect();
@@ -306,7 +381,7 @@ export function SequenceStrip() {
       Math.min(1, (e.clientX - rect.left) / rect.width),
     );
     const timeMs = roundToSequenceStepMs(ratio * sequence.length);
-    setScrubTimeMs(timeMs);
+    syncTimeSliderDom(timeMs);
     seekSequence(timeMs);
     dragRef.current = {
       kind: "scrub",
@@ -315,7 +390,8 @@ export function SequenceStrip() {
       startValueMs: timeMs,
       trackLeft: rect.left,
       trackWidth: rect.width,
-      gestureId: "scrub",
+      owner: `scrub:${e.pointerId.toString()}`,
+      targetEl: e.currentTarget,
       moved: true,
     };
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -325,7 +401,7 @@ export function SequenceStrip() {
     e: ReactPointerEvent<HTMLButtonElement>,
     block: Sequence["blocks"][number],
   ) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || dragRef.current || hasActiveGesture()) return;
     const track = trackRef.current;
     if (!track) return;
     const rect = track.getBoundingClientRect();
@@ -337,7 +413,8 @@ export function SequenceStrip() {
       startValueMs: block.start,
       trackLeft: rect.left,
       trackWidth: rect.width,
-      gestureId: `drag-blk-${block.id}`,
+      owner: `ptr:${e.pointerId.toString()}:blk:${block.id}`,
+      targetEl: e.currentTarget,
       moved: false,
     };
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -347,7 +424,7 @@ export function SequenceStrip() {
     e: ReactPointerEvent<HTMLButtonElement>,
     block: Sequence["blocks"][number],
   ) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || dragRef.current || hasActiveGesture()) return;
     const track = trackRef.current;
     if (!track) return;
     const rect = track.getBoundingClientRect();
@@ -360,7 +437,8 @@ export function SequenceStrip() {
       startValueMs: Math.min(block.length, sequence.length - block.start),
       trackLeft: rect.left,
       trackWidth: rect.width,
-      gestureId: `drag-len-${block.id}`,
+      owner: `ptr:${e.pointerId.toString()}:len:${block.id}`,
+      targetEl: e.currentTarget,
       moved: false,
     };
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -371,10 +449,11 @@ export function SequenceStrip() {
     markerIndex: number,
     atMs: number,
   ) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || dragRef.current || hasActiveGesture()) return;
     const track = trackRef.current;
     if (!track) return;
     const rect = track.getBoundingClientRect();
+    setDraggingMarkerIdx(markerIndex);
     dragRef.current = {
       kind: "marker",
       markerIndex,
@@ -383,7 +462,8 @@ export function SequenceStrip() {
       startValueMs: atMs,
       trackLeft: rect.left,
       trackWidth: rect.width,
-      gestureId: `drag-mk-${markerIndex.toString()}`,
+      owner: `ptr:${e.pointerId.toString()}:mk:${markerIndex.toString()}`,
+      targetEl: e.currentTarget,
       moved: false,
     };
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -398,12 +478,21 @@ export function SequenceStrip() {
         Math.min(1, (e.clientX - drag.trackLeft) / drag.trackWidth),
       );
       const timeMs = roundToSequenceStepMs(ratio * sequence.length);
-      setScrubTimeMs(timeMs);
+      syncTimeSliderDom(timeMs);
       seekSequence(timeMs);
       return;
     }
-    if (!drag.moved && Math.abs(e.clientX - drag.startX) <= 3) return;
-    drag.moved = true;
+    if (!drag.moved) {
+      if (Math.abs(e.clientX - drag.startX) <= 3) return;
+      if (!beginGesture(drag.owner)) {
+        dragRef.current = null;
+        return;
+      }
+      drag.moved = true;
+    } else if (!hasActiveGesture()) {
+      dragRef.current = null;
+      return;
+    }
     const deltaMs =
       drag.trackWidth > 0
         ? ((e.clientX - drag.startX) / drag.trackWidth) * sequence.length
@@ -425,7 +514,7 @@ export function SequenceStrip() {
           blockId: drag.blockId,
           start: clamped,
         },
-        drag.gestureId,
+        drag.owner,
       );
     } else if (
       drag.kind === "grip" &&
@@ -454,7 +543,7 @@ export function SequenceStrip() {
           blockId: drag.blockId,
           length: nextLen,
         },
-        drag.gestureId,
+        drag.owner,
       );
     } else if (drag.kind === "marker" && drag.markerIndex !== undefined) {
       const rawAt = roundToSequenceStepMs(drag.startValueMs + deltaMs);
@@ -466,7 +555,7 @@ export function SequenceStrip() {
           markerIndex: drag.markerIndex,
           at: nextAt,
         },
-        drag.gestureId,
+        drag.owner,
       );
     }
   };
@@ -475,16 +564,76 @@ export function SequenceStrip() {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     dragRef.current = null;
+    if (drag.kind === "marker") setDraggingMarkerIdx(null);
     if (drag.kind !== "scrub" && drag.moved) {
-      suppressNextClickRef.current = true;
-      endGesture();
+      const draggedEl = drag.targetEl;
+      suppressedClickElRef.current = draggedEl;
+      requestAnimationFrame(() => {
+        if (suppressedClickElRef.current === draggedEl) {
+          suppressedClickElRef.current = null;
+        }
+      });
+      endGesture(drag.owner);
     }
   };
 
   const handlePointerCancel = (e: ReactPointerEvent<HTMLElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
-    cancelActiveDrag();
+    dragRef.current = null;
+    if (drag.kind === "marker") setDraggingMarkerIdx(null);
+    if (drag.kind !== "scrub" && drag.moved) {
+      cancelGesture(drag.owner);
+    }
+  };
+
+  const handleLostPointerCapture = (e: ReactPointerEvent<HTMLElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    dragRef.current = null;
+    if (drag.kind === "marker") setDraggingMarkerIdx(null);
+    if (drag.kind !== "scrub" && drag.moved) {
+      cancelGesture(drag.owner);
+    }
+  };
+
+  const beginOrContinueKeyGesture = (
+    e: ReactKeyboardEvent<HTMLButtonElement>,
+    ownerPrefix: string,
+  ): string | null => {
+    const owner = `${ownerPrefix}:${e.key}`;
+    if (!e.repeat) {
+      if (hasActiveGesture()) return null;
+      if (!beginGesture(owner)) return null;
+      keyGestureRef.current = { owner, key: e.key, element: e.currentTarget };
+      return owner;
+    }
+    const g = keyGestureRef.current;
+    if (
+      !g ||
+      g.key !== e.key ||
+      g.element !== e.currentTarget ||
+      !hasActiveGesture()
+    ) {
+      return null;
+    }
+    return g.owner;
+  };
+
+  const finishKeyGesture = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    const g = keyGestureRef.current;
+    if (g && g.key === e.key && g.element === e.currentTarget) {
+      keyGestureRef.current = null;
+      endGesture(g.owner);
+    }
+  };
+
+  const finishKeyGestureOnBlur = (el: HTMLElement) => {
+    const g = keyGestureRef.current;
+    if (g && g.element === el) {
+      keyGestureRef.current = null;
+      endGesture(g.owner);
+    }
   };
 
   const handleBlockKeyDown = (
@@ -499,6 +648,8 @@ export function SequenceStrip() {
           : 0;
     if (delta === 0) return;
     e.preventDefault();
+    const owner = beginOrContinueKeyGesture(e, `key-blk-${block.id}`);
+    if (!owner) return;
     const nextStart = clampBlockStartMs(block.start + delta, sequence.length);
     selectBlock(block.id);
     runGestureCommand(
@@ -508,7 +659,7 @@ export function SequenceStrip() {
         blockId: block.id,
         start: nextStart,
       },
-      `key-blk-${block.id}`,
+      owner,
     );
   };
 
@@ -524,6 +675,8 @@ export function SequenceStrip() {
           : 0;
     if (delta === 0) return;
     e.preventDefault();
+    const owner = beginOrContinueKeyGesture(e, `key-len-${block.id}`);
+    if (!owner) return;
     const maxLen = Math.max(BLOCK_MIN_LENGTH_MS, sequence.length - block.start);
     const nextLen = Math.max(
       BLOCK_MIN_LENGTH_MS,
@@ -536,7 +689,7 @@ export function SequenceStrip() {
         blockId: block.id,
         length: nextLen,
       },
-      `key-len-${block.id}`,
+      owner,
     );
   };
 
@@ -553,6 +706,11 @@ export function SequenceStrip() {
           : 0;
     if (delta === 0) return;
     e.preventDefault();
+    const owner = beginOrContinueKeyGesture(
+      e,
+      `key-mk-${markerIndex.toString()}`,
+    );
+    if (!owner) return;
     const nextAt = Math.max(0, Math.min(sequence.length, atMs + delta));
     runGestureCommand(
       {
@@ -561,7 +719,7 @@ export function SequenceStrip() {
         markerIndex,
         at: nextAt,
       },
-      `key-mk-${markerIndex.toString()}`,
+      owner,
     );
   };
 
@@ -602,6 +760,7 @@ export function SequenceStrip() {
       ...(place !== undefined ? { place } : {}),
     });
     if (res.ok) {
+      pendingFocusBlockIdRef.current = blockId;
       selectBlock(blockId);
       setAddOpenAtMs(null);
     }
@@ -651,16 +810,17 @@ export function SequenceStrip() {
               </i>
             ))}
             <input
+              ref={timeSliderRef}
               type="range"
               className="sr-only seq-time-slider"
               aria-label="Time"
               min={0}
               max={sequence.length}
               step={SEQUENCE_STEP_MS}
-              value={scrubTimeMs}
+              defaultValue={0}
               onChange={(e) => {
                 const nextMs = Number(e.target.value);
-                setScrubTimeMs(nextMs);
+                syncTimeSliderDom(nextMs);
                 seekSequence(nextMs);
               }}
             />
@@ -688,7 +848,6 @@ export function SequenceStrip() {
                     targetClip.target.id)
                   : "The scene";
               const clipLabel = targetClip ? targetClip.name : "missing clip";
-              const leftPct = (block.start / sequence.length) * 100;
               const visibleLen = Math.min(
                 block.length,
                 Math.max(
@@ -696,7 +855,18 @@ export function SequenceStrip() {
                   sequence.length - block.start,
                 ),
               );
-              const widthPct = (visibleLen / sequence.length) * 100;
+              const trackW = Math.max(1, rulerWidth);
+              const rawLeftPx = (block.start / sequence.length) * trackW;
+              const rawWidthPx = (visibleLen / sequence.length) * trackW;
+              const drawnWidthPx = Math.min(trackW, Math.max(24, rawWidthPx));
+              const drawnLeftPx = Math.max(
+                0,
+                Math.min(rawLeftPx, trackW - drawnWidthPx),
+              );
+              const drawnRightPx = drawnLeftPx + drawnWidthPx;
+              const isNarrow = drawnWidthPx < 40;
+              const gripOutLeft = isNarrow && drawnRightPx + 16 > trackW;
+              const gripOutRight = isNarrow && !gripOutLeft;
               const isSelected = selectedBlockId === block.id;
 
               return (
@@ -708,12 +878,13 @@ export function SequenceStrip() {
                   <div className="lane">
                     <button
                       type="button"
+                      data-block-id={block.id}
                       className={targetClip ? "blk" : "blk blk-warn"}
                       aria-pressed={isSelected}
                       aria-label={`${subjectLabel}, ${clipLabel}, starts at ${(block.start / 1000).toFixed(2)} seconds. Arrow keys move it`}
                       style={{
-                        left: `${leftPct.toFixed(4)}%`,
-                        width: `${widthPct.toFixed(4)}%`,
+                        left: `${drawnLeftPx.toFixed(2)}px`,
+                        width: `${drawnWidthPx.toFixed(2)}px`,
                       }}
                       onPointerDown={(e) => {
                         handleBlockPointerDown(e, block);
@@ -721,13 +892,20 @@ export function SequenceStrip() {
                       onPointerMove={handlePointerMove}
                       onPointerUp={handlePointerUp}
                       onPointerCancel={handlePointerCancel}
+                      onLostPointerCapture={handleLostPointerCapture}
                       onKeyDown={(e) => {
                         handleBlockKeyDown(e, block);
                       }}
-                      onKeyUp={endGesture}
-                      onClick={() => {
-                        if (suppressNextClickRef.current) {
-                          suppressNextClickRef.current = false;
+                      onKeyUp={finishKeyGesture}
+                      onBlur={(e) => {
+                        finishKeyGestureOnBlur(e.currentTarget);
+                      }}
+                      onClick={(e) => {
+                        if (
+                          e.detail > 0 &&
+                          suppressedClickElRef.current === e.currentTarget
+                        ) {
+                          suppressedClickElRef.current = null;
                           return;
                         }
                         selectBlock(block.id);
@@ -739,7 +917,13 @@ export function SequenceStrip() {
                     {isSelected ? (
                       <button
                         type="button"
-                        className="grip"
+                        className={[
+                          "grip",
+                          gripOutRight ? "grip-out-right" : undefined,
+                          gripOutLeft ? "grip-out-left" : undefined,
+                        ]
+                          .filter(Boolean)
+                          .join(" ")}
                         role="slider"
                         aria-label={`${subjectLabel}, ${clipLabel}, lasts`}
                         aria-valuemin={0.1}
@@ -761,11 +945,7 @@ export function SequenceStrip() {
                           ) / 1000
                         ).toFixed(2)} seconds`}
                         style={{
-                          left: `${Math.min(
-                            100,
-                            ((block.start + visibleLen) / sequence.length) *
-                              100,
-                          ).toFixed(4)}%`,
+                          left: `${(gripOutLeft ? drawnLeftPx : drawnRightPx).toFixed(2)}px`,
                         }}
                         onPointerDown={(e) => {
                           handleGripPointerDown(e, block);
@@ -773,10 +953,14 @@ export function SequenceStrip() {
                         onPointerMove={handlePointerMove}
                         onPointerUp={handlePointerUp}
                         onPointerCancel={handlePointerCancel}
+                        onLostPointerCapture={handleLostPointerCapture}
                         onKeyDown={(e) => {
                           handleGripKeyDown(e, block);
                         }}
-                        onKeyUp={endGesture}
+                        onKeyUp={finishKeyGesture}
+                        onBlur={(e) => {
+                          finishKeyGestureOnBlur(e.currentTarget);
+                        }}
                       />
                     ) : null}
                   </div>
@@ -824,26 +1008,21 @@ export function SequenceStrip() {
                   onFocus={() => {
                     setFocusedMarkerIdx(idx);
                   }}
-                  onBlur={() => {
+                  onBlur={(e) => {
                     setFocusedMarkerIdx((prev) => (prev === idx ? null : prev));
+                    finishKeyGestureOnBlur(e.currentTarget);
                   }}
                   onPointerDown={(e) => {
-                    setDraggingMarkerIdx(idx);
                     handleMarkerPointerDown(e, idx, marker.at);
                   }}
                   onPointerMove={handlePointerMove}
-                  onPointerUp={(e) => {
-                    setDraggingMarkerIdx(null);
-                    handlePointerUp(e);
-                  }}
-                  onPointerCancel={(e) => {
-                    setDraggingMarkerIdx(null);
-                    handlePointerCancel(e);
-                  }}
+                  onPointerUp={handlePointerUp}
+                  onPointerCancel={handlePointerCancel}
+                  onLostPointerCapture={handleLostPointerCapture}
                   onKeyDown={(e) => {
                     handleMarkerKeyDown(e, idx, marker.at);
                   }}
-                  onKeyUp={endGesture}
+                  onKeyUp={finishKeyGesture}
                 >
                   <span className="mk-lbl">{marker.name}</span>
                 </button>

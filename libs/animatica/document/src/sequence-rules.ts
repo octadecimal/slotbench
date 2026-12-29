@@ -44,13 +44,16 @@ export function minSequenceLengthMs(sequence: Sequence): number {
   return Math.max(baseFloor, contentFloor);
 }
 
-export function sequenceLengthSliderRange(sequence: Sequence): {
+export function sequenceLengthSliderRange(
+  sequence: Sequence,
+  floorMaxMs?: number,
+): {
   readonly min: number;
   readonly max: number;
 } {
   return {
     min: minSequenceLengthMs(sequence),
-    max: Math.max(SEQUENCE_MAX_LENGTH_MS, sequence.length),
+    max: Math.max(SEQUENCE_MAX_LENGTH_MS, sequence.length, floorMaxMs ?? 0),
   };
 }
 

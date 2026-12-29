@@ -621,4 +621,220 @@ describe("sequence commands and rules", () => {
     expect(doc.run({ kind: "remove-clip", clipId: "sym-win" }).ok).toBe(true);
     expect(getSeq(doc.read().motion).blocks).toHaveLength(0);
   });
+
+  it("unified gesture model: preserves redo on cancel/no-op, isolates owner, and cancels before non-gesture commands", async () => {
+    const scene = loadWholeGameScene();
+    const symClip = makeSymbolMovement("sym-win", "win", "crown");
+    const doc = await openDocument(
+      makeMemoryStore(scene, {
+        schemaVersion: 1,
+        rigs: [],
+        clips: [symClip],
+      }),
+    );
+
+    doc.run({ kind: "create-sequence", clipId: "seq", name: "intro" });
+    doc.run({
+      kind: "add-sequence-block",
+      clipId: "seq",
+      blockId: "b1",
+      targetClipId: "sym-win",
+      start: 200,
+      length: 500,
+      place: { kind: "reel", column: 0, row: 0 },
+    });
+    doc.run({
+      kind: "move-sequence-block",
+      clipId: "seq",
+      blockId: "b1",
+      start: 600,
+    });
+    // Undo move so Redo has start=600
+    expect(doc.undo()).toBe(true);
+    expect(getSeq(doc.read().motion).blocks[0]?.start).toBe(200);
+    expect(doc.read().canRedo).toBe(true);
+
+    // Begin gesture with owner A, move block, try foreign owner B (must change nothing), then cancel A
+    expect(doc.beginGesture("ptr-1")).toBe(true);
+    expect(doc.beginGesture("ptr-2")).toBe(false);
+    expect(doc.hasActiveGesture()).toBe(true);
+    expect(
+      doc.run(
+        {
+          kind: "move-sequence-block",
+          clipId: "seq",
+          blockId: "b1",
+          start: 1000,
+        },
+        { gesture: "ptr-1" },
+      ).ok,
+    ).toBe(true);
+    expect(getSeq(doc.read().motion).blocks[0]?.start).toBe(1000);
+    // Foreign owner cannot mutate, finish, or cancel ptr-1's gesture
+    const foreign = doc.run(
+      {
+        kind: "move-sequence-block",
+        clipId: "seq",
+        blockId: "b1",
+        start: 1500,
+      },
+      { gesture: "ptr-2" },
+    );
+    expect(foreign).toEqual({ ok: true, changed: false });
+    expect(getSeq(doc.read().motion).blocks[0]?.start).toBe(1000);
+    doc.endGesture("ptr-2");
+    doc.cancelGesture("ptr-2");
+    expect(doc.hasActiveGesture()).toBe(true);
+    expect(getSeq(doc.read().motion).blocks[0]?.start).toBe(1000);
+
+    // Cancel ptr-1 restores document AND preserves Redo stack exactly!
+    doc.cancelGesture("ptr-1");
+    expect(doc.hasActiveGesture()).toBe(false);
+    expect(getSeq(doc.read().motion).blocks[0]?.start).toBe(200);
+    expect(doc.read().canRedo).toBe(true);
+
+    // Gesture that returns to original value commits 0 steps and preserves Redo!
+    doc.beginGesture("ptr-3");
+    doc.run(
+      { kind: "move-sequence-block", clipId: "seq", blockId: "b1", start: 800 },
+      { gesture: "ptr-3" },
+    );
+    doc.run(
+      { kind: "move-sequence-block", clipId: "seq", blockId: "b1", start: 200 },
+      { gesture: "ptr-3" },
+    );
+    doc.endGesture("ptr-3");
+    expect(doc.read().canRedo).toBe(true);
+    expect(doc.redo()).toBe(true);
+    expect(getSeq(doc.read().motion).blocks[0]?.start).toBe(600);
+
+    // Non-gesture command during an active gesture cancels the gesture FIRST, then runs
+    doc.beginGesture("ptr-4");
+    doc.run(
+      {
+        kind: "move-sequence-block",
+        clipId: "seq",
+        blockId: "b1",
+        start: 1400,
+      },
+      { gesture: "ptr-4" },
+    );
+    expect(getSeq(doc.read().motion).blocks[0]?.start).toBe(1400);
+    expect(
+      doc.run({ kind: "remove-sequence-block", clipId: "seq", blockId: "b1" })
+        .ok,
+    ).toBe(true);
+    expect(doc.hasActiveGesture()).toBe(false);
+    expect(getSeq(doc.read().motion).blocks).toHaveLength(0);
+    // One Undo gives back the block where it stood BEFORE the drag (600, not 1400)!
+    expect(doc.undo()).toBe(true);
+    expect(getSeq(doc.read().motion).blocks[0]?.start).toBe(600);
+  });
+
+  it("refuses fractional ms and out-of-grid places while allowing repair of existing files, and preserves slider range floor", async () => {
+    const scene = loadWholeGameScene();
+    const symClip = makeSymbolMovement("sym-win", "win", "crown");
+    const badFileSeq: Sequence = {
+      kind: "sequence",
+      id: "seq",
+      name: "legacy",
+      length: 60000,
+      blocks: [
+        {
+          id: "b1",
+          clipId: "sym-win",
+          start: 0,
+          length: 500,
+          place: { kind: "reel", column: 99, row: 99 },
+        },
+      ],
+      markers: [{ name: "a", at: 1000 }],
+    };
+    const doc = await openDocument(
+      makeMemoryStore(scene, {
+        schemaVersion: 1,
+        rigs: [],
+        clips: [symClip, badFileSeq],
+      }),
+    );
+
+    // Existing file stays loaded and can be repaired
+    expect(getSeq(doc.read().motion).blocks[0]?.place).toEqual({
+      kind: "reel",
+      column: 99,
+      row: 99,
+    });
+    expect(
+      doc.run({
+        kind: "set-sequence-block-place",
+        clipId: "seq",
+        blockId: "b1",
+        place: { kind: "reel", column: scene.grid.columns, row: 0 },
+      }).ok,
+    ).toBe(false);
+    expect(
+      doc.run({
+        kind: "set-sequence-block-place",
+        clipId: "seq",
+        blockId: "b1",
+        place: { kind: "reel", column: 0, row: 0 },
+      }).ok,
+    ).toBe(true);
+
+    // Fractional milliseconds refused across sequence commands
+    expect(
+      doc.run({
+        kind: "create-sequence",
+        clipId: "seq2",
+        name: "f",
+        length: 5000.5,
+      }).ok,
+    ).toBe(false);
+    expect(
+      doc.run({ kind: "set-sequence-length", clipId: "seq", length: 5000.25 })
+        .ok,
+    ).toBe(false);
+    expect(
+      doc.run({
+        kind: "move-sequence-block",
+        clipId: "seq",
+        blockId: "b1",
+        start: 100.5,
+      }).ok,
+    ).toBe(false);
+    expect(
+      doc.run({
+        kind: "resize-sequence-block",
+        clipId: "seq",
+        blockId: "b1",
+        length: 250.5,
+      }).ok,
+    ).toBe(false);
+    expect(
+      doc.run({
+        kind: "add-sequence-marker",
+        clipId: "seq",
+        name: "m2",
+        at: 200.5,
+      }).ok,
+    ).toBe(false);
+    expect(
+      doc.run({
+        kind: "move-sequence-marker",
+        clipId: "seq",
+        markerIndex: 0,
+        at: 1000.5,
+      }).ok,
+    ).toBe(false);
+
+    // Slider range floor keeps 60000 reachable after shrinking to 59950
+    const openedMax = sequenceLengthSliderRange(getSeq(doc.read().motion)).max;
+    expect(openedMax).toBe(60000);
+    expect(
+      doc.run({ kind: "set-sequence-length", clipId: "seq", length: 59950 }).ok,
+    ).toBe(true);
+    expect(
+      sequenceLengthSliderRange(getSeq(doc.read().motion), openedMax).max,
+    ).toBe(60000);
+  });
 });

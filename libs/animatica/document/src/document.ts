@@ -86,8 +86,10 @@ export interface AnimaticaDocument {
     command: DocumentCommand,
     options?: { readonly gesture?: string },
   ): CommandResult;
-  endGesture(): void;
-  cancelGesture(): void;
+  beginGesture(owner: string): boolean;
+  hasActiveGesture(): boolean;
+  endGesture(owner?: string): void;
+  cancelGesture(owner?: string): void;
   undo(): boolean;
   redo(): boolean;
   save(): Promise<SaveState>;
@@ -115,7 +117,13 @@ interface Snapshot {
 interface HistoryEntry {
   readonly before: Snapshot;
   readonly after: Snapshot;
-  readonly gesture?: string;
+}
+
+interface ActiveGesture {
+  readonly owner: string;
+  readonly savedCurrent: Snapshot;
+  readonly savedUndoStack: readonly HistoryEntry[];
+  readonly savedRedoStack: readonly HistoryEntry[];
 }
 
 interface KnownPicture {
@@ -426,7 +434,7 @@ function createDocumentFromOpened(
 
   let undoStack: HistoryEntry[] = [];
   let redoStack: HistoryEntry[] = [];
-  let activeGesture: string | undefined;
+  let activeGesture: ActiveGesture | undefined;
   const knownPictures = new Map<string, KnownPicture>();
   const knownChecksums = new Map<string, string>();
 
@@ -773,16 +781,83 @@ function createDocumentFromOpened(
     const outcome = applyCommand(current.motion, command, {
       collapseEmptyToUndefined: false,
       pictureFiles: current.pictureFiles,
+      grid: current.scene.grid,
       ...(subjectName !== undefined ? { subjectName } : {}),
     });
     if (!outcome.ok) return outcome;
     return { ok: true, changed: outcome.changed };
   };
 
+  const beginGesture = (owner: string): boolean => {
+    if (activeGesture !== undefined) {
+      return activeGesture.owner === owner;
+    }
+    activeGesture = {
+      owner,
+      savedCurrent: cloneSnapshot(current),
+      savedUndoStack: [...undoStack],
+      savedRedoStack: [...redoStack],
+    };
+    return true;
+  };
+
+  const cancelGesture = (owner?: string): void => {
+    if (activeGesture === undefined) return;
+    if (owner !== undefined && activeGesture.owner !== owner) return;
+    const saved = activeGesture;
+    activeGesture = undefined;
+    current = hydrateSnapshotChecksum(cloneSnapshot(saved.savedCurrent));
+    undoStack = [...saved.savedUndoStack];
+    redoStack = [...saved.savedRedoStack];
+    if (saveFailure?.why !== "changed-on-disk") {
+      saveFailure = undefined;
+    }
+    publish();
+    if (!isSyncedWithDisk()) {
+      triggerAutoSave();
+    }
+  };
+
+  const endGesture = (owner?: string): void => {
+    if (activeGesture === undefined) return;
+    if (owner !== undefined && activeGesture.owner !== owner) return;
+    const saved = activeGesture;
+    activeGesture = undefined;
+    const changed =
+      semanticSignature(current.scene, current.motion) !==
+      semanticSignature(saved.savedCurrent.scene, saved.savedCurrent.motion);
+    if (changed) {
+      undoStack = [
+        ...undoStack,
+        { before: saved.savedCurrent, after: current },
+      ];
+      redoStack = [];
+      if (saveFailure?.why !== "changed-on-disk") {
+        saveFailure = undefined;
+      }
+      publish();
+      triggerAutoSave();
+    } else {
+      publish();
+    }
+  };
+
   const run = (
     command: DocumentCommand,
     runOptions?: { readonly gesture?: string },
   ): CommandResult => {
+    const gestureOwner = runOptions?.gesture;
+    if (gestureOwner !== undefined) {
+      if (activeGesture !== undefined && activeGesture.owner !== gestureOwner) {
+        return { ok: true, changed: false };
+      }
+      if (activeGesture === undefined) {
+        beginGesture(gestureOwner);
+      }
+    } else if (activeGesture !== undefined) {
+      cancelGesture();
+    }
+
     const modifiesRigs =
       command.kind === "set-rig" ||
       command.kind === "remove-rig" ||
@@ -791,6 +866,7 @@ function createDocumentFromOpened(
     const outcome = applyCommand(current.motion, command, {
       collapseEmptyToUndefined: false,
       pictureFiles: current.pictureFiles,
+      grid: current.scene.grid,
       ...(subjectName !== undefined ? { subjectName } : {}),
     });
     if (!outcome.ok) return outcome;
@@ -819,28 +895,16 @@ function createDocumentFromOpened(
       pictureFiles: current.pictureFiles,
     };
 
-    const gesture = runOptions?.gesture;
-    const top = undoStack.at(-1);
-    if (
-      gesture !== undefined &&
-      gesture === activeGesture &&
-      top !== undefined
-    ) {
-      undoStack = [
-        ...undoStack.slice(0, -1),
-        { before: top.before, after: nextSnapshot, gesture },
-      ];
-    } else {
-      undoStack = [
-        ...undoStack,
-        {
-          before: current,
-          after: nextSnapshot,
-          ...(gesture !== undefined ? { gesture } : {}),
-        },
-      ];
+    if (gestureOwner !== undefined) {
+      current = nextSnapshot;
+      if (saveFailure?.why !== "changed-on-disk") {
+        saveFailure = undefined;
+      }
+      publish();
+      return { ok: true, changed: true };
     }
-    activeGesture = gesture;
+
+    undoStack = [...undoStack, { before: current, after: nextSnapshot }];
     redoStack = [];
     current = nextSnapshot;
     if (saveFailure?.why !== "changed-on-disk") {
@@ -852,9 +916,11 @@ function createDocumentFromOpened(
   };
 
   const undo = (): boolean => {
+    if (activeGesture !== undefined) {
+      cancelGesture();
+    }
     const entry = undoStack.at(-1);
     if (!entry) return false;
-    activeGesture = undefined;
     undoStack = undoStack.slice(0, -1);
     redoStack = [...redoStack, entry];
     current = hydrateSnapshotChecksum(cloneSnapshot(entry.before));
@@ -867,9 +933,11 @@ function createDocumentFromOpened(
   };
 
   const redo = (): boolean => {
+    if (activeGesture !== undefined) {
+      cancelGesture();
+    }
     const entry = redoStack.at(-1);
     if (!entry) return false;
-    activeGesture = undefined;
     redoStack = redoStack.slice(0, -1);
     undoStack = [...undoStack, entry];
     current = hydrateSnapshotChecksum(cloneSnapshot(entry.after));
@@ -1158,25 +1226,12 @@ function createDocumentFromOpened(
     },
     checkCommand,
     run,
-    endGesture() {
-      activeGesture = undefined;
+    beginGesture,
+    hasActiveGesture() {
+      return activeGesture !== undefined;
     },
-    cancelGesture() {
-      if (activeGesture === undefined) return;
-      const entry = undoStack.at(-1);
-      if (entry && entry.gesture === activeGesture) {
-        undoStack = undoStack.slice(0, -1);
-        activeGesture = undefined;
-        current = hydrateSnapshotChecksum(cloneSnapshot(entry.before));
-        if (saveFailure?.why !== "changed-on-disk") {
-          saveFailure = undefined;
-        }
-        publish();
-        triggerAutoSave();
-      } else {
-        activeGesture = undefined;
-      }
-    },
+    endGesture,
+    cancelGesture,
     undo,
     redo,
     save,

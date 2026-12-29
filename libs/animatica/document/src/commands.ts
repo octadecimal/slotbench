@@ -12,6 +12,7 @@ import {
   BLOCK_MIN_LENGTH_MS,
   BLOCK_MIN_START_FROM_END_MS,
   SEQUENCE_DEFAULT_LENGTH_MS,
+  SEQUENCE_MIN_LENGTH_MS,
   defaultNewBlockLengthMs,
   freeMarkerName,
   freeSequenceBlockId,
@@ -232,6 +233,7 @@ export function applyCommand(
     readonly collapseEmptyToUndefined?: boolean;
     readonly pictureFiles?: Readonly<Record<string, PictureFile>>;
     readonly subjectName?: string;
+    readonly grid?: { readonly columns: number; readonly rows: number };
   },
 ): ApplyOutcome {
   const base = current ?? emptyMotion();
@@ -471,6 +473,14 @@ export function applyCommand(
         return { ok: false, message: "A clip needs a name." };
       }
       const length = command.length ?? SEQUENCE_DEFAULT_LENGTH_MS;
+      if (!Number.isInteger(length) || length < SEQUENCE_MIN_LENGTH_MS) {
+        return {
+          ok: false,
+          message: !Number.isInteger(length)
+            ? "Sequence length must be whole milliseconds."
+            : "A sequence lasts at least 1.0 s.",
+        };
+      }
       const parsed = Sequence.safeParse({
         kind: "sequence",
         id,
@@ -497,8 +507,11 @@ export function applyCommand(
       const found = findSequence(base, command.clipId);
       if (!found.ok) return found;
       const { seq, index } = found;
-      if (!Number.isFinite(command.length)) {
-        return { ok: false, message: "Sequence length must be finite." };
+      if (!Number.isInteger(command.length)) {
+        return {
+          ok: false,
+          message: "Sequence length must be whole milliseconds.",
+        };
       }
       const minLength = minSequenceLengthMs(seq);
       if (command.length < minLength) {
@@ -537,11 +550,13 @@ export function applyCommand(
         };
       }
       const maxStart = seq.length - BLOCK_MIN_START_FROM_END_MS;
-      if (
-        !Number.isFinite(command.start) ||
-        command.start < 0 ||
-        command.start > maxStart
-      ) {
+      if (!Number.isInteger(command.start)) {
+        return {
+          ok: false,
+          message: "Block start must be whole milliseconds.",
+        };
+      }
+      if (command.start < 0 || command.start > maxStart) {
         return {
           ok: false,
           message:
@@ -551,19 +566,25 @@ export function applyCommand(
       const length =
         command.length ??
         defaultNewBlockLengthMs(targetClip, command.start, seq.length);
+      if (!Number.isInteger(length)) {
+        return {
+          ok: false,
+          message: "Block length must be whole milliseconds.",
+        };
+      }
       const maxLength = seq.length - command.start;
-      if (
-        !Number.isFinite(length) ||
-        length < BLOCK_MIN_LENGTH_MS ||
-        length > maxLength
-      ) {
+      if (length < BLOCK_MIN_LENGTH_MS || length > maxLength) {
         return {
           ok: false,
           message:
             "A block must last at least 0.1 s and at most to the end of the sequence.",
         };
       }
-      const placeError = validateBlockPlace(targetClip, command.place);
+      const placeError = validateBlockPlace(
+        targetClip,
+        command.place,
+        options?.grid,
+      );
       if (placeError !== undefined) {
         return { ok: false, message: placeError };
       }
@@ -594,11 +615,13 @@ export function applyCommand(
         };
       }
       const maxStart = seq.length - BLOCK_MIN_START_FROM_END_MS;
-      if (
-        !Number.isFinite(command.start) ||
-        command.start < 0 ||
-        command.start > maxStart
-      ) {
+      if (!Number.isInteger(command.start)) {
+        return {
+          ok: false,
+          message: "Block start must be whole milliseconds.",
+        };
+      }
+      if (command.start < 0 || command.start > maxStart) {
         return {
           ok: false,
           message:
@@ -627,11 +650,13 @@ export function applyCommand(
         };
       }
       const maxLength = seq.length - block.start;
-      if (
-        !Number.isFinite(command.length) ||
-        command.length < BLOCK_MIN_LENGTH_MS ||
-        command.length > maxLength
-      ) {
+      if (!Number.isInteger(command.length)) {
+        return {
+          ok: false,
+          message: "Block length must be whole milliseconds.",
+        };
+      }
+      if (command.length < BLOCK_MIN_LENGTH_MS || command.length > maxLength) {
         return {
           ok: false,
           message:
@@ -660,11 +685,13 @@ export function applyCommand(
         };
       }
       const targetClip = base.clips.find((c) => c.id === block.clipId);
-      if (targetClip) {
-        const placeError = validateBlockPlace(targetClip, command.place);
-        if (placeError !== undefined) {
-          return { ok: false, message: placeError };
-        }
+      const placeError = validateBlockPlace(
+        targetClip,
+        command.place,
+        options?.grid,
+      );
+      if (placeError !== undefined) {
+        return { ok: false, message: placeError };
       }
       const updated = {
         ...seq,
@@ -713,11 +740,13 @@ export function applyCommand(
           message: `This sequence already has a marker named “${name}”.`,
         };
       }
-      if (
-        !Number.isFinite(command.at) ||
-        command.at < 0 ||
-        command.at > seq.length
-      ) {
+      if (!Number.isInteger(command.at)) {
+        return {
+          ok: false,
+          message: "Marker time must be whole milliseconds.",
+        };
+      }
+      if (command.at < 0 || command.at > seq.length) {
         return {
           ok: false,
           message: "A marker cannot follow the sequence end.",
@@ -741,11 +770,13 @@ export function applyCommand(
       ) {
         return { ok: false, message: "Marker was not found." };
       }
-      if (
-        !Number.isFinite(command.at) ||
-        command.at < 0 ||
-        command.at > seq.length
-      ) {
+      if (!Number.isInteger(command.at)) {
+        return {
+          ok: false,
+          message: "Marker time must be whole milliseconds.",
+        };
+      }
+      if (command.at < 0 || command.at > seq.length) {
         return {
           ok: false,
           message: "A marker cannot follow the sequence end.",
@@ -829,18 +860,45 @@ function findSequence(
 }
 
 function validateBlockPlace(
-  targetClip: Clip,
+  targetClip: Clip | undefined,
   place: Place | undefined,
+  grid?: { readonly columns: number; readonly rows: number },
 ): string | undefined {
-  if (targetClip.kind !== "movement") return undefined;
-  if (targetClip.target.kind === "symbol") {
-    if (place?.kind !== "reel" && place?.kind !== "game") {
-      return "A symbol movement block needs a fixed reel or game place.";
+  if (place?.kind === "reel" && grid !== undefined) {
+    if (
+      !Number.isInteger(place.column) ||
+      !Number.isInteger(place.row) ||
+      place.column < 0 ||
+      place.column >= grid.columns ||
+      place.row < 0 ||
+      place.row >= grid.rows
+    ) {
+      return "That reel place is outside the scene’s grid.";
+    }
+  }
+  if (!targetClip) return undefined;
+  if (targetClip.kind === "movement") {
+    if (targetClip.target.kind === "symbol") {
+      if (place?.kind !== "reel" && place?.kind !== "game") {
+        return "A symbol movement block needs a fixed reel or game place.";
+      }
+      return undefined;
+    }
+    if (place !== undefined) {
+      return "An element movement plays where its element is.";
     }
     return undefined;
   }
-  if (place !== undefined) {
-    return "An element movement plays where its element is.";
+  if (targetClip.kind === "effect" || targetClip.kind === "frames") {
+    if (targetClip.place.kind === "game") {
+      if (place?.kind !== "reel" && place?.kind !== "game") {
+        return "A game-placed clip needs a fixed reel or game place.";
+      }
+      return undefined;
+    }
+    if (place !== undefined) {
+      return "This clip already has its own place.";
+    }
   }
   return undefined;
 }
