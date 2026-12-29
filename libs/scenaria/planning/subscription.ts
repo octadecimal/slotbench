@@ -13,6 +13,7 @@ import { rulesFor } from './idea.ts';
 import { PlanningError, type PlanSources } from './service.ts';
 
 const exec = promisify(execFile);
+const supportedCliVersions = new Set(['1.6.4', '1.6.5']);
 const windows = process.platform === 'win32';
 const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
   /^(HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|SYSTEMROOT|WINDIR|TEMP|TMP|LANG|XDG_CONFIG_HOME)$/i.test(name)));
@@ -130,8 +131,10 @@ export function subscriptionPlanSource(options: {
 
   async function call(phase: Phase, args: string[], cwd: string, signal: AbortSignal) {
     const since = Date.now();
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(commandTimeoutMs)]);
-    if (deadline.aborted) {
+    const limit = new AbortController();
+    const outputLimit = Symbol('output_limit');
+    const stop = AbortSignal.any([signal, AbortSignal.timeout(commandTimeoutMs), limit.signal]);
+    if (stop.aborted) {
       record(phase, since, 'never_started', null, 'Command timed out');
       throw new PlanningError('timeout');
     }
@@ -141,13 +144,11 @@ export function subscriptionPlanSource(options: {
     let spawnError: NodeJS.ErrnoException | undefined;
     child.on('error', error => { spawnError = error; });
     const closed = new Promise<void>(resolve => { child.once('close', () => resolve()); });
-    const limit = new AbortController();
-    const stop = AbortSignal.any([deadline, limit.signal]);
     const chunks: Buffer[] = [];
     let size = 0;
     child.stdout.on('data', (chunk: Buffer) => {
       size += chunk.length;
-      if (size > 512 * 1024) limit.abort();
+      if (size > 512 * 1024) limit.abort(outputLimit);
       else chunks.push(chunk);
     });
     let interrupt: (() => void) | undefined;
@@ -159,6 +160,7 @@ export function subscriptionPlanSource(options: {
       });
       await Promise.race([closed, interrupted]);
       if (stop.aborted) {
+        const exceededOutput = stop.reason === outputLimit;
         let killed = false;
         try {
           if (child.pid) killed = await stopTree(child.pid);
@@ -167,9 +169,9 @@ export function subscriptionPlanSource(options: {
           await Promise.race([closed, delay(2000, undefined, { ref: false })]);
           const ended = subscriptionProcessEnd(child, killed);
           record(phase, since, ended, ended === 'exited' ? child.exitCode : null,
-            deadline.aborted ? 'Command timed out' : 'Command exceeded its output limit');
+            exceededOutput ? 'Command exceeded its output limit' : 'Command timed out');
         }
-        throw new PlanningError(deadline.aborted ? 'timeout' : 'failed');
+        throw new PlanningError(exceededOutput ? 'failed' : 'timeout');
       }
       const { exitCode, signalCode } = child;
       if (exitCode === 0 && !spawnError) {
@@ -233,7 +235,7 @@ export function subscriptionPlanSource(options: {
 
   async function checkAllowance(folder: string, signal: AbortSignal) {
     const version = await call('version', ['--version'], folder, signal);
-    if (version.trim() !== '1.6.4') throw new PlanningError('disabled');
+    if (!supportedCliVersions.has(version.trim())) throw new PlanningError('disabled');
     const usage = await call('allowance', ['usage', '--json'], folder, signal);
     let json: unknown;
     try { json = JSON.parse(usage); } catch { throw new PlanningError('failed'); }

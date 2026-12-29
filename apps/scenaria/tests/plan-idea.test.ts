@@ -688,3 +688,92 @@ void test('Slice 13b: agent rules include shape, autofill is enabled by default,
   }
   assert.notEqual(hashes[0], hashes[1]);
 });
+
+void test('subscription accepts exact 1.6.4 and 1.6.5 and rejects unverified versions before allowance or plan', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'scenaria-version-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const fixture = fileURLToPath(new URL('./fixtures/plan-cli.mjs', import.meta.url));
+  const data = ideaData(IdeaRequest.parse(initial));
+  await writeFile(join(directory, 'reply'), JSON.stringify(proposal));
+
+  for (const version of ['1.6.4', '1.6.5']) {
+    const phases: string[] = [];
+    await writeFile(join(directory, 'version'), version);
+    const source = subscriptionPlanSource({
+      command: process.execPath,
+      commandArgs: [fixture, directory],
+      enabled: true,
+      model: 'gemini-test',
+      journal: join(directory, 'notes'),
+      account: directory,
+      report: entry => { phases.push(entry.phase); },
+    });
+    const reply = z.object({ title: z.string() }).parse(JSON.parse(await source.ask(data, signal)));
+    assert.equal(reply.title, 'Ocean');
+    assert.deepEqual(phases, ['version', 'allowance', 'answer', 'cleanup']);
+  }
+
+  for (const badVersion of ['1.6.3', '1.6.6', '1.6.50', '1.6.5-rc1', '2.0.0']) {
+    const phases: string[] = [];
+    await writeFile(join(directory, 'version'), badVersion);
+    const source = subscriptionPlanSource({
+      command: process.execPath,
+      commandArgs: [fixture, directory],
+      enabled: true,
+      model: 'gemini-test',
+      journal: join(directory, 'notes'),
+      account: directory,
+      report: entry => { phases.push(entry.phase); },
+    });
+    await assert.rejects(source.ask(data, signal), { message: 'disabled' });
+    assert.deepEqual(phases, ['version']);
+  }
+});
+
+void test('subscription slow-probe reports timeout even under forced GC', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'scenaria-gc-timeout-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, 'slow-probe'), '');
+  await writeFile(join(directory, 'reply'), JSON.stringify(proposal));
+  const fixtureUrl = new URL('./fixtures/plan-cli.mjs', import.meta.url);
+  const subUrl = new URL('../../../libs/scenaria/planning/subscription.ts', import.meta.url);
+  const script = `
+    import assert from 'node:assert/strict';
+    import { subscriptionPlanSource } from ${JSON.stringify(subUrl.href)};
+    const traces = [];
+    const source = subscriptionPlanSource({
+      command: process.execPath,
+      commandArgs: [${JSON.stringify(fileURLToPath(fixtureUrl))}, ${JSON.stringify(directory)}],
+      enabled: true,
+      model: 'gemini-test',
+      journal: ${JSON.stringify(join(directory, 'notes'))},
+      account: ${JSON.stringify(directory)},
+      commandTimeoutMs: 1500,
+      report: entry => traces.push(entry),
+    });
+    const timer = setInterval(() => global.gc(), 50);
+    try {
+      await source.ask('{"idea":"test"}', new AbortController().signal);
+      process.exit(2);
+    } catch (error) {
+      assert.ok(error instanceof Error && error.message === 'timeout', String(error));
+      assert.equal(traces.length, 2, JSON.stringify(traces));
+      assert.deepEqual(
+        [traces[0]?.phase, traces[0]?.ended, traces[0]?.exitCode],
+        ['version', 'exited', 0],
+      );
+      assert.deepEqual(
+        [traces[1]?.phase, traces[1]?.ended, traces[1]?.error],
+        ['allowance', 'killed', 'Command timed out'],
+      );
+    } finally {
+      clearInterval(timer);
+    }
+  `;
+  const run = spawnSync(process.execPath, ['--expose-gc', '--input-type=module', '-e', script], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 15_000,
+  });
+  assert.equal(run.status, 0, run.stderr);
+});
