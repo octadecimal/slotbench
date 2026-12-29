@@ -932,3 +932,123 @@ test('pending numeric edit, stale standing-carrier untie, and offscreen ring dra
     await context.close();
   }
 });
+
+test('delayed save acknowledgement during stationary ring and flame drags preserves live preview without stale resurrection', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const page = await context.newPage();
+    await withEditor(page, true, async readScene => {
+      const edit = (action: () => Promise<unknown>) => saveCommand(page, action);
+      await edit(() => page.getByLabel('Add light').selectOption('lamp'));
+      const heightField = page.getByLabel('Height above the ground', { exact: true });
+      const reachField = page.getByLabel('Reach', { exact: true });
+      const lampMark = page.getByRole('button', { name: 'Move lamp', exact: true });
+      const ring = page.getByRole('button', { name: 'Spot on the ground', exact: true });
+
+      // Move lamp above ground (Y ~ 31), Height 60 (lit).
+      await lampMark.focus();
+      for (let i = 0; i < 5; i++) await edit(() => lampMark.press('Shift+ArrowUp'));
+      await heightField.fill('60');
+      await edit(() => heightField.press('Enter'));
+
+      // 1) Ring drag while delayed Reach=111 save acknowledges (stationary pointer).
+      let releaseDelayed!: () => void;
+      let holdNextCommand = true;
+      await page.route('**/scene/commands', async route => {
+        if (holdNextCommand && route.request().method() === 'POST') {
+          holdNextCommand = false;
+          await new Promise<void>(resolve => { releaseDelayed = resolve; });
+        }
+        await route.continue();
+      });
+
+      const boardBox = (await page.locator('.scene-board').boundingBox())!;
+      const dy50 = boardBox.height * 50 / 180;
+      const ringBox = (await ring.boundingBox())!;
+      await reachField.fill('111');
+      await page.mouse.move(ringBox.x + ringBox.width / 2, ringBox.y + ringBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(ringBox.x + ringBox.width / 2, ringBox.y + ringBox.height / 2 - dy50, { steps: 4 });
+      expect(Number(await heightField.inputValue())).toBeLessThan(20);
+      await expect(page.getByText('The ring is above the ground, so the ground stays dark.')).toBeVisible();
+      await expect(ring).toHaveClass(/\bdark\b/);
+      const draggedRingY = ((await ring.boundingBox())!).y;
+
+      const ackPromise = page.waitForResponse(r => r.url().endsWith('/scene/commands') && r.request().method() === 'POST' && r.ok());
+      releaseDelayed();
+      await ackPromise;
+      await page.waitForTimeout(100);
+
+      // Stationary pointer must keep dragged height, ring position, and dark warning after ack.
+      expect(Number(await heightField.inputValue())).toBeLessThan(20);
+      await expect(page.getByText('The ring is above the ground, so the ground stays dark.')).toBeVisible();
+      await expect(ring).toHaveClass(/\bdark\b/);
+      expect(Math.abs(((await ring.boundingBox())!).y - draggedRingY)).toBeLessThan(2);
+      await edit(() => page.mouse.up());
+      const afterRingAck = (await readScene()).hierarchy.elements.find(isLamp)!;
+      expect(afterRingAck.reach).toBe(111);
+      expect(afterRingAck.height).toBeLessThan(20);
+
+      // 2) Flame drag while delayed Reach=115 save acknowledges (stationary pointer).
+      await heightField.fill('60');
+      await edit(() => heightField.press('Enter'));
+      holdNextCommand = true;
+      await reachField.fill('115');
+      const flameBox = (await lampMark.boundingBox())!;
+      const dy20 = boardBox.height * 20 / 180;
+      await page.mouse.move(flameBox.x + flameBox.width / 2, flameBox.y + flameBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(flameBox.x + flameBox.width / 2, flameBox.y + flameBox.height / 2 - dy20, { steps: 4 });
+      expect(Number(await heightField.inputValue())).toBeGreaterThan(70);
+
+      const flameAck = page.waitForResponse(r => r.url().endsWith('/scene/commands') && r.request().method() === 'POST' && r.ok());
+      releaseDelayed();
+      await flameAck;
+      await page.waitForTimeout(100);
+      expect(Number(await heightField.inputValue())).toBeGreaterThan(70);
+      await edit(() => page.mouse.up());
+      const afterFlameAck = (await readScene()).hierarchy.elements.find(isLamp)!;
+      expect(afterFlameAck.reach).toBe(115);
+      expect(afterFlameAck.height).toBeGreaterThan(70);
+      await page.unroute('**/scene/commands');
+
+      // 3) Incompatible remote change cancels ring drag and never resurrects stale draft.
+      await heightField.fill('60');
+      await edit(() => heightField.press('Enter'));
+      const cur = await readScene();
+      const curLamp = cur.hierarchy.elements.find(isLamp)!;
+      const incompatBox = (await ring.boundingBox())!;
+      await page.mouse.move(incompatBox.x + incompatBox.width / 2, incompatBox.y + incompatBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(incompatBox.x + incompatBox.width / 2, incompatBox.y + incompatBox.height / 2 - dy50, { steps: 4 });
+      expect(Number(await heightField.inputValue())).toBeLessThan(20);
+
+      const token = z.object({ csrfToken: z.string() }).parse(await (await page.request.get(new URL('/session', page.url()).href)).json()).csrfToken;
+      const remoteResp = await page.request.post(new URL('/projects/' + cur.projectId + '/scene/commands', page.url()).href, {
+        headers: { 'x-csrf-token': token },
+        data: {
+          command: {
+            commandId: 'remote-incompat-ring',
+            expectedRevision: cur.revisionId,
+            target: curLamp.id,
+            edit: {
+              type: 'SetSceneLight',
+              lightKind: 'lamp',
+              light: {
+                element: { ...curLamp, height: 88 },
+                landscape: cur.layouts.landscape.placements[curLamp.id]!,
+                ...(cur.layouts.portrait && { portrait: cur.layouts.portrait.placements[curLamp.id]! }),
+              },
+            },
+          },
+        },
+      });
+      expect(remoteResp.ok()).toBe(true);
+      await expect(heightField).toHaveValue('88');
+      await page.mouse.up();
+      expect((await readScene()).hierarchy.elements.find(isLamp)!.height).toBe(88);
+    });
+  } finally {
+    await context.close();
+  }
+});
