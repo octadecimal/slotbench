@@ -4,7 +4,7 @@ import { checkGame, type Game } from "mechanaria-engine-core/document";
 import type { SampleRound } from "mechanaria-studio-editing/rounds";
 import { createPreview, type PagePreview } from "mechanaria-studio-preview";
 import pocketLines from "mechanaria-pocket-lines/game.json" with { type: "json" };
-import { manifest, rounds, scenes } from "../../src/pocket-lines.ts";
+import { manifest, motions, rounds, scenes } from "../../src/pocket-lines.ts";
 import { registry } from "../../src/registry.ts";
 import { tryOutlines } from "./try-outlines.ts";
 import { trySound } from "./try-sound.ts";
@@ -64,6 +64,7 @@ window.openPreview = (editScene) => {
     place,
     libraries: registry,
     scenes: documents,
+    motions,
     manifest,
     // Vite serves the game's assets folder at the root.
     assetsAt: new URL("/", location.href).href,

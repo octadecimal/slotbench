@@ -42,7 +42,8 @@ export interface Parts {
 
 /**
  * Runs the parts behind the shared interface, so that finishing events are announced
- * in one way. `announce` is for the other events.
+ * in one way. `announce` is for the other events. Whoever listens never snaps or jumps
+ * inside the announcement, only after it.
  */
 export function createRunning(
   offer: Offer,

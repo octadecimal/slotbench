@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { mustPass } from "mechanaria-engine-core/contract";
 import { checkGame } from "mechanaria-engine-core/document";
 import { engineFields } from "mechanaria-engine-core/engine";
@@ -9,7 +11,11 @@ import { createStandInAudio } from "mechanaria-engine-core/systems/frontend/audi
 import { createStandInInput } from "mechanaria-engine-core/systems/frontend/input";
 import { createStandInStage } from "mechanaria-engine-core/systems/frontend/stage";
 import { createEngine } from "mechanaria-engine-core/walk";
-import { readScene, restBoxes } from "mechanaria-engine-frontend/scene";
+import {
+  attachSceneMotion,
+  readScene,
+  restBoxes,
+} from "mechanaria-engine-frontend/scene";
 import {
   createNetwork,
   type Post,
@@ -21,7 +27,20 @@ import { scenesOf } from "./game-parts.ts";
 import { registry } from "./registry.ts";
 
 export const game = mustPass("The game", checkGame(document));
-export const scene = readScene(sceneDocument);
+export const scene = await attachSceneMotion(
+  readScene(sceneDocument),
+  (motionFile) => {
+    const json: unknown = JSON.parse(
+      readFileSync(
+        fileURLToPath(
+          import.meta.resolve(`mechanaria-pocket-lines/${motionFile}`),
+        ),
+        "utf8",
+      ),
+    );
+    return Promise.resolve({ raw: json });
+  },
+);
 export const facts = mustPass("The math facts", checkMathFacts(factsDocument));
 const scenes = scenesOf({ scene });
 
@@ -65,6 +84,7 @@ export function openHeadless(post: Post, kept = new Map<string, string>()) {
               boxes.map(([name, { own }]) => [name, own]),
             ),
             reels: { element: "reel-cells", opening, columns, rows },
+            ...(scene.clips && { clips: scene.clips }),
           },
         ];
       }),

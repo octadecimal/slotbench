@@ -34,6 +34,20 @@
             "description": "The sounds that play while the scene is on stage.",
             "type": "array",
             "items": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" }
+          },
+          "idle": {
+            "description": "The idle clip name for each element while nothing else plays on it. Null disables idle; omitted defaults to `idle`.",
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^(?!__proto__$).+"
+            },
+            "additionalProperties": {
+              "anyOf": [
+                { "type": "string", "minLength": 1 },
+                { "type": "null" }
+              ]
+            }
           }
         },
         "required": ["revision"],

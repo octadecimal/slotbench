@@ -463,3 +463,324 @@ test("a node that was removed is gone, and refuses to be written to", async ({
   ]);
   expect(await colorsAt(page, [spin])).toEqual([orange]);
 });
+
+test("a change in a clock frame is drawn in that same frame before paint", async ({
+  page,
+}) => {
+  // Wait for initial draw to settle.
+  await expect
+    .poll(() => page.evaluate(() => window.stageDraws))
+    .toBeGreaterThan(0);
+  const moved = [spin[0] - 170, spin[1]] as const;
+  const result = await page.evaluate(
+    ([spinPoint, movedPoint]) =>
+      new Promise<{
+        readonly drawsDelta: number;
+        readonly atOld: readonly number[];
+        readonly atMoved: readonly number[];
+      }>((resolve) => {
+        const canvas = document.querySelector("canvas")!;
+        const drawsBefore = window.stageDraws;
+        const stop = window.clock.eachFrame(() => {
+          window.stage.system
+            .element({ scene: "first", element: "spin-button" })
+            .move(-170, 0);
+          stop();
+        });
+        // Asked for right after the clock's two callbacks: runs in the same frame after drawing.
+        requestAnimationFrame(() => {
+          const ctx = new OffscreenCanvas(
+            canvas.width,
+            canvas.height,
+          ).getContext("2d")!;
+          ctx.drawImage(canvas, 0, 0);
+          const scale = canvas.width / canvas.clientWidth;
+          const pixel = ([x, y]: readonly [number, number]) => [
+            ...ctx
+              .getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1)
+              .data.slice(0, 3),
+          ];
+          resolve({
+            drawsDelta: window.stageDraws - drawsBefore,
+            atOld: pixel(spinPoint),
+            atMoved: pixel(movedPoint),
+          });
+        });
+      }),
+    [spin, moved] as const,
+  );
+  expect(result.drawsDelta).toBe(1);
+  expect(result.atOld).toEqual(panel);
+  expect(result.atMoved).toEqual(orange);
+});
+
+test("ten awaits at a clip marker finish and draw once in the same frame before paint", async ({
+  page,
+}) => {
+  const minus = [459, 770] as const;
+  const [buttonColor] = await colorsAt(page, [minus]);
+  const result = await page.evaluate(
+    async ([spinPoint, minusPoint]) => {
+      const canvas = document.createElement("canvas");
+      canvas.style.cssText =
+        "position: fixed; inset: 0; width: 100vw; height: 100vh;";
+      document.body.append(canvas);
+      let draws = 0;
+      const opened = await window.openMarkerStage(canvas, () => {
+        draws += 1;
+      });
+      // Let the initial draw settle before starting the clip.
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+      let markerFired = false;
+      let drawsAtMarker = 0;
+      opened.stage.running.listen((event, data) => {
+        if (event === "clipMarker" && data["marker"] === "takeoff") {
+          markerFired = true;
+          drawsAtMarker = draws;
+          void (async () => {
+            for (let i = 0; i < 10; i += 1) await Promise.resolve();
+            await opened.stage.running.call("hide", {
+              element: { scene: "first", element: "spin-button" },
+            });
+            await opened.stage.running.call("show", {
+              element: { scene: "first", element: "bet-minus" },
+            });
+          })();
+        }
+      });
+      try {
+        return await new Promise<{
+          readonly drawsDelta: number;
+          readonly atSpin: readonly number[];
+          readonly atMinus: readonly number[];
+        }>((resolve) => {
+          void opened.stage.running.call("playSceneClip", {
+            scene: "first",
+            clip: "swap",
+          });
+          // Queued after the clock's two rAFs on every frame: `after` asks for the next
+          // pair before this callback runs, so re-arming stays behind the clock's pair.
+          const observe = () => {
+            if (!markerFired) {
+              requestAnimationFrame(observe);
+              return;
+            }
+            const ctx = new OffscreenCanvas(
+              canvas.width,
+              canvas.height,
+            ).getContext("2d")!;
+            ctx.drawImage(canvas, 0, 0);
+            const scale = canvas.width / canvas.clientWidth;
+            const pixel = ([x, y]: readonly [number, number]) => [
+              ...ctx
+                .getImageData(
+                  Math.round(x * scale),
+                  Math.round(y * scale),
+                  1,
+                  1,
+                )
+                .data.slice(0, 3),
+            ];
+            resolve({
+              drawsDelta: draws - drawsAtMarker,
+              atSpin: pixel(spinPoint),
+              atMinus: pixel(minusPoint),
+            });
+          };
+          requestAnimationFrame(observe);
+        });
+      } finally {
+        opened.stop();
+        canvas.remove();
+      }
+    },
+    [spin, minus] as const,
+  );
+  expect(result.drawsDelta).toBe(1);
+  expect(result.atSpin).toEqual(panel);
+  expect(result.atMinus).toEqual(buttonColor);
+});
+
+test("a resize never leaves the canvas empty at the end of the ResizeObserver call", async ({
+  page,
+}) => {
+  // Wrap ResizeObserver BEFORE opening the stage so we inspect canvas pixels and draw
+  // counts synchronously at the end of the stage's own observer callback, before any microtask.
+  const result = await page.evaluate(async () => {
+    const Orig = window.ResizeObserver;
+    const observed: {
+      readonly width: number;
+      readonly height: number;
+      readonly drawsDelta: number;
+      readonly nonEmptyPixels: number;
+    }[] = [];
+    let draws = 0;
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText =
+      "position: fixed; left: 0; top: 0; width: 640px; height: 360px;";
+    document.body.append(canvas);
+    let ready = false;
+    window.ResizeObserver = class extends Orig {
+      constructor(cb: ResizeObserverCallback) {
+        super((entries, obs) => {
+          const before = draws;
+          cb(entries, obs);
+          // Runs synchronously inside the ResizeObserver callback BEFORE any microtask drains.
+          if (!ready) return;
+          const ctx = new OffscreenCanvas(
+            canvas.width,
+            canvas.height,
+          ).getContext("2d")!;
+          ctx.drawImage(canvas, 0, 0);
+          const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          let nonEmptyPixels = 0;
+          for (let i = 3; i < data.length; i += 4) {
+            if (data[i]! > 0) nonEmptyPixels += 1;
+          }
+          observed.push({
+            width: canvas.clientWidth,
+            height: canvas.clientHeight,
+            drawsDelta: draws - before,
+            nonEmptyPixels,
+          });
+        });
+      }
+    };
+    let opened: Awaited<ReturnType<typeof window.openMarkerStage>> | undefined;
+    try {
+      opened = await window.openMarkerStage(canvas, () => {
+        draws += 1;
+      });
+      // Wait for initial layout & ResizeObserver delivery to finish.
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      ready = true;
+      // Resize the canvas and wait for ResizeObserver to deliver.
+      canvas.style.width = "900px";
+      canvas.style.height = "600px";
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      return observed;
+    } finally {
+      window.ResizeObserver = Orig;
+      opened?.stop();
+      canvas.remove();
+    }
+  });
+  expect(result.length).toBeGreaterThanOrEqual(1);
+  const last = result[result.length - 1]!;
+  expect(last.width).toBe(900);
+  expect(last.height).toBe(600);
+  expect(last.drawsDelta).toBe(1);
+  expect(last.nonEmptyPixels).toBeGreaterThan(100_000);
+});
+
+test("a resize triggered on a clip marker renders once in the new size with no duplicate draw from ResizeObserver", async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText =
+      "position: fixed; left: 0; top: 0; width: 640px; height: 360px;";
+    document.body.append(canvas);
+    let draws = 0;
+    const drawSizes: [number, number][] = [];
+    const opened = await window.openMarkerStage(canvas, () => {
+      draws += 1;
+      drawSizes.push([canvas.width, canvas.height]);
+    });
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+    let markerFired = false;
+    let drawsAtMarker = 0;
+    let sizesStart = 0;
+    opened.stage.running.listen((event, data) => {
+      if (event === "clipMarker" && data["marker"] === "takeoff") {
+        markerFired = true;
+        drawsAtMarker = draws;
+        sizesStart = drawSizes.length;
+        // Turn/resize the canvas synchronously inside the marker handler, and stop the
+        // clip so no subsequent animation frame draws before ResizeObserver settles.
+        canvas.style.width = "360px";
+        canvas.style.height = "640px";
+        void opened.stage.running.call("stopClip", {
+          play: data["play"] as number,
+        });
+      }
+    });
+    try {
+      void opened.stage.running.call("playSceneClip", {
+        scene: "first",
+        clip: "swap",
+      });
+      await new Promise<void>((resolve) => {
+        const waitForMarker = () => {
+          if (!markerFired) {
+            requestAnimationFrame(waitForMarker);
+            return;
+          }
+          // Wait for ResizeObserver to fire after this refresh before checking draw count.
+          requestAnimationFrame(() => resolve());
+        };
+        requestAnimationFrame(waitForMarker);
+      });
+      return {
+        drawsDelta: draws - drawsAtMarker,
+        sizes: drawSizes.slice(sizesStart),
+        dpr: devicePixelRatio,
+      };
+    } finally {
+      opened.stop();
+      canvas.remove();
+    }
+  });
+  // Only ONE render occurred for the refresh containing the marker resize, already at 360x640.
+  expect(result.drawsDelta).toBe(1);
+  expect(result.sizes).toEqual([
+    [Math.round(360 * result.dpr), Math.round(640 * result.dpr)],
+  ]);
+});
+
+test("reels spin with one drawing per frame and none when idle", async ({
+  page,
+}) => {
+  await page.goto("/e2e/pages/whole-game-spin.html");
+  await expect(page).toHaveTitle("Ready");
+  const result = await page.evaluate(async () => {
+    const { spinProof } = window;
+    // Let initial draw settle.
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+    const idleBefore = spinProof.draws();
+    for (let i = 0; i < 4; i += 1) {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+    }
+    const idleDelta = spinProof.draws() - idleBefore;
+
+    spinProof.startSpin();
+    // Skip the first frame in case startSpin started mid-frame, then measure 8 consecutive frames.
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => resolve()),
+    );
+    const perFrame: number[] = [];
+    for (let i = 0; i < 8; i += 1) {
+      const before = spinProof.draws();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+      perFrame.push(spinProof.draws() - before);
+    }
+    spinProof.stopSpin();
+    return { idleDelta, perFrame };
+  });
+  expect(result.idleDelta).toBe(0);
+  expect(result.perFrame).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
+});

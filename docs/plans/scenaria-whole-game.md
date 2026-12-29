@@ -116,6 +116,7 @@ The owner's own words, Dec 26 to 28, 2026. Slices cite them by number.
 36. On whether a symbol has to belong to its scene: "Absolutely. It needs to match the style, theme, and lighting of the overall scene. That means color contrast, stroke/outlines, depth vs flat feeling". And: "Note I'm not saying outlines are bad; if that's the theme of the game, great. But if a game has a cartoon-outline look, so should the symbols, and vise versa" (Dec 28, 2026). It came with their picks in two blind tests ([Symbols that belong to their scene](#symbols-that-belong-to-their-scene)).
 37. Asked whether to plan three additions to the light: a lantern that moves together with its light, a high lamp that also lights the ground, and one control that turns a scene to night, all after the matching symbols: "Yes :)" (Dec 28, 2026). They are Slices 6b, 6c and 6d. Slice 6e turns them on in real projects. About the mockup of the three, on a real winter scene: "Great to see it in Sceneria :)" (Dec 28, 2026).
 38. Asked whether one set of symbols at a time on the reels is enough, with all sets small in a row and one key to switch: "Sure we can try that, let's go with what you think is best" (Dec 28, 2026). So Slice 21a shows one at a time, as in its mockup. It is a first try, and they judge it after using it.
+39. After seeing the first two games whose symbols were painted by Slice 13's code, one with outlines and one without: "Yes! While we have some progress to be made with animations, I think we're really starting to nail down our environments, art, and symbols. Huge improvement from where we were 2-3 days ago!" (Dec 28, 2026). So the symbols belong to their scenes, and Slice 21a no longer waits for that look.
 
 ## Decided for the owner, can be changed
 
@@ -1244,7 +1245,7 @@ The pictures stay out of the repository. The owner gets the page to look at, and
 - **Status:** proposed
 - **Merge:** on green
 - **Depends on:** Slice 8, Slice 8a, Slice 10, Slice 13
-- **Gates:** the owner has looked at the symbols from Slice 13's real runs and says that they belong to their scenes; each reader runs a release with what [the first gate](#new-records-and-rollback) names, for which the hosted worker needs the owner's word
+- **Gates:** each reader runs a release with what [the first gate](#new-records-and-rollback) names, for which the hosted worker needs the owner's word
 - **Risk:** data
 - **Touches:** `apps/scenaria/studio/symbols/**`, `apps/scenaria/studio/live/**`, `apps/scenaria/worker/symbols/**`, `apps/scenaria/worker/creative.ts`, `apps/scenaria/api/**`, `libs/scenaria/symbols/**`, `libs/scenaria/planning/**`, `apps/scenaria/tools/local.ts`, `apps/scenaria/hosted/README.md`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `docs/plans/mockups/scenaria-whole-game/21a.html`, `apps/scenaria/tests/symbols.test.ts`, `apps/scenaria/tests/browser/symbols.spec.ts`
 

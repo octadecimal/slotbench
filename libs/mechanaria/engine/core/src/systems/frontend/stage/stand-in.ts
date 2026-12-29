@@ -1,6 +1,8 @@
 import type { Clock } from "../../clock/index.ts";
+import { createStageClips } from "./clips/index.ts";
 import type {
   Box,
+  ClipFact,
   DrawingNode,
   Pose,
   ReelGrid,
@@ -22,6 +24,8 @@ export type StandInElement = Box & { readonly visible?: boolean };
 export interface StandInScene {
   readonly elements: Readonly<Record<string, StandInElement>>;
   readonly looks?: readonly string[];
+  readonly clips?: readonly ClipFact[];
+  readonly idle?: Readonly<Record<string, string | null>>;
   /** Upright places for the same elements. The opening moves and scales with its element. */
   readonly portrait?: Pick<StandInScene, "elements">;
   readonly reels?: {
@@ -90,6 +94,22 @@ export function createStandInStage(
     },
   );
   let upright = false;
+  const clips = new Map<string, readonly ClipFact[]>();
+  const idle = new Map<string, Readonly<Record<string, string | null>>>();
+  const grids = new Map<
+    string,
+    { readonly columns: number; readonly rows: number }
+  >();
+  for (const [id, scene] of Object.entries(scenes)) {
+    if (scene.clips) clips.set(id, scene.clips);
+    if (scene.idle) idle.set(id, scene.idle);
+    if (scene.reels) {
+      grids.set(id, {
+        columns: scene.reels.columns,
+        rows: scene.reels.rows,
+      });
+    }
+  }
   return {
     ...runStage({
       element: elementFinder(built),
@@ -98,6 +118,17 @@ export function createStandInStage(
       looks: new Map(
         Object.entries(scenes).map(([id, { looks }]) => [id, new Set(looks)]),
       ),
+      ...(clips.size > 0 && {
+        createClips: (deps) =>
+          createStageClips(
+            {
+              clips,
+              ...(idle.size > 0 && { idle }),
+              ...(grids.size > 0 && { grids }),
+            },
+            deps,
+          ),
+      }),
       onStage,
       arrange() {},
     }),
