@@ -555,7 +555,7 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
       addBlocked(edit.carrier.id, 'artwork');
     }
     if (edit.carrier?.position !== undefined && canonical(edit.carrier.position) !== canonical(previous.carrier?.position)) {
-      addBlocked(edit.carrier.id, 'layout');
+      addBlocked(edit.carrier.id, 'layout', allDescendants);
     }
   } else if (edit.type === 'SetLightShadows') {
     for (const { id } of edit.pieces) addBlocked(id, 'artwork');

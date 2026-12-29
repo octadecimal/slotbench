@@ -355,8 +355,8 @@
 }
 .scene-lamp-mark {
   position: absolute;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 14px;
   display: grid;
   place-items: center;
   transform: translate(-50%, -50%);
@@ -428,8 +428,9 @@
 }
 .scene-lamp-ring {
   position: absolute;
+  z-index: 2;
   width: 44px;
-  height: 24px;
+  height: 14px;
   transform: translate(-50%, -50%);
   border: 0;
   padding: 0;
@@ -440,7 +441,7 @@
 .scene-lamp-ring::before {
   content: '';
   position: absolute;
-  inset: 5px 6px;
+  inset: 0 6px;
   border: 2px solid #fff;
   border-radius: 50%;
   background: #0004;
@@ -473,14 +474,14 @@
 @media (max-width: 757px) {
   .la-tip { margin-top: -10px; margin-left: 20px; padding: 1px 6px; font-size: 11px; }
   .workbench-body.overlay[data-lighting-strip='true']:has(.right .workbench-pane:not([hidden])) .workbench-scene {
-    flex: none;
-    width: 100%;
-    height: min(260px, calc(100vw * 9 / 16 + 42px));
+    flex: 1 1 0;
+    min-width: 0;
+    height: min(260px, calc((100vw - 44px) * 9 / 16 + 42px));
   }
   .workbench-body.overlay[data-lighting-strip='true']:has(.right .workbench-pane:not([hidden])) .workbench-grid {
-    margin: 0;
+    margin: 0 4px 4px;
   }
   .workbench-body.overlay[data-lighting-strip='true'] .right .workbench-pane {
-    top: min(260px, calc(100vw * 9 / 16 + 42px));
+    top: min(260px, calc((100vw - 44px) * 9 / 16 + 42px));
   }
 }

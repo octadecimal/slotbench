@@ -33,6 +33,12 @@ function samePlacement(drag: Drag, scene: BuiltScene) {
   const before = drag.base.layouts.landscape;
   const after = scene.layouts.landscape;
   if (JSON.stringify(before.safeArea) !== JSON.stringify(after.safeArea)) return false;
+  if (drag.lampStart) {
+    if ((before.ground?.top ?? before.size.height / 3) !== (after.ground?.top ?? after.size.height / 3)) return false;
+    const oldLamp = readSceneLight(drag.base, drag.lampStart.lampId);
+    const newLamp = readSceneLight(scene, drag.lampStart.lampId);
+    if (!oldLamp || !newLamp || JSON.stringify(oldLamp) !== JSON.stringify(newLamp)) return false;
+  }
   const parent = (s: BuiltScene, id: string) =>
     s.hierarchy.elements.find(e => 'children' in e && e.children.includes(id))?.id;
   let id: string | undefined = drag.target;
@@ -164,7 +170,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   const [drag, setDrag] = useState<Drag>();
   const [ringDrag, setRingDrag] = useState<{
     id: number; startY: number; startFloorY: number; flameY: number; lampScale: number; minSceneHeight: number;
-    lampId: string; revision: string;
+    lampId: string; revision: string; moved: boolean;
   }>();
   const [ringTipped, setRingTipped] = useState(false);
   const turn = useRef<Turn>({ offset: 0 });
@@ -186,6 +192,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     if (next) {
       if (next !== drag) setDrag(next);
     } else if (drag.change) {
+      if (drag.nextHeight !== undefined) lighting?.preview();
       setDrag(undefined);
       setCancelled(true);
     } else {
@@ -377,83 +384,6 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
           onLostPointerCapture={cancel}
           onPointerUp={finish}>
           <div id={id} ref={host} hidden={!!error} />
-          {lamp && flame && selected === lamp.id && (() => {
-            const lampScale = (Math.hypot(flame.a, flame.b) + Math.hypot(flame.c, flame.d)) / 2 || 1;
-            const minSceneHeight = layout.size.height * 0.03;
-            const liveHeight = heightDraft ?? lamp.height;
-            const floorY = flame.ty + liveHeight * lampScale;
-            const ringY = Math.min(layout.size.height - 8, floorY);
-            const isDark = floorY <= ground.top;
-            const cancelRing = (event: PointerEvent<HTMLButtonElement>) => {
-              if (ringDrag?.id !== event.pointerId) return;
-              event.stopPropagation();
-              setRingDrag(undefined);
-              showLighting.preview();
-            };
-            const commitHeight = (nextHeight: number) => {
-              const saved = readSceneLight(scene, lamp.id);
-              if (!saved || !isLamp(saved.element) || nextHeight === lamp.height) return;
-              edit({ target: lamp.id, edit: { type: 'SetSceneLight', lightKind: 'lamp',
-                light: { ...saved, element: { ...saved.element, height: nextHeight } } } });
-            };
-            return <>
-              {ringY - 8 > flame.ty + 14 && <svg className="scene-ring-line"
-                viewBox={`0 0 ${layout.size.width} ${layout.size.height}`} preserveAspectRatio="none" aria-hidden="true">
-                <path d={`M${flame.tx} ${flame.ty + 14}V${ringY - 8}`} />
-              </svg>}
-              <button type="button" data-ring={lamp.id} aria-label="Spot on the ground"
-                className={'scene-lamp-ring' + (isDark ? ' dark' : '')} disabled={!editable}
-                style={{ left: flame.tx / layout.size.width * 100 + '%', top: ringY / layout.size.height * 100 + '%' }}
-                onPointerDown={event => {
-                  event.stopPropagation();
-                  if (!editable || event.button !== 0 || ringDrag) return;
-                  event.preventDefault();
-                  capturePointer(event);
-                  setRingTipped(true);
-                  setRingDrag({ id: event.pointerId, startY: event.clientY, startFloorY: floorY,
-                    flameY: flame.ty, lampScale, minSceneHeight, lampId: lamp.id, revision: scene.revisionId });
-                }}
-                onPointerMove={event => {
-                  if (!ringDrag || ringDrag.id !== event.pointerId) return;
-                  event.stopPropagation();
-                  if (!editable || ringDrag.revision !== scene.revisionId) return cancelRing(event);
-                  const rect = host.current?.getBoundingClientRect();
-                  const dy = (event.clientY - ringDrag.startY) * layout.size.height / (rect?.height || 1);
-                  const nextFloorY = Math.max(ringDrag.flameY + ringDrag.minSceneHeight,
-                    Math.min(layout.size.height, ringDrag.startFloorY + dy));
-                  showLighting.preview({ height: (nextFloorY - ringDrag.flameY) / ringDrag.lampScale });
-                }}
-                onPointerUp={event => {
-                  if (!ringDrag || ringDrag.id !== event.pointerId) return;
-                  event.stopPropagation();
-                  const rect = host.current?.getBoundingClientRect();
-                  const dy = (event.clientY - ringDrag.startY) * layout.size.height / (rect?.height || 1);
-                  const nextFloorY = Math.max(ringDrag.flameY + ringDrag.minSceneHeight,
-                    Math.min(layout.size.height, ringDrag.startFloorY + dy));
-                  const nextHeight = (nextFloorY - ringDrag.flameY) / ringDrag.lampScale;
-                  const valid = editable && ringDrag.revision === scene.revisionId;
-                  setRingDrag(undefined);
-                  showLighting.preview();
-                  if (valid) commitHeight(nextHeight);
-                }}
-                onPointerCancel={cancelRing} onLostPointerCapture={cancelRing}
-                onKeyDown={event => {
-                  if (!editable) return;
-                  const dy = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
-                  if (!dy) return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setRingTipped(true);
-                  const step = event.shiftKey ? 10 : 1;
-                  const nextFloorY = Math.max(flame.ty + minSceneHeight, floorY + dy * step);
-                  commitHeight((nextFloorY - flame.ty) / lampScale);
-                }} />
-              {!ringTipped && <span className={'la-tip' + (flame.tx > layout.size.width * 0.7 ? ' left' : '')}
-                style={{ left: flame.tx / layout.size.width * 100 + '%', top: ringY / layout.size.height * 100 + '%' }}>
-                Drag it nearer or farther
-              </span>}
-            </>;
-          })()}
           {lamp && flame && <button type="button" data-lamp={lamp.id} aria-label="Move lamp"
             aria-pressed={selected === lamp.id} className="scene-lamp-mark" disabled={!editable}
             style={{ left: flame.tx / layout.size.width * 100 + '%',
@@ -501,6 +431,87 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
               }
               edit({ target: moveTarget, edit: { type: 'MoveElement', layout: 'landscape', position } });
             }} />}
+          {lamp && flame && selected === lamp.id && (() => {
+            const lampScale = (Math.hypot(flame.a, flame.b) + Math.hypot(flame.c, flame.d)) / 2 || 1;
+            const minSceneHeight = layout.size.height * 0.03;
+            const liveHeight = heightDraft ?? lamp.height;
+            const floorY = flame.ty + liveHeight * lampScale;
+            const ringY = Math.min(layout.size.height - 8, floorY);
+            const isDark = floorY <= ground.top;
+            const cancelRing = (event: PointerEvent<HTMLButtonElement>) => {
+              if (ringDrag?.id !== event.pointerId) return;
+              event.stopPropagation();
+              setRingDrag(undefined);
+              showLighting.preview();
+            };
+            const commitHeight = (nextHeight: number) => {
+              const saved = readSceneLight(scene, lamp.id);
+              if (!saved || !isLamp(saved.element) || nextHeight === lamp.height) return;
+              edit({ target: lamp.id, edit: { type: 'SetSceneLight', lightKind: 'lamp',
+                light: { ...saved, element: { ...saved.element, height: nextHeight } } } });
+            };
+            return <>
+              {ringY - 8 > flame.ty + 14 && <svg className="scene-ring-line"
+                viewBox={`0 0 ${layout.size.width} ${layout.size.height}`} preserveAspectRatio="none" aria-hidden="true">
+                <path d={`M${flame.tx} ${flame.ty + 14}V${ringY - 8}`} />
+              </svg>}
+              <button type="button" data-ring={lamp.id} aria-label="Spot on the ground"
+                className={'scene-lamp-ring' + (isDark ? ' dark' : '')} disabled={!editable}
+                style={{ left: flame.tx / layout.size.width * 100 + '%', top: ringY / layout.size.height * 100 + '%' }}
+                onPointerDown={event => {
+                  event.stopPropagation();
+                  if (!editable || event.button !== 0 || ringDrag) return;
+                  event.preventDefault();
+                  capturePointer(event);
+                  setRingDrag({ id: event.pointerId, startY: event.clientY, startFloorY: floorY,
+                    flameY: flame.ty, lampScale, minSceneHeight, lampId: lamp.id, revision: scene.revisionId, moved: false });
+                }}
+                onPointerMove={event => {
+                  if (!ringDrag || ringDrag.id !== event.pointerId) return;
+                  event.stopPropagation();
+                  if (!editable || ringDrag.revision !== scene.revisionId) return cancelRing(event);
+                  if (!ringDrag.moved && Math.abs(event.clientY - ringDrag.startY) < 4) return;
+                  if (!ringDrag.moved) {
+                    setRingTipped(true);
+                    setRingDrag({ ...ringDrag, moved: true });
+                  }
+                  const rect = host.current?.getBoundingClientRect();
+                  const dy = (event.clientY - ringDrag.startY) * layout.size.height / (rect?.height || 1);
+                  const nextFloorY = Math.max(ringDrag.flameY + ringDrag.minSceneHeight,
+                    Math.min(layout.size.height, ringDrag.startFloorY + dy));
+                  showLighting.preview({ height: (nextFloorY - ringDrag.flameY) / ringDrag.lampScale });
+                }}
+                onPointerUp={event => {
+                  if (!ringDrag || ringDrag.id !== event.pointerId) return;
+                  event.stopPropagation();
+                  const rect = host.current?.getBoundingClientRect();
+                  const dy = (event.clientY - ringDrag.startY) * layout.size.height / (rect?.height || 1);
+                  const nextFloorY = Math.max(ringDrag.flameY + ringDrag.minSceneHeight,
+                    Math.min(layout.size.height, ringDrag.startFloorY + dy));
+                  const nextHeight = (nextFloorY - ringDrag.flameY) / ringDrag.lampScale;
+                  const valid = editable && ringDrag.revision === scene.revisionId && ringDrag.moved;
+                  setRingDrag(undefined);
+                  showLighting.preview();
+                  if (valid) commitHeight(nextHeight);
+                }}
+                onPointerCancel={cancelRing} onLostPointerCapture={cancelRing}
+                onKeyDown={event => {
+                  if (!editable) return;
+                  const dy = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
+                  if (!dy) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setRingTipped(true);
+                  const step = event.shiftKey ? 10 : 1;
+                  const nextFloorY = Math.max(flame.ty + minSceneHeight, floorY + dy * step);
+                  commitHeight((nextFloorY - flame.ty) / lampScale);
+                }} />
+              {!ringTipped && <span className={'la-tip' + (flame.tx > layout.size.width * 0.7 ? ' left' : '')}
+                style={{ left: flame.tx / layout.size.width * 100 + '%', top: ringY / layout.size.height * 100 + '%' }}>
+                Drag it nearer or farther
+              </span>}
+            </>;
+          })()}
           {showLighting && background && selected === background.id && scene.hierarchy.elements.some(node => node.kind === 'light') &&
             <LightingSlider label="Ground line" value={groundDraft?.top ?? ground.top} max={layout.size.height}
               disabled={!editable} revision={scene.revisionId} className="scene-ground-line"
