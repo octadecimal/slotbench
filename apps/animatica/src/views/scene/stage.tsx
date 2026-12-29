@@ -35,6 +35,12 @@ export function SceneStage() {
   const reportActiveClipChange = studio?.reportActiveClipChange;
   const reportActiveClipChangeRef = useRef(reportActiveClipChange);
   reportActiveClipChangeRef.current = reportActiveClipChange;
+  const reportMomentProgress = studio?.reportMomentProgress;
+  const reportMomentProgressRef = useRef(reportMomentProgress);
+  reportMomentProgressRef.current = reportMomentProgress;
+  const reportMomentDone = studio?.reportMomentDone;
+  const reportMomentDoneRef = useRef(reportMomentDone);
+  reportMomentDoneRef.current = reportMomentDone;
 
   // Keep latest values in refs for initial mount without tearing down the canvas on layout/play/clip changes.
   const latestRef = useRef({
@@ -47,6 +53,7 @@ export function SceneStage() {
     playing: studio?.playing ?? false,
     soloTarget: studio?.soloTarget ?? null,
     activeClipId: studio?.activeClipId ?? null,
+    activeMoment: studio?.activeMoment ?? null,
   });
   latestRef.current = {
     scene: studio?.docState.scene,
@@ -58,6 +65,7 @@ export function SceneStage() {
     playing: studio?.playing ?? false,
     soloTarget: studio?.soloTarget ?? null,
     activeClipId: studio?.activeClipId ?? null,
+    activeMoment: studio?.activeMoment ?? null,
   };
 
   useEffect(() => {
@@ -95,6 +103,12 @@ export function SceneStage() {
       onActiveClipChange: (clipId) => {
         if (!cancelled) reportActiveClipChangeRef.current?.(clipId);
       },
+      onMomentProgress: (timeMs, done) => {
+        if (!cancelled) reportMomentProgressRef.current?.(timeMs, done);
+      },
+      onMomentDone: () => {
+        if (!cancelled) reportMomentDoneRef.current?.();
+      },
     })
       .then((created) => {
         if (cancelled) {
@@ -118,6 +132,9 @@ export function SceneStage() {
           if (!started) {
             reportActiveClipChangeRef.current?.(null);
           }
+        }
+        if (latestRef.current.activeMoment !== null) {
+          created.setMoment(latestRef.current.activeMoment, true);
         }
       })
       .catch(() => {
@@ -143,6 +160,11 @@ export function SceneStage() {
   // Synchronously switch layout or solo box dimensions after DOM updates so there is no stretched or blank frame.
   const layout = studio?.layout;
   const soloMode = studio?.solo;
+  const activeMoment = studio?.activeMoment ?? null;
+  const momentSeq = studio?.momentSeq ?? 0;
+  useEffect(() => {
+    controllerRef.current?.setMoment(activeMoment, true);
+  }, [activeMoment, momentSeq]);
   useLayoutEffect(() => {
     if (!layout) return;
     controllerRef.current?.setLayout(layout);

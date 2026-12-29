@@ -117,6 +117,7 @@ export interface StudioContextValue {
   readonly clipReturnTarget: ClipReturnTarget | null;
   readonly returnFromClipToSequence: () => void;
   readonly activeMoment: PreviewMoment | null;
+  readonly momentSeq: number;
   readonly momentDone: boolean;
   readonly currentMomentPlan: MomentPlan | null;
   readonly startMoment: (moment: PreviewMoment) => void;
@@ -236,6 +237,7 @@ export function StudioProvider({
   const [clipReturnTarget, setClipReturnTarget] =
     useState<ClipReturnTarget | null>(null);
   const [activeMoment, setActiveMoment] = useState<PreviewMoment | null>(null);
+  const [momentSeq, setMomentSeq] = useState(0);
   const [momentDone, setMomentDone] = useState(false);
   const activeMomentRef = useRef<PreviewMoment | null>(null);
   activeMomentRef.current = activeMoment;
@@ -685,6 +687,7 @@ export function StudioProvider({
 
   const startMoment = useCallback((moment: PreviewMoment) => {
     setActiveMoment(moment);
+    setMomentSeq((s) => s + 1);
     setMomentDone(false);
     setPlaying(true);
     liveRef.current?.setPlaying(true);
@@ -1229,6 +1232,7 @@ export function StudioProvider({
       clipReturnTarget,
       returnFromClipToSequence,
       activeMoment,
+      momentSeq,
       momentDone,
       currentMomentPlan,
       startMoment,
@@ -1268,6 +1272,7 @@ export function StudioProvider({
   }, [
     activeClipId,
     activeMoment,
+    momentSeq,
     analysis,
     beginGesture,
     canSolo,
