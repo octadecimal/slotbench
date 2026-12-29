@@ -1567,15 +1567,14 @@ export async function createLivePicture(
     drawScheduled = false;
     if (destroyed || contextLost) return;
     const t0 = recordDuration ? performance.now() : 0;
-    let naturalEnded = false;
     if (
       activeSoloClip &&
       Number.isFinite(activeSoloClip.endAt) &&
       clockMs >= activeSoloClip.endAt
     ) {
-      // Leave naturally-ended clips in the player so replaced older easings cannot revive; forget() drops them after rest is drawn.
       activeSoloClip = undefined;
-      naturalEnded = true;
+      // Forget the ended clip before restarting idles so a natural end cuts back to idle and drops ended plays.
+      forgetAt(clockMs);
       emitStatus();
       onActiveClipChange?.(null);
     }
@@ -1594,8 +1593,6 @@ export async function createLivePicture(
       openEaseUntil = undefined;
       forgetAt(clockMs);
       emitStatus();
-    } else if (naturalEnded && openEaseUntil === undefined) {
-      forgetAt(clockMs);
     }
     if (!shouldRun()) {
       stopLoop();

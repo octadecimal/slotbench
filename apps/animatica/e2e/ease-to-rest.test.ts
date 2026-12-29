@@ -747,3 +747,275 @@ test("review-3 A.1 & A.2: replacing with short clip, Undo mid-blend, seek after 
   expect(after300?.elementMeshX["guardian"]?.x).toBeCloseTo(restX ?? 0, 4);
   expect(after300?.rafScheduled).toBe(false);
 });
+
+test("300 stopped clips without an idle ease to rest and leave at most two plays", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.clock.install();
+  const clipA = makeShiftClip("guardian-a", "clip A", 100, 1200);
+  const fxSparkLong: Clip = {
+    kind: "effect",
+    id: "fx-spark-long",
+    name: "fx spark long",
+    length: 1200,
+    place: { kind: "element", id: "guardian" },
+    recipe: {
+      kind: "particles",
+      emission: { kind: "burst", count: 2 },
+      life: [20, 40],
+      speed: [10, 20],
+      angle: [0, 6.28],
+      spread: [4, 4],
+      drag: 0,
+      gravity: 0,
+      spin: [0, 0],
+      size: [[0, 4]],
+      opacity: [
+        [0, 1],
+        [1, 0],
+      ],
+      color: [[0, 0xffffff]],
+      sprite: { kind: "picture", pictureId: "guardian-1" },
+    },
+  };
+  const seqStop: Clip = {
+    kind: "sequence",
+    id: "seq-stop",
+    name: "seq stop",
+    length: 1200,
+    markers: [],
+    blocks: [
+      { id: "bsm", clipId: "guardian-a", start: 0, length: 1200 },
+      { id: "bsf", clipId: "fx-spark-long", start: 0, length: 1200 },
+    ],
+  };
+  await mountCustomMotionFixture(page, [clipA, fxSparkLong, seqStop]);
+
+  const restX = (await liveStats(page))?.elementMeshX["guardian"]?.x;
+  expect(restX).not.toBeNull();
+  expect(restX).toBeDefined();
+
+  const sceneRow = page
+    .locator(".rail-list button.rail-row", { hasText: "Scene" })
+    .first();
+  const btnStop = page.locator(".crow .clip", { hasText: "seq stop" });
+
+  for (let i = 0; i < 300; i += 1) {
+    await sceneRow.dispatchEvent("click");
+    await btnStop.dispatchEvent("click");
+    await page.clock.fastForward(16);
+    await page.clock.fastForward(24);
+    if (i === 0) {
+      const playingStats = await liveStats(page);
+      expect(playingStats?.frontChildren ?? 0).toBeGreaterThanOrEqual(1);
+      expect(
+        Math.abs(
+          (playingStats?.elementMeshX["guardian"]?.x ?? 0) - (restX ?? 0),
+        ),
+      ).toBeGreaterThan(50);
+    }
+    await page.evaluate(() => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    await page.clock.fastForward(70);
+    await page.clock.fastForward(70);
+  }
+  const after300Stopped = await liveStats(page);
+  expect(after300Stopped?.frontChildren).toBeLessThanOrEqual(2);
+  expect(after300Stopped?.elementMeshX["guardian"]?.x).toBeCloseTo(
+    restX ?? 0,
+    4,
+  );
+  expect(after300Stopped?.rafScheduled).toBe(false);
+});
+
+async function mountCustomMotionFixture(page: Page, clips: readonly Clip[]) {
+  const bundle = loadSampleBundle();
+  const motion: MotionDocument = { ...bundle.motion, clips: [...clips] };
+  const sha = await motionChecksum(motion);
+  const scene: BuiltScene = {
+    ...bundle.scene,
+    animation: bundle.scene.animation
+      ? { ...bundle.scene.animation, motion: sha }
+      : undefined,
+  };
+  await page.route("**/scene-store", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        scene,
+        motion,
+        motionChecksum: sha,
+        revision: "rev-1",
+        pictureFiles: bundle.pictureFiles,
+        title: "Starlight Meadow",
+      }),
+    });
+  });
+  await page.route("**/scene-store/pictures/*", async (route) => {
+    const id = route.request().url().split("/").at(-1) ?? "";
+    const bytes = bundle.pictureBytes.get(id);
+    if (!bytes) {
+      await route.fulfill({ status: 404, body: "Not found" });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: bytes,
+    });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await page.clock.pauseAt(Date.now() + 1000);
+  await page.clock.runFor(64);
+  await page.clock.fastForward(16);
+}
+
+test("natural end over an idle cuts back to the idle at 600 and 660 ms and on seek to 660", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const idleClip = makeShiftClip("guardian-idle", "idle", -20, 1000, true);
+  const soloClip = makeShiftClip("guardian-solo", "solo", 100, 400);
+  await mountCustomMotionFixture(page, [idleClip, soloClip]);
+
+  const idleX = (await liveStats(page))?.elementMeshX["guardian"]?.x;
+  expect(idleX).not.toBeNull();
+  expect(idleX).toBeDefined();
+
+  // Start solo (200..600 ms) at exact clockMs = 200 over idle (-20).
+  await page.evaluate(() => window.__animatica?.seek(200));
+  await page
+    .locator(".rail-list button.rail-row", { hasText: "Pip the fox" })
+    .first()
+    .click();
+  await page.locator(".crow .clip", { hasText: "solo" }).click();
+
+  // 599 ms: solo is still active at X = +100 (+120 above idle X = -20).
+  await page.clock.fastForward(100);
+  await page.clock.fastForward(100);
+  await page.clock.fastForward(100);
+  await page.clock.fastForward(99);
+  const at599 = await liveStats(page);
+  expect(at599?.clockMs).toBe(599);
+  expect((at599?.elementMeshX["guardian"]?.x ?? 0) - (idleX ?? 0)).toBeCloseTo(
+    120,
+    2,
+  );
+
+  // 600 ms: natural end must cut immediately back to the idle (-20), not stay at +100.
+  await page.evaluate(() => window.__animatica?.seek(600));
+  const at600 = await liveStats(page);
+  expect(at600?.clockMs).toBe(600);
+  expect(at600?.elementMeshX["guardian"]?.x).toBeCloseTo(idleX ?? 0, 4);
+
+  // 660 ms: must stay at the idle (-20), not mid-blend at +40.
+  await page.clock.fastForward(60);
+  const at660 = await liveStats(page);
+  expect(at660?.clockMs).toBe(660);
+  expect(at660?.elementMeshX["guardian"]?.x).toBeCloseTo(idleX ?? 0, 4);
+
+  // Seek back to 660 ms after 720 ms: still at the idle (-20).
+  await page.clock.fastForward(80);
+  await page.evaluate(() => window.__animatica?.seek(660));
+  const atSeek660 = await liveStats(page);
+  expect(atSeek660?.clockMs).toBe(660);
+  expect(atSeek660?.elementMeshX["guardian"]?.x).toBeCloseTo(idleX ?? 0, 4);
+});
+
+test("300 clips of 100 ms ending over an idle leave at most two plays", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await page.clock.install();
+  const makeSpark = (id: string, name: string, length: number): Clip => ({
+    kind: "effect",
+    id,
+    name,
+    length,
+    place: { kind: "element", id: "guardian" },
+    recipe: {
+      kind: "particles",
+      emission: { kind: "burst", count: 2 },
+      life: [20, 40],
+      speed: [10, 20],
+      angle: [0, 6.28],
+      spread: [4, 4],
+      drag: 0,
+      gravity: 0,
+      spin: [0, 0],
+      size: [[0, 4]],
+      opacity: [
+        [0, 1],
+        [1, 0],
+      ],
+      color: [[0, 0xffffff]],
+      sprite: { kind: "picture", pictureId: "guardian-1" },
+    },
+  });
+  const idleMove = makeShiftClip(
+    "guardian-idle-move",
+    "idle move",
+    -20,
+    100_000,
+  );
+  const shortMove = makeShiftClip("guardian-short", "short move", 100, 100);
+  const fxIdle = makeSpark("fx-idle", "fx idle", 100_000);
+  const fxShort = makeSpark("fx-short", "fx short", 100);
+  const idleSeq: Clip = {
+    kind: "sequence",
+    id: "seq-idle",
+    name: "idle",
+    length: 100_000,
+    markers: [],
+    blocks: [
+      { id: "bi-m", clipId: "guardian-idle-move", start: 0, length: 100_000 },
+      { id: "bi-f", clipId: "fx-idle", start: 0, length: 100_000 },
+    ],
+  };
+  const seqShort: Clip = {
+    kind: "sequence",
+    id: "seq-short",
+    name: "seq short",
+    length: 100,
+    markers: [],
+    blocks: [
+      { id: "bs-m", clipId: "guardian-short", start: 0, length: 100 },
+      { id: "bs-f", clipId: "fx-short", start: 0, length: 100 },
+    ],
+  };
+  await mountCustomMotionFixture(page, [
+    idleMove,
+    shortMove,
+    fxIdle,
+    fxShort,
+    idleSeq,
+    seqShort,
+  ]);
+
+  const idleX = (await liveStats(page))?.elementMeshX["guardian"]?.x;
+  expect(idleX).not.toBeNull();
+  expect(idleX).toBeDefined();
+
+  await page
+    .locator(".rail-list button.rail-row", { hasText: "Scene" })
+    .first()
+    .click();
+  const btnShort = page.locator(".crow .clip", { hasText: "seq short" });
+  await expect(btnShort).toBeVisible();
+
+  for (let i = 0; i < 300; i += 1) {
+    await btnShort.dispatchEvent("click");
+    await page.clock.fastForward(50);
+    await page.clock.fastForward(60);
+  }
+  const after300 = await liveStats(page);
+  expect(after300?.frontChildren).toBeLessThanOrEqual(2);
+  expect(after300?.elementMeshX["guardian"]?.x).toBeCloseTo(idleX ?? 0, 4);
+});
