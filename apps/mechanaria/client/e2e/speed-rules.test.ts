@@ -582,126 +582,139 @@ test("F4 + B2: hidden page draws nothing for 5 s, returns with rendered reels un
   }
 });
 
-async function assertSamePictureAcrossRates(
+async function captureAtRate(
+  browser: Browser,
+  url: string,
+  hz: number,
+  targetMs: number,
+): Promise<Buffer> {
+  const ctx = await browser.newContext({
+    viewport: { width: 480, height: 270 },
+  });
+  const page = await ctx.newPage();
+  try {
+    await page.clock.install({ time: 1_700_000_000_000 });
+    await page.addInitScript((rate: number) => {
+      const step = 1000 / rate;
+      let origin = -1;
+      let tick = 0;
+      let frameCbs: ((t: number) => void)[] = [];
+      let pendingTimer: number | undefined;
+      let nextId = 1;
+      const active = new Map<number, (t: number) => void>();
+      const schedule = () => {
+        if (pendingTimer !== undefined) return;
+        const now = performance.now();
+        if (origin < 0) {
+          origin = now;
+          tick = 0;
+        }
+        tick++;
+        const target = origin + Math.round(tick * step);
+        const delay = Math.max(1, target - now);
+        pendingTimer = window.setTimeout(() => {
+          pendingTimer = undefined;
+          const batch = frameCbs;
+          frameCbs = [];
+          const t = performance.now();
+          for (const cb of batch) cb(t);
+        }, delay);
+      };
+      window.requestAnimationFrame = (cb) => {
+        const id = nextId++;
+        active.set(id, cb);
+        frameCbs.push((t) => {
+          if (active.delete(id)) cb(t);
+        });
+        schedule();
+        return id;
+      };
+      window.cancelAnimationFrame = (id) => {
+        active.delete(id);
+      };
+    }, hz);
+    await page.goto(url);
+    await expect(
+      page.getByRole("button", { name: "Spin", exact: true }),
+    ).toBeEnabled();
+    await page.clock.pauseAt(1_700_000_060_000);
+    await startRound(page);
+
+    // Step through the time before the capture at exact `hz` ticks without paying
+    // for intermediate SwiftShader WebGL renders, then unhide for the final 50 ms
+    // (total elapsed is always exact `targetMs`, a multiple of 1/60, 1/120, and 1/144 s).
+    const leadHiddenMs = targetMs - 50;
+    const setHidden = (next: boolean) =>
+      page.evaluate((value) => {
+        Object.defineProperty(document, "hidden", {
+          configurable: true,
+          get: () => value,
+        });
+        document.dispatchEvent(new Event("visibilitychange"));
+      }, next);
+    await setHidden(true);
+    await page.clock.runFor(leadHiddenMs);
+    await setHidden(false);
+    await page.clock.runFor(50);
+    return await page.locator("canvas").screenshot();
+  } finally {
+    await ctx.close();
+  }
+}
+
+async function assertPairSamePicture(
   browser: Browser,
   folder: string,
   round: string,
+  targetMs: number,
+  otherHz: 120 | 144,
   label: string,
 ) {
   const port = await freePort();
   const srv = createServer(port);
-  await srv.start({
-    game: folder,
-    rounds: `${round},${round},${round}`,
-  });
+  await srv.start({ game: folder, rounds: `${round},${round}` });
   const { dev, url } = await startClient(folder, port);
-  const spinCaptures: Buffer[] = [];
-  const winCaptures: Buffer[] = [];
   try {
-    // 250 ms and 1500 ms are exact multiples of 1/60 s, 1/120 s, and 1/144 s.
-    for (const hz of [60, 120, 144]) {
-      const ctx = await browser.newContext({
-        viewport: { width: 320, height: 180 },
-      });
-      const page = await ctx.newPage();
-      await page.clock.install({ time: 1_700_000_000_000 });
-      await page.addInitScript((rate: number) => {
-        const step = 1000 / rate;
-        let origin = -1;
-        let tick = 0;
-        let frameCbs: ((t: number) => void)[] = [];
-        let pendingTimer: number | undefined;
-        let nextId = 1;
-        const active = new Map<number, (t: number) => void>();
-        const schedule = () => {
-          if (pendingTimer !== undefined) return;
-          const now = performance.now();
-          if (origin < 0) {
-            origin = now;
-            tick = 0;
-          }
-          tick++;
-          const target = origin + Math.round(tick * step);
-          const delay = Math.max(1, target - now);
-          pendingTimer = window.setTimeout(() => {
-            pendingTimer = undefined;
-            const batch = frameCbs;
-            frameCbs = [];
-            const t = performance.now();
-            for (const cb of batch) cb(t);
-          }, delay);
-        };
-        window.requestAnimationFrame = (cb) => {
-          const id = nextId++;
-          active.set(id, cb);
-          frameCbs.push((t) => {
-            if (active.delete(id)) cb(t);
-          });
-          schedule();
-          return id;
-        };
-        window.cancelAnimationFrame = (id) => {
-          active.delete(id);
-        };
-      }, hz);
-      await page.goto(url);
-      await expect(
-        page.getByRole("button", { name: "Spin", exact: true }),
-      ).toBeEnabled();
-      await page.clock.pauseAt(1_700_000_060_000);
-      await startRound(page);
-
-      await page.clock.runFor(250);
-      spinCaptures.push(await page.locator("canvas").screenshot());
-
-      await page.clock.runFor(1250);
-      winCaptures.push(await page.locator("canvas").screenshot());
-      await ctx.close();
-    }
-    expect(
-      spinCaptures[1]?.equals(spinCaptures[0]!),
-      `${label} spin 120 vs 60`,
-    ).toBe(true);
-    expect(
-      spinCaptures[2]?.equals(spinCaptures[0]!),
-      `${label} spin 144 vs 60`,
-    ).toBe(true);
-    expect(
-      winCaptures[1]?.equals(winCaptures[0]!),
-      `${label} win 120 vs 60`,
-    ).toBe(true);
-    expect(
-      winCaptures[2]?.equals(winCaptures[0]!),
-      `${label} win 144 vs 60`,
-    ).toBe(true);
+    const shot60 = await captureAtRate(browser, url, 60, targetMs);
+    const shotOther = await captureAtRate(browser, url, otherHz, targetMs);
+    expect(shotOther.equals(shot60), `${label} (${otherHz} vs 60 Hz)`).toBe(
+      true,
+    );
   } finally {
     await dev.close();
     await srv.end();
   }
 }
 
-test("F5: same picture at 60, 120, and 144 Hz steps with held clock during spin and win (Pocket Lines)", async ({
-  browser,
-}) => {
-  const pocketFolder = await copyGame(temp);
-  await assertSamePictureAcrossRates(
-    browser,
-    pocketFolder,
-    "largest-win",
-    "pocket-lines",
-  );
-});
-
-test("F5: same picture at 60, 120, and 144 Hz steps with held clock during spin and big-win (Sample Six)", async ({
-  browser,
-}) => {
-  await assertSamePictureAcrossRates(
-    browser,
-    sampleSixSource,
-    "big-win",
-    "sample-six",
-  );
-});
+for (const gameCase of [
+  { name: "Pocket Lines", folder: () => copyGame(temp), round: "largest-win" },
+  {
+    name: "Sample Six",
+    folder: () => Promise.resolve(sampleSixSource),
+    round: "big-win",
+  },
+]) {
+  for (const part of [
+    { label: "spin", atMs: 250 },
+    { label: "win", atMs: 1500 },
+  ]) {
+    for (const otherHz of [120, 144] as const) {
+      test(`F5: same picture at 60 and ${otherHz} Hz during ${part.label} (${gameCase.name})`, async ({
+        browser,
+      }) => {
+        const folder = await gameCase.folder();
+        await assertPairSamePicture(
+          browser,
+          folder,
+          gameCase.round,
+          part.atMs,
+          otherHz,
+          `${gameCase.name} ${part.label}`,
+        );
+      });
+    }
+  }
+}
 
 test("F3: sharpness step-down re-renders immediately matching pre-step pixels without blanking", async ({
   browser,
