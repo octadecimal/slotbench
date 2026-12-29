@@ -924,3 +924,193 @@ test("Pocket Lines disambiguates duplicate names consistently across list, stage
   );
   await assertNoTagOverlapAndInBounds(page);
 });
+
+test("sequence clip as the sole idle clip plays its children and moves across three times", async ({
+  page,
+}) => {
+  const bundle = loadSampleBundle();
+  const seqMotion = structuredClone(bundle.motion);
+  for (const clip of seqMotion.clips) {
+    if (clip.id === "big-win") {
+      clip.name = "idle";
+    } else if (clip.name.trim() === "idle") {
+      clip.name = `paused-${clip.id}`;
+    }
+  }
+  const nextSha = await motionChecksum(seqMotion);
+  const seqScene: BuiltScene = {
+    ...bundle.scene,
+    animation: {
+      ...(bundle.scene.animation ?? {
+        motion: nextSha,
+        pictures: [],
+        fitted: [],
+      }),
+      motion: nextSha,
+    },
+  };
+
+  await mountMockStore(page, {
+    ...bundle,
+    scene: seqScene,
+    motion: seqMotion,
+    motionChecksum: nextSha,
+    title: "Starlight Meadow",
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await expect(
+    page.getByRole("button", { name: "Pause everything" }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: "Pause everything" }).click();
+
+  await page.evaluate(() => window.__animatica?.seek(100));
+  const at100 = await page.locator(".stage-canvas canvas").screenshot();
+  await page.evaluate(() => window.__animatica?.seek(650));
+  const at650 = await page.locator(".stage-canvas canvas").screenshot();
+  await page.evaluate(() => window.__animatica?.seek(1450));
+  const at1450 = await page.locator(".stage-canvas canvas").screenshot();
+
+  expect(Buffer.compare(at100, at650)).not.toBe(0);
+  expect(Buffer.compare(at650, at1450)).not.toBe(0);
+  expect(Buffer.compare(at100, at1450)).not.toBe(0);
+});
+
+test("corrupt or wrong-size reel mask and bad picture isolate failure, report in scene panel, and keep rest playing", async ({
+  page,
+}) => {
+  const bundle = loadSampleBundle();
+
+  // 1. Corrupt reel-mask bytes
+  const corruptBytes = new Map(bundle.pictureBytes);
+  corruptBytes.set("reel-mask", Buffer.from("corrupt-png-bytes", "utf8"));
+  await mountMockStore(page, {
+    ...bundle,
+    pictureBytes: corruptBytes,
+    title: "Starlight Meadow",
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await expect(page.locator(".details .warnbox")).toContainText(
+    "Reel mask can’t be read. The rest of the scene plays.",
+  );
+  const f1 = await page.locator(".stage-canvas canvas").screenshot();
+  await page.waitForTimeout(350);
+  const f2 = await page.locator(".stage-canvas canvas").screenshot();
+  expect(Buffer.compare(f1, f2)).not.toBe(0);
+
+  // 2. Wrong-size valid PNG for reel-mask + corrupt signpost (tests both wrong-size and "more" count)
+  const wrongSizeBytes = new Map(bundle.pictureBytes);
+  const tinyValidPng = bundle.pictureBytes.get("sym-crown-1");
+  expect(tinyValidPng).toBeDefined();
+  if (!tinyValidPng) return;
+  wrongSizeBytes.set("reel-mask", tinyValidPng);
+  wrongSizeBytes.set("signpost-1", tinyValidPng);
+  await page.unrouteAll();
+  await mountMockStore(page, {
+    ...bundle,
+    pictureBytes: wrongSizeBytes,
+    title: "Starlight Meadow",
+  });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await expect(page.locator(".details .warnbox")).toContainText(
+    "can’t be read.",
+  );
+  await expect(page.locator(".details .warnbox")).toContainText("1 more");
+  await expect(page.locator(".details .warnbox")).toContainText(
+    "The rest of the scene plays.",
+  );
+});
+
+test("unavailable WebGL shows draw error card on stage and disables Play; context loss stops and recovers", async ({
+  page,
+}) => {
+  const bundle = loadSampleBundle();
+
+  // 1. No WebGL at startup -> error card on stage, Play disabled.
+  await page.addInitScript({
+    content: `
+      (() => {
+        const orig = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+          if (type === "webgl" || type === "webgl2" || type === "experimental-webgl") {
+            return null;
+          }
+          return orig.call(this, type, ...args);
+        };
+      })();
+    `,
+  });
+  await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await expect(
+    page.getByRole("heading", {
+      name: "The scene can’t be drawn in this browser.",
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Play everything" }),
+  ).toBeDisabled();
+});
+
+test("WebGL context loss pauses playback with stage warning and resumes on restore", async ({
+  page,
+}) => {
+  const bundle = loadSampleBundle();
+  await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await expect(
+    page.getByRole("button", { name: "Pause everything" }),
+  ).toBeEnabled();
+
+  const ext = await page.evaluateHandle(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>(
+      ".stage-canvas canvas",
+    );
+    const gl = canvas?.getContext("webgl2") ?? canvas?.getContext("webgl");
+    const lose = gl?.getExtension("WEBGL_lose_context");
+    if (!lose) throw new Error("WEBGL_lose_context unavailable");
+    return lose;
+  });
+
+  await ext.evaluate((lose) => {
+    lose.loseContext();
+  });
+
+  await expect(
+    page.getByRole("heading", {
+      name: "The scene can’t be drawn in this browser.",
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Play everything" }),
+  ).toBeDisabled();
+
+  const drawsLost1 = await page.evaluate(
+    () => window.__animatica?.getLiveStats()?.drawCount ?? 0,
+  );
+  await page.waitForTimeout(300);
+  const drawsLost2 = await page.evaluate(
+    () => window.__animatica?.getLiveStats()?.drawCount ?? 0,
+  );
+  expect(drawsLost2).toBe(drawsLost1);
+
+  await ext.evaluate((lose) => {
+    lose.restoreContext();
+  });
+
+  await expect(
+    page.getByRole("heading", {
+      name: "The scene can’t be drawn in this browser.",
+    }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Pause everything" }),
+  ).toBeEnabled();
+});

@@ -31,19 +31,24 @@ export function SceneStage() {
   const sceneGeneration = studio?.sceneGeneration ?? 0;
   const loadPicture = studio?.loadPicture;
   const registerLivePicture = studio?.registerLivePicture;
+  const reportLiveStatus = studio?.reportLiveStatus;
 
   // Keep latest values in refs for initial mount without tearing down the canvas on layout/play/clip changes.
   const latestRef = useRef({
     scene: studio?.docState.scene,
     motion: studio?.docState.motion,
+    playableClipIds: studio?.analysis.playableClipIds,
     playableIdleClipIds: studio?.analysis.playableIdleClipIds,
+    pictureLabels: studio?.analysis.pictureLabels,
     layout: studio?.layout ?? "landscape",
     playing: studio?.playing ?? false,
   });
   latestRef.current = {
     scene: studio?.docState.scene,
     motion: studio?.docState.motion,
+    playableClipIds: studio?.analysis.playableClipIds,
     playableIdleClipIds: studio?.analysis.playableIdleClipIds,
+    pictureLabels: studio?.analysis.pictureLabels,
     layout: studio?.layout ?? "landscape",
     playing: studio?.playing ?? false,
   };
@@ -56,7 +61,8 @@ export function SceneStage() {
       sceneGeneration <= 0 ||
       !initialScene ||
       !loadPicture ||
-      !registerLivePicture
+      !registerLivePicture ||
+      !reportLiveStatus
     ) {
       return;
     }
@@ -68,11 +74,17 @@ export function SceneStage() {
       container: host,
       scene: initialScene,
       motion: latestRef.current.motion,
+      playableClipIds: latestRef.current.playableClipIds ?? new Set<string>(),
       playableIdleClipIds:
         latestRef.current.playableIdleClipIds ?? new Set<string>(),
+      pictureLabels:
+        latestRef.current.pictureLabels ?? new Map<string, string>(),
       layout: latestRef.current.layout,
       playing: latestRef.current.playing,
       loadPicture,
+      onStatus: (status) => {
+        if (!cancelled) reportLiveStatus(status);
+      },
     })
       .then((created) => {
         if (cancelled) {
@@ -87,11 +99,17 @@ export function SceneStage() {
         created.setPlaying(latestRef.current.playing);
         created.update(
           latestRef.current.motion,
+          latestRef.current.playableClipIds ?? new Set<string>(),
           latestRef.current.playableIdleClipIds ?? new Set<string>(),
         );
       })
       .catch(() => {
-        // Initialization aborted or WebGL unavailable; rest UI stays intact.
+        if (cancelled) return;
+        reportLiveStatus({
+          pictureErrors: [],
+          canPlay: false,
+          drawError: "The scene can’t be drawn in this browser.",
+        });
       });
 
     return () => {
@@ -103,7 +121,7 @@ export function SceneStage() {
       controllerRef.current = null;
       registerLivePicture(null);
     };
-  }, [loadPicture, registerLivePicture, sceneGeneration]);
+  }, [loadPicture, registerLivePicture, reportLiveStatus, sceneGeneration]);
 
   // Synchronously switch layout after DOM box updates so there is no stretched or blank frame.
   const layout = studio?.layout;
@@ -223,6 +241,17 @@ export function SceneStage() {
     <div className="stage-wrap">
       <div className="stage-box" ref={stageBoxRef} style={boxStyle}>
         <div className="stage-canvas" ref={canvasHostRef} aria-hidden="true" />
+        {studio.drawError ? (
+          <div className="stage-draw-error" role="alert">
+            <section className="opening-card">
+              <h2 className="opening-warning">{studio.drawError}</h2>
+              <p>
+                Turn on hardware acceleration or try a browser with WebGL, then
+                reload the page.
+              </p>
+            </section>
+          </div>
+        ) : null}
         <div className={showMarks ? "stage-hits" : "stage-hits nomarks"}>
           {selection?.kind === "scene" ? (
             <div className="here all plain" aria-hidden="true" />

@@ -502,6 +502,19 @@ body {
   box-shadow: 0 16px 40px #000b;
 }
 
+.stage-draw-error {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  border-radius: 8px;
+  background: var(--color-canvas);
+  background-image: radial-gradient(var(--color-line) 0.8px, transparent 0.8px);
+  background-size: 18px 18px;
+}
+
 .stage-hits {
   position: absolute;
   inset: 0;

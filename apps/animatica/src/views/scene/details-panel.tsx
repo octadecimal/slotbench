@@ -28,7 +28,7 @@ export function DetailsPanel() {
   const studio = useStudio();
   if (!studio) return null;
 
-  const { docState, analysis, selectedItem, select } = studio;
+  const { docState, analysis, selectedItem, select, pictureErrors } = studio;
 
   if (!selectedItem) {
     const noneAnimated =
@@ -54,6 +54,17 @@ export function DetailsPanel() {
           {analysis.motionUnusable ? (
             <section className="panel-sec">
               <div className="warnbox">{analysis.motionUnusable.message}</div>
+            </section>
+          ) : null}
+          {pictureErrors.length > 0 ? (
+            <section className="panel-sec">
+              <div className="warnbox">
+                <strong>{pictureErrors[0]?.label}</strong> can’t be read.
+                {pictureErrors.length > 1
+                  ? ` (${(pictureErrors.length - 1).toString()} more.)`
+                  : ""}{" "}
+                The rest of the scene plays.
+              </div>
             </section>
           ) : null}
           <section className="panel-sec">

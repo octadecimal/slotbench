@@ -18,6 +18,8 @@ import {
 import type {
   LivePictureController,
   LivePictureStats,
+  LivePictureStatus,
+  PictureLoadError,
 } from "./live-picture.ts";
 import { OpeningScreen, type OpeningErrorKind } from "./opening-screen.tsx";
 import {
@@ -59,12 +61,16 @@ export interface StudioContextValue {
   readonly showMarks: boolean;
   readonly toggleMarks: () => void;
   readonly playing: boolean;
+  readonly canPlay: boolean;
+  readonly drawError: string | null;
+  readonly pictureErrors: readonly PictureLoadError[];
   readonly togglePlaying: () => void;
   readonly thumbnailUrl: (pictureId: string) => string | undefined;
   readonly loadPicture: (pictureId: string) => Promise<Uint8Array>;
   readonly registerLivePicture: (
     controller: LivePictureController | null,
   ) => void;
+  readonly reportLiveStatus: (status: LivePictureStatus) => void;
   readonly closeRailOnSelect: () => void;
 }
 
@@ -125,6 +131,11 @@ export function StudioProvider({
   const [selection, setSelection] = useState<SelectionTarget | null>(null);
   const [showMarks, setShowMarks] = useState(true);
   const [playing, setPlaying] = useState(false);
+  const [liveStatus, setLiveStatus] = useState<LivePictureStatus>({
+    pictureErrors: [],
+    canPlay: false,
+    drawError: null,
+  });
   const [thumbUrls, setThumbUrls] = useState<ReadonlyMap<string, string>>(
     () => new Map(),
   );
@@ -178,6 +189,11 @@ export function StudioProvider({
       setLayoutState(initialLayout);
       setSelection(null);
       setShowMarks(true);
+      setLiveStatus({
+        pictureErrors: [],
+        canPlay: initialAnalysis.hasAnyPlayableIdle,
+        drawError: null,
+      });
       setPlaying(initialAnalysis.hasAnyPlayableIdle && !prefersReducedMotion());
       setPhase({
         kind: "ready",
@@ -227,7 +243,11 @@ export function StudioProvider({
   useEffect(() => {
     if (!docState || !analysis) return;
     if (prevGenerationRef.current === currentGeneration && liveRef.current) {
-      liveRef.current.update(docState.motion, analysis.playableIdleClipIds);
+      liveRef.current.update(
+        docState.motion,
+        analysis.playableClipIds,
+        analysis.playableIdleClipIds,
+      );
     }
     prevGenerationRef.current = currentGeneration;
   }, [analysis, currentGeneration, docState]);
@@ -335,6 +355,22 @@ export function StudioProvider({
     [],
   );
 
+  const reportLiveStatus = useCallback((next: LivePictureStatus) => {
+    setLiveStatus((prev) => {
+      if (
+        prev.canPlay === next.canPlay &&
+        prev.drawError === next.drawError &&
+        prev.pictureErrors.length === next.pictureErrors.length &&
+        prev.pictureErrors.every(
+          (err, i) => err.pictureId === next.pictureErrors[i]?.pictureId,
+        )
+      ) {
+        return prev;
+      }
+      return next;
+    });
+  }, []);
+
   const thumbnailUrl = useCallback(
     (pictureId: string) => thumbUrls.get(pictureId),
     [thumbUrls],
@@ -376,6 +412,10 @@ export function StudioProvider({
 
   const value = useMemo<StudioContextValue | null>(() => {
     if (!docState || !analysis) return null;
+    const canPlay =
+      analysis.hasAnyPlayableIdle &&
+      liveStatus.drawError === null &&
+      liveStatus.canPlay;
     return {
       sceneGeneration: currentGeneration,
       docState,
@@ -388,10 +428,14 @@ export function StudioProvider({
       showMarks,
       toggleMarks,
       playing,
+      canPlay,
+      drawError: liveStatus.drawError,
+      pictureErrors: liveStatus.pictureErrors,
       togglePlaying,
       thumbnailUrl,
       loadPicture,
       registerLivePicture,
+      reportLiveStatus,
       closeRailOnSelect: () => {
         onSelectItem?.();
       },
@@ -400,10 +444,12 @@ export function StudioProvider({
     analysis,
     currentGeneration,
     docState,
+    liveStatus,
     loadPicture,
     onSelectItem,
     playing,
     registerLivePicture,
+    reportLiveStatus,
     select,
     selectedItem,
     selection,

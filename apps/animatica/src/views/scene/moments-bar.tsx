@@ -6,8 +6,7 @@ export function MomentsBar() {
   const studio = useStudio();
   if (!studio) return null;
 
-  const { analysis, playing, togglePlaying } = studio;
-  const canPlay = analysis.hasAnyPlayableIdle;
+  const { canPlay, playing, togglePlaying } = studio;
   const isPlaying = canPlay && playing;
 
   return (

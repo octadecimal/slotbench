@@ -505,10 +505,17 @@ export interface SceneAnalysis {
   readonly movingCount: number;
   readonly stillCount: number;
   readonly brokenClips: readonly BrokenClipSummary[];
+  readonly playableClipIds: ReadonlySet<string>;
   readonly playableIdleClipIds: ReadonlySet<string>;
   readonly hasAnyPlayableIdle: boolean;
+  readonly pictureLabels: ReadonlyMap<string, string>;
   readonly hitBoxes: readonly StageHitBox[];
   readonly itemByKey: (key: string) => SceneItem | undefined;
+}
+
+/** Single check for whether a clip name is an idle clip. */
+export function isIdleClipName(name: string): boolean {
+  return name.trim() === "idle";
 }
 
 const UNUSABLE_CODES = new Set<DocumentProblem["code"]>([
@@ -822,6 +829,7 @@ export function analyzeScene(
 
   // Group clips by target key.
   const clipsByTarget = new Map<string, ClipStatus[]>();
+  const playableClipIds = new Set<string>();
   const playableIdleClipIds = new Set<string>();
   if (motion && !motionUnusable) {
     for (const clip of motion.clips) {
@@ -832,13 +840,16 @@ export function analyzeScene(
       const list = clipsByTarget.get(key);
       if (list) list.push(status);
       else clipsByTarget.set(key, [status]);
-      if (playable && clip.name.trim() === "idle") {
-        // A scene clip placed at "game" needs a runtime position and cannot idle without one.
-        const needsPosition =
-          (clip.kind === "effect" || clip.kind === "frames") &&
-          clip.place.kind === "game";
-        if (!needsPosition && clipEnd(clip) > 0) {
-          playableIdleClipIds.add(clip.id);
+      if (playable) {
+        playableClipIds.add(clip.id);
+        if (isIdleClipName(clip.name)) {
+          // A scene clip placed at "game" needs a runtime position and cannot idle without one.
+          const needsPosition =
+            (clip.kind === "effect" || clip.kind === "frames") &&
+            clip.place.kind === "game";
+          if (!needsPosition && clipEnd(clip) > 0) {
+            playableIdleClipIds.add(clip.id);
+          }
         }
       }
     }
@@ -1217,6 +1228,48 @@ export function analyzeScene(
     if (entry.rank >= 4) hitBoxes.push(entry.hit);
   }
 
+  // Map picture IDs to human-readable labels for runtime read-error reporting.
+  const pictureLabels = new Map<string, string>();
+  const setLabel = (pictureId: string | undefined, label: string) => {
+    if (pictureId && !pictureLabels.has(pictureId)) {
+      pictureLabels.set(pictureId, label);
+    }
+  };
+  if (scene.grid.maskId) {
+    setLabel(scene.grid.maskId, "Reel mask");
+  }
+  const variantsById = new Map(scene.variants.map((v) => [v.id, v]));
+  const registerVariantLabel = (
+    variantId: string | undefined,
+    label: string,
+  ) => {
+    if (!variantId) return;
+    setLabel(variantId, label);
+    const v = variantsById.get(variantId);
+    if (v?.effects) {
+      setLabel(v.effects.shadow, label);
+      setLabel(v.effects.glow, label);
+    }
+  };
+  for (const item of realItems) {
+    registerVariantLabel(item.thumbnailId, item.name);
+    if (item.target.kind === "element") {
+      const el = elementsById.get(item.target.id);
+      if (el && "variantId" in el) {
+        registerVariantLabel(el.variantId, item.name);
+      }
+      const portPic = scene.layouts.portrait?.pictures?.[item.target.id];
+      registerVariantLabel(portPic, item.name);
+    } else if (item.target.kind === "symbol") {
+      const symId = item.target.id;
+      const sym = scene.symbols?.find((s) => s.id === symId);
+      if (sym) {
+        registerVariantLabel(sym.variantId, item.name);
+        registerVariantLabel(sym.shadow?.variantId, item.name);
+      }
+    }
+  }
+
   return {
     layout,
     hasPortraitLayout,
@@ -1228,8 +1281,10 @@ export function analyzeScene(
     movingCount,
     stillCount,
     brokenClips,
+    playableClipIds,
     playableIdleClipIds,
     hasAnyPlayableIdle: playableIdleClipIds.size > 0,
+    pictureLabels,
     hitBoxes,
     itemByKey: (key) => itemsMap.get(key),
   };

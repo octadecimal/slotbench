@@ -39,15 +39,29 @@ import {
 
 export type LayoutName = "landscape" | "portrait";
 
+export interface PictureLoadError {
+  readonly pictureId: string;
+  readonly label: string;
+}
+
+export interface LivePictureStatus {
+  readonly pictureErrors: readonly PictureLoadError[];
+  readonly canPlay: boolean;
+  readonly drawError: string | null;
+}
+
 export interface LivePictureOptions {
   readonly container: HTMLElement;
   readonly scene: BuiltScene;
   readonly motion: MotionDocument | undefined;
+  readonly playableClipIds: ReadonlySet<string>;
   readonly playableIdleClipIds: ReadonlySet<string>;
+  readonly pictureLabels: ReadonlyMap<string, string>;
   readonly layout: LayoutName;
   readonly look?: string | undefined;
   readonly playing: boolean;
   readonly loadPicture: (pictureId: string) => Promise<Uint8Array>;
+  readonly onStatus?: (status: LivePictureStatus) => void;
   readonly preserveDrawingBuffer?: boolean;
 }
 
@@ -67,6 +81,7 @@ export interface LivePictureController {
   setLayout(layout: LayoutName): void;
   update(
     motion: MotionDocument | undefined,
+    playableClipIds: ReadonlySet<string>,
     playableIdleClipIds: ReadonlySet<string>,
   ): void;
   seek(timeMs: number): void;
@@ -128,6 +143,7 @@ function collectRequiredPictureIds(
 async function decodeBitmapTexture(
   bytes: Uint8Array,
   smooth: boolean,
+  expectedSize?: { readonly width: number; readonly height: number },
 ): Promise<{ readonly texture: Texture; readonly bitmap: ImageBitmap }> {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
@@ -138,6 +154,18 @@ async function decodeBitmapTexture(
       colorSpaceConversion: "none",
     },
   );
+  if (
+    expectedSize &&
+    (bitmap.width !== expectedSize.width ||
+      bitmap.height !== expectedSize.height)
+  ) {
+    const actualW = bitmap.width;
+    const actualH = bitmap.height;
+    bitmap.close();
+    throw new Error(
+      `Picture size mismatch (${actualW.toString()}x${actualH.toString()}, expected ${expectedSize.width.toString()}x${expectedSize.height.toString()}).`,
+    );
+  }
   const texture = new Texture({
     source: new ImageSource({
       resource: bitmap,
@@ -212,16 +240,31 @@ async function buildMaskTexture(
 export async function createLivePicture(
   options: LivePictureOptions,
 ): Promise<LivePictureController> {
-  const { container, scene, loadPicture } = options;
+  const { container, scene, loadPicture, pictureLabels, onStatus } = options;
   let currentLayout: LayoutName =
     options.layout === "portrait" && scene.layouts.portrait
       ? "portrait"
       : "landscape";
   const currentLook = options.look;
   let currentMotion = options.motion;
-  let currentPlayableIds = new Set(options.playableIdleClipIds);
+  let currentPlayableClipIds = new Set(options.playableClipIds);
+  let currentPlayableIdleIds = new Set(options.playableIdleClipIds);
   let playing = options.playing;
   let destroyed = false;
+  let contextLost = false;
+
+  const expectedVariantSize = new Map(
+    scene.variants.map((v) => [v.id, v.crop.output] as const),
+  );
+  const pictureErrors = new Map<string, PictureLoadError>();
+  const recordPictureError = (pictureId: string) => {
+    if (pictureErrors.has(pictureId)) return;
+    const label =
+      pictureId === scene.grid.maskId
+        ? "Reel mask"
+        : (pictureLabels.get(pictureId) ?? pictureId);
+    pictureErrors.set(pictureId, { pictureId, label });
+  };
 
   // Determine smoothness from `drawScene`.
   const initialDrawn = drawScene(scene, 0, {
@@ -250,35 +293,55 @@ export async function createLivePicture(
     rawRgbaCache.clear();
   };
 
-  // Load every referenced picture once; skip missing ones cleanly so broken clips never crash the scene.
+  // Load every referenced picture once; one bad picture costs only itself and is recorded.
   const ensurePicturesLoaded = async (motion: MotionDocument | undefined) => {
     const ids = collectRequiredPictureIds(scene, motion);
-    const missing = [...ids].filter((id) => !textures.has(id));
+    const missing = [...ids].filter(
+      (id) => !textures.has(id) && !pictureErrors.has(id),
+    );
     await Promise.all(
       missing.map(async (id) => {
         try {
           const bytes = await loadPicture(id);
           rawBytesCache.set(id, bytes);
-          const { texture, bitmap } = await decodeBitmapTexture(bytes, smooth);
+          if (id === scene.grid.maskId) {
+            // The reel mask is decoded and size-checked by buildMaskTexture below.
+            return;
+          }
+          const { texture, bitmap } = await decodeBitmapTexture(
+            bytes,
+            smooth,
+            expectedVariantSize.get(id),
+          );
           textures.set(id, texture);
           bitmaps.push(bitmap);
         } catch {
-          // A missing animation picture is already reported by document.problems;
-          // rest artwork continues to render without throwing.
+          recordPictureError(id);
         }
       }),
     );
 
-    if (scene.grid.maskId && !maskTextures.has(scene.grid.maskId)) {
-      const maskBytes = rawBytesCache.get(scene.grid.maskId);
-      if (maskBytes) {
-        const clip: SceneClip = {
-          transform: IDENTITY_MATRIX,
-          size: scene.layouts.landscape.size,
-          imageId: scene.grid.maskId,
-        };
-        const maskTex = await buildMaskTexture(clip, maskBytes);
-        maskTextures.set(scene.grid.maskId, maskTex);
+    if (
+      scene.grid.maskId &&
+      !maskTextures.has(scene.grid.maskId) &&
+      !pictureErrors.has(scene.grid.maskId)
+    ) {
+      const maskId = scene.grid.maskId;
+      const maskBytes = rawBytesCache.get(maskId);
+      if (!maskBytes) {
+        recordPictureError(maskId);
+      } else {
+        try {
+          const clip: SceneClip = {
+            transform: IDENTITY_MATRIX,
+            size: scene.layouts.landscape.size,
+            imageId: maskId,
+          };
+          const maskTex = await buildMaskTexture(clip, maskBytes);
+          maskTextures.set(maskId, maskTex);
+        } catch {
+          recordPictureError(maskId);
+        }
       }
     }
   };
@@ -287,26 +350,34 @@ export async function createLivePicture(
     for (const sprite of sprites) {
       if (sprite.kind !== "lightEffect") continue;
       const srcId = lightEffectSource(sprite);
-      if (srcId && !rawRgbaCache.has(srcId)) {
+      if (srcId && !rawRgbaCache.has(srcId) && !pictureErrors.has(srcId)) {
         const bytes = rawBytesCache.get(srcId);
         if (bytes) {
-          const decoded = await decodeRawRgba(bytes);
-          rawRgbaCache.set(srcId, decoded.rgba);
+          try {
+            const decoded = await decodeRawRgba(bytes);
+            rawRgbaCache.set(srcId, decoded.rgba);
+          } catch {
+            recordPictureError(srcId);
+          }
         }
       }
       if (!generatedTextures.has(sprite.imageId)) {
-        const pixels = lightEffectPixels(sprite, rawRgbaCache);
-        if (pixels) {
-          const tex = new Texture({
-            source: new BufferImageSource({
-              width: sprite.size.width,
-              height: sprite.size.height,
-              resource: pixels,
-              format: "rgba8unorm",
-              scaleMode: smooth ? "linear" : "nearest",
-            }),
-          });
-          generatedTextures.set(sprite.imageId, tex);
+        try {
+          const pixels = lightEffectPixels(sprite, rawRgbaCache);
+          if (pixels) {
+            const tex = new Texture({
+              source: new BufferImageSource({
+                width: sprite.size.width,
+                height: sprite.size.height,
+                resource: pixels,
+                format: "rgba8unorm",
+                scaleMode: smooth ? "linear" : "nearest",
+              }),
+            });
+            generatedTextures.set(sprite.imageId, tex);
+          }
+        } catch {
+          if (srcId) recordPictureError(srcId);
         }
       }
     }
@@ -350,17 +421,26 @@ export async function createLivePicture(
   const currentDpr = () => Math.min(window.devicePixelRatio || 1, 2);
 
   const app = new Application();
-  await app.init({
-    width: initWidth,
-    height: initHeight,
-    resolution: currentDpr(),
-    autoDensity: true,
-    autoStart: false,
-    preference: "webgl",
-    antialias: smooth,
-    backgroundAlpha: 0,
-    preserveDrawingBuffer: options.preserveDrawingBuffer ?? true,
-  });
+  try {
+    await app.init({
+      width: initWidth,
+      height: initHeight,
+      resolution: currentDpr(),
+      autoDensity: true,
+      autoStart: false,
+      preference: "webgl",
+      antialias: smooth,
+      backgroundAlpha: 0,
+      preserveDrawingBuffer: options.preserveDrawingBuffer ?? true,
+    });
+    if (app.renderer.name !== "webgl") {
+      app.destroy(true, { children: true, texture: false });
+      throw new Error("WebGL is unavailable in this browser.");
+    }
+  } catch (error) {
+    releaseAllTextures();
+    throw error;
+  }
   activeLivePictureInstances += 1;
 
   // Stop Pixi's internal ticker completely so only our single rAF clock draws.
@@ -453,6 +533,15 @@ export async function createLivePicture(
               maskSprite.setFromMatrix(toPixiMatrix(clip.transform));
               bandGroup.addChild(maskSprite);
               maskedBand.mask = maskSprite;
+            } else {
+              // Reel mask could not be read: fall back to clipping to the opening rectangle.
+              const { x, y, width, height } = scene.grid.opening;
+              const maskGfx = new Graphics()
+                .rect(x, y, width, height)
+                .fill(0xffffff);
+              maskGfx.setFromMatrix(toPixiMatrix(clip.transform));
+              bandGroup.addChild(maskGfx);
+              maskedBand.mask = maskGfx;
             }
           } else {
             const maskGfx = new Graphics()
@@ -650,13 +739,12 @@ export async function createLivePicture(
 
   function buildIdleSchedule(
     motion: MotionDocument | undefined,
-    playableIds: ReadonlySet<string>,
+    playableIdleIds: ReadonlySet<string>,
   ): IdleScheduleEntry[] {
     if (!motion) return [];
     const entries: IdleScheduleEntry[] = [];
     for (const clip of motion.clips) {
-      if (!playableIds.has(clip.id)) continue;
-      if (clip.name.trim() !== "idle") continue;
+      if (!playableIdleIds.has(clip.id)) continue;
       const duration = clipEnd(clip);
       if (duration <= 0) continue;
       if (clip.kind === "movement") {
@@ -693,6 +781,16 @@ export async function createLivePicture(
     return entries;
   }
 
+  function startIdleEntry(entry: IdleScheduleEntry, startAt: number) {
+    if (!player) return;
+    const playOptions = {
+      ...(entry.target ? { target: entry.target } : {}),
+      ...(entry.position ? { position: entry.position } : {}),
+    };
+    entry.activeId = player.play(entry.clip.name, startAt, playOptions);
+    entry.nextStartMs = startAt + entry.duration;
+  }
+
   function syncIdlesAt(timeMs: number) {
     if (!player) return;
     let forgot = false;
@@ -701,12 +799,7 @@ export async function createLivePicture(
         const startAt = Number.isFinite(entry.duration)
           ? Math.floor(timeMs / entry.duration) * entry.duration
           : 0;
-        const playOptions = {
-          ...(entry.target ? { target: entry.target } : {}),
-          ...(entry.position ? { position: entry.position } : {}),
-        };
-        entry.activeId = player.play(entry.clip.name, startAt, playOptions);
-        entry.nextStartMs = startAt + entry.duration;
+        startIdleEntry(entry, startAt);
       } else if (
         Number.isFinite(entry.duration) &&
         timeMs >= entry.nextStartMs
@@ -716,19 +809,14 @@ export async function createLivePicture(
           forgot = true;
         }
         const startAt = Math.floor(timeMs / entry.duration) * entry.duration;
-        const playOptions = {
-          ...(entry.target ? { target: entry.target } : {}),
-          ...(entry.position ? { position: entry.position } : {}),
-        };
-        entry.activeId = player.play(entry.clip.name, startAt, playOptions);
-        entry.nextStartMs = startAt + entry.duration;
+        startIdleEntry(entry, startAt);
       }
     }
   }
 
   function sanitizeMotionForPlayer(
     motion: MotionDocument,
-    playableIds: ReadonlySet<string>,
+    playableClipIds: ReadonlySet<string>,
   ): MotionDocument {
     // Only pass rigs whose referenced textures are loaded so one broken rig never throws in createRigDrawing.
     const safeRigs = motion.rigs.filter((rig) => {
@@ -754,12 +842,58 @@ export async function createLivePicture(
         return true;
       });
     });
-    const safeClips = motion.clips.filter((clip) => playableIds.has(clip.id));
+    const safeRigTargets = new Set(
+      safeRigs.map((rig) => `${rig.target.kind}:${rig.target.id}`),
+    );
+    const leafClips = motion.clips.filter((clip) => {
+      if (!playableClipIds.has(clip.id)) return false;
+      if (clip.kind === "sequence") return false;
+      if (clip.kind === "movement") {
+        const key = `${clip.target.kind}:${clip.target.id}`;
+        return safeRigTargets.has(key);
+      }
+      if (clip.kind === "frames") {
+        return textures.has(clip.sheet);
+      }
+      if (
+        clip.recipe.kind === "particles" &&
+        clip.recipe.sprite.kind === "picture"
+      ) {
+        return textures.has(clip.recipe.sprite.pictureId);
+      }
+      return true;
+    });
+    const leafClipIds = new Set(leafClips.map((c) => c.id));
+    const safeSequences = motion.clips.filter(
+      (clip) =>
+        clip.kind === "sequence" &&
+        playableClipIds.has(clip.id) &&
+        clip.blocks.some((b) => leafClipIds.has(b.clipId)),
+    );
     return {
       schemaVersion: motion.schemaVersion,
       rigs: safeRigs,
-      clips: safeClips,
+      clips: [...leafClips, ...safeSequences],
     };
+  }
+
+  function hasActiveIdle(): boolean {
+    return (
+      !destroyed &&
+      !contextLost &&
+      idleSchedule.some((entry) => entry.activeId !== undefined)
+    );
+  }
+
+  function emitStatus() {
+    if (destroyed) return;
+    onStatus?.({
+      pictureErrors: [...pictureErrors.values()],
+      canPlay: hasActiveIdle(),
+      drawError: contextLost
+        ? "The scene can’t be drawn in this browser."
+        : null,
+    });
   }
 
   function mountPlayer(motionScene: MotionScene) {
@@ -768,21 +902,21 @@ export async function createLivePicture(
       player = undefined;
     }
     idleSchedule = [];
-    if (currentMotion && currentPlayableIds.size > 0) {
+    if (currentMotion && currentPlayableClipIds.size > 0) {
       const safeMotion = sanitizeMotionForPlayer(
         currentMotion,
-        currentPlayableIds,
+        currentPlayableClipIds,
       );
       if (safeMotion.clips.length > 0) {
         player = playMotion(motionScene, safeMotion);
-        idleSchedule = buildIdleSchedule(safeMotion, currentPlayableIds);
+        idleSchedule = buildIdleSchedule(safeMotion, currentPlayableIdleIds);
         syncIdlesAt(clockMs);
       }
     }
   }
 
   function renderNow(recordDuration = false) {
-    if (destroyed) return;
+    if (destroyed || contextLost) return;
     const t0 = recordDuration ? performance.now() : 0;
     if (player) {
       syncIdlesAt(clockMs);
@@ -806,7 +940,13 @@ export async function createLivePicture(
   }
 
   function shouldRun(): boolean {
-    return !destroyed && playing && !document.hidden && idleSchedule.length > 0;
+    return (
+      !destroyed &&
+      !contextLost &&
+      playing &&
+      !document.hidden &&
+      hasActiveIdle()
+    );
   }
 
   function scheduleNext() {
@@ -866,6 +1006,7 @@ export async function createLivePicture(
   const initialMotionScene = buildSceneGraph(currentLayout);
   mountPlayer(initialMotionScene);
   renderNow(false);
+  emitStatus();
   scheduleNext();
 
   const resizeObserver = new ResizeObserver(() => {
@@ -881,6 +1022,23 @@ export async function createLivePicture(
     }
   };
   document.addEventListener("visibilitychange", onVisibilityChange);
+
+  const onContextLost = (event: Event) => {
+    event.preventDefault();
+    if (destroyed) return;
+    contextLost = true;
+    stopLoop();
+    emitStatus();
+  };
+  const onContextRestored = () => {
+    if (destroyed) return;
+    contextLost = false;
+    emitStatus();
+    renderNow(false);
+    if (shouldRun()) scheduleNext();
+  };
+  canvas.addEventListener("webglcontextlost", onContextLost);
+  canvas.addEventListener("webglcontextrestored", onContextRestored);
 
   return {
     setPlaying(nextPlaying) {
@@ -905,41 +1063,31 @@ export async function createLivePicture(
       mountPlayer(nextMotionScene);
       resizeToContainer();
       renderNow(false);
+      emitStatus();
       if (shouldRun()) scheduleNext();
       else stopLoop();
     },
 
-    update(nextMotion, nextPlayableIds) {
+    update(nextMotion, nextPlayableClipIds, nextPlayableIdleIds) {
       if (destroyed) return;
       currentMotion = nextMotion;
-      currentPlayableIds = new Set(nextPlayableIds);
-      if (player && nextMotion && currentPlayableIds.size > 0) {
+      currentPlayableClipIds = new Set(nextPlayableClipIds);
+      currentPlayableIdleIds = new Set(nextPlayableIdleIds);
+      if (player && nextMotion && currentPlayableClipIds.size > 0) {
         const safeMotion = sanitizeMotionForPlayer(
           nextMotion,
-          currentPlayableIds,
+          currentPlayableClipIds,
         );
-        // Update in-place without recreating canvas or jumping the clock.
-        const existingByKey = new Map<string, IdleScheduleEntry>();
         for (const entry of idleSchedule) {
-          const posKey = entry.position
-            ? `${entry.position.column.toString()},${entry.position.row.toString()}`
-            : "";
-          existingByKey.set(`${entry.clip.id}:${posKey}`, entry);
-        }
-        player.update(safeMotion);
-        const nextSchedule = buildIdleSchedule(safeMotion, currentPlayableIds);
-        for (const entry of nextSchedule) {
-          const posKey = entry.position
-            ? `${entry.position.column.toString()},${entry.position.row.toString()}`
-            : "";
-          const prev = existingByKey.get(`${entry.clip.id}:${posKey}`);
-          if (prev && prev.activeId !== undefined) {
-            entry.activeId = prev.activeId;
-            entry.nextStartMs = prev.nextStartMs;
+          if (entry.activeId !== undefined) {
+            player.stop(entry.activeId);
+            entry.activeId = undefined;
           }
         }
-        idleSchedule = nextSchedule;
-      } else if (nextMotion && currentPlayableIds.size > 0) {
+        player.update(safeMotion);
+        idleSchedule = buildIdleSchedule(safeMotion, currentPlayableIdleIds);
+        syncIdlesAt(clockMs);
+      } else if (nextMotion && currentPlayableClipIds.size > 0) {
         const nextMotionScene = buildSceneGraph(currentLayout);
         mountPlayer(nextMotionScene);
       } else if (player) {
@@ -948,6 +1096,7 @@ export async function createLivePicture(
         idleSchedule = [];
       }
       renderNow(false);
+      emitStatus();
       if (shouldRun()) scheduleNext();
       else stopLoop();
     },
@@ -956,7 +1105,7 @@ export async function createLivePicture(
       if (destroyed || !Number.isFinite(timeMs) || timeMs < 0) return;
       clockMs = timeMs;
       // Reset finite idle entries so seeking backward or forward evaluates cleanly.
-      if (player && currentMotion && currentPlayableIds.size > 0) {
+      if (player && currentMotion && currentPlayableIdleIds.size > 0) {
         for (const entry of idleSchedule) {
           if (entry.activeId !== undefined) {
             player.stop(entry.activeId);
@@ -997,6 +1146,8 @@ export async function createLivePicture(
       stopLoop();
       resizeObserver.disconnect();
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      canvas.removeEventListener("webglcontextlost", onContextLost);
+      canvas.removeEventListener("webglcontextrestored", onContextRestored);
       if (player) {
         player.destroy();
         player = undefined;
