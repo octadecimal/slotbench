@@ -2294,6 +2294,29 @@ stage.running.call = (action, data) => {
     }
   });
 
+  test("rounds of Pocket Lines and Sample Six emit no missing-position or new console warnings", async ({
+    page,
+  }) => {
+    const warnings: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "warning" && !msg.text().startsWith("[.WebGL-")) {
+        warnings.push(msg.text());
+      }
+    });
+    for (const [folder, cacheKey, roundName] of [
+      [plFolder, "pl", "medium"],
+      [s6Folder, "s6", "small"],
+    ] as const) {
+      const url = await clientUrl(folder, cacheKey);
+      await startGameServer(folder, roundName);
+      await openGame(page, url, compact);
+      await holdTime(page);
+      await startRound(page);
+      await page.clock.runFor(4500);
+    }
+    expect(warnings).toEqual([]);
+  });
+
   if (process.env["CAPTURES_OUT"]) {
     test("captures three sizes and 16ms frame strips when CAPTURES_OUT is set", async ({
       page,

@@ -148,9 +148,9 @@ A demo made by hand became slow on a phone when it filled the screen. The new pa
 
 ## Order
 
-- **Needed from the play plan:** Slices 5, 5a, 5c, 5b, 6 and 8, in that order. Its Slice 7, the moving symbols, is not needed, and the demo gets it when it is there.
+- **Needed from the play plan:** Slices 5, 5a, 5c, 5d, 5b, 6 and 8, in that order. Its Slice 7, the moving symbols, is not needed, and the demo gets it when it is there.
 - **Slice 1 can start at once,** beside the play plan's Slice 5c, or right after it. It has to be merged before Slice 1a, which measures with it. Both change the stage, so the later one rebases.
-- **Slice 1a right after the play plan's Slice 5c and Slice 1,** and before its Slices 5b and 6. Slice 5b repairs how pictures come back to the graphics card, and Slice 1a changes how they get there. So 5b comes second and does its work once.
+- **Slice 1a right after the play plan's Slice 5d,** which needs Slice 1, and before its Slices 5b and 6. So the budget counts the soft change of look too. Slice 5b repairs how pictures come back to the graphics card, and Slice 1a changes how they get there. So 5b comes second and does its work once.
 - **Slice 2 after Slice 1a.** Sample Six passes the speed check only then. It needs nothing of the wins.
 - **Slice 3 after Slice 6 of the play plan,** because it adds a second rule beside the jump.
 - **Slice 4 last.** Its pictures can be made from now on, and need no code.
@@ -158,7 +158,7 @@ A demo made by hand became slow on a phone when it filled the screen. The new pa
 
 | By | Merged |
 | --- | --- |
-| Jan 2 | play plan 5a and 5c; Slices 1 and 1a; play plan 5b |
+| Jan 2 | play plan 5a and 5c; Slice 1; play plan 5d; Slice 1a; play plan 5b |
 | Jan 5 | play plan 6 and 8; Slice 2; the pictures are picked |
 | Jan 7 | Slice 3 |
 | Jan 9 | Slice 4 can be looked at. The check of this plan |
@@ -191,7 +191,7 @@ On Dec 28, twelve slices of Mechanaria were merged. So the code fits into this t
 
 - **Status:** authorized on Dec 29, 2026
 - **Merge:** on green
-- **Depends on:** Slice 1, mechanaria-play-a-game/5a, mechanaria-play-a-game/5c
+- **Depends on:** Slice 1, mechanaria-play-a-game/5a, mechanaria-play-a-game/5c, mechanaria-play-a-game/5d
 - **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/**`, `libs/mechanaria/games/**`, `libs/mechanaria/AGENTS.md`, `libs/shared/motion/**`, `apps/mechanaria/**`
 
 **Outcome** The first spin runs as smoothly as the tenth, and no game can grow too heavy for a phone without a test that says so. **Changes for members** The demo loads a moment longer and does not stutter in its first spin.
@@ -204,7 +204,7 @@ On Dec 28, twelve slices of Mechanaria were merged. So the code fits into this t
 - The smoothing of edges by the graphics card is measured with and without. If nothing is lost to the eye, it is switched off when the stage starts. It cannot change later.
 - The rule stands in Mechanaria's instructions.
 
-**Verify** From the first picture on, twenty rounds with each size of win, a special win, a second look, a turn and a skip make no texture and upload none, but for words that change, once for each change. No step of a count does it. A new size may, once. After the graphics were taken away and given back, everything is there before the first picture. The spin button that then turns black is a known fault, which Slice 5b of the play plan repairs next. If it goes away here, the pull request says so. The first big win after loading misses no more pictures than the second, and getting it ready shows nothing on the screen and changes no balance, round, clock or sound. Clips with a sheet, coins, an outline and a sheen make nothing new at any start. A picture that is slow to load keeps the loading going, and none is missing in the first spin. Both games stay within the budget at every moment of a big win, in both layouts and looks. An amount that counts looks as before, in each language and currency of the tests. A test finds high smoothing that is asked for outside the making of a stored picture. The test of the layers fails and names the layer for a game with a filter over the whole screen, for one whose reels are masked over the whole screen, for one whose soft shadow runs live in a win, for one that draws a small piece at four times its size, for one that makes a blur in a round, for one that draws an amount anew at each step, and for one with three more sheets over the screen. All pictures of both games are the same as before this slice, within the limit of today's tests. Both parts of the speed check pass. On [the owner's phone](#on-the-owners-phone) no half second shows fewer than 60 pictures a second. The pull request gives the memory that the pictures take and how much longer the loading is.
+**Verify** From the first picture on, twenty rounds with each size of win, a special win, a second look, a turn and a skip make no texture and upload none, but for words that change, once for each change. No step of a count does it. A new size may, once. After the graphics were taken away and given back, everything is there before the first picture. The spin button that then turns black is a known fault, which Slice 5b of the play plan repairs next. If it goes away here, the pull request says so. The first big win after loading misses no more pictures than the second, and getting it ready shows nothing on the screen and changes no balance, round, clock or sound. Clips with a sheet, coins, an outline and a sheen make nothing new at any start. A picture that is slow to load keeps the loading going, and none is missing in the first spin. Both games stay within the budget at every moment of a big win and of a special win, also while the look changes on the way in and out, in both layouts and looks. An amount that counts looks as before, in each language and currency of the tests. A test finds high smoothing that is asked for outside the making of a stored picture. The test of the layers fails and names the layer for a game with a filter over the whole screen, for one whose reels are masked over the whole screen, for one whose soft shadow runs live in a win, for one that draws a small piece at four times its size, for one that makes a blur in a round, for one that draws an amount anew at each step, and for one with three more sheets over the screen. All pictures of both games are the same as before this slice, within the limit of today's tests. Both parts of the speed check pass. On [the owner's phone](#on-the-owners-phone) no half second shows fewer than 60 pictures a second. The pull request gives the memory that the pictures take and how much longer the loading is.
 
 ### Slice 2: A game as a page of its own
 

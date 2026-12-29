@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { isLamp, isSun } from '@slotbench/scene';
+import { drawScene, isLamp, isSun } from '@slotbench/scene';
 import { provisionalSymbols } from './symbols.ts';
 import {
   ApprovedBreakdown, BuiltScene, Color, GamePlan, Id, Lock, Look, PieceSource, Placement, Point, PortraitLayout,
@@ -9,7 +9,7 @@ import {
 import { bareSwap, leaving, showSplit, shownSplit, SwapSplit } from './swap.ts';
 import { SceneConflict } from './conflict.ts';
 import {
-  lightKindOf, readLightShadows, readSceneLight, SetLightShadows, SetSceneGround, SetSceneLight,
+  lightKindOf, readLightShadows, readSceneLight, SetLightShadows, SetSceneGround, SetSceneLight, tieSceneLight,
   writeLightShadows, writeSceneLight,
 } from './lights.ts';
 import {
@@ -219,10 +219,12 @@ export function canChangePicture(scene: BuiltScene, elementId: string): boolean 
 
 export class LockError extends Error {
   readonly confirmation: string | undefined;
+  readonly locks: readonly { id: string; name: string; lock: string }[];
 
-  constructor(confirmation?: string) {
+  constructor(confirmation?: string, locks: readonly { id: string; name: string; lock: string }[] = []) {
     super('Edit blocked by a scene lock');
     this.confirmation = confirmation;
+    this.locks = locks;
   }
 }
 
@@ -290,6 +292,80 @@ export function initializeFromPieces(current: SceneDocument, input: InitializeFr
   return { scene: document, actor, commandId };
 }
 
+function closeNumber(a: number, b: number) {
+  return Math.abs(a - b) <= 1e-5;
+}
+
+function sameWorldPlacement(
+  scene: BuiltScene,
+  layoutKey: 'landscape' | 'portrait',
+  parentId: string | undefined,
+  a: z.infer<typeof Placement>,
+  b: z.infer<typeof Placement>,
+) {
+  const layout = scene.layouts[layoutKey]!;
+  const parent = parentId
+    ? drawScene(scene, 0, { lighting: false, layout: layoutKey }).nodes.get(parentId)!
+    : { world: { a: 1, b: 0, c: 0, d: 1, tx: layout.safeArea.x, ty: layout.safeArea.y }, opacity: 1, visible: true };
+  const world = (p: z.infer<typeof Placement>) => {
+    const m = parent.world;
+    const cos = Math.cos(p.rotation), sin = Math.sin(p.rotation);
+    const ma = m.a * cos * p.scaleX + m.c * sin * p.scaleX;
+    const mb = m.b * cos * p.scaleX + m.d * sin * p.scaleX;
+    const mc = m.a * -sin * p.scaleY + m.c * cos * p.scaleY;
+    const md = m.b * -sin * p.scaleY + m.d * cos * p.scaleY;
+    return {
+      visible: parent.visible && p.visible,
+      opacity: parent.opacity * p.opacity,
+      x: m.a * p.position.x + m.c * p.position.y + m.tx,
+      y: m.b * p.position.x + m.d * p.position.y + m.ty,
+      scale: (Math.hypot(ma, mb) + Math.hypot(mc, md)) / 2,
+    };
+  };
+  const wa = world(a), wb = world(b);
+  return wa.visible === wb.visible
+    && closeNumber(wa.x, wb.x) && closeNumber(wa.y, wb.y)
+    && closeNumber(wa.scale, wb.scale)
+    && closeNumber(wa.opacity, wb.opacity);
+}
+
+function sameCompensatedLight(
+  scene: BuiltScene,
+  a: NonNullable<SetSceneLight['light']>,
+  b: NonNullable<SetSceneLight['light']>,
+) {
+  const stripLock = (el: typeof a.element) => {
+    const copy = { ...el };
+    delete copy.lock;
+    return copy;
+  };
+  if (canonical(stripLock(a.element)) !== canonical(stripLock(b.element))) return false;
+  if (!sameWorldPlacement(scene, 'landscape', a.parent, a.landscape, b.landscape)) return false;
+  if (Boolean(a.portrait) !== Boolean(b.portrait)) return false;
+  if (a.portrait && b.portrait && !sameWorldPlacement(scene, 'portrait', a.parent, a.portrait, b.portrait)) return false;
+  const parentOpacity = (layoutKey: 'landscape' | 'portrait', parentId: string | undefined) => {
+    if (!parentId) return 1;
+    return drawScene(scene, 0, { lighting: false, layout: layoutKey }).nodes.get(parentId)?.opacity ?? 1;
+  };
+  const la = a.looks ?? [], lb = b.looks ?? [];
+  if (la.length !== lb.length) return false;
+  return la.every((entry, i) => {
+    const other = lb[i]!;
+    if (entry.id !== other.id) return false;
+    if (entry.light?.tint !== other.light?.tint) return false;
+    if ((entry.light?.strength === undefined) !== (other.light?.strength === undefined)) return false;
+    if (entry.light?.strength === undefined) return true;
+    const sa = entry.light.strength, sb = other.light!.strength!;
+    const pLand = parentOpacity('landscape', a.parent);
+    if (!closeNumber(pLand * sa, pLand * sb)) return false;
+    if (scene.layouts.portrait) {
+      const pPort = parentOpacity('portrait', a.parent);
+      if (!closeNumber(pPort * sa, pPort * sb)) return false;
+    }
+    return true;
+  });
+}
+
 // Store artist inverses in the session. To undo, add a fresh commandId and
 // the current expectedRevision. The returned inverse of that edit is redo.
 export function applyEdit(current: BuiltScene, input: EditCommand, authority: CommandContext) {
@@ -354,9 +430,25 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
     writeProp(scene, target, edit, command.expected?.type === 'SceneParts');
     if (!edit.nodes) pruneUnusedVariants(scene);
   } else if (edit.type === 'SetSceneLight') {
-    if (edit.light && command.expected === undefined
-      && canonical(edit.light.looks ?? []) !== canonical(readSceneLight(current, target)?.looks ?? [])) {
+    const beforeLight = readSceneLight(current, target);
+    const sameParent = beforeLight?.parent === edit.light?.parent;
+    const stripStrength = (entries: NonNullable<typeof beforeLight>['looks']) =>
+      (entries ?? []).map(({ id, light, sun }) => ({
+        id,
+        ...(light && { light: { ...(light.tint !== undefined && { tint: light.tint }) } }),
+        ...(sun && { sun }),
+      }));
+    if (edit.light && (sameParent || edit.lightKind !== 'lamp'
+      ? (beforeLight || command.expected === undefined) && canonical(edit.light.looks ?? []) !== canonical(beforeLight?.looks ?? [])
+      : command.expected === undefined && canonical(stripStrength(edit.light.looks)) !== canonical(stripStrength(beforeLight?.looks)))) {
       throw new SceneConflict('Use SetLook to change light settings in a look');
+    }
+    if (edit.light && beforeLight && edit.lightKind === 'lamp' && !sameParent) {
+      const expectedTie = tieSceneLight(current, target, edit.light.parent, { allowGroup: true });
+      if (!expectedTie.ok) throw new SceneConflict(expectedTie.reason);
+      if (!sameCompensatedLight(current, edit.light, expectedTie.edit.light!)) {
+        throw new SceneConflict('Lamp tie does not match the current scene');
+      }
     }
     writeSceneLight(scene, target, edit);
   } else if (edit.type === 'SetLightShadows') {
@@ -458,6 +550,9 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
       if (canonical(part(before)) === canonical(part(after))) continue;
       addBlocked(target, kind);
       if (after?.parent) addBlocked(after.parent, kind);
+    }
+    if (edit.carrier?.amount !== undefined && edit.carrier.amount !== previous.carrier?.amount) {
+      addBlocked(edit.carrier.id, 'artwork');
     }
   } else if (edit.type === 'SetLightShadows') {
     for (const { id } of edit.pieces) addBlocked(id, 'artwork');
@@ -625,7 +720,9 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
     // Bind it to the reviewed command and base. Only a trusted artist can confirm.
     const proposal = JSON.stringify([scene.projectId, scene.sceneId, command, blocked.map(e => [e.id, e.lock])]);
     if (actor !== 'artist') throw new LockError();
-    if (confirmation !== proposal) throw new LockError(proposal);
+    if (confirmation !== proposal) {
+      throw new LockError(proposal, blocked.map(e => ({ id: e.id, name: e.name, lock: e.lock! })));
+    }
   }
   return { scene: result.data, actor, commandId, inverse: inverse.finish(result.data) };
 }
@@ -788,6 +885,10 @@ type Operation = Pick<EditCommand, 'target' | 'edit' | 'expected'>;
 
 // Project from the scene, not the submitted values. The inverse can remove
 // records the edit added, so include even inactive variants of those assets.
+export function commandProjection(scene: BuiltScene, operation: Operation): Expected {
+  return projection(scene, operation);
+}
+
 function projection(scene: BuiltScene, { target, edit }: Operation): Expected {
   const parts: Record<string, string> = {};
   const include = (name: string, value: unknown) => { parts[name] = canonical(value ?? null); };
@@ -817,6 +918,16 @@ function projection(scene: BuiltScene, { target, edit }: Operation): Expected {
       include(edit.lightKind + ' in the scene', scene.hierarchy.elements.find(e => lightKindOf(e) === edit.lightKind)?.id);
       include('light portrait layout', Boolean(scene.layouts.portrait));
       affected.add(target);
+      const reparenting = Boolean(saved && edit.light && saved.parent !== edit.light.parent);
+      const guardCarrierAncestors = (id: string) => {
+        if (!reparenting) return;
+        for (let ancestorId = parents.get(id); ancestorId; ancestorId = parents.get(ancestorId)) {
+          include('carrier ancestor ' + ancestorId, [
+            scene.layouts.landscape.placements[ancestorId],
+            scene.layouts.portrait?.placements[ancestorId],
+          ]);
+        }
+      };
       for (const entry of [saved, edit.light]) {
         if (!entry) continue;
         if (!entry.parent) include('root draw order', scene.hierarchy.roots);
@@ -828,7 +939,19 @@ function projection(scene: BuiltScene, { target, edit }: Operation): Expected {
             lit: carrier?.kind === 'prop' ? carrier.lit : undefined,
             placements: [scene.layouts.landscape.placements[entry.parent], scene.layouts.portrait?.placements[entry.parent]],
           });
+          guardCarrierAncestors(entry.parent);
         }
+      }
+      if (edit.carrier) {
+        affected.add(edit.carrier.id);
+        ancestors.add(edit.carrier.id);
+        const carrier = elements.get(edit.carrier.id);
+        include('carrier ' + edit.carrier.id, {
+          children: carrier && 'children' in carrier ? carrier.children : undefined,
+          lit: carrier?.kind === 'prop' ? carrier.lit : undefined,
+          placements: [scene.layouts.landscape.placements[edit.carrier.id], scene.layouts.portrait?.placements[edit.carrier.id]],
+        });
+        guardCarrierAncestors(edit.carrier.id);
       }
       break;
     }
@@ -1059,7 +1182,16 @@ export function inverseFor(before: BuiltScene, command: Operation) {
 // Read only the fields the command would have saved for undo. In particular,
 // partial resizes and effect adjustments leave the other fields untouched.
 function previousValue(scene: BuiltScene, { target, edit }: Pick<EditCommand, 'target' | 'edit'>): Edit | undefined {
-  if (edit.type === 'SetSceneLight') return { ...edit, light: readSceneLight(scene, target) };
+  if (edit.type === 'SetSceneLight') {
+    const carrierEl = edit.carrier ? scene.hierarchy.elements.find(e => e.id === edit.carrier!.id) : undefined;
+    return {
+      ...edit,
+      light: readSceneLight(scene, target),
+      ...(edit.carrier && carrierEl?.kind === 'prop' && {
+        carrier: { id: carrierEl.id, amount: carrierEl.lit?.amount ?? null },
+      }),
+    };
+  }
   if (edit.type === 'SetLightShadows') return readLightShadows(scene, edit);
   if (edit.type === 'SetSceneGround') return { ...edit, ground: scene.layouts[edit.layout]?.ground ?? null };
   if (edit.type === 'SetPiecePictures') {

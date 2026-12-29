@@ -5,6 +5,7 @@
 .wg-status .wg-views + .comparison-return { margin-left: 0; }
 .wg-status .ui-chip.preview { background: var(--color-preview-soft); color: var(--color-preview); }
 
+.wg-chat-card { margin: 4px 14px 8px; }
 .wg-card { padding: 12px; display: grid; gap: 10px; }
 .wg-card p { margin: 0; color: var(--color-muted); }
 .wg-card ol { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }

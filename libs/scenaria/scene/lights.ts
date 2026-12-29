@@ -1,4 +1,4 @@
-import { isLamp, isSun } from '@slotbench/scene';
+import { drawScene, isLamp, isSun, pixelAt } from '@slotbench/scene';
 import { z } from 'zod';
 import { Element, Id, Layout, Look, Placement, Point, type BuiltScene } from '../contracts/index.ts';
 import { SceneConflict } from './conflict.ts';
@@ -10,6 +10,10 @@ const lightState = z.strictObject({
 });
 export const SetSceneLight = z.strictObject({
   type: z.literal('SetSceneLight'), lightKind: z.enum(['lamp', 'sun']), light: lightState.nullable(),
+  carrier: z.strictObject({
+    id: Id,
+    amount: z.number().min(0).max(1).nullable().optional(),
+  }).optional(),
 });
 export type SetSceneLight = z.infer<typeof SetSceneLight>;
 export const SetLightShadows = z.strictObject({
@@ -56,6 +60,22 @@ export function writeSceneLight(scene: BuiltScene, id: string, edit: SetSceneLig
     || (!old && elements.some(e => e.id === id)))) throw new SceneConflict(`Invalid ${lightKind} ${id}`);
 
   const parent = (key?: string) => elements.find(e => e.id === key);
+  if (edit.carrier) {
+    if (lightKind !== 'lamp') throw new SceneConflict(`Only a lamp can carry a piece shadow choice`);
+    const oldParent = old?.parent;
+    const newParent = light?.parent;
+    const isForwardTie = Boolean(light && newParent === edit.carrier.id && oldParent !== newParent && edit.carrier.amount === null);
+    const isInverseUntie = Boolean(old && oldParent === edit.carrier.id && newParent !== oldParent);
+    if (!isForwardTie && !isInverseUntie) {
+      throw new SceneConflict(`Lamp carrier choice requires tying or untying ${edit.carrier.id}`);
+    }
+    const targetCarrier = parent(edit.carrier.id);
+    if (targetCarrier?.kind !== 'prop') throw new SceneConflict(`Expected a prop for lamp carrier ${edit.carrier.id}`);
+    if (edit.carrier.amount !== undefined) {
+      if (edit.carrier.amount === null) delete targetCarrier.lit;
+      else targetCarrier.lit = { amount: edit.carrier.amount };
+    }
+  }
   const carrier = parent(light?.parent);
   if (light?.parent && carrier?.kind !== 'group' && (carrier?.kind !== 'prop' || lightKind !== 'lamp')) {
     throw new SceneConflict(`Invalid parent for ${lightKind} ${id}`);
@@ -135,4 +155,168 @@ export function writeLightShadows(scene: BuiltScene, edit: SetLightShadows) {
       else element.lit = { amount, feet: feet ?? element.lit?.feet ?? {} };
     }
   }
+}
+
+export function tieSceneLight(
+  scene: BuiltScene,
+  lampId: string,
+  nextParentId: string | undefined,
+  options?: { allowGroup?: boolean },
+): { ok: true; edit: SetSceneLight } | { ok: false; reason: string } {
+  const lamp = scene.hierarchy.elements.find(e => e.id === lampId);
+  if (!lamp || !isLamp(lamp)) return { ok: false, reason: 'Only a lamp can be tied to a piece.' };
+  const saved = readSceneLight(scene, lampId);
+  if (!saved) return { ok: false, reason: 'Missing lamp.' };
+  const nextParent = nextParentId ? scene.hierarchy.elements.find(e => e.id === nextParentId) : undefined;
+  const validParent = nextParent?.kind === 'prop' || (options?.allowGroup && nextParent?.kind === 'group');
+  if (nextParentId && !validParent) {
+    return { ok: false, reason: 'Choose a prop to carry the lamp.' };
+  }
+  const nextName = nextParent?.name ?? 'That piece';
+
+  const computeLayout = (layoutKey: 'landscape' | 'portrait') => {
+    const layout = scene.layouts[layoutKey]!;
+    const { nodes } = drawScene(scene, 0, { lighting: false, layout: layoutKey });
+    const oldNode = nodes.get(lampId)!;
+    const rootNode = {
+      world: { a: 1, b: 0, c: 0, d: 1, tx: layout.safeArea.x, ty: layout.safeArea.y },
+      opacity: 1,
+      visible: true,
+    };
+    const oldParentNode = saved.parent ? nodes.get(saved.parent)! : rootNode;
+    const newParentNode = nextParentId ? nodes.get(nextParentId)! : rootNode;
+    if (oldNode.visible && !newParentNode.visible) {
+      return { ok: false as const, reason: `${nextName} is hidden in ${layoutKey} while the lamp shows.` };
+    }
+    const m = newParentNode.world;
+    const det = m.a * m.d - m.b * m.c;
+    const parentScale = (Math.hypot(m.a, m.b) + Math.hypot(m.c, m.d)) / 2;
+    if (!det || !Number.isFinite(det) || parentScale <= 0) {
+      return { ok: false as const, reason: `${nextName} has zero scale in ${layoutKey}.` };
+    }
+    const oldScale = (Math.hypot(oldNode.world.a, oldNode.world.b) + Math.hypot(oldNode.world.c, oldNode.world.d)) / 2;
+    const dx = oldNode.world.tx - m.tx;
+    const dy = oldNode.world.ty - m.ty;
+    const position = { x: (m.d * dx - m.c * dy) / det, y: (m.a * dy - m.b * dx) / det };
+    const scale = oldScale / parentScale;
+    const oldPlacement = saved[layoutKey]!;
+    const oldStrength = oldParentNode.opacity * oldPlacement.opacity;
+    let opacity = 0;
+    if (oldStrength > 0) {
+      if (newParentNode.opacity <= 0 || newParentNode.opacity < oldStrength - 1e-9) {
+        return { ok: false as const, reason: `${nextName} is more transparent in ${layoutKey} than the lamp is strong.` };
+      }
+      opacity = Math.min(1, oldStrength / newParentNode.opacity);
+    }
+    return {
+      ok: true as const,
+      placement: { position, rotation: 0, scaleX: scale, scaleY: scale, opacity, visible: oldNode.visible },
+      oldParentOpacity: oldParentNode.opacity,
+      newParentOpacity: newParentNode.opacity,
+    };
+  };
+
+  const land = computeLayout('landscape');
+  if (!land.ok) return land;
+  const port = scene.layouts.portrait ? computeLayout('portrait') : undefined;
+  if (port && !port.ok) return port;
+
+  let looks: SetSceneLight['light'] extends infer T ? T extends { looks?: infer L } ? L : never : never;
+  if (saved.looks?.length) {
+    const nextLooks: NonNullable<typeof looks> = [];
+    for (const entry of saved.looks) {
+      if (!entry.light || entry.light.strength === undefined) {
+        nextLooks.push(entry);
+        continue;
+      }
+      const s = entry.light.strength;
+      let newStrength = 0;
+      if (s > 0) {
+        const oldLand = land.oldParentOpacity * s;
+        if (oldLand > 0 && (land.newParentOpacity <= 0 || land.newParentOpacity < oldLand - 1e-9)) {
+          return { ok: false, reason: `${nextName} is more transparent in a look than the lamp is strong.` };
+        }
+        const sLand = land.newParentOpacity > 0 ? oldLand / land.newParentOpacity : 0;
+        if (port && port.ok) {
+          if (Math.abs(land.oldParentOpacity - port.oldParentOpacity) > 1e-6) {
+            return {
+              ok: false,
+              reason: 'A look sets one lamp strength for both layouts, and the previous piece has different opacity in landscape and portrait.',
+            };
+          }
+          if (Math.abs(land.newParentOpacity - port.newParentOpacity) > 1e-6) {
+            return {
+              ok: false,
+              reason: `A look sets one lamp strength for both layouts, and ${nextName} has different opacity in landscape and portrait.`,
+            };
+          }
+          const oldPort = port.oldParentOpacity * s;
+          if (oldPort > 0 && (port.newParentOpacity <= 0 || port.newParentOpacity < oldPort - 1e-9)) {
+            return { ok: false, reason: `${nextName} is more transparent in portrait in a look than the lamp is strong.` };
+          }
+          const sPort = port.newParentOpacity > 0 ? oldPort / port.newParentOpacity : 0;
+          if (Math.abs(sLand - sPort) > 1e-6) {
+            return {
+              ok: false,
+              reason: `A look sets one lamp strength for both layouts, and ${nextName} has different opacity in landscape and portrait.`,
+            };
+          }
+        }
+        newStrength = Math.min(1, sLand);
+      }
+      nextLooks.push({ id: entry.id, light: { ...entry.light, strength: newStrength } });
+    }
+    looks = nextLooks;
+  }
+
+  const carrier = nextParent?.kind === 'prop' && nextParent.lit ? { id: nextParent.id, amount: null } : undefined;
+  return {
+    ok: true,
+    edit: {
+      type: 'SetSceneLight',
+      lightKind: 'lamp',
+      light: {
+        element: lamp,
+        ...(nextParentId && { parent: nextParentId }),
+        landscape: land.placement,
+        ...(port && port.ok && { portrait: port.placement }),
+        ...(looks && { looks }),
+      },
+      ...(carrier && { carrier }),
+    },
+  };
+}
+
+export function flameOnProp(
+  scene: BuiltScene,
+  lampId: string,
+  images: ReadonlyMap<string, Uint8Array>,
+): string | undefined {
+  const { nodes, sprites } = drawScene(scene, 0, { lighting: false });
+  const flame = nodes.get(lampId)?.world;
+  if (!flame) return undefined;
+  const ownerByArtwork = new Map<string, string>();
+  const elements = new Map(scene.hierarchy.elements.map(e => [e.id, e]));
+  for (const el of scene.hierarchy.elements) {
+    if (el.kind !== 'prop') continue;
+    for (const childId of el.children) {
+      if (elements.get(childId)?.kind === 'artwork') ownerByArtwork.set(childId, el.id);
+    }
+  }
+  for (let i = sprites.length - 1; i >= 0; i--) {
+    const sprite = sprites[i]!;
+    if (sprite.kind !== 'artwork' || sprite.opacity <= 0 || !sprite.imageId) continue;
+    const propId = ownerByArtwork.get(sprite.elementId);
+    if (!propId) continue;
+    const bytes = images.get(sprite.imageId);
+    if (!bytes) continue;
+    try {
+      const { u, v } = pixelAt(sprite.transform)({ x: flame.tx, y: flame.ty });
+      if (u < 0 || u >= sprite.size.width || v < 0 || v >= sprite.size.height) continue;
+      if ((bytes[(v * sprite.size.width + u) * 4 + 3] ?? 0) > 0) return propId;
+    } catch {
+      // Singular transform cannot contain the flame.
+    }
+  }
+  return undefined;
 }

@@ -1,4 +1,5 @@
 import { contains, type BuiltScene } from "@slotbench/scene";
+import { clipSubject } from "./clip-subject.js";
 import type { MotionDocument } from "./document.js";
 import { isGridPosition, type Place } from "./place.js";
 import {
@@ -509,7 +510,8 @@ export function problems(
     if (clipIds.has(clip.id))
       add("duplicate-clip", "motion", "clips", index, "id");
     clipIds.add(clip.id);
-    const target = clip.kind === "movement" ? targetKey(clip.target) : "scene";
+    const subject = clipSubject(clip);
+    const target = subject.kind === "scene" ? "scene" : targetKey(subject);
     const name = JSON.stringify([target, clip.name.trim()]);
     if (names.has(name))
       add("duplicate-clip-name", "motion", "clips", index, "name");

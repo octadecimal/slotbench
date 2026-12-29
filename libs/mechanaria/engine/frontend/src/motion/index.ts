@@ -1,5 +1,6 @@
 import {
   clipEnd,
+  clipSubject,
   motionChecksum,
   problems,
   readMotion,
@@ -111,8 +112,7 @@ export function extractClipFacts(motion: MotionDocument): ClipFact[] {
   for (const clip of motion.clips) byId.set(clip.id, clip);
   return motion.clips.map((clip): ClipFact => {
     const length = clipEnd(clip);
-    const subject: ClipSubject =
-      clip.kind === "movement" ? clip.target : { kind: "scene" };
+    const subject: ClipSubject = clipSubject(clip);
     const needsPosition = clipNeedsPosition(clip, byId);
     const markers =
       clip.kind === "sequence"
