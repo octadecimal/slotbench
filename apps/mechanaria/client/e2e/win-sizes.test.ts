@@ -894,11 +894,30 @@ test.describe("wins in three sizes", () => {
     // Advance to just before big win ends (2700 ms): box and sheet are still full.
     await page.clock.runFor(2656);
     const beforeLeave = await grabRaw(page);
-    const goldPt = findGoldPixel(beforeLeave, reelsRect, restRaw);
-    const restGoldR = pixelAt(restRaw, goldPt.x, goldPt.y)[0];
-    const fullGoldR = pixelAt(beforeLeave, goldPt.x, goldPt.y)[0];
-    const goldSpan = fullGoldR - restGoldR;
-    expect(goldSpan).toBeGreaterThan(80);
+    // Measure across all gold outline pixels so an orbiting running light passing a
+    // single pixel during leaving does not create a false single-pixel step.
+    const goldPts: { x: number; y: number; restR: number }[] = [];
+    let fullGoldExcess = 0;
+    const maxY = Math.min(
+      beforeLeave.info.height,
+      reelsRect.y + reelsRect.height,
+    );
+    const maxX = Math.min(
+      beforeLeave.info.width,
+      reelsRect.x + reelsRect.width,
+    );
+    for (let y = reelsRect.y; y < maxY; y++) {
+      for (let x = reelsRect.x; x < maxX; x++) {
+        const [r, g, b] = pixelAt(beforeLeave, x, y);
+        const restR = pixelAt(restRaw, x, y)[0];
+        if (r > 200 && g > 175 && r - b > 35 && r - restR > 80) {
+          goldPts.push({ x, y, restR });
+          fullGoldExcess += r - restR;
+        }
+      }
+    }
+    expect(goldPts.length, "gold box pixels found").toBeGreaterThan(20);
+    expect(fullGoldExcess / goldPts.length).toBeGreaterThan(80);
 
     // Advance until round completes (up enabled) and leaving begins.
     for (let i = 0; i < 8 && !(await up.isEnabled()); i++) {
@@ -913,8 +932,11 @@ test.describe("wins in three sizes", () => {
     let sawMidBox = false;
     for (let t = 0; t <= 720; t += 16) {
       const frame = await grabRaw(page);
-      const curFrac =
-        (pixelAt(frame, goldPt.x, goldPt.y)[0] - restGoldR) / goldSpan;
+      let curExcess = 0;
+      for (const pt of goldPts) {
+        curExcess += pixelAt(frame, pt.x, pt.y)[0] - pt.restR;
+      }
+      const curFrac = curExcess / fullGoldExcess;
       const curBg = pixelAt(frame, bgPoint.x, bgPoint.y);
       const drop = prevFrac - curFrac;
       expect(
