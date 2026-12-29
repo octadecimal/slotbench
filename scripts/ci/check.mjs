@@ -100,6 +100,7 @@ export function checkJobs(needs, context) {
 export const browserShards = 6;
 export const scenariaBrowserShards = 8;
 export const mechanariaParts = ['checks', 'client pages', 'client server', 'client folder', 'client wins', 'client boxes', 'client skips'];
+export const animaticaParts = ['checks', 'browser 1', 'browser 2', 'browser 3'];
 
 function shardNames(job, count) {
   return Array.from({ length: count }, (_, index) => `${job} (${index + 1}/${count})`);
@@ -112,6 +113,7 @@ export function partJobs({ jobs, parts }) {
     ...parts.map(({ name }) => `${workspace} (${name})`),
     ...(jobs.browser ? shardNames('browser', browserShards) : []),
     ...(jobs.mechanaria ? mechanariaParts.map((part) => `mechanaria (${part})`) : []),
+    ...(jobs.animatica ? animaticaParts.map((part) => `animatica (${part})`) : []),
     ...(jobs.scenaria_browser ? shardNames('scenaria_browser', scenariaBrowserShards) : []),
   ];
 }

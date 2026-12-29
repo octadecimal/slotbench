@@ -565,9 +565,11 @@ test.describe("Slice 5: one element and what everything costs", () => {
         await dialog.getByRole("button", { name: "Remove from both" }).click();
         await expect(dialog).toBeHidden();
         // Toast appears with Undo button.
+        // It leaves by itself, but not while it has the focus.
         const toast = page.locator("[data-toast]");
+        await toast.getByRole("button", { name: "Undo" }).focus();
         await expect(toast).toContainText(`Removed ${usedClip.name}`);
-        await toast.getByRole("button", { name: "Undo" }).click();
+        await page.keyboard.press("Enter");
         await expect(
           page.locator(".crow .clip b", { hasText: usedClip.name }),
         ).toBeVisible();
