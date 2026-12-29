@@ -329,7 +329,7 @@ async function openStage(
     reducedMotion,
     ...(initialLooks && { initialLooks }),
     ...(stageMotion && {
-      createClips: stageMotion.createClips(idle, reducedMotion),
+      createClips: stageMotion.createClips(idle),
     }),
     bindSymbolClips(nextHost) {
       symbolHost = nextHost;

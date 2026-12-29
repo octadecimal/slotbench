@@ -221,7 +221,6 @@ export interface StageMotion {
   readonly hooks: StageMotionHooks;
   createClips(
     idle?: ReadonlyMap<string, Readonly<Record<string, string | null>>>,
-    reducedMotion?: () => boolean,
   ): (deps: StageClipDeps) => StageClipRunner;
   setSymbolLifted(
     sceneId: string,
@@ -851,7 +850,7 @@ export function createStageMotion(
 
   return {
     hooks,
-    createClips(idle, reducedMotion) {
+    createClips(idle) {
       return (deps) =>
         createStageClips(
           {
@@ -859,7 +858,6 @@ export function createStageMotion(
             ...(idle && { idle }),
             grids,
             motion: hooks,
-            ...(reducedMotion && { reducedMotion }),
           },
           deps,
         );

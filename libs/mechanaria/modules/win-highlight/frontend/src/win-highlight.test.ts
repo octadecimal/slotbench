@@ -452,23 +452,27 @@ describe("win sizes, dark sheet, and soft leaving", () => {
     expect(sheet()).toBeUndefined();
   });
 
-  it("reads reducedMotion when a round starts", async () => {
-    const { model, stage, mark, outlines, clock, running } = open({
+  it("follows stage.reducedMotion held for the round", async () => {
+    const { stage, mark, outlines, clock, running } = open({
       time: 600,
       withEngineFields: true,
     });
     stage.setReducedMotion(true);
-    model.write("lifecycle", "waiting");
-    model.write("lifecycle", "presenting");
+    stage.holdReducedMotion(true);
     void mark([0, 0]);
     // At reducedMotion (strength 0), box appears immediately at full opacity without fade-in.
     clock.advance(16);
     expect(outlines()[0]?.opacity).toBe(1);
-    // Changing reducedMotion mid-round does not affect the current round.
+    // Changing live reducedMotion while held does not affect the current round.
     stage.setReducedMotion(false);
     await running.call("clear");
-    model.write("lifecycle", "waiting");
-    model.write("lifecycle", "presenting");
+    void mark([1, 0]);
+    clock.advance(16);
+    expect(outlines()[0]?.opacity).toBe(1);
+    // Releasing the round hold lets the next round read the new live setting.
+    await running.call("clear");
+    stage.holdReducedMotion(false);
+    stage.holdReducedMotion(true);
     void mark([1, 0]);
     clock.advance(16);
     expect(outlines()[0]?.opacity).toBeLessThan(1);

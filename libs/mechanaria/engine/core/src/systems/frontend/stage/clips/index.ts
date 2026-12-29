@@ -58,6 +58,7 @@ export interface StageClipDeps {
   readonly find: (target: ReferenceTarget) => unknown;
   readonly announce: (event: string, data?: Data) => void;
   readonly report?: ((failure: Error) => void) | undefined;
+  readonly reducedMotion?: () => boolean;
   /** Called when a grid cell's lifted state changes (true while any symbol clip plays there). */
   readonly setSymbolLifted?:
     | ((
@@ -284,9 +285,11 @@ export function createStageClips(
     }
   };
 
-  // A clip reads reducedMotion when it starts and keeps that strength until it ends; the stage knows no rounds.
+  const readReducedMotion = () =>
+    deps.reducedMotion?.() ?? config.reducedMotion?.() ?? false;
+  // Reads the stage's round-latched reducedMotion (live when idle) and keeps that strength until the clip ends.
   const strengthForStart = (strength?: number): number | undefined =>
-    config.reducedMotion?.() ? 0 : strength;
+    readReducedMotion() ? 0 : strength;
 
   const startIdleForScene = (scene: string) => {
     if (!isOnStage(scene)) return;

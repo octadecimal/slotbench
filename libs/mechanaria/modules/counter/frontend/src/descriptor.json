@@ -2,7 +2,7 @@
   "name": "mechanaria-counter-frontend",
   "version": "0.1.0",
   "title": "Counter",
-  "about": "Counts an amount up. An amount of zero shows nothing. Reads lifecycle, settled.win, settled.winMultiple, session.currency, and session.language.",
+  "about": "Counts an amount up. An amount of zero shows nothing. Reads settled.win, settled.winMultiple, session.currency, and session.language.",
   "settings": {
     "countUpTime": {
       "type": "number",

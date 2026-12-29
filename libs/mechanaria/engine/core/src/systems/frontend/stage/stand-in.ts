@@ -1,6 +1,6 @@
 import type { Json } from "../../../contract/index.ts";
 import type { Clock } from "../../clock/index.ts";
-import { createStageClips } from "./clips/index.ts";
+import { createStageClips, type StageMotionPlay } from "./clips/index.ts";
 import type {
   Box,
   ClipFact,
@@ -62,6 +62,8 @@ export interface StandInStage extends StageRun {
   lifted(
     scene: string,
   ): readonly { readonly column: number; readonly row: number }[];
+  /** Every clip play sent to the motion player, in order. */
+  readonly playedClips: readonly StageMotionPlay[];
 }
 
 /** Every scene is on stage from the start, unless `onStage` says which. */
@@ -114,6 +116,7 @@ export function createStandInStage(
   );
   let isPortrait = false;
   let reduced = false;
+  const playedClips: StageMotionPlay[] = [];
   const clips = new Map<string, readonly ClipFact[]>();
   const idle = new Map<string, Readonly<Record<string, string | null>>>();
   const grids = new Map<
@@ -145,7 +148,13 @@ export function createStandInStage(
               clips,
               ...(idle.size > 0 && { idle }),
               ...(grids.size > 0 && { grids }),
-              reducedMotion: () => reduced,
+              motion: {
+                play: (_scene, _play, options) => {
+                  playedClips.push(options);
+                },
+                stop: () => {},
+                step: () => {},
+              },
             },
             deps,
           ),
@@ -170,6 +179,7 @@ export function createStandInStage(
     setReducedMotion(next) {
       reduced = next;
     },
+    playedClips,
     lifted(scene) {
       return [...(liftedByScene.get(scene)?.values() ?? [])].sort(
         (a, b) => a.column - b.column || a.row - b.row,

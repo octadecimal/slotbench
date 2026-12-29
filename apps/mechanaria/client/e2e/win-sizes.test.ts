@@ -24,6 +24,10 @@ declare global {
           cb: (event: string, data: Record<string, unknown>) => void,
         ): () => void;
       };
+      corners(ref: {
+        scene: string;
+        element: string;
+      }): readonly { x: number; y: number }[] | undefined;
     };
     __plEnds?: { clip: string; at: number }[];
     __plStart?: number;
@@ -924,20 +928,17 @@ test.describe("wins in three sizes", () => {
     }
     await expect(up).toBeEnabled();
 
-    // Check every 16 ms for the first 10 frames (0..160 ms) where an abrupt clear would occur,
-    // then every 3rd frame (48 ms) across the remaining 700 ms leaving curve, reading both box
-    // and background from one picture per step.
+    // Check every 16 ms across the whole 700 ms leaving curve, reading both box
+    // and background from one picture per step so no single-frame flash can hide.
     let prevFrac = 1;
     let prevBg = pixelAt(beforeLeave, bgPoint.x, bgPoint.y);
     let sawMidBox = false;
-    let t = 0;
-    while (t <= 720) {
+    for (let t = 0; t <= 720; t += 16) {
       const frame = await grabRaw(page);
       const curFrac =
         (pixelAt(frame, goldPt.x, goldPt.y)[0] - restGoldR) / goldSpan;
       const curBg = pixelAt(frame, bgPoint.x, bgPoint.y);
       const drop = prevFrac - curFrac;
-      const stepMs = t <= 160 ? 16 : 48;
       expect(
         drop,
         `box leaving rose at ${t} ms (${prevFrac.toFixed(2)} -> ${curFrac.toFixed(2)})`,
@@ -945,22 +946,17 @@ test.describe("wins in three sizes", () => {
       expect(
         Math.abs(drop),
         `box leaving jump at ${t} ms (${prevFrac.toFixed(2)} -> ${curFrac.toFixed(2)})`,
-      ).toBeLessThanOrEqual(stepMs <= 16 ? 0.14 : 0.24);
+      ).toBeLessThanOrEqual(0.14);
       const bgJump = Math.max(
         Math.abs(curBg[0] - prevBg[0]),
         Math.abs(curBg[1] - prevBg[1]),
         Math.abs(curBg[2] - prevBg[2]),
       );
-      expect(bgJump, `sheet leaving jump at ${t} ms`).toBeLessThanOrEqual(
-        stepMs <= 16 ? 8 : 18,
-      );
+      expect(bgJump, `sheet leaving jump at ${t} ms`).toBeLessThanOrEqual(8);
       if (curFrac > 0.15 && curFrac < 0.7) sawMidBox = true;
       prevFrac = curFrac;
       prevBg = curBg;
-      if (t >= 720) break;
-      const nextStep = t < 160 ? 16 : Math.min(48, 720 - t);
-      await page.clock.runFor(nextStep);
-      t += nextStep;
+      if (t < 720) await page.clock.runFor(16);
     }
     expect(sawMidBox, "box eased smoothly while leaving").toBe(true);
     expect(Math.abs(prevFrac), "box fully gone after 700 ms").toBeLessThan(
@@ -1904,19 +1900,19 @@ test.describe("wins in three sizes", () => {
       const landB = await grabRaw(page, col0Clip);
       const landDiff = countDiffPixels(landA, landB, 0);
 
-      // Advance until line-win starts, then into the symbol `win` + `win-sparkle` window (1200..2100 ms).
+      // Advance until line-win starts, then into `cherry-win` peak (+1560 ms) and +200 ms later.
       await page.clock.runFor(500);
       for (let i = 0; i < 12 && (await countSounds("line-win")) === 0; i++) {
         await page.clock.runFor(50);
       }
-      await page.clock.runFor(1450);
+      await page.clock.runFor(1560);
       const reelsA = await grabRaw(page, reelsClip);
       await page.clock.runFor(200);
       const reelsB = await grabRaw(page, reelsClip);
       const reelsDiff = countDiffPixels(reelsA, reelsB, 0);
 
       // Advance until count finishes (2800 ms) and win-flourish starts while count stands still.
-      await page.clock.runFor(1200);
+      await page.clock.runFor(1100);
       for (let i = 0; i < 8 && !(await up.isEnabled()); i++) {
         await page.clock.runFor(50);
       }
@@ -1932,7 +1928,7 @@ test.describe("wins in three sizes", () => {
       const chimes = (await countSounds("button-click")) - clicksBeforeFlourish;
       const ends = await page.evaluate(() => window.__plEnds ?? []);
       assertAllSettled(srv, 1);
-      return { landDiff, reelsDiff, spinDiff, chimes, ends };
+      return { landDiff, reelsA, reelsDiff, spinDiff, chimes, ends };
     };
 
     const reduced = await measureMotion(true, true);
@@ -1954,10 +1950,37 @@ test.describe("wins in three sizes", () => {
     ).toBe(1);
 
     const normal = await measureMotion(false, false);
+    // Compare normal vs reduced at the exact same +1560 ms frame (`cherry-win` peak: scale 1.38, dy -28).
+    // Yellow/orange `win-sparkle` stars (#FFF6D0..#FF9900, R/G <= 1.67) over dark teal can never
+    // produce deep crimson cherry pixels (R > 130, R > 2.2 * G, B < 80), isolating symbol `win` from stars.
+    let winSymbolNewRed = 0;
+    const isCherryRed = (r: number, g: number, b: number) =>
+      r > 130 && r > g * 2.2 && b < 80;
+    for (
+      let i = 0;
+      i < normal.reelsA.data.length;
+      i += normal.reelsA.info.channels
+    ) {
+      const wasRed = isCherryRed(
+        reduced.reelsA.data[i]!,
+        reduced.reelsA.data[i + 1]!,
+        reduced.reelsA.data[i + 2]!,
+      );
+      const nowRed = isCherryRed(
+        normal.reelsA.data[i]!,
+        normal.reelsA.data[i + 1]!,
+        normal.reelsA.data[i + 2]!,
+      );
+      if (!wasRed && nowRed) winSymbolNewRed++;
+    }
     expect(
       normal.landDiff,
       "Pocket Lines landed symbols bounce without reduced motion",
     ).toBeGreaterThan(20);
+    expect(
+      winSymbolNewRed,
+      "Pocket Lines winning symbols swell without reduced motion (independent of stars)",
+    ).toBeGreaterThan(50);
     expect(
       normal.reelsDiff,
       "Pocket Lines winning symbols and stars animate without reduced motion",
@@ -1977,6 +2000,201 @@ test.describe("wins in three sizes", () => {
       "every clip end comes at the exact same time with reduced motion as without",
     ).toEqual(normal.ends);
   });
+
+  for (const [label, toggleAt] of [
+    ["during landing", "landing"],
+    ["during win", "win"],
+  ] as const) {
+    test(`Pocket Lines keeps spin-start reduced motion across clips, boxes, and amount when toggled ${label}`, async ({
+      page,
+    }) => {
+      const url = await clientUrl(plFolder, "pl");
+      const portrait = { width: 390, height: 844 } as const;
+      // Pocket Lines portrait (390x844): win-value around x:100..290, y:390..450;
+      // compute exact reel opening and cell rects from the live scene corners.
+      const amountClip: Rect = { x: 100, y: 390, width: 190, height: 60 };
+
+      const measureAmountHeight = (
+        raw: Awaited<ReturnType<typeof grabRaw>>,
+      ) => {
+        let minY = raw.info.height;
+        let maxY = 0;
+        for (let y = 0; y < raw.info.height; y++) {
+          for (let x = 0; x < raw.info.width; x++) {
+            const i = (y * raw.info.width + x) * raw.info.channels;
+            if (
+              raw.data[i]! > 150 &&
+              raw.data[i + 1]! > 150 &&
+              raw.data[i + 2]! > 150
+            ) {
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+        expect(maxY).toBeGreaterThan(minY);
+        return maxY - minY;
+      };
+
+      const runCase = async (startReduced: boolean, firstOpen: boolean) => {
+        const srv = await startGameServer(plFolder, "multi2");
+        if (!firstOpen) await page.clock.resume();
+        await page.emulateMedia({
+          reducedMotion: startReduced ? "reduce" : "no-preference",
+        });
+        const up = await openGame(page, url, portrait, {
+          listenSpeakers: firstOpen,
+          reducedMotion: startReduced,
+        });
+        await page.addScriptTag({
+          type: "module",
+          content:
+            'import { game } from "/src/index.ts"; window.__plGame = game;',
+        });
+        await page.waitForFunction(() => "__plGame" in window);
+        const reelBounds = await page.evaluate(() => {
+          const pts = window.__plGame?.corners({
+            scene: "pocket-table",
+            element: "reel-area",
+          });
+          if (!pts || pts.length < 4) return null;
+          const xs = pts.map((p) => p.x);
+          const ys = pts.map((p) => p.y);
+          return {
+            x: Math.floor(Math.min(...xs)),
+            y: Math.floor(Math.min(...ys)),
+            width: Math.ceil(Math.max(...xs) - Math.min(...xs)),
+            height: Math.ceil(Math.max(...ys) - Math.min(...ys)),
+          };
+        });
+        expect(reelBounds).not.toBeNull();
+        const reelsClip: Rect = reelBounds!;
+        const colW = Math.floor(reelsClip.width / 5);
+        const col2Clip: Rect = {
+          x: reelsClip.x + colW * 2,
+          y: reelsClip.y,
+          width: colW,
+          height: reelsClip.height,
+        };
+        const restRaw = await grabRaw(page);
+
+        const countSounds = async (id: string) =>
+          (await soundsInOrder(page)).filter((s) => s === id).length;
+
+        await holdTime(page);
+        const stopsBefore = await countSounds("reel-stop");
+        const linesBefore = await countSounds("line-win");
+        const spinStart = await page.evaluate(() => Date.now());
+        await startVerifiedSpin(page, srv);
+
+        const advanceTo = async (targetMs: number) => {
+          const now = (await page.evaluate(() => Date.now())) - spinStart;
+          if (targetMs > now) await page.clock.runFor(targetMs - now);
+        };
+
+        if (toggleAt === "landing") {
+          await advanceTo(576);
+          await page.emulateMedia({
+            reducedMotion: startReduced ? "no-preference" : "reduce",
+          });
+        }
+
+        // Wait until reel 2 lands (3rd reel-stop, ~800 ms, before line-win at ~1100 ms).
+        while ((await countSounds("reel-stop")) - stopsBefore < 3) {
+          await page.clock.runFor(16);
+        }
+        const col2A = await grabRaw(page, col2Clip);
+        await page.clock.runFor(96);
+        const col2B = await grabRaw(page, col2Clip);
+        const col2LandDiff = countDiffPixels(col2A, col2B, 0);
+
+        // Wait until line-win starts and capture the first 16 ms box frame (strength 0 is instant).
+        while ((await countSounds("line-win")) === linesBefore) {
+          await page.clock.runFor(16);
+        }
+        await page.clock.runFor(16);
+        const boxEarlyRaw = await grabRaw(page);
+
+        if (toggleAt === "win") {
+          await advanceTo(1504);
+          await page.emulateMedia({
+            reducedMotion: startReduced ? "no-preference" : "reduce",
+          });
+        }
+
+        // Measure full box brightness at 1552 ms, find the brightest gold stroke pixel on col 0's left edge,
+        // then compute the 16 ms frame's fraction of full brightness.
+        await advanceTo(1552);
+        const boxFullRaw = await grabRaw(page);
+        let goldX = reelsClip.x;
+        let goldY = Math.round(reelsClip.y + reelsClip.height * 0.5);
+        let bestGold = -1;
+        for (let y = reelsClip.y; y < reelsClip.y + reelsClip.height; y++) {
+          for (let x = reelsClip.x; x < reelsClip.x + Math.min(35, colW); x++) {
+            const [r, g, b] = pixelAt(boxFullRaw, x, y);
+            const [rr] = pixelAt(restRaw, x, y);
+            const score = r > 180 && g > 140 && b < 130 ? r - rr : -1;
+            if (score > bestGold) {
+              bestGold = score;
+              goldX = x;
+              goldY = y;
+            }
+          }
+        }
+        expect(bestGold, "found gold outline pixel").toBeGreaterThan(40);
+        const restGoldR = pixelAt(restRaw, goldX, goldY)[0];
+        const boxEarlyR = pixelAt(boxEarlyRaw, goldX, goldY)[0];
+        const boxFullR = pixelAt(boxFullRaw, goldX, goldY)[0];
+        const boxEarlyFrac = (boxEarlyR - restGoldR) / (boxFullR - restGoldR);
+
+        await advanceTo(2608);
+        const reelsA = await grabRaw(page, reelsClip);
+        await advanceTo(2808);
+        const reelsB = await grabRaw(page, reelsClip);
+        const reelsDiff = countDiffPixels(reelsA, reelsB, 0);
+
+        await advanceTo(3200);
+        const amountH = measureAmountHeight(await grabRaw(page, amountClip));
+
+        await advanceTo(4800);
+        await expect(up).toBeEnabled();
+        assertAllSettled(srv, 1);
+        return { col2LandDiff, boxEarlyFrac, reelsDiff, amountH };
+      };
+
+      const red = await runCase(true, true);
+      const norm = await runCase(false, false);
+
+      expect(
+        red.col2LandDiff,
+        `col 2 land still after toggle off ${label}`,
+      ).toBe(0);
+      expect(
+        red.boxEarlyFrac,
+        `box instant after toggle off ${label}`,
+      ).toBeGreaterThan(0.8);
+      expect(red.reelsDiff, `win reels still after toggle off ${label}`).toBe(
+        0,
+      );
+
+      expect(
+        norm.col2LandDiff,
+        `col 2 land moves after toggle on ${label}`,
+      ).toBeGreaterThan(20);
+      expect(
+        norm.boxEarlyFrac,
+        `box fades in after toggle on ${label}`,
+      ).toBeLessThan(0.75);
+      expect(
+        norm.reelsDiff,
+        `win reels move after toggle on ${label}`,
+      ).toBeGreaterThan(50);
+      expect(
+        norm.amountH,
+        `amount grows after toggle on ${label}`,
+      ).toBeGreaterThan(red.amountH);
+    });
+  }
 
   test("freePort assigns disjoint per-worker ranges and skips occupied ports", async () => {
     const base = 24_000;

@@ -2,7 +2,7 @@
   "name": "mechanaria-win-highlight-frontend",
   "version": "0.1.0",
   "title": "Win highlight",
-  "about": "Marks the cells of a win for a time and holds them in view. Reads lifecycle, settled.winMultiple, round.events, and round.cursor.",
+  "about": "Marks the cells of a win for a time and holds them in view. Reads settled.winMultiple, round.events, and round.cursor.",
   "settings": {
     "time": {
       "type": "number",

@@ -53,7 +53,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   let replayed = false;
   let leaveLayout: (() => void) | undefined;
 
-  let roundStrength = stageSystem.reducedMotion ? 0 : configuredStrength;
+  const strength = () => (stageSystem.reducedMotion ? 0 : configuredStrength);
   let sheetStart: number | undefined;
   let sheetTarget = 0;
   type SheetOpening = {
@@ -85,7 +85,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const cellOpacityAt = (key: string, at: number): number => {
     const fade = cellFades.get(key);
     if (!fade) return 0;
-    if (fade.duration <= 0 || roundStrength === 0) return fade.to;
+    if (fade.duration <= 0 || strength() === 0) return fade.to;
     const share = Math.min(1, Math.max(0, (at - fade.start) / fade.duration));
     return fade.from + (fade.to - fade.from) * easeOut(share);
   };
@@ -107,7 +107,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       if (existing && existing.to === to) continue;
       // Only a brand-new box uses the arrival time; an existing box always eases over cellFadeMs.
       const duration =
-        roundStrength === 0
+        strength() === 0
           ? 0
           : isActive
             ? existing
@@ -136,26 +136,15 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
 
   const anyCellFading = (at: number): boolean => {
     if (openingStateAt(at) !== undefined) return true;
-    if (roundStrength === 0) return false;
+    if (strength() === 0) return false;
     for (const fade of cellFades.values()) {
       if (fade.duration > 0 && at - fade.start < fade.duration) return true;
     }
     return false;
   };
 
-  let lastLifecycle = model.read("lifecycle");
-  model.subscribe(["lifecycle"], () => {
-    const next = model.read("lifecycle");
-    // Read reducedMotion at each new start (including a replay from rest), and keep it fixed within a running round.
-    if (
-      next !== lastLifecycle &&
-      (next === "waiting" ||
-        (next === "presenting" && lastLifecycle !== "waiting"))
-    ) {
-      roundStrength = stageSystem.reducedMotion ? 0 : configuredStrength;
-    }
-    lastLifecycle = next;
-  });
+  // Validate required engine fields at creation time.
+  model.read("settled.winMultiple");
 
   const targetSheetForRound = () => {
     const multiple = model.read("settled.winMultiple");
