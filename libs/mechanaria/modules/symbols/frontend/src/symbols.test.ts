@@ -686,4 +686,78 @@ describe("symbol clips", () => {
       }),
     ]);
   });
+
+  it("stops only pre-existing plays on a grid change, letting new plays started from clipEnded finish", async () => {
+    const startGrid = [
+      ["cherry", "cherry", "cherry"],
+      ["cherry", "cherry", "cherry"],
+    ];
+    const nextGrid = [
+      ["lemon", "lemon", "lemon"],
+      ["lemon", "lemon", "lemon"],
+    ];
+    const clips: ClipFact[] = [
+      {
+        name: "win",
+        subject: { kind: "symbol", id: "cherry" },
+        length: 900,
+        repeating: false,
+      },
+      {
+        name: "land",
+        subject: { kind: "symbol", id: "lemon" },
+        length: 300,
+        repeating: false,
+      },
+    ];
+    const { clock, model, running, stage } = show(startGrid, undefined, {
+      symbols: ["cherry", "lemon"],
+      clips,
+    });
+    const ended: Data[] = [];
+    let landDone: Promise<unknown> | undefined;
+    stage.running.listen((event, data) => {
+      if (event !== "clipEnded") return;
+      ended.push(data);
+      if (!landDone && data["clip"] === "win" && data["reason"] === "stopped") {
+        landDone = Promise.resolve(
+          running.call("playClip", {
+            clip: "land",
+            positions: [
+              [0, 0],
+              [1, 0],
+              [0, 1],
+            ],
+          }),
+        );
+      }
+    });
+
+    const winDone = running.call("playClip", {
+      clip: "win",
+      positions: [[0, 0]],
+    });
+    clock.advance(200);
+
+    // Changing the grid to lemons must stop only the old cherry win play, NOT the new
+    // lemon land plays started synchronously from its clipEnded listener at (0,0), (1,0), and (0,1).
+    model.write("shown.grid", nextGrid);
+    await winDone;
+
+    const active = stage.running.read("playing") as readonly Data[];
+    expect(active).toHaveLength(3);
+    expect(active.map((p) => p["position"])).toEqual([
+      { column: 0, row: 0 },
+      { column: 1, row: 0 },
+      { column: 0, row: 1 },
+    ]);
+
+    clock.advance(320);
+    await landDone;
+    const landEnds = ended.filter((e) => e["clip"] === "land");
+    expect(landEnds).toHaveLength(3);
+    for (const end of landEnds) {
+      expect(end["reason"]).toBe("finished");
+    }
+  });
 });

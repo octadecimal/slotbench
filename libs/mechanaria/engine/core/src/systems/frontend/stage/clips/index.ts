@@ -36,10 +36,12 @@ export interface StageMotionHooks {
   play(scene: string, play: number, options: StageMotionPlay): void;
   /** Stops a clip in the player. Omit `time` on snap/sceneOff/dispose for an immediate cut. */
   stop(scene: string, play: number, time?: number): void;
-  /** Cuts any lingering symbol ease-out pose on a grid cell without emitting an event. */
+  /** Cuts any lingering symbol ease-out pose on a grid cell or reel columns without emitting an event. */
   cutSymbolEase?(
     scene: string,
-    position: { readonly column: number; readonly row: number },
+    target:
+      | { readonly column: number; readonly row: number }
+      | { readonly columns: readonly number[] },
   ): void;
   /** Releases tracking for a clip that ended naturally (keeping its blend-out in the player). */
   end?(scene: string, play: number): void;
@@ -94,7 +96,9 @@ export interface StageClipRunner {
   playSymbolClip(request: StageSymbolClipRequest): Promise<SymbolClipResult>;
   stopSymbolClips(
     scene: string,
-    position?: { readonly column: number; readonly row: number },
+    target?:
+      | { readonly column: number; readonly row: number }
+      | { readonly columns: readonly number[] },
     clip?: string,
     cut?: boolean,
   ): void;
@@ -181,12 +185,28 @@ export function createStageClips(
     deps;
   let nextPlay = 0;
   let motionEpoch = 0;
-  let easeUntil = 0;
+  const easeUntilByScene = new Map<string, number>();
   const SYMBOL_EASE_OUT_MS = 120;
   let stopMotionTicker: (() => void) | undefined;
   const activePlays = new Map<number, ActivePlay>();
   const idlesByScene = new Map<string, Map<string, ActiveIdle>>();
   const liftedCells = new Set<string>();
+
+  const recordEaseUntil = (scene: string, until: number) => {
+    const prev = easeUntilByScene.get(scene) ?? 0;
+    if (until > prev) easeUntilByScene.set(scene, until);
+  };
+  const pruneEase = (now: number) => {
+    for (const [scene, until] of easeUntilByScene) {
+      if (now >= until) easeUntilByScene.delete(scene);
+    }
+  };
+  const hasActiveEase = (now: number) => {
+    for (const until of easeUntilByScene.values()) {
+      if (now < until) return true;
+    }
+    return false;
+  };
 
   const cellKey = (
     scene: string,
@@ -220,7 +240,7 @@ export function createStageClips(
     const needed =
       activePlays.size > 0 ||
       idlesByScene.size > 0 ||
-      (easeUntil > 0 && clock.now() < easeUntil);
+      hasActiveEase(clock.now());
     if (needed && !stopMotionTicker) {
       stopMotionTicker = clock.eachFrame((now) => tickMotion(now));
     } else if (!needed && stopMotionTicker) {
@@ -370,7 +390,7 @@ export function createStageClips(
     }
     if (due.length === 0) {
       config.motion?.step(now);
-      if (easeUntil > 0 && now >= easeUntil) easeUntil = 0;
+      pruneEase(now);
       syncTicker();
       return;
     }
@@ -402,7 +422,7 @@ export function createStageClips(
       }
       if (epoch === motionEpoch) {
         config.motion?.step(now);
-        if (easeUntil > 0 && now >= easeUntil) easeUntil = 0;
+        pruneEase(now);
         syncTicker();
       }
     };
@@ -507,7 +527,7 @@ export function createStageClips(
 
   const cancelAll = (restartIdles: boolean) => {
     motionEpoch += 1;
-    easeUntil = 0;
+    easeUntilByScene.clear();
     for (const active of [...activePlays.values()]) {
       terminatePlay(active, { kind: "silent" });
     }
@@ -826,23 +846,29 @@ export function createStageClips(
         },
       );
     },
-    stopSymbolClips(scene, position, clip, cut) {
+    stopSymbolClips(scene, target, clip, cut) {
       const now = clock.now();
-      if (cut && position) {
-        config.motion?.cutSymbolEase?.(scene, position);
+      if (cut && target) {
+        config.motion?.cutSymbolEase?.(scene, target);
       }
+      const columnSet =
+        target && "columns" in target ? new Set(target.columns) : undefined;
+      const position = target && !("columns" in target) ? target : undefined;
       const matched = [...activePlays.values()].filter(
         (active) =>
           !active.done &&
           active.scene === scene &&
           active.clip.subject.kind === "symbol" &&
-          (position === undefined ||
-            (active.position?.column === position.column &&
-              active.position?.row === position.row)) &&
+          (target === undefined ||
+            (columnSet !== undefined
+              ? active.position !== undefined &&
+                columnSet.has(active.position.column)
+              : active.position?.column === position?.column &&
+                active.position?.row === position?.row)) &&
           (clip === undefined || active.clip.name === clip),
       );
       if (matched.length === 0) {
-        if (cut && position) config.motion?.step(now);
+        if (cut && target) config.motion?.step(now);
         return;
       }
       for (const active of matched) {
@@ -852,7 +878,7 @@ export function createStageClips(
         );
       }
       if (!cut) {
-        easeUntil = Math.max(easeUntil, now + SYMBOL_EASE_OUT_MS);
+        recordEaseUntil(scene, now + SYMBOL_EASE_OUT_MS);
       }
       config.motion?.step(now);
       syncTicker();
@@ -891,7 +917,7 @@ export function createStageClips(
         }
         terminatePlay(active, { kind: "stopped", time: now });
         if (active.clip.subject.kind === "symbol") {
-          easeUntil = Math.max(easeUntil, now + SYMBOL_EASE_OUT_MS);
+          recordEaseUntil(active.scene, now + SYMBOL_EASE_OUT_MS);
         }
         config.motion?.step(now);
         syncTicker();
@@ -959,7 +985,7 @@ export function createStageClips(
       for (const active of matched) {
         terminatePlay(active, { kind: "stopped", time: now });
         if (active.clip.subject.kind === "symbol") {
-          easeUntil = Math.max(easeUntil, now + SYMBOL_EASE_OUT_MS);
+          recordEaseUntil(active.scene, now + SYMBOL_EASE_OUT_MS);
         }
       }
       config.motion?.step(now);
@@ -982,7 +1008,7 @@ export function createStageClips(
         (active) => active.scene === scene,
       );
       stopIdleForScene(scene);
-      easeUntil = 0;
+      easeUntilByScene.delete(scene);
       for (const active of onScene) {
         terminatePlay(active, { kind: "sceneOff" });
       }

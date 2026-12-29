@@ -31,7 +31,9 @@ export interface SymbolClipHost {
   playSymbolClip(request: StageSymbolClipRequest): Promise<SymbolClipResult>;
   stopSymbolClips(
     scene: string,
-    position?: { readonly column: number; readonly row: number },
+    target?:
+      | { readonly column: number; readonly row: number }
+      | { readonly columns: readonly number[] },
     clip?: string,
     cut?: boolean,
   ): void;

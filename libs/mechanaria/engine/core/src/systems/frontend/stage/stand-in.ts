@@ -437,6 +437,17 @@ class RecordedElement extends RecordedPart implements StageElement {
       problem: request.problem,
     };
   }
+  stopSymbolClips(options?: {
+    readonly columns?: readonly number[];
+    readonly cut?: boolean;
+  }) {
+    this.#symbolHost()?.stopSymbolClips(
+      this.#sceneId,
+      options?.columns ? { columns: options.columns } : undefined,
+      undefined,
+      options?.cut,
+    );
+  }
   place({ rest, grid, visible }: ReturnType<typeof measure>) {
     if (!this.#reels.length) this.grid = grid;
     this.setRest(this.#reels.length ? this.rest : rest, visible);

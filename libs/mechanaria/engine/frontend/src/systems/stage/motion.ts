@@ -785,11 +785,22 @@ export function createStageMotion(
       }
       entry.player.stop(playerId, time);
     },
-    cutSymbolEase(sceneId, position) {
+    cutSymbolEase(sceneId, target) {
       if (destroyed) return;
       const entry = players.get(sceneId);
       if (!entry) return;
-      const key = cellEaseKey(position);
+      if ("columns" in target) {
+        const colSet = new Set(target.columns);
+        for (const [key, easeId] of [...entry.symbolEaseIds]) {
+          const col = Number(key.slice(0, key.indexOf(":")));
+          if (colSet.has(col)) {
+            entry.symbolEaseIds.delete(key);
+            entry.player.stop(easeId);
+          }
+        }
+        return;
+      }
+      const key = cellEaseKey(target);
       const easeId = entry.symbolEaseIds.get(key);
       if (easeId === undefined) return;
       entry.symbolEaseIds.delete(key);

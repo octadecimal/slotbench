@@ -70,6 +70,14 @@ export interface StageElement extends StagePart {
     readonly reason: "missing" | "refused";
     readonly problem: string;
   }): SymbolClipResult;
+  /**
+   * Stops active symbol clips across the given reel columns (or all reels) in one atomic
+   * snapshot, so plays started from a resulting clipEnded listener are not stopped.
+   */
+  stopSymbolClips(options?: {
+    readonly columns?: readonly number[];
+    readonly cut?: boolean;
+  }): void;
 }
 
 export interface ReelFrame {

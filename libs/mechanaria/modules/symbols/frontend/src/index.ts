@@ -176,12 +176,12 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
         const flags = raw as readonly Json[];
         // Publish moving state for every reel before stopping clips, so listeners on
         // clipEnded already see the full moving state.
+        const toStop: number[] = [];
         for (let column = 0; column < moving.length; column += 1) {
           moving[column] = flags[column] === true;
+          if (moving[column]) toStop.push(column);
         }
-        for (let column = 0; column < moving.length; column += 1) {
-          if (moving[column]) board.stopReelClips(column);
-        }
+        if (toStop.length > 0) board.stopReelClips(toStop);
         return {};
       },
     },
@@ -328,9 +328,7 @@ function symbolsOn(area: StageElement) {
         shifted = true;
         // Cut any lingering ease-out before slots shift to new symbols (only reachable
         // at speeds > 34.7 cells/s; at default 28 cells/s whole stays 0 through 133.6 ms).
-        for (const cell of columnCells) {
-          cell.node.stopClips(undefined, { cut: true });
-        }
+        area.stopSymbolClips({ columns: [column], cut: true });
       }
       const resultGrid =
         landsAt === undefined ? undefined : (landing ?? current);
@@ -354,10 +352,8 @@ function symbolsOn(area: StageElement) {
     };
   });
 
-  const stopReelClips = (column: number, cut = false) => {
-    for (const cell of gridCells[column] ?? []) {
-      cell.node.stopClips(undefined, cut ? { cut: true } : undefined);
-    }
+  const stopReelClips = (columns: readonly number[], cut = false) => {
+    area.stopSymbolClips({ columns, ...(cut && { cut: true }) });
   };
   let previousShown: readonly Reel[] | undefined;
   const gridChanged = (next: readonly Reel[]) => {
@@ -392,9 +388,11 @@ function symbolsOn(area: StageElement) {
       // Publish the new grid before stopping clips, so listeners on clipEnded see the new symbols.
       for (const [column, show] of strips.entries()) show(shown[column] ?? []);
       if (changed) {
+        const columns: number[] = [];
         for (let column = 0; column < gridCells.length; column += 1) {
-          if (!moving[column]) stopReelClips(column, true);
+          if (!moving[column]) columns.push(column);
         }
+        if (columns.length > 0) stopReelClips(columns, true);
       }
       if (problem) throw new Error(`The symbols cannot be shown. ${problem}`);
     },

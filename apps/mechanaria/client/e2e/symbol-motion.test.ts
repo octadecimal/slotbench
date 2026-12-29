@@ -178,30 +178,29 @@ test("Pocket Lines plays symbol landing and win clips and snaps cleanly during a
   await startRound(page);
 
   // Wait until reel 0 has stopped and is actively playing a symbol `land` clip.
-  let sawCol0Land = false;
+  let landPos: { column: number; row: number } | undefined;
   for (let i = 0; i < 60; i += 1) {
     await page.clock.runFor(32);
     const playing = await page.evaluate(
       () => window.game.stage.read("playing") as readonly Data[],
     );
-    if (
-      playing.some((p) => {
-        const subject = p["subject"] as Record<string, unknown> | null;
-        const pos = p["position"] as Record<string, unknown> | null;
-        return (
-          p["clip"] === "land" &&
-          subject?.["kind"] === "symbol" &&
-          pos?.["column"] === 0
-        );
-      })
-    ) {
-      sawCol0Land = true;
+    const found = playing.find((p) => {
+      const subject = p["subject"] as Record<string, unknown> | null;
+      const pos = p["position"] as Record<string, unknown> | null;
+      return (
+        p["clip"] === "land" &&
+        subject?.["kind"] === "symbol" &&
+        pos?.["column"] === 0
+      );
+    });
+    if (found) {
+      landPos = found["position"] as { column: number; row: number };
       break;
     }
   }
-  expect(sawCol0Land).toBe(true);
+  expect(landPos).toBeDefined();
 
-  // Compare ONLY column 0 (already stopped, excluding spinning reels 1..4) across 64 ms of its landing bounce!
+  // Compare ONLY the single landed cell in column 0 (excluding spinning reels 1..4) across 64 ms of its landing bounce!
   const col0Box = await page.evaluate(() => {
     const corners = window.game.corners({
       scene: "pocket-table",
@@ -216,12 +215,18 @@ test("Pocket Lines plays symbol landing and win clips and snaps cleanly during a
       height: bottomRight.y - topLeft.y,
     };
   });
-  const col0A = await page.screenshot({ clip: col0Box });
+  const landCellBox = {
+    x: col0Box.x,
+    y: col0Box.y + landPos!.row * (col0Box.height / 3),
+    width: col0Box.width,
+    height: col0Box.height / 3,
+  };
+  const landA = await page.screenshot({ clip: landCellBox });
   await page.clock.runFor(64);
-  const col0B = await page.screenshot({ clip: col0Box });
+  const landB = await page.screenshot({ clip: landCellBox });
   expect(
     (
-      await compare(page, col0B, col0A, {
+      await compare(page, landB, landA, {
         x: 0,
         y: 0,
         width: 0,
