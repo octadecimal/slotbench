@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BuiltScene } from "@slotbench/scene";
 import { mustPass } from "mechanaria-engine-core/contract";
-import { checkGame, type Game } from "mechanaria-engine-core/document";
+import { checkGame } from "mechanaria-engine-core/document";
 import { createRunning, defineModule } from "mechanaria-engine-core/contract";
 import { clock } from "mechanaria-engine-core/systems/clock";
 import {
@@ -27,7 +27,7 @@ const withGame = (
   base: CelebrationCheckInput,
   mutate: (game: Record<string, unknown>) => void,
 ): CelebrationCheckInput => {
-  const clone = structuredClone(base.game) as unknown as Record<
+  const clone = JSON.parse(JSON.stringify(base.game)) as Record<
     string,
     unknown
   >;
@@ -124,10 +124,11 @@ describe("celebration check across all games", async () => {
     // 1. Broken stars in Pocket Lines
     const starProblems = await checkCelebration(
       withGame(pocket, (g) => {
-        const orch = (g["frontend"] as Game["frontend"]).orchestrations[
-          "winSparkle"
-        ] as unknown as { do: { then: unknown[] }[] };
-        orch.do = orch.do[0]!.then as unknown as { then: unknown[] }[];
+        const fe = g["frontend"] as {
+          orchestrations: Record<string, { do: { then?: unknown[] }[] }>;
+        };
+        const orch = fe.orchestrations["winSparkle"]!;
+        orch.do = (orch.do[0]?.then ?? []) as { then?: unknown[] }[];
       }),
     );
     expect(starProblems.some((p) => p.includes("win-sparkle"))).toBe(true);
@@ -135,18 +136,18 @@ describe("celebration check across all games", async () => {
     // 2. Broken special-win sign in Sample Six with reversed condition sides & renamed item variable (B.3)
     const featureProblems = await checkCelebration(
       withGame(sample, (g) => {
-        const orchs = (g["frontend"] as Game["frontend"]).orchestrations;
-        const orig = orchs["announceFeature"] as unknown as {
-          do: { then: unknown[] }[];
+        const fe = g["frontend"] as {
+          orchestrations: Record<string, { do: { then?: unknown[] }[] }>;
         };
-        const text = JSON.stringify(orig.do[0]!.then)
+        const orig = fe.orchestrations["announceFeature"]!;
+        const text = JSON.stringify(orig.do[0]?.then ?? [])
           .replaceAll('"win"', '"cand"')
           .replaceAll('"win.', '"cand.')
           .replace(
             '{"left":{"from":"cand.ruleId"},"is":"equal","right":{"value":"feature"}}',
             '{"left":{"value":"feature"},"is":"equal","right":{"from":"cand.ruleId"}}',
           );
-        orig.do = JSON.parse(text) as { then: unknown[] }[];
+        orig.do = JSON.parse(text) as { then?: unknown[] }[];
       }),
     );
     expect(featureProblems.some((p) => p.includes("special-win"))).toBe(true);

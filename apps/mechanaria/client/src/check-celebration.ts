@@ -320,6 +320,12 @@ function clipKey(play: StageMotionPlay): string {
   return `${play.clip} [scene${pos}]`;
 }
 
+const sameShapes = (a: unknown, b: unknown): boolean =>
+  sameJson(
+    JSON.parse(JSON.stringify(a)) as Json,
+    JSON.parse(JSON.stringify(b)) as Json,
+  );
+
 function plainBoxFault(shape: Shape): string | undefined {
   if (shape.shape !== "rectangle") return `shape "${shape.shape}"`;
   if (shape.fill !== undefined) return "fill";
@@ -940,25 +946,17 @@ export async function checkCelebration({
       for (const key of allShapeKeys) {
         const qShapes = q.snapshot.shapes.get(key) ?? [];
         const lShapes = l.snapshot.shapes.get(key) ?? [];
-        if (sameJson(qShapes as unknown as Json, lShapes as unknown as Json)) {
+        if (sameShapes(qShapes, lShapes)) {
           continue;
         }
         if (parts.highlightElements.has(key)) {
           for (const ls of lShapes) {
-            if (
-              !qShapes.some((qs) =>
-                sameJson(qs as unknown as Json, ls as unknown as Json),
-              )
-            ) {
+            if (!qShapes.some((qs) => sameShapes(qs, ls))) {
               foundIssues.add(`[${label}] Loss shape missing on ${key}`);
             }
           }
           for (const qs of qShapes) {
-            if (
-              lShapes.some((ls) =>
-                sameJson(qs as unknown as Json, ls as unknown as Json),
-              )
-            ) {
+            if (lShapes.some((ls) => sameShapes(qs, ls))) {
               continue;
             }
             const fault = plainBoxFault(qs);
