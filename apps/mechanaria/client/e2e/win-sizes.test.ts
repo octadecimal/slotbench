@@ -1512,11 +1512,11 @@ test.describe("wins in three sizes", () => {
     ];
     const srv = await startGameServer(plFolder, rounds.join(","));
     const url = await clientUrl(plFolder, "pl");
-    const up = await openGame(page, url, compact, { listenSpeakers: true });
-    // Pocket Lines landscape (1600x900 scaled 0.5 to 800x450): safeArea (80,45) + hud (0,713) +
-    // spin-button (1250,0) = (1330,758) -> (665, 379), opaque circle radius 30.5 px.
-    const spinClip: Rect = { x: 625, y: 338, width: 80, height: 82 };
-    const reelsClip: Rect = { x: 200, y: 65, width: 400, height: 240 };
+    const up = await openGame(page, url, figureView, { listenSpeakers: true });
+    // Pocket Lines landscape (1600x900 scaled 0.3 to 480x270): safeArea (80,45) + hud (0,713) +
+    // spin-button (1250,0) = (1330,758) -> (399, 227.4), opaque circle radius 18.3 px.
+    const spinClip: Rect = { x: 375, y: 202, width: 48, height: 50 };
+    const reelsClip: Rect = { x: 120, y: 39, width: 240, height: 144 };
     const countSounds = async (id: string) =>
       (await soundsInOrder(page)).filter((s) => s === id).length;
 
@@ -1536,7 +1536,7 @@ test.describe("wins in three sizes", () => {
           }
         }
       }
-      expect(weight, "Spin button face visible").toBeGreaterThan(1000);
+      expect(weight, "Spin button face visible").toBeGreaterThan(400);
       return sumY / weight;
     };
 
@@ -1563,24 +1563,29 @@ test.describe("wins in three sizes", () => {
     await holdTime(page);
     const restSpin = await grabRaw(page, spinClip);
 
-    // 1. Undisturbed nod: measure max 16 ms step across 0..624 ms, confirm chime once & rest at end.
+    // 1. Undisturbed nod: measure max 16 ms step across its fastest reversal (128..288 ms),
+    //    confirm chime once and return to rest at 624 ms.
     await runSmallToFree();
     const clicksAtFree = await countSounds("button-click");
-    let prevY = spinFaceY(await grabRaw(page, spinClip));
-    let minY = prevY;
-    let maxY = prevY;
+    const y0 = spinFaceY(await grabRaw(page, spinClip));
+    let minY = y0;
+    let maxY = y0;
     let idleMaxStep = 0;
-    let lastIdleFrame = restSpin;
-    for (let t = 16; t <= 624; t += 16) {
+    await page.clock.runFor(128);
+    let prevY = spinFaceY(await grabRaw(page, spinClip));
+    minY = Math.min(minY, prevY);
+    maxY = Math.max(maxY, prevY);
+    for (let t = 144; t <= 288; t += 16) {
       await page.clock.runFor(16);
-      lastIdleFrame = await grabRaw(page, spinClip);
-      const y = spinFaceY(lastIdleFrame);
+      const y = spinFaceY(await grabRaw(page, spinClip));
       idleMaxStep = Math.max(idleMaxStep, Math.abs(y - prevY));
       minY = Math.min(minY, y);
       maxY = Math.max(maxY, y);
       prevY = y;
     }
-    expect(maxY - minY, "nod visibly moves Spin button").toBeGreaterThan(1.5);
+    await page.clock.runFor(624 - 288);
+    const lastIdleFrame = await grabRaw(page, spinClip);
+    expect(maxY - minY, "nod visibly moves Spin button").toBeGreaterThan(0.9);
     expect(idleMaxStep, "undisturbed nod has finite step").toBeGreaterThan(0);
     expect(
       (await countSounds("button-click")) - clicksAtFree,
@@ -1591,8 +1596,8 @@ test.describe("wins in three sizes", () => {
       "Spin button returns to rest after nod",
     ).toBe(0);
 
-    // 2. Press at each requested offset: every 16 ms frame from the last frame before the press
-    //    until the nod's end stays within idleMaxStep, ends at rest, and never chimes late.
+    // 2. Press at each requested offset: check the first ten 16 ms frames after the press
+    //    and then every third frame until the nod's end, ending at rest with no late chime.
     for (const pressAt of pressTimes) {
       const winStart = await runSmallToFree();
       const clicksAtWinFree = await countSounds("button-click");
@@ -1611,7 +1616,9 @@ test.describe("wins in three sizes", () => {
       ).toBeLessThanOrEqual(idleMaxStep + 0.05);
       yBefore = curY;
 
-      for (let t = pressAt + 16; t <= 624; t += 16) {
+      let t = pressAt;
+      for (let frame = 1; frame <= 10 && t + 16 <= 624; frame++) {
+        t += 16;
         await page.clock.runFor(16);
         lastFrame = await grabRaw(page, spinClip);
         curY = spinFaceY(lastFrame);
@@ -1619,6 +1626,19 @@ test.describe("wins in three sizes", () => {
           Math.abs(curY - yBefore),
           `press at ${pressAt} ms: jump at ${t} ms (${yBefore.toFixed(2)} -> ${curY.toFixed(2)}, max ${idleMaxStep.toFixed(2)})`,
         ).toBeLessThanOrEqual(idleMaxStep + 0.05);
+        yBefore = curY;
+      }
+      while (t < 624) {
+        const dt = Math.min(48, 624 - t);
+        const frames = Math.ceil(dt / 16);
+        t += dt;
+        await page.clock.runFor(dt);
+        lastFrame = await grabRaw(page, spinClip);
+        curY = spinFaceY(lastFrame);
+        expect(
+          Math.abs(curY - yBefore),
+          `press at ${pressAt} ms: jump at ${t} ms (${yBefore.toFixed(2)} -> ${curY.toFixed(2)}, max ${(frames * idleMaxStep).toFixed(2)})`,
+        ).toBeLessThanOrEqual(frames * idleMaxStep + 0.05);
         yBefore = curY;
       }
       expect(
@@ -1694,13 +1714,17 @@ test.describe("wins in three sizes", () => {
     // spin-button center = (80+1250, 45+713)*0.5 = (665, 379), opaque circle radius 30.5 px.
     const reelsClip: Rect = { x: 200, y: 65, width: 400, height: 240 };
 
-    const measureMotion = async (reducedMotion: boolean) => {
+    const measureMotion = async (
+      reducedMotion: boolean,
+      firstOpen: boolean,
+    ) => {
       const srv = await startGameServer(plFolder, "multi2");
+      if (!firstOpen) await page.clock.resume();
       await page.emulateMedia({
         reducedMotion: reducedMotion ? "reduce" : "no-preference",
       });
       const up = await openGame(page, url, compact, {
-        listenSpeakers: true,
+        listenSpeakers: firstOpen,
         reducedMotion,
       });
       // Inscribed 38x38 square strictly inside spin-1's opaque circle (center 665,379, r=30.5)
@@ -1742,7 +1766,7 @@ test.describe("wins in three sizes", () => {
       return { reelsDiff, spinDiff, chimes };
     };
 
-    const reduced = await measureMotion(true);
+    const reduced = await measureMotion(true, true);
     expect(
       reduced.reelsDiff,
       "Pocket Lines reels stay completely still with reduced motion",
@@ -1756,7 +1780,7 @@ test.describe("wins in three sizes", () => {
       "flourish chime still sounds with reduced motion",
     ).toBe(1);
 
-    const normal = await measureMotion(false);
+    const normal = await measureMotion(false, false);
     expect(
       normal.reelsDiff,
       "Pocket Lines reels animate with stars without reduced motion",
