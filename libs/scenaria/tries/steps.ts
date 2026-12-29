@@ -157,6 +157,12 @@ export function pickStepTry(
   if (priorResult && priorResult.kind !== 'tries') {
     throw new InvalidTransition('First job result is not tries');
   }
+  if (priorResult?.pick && parsed.replaces === null) {
+    if (isDeepStrictEqual(priorResult.pick.choice, parsed.choice)) {
+      return readJob(tx, project, firstJob.id);
+    }
+    throw new InvalidTransition('Step already has a conflicting pick');
+  }
   const baseResult: TriesResult = priorResult ?? {
     kind: 'tries',
     step: firstPayload.step,

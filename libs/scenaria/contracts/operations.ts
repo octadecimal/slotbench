@@ -177,13 +177,6 @@ export function isSymbolStageOperation<T extends { kind: string }>(
   return operation.kind === 'symbolSheet' || operation.kind === 'enlargeBoard';
 }
 
-function overlaps(a: Region, b: Region): boolean {
-  return a.x < b.x + b.width
-    && a.x + a.width > b.x
-    && a.y < b.y + b.height
-    && a.y + a.height > b.y;
-}
-
 export function validOperation(operation: z.infer<typeof Operation>): boolean {
   const { dimensions } = operation;
   switch (operation.kind) {
@@ -208,7 +201,7 @@ export function validOperation(operation: z.infer<typeof Operation>): boolean {
         && (operation.boardState === 'with_symbols' || operation.referenceRegion === undefined)
         && (!operation.referenceRegion || contains(dimensions, operation.referenceRegion))
         && (!operation.boardOpening || contains(dimensions, operation.boardOpening))
-        && (!operation.referenceRegion || !operation.boardOpening || overlaps(operation.referenceRegion, operation.boardOpening))
+        && (!operation.referenceRegion || !operation.boardOpening || contains(operation.referenceRegion, operation.boardOpening))
         && new Set(operation.symbolNames.map(n => n.trim().toLowerCase())).size === 6
         && (operation.promptVersion !== 'v1' || operation.prompt === formatSymbolSheetPrompt(operation))
         && operation.outputDimensions.width <= 2048
@@ -237,7 +230,9 @@ export const OperationInput = z.strictObject({
   operation: Operation,
 }).refine(({ operation, seed }) => !isConceptLayerOperation(operation) || seed !== undefined,
   { path: ['seed'], message: 'Provide a seed for the concept layer stage' })
-  .refine(({ operation }) => validOperation(operation), 'Operation lies outside the source');
+  .refine(({ operation }) => validOperation(operation), 'Operation lies outside the source')
+  .refine(({ operation }) => operation.kind !== 'symbolSheet' || operation.promptVersion === 'v1',
+    'Unsupported prompt version for executable operation');
 export type OperationInput = z.infer<typeof OperationInput>;
 
 const identity = {

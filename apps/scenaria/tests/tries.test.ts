@@ -233,9 +233,20 @@ void test('all specified record shapes validate and reject invalid inputs', () =
   assert.equal(stepPayload.count, 3);
 
   // Accepts count 1 on single-try enlargeBoard steps and rejects count 1/2 on concept steps, out-of-bounds operation, and out-of-bounds area.
+  const sixSymbolPlan: GamePlan = {
+    ...samplePlan,
+    symbols: [
+      { id: 'sym-1', name: 'Red gem' },
+      { id: 'sym-2', name: 'Blue bell' },
+      { id: 'sym-3', name: 'Green leaf' },
+      { id: 'sym-4', name: 'Gold crown' },
+      { id: 'sym-5', name: 'Purple orb' },
+      { id: 'sym-6', name: 'Silver coin' },
+    ],
+  };
   assert.equal(
     StepJob.parse({
-      ...conceptStepInput(),
+      ...conceptStepInput(sixSymbolPlan),
       operation: {
         kind: 'enlargeBoard',
         sourceId: 'art-1',

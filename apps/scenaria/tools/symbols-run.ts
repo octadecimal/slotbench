@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { isDeepStrictEqual } from 'node:util';
@@ -85,12 +85,24 @@ function ensureProject(db: Awaited<ReturnType<typeof openApiDatabase>>) {
   return db.write(tx => createProject(tx, ownerId, { requestId: 'cli-proj', name: 'Symbols Run' }).project.projectId);
 }
 
-function cleanRunOutputs(dir: string, prefixes: readonly string[]) {
+function ensureFreshOutDir(dir: string, mode: string) {
   if (!existsSync(dir)) return;
-  for (const name of readdirSync(dir)) {
-    if (prefixes.some(prefix => name.startsWith(prefix))) {
-      rmSync(join(dir, name), { recursive: true, force: true });
-    }
+  const ownedNames = new Set([
+    'concept-summary.json',
+    'sheet-summary.json',
+    'lift-summary.json',
+    'lift-finish.json',
+    'board-cut.png',
+    'board-enlarged.png',
+  ]);
+  const conflict = readdirSync(dir).find(name => {
+    if (mode === 'concept') return name === 'concept-summary.json' || name.startsWith('try-');
+    if (mode === 'sheet') return name === 'sheet-summary.json' || name.startsWith('try-');
+    if (mode === 'lift') return ownedNames.has(name) || name.startsWith('place-');
+    return false;
+  });
+  if (conflict) {
+    throw new Error(`Output directory ${dir} already contains prior run artifact ${conflict}; use a fresh --out directory`);
   }
 }
 
@@ -177,6 +189,9 @@ export async function runSymbolsCli(argv: string[]) {
   }
 
   const outDir = values.out ? resolve(values.out) : resolve('.');
+  if (!values['check-only'] && (values.mode === 'concept' || values.mode === 'sheet' || values.mode === 'lift')) {
+    ensureFreshOutDir(outDir, values.mode);
+  }
   if (values.out) mkdirSync(outDir, { recursive: true });
   const dbPath = values.db ? resolve(values.db) : join(outDir, 'scenaria.sqlite');
   const artDir = values.artwork ? resolve(values.artwork) : join(outDir, 'art');
@@ -339,17 +354,31 @@ export async function runSymbolsCli(argv: string[]) {
       const validMergedIndices = new Set(mergedAssignments.map(a => a.pieceIndex));
       const check = evaluateSymbolSelection(expectedIds, mergedAssignments, validMergedIndices);
 
+      const nextChoice = {
+        kind: 'try' as const,
+        jobId: assignmentInput.tryJobId,
+        variantId: assignmentInput.tryVariantId,
+        symbols: Object.fromEntries(merged),
+      };
+      if (check.canTakeSet && stepSummary.pick) {
+        if (isDeepStrictEqual(stepSummary.pick.choice, nextChoice)) {
+          writeFileSync(join(outDir, 'pick-status.json'), JSON.stringify({
+            complete: true,
+            missing: [],
+            duplicates: [],
+            pickedCount: merged.size,
+          }, null, 2));
+          return;
+        }
+        throw new Error('Step already has a conflicting pick; refusing to overwrite existing picks');
+      }
+
       writeFileSync(picksPath, JSON.stringify(Object.fromEntries(merged), null, 2));
 
       if (check.canTakeSet) {
         db.write(tx => pickStepTry(tx, projectId, values.job!, {
           requestId: randomUUID(),
-          choice: {
-            kind: 'try',
-            jobId: assignmentInput.tryJobId,
-            variantId: assignmentInput.tryVariantId,
-            symbols: Object.fromEntries(merged),
-          },
+          choice: nextChoice,
           replaces: null,
         }, { wholeGame: true }));
       }
@@ -372,7 +401,6 @@ export async function runSymbolsCli(argv: string[]) {
         { wholeGame: true },
       ));
       const morePayload = StepJob.parse(db.read(tx => getJob(tx, projectId, moreJob.id))!.payload);
-      cleanRunOutputs(outDir, [`more-${moreJob.id}-try-`, 'more-summary.json']);
       await runJobTurns(db, ops, worker.handler, projectId, moreJob.id, morePayload.count);
       const finalJob = db.read(tx => getJob(tx, projectId, moreJob.id))!;
       const blockedMessage = readJobMessage(db, projectId, moreJob.id);
@@ -417,10 +445,14 @@ export async function runSymbolsCli(argv: string[]) {
     if (expectedIds.length !== 6 || new Set(expectedIds).size !== 6) {
       throw new Error(`Expected 6 distinct symbol IDs, got ${expectedIds.length}`);
     }
+    const symbolNameById = new Map(plan.symbols.map(s => [s.id, s.name]));
+    const expectedSymbolNames = expectedIds.map(id => symbolNameById.get(id)).filter((n): n is string => n !== undefined);
+    if (expectedSymbolNames.length !== 6 || new Set(expectedSymbolNames.map(n => n.trim().toLowerCase())).size !== 6) {
+      throw new Error('Expected 6 distinct symbol names in plan');
+    }
     const opening = parseRegion(values['board-region']);
 
     if (values.mode === 'concept') {
-      cleanRunOutputs(outDir, ['try-', 'concept-summary.json']);
       const instructions = buildSymbolConceptInstructions(plan, look);
       const job = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
         kind: 'step',
@@ -498,7 +530,6 @@ export async function runSymbolsCli(argv: string[]) {
     }, [{ id: conceptId, bytes: conceptBytes }]);
 
     if (values.mode === 'sheet') {
-      cleanRunOutputs(outDir, ['try-', 'sheet-summary.json']);
       const symbolById = new Map(plan.symbols.map(s => [s.id, s.name]));
       const ids = plan.conceptSymbols ?? plan.symbols.slice(0, 6).map(s => s.id);
       const symbolNames = ids.map(id => symbolById.get(id) ?? id);
@@ -560,7 +591,6 @@ export async function runSymbolsCli(argv: string[]) {
     }
 
     if (values.mode === 'lift') {
-      cleanRunOutputs(outDir, ['board-', 'place-', 'lift-finish.json', 'lift-summary.json']);
       const outputDimensions = { width: opening.width * 4, height: opening.height * 4 };
       const job = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
         kind: 'step',

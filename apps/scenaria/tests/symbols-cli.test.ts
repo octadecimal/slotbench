@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -595,11 +595,12 @@ void test('CLI scopes dispatch to intended job, exports concept retries as conce
   }
   const sixPng = await sharp(sixRgba, { raw: { width: 1152, height: 672, channels: 4 } }).png().toBuffer();
   const { endpoint } = await startCliComfyDouble(t, { viewPng: sixPng });
+  const sheetOut2 = join(dir, 'sheet-out-2');
   await runSymbolsCli([
     '--mode', 'sheet',
     '--input', inputPath,
     '--concept', conceptPng,
-    '--out', sheetOut,
+    '--out', sheetOut2,
     '--db', dbPath,
     '--artwork', artDir,
     '--comfy', endpoint,
@@ -608,7 +609,7 @@ void test('CLI scopes dispatch to intended job, exports concept retries as conce
     jobId: z.string(),
     state: z.literal('completed'),
     result: z.object({ tries: z.array(z.object({ status: z.string(), variantId: z.string().optional() })).length(3) }),
-  }).parse(JSON.parse(readFileSync(join(sheetOut, 'sheet-summary.json'), 'utf8')));
+  }).parse(JSON.parse(readFileSync(join(sheetOut2, 'sheet-summary.json'), 'utf8')));
   assert.ok(sheetSummary.result.tries.every(tr => tr.status === 'ready'));
 
   // 2. Duplicate symbol assignment in pick writes missing/duplicates status instead of throwing
@@ -631,7 +632,7 @@ void test('CLI scopes dispatch to intended job, exports concept retries as conce
     '--job', sheetSummary.jobId,
     '--assignments', dupAssign,
     '--input', inputPath,
-    '--out', sheetOut,
+    '--out', sheetOut2,
     '--db', dbPath,
     '--artwork', artDir,
   ]);
@@ -639,7 +640,7 @@ void test('CLI scopes dispatch to intended job, exports concept retries as conce
     complete: z.literal(false),
     missing: z.array(z.string()),
     duplicates: z.array(z.string()),
-  }).parse(JSON.parse(readFileSync(join(sheetOut, 'pick-status.json'), 'utf8')));
+  }).parse(JSON.parse(readFileSync(join(sheetOut2, 'pick-status.json'), 'utf8')));
   assert.deepEqual(pickStatus.missing, ['sym-6']);
   assert.deepEqual(pickStatus.duplicates, ['sym-1']);
 
@@ -767,4 +768,118 @@ void test('CLI scopes dispatch to intended job, exports concept retries as conce
     comboServer.closeAllConnections();
     comboServer.close();
   }
+});
+
+void test('CLI refuses reused output destinations, preserves unrelated files, and makes exact pick replay idempotent', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'scenaria-cli-r4-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'scenaria.sqlite');
+  const artDir = join(dir, 'art');
+  const inputPath = join(dir, 'input.json');
+  writeFileSync(inputPath, JSON.stringify({ plan: samplePlan, look: sampleLook }));
+
+  const conceptPng = join(dir, 'concept.png');
+  const conceptBytes = await sharp({
+    create: { width: 1152, height: 672, channels: 4, background: { r: 60, g: 80, b: 120, alpha: 1 } },
+  }).png().toBuffer();
+  writeFileSync(conceptPng, conceptBytes);
+
+  const sixRgba = makeSolidRgba(1152, 672, 0, 0, 0, 0);
+  for (let i = 0; i < 6; i++) {
+    const col = i % 3;
+    const row = Math.floor(i / 3);
+    for (let y = 60 + row * 300; y < 220 + row * 300; y++) {
+      for (let x = 80 + col * 360; x < 240 + col * 360; x++) {
+        const idx = (y * 1152 + x) * 4;
+        sixRgba[idx] = 200;
+        sixRgba[idx + 1] = 100 + i * 20;
+        sixRgba[idx + 2] = 60;
+        sixRgba[idx + 3] = 255;
+      }
+    }
+  }
+  const sixPng = await sharp(sixRgba, { raw: { width: 1152, height: 672, channels: 4 } }).png().toBuffer();
+  const { endpoint } = await startCliComfyDouble(t, { viewPng: sixPng });
+
+  // Finding 1: unrelated files in outDir are preserved and reusing outDir for sheet/lift/concept is refused
+  const sheetOut = join(dir, 'sheet-out');
+  const unrelatedDir = join(sheetOut, 'board-notes');
+  mkdirSync(unrelatedDir, { recursive: true });
+  writeFileSync(join(unrelatedDir, 'unrelated.txt'), 'keep me');
+
+  await runSymbolsCli([
+    '--mode', 'sheet',
+    '--input', inputPath,
+    '--concept', conceptPng,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', endpoint,
+  ]);
+  assert.equal(readFileSync(join(unrelatedDir, 'unrelated.txt'), 'utf8'), 'keep me');
+
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'sheet',
+    '--input', inputPath,
+    '--concept', conceptPng,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', endpoint,
+  ]), /already contains/);
+  assert.equal(readFileSync(join(unrelatedDir, 'unrelated.txt'), 'utf8'), 'keep me');
+
+  // Finding 6: exact replay of completed 6-piece pick succeeds idempotently; conflicting pick rejects without overwriting picks.json
+  const sheetSummary = z.object({
+    jobId: z.string(),
+    result: z.object({ tries: z.array(z.object({ variantId: z.string() })) }),
+  }).parse(JSON.parse(readFileSync(join(sheetOut, 'sheet-summary.json'), 'utf8')));
+  const varId = sheetSummary.result.tries[0]!.variantId;
+  const assignPath = join(dir, 'assign.json');
+  writeFileSync(assignPath, JSON.stringify({
+    tryJobId: sheetSummary.jobId,
+    tryVariantId: varId,
+    assignments: samplePlan.symbols.map((s, idx) => ({ pieceIndex: idx, symbolId: s.id })),
+  }));
+  await runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheetSummary.jobId,
+    '--assignments', assignPath,
+    '--input', inputPath,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]);
+  const picksBefore = readFileSync(join(sheetOut, 'picks.json'), 'utf8');
+
+  // Exact replay
+  await runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheetSummary.jobId,
+    '--assignments', assignPath,
+    '--input', inputPath,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]);
+  assert.equal(readFileSync(join(sheetOut, 'picks.json'), 'utf8'), picksBefore);
+
+  // Conflicting replacement rejected cleanly before writing picks.json
+  const varId2 = sheetSummary.result.tries[1]!.variantId;
+  const conflictAssign = join(dir, 'conflict-assign.json');
+  writeFileSync(conflictAssign, JSON.stringify({
+    tryJobId: sheetSummary.jobId,
+    tryVariantId: varId2,
+    assignments: samplePlan.symbols.map((s, idx) => ({ pieceIndex: idx, symbolId: s.id })),
+  }));
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheetSummary.jobId,
+    '--assignments', conflictAssign,
+    '--input', inputPath,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]), /already has a.*pick|conflict/i);
+  assert.equal(readFileSync(join(sheetOut, 'picks.json'), 'utf8'), picksBefore);
 });

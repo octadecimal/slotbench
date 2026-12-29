@@ -67,16 +67,27 @@ export const StepJob = z.strictObject({
   .refine(({ operation, areas }) => !areas || !('dimensions' in operation)
     || areas.every(area => contains(operation.dimensions, area.region)),
   'Area lies outside the source')
-  .refine(({ workflow, operation, count }) => {
-    if (operation.kind === 'symbolSheet') {
-      return workflow.id === 'flux-symbol-sheet' && workflow.version === 'v1'
-        && count === 3
-        && operation.outputDimensions.width === 1152
-        && operation.outputDimensions.height === 672;
-    }
-    if (operation.kind === 'enlargeBoard') {
+  .refine(({ workflow, operation, count, plan }) => {
+    if (operation.kind === 'symbolSheet' || operation.kind === 'enlargeBoard') {
+      if (!plan) return false;
+      const expectedIds = plan.conceptSymbols ?? plan.symbols.slice(0, 6).map(s => s.id);
+      if (expectedIds.length !== 6 || new Set(expectedIds).size !== 6) return false;
+      const byId = new Map(plan.symbols.map(s => [s.id, s.name]));
+      const expectedNames = expectedIds.map(id => byId.get(id)).filter((n): n is string => n !== undefined);
+      if (expectedNames.length !== 6 || new Set(expectedNames.map(n => n.trim().toLowerCase())).size !== 6) return false;
+
+      if (operation.kind === 'symbolSheet') {
+        return workflow.id === 'flux-symbol-sheet' && workflow.version === 'v1'
+          && count === 3
+          && operation.outputDimensions.width === 1152
+          && operation.outputDimensions.height === 672
+          && operation.symbolNames.length === 6
+          && operation.symbolNames.every((name, idx) => name === expectedNames[idx]);
+      }
       return workflow.id === 'ultrasharp-board' && workflow.version === 'v1'
-        && count === 1;
+        && count === 1
+        && operation.grid.columns === plan.grid.columns
+        && operation.grid.rows === plan.grid.rows;
     }
     if (operation.kind === 'concept') {
       const { width, height } = operation.dimensions;
@@ -86,7 +97,7 @@ export const StepJob = z.strictObject({
         && width % 16 === 0 && height % 16 === 0;
     }
     return true;
-  }, 'Invalid workflow, count, or dimensions for step operation');
+  }, 'Invalid workflow, count, dimensions, or plan binding for step operation');
 export type StepJob = z.infer<typeof StepJob>;
 
 export const PlaceDiagnostic = z.strictObject({

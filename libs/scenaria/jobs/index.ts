@@ -207,7 +207,15 @@ export function validateTriesResult(tx: Snapshot, project: string, jobId: string
     t.status === 'failed' && t.variantId !== undefined);
   checkFiles(tx, project, failedWithArt.map(t => t.variantId));
   for (const entry of failedWithArt) {
-    if (!findArtwork(tx, project, entry.variantId)) throw new MissingReference();
+    const art = findArtwork(tx, project, entry.variantId);
+    if (!art) throw new MissingReference();
+    if (entry.seed !== trySeed(jobId, entry.index)
+      || !isDeepStrictEqual(art.workflow, ownerPayload.workflow)
+      || art.settings.step !== ownerPayload.step
+      || art.settings.tryIndex !== entry.index
+      || art.settings.seed !== entry.seed) {
+      throw new InvalidTransition();
+    }
   }
   if (result.pick) {
     validatePickChoice(tx, project, result.firstJobId, firstPayload, result.pick.choice, jobId, result);
@@ -414,6 +422,7 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
         && (payload.step === 'symbol-concept' || payload.look !== undefined || payload.settingsVersion !== undefined)) {
         if (!payload.plan || !payload.look || payload.settingsVersion !== SYMBOL_SETTINGS_VERSION
           || !isGuidedConcept(payload.workflow)
+          || payload.operation.instructions !== undefined
           || payload.operation.prompt !== buildSymbolConceptInstructions(payload.plan, payload.look)) {
           throw new InvalidTransition();
         }

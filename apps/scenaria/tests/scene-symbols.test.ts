@@ -559,6 +559,7 @@ void test('size limits, licenses, planning rules, and hosted worker refusals', a
       hasFigure: true,
     },
     count: 3,
+    plan: samplePlan,
   }), null, undefined, { wholeGame: true }));
   await runTurn(db, hostedProvider, hosted.handler);
   const hostedJob = db.read(tx => tx.get('SELECT job FROM worker_jobs WHERE id = ?', job.id));
@@ -1086,24 +1087,32 @@ void test('second-review regressions: concept source eligibility, unique 6-piece
   assert.equal(emptySheetRes.kind, 'tries');
   assert.equal(emptySheetRes.tries[0]?.status, 'failed');
 
-  // 6. Historical promptVersion != 'v1' still parses without invalidating stored jobs
-  const historical = OperationInput.safeParse({
+  // 6. Historical promptVersion != 'v1' still parses in StepJob (stored records), while OperationInput (executable) rejects it
+  const historicalOp = {
+    kind: 'symbolSheet' as const,
+    sourceId: conceptId,
+    dimensions: { width: 1152, height: 672 },
+    outputDimensions: { width: 1152, height: 672 },
+    promptVersion: 'v0-historical' as const,
+    prompt: 'Earlier historical wording from v0',
+    look: sampleLook,
+    symbolNames: samplePlan.symbols.map(s => s.name),
+    boardState: 'empty_reels' as const,
+    hasFigure: true,
+  };
+  assert.equal(StepJob.safeParse({
+    kind: 'step',
+    step: 'sheet-historical',
+    workflow: symbolSheetWorkflow,
+    operation: historicalOp,
+    count: 3,
+    plan: samplePlan,
+  }).success, true);
+  assert.equal(OperationInput.safeParse({
     requestId: randomUUID(),
     workflow: symbolSheetWorkflow,
-    operation: {
-      kind: 'symbolSheet',
-      sourceId: conceptId,
-      dimensions: { width: 1152, height: 672 },
-      outputDimensions: { width: 1152, height: 672 },
-      promptVersion: 'v0-historical',
-      prompt: 'Earlier historical wording from v0',
-      look: sampleLook,
-      symbolNames: samplePlan.symbols.map(s => s.name),
-      boardState: 'empty_reels',
-      hasFigure: true,
-    },
-  });
-  assert.equal(historical.success, true);
+    operation: historicalOp,
+  }).success, false);
 
   // 7. referenceRegion crop does not change boardOpening fitting or matched finish
   const sheetJobA = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
@@ -1114,7 +1123,7 @@ void test('second-review regressions: concept source eligibility, unique 6-piece
       kind: 'symbolSheet',
       sourceId: conceptId,
       dimensions: { width: 1152, height: 672 },
-      referenceRegion: { x: 0, y: 0, width: 800, height: 450 },
+      referenceRegion: { x: 0, y: 0, width: 860, height: 510 },
       boardOpening: { x: 312, y: 166, width: 528, height: 328 },
       outputDimensions: { width: 1152, height: 672 },
       prompt: buildSymbolSheetPrompt({
@@ -1507,4 +1516,201 @@ void test('third-review regressions: shared-boundary pick validation, promptVers
   assert.equal(failedSettings.places?.length, 15);
   const liftDbJob = db.read(tx => getJob(tx, projectId, liftJob.id))!;
   db.read(tx => validateResult(tx, projectId, liftRes, new Map(), liftDbJob));
+});
+
+void test('fourth-review regressions: 6-distinct plan binding, cross-cell bands, concept instructions, partial crop, and failed-lift lineage', async t => {
+  const { db, artRoot, projectId } = setupDb(t);
+  const store = artworkStore(db, artRoot);
+  const { localConceptWorkflowDefault } = await import('../../../libs/scenaria/provider/index.ts');
+  const { validateResult } = await import('../hosted/links.ts');
+  const { publishResult } = await import('../../../libs/scenaria/jobs/index.ts');
+  const { getJob } = await import('../../../libs/scenaria/queue/index.ts');
+
+  const conceptId = randomUUID();
+  const conceptBytes = await sharp(makeSolidRgba(1152, 672, 120, 140, 160, 255), {
+    raw: { width: 1152, height: 672, channels: 4 },
+  }).png().toBuffer();
+  await store.publish(projectId, {
+    variant: {
+      id: conceptId, assetId: conceptId, sourceId: conceptId,
+      pivot: { x: 576, y: 336 },
+      crop: { source: { width: 1152, height: 672 }, output: { width: 1152, height: 672 }, region: { x: 0, y: 0, width: 1152, height: 672 } },
+    },
+    prompt: 'concept', provider: 'comfyui', model: 'test', workflow: localConceptWorkflowDefault,
+    settings: {}, references: [], derivatives: [],
+  }, [{ id: conceptId, bytes: conceptBytes }]);
+
+  // Finding 2: planless lift, 1-ID conceptSymbols lift, duplicate-name 6-ID plan, mismatched sheet names, mismatched lift grid all rejected
+  assert.throws(() => StepJob.parse({
+    kind: 'step',
+    step: 'lift-planless',
+    workflow: enlargeBoardWorkflow,
+    operation: {
+      kind: 'enlargeBoard',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      region: { x: 312, y: 166, width: 528, height: 328 },
+      outputDimensions: { width: 2112, height: 1312 },
+      grid: { columns: 5, rows: 3 },
+    },
+    count: 1,
+  }));
+  assert.throws(() => StepJob.parse({
+    kind: 'step',
+    step: 'lift-one-id',
+    workflow: enlargeBoardWorkflow,
+    operation: {
+      kind: 'enlargeBoard',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      region: { x: 312, y: 166, width: 528, height: 328 },
+      outputDimensions: { width: 2112, height: 1312 },
+      grid: { columns: 5, rows: 3 },
+    },
+    count: 1,
+    plan: { ...samplePlan, conceptSymbols: ['sym-1'] },
+  }));
+  const dupNamePlan = {
+    ...samplePlan,
+    symbols: samplePlan.symbols.map(s => ({ id: s.id, name: 'Same Red Gem' })),
+  };
+  assert.throws(() => StepJob.parse({
+    kind: 'step',
+    step: 'lift-dup-names',
+    workflow: enlargeBoardWorkflow,
+    operation: {
+      kind: 'enlargeBoard',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      region: { x: 312, y: 166, width: 528, height: 328 },
+      outputDimensions: { width: 2112, height: 1312 },
+      grid: { columns: 5, rows: 3 },
+    },
+    count: 1,
+    plan: dupNamePlan,
+  }));
+  assert.throws(() => StepJob.parse({
+    kind: 'step',
+    step: 'lift-wrong-grid',
+    workflow: enlargeBoardWorkflow,
+    operation: {
+      kind: 'enlargeBoard',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      region: { x: 312, y: 166, width: 528, height: 328 },
+      outputDimensions: { width: 2112, height: 1312 },
+      grid: { columns: 4, rows: 3 },
+    },
+    count: 1,
+    plan: samplePlan,
+  }));
+  const badNames = ['A', 'B', 'C', 'D', 'E', 'F'];
+  assert.throws(() => StepJob.parse({
+    kind: 'step',
+    step: 'sheet-wrong-names',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      prompt: buildSymbolSheetPrompt({
+        symbolNames: badNames,
+        look: sampleLook,
+        boardState: 'empty_reels',
+        hasFigure: true,
+      }),
+      look: sampleLook,
+      symbolNames: badNames,
+      boardState: 'empty_reels',
+      hasFigure: true,
+    },
+    count: 3,
+    plan: samplePlan,
+  }));
+
+  // Finding 3: 3 opaque horizontal bands spanning all 5 columns on 500x300 board are not 15 usable pieces
+  const bandRgba = makeSolidRgba(500, 300, 0, 0, 0, 0);
+  for (let row = 0; row < 3; row++) {
+    fillRect(bandRgba, 500, 10, row * 100 + 25, 480, 50, [220, 140, 60, 255]);
+  }
+  const bandExtraction = extractBoardPlaces(bandRgba, { width: 500, height: 300 }, { columns: 5, rows: 3 });
+  assert.equal(bandExtraction.usableCount, 0);
+  assert.equal(bandExtraction.canLift, false);
+
+  // Finding 4: symbol-concept rejects operation.instructions; symbolSheet rejects 2x2 partial-overlap crop
+  assert.throws(() => db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
+    kind: 'step',
+    step: 'symbol-concept',
+    workflow: localConceptWorkflowDefault,
+    operation: {
+      kind: 'concept',
+      prompt: buildSymbolConceptInstructions(samplePlan, sampleLook),
+      instructions: 'No symbols. Empty reels.',
+      dimensions: { width: 1152, height: 672 },
+      references: [],
+    },
+    count: 3,
+    plan: samplePlan,
+    look: sampleLook,
+    settingsVersion: SYMBOL_SETTINGS_VERSION,
+  }), null, undefined, { wholeGame: true })));
+
+  assert.throws(() => StepJob.parse({
+    kind: 'step',
+    step: 'sheet-partial-crop',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      referenceRegion: { x: 311, y: 165, width: 2, height: 2 },
+      boardOpening: { x: 312, y: 166, width: 528, height: 328 },
+      outputDimensions: { width: 1152, height: 672 },
+      prompt: buildSymbolSheetPrompt({
+        symbolNames: samplePlan.symbols.map(s => s.name),
+        look: sampleLook,
+        boardState: 'with_symbols',
+        hasFigure: true,
+      }),
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'with_symbols',
+      hasFigure: true,
+    },
+    count: 3,
+    plan: samplePlan,
+  }));
+
+  // Finding 5: failed lift try with variantId pointing to original concept is rejected by publishResult & validateResult
+  const liftJob = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
+    kind: 'step',
+    step: 'lift-bad-lineage',
+    workflow: enlargeBoardWorkflow,
+    operation: {
+      kind: 'enlargeBoard',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      region: { x: 312, y: 166, width: 528, height: 328 },
+      outputDimensions: { width: 2112, height: 1312 },
+      grid: { columns: 5, rows: 3 },
+    },
+    count: 1,
+    plan: samplePlan,
+  }), null, undefined, { wholeGame: true }));
+  const badResult: JobResult = {
+    kind: 'tries',
+    step: 'lift-bad-lineage',
+    firstJobId: liftJob.id,
+    tries: [{
+      index: 1,
+      status: 'failed',
+      seed: 1,
+      reason: 'bad lineage',
+      variantId: conceptId,
+    }],
+  };
+  assert.throws(() => db.write(tx => publishResult(tx, projectId, liftJob.id, badResult)));
+  const liftDbJob = db.read(tx => getJob(tx, projectId, liftJob.id))!;
+  assert.throws(() => db.read(tx => validateResult(tx, projectId, badResult, new Map(), liftDbJob)));
 });

@@ -44,6 +44,44 @@ export function extractBoardPlaces(
   const places: BoardPlace[] = [];
   let usableCount = 0;
 
+  // Detect any connected foreground component that crosses cell boundaries.
+  const crossCellCells = new Set<number>();
+  const globalComponents = findForegroundComponents(rgba, dimensions, { alphaThreshold, minPixels: 16 });
+  for (const comp of globalComponents) {
+    const { x: rx, y: ry, width: rw, height: rh } = comp.region;
+    const cellsHit: number[] = [];
+    for (let row = 0; row < grid.rows; row++) {
+      const y0 = Math.round((row * height) / grid.rows);
+      const y1 = Math.round(((row + 1) * height) / grid.rows);
+      if (ry >= y1 || ry + rh <= y0) continue;
+      for (let column = 0; column < grid.columns; column++) {
+        const x0 = Math.round((column * width) / grid.columns);
+        const x1 = Math.round(((column + 1) * width) / grid.columns);
+        if (rx >= x1 || rx + rw <= x0) continue;
+        let countInCell = 0;
+        const iy0 = Math.max(ry, y0);
+        const iy1 = Math.min(ry + rh, y1);
+        const ix0 = Math.max(rx, x0);
+        const ix1 = Math.min(rx + rw, x1);
+        for (let py = iy0; py < iy1 && countInCell < 16; py++) {
+          const compRow = (py - ry) * rw;
+          for (let px = ix0; px < ix1; px++) {
+            if (comp.rgba[(compRow + (px - rx)) * 4 + 3]! > alphaThreshold) {
+              countInCell++;
+              if (countInCell >= 16) break;
+            }
+          }
+        }
+        if (countInCell >= 16) {
+          cellsHit.push(row * grid.columns + column);
+        }
+      }
+    }
+    if (cellsHit.length > 1) {
+      for (const idx of cellsHit) crossCellCells.add(idx);
+    }
+  }
+
   for (let row = 0; row < grid.rows; row++) {
     const y0 = Math.round((row * height) / grid.rows);
     const y1 = Math.round(((row + 1) * height) / grid.rows);
@@ -82,6 +120,11 @@ export function extractBoardPlaces(
 
       if (coverage > tileCoverage) {
         places.push({ index, row, column, cellRegion, status: 'tile' });
+        continue;
+      }
+
+      if (crossCellCells.has(index)) {
+        places.push({ index, row, column, cellRegion, status: 'multipart' });
         continue;
       }
 
