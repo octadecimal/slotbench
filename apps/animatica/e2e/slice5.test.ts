@@ -1181,4 +1181,119 @@ test.describe("Slice 5: one element and what everything costs", () => {
     expect(afterLastFocus.tag).toBe("H2");
     expect(afterLastFocus.text).toBe("Golden crown");
   });
+
+  test("Group 5: visual parity on phone dialog, 36px phone buttons, 10px/8px phone header & meter, muted meter text, Solo chip/pressed button, frames thumbnail, coin spin length, and repeating effect loops", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const clientSize = readRealClientSize();
+    await mountMockStore(page, {
+      ...bundle,
+      clientSize,
+      title: "Starlight Meadow",
+    });
+
+    // 1. Desktop checks: muted meter text, Solo chip + pressed panel Solo button, frames thumbnail + length + repeating effect loops.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await page.waitForSelector(".meter");
+    const meterMutedColor = await page.evaluate(() => {
+      const el = document.querySelector(".meter .meter-muted");
+      return el ? getComputedStyle(el).color : null;
+    });
+    expect(meterMutedColor).toBe("rgb(173, 172, 165)");
+
+    // Scene clips: coin spin shows sprite-sheet <img> and length; repeating fireflies effect says "loops".
+    await page.locator(".rail-row", { hasText: "The scene" }).click();
+    const coinRow = page.locator(".crow .clip", { hasText: "coin spin" });
+    await expect(coinRow.locator(".pic img")).toBeVisible();
+    await expect(coinRow).toContainText("pictures · ");
+    const idleFxRow = page.locator(".crow .clip", { hasText: "idle" });
+    await expect(idleFxRow).toContainText("loops");
+
+    // Solo chip "Solo · Hanging lantern" and pressed panel Solo button.
+    await page.locator(".rail-row", { hasText: "Hanging lantern" }).click();
+    const panelSolo = page
+      .locator(".details")
+      .getByRole("button", { name: "Solo" });
+    await panelSolo.click();
+    await expect(page.locator(".solotag")).toContainText(
+      "Solo · Hanging lantern",
+    );
+    await expect(panelSolo).toHaveAttribute("aria-pressed", "true");
+    const soloShadow = await panelSolo.evaluate(
+      (el) => getComputedStyle(el).boxShadow,
+    );
+    expect(soloShadow).not.toBe("none");
+
+    // 2. Phone checks (390x844): header/meter padding & gap, 36px buttons, compact side-by-side confirm dialog with Keep first.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await page.waitForSelector(".meter");
+    const headerMetrics = await page.evaluate(() => {
+      const top = document.querySelector(".top-bar");
+      const meter = document.querySelector(".meter");
+      if (!top || !meter) return null;
+      const ts = getComputedStyle(top);
+      const ms = getComputedStyle(meter);
+      return {
+        topPadL: ts.paddingLeft,
+        topPadR: ts.paddingRight,
+        topGap: ts.gap,
+        meterPadL: ms.paddingLeft,
+        meterPadR: ms.paddingRight,
+        meterGap: ms.gap,
+      };
+    });
+    expect(headerMetrics).toEqual({
+      topPadL: "10px",
+      topPadR: "10px",
+      topGap: "8px",
+      meterPadL: "10px",
+      meterPadR: "10px",
+      meterGap: "8px",
+    });
+
+    await page.getByRole("button", { name: "Elements" }).click();
+    await page.locator(".rail-row", { hasText: "Golden crown" }).click();
+    const btnHeights = await page.evaluate(() => {
+      const back = document.querySelector(".panel-back");
+      const more = document.querySelector(".crow .more");
+      const soloBtn = document.querySelector(".panel-solo");
+      return {
+        back: back ? Math.round(back.getBoundingClientRect().height) : -1,
+        more: more ? Math.round(more.getBoundingClientRect().height) : -1,
+        solo: soloBtn ? Math.round(soloBtn.getBoundingClientRect().height) : -1,
+      };
+    });
+    expect(btnHeights).toEqual({ back: 36, more: 36, solo: 36 });
+
+    // Confirm dialog on phone: <= 215px tall, Keep & Remove side-by-side with Keep first.
+    await page.getByRole("button", { name: "More for win" }).click();
+    await page.getByRole("menuitem", { name: "Remove" }).click();
+    const dlg = page.getByRole("alertdialog");
+    await expect(dlg).toBeVisible();
+    const dlgCheck = await page.evaluate(() => {
+      const d = document.querySelector('[role="alertdialog"]');
+      const keep = [...(d?.querySelectorAll("button") ?? [])].find(
+        (b) => b.textContent.trim() === "Keep",
+      );
+      const rem = [...(d?.querySelectorAll("button") ?? [])].find((b) =>
+        b.textContent.trim().startsWith("Remove"),
+      );
+      if (!d || !keep || !rem) return null;
+      const dr = d.getBoundingClientRect();
+      const kr = keep.getBoundingClientRect();
+      const rr = rem.getBoundingClientRect();
+      return {
+        height: Math.round(dr.height),
+        sameRow: Math.abs(kr.top - rr.top) < 4,
+        keepFirst: kr.left < rr.left,
+      };
+    });
+    expect(dlgCheck).not.toBeNull();
+    expect(dlgCheck?.height).toBeLessThanOrEqual(215);
+    expect(dlgCheck?.sameRow).toBe(true);
+    expect(dlgCheck?.keepFirst).toBe(true);
+  });
 });

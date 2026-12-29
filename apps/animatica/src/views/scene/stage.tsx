@@ -137,12 +137,18 @@ export function SceneStage() {
     };
   }, [loadPicture, registerLivePicture, reportLiveStatus, sceneGeneration]);
 
-  // Synchronously switch layout after DOM box updates so there is no stretched or blank frame.
+  // Synchronously switch layout or solo box dimensions after DOM updates so there is no stretched or blank frame.
   const layout = studio?.layout;
+  const soloMode = studio?.solo;
   useLayoutEffect(() => {
     if (!layout) return;
     controllerRef.current?.setLayout(layout);
   }, [layout]);
+
+  useLayoutEffect(() => {
+    if (soloMode === undefined) return;
+    controllerRef.current?.resize();
+  }, [soloMode]);
 
   const playing = studio?.playing;
   useEffect(() => {
@@ -291,6 +297,13 @@ export function SceneStage() {
 
   return (
     <div className="stage-wrap">
+      {studio.solo && studio.selectedItem ? (
+        <div className="solotag">
+          <span className="chip chip-own">
+            Solo · {studio.selectedItem.name}
+          </span>
+        </div>
+      ) : null}
       <div className="stage-box" ref={stageBoxRef} style={boxStyle}>
         <div className="stage-canvas" ref={canvasHostRef} aria-hidden="true" />
         {studio.drawError ? (

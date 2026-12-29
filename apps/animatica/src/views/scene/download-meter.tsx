@@ -40,8 +40,9 @@ export function DownloadMeter() {
         <i className="b-ani" style={{ width: `${aniPct.toFixed(2)}%` }} />
       </span>{" "}
       {isOver ? <StudioIcon name="warn" className="ic" /> : null}
-      <b>{totalLabel}</b> <span className="muted">of {budgetText} MB</span>{" "}
-      <span className="muted w">· animation {animationLabel}</span>
+      <b>{totalLabel}</b>{" "}
+      <span className="meter-muted">of {budgetText} MB</span>{" "}
+      <span className="meter-muted w">· animation {animationLabel}</span>
     </button>
   );
 }

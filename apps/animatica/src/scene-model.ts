@@ -137,10 +137,6 @@ export interface SceneItem {
   readonly inLayout: boolean;
   /** Number of visible copies in view (for symbols on the reels). */
   readonly copiesInView: number;
-  /** Number of bones in the active rig for this item, if any. */
-  readonly boneCount: number;
-  /** Number of parts in the active rig for this item, if any. */
-  readonly rigPartCount: number;
 }
 
 export type RailEntry =
@@ -1008,32 +1004,11 @@ export function analyzeScene(
     readonly isReal: boolean;
   }
 
-  const rigByTargetKey = new Map<
-    string,
-    typeof motion extends undefined
-      ? never
-      : NonNullable<typeof motion>["rigs"][number]
-  >();
-  if (motion && !motionUnusable) {
-    for (const rig of motion.rigs) {
-      const key = targetKey(rig.target);
-      const shown = shownPictures.get(key);
-      if (
-        shown === undefined ||
-        rig.variant.id === shown ||
-        !rigByTargetKey.has(key)
-      ) {
-        rigByTargetKey.set(key, rig);
-      }
-    }
-  }
-
   const makeItem = (spec: RawItemSpec, displayName: string): SceneItem => {
     const clips = clipsByTarget.get(spec.key) ?? [];
     const playableClips = clips.filter((c) => c.playable).map((c) => c.clip);
     const brokenClips = clips.filter((c) => !c.playable);
     const moves = elementMoves({ playableClips });
-    const rig = rigByTargetKey.get(spec.key);
     return {
       target: spec.target,
       key: spec.key,
@@ -1051,8 +1026,6 @@ export function analyzeScene(
       hasBrokenClip: brokenClips.length > 0,
       inLayout: spec.inLayout,
       copiesInView: spec.copiesInView,
-      boneCount: rig ? rig.bones.length : 0,
-      rigPartCount: rig ? rig.parts.length : 0,
     };
   };
 

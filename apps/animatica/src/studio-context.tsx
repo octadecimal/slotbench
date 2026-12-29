@@ -313,15 +313,18 @@ export function StudioProvider({
     prevMotionSigRef.current = motionSig;
   }, [analysis, currentGeneration, docState]);
 
-  // Load thumbnail blob URLs for items in the rail.
+  // Load thumbnail blob URLs for items in the rail and frames clip sheets.
   const thumbIdsKey = useMemo(() => {
     if (!analysis) return "";
     const ids = new Set<string>();
     for (const item of analysis.items) {
       if (item.thumbnailId) ids.add(item.thumbnailId);
     }
+    for (const clip of docState?.motion?.clips ?? []) {
+      if (clip.kind === "frames") ids.add(clip.sheet);
+    }
     return [...ids].sort().join(",");
-  }, [analysis]);
+  }, [analysis, docState?.motion?.clips]);
 
   useEffect(() => {
     if (!thumbIdsKey) return;

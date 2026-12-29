@@ -559,6 +559,52 @@ body {
   box-shadow: 0 16px 40px #000b;
 }
 
+.studio-frame.solo .stage-box {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+}
+
+.studio-frame.solo .stage-canvas {
+  box-shadow: none;
+}
+
+.solotag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+
+.solotag .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 4px;
+  background: var(--color-raised);
+  color: var(--color-secondary);
+  font: 550 11px/1 var(--font-sans);
+  white-space: nowrap;
+}
+
+.solotag .chip-own {
+  background: var(--tint-soft);
+  color: var(--tint-text);
+}
+
+.panel-solo[aria-pressed="true"] {
+  background: var(--color-raised);
+  color: var(--color-foreground);
+  border-color: var(--color-line-strong);
+  box-shadow: inset 0 -2px var(--color-action);
+}
+
 .stage-draw-error {
   position: absolute;
   inset: 0;
@@ -1119,6 +1165,10 @@ body {
   stroke-linejoin: round;
 }
 
+.clip .pic.pic-frame {
+  display: block;
+}
+
 .clip .pic .ic {
   width: 18px;
   height: 18px;
@@ -1211,6 +1261,17 @@ body {
   color: var(--color-danger);
 }
 
+.remove-confirm-dialog {
+  padding: 16px;
+  gap: 6px;
+  border-radius: 12px;
+}
+
+.remove-confirm-dialog .ui-dialog-actions {
+  margin-top: 8px;
+  gap: 10px;
+}
+
 .ui-dialog-actions .danger {
   background: var(--color-danger-soft);
   color: var(--color-danger);
@@ -1255,8 +1316,8 @@ body {
 
   .top-bar {
     height: 52px;
-    gap: 6px;
-    padding: 0 8px;
+    gap: 8px;
+    padding: 0 10px;
   }
 
   .top-bar .spacer {
@@ -1272,8 +1333,8 @@ body {
 
   .meter {
     height: 36px;
-    padding: 0 8px;
-    gap: 4px;
+    padding: 0 10px;
+    gap: 8px;
   }
 
   .opening-shell .top-bar {
@@ -1407,6 +1468,58 @@ body {
   .crow .more {
     width: 36px;
     height: 36px;
+    min-height: 36px;
+  }
+
+  .panel-head .panel-back {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+  }
+
+  .panel-solo {
+    height: 36px;
+    min-height: 36px;
+  }
+
+  .studio-frame.solo .stage {
+    height: 270px;
+    min-height: 270px;
+  }
+
+  .studio-frame.solo .moments-bar {
+    top: 318px;
+  }
+
+  .remove-confirm-dialog::before {
+    display: none;
+  }
+
+  .remove-confirm-dialog {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    transform: none;
+    border-radius: 16px 16px 0 0;
+    border-width: 1px 0 0;
+    padding: 16px 16px 24px;
+    gap: 6px;
+  }
+
+  .remove-confirm-dialog .ui-dialog-actions {
+    display: flex;
+    flex-direction: row;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 8px;
+  }
+
+  .remove-confirm-dialog .ui-dialog-actions .button {
+    flex: 1;
+    justify-content: center;
+    height: 36px;
+    min-height: 36px;
   }
 
   .ren input {

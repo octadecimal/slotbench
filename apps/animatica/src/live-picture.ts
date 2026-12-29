@@ -1048,7 +1048,7 @@ export async function createLivePicture(
           ? elementBounds.get(soloTarget.id)
           : symbolPrimaryBounds.get(soloTarget.id);
       if (targetBox) {
-        const pad = 0.72;
+        const pad = 0.88;
         const scale = Math.min(
           (cssW * pad) / targetBox.width,
           (cssH * pad) / targetBox.height,
