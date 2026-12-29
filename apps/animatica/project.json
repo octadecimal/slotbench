@@ -1,5 +1,82 @@
 {
   "$schema": "../../node_modules/nx/schemas/project-schema.json",
   "name": "animatica",
-  "tags": ["product:animatica"]
+  "tags": ["product:animatica"],
+  "namedInputs": {
+    "studio": [
+      "{projectRoot}/**/*",
+      "!{projectRoot}/trials/**/*",
+      "!{projectRoot}/dist/**/*",
+      "!{projectRoot}/playwright-report/**/*",
+      "!{projectRoot}/test-results/**/*",
+      "{workspaceRoot}/tsconfig.base.json",
+      "{workspaceRoot}/libs/shared/motion/**/*",
+      {
+        "runtime": "node -v"
+      }
+    ]
+  },
+  "targets": {
+    "format": {
+      "command": "prettier --check --end-of-line auto . \"!trials/**\"",
+      "cache": true,
+      "inputs": ["studio"],
+      "outputs": [],
+      "options": {
+        "cwd": "{projectRoot}"
+      }
+    },
+    "lint": {
+      "command": "eslint .",
+      "cache": true,
+      "inputs": ["studio", "^library", "{workspaceRoot}/libs/shared/lint/**/*"],
+      "outputs": [],
+      "options": {
+        "cwd": "{projectRoot}"
+      }
+    },
+    "typecheck": {
+      "command": "tsc",
+      "cache": true,
+      "inputs": ["studio", "^library"],
+      "outputs": [],
+      "options": {
+        "cwd": "{projectRoot}"
+      }
+    },
+    "test": {
+      "command": "vitest run --dir src",
+      "cache": true,
+      "inputs": ["studio", "^library"],
+      "outputs": [],
+      "options": {
+        "cwd": "{projectRoot}"
+      }
+    },
+    "build": {
+      "command": "vite build",
+      "cache": true,
+      "inputs": ["studio", "^library"],
+      "outputs": ["{projectRoot}/dist"],
+      "options": {
+        "cwd": "{projectRoot}"
+      }
+    },
+    "dev": {
+      "command": "vite",
+      "cache": false,
+      "continuous": true,
+      "options": {
+        "cwd": "{projectRoot}"
+      }
+    },
+    "e2e": {
+      "command": "playwright test",
+      "cache": false,
+      "dependsOn": ["build"],
+      "options": {
+        "cwd": "{projectRoot}"
+      }
+    }
+  }
 }
