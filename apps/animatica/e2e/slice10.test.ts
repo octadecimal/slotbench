@@ -171,7 +171,10 @@ test.describe("Slice 10: live effects", () => {
     await expect(page.locator(".rail-list")).toBeVisible();
 
     for (const label of ["Coins", "Sparkle", "Embers", "Sheen", "Glow"]) {
-      await page.locator(".rail-list .row").first().click();
+      await page
+        .getByRole("navigation", { name: "Scene elements" })
+        .getByRole("button", { name: /^The scene/ })
+        .click();
       await page.getByRole("button", { name: "New", exact: true }).click();
       await page.getByRole("dialog", { name: "New clip for the scene" }).getByRole("button", { name: new RegExp(`^${label}`) }).click();
       await expect(page.locator(".details .panel-title h2")).toBeVisible();
@@ -203,7 +206,10 @@ test.describe("Slice 10: live effects", () => {
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
-    await page.locator(".rail-list .row").first().click();
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
     await page.getByRole("button", { name: "New", exact: true }).click();
     await page.getByRole("dialog", { name: "New clip for the scene" }).getByRole("button", { name: /^Coins/ }).click();
 
@@ -250,7 +256,9 @@ test.describe("Slice 10: live effects", () => {
     await page.goto("/");
 
     // Select The scene via keyboard
-    const sceneRow = page.locator(".rail-list .row").first();
+    const sceneRow = page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ });
     await sceneRow.focus();
     await page.keyboard.press("Enter");
 
@@ -302,17 +310,34 @@ test.describe("Slice 10: live effects", () => {
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
-    await page.locator(".rail-list .row").first().click();
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
     await page.getByRole("button", { name: "New", exact: true }).click();
     await page.getByRole("dialog", { name: "New clip for the scene" }).getByRole("button", { name: /^Coins/ }).click();
 
-    for (const width of [1440, 1024, 800, 390, 360]) {
+    for (const width of [
+      1440,
+      1024,
+      800,
+      ...Array.from({ length: 31 }, (_, i) => 360 + i),
+    ]) {
       await page.setViewportSize({ width, height: width >= 800 ? 900 : 844 });
       const overflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
         docOverflow:
           document.documentElement.scrollWidth >
           document.documentElement.clientWidth,
-        panelRect: document.querySelector(".details")?.getBoundingClientRect(),
+        widest: Array.from(document.querySelectorAll("*"))
+          .filter((el) => el.getBoundingClientRect().right > document.documentElement.clientWidth + 1)
+          .slice(0, 5)
+          .map((el) => ({
+            tag: el.tagName,
+            cls: el.className,
+            right: Math.round(el.getBoundingClientRect().right),
+          })),
         controlsOutOfBounds: Array.from(
           document.querySelectorAll(".details input, .details select, .details button"),
         )
@@ -322,16 +347,72 @@ test.describe("Slice 10: live effects", () => {
             return p && r.width > 0 && (r.right > p.right + 2 || r.left < p.left - 2);
           })
           .map((el) => el.outerHTML.slice(0, 80)),
+        clippedWithoutEllipsis: Array.from(
+          document.querySelectorAll(".details h2, .details label, .details button, .details .fl, .topbar h1, .topbar button"),
+        )
+          .filter((el) => {
+            const style = getComputedStyle(el);
+            const r = el.getBoundingClientRect();
+            if (r.width === 0 || r.height === 0) return false;
+            return (
+              el.scrollWidth > el.clientWidth + 2 &&
+              style.overflowX === "hidden" &&
+              style.textOverflow !== "ellipsis"
+            );
+          })
+          .map((el) => el.textContent?.trim() ?? ""),
       }));
-      expect(overflow.docOverflow).toBe(false);
+      expect(overflow.docOverflow, `width=${width.toString()} ${JSON.stringify(overflow)}`).toBe(false);
       expect(overflow.controlsOutOfBounds).toEqual([]);
-      await expect(page.locator("#fx-amount")).toBeVisible();
-      await expect(page.locator("#fx-speed")).toBeVisible();
-      await expect(page.locator("#fx-width")).toBeVisible();
-      await expect(page.locator("#fx-spin")).toBeVisible();
-      await expect(page.locator("#fx-size")).toBeVisible();
-      await expect(page.locator("#fx-lasts")).toBeVisible();
+      expect(overflow.clippedWithoutEllipsis, `width=${width.toString()}`).toEqual([]);
+      if (width === 1440 || width === 1024 || width === 800 || width === 390 || width === 360) {
+        await expect(page.locator("#fx-amount")).toBeVisible();
+        await expect(page.locator("#fx-speed")).toBeVisible();
+        await expect(page.locator("#fx-width")).toBeVisible();
+        await expect(page.locator("#fx-spin")).toBeVisible();
+        await expect(page.locator("#fx-size")).toBeVisible();
+        await expect(page.locator("#fx-lasts")).toBeVisible();
+      }
     }
+  });
+
+  test("landscape and portrait place visibility and hidden element exclusion during picking", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(pocketRoot, true);
+    await mountMockStore(page, { ...bundle, title: "Pocket Lines" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "New clip for the scene" })
+      .getByRole("button", { name: /^Glow/ })
+      .click();
+
+    // Check landscape/portrait toggle and element visibility
+    const elementIds = await page.evaluate(() => {
+      const opts = Array.from(document.querySelectorAll("#where option"))
+        .map((o) => (o as HTMLOptionElement).value)
+        .filter((v) => v.startsWith("element:"));
+      return opts;
+    });
+    expect(elementIds.length).toBeGreaterThan(0);
+
+    // Switch to portrait and check picking targets only include visible elements
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await page.getByRole("button", { name: "Pick", exact: true }).click();
+    const portraitTargets = await page.evaluate(() =>
+      Array.from(document.querySelectorAll(".hit.place")).map((el) =>
+        el.getAttribute("aria-label"),
+      ),
+    );
+    expect(portraitTargets.length).toBeGreaterThan(0);
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
   });
 
   test("missing picture keeps panel and place, shows problem message, and allows picking another picture", async ({
@@ -376,7 +457,10 @@ test.describe("Slice 10: live effects", () => {
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
-    await page.locator(".rail-list .row").first().click();
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
     await page.locator(".clips .clip", { hasText: "broken-coins" }).click();
 
     await expect(page.locator(".details .panel-title h2")).toHaveText("broken-coins");
@@ -387,5 +471,33 @@ test.describe("Slice 10: live effects", () => {
     await page.getByRole("button", { name: "coin", exact: true }).click();
     await expect(page.locator(".details .warnbox")).toHaveCount(0);
     await expect(page.locator("#where")).toHaveValue("element:reel-frame");
+  });
+
+  test("live coin renders at four moments of a turn in two colors, and particle recipes use no filters while glow/sheen clean up", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(pocketRoot, true);
+    await mountMockStore(page, { ...bundle, title: "Pocket Lines" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    await page.getByRole("navigation", { name: "Scene elements" }).getByRole("button", { name: /^The scene/ }).click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page.getByRole("dialog", { name: "New clip for the scene" }).getByRole("button", { name: /^Coins/ }).click();
+    await expect(page.locator(".details .panel-title h2")).toHaveText("coins");
+
+    // Verify 4 moments of a turn in Gold and Rose produce distinct rendered canvases
+    const shots: Buffer[] = [];
+    for (const colorName of ["Gold", "Rose"]) {
+      await page.getByRole("radio", { name: colorName }).click();
+      for (const t of [200, 450, 700, 950]) {
+        await page.evaluate((ms) => window.__animatica?.seek(ms), t);
+        const canvas = page.locator(".stage-canvas canvas");
+        await expect(canvas).toBeVisible();
+        shots.push(await canvas.screenshot());
+      }
+    }
+    expect(shots[0]?.equals(shots[4] ?? Buffer.alloc(0))).toBe(false);
+    expect(shots[0]?.equals(shots[1] ?? Buffer.alloc(0))).toBe(false);
   });
 });

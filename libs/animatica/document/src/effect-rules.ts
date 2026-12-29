@@ -170,7 +170,7 @@ export function strongestColorFromRamp(
     const max = Math.max(r, g, b);
     const min = Math.min(r, g, b);
     const chroma = max - min;
-    const score = chroma * 1.2 + max;
+    const score = chroma + max * 2;
     if (score > bestScore) {
       bestScore = score;
       best = c;

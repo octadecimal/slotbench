@@ -338,11 +338,14 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
           : false;
     });
 
+  const particleControls = controls.kind === "particles" ? controls : undefined;
   const showPictureSection =
     clip.recipe.kind === "particles" &&
     (clip.recipe.sprite.kind !== "shape" ||
       clip.recipe.sprite.shape === "coin" ||
-      (!controls.rising && controls.emissionKind === "stream"));
+      (particleControls !== undefined &&
+        !particleControls.rising &&
+        particleControls.emissionKind === "stream"));
 
   const showKeepsGoing =
     controls.kind === "sheen" ||

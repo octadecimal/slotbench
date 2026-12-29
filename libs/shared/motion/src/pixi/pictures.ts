@@ -60,43 +60,25 @@ function shapeTexture(shape: "circle" | "star" | "coin") {
   canvas.width = canvas.height = 128;
   const context = canvas.getContext("2d")!;
   if (shape === "coin") {
-    const face = context.createLinearGradient(0, 2, 0, 126);
-    face.addColorStop(0, "#ffffff");
-    face.addColorStop(0.55, "#e8e8e8");
-    face.addColorStop(1, "#aeaeae");
-    context.fillStyle = face;
+    const g = context.createRadialGradient(46, 44, 6, 64, 66, 64);
+    g.addColorStop(0, "#fff");
+    g.addColorStop(0.55, "#e6e6e6");
+    g.addColorStop(1, "#a6a6a6");
+    context.fillStyle = g;
     context.beginPath();
     context.arc(64, 64, 62, 0, Math.PI * 2);
     context.fill();
-
-    // Rim with slightly darker lower edge
-    const rim = context.createLinearGradient(0, 2, 0, 126);
-    rim.addColorStop(0, "#d8d8d8");
-    rim.addColorStop(1, "#8c8c8c");
-    context.strokeStyle = rim;
-    context.lineWidth = 8;
+    context.strokeStyle = "#b2b2b2";
+    context.lineWidth = 7;
     context.beginPath();
     context.arc(64, 64, 56, 0, Math.PI * 2);
     context.stroke();
-
-    // Soft light side
-    const sheen = context.createLinearGradient(16, 16, 86, 86);
-    sheen.addColorStop(0, "rgba(255,255,255,0.45)");
-    sheen.addColorStop(0.6, "rgba(255,255,255,0)");
-    context.fillStyle = sheen;
-    context.beginPath();
-    context.arc(64, 64, 52, 0, Math.PI * 2);
-    context.fill();
-
-    // Small raised middle
-    context.fillStyle = "#c8c8c8";
-    context.beginPath();
-    context.arc(65, 66, 22, 0, Math.PI * 2);
-    context.fill();
-    context.fillStyle = "#ffffff";
+    context.fillStyle = "#f4f4f4";
+    context.lineWidth = 3;
     context.beginPath();
     context.arc(64, 64, 21, 0, Math.PI * 2);
     context.fill();
+    context.stroke();
   } else {
     context.fillStyle = "#fff";
     context.beginPath();

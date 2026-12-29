@@ -1808,3 +1808,221 @@ export async function createLivePicture(
     },
   };
 }
+
+export interface BenchSession {
+  readonly hasGpuTimer: boolean;
+  setCase(litCount: 0 | 1 | 5 | 15, lit: boolean): void;
+  tick(timeMs: number): void;
+  destroy(): void;
+}
+
+/**
+ * Self-contained demo benchmark player for phone FPS measurement of glow + sheen
+ * on 1, 5, and 15 reel places without needing a scene store.
+ */
+export async function createBenchSession(
+  host: HTMLElement,
+): Promise<BenchSession> {
+  const width = 960;
+  const height = 540;
+  const app = new Application();
+  await app.init({
+    width,
+    height,
+    backgroundColor: 0x151514,
+    resolution: Math.min(3, window.devicePixelRatio || 1),
+    autoDensity: true,
+    autoStart: false,
+    antialias: true,
+  });
+  app.canvas.style.width = "100%";
+  app.canvas.style.height = "auto";
+  app.canvas.style.display = "block";
+  host.appendChild(app.canvas);
+
+  const gl = app.canvas.getContext("webgl2");
+  const hasGpuTimer = Boolean(
+    gl?.getExtension("EXT_disjoint_timer_query_webgl2"),
+  );
+
+  const cellCanvas = document.createElement("canvas");
+  cellCanvas.width = 128;
+  cellCanvas.height = 128;
+  const ctx = cellCanvas.getContext("2d");
+  if (ctx) {
+    ctx.fillStyle = "#ffc53a";
+    ctx.beginPath();
+    ctx.roundRect(14, 14, 100, 100, 18);
+    ctx.fill();
+    ctx.fillStyle = "#7a4524";
+    ctx.beginPath();
+    ctx.arc(64, 64, 28, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const cellTex = Texture.from(cellCanvas, true);
+
+  const demoScene: BuiltScene = {
+    projectId: "bench",
+    sceneId: "bench",
+    state: "built",
+    schemaVersion: 1,
+    revisionId: "1",
+    layouts: {
+      landscape: {
+        size: { width, height },
+        safeArea: { x: 0, y: 0, width, height },
+        placements: {
+          bg: {
+            position: { x: 0, y: 0 },
+            scaleX: 1,
+            scaleY: 1,
+            rotation: 0,
+            visible: true,
+            opacity: 1,
+          },
+          reels: {
+            position: { x: 120, y: 60 },
+            scaleX: 1,
+            scaleY: 1,
+            rotation: 0,
+            visible: true,
+            opacity: 1,
+          },
+        },
+      },
+    },
+    grid: {
+      columns: 5,
+      rows: 3,
+      opening: { x: 120, y: 60, width: 720, height: 420 },
+      symbols: Array.from({ length: 15 }, () => "sym"),
+    },
+    variants: [
+      {
+        id: "bench-sym",
+        assetId: "bench-sym",
+        sourceId: "bench-sym",
+        crop: {
+          source: { width: 128, height: 128 },
+          region: { x: 0, y: 0, width: 128, height: 128 },
+          output: { width: 128, height: 128 },
+        },
+        pivot: { x: 64, y: 64 },
+      },
+    ],
+    symbols: [
+      { id: "sym", name: "Symbol", assetId: "bench-sym", variantId: "bench-sym" },
+    ],
+    hierarchy: {
+      roots: ["bg", "reels"],
+      elements: [
+        {
+          id: "bg",
+          kind: "background",
+          name: "Background",
+          assetId: "bench-sym",
+          variantId: "bench-sym",
+        },
+        { id: "reels", kind: "reels", name: "Reels" },
+      ],
+    },
+  };
+
+  const cellSprites = new Map<string, Sprite>();
+  const reelsContainer = new Container();
+  const frontContainer = new Container();
+  app.stage.addChild(reelsContainer);
+  app.stage.addChild(frontContainer);
+
+  const cellW = 720 / 5;
+  const cellH = 420 / 3;
+  for (let r = 0; r < 3; r += 1) {
+    for (let c = 0; c < 5; c += 1) {
+      const sp = new Sprite(cellTex);
+      sp.position.set(120 + c * cellW + 8, 60 + r * cellH + 8);
+      sp.width = cellW - 16;
+      sp.height = cellH - 16;
+      reelsContainer.addChild(sp);
+      cellSprites.set(`reel:${c.toString()},${r.toString()}`, sp);
+    }
+  }
+
+  let player: MotionPlayer | undefined;
+
+  function mountCase(litCount: 0 | 1 | 5 | 15, lit: boolean) {
+    if (player) {
+      player.destroy();
+      player = undefined;
+    }
+    if (!lit || litCount === 0) {
+      app.render();
+      return;
+    }
+    const clips: Clip[] = [];
+    for (let i = 0; i < litCount; i += 1) {
+      const column = i % 5;
+      const row = Math.floor(i / 5);
+      const place = { kind: "reel" as const, column, row };
+      clips.push({
+        kind: "effect",
+        id: `b-glow-${i.toString()}`,
+        name: `b-glow-${i.toString()}`,
+        place,
+        length: null,
+        recipe: { kind: "glow", color: 0xffc53a, opacity: 0.55, radius: 40 },
+      });
+      clips.push({
+        kind: "effect",
+        id: `b-sheen-${i.toString()}`,
+        name: `b-sheen-${i.toString()}`,
+        place,
+        length: null,
+        recipe: {
+          kind: "sheen",
+          angle: 0.35,
+          width: 0.16,
+          color: 0xfff4e6,
+          opacity: 0.6,
+          period: 2000,
+        },
+      });
+    }
+    const motion: MotionDocument = { schemaVersion: 1, rigs: [], clips };
+    const motionScene: MotionScene = {
+      layout: demoScene,
+      pictures: new Map([["bench-sym", cellTex]]),
+      shownPictures: new Map(),
+      view: { layout: "landscape" },
+      front: () => frontContainer,
+      artwork: (place) =>
+        place.kind === "reel"
+          ? cellSprites.get(
+              `reel:${place.column.toString()},${place.row.toString()}`,
+            )
+          : undefined,
+      rig: () => undefined,
+    };
+    player = playMotion(motionScene, motion);
+    for (const c of clips) {
+      player.play(c.name, 0);
+    }
+    player.draw(0);
+    app.render();
+  }
+
+  return {
+    hasGpuTimer,
+    setCase(litCount, lit) {
+      mountCase(litCount, lit);
+    },
+    tick(timeMs) {
+      player?.draw(timeMs);
+      app.render();
+    },
+    destroy() {
+      player?.destroy();
+      cellTex.destroy(true);
+      app.destroy(true);
+    },
+  };
+}

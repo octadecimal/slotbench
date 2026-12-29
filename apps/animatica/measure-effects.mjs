@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { chromium } from "playwright";
+import { createReadyEffect } from "@slotbench/animatica-document";
+import { chromium } from "@playwright/test";
 
-const port = Number(process.env.ANIMATICA_E2E_PORT ?? 5296);
+const port = Number(process.env.ANIMATICA_E2E_PORT ?? 5398);
 const url = `http://127.0.0.1:${port.toString()}`;
 const pocketRoot = resolve(import.meta.dirname, "../../libs/mechanaria/games/pocket-lines");
 
@@ -29,31 +30,6 @@ function stats(arr) {
   const p50 = sorted[Math.floor(sorted.length * 0.5)] ?? 0;
   const p95 = sorted[Math.floor(sorted.length * 0.95)] ?? 0;
   return { p50: Number(p50.toFixed(2)), p95: Number(p95.toFixed(2)) };
-}
-
-function makeCoins(id, rate, lifeMs = 1700) {
-  return {
-    kind: "effect",
-    id,
-    name: id,
-    place: { kind: "screen" },
-    length: null,
-    recipe: {
-      kind: "particles",
-      emission: { kind: "stream", rate },
-      life: [lifeMs, lifeMs],
-      speed: [80, 180],
-      angle: [Math.PI / 2 - 0.36, Math.PI / 2 + 0.36],
-      drag: 0.25,
-      gravity: 560,
-      spin: [-6, 6],
-      spread: [900, 20],
-      size: [[0, 22], [0.15, 36], [1, 32]],
-      opacity: [[0, 1], [0.85, 1], [1, 0]],
-      color: [[0, 0xffc53a], [1, 0xd98a1c]],
-      sprite: { kind: "shape", shape: "coin" },
-    },
-  };
 }
 
 const bundle = loadPocketBundle();
@@ -105,59 +81,84 @@ await page.route("**/scene-store/pictures/*", async (route) => {
   await route.fulfill({ status: 200, contentType: "image/png", body: bytes });
 });
 
-await page.goto(url);
-await page.waitForSelector(".rail-list .row");
+async function measureClips(label, clips, cpuRates = [4, 6]) {
+  for (const cpuRate of cpuRates) {
+    await page.goto(url);
+    await page.locator(".meter").waitFor();
+    const hasGpuTimer = await page.evaluate(() => {
+      const c = document.createElement("canvas");
+      const gl = c.getContext("webgl2");
+      return Boolean(gl?.getExtension("EXT_disjoint_timer_query_webgl2"));
+    });
+    await page.evaluate((list) => {
+      for (const clip of list) {
+        window.__animatica?.runCommand({ kind: "add-clip", clip });
+      }
+      if (list.length > 1) {
+        window.__animatica?.runCommand({
+          kind: "add-clip",
+          clip: {
+            kind: "sequence",
+            id: "m-seq-idle",
+            name: "idle",
+            length: 10000,
+            markers: [],
+            blocks: list.map((c, i) => ({
+              id: `b-${i}`,
+              clipId: c.id,
+              start: 0,
+              length: 10000,
+              place: c.place,
+            })),
+          },
+        });
+      }
+    }, clips);
 
-async function measureCase(label, rate, setupFn) {
-  for (const cpuRate of [4, 6]) {
+    const elementsBtn = page.getByRole("button", { name: "Elements" });
+    if (await elementsBtn.isVisible()) await elementsBtn.click();
+    await page.getByRole("navigation", { name: "Scene elements" }).getByRole("button", { name: /^The scene/ }).click();
+    if (clips.length === 1) {
+      await page.locator(".clips .clip", { hasText: clips[0].name }).first().click();
+    } else if (clips.length > 1) {
+      await page.locator(".clips .clip", { hasText: "idle" }).first().click();
+    }
+
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: cpuRate });
-    await setupFn();
+    const playBtn = page.getByRole("button", { name: "Play" });
+    if ((await playBtn.isVisible()) && (await playBtn.isEnabled())) {
+      await playBtn.click();
+    }
     await page.evaluate(() => window.__animatica?.resetLiveStats());
-    await page.waitForTimeout(900);
-    const durations = await page.evaluate(
-      () => window.__animatica?.getLiveStats()?.drawDurationsMs ?? [],
-    );
+    await page.waitForTimeout(4000);
+    const liveStats = await page.evaluate(() => window.__animatica?.getLiveStats());
+    const durations = liveStats?.drawDurationsMs ?? [];
+    const intervals = liveStats?.frameIntervalsMs ?? [];
     const { p50, p95 } = stats(durations);
-    console.log(`${label} (${cpuRate}x CPU): p50=${p50}ms, p95=${p95}ms (n=${durations.length})`);
+    const fpsArr = intervals.filter((ms) => ms > 0).map((ms) => 1000 / ms);
+    const sortedFps = [...fpsArr].sort((a, b) => a - b);
+    const fpsMid = Number((sortedFps[Math.floor(sortedFps.length * 0.5)] ?? 0).toFixed(1));
+    const fpsLow = Number((sortedFps[Math.floor(sortedFps.length * 0.05)] ?? 0).toFixed(1));
+    console.log(
+      `${label} (${cpuRate}x CPU, gpuTimer=${hasGpuTimer}): p50=${p50}ms, p95=${p95}ms, fps50=${fpsMid}, fpsLow5%=${fpsLow} (n=${durations.length})`,
+    );
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
   }
 }
 
-// Measure each of the 5 recipes alone + all together + coins at 100/200/400/800
-await measureCase("coins-default", 4, async () => {
-  await page.locator(".rail-list .row").first().click();
-  await page.getByRole("button", { name: "New", exact: true }).click();
-  await page.getByRole("dialog", { name: "New clip for the scene" }).getByRole("button", { name: /^Coins/ }).click();
-});
+await measureClips("baseline-no-fx", [], [1]);
 
-for (const count of [100, 200, 400]) {
-  await measureCase(`coins-${count}`, 4, async () => {
-    await page.evaluate((c) => {
-      const clip = {
-        kind: "effect",
-        id: `m-coins-${c}`,
-        name: `coins-${c}`,
-        place: { kind: "screen" },
-        length: null,
-        recipe: {
-          kind: "particles",
-          emission: { kind: "stream", rate: c },
-          life: [1000, 1000],
-          speed: [80, 180],
-          angle: [1.21, 1.93],
-          drag: 0.25,
-          gravity: 560,
-          spin: [-6, 6],
-          spread: [900, 20],
-          size: [[0, 22], [0.15, 36], [1, 32]],
-          opacity: [[0, 1], [0.85, 1], [1, 0]],
-          color: [[0, 0xffc53a], [1, 0xd98a1c]],
-          sprite: { kind: "shape", shape: "coin" },
-        },
-      };
-      window.__animatica?.runCommand({ kind: "add-clip", clip });
-    }, count);
-  });
+for (const kind of ["glow", "sheen"]) {
+  for (const count of [1, 5, 15]) {
+    const clips = [];
+    for (let i = 0; i < count; i += 1) {
+      const col = i % 5;
+      const row = Math.floor(i / 5);
+      const base = createReadyEffect(kind, `m-${kind}-${i}`, `m-${kind}-${i}`);
+      clips.push({ ...base, length: null, place: { kind: "reel", column: col, row } });
+    }
+    await measureClips(`${kind}-${count}-reels`, clips, [1]);
+  }
 }
 
 await browser.close();
-void makeCoins;
