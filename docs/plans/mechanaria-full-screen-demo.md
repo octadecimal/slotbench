@@ -5,11 +5,11 @@
 **Follows:** [Mechanaria: play a finished game for real](mechanaria-play-a-game.md)
 **Affects:** Animatica, Shared
 
-Proposed on Dec 29, 2026. No slice deploys a site, puts a demo online, changes a server or costs money.
+Approved on Dec 29, 2026. No slice deploys a site, puts a demo online, changes a server or costs money.
 
 [Planning index](../plans.md) · [Decisions](#decisions) · [What the demo does](#what-the-demo-does) · [Design](#design) · [Order](#order) · [Slices](#slices) · [What stays out](#what-stays-out) · [Risks](#risks)
 
-**Goal** One of the full screen demos, the one with a stone figure, runs on Mechanaria by Jan 12, 2027. It works in portrait and in landscape, looks and moves at least as well as the page made by hand, and never shows fewer than 60 pictures a second on the measured machine.
+**Goal** One of the full screen demos, the one with a stone figure, runs on Mechanaria by Jan 12, 2027. It works in portrait and in landscape, looks and moves at least as well as the page made by hand, and never shows fewer than 60 pictures a second, on the measured machine and on the owner's phone.
 
 ## Why
 
@@ -22,11 +22,13 @@ The move also gives the engine what every game needs around it: a loading screen
 1. "If any of our demos are running at less than 60fps then that's a red flag", and "we don't want to build battery drainers" (the owner, Dec 29, 2026).
 2. "Let's allow our demos to go up to max frame rate. Later in the engine we can configure that" (the owner, Dec 29, 2026). So the screen's own speed is the default, and a game can set a limit.
 3. After a demo had become slow on their phone: "Something we want to discover now rather than later" (the owner, Dec 29, 2026). So what a picture costs is limited and measured from the start ([What a picture may cost](#what-a-picture-may-cost)).
+4. The demo with the stone figure is rebuilt as a real Mechanaria game, with the loading screen and full screen built into the engine: "Yes!" (the owner, Dec 29, 2026). This releases all slices of this plan.
+5. The symbols are the suggested mix of three carved stones, a lantern, a nugget and a crystal, "for now" (the owner, Dec 29, 2026). They are undecided between it and a flatter set. So the set must be [easy to swap](#slice-4-the-stone-figure-plays-on-mechanaria).
 
 ## Decided for the owner, can be changed
 
 - **The demo becomes a real game,** not a film on the engine's stage. Emotiona's six-symbol math decides each spin, the reels carry separate symbols, and what shows is what the math recorded.
-- **One set of symbols for both layouts.** Today the two layouts of the demo show different boards and different symbols, painted into the background. A game has one set. So at least one of the layouts gets other symbols than it has now. A person picks them.
+- **One set of symbols for both layouts.** Today the two layouts of the demo show different boards and different symbols, painted into the background. A game has one set. So at least one of the layouts gets other symbols than it has now.
 - **A page that needs no server.** The demos are plain files on a web address. So the page can bring its rounds along and draw them itself, with play money.
 - **The drawings change only in a big win.** Smaller wins move the resting drawing. The owner liked whole drawings best for big moments, and small live movement for the rest.
 - **On Jan 9, 2027 the plan is checked.** If Slice 3 is not merged by then, or Slice 4 has no pictures, the demo keeps its page made by hand and loses the line.
@@ -54,7 +56,7 @@ The move also gives the engine what every game needs around it: a loading screen
 - **As fast as the screen, unless the game sets a limit.** The limit is one number, `maxFrameRate`, from 30 to 240. It holds for the whole page: with it, the clock's frame listeners and the drawing run at most that often.
 - **Movement goes by time,** never by the number of pictures. At 60, 120 and 144 a second everything is in the same place at the same time.
 - **Nothing is drawn that nobody sees.** A game in which nothing moves asks for no picture, as today. A hidden page draws nothing at all. Today a waiting timer can still make it draw. When the page is seen again, it draws once.
-- **As sharp as makes sense.** The stage draws at the screen's density, but no sharper than two limits allow. On a phone or tablet these are 1.5 points for each pixel of the scene and 1.75 million points in all. Elsewhere they are 2.5 and 5 million. The first is what the pictures can show. The second holds for a scene with large pictures too, which would pass the first at a phone's full density. More costs much and is hardly seen. A game can set another first limit, `maxSharpness`, from 1 to 3. A device whose main pointer is a finger counts as a phone or tablet.
+- **As sharp as makes sense.** The stage draws at the screen's density, but no sharper than two limits allow. On a phone or tablet these are 1.5 points for each pixel of the scene and 1.75 million points in all. Elsewhere they are 2.5 and 5 million. The first is what the pictures can show. The second holds for a scene with large pictures too, which would pass the first at a phone's full density. More costs much and is hardly seen: 1.5 times as sharp is 2.25 times as many points. A game can set its own first limit, `maxSharpness`, from 1 to 3, one number for phones and tablets and one for the rest. A game with a costly figure sets what its measurements show, and not what looks right on a computer. A device whose main pointer is a finger counts as a phone or tablet.
 - **Sharpness gives way first.** If a device stays under 54 pictures a second for one second, the stage draws a third fewer points, up to three times, but never fewer than one for each pixel of the page. If a step does not help, as on a phone that saves power, it goes back and stays there. A turn or a new size starts all of it again. A game with a limit under 60 is measured against nine tenths of its limit.
 - **The speed check is a command, and not part of CI.** It has two parts, because a slowed processor alone does not notice too many pixels: a strong graphics card hides them. A phone's does not.
 
@@ -76,19 +78,30 @@ The move also gives the engine what every game needs around it: a loading screen
 
 - **The first part needs a browser that draws with a graphics card** and shows 60 pictures a second. It measures both before it starts, and refuses to judge otherwise.
 - **The yardstick is set once by a real phone.** On the owner's phone both have to keep 60 pictures a second. If one does not, it gets fewer layers until it does, and the budget with it.
-- **A real phone is the last word.** With `?check` in its address a page plays the same moments by itself and then shows the result as text. So a phone only has to open a link. It plays the game's recorded rounds where the page can have them.
+- **A real phone is the last word** ([below](#on-the-owners-phone)). With `?check` in its address a page plays the same moments by itself and then shows the result as text: the slowest half second, the moment in which it fell, and the sharpness at the start and at the end. So a phone only has to open a link. It plays the game's recorded rounds where the page can have them.
 - **One missed picture a second is allowed,** because measuring alone can cost one. The time that a picture needs also shows whether a screen of 120 would be filled: that takes 8.3 ms.
 - **A moment that a game does not have is named as left out,** such as tension before Slice 8 of the play plan, or a special win in Pocket Lines.
 - **It takes a game's folder or an address.** So the pages made by hand can be measured in the same way, as long as they name their moments.
 - **The rule is for every game and demo,** and stands in Mechanaria's instructions. A pull request that adds something that moves shows the result.
 
+### On the owner's phone
+
+Their screen shows 120 pictures a second when nothing holds it back. One demo fell to 37 in a big win, and they saw it.
+
+- **No half second shows fewer than 60 pictures a second,** from the first spin on, in any moment of the check and in both layouts. It holds at the sharpness that the game starts with. If the screen itself is set to 60, one missing picture in a half second is allowed.
+- **Each slice that draws has this as a line under Verify.** Its pull request gives the `?check` link, and the owner opens it when it suits them.
+- **A slice that merges on green does not wait for that.** Both parts of the speed check decide about its merge. If the phone then shows less, it is mended before the next slice that draws starts. Slice 4 waits for the phone.
+
 ### What a picture may cost
 
-A demo made by hand became slow on a phone when it filled the screen. The new page around it cost nothing. All of it came from the canvas: 4.6 times as many pixels, times about nine layers that each covered the screen. The engine could make the same mistake. Today it draws at the full density of the screen, and it hands a picture to the graphics card only when the picture is first shown, so the first spin can stutter.
+A demo made by hand became slow on a phone when it filled the screen. The new page around it cost nothing. All of it came from the canvas: 4.6 times as many pixels, times about nine layers that each covered the screen. A second demo was slow for other reasons: it drew eleven soft shadows anew on every picture of a big win, a button blurred the moving game behind it, and a small figure was drawn almost four times as large as it was shown. The engine could make the same mistake. Today it draws at the full density of the screen, and it hands a picture to the graphics card only when the picture is first shown, so the first spin can stutter.
 
 - **A budget for layers.** Everything that is drawn for one picture, added up, covers the canvas at most four times at rest and six times at any moment. Each piece counts with its rectangle, as far as it lies on the canvas. What is drawn into a picture in between counts twice, as with a filter or a mask that is a picture. A mask that is a plain shape does not. Empty edges count too, so pictures and meshes leave them out. By a first count, Pocket Lines draws about two at rest and four in a big win. Sample Six comes close to both limits, or a little over them, mostly through its mask, its frame and empty stand-ins. These are first values, and the yardstick's phone decides about them.
-- **Soft light and shadows are made once.** A blur, a glow or a soft shadow is a picture that is made while the game loads, or again after a new size. None is made for a picture of the round. No filter covers more than the piece that needs it.
-- **Everything is on the graphics card before the first spin,** for both layouts and both looks. The loading ends only then. After the browser took the graphics away, it happens again before the game goes on.
+- **Soft light and shadows are made once.** A blur, a glow or a soft shadow is a picture that is made while the game loads, or again after a new size. None is made for a picture of the round, and no blur, soft shadow or filter runs live in a win. Two exceptions stay, because the motion player needs them: a figure in parts that is see-through, and an outline. They are only as large as the piece is shown, and count twice in the budget.
+- **Nothing is drawn larger than it is shown.** A picture in between has the size that the piece has on the screen, and not that of its source. The command makes a picture smaller that has more than 2.5 points for each pixel it covers in the scene at its largest.
+- **Only the reels are masked and cleared,** never the whole screen for their sake.
+- **The page over the canvas costs nothing either.** No button, window or text blurs or filters the game behind it, as with `backdrop-filter`: the browser would do that again for every picture. They have a plain dark ground.
+- **Everything is on the graphics card before the first spin,** for both layouts and both looks. **The first big win is ready too:** everything that a win draws is drawn once behind the loading screen, unseen and without sound, and no round, balance or clock notices. The loading ends only then. After the browser took the graphics away, it happens again before the game goes on.
 - **In a round nothing new is made:** no picture, no texture and no upload, also in the first one. **So an amount that counts is put together from digits that are ready.** Today its words are drawn anew at each step. Words that change, such as the balance after a bet, may be drawn anew once for each change.
 - **CI can test this without a graphics card,** because it counts and does not time. So each game is tested on each change, and a slice that goes over the budget is seen at once.
 
@@ -133,9 +146,9 @@ A demo made by hand became slow on a phone when it filled the screen. The new pa
 
 ## Order
 
-- **Needed from the play plan:** Slices 5, 5a, 5c, 5b, 6 and 8, in the order that it has. Its Slice 7, the moving symbols, is not needed, and the demo gets it when it is there.
-- **Slice 1 can start at once,** beside them. It is best early, because the others then measure with it. It and the play plan's slices both change the stage, so the later one rebases.
-- **Slice 1a right after Slice 1,** and before the play plan's Slice 6, which adds the most to a picture.
+- **Needed from the play plan:** Slices 5, 5a, 5c, 5b, 6 and 8, in that order. Its Slice 7, the moving symbols, is not needed, and the demo gets it when it is there.
+- **Slice 1 can start at once,** beside the play plan's Slice 5c, or right after it. It has to be merged before Slice 1a, which measures with it. Both change the stage, so the later one rebases.
+- **Slice 1a right after the play plan's Slice 5c and Slice 1,** and before its Slices 5b and 6. Slice 5b repairs how pictures come back to the graphics card, and Slice 1a changes how they get there. So 5b comes second and does its work once.
 - **Slice 2 after Slice 1.** Both change the client's start. It needs nothing of the wins.
 - **Slice 3 after Slice 6 of the play plan,** because it adds a second rule beside the jump.
 - **Slice 4 last.** Its pictures can be made from now on, and need no code.
@@ -143,7 +156,7 @@ A demo made by hand became slow on a phone when it filled the screen. The new pa
 
 | By | Merged |
 | --- | --- |
-| Jan 2 | play plan 5a, 5c and 5b; Slices 1 and 1a |
+| Jan 2 | play plan 5a and 5c; Slices 1 and 1a; play plan 5b |
 | Jan 5 | play plan 6 and 8; Slice 2; the pictures are picked |
 | Jan 7 | Slice 3 |
 | Jan 9 | Slice 4 can be looked at. The check of this plan |
@@ -157,7 +170,7 @@ On Dec 28, twelve slices of Mechanaria were merged. So the code fits into this t
 
 ### Slice 1: As fast as the screen, and never under 60
 
-- **Status:** proposed
+- **Status:** authorized on Dec 29, 2026
 - **Merge:** on green
 - **Gates:** the builder can open the demos' shared file for the screen, whose numbers this slice takes over, and its checksum is the one in the brief
 - **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/AGENTS.md`, `apps/mechanaria/**`, `docs/plans/mechanaria-full-screen-demo.md`
@@ -169,18 +182,18 @@ On Dec 28, twelve slices of Mechanaria were merged. So the code fits into this t
 - **What fails is mended here if it is small.** If the cause is larger, the pull request names it with what it costs, and the coordinator decides where it goes. The check itself is not made easier.
 - `?fps` in the address shows the pictures a second, the slowest half second and the sharpness, so that the owner can look at it on a phone. `?check` plays the check's moments and shows the result. Neither loads anything without its word in the address.
 
-**Verify** With a clock held by the test, steps of 60, 120 and 144 a second show the same picture at the same time, in a spin and in a big win. With a limit of 60 on a screen of 144, every second has 59 or 60 pictures, and no two are more than three of the screen's steps apart. A limit under 30, over 240 or that is no number is refused by name. A hidden page, also one in which a timer ends, and a game in which nothing moves draw no picture in 5 s. After coming back, no clip jumps by the time away in a way it does not today. Slow pictures lower the sharpness step by step. When a step brings nothing, it goes back once and stays. A turn starts again. The picture at density 1 is the same as before this slice. At density 3.5 neither limit is passed in either game, in both layouts, on a phone and on a computer, and words and amounts are still sharp enough to read at 390 pixels wide, with pictures beside those of today. The second part of the check fails for a scene with four more layers that cover the screen, although the first part passes on a machine with a strong graphics card. Run twice, both parts judge the same. The first part of the check passes for both games. The second part's numbers for both are written down, and Slice 1a brings them under the yardstick. The first part fails for a game that wastes 20 ms on each picture, and for one whose stage draws every second picture while the page itself runs freely, and names the moment, and refuses to judge a browser that draws with the processor.
+**Verify** With a clock held by the test, steps of 60, 120 and 144 a second show the same picture at the same time, in a spin and in a big win. With a limit of 60 on a screen of 144, every second has 59 or 60 pictures, and no two are more than three of the screen's steps apart. A limit under 30, over 240 or that is no number is refused by name. A hidden page, also one in which a timer ends, and a game in which nothing moves draw no picture in 5 s. After coming back, no clip jumps by the time away in a way it does not today. Slow pictures lower the sharpness step by step. When a step brings nothing, it goes back once and stays. A turn starts again. The picture at density 1 is the same as before this slice. At density 3.5 neither limit is passed in either game, in both layouts, on a phone and on a computer, and words and amounts are still sharp enough to read at 390 pixels wide, with pictures beside those of today. The second part of the check fails for a scene with four more layers that cover the screen, although the first part passes on a machine with a strong graphics card. Run twice, both parts judge the same. The first part of the check passes for both games. The second part's numbers for both are written down, and Slice 1a brings them under the yardstick. The first part fails for a game that wastes 20 ms on each picture, and for one whose stage draws every second picture while the page itself runs freely, and names the moment, and refuses to judge a browser that draws with the processor. On [the owner's phone](#on-the-owners-phone) no half second shows fewer than 60 pictures a second, in both of today's games. If one does, the numbers go to Slice 1a, which mends it.
 
 ### Slice 1a: A picture costs little
 
-- **Status:** proposed
+- **Status:** authorized on Dec 29, 2026
 - **Merge:** on green
-- **Depends on:** Slice 1, mechanaria-play-a-game/5a, mechanaria-play-a-game/5b, mechanaria-play-a-game/5c
+- **Depends on:** Slice 1, mechanaria-play-a-game/5a, mechanaria-play-a-game/5c
 - **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/**`, `libs/mechanaria/games/**`, `libs/mechanaria/AGENTS.md`, `libs/shared/motion/**`, `apps/mechanaria/**`
 
 **Outcome** The first spin runs as smoothly as the tenth, and no game can grow too heavy for a phone without a test that says so. **Changes for members** The demo loads a moment longer and does not stutter in its first spin.
 
-- [What a picture may cost](#what-a-picture-may-cost) says what to build: the loading onto the graphics card, the count of layers, and the tests that hold both for every game in the folder of games and for a folder that the command makes.
+- [What a picture may cost](#what-a-picture-may-cost) says what to build: the loading onto the graphics card, the first big win behind the loading screen, the size of pictures in between and of those that the command makes, the count of layers, and the tests that hold both for every game in the folder of games and for a folder that the command makes.
 - **First, both games are counted** at rest, in a spin and in a big win, with each layer and what it covers. The list goes into the pull request.
 - **Three things are known to be made anew in a round today,** besides the amount: the boxes' soft light while they arrive, with their stamps at the first win; the circle and the star of the particles, at each start; and a picture in between for a figure in parts that is see-through, or for an outline. The first two are made while the game loads. The third stays, as small as the piece, and counts in the budget.
 - Empty pictures that only mark a place are not drawn.
@@ -188,11 +201,11 @@ On Dec 28, twelve slices of Mechanaria were merged. So the code fits into this t
 - The smoothing of edges by the graphics card is measured with and without. If nothing is lost to the eye, it is switched off when the stage starts. It cannot change later.
 - The rule stands in Mechanaria's instructions.
 
-**Verify** From the first picture on, twenty rounds with each size of win, a special win, a second look, a turn and a skip make no texture and upload none, but for words that change, once for each change. No step of a count does it. A new size may, once. After the graphics were taken away and given back, everything is there before the first picture. A picture that is slow to load keeps the loading screen, and none is missing in the first spin. Both games stay within the budget at every moment of a big win, in both layouts and looks. An amount that counts looks as before, in each language and currency of the tests. The test fails and names the layer for a game with a filter over the whole screen, for one that makes a blur in a round, for one that draws an amount anew at each step, and for one with three more sheets over the screen. All pictures of both games are the same as before this slice, within the limit of today's tests. Both parts of the speed check pass. The pull request gives the memory that the pictures take and how much longer the loading is.
+**Verify** From the first picture on, twenty rounds with each size of win, a special win, a second look, a turn and a skip make no texture and upload none, but for words that change, once for each change. No step of a count does it. A new size may, once. After the graphics were taken away and given back, everything is there before the first picture. The spin button that then turns black is a known fault, which Slice 5b of the play plan repairs next. If it goes away here, the pull request says so. The first big win after loading misses no more pictures than the second, and drawing it behind the loading screen changes no balance, round, clock or sound. A picture that is slow to load keeps the loading screen, and none is missing in the first spin. Both games stay within the budget at every moment of a big win, in both layouts and looks. An amount that counts looks as before, in each language and currency of the tests. The test fails and names the layer for a game with a filter over the whole screen, for one whose soft shadow runs live in a win, for one that draws a small piece at four times its size, for one that makes a blur in a round, for one that draws an amount anew at each step, and for one with three more sheets over the screen. All pictures of both games are the same as before this slice, within the limit of today's tests. Both parts of the speed check pass. On [the owner's phone](#on-the-owners-phone) no half second shows fewer than 60 pictures a second. The pull request gives the memory that the pictures take and how much longer the loading is.
 
 ### Slice 2: A game as a page of its own
 
-- **Status:** proposed
+- **Status:** authorized on Dec 29, 2026
 - **Merge:** on green
 - **Depends on:** Slice 1
 - **Gates:** the builder can open the two shared files of the demos, for the loading screen and for the screen around a demo, and their checksums are those in the brief
@@ -202,14 +215,15 @@ On Dec 28, twelve slices of Mechanaria were merged. So the code fits into this t
 
 - [The page around a game](#the-page-around-a-game) and [A page that needs no server](#a-page-that-needs-no-server) say what to build. The two are separate commits.
 - A part that `page.json` does not name is not there and is not loaded. Its code is loaded apart from the game's, so a game without it does not grow. The size file shows what each part adds.
+- **The corner elements have a plain dark ground.** Older copies of the demos' shared file blur the game behind them, and that is not taken over.
 - All texts of the page come from `page.json` or are fixed ones in English. They are shown as plain text and never as markup.
 - The page that stands alone can ask search engines to leave it out, with a setting that is on by default.
 
-**Verify** Beside the demo's own page, at the same sizes: the loading screen at its start, in its middle and at its end, a failed load, the borders, the three corner elements and the open window, at 360 × 640, 390 × 844, 892 × 412, 1280 × 720 and 1920 × 1080. Every difference is named. No corner element and no button for a recorded round covers a reel, a button or a readout, also not in the safe area of a phone with a notch. The keyboard reaches each of them, Escape closes the window, and the focus goes back. Full screen on and off, and a turn in each of them. A second look changes the borders. The loading screen never closes before the first picture, also when a picture comes late, and stays with its words when one is missing. The alone page plays fifty rounds with the network switched off after its loading. Over 100,000 draws from a seeded source the share of each round fits its weight, and the return comes out within its expected spread. A reload keeps the balance and the last grid. A shown round pays what its record says, and its button does nothing while a round runs. A build for a server holds no rounds. The build refuses a package that the server's reader refuses. A game without `page.json` has the same picture and the same first files as before.
+**Verify** Beside the demo's own page, at the same sizes: the loading screen at its start, in its middle and at its end, a failed load, the borders, the three corner elements and the open window, at 360 × 640, 390 × 844, 892 × 412, 1280 × 720 and 1920 × 1080. Every difference is named. No corner element and no button for a recorded round covers a reel, a button or a readout, also not in the safe area of a phone with a notch. The keyboard reaches each of them, Escape closes the window, and the focus goes back. Full screen on and off, and a turn in each of them. A second look changes the borders. The loading screen never closes before the first picture, also when a picture comes late, and stays with its words when one is missing. The alone page plays fifty rounds with the network switched off after its loading. Over 100,000 draws from a seeded source the share of each round fits its weight, and the return comes out within its expected spread. A reload keeps the balance and the last grid. A shown round pays what its record says, and its button does nothing while a round runs. A build for a server holds no rounds. The build refuses a package that the server's reader refuses. A game without `page.json` has the same picture and the same first files as before. A test fails when an element over the canvas blurs or filters what is behind it. With all parts of the page switched on, both parts of the speed check pass, and the numbers are those without them within 5%. On [the owner's phone](#on-the-owners-phone) no half second shows fewer than 60 pictures a second, also in full screen.
 
 ### Slice 3: A heavy figure with light inside
 
-- **Status:** proposed
+- **Status:** authorized on Dec 29, 2026
 - **Merge:** on green
 - **Depends on:** Slice 1a, mechanaria-play-a-game/6, mechanaria-play-a-game/8
 - **Gates:** the builder can open the demo's own page with its pictures, and its checksums are those in the brief
@@ -225,25 +239,26 @@ On Dec 28, twelve slices of Mechanaria were merged. So the code fits into this t
 - The reels say when tension begins and ends, if Slice 8 of the play plan does not do so already.
 - **Sample Six keeps its jump.** A second small list with a block figure, drawn by code, shows the rule and stands in the tests.
 
-**Verify** Beside the demo's own page, with the private pictures outside the repository: the figure at rest at eight moments, in the tremble, at 0, 16, 50, 100, 200 and 400 ms after the blow, in the cheer and on the way back. Place and size within 2 pixels of the scene, and brightness within 5%. Every other difference is named. One difference is known: there the shadow gets up to 10% wider in a big win. At rest, in the tremble, where the idle clip repeats and wherever one clip passes into another, no edge of the figure moves by more than 3 pixels between two frames of 16 ms, and no light changes by more than 10%. That holds also for a spin that follows at once. Only the changes of drawing, the 500 ms after them and the 130 ms before the way back are faster, and they are compared with the demo's own page. Exactly one drawing shows in every frame. The feet stay on their point within 1 pixel. After a skip, a jump and a turn the idle clip is where its clock says. A small and a medium win never show the way back of a big one. The shake leaves the scene exactly in its place, also when it is skipped, and does not come with less movement. A light on a packed part, on another picture of a part, on a picture without a light of its own, with a strength of 0 and over a blend. A quiet round passes the check of Slice 5c. The test that takes the graphics away has the blow as one more moment. The motion document of every existing game gives the same pictures as before. The speed check passes with the private pictures. The same list gives the same folder, byte for byte.
+**Verify** Beside the demo's own page, with the private pictures outside the repository: the figure at rest at eight moments, in the tremble, at 0, 16, 50, 100, 200 and 400 ms after the blow, in the cheer and on the way back. Place and size within 2 pixels of the scene, and brightness within 5%. Every other difference is named. One difference is known: there the shadow gets up to 10% wider in a big win. At rest, in the tremble, where the idle clip repeats and wherever one clip passes into another, no edge of the figure moves by more than 3 pixels between two frames of 16 ms, and no light changes by more than 10%. That holds also for a spin that follows at once. Only the changes of drawing, the 500 ms after them and the 130 ms before the way back are faster, and they are compared with the demo's own page. Exactly one drawing shows in every frame. The feet stay on their point within 1 pixel. After a skip, a jump and a turn the idle clip is where its clock says. A small and a medium win never show the way back of a big one. The shake leaves the scene exactly in its place, also when it is skipped, and does not come with less movement. A light on a packed part, on another picture of a part, on a picture without a light of its own, with a strength of 0 and over a blend. A quiet round passes the check of Slice 5c. The test that takes the graphics away has the blow as one more moment. The motion document of every existing game gives the same pictures as before. Both parts of the speed check pass with the private pictures. On [the owner's phone](#on-the-owners-phone) no half second shows fewer than 60 pictures a second, with the private pictures too. The same list gives the same folder, byte for byte.
 
 ### Slice 4: The stone figure plays on Mechanaria
 
-- **Status:** proposed
+- **Status:** authorized on Dec 29, 2026
 - **Merge:** after testing
 - **Depends on:** Slice 2, Slice 3, mechanaria-play-a-game/5a, mechanaria-play-a-game/5b, mechanaria-play-a-game/5c
-- **Gates:** the demo's pictures are ready with their list and checksums, as [below](#the-pictures-of-slice-4); a person has picked the symbols; someone who did not cut the frames has marked their inner edges
+- **Gates:** the demo's pictures are ready with their list and checksums, as [below](#the-pictures-of-slice-4); the symbols are the final ones that the coordinator sent; someone who did not cut the frames has marked their inner edges
 - **Touches:** `apps/mechanaria/**`, `libs/mechanaria/games/sample-six/**`, `docs/plans/mechanaria-full-screen-demo.md`
 
 **Outcome** The owner plays the demo on the engine, on a phone in both directions and on a computer. **Changes for members** None in the repository but mended faults, and what this plan learned.
 
 - The command makes the game's folder and the page that stands alone, both outside the repository.
 - **The buttons and readouts keep off the figure.** The list gets an optional place for the spin button and for the readouts in each layout, and a color for them, so that they fit the scene. The spin button has at least its present size.
+- **The symbols are easy to swap.** They are six picture files in a folder of their own, and the list names them by their part in the math and not by what they show. Another set takes other files of the same names and one run of the command. No code, math, recorded round or place on the reels changes.
 - What looks wrong is mended here if it is small, first with the small list of Slice 3, so that a test holds it.
 - **The pull request shows only pictures drawn by code.** Captures and clips of the demo go to the owner outside the repository.
 - **Putting it online is no part of this.** That needs the owner's word for this page.
 
-**Verify** The page made by hand and this one side by side, in both layouts: at rest, in a spin, in tension, in each part of a big win, on the way back and in a losing round, as pictures and as one clip each. The coordinator names every difference before the owner looks. The owner says whether it looks and moves at least as well. If they say no, the demo stays as it is and loses the line. Two hundred rounds without an error, a picture missing or a loss that is celebrated. Both parts of the speed check pass in both layouts, and the owner's phone passes with `?check`. The four measures of the reels' edge hold at ten moments of a spin. At 10 Mbit a second and 40 ms delay, the first picture comes at most 1 s later than in the page made by hand, and the report gives both sizes.
+**Verify** The page made by hand and this one side by side, in both layouts: at rest, in a spin, in tension, in each part of a big win, on the way back and in a losing round, as pictures and as one clip each. The coordinator names every difference before the owner looks. The owner says whether it looks and moves at least as well. If they say no, the demo stays as it is and loses the line. Two hundred rounds without an error, a picture missing or a loss that is celebrated. Both parts of the speed check pass in both layouts, and the owner's phone passes with `?check`: on [the owner's phone](#on-the-owners-phone) no half second shows fewer than 60 pictures a second. With a second set of six symbols, drawn by code, only the pictures of the symbols differ in the made folder, and every check passes again. The four measures of the reels' edge hold at ten moments of a spin. At 10 Mbit a second and 40 ms delay, the first picture comes at most 1 s later than in the page made by hand, and the report gives both sizes.
 
 ### The pictures of Slice 4
 
@@ -255,10 +270,10 @@ They are made outside this repository, where the demo was made, and stay there. 
 | Background | one for each layout, with the board painted in | the same two. What the board hides may stay |
 | Empty reels | none: symbols are painted on the boards | one for each layout, with the symbols taken out |
 | Frame | painted in | cut out of each layout, with its opening |
-| Symbols | three kinds in portrait, other ones in landscape | six separate pictures, one set for both |
+| Symbols | three kinds in portrait, other ones in landscape | six separate pictures, one set for both, which the coordinator sends |
 
 - **Both layouts share one grid,** and today's boards do not fit it: their proportions differ by 3.5%, and the [play plan](mechanaria-play-a-game.md#from-pictures-to-a-scene) allows 5% of one row, which is 1.7% of the board. So the opening of the portrait frame becomes about 6 of 322 pixels less high when it is cut. If that shows, the landscape frame is used in both layouts, as in the first game.
-- **Six symbols fit what is there:** three carved stones, a lantern, a nugget and a crystal. They can be painted and cut with Scenaria's own steps, which can already match symbols to a scene. That needs the graphics card for about an hour.
+- **The six symbols, for now** (Decision 5): three carved stones, a lantern, a nugget and a crystal. They can be painted and cut with Scenaria's own steps, which can already match symbols to a scene. That needs the graphics card for about an hour.
 
 ## What stays out
 
