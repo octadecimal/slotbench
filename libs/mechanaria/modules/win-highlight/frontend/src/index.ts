@@ -4,14 +4,25 @@ import { clock } from "mechanaria-engine-core/systems/clock";
 import { audio } from "mechanaria-engine-core/systems/frontend/audio";
 import {
   stage,
-  type Box,
   type Shape,
 } from "mechanaria-engine-core/systems/frontend/stage";
+import {
+  boxRules,
+  boxShapes,
+  glowShape,
+  type BoxKind,
+} from "./boxes.ts";
 import descriptor from "./descriptor.json" with { type: "json" };
 import { mergedOpenings } from "./openings.ts";
 
 /** A reel and a row, both from 0. */
 type Position = readonly [reel: number, row: number];
+
+interface KeptCell {
+  readonly reel: number;
+  readonly row: number;
+  readonly startedAt: number;
+}
 
 interface Active {
   readonly stop: () => void;
@@ -20,14 +31,18 @@ interface Active {
 
 const fadeShare = 0.15;
 const sheetFadeMs = 350;
-const leaveMs = 700;
+const leaveMs = boxRules.leaveMs;
 const dimOpacity = 0.55;
 const mediumSheet = 0.22;
 const bigSheet = 0.46;
+const smallBoxFactor = 0.75;
+const mediumBoxFactor = 0.9;
+const bigBoxFactor = 1;
 
 const easeInOut = (u: number) =>
   u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
 const easeOut = (u: number) => 1 - (1 - u) * (1 - u);
+const smooth = (u: number) => u * u * (3 - 2 * u);
 
 export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const { model, references, settings } = context;
@@ -36,23 +51,28 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const mediumLimit = settings["mediumLimit"] as number;
   const bigLimit = settings["bigLimit"] as number;
   const configuredStrength = settings["strength"] as number;
+  const kind = (settings["kind"] as BoxKind | undefined) ?? "gilded";
+  const color = (settings["color"] as string | undefined) ?? "#ffe9b0";
 
   const timer = context.system(clock);
   const sound = context.system(audio).sound(references["sound"]);
   const stageSystem = context.system(stage);
   const cells = stageSystem.element(references["cells"]);
+  const glow = stageSystem.element(references["glow"]);
   const drawing = cells?.attachDrawing();
+  const glowDrawing = glow?.attachDrawing();
 
   let marking: Active | undefined;
-  let sheetTimer: (() => void) | undefined;
+  let holdTimer: (() => void) | undefined;
   let leaving: (() => void) | undefined;
-  let kept: Position[] = [];
+  let kept: KeptCell[] = [];
   let held = false;
   let replayed = false;
   let leaveLayout: (() => void) | undefined;
 
   let roundStrength = stageSystem.reducedMotion ? 0 : configuredStrength;
   let sheetStart: number | undefined;
+  let winStart: number | undefined;
   let sheetTarget = 0;
 
   const readField = (name: string): unknown => {
@@ -85,6 +105,13 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     if (atLeastMultiple(multiple, bigLimit)) return bigSheet;
     if (atLeastMultiple(multiple, mediumLimit)) return mediumSheet;
     return 0;
+  };
+
+  const sizeFactorForRound = () => {
+    const multiple = readField("settled.winMultiple");
+    if (atLeastMultiple(multiple, bigLimit)) return bigBoxFactor;
+    if (atLeastMultiple(multiple, mediumLimit)) return mediumBoxFactor;
+    return smallBoxFactor;
   };
 
   const acceptedLinesInRound = (): number => {
@@ -122,18 +149,28 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     activeOpacity: number,
     heldOpacity: number,
     sheetAlpha: number,
+    at: number,
+    out = 1,
   ) => {
     const grid = cells?.grid.cells;
     if (!grid) return;
     const activeSet = new Set(active.map(([r, c]) => `${r},${c}`));
     const shapes: Shape[] = [];
+    const glowShapes: Shape[] = [];
+    const glowGrid = glow?.grid;
+    const sizeFactor = sizeFactorForRound();
+    const roundWinStart = winStart ?? at;
 
     if (sheetAlpha > 0 && cells) {
       const firstCell = grid[0]?.[0];
       const corner = firstCell
         ? 2 * Math.min(firstCell.width, firstCell.height) * 0.05
         : 0;
-      const openings = mergedOpenings(grid, kept, corner);
+      const openings = mergedOpenings(
+        grid,
+        kept.map(({ reel, row }) => [reel, row] as const),
+        corner,
+      );
       shapes.push({
         shape: "rectangle",
         ...cells.scene,
@@ -143,30 +180,82 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       });
     }
 
-    for (const [reel, row] of kept) {
+    for (const { reel, row, startedAt } of kept) {
       const cell = grid[reel]?.[row];
       if (!cell) {
         throw new Error(`There is no cell in row ${row} of reel ${reel}.`);
       }
-      const opacity = activeSet.has(`${reel},${row}`)
-        ? activeOpacity
-        : heldOpacity;
-      if (opacity > 0) shapes.push(outline(cell, opacity));
+      const isActive = activeSet.has(`${reel},${row}`);
+      if (kind === "plain") {
+        const opacity = isActive ? activeOpacity : heldOpacity;
+        if (opacity > 0) {
+          shapes.push(
+            ...boxShapes({
+              kind: "plain",
+              color,
+              cell,
+              reel,
+              now: at,
+              startedAt,
+              winStart: roundWinStart,
+              strength: roundStrength,
+              sizeFactor,
+              out: opacity,
+              lineDim: 1,
+            }),
+          );
+        }
+        continue;
+      }
+
+      const lineDim = held ? 1 : isActive ? 1 : dimOpacity;
+      const input = {
+        kind,
+        color,
+        cell,
+        reel,
+        now: at,
+        startedAt,
+        winStart: roundWinStart,
+        strength: roundStrength,
+        sizeFactor,
+        out,
+        lineDim,
+      };
+      shapes.push(...boxShapes(input));
+
+      const glowCell = glowGrid?.cells[reel]?.[row];
+      if (glowGrid && glowCell) {
+        const shape = glowShape(
+          { ...input, cell: glowCell },
+          glowGrid.opening,
+        );
+        if (shape) glowShapes.push(shape);
+      }
     }
+
     drawing?.draw(shapes);
+    glowDrawing?.draw(glowShapes);
   };
 
-  const addKept = (positions: readonly Position[]) => {
+  const addKept = (positions: readonly Position[], now: number) => {
     for (const [reel, row] of positions) {
-      if (!kept.some(([r, c]) => r === reel && c === row)) {
-        kept.push([reel, row]);
+      if (!kept.some((entry) => entry.reel === reel && entry.row === row)) {
+        kept.push({
+          reel,
+          row,
+          startedAt:
+            kind === "plain" || roundStrength === 0 || now === -Infinity
+              ? now
+              : now + reel * boxRules.columnStaggerMs,
+        });
       }
     }
   };
 
-  const stopSheetTimer = () => {
-    sheetTimer?.();
-    sheetTimer = undefined;
+  const stopHoldTimer = () => {
+    holdTimer?.();
+    holdTimer = undefined;
   };
 
   const stopLeaving = () => {
@@ -174,16 +263,25 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     leaving = undefined;
   };
 
-  const startSheetFade = () => {
-    stopSheetTimer();
-    if (sheetTarget <= 0 || sheetStart === undefined) return;
-    if (timer.now() - sheetStart >= sheetFadeMs) return;
-    sheetTimer = timer.eachFrame((at) => {
+  const startHoldAnimation = () => {
+    stopHoldTimer();
+    const needsSheetFade =
+      sheetTarget > 0 &&
+      sheetStart !== undefined &&
+      timer.now() - sheetStart < sheetFadeMs;
+    const needsBoxFrames = kind !== "plain" && roundStrength > 0;
+    if (!needsSheetFade && !needsBoxFrames) return;
+
+    holdTimer = timer.eachFrame((at) => {
       if (marking || leaving) return;
       const alpha = currentSheetOpacity(at);
-      drawState([], 0, held ? 1 : dimOpacity, alpha);
-      if (at - sheetStart! >= sheetFadeMs) {
-        stopSheetTimer();
+      drawState([], 0, held ? 1 : dimOpacity, alpha, at);
+      if (
+        !needsBoxFrames &&
+        sheetStart !== undefined &&
+        at - sheetStart >= sheetFadeMs
+      ) {
+        stopHoldTimer();
       }
     });
   };
@@ -194,19 +292,25 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     if (!held || !kept.length) {
       if (kept.length === 0) {
         drawing?.draw([]);
+        glowDrawing?.draw([]);
         return;
       }
-      const alpha = currentSheetOpacity(timer.now());
-      drawState([], 0, dimOpacity, alpha);
-      leaveLayout = cells?.onLayout(() =>
-        drawState([], 0, dimOpacity, currentSheetOpacity(timer.now())),
-      );
+      const now = timer.now();
+      const alpha = currentSheetOpacity(now);
+      drawState([], 0, dimOpacity, alpha, now);
+      leaveLayout = cells?.onLayout(() => {
+        const at = timer.now();
+        drawState([], 0, dimOpacity, currentSheetOpacity(at), at);
+      });
       return;
     }
-    const drawNow = () => drawState([], 0, 1, currentSheetOpacity(timer.now()));
+    const drawNow = () => {
+      const at = timer.now();
+      drawState([], 0, 1, currentSheetOpacity(at), at);
+    };
     drawNow();
     leaveLayout = cells?.onLayout(drawNow);
-    startSheetFade();
+    startHoldAnimation();
   };
 
   const mark = (positions: readonly Position[], duration: number) =>
@@ -219,6 +323,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           activeOpacity,
           dimOpacity,
           currentSheetOpacity(at),
+          at,
         );
       drawNow(start);
       const leave = cells?.onLayout(() => drawNow(timer.now()));
@@ -230,7 +335,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       const end = () => {
         stop();
         showHeld();
-        startSheetFade();
+        startHoldAnimation();
         resolve();
       };
       const stopFrames = timer.eachFrame((at) => {
@@ -248,7 +353,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
 
   const startLeaving = () => {
     stopLeaving();
-    stopSheetTimer();
+    stopHoldTimer();
     leaveLayout?.();
     leaveLayout = undefined;
     const start = timer.now();
@@ -256,12 +361,20 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     const startSheetAlpha = currentSheetOpacity(start);
     if (kept.length === 0 && startSheetAlpha <= 0) {
       drawing?.draw([]);
+      glowDrawing?.draw([]);
       return;
     }
     const drawFading = (at: number) => {
       const share = Math.min(1, (at - start) / leaveMs);
-      const factor = 1 - easeOut(share);
-      drawState([], 0, startBoxOpacity * factor, startSheetAlpha * factor);
+      const out = kind === "plain" ? 1 - easeOut(share) : 1 - smooth(share);
+      drawState(
+        [],
+        0,
+        startBoxOpacity * out,
+        startSheetAlpha * out,
+        at,
+        out,
+      );
     };
     leaveLayout = cells?.onLayout(() => drawFading(timer.now()));
     const stopFrames = timer.eachFrame((at) => {
@@ -273,7 +386,9 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         held = false;
         sheetTarget = 0;
         sheetStart = undefined;
+        winStart = undefined;
         drawing?.draw([]);
+        glowDrawing?.draw([]);
       } else {
         drawFading(at);
       }
@@ -283,7 +398,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
 
   const clearNow = () => {
     stopLeaving();
-    stopSheetTimer();
+    stopHoldTimer();
     marking?.stop();
     sound?.stop();
     leaveLayout?.();
@@ -293,7 +408,9 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     held = false;
     sheetTarget = 0;
     sheetStart = undefined;
+    winStart = undefined;
     drawing?.draw([]);
+    glowDrawing?.draw([]);
   };
 
   return {
@@ -318,16 +435,18 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
               }
             }
           }
+          const now = timer.now();
           if (sheetStart === undefined) {
-            sheetStart = timer.now();
+            sheetStart = now;
+            winStart = now;
             sheetTarget = targetSheetForRound();
           }
-          addKept(list);
+          addKept(list, now);
           const lineCount = acceptedLinesInRound();
           const duration = Math.min(time, maxTime / lineCount);
           if (duration > 0) await mark(list, duration);
           else {
-            drawState([], 0, dimOpacity, currentSheetOpacity(timer.now()));
+            drawState([], 0, dimOpacity, currentSheetOpacity(now), now);
           }
         },
         hold() {
@@ -351,7 +470,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       },
       snap() {
         stopLeaving();
-        stopSheetTimer();
+        stopHoldTimer();
         marking?.stop();
         sound?.stop();
         if (replayed) {
@@ -367,15 +486,17 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         const previousKept = [...kept];
         const previousHeld = held;
         const previousSheet = sheetTarget;
+        const previousWinStart = winStart;
         return () => {
           stopLeaving();
-          stopSheetTimer();
+          stopHoldTimer();
           marking?.stop();
           replayed = true;
           kept = [...previousKept];
           held = previousHeld;
           sheetTarget = previousSheet;
           sheetStart = undefined;
+          winStart = previousWinStart;
           showHeld();
         };
       },
@@ -385,37 +506,24 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           held = false;
           sheetTarget = targetSheetForRound();
           sheetStart = undefined;
-          addKept(data["positions"] as readonly Position[]);
+          winStart ??= timer.now();
+          addKept(data["positions"] as readonly Position[], -Infinity);
           showHeld();
         } else if (trigger === "hold") {
           held = true;
           sheetTarget = targetSheetForRound();
           sheetStart = undefined;
+          winStart ??= timer.now();
           showHeld();
         } else if (trigger === "clear") {
           kept = [];
           held = false;
           sheetTarget = 0;
           sheetStart = undefined;
+          winStart = undefined;
           showHeld();
         }
       },
     },
   };
 });
-
-/** A line just inside a cell. */
-function outline(cell: Box, opacity: number): Shape {
-  const lineWidth = Math.min(cell.width, cell.height) * 0.05;
-  return {
-    shape: "rectangle",
-    x: cell.x + lineWidth,
-    y: cell.y + lineWidth,
-    width: cell.width - 2 * lineWidth,
-    height: cell.height - 2 * lineWidth,
-    corner: 2 * lineWidth,
-    line: "#ffd34d",
-    lineWidth,
-    opacity,
-  };
-}

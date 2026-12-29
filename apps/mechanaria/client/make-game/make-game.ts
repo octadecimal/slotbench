@@ -1063,12 +1063,18 @@ async function writeGame(
         ...pocketGame.frontend.children,
         winPresentation: {
           ...pocketGame.frontend.children.winPresentation,
+          references: {
+            ...pocketGame.frontend.children.winPresentation.references,
+            "highlight.glow": { scene: sceneId, element: "reel-board" },
+          },
           settings: {
             timeForEachWin: winRules.boxTime,
             "highlight.maxTime": winRules.maxBoxesTime,
             "highlight.mediumLimit": mediumLimit,
             "highlight.bigLimit": bigLimit,
             "highlight.strength": strength,
+            "highlight.kind": list.wins?.boxKind ?? winRules.boxKind,
+            "highlight.color": list.wins?.boxColor ?? winRules.boxColor,
             "counter.countUpTime": winRules.lengths.small - winRules.boxTime,
             "counter.mediumTime": winRules.lengths.medium - winRules.boxTime,
             "counter.bigTime": winRules.lengths.big - winRules.boxTime,

@@ -22,6 +22,8 @@ function open({
   mediumLimit = 3,
   bigLimit = 8,
   strength = 1,
+  kind = "plain",
+  color = "#ffe9b0",
   references = { cells, sound: chime },
   withEngineFields = false,
 }: {
@@ -30,6 +32,8 @@ function open({
   mediumLimit?: number;
   bigLimit?: number;
   strength?: number;
+  kind?: "gilded" | "corners" | "plain";
+  color?: string;
   references?: Record<string, typeof cells | typeof chime>;
   withEngineFields?: boolean;
 } = {}) {
@@ -67,7 +71,7 @@ function open({
   };
   const model = createModel(withEngineFields ? engineFields : {});
   const running = winHighlight.create({
-    settings: { time, maxTime, mediumLimit, bigLimit, strength },
+    settings: { time, maxTime, mediumLimit, bigLimit, strength, kind, color },
     references,
     model: model.reader,
     word: (key) => key,
@@ -469,5 +473,142 @@ describe("win sizes, dark sheet, and soft leaving", () => {
     void mark([1, 0]);
     clock.advance(16);
     expect(outlines()[0]?.opacity).toBeLessThan(1);
+  });
+});
+
+describe("gilded and corners boxes", () => {
+  const glowRef = { scene: "table", element: "reels" };
+
+  it("uses gilded by default, staggers columns by 110 ms, and settles from 7% too large", async () => {
+    const { clock, stage, mark, running, shapes } = open({
+      kind: "gilded",
+      time: 600,
+      references: { cells, glow: glowRef, sound: chime },
+      withEngineFields: true,
+    });
+    expect(json.settings.kind.default).toBe("gilded");
+    const reelsElement = stage.system.element(glowRef);
+    const glowShapes = () => {
+      const [first] = stage.attached(reelsElement);
+      return first && "shapes" in first ? first.shapes : [];
+    };
+
+    void mark([0, 1], [1, 1], [2, 1]);
+    // At 50 ms: only reel 0 has started (reel 1 starts at 110 ms, reel 2 at 220 ms).
+    clock.advance(50);
+    expect(shapes().filter((s) => s.shape === "rectangle")).toHaveLength(3);
+    expect(glowShapes()).toHaveLength(1);
+
+    // At 200 ms: reel 0 and reel 1 have started, reel 2 has not.
+    clock.advance(150);
+    expect(glowShapes()).toHaveLength(2);
+
+    // After 600 ms mark ends and hold starts; reel 2 started at 220 ms so it is still arriving until 780 ms.
+    clock.advance(400);
+    await settle();
+    await running.call("hold");
+    expect(glowShapes()).toHaveLength(3);
+    const stampsAt600 = shapes().filter((s) => s.shape === "stamp");
+    // Reels 0 and 1 have on >= 1 (stamps), reel 2 is at 380/560 ms (u=0.678, a=0.967, on=1 -> stamp too, scale > 1).
+    expect(stampsAt600.length).toBeGreaterThanOrEqual(2);
+    const reel2Stamp = stampsAt600.at(-1);
+    if (reel2Stamp?.shape === "stamp") {
+      expect(reel2Stamp.scaleX).toBeGreaterThan(1);
+    }
+
+    // By 800 ms, all reels have settled to scale 1 and running light is active.
+    clock.advance(200);
+    const settledStamps = shapes().filter((s) => s.shape === "stamp");
+    expect(settledStamps).toHaveLength(3);
+    for (const s of settledStamps) {
+      if (s.shape === "stamp") expect(s.scaleX).toBeCloseTo(1, 5);
+    }
+    expect(
+      shapes().filter((s) => s.shape === "rectangle" && s.blend === "add"),
+    ).toHaveLength(3);
+  });
+
+  it("does not restart arrival for a cell shared by multiple lines", async () => {
+    const { clock, mark, shapes } = open({
+      kind: "gilded",
+      time: 300,
+      withEngineFields: true,
+    });
+    void mark([0, 1], [1, 1]);
+    clock.advance(300);
+    await settle();
+    // [0, 1] is now a settled stamp at 300 ms (on=1). Mark line 2 containing [0, 1] and [2, 1].
+    void mark([0, 1], [2, 1]);
+    clock.advance(16);
+    const stamps = shapes().filter((s) => s.shape === "stamp");
+    // [0, 1] stays a stamp (did not reset to arriving dashed lines).
+    expect(stamps.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("draws corners with rivets and periodic sheen, and omits glow without the glow reference", async () => {
+    const { clock, mark, running, shapes } = open({
+      kind: "corners",
+      time: 600,
+      references: { cells, sound: chime },
+      withEngineFields: true,
+    });
+    void mark([0, 1]);
+    clock.advance(50);
+    expect(shapes().some((s) => s.shape === "corners")).toBe(true);
+
+    clock.advance(550);
+    await settle();
+    await running.call("hold");
+    expect(shapes().some((s) => s.shape === "stamp")).toBe(true);
+    // At t=600, sheen is active (phase 600 < 620).
+    expect(
+      shapes().some((s) => s.shape === "polygon" && s.blend === "add"),
+    ).toBe(true);
+    // At t=800, sheen is off until 1500.
+    clock.advance(200);
+    expect(
+      shapes().some((s) => s.shape === "polygon" && s.blend === "add"),
+    ).toBe(false);
+  });
+
+  it("stands still at strength 0 and widens by 5% when leaving at strength 1", async () => {
+    const still = open({
+      kind: "gilded",
+      strength: 0,
+      time: 600,
+      references: { cells, glow: glowRef, sound: chime },
+      withEngineFields: true,
+    });
+    void still.mark([0, 1], [4, 1]);
+    still.clock.advance(16);
+    const stillStamps = still.shapes().filter((s) => s.shape === "stamp");
+    expect(stillStamps).toHaveLength(2);
+    for (const s of stillStamps) {
+      if (s.shape === "stamp") expect(s.scaleX).toBe(1);
+    }
+    expect(
+      still.shapes().some((s) => s.shape === "rectangle" && s.blend === "add"),
+    ).toBe(false);
+
+    const moving = open({
+      kind: "gilded",
+      strength: 1,
+      time: 600,
+      withEngineFields: true,
+    });
+    void moving.mark([0, 1]);
+    moving.clock.advance(600);
+    await settle();
+    await moving.running.call("hold");
+    await moving.running.call("clear", { soft: true });
+    moving.clock.advance(350);
+    const leavingStamp = moving.shapes().find((s) => s.shape === "stamp");
+    expect(leavingStamp?.shape).toBe("stamp");
+    if (leavingStamp?.shape === "stamp") {
+      expect(leavingStamp.scaleX).toBeGreaterThan(1.02);
+      expect(leavingStamp.scaleX).toBeLessThan(1.03);
+    }
+    moving.clock.advance(366);
+    expect(moving.shapes()).toEqual([]);
   });
 });

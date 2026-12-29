@@ -12,12 +12,16 @@ import { holdTime } from "./time.ts";
 const library = "mechanaria-win-presentation-frontend";
 const on = (element: string) => ({ scene: "pocket-table", element });
 /** Opens the group alone, on the elements that the demo gives it. */
-const open = async (page: Page, settings: Record<string, number> = {}) => {
+const open = async (
+  page: Page,
+  settings: Record<string, number | string> = {},
+) => {
   const choices = {
-    settings,
+    settings: { "highlight.kind": "plain", ...settings },
     references: {
       "highlight.root": on("reel-area"),
       "highlight.cells": on("win-outlines"),
+      "highlight.glow": on("table"),
       "counter.root": on("win-readout"),
     },
   };

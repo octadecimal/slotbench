@@ -90,6 +90,7 @@ const game = mustPass(
           version: winPresentation.group.version,
           settings: {
             timeForEachWin: 60,
+            "highlight.kind": "plain",
             "counter.countUpTime": 80,
             "counter.mediumTime": 80,
             "counter.bigTime": 80,
@@ -97,6 +98,7 @@ const game = mustPass(
           references: {
             "highlight.root": at("reel-area"),
             "highlight.cells": at("outlines"),
+            "highlight.glow": at("reel-area"),
             "highlight.sound": { sound: "line-win" },
             "counter.root": at("readout"),
             "counter.tick": { sound: "count-up-tick" },

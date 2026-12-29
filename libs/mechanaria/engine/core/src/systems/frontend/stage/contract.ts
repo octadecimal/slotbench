@@ -121,6 +121,42 @@ export interface SymbolNode {
   remove(): void;
 }
 
+export interface ColorStop {
+  readonly offset: number;
+  readonly color: string;
+  readonly opacity?: number;
+}
+
+export interface LinearGradient {
+  readonly kind: "linear";
+  readonly x0: number;
+  readonly y0: number;
+  readonly x1: number;
+  readonly y1: number;
+  readonly stops: readonly ColorStop[];
+}
+
+export interface RadialGradient {
+  readonly kind: "radial";
+  readonly x0: number;
+  readonly y0: number;
+  readonly r0: number;
+  readonly x1: number;
+  readonly y1: number;
+  readonly r1: number;
+  readonly stops: readonly ColorStop[];
+}
+
+export type Paint = string | LinearGradient | RadialGradient;
+
+export interface ShapeShadow {
+  readonly color: string;
+  readonly opacity?: number;
+  readonly blur: number;
+  readonly offsetX?: number;
+  readonly offsetY?: number;
+}
+
 export type ShapeOpening =
   | ({ readonly shape: "rectangle"; readonly corner?: number } & Box)
   | {
@@ -129,11 +165,18 @@ export type ShapeOpening =
     };
 
 export type Shape = {
-  /** As in `#ffcc00`. */
-  readonly fill?: string;
-  readonly line?: string;
+  /** As in `#ffcc00`, or a gradient. */
+  readonly fill?: Paint;
+  readonly line?: Paint;
   readonly lineWidth?: number;
   readonly opacity?: number;
+  readonly blend?: "normal" | "add";
+  readonly lineCap?: "butt" | "round";
+  readonly lineJoin?: "miter" | "round";
+  readonly dash?: readonly number[];
+  readonly dashOffset?: number;
+  readonly shadow?: ShapeShadow;
+  readonly clip?: Box & { readonly corner?: number };
 } & (
   | ({
       readonly shape: "rectangle";
@@ -144,6 +187,21 @@ export type Shape = {
   | {
       readonly shape: "polygon";
       readonly points: readonly { readonly x: number; readonly y: number }[];
+    }
+  | ({
+      readonly shape: "corners";
+      readonly corner: number;
+      readonly arm: number;
+    } & Box)
+  | {
+      readonly shape: "stamp";
+      readonly key: string;
+      readonly bounds: Box;
+      readonly shapes: readonly Shape[];
+      readonly x: number;
+      readonly y: number;
+      readonly scaleX?: number;
+      readonly scaleY?: number;
     }
 );
 
