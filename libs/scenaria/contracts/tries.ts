@@ -128,6 +128,7 @@ export const TryEntry = z.discriminatedUnion('status', [
     status: z.literal('failed'),
     seed: z.int().nonnegative(),
     reason: z.string().trim().min(1),
+    variantId: Id.optional(),
     remadeReason: z.string().trim().min(1).optional(),
     places: z.array(PlaceDiagnostic).optional(),
   }),

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { isDeepStrictEqual } from 'node:util';
@@ -83,6 +83,31 @@ function ensureProject(db: Awaited<ReturnType<typeof openApiDatabase>>) {
   const owner = db.read(tx => tx.get('SELECT id FROM accounts LIMIT 1'));
   const ownerId = owner ? String(owner.id) : db.write(tx => insertAccount(tx, 'artist', 'unused'));
   return db.write(tx => createProject(tx, ownerId, { requestId: 'cli-proj', name: 'Symbols Run' }).project.projectId);
+}
+
+function cleanRunOutputs(dir: string, prefixes: readonly string[]) {
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir)) {
+    if (prefixes.some(prefix => name.startsWith(prefix))) {
+      rmSync(join(dir, name), { recursive: true, force: true });
+    }
+  }
+}
+
+async function runJobTurns(
+  db: Awaited<ReturnType<typeof openApiDatabase>>,
+  ops: ReturnType<ReturnType<typeof creativeWorker>['provider']>,
+  handler: ReturnType<typeof creativeWorker>['handler'],
+  projectId: string,
+  jobId: string,
+  maxTurns: number,
+) {
+  const stopStates = new Set(['completed', 'failed', 'blocked', 'cancelled', 'interrupted']);
+  for (let i = 0; i < maxTurns; i++) {
+    const ran = await runTurn(db, ops, handler, { jobId });
+    const job = db.read(tx => getJob(tx, projectId, jobId));
+    if (!ran || !job || stopStates.has(job.state)) break;
+  }
 }
 
 async function exportSheetTry(
@@ -248,6 +273,9 @@ export async function runSymbolsCli(argv: string[]) {
 
       // Validate incoming assignments
       const incoming = new Map<string, z.infer<typeof PickRecord>>();
+      const incomingList: { pieceIndex: number; symbolId: string; usable: boolean }[] = [];
+      const duplicateSymbols = new Set<string>();
+      const seenPieceKeys = new Set<string>(usedKeys);
       for (const a of assignmentInput.assignments) {
         if (!a.symbolId) continue;
         if (!expectedSet.has(a.symbolId)) {
@@ -257,15 +285,15 @@ export async function runSymbolsCli(argv: string[]) {
         if (!piece) {
           throw new Error(`Invalid pieceIndex ${a.pieceIndex} for variant ${assignmentInput.tryVariantId}`);
         }
-        if (incoming.has(a.symbolId)) {
-          throw new Error(`Duplicate assignment for symbol ${a.symbolId}`);
-        }
         const key = `${assignmentInput.tryVariantId}:${a.pieceIndex}`;
-        if (!existingPicks.has(a.symbolId) && usedKeys.has(key)) {
+        if (!existingPicks.has(a.symbolId) && seenPieceKeys.has(key)) {
           throw new Error(`Piece ${key} is already assigned to another symbol`);
         }
-        if (!existingPicks.has(a.symbolId)) {
-          usedKeys.add(key);
+        seenPieceKeys.add(key);
+        incomingList.push({ pieceIndex: a.pieceIndex, symbolId: a.symbolId, usable: true });
+        if (incoming.has(a.symbolId)) {
+          duplicateSymbols.add(a.symbolId);
+          continue;
         }
         incoming.set(a.symbolId, {
           jobId: assignmentInput.tryJobId,
@@ -274,6 +302,32 @@ export async function runSymbolsCli(argv: string[]) {
           finishedId: piece.finishedId,
           shadowId: piece.shadowId,
         });
+      }
+
+      if (duplicateSymbols.size > 0) {
+        const mergedPreview = new Map(existingPicks);
+        const evalAssignments: { pieceIndex: number; symbolId: string; usable: boolean }[] = [];
+        let nextIdx = 0;
+        for (const [symbolId] of mergedPreview) {
+          evalAssignments.push({ pieceIndex: nextIdx++, symbolId, usable: true });
+        }
+        for (const item of incomingList) {
+          if (!mergedPreview.has(item.symbolId)) {
+            evalAssignments.push({ pieceIndex: nextIdx++, symbolId: item.symbolId, usable: true });
+          }
+        }
+        const check = evaluateSymbolSelection(
+          expectedIds,
+          evalAssignments,
+          new Set(evalAssignments.map(a => a.pieceIndex)),
+        );
+        writeFileSync(join(outDir, 'pick-status.json'), JSON.stringify({
+          complete: false,
+          missing: check.missing,
+          duplicates: check.duplicates,
+          pickedCount: existingPicks.size,
+        }, null, 2));
+        return;
       }
 
       const merged = mergeSymbolPicks(existingPicks, incoming);
@@ -317,24 +371,38 @@ export async function runSymbolsCli(argv: string[]) {
         { requestId: randomUUID() },
         { wholeGame: true },
       ));
-      for (let i = 0; i < 3; i++) {
-        await runTurn(db, ops, worker.handler);
-      }
+      const morePayload = StepJob.parse(db.read(tx => getJob(tx, projectId, moreJob.id))!.payload);
+      cleanRunOutputs(outDir, [`more-${moreJob.id}-try-`, 'more-summary.json']);
+      await runJobTurns(db, ops, worker.handler, projectId, moreJob.id, morePayload.count);
       const finalJob = db.read(tx => getJob(tx, projectId, moreJob.id))!;
+      const blockedMessage = readJobMessage(db, projectId, moreJob.id);
       const row = db.read(tx => tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', projectId, moreJob.id));
       const result = row ? JobResult.parse(JSON.parse(String(row.result))) : undefined;
       if (result?.kind === 'tries') {
         for (const entry of result.tries) {
           if (entry.status !== 'ready') continue;
-          const art = db.read(tx => getArtwork(tx, projectId, entry.variantId));
-          const settings = ArtworkSymbolSettings.parse(art.settings);
-          await exportSheetTry(store, projectId, entry.variantId, join(outDir, `more-${moreJob.id}-try-${entry.index}`), settings);
+          const tryDir = join(outDir, `more-${moreJob.id}-try-${entry.index}`);
+          if (morePayload.operation.kind === 'concept') {
+            const file = await store.read(projectId, entry.variantId);
+            mkdirSync(tryDir, { recursive: true });
+            writeFileSync(join(tryDir, 'concept.png'), file.bytes);
+          } else {
+            const art = db.read(tx => getArtwork(tx, projectId, entry.variantId));
+            const settings = ArtworkSymbolSettings.parse(art.settings);
+            await exportSheetTry(store, projectId, entry.variantId, tryDir, settings);
+          }
         }
       }
       const readyCount = result?.kind === 'tries' ? result.tries.filter(t => t.status === 'ready').length : 0;
-      writeFileSync(join(outDir, 'more-summary.json'), JSON.stringify({ jobId: moreJob.id, state: finalJob.state, result }, null, 2));
+      writeFileSync(join(outDir, 'more-summary.json'), JSON.stringify({
+        jobId: moreJob.id,
+        state: finalJob.state,
+        blockedReason: finalJob.blockedReason,
+        ...(blockedMessage && { blockedMessage }),
+        result,
+      }, null, 2));
       if (finalJob.state !== 'completed' || readyCount === 0) {
-        throw new Error(`More-tries job ${moreJob.id} did not complete with ready tries (state=${finalJob.state})`);
+        throw new Error(`More-tries job ${moreJob.id} failed (state=${finalJob.state}, reason=${blockedMessage ?? finalJob.blockedReason ?? 'none'})`);
       }
       return;
     }
@@ -345,9 +413,14 @@ export async function runSymbolsCli(argv: string[]) {
 
     const spec = InputSpec.parse(JSON.parse(readFileSync(resolve(values.input), 'utf8')));
     const { plan, look } = spec;
+    const expectedIds = plan.conceptSymbols ?? plan.symbols.slice(0, 6).map(s => s.id);
+    if (expectedIds.length !== 6 || new Set(expectedIds).size !== 6) {
+      throw new Error(`Expected 6 distinct symbol IDs, got ${expectedIds.length}`);
+    }
     const opening = parseRegion(values['board-region']);
 
     if (values.mode === 'concept') {
+      cleanRunOutputs(outDir, ['try-', 'concept-summary.json']);
       const instructions = buildSymbolConceptInstructions(plan, look);
       const job = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
         kind: 'step',
@@ -364,9 +437,7 @@ export async function runSymbolsCli(argv: string[]) {
         look,
         settingsVersion: SYMBOL_SETTINGS_VERSION,
       }), null, undefined, { wholeGame: true }));
-      for (let i = 0; i < 3; i++) {
-        await runTurn(db, ops, worker.handler);
-      }
+      await runJobTurns(db, ops, worker.handler, projectId, job.id, 3);
       const finalJob = db.read(tx => getJob(tx, projectId, job.id))!;
       const blockedMessage = readJobMessage(db, projectId, job.id);
       const row = db.read(tx => tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', projectId, job.id));
@@ -427,6 +498,7 @@ export async function runSymbolsCli(argv: string[]) {
     }, [{ id: conceptId, bytes: conceptBytes }]);
 
     if (values.mode === 'sheet') {
+      cleanRunOutputs(outDir, ['try-', 'sheet-summary.json']);
       const symbolById = new Map(plan.symbols.map(s => [s.id, s.name]));
       const ids = plan.conceptSymbols ?? plan.symbols.slice(0, 6).map(s => s.id);
       const symbolNames = ids.map(id => symbolById.get(id) ?? id);
@@ -457,9 +529,7 @@ export async function runSymbolsCli(argv: string[]) {
         plan,
       }), null, undefined, { wholeGame: true }));
 
-      for (let i = 0; i < 3; i++) {
-        await runTurn(db, ops, worker.handler);
-      }
+      await runJobTurns(db, ops, worker.handler, projectId, job.id, 3);
       const finalJob = db.read(tx => getJob(tx, projectId, job.id))!;
       const blockedMessage = readJobMessage(db, projectId, job.id);
       const row = db.read(tx => tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', projectId, job.id));
@@ -490,6 +560,7 @@ export async function runSymbolsCli(argv: string[]) {
     }
 
     if (values.mode === 'lift') {
+      cleanRunOutputs(outDir, ['board-', 'place-', 'lift-finish.json', 'lift-summary.json']);
       const outputDimensions = { width: opening.width * 4, height: opening.height * 4 };
       const job = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
         kind: 'step',
@@ -508,17 +579,18 @@ export async function runSymbolsCli(argv: string[]) {
         plan,
       }), null, undefined, { wholeGame: true }));
 
-      await runTurn(db, ops, worker.handler);
+      await runJobTurns(db, ops, worker.handler, projectId, job.id, 1);
       const finalJob = db.read(tx => getJob(tx, projectId, job.id))!;
       const blockedMessage = readJobMessage(db, projectId, job.id);
       const row = db.read(tx => tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', projectId, job.id));
       const result = row ? JobResult.parse(JSON.parse(String(row.result))) : undefined;
       const entry = result?.kind === 'tries' ? result.tries[0] : undefined;
 
-      if (entry?.status === 'ready') {
-        const art = db.read(tx => getArtwork(tx, projectId, entry.variantId));
+      const entryVariantId = entry?.variantId;
+      if (entryVariantId) {
+        const art = db.read(tx => getArtwork(tx, projectId, entryVariantId));
         const settings = ArtworkSymbolSettings.parse(art.settings);
-        const cutFile = await store.read(projectId, entry.variantId);
+        const cutFile = await store.read(projectId, entryVariantId);
         writeFileSync(join(outDir, 'board-cut.png'), cutFile.bytes);
         if (settings.unmaskedId) {
           const rawFile = await store.read(projectId, settings.unmaskedId);

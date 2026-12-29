@@ -254,7 +254,22 @@ void test('CLI exports concept PNGs, rejects invalid finish on sheet, and persis
   const inputPath = join(dir, 'input.json');
   writeFileSync(inputPath, JSON.stringify({ plan: samplePlan, look: sampleLook }));
 
-  const { endpoint } = await startCliComfyDouble(t);
+  const sixRgba = makeSolidRgba(1152, 672, 0, 0, 0, 0);
+  for (let i = 0; i < 6; i++) {
+    const col = i % 3;
+    const row = Math.floor(i / 3);
+    for (let y = 60 + row * 300; y < 220 + row * 300; y++) {
+      for (let x = 80 + col * 360; x < 240 + col * 360; x++) {
+        const idx = (y * 1152 + x) * 4;
+        sixRgba[idx] = 200;
+        sixRgba[idx + 1] = 100 + i * 20;
+        sixRgba[idx + 2] = 60;
+        sixRgba[idx + 3] = 255;
+      }
+    }
+  }
+  const sixPng = await sharp(sixRgba, { raw: { width: 1152, height: 672, channels: 4 } }).png().toBuffer();
+  const { endpoint } = await startCliComfyDouble(t, { viewPng: sixPng });
   const outDir = join(dir, 'out-concept');
   await runSymbolsCli([
     '--mode', 'concept',
@@ -535,5 +550,221 @@ void test('CLI sheet -> pick (missing) -> more -> pick (preserving picks) -> lif
     assert.deepEqual(exportedFin, storedFin.bytes);
   } finally {
     checkDb2.close();
+  }
+});
+
+void test('CLI scopes dispatch to intended job, exports concept retries as concept.png, and reports duplicate/missing picks', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'scenaria-cli-r3-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'scenaria.sqlite');
+  const artDir = join(dir, 'art');
+  const inputPath = join(dir, 'input.json');
+  writeFileSync(inputPath, JSON.stringify({ plan: samplePlan, look: sampleLook }));
+
+  const conceptPng = join(dir, 'concept.png');
+  const conceptBytes = await sharp({
+    create: { width: 1152, height: 672, channels: 4, background: { r: 60, g: 80, b: 120, alpha: 1 } },
+  }).png().toBuffer();
+  writeFileSync(conceptPng, conceptBytes);
+
+  // 1. Offline sheet run leaves an old queued job; subsequent online sheet rerun must only dispatch the new job
+  const sheetOut = join(dir, 'sheet-out');
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'sheet',
+    '--input', inputPath,
+    '--concept', conceptPng,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', 'http://127.0.0.1:1',
+  ]));
+
+  const sixRgba = makeSolidRgba(1152, 672, 0, 0, 0, 0);
+  for (let i = 0; i < 6; i++) {
+    const col = i % 3;
+    const row = Math.floor(i / 3);
+    for (let y = 60 + row * 300; y < 220 + row * 300; y++) {
+      for (let x = 80 + col * 360; x < 240 + col * 360; x++) {
+        const idx = (y * 1152 + x) * 4;
+        sixRgba[idx] = 200;
+        sixRgba[idx + 1] = 100 + i * 20;
+        sixRgba[idx + 2] = 60;
+        sixRgba[idx + 3] = 255;
+      }
+    }
+  }
+  const sixPng = await sharp(sixRgba, { raw: { width: 1152, height: 672, channels: 4 } }).png().toBuffer();
+  const { endpoint } = await startCliComfyDouble(t, { viewPng: sixPng });
+  await runSymbolsCli([
+    '--mode', 'sheet',
+    '--input', inputPath,
+    '--concept', conceptPng,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', endpoint,
+  ]);
+  const sheetSummary = z.object({
+    jobId: z.string(),
+    state: z.literal('completed'),
+    result: z.object({ tries: z.array(z.object({ status: z.string(), variantId: z.string().optional() })).length(3) }),
+  }).parse(JSON.parse(readFileSync(join(sheetOut, 'sheet-summary.json'), 'utf8')));
+  assert.ok(sheetSummary.result.tries.every(tr => tr.status === 'ready'));
+
+  // 2. Duplicate symbol assignment in pick writes missing/duplicates status instead of throwing
+  const firstVariantId = sheetSummary.result.tries[0]!.variantId!;
+  const dupAssign = join(dir, 'dup-assign.json');
+  writeFileSync(dupAssign, JSON.stringify({
+    tryJobId: sheetSummary.jobId,
+    tryVariantId: firstVariantId,
+    assignments: [
+      { pieceIndex: 0, symbolId: 'sym-1' },
+      { pieceIndex: 1, symbolId: 'sym-1' },
+      { pieceIndex: 2, symbolId: 'sym-2' },
+      { pieceIndex: 3, symbolId: 'sym-3' },
+      { pieceIndex: 4, symbolId: 'sym-4' },
+      { pieceIndex: 5, symbolId: 'sym-5' },
+    ],
+  }));
+  await runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheetSummary.jobId,
+    '--assignments', dupAssign,
+    '--input', inputPath,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]);
+  const pickStatus = z.object({
+    complete: z.literal(false),
+    missing: z.array(z.string()),
+    duplicates: z.array(z.string()),
+  }).parse(JSON.parse(readFileSync(join(sheetOut, 'pick-status.json'), 'utf8')));
+  assert.deepEqual(pickStatus.missing, ['sym-6']);
+  assert.deepEqual(pickStatus.duplicates, ['sym-1']);
+
+  // 3. Concept more exports concept.png (not sheet-cut.png) and surfaces blockedMessage on missing model
+  const conceptOut = join(dir, 'concept-out');
+  await runSymbolsCli([
+    '--mode', 'concept',
+    '--input', inputPath,
+    '--out', conceptOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', endpoint,
+  ]);
+  const conceptSummary = z.object({ jobId: z.string() }).parse(
+    JSON.parse(readFileSync(join(conceptOut, 'concept-summary.json'), 'utf8')),
+  );
+  await runSymbolsCli([
+    '--mode', 'more',
+    '--job', conceptSummary.jobId,
+    '--out', conceptOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', endpoint,
+  ]);
+  const moreSummary = z.object({ jobId: z.string(), state: z.literal('completed') }).parse(
+    JSON.parse(readFileSync(join(conceptOut, 'more-summary.json'), 'utf8')),
+  );
+  assert.equal(existsSync(join(conceptOut, `more-${moreSummary.jobId}-try-1`, 'concept.png')), true);
+  assert.equal(existsSync(join(conceptOut, `more-${moreSummary.jobId}-try-1`, 'sheet-cut.png')), false);
+
+  // 4. Lift rejects a 1-name plan
+  const oneSymbolInput = join(dir, 'one-symbol.json');
+  writeFileSync(oneSymbolInput, JSON.stringify({
+    plan: { ...samplePlan, conceptSymbols: ['sym-1'] },
+    look: sampleLook,
+  }));
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'lift',
+    '--input', oneSymbolInput,
+    '--concept', conceptPng,
+    '--out', join(dir, 'lift-1-out'),
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', endpoint,
+  ]), /6 distinct/);
+
+  // 5. --check-only succeeds when ComfyUI returns modern COMBO format for UpscaleModelLoader
+  let serveMissingModel = false;
+  const comboServer = http.createServer((req, res) => {
+    const url = req.url ?? '/';
+    const models = serveMissingModel
+      ? ['flux1-dev-fp8.safetensors', 'flux1-dev-kontext_fp8_scaled.safetensors']
+      : ['flux1-dev-fp8.safetensors', 'flux1-dev-kontext_fp8_scaled.safetensors', '4x-UltraSharp.pth'];
+    if (url.startsWith('/object_info/UpscaleModelLoader')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        UpscaleModelLoader: {
+          input: {
+            required: {
+              model_name: ['COMBO', { multiselect: false, options: serveMissingModel ? [] : ['4x-UltraSharp.pth'] }],
+            },
+          },
+        },
+      }));
+      return;
+    }
+    if (url.startsWith('/object_info/')) {
+      const node = url.slice('/object_info/'.length);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        [node]: {
+          input: {
+            required: {
+              ckpt_name: [models],
+              unet_name: [models],
+              control_net_name: [['flux1-dev-controlnet-union-pro-2.0.safetensors']],
+              model: [['BiRefNet-general']],
+              weight_dtype: [['default']],
+              sampler_name: [['euler']],
+              scheduler: [['simple']],
+            },
+          },
+        },
+      }));
+      return;
+    }
+    if (url.startsWith('/models/')) {
+      const folder = url.split('/').at(-1)!;
+      const files: Record<string, string[]> = {
+        checkpoints: ['flux1-dev-fp8.safetensors'],
+        diffusion_models: ['flux1-dev-kontext_fp8_scaled.safetensors'],
+        controlnet: ['flux1-dev-controlnet-union-pro-2.0.safetensors'],
+        upscale_models: serveMissingModel ? [] : ['4x-UltraSharp.pth'],
+        rmbg: [
+          'BiRefNet/BiRefNet-general.safetensors',
+          'BiRefNet/birefnet.py',
+          'BiRefNet/BiRefNet_config.py',
+          'BiRefNet/config.json',
+        ],
+      };
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(files[folder] ?? []));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>(resolve => comboServer.listen(0, '127.0.0.1', resolve));
+  const comboAddr = comboServer.address();
+  assert.ok(comboAddr && typeof comboAddr === 'object');
+  const comboEndpoint = `http://127.0.0.1:${comboAddr.port}`;
+  try {
+    await runSymbolsCli([
+      '--check-only',
+      '--db', dbPath,
+      '--comfy', comboEndpoint,
+    ]);
+    serveMissingModel = true;
+    await assert.rejects(() => runSymbolsCli([
+      '--check-only',
+      '--db', dbPath,
+      '--comfy', comboEndpoint,
+    ]), /not ready/);
+  } finally {
+    comboServer.closeAllConnections();
+    comboServer.close();
   }
 });

@@ -1947,4 +1947,86 @@ describe("image-host job limits, formats, multi-picture, multi-upload, progress,
     expect(result.rgba[1]).toBe(90);
     expect(result.rgba[2]).toBe(180);
   });
+
+  it("supports modern COMBO menu format alongside legacy list format and still reports absent entries", async () => {
+    const server = createServer((req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/object_info/UpscaleModelLoader") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            UpscaleModelLoader: {
+              input: {
+                required: {
+                  model_name: [
+                    "COMBO",
+                    { multiselect: false, options: ["4x-UltraSharp.pth"] },
+                  ],
+                },
+              },
+            },
+          }),
+        );
+        return;
+      }
+      if (url.pathname === "/models/upscale_models") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(["4x-UltraSharp.pth"]));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const addr = server.address();
+    assert.ok(addr && typeof addr === "object");
+    const origin = `http://127.0.0.1:${addr.port}`;
+    try {
+      const host = createImageHost(origin);
+      const ready = await host.checkDependencies({
+        nodes: ["UpscaleModelLoader"],
+        menuChecks: [
+          {
+            node: "UpscaleModelLoader",
+            input: "model_name",
+            value: "4x-UltraSharp.pth",
+            kind: "file",
+          },
+        ],
+        modelFiles: [
+          {
+            folder: "upscale_models",
+            file: "4x-UltraSharp.pth",
+            node: "UpscaleModelLoader",
+          },
+        ],
+      });
+      expect(ready.status).toBe("ready");
+      expect(ready.missingFiles).toEqual([]);
+
+      const missing = await host.checkDependencies({
+        nodes: ["UpscaleModelLoader"],
+        menuChecks: [
+          {
+            node: "UpscaleModelLoader",
+            input: "model_name",
+            value: "missing-model.pth",
+            kind: "file",
+          },
+        ],
+        modelFiles: [
+          {
+            folder: "upscale_models",
+            file: "missing-model.pth",
+            node: "UpscaleModelLoader",
+          },
+        ],
+      });
+      expect(missing.status).toBe("missing_dependency");
+      expect(missing.missingFiles).toEqual(["missing-model.pth"]);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
 });

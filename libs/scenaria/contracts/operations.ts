@@ -154,7 +154,7 @@ const Operation = z.discriminatedUnion('kind', [
     referenceRegion: Region.optional(),
     boardOpening: Region.optional(),
     outputDimensions: Dimensions,
-    promptVersion: z.string().min(1).default('v1'),
+    promptVersion: z.enum(['v0-historical', 'v1']).default('v1'),
     prompt,
     look: SymbolLook,
     symbolNames: z.array(z.string().trim().min(1).max(240)).length(6),
@@ -175,6 +175,13 @@ export function isSymbolStageOperation<T extends { kind: string }>(
   operation: T,
 ): operation is T & { kind: 'symbolSheet' | 'enlargeBoard' } {
   return operation.kind === 'symbolSheet' || operation.kind === 'enlargeBoard';
+}
+
+function overlaps(a: Region, b: Region): boolean {
+  return a.x < b.x + b.width
+    && a.x + a.width > b.x
+    && a.y < b.y + b.height
+    && a.y + a.height > b.y;
 }
 
 export function validOperation(operation: z.infer<typeof Operation>): boolean {
@@ -201,6 +208,7 @@ export function validOperation(operation: z.infer<typeof Operation>): boolean {
         && (operation.boardState === 'with_symbols' || operation.referenceRegion === undefined)
         && (!operation.referenceRegion || contains(dimensions, operation.referenceRegion))
         && (!operation.boardOpening || contains(dimensions, operation.boardOpening))
+        && (!operation.referenceRegion || !operation.boardOpening || overlaps(operation.referenceRegion, operation.boardOpening))
         && new Set(operation.symbolNames.map(n => n.trim().toLowerCase())).size === 6
         && (operation.promptVersion !== 'v1' || operation.prompt === formatSymbolSheetPrompt(operation))
         && operation.outputDimensions.width <= 2048

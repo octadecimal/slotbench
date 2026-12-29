@@ -209,6 +209,8 @@ export function requestMoreTries(
     count: 3,
     ...(firstPayload.plan !== undefined && { plan: firstPayload.plan }),
     ...(firstPayload.areas !== undefined && { areas: firstPayload.areas }),
+    ...(firstPayload.look !== undefined && { look: firstPayload.look }),
+    ...(firstPayload.settingsVersion !== undefined && { settingsVersion: firstPayload.settingsVersion }),
   };
 
   const prior = jobByRequest(tx, project, parsed.requestId);

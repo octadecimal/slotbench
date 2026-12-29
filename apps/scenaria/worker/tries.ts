@@ -153,7 +153,13 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
     return db.read(tx => isAuthorized(tx, job));
   }
 
-  function recordFailure(job: Job, reason: string, places?: readonly PlaceDiagnostic[]): BuildStep | undefined {
+  function recordFailure(
+    job: Job,
+    reason: string,
+    places?: readonly PlaceDiagnostic[],
+    variantId?: string,
+    register?: (tx: Parameters<typeof publishResult>[0]) => void,
+  ): BuildStep | undefined {
     const payload = StepJob.parse(job.payload);
     const checkpoint = parseTriesCheckpoint(job.checkpoint);
     const tryIndex = checkpoint.tries.length + 1;
@@ -161,11 +167,19 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
     const seed = trySeed(job.id, tryIndex);
     const nextTries = [
       ...checkpoint.tries,
-      { index: tryIndex, status: 'failed' as const, seed, reason, ...(places && { places: [...places] }) },
+      {
+        index: tryIndex,
+        status: 'failed' as const,
+        seed,
+        reason,
+        ...(variantId !== undefined && { variantId }),
+        ...(places && { places: [...places] }),
+      },
     ];
     const progress = nextTries.length / payload.count;
     const firstJobId = firstStepJobId(job, payload);
     return advance(z.json().parse({ tries: nextTries }), progress, (tx, { projectId, id }) => {
+      register?.(tx);
       publishResult(tx, projectId, id, {
         kind: 'tries',
         step: payload.step,
@@ -261,6 +275,19 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
       const symbolFiles: { id: string; bytes: Buffer }[] = [];
       let symbolReferences: string[] = 'references' in payload.operation ? [...payload.operation.references] : [];
 
+      if (operation.kind === 'concept') {
+        let hasOpaque = false;
+        for (let i = 3; i < result.rgba.length; i += 4) {
+          if (result.rgba[i]! >= 128) {
+            hasOpaque = true;
+            break;
+          }
+        }
+        if (!hasOpaque) {
+          return recordFailure(job, 'Concept image is empty or transparent.') ?? { kind: 'blocked' };
+        }
+      }
+
       if (operation.kind === 'concept' && (payload.look !== undefined || payload.settingsVersion !== undefined)) {
         extraSettings = {
           ...(payload.settingsVersion !== undefined && { settingsVersion: payload.settingsVersion }),
@@ -297,6 +324,8 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
           row?: number;
           column?: number;
         }[] = [];
+
+        let failedLift: { reason: string; places: PlaceDiagnostic[] } | undefined;
 
         if (operation.kind === 'symbolSheet') {
           const separation = separateSheetSymbols(result.rgba, result.dimensions);
@@ -336,11 +365,10 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
             status: p.status,
           }));
           if (!extraction.canLift) {
-            return recordFailure(
-              job,
-              extraction.reason ?? 'Board has fewer than 6 usable places and cannot be lifted.',
-              placeDiagnostics,
-            ) ?? { kind: 'blocked' };
+            failedLift = {
+              reason: extraction.reason ?? 'Board has fewer than 6 usable places and cannot be lifted.',
+              places: placeDiagnostics,
+            };
           }
           for (const place of extraction.places) {
             if (!place.piece) continue;
@@ -409,6 +437,30 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
             });
           }
           extraSettings.pieces = pieceRecords;
+        }
+
+        if (failedLift) {
+          const failedVariantId = randomUUID();
+          const { dimensions, provider, model, workflow, requestId } = result;
+          const crop = result.layer?.variant?.crop
+            ?? { source: dimensions, output: dimensions, region: { x: 0, y: 0, ...dimensions } };
+          const registerFailed = await store.stagePublication(job.projectId, {
+            variant: {
+              id: failedVariantId,
+              assetId: failedVariantId,
+              sourceId: failedVariantId,
+              pivot: { x: dimensions.width / 2, y: dimensions.height / 2 },
+              crop,
+            },
+            prompt: payload.step,
+            provider,
+            model,
+            workflow,
+            references: symbolReferences,
+            derivatives: symbolFiles.map(f => f.id),
+            settings: { step: payload.step, tryIndex, seed, requestId, ...extraSettings },
+          }, [{ id: failedVariantId, bytes: strippedPng }, ...symbolFiles]);
+          return recordFailure(job, failedLift.reason, failedLift.places, failedVariantId, registerFailed) ?? { kind: 'blocked' };
         }
       }
 

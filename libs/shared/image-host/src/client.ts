@@ -53,7 +53,19 @@ const SavedImagesSchema = z.object({
 const NodeInfoSchema = z.object({
   input: z.object({ required: z.record(z.string(), z.unknown()) }),
 });
-const MenuChoicesSchema = z.tuple([z.array(z.string())]).rest(z.unknown());
+const LegacyMenuChoicesSchema = z.tuple([z.array(z.string())]).rest(z.unknown());
+const ComboMenuChoicesSchema = z.tuple([
+  z.literal("COMBO"),
+  z.object({ options: z.array(z.string()) }),
+]).rest(z.unknown());
+
+function extractMenuChoices(spec: unknown): readonly string[] | undefined {
+  const legacy = LegacyMenuChoicesSchema.safeParse(spec);
+  if (legacy.success) return legacy.data[0];
+  const combo = ComboMenuChoicesSchema.safeParse(spec);
+  if (combo.success) return combo.data[1].options;
+  return undefined;
+}
 const DataOutputSchema = z
   .record(z.string(), z.unknown())
   .refine((record) =>
@@ -318,7 +330,7 @@ export function createImageHost(
         for (const check of requirements.menuChecks) {
           if (check.node !== name) continue;
           const values = Object.hasOwn(required, check.input)
-            ? MenuChoicesSchema.safeParse(required[check.input]).data?.[0]
+            ? extractMenuChoices(required[check.input])
             : undefined;
           if (!values?.includes(check.value)) {
             if (check.kind === "option") missingNode = true;

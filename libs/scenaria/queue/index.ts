@@ -148,11 +148,16 @@ export function controlJob(tx: Transaction, project: string, id: string, command
 
 // Only a probe reservation expires. Replacing its token and checking it at
 // dispatch both run under BEGIN IMMEDIATE, so at most one worker may start.
-export function reserveNext(tx: Transaction, now: number, probeTimeoutMs = 5000): Claim | undefined {
-  const job = parse(tx.get(`SELECT job FROM worker_jobs
-    WHERE state IN ('queued', 'waiting') AND ready_at <= ?
-      AND COALESCE(job ->> '$.reservedUntil', 0) <= ?
-    ORDER BY turn LIMIT 1`, now, now));
+export function reserveNext(tx: Transaction, now: number, probeTimeoutMs = 5000, jobId?: string): Claim | undefined {
+  const job = parse(jobId
+    ? tx.get(`SELECT job FROM worker_jobs
+      WHERE id = ? AND state IN ('queued', 'waiting') AND ready_at <= ?
+        AND COALESCE(job ->> '$.reservedUntil', 0) <= ?
+      LIMIT 1`, jobId, now, now)
+    : tx.get(`SELECT job FROM worker_jobs
+      WHERE state IN ('queued', 'waiting') AND ready_at <= ?
+        AND COALESCE(job ->> '$.reservedUntil', 0) <= ?
+      ORDER BY turn LIMIT 1`, now, now));
   if (!job) return;
   const claim = randomUUID();
   // Leave room for four SQLite lock waits after a slow probe.

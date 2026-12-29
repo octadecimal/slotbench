@@ -28,6 +28,7 @@ interface Options {
   timeoutMs?: number;
   probeTimeoutMs?: number;
   pollMs?: number;
+  jobId?: string;
 }
 
 function isBusy(error: unknown) {
@@ -197,7 +198,7 @@ async function dispatchTurn(
   db: Database, provider: Provider | undefined, handler: Handler, options: Options & { signal?: AbortSignal },
 ) {
   const now = options.now ?? Date.now;
-  const job = await transaction(db.write, tx => reserveNext(tx, now(), options.probeTimeoutMs),
+  const job = await transaction(db.write, tx => reserveNext(tx, now(), options.probeTimeoutMs, options.jobId),
     options.signal && { kind: 'reserve', signal: options.signal });
   if (!job) return false;
   let started = false;
