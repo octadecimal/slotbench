@@ -1,0 +1,1287 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { z } from 'zod';
+import {
+  GamePlan, SymbolLook, validateSymbolShape,
+  type BuiltScene, type GamePlanSymbol,
+} from '../../../../libs/scenaria/contracts/index.ts';
+import { sceneView } from '../../../../libs/scenaria/renderer/index.ts';
+import { Button, Dot, Field, FieldError, MenuKey, SelectField, segmentedClassName } from '../../../../libs/scenaria/ui/index.tsx';
+import { request } from '../home/http.ts';
+import type { SceneController } from '../scene/controller.ts';
+import type { Inspection } from '../scene/Canvas.tsx';
+import type { DocumentSession } from '../live/session.ts';
+import { WorkbenchIcon } from '../Workbench.tsx';
+import { SymbolTilePreview } from './SymbolTilePreview.tsx';
+import {
+  applyPreviewSymbols,
+  buildSceneSymbolsAndGrid,
+  fetchPlanStatus,
+  fetchSteps,
+  FORM_OPTIONS,
+  OUTLINE_OPTIONS,
+  outlineOptionToLookLine,
+  pickStepSymbolTry,
+  postSymbolPlan,
+  requestMoreSheetTries,
+  startSymbolSheetJob,
+  type PlanStatus,
+  type SetSymbolCandidate,
+  type StepSummaryView,
+  type StepTryPiece,
+} from './types.ts';
+import './symbols.css';
+
+export type SymbolsMode = 'scene' | 'names' | 'wait' | 'look' | 'check';
+
+interface DraftSymbol {
+  id: string;
+  name: string;
+  shape?: string;
+  userShape?: boolean;
+  proposedByAgent?: boolean;
+  why?: string;
+  better?: string;
+}
+
+interface DraftLook {
+  style: string;
+  line: '' | (typeof OUTLINE_OPTIONS)[number];
+  form: '' | (typeof FORM_OPTIONS)[number];
+  material: string;
+  light: string;
+}
+
+interface SetTryData {
+  setNumber: number;
+  jobId: string;
+  firstJobId: string;
+  status: 'ready' | 'failed' | 'busy' | 'queued' | 'interrupted';
+  variantId?: string;
+  reason?: string;
+  pieces: StepTryPiece[];
+  symbolNames: string[];
+  assignments: Map<string, StepTryPiece>;
+}
+
+const DEFAULT_SYMBOL_IDS = ['symbol-1', 'symbol-2', 'symbol-3', 'symbol-4', 'symbol-5', 'symbol-6'] as const;
+
+const STAND_IN_SVGS = [
+  <svg key="sun" className="art" viewBox="-60 -60 120 120" aria-hidden="true"><circle r="24" fill="#ffac3c" /></svg>,
+  <svg key="moon" className="art" viewBox="-60 -60 120 120" aria-hidden="true"><path d="M8-28A29 29 0 1 0 29 0 24 24 0 0 1 8-28Z" fill="#a5cbff" /></svg>,
+  <svg key="star" className="art" viewBox="-60 -60 120 120" aria-hidden="true"><polygon points="0,-32 9,-10 32,-10 14,5 21,28 0,15 -21,28 -14,5 -32,-10 -9,-10" fill="#ffef9d" /></svg>,
+];
+
+function emptyDraftSymbols(scene: BuiltScene): DraftSymbol[] {
+  const existing = scene.symbols ?? [];
+  return DEFAULT_SYMBOL_IDS.map((id, i) => ({
+    id: existing[i]?.id ?? id,
+    name: existing[i]?.name ?? '',
+  }));
+}
+
+function emptyDraftLook(): DraftLook {
+  return { style: '', line: '', form: '', material: '', light: '' };
+}
+
+function autoAssignPieces(
+  pieces: readonly StepTryPiece[],
+  symbolIds: readonly string[],
+): Map<string, StepTryPiece> {
+  const map = new Map<string, StepTryPiece>();
+  for (let i = 0; i < Math.min(pieces.length, symbolIds.length); i++) {
+    const id = symbolIds[i]!;
+    const piece = pieces[i]!;
+    map.set(id, piece);
+  }
+  return map;
+}
+
+export function useSymbolsFlow({
+  projectId,
+  csrf,
+  scene,
+  conceptId,
+  conceptPrompt,
+  wholeGame,
+  controller,
+  document,
+  signal,
+  onApplied,
+}: {
+  projectId: string;
+  csrf: string;
+  scene: BuiltScene;
+  conceptId: string | undefined;
+  conceptPrompt: string;
+  wholeGame: boolean;
+  controller: SceneController;
+  document: DocumentSession;
+  signal: AbortSignal;
+  onApplied?: () => void;
+}) {
+  const [mode, setMode] = useState<SymbolsMode>('scene');
+  const [steps, setSteps] = useState<StepSummaryView[]>([]);
+  const [planStatus, setPlanStatus] = useState<PlanStatus>();
+  const [draftSymbols, setDraftSymbols] = useState<DraftSymbol[]>(() => emptyDraftSymbols(scene));
+  const [draftLook, setDraftLook] = useState<DraftLook>(emptyDraftLook);
+  const [lookSourceNote, setLookSourceNote] = useState('');
+  const [agentBusy, setAgentBusy] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [activeSet, setActiveSet] = useState<number>(1);
+  const [activeSymbolId, setActiveSymbolId] = useState<string | null>(null);
+  const [closeUp, setCloseUp] = useState(false);
+  const [picks, setPicks] = useState<Map<string, SetSymbolCandidate>>(new Map());
+  const [customAssignments, setCustomAssignments] = useState<Map<string, Map<string, StepTryPiece>>>(new Map());
+  const [checkSetNumber, setCheckSetNumber] = useState<number>(1);
+  const [appliedSummary, setAppliedSummary] = useState<string | null>(null);
+  const [spin, setSpin] = useState(false);
+  const [swapTargetSymbolId, setSwapTargetSymbolId] = useState<string | null>(null);
+  const proposedOnce = useRef(false);
+
+  const agentSource = useMemo<'subscription' | 'openrouter' | null>(() => {
+    if (!planStatus) return null;
+    if (planStatus.subscription.enabled && planStatus.subscription.installed) return 'subscription';
+    if (planStatus.openrouter.hasKey) return 'openrouter';
+    return null;
+  }, [planStatus]);
+
+  const reloadSteps = useCallback(async () => {
+    if (!wholeGame) return;
+    try {
+      const list = await fetchSteps(projectId, signal);
+      setSteps(list.filter(s => s.step === 'symbol-sheet'));
+    } catch {
+      // Ignore transient poll errors; next refresh will update.
+    }
+  }, [projectId, signal, wholeGame]);
+
+  useEffect(() => {
+    if (!wholeGame) return;
+    void reloadSteps();
+    void fetchPlanStatus(signal).then(setPlanStatus).catch(() => undefined);
+  }, [wholeGame, reloadSteps, signal]);
+
+  const latestStep = steps.at(-1);
+
+  // Poll while any symbol-sheet job is non-terminal.
+  const hasActiveJob = useMemo(() => {
+    if (!latestStep) return false;
+    return latestStep.jobs.some(j => !['completed', 'cancelled', 'blocked', 'failed'].includes(j.state));
+  }, [latestStep]);
+
+  useEffect(() => {
+    if (!wholeGame || !hasActiveJob) return;
+    const timer = setInterval(() => { void reloadSteps(); }, 1500);
+    return () => clearInterval(timer);
+  }, [wholeGame, hasActiveJob, reloadSteps]);
+
+  const latestPlan = useMemo(() => GamePlan.safeParse(latestStep?.plan).data, [latestStep]);
+
+  // Flatten tries across jobs of the latest step into Set 1..N.
+  const sets = useMemo<SetTryData[]>(() => {
+    if (!latestStep) return [];
+    const symbolIds = latestPlan?.symbols.slice(0, 6).map(s => s.id)
+      ?? draftSymbols.map(s => s.id);
+    const out: SetTryData[] = [];
+    let counter = 0;
+    for (const job of latestStep.jobs) {
+      for (const entry of job.tries) {
+        counter += 1;
+        if (entry.status === 'ready') {
+          const detail = job.details?.[entry.variantId];
+          const pieces = detail?.pieces ?? [];
+          const overrides = customAssignments.get(entry.variantId);
+          const assignments = overrides ?? autoAssignPieces(pieces, symbolIds);
+          out.push({
+            setNumber: counter,
+            jobId: job.id,
+            firstJobId: latestStep.firstJobId,
+            status: 'ready',
+            variantId: entry.variantId,
+            pieces,
+            symbolNames: detail?.symbolNames ?? draftSymbols.map(s => s.name),
+            assignments,
+          });
+        } else {
+          out.push({
+            setNumber: counter,
+            jobId: job.id,
+            firstJobId: latestStep.firstJobId,
+            status: 'failed',
+            reason: entry.reason,
+            pieces: [],
+            symbolNames: draftSymbols.map(s => s.name),
+            assignments: new Map(),
+          });
+        }
+      }
+      const remaining = 3 - job.tries.length;
+      if (remaining > 0) {
+        const jobStatus = job.state === 'interrupted' ? 'interrupted'
+          : ['queued', 'waiting', 'running'].includes(job.state) ? 'busy'
+          : 'failed';
+        for (let r = 0; r < remaining; r++) {
+          counter += 1;
+          out.push({
+            setNumber: counter,
+            jobId: job.id,
+            firstJobId: latestStep.firstJobId,
+            status: r === 0 ? jobStatus : (jobStatus === 'busy' ? 'queued' : jobStatus),
+            ...(job.warning && { reason: job.warning }),
+            pieces: [],
+            symbolNames: draftSymbols.map(s => s.name),
+            assignments: new Map(),
+          });
+        }
+      }
+    }
+    return out;
+  }, [latestStep, draftSymbols, customAssignments]);
+
+  // Preload finished/shadow RGBA images for ready sets so Canvas and previews render immediately.
+  useEffect(() => {
+    if (!wholeGame || sets.length === 0) return;
+    for (const set of sets) {
+      if (set.status !== 'ready') continue;
+      for (const piece of set.pieces) {
+        void document.image(piece.finishedId, piece.dimensions).catch(() => undefined);
+        void document.image(piece.shadowId, piece.dimensions).catch(() => undefined);
+      }
+    }
+  }, [wholeGame, sets, document]);
+
+  const orderedSymbolIds = useMemo(() => {
+    if (latestPlan) return latestPlan.conceptSymbols ?? latestPlan.symbols.slice(0, 6).map(s => s.id);
+    return draftSymbols.map(s => s.id);
+  }, [latestPlan, draftSymbols]);
+
+  const symbolNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    if (latestPlan) {
+      for (const s of latestPlan.symbols) map.set(s.id, s.name);
+    } else {
+      for (const s of draftSymbols) map.set(s.id, s.name || s.id);
+    }
+    return map;
+  }, [latestPlan, draftSymbols]);
+
+  // Initialize default picks when entering look mode for a ready set.
+  const selectWholeSet = useCallback((setNum: number) => {
+    setActiveSet(setNum);
+    setActiveSymbolId(null);
+    if (setNum === 0) {
+      setPicks(new Map());
+      return;
+    }
+    const target = sets.find(s => s.setNumber === setNum && s.status === 'ready');
+    if (!target || !target.variantId) return;
+    const next = new Map<string, SetSymbolCandidate>();
+    for (const id of orderedSymbolIds) {
+      const piece = target.assignments.get(id);
+      if (!piece) continue;
+      next.set(id, {
+        symbolId: id,
+        name: symbolNameById.get(id) ?? id,
+        jobId: target.jobId,
+        variantId: target.variantId,
+        pieceIndex: piece.index,
+        finishedId: piece.finishedId,
+        shadowId: piece.shadowId,
+        dimensions: piece.dimensions,
+      });
+    }
+    setPicks(next);
+  }, [sets, orderedSymbolIds, symbolNameById]);
+
+  // Keyboard shortcuts 0..3 in look mode
+  useEffect(() => {
+    if (mode !== 'look') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLElement && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+      if ('0123'.includes(e.key)) {
+        const num = Number(e.key);
+        if (num === 0 || sets.some(s => s.setNumber === num && s.status === 'ready')) {
+          selectWholeSet(num);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mode, sets, selectWholeSet]);
+
+  const openNames = useCallback(async () => {
+    setFormError('');
+    setActionError('');
+    setMode('names');
+    if (!proposedOnce.current && agentSource && conceptPrompt) {
+      proposedOnce.current = true;
+      setAgentBusy(true);
+      try {
+        const reply = await postSymbolPlan(projectId, csrf, {
+          mode: 'look',
+          conceptPrompt,
+          ...(conceptId && { conceptId }),
+          source: agentSource,
+        }, signal);
+        if (reply.look) {
+          setDraftLook(prev => ({
+            style: prev.style || reply.look!.style,
+            line: prev.line || reply.look!.line,
+            form: prev.form || reply.look!.form,
+            material: prev.material || reply.look!.material,
+            light: prev.light || reply.look!.light,
+          }));
+          setLookSourceNote(
+            reply.usedImage
+              ? 'Scenaria read this from your picture and your words. The symbols are painted the same way, so put right what is wrong.'
+              : 'Proposed from the scene text alone; this source cannot read pictures. Put right what is wrong.',
+          );
+        }
+      } catch {
+        setLookSourceNote('Could not propose the look automatically. Fill in each field below.');
+      } finally {
+        setAgentBusy(false);
+      }
+    } else if (!agentSource) {
+      setLookSourceNote('No agent is available. Choose outlines and shapes, and write the style, material and light.');
+    }
+  }, [agentSource, conceptPrompt, conceptId, projectId, csrf, signal]);
+
+  const suggestSix = useCallback(async () => {
+    if (!agentSource) return;
+    setAgentBusy(true);
+    setFormError('');
+    try {
+      const reply = await postSymbolPlan(projectId, csrf, {
+        mode: 'suggest',
+        conceptPrompt: conceptPrompt || 'Slot game scene',
+        source: agentSource,
+        symbols: draftSymbols.map(s => ({
+          id: s.id,
+          name: s.name,
+          ...(s.shape !== undefined && { shape: s.shape }),
+        })),
+        userShapes: draftSymbols.filter(s => s.userShape).map(s => s.id),
+      }, signal);
+      if (reply.symbols) {
+        setDraftSymbols(prev => reply.symbols!.map((s, i) => {
+          const old = prev[i];
+          if (old?.userShape) {
+            return { ...old, name: s.name };
+          }
+          return {
+            id: s.id,
+            name: s.name,
+            ...(s.shape !== undefined && { shape: s.shape, proposedByAgent: true }),
+          };
+        }));
+      }
+    } catch {
+      setFormError('Could not suggest six symbols right now. You can type them yourself.');
+    } finally {
+      setAgentBusy(false);
+    }
+  }, [agentSource, projectId, csrf, conceptPrompt, draftSymbols, signal]);
+
+  const checkNamesWithAgent = useCallback(async () => {
+    if (!agentSource) return;
+    if (draftSymbols.some(s => !s.name.trim())) return;
+    setAgentBusy(true);
+    try {
+      const reply = await postSymbolPlan(projectId, csrf, {
+        mode: 'check',
+        conceptPrompt: conceptPrompt || 'Slot game scene',
+        source: agentSource,
+        symbols: draftSymbols.map(s => ({
+          id: s.id,
+          name: s.name.trim(),
+          ...(s.shape !== undefined && { shape: s.shape }),
+        })),
+        userShapes: draftSymbols.filter(s => s.userShape).map(s => s.id),
+      }, signal);
+      if (reply.notes) {
+        const byId = new Map(reply.notes.map(n => [n.id, n]));
+        setDraftSymbols(prev => prev.map(s => {
+          const note = byId.get(s.id);
+          if (!note) return s;
+          return {
+            ...s,
+            ...(note.why && { why: note.why }),
+            ...(note.better && { better: note.better }),
+            ...(!s.userShape && s.shape === undefined && note.proposedShape !== undefined && {
+              shape: note.proposedShape,
+              proposedByAgent: true,
+            }),
+          };
+        }));
+      }
+    } catch {
+      // Rule check is advisory and never blocks painting.
+    } finally {
+      setAgentBusy(false);
+    }
+  }, [agentSource, projectId, csrf, conceptPrompt, draftSymbols, signal]);
+
+  const submitPaint = useCallback(async (onlySymbolId?: string) => {
+    setFormError('');
+    setActionError('');
+
+    const missingLook: string[] = [];
+    if (!draftLook.style.trim()) missingLook.push('Style');
+    if (!draftLook.line) missingLook.push('Outlines');
+    if (!draftLook.form) missingLook.push('Shapes');
+    if (!draftLook.material.trim()) missingLook.push('Material');
+    if (!draftLook.light.trim()) missingLook.push('Light');
+    if (missingLook.length > 0) {
+      setFormError(`Fill in ${missingLook.join(', ')} before painting.`);
+      return;
+    }
+
+    const emptyNames = draftSymbols.filter(s => !s.name.trim());
+    if (emptyNames.length > 0) {
+      setFormError('Enter a name for all six symbols.');
+      return;
+    }
+    const lowerNames = draftSymbols.map(s => s.name.trim().toLowerCase());
+    if (new Set(lowerNames).size !== 6) {
+      setFormError('All six symbol names must be distinct.');
+      return;
+    }
+    for (const s of draftSymbols) {
+      if (s.shape !== undefined && s.shape.trim() !== '') {
+        const checked = validateSymbolShape(s.shape, s.name);
+        if (!checked.ok) {
+          setFormError(checked.message);
+          return;
+        }
+      }
+    }
+
+    if (!conceptId) {
+      setFormError('This scene has no source concept to match.');
+      return;
+    }
+
+    const lookParsed = SymbolLook.safeParse({
+      style: draftLook.style.trim(),
+      line: outlineOptionToLookLine(draftLook.line),
+      form: draftLook.form,
+      material: draftLook.material.trim(),
+      light: draftLook.light.trim(),
+    });
+    if (!lookParsed.success) {
+      setFormError(lookParsed.error.issues[0]?.message ?? 'Check the look fields.');
+      return;
+    }
+
+    const planSymbolsList: GamePlanSymbol[] = draftSymbols.map(s => ({
+      id: s.id,
+      name: s.name.trim(),
+      ...(s.shape !== undefined && s.shape.trim() !== '' && { shape: s.shape.trim() }),
+    }));
+    const plan = GamePlan.parse({
+      placeAndMood: conceptPrompt || 'Slot game scene',
+      title: scene.sceneId,
+      grid: { columns: scene.grid.columns, rows: scene.grid.rows },
+      windows: 'columns',
+      bonusLook: false,
+      symbols: planSymbolsList,
+      conceptSymbols: planSymbolsList.map(s => s.id),
+    });
+
+    try {
+      await startSymbolSheetJob(projectId, csrf, {
+        requestId: crypto.randomUUID(),
+        sourceId: conceptId,
+        plan,
+        look: lookParsed.data,
+        boardState: 'empty_reels',
+        hasFigure: scene.hierarchy.elements.some(e => e.kind === 'prop'),
+        boardOpening: scene.grid.opening,
+      }, signal);
+      setSwapTargetSymbolId(onlySymbolId ?? null);
+      await reloadSteps();
+      setMode('wait');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Could not start symbol painting.');
+    }
+  }, [draftLook, draftSymbols, conceptId, conceptPrompt, scene, projectId, csrf, signal, reloadSteps]);
+
+  const requestMore = useCallback(async () => {
+    if (!latestStep) return;
+    setActionError('');
+    try {
+      const lastJob = latestStep.jobs.at(-1)!;
+      await requestMoreSheetTries(projectId, lastJob.id, csrf, crypto.randomUUID(), signal);
+      await reloadSteps();
+      setMode('wait');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not request three more sets.');
+    }
+  }, [latestStep, projectId, csrf, signal, reloadSteps]);
+
+  const applyPicksToScene = useCallback(async () => {
+    if (!latestStep || picks.size === 0) return;
+    setActionError('');
+    const reels = scene.hierarchy.elements.find(e => e.kind === 'reels');
+    if (!reels) return;
+
+    const firstPicked = [...picks.values()][0]!;
+    const pickSymbolsRecord: Record<string, { jobId: string; variantId: string; pieceIndex: number; finishedId: string; shadowId: string }> = {};
+    for (const [id, c] of picks) {
+      pickSymbolsRecord[id] = {
+        jobId: c.jobId,
+        variantId: c.variantId,
+        pieceIndex: c.pieceIndex,
+        finishedId: c.finishedId,
+        shadowId: c.shadowId,
+      };
+    }
+
+    try {
+      const priorPick = latestStep.pick;
+      await pickStepSymbolTry(projectId, latestStep.firstJobId, csrf, {
+        requestId: crypto.randomUUID(),
+        choice: {
+          kind: 'try',
+          jobId: firstPicked.jobId,
+          variantId: firstPicked.variantId,
+          symbols: pickSymbolsRecord,
+        },
+        replaces: priorPick?.choice.kind === 'try'
+          ? { kind: 'try', jobId: priorPick.choice.jobId, variantId: priorPick.choice.variantId }
+          : null,
+        ...(priorPick?.requestId && { replacesRequestId: priorPick.requestId }),
+      }, signal);
+
+      const { symbols, gridSymbols, variants } = buildSceneSymbolsAndGrid(scene, orderedSymbolIds, picks);
+      await Promise.all(variants.map(v => document.variant(v)));
+      controller.edit({
+        target: reels.id,
+        edit: {
+          type: 'SetSymbols',
+          symbols,
+          grid: { columns: scene.grid.columns, rows: scene.grid.rows, symbols: gridSymbols },
+          variants,
+        },
+      });
+
+      const setCounts = new Map<string, number>();
+      for (const c of picks.values()) {
+        const setObj = sets.find(s => s.variantId === c.variantId);
+        const label = setObj ? `Set ${setObj.setNumber}` : 'New set';
+        setCounts.set(label, (setCounts.get(label) ?? 0) + 1);
+      }
+      const primaryLabel = [...setCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'New symbols';
+      setAppliedSummary(`${primaryLabel} applied (${picks.size} of ${orderedSymbolIds.length} symbols). Nothing else in the picture changed.`);
+      setMode('scene');
+      onApplied?.();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not apply symbols. Another tab may have picked already.');
+    }
+  }, [latestStep, picks, scene, projectId, csrf, signal, orderedSymbolIds, document, controller, sets, onApplied]);
+
+  const previewScene = useMemo(() => {
+    if (mode !== 'look' || activeSet === 0) return scene;
+    return applyPreviewSymbols(scene, orderedSymbolIds, picks);
+  }, [mode, activeSet, scene, orderedSymbolIds, picks]);
+
+  const inspection = useMemo<Inspection | undefined>(() => {
+    if (mode !== 'look') return undefined;
+    const { size } = previewScene.layouts.landscape;
+    const opening = previewScene.grid.opening;
+    const padX = Math.max(24, Math.round(opening.width * 0.08));
+    const padY = Math.max(24, Math.round(opening.height * 0.08));
+    const crop = closeUp
+      ? {
+          x: Math.max(0, opening.x - padX),
+          y: Math.max(0, opening.y - padY),
+          width: Math.min(size.width, opening.width + padX * 2),
+          height: Math.min(size.height, opening.height + padY * 2),
+        }
+      : { x: 0, y: 0, width: size.width, height: size.height };
+    const statusText = spin
+      ? 'Spin preview'
+      : activeSet ? `Set ${activeSet} on your reels` : 'What the scene shows today';
+    return {
+      label: statusText,
+      previewStatus: statusText,
+      view: sceneView(previewScene, undefined, 0),
+      spinScene: previewScene,
+      allowSpin: true,
+      crop,
+      statusControls: (
+        <>
+          <span className="wg-views">
+            <div className={segmentedClassName()} role="group" aria-label="View">
+              <button type="button" aria-pressed={!closeUp} onClick={() => setCloseUp(false)}>Whole scene</button>
+              <button type="button" aria-pressed={closeUp} onClick={() => setCloseUp(true)}>Close up</button>
+            </div>
+          </span>
+          <Button className="comparison-return" onClick={() => { setSpin(false); setMode('scene'); }}>Back to the scene</Button>
+        </>
+      ),
+    };
+  }, [mode, previewScene, closeUp, spin, activeSet]);
+
+  const renderInspectorPanel = () => {
+    const currentSyms = scene.symbols ?? [];
+    return (
+      <div className="scene-fields sy-own">
+        <strong>Symbols</strong>
+        {currentSyms.length > 0 ? (
+          <>
+            <ul className="sy-six">
+              {currentSyms.map(sym => (
+                <li key={sym.id}>
+                  <img src={`/projects/${projectId}/files/${sym.variantId}`} alt={sym.name} />
+                  <small>{sym.name}</small>
+                </li>
+              ))}
+            </ul>
+            <div className="scene-row">
+              {sets.some(s => s.status === 'ready') && (
+                <Button onClick={() => { selectWholeSet(1); setMode('look'); }}>Change them</Button>
+              )}
+              <Button onClick={() => { void openNames(); }}>Paint new ones</Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <ul className="sy-six">
+              {['Sun', 'Moon', 'Star'].map((name, i) => (
+                <li key={name}>{STAND_IN_SVGS[i]}<small>{name}</small></li>
+              ))}
+            </ul>
+            <p>These three are stand-ins. They are the same in every scene.</p>
+            <Button tone="primary" onClick={() => { void openNames(); }}>Paint symbols for this scene</Button>
+            {sets.some(s => s.status === 'ready') && (
+              <Button onClick={() => { selectWholeSet(1); setMode('look'); }}>Look at the three sets</Button>
+            )}
+          </>
+        )}
+      </div>
+    );
+  };
+
+  const renderLookInspector = () => {
+    if (activeSymbolId) {
+      const name = symbolNameById.get(activeSymbolId) ?? activeSymbolId;
+      const current = picks.get(activeSymbolId);
+      const draftSym = draftSymbols.find(s => s.id === activeSymbolId);
+      const shapeVal = draftSym?.shape ?? '';
+      return (
+        <>
+          <div className="wg-peek">
+            <SymbolTilePreview scene={previewScene} artwork={document.artwork} width={380} height={210} />
+          </div>
+          <div className="wg-back">
+            <Button tone="quiet" size="small" onClick={() => setActiveSymbolId(null)}>
+              <WorkbenchIcon name="left" small />All six
+            </Button>
+          </div>
+          <h3 className="workbench-selected-layer">{name}</h3>
+          <div className="scene-fields">
+            <div className="sy-large">
+              {current
+                ? <img src={`/projects/${projectId}/files/${current.finishedId}`} alt={name} />
+                : STAND_IN_SVGS[0]}
+            </div>
+            <strong>Take it from</strong>
+            <div className="wg-three sy-from">
+              {sets.filter(s => s.setNumber <= 3).map(set => {
+                const piece = set.status === 'ready' ? set.assignments.get(activeSymbolId) : undefined;
+                const none = !piece;
+                const pressed = current?.variantId === set.variantId && current?.pieceIndex === piece?.index;
+                return (
+                  <button
+                    key={set.setNumber}
+                    type="button"
+                    aria-pressed={pressed}
+                    disabled={none}
+                    onClick={() => {
+                      if (!piece || !set.variantId) return;
+                      setPicks(prev => {
+                        const next = new Map(prev);
+                        next.set(activeSymbolId, {
+                          symbolId: activeSymbolId,
+                          name,
+                          jobId: set.jobId,
+                          variantId: set.variantId!,
+                          pieceIndex: piece.index,
+                          finishedId: piece.finishedId,
+                          shadowId: piece.shadowId,
+                          dimensions: piece.dimensions,
+                        });
+                        return next;
+                      });
+                    }}
+                  >
+                    {none
+                      ? <svg className="art" viewBox="-60 -60 120 120"><path d="M-18 0H18" stroke="currentColor" strokeWidth="4" opacity=".5" /></svg>
+                      : <img src={`/projects/${projectId}/files/${piece.finishedId}`} alt={`${name} in Set ${set.setNumber}`} />}
+                    <small>{none ? 'Not there' : `Set ${set.setNumber}`}</small>
+                  </button>
+                );
+              })}
+            </div>
+            <p>The other five stay as they are.</p>
+            <strong>Not what you meant?</strong>
+            <p>Say what its outline looks like, then try again.</p>
+            <div className="sy-shape">
+              <label htmlFor="swap-shape">shaped like</label>
+              <Field
+                id="swap-shape"
+                value={shapeVal}
+                placeholder="a few words"
+                maxLength={120}
+                onChange={e => {
+                  const val = e.target.value;
+                  setDraftSymbols(prev => prev.map(s => s.id === activeSymbolId ? { ...s, shape: val, userShape: true } : s));
+                }}
+              />
+            </div>
+            <Button onClick={() => { void submitPaint(activeSymbolId); }}>Try this one again</Button>
+          </div>
+        </>
+      );
+    }
+
+    const mixed = new Set([...picks.values()].map(p => p.variantId)).size > 1;
+    return (
+      <>
+        <h3 className="workbench-selected-layer">
+          {activeSet ? `Set ${activeSet}` : 'Today'}
+          {mixed && <small>changed by you</small>}
+        </h3>
+        <div className="scene-fields">
+          <p>{activeSet ? 'Click a symbol to see it large, or to take it from another set.' : 'The stand-ins that the scene shows now.'}</p>
+          <ul className="sy-list">
+            {orderedSymbolIds.map((id, i) => {
+              const name = symbolNameById.get(id) ?? id;
+              const picked = picks.get(id);
+              const setObj = picked ? sets.find(s => s.variantId === picked.variantId) : undefined;
+              return (
+                <li key={id}>
+                  <Button tone="quiet" disabled={!activeSet} onClick={() => setActiveSymbolId(id)}>
+                    {picked
+                      ? <img src={`/projects/${projectId}/files/${picked.finishedId}`} alt={name} />
+                      : STAND_IN_SVGS[i % 3]}
+                    <span>
+                      <strong>{name}</strong>
+                      <small className={picked ? '' : 'wg-warn'}>
+                        {picked ? (setObj ? `Set ${setObj.setNumber}` : 'Selected') : 'Not in this set. Keeps the stand-in'}
+                      </small>
+                    </span>
+                    <WorkbenchIcon name="right" small />
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </>
+    );
+  };
+
+  const renderNamesPage = () => (
+    <>
+      <div className="workbench-scene-status wg-status">
+        <strong className="ui-chip preview"><Dot />New symbols</strong>
+        <span>Six names</span>
+        <Button className="comparison-return" onClick={() => setMode('scene')}>Back to the scene</Button>
+      </div>
+      <div className="sy-page">
+        <div className="sy-form">
+          <h2>Which six symbols should this scene have?</h2>
+          <p>Name things that people know at a glance and that belong to your scene. Say the color or the material too.</p>
+          <ol>
+            {draftSymbols.map((sym, i) => (
+              <li key={sym.id}>
+                <label htmlFor={`sym-name-${i}`}>{i + 1}</label>
+                <div>
+                  <div className="sy-name">
+                    <Field
+                      id={`sym-name-${i}`}
+                      value={sym.name}
+                      aria-describedby={sym.why ? `sym-why-${i}` : undefined}
+                      onChange={e => {
+                        const val = e.target.value;
+                        setDraftSymbols(prev => prev.map((s, idx) => {
+                          if (idx !== i) return s;
+                          const copy = { ...s, name: val };
+                          delete copy.why;
+                          delete copy.better;
+                          return copy;
+                        }));
+                      }}
+                      onBlur={() => { void checkNamesWithAgent(); }}
+                    />
+                    {sym.shape === undefined && (
+                      <Button
+                        size="small"
+                        aria-label={`Add the shape of ${sym.name || `symbol ${i + 1}`}`}
+                        onClick={() => setDraftSymbols(prev => prev.map((s, idx) => idx === i ? { ...s, shape: '', userShape: true } : s))}
+                      >
+                        + Shape
+                      </Button>
+                    )}
+                  </div>
+                  {sym.shape !== undefined && (
+                    <div className="sy-shape">
+                      <label htmlFor={`sym-shape-${i}`}>shaped like</label>
+                      <Field
+                        id={`sym-shape-${i}`}
+                        value={sym.shape}
+                        placeholder="a few words about its outline"
+                        maxLength={120}
+                        onChange={e => {
+                          const val = e.target.value;
+                          setDraftSymbols(prev => prev.map((s, idx) => idx === i ? { ...s, shape: val, userShape: true, proposedByAgent: false } : s));
+                        }}
+                      />
+                      <Button
+                        tone="quiet"
+                        aria-label={`Remove the shape of ${sym.name || `symbol ${i + 1}`}`}
+                        onClick={() => setDraftSymbols(prev => prev.map((s, idx) => {
+                          if (idx !== i) return s;
+                          const copy = { ...s, userShape: true, proposedByAgent: false };
+                          delete copy.shape;
+                          return copy;
+                        }))}
+                      >
+                        Remove
+                      </Button>
+                      {sym.proposedByAgent && (
+                        <small>Scenaria added this because the name can be painted as another thing. Only the painting uses it.</small>
+                      )}
+                    </div>
+                  )}
+                  {sym.why && (
+                    <div className="wg-why" id={`sym-why-${i}`}>
+                      {sym.why}
+                      {sym.better && (
+                        <Button
+                          tone="quiet"
+                          onClick={() => setDraftSymbols(prev => prev.map((s, idx) => {
+                            if (idx !== i) return s;
+                            const copy = { ...s, name: sym.better! };
+                            delete copy.why;
+                            delete copy.better;
+                            return copy;
+                          }))}
+                        >
+                          Use “{sym.better}”
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ol>
+          <div className="scene-row">
+            {agentSource ? (
+              <>
+                <Button disabled={agentBusy} onClick={() => { void suggestSix(); }}>Suggest six for me</Button>
+                <small>{agentSource === 'subscription' ? 'Your own subscription reads the names and suggests new ones. It costs nothing extra.' : 'Uses your configured OpenRouter key.'}</small>
+              </>
+            ) : (
+              <small>No agent is available. Type six distinct symbol names above.</small>
+            )}
+          </div>
+          <h2 className="sy-second">How are things drawn in this scene?</h2>
+          <p>{lookSourceNote || 'The symbols are painted the same way, so put right what is wrong.'}</p>
+          <div className="sy-look-words">
+            <label>
+              Style
+              <Field value={draftLook.style} onChange={e => setDraftLook(prev => ({ ...prev, style: e.target.value }))} />
+            </label>
+            <label>
+              Outlines
+              <SelectField value={draftLook.line} onChange={e => {
+                const line = z.union([z.literal(''), z.enum(OUTLINE_OPTIONS)]).safeParse(e.target.value).data ?? '';
+                setDraftLook(prev => ({ ...prev, line }));
+              }}>
+                <option value="">Choose outlines…</option>
+                {OUTLINE_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+              </SelectField>
+            </label>
+            <label>
+              Shapes
+              <SelectField value={draftLook.form} onChange={e => {
+                const form = z.union([z.literal(''), z.enum(FORM_OPTIONS)]).safeParse(e.target.value).data ?? '';
+                setDraftLook(prev => ({ ...prev, form }));
+              }}>
+                <option value="">Choose shapes…</option>
+                {FORM_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+              </SelectField>
+            </label>
+            <label>
+              Material
+              <Field value={draftLook.material} onChange={e => setDraftLook(prev => ({ ...prev, material: e.target.value }))} />
+            </label>
+            <div className="wide">
+              <label>
+                Light
+                <Field value={draftLook.light} onChange={e => setDraftLook(prev => ({ ...prev, light: e.target.value }))} />
+              </label>
+            </div>
+          </div>
+          {formError && <FieldError id="symbol-form-error">{formError}</FieldError>}
+        </div>
+      </div>
+      <footer className="workbench-footer wg-foot">
+        <p>Three sets, about two minutes. You can go on working meanwhile.</p>
+        <div>
+          <Button tone="primary" disabled={agentBusy} onClick={() => { void submitPaint(); }}>Paint three sets</Button>
+        </div>
+      </footer>
+    </>
+  );
+
+  const renderWaitPage = () => {
+    const readyCount = sets.filter(s => s.status === 'ready').length;
+    const anyFailed = sets.some(s => s.status === 'failed' || s.status === 'interrupted');
+    const summaryText = readyCount === 1 ? '1 of 3 sets is ready' : `${readyCount} of ${Math.max(3, sets.length)} sets are ready`;
+    return (
+      <>
+        <div className="workbench-scene-status wg-status">
+          <strong className="ui-chip preview"><Dot />New symbols</strong>
+          <span>{summaryText}</span>
+          <Button className="comparison-return" onClick={() => setMode('scene')}>Back to the scene</Button>
+        </div>
+        <div className="sy-page">
+          <div className="sy-three">
+            {sets.slice(-3).map(set => {
+              const setScene = set.status === 'ready'
+                ? applyPreviewSymbols(scene, orderedSymbolIds, new Map(
+                  [...set.assignments.entries()].map(([id, piece]) => [id, {
+                    symbolId: id,
+                    name: symbolNameById.get(id) ?? id,
+                    jobId: set.jobId,
+                    variantId: set.variantId!,
+                    pieceIndex: piece.index,
+                    finishedId: piece.finishedId,
+                    shadowId: piece.shadowId,
+                    dimensions: piece.dimensions,
+                  }]),
+                ))
+                : scene;
+              const missingCount = Math.max(0, orderedSymbolIds.length - set.assignments.size);
+              const note = set.status === 'ready'
+                ? (missingCount > 0 ? `Ready. ${missingCount} missing` : 'Ready')
+                : set.status === 'busy' ? 'Being painted'
+                : set.status === 'queued' ? 'Waits in queue'
+                : (set.reason ?? 'Stopped');
+              return (
+                <div key={set.setNumber} className={`wg-try sy-wait ${set.status}`}>
+                  <span className="wg-pic" aria-hidden="true">
+                    <SymbolTilePreview scene={setScene} artwork={document.artwork} />
+                  </span>
+                  <span className="wg-cap">
+                    <strong>Set {set.setNumber}</strong>
+                    <small className={set.status === 'failed' || set.status === 'interrupted' ? 'wg-warn' : ''}>{note}</small>
+                  </span>
+                  {set.status === 'busy' && <span className="sy-bar"><i /></span>}
+                  {(set.status === 'failed' || set.status === 'interrupted') && (
+                    <span className="sy-again">
+                      <Button size="small" onClick={() => { void requestMore(); }}>Paint Set {set.setNumber} again</Button>
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        <footer className="workbench-footer wg-foot">
+          <p>{anyFailed ? 'You can pick from the sets that are ready.' : 'You can leave this page. What is ready stays.'}</p>
+          <div>
+            {hasActiveJob && latestStep && (
+              <Button onClick={() => {
+                const active = latestStep.jobs.find(j => !['completed', 'cancelled', 'blocked', 'failed'].includes(j.state));
+                if (active) {
+                  void request(`/projects/${projectId}/jobs/${active.id}/control`, signal, csrf, { kind: 'cancel' }).then(reloadSteps);
+                }
+              }}>Stop</Button>
+            )}
+            <Button
+              tone="primary"
+              disabled={readyCount === 0}
+              onClick={() => {
+                const firstReady = sets.find(s => s.status === 'ready')?.setNumber ?? 1;
+                selectWholeSet(firstReady);
+                setMode('look');
+              }}
+            >
+              Look at them on the reels
+            </Button>
+          </div>
+        </footer>
+      </>
+    );
+  };
+
+  const renderCheckPage = () => {
+    const target = sets.find(s => s.setNumber === checkSetNumber) ?? sets.find(s => s.status === 'ready');
+    if (!target || !target.variantId) return null;
+    const assignedIds = new Set(target.assignments.keys());
+    const unassigned = orderedSymbolIds.filter(id => !assignedIds.has(id));
+    const pieceCount = target.pieces.length;
+
+    return (
+      <>
+        <div className="workbench-scene-status wg-status">
+          <strong className="ui-chip preview"><Dot />New symbols</strong>
+          <span>Set {target.setNumber}</span>
+          <Button className="comparison-return" onClick={() => setMode('look')}>Back to the scene</Button>
+        </div>
+        <div className="sy-page">
+          <div className="sy-check">
+            <h2>Set {target.setNumber} has {pieceCount} pictures for six symbols</h2>
+            <p>Scenaria guessed which is which. Put right what is wrong. A picture that is not used stays in the set.</p>
+            <div className="sy-pieces">
+              {target.pieces.map(piece => {
+                const assignedId = [...target.assignments.entries()].find(([, p]) => p.index === piece.index)?.[0] ?? '';
+                return (
+                  <div key={piece.index} className={`sy-piece${assignedId ? '' : ' off'}`}>
+                    <img src={`/projects/${projectId}/files/${piece.finishedId}`} alt={`Picture ${piece.index + 1}`} />
+                    <label>
+                      <span className="sr">Picture {piece.index + 1} is</span>
+                      <SelectField
+                        value={assignedId}
+                        onChange={e => {
+                          const nextSymId = e.target.value;
+                          setCustomAssignments(prev => {
+                            const nextMap = new Map(prev);
+                            const current = new Map(target.assignments);
+                            for (const [k, p] of current) {
+                              if (p.index === piece.index || (nextSymId && k === nextSymId)) {
+                                current.delete(k);
+                              }
+                            }
+                            if (nextSymId) current.set(nextSymId, piece);
+                            nextMap.set(target.variantId!, current);
+                            return nextMap;
+                          });
+                        }}
+                      >
+                        {orderedSymbolIds.map(id => (
+                          <option key={id} value={id}>{symbolNameById.get(id) ?? id}</option>
+                        ))}
+                        <option value="">Not used</option>
+                      </SelectField>
+                    </label>
+                  </div>
+                );
+              })}
+            </div>
+            {unassigned.length > 0 && (
+              <p className="shape-note">
+                No picture for: {unassigned.map(id => symbolNameById.get(id) ?? id).join(', ')}. You can take it from another set, or try this one again.
+                <Button size="small" onClick={() => { void requestMore(); }}>Try this one again</Button>
+              </p>
+            )}
+          </div>
+        </div>
+        <footer className="workbench-footer wg-foot">
+          <p>{target.assignments.size} of 6 symbols have a picture.</p>
+          <div>
+            <Button tone="primary" onClick={() => { selectWholeSet(target.setNumber); setMode('look'); }}>
+              Show Set {target.setNumber} on the reels
+            </Button>
+          </div>
+        </footer>
+      </>
+    );
+  };
+
+  const renderLookTilesAndFooter = (canvasNode: React.ReactNode) => {
+    const viewed = sets.find(s => s.setNumber === activeSet);
+    const mixed = new Set([...picks.values()].map(p => p.variantId)).size > 1;
+    const missingCount = activeSet ? orderedSymbolIds.length - picks.size : 0;
+    const showCheckButton = !!viewed && viewed.status === 'ready' && (viewed.pieces.length !== 6 || missingCount > 0);
+    return (
+      <>
+        <div className="sy-look">
+          <div className="sy-look-stage">{canvasNode}</div>
+          <div className="sy-tiles">
+            <button
+              type="button"
+              className="wg-try sy-tile"
+              aria-pressed={activeSet === 0}
+              onClick={() => selectWholeSet(0)}
+            >
+              <span className="wg-pic" aria-hidden="true">
+                <SymbolTilePreview scene={scene} artwork={document.artwork} />
+              </span>
+              <span className="wg-cap">
+                <strong>Today</strong>
+                <small>{scene.symbols?.length ? `${scene.symbols.length} symbols` : 'Stand-ins'}</small>
+              </span>
+            </button>
+            {sets.filter(s => s.setNumber <= 3 && s.status === 'ready').map(set => {
+              const setPicks = new Map<string, SetSymbolCandidate>();
+              for (const id of orderedSymbolIds) {
+                const piece = set.assignments.get(id);
+                if (!piece) continue;
+                setPicks.set(id, {
+                  symbolId: id,
+                  name: symbolNameById.get(id) ?? id,
+                  jobId: set.jobId,
+                  variantId: set.variantId!,
+                  pieceIndex: piece.index,
+                  finishedId: piece.finishedId,
+                  shadowId: piece.shadowId,
+                  dimensions: piece.dimensions,
+                });
+              }
+              const setScene = applyPreviewSymbols(scene, orderedSymbolIds, setPicks);
+              const missingInSet = orderedSymbolIds.filter(id => !set.assignments.has(id));
+              return (
+                <button
+                  key={set.setNumber}
+                  type="button"
+                  className="wg-try sy-tile"
+                  aria-pressed={activeSet === set.setNumber}
+                  onClick={() => selectWholeSet(set.setNumber)}
+                >
+                  <span className="wg-pic" aria-hidden="true">
+                    <SymbolTilePreview scene={setScene} artwork={document.artwork} />
+                  </span>
+                  <span className="wg-cap">
+                    <strong>Set {set.setNumber}</strong>
+                    <small className={missingInSet.length > 0 ? 'wg-warn' : ''}>
+                      {missingInSet.length > 0
+                        ? `No ${symbolNameById.get(missingInSet[0]!) ?? missingInSet[0]}`
+                        : 'Six of six'}
+                    </small>
+                    <MenuKey>{set.setNumber}</MenuKey>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <footer className="workbench-footer wg-foot">
+          <p>
+            {actionError
+              ? <span className="wg-warn">{actionError}</span>
+              : !activeSet ? 'Pick a set to see it here.'
+              : mixed ? 'You mixed two sets. Look whether they still match.'
+              : missingCount > 0 ? 'Missing symbols keep their stand-ins.'
+              : 'Do they fit the style, the light and the lines of the scene?'}
+          </p>
+          <div>
+            {showCheckButton && (
+              <Button onClick={() => { setCheckSetNumber(viewed.setNumber); setMode('check'); }}>
+                Say which is which
+              </Button>
+            )}
+            <Button disabled={hasActiveJob} onClick={() => { void requestMore(); }}>Three more sets</Button>
+            <Button
+              tone="primary"
+              disabled={!activeSet || picks.size === 0}
+              onClick={() => { void applyPicksToScene(); }}
+            >
+              {activeSet ? (mixed ? 'Use these six' : `Use Set ${activeSet}`) : 'Use a set'}
+            </Button>
+          </div>
+        </footer>
+      </>
+    );
+  };
+
+  const chatCard = useMemo(() => {
+    if (!wholeGame) return null;
+    if (appliedSummary) {
+      return (
+        <section className="conversation-card open">
+          <div className="wg-card">
+            <b>New symbols are in the scene</b>
+            <p>{appliedSummary}</p>
+          </div>
+          <div className="conversation-card-links">
+            <Button size="small" onClick={() => controller.step('undo')}>Undo</Button>
+            {sets.some(s => s.status === 'ready') && (
+              <Button size="small" onClick={() => { selectWholeSet(1); setMode('look'); }}>Change them</Button>
+            )}
+          </div>
+        </section>
+      );
+    }
+    if (mode === 'wait' && sets.length > 0) {
+      return (
+        <section className="conversation-card open">
+          <div className="wg-card">
+            <b>Painting symbols</b>
+            <ol>
+              {sets.slice(-3).map(s => {
+                const done = s.status === 'ready';
+                const note = done ? 'Ready to look at'
+                  : s.status === 'busy' ? 'Being painted'
+                  : s.status === 'failed' || s.status === 'interrupted' ? `Stopped. ${s.reason ?? ''}`
+                  : 'Waits for earlier set';
+                return (
+                  <li key={s.setNumber} className={`wg-step ${done ? 'done' : 'now'}`}>
+                    <span><WorkbenchIcon name={done ? 'right' : 'spin'} small /></span>
+                    <div><strong>Set {s.setNumber}</strong><small>{note}</small></div>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+        </section>
+      );
+    }
+    if ((mode === 'look' || mode === 'check') && sets.some(s => s.status === 'ready')) {
+      return (
+        <section className="conversation-card open">
+          <div className="wg-card">
+            <b>Three sets of symbols are ready</b>
+            <p>Look at them on your reels and pick one. The scene stays as it is until you do.</p>
+          </div>
+        </section>
+      );
+    }
+    return null;
+  }, [wholeGame, appliedSummary, controller, sets, selectWholeSet, mode]);
+
+  // If a single-symbol retry finishes, automatically select that symbol from the new set.
+  useEffect(() => {
+    if (!swapTargetSymbolId || mode !== 'wait') return;
+    const readySet = sets.find(s => s.status === 'ready' && s.assignments.has(swapTargetSymbolId));
+    if (readySet && readySet.variantId) {
+      const piece = readySet.assignments.get(swapTargetSymbolId)!;
+      setPicks(prev => {
+        const next = new Map(prev);
+        next.set(swapTargetSymbolId, {
+          symbolId: swapTargetSymbolId,
+          name: symbolNameById.get(swapTargetSymbolId) ?? swapTargetSymbolId,
+          jobId: readySet.jobId,
+          variantId: readySet.variantId!,
+          pieceIndex: piece.index,
+          finishedId: piece.finishedId,
+          shadowId: piece.shadowId,
+          dimensions: piece.dimensions,
+        });
+        return next;
+      });
+      setSwapTargetSymbolId(null);
+    }
+  }, [swapTargetSymbolId, mode, sets, symbolNameById]);
+
+  return {
+    mode,
+    setMode,
+    inspection,
+    chatCard,
+    renderInspectorPanel,
+    renderLookInspector,
+    renderNamesPage,
+    renderWaitPage,
+    renderCheckPage,
+    renderLookTilesAndFooter,
+  };
+}

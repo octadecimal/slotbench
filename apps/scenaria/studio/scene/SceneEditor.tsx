@@ -20,6 +20,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
     chatRail?: { entries: number; attention: number };
     selected: string; select: (id: string) => void; flag: (id: string) => ReactNode;
     inspection: Inspection | undefined; pending: boolean; inspector: ReactNode; toolbar: ReactNode;
+    canvasOverride?: ReactNode | undefined; wrapCanvas?: ((canvas: ReactNode) => ReactNode) | undefined; inspectorOverride?: ReactNode | undefined;
     /** Stays outside the toolbar, whose Tools menu hides its content when it closes. */
     dialog?: ReactNode;
     reviewControls?: ReactNode; currentArtwork?: string | undefined; onReviewControlsReady?: () => void;
@@ -60,8 +61,8 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   const preview = (draft?: LightingDraft) => setLightPreview(draft ? { draft, revision: scene.revisionId, selected } : undefined);
   const lightingFields = { scene, element, artwork, disabled: !editable, edit: (change: Parameters<typeof controller.edit>[0]) =>
     controller.edit(change), select, preview };
-  // Spin only changes the view. A comparison or review needs the reels at rest.
-  const canSpin = owner && !current && !conflict && !inspection;
+  // Spin only changes the view. A comparison or review needs the reels at rest unless enabled.
+  const canSpin = owner && !current && !conflict && (!inspection || !!inspection.allowSpin);
   useEffect(() => { if (!canSpin) turn(false); }, [canSpin]);
   useLayoutEffect(() => {
     const list = layersPanel.current?.querySelector<HTMLElement>(':scope > div');
@@ -203,19 +204,22 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
         chat={production ? chat(selected, controller.ready && !current && !history)
           : <div className="chat-content"><strong>{element?.name ?? 'Whole scene'}</strong>
             {chat(selected, controller.ready && !current && !history)}</div>}
-        canvas={<><Canvas {...{ scene, artwork, selected, solo, editable, inspection }}
-          lighting={sceneLighting ? { draft, preview } : undefined}
-          spinning={spin && canSpin}
-          currentArtwork={production?.currentArtwork}
-          exitInspection={production?.exitInspection}
-          localActions={controller.localActions}
-          select={id => { select(id); show(false); }}
-          edit={change => controller.edit(change)} before={conflict ?? current?.target}
-          comparison={conflict ? 'Saved / Local' : 'Snapshot / Current'} />
-          {reels && mask && <GridFitNotice key={`${size.width}x${size.height}:${gridKey}`} {...{ gridKey, size, editable }}
-            pixels={mask} visible={!conflict && !current && !inspection} centerStrips={production?.stripEdge}
-            apply={opening => controller.edit({ target: reels.id, edit: { type: 'SetGridOpening', opening } })} />}
-        </>}
+        canvas={production?.canvasOverride ?? (() => {
+          const baseCanvas = <><Canvas {...{ scene, artwork, selected, solo, editable, inspection }}
+            lighting={sceneLighting ? { draft, preview } : undefined}
+            spinning={spin && canSpin}
+            currentArtwork={production?.currentArtwork}
+            exitInspection={production?.exitInspection}
+            localActions={controller.localActions}
+            select={id => { select(id); show(false); }}
+            edit={change => controller.edit(change)} before={conflict ?? current?.target}
+            comparison={conflict ? 'Saved / Local' : 'Snapshot / Current'} />
+            {reels && mask && <GridFitNotice key={`${size.width}x${size.height}:${gridKey}`} {...{ gridKey, size, editable }}
+              pixels={mask} visible={!conflict && !current && !inspection} centerStrips={production?.stripEdge}
+              apply={opening => controller.edit({ target: reels.id, edit: { type: 'SetGridOpening', opening } })} />}
+          </>;
+          return production?.wrapCanvas ? production.wrapCanvas(baseCanvas) : baseCanvas;
+        })()}
         inspectorAttention={conflict ? 'conflict' : history ? 'history' : inspection ? 'inspection' : undefined}
         inspectorFooter={inspection && production?.reviewControls}
         onReviewControlsReady={inspection ? production?.onReviewControlsReady : undefined}
@@ -224,7 +228,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
         }}>
           {production.exitLabel}
         </Button>)}
-        inspector={<>
+        inspector={production?.inspectorOverride ?? <>
           <div className="workbench-layers" ref={layersPanel}>
             <WorkbenchSection label="Layers" count={elements.length} open={layersOpen}
               onToggle={() => setLayersOpen(!layersOpen)}>{layers(scene.hierarchy.roots)}

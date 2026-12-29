@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { getArtwork } from '../artwork/index.ts';
+import { findArtwork, getArtwork } from '../artwork/index.ts';
 import {
   ApprovedBreakdown, BuiltScene, EventEnvelope, Id, JobPayload, JobResult, WholeGameDisabled, type SceneDocument,
 } from '../contracts/index.ts';
@@ -54,18 +54,38 @@ function owned(tx: Snapshot, scope: Scope) {
 
 function validateArtwork(tx: Snapshot, project: Project, scene: BuiltScene) {
   if (scene.projectId !== project.projectId || scene.sceneId !== project.sceneId) throw new RevisionMissing();
-  const ids = scene.variants.map(variant => variant.id);
-  const known = tx.get(`SELECT count(*) AS n FROM artwork_variants
-    WHERE project=? AND id IN (SELECT value FROM json_each(?))`, project.projectId, JSON.stringify(ids));
-  if (known?.n !== ids.length) throw new RevisionMissing();
   const files = new Set<string>();
   for (const variant of scene.variants) {
     // Publication already checked every file in this immutable record. Require
     // an exact match, including the source, crop, mask, effects and pivot.
-    const record = getArtwork(tx, project.projectId, variant.id);
-    if (!isDeepStrictEqual(record.variant, variant)) throw new RevisionMissing();
-    for (const id of [variant.id, variant.sourceId, variant.maskId, variant.effects?.glow,
-      variant.effects?.shadow, ...record.derivatives, ...record.references]) if (id) files.add(id);
+    const record = findArtwork(tx, project.projectId, variant.id);
+    if (record) {
+      if (!isDeepStrictEqual(record.variant, variant)) throw new RevisionMissing();
+      for (const id of [variant.id, variant.sourceId, variant.maskId, variant.effects?.glow,
+        variant.effects?.shadow, ...record.derivatives, ...record.references]) if (id) files.add(id);
+      continue;
+    }
+    if (variant.sourceId !== variant.id) {
+      const parent = findArtwork(tx, project.projectId, variant.sourceId);
+      const { width, height } = variant.crop.output;
+      if (!parent
+        || (parent.workflow.id !== 'flux-symbol-sheet' && parent.workflow.id !== 'ultrasharp-board')
+        || !parent.derivatives.includes(variant.id)
+        || variant.assetId !== variant.id
+        || variant.maskId !== undefined
+        || variant.effects !== undefined
+        || !isDeepStrictEqual(variant.crop.source, { width, height })
+        || !isDeepStrictEqual(variant.crop.region, { x: 0, y: 0, width, height })
+        || !isDeepStrictEqual(variant.pivot, { x: width / 2, y: height / 2 })
+        || !tx.get('SELECT 1 FROM artwork_files WHERE project=? AND id=? AND width=? AND height=? LIMIT 1',
+          project.projectId, variant.id, width, height)) {
+        throw new RevisionMissing();
+      }
+      files.add(variant.id);
+      files.add(variant.sourceId);
+      continue;
+    }
+    throw new RevisionMissing();
   }
   const missing = tx.get(`SELECT 1 FROM json_each(?) link WHERE NOT EXISTS
     (SELECT 1 FROM artwork_files WHERE project=? AND id=link.value) LIMIT 1`,

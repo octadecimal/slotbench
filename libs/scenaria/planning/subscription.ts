@@ -330,7 +330,7 @@ export function subscriptionPlanSource(options: {
   }
 
   return {
-    model, enabled, installed,
+    model, supportsImages: false, enabled, installed,
     async recover() {
       if (!existsSync(journal)) return;
       const folder = await mkdtemp(join(await realpath(tmpdir()), 'scenaria-plan-'));
