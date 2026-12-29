@@ -1,4 +1,10 @@
-import type { MotionDocument, Rig, RigTarget } from "@slotbench/motion";
+import {
+  clipSubject,
+  type Clip,
+  type MotionDocument,
+  type Rig,
+  type RigTarget,
+} from "@slotbench/motion";
 import {
   playMotion,
   type MotionPlayer,
@@ -195,6 +201,8 @@ interface BoundRig {
 interface ScenePlayer {
   readonly scene: Scene;
   readonly motion: MotionDocument;
+  readonly clipsById: ReadonlyMap<string, Clip>;
+  readonly warnedMissingPosition: Set<string>;
   readonly built: BuiltStageScene;
   readonly motionScene: MotionScene;
   readonly player: MotionPlayer;
@@ -207,6 +215,29 @@ interface ScenePlayer {
   readonly boundRigs: Map<string, BoundRig>;
   readonly suppressed: Set<string>;
   readonly unsubSlotChange: () => void;
+}
+
+function missingGamePosition(
+  clip: Clip,
+  clipsById: ReadonlyMap<string, Clip>,
+): { readonly blockId?: string } | undefined {
+  if (clip.kind === "effect" || clip.kind === "frames") {
+    return clip.place.kind === "game" ? {} : undefined;
+  }
+  if (clip.kind !== "sequence") return undefined;
+  for (const block of clip.blocks) {
+    if (block.start >= clip.length) continue;
+    const child = clipsById.get(block.clipId);
+    if (!child || child.kind === "sequence") continue;
+    const place =
+      child.kind === "movement"
+        ? child.target.kind === "symbol"
+          ? block.place
+          : undefined
+        : (block.place ?? child.place);
+    if (place?.kind === "game") return { blockId: block.id };
+  }
+  return undefined;
 }
 
 export interface StageMotion {
@@ -501,9 +532,13 @@ export function createStageMotion(
         symbolTargets.push(rig.target);
       }
     }
+    const clipsById = new Map<string, Clip>();
+    for (const clip of motion.clips) clipsById.set(clip.id, clip);
     const entry: ScenePlayer = {
       scene,
       motion,
+      clipsById,
+      warnedMissingPosition: new Set(),
       built,
       motionScene,
       player,
@@ -738,6 +773,29 @@ export function createStageMotion(
       if (destroyed) return;
       const entry = players.get(sceneId);
       if (!entry) return;
+      if (!options.position) {
+        const matches = entry.motion.clips.filter((clip) => {
+          if (clip.name !== options.clip) return false;
+          const subject = clipSubject(clip);
+          return subject.kind === "scene"
+            ? options.subject.kind === "scene"
+            : subject.kind === options.subject.kind &&
+                "id" in options.subject &&
+                subject.id === options.subject.id;
+        });
+        if (matches.length === 1) {
+          const clip = matches[0]!;
+          const missing = missingGamePosition(clip, entry.clipsById);
+          if (missing && !entry.warnedMissingPosition.has(clip.id)) {
+            entry.warnedMissingPosition.add(clip.id);
+            console.warn(
+              missing.blockId !== undefined
+                ? `Scene "${sceneId}" clip "${clip.name}" (block "${missing.blockId}") needs a position from the game and got none, so the whole sequence isn't shown.`
+                : `Scene "${sceneId}" clip "${clip.name}" needs a position from the game and got none, so the clip isn't shown.`,
+            );
+          }
+        }
+      }
       const playerId = entry.player.play(options.clip, options.start, {
         ...((options.subject.kind === "element" ||
           options.subject.kind === "symbol") && { target: options.subject }),

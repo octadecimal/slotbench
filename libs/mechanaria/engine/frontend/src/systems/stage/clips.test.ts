@@ -3737,4 +3737,194 @@ describe("symbol clips on real Pixi stage", () => {
       dispose();
     }
   });
+
+  it("warns once per scene and clip when a game-placed clip or sequence block gets no position, keeps the whole sequence hidden, and does not warn when a position is given", async () => {
+    const { scene: baseScene, textures } = await buildSymbolFixture();
+    const gameEffect: Clip = {
+      kind: "effect",
+      id: "game-sparkle",
+      name: "game-sparkle",
+      length: 400,
+      place: { kind: "game" },
+      recipe: {
+        kind: "particles",
+        emission: { kind: "burst", count: 6 },
+        life: [200, 300],
+        speed: [20, 40],
+        angle: [0, 6.28],
+        spread: [10, 10],
+        drag: 0,
+        gravity: 0,
+        spin: [0, 0],
+        size: [[0, 6]],
+        opacity: [
+          [0, 1],
+          [1, 0],
+        ],
+        color: [[0, 0xffffff]],
+        sprite: { kind: "picture", pictureId: "cherry-1" },
+      },
+    };
+    const frameRig: MotionDocument["rigs"][number] = {
+      ...baseScene.motion!.document.rigs[0]!,
+      target: { kind: "element", id: "frame" },
+      variant: {
+        ...baseScene.motion!.document.rigs[0]!.variant,
+        id: "frame-1",
+      },
+      parts: baseScene.motion!.document.rigs[0]!.parts.map((p) => ({
+        ...p,
+        pictureId: "frame-1",
+      })),
+    };
+    const frameMove: Clip = {
+      kind: "movement",
+      id: "frame-nudge",
+      name: "frame-nudge",
+      target: { kind: "element", id: "frame" },
+      length: 600,
+      hold: 0,
+      easing: "even",
+      strength: 1,
+      whole: [
+        { at: 0, pose: [0, 0, 0, 1, 1] },
+        { at: 0.5, pose: [60, 0, 0, 1, 1] },
+        { at: 1, pose: [60, 0, 0, 1, 1] },
+      ],
+      bones: [],
+    };
+    const seqWithGameBlock: Clip = {
+      kind: "sequence",
+      id: "seq-missing-pos",
+      name: "seq-missing-pos",
+      length: 600,
+      markers: [],
+      blocks: [
+        {
+          id: "move-block",
+          clipId: "frame-nudge",
+          start: 0,
+          length: 600,
+        },
+        {
+          id: "sparkle-block",
+          clipId: "game-sparkle",
+          start: 0,
+          length: 400,
+        },
+      ],
+    };
+    const motionDoc: MotionDocument = {
+      ...baseScene.motion!.document,
+      rigs: [...baseScene.motion!.document.rigs, frameRig],
+      clips: [
+        ...baseScene.motion!.document.clips,
+        gameEffect,
+        frameMove,
+        seqWithGameBlock,
+      ],
+    };
+    const scene: Scene = {
+      ...baseScene,
+      motion: {
+        ...baseScene.motion!,
+        document: motionDoc,
+        clips: [
+          ...baseScene.motion!.clips,
+          {
+            name: "game-sparkle",
+            subject: { kind: "scene" },
+            length: 400,
+            repeating: false,
+          },
+          {
+            name: "frame-nudge",
+            subject: { kind: "element", id: "frame" },
+            length: 600,
+            repeating: false,
+          },
+          {
+            name: "seq-missing-pos",
+            subject: { kind: "scene" },
+            length: 600,
+            repeating: false,
+          },
+        ],
+      },
+    };
+
+    const warnings: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "));
+    };
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      const area = stage.system.element({ scene: scene.id, element: "reels" });
+      const c0 = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      c0.show("cherry");
+      const frameX = () => {
+        const mesh = built.rigParent("frame")?.children[0]?.children[0]
+          ?.children[0] as Mesh | undefined;
+        return mesh!.geometry.positions[0]!;
+      };
+      const restFrameX = frameX();
+
+      // 1. Position given -> no warning.
+      const withPos = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "game-sparkle",
+        position: { column: 0, row: 0 },
+      });
+      clock.advance(100);
+      draw();
+      expect(warnings).toEqual([]);
+      clock.advance(400);
+      await withPos;
+
+      // 2. Own place missing -> warns naming scene and clip; started twice -> one warning.
+      const own1 = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "game-sparkle",
+      });
+      const own2 = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "game-sparkle",
+      });
+      clock.advance(500);
+      await Promise.all([own1, own2]);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain(scene.id);
+      expect(warnings[0]).toContain("game-sparkle");
+      expect(warnings[0]).toMatch(/position/i);
+
+      // 3. Sequence with one missing-position block -> warns once naming scene, clip, and block;
+      // whole sequence stays hidden (even move-block), while other clips in the scene go on.
+      const seq1 = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "seq-missing-pos",
+      });
+      const otherSym = c0.playClip("win", { blend: 0 });
+      clock.advance(300);
+      draw();
+      expect(frameX() - restFrameX).toBeCloseTo(0, 1);
+      expect(built.symbolSlot(0, 0)!.sprite.renderable).toBe(false);
+      const seq2 = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "seq-missing-pos",
+      });
+      clock.advance(700);
+      await Promise.all([seq1, seq2, otherSym]);
+      expect(warnings).toHaveLength(2);
+      expect(warnings[1]).toContain(scene.id);
+      expect(warnings[1]).toContain("seq-missing-pos");
+      expect(warnings[1]).toContain("sparkle-block");
+    } finally {
+      console.warn = origWarn;
+      dispose();
+    }
+  });
 });
