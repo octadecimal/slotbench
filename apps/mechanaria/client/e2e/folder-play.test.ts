@@ -443,11 +443,11 @@ for (const start of [
             const g = data[i + 1]!;
             const b = data[i + 2]!;
             const bare = r === 46 && g === 64 && b === 94;
-            // Under the 46% black sheet on a big/feature win, (46, 64, 94) becomes ~(25, 35, 51).
+            // Under the 22% black sheet on this medium feature win, (46, 64, 94) becomes ~(36, 50, 73).
             const sheeted =
-              Math.abs(r - 25) <= 2 &&
-              Math.abs(g - 35) <= 2 &&
-              Math.abs(b - 51) <= 2;
+              Math.abs(r - 36) <= 2 &&
+              Math.abs(g - 50) <= 2 &&
+              Math.abs(b - 73) <= 2;
             if (bare || sheeted) pixels++;
           }
           return pixels > 1_000;
