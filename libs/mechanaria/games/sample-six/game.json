@@ -255,20 +255,6 @@
           {
             "block": "call",
             "target": "stage",
-            "trigger": "fade",
-            "with": {
-              "element": {
-                "value": {
-                  "scene": "pocket-table",
-                  "element": "piece-gardener"
-                }
-              },
-              "to": { "value": 0 }
-            }
-          },
-          {
-            "block": "call",
-            "target": "stage",
             "trigger": "show",
             "with": {
               "element": {

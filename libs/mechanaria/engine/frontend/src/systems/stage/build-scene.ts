@@ -28,7 +28,7 @@ export function buildScene(
   textures: ReadonlyMap<string, Texture>,
   changed: () => void,
   reelMask?: Texture,
-  upright = false,
+  isPortrait = false,
 ) {
   const paint = (layout: SceneLayout, id: string) => {
     const picture = layout.elementSprites.get(id);
@@ -145,7 +145,7 @@ export function buildScene(
 
   function build(
     element: SceneElement,
-    uprightElement: SceneElement | undefined,
+    portraitElement: SceneElement | undefined,
     parent: string | undefined,
   ): Container {
     const { id, kind, children } = element;
@@ -156,7 +156,7 @@ export function buildScene(
         : first.grid;
     const container = new Container();
     for (const child of children
-      .map((child, i) => build(child, uprightElement?.children[i], id))
+      .map((child, i) => build(child, portraitElement?.children[i], id))
       .toReversed()) {
       container.addChild(child);
     }
@@ -200,6 +200,17 @@ export function buildScene(
       container.addChild(strips);
     }
 
+    const findPart = (name: string) => {
+      let level: readonly SceneElement[] = children;
+      while (level.length > 0) {
+        const matches = level.filter((child) => child.name === name);
+        if (matches.length === 1) return elements.get(matches[0]!.id);
+        if (matches.length > 1) return undefined;
+        level = level.flatMap((child) => child.children);
+      }
+      return undefined;
+    };
+
     const part = new DrawnElement(
       id,
       container,
@@ -209,6 +220,7 @@ export function buildScene(
       reels,
       kind !== "overlay",
       symbolLooks,
+      findPart,
     );
     elements.set(id, part);
 
@@ -236,6 +248,7 @@ export function buildScene(
             : current.placement.opacity,
         visible: current.placement.visible,
       };
+      const reelRest = { x: 0, y: 0, opacity: 1, visible: true };
       return () => {
         container.scale.set(scaleX, scaleY);
         container.rotation = rotation;
@@ -243,12 +256,12 @@ export function buildScene(
         // The reels and their mask keep their own landscape coordinates.
         part.grid = kind === "reels" ? reelGrid : grid;
         part.setRest(kind === "reels" ? first.own : own, rest, sceneBox);
-        for (const reel of reels) reel.setRest(reel.rest, rest, sceneBox);
+        for (const reel of reels) reel.setRest(reel.rest, reelRest, sceneBox);
       };
     };
     updates.landscape.push(prepare(landscape, element));
-    if (portrait && uprightElement)
-      updates.portrait.push(prepare(portrait, uprightElement));
+    if (portrait && portraitElement)
+      updates.portrait.push(prepare(portrait, portraitElement));
     return container;
   }
 
@@ -280,7 +293,7 @@ export function buildScene(
     applyLook(next);
     return true;
   };
-  turn(upright);
+  turn(isPortrait);
   return {
     container,
     elements,

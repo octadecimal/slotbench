@@ -57,6 +57,8 @@ export interface StageElement extends StagePart {
    * what is outside, and an element's own attachments are in front of all reels.
    */
   reel(column: number): ReelPart;
+  /** Nearest descendant element with this name (such as `"plate"` or `"label"`), if any. */
+  part?(name: string): StagePart | undefined;
 }
 
 export interface ReelFrame {
@@ -99,12 +101,18 @@ export interface TextLook {
   readonly within?: Box | ((rest: Box) => Box);
 }
 
+export interface TextRoom {
+  readonly width?: number;
+  readonly above?: number;
+  readonly below?: number;
+}
+
 /** Once it is removed, writing to it throws, and removing it again does nothing. */
 export interface TextNode {
   write(text: string): void;
   scale(factor: number): void;
-  /** Largest scale factor that keeps `words` inside its box. */
-  maxScale(words: string, availableHeight?: number): number;
+  /** Largest scale factor that keeps `words` inside its box and optional surrounding room. */
+  maxScale(words: string, room?: number | TextRoom): number;
   remove(): void;
 }
 

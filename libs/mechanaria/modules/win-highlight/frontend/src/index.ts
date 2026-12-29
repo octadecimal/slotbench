@@ -9,6 +9,7 @@ import {
 import { boxRules, boxShapes, glowShape, type BoxKind } from "./boxes.ts";
 import descriptor from "./descriptor.json" with { type: "json" };
 import { mergedOpenings } from "./openings.ts";
+export { mergedOpenings };
 
 /** A reel and a row, both from 0. */
 type Position = readonly [reel: number, row: number];
@@ -99,6 +100,8 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       const isActive = activeSet.has(key);
       const to = isActive ? activeTarget : otherTarget;
       const existing = cellFades.get(key);
+      if (existing && existing.to === to) continue;
+      // Only a brand-new box uses the arrival time; an existing box always eases over cellFadeMs.
       const duration =
         roundStrength === 0
           ? 0
@@ -107,7 +110,6 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
               ? cellFadeMs
               : activeDuration
             : otherDuration;
-      if (existing && existing.to === to) continue;
       const from = existing
         ? cellOpacityAt(key, at)
         : isActive

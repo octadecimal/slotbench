@@ -447,4 +447,163 @@ describe("win sizes, easing, and scale", () => {
     const scale = first && "scale" in first ? (first.scale ?? 1) : 1;
     expect(scale).toBeGreaterThan(1.1);
   });
+
+  it("does not re-read reducedMotion during a jump mid-round", () => {
+    const { model, stage, running, scale } = open();
+    stage.setReducedMotion(false);
+    model.write("lifecycle", "waiting");
+    model.write("lifecycle", "presenting");
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    // Toggle reducedMotion mid-round, then jump via replay.apply + snap.
+    stage.setReducedMotion(true);
+    running.replay!.apply("countTo", { amount: "800" });
+    running.snap();
+    expect(scale()).toBeGreaterThan(1.1);
+  });
+
+  it("refits scaled amount on a turn after a skip", () => {
+    const { model, running, scale, turn } = open();
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    // Skip in narrow portrait (80x30 -> scale 1), then turn to wide landscape (200x50 -> scale > 1.1).
+    turn(true);
+    running.replay!.apply("countTo", { amount: "800" });
+    running.snap();
+    expect(scale()).toBe(1);
+    turn(false);
+    expect(scale()).toBeGreaterThan(1.1);
+    // Turning back to narrow portrait shrinks back to 1.
+    turn(true);
+    expect(scale()).toBe(1);
+  });
+
+  it("converts root and value boxes across different scales (Pocket Lines portrait)", () => {
+    const clock = createStandInClock();
+    // Simulate Pocket Lines portrait: root at scale 1 (scene 1080x1920), value at scale 1.8 (scene 600x1066.67).
+    const rootPart = {
+      rest: { x: -240, y: -104, width: 480, height: 193.6 },
+      scene: { x: -720, y: -1160, width: 1080, height: 1920 },
+      visibleAtRest: true,
+      pose: { x: 0, y: 0, opacity: 1, visible: true },
+      onLayout: () => () => {},
+      move: () => {},
+      fade: () => {},
+      show: () => {},
+      attachText: () => {
+        throw new Error("unused");
+      },
+      attachDrawing: () => {
+        throw new Error("unused");
+      },
+      attachSymbol: () => {
+        throw new Error("unused");
+      },
+      grid: {
+        opening: { x: 0, y: 0, width: 0, height: 0 },
+        columns: 0,
+        rows: 0,
+        cells: [],
+        symbols: new Set<string>(),
+        rest: [],
+      },
+      reel: () => {
+        throw new Error("unused");
+      },
+    };
+    let appliedScale = 1;
+    const valuePart = {
+      ...rootPart,
+      rest: { x: -120, y: -32, width: 240, height: 64 },
+      scene: {
+        x: -720 / 1.8,
+        y: -1192 / 1.8,
+        width: 1080 / 1.8,
+        height: 1920 / 1.8,
+      },
+      attachText: (look: {
+        size: number;
+        within?: (r: {
+          x: number;
+          y: number;
+          width: number;
+          height: number;
+        }) => { x: number; y: number; width: number; height: number };
+      }) => {
+        const box = look.within
+          ? look.within({ x: -120, y: -32, width: 240, height: 64 })
+          : { x: -120, y: -32, width: 240, height: 64 };
+        return {
+          write: () => {},
+          scale: (next: number) => {
+            appliedScale = next;
+          },
+          maxScale: (
+            words: string,
+            room?: number | { width?: number; above?: number; below?: number },
+          ) => {
+            const estW = Math.max(1, words.length * look.size * 0.6);
+            const estH = Math.max(1, look.size);
+            const fit = Math.min(1, box.width / estW, box.height / estH);
+            const availW =
+              typeof room === "object" && room?.width !== undefined
+                ? Math.min(box.width, room.width)
+                : box.width;
+            const availH =
+              typeof room === "number"
+                ? room
+                : typeof room === "object" &&
+                    room?.above !== undefined &&
+                    room?.below !== undefined
+                  ? Math.min(room.above, room.below) * 2
+                  : box.height;
+            const allowed = Math.min(availW / estW, availH / estH);
+            return fit > 0 ? Math.max(1, allowed / fit) : 1;
+          },
+          remove: () => {},
+        };
+      },
+    };
+    const model = createModel(engineFields);
+    model.write("session.currency", "USD");
+    model.write("session.language", "en");
+    model.write("settled.winMultiple", { numerator: "3", denominator: "1" });
+    const audio = createStandInAudio(clock.system, {
+      tick: { kind: "effect", loops: true, volume: 1 },
+    });
+    const fakeStage = {
+      contract: { descriptor: { name: "stage" } },
+      system: {
+        reducedMotion: false,
+        element: (ref?: { element?: string }) =>
+          ref?.element === "root"
+            ? rootPart
+            : ref?.element === "value"
+              ? valuePart
+              : undefined,
+      },
+    };
+    const systems = [clock, fakeStage, audio];
+    const running = counter.create({
+      settings: {
+        countUpTime: 100,
+        mediumTime: 200,
+        bigTime: 300,
+        mediumLimit: 3,
+        bigLimit: 8,
+        strength: 1,
+        amount: "shown.win",
+      },
+      references: {
+        root: { scene: "table", element: "root" },
+        value,
+        tick,
+      },
+      model: model.reader,
+      word: (key) => key,
+      system: ({ descriptor: { name } }) =>
+        systems.find(({ contract }) => contract.descriptor.name === name)
+          ?.system as never,
+    });
+    running.replay!.apply("countTo", { amount: "600" });
+    expect(appliedScale).toBeGreaterThan(1.1);
+  });
 });

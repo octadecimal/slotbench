@@ -5,8 +5,8 @@ import type { GridCheck, GridFit } from './grid-fit.worker.ts';
 
 type Result = GridFit | { kind: 'worker-error' };
 
-export function GridFitNotice({ gridKey, size: { width, height }, pixels, visible, editable, apply }: {
-  gridKey: string; size: Dimensions; pixels: Uint8Array; visible: boolean; editable: boolean;
+export function GridFitNotice({ gridKey, size: { width, height }, pixels, visible, editable, centerStrips, apply }: {
+  gridKey: string; size: Dimensions; pixels: Uint8Array; visible: boolean; editable: boolean; centerStrips?: boolean | undefined;
   apply: (opening: Region) => true | undefined;
 }) {
   const [answer, setAnswer] = useState<{ pixels: Uint8Array; result: Result }>();
@@ -24,9 +24,9 @@ export function GridFitNotice({ gridKey, size: { width, height }, pixels, visibl
     }
     worker.onmessage = ({ data }: MessageEvent<GridFit>) => setAnswer({ pixels, result: data });
     worker.onerror = failed;
-    worker.postMessage({ gridKey, size: { width, height }, pixels } satisfies GridCheck);
+    worker.postMessage({ gridKey, size: { width, height }, pixels, centerStrips } satisfies GridCheck);
     return () => worker.terminate();
-  }, [gridKey, width, height, pixels]);
+  }, [gridKey, width, height, pixels, centerStrips]);
 
   const result = answer?.pixels === pixels ? answer.result : undefined;
   if (!visible) return null;
@@ -36,6 +36,7 @@ export function GridFitNotice({ gridKey, size: { width, height }, pixels, visibl
   if (result?.kind !== 'misfit') return null;
   return <div className="scene-grid-fit">
     <p role="status">{requested && !result.opening ? 'No grid placement was found that fits this reel opening.'
+      : result.strips ? 'The columns aren’t centered in the reel strips.'
       : 'The symbol grid doesn’t fit the frame’s opening.'}</p>
     <Button disabled={!editable} onClick={event => {
       if (!result.opening) { request(true); return; }

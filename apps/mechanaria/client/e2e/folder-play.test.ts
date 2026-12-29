@@ -442,18 +442,13 @@ for (const start of [
             const r = data[i]!;
             const g = data[i + 1]!;
             const b = data[i + 2]!;
-            // Second background is (46, 64, 94), or darkened by the win sheet (up to 46%).
-            if (
-              r >= 22 &&
-              r <= 48 &&
-              g >= 32 &&
-              g <= 66 &&
-              b >= 48 &&
-              b <= 96 &&
-              b - g >= 12 &&
-              g - r >= 8
-            )
-              pixels++;
+            const bare = r === 46 && g === 64 && b === 94;
+            // Under the 22% black sheet on this medium feature win, (46, 64, 94) becomes ~(36, 50, 73).
+            const sheeted =
+              Math.abs(r - 36) <= 2 &&
+              Math.abs(g - 50) <= 2 &&
+              Math.abs(b - 73) <= 2;
+            if (bare || sheeted) pixels++;
           }
           return pixels > 1_000;
         };
@@ -519,7 +514,7 @@ for (const start of [
           expect(lineAt).toBeGreaterThanOrEqual(2400);
           expect(lineAt).toBeLessThanOrEqual(2550);
           expect(await soundCount("620 ms")).toBe(0);
-          await page.clock.runFor(350);
+          await page.clock.runFor(320);
           expect(await figure(await picture())).toEqual(restingFigure);
           expect(server.closed().map(({ as, total }) => [as, total])).toEqual([
             ["settled", "0"],

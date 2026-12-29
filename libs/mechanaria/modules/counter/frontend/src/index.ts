@@ -3,7 +3,12 @@ import { atLeastMultiple } from "mechanaria-engine-core/engine";
 import { formatMoney } from "mechanaria-engine-core/money";
 import { clock } from "mechanaria-engine-core/systems/clock";
 import { audio } from "mechanaria-engine-core/systems/frontend/audio";
-import { stage } from "mechanaria-engine-core/systems/frontend/stage";
+import {
+  stage,
+  type Box,
+  type StagePart,
+  type TextRoom,
+} from "mechanaria-engine-core/systems/frontend/stage";
 import descriptor from "./descriptor.json" with { type: "json" };
 
 // As the value of a label looks, because the two stand side by side.
@@ -50,7 +55,9 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
   let shown = 0n;
   let counting: Count | undefined;
   let roundStrength = stageSystem.reducedMotion ? 0 : configuredStrength;
-  let replayedScale: number | undefined;
+  let replayedAmount: bigint | undefined;
+  let activeAmount: bigint | undefined;
+  let scaledLayout: (() => void) | undefined;
 
   let lastLifecycle = model.read("lifecycle");
   model.subscribe(["lifecycle"], () => {
@@ -99,20 +106,60 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
   };
   const showModel = () => show(BigInt(model.read(amount) as string));
 
-  const availableHeight = (): number | undefined => {
+  /** Transforms a box from `part`'s local coordinates into `value`'s local coordinates. */
+  const intoValue = (part: StagePart, box: Box): Box => {
+    if (
+      !value ||
+      part.scene.width <= 0 ||
+      part.scene.height <= 0 ||
+      value.scene.width <= 0 ||
+      value.scene.height <= 0
+    ) {
+      return box;
+    }
+    const sx = value.scene.width / part.scene.width;
+    const sy = value.scene.height / part.scene.height;
+    return {
+      x: value.scene.x + (box.x - part.scene.x) * sx,
+      y: value.scene.y + (box.y - part.scene.y) * sy,
+      width: box.width * sx,
+      height: box.height * sy,
+    };
+  };
+
+  const roomFor = (): TextRoom | undefined => {
     if (!root || !value) return undefined;
-    const dy = root.scene.y - value.scene.y;
-    const cy = value.rest.y + value.rest.height / 2 + dy;
-    const roomY = Math.min(
-      cy - root.rest.y,
-      root.rest.y + root.rest.height - cy,
-    );
-    return Math.max(1, 2 * roomY);
+    const plate = root.part?.("plate");
+    const label = root.part?.("label");
+    // In a made game, `plate` holds both label and value; in Pocket Lines, `value` itself
+    // is the plate and `label` stands above it; in stand-in tests, `root` may be the panel.
+    const panel = plate
+      ? intoValue(plate, plate.rest)
+      : label
+        ? value.rest
+        : intoValue(root, root.rest);
+    const inset = plate || label ? 2 : 0;
+    const cx = value.rest.x + value.rest.width / 2;
+    const cy = value.rest.y + value.rest.height / 2;
+    const roomLeft = cx - (panel.x + inset);
+    const roomRight = panel.x + panel.width - inset - cx;
+    const width = Math.max(1, 2 * Math.min(roomLeft, roomRight));
+    let topLimit = panel.y + inset;
+    if (label) {
+      const labelBox = intoValue(label, label.rest);
+      const labelCenter = labelBox.y + labelBox.height / 2;
+      if (labelCenter < cy) {
+        topLimit = Math.max(topLimit, labelBox.y + labelBox.height * 0.85);
+      }
+    }
+    const above = Math.max(1, cy - topLimit);
+    const below = Math.max(1, panel.y + panel.height - inset - cy);
+    return { width, above, below };
   };
 
   const scaleLimitsFor = (finalValue: bigint) => {
     const maxFactor = text
-      ? text.maxScale(formatAmount(finalValue), availableHeight())
+      ? text.maxScale(formatAmount(finalValue), roomFor())
       : 1;
     const rawTarget = targetScaleForRound();
     const rawBeat = beatAmplitude * roundStrength;
@@ -120,6 +167,23 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
     const maxBeat =
       targetScale > 0 ? Math.max(0, maxFactor / targetScale - 1) : 0;
     return { targetScale, beatCap: Math.min(rawBeat, maxBeat) };
+  };
+
+  const keepScaled = (to: bigint) => {
+    scaledLayout?.();
+    scaledLayout = undefined;
+    activeAmount = to > 0n ? to : undefined;
+    if (activeAmount === undefined) {
+      text?.scale(1);
+      return;
+    }
+    const refit = () => {
+      if (activeAmount !== undefined && !counting) {
+        text?.scale(scaleLimitsFor(activeAmount).targetScale);
+      }
+    };
+    refit();
+    scaledLayout = value?.onLayout(refit);
   };
 
   const count = (from: bigint, to: bigint, duration: number) =>
@@ -201,50 +265,52 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
     ...createRunning(descriptor, () => ({
       triggers: {
         async countTo({ amount }) {
-          replayedScale = undefined;
+          replayedAmount = undefined;
           counting?.end();
           const to = BigInt(amount as string);
           const duration = durationForRound();
           if (duration > 0 && to > shown) await count(shown, to, duration);
-          else {
-            show(to);
-            if (to > 0n) text?.scale(scaleLimitsFor(to).targetScale);
-          }
+          else show(to);
+          keepScaled(to);
           return { amount: amount as string };
         },
         reset() {
-          replayedScale = undefined;
+          replayedAmount = undefined;
           counting?.end();
-          text?.scale(1);
+          keepScaled(0n);
           show(0n);
         },
       },
       reads: { isCounting: () => counting !== undefined },
       snap() {
         counting?.stop();
-        text?.scale(replayedScale ?? 1);
-        replayedScale = undefined;
+        if (replayedAmount !== undefined) {
+          const to = replayedAmount;
+          replayedAmount = undefined;
+          keepScaled(to);
+        } else {
+          keepScaled(0n);
+        }
         showModel();
       },
     })),
     replay: {
       remember() {
         return () => {
-          replayedScale = undefined;
+          replayedAmount = undefined;
           counting?.stop();
-          text?.scale(1);
+          keepScaled(0n);
           showModel();
         };
       },
       apply(trigger, data) {
         if (trigger === "countTo") {
-          roundStrength = stageSystem.reducedMotion ? 0 : configuredStrength;
           const to = BigInt((data["amount"] as string | undefined) ?? "0");
-          replayedScale = to > 0n ? scaleLimitsFor(to).targetScale : 1;
-          text?.scale(replayedScale);
+          replayedAmount = to;
+          keepScaled(to);
         } else if (trigger === "reset") {
-          replayedScale = 1;
-          text?.scale(1);
+          replayedAmount = 0n;
+          keepScaled(0n);
         }
       },
     },

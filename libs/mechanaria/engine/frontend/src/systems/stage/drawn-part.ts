@@ -8,11 +8,13 @@ import {
   type ReelGrid,
   type ReelPart,
   type Shape,
+  type ShapeOpening,
   type StageElement,
   type StagePart,
   type SymbolNode,
   type TextLook,
   type TextNode,
+  type TextRoom,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { BoxLayer } from "./draw-boxes.ts";
 import {
@@ -189,7 +191,7 @@ export class DrawnPart implements StagePart {
         factor = next;
         fit();
       },
-      maxScale: (words, availableHeight) => {
+      maxScale: (words, room?: number | TextRoom) => {
         if (text.destroyed) throw removed("text");
         const { width, height } =
           typeof within === "function"
@@ -198,13 +200,30 @@ export class DrawnPart implements StagePart {
         const measured = CanvasTextMetrics.measureText(words, text.style);
         const w = Math.max(1, measured.width);
         const h = Math.max(1, measured.height);
-        const glyphH = Math.max(1, measured.fontProperties?.ascent || h * 0.8);
         const fitScale = Math.min(1, width / w, height / h);
-        const room = Math.min(
-          width / w,
-          availableHeight !== undefined ? availableHeight / glyphH : height / h,
-        );
-        return fitScale > 0 ? Math.max(1, room / fitScale) : 1;
+        const glyph = measureGlyphs(words, text.style, measured);
+        const baselineOffset = measured.fontProperties.ascent - h / 2;
+        const inkAbove = Math.max(1, glyph.ascent - baselineOffset);
+        const inkBelow = Math.max(1, baselineOffset + glyph.descent);
+        const inkW = Math.max(w, glyph.width);
+        const maxW =
+          typeof room === "object" && room.width !== undefined
+            ? Math.min(width, room.width)
+            : width;
+        const limits = [maxW / inkW];
+        if (typeof room === "number") {
+          limits.push(room / (inkAbove + inkBelow));
+        } else if (room) {
+          if (room.above !== undefined) limits.push(room.above / inkAbove);
+          if (room.below !== undefined) limits.push(room.below / inkBelow);
+          if (room.above === undefined && room.below === undefined) {
+            limits.push(height / h);
+          }
+        } else {
+          limits.push(height / h);
+        }
+        const allowed = Math.min(...limits);
+        return fitScale > 0 ? Math.max(1, allowed / fitScale) : 1;
       },
       remove() {
         leave?.();
@@ -355,6 +374,7 @@ export class DrawnElement extends DrawnPart implements StageElement {
   readonly pickable: boolean;
   readonly #id: string;
   readonly #reels: readonly DrawnReel[];
+  readonly #part: ((name: string) => StagePart | undefined) | undefined;
 
   constructor(
     id: string,
@@ -365,15 +385,20 @@ export class DrawnElement extends DrawnPart implements StageElement {
     reels: readonly DrawnReel[],
     pickable: boolean,
     symbols: () => ReadonlyMap<string, SymbolLook>,
+    part?: (name: string) => StagePart | undefined,
   ) {
     super(container, rest, changed, symbols);
     this.#id = id;
     this.grid = grid;
     this.#reels = reels;
     this.pickable = pickable;
+    this.#part = part;
   }
   reel(column: number) {
     return reelOf(this.#id, this.#reels, column);
+  }
+  part(name: string) {
+    return this.#part?.(name);
   }
   override layoutChanged() {
     super.layoutChanged();
@@ -408,27 +433,189 @@ function drawShape(graphics: Graphics, shape: Shape) {
   if (typeof fill === "string") graphics.fill({ color: fill, alpha: opacity });
   if (typeof line === "string")
     graphics.stroke({ color: line, width: lineWidth, alpha: opacity });
-  if (shape.shape === "rectangle" && shape.openings) {
-    for (const opening of shape.openings) {
-      if (opening.shape === "rectangle") {
-        graphics.roundRect(
-          opening.x,
-          opening.y,
-          opening.width,
-          opening.height,
-          opening.corner ?? 0,
-        );
-        graphics.cut();
-      } else {
-        graphics.poly(opening.points.map(({ x, y }) => ({ x, y })));
-        if (typeof fill === "string" && signedArea(opening.points) < 0) {
-          graphics.fill({ color: fill, alpha: opacity });
-        } else {
-          graphics.cut();
-        }
-      }
+  if (shape.shape === "rectangle" && shape.openings && shape.openings.length) {
+    drawOpenings(
+      graphics,
+      shape.openings,
+      typeof fill === "string" ? fill : undefined,
+      opacity,
+    );
+  }
+}
+
+let measureContext:
+  | CanvasRenderingContext2D
+  | OffscreenCanvasRenderingContext2D
+  | null
+  | undefined;
+
+function getMeasureContext() {
+  if (measureContext !== undefined) return measureContext;
+  if (typeof OffscreenCanvas !== "undefined") {
+    measureContext = new OffscreenCanvas(1, 1).getContext("2d");
+  } else if (typeof document !== "undefined") {
+    measureContext = document.createElement("canvas").getContext("2d");
+  } else {
+    measureContext = null;
+  }
+  return measureContext;
+}
+
+function measureGlyphs(
+  words: string,
+  style: Text["style"],
+  measured: CanvasTextMetrics,
+) {
+  const ctx = getMeasureContext();
+  if (ctx) {
+    const family = Array.isArray(style.fontFamily)
+      ? style.fontFamily.join(", ")
+      : style.fontFamily;
+    ctx.font = `${style.fontWeight} ${style.fontSize}px ${family}`;
+    const metrics = ctx.measureText(words);
+    const hasVertical =
+      Number.isFinite(metrics.actualBoundingBoxAscent) &&
+      Number.isFinite(metrics.actualBoundingBoxDescent) &&
+      metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent > 0;
+    const hasHorizontal =
+      Number.isFinite(metrics.actualBoundingBoxLeft) &&
+      Number.isFinite(metrics.actualBoundingBoxRight);
+    return {
+      ascent: hasVertical
+        ? metrics.actualBoundingBoxAscent
+        : measured.fontProperties.ascent,
+      descent: hasVertical
+        ? metrics.actualBoundingBoxDescent
+        : measured.fontProperties.descent,
+      width: hasHorizontal
+        ? metrics.actualBoundingBoxLeft + metrics.actualBoundingBoxRight
+        : measured.width,
+    };
+  }
+  return {
+    ascent: measured.fontProperties.ascent,
+    descent: measured.fontProperties.descent,
+    width: measured.width,
+  };
+}
+
+function traceOpening(graphics: Graphics, opening: ShapeOpening) {
+  if (opening.shape === "rectangle") {
+    graphics.roundRect(
+      opening.x,
+      opening.y,
+      opening.width,
+      opening.height,
+      opening.corner ?? 0,
+    );
+  } else {
+    graphics.poly(opening.points.map(({ x, y }) => ({ x, y })));
+  }
+}
+
+function openingArea(opening: ShapeOpening): number {
+  if (opening.shape === "rectangle") return opening.width * opening.height;
+  return signedArea(opening.points);
+}
+
+function openingSample(opening: ShapeOpening): { x: number; y: number } {
+  if (opening.shape === "rectangle") {
+    return {
+      x: opening.x + opening.width / 2,
+      y: opening.y + opening.height / 2,
+    };
+  }
+  return opening.points[0] ?? { x: 0, y: 0 };
+}
+
+function pointInOpening(
+  pt: { x: number; y: number },
+  opening: ShapeOpening,
+): boolean {
+  if (opening.shape === "rectangle") {
+    return (
+      pt.x >= opening.x &&
+      pt.x <= opening.x + opening.width &&
+      pt.y >= opening.y &&
+      pt.y <= opening.y + opening.height
+    );
+  }
+  let inside = false;
+  const pts = opening.points;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const a = pts[i]!;
+    const b = pts[j]!;
+    if (
+      a.y > pt.y !== b.y > pt.y &&
+      pt.x < ((b.x - a.x) * (pt.y - a.y)) / (b.y - a.y) + a.x
+    ) {
+      inside = !inside;
     }
   }
+  return inside;
+}
+
+/**
+ * Draws openings and inner islands independent of input order: every cut belonging to
+ * one fill runs before any new fill is started for an inner island.
+ */
+function drawOpenings(
+  graphics: Graphics,
+  openings: readonly ShapeOpening[],
+  fill: string | undefined,
+  opacity: number,
+) {
+  const nodes = openings.map((opening, index) => {
+    const area = openingArea(opening);
+    return {
+      index,
+      opening,
+      isIsland: area < 0,
+      absArea: Math.abs(area),
+      sample: openingSample(opening),
+      parent: -1,
+    };
+  });
+
+  // Assign each node to its smallest enclosing node of opposite polarity (or -1 for the sheet).
+  for (const node of nodes) {
+    let bestParent = -1;
+    let bestArea = Infinity;
+    for (const candidate of nodes) {
+      if (candidate.index === node.index) continue;
+      if (candidate.isIsland === node.isIsland) continue;
+      if (candidate.absArea <= node.absArea) continue;
+      if (
+        candidate.absArea < bestArea &&
+        pointInOpening(node.sample, candidate.opening)
+      ) {
+        bestArea = candidate.absArea;
+        bestParent = candidate.index;
+      }
+    }
+    node.parent = bestParent;
+  }
+
+  // Cut all openings belonging to `parentIndex` from the current fill in one `cut()` call
+  // (calling `cut()` twice on a Pixi fill leaks into the preceding fill instruction), then fill child islands.
+  const drawCutsFor = (parentIndex: number) => {
+    const cuts = nodes.filter((n) => n.parent === parentIndex && !n.isIsland);
+    if (cuts.length > 0) {
+      for (const cut of cuts) traceOpening(graphics, cut.opening);
+      graphics.cut();
+    }
+    if (!fill) return;
+    for (const cut of cuts) {
+      const islands = nodes.filter((n) => n.parent === cut.index && n.isIsland);
+      for (const island of islands) {
+        traceOpening(graphics, island.opening);
+        graphics.fill({ color: fill, alpha: opacity });
+        drawCutsFor(island.index);
+      }
+    }
+  };
+
+  drawCutsFor(-1);
 }
 
 function signedArea(points: readonly { x: number; y: number }[]): number {

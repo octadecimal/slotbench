@@ -31,7 +31,7 @@ export async function splitSetup(t: TestContext, options: SplitModelOptions & { 
   t.after(() => { db.close(); rmSync(directory, { recursive: true, force: true }); });
   db.migrate(appMigrations);
   const ownerId = db.write(tx => insertAccount(tx, 'artist', 'fixture'));
-  const worker = creativeWorker(db, root, { localMaterialRouting: true, splitConcepts: true });
+  const worker = creativeWorker(db, root, { localMaterialRouting: true, splitConcepts: true, localTighterEdge: true });
   const fixture = splitModel(db, worker.resolve, model);
   const turn = (active = worker) => runTurn(db, fixture.provider, active.handler);
   const { project } = db.write(tx => startConcept(tx, ownerId, { requestId: 'concept',
