@@ -40,15 +40,22 @@ export function openRouterPlanSource(
   const systemRules = rulesFor(options);
   return {
     model, estimatedCostUsd,
+    supportsImages: true,
     hasKey: () => existsSync(keyPath),
-    async ask(data, signal) {
+    async ask(data, signal, image, instructions) {
+      const userContent = image
+        ? [
+            { type: 'text', text: data },
+            { type: 'image_url', image_url: { url: `data:${image.mimeType};base64,${image.bytes.toString('base64')}` } },
+          ]
+        : data;
       const response = await request(openRouterEndpoint, {
         method: 'POST', redirect: 'error', signal,
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${readKey(keyPath)}` },
         body: JSON.stringify({
           model, max_tokens: 4096, response_format: { type: 'json_object' },
           provider: { allow_fallbacks: false, require_parameters: true },
-          messages: [{ role: 'system', content: systemRules }, { role: 'user', content: data }],
+          messages: [{ role: 'system', content: instructions ?? systemRules }, { role: 'user', content: userContent }],
         }),
       });
       if (!response.ok || !response.body) {

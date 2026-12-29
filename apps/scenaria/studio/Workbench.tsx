@@ -62,6 +62,7 @@ type WorkbenchProps = {
   chatTop?: ReactNode;
   chatFooter?: ReactNode;
   chatRail?: { entries: number; attention: number } | undefined;
+  preferredChatWidth?: number | undefined;
   canvas: ReactNode;
   inspector: ReactNode;
   inspectorAttention?: 'conflict' | 'history' | 'inspection' | undefined;
@@ -82,7 +83,7 @@ function isField(target: EventTarget | null) {
 }
 
 export function Workbench({
-  identity, status, account, toolbar, chat, chatHeader, chatTop, chatFooter, chatRail, canvas, inspector, inspectorAttention, inspectorFooter,
+  identity, status, account, toolbar, chat, chatHeader, chatTop, chatFooter, chatRail, preferredChatWidth, canvas, inspector, inspectorAttention, inspectorFooter,
   actionError, sceneActions, selection, onEscape, onUndo, onReviewControlsReady, destination, keepChatDuringReview,
 }: WorkbenchProps) {
   const prefix = useId();
@@ -104,7 +105,7 @@ export function Workbench({
   const [desktop, setDesktop] = useState({ Chat: true, Inspector: true });
   const [compact, setCompact] = useState<Side | null>();
   const [lastSide, setLastSide] = useState<Side>('Chat');
-  const [preferred, setPreferred] = useState({ Chat: 392, Inspector: 328 });
+  const [preferred, setPreferred] = useState<{ Chat?: number; Inspector: number }>({ Inspector: 328 });
   const narrow = width < 1098;
   const overlay = width < 758;
   const compactSide = compact === undefined
@@ -119,7 +120,7 @@ export function Workbench({
   </div>;
   const maxWidth = narrow ? 360 : 560;
   const available = width - 300 - sides.reduce((sum, side) => sum + (open[side] ? 7 : 44), 0);
-  const chatWidth = Math.min(preferred.Chat, maxWidth, Math.max(260, available - (open.Inspector ? 260 : 0)));
+  const chatWidth = Math.min(preferred.Chat ?? preferredChatWidth ?? 392, maxWidth, Math.max(260, available - (open.Inspector ? 260 : 0)));
   const fitted = {
     Chat: chatWidth,
     Inspector: Math.min(preferred.Inspector, maxWidth, Math.max(260, available -

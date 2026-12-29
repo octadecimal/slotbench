@@ -74,7 +74,7 @@ export function Live(props: Props) {
     return () => { active = false; };
   }, [document, controller, update, signal, expire, attempt]);
 
-  if (controller) return <LiveScene {...props} controller={controller} document={document}
+  if (controller) return <LiveScene {...props} csrfToken={props.account.csrfToken} controller={controller} document={document}
     info={scene => projectInfo(editPlan, false, scene)} conceptId={current?.frozen.approval.conceptId} />;
 
   return <BuildProgress {...{ snapshot, current, status, projectInfo, editPlan, chat, pictures }}

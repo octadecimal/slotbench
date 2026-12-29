@@ -78,7 +78,9 @@ export async function startLocalScenaria(options: LocalScenariaOptions = {}) {
   const comfyOrigin = options.comfyOrigin ?? process.env.SCENARIA_COMFY_ORIGIN ?? 'http://127.0.0.1:8188';
   const boundPort = options.port || Number(process.env.PORT || 0) || await freePort();
   const origin = `http://127.0.0.1:${boundPort}`;
-  const wholeGame = options.wholeGame ?? wholeGameSetting();
+  const wholeGame = options.wholeGame ?? (process.env.SCENARIA_WHOLE_GAME !== undefined
+    ? wholeGameSetting()
+    : true);
   const planning = wholeGame ? ideaSettings() : undefined;
   const subscription = planning && !options.planSources ? subscriptionPlanSource({
     ...planning, model: planning.subscriptionModel, journal: dbPath + '.plan-conversations',
