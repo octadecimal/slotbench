@@ -2430,7 +2430,10 @@ stage.running.call = (action, data) => {
       const clipPage = await clipContext.newPage();
       await openGame(clipPage, s6Url, { width: 1200, height: 675 });
       await startRound(clipPage);
-      await clipPage.waitForTimeout(5800);
+      await expect(
+        clipPage.getByRole("button", { name: "Raise the bet", exact: true }),
+      ).toBeEnabled({ timeout: 20_000 });
+      await clipPage.waitForTimeout(800);
       const videoPath = await clipPage.video()?.path();
       await clipContext.close();
       if (videoPath) {

@@ -17,7 +17,7 @@ import {
 
 const stampScale = 2;
 const glowStampScale = 0.5;
-const ringSegments = 72;
+const ringSegments = 144;
 
 function stampScaleFor(stamp: Extract<Shape, { shape: "stamp" }>): number {
   return stamp.key.startsWith("glow:") ? glowStampScale : stampScale;
@@ -274,7 +274,7 @@ export class BoxLayer {
       ctx.scale(res, res);
       ctx.translate(-stamp.bounds.x, -stamp.bounds.y);
       for (const child of stamp.shapes) {
-        drawCanvasShape(ctx, child);
+        drawCanvasShape(ctx, child, res);
       }
       ctx.restore();
     }
@@ -633,7 +633,11 @@ function computeSheetKey(simple: readonly Shape[]): string {
   return key;
 }
 
-function drawCanvasShape(ctx: CanvasRenderingContext2D, shape: Shape): void {
+function drawCanvasShape(
+  ctx: CanvasRenderingContext2D,
+  shape: Shape,
+  scale = 1,
+): void {
   if (shape.shape === "stamp") return;
   ctx.save();
   if (shape.opacity !== undefined && shape.opacity < 1) {
@@ -647,9 +651,9 @@ function drawCanvasShape(ctx: CanvasRenderingContext2D, shape: Shape): void {
       shape.shadow.color,
       shape.shadow.opacity ?? 1,
     );
-    ctx.shadowBlur = shape.shadow.blur;
-    ctx.shadowOffsetX = shape.shadow.offsetX ?? 0;
-    ctx.shadowOffsetY = shape.shadow.offsetY ?? 0;
+    ctx.shadowBlur = shape.shadow.blur * scale;
+    ctx.shadowOffsetX = (shape.shadow.offsetX ?? 0) * scale;
+    ctx.shadowOffsetY = (shape.shadow.offsetY ?? 0) * scale;
   }
 
   ctx.beginPath();
@@ -879,9 +883,9 @@ function buildLightTexture(
   const height = 32;
   const data = new Uint8Array(width * height * 4);
   const [sr, sg, sb] = parseHexRgb(shadowColor);
-  const sigma = Math.max(0.5, blur * 0.45);
+  const sigma = Math.max(0.5, blur * 0.65);
   const coreHalf = coreW * 0.5;
-  const edgeU = 0.14;
+  const edgeU = 0.2;
   const smoothstep01 = (t: number) => {
     const c = Math.max(0, Math.min(1, t));
     return c * c * (3 - 2 * c);
@@ -891,8 +895,8 @@ function buildLightTexture(
     const v = (y + 0.5) / height;
     const distPx = Math.abs(v - 0.5) * 2 * halfStrip;
     const haloBase =
-      shadowOpacity * Math.exp(-(distPx * distPx) / (2 * sigma * sigma));
-    const coreBase = smoothstep01((coreHalf + 0.65 - distPx) / 1.3);
+      0.75 * shadowOpacity * Math.exp(-(distPx * distPx) / (2 * sigma * sigma));
+    const coreBase = smoothstep01((coreHalf + 0.9 - distPx) / 1.8);
     for (let x = 0; x < width; x++) {
       const u = x / (width - 1);
       const endTaper =

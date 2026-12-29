@@ -85,8 +85,8 @@ describe("BoxLayer", () => {
     // Point 12: gradient rectangle with openings traces the opening, fills evenodd, and sets shadow.
     expect(roundRects).toHaveLength(2);
     expect(fills).toEqual(["evenodd"]);
-    expect(ctx.shadowBlur).toBe(7);
-    expect(ctx.shadowOffsetY).toBe(3);
+    expect(ctx.shadowBlur).toBe(14);
+    expect(ctx.shadowOffsetY).toBe(6);
     expect(ctx.shadowColor).toBe("rgba(0,0,0,0.55)");
 
     // Point 11: destroying the stage container destroys the cached stamp texture too.
@@ -292,6 +292,6 @@ describe("BoxLayer", () => {
     expect(Math.max(...revPos)).toBeGreaterThan(40);
     // Light mesh spans ~13% of the perimeter and uses premultiplied normal blending.
     expect(meshes[1]!.blendMode).toBe("normal");
-    expect(meshes[1]!.geometry.positions.length).toBeLessThan(80);
+    expect(meshes[1]!.geometry.positions.length).toBeLessThan(120);
   });
 });

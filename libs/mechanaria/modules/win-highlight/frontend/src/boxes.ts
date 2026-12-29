@@ -337,7 +337,7 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
               width: w0,
               height: h0,
               corner: r0,
-              inset: (cfg.innerInset + cfg.innerWidth + 2) * scale,
+              inset: (cfg.shadowBlur + cfg.shadowOffsetY + 2) * scale,
               progress: state.on,
             },
           }
