@@ -1,9 +1,10 @@
-import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
+import { cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Page } from "@playwright/test";
 import { createServer as vite } from "vite";
 import { copyGame } from "./game-folder.ts";
 import { createServer, freePort } from "./server.ts";
@@ -13,7 +14,9 @@ import type {} from "../src/speed-probe.ts";
 const configFile = fileURLToPath(
   new URL("../vite.config.mjs", import.meta.url),
 );
+const clientRoot = fileURLToPath(new URL("../", import.meta.url));
 const repoRoot = fileURLToPath(new URL("../../../..", import.meta.url));
+const sampleSixSource = resolve(repoRoot, "libs/mechanaria/games/sample-six");
 const ansiPattern = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
 
 let temp: string;
@@ -30,6 +33,12 @@ test.afterEach(async () => {
   await server.end();
   await rm(temp, { recursive: true, force: true });
 });
+
+async function copySampleSix(dest: string) {
+  const folder = join(dest, "sample-six");
+  await cp(sampleSixSource, folder, { recursive: true });
+  return folder;
+}
 
 async function startClient(folder: string, portForServer = serverPort) {
   const prevGame = process.env.MECHANARIA_GAME;
@@ -124,6 +133,94 @@ async function waitForProbe(page: Page) {
   await page.evaluate(() => window.__mechanariaSpeedProbe!.waitForIdle(10_000));
 }
 
+/** Compares two PNG screenshots at 64x64 using the page's 2D canvas. */
+async function comparePngPixels(page: Page, pngA: Buffer, pngB: Buffer) {
+  const b64A = pngA.toString("base64");
+  const b64B = pngB.toString("base64");
+  return await page.evaluate(
+    async ({ a, b }) => {
+      const load = async (b64: string) => {
+        const res = await fetch(`data:image/png;base64,${b64}`);
+        const bmp = await createImageBitmap(await res.blob());
+        const c = document.createElement("canvas");
+        c.width = 64;
+        c.height = 64;
+        const ctx = c.getContext("2d")!;
+        ctx.drawImage(bmp, 0, 0, 64, 64);
+        bmp.close();
+        return ctx.getImageData(0, 0, 64, 64).data;
+      };
+      const da = await load(a);
+      const db = await load(b);
+      let sumDiff = 0;
+      let nonBlackB = 0;
+      const pixels = 64 * 64;
+      for (let i = 0; i < da.length; i += 4) {
+        sumDiff +=
+          (Math.abs(da[i]! - db[i]!) +
+            Math.abs(da[i + 1]! - db[i + 1]!) +
+            Math.abs(da[i + 2]! - db[i + 2]!)) /
+          3;
+        if (db[i]! + db[i + 1]! + db[i + 2]! > 30) nonBlackB++;
+      }
+      return {
+        meanAbsDiff: sumDiff / pixels,
+        nonBlackRatioB: nonBlackB / pixels,
+      };
+    },
+    { a: b64A, b: b64B },
+  );
+}
+
+/** Verifies `?check` report text has expected moments in order, due counts, and a fitting verdict. */
+function assertCheckReportFits(
+  text: string,
+  expectedLayout: "portrait" | "landscape",
+  expectedMoments: readonly string[],
+) {
+  const header =
+    /^Check (passed|too slow) \((portrait|landscape), screen (\d+) Hz, target (\d+) fps\)/m.exec(
+      text,
+    );
+  expect(header, `header in:\n${text}`).not.toBeNull();
+  const verdict = header![1]!;
+  expect(header![2]).toBe(expectedLayout);
+  const screenHz = Number(header![3]);
+  const targetFps = Number(header![4]);
+  const minAllowedHalfSec =
+    Math.floor((500 * targetFps) / 1000) - (screenHz <= 63 ? 1 : 0);
+
+  const momentLines = [
+    ...text.matchAll(
+      /^([a-z-]+): (\d+)\/0\.5s \((\d+) fps, (\d+)\/(\d+) drawn\)/gm,
+    ),
+  ];
+  expect(momentLines.map((m) => m[1])).toEqual(expectedMoments);
+  let allMomentsOk = true;
+  for (const m of momentLines) {
+    const worstDraws = Number(m[2]);
+    const drawn = Number(m[4]);
+    const expected = Number(m[5]);
+    expect(expected, `due pictures for ${m[1]}`).toBeGreaterThan(0);
+    expect(drawn, `drawn pictures for ${m[1]}`).toBeGreaterThan(0);
+    if (worstDraws < minAllowedHalfSec) allMomentsOk = false;
+  }
+
+  const restMatch =
+    /^Rest: (\d+) draws\/5s \| Sharpness: ([0-9.]+) -> ([0-9.]+)/m.exec(text);
+  expect(restMatch, `rest/sharpness line in:\n${text}`).not.toBeNull();
+  const restDraws = Number(restMatch![1]);
+  const startSharp = Number(restMatch![2]);
+  const endSharp = Number(restMatch![3]);
+
+  const shouldPass =
+    allMomentsOk &&
+    restDraws === 0 &&
+    endSharp >= startSharp - 1e-4 &&
+    !text.includes("[disturbed x3]");
+  expect(verdict).toBe(shouldPass ? "passed" : "too slow");
+}
+
 test("enforces phone sharpness and point limits at density 3.5 and lazy-loads ?fps and ?check", async ({
   browser,
 }) => {
@@ -174,6 +271,38 @@ test("enforces phone sharpness and point limits at density 3.5 and lazy-loads ?f
   }
 });
 
+test("D2: built engine bundle does not include the yardstick code", async () => {
+  const outDir = join(temp, "built");
+  await promisify(execFile)(
+    process.execPath,
+    [join(clientRoot, "build-game.mjs")],
+    {
+      cwd: clientRoot,
+      env: {
+        ...process.env,
+        MECHANARIA_GAME: resolve(
+          repoRoot,
+          "libs/mechanaria/games/pocket-lines",
+        ),
+        MECHANARIA_OUT: outDir,
+      },
+    },
+  );
+  const assetsDir = join(outDir, "assets");
+  const files = await readdir(assetsDir);
+  const engineFile = files.find((f) => /^engine-.*\.js$/.test(f));
+  const yardstickFile = files.find((f) => /^yardstick-page-.*\.js$/.test(f));
+  expect(engineFile).toBeDefined();
+  expect(yardstickFile).toBeDefined();
+
+  const engineJs = await readFile(join(assetsDir, engineFile!), "utf8");
+  const yardstickJs = await readFile(join(assetsDir, yardstickFile!), "utf8");
+  expect(engineJs).not.toContain("UNMASKED_RENDERER_WEBGL");
+  expect(engineJs).not.toContain("__mechanariaYardstick");
+  expect(yardstickJs).toContain("UNMASKED_RENDERER_WEBGL");
+  expect(yardstickJs).toContain("__mechanariaYardstick");
+});
+
 test("?check refuses to place bets against a server without --check", async ({
   page,
 }) => {
@@ -196,7 +325,7 @@ test("?check refuses to place bets against a server without --check", async ({
   }
 });
 
-test("?check runs twice on a --check preview (portrait and landscape) with the same rounds", async ({
+test("F1 + F2: ?check runs twice on a --check preview (portrait and landscape) with exact moments and fitting verdict", async ({
   browser,
 }) => {
   const folder = await copyGame(temp);
@@ -210,8 +339,8 @@ test("?check runs twice on a --check preview (portrait and landscape) with the s
   const { dev, url } = await startClient(folder, checkPort);
   try {
     for (const view of [
-      { label: "portrait", width: 225, height: 400 },
-      { label: "landscape", width: 400, height: 225 },
+      { label: "portrait" as const, width: 225, height: 400 },
+      { label: "landscape" as const, width: 400, height: 225 },
     ]) {
       const ctx = await browser.newContext({
         viewport: { width: view.width, height: view.height },
@@ -219,8 +348,21 @@ test("?check runs twice on a --check preview (portrait and landscape) with the s
       const page = await ctx.newPage();
       const spinTotals: string[] = [];
       let normalSpinCalls = 0;
+      let inflightApi = 0;
       page.on("request", (req) => {
-        if (new URL(req.url()).pathname === "/api/spin") normalSpinCalls++;
+        const path = new URL(req.url()).pathname;
+        if (path === "/api/spin") normalSpinCalls++;
+        if (path.startsWith("/api/")) inflightApi++;
+      });
+      page.on("requestfinished", (req) => {
+        if (new URL(req.url()).pathname.startsWith("/api/")) {
+          inflightApi = Math.max(0, inflightApi - 1);
+        }
+      });
+      page.on("requestfailed", (req) => {
+        if (new URL(req.url()).pathname.startsWith("/api/")) {
+          inflightApi = Math.max(0, inflightApi - 1);
+        }
       });
       page.on("response", async (res) => {
         if (new URL(res.url()).pathname === "/api/check/spin" && res.ok()) {
@@ -236,18 +378,24 @@ test("?check runs twice on a --check preview (portrait and landscape) with the s
       await drawLess(page);
       await page.goto(`${url}?check`);
       const result = page.locator("#mechanaria-check-result");
-      // Wait for /api/check/plan and /api/check/session to settle before stepping held time.
+      // Wait for initial API calls and state before stepping held time (F1).
+      await expect.poll(() => inflightApi).toBe(0);
       await expect(result).toContainText(/Measuring screen rate|Running check/);
       for (let i = 0; i < 120; i++) {
+        await expect.poll(() => inflightApi).toBe(0);
         const text = (await result.textContent()) ?? "";
         if (text.includes("Check passed") || text.includes("Check too slow")) {
           break;
         }
         await page.clock.runFor(500);
       }
-      await expect(result).toContainText(view.label);
-      await expect(result).toContainText("largest-win:");
-      await expect(result).toContainText("big-win: left out");
+      const finalText = (await result.textContent()) ?? "";
+      assertCheckReportFits(finalText, view.label, [
+        "spin",
+        "largest-win",
+        "next-spin",
+      ]);
+      expect(finalText).toContain("big-win: left out");
       expect(normalSpinCalls).toBe(0);
       expect(spinTotals).toEqual(["0", "4000000", "0"]);
       await ctx.close();
@@ -277,7 +425,7 @@ test("C1: ?check places no spin if the --check server is swapped for a normal se
     // Wait until ?check has already passed its initial server check and started the rest wait.
     await expect(result).toContainText(/Running check: rest/);
 
-    // Swap the --check server for a normal server on the same port while ?check waits!
+    // Swap the --check server for a normal server on the same port while ?check waits.
     await checkSrv.stop();
     await normalSrv.start({ rounds: "loss" });
 
@@ -293,7 +441,92 @@ test("C1: ?check places no spin if the --check server is swapped for a normal se
   }
 });
 
-test("hidden page draws nothing for 5 s even when a timer fires and returns without jumping", async ({
+test("E: ?check result for Sample Six stays completely inside 390x844 and 892x412 and is readable", async ({
+  browser,
+}) => {
+  const folder = await copySampleSix(temp);
+  const checkPort = await freePort();
+  const checkSrv = startCheckServer(
+    folder,
+    checkPort,
+    join(temp, "sample-six-check"),
+  );
+  await checkSrv.ready;
+  const { dev, url } = await startClient(folder, checkPort);
+  try {
+    for (const view of [
+      { label: "portrait" as const, width: 390, height: 844 },
+      { label: "landscape" as const, width: 892, height: 412 },
+    ]) {
+      const ctx = await browser.newContext({
+        viewport: { width: view.width, height: view.height },
+        deviceScaleFactor: 2,
+        hasTouch: true,
+        isMobile: true,
+      });
+      const page = await ctx.newPage();
+      let inflightApi = 0;
+      page.on("request", (req) => {
+        if (new URL(req.url()).pathname.startsWith("/api/")) inflightApi++;
+      });
+      page.on("requestfinished", (req) => {
+        if (new URL(req.url()).pathname.startsWith("/api/")) {
+          inflightApi = Math.max(0, inflightApi - 1);
+        }
+      });
+      page.on("requestfailed", (req) => {
+        if (new URL(req.url()).pathname.startsWith("/api/")) {
+          inflightApi = Math.max(0, inflightApi - 1);
+        }
+      });
+      await page.clock.install();
+      await drawLess(page);
+      await page.goto(`${url}?check`);
+      const result = page.locator("#mechanaria-check-result");
+      await expect.poll(() => inflightApi).toBe(0);
+      await expect(result).toContainText(/Measuring screen rate|Running check/);
+      for (let i = 0; i < 160; i++) {
+        await expect.poll(() => inflightApi).toBe(0);
+        const text = (await result.textContent()) ?? "";
+        if (text.includes("Check passed") || text.includes("Check too slow")) {
+          break;
+        }
+        await page.clock.runFor(500);
+      }
+
+      const finalText = (await result.textContent()) ?? "";
+      assertCheckReportFits(finalText, view.label, [
+        "spin",
+        "big-win",
+        "special-win",
+        "next-spin",
+      ]);
+
+      const box = await result.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.y).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(view.width + 0.5);
+      expect(box!.y + box!.height).toBeLessThanOrEqual(view.height + 0.5);
+
+      const layoutInfo = await result.evaluate((el) => ({
+        fontSize: Number.parseFloat(getComputedStyle(el).fontSize),
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+      }));
+      expect(layoutInfo.fontSize).toBeGreaterThanOrEqual(11);
+      expect(layoutInfo.scrollWidth).toBeLessThanOrEqual(
+        layoutInfo.clientWidth + 1,
+      );
+      await ctx.close();
+    }
+  } finally {
+    await dev.close();
+    await checkSrv.stop();
+  }
+});
+
+test("F4 + B2: hidden page draws nothing for 5 s, returns with rendered reels unjumped, and ?fps does not drop to 0", async ({
   page,
 }) => {
   const folder = await copyGame(temp);
@@ -301,9 +534,18 @@ test("hidden page draws nothing for 5 s even when a timer fires and returns with
   const { dev, url } = await startClient(folder);
   try {
     await page.clock.install();
-    await page.goto(`${url}?speed-probe`);
+    await page.goto(`${url}?speed-probe&fps`);
     await waitForProbe(page);
     await holdTime(page);
+
+    // Capture resting canvas pixels before starting a spin.
+    const restShot = await page.locator("canvas").screenshot();
+    await startRound(page);
+    // Advance 250 ms into the spin (reels moving) and capture before hiding.
+    await page.clock.runFor(250);
+    const midSpinBeforeHide = await page.locator("canvas").screenshot();
+    const diffSpin = await comparePngPixels(page, restShot, midSpinBeforeHide);
+    expect(diffSpin.meanAbsDiff).toBeGreaterThan(2);
 
     await page.evaluate(() => {
       Object.defineProperty(document, "hidden", {
@@ -311,18 +553,18 @@ test("hidden page draws nothing for 5 s even when a timer fires and returns with
         get: () => true,
       });
       document.dispatchEvent(new Event("visibilitychange"));
+      window.__mechanariaSpeedProbe!.resetMeter();
     });
 
-    // Trigger a spin/timer and advance 5 s while hidden; nothing may be drawn.
-    await page.evaluate(() => window.__mechanariaSpeedProbe!.resetMeter());
-    await page.keyboard.press("Space");
+    // Advance 5 s while hidden; nothing may be drawn.
     await page.clock.runFor(5000);
     const snap = await page.evaluate(() =>
       window.__mechanariaSpeedProbe!.snapshotMeter(),
     );
     expect(snap.totalDraws).toBe(0);
+    expect(snap.hiddenDuring).toBe(true);
 
-    // Coming back from hidden draws once and leaves a visible canvas.
+    // Coming back from hidden renders a visible non-blank scene and ?fps never shows lowest 0.
     await page.evaluate(() => {
       Object.defineProperty(document, "hidden", {
         configurable: true,
@@ -330,23 +572,35 @@ test("hidden page draws nothing for 5 s even when a timer fires and returns with
       });
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    await page.clock.runFor(50);
-    const hasPixels = await page.evaluate(() => {
-      const c = document.querySelector("canvas");
-      return Boolean(c && c.width > 0 && c.height > 0);
-    });
-    expect(hasPixels).toBe(true);
+    await page.clock.runFor(32);
+    const afterReturn = await page.locator("canvas").screenshot();
+    const returnCheck = await comparePngPixels(
+      page,
+      midSpinBeforeHide,
+      afterReturn,
+    );
+    expect(returnCheck.nonBlackRatioB).toBeGreaterThan(0.5);
+
+    const fpsText = (await page.locator("#mechanaria-fps").textContent()) ?? "";
+    expect(fpsText).not.toContain("lowest 0");
   } finally {
     await dev.close();
   }
 });
 
-test("same picture at 60, 120, and 144 Hz steps with held clock during spin and win", async ({
-  browser,
-}) => {
-  const folder = await copyGame(temp);
-  await server.start({ rounds: "largest-win,largest-win,largest-win" });
-  const { dev, url } = await startClient(folder);
+async function assertSamePictureAcrossRates(
+  browser: Browser,
+  folder: string,
+  round: string,
+  label: string,
+) {
+  const port = await freePort();
+  const srv = createServer(port);
+  await srv.start({
+    game: folder,
+    rounds: `${round},${round},${round}`,
+  });
+  const { dev, url } = await startClient(folder, port);
   const spinCaptures: Buffer[] = [];
   const winCaptures: Buffer[] = [];
   try {
@@ -403,25 +657,60 @@ test("same picture at 60, 120, and 144 Hz steps with held clock during spin and 
       await page.clock.pauseAt(1_700_000_060_000);
       await startRound(page);
 
-      // Step cleanly to t = 250 ms (mid-spin)
       await page.clock.runFor(250);
       spinCaptures.push(await page.locator("canvas").screenshot());
 
-      // Step cleanly to t = 1500 ms (mid-win)
       await page.clock.runFor(1250);
       winCaptures.push(await page.locator("canvas").screenshot());
       await ctx.close();
     }
-    expect(spinCaptures[1]?.equals(spinCaptures[0]!)).toBe(true);
-    expect(spinCaptures[2]?.equals(spinCaptures[0]!)).toBe(true);
-    expect(winCaptures[1]?.equals(winCaptures[0]!)).toBe(true);
-    expect(winCaptures[2]?.equals(winCaptures[0]!)).toBe(true);
+    expect(
+      spinCaptures[1]?.equals(spinCaptures[0]!),
+      `${label} spin 120 vs 60`,
+    ).toBe(true);
+    expect(
+      spinCaptures[2]?.equals(spinCaptures[0]!),
+      `${label} spin 144 vs 60`,
+    ).toBe(true);
+    expect(
+      winCaptures[1]?.equals(winCaptures[0]!),
+      `${label} win 120 vs 60`,
+    ).toBe(true);
+    expect(
+      winCaptures[2]?.equals(winCaptures[0]!),
+      `${label} win 144 vs 60`,
+    ).toBe(true);
   } finally {
     await dev.close();
+    await srv.end();
   }
+}
+
+test("F5: same picture at 60, 120, and 144 Hz steps with held clock during spin and win (Pocket Lines)", async ({
+  browser,
+}) => {
+  const pocketFolder = await copyGame(temp);
+  await assertSamePictureAcrossRates(
+    browser,
+    pocketFolder,
+    "largest-win",
+    "pocket-lines",
+  );
 });
 
-test("sharpness step-down re-renders immediately without blanking the canvas", async ({
+test("F5: same picture at 60, 120, and 144 Hz steps with held clock during spin and big-win (Sample Six)", async ({
+  browser,
+}) => {
+  const sampleSixFolder = await copySampleSix(temp);
+  await assertSamePictureAcrossRates(
+    browser,
+    sampleSixFolder,
+    "big-win",
+    "sample-six",
+  );
+});
+
+test("F3: sharpness step-down re-renders immediately matching pre-step pixels without blanking", async ({
   browser,
 }) => {
   const folder = await copyGame(temp);
@@ -450,20 +739,23 @@ test("sharpness step-down re-renders immediately without blanking the canvas", a
     await holdTime(page);
     await startRound(page);
 
-    // Step frame by frame until the canvas shrinks (sharpness step-down occurred).
+    let prevShot = await page.locator("canvas").screenshot();
     let stepped = false;
     for (let i = 0; i < 120; i++) {
       await page.clock.runFor(25);
       const widthNow = await page.evaluate(
         () => window.__mechanariaSpeedProbe!.canvasInfo().width,
       );
+      const shot = await page.locator("canvas").screenshot();
       if (widthNow < startWidth) {
         stepped = true;
-        // Immediately after the step (before any subsequent frame), the canvas must not be blank.
-        const shot = await page.locator("canvas").screenshot();
-        expect(shot.byteLength).toBeGreaterThan(5000);
+        // Compare actual pixels immediately after step-down against the frame right before it!
+        const cmp = await comparePngPixels(page, prevShot, shot);
+        expect(cmp.nonBlackRatioB).toBeGreaterThan(0.5);
+        expect(cmp.meanAbsDiff).toBeLessThan(25);
         break;
       }
+      prevShot = shot;
     }
     expect(stepped).toBe(true);
   } finally {

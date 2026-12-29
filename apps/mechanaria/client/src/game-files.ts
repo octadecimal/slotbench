@@ -21,25 +21,11 @@ export async function loadPageGame(
   const read = async <Value>(
     file: string,
     accept: (json: unknown) => Value,
-  ) => {
-    try {
-      const response = await fetch(new URL(file, base));
-      if (!response.ok) throw new Error(`The server says ${response.status}.`);
-      return accept(await response.json());
-    } catch (cause) {
-      throw new Error(
-        `${file}: ${cause instanceof Error ? cause.message : String(cause)}`,
-        { cause },
-      );
-    }
-  };
-  const readOptional = async <Value>(
-    file: string,
-    accept: (json: unknown) => Value,
+    optional = false,
   ): Promise<Value | undefined> => {
     try {
       const response = await fetch(new URL(file, base));
-      if (response.status === 404) return undefined;
+      if (optional && response.status === 404) return undefined;
       if (!response.ok) throw new Error(`The server says ${response.status}.`);
       return accept(await response.json());
     } catch (cause) {
@@ -49,19 +35,21 @@ export async function loadPageGame(
       );
     }
   };
+  const mustRead = async <Value>(
+    file: string,
+    accept: (json: unknown) => Value,
+  ): Promise<Value> => (await read(file, accept, false)) as Value;
   const hasPage = page.querySelector('link[href="./game/page.json"]') !== null;
   const [game, pageConfig, baseScene, facts, manifest] = await Promise.all([
-    read("game.json", (json) => mustPass("The game", checkGame(json))),
+    mustRead("game.json", (json) => mustPass("The game", checkGame(json))),
     hasPage
-      ? readOptional("page.json", (json) =>
-          mustPass("The page", checkPage(json)),
-        )
+      ? read("page.json", (json) => mustPass("The page", checkPage(json)), true)
       : Promise.resolve(undefined),
-    read("scene/scene.json", readScene),
-    read("math/facts.json", (json) =>
+    mustRead("scene/scene.json", readScene),
+    mustRead("math/facts.json", (json) =>
       mustPass("The math facts", checkMathFacts(json)),
     ),
-    read("assets/manifest.json", (json) =>
+    mustRead("assets/manifest.json", (json) =>
       mustPass("The asset manifest", check(assetManifestSchema, json)),
     ),
   ]);
