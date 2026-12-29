@@ -2,7 +2,11 @@ import type {
   DocumentProblem,
   DocumentState,
 } from "@slotbench/animatica-document";
-import { clipPictureIds, rigPictureIds } from "@slotbench/animatica-document";
+import {
+  clipPictureIds,
+  isIdleClipName,
+  rigPictureIds,
+} from "@slotbench/animatica-document";
 import {
   clipEnd,
   clipSubject,
@@ -656,10 +660,7 @@ export interface SceneAnalysis {
   readonly itemByKey: (key: string) => SceneItem | undefined;
 }
 
-/** Single check for whether a clip name is an idle clip. */
-export function isIdleClipName(name: string): boolean {
-  return name.trim() === "idle";
-}
+export { isIdleClipName };
 
 const RIG_BREAKING_CODES = new Set<DocumentProblem["code"]>([
   "duplicate-rig",
