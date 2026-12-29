@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { BuiltScene } from '../../../../libs/scenaria/contracts/index.ts';
 import { isLamp, isSun } from '@slotbench/scene';
 import { applyEdit, LockError } from '../../../../libs/scenaria/scene/index.ts';
+import { tieSceneLight } from '../../../../libs/scenaria/scene/lights.ts';
 
 async function withEditor(page: Page, enabled: boolean, check: (readScene: () => Promise<BuiltScene>) => Promise<void>) {
   const server = fork('tests/whole-game-preview.ts', ['0', ...(enabled ? ['--scene-lighting'] : [])], { execArgv: ['--import', 'tsx'] });
@@ -802,6 +803,100 @@ test('Escape during ring drag clears draft/state on reselect, and live ground wa
       await expect(page.getByRole('button', { name: 'Put it on the ground', exact: true })).toBeVisible();
       await edit(() => page.mouse.up());
       await expect(page.getByRole('button', { name: 'Put it on the ground', exact: true })).toBeVisible();
+    });
+  } finally {
+    await context.close();
+  }
+});
+
+test('pending numeric edit, stale standing-carrier untie, and offscreen ring drag from displayed edge', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const page = await context.newPage();
+    await withEditor(page, true, async readScene => {
+      const edit = (action: () => Promise<unknown>) => saveCommand(page, action);
+      const layers = page.locator('.workbench-layers');
+      await edit(() => page.getByLabel('Add light').selectOption('lamp'));
+      const heightField = page.getByLabel('Height above the ground', { exact: true });
+      const reachField = page.getByLabel('Reach', { exact: true });
+      await heightField.fill('60');
+      await edit(() => heightField.press('Enter'));
+
+      // 1) Pending height edit without Enter must not mask ring drag or commit on subsequent blur.
+      let commandCount = 0;
+      page.on('request', req => { if (req.url().endsWith('/commands') && req.method() === 'POST') commandCount++; });
+      await heightField.fill('42');
+      const ring = page.getByRole('button', { name: 'Spot on the ground', exact: true });
+      const ringBox = (await ring.boundingBox())!;
+      await page.mouse.move(ringBox.x + ringBox.width / 2, ringBox.y + ringBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(ringBox.x + ringBox.width / 2, ringBox.y + ringBox.height / 2 + 30, { steps: 3 });
+      expect(Number(await heightField.inputValue())).toBeGreaterThan(65);
+      await edit(() => page.mouse.up());
+      await reachField.focus();
+      expect((await readScene()).hierarchy.elements.find(isLamp)!.height).toBeGreaterThan(65);
+      expect(commandCount).toBe(1);
+
+      // Pending height edit + flame press also discards pending draft without extra blur save.
+      commandCount = 0;
+      await heightField.fill('42');
+      const lampMark = page.getByRole('button', { name: 'Move lamp', exact: true });
+      const lampBox = (await lampMark.boundingBox())!;
+      await page.mouse.move(lampBox.x + lampBox.width / 2, lampBox.y + lampBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(lampBox.x + lampBox.width / 2 + 20, lampBox.y + lampBox.height / 2, { steps: 3 });
+      await edit(() => page.mouse.up());
+      await reachField.focus();
+      expect((await readScene()).hierarchy.elements.find(isLamp)!.height).toBeGreaterThan(65);
+      expect(commandCount).toBe(1);
+
+      // 2) Offscreen ring drag starts from displayed bottom edge (flame Y ~ 81, height 200 -> drag up 30 gives ~61, not 99).
+      await heightField.fill('200');
+      await edit(() => heightField.press('Enter'));
+      const boardBox = (await page.locator('.scene-board').boundingBox())!;
+      const edgeRingBox = (await ring.boundingBox())!;
+      const dy30 = boardBox.height * 30 / 180;
+      await page.mouse.move(edgeRingBox.x + edgeRingBox.width / 2, edgeRingBox.y + edgeRingBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(edgeRingBox.x + edgeRingBox.width / 2, edgeRingBox.y + edgeRingBox.height / 2 - dy30, { steps: 4 });
+      await edit(() => page.mouse.up());
+      expect((await readScene()).hierarchy.elements.find(isLamp)!.height).toBeLessThan(75);
+
+      // 3) Stale standing-carrier press: untie in another tab before first movement cancels without moving Host.
+      await layers.getByRole('button', { name: 'Host', exact: true }).click();
+      const yField = page.getByLabel('Y', { exact: true });
+      await yField.fill('130');
+      await edit(() => yField.press('Enter'));
+      await layers.getByRole('button', { name: 'Lamp', exact: true }).click();
+      await edit(() => page.getByLabel('Moves with').selectOption('host'));
+      const beforeUntie = await readScene();
+      const hostYBefore = beforeUntie.layouts.landscape.placements.host!.position.y;
+      const tiedLamp = beforeUntie.hierarchy.elements.find(isLamp)!;
+      const tiedBox = (await lampMark.boundingBox())!;
+      await page.mouse.move(tiedBox.x + tiedBox.width / 2, tiedBox.y + tiedBox.height / 2);
+      await page.mouse.down();
+
+      const untied = tieSceneLight(beforeUntie, tiedLamp.id, undefined);
+      expect(untied.ok).toBe(true);
+      if (!untied.ok) throw new Error(untied.reason);
+      const token = z.object({ csrfToken: z.string() }).parse(await (await page.request.get(new URL('/session', page.url()).href)).json()).csrfToken;
+      const untieResp = await page.request.post(new URL('/projects/' + beforeUntie.projectId + '/scene/commands', page.url()).href, {
+        headers: { 'x-csrf-token': token },
+        data: {
+          command: {
+            commandId: 'remote-untie-standing',
+            expectedRevision: beforeUntie.revisionId,
+            target: tiedLamp.id,
+            edit: untied.edit,
+          },
+        },
+      });
+      expect(untieResp.ok()).toBe(true);
+      await expect(page.getByRole('button', { name: 'Untie', exact: true })).toBeHidden();
+      await page.mouse.move(tiedBox.x + tiedBox.width / 2 + 20, tiedBox.y + tiedBox.height / 2 + 20, { steps: 3 });
+      await page.mouse.up();
+      await expect(page.getByText('Drag cancelled. Try again.')).toBeVisible();
+      expect((await readScene()).layouts.landscape.placements.host!.position.y).toBe(hostYBefore);
     });
   } finally {
     await context.close();

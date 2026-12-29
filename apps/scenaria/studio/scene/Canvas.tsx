@@ -22,6 +22,7 @@ type Drag = {
   id: number; base: BuiltScene; target: string; select?: string; resize: boolean;
   clientX: number; clientY: number;
   pose: Placement; change?: Change; invalid?: boolean;
+  lampId?: string;
   lampStart?: {
     lampId: string; startFlameY: number; startFloorY: number;
     lampScale: number; minSceneHeight: number; carrierId?: string;
@@ -29,14 +30,24 @@ type Drag = {
   nextHeight?: number;
 };
 
+function discardPendingInspectorInput(doc: Document) {
+  const field = doc.activeElement;
+  if (!(field instanceof HTMLInputElement) || field.type !== 'number' || !field.closest('.workspace-inspector')) return;
+  flushSync(() => {
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  flushSync(() => field.blur());
+}
+
 function samePlacement(drag: Drag, scene: BuiltScene) {
   const before = drag.base.layouts.landscape;
   const after = scene.layouts.landscape;
   if (JSON.stringify(before.safeArea) !== JSON.stringify(after.safeArea)) return false;
-  if (drag.lampStart) {
+  const lightId = drag.lampStart?.lampId ?? drag.lampId;
+  if (lightId) {
     if ((before.ground?.top ?? before.size.height / 3) !== (after.ground?.top ?? after.size.height / 3)) return false;
-    const oldLamp = readSceneLight(drag.base, drag.lampStart.lampId);
-    const newLamp = readSceneLight(scene, drag.lampStart.lampId);
+    const oldLamp = readSceneLight(drag.base, lightId);
+    const newLamp = readSceneLight(scene, lightId);
     if (!oldLamp || !newLamp || JSON.stringify(oldLamp) !== JSON.stringify(newLamp)) return false;
   }
   const parent = (s: BuiltScene, id: string) =>
@@ -63,7 +74,7 @@ function refreshDrag(drag: Drag, scene: BuiltScene): Drag | undefined {
     && sceneView(drag.base, drag.target).sprites.some(sprite => sprite.opacity > 0)))) return;
   // A press has no movement to lose yet. Use the new pose for its full
   // pointer delta. A moved resize handle or an active/lamp drag needs a fresh start.
-  if ((drag.change || drag.resize || drag.lampStart) && !samePlacement(drag, scene)) return;
+  if ((drag.change || drag.resize || drag.lampStart || drag.lampId) && !samePlacement(drag, scene)) return;
   return { ...drag, base: scene, pose: drag.change ? drag.pose : pose };
 }
 
@@ -298,7 +309,12 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   }
 
   function prepareSelection(event: PointerEvent<HTMLDivElement>) {
-    if (!editable || before || event.button !== 0 || event.target instanceof HTMLButtonElement
+    if (!editable || before || event.button !== 0) return;
+    if (event.target instanceof HTMLButtonElement && event.target.dataset.lamp) {
+      discardPendingInspectorInput(event.currentTarget.ownerDocument);
+      return;
+    }
+    if (event.target instanceof HTMLButtonElement
       || (event.target instanceof Element && event.target.closest('[role="slider"]'))) return;
     const field = event.currentTarget.ownerDocument.activeElement;
     if (field instanceof HTMLInputElement && field.closest('.workspace-inspector')) {
@@ -340,7 +356,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     }
     capturePointer(event);
     setDrag({ resize, id: event.pointerId, base: scene, target, select: selectionTarget, pose: layout.placements[target]!,
-      clientX: event.clientX, clientY: event.clientY, ...(lampStart && { lampStart }) });
+      clientX: event.clientX, clientY: event.clientY, ...(lampId && { lampId }), ...(lampStart && { lampStart }) });
   }
   function cancel(event: PointerEvent<HTMLDivElement>) {
     if (drag?.id !== event.pointerId) return;
@@ -494,8 +510,9 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
                   event.stopPropagation();
                   if (!editable || event.button !== 0 || ringDrag) return;
                   event.preventDefault();
+                  discardPendingInspectorInput(event.currentTarget.ownerDocument);
                   capturePointer(event);
-                  setRingDrag({ id: event.pointerId, startY: event.clientY, startFloorY: floorY,
+                  setRingDrag({ id: event.pointerId, startY: event.clientY, startFloorY: ringY,
                     flameY: flame.ty, lampScale, minSceneHeight, lampId: lamp.id, revision: scene.revisionId, moved: false });
                 }}
                 onPointerMove={event => {
