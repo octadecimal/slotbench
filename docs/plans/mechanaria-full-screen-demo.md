@@ -21,6 +21,7 @@ The move also gives the engine what every game needs around it: a loading screen
 
 1. "If any of our demos are running at less than 60fps then that's a red flag", and "we don't want to build battery drainers" (the owner, Dec 29, 2026).
 2. "Let's allow our demos to go up to max frame rate. Later in the engine we can configure that" (the owner, Dec 29, 2026). So the screen's own speed is the default, and a game can set a limit.
+3. After a demo had become slow on their phone: "Something we want to discover now rather than later" (the owner, Dec 29, 2026). So what a picture costs is limited and measured from the start ([What a picture may cost](#what-a-picture-may-cost)).
 
 ## Decided for the owner, can be changed
 
@@ -53,10 +54,11 @@ The move also gives the engine what every game needs around it: a loading screen
 - **As fast as the screen, unless the game sets a limit.** The limit is one number, `maxFrameRate`, from 30 to 240. It holds for the whole page: with it, the clock's frame listeners and the drawing run at most that often.
 - **Movement goes by time,** never by the number of pictures. At 60, 120 and 144 a second everything is in the same place at the same time.
 - **Nothing is drawn that nobody sees.** A game in which nothing moves asks for no picture, as today. A hidden page draws nothing at all. Today a waiting timer can still make it draw. When the page is seen again, it draws once.
-- **Sharpness gives way first.** The stage draws at the screen's density, but at most 2.5 points for each pixel of the scene, because the pictures have no more to show. If a device stays under 54 pictures a second for one second, the stage draws less sharp: 2, 1.5, 1.25, then 1. If a step does not help, as on a phone that saves power, it goes back and stays there. A turn or a new size starts the watching again. These are the numbers of the page made by hand. A game with a limit under 60 is measured against nine tenths of its limit.
-- **The speed check is a command, and not part of CI.** CI has no graphics card, so its number would say nothing about a phone. The command needs a browser that draws with one, and refuses to judge otherwise.
+- **As sharp as makes sense.** The stage draws at the screen's density, but on a phone or tablet at most 1.5 points for each pixel of the scene, and elsewhere at most 2.5. More costs much and is hardly seen. A game can set another limit, `maxSharpness`, from 1 to 3. A device whose main pointer is a finger counts as a phone or tablet.
+- **Sharpness gives way first.** If a device stays under 54 pictures a second for one second, the stage draws less sharp, step by step: 2.5, 2, 1.5, 1.25, then 1. If a step does not help, as on a phone that saves power, it goes back and stays there. A turn or a new size starts the watching again. A game with a limit under 60 is measured against nine tenths of its limit.
+- **The speed check is a command, and not part of CI.** It has two parts, because a slowed processor alone does not notice too many pixels: a strong graphics card hides them. A phone's does not.
 
-| Speed check | |
+| Part 1: the work | |
 | --- | --- |
 | Processor | slowed four times |
 | Screens | 892 × 412 and 412 × 892 at density 3.5, 1920 × 1080 at density 1, each in a browser that shows 60 pictures a second, whatever the machine's own screen does |
@@ -65,17 +67,37 @@ The move also gives the engine what every game needs around it: a loading screen
 | Fails | when such a second misses more than one of its 60 pictures, when the work for more than 1 of 100 pictures takes longer than 16.6 ms, or when the stage had to draw less sharp |
 | Says | the slowest second and what ran in it, the time the processor needs for a picture, and the sharpness |
 
+| Part 2: the pixels | |
+| --- | --- |
+| How | the browser draws everything with the processor and not with a graphics card, as fast as it can. So each further pixel takes time |
+| Screens | 412 × 892 and 892 × 412 at density 3.5, as a phone |
+| Compared with | a yardstick that runs right before and after it in the same browser: a page of the engine that fills the screen [as often as a game may](#what-a-picture-may-cost), four times or six times for each picture, at a sharpness of 1.5 |
+| Fails | when the game shows more than 5% fewer pictures a second than the yardstick: at rest against the one with four, and in its most expensive second against the one with six |
+
+- **The first part needs a browser that draws with a graphics card,** and refuses to judge otherwise.
+- **The yardstick is set once by a real phone.** On the owner's phone both have to keep 60 pictures a second. If one does not, it gets fewer layers until it does, and the budget with it.
+- **A real phone is the last word.** With `?check` in its address a page plays the same moments by itself and then shows the result as text. So a phone only has to open a link.
 - **One missed picture a second is allowed,** because measuring alone can cost one. The time that a picture needs also shows whether a screen of 120 would be filled: that takes 8.3 ms.
 - **A moment that a game does not have is named as left out,** such as tension before Slice 8 of the play plan, or a special win in Pocket Lines.
 - **It takes a game's folder or an address.** So the pages made by hand can be measured in the same way, as long as they name their moments.
 - **The rule is for every game and demo,** and stands in Mechanaria's instructions. A pull request that adds something that moves shows the result.
 
+### What a picture may cost
+
+A demo made by hand became slow on a phone when it filled the screen. The new page around it cost nothing. All of it came from the canvas: 4.6 times as many pixels, times about nine layers that each covered the screen. The engine could make the same mistake. Today it draws at the full density of the screen, and it hands a picture to the graphics card only when the picture is first shown, so the first spin can stutter.
+
+- **A budget for layers.** Everything that is drawn for one picture, added up, covers the screen at most four times at rest and six times at any moment. Whatever is drawn into a picture in between, as a filter or a soft mask does, counts twice. Empty parts of a picture count too, so pictures and meshes leave them out. These are first values, and the yardstick's phone decides about them.
+- **Soft light and shadows are made once.** A blur, a glow or a soft shadow is a picture that is made while the game loads, or again after a new size. None is made for a picture of the round. No filter covers more than the piece that needs it.
+- **Everything is on the graphics card before the first spin,** for both layouts and both looks. The loading ends only then. After the browser took the graphics away, it happens again before the game goes on.
+- **In a round nothing new is made:** no picture, no texture and no upload, also in the first one. **So an amount that counts is put together from digits that are ready.** Today its words are drawn anew at each step. Words that change once in a round, such as a new amount of another length or in other letters, may be drawn anew once.
+- **CI can test this without a graphics card,** because it counts and does not time. So each game is tested on each change, and a slice that goes over the budget is seen at once.
+
 ### The page around a game
 
-- **A game's folder can hold one more file, `page.json`.** Without it a page looks as today. It has what belongs to the page and not to the game: the limit of the frame rate, the loading screen, the text of the small window, the credit, the full screen button, and buttons that show a recorded round. It has a schema and is checked at the start like the other files. It is not part of the game's fingerprint, because it changes no round.
+- **A game's folder can hold one more file, `page.json`.** Without it a page looks as today. It has what belongs to the page and not to the game: the limits of the frame rate and the sharpness, the loading screen, the text of the small window, the credit, the full screen button, and buttons that show a recorded round. It has a schema and is checked at the start like the other files. It is not part of the game's fingerprint, because it changes no round.
 - **The parts look as in the demos.** The two shared files of the demos are the visual specification: their sizes, colors, icons, texts and times are taken over. They are rewritten in TypeScript in the client, and the old files are not copied in.
 - **The loading screen** follows the real progress and closes when the first picture is drawn. It is calm: one slow movement and a fade, no turning, blur or zoom. If loading fails, it says so and offers another try. The line "Powered by Mechanaria" is always true here.
-- **The picture fits the window as large as it can,** whole or down to its safe area, as the scene says. What is left at the sides shows the scene's own background, blurred and darker. It is drawn once for each size, layout and look, and costs nothing while playing.
+- **The picture fits the window as large as it can,** whole or down to its safe area, as the scene says. What is left at the sides shows the scene's own background, blurred and darker. It is drawn once for each size, layout and look, at a density of at most 1.5, and costs nothing while playing.
 - **Full screen, the text and the credit** are ordinary elements of the page over the canvas, inside the phone's safe area. They cover no reel, button or readout. The words and the address of the credit are fixed in the code, as in the demos. Where the browser has no full screen, as on an iPhone, that button is missing.
 
 ### A page that needs no server
@@ -88,7 +110,7 @@ The move also gives the engine what every game needs around it: a loading screen
 
 ### A heavy figure
 
-- **All drawings of the figure share one canvas,** with the feet at the same point. The command makes it. They become one part with other pictures, so there is never a moment with two figures or none. All movement is that of one joint at the feet, and never of the whole piece. So the shadow stays on the ground. The command draws it: a soft flat ellipse as wide as the figure is high.
+- **All drawings of the figure share one canvas,** with the feet at the same point. The command makes it. They become one part with other pictures, so there is never a moment with two figures or none. The mesh leaves out what is empty in all of them. A light is cut to what shines. All movement is that of one joint at the feet, and never of the whole piece. So the shadow stays on the ground. The command draws it: a soft flat ellipse as wide as the figure is high.
 - **Light is new in the motion format.** A part, and each of its other pictures, can name a light: a picture of the same size and place that is added to what is below it. A picture that names none shows the part's own light. The rig gives each light its brightness at rest, from 0 to 1, and a movement can say how it changes over time. A strength of 0 leaves it at rest. Brightness is blended between two clips like a pose, so it never jumps. A document without a light draws exactly as before.
 - **The rule `heavy`** writes the clips from the pictures. A list picks it for its figure in place of the jump of [the play plan's Slice 6](mechanaria-play-a-game.md#slice-6-a-figure-that-jumps-and-particles). Its first values are those of the page made by hand:
 
@@ -113,6 +135,7 @@ The move also gives the engine what every game needs around it: a loading screen
 
 - **Needed from the play plan:** Slices 5, 5a, 5c, 5b, 6 and 8, in the order that it has. Its Slice 7, the moving symbols, is not needed, and the demo gets it when it is there.
 - **Slice 1 can start at once,** beside them. It is best early, because the others then measure with it. It and the play plan's slices both change the stage, so the later one rebases.
+- **Slice 1a right after Slice 1,** and before the play plan's Slice 6, which adds the most to a picture.
 - **Slice 2 after Slice 1.** Both change the client's start. It needs nothing of the wins.
 - **Slice 3 after Slice 6 of the play plan,** because it adds a second rule beside the jump.
 - **Slice 4 last.** Its pictures can be made from now on, and need no code.
@@ -120,7 +143,7 @@ The move also gives the engine what every game needs around it: a loading screen
 
 | By | Merged |
 | --- | --- |
-| Jan 2 | play plan 5a, 5c and 5b; Slice 1 |
+| Jan 2 | play plan 5a, 5c and 5b; Slices 1 and 1a |
 | Jan 5 | play plan 6 and 8; Slice 2; the pictures are picked |
 | Jan 7 | Slice 3 |
 | Jan 9 | Slice 4 can be looked at. The check of this plan |
@@ -141,12 +164,29 @@ On Dec 28, twelve slices of Mechanaria were merged. So the code fits into this t
 
 **Outcome** A game runs at the screen's speed or under a limit, and a command says whether it is fast enough. **Changes for members** The demo is less sharp on a phone that is too slow, instead of jerky.
 
-- [Speed](#speed) says what to build: `page.json` with only `maxFrameRate`, the limit in the clock, the steps of sharpness in the stage, and the command.
+- [Speed](#speed) says what to build: `page.json` with only `maxFrameRate` and `maxSharpness`, the limit in the clock, the limit and the steps of sharpness in the stage, and the command with both parts.
 - **First, today's games are measured,** Pocket Lines and Sample Six, before anything is changed. The numbers go into the pull request.
 - **What fails is mended here if it is small.** If the cause is larger, the pull request names it with what it costs, and the coordinator decides where it goes. The check itself is not made easier.
-- `?fps` in the address shows the pictures a second, the slowest half second and the sharpness, so that the owner can look at it on a phone. It loads nothing without it.
+- `?fps` in the address shows the pictures a second, the slowest half second and the sharpness, so that the owner can look at it on a phone. `?check` plays the check's moments and shows the result. Neither loads anything without its word in the address.
 
-**Verify** With a clock held by the test, steps of 60, 120 and 144 a second show the same picture at the same time, in a spin and in a big win. With a limit of 60 on a screen of 144, every second has 59 or 60 pictures, and no two are more than three of the screen's steps apart. A limit under 30, over 240 or that is no number is refused by name. A hidden page, also one in which a timer ends, and a game in which nothing moves draw no picture in 5 s. After coming back, no clip jumps by the time away in a way it does not today. Slow pictures lower the sharpness step by step. When a step brings nothing, it goes back once and stays. A turn starts again. The picture at density 1 is the same as before this slice. The check passes for both games, fails for a game that wastes 20 ms on each picture, and for one whose stage draws every second picture while the page itself runs freely, and names the moment, and refuses to judge a browser that draws with the processor.
+**Verify** With a clock held by the test, steps of 60, 120 and 144 a second show the same picture at the same time, in a spin and in a big win. With a limit of 60 on a screen of 144, every second has 59 or 60 pictures, and no two are more than three of the screen's steps apart. A limit under 30, over 240 or that is no number is refused by name. A hidden page, also one in which a timer ends, and a game in which nothing moves draw no picture in 5 s. After coming back, no clip jumps by the time away in a way it does not today. Slow pictures lower the sharpness step by step. When a step brings nothing, it goes back once and stays. A turn starts again. The picture at density 1 is the same as before this slice. At density 3.5 a phone draws at 1.5 for each pixel of the scene and a computer at 2.5, and words and amounts are still sharp enough to read at 390 pixels wide, with pictures beside those of today. The second part of the check fails for a scene with four more layers that cover the screen, although the first part passes on a machine with a strong graphics card. Run twice, both parts judge the same. The check passes for both games, fails for a game that wastes 20 ms on each picture, and for one whose stage draws every second picture while the page itself runs freely, and names the moment, and refuses to judge a browser that draws with the processor.
+
+### Slice 1a: A picture costs little
+
+- **Status:** proposed
+- **Merge:** on green
+- **Depends on:** Slice 1, mechanaria-play-a-game/5a
+- **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/**`, `libs/mechanaria/AGENTS.md`, `libs/shared/motion/**`, `apps/mechanaria/**`
+
+**Outcome** The first spin runs as smoothly as the tenth, and no game can grow too heavy for a phone without a test that says so. **Changes for members** The demo loads a moment longer and does not stutter in its first spin.
+
+- [What a picture may cost](#what-a-picture-may-cost) says what to build: the loading onto the graphics card, the count of layers, and the tests that hold both for every game in the folder of games and for a folder that the command makes.
+- **First, both games are counted** at rest, in a spin and in a big win, with each layer and what it covers. The list goes into the pull request.
+- What is over the budget is mended here: layers that never change on their own are merged, empty edges are cut, and soft masks are only as large as the reels. The picture stays the same.
+- The smoothing of edges by the graphics card is measured with and without. If nothing is lost to the eye at a sharpness of 1.5 or more, it is switched off there.
+- The rule stands in Mechanaria's instructions.
+
+**Verify** From the first picture on, twenty rounds with each size of win, a special win, a second look, a turn and a skip make no texture and upload none, but for words that change, once for each change. No step of a count does it. A new size may, once. After the graphics were taken away and given back, everything is there before the first picture. A picture that is slow to load keeps the loading screen, and none is missing in the first spin. Both games stay within the budget at every moment of a big win, in both layouts and looks. An amount that counts looks as before, in each language and currency of the tests. The test fails and names the layer for a game with a filter over the whole screen, for one that makes a blur in a round, for one that draws an amount anew at each step, and for one with three more sheets over the screen. All pictures of both games are the same as before this slice, within the limit of today's tests. Both parts of the speed check pass. The pull request gives the memory that the pictures take and how much longer the loading is.
 
 ### Slice 2: A game as a page of its own
 
@@ -169,7 +209,7 @@ On Dec 28, twelve slices of Mechanaria were merged. So the code fits into this t
 
 - **Status:** proposed
 - **Merge:** on green
-- **Depends on:** Slice 1, mechanaria-play-a-game/6, mechanaria-play-a-game/8
+- **Depends on:** Slice 1a, mechanaria-play-a-game/6, mechanaria-play-a-game/8
 - **Gates:** the builder can open the demo's own page with its pictures, and its checksums are those in the brief
 - **Touches:** `libs/shared/motion/**`, `libs/animatica/**`, `libs/mechanaria/engine/**`, `libs/mechanaria/games/**`, `libs/mechanaria/modules/**`, `libs/mechanaria/groups/**`, `libs/mechanaria/AGENTS.md`, `apps/mechanaria/**`
 
@@ -201,7 +241,7 @@ On Dec 28, twelve slices of Mechanaria were merged. So the code fits into this t
 - **The pull request shows only pictures drawn by code.** Captures and clips of the demo go to the owner outside the repository.
 - **Putting it online is no part of this.** That needs the owner's word for this page.
 
-**Verify** The page made by hand and this one side by side, in both layouts: at rest, in a spin, in tension, in each part of a big win, on the way back and in a losing round, as pictures and as one clip each. The coordinator names every difference before the owner looks. The owner says whether it looks and moves at least as well. If they say no, the demo stays as it is and loses the line. Two hundred rounds without an error, a picture missing or a loss that is celebrated. The speed check passes in both layouts, and the owner's phone shows 60 or more with `?fps`. The four measures of the reels' edge hold at ten moments of a spin. At 10 Mbit a second and 40 ms delay, the first picture comes at most 1 s later than in the page made by hand, and the report gives both sizes.
+**Verify** The page made by hand and this one side by side, in both layouts: at rest, in a spin, in tension, in each part of a big win, on the way back and in a losing round, as pictures and as one clip each. The coordinator names every difference before the owner looks. The owner says whether it looks and moves at least as well. If they say no, the demo stays as it is and loses the line. Two hundred rounds without an error, a picture missing or a loss that is celebrated. Both parts of the speed check pass in both layouts, and the owner's phone passes with `?check`. The four measures of the reels' edge hold at ten moments of a spin. At 10 Mbit a second and 40 ms delay, the first picture comes at most 1 s later than in the page made by hand, and the report gives both sizes.
 
 ### The pictures of Slice 4
 
@@ -230,5 +270,5 @@ They are made outside this repository, where the demo was made, and stay there. 
 
 - **The pictures come late or the symbols do not fit.** They are the only part that no slice can hurry. So they start first.
 - **A real game is less tidy than a film.** The demo holds back its last reel before every big win, so it gives the result away. A game may slow down only for what already stands on the reels. So some big wins come without tension. The round behind "Big win" is picked so that it has everything.
-- **A phone can be slower than a slowed computer.** The check says nothing about its graphics card. The owner's phone is the last word, and [Slice 14 of Animatica's foundation](animatica-foundation.md#slice-14-measure-on-real-phones) measures more of them.
+- **A phone can still be slower than the check says.** Its second part only stands in for a weak graphics card. The owner's phone is the last word, and [Slice 14 of Animatica's foundation](animatica-foundation.md#slice-14-measure-on-real-phones) measures more of them.
 - **Two rules for a figure,** the jump and the heavy one, could grow into many. A third one is made in Animatica as a clip, not in the command.
