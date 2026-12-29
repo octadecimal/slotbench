@@ -265,34 +265,39 @@ function toMutablePoints(
 }
 
 /**
- * Save a raw ComfyUI reply (prompt metadata + PNG buffers) to disk BEFORE parsing/writing final outputs.
+ * Save a raw ComfyUI reply (prompt metadata + per-file SHA-256 + PNG buffers) to disk
+ * BEFORE parsing/writing final outputs, returning the SHA-256 of `meta.json` for verification.
  */
 export function savePendingComfyReply(
   rawDirAbs: string,
   result: ImageHostResult,
-): void {
+): { metaSha256: string } {
   mkdirSync(rawDirAbs, { recursive: true });
   const files: Array<{
     filename: string;
     format: "png";
     file: string;
+    sha256: string;
     width: number;
     height: number;
   }> = [];
   for (let i = 0; i < result.pictures.length; i++) {
     const pic = result.pictures[i]!;
     const file = `pic-${String(i)}.png`;
-    writeBytesAtomic(join(rawDirAbs, file), pic.bytes);
+    const filePath = join(rawDirAbs, file);
+    writeBytesAtomic(filePath, pic.bytes);
     files.push({
       filename: pic.filename,
       format: "png",
       file,
+      sha256: sha256File(filePath),
       width: pic.size.width,
       height: pic.size.height,
     });
   }
+  const metaPath = join(rawDirAbs, "meta.json");
   writeBytesAtomic(
-    join(rawDirAbs, "meta.json"),
+    metaPath,
     JSON.stringify(
       {
         promptId: result.promptId,
@@ -303,6 +308,7 @@ export function savePendingComfyReply(
       2,
     ),
   );
+  return { metaSha256: sha256File(metaPath) };
 }
 
 const PendingComfyMetaSchema = z.object({
@@ -313,6 +319,7 @@ const PendingComfyMetaSchema = z.object({
       filename: z.string(),
       format: z.literal("png"),
       file: z.string(),
+      sha256: z.string().regex(/^[0-9a-f]{64}$/),
       width: z.number().int().positive(),
       height: z.number().int().positive(),
     }),
@@ -321,17 +328,22 @@ const PendingComfyMetaSchema = z.object({
 
 export async function loadPendingComfyReply(
   rawDirAbs: string,
+  expectedMetaSha256: string,
+  expectedPromptId?: string,
 ): Promise<ImageHostResult | null> {
   const metaPath = join(rawDirAbs, "meta.json");
   if (!existsSync(metaPath)) return null;
+  if (sha256File(metaPath) !== expectedMetaSha256) return null;
   try {
     const meta = PendingComfyMetaSchema.parse(
       JSON.parse(readFileSync(metaPath, "utf8")),
     );
+    if (expectedPromptId && meta.promptId !== expectedPromptId) return null;
     const pictures: ImageHostPicture[] = [];
     for (const f of meta.files) {
       const p = join(rawDirAbs, f.file);
       if (!existsSync(p)) return null;
+      if (sha256File(p) !== f.sha256) return null;
       const bytes = readFileSync(p);
       const decoded = await sharp(bytes)
         .ensureAlpha()
@@ -362,8 +374,9 @@ export async function loadPendingComfyReply(
 export function savePendingLlamaReply(
   rawAbsPath: string,
   rawText: string,
-): void {
+): { sha256: string } {
   writeBytesAtomic(rawAbsPath, rawText);
+  return { sha256: sha256File(rawAbsPath) };
 }
 
 export function removePendingRawArtifact(absPath: string): void {

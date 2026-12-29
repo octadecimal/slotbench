@@ -84,7 +84,7 @@ Reproducible TypeScript implementation for `animatica-foundation/11` ("Prove par
      node apps/animatica/trials/parts/dist/evaluate-frozen.js
      ```
 
-   All GPU runner commands (`run-stage-a`, `cutting-pictures`, `changed-pictures`, `joints`, `parts`) share the same card runner and support `--reset-failures`, `--retry-failed`, `--gpu-turn-dir <path>` (defaults to `C:\Users\dheye\scenaria-evidence\workspace-22\gpu-turn`), `--card-stop <path>`, `--max-minutes <n>`, and `--character <id>`. Exit codes: `0` when all requested jobs completed, `2` when paused solely at the 15-minute limit with remaining jobs, and `1` for any failure, not-possible, skipped-failed, or invalid input.
+   All GPU runner commands (`run-stage-a`, `cutting-pictures`, `changed-pictures`, `joints`, `parts`) share the same card runner and support `--reset-failures`, `--retry-failed`, `--card-stop <path>`, `--max-minutes <n>`, and `--character <id>`. The shared GPU turn lock is always `C:\Users\dheye\scenaria-evidence\workspace-22\gpu-turn` on Desktop. Exit codes: `0` when all requested jobs completed, `2` when paused solely at the 15-minute limit with remaining jobs, and `1` for any failure, not-possible, skipped-failed, kept-aside, or invalid input.
 
 ## Final Measurement Rules (One Line Per Row)
 

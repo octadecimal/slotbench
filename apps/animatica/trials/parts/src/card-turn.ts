@@ -44,7 +44,7 @@ export type SupersededRecord = {
 export type RunnerManifestEntry = {
   jobId: string;
   backend?: "comfy" | "llama" | undefined;
-  status: "pending" | "completed" | "failed" | "not-possible";
+  status: "pending" | "completed" | "failed" | "not-possible" | "kept-aside";
   outputPath: string;
   outputFiles?: Record<string, string> | undefined;
   sha256?: string | undefined;
@@ -52,7 +52,10 @@ export type RunnerManifestEntry = {
   inputChecksums?: Record<string, string> | undefined;
   requestHash?: string | undefined;
   pendingPrefix?: string | undefined;
+  promptId?: string | undefined;
   pendingRawPath?: string | undefined;
+  pendingRawSha256?: string | undefined;
+  archivedPath?: string | undefined;
   expectedBoneNames?: string[] | undefined;
   llamaModel?: string | undefined;
   seed: number;
@@ -118,55 +121,68 @@ export function copyFirstThreeFinishedPictures(
   outputDir: string,
   evidenceRoot = DEFAULT_EVIDENCE_ROOT,
 ): CopiedPictureRecord[] {
-  const manifestPath = join(outputDir, "manifest.json");
-  const manifest = loadManifest(manifestPath);
-  const nowIso = new Date().toISOString();
-  const records: CopiedPictureRecord[] = [];
-  for (const ch of TWELVE_CHARACTERS) {
-    if (!ch.existingFinished) continue;
-    const sourcePath = join(evidenceRoot, ch.existingFinished.evidenceRelPath);
-    if (!existsSync(sourcePath)) {
-      throw new Error(`Missing source picture: ${sourcePath}`);
-    }
-    const sourceHash = sha256File(sourcePath);
-    if (sourceHash !== ch.existingFinished.sha256) {
-      throw new Error(
-        `Checksum mismatch for ${sourcePath}: got ${sourceHash}, expected ${ch.existingFinished.sha256}`,
-      );
-    }
-    const relPath = `stage-a/${ch.id}/finished.png`;
-    const destPath = join(outputDir, relPath);
-    mkdirSync(dirname(destPath), { recursive: true });
-    copyFileSync(sourcePath, destPath);
-    const destHash = sha256File(destPath);
-    if (destHash !== ch.existingFinished.sha256) {
-      throw new Error(
-        `Copied checksum mismatch for ${destPath}: got ${destHash}, expected ${ch.existingFinished.sha256}`,
-      );
-    }
-    manifest.entries[`stage-a-${ch.id}`] = {
-      jobId: `stage-a-${ch.id}`,
-      backend: "comfy",
-      status: "completed",
-      outputPath: relPath,
-      sha256: destHash,
-      nativeSize: {
-        width: ch.existingFinished.width,
-        height: ch.existingFinished.height,
-      },
-      seed: 0,
-      durationSeconds: 0,
-      completedAt: nowIso,
-    };
-    records.push({
-      characterId: ch.id,
-      sourcePath,
-      destPath,
-      sha256: destHash,
-    });
+  const lock = acquireOutputLock(outputDir);
+  if (!lock.acquired) {
+    throw new Error(
+      `Output directory ${outputDir} is locked by active process ${String(lock.pid)} (${lock.lockPath})`,
+    );
   }
-  saveManifest(manifestPath, manifest);
-  return records;
+  try {
+    const manifestPath = join(outputDir, "manifest.json");
+    const manifest = loadManifest(manifestPath);
+    const nowIso = new Date().toISOString();
+    const records: CopiedPictureRecord[] = [];
+    for (const ch of TWELVE_CHARACTERS) {
+      if (!ch.existingFinished) continue;
+      const sourcePath = join(
+        evidenceRoot,
+        ch.existingFinished.evidenceRelPath,
+      );
+      if (!existsSync(sourcePath)) {
+        throw new Error(`Missing source picture: ${sourcePath}`);
+      }
+      const sourceHash = sha256File(sourcePath);
+      if (sourceHash !== ch.existingFinished.sha256) {
+        throw new Error(
+          `Checksum mismatch for ${sourcePath}: got ${sourceHash}, expected ${ch.existingFinished.sha256}`,
+        );
+      }
+      const relPath = `stage-a/${ch.id}/finished.png`;
+      const destPath = join(outputDir, relPath);
+      mkdirSync(dirname(destPath), { recursive: true });
+      copyFileSync(sourcePath, destPath);
+      const destHash = sha256File(destPath);
+      if (destHash !== ch.existingFinished.sha256) {
+        throw new Error(
+          `Copied checksum mismatch for ${destPath}: got ${destHash}, expected ${ch.existingFinished.sha256}`,
+        );
+      }
+      manifest.entries[`stage-a-${ch.id}`] = {
+        jobId: `stage-a-${ch.id}`,
+        backend: "comfy",
+        status: "completed",
+        outputPath: relPath,
+        sha256: destHash,
+        nativeSize: {
+          width: ch.existingFinished.width,
+          height: ch.existingFinished.height,
+        },
+        seed: 0,
+        durationSeconds: 0,
+        completedAt: nowIso,
+      };
+      records.push({
+        characterId: ch.id,
+        sourcePath,
+        destPath,
+        sha256: destHash,
+      });
+    }
+    saveManifest(manifestPath, manifest);
+    return records;
+  } finally {
+    releaseOutputLock(lock.lockPath, lock.ownerToken);
+  }
 }
 
 export const NativeSizeSchema = z.object({
@@ -195,7 +211,7 @@ const ManifestSchema = z.object({
       jobId: z.string(),
       backend: z.enum(["comfy", "llama"]).optional(),
       status: z
-        .enum(["pending", "completed", "failed", "not-possible"])
+        .enum(["pending", "completed", "failed", "not-possible", "kept-aside"])
         .default("completed"),
       outputPath: z.string(),
       outputFiles: z.record(z.string(), z.string()).optional(),
@@ -204,7 +220,10 @@ const ManifestSchema = z.object({
       inputChecksums: z.record(z.string(), z.string()).optional(),
       requestHash: z.string().optional(),
       pendingPrefix: z.string().optional(),
+      promptId: z.string().optional(),
       pendingRawPath: z.string().optional(),
+      pendingRawSha256: z.string().optional(),
+      archivedPath: z.string().optional(),
       expectedBoneNames: z.array(z.string()).optional(),
       llamaModel: z.string().optional(),
       seed: z.number(),
@@ -288,10 +307,13 @@ export function stageAAuthorizedTarget(
  * - Path follows strictly from `(characterId, try)`.
  * - File on disk and `manifest.json` entry must both exist and match `sha256`.
  */
-export function resolveAcceptedFinished(
+export function resolveAcceptedFinishedWithChecksums(
   outputDir: string,
   characterIds?: readonly string[],
-): Record<string, string> {
+): {
+  paths: Record<string, string>;
+  checksumsByPath: Record<string, string>;
+} {
   const acceptedPath = join(outputDir, "accepted.json");
   if (!existsSync(acceptedPath)) {
     throw new Error(
@@ -325,7 +347,8 @@ export function resolveAcceptedFinished(
       })
     : [...TWELVE_CHARACTERS];
 
-  const resolved: Record<string, string> = {};
+  const paths: Record<string, string> = {};
+  const checksumsByPath: Record<string, string> = {};
   for (const ch of targets) {
     const entry = parsed[ch.id];
     if (!entry) {
@@ -360,9 +383,17 @@ export function resolveAcceptedFinished(
         `Accepted picture checksum mismatch in manifest for "${ch.id}" (${jobId}): manifest=${manifestEntry.sha256 ?? "none"}, accepted=${entry.sha256}`,
       );
     }
-    resolved[ch.id] = relPath;
+    paths[ch.id] = relPath;
+    checksumsByPath[relPath] = entry.sha256;
   }
-  return resolved;
+  return { paths, checksumsByPath };
+}
+
+export function resolveAcceptedFinished(
+  outputDir: string,
+  characterIds?: readonly string[],
+): Record<string, string> {
+  return resolveAcceptedFinishedWithChecksums(outputDir, characterIds).paths;
 }
 
 const LockSchema = z.object({

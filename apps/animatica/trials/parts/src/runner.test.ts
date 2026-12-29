@@ -14,7 +14,8 @@ import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { runCli } from "./cli.js";
+import { runCli, runnerResultExitCode } from "./cli.js";
+import { uploadToComfy } from "./comfy-requests.js";
 import {
   buildChangedPicturesJobs,
   buildCuttingPicturesJobs,
@@ -48,10 +49,12 @@ import {
   buildSamDetectGraph,
   buildStageAComfyGraph,
   copyFirstThreeFinishedPictures,
+  InputChecksumMismatchError,
   loadManifest,
   resolveAcceptedFinished,
   runCardJobs,
   saveManifest,
+  sha256Buffer,
   sha256File,
 } from "./runner.js";
 
@@ -311,12 +314,14 @@ async function createMockComfyServer(options?: {
 }) {
   const pngCache = new Map<string, Buffer>();
   const uploadedSizes = new Map<string, { width: number; height: number }>();
+  const uploadedPayloads = new Map<string, Buffer>();
   const filePayloads = new Map<string, Buffer>();
   const submittedGraphs: Array<
     Record<string, { class_type: string; inputs: Record<string, unknown> }>
   > = [];
 
   let submitted = 0;
+  let uploads = 0;
   let queueBusy = false;
   let dependencyProbes = 0;
   const historyRecords: Record<string, unknown> = {};
@@ -406,13 +411,22 @@ async function createMockComfyServer(options?: {
         const text = raw.toString("latin1");
         const m = /filename="([^"]+)"/.exec(text);
         const filename = m?.[1] ?? "input.png";
-        // Extract PNG IHDR width/height directly from the multipart body
+        // Extract PNG bytes and IHDR width/height directly from the multipart body
+        uploads++;
         const pngSig = Buffer.from("89504e470d0a1a0a", "hex");
+        const pngEnd = Buffer.from("49454e44ae426082", "hex");
         const sigPos = raw.indexOf(pngSig);
         if (sigPos >= 0 && sigPos + 24 <= raw.length) {
           const width = raw.readUInt32BE(sigPos + 16);
           const height = raw.readUInt32BE(sigPos + 20);
           uploadedSizes.set(filename, { width, height });
+          const endPos = raw.indexOf(pngEnd, sigPos);
+          if (endPos >= 0) {
+            uploadedPayloads.set(
+              filename,
+              Buffer.from(raw.subarray(sigPos, endPos + pngEnd.length)),
+            );
+          }
         }
         options?.onUpload?.(filename);
         res.writeHead(200, { "Content-Type": "application/json" });
@@ -564,6 +578,8 @@ async function createMockComfyServer(options?: {
     comfyUrl: `http://127.0.0.1:${addr.port}`,
     validPng: validPng1024,
     getSubmitted: () => submitted,
+    getUploadCount: () => uploads,
+    getUploadedPayloads: () => new Map(uploadedPayloads),
     getSubmittedGraphs: () => submittedGraphs,
     getDependencyProbes: () => dependencyProbes,
     setQueueBusy: (busy: boolean) => {
@@ -2367,4 +2383,300 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
       rmSync(outDir, { recursive: true, force: true });
     }
   }, 30_000);
+
+  it("keeps a mismatched recovered job in kept-aside status across input restore, --retry-failed, and normal restart with 1 request total (C1 follow-up 1)", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-c1f-kept-aside-"));
+    const gpuTurnDir = join(outDir, "gpu-turn");
+    const cardStopPath = join(outDir, "card-stop.txt");
+    const ch = TWELVE_CHARACTERS[0]!;
+    const mock = await createMockComfyServer({ dropAckOnSubmission: 1 });
+    try {
+      const finRel = `stage-a/${ch.id}/finished.png`;
+      const finAbs = join(outDir, finRel);
+      const originalBytes = await makeSolidPng(64, 64, {
+        r: 15,
+        g: 25,
+        b: 35,
+        alpha: 255,
+      });
+      mkdirSync(dirname(finAbs), { recursive: true });
+      writeFileSync(finAbs, originalBytes);
+      const job = buildCuttingPicturesJobs(defaultFinishedMap(), ch.id).find(
+        (j) => j.jobId === `stage-b-${ch.id}-finished-outline`,
+      )!;
+
+      // 1. Lost acknowledgement -> pending recorded (1 request)
+      const r1 = await runCardJobs([job], {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath,
+        gpuTurnDir,
+      });
+      expect(r1.stoppedByUnclearPending).toBe(job.jobId);
+      expect(mock.getSubmitted()).toBe(1);
+
+      // 2. Move input away -> resume settles from history, archives aside, keeps job record as "kept-aside"
+      rmSync(finAbs);
+      const r2 = await runCardJobs([job], {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath,
+        gpuTurnDir,
+      });
+      expect(r2.stoppedByPendingInputChanged?.jobId).toBe(job.jobId);
+      expect(runnerResultExitCode(r2)).toBe(1);
+      expect(mock.getSubmitted()).toBe(1);
+      const keptEntry = loadManifest(join(outDir, "manifest.json")).entries[
+        job.jobId
+      ];
+      expect(keptEntry?.status).toBe("kept-aside");
+      expect(keptEntry?.promptId).toBeTruthy();
+      expect(keptEntry?.pendingPrefix).toBeTruthy();
+      expect(keptEntry?.requestHash).toBeTruthy();
+      expect(keptEntry?.inputChecksums?.[finRel]).toBe(
+        sha256Buffer(originalBytes),
+      );
+      expect(keptEntry?.archivedPath).toBeTruthy();
+
+      // 3. Put input back, run with --retry-failed -> still kept-aside, still 1 request total
+      writeFileSync(finAbs, originalBytes);
+      const r3 = await runCardJobs([job], {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath,
+        gpuTurnDir,
+        retryFailed: true,
+      });
+      expect(r3.stoppedByKeptAside?.jobId).toBe(job.jobId);
+      expect(runnerResultExitCode(r3)).toBe(1);
+      expect(mock.getSubmitted()).toBe(1);
+
+      // 4. Start again normally -> still kept-aside, still 1 request total
+      const r4 = await runCardJobs([job], {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath,
+        gpuTurnDir,
+      });
+      expect(r4.stoppedByKeptAside?.jobId).toBe(job.jobId);
+      expect(runnerResultExitCode(r4)).toBe(1);
+      expect(mock.getSubmitted()).toBe(1);
+
+      // 5. Only a person deleting the record frees the job
+      const man = loadManifest(join(outDir, "manifest.json"));
+      delete man.entries[job.jobId];
+      saveManifest(join(outDir, "manifest.json"), man);
+      const r5 = await runCardJobs([job], {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath,
+        gpuTurnDir,
+      });
+      expect(r5.completed).toEqual([job.jobId]);
+      expect(mock.getSubmitted()).toBe(2);
+    } finally {
+      mock.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("refuses --gpu-turn-dir on the CLI while allowing tests to pass gpuTurnDir in code (C1 follow-up 2)", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-c1f-no-turn-flag-"));
+    try {
+      const res = await runCli(
+        ["cutting-pictures", outDir, "--gpu-turn-dir", join(outDir, "turn")],
+        { silent: true },
+      );
+      expect(res.exitCode).toBe(1);
+      const errText = z.object({ error: z.string() }).parse(res.output).error;
+      expect(errText).toMatch(/Unknown option "--gpu-turn-dir"/);
+    } finally {
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  });
+
+  it("records pendingRawPath before sending, ignores stray destPath files during pending recovery, and replaces destPath from ComfyUI history (C1 follow-up 3)", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-c1f-dest-shortcut-"));
+    const gpuTurnDir = join(outDir, "gpu-turn");
+    const cardStopPath = join(outDir, "card-stop.txt");
+    const ch = TWELVE_CHARACTERS[0]!;
+    const mock = await createMockComfyServer({ dropAckOnSubmission: 1 });
+    try {
+      const finRel = `stage-a/${ch.id}/finished.png`;
+      mkdirSync(dirname(join(outDir, finRel)), { recursive: true });
+      writeFileSync(join(outDir, finRel), await makeSolidPng(64, 64));
+      const job = buildCuttingPicturesJobs(defaultFinishedMap(), ch.id).find(
+        (j) => j.jobId === `stage-b-${ch.id}-finished-outline`,
+      )!;
+      const destAbs = join(outDir, job.outputRelPath);
+
+      // 1. Run 1 drops ack -> pendingRawPath is ALREADY written in manifest before any reply arrived
+      const r1 = await runCardJobs([job], {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath,
+        gpuTurnDir,
+      });
+      expect(r1.stoppedByUnclearPending).toBe(job.jobId);
+      const pendingBeforeRecovery = loadManifest(join(outDir, "manifest.json"))
+        .entries[job.jobId];
+      expect(pendingBeforeRecovery?.pendingRawPath).toBe(
+        `${job.outputRelPath}.pending-raw`,
+      );
+      expect(pendingBeforeRecovery?.pendingRawSha256).toBeUndefined();
+
+      // 2. Plant a valid-sized stray PNG (bright red) directly at destPath AND a forged unverified pendingRawPath
+      const strayPng = await makeSolidPng(64, 64, {
+        r: 250,
+        g: 10,
+        b: 10,
+        alpha: 255,
+      });
+      const straySha = sha256Buffer(strayPng);
+      mkdirSync(dirname(destAbs), { recursive: true });
+      writeFileSync(destAbs, strayPng);
+      const forgedRawDir = join(outDir, pendingBeforeRecovery!.pendingRawPath!);
+      mkdirSync(forgedRawDir, { recursive: true });
+      writeFileSync(join(forgedRawDir, "pic-0.png"), strayPng);
+      writeFileSync(
+        join(forgedRawDir, "meta.json"),
+        JSON.stringify({
+          promptId: "forged-id",
+          clientId: "forged",
+          files: [
+            {
+              filename: "forged.png",
+              format: "png",
+              file: "pic-0.png",
+              sha256: straySha,
+              width: 64,
+              height: 64,
+            },
+          ],
+        }),
+      );
+
+      // 3. Resume: must NOT trust stray destPath or unverified raw dir -> settles from ComfyUI history and replaces destPath!
+      const r2 = await runCardJobs([job], {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath,
+        gpuTurnDir,
+      });
+      expect(r2.reconciled).toEqual([job.jobId]);
+      expect(mock.getSubmitted()).toBe(1);
+      expect(sha256File(destAbs)).not.toBe(straySha);
+    } finally {
+      mock.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("reads approved input once, stops before upload on checksum mismatch, and uploads the exact approved bytes (C1 follow-up 4)", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-c1f-upload-hash-"));
+    const gpuTurnDir = join(outDir, "gpu-turn");
+    const cardStopPath = join(outDir, "card-stop.txt");
+    const ch = TWELVE_CHARACTERS[0]!;
+    const mock = await createMockComfyServer();
+    try {
+      const approvedPng = await makeSolidPng(64, 64, {
+        r: 42,
+        g: 84,
+        b: 126,
+        alpha: 255,
+      });
+      const approvedSha = sha256Buffer(approvedPng);
+      seedAcceptedFinished(outDir, [ch], approvedPng);
+      const finRel = `stage-a/${ch.id}/finished.png`;
+      const job = buildCuttingPicturesJobs(defaultFinishedMap(), ch.id).find(
+        (j) => j.jobId === `stage-b-${ch.id}-finished-outline`,
+      )!;
+
+      // 1. Tamper file on disk while passing approved checksum -> stops with stoppedByChecksumMismatch and 0 uploads
+      const tamperedPng = await makeSolidPng(64, 64, {
+        r: 200,
+        g: 20,
+        b: 20,
+        alpha: 255,
+      });
+      writeFileSync(join(outDir, finRel), tamperedPng);
+      const mismatchRes = await runCardJobs([job], {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath,
+        gpuTurnDir,
+        expectedInputChecksums: { [finRel]: approvedSha },
+      });
+      expect(mismatchRes.stoppedByChecksumMismatch?.path).toBe(finRel);
+      expect(mismatchRes.stoppedByChecksumMismatch?.expected).toBe(approvedSha);
+      expect(mismatchRes.stoppedByChecksumMismatch?.actual).toBe(
+        sha256Buffer(tamperedPng),
+      );
+      expect(runnerResultExitCode(mismatchRes)).toBe(1);
+      expect(mock.getUploadCount()).toBe(0);
+      expect(mock.getSubmitted()).toBe(0);
+
+      // 2. uploadToComfy itself refuses mismatched bytes before issuing any HTTP request
+      await expect(
+        uploadToComfy({
+          comfyUrl: mock.comfyUrl,
+          upload: {
+            filename: "bad.png",
+            sourceRelPath: finRel,
+            bytes: new Uint8Array(tamperedPng),
+            expectedSha256: approvedSha,
+            format: "png",
+          },
+          fetchFn: fetch,
+          timeoutMs: 5000,
+        }),
+      ).rejects.toBeInstanceOf(InputChecksumMismatchError);
+      expect(mock.getUploadCount()).toBe(0);
+
+      // 3. Restore approved bytes -> CLI uploads the exact verified bytes
+      writeFileSync(join(outDir, finRel), approvedPng);
+      const okRes = await runCardJobs([job], {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath,
+        gpuTurnDir,
+        expectedInputChecksums: { [finRel]: approvedSha },
+      });
+      expect(okRes.completed).toEqual([job.jobId]);
+      expect(mock.getUploadCount()).toBe(1);
+      const uploadedBytes = [...mock.getUploadedPayloads().values()][0];
+      expect(uploadedBytes).toBeDefined();
+      expect(sha256Buffer(uploadedBytes!)).toBe(approvedSha);
+    } finally {
+      mock.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("acquires the output lock before reading manifest.json in copyFirstThreeFinishedPictures (C1 follow-up 5)", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-c1f-copy-lock-"));
+    try {
+      const livePid = process.ppid > 1 ? process.ppid : process.pid + 1;
+      if (livePid !== process.pid) {
+        writeFileSync(
+          join(outDir, "runner.lock"),
+          JSON.stringify({ pid: livePid, startedAt: new Date().toISOString() }),
+        );
+        // Deliberately write invalid JSON to manifest.json: lock acquisition must fail BEFORE reading it
+        writeFileSync(join(outDir, "manifest.json"), "{invalid json");
+        expect(() => copyFirstThreeFinishedPictures(outDir)).toThrow(
+          /locked by active process/,
+        );
+        const cliRes = await runCli(["copy-first-three", outDir], {
+          silent: true,
+        });
+        expect(cliRes.exitCode).toBe(1);
+        expect(
+          z.object({ error: z.string() }).parse(cliRes.output).error,
+        ).toMatch(/locked by active process/);
+      }
+    } finally {
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  });
 });

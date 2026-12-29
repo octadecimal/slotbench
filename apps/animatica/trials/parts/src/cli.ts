@@ -20,6 +20,7 @@ import {
   getDefaultStageAJobs,
   loadManifest,
   resolveAcceptedFinished,
+  resolveAcceptedFinishedWithChecksums,
   runCardJobs,
   type RunCardJobsOptions,
   type RunnerResult,
@@ -57,7 +58,6 @@ type ParsedCli = {
   comfyUrl?: string;
   llamaUrl?: string;
   cardStopPath?: string;
-  gpuTurnDir?: string;
   maxMinutes?: number;
   characterId?: string;
   marksScope?: "all" | "cutting" | "changed" | "finished";
@@ -72,7 +72,6 @@ function parseCliFlags(
   let comfyUrl: string | undefined;
   let llamaUrl: string | undefined;
   let cardStopPath: string | undefined;
-  let gpuTurnDir: string | undefined;
   let maxMinutes: number | undefined;
   let characterId: string | undefined;
   let marksScope: "all" | "cutting" | "changed" | "finished" | undefined;
@@ -109,13 +108,6 @@ function parseCliFlags(
         return { ok: false, error: `Option ${a} requires a value` };
       }
       cardStopPath = v;
-      i++;
-    } else if (a === "--gpu-turn-dir") {
-      const v = takeValue(i + 1);
-      if (v === null) {
-        return { ok: false, error: `Option ${a} requires a value` };
-      }
-      gpuTurnDir = v;
       i++;
     } else if (a === "--max-minutes") {
       const v = takeValue(i + 1);
@@ -177,7 +169,6 @@ function parseCliFlags(
       ...(comfyUrl ? { comfyUrl } : {}),
       ...(llamaUrl ? { llamaUrl } : {}),
       ...(cardStopPath ? { cardStopPath } : {}),
-      ...(gpuTurnDir ? { gpuTurnDir } : {}),
       ...(maxMinutes !== undefined ? { maxMinutes } : {}),
       ...(characterId ? { characterId } : {}),
       ...(marksScope ? { marksScope } : {}),
@@ -198,6 +189,7 @@ export function runnerResultExitCode(res: RunnerResult): number {
     Boolean(res.stoppedByChecksumMismatch) ||
     Boolean(res.stoppedByUnclearPending) ||
     Boolean(res.stoppedByPendingInputChanged) ||
+    Boolean(res.stoppedByKeptAside) ||
     res.stoppedByConsecutiveFailures ||
     res.stoppedByHostUnavailable ||
     Boolean(res.stoppedByActiveLock) ||
@@ -245,17 +237,19 @@ export async function runCli(
     );
   }
 
-  const makeCardOptions = (): RunCardJobsOptions => ({
+  const makeCardOptions = (
+    expectedInputChecksums?: Readonly<Record<string, string>>,
+  ): RunCardJobsOptions => ({
     outputDir: outDir,
     comfyUrl: overrides.comfyUrl ?? parsed.comfyUrl ?? DEFAULT_COMFY_URL,
     llamaUrl: overrides.llamaUrl ?? parsed.llamaUrl ?? DEFAULT_LLAMA_URL,
     cardStopPath:
       overrides.cardStopPath ?? parsed.cardStopPath ?? DEFAULT_CARD_STOP_PATH,
-    gpuTurnDir:
-      overrides.gpuTurnDir ?? parsed.gpuTurnDir ?? DEFAULT_GPU_TURN_DIR,
+    gpuTurnDir: overrides.gpuTurnDir ?? DEFAULT_GPU_TURN_DIR,
     maxMinutes: resolvedMaxMinutes,
     resetConsecutiveFailures: parsed.resetConsecutiveFailures,
     retryFailed: parsed.retryFailed,
+    ...(expectedInputChecksums ? { expectedInputChecksums } : {}),
     ...(overrides.editOutputSize !== undefined
       ? { editOutputSize: overrides.editOutputSize }
       : {}),
@@ -270,13 +264,17 @@ export async function runCli(
   }
 
   if (cmd === "copy-first-three") {
-    const copied = copyFirstThreeFinishedPictures(
-      outDir,
-      overrides.evidenceRoot ?? DEFAULT_EVIDENCE_ROOT,
-    );
-    const out = { copied };
-    log(out);
-    return { exitCode: 0, output: out };
+    try {
+      const copied = copyFirstThreeFinishedPictures(
+        outDir,
+        overrides.evidenceRoot ?? DEFAULT_EVIDENCE_ROOT,
+      );
+      const out = { copied };
+      log(out);
+      return { exitCode: 0, output: out };
+    } catch (err) {
+      return failEarly(err instanceof Error ? err.message : String(err));
+    }
   }
 
   if (cmd === "run-stage-a") {
@@ -295,10 +293,14 @@ export async function runCli(
     }
     const retryReason =
       parsed.positional.slice(4).join(" ").trim() || undefined;
-    copyFirstThreeFinishedPictures(
-      outDir,
-      overrides.evidenceRoot ?? DEFAULT_EVIDENCE_ROOT,
-    );
+    try {
+      copyFirstThreeFinishedPictures(
+        outDir,
+        overrides.evidenceRoot ?? DEFAULT_EVIDENCE_ROOT,
+      );
+    } catch (err) {
+      return failEarly(err instanceof Error ? err.message : String(err));
+    }
     const jobs = getDefaultStageAJobs({
       ...(characterId ? { characterId } : {}),
       retryIndex,
@@ -310,33 +312,39 @@ export async function runCli(
   }
 
   if (cmd === "cutting-pictures") {
-    let accepted: Record<string, string>;
+    let accepted: ReturnType<typeof resolveAcceptedFinishedWithChecksums>;
     try {
-      accepted = resolveAcceptedFinished(
+      accepted = resolveAcceptedFinishedWithChecksums(
         outDir,
         parsed.characterId ? [parsed.characterId] : undefined,
       );
     } catch (err) {
       return failEarly(err instanceof Error ? err.message : String(err));
     }
-    const jobs = buildCuttingPicturesJobs(accepted, parsed.characterId);
-    const res = await runCardJobs(jobs, makeCardOptions());
+    const jobs = buildCuttingPicturesJobs(accepted.paths, parsed.characterId);
+    const res = await runCardJobs(
+      jobs,
+      makeCardOptions(accepted.checksumsByPath),
+    );
     log(res);
     return { exitCode: runnerResultExitCode(res), output: res };
   }
 
   if (cmd === "changed-pictures") {
-    let accepted: Record<string, string>;
+    let accepted: ReturnType<typeof resolveAcceptedFinishedWithChecksums>;
     try {
-      accepted = resolveAcceptedFinished(
+      accepted = resolveAcceptedFinishedWithChecksums(
         outDir,
         parsed.characterId ? [parsed.characterId] : undefined,
       );
     } catch (err) {
       return failEarly(err instanceof Error ? err.message : String(err));
     }
-    const jobs = buildChangedPicturesJobs(accepted, parsed.characterId);
-    const res = await runCardJobs(jobs, makeCardOptions());
+    const jobs = buildChangedPicturesJobs(accepted.paths, parsed.characterId);
+    const res = await runCardJobs(
+      jobs,
+      makeCardOptions(accepted.checksumsByPath),
+    );
     log(res);
     return { exitCode: runnerResultExitCode(res), output: res };
   }

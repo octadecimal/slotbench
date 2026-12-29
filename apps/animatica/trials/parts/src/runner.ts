@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   createImageHost,
@@ -10,7 +10,6 @@ import {
   acquireGpuTurn,
   acquireOutputLock,
   archiveSupersededOutput,
-  computeInputChecksums,
   DEFAULT_CARD_STOP_PATH,
   DEFAULT_GPU_TURN_DIR,
   DEFAULT_PIECE_MINUTES,
@@ -32,6 +31,7 @@ import {
   DEFAULT_COMFY_URL,
   DEFAULT_QUEUE_TIMEOUT_MS,
   getImageDimensions,
+  InputChecksumMismatchError,
   isComfyQueueEmpty,
   prepareComfyJob,
   reconcilePendingComfyJob,
@@ -75,6 +75,7 @@ export {
   loadManifest,
   releaseGpuTurn,
   resolveAcceptedFinished,
+  resolveAcceptedFinishedWithChecksums,
   saveManifest,
   sha256Buffer,
   sha256File,
@@ -96,6 +97,7 @@ export {
   DEFAULT_COMFY_URL,
   DEFAULT_QUEUE_TIMEOUT_MS,
   extractForegroundMaskFromOutline,
+  InputChecksumMismatchError,
   isComfyQueueEmpty,
 } from "./comfy-requests.js";
 export type {
@@ -122,6 +124,8 @@ export type RunnerResult = {
   stoppedByGpuTurnBusy?: { path: string; owner: string } | undefined;
   stoppedByUnclearPending?: string | undefined;
   stoppedByPendingInputChanged?:
+    { jobId: string; reason: string; archivedPath?: string } | undefined;
+  stoppedByKeptAside?:
     { jobId: string; reason: string; archivedPath?: string } | undefined;
   stoppedByInvalidMarks?:
     { jobId: string; path: string; errors: string[] } | undefined;
@@ -151,6 +155,7 @@ export type RunCardJobsOptions = {
   gpuTurnDir?: string;
   resetConsecutiveFailures?: boolean;
   retryFailed?: boolean;
+  expectedInputChecksums?: Readonly<Record<string, string>>;
   editOutputSize?: number;
   nowMs?: () => number;
   fetchFn?: typeof fetch;
@@ -178,9 +183,23 @@ async function prepareLlamaJob(
   job: StageBJointsJobSpec,
   outputDir: string,
   llamaModel: string,
+  expectedInputChecksums?: Readonly<Record<string, string>>,
 ): Promise<PreparedLlamaJob> {
-  const inputChecksums = computeInputChecksums(outputDir, job.requiredInputs);
-  const inputBytes = readFileSync(join(outputDir, job.inputRelPath));
+  const inputBuffers = new Map<string, Buffer>();
+  const inputChecksums: Record<string, string> = {};
+  for (const rel of [...new Set(job.requiredInputs)].sort()) {
+    const buf = readFileSync(join(outputDir, rel));
+    const sha = sha256Buffer(buf);
+    const expected = expectedInputChecksums?.[rel];
+    if (expected && sha !== expected) {
+      throw new InputChecksumMismatchError(rel, expected, sha);
+    }
+    inputBuffers.set(rel, buf);
+    inputChecksums[rel] = sha;
+  }
+  const inputBytes =
+    inputBuffers.get(job.inputRelPath) ??
+    readFileSync(join(outputDir, job.inputRelPath));
   const nativeSize = await getImageDimensions(inputBytes);
   const prepared = await prepareLlamaJointsRequest({
     imageBytes: inputBytes,
@@ -440,12 +459,37 @@ export async function runCardJobs(
         completedAt: new Date(nowMs()).toISOString(),
       };
       delete entry.pendingRawPath;
+      delete entry.pendingRawSha256;
       delete entry.expectedBoneNames;
       delete entry.llamaModel;
       manifest.entries[params.job.jobId] = entry;
       saveManifest(manifestPath, manifest);
       if (params.mode === "reconciled") reconciled.push(params.job.jobId);
       else completed.push(params.job.jobId);
+    };
+
+    const recordKeptAside = (params: {
+      job: CardJobSpec;
+      previous: RunnerManifestEntry;
+      reason: string;
+      archivedPath?: string;
+      promptId?: string;
+      pendingRawSha256?: string;
+    }) => {
+      const kept: RunnerManifestEntry = {
+        ...params.previous,
+        status: "kept-aside",
+        reason: params.reason,
+        ...(params.promptId ? { promptId: params.promptId } : {}),
+        ...(params.pendingRawSha256
+          ? { pendingRawSha256: params.pendingRawSha256 }
+          : {}),
+        ...(params.archivedPath ? { archivedPath: params.archivedPath } : {}),
+        completedAt: new Date(nowMs()).toISOString(),
+      };
+      delete kept.pendingRawPath;
+      manifest.entries[params.job.jobId] = kept;
+      saveManifest(manifestPath, manifest);
     };
 
     const recordFailed = (
@@ -514,9 +558,23 @@ export async function runCardJobs(
       const existing = manifest.entries[job.jobId];
       const retryReason = job.stage === "A" ? job.retryReason : undefined;
 
+      // 0. A kept-aside record (recovered result that no longer fit its request/inputs)
+      // NEVER runs again automatically or under --retry-failed; only manual deletion frees it.
+      if (existing?.status === "kept-aside") {
+        return makeStopResult(idx, {
+          stoppedByKeptAside: {
+            jobId: job.jobId,
+            reason: existing.reason ?? "recovered result kept aside",
+            ...(existing.archivedPath
+              ? { archivedPath: existing.archivedPath }
+              : {}),
+          },
+        });
+      }
+
       // 1. ALWAYS settle pending work FIRST, before looking at inputs, marks, or --retry-failed.
-      // A pending record is never replaced by anything except its own result or an explicit
-      // server error; if inputs or request changed, recovered output is saved aside and NOT counted.
+      // A pending job is settled ONLY from a verified saved raw reply (checksum + request id in manifest)
+      // or from ComfyUI's history. Anything sitting at destPath proves nothing and is replaced.
       if (existing?.status === "pending") {
         const expectedSize: NativeSize = existing.nativeSize ?? {
           width: 1024,
@@ -540,8 +598,19 @@ export async function runCardJobs(
                     ...(options.editOutputSize !== undefined
                       ? { editOutputSize: options.editOutputSize }
                       : {}),
+                    ...(options.expectedInputChecksums
+                      ? {
+                          expectedInputChecksums:
+                            options.expectedInputChecksums,
+                        }
+                      : {}),
                   })
-                : await prepareLlamaJob(job, options.outputDir, llamaModel);
+                : await prepareLlamaJob(
+                    job,
+                    options.outputDir,
+                    llamaModel,
+                    options.expectedInputChecksums,
+                  );
             const inputsMatch = sameStringRecord(
               existing.inputChecksums,
               preparedNow.inputChecksums,
@@ -565,8 +634,14 @@ export async function runCardJobs(
           ? join(options.outputDir, existing.pendingRawPath)
           : undefined;
 
-        // 1a. Llama pending recovery from saved raw reply on disk (zero second request)
-        if (job.backend === "llama" && rawAbsPath && existsSync(rawAbsPath)) {
+        // 1a. Llama pending recovery from checksum-verified saved raw reply on disk (zero second request)
+        if (
+          job.backend === "llama" &&
+          rawAbsPath &&
+          existing.pendingRawSha256 &&
+          existsSync(rawAbsPath) &&
+          sha256File(rawAbsPath) === existing.pendingRawSha256
+        ) {
           const rawText = readFileSync(rawAbsPath, "utf8");
           if (driftReason) {
             const archived = saveRecoveredAside({
@@ -579,8 +654,15 @@ export async function runCardJobs(
             });
             manifest.superseded = [...(manifest.superseded ?? []), archived];
             removePendingRawArtifact(rawAbsPath);
-            delete manifest.entries[job.jobId];
-            saveManifest(manifestPath, manifest);
+            recordKeptAside({
+              job,
+              previous: existing,
+              reason: driftReason,
+              pendingRawSha256: existing.pendingRawSha256,
+              ...(archived.archivedPath
+                ? { archivedPath: archived.archivedPath }
+                : {}),
+            });
             return makeStopResult(idx, {
               stoppedByPendingInputChanged: {
                 jobId: job.jobId,
@@ -646,9 +728,19 @@ export async function runCardJobs(
           continue;
         }
 
-        // 1b. ComfyUI pending recovery from saved raw reply on disk (zero second request)
-        if (job.backend === "comfy" && rawAbsPath && existsSync(rawAbsPath)) {
-          const loadedRaw = await loadPendingComfyReply(rawAbsPath);
+        // 1b. ComfyUI pending recovery from checksum- + promptId-verified saved raw reply on disk
+        if (
+          job.backend === "comfy" &&
+          rawAbsPath &&
+          existing.pendingRawSha256 &&
+          existing.promptId &&
+          existsSync(rawAbsPath)
+        ) {
+          const loadedRaw = await loadPendingComfyReply(
+            rawAbsPath,
+            existing.pendingRawSha256,
+            existing.promptId,
+          );
           if (loadedRaw) {
             if (driftReason) {
               const archived = saveRecoveredAside({
@@ -668,8 +760,16 @@ export async function runCardJobs(
               });
               manifest.superseded = [...(manifest.superseded ?? []), archived];
               removePendingRawArtifact(rawAbsPath);
-              delete manifest.entries[job.jobId];
-              saveManifest(manifestPath, manifest);
+              recordKeptAside({
+                job,
+                previous: existing,
+                reason: driftReason,
+                promptId: loadedRaw.promptId,
+                pendingRawSha256: existing.pendingRawSha256,
+                ...(archived.archivedPath
+                  ? { archivedPath: archived.archivedPath }
+                  : {}),
+              });
               return makeStopResult(idx, {
                 stoppedByPendingInputChanged: {
                   jobId: job.jobId,
@@ -720,60 +820,7 @@ export async function runCardJobs(
           }
         }
 
-        // 1c. Output already present on disk from the interrupted run
-        if (existsSync(destPath)) {
-          const diskCheck = await verifyOutputOnDisk({
-            job,
-            outputDir: options.outputDir,
-            destPath,
-            nativeSize: expectedSize,
-          });
-          if (diskCheck.valid) {
-            if (driftReason) {
-              const archived = archiveSupersededOutput({
-                outputDir: options.outputDir,
-                destPath,
-                previous: existing,
-                reason: driftReason,
-                archivedAtIso: new Date(nowMs()).toISOString(),
-              });
-              manifest.superseded = [...(manifest.superseded ?? []), archived];
-              delete manifest.entries[job.jobId];
-              saveManifest(manifestPath, manifest);
-              return makeStopResult(idx, {
-                stoppedByPendingInputChanged: {
-                  jobId: job.jobId,
-                  reason: driftReason,
-                  ...(archived.archivedPath
-                    ? { archivedPath: archived.archivedPath }
-                    : {}),
-                },
-              });
-            }
-            recordDone({
-              job,
-              destPath,
-              nativeSize: expectedSize,
-              inputChecksums:
-                preparedNow?.inputChecksums ?? existing.inputChecksums ?? {},
-              requestHash:
-                preparedNow?.requestHash ?? existing.requestHash ?? "",
-              durationSeconds: existing.durationSeconds,
-              mode: "reconciled",
-              existing,
-              ...(diskCheck.outputFiles
-                ? { outputFiles: diskCheck.outputFiles }
-                : {}),
-              ...(existing.retryReason
-                ? { retryReason: existing.retryReason }
-                : {}),
-            });
-            continue;
-          }
-          unlinkSync(destPath);
-        }
-
-        // 1d. ComfyUI history recovery (does not require current inputs to exist)
+        // 1c. ComfyUI history recovery (does not require current inputs to exist; replaces anything at destPath)
         if (job.backend === "comfy") {
           const rec = await reconcilePendingComfyJob({
             job,
@@ -802,8 +849,19 @@ export async function runCardJobs(
                     }),
               });
               manifest.superseded = [...(manifest.superseded ?? []), archived];
-              delete manifest.entries[job.jobId];
-              saveManifest(manifestPath, manifest);
+              if (rawAbsPath) removePendingRawArtifact(rawAbsPath);
+              recordKeptAside({
+                job,
+                previous: existing,
+                reason: driftReason,
+                promptId: rec.hostResult.promptId,
+                ...(archived.previousSha256
+                  ? { pendingRawSha256: archived.previousSha256 }
+                  : {}),
+                ...(archived.archivedPath
+                  ? { archivedPath: archived.archivedPath }
+                  : {}),
+              });
               return makeStopResult(idx, {
                 stoppedByPendingInputChanged: {
                   jobId: job.jobId,
@@ -815,15 +873,22 @@ export async function runCardJobs(
               });
             }
 
-            // Persist recovered raw reply before writing final output; timing from history is unknown (null).
-            const pendingRawRel = `${job.outputRelPath}.pending-raw`;
+            // Persist recovered raw reply with its checksum + promptId before writing final output.
+            const pendingRawRel =
+              existing.pendingRawPath ?? `${job.outputRelPath}.pending-raw`;
             const pendingRawAbs = join(options.outputDir, pendingRawRel);
-            savePendingComfyReply(pendingRawAbs, rec.hostResult);
-            manifest.entries[job.jobId] = {
+            const savedRaw = savePendingComfyReply(
+              pendingRawAbs,
+              rec.hostResult,
+            );
+            const updatedPending: RunnerManifestEntry = {
               ...existing,
               pendingRawPath: pendingRawRel,
+              pendingRawSha256: savedRaw.metaSha256,
+              promptId: rec.hostResult.promptId,
               durationSeconds: null,
             };
+            manifest.entries[job.jobId] = updatedPending;
             saveManifest(manifestPath, manifest);
 
             try {
@@ -849,7 +914,7 @@ export async function runCardJobs(
                   preparedNow?.requestHash ?? existing.requestHash ?? "",
                 durationSeconds: null,
                 mode: "reconciled",
-                existing,
+                existing: updatedPending,
                 ...(written.outputFiles
                   ? { outputFiles: written.outputFiles }
                   : {}),
@@ -865,6 +930,7 @@ export async function runCardJobs(
             }
           }
           if (rec.status === "failed-host") {
+            if (rawAbsPath) removePendingRawArtifact(rawAbsPath);
             if (
               recordFailed(job, rec.reason, null, {
                 ...(existing.retryReason
@@ -969,9 +1035,27 @@ export async function runCardJobs(
                 ...(options.editOutputSize !== undefined
                   ? { editOutputSize: options.editOutputSize }
                   : {}),
+                ...(options.expectedInputChecksums
+                  ? { expectedInputChecksums: options.expectedInputChecksums }
+                  : {}),
               })
-            : await prepareLlamaJob(job, options.outputDir, llamaModel);
+            : await prepareLlamaJob(
+                job,
+                options.outputDir,
+                llamaModel,
+                options.expectedInputChecksums,
+              );
       } catch (err) {
+        if (err instanceof InputChecksumMismatchError) {
+          return makeStopResult(idx, {
+            stoppedByChecksumMismatch: {
+              jobId: job.jobId,
+              path: err.relPath,
+              expected: err.expectedSha256,
+              actual: err.actualSha256,
+            },
+          });
+        }
         const reason = err instanceof Error ? err.message : String(err);
         if (recordFailed(job, reason, 0)) {
           return makeStopResult(idx + 1, {
@@ -1086,6 +1170,16 @@ export async function runCardJobs(
               timeoutMs: Math.min(30_000, remainingMsForRequest()),
             });
           } catch (err) {
+            if (err instanceof InputChecksumMismatchError) {
+              return makeStopResult(idx, {
+                stoppedByChecksumMismatch: {
+                  jobId: job.jobId,
+                  path: err.relPath,
+                  expected: err.expectedSha256,
+                  actual: err.actualSha256,
+                },
+              });
+            }
             if (isOverBudget(job.expectedSeconds)) {
               return makeStopResult(idx, { stoppedByTimeBudget: true });
             }
@@ -1159,6 +1253,10 @@ export async function runCardJobs(
         });
       }
 
+      const plannedPendingRawRel =
+        job.backend === "comfy"
+          ? `${job.outputRelPath}.pending-raw`
+          : `${job.outputRelPath}.pending-reply.json`;
       const pendingEntry: RunnerManifestEntry = {
         jobId: job.jobId,
         backend: job.backend,
@@ -1167,6 +1265,7 @@ export async function runCardJobs(
         nativeSize: prepared.nativeSize,
         inputChecksums: prepared.inputChecksums,
         requestHash: prepared.requestHash,
+        pendingRawPath: plannedPendingRawRel,
         ...(job.backend === "comfy" ? { pendingPrefix: attemptPrefix } : {}),
         ...(prepared.backend === "llama"
           ? {
@@ -1234,16 +1333,18 @@ export async function runCardJobs(
           throw err;
         }
 
-        // Save raw reply to disk BEFORE parsing/writing final outputs (Point 4).
+        // Save raw reply to disk with its checksum + promptId BEFORE parsing/writing final outputs.
         const durationSeconds = Number(
           ((nowMs() - jobStartMs) / 1000).toFixed(2),
         );
-        const pendingRawRel = `${job.outputRelPath}.pending-raw`;
+        const pendingRawRel = plannedPendingRawRel;
         const pendingRawAbs = join(options.outputDir, pendingRawRel);
-        savePendingComfyReply(pendingRawAbs, res);
+        const savedRaw = savePendingComfyReply(pendingRawAbs, res);
         manifest.entries[job.jobId] = {
           ...pendingEntry,
           pendingRawPath: pendingRawRel,
+          pendingRawSha256: savedRaw.metaSha256,
+          promptId: res.promptId,
           durationSeconds,
         };
         saveManifest(manifestPath, manifest);
@@ -1347,12 +1448,13 @@ export async function runCardJobs(
         } catch {
           return makeStopResult(idx, { stoppedByUnclearPending: job.jobId });
         }
-        const pendingRawRel = `${job.outputRelPath}.pending-reply.json`;
+        const pendingRawRel = plannedPendingRawRel;
         const pendingRawAbs = join(options.outputDir, pendingRawRel);
-        savePendingLlamaReply(pendingRawAbs, rawText);
+        const savedRaw = savePendingLlamaReply(pendingRawAbs, rawText);
         manifest.entries[job.jobId] = {
           ...pendingEntry,
           pendingRawPath: pendingRawRel,
+          pendingRawSha256: savedRaw.sha256,
           durationSeconds,
         };
         saveManifest(manifestPath, manifest);

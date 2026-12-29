@@ -17,7 +17,6 @@ import {
 import sharp from "sharp";
 import { z } from "zod";
 import {
-  computeInputChecksums,
   sha256Buffer,
   type NativeSize,
   type RunnerManifestEntry,
@@ -30,9 +29,24 @@ export const DEFAULT_QUEUE_TIMEOUT_MS = 5000;
 
 export type PreparedUpload = {
   filename: string;
+  sourceRelPath?: string;
   bytes: Uint8Array;
+  expectedSha256: string;
   format: "png" | "webp";
 };
+
+export class InputChecksumMismatchError extends Error {
+  constructor(
+    readonly relPath: string,
+    readonly expectedSha256: string,
+    readonly actualSha256: string,
+  ) {
+    super(
+      `Approved input checksum mismatch for ${relPath}: expected ${expectedSha256}, got ${actualSha256}`,
+    );
+    this.name = "InputChecksumMismatchError";
+  }
+}
 
 export type PreparedComfyJob = {
   backend: "comfy";
@@ -302,10 +316,23 @@ export async function prepareComfyJob(params: {
   outputDir: string;
   attemptPrefix: string;
   editOutputSize?: number;
+  expectedInputChecksums?: Readonly<Record<string, string>>;
 }): Promise<PreparedComfyJob> {
   const { job, outputDir, attemptPrefix } = params;
   const maxFileBytes = 16 * 1024 * 1024;
-  const inputChecksums = computeInputChecksums(outputDir, job.requiredInputs);
+  // Read every required input ONCE, verify against approved checksums if given, and reuse those exact bytes.
+  const inputBuffers = new Map<string, Buffer>();
+  const inputChecksums: Record<string, string> = {};
+  for (const rel of [...new Set(job.requiredInputs)].sort()) {
+    const buf = readFileSync(join(outputDir, rel));
+    const sha = sha256Buffer(buf);
+    const expected = params.expectedInputChecksums?.[rel];
+    if (expected && sha !== expected) {
+      throw new InputChecksumMismatchError(rel, expected, sha);
+    }
+    inputBuffers.set(rel, buf);
+    inputChecksums[rel] = sha;
+  }
 
   if (job.stage === "A") {
     const nativeSize: NativeSize = { width: job.width, height: job.height };
@@ -353,13 +380,18 @@ export async function prepareComfyJob(params: {
     };
   }
 
-  const inputBytes = readFileSync(join(outputDir, job.inputRelPath));
+  const inputBytes =
+    inputBuffers.get(job.inputRelPath) ??
+    readFileSync(join(outputDir, job.inputRelPath));
+  const inputSha = inputChecksums[job.inputRelPath] ?? sha256Buffer(inputBytes);
   const inputDims = await getImageDimensions(inputBytes);
   const uploadedInputFilename = `${attemptPrefix}-in.png`;
   const singleUpload: PreparedUpload[] = [
     {
       filename: uploadedInputFilename,
+      sourceRelPath: job.inputRelPath,
       bytes: new Uint8Array(inputBytes),
+      expectedSha256: inputSha,
       format: "png",
     },
   ];
@@ -463,8 +495,11 @@ export async function prepareComfyJob(params: {
       if (!job.jointsRelPath) {
         throw new Error(`Job ${job.jobId} missing jointsRelPath`);
       }
+      const jointsBytes =
+        inputBuffers.get(job.jointsRelPath) ??
+        readFileSync(join(outputDir, job.jointsRelPath));
       jointsMap = JointsInputFileSchema.parse(
-        JSON.parse(readFileSync(join(outputDir, job.jointsRelPath), "utf8")),
+        JSON.parse(jointsBytes.toString("utf8")),
       ).joints;
     }
     const queries = buildFindPartsQueriesForKind({
@@ -476,9 +511,10 @@ export async function prepareComfyJob(params: {
     if (!job.outlineRelPath) {
       throw new Error(`Job ${job.jobId} missing outlineRelPath`);
     }
-    const foregroundMask = await extractForegroundMaskFromOutline(
-      readFileSync(join(outputDir, job.outlineRelPath)),
-    );
+    const outlineBytes =
+      inputBuffers.get(job.outlineRelPath) ??
+      readFileSync(join(outputDir, job.outlineRelPath));
+    const foregroundMask = await extractForegroundMaskFromOutline(outlineBytes);
     if (
       foregroundMask.width !== inputDims.width ||
       foregroundMask.height !== inputDims.height
@@ -553,7 +589,9 @@ export async function prepareComfyJob(params: {
       uploads: [
         {
           filename: findPartsFilename,
+          sourceRelPath: job.inputRelPath,
           bytes: uploadedBytes,
+          expectedSha256: sha256Buffer(uploadedBytes),
           format: uploadFormat,
         },
       ],
@@ -629,6 +667,14 @@ export async function uploadToComfy(params: {
   fetchFn: typeof fetch;
   timeoutMs: number;
 }): Promise<void> {
+  const actualSha = sha256Buffer(params.upload.bytes);
+  if (actualSha !== params.upload.expectedSha256) {
+    throw new InputChecksumMismatchError(
+      params.upload.sourceRelPath ?? params.upload.filename,
+      params.upload.expectedSha256,
+      actualSha,
+    );
+  }
   const mime = params.upload.format === "webp" ? "image/webp" : "image/png";
   const body = new FormData();
   body.set(
