@@ -2390,9 +2390,15 @@ test.describe("Studio Slice 12 review findings", () => {
     }
   });
 
-  test("Review-5 Blocker 1b: three staggered symbol blocks stopped at six moments across all exit paths always draw exactly 1 symbol in every one of the 15 cells at 0, 60, and 119 ms", async ({
-    page,
-  }) => {
+  const verifyThreeStaggeredAllCells = async (
+    page: Page,
+    cases: readonly {
+      readonly stopMs: number;
+      readonly exit:
+        "back" | "escape" | "other-clip" | "second-seq" | "portrait";
+    }[],
+    includeSeekAndUndo: boolean,
+  ) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.clock.install();
     await mountSampleStore(page, (m) => ({
@@ -2408,7 +2414,7 @@ test.describe("Studio Slice 12 review findings", () => {
             {
               id: "b-1",
               clipId: "crown-win",
-              start: 0,
+              start: 150,
               length: 1200,
               place: { kind: "reel", column: 1, row: 0 },
             },
@@ -2471,18 +2477,14 @@ test.describe("Studio Slice 12 review findings", () => {
       );
     };
 
-    const cases: readonly {
-      readonly stopMs: number;
-      readonly exit:
-        "back" | "escape" | "other-clip" | "second-seq" | "portrait" | "seek";
-    }[] = [
-      { stopMs: 200, exit: "back" },
-      { stopMs: 500, exit: "escape" },
-      { stopMs: 800, exit: "other-clip" },
-      { stopMs: 1100, exit: "back" },
-      { stopMs: 1400, exit: "second-seq" },
-      { stopMs: 1750, exit: "portrait" },
-    ];
+    const advanceBy = async (ms: number) => {
+      let left = ms;
+      while (left > 0) {
+        const step = Math.min(100, left);
+        await page.clock.fastForward(step);
+        left -= step;
+      }
+    };
 
     for (const c of cases) {
       // Ensure Landscape before starting
@@ -2504,13 +2506,8 @@ test.describe("Studio Slice 12 review findings", () => {
       await page.locator(".crow .clip", { hasText: "three staggered" }).click();
       await expect(page.locator(".seq-strip")).toBeVisible();
 
-      if (c.stopMs > 100) {
-        await page.evaluate(
-          (ms) => window.__animatica?.seek(ms),
-          c.stopMs - 100,
-        );
-      }
-      await page.clock.fastForward(Math.min(100, c.stopMs));
+      // Advance naturally from 0 so idles bind before blocks starting at 150/600/900 ms
+      await advanceBy(c.stopMs);
 
       if (c.exit === "back") {
         await page.getByRole("button", { name: "Back", exact: true }).click();
@@ -2528,7 +2525,7 @@ test.describe("Studio Slice 12 review findings", () => {
           .first()
           .click();
         await page.locator(".crow .clip", { hasText: "second seq" }).click();
-      } else if (c.exit === "portrait") {
+      } else {
         await page.getByRole("button", { name: "Back", exact: true }).click();
         await page.getByRole("radio", { name: "Portrait" }).click();
       }
@@ -2540,28 +2537,205 @@ test.describe("Studio Slice 12 review findings", () => {
       await assertEveryCellHasOneSymbol(
         `${c.exit}@${c.stopMs.toString()} +60ms`,
       );
-      if (c.stopMs === 200) {
-        await page.evaluate(() => window.__animatica?.seek(260));
-        await assertEveryCellHasOneSymbol("seek@200 +60ms");
+      if (includeSeekAndUndo && c.stopMs === 300) {
+        await page.evaluate(() => window.__animatica?.seek(360));
+        await assertEveryCellHasOneSymbol("seek@300 +60ms");
       }
       await page.clock.fastForward(59);
       await assertEveryCellHasOneSymbol(
         `${c.exit}@${c.stopMs.toString()} +119ms`,
       );
+      // After easing ends: +180 ms and +1000 ms (no still symbol behind moving idle!)
+      await page.clock.fastForward(61);
+      await assertEveryCellHasOneSymbol(
+        `${c.exit}@${c.stopMs.toString()} +180ms`,
+      );
+      await advanceBy(820);
+      await assertEveryCellHasOneSymbol(
+        `${c.exit}@${c.stopMs.toString()} +1000ms`,
+      );
     }
 
-    // Also verify Undo while playing mid-sequence settles all 15 cells cleanly to 1 symbol
-    await page.getByRole("radio", { name: "Landscape" }).click();
-    await page.evaluate(() => window.__animatica?.seek(0));
-    await page.locator(".rail-row", { hasText: "The scene" }).first().click();
-    await page.locator(".crow .clip", { hasText: "three staggered" }).click();
-    await page.locator('.seq-strip .blk[data-block-id="b-1"]').click();
-    await page.keyboard.press("ArrowRight");
-    await page.evaluate(() => window.__animatica?.seek(1000));
-    await page.clock.fastForward(100);
-    await page.keyboard.press("Control+z");
-    await assertEveryCellHasOneSymbol("undo@1100 +0ms");
-    await page.clock.fastForward(60);
-    await assertEveryCellHasOneSymbol("undo@1100 +60ms");
+    if (includeSeekAndUndo) {
+      // Also verify Undo while playing mid-sequence settles all 15 cells cleanly to 1 symbol
+      await page.evaluate(() => window.__animatica?.seek(0));
+      await page.locator(".rail-row", { hasText: "The scene" }).first().click();
+      await page.locator(".crow .clip", { hasText: "three staggered" }).click();
+      await page.locator('.seq-strip .blk[data-block-id="b-1"]').click();
+      await page.keyboard.press("ArrowRight");
+      await advanceBy(700);
+      await page.keyboard.press("Control+z");
+      await assertEveryCellHasOneSymbol("undo@700 +0ms");
+      await page.clock.fastForward(60);
+      await assertEveryCellHasOneSymbol("undo@700 +60ms");
+    }
+  };
+
+  test("Review-5 & Review-6 Blocker 1b: three staggered blocks stopped at 300/700/850 ms (Back, Escape, other clip, seek, Undo) draw 1 symbol in all 15 cells up to +1000 ms", async ({
+    page,
+  }) => {
+    await verifyThreeStaggeredAllCells(
+      page,
+      [
+        { stopMs: 300, exit: "back" },
+        { stopMs: 700, exit: "escape" },
+        { stopMs: 850, exit: "other-clip" },
+      ],
+      true,
+    );
+  });
+
+  test("Review-5 & Review-6 Blocker 1c: three staggered blocks stopped at 1250/1400/1750 ms (Back, second sequence, Portrait) draw 1 symbol in all 15 cells up to +1000 ms", async ({
+    page,
+  }) => {
+    await verifyThreeStaggeredAllCells(
+      page,
+      [
+        { stopMs: 1250, exit: "back" },
+        { stopMs: 1400, exit: "second-seq" },
+        { stopMs: 1750, exit: "portrait" },
+      ],
+      false,
+    );
+  });
+
+  test("Review-6 Blocker 1: crown starting at 150 ms on jar cell stopped at 700 ms matches clean picture at 700, 760, 820, and 1200 ms with no still jar behind moving jar", async ({
+    browser,
+  }) => {
+    const addLateCrown = (m: MotionDocument): MotionDocument => ({
+      ...m,
+      clips: [
+        ...m.clips,
+        {
+          kind: "sequence",
+          id: "late-crown",
+          name: "late crown",
+          length: 2600,
+          blocks: [
+            {
+              id: "b-late",
+              clipId: "crown-win",
+              start: 150,
+              length: 1200,
+              place: { kind: "reel", column: 1, row: 0 },
+            },
+          ],
+          markers: [],
+        },
+      ],
+    });
+
+    const sampleJarCell = (page: Page) =>
+      page.evaluate(() => {
+        const canvas = document.querySelector<HTMLCanvasElement>(
+          ".stage-canvas canvas",
+        );
+        const targetBtn = document.querySelector<HTMLElement>(
+          'button[aria-label*="reel 2 row 1"]',
+        );
+        if (!canvas || !targetBtn) return null;
+        const cr = canvas.getBoundingClientRect();
+        const er = targetBtn.getBoundingClientRect();
+        const sx = Math.max(
+          0,
+          Math.floor(((er.left - cr.left) / cr.width) * canvas.width),
+        );
+        const sy = Math.max(
+          0,
+          Math.floor(((er.top - cr.top) / cr.height) * canvas.height),
+        );
+        const sw = Math.max(
+          1,
+          Math.floor((er.width / cr.width) * canvas.width),
+        );
+        const sh = Math.max(
+          1,
+          Math.floor((er.height / cr.height) * canvas.height),
+        );
+        const tmp = document.createElement("canvas");
+        tmp.width = sw;
+        tmp.height = sh;
+        const ctx2 = tmp.getContext("2d");
+        ctx2?.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+        return tmp.toDataURL();
+      });
+
+    const openPage = async (swapJarPicture: boolean) => {
+      const ctx = await browser.newContext({
+        viewport: { width: 1440, height: 900 },
+      });
+      const page = await ctx.newPage();
+      await page.clock.install();
+      await mountSampleStore(
+        page,
+        addLateCrown,
+        swapJarPicture ? { "sym-jar-1": "sym-acorn-1" } : undefined,
+      );
+      await page.goto("/");
+      await page.waitForSelector(".stage-canvas canvas");
+      await page.clock.pauseAt(Date.now() + 1000);
+      await page.clock.runFor(64);
+      return { ctx, page };
+    };
+
+    const advanceTo700AndStop = async (page: Page) => {
+      await page.evaluate(() => window.__animatica?.seek(0));
+      await page.locator(".rail-row", { hasText: "The scene" }).first().click();
+      await page.locator(".crow .clip", { hasText: "late crown" }).click();
+      await expect(page.locator(".seq-strip")).toBeVisible();
+      for (let i = 0; i < 7; i += 1) {
+        await page.clock.fastForward(100);
+      }
+      await page.getByRole("button", { name: "Back", exact: true }).click();
+      await expect(page.locator(".seq-strip")).toBeHidden();
+    };
+
+    const normal = await openPage(false);
+    const swapped = await openPage(true);
+    try {
+      // Clean idle-only pictures at 820 ms and 1200 ms
+      await normal.page.evaluate(() => window.__animatica?.seek(820));
+      const clean820 = await sampleJarCell(normal.page);
+      await normal.page.evaluate(() => window.__animatica?.seek(1200));
+      const clean1200 = await sampleJarCell(normal.page);
+
+      // Start crown at 150 ms, stop at 700 ms
+      await advanceTo700AndStop(normal.page);
+      await advanceTo700AndStop(swapped.page);
+
+      // 700 ms (0 ms after stop): easing-out crown alone (no jar behind it)
+      expect(
+        await sampleJarCell(normal.page),
+        "700 ms must not draw jar behind easing crown",
+      ).toBe(await sampleJarCell(swapped.page));
+
+      // 760 ms (60 ms after stop): easing-out crown alone
+      await normal.page.clock.fastForward(60);
+      await swapped.page.clock.fastForward(60);
+      expect(
+        await sampleJarCell(normal.page),
+        "760 ms must not draw jar behind easing crown",
+      ).toBe(await sampleJarCell(swapped.page));
+
+      // 820 ms (120 ms after stop): moving jar alone, NO still jar behind it!
+      await normal.page.clock.fastForward(60);
+      expect(
+        await sampleJarCell(normal.page),
+        "820 ms must match clean jar idle (no still jar behind moving jar)",
+      ).toBe(clean820);
+
+      // 1200 ms (500 ms after stop): moving jar alone, NO still jar behind it!
+      for (let i = 0; i < 3; i += 1) {
+        await normal.page.clock.fastForward(100);
+      }
+      await normal.page.clock.fastForward(80);
+      expect(
+        await sampleJarCell(normal.page),
+        "1200 ms must match clean jar idle (no still jar behind moving jar)",
+      ).toBe(clean1200);
+    } finally {
+      await normal.ctx.close();
+      await swapped.ctx.close();
+    }
   });
 });
