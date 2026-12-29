@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { gunzipSync, inflateSync } from "node:zlib";
 import { BuiltScene } from "@slotbench/scene";
@@ -9,6 +10,8 @@ import {
   renderRigRest,
   type PixelPicture,
 } from "./build.js";
+import { Silhouette } from "./build-silhouette.js";
+import { softJointSampler } from "./build-weights.js";
 import {
   momentAt,
   problems,
@@ -252,35 +255,94 @@ function buildCharacterRig(
 }
 
 describe("soft joints (animatica-foundation/11b)", () => {
-  it("leaves rigs without softJoint or stance unchanged", () => {
-    const { spec, original, parts } = loadCharacter("frog-soft2");
-    const variant = {
-      id: "v",
-      assetId: "a",
-      sourceId: "s",
-      crop: {
-        source: spec.size,
-        region: { x: 0, y: 0, ...spec.size },
-        output: spec.size,
+  it("leaves rigs without softJoint or stance unchanged, matching main byte for byte", () => {
+    // Exact baseline taken once from main (693b5da3eb66154f244c6e8a1af405c7aa6de742).
+    const size = { width: 24, height: 16 };
+    const bodyData = new Uint8Array(13 * 11 * 4);
+    for (let y = 0; y < 11; y++) {
+      for (let x = 0; x < 13; x++) {
+        bodyData.set([20 + x * 10, 40 + y * 10, 180, 255], (y * 13 + x) * 4);
+      }
+    }
+    const armData = new Uint8Array(9 * 7 * 4);
+    for (let y = 0; y < 7; y++) {
+      for (let x = 0; x < 9; x++) {
+        armData.set([220, 60 + x * 10, 30 + y * 15, 255], (y * 9 + x) * 4);
+      }
+    }
+    const wholeData = new Uint8Array(24 * 16 * 4).fill(255);
+    const { rig, packed } = buildRig({
+      target: { kind: "element", id: "legacy" },
+      variant: {
+        id: "legacy-v",
+        assetId: "legacy-a",
+        sourceId: "legacy-s",
+        crop: { source: size, region: { x: 0, y: 0, ...size }, output: size },
+        pivot: { x: 10, y: 14 },
       },
-      pivot: { x: 128, y: 240 },
-    };
-    const { rig } = buildRig({
-      target,
-      variant,
-      picture: original,
-      bones: spec.bones,
+      picture: { ...size, data: wholeData },
+      bones: [
+        { id: "b0", name: "b0", joint: { x: 6, y: 8 }, tip: { x: 6, y: 2 } },
+        {
+          id: "b1",
+          name: "b1",
+          parentId: "b0",
+          joint: { x: 13, y: 6 },
+          tip: { x: 20, y: 6 },
+        },
+      ],
       cuts: {
-        pictureId: "atlas",
-        parts: parts.map((p) => ({
-          id: p.id,
-          region: p.region,
-          picture: p.picture,
-          boneIds: p.bones,
-        })),
+        pictureId: "legacy-atlas",
+        parts: [
+          {
+            id: "body",
+            region: { x: 1, y: 2, width: 13, height: 11 },
+            picture: { width: 13, height: 11, data: bodyData },
+            boneIds: ["b0"],
+          },
+          {
+            id: "arm",
+            region: { x: 13, y: 3, width: 9, height: 7 },
+            picture: { width: 9, height: 7, data: armData },
+            boneIds: ["b1"],
+          },
+        ],
       },
     });
     expect(rig.stance).toBeUndefined();
+    expect(packed!.picture.width).toBe(15);
+    expect(packed!.picture.height).toBe(22);
+    expect(
+      createHash("sha256").update(packed!.picture.data).digest("hex"),
+    ).toBe("ea3a385469adb52d6f3c7b1ab1af3c6724f026e7cc256ed13b62b062bd4df67a");
+    expect(rig.parts[0]!.packed).toEqual({
+      size: { width: 15, height: 22 },
+      region: { x: 1, y: 1, width: 13, height: 11 },
+    });
+    expect(rig.parts[1]!.packed).toEqual({
+      size: { width: 15, height: 22 },
+      region: { x: 1, y: 14, width: 9, height: 7 },
+    });
+    expect(
+      createHash("sha256")
+        .update(
+          JSON.stringify([
+            rig.parts[0]!.mesh.vertices,
+            rig.parts[0]!.mesh.indices,
+          ]),
+        )
+        .digest("hex"),
+    ).toBe("5c9bd30408e6eb8af5d9884dcd7e76109df55b1f9a008c3a67f095a0275ffc10");
+    expect(
+      createHash("sha256")
+        .update(
+          JSON.stringify([
+            rig.parts[1]!.mesh.vertices,
+            rig.parts[1]!.mesh.indices,
+          ]),
+        )
+        .digest("hex"),
+    ).toBe("04bb253177765bfeab7b3db1a4b6feaeb166022c5013615fcc2d155b7e0a9a38");
     for (const part of rig.parts) {
       expect(part.softJoint).toBeUndefined();
       expect(
@@ -484,7 +546,7 @@ describe("soft joints (animatica-foundation/11b)", () => {
     expect(rig.parts[1]!.softJoint).toBe("arm");
   });
 
-  it("refuses stance without cut parts or when packed pictureId aliases variant.id", () => {
+  it("refuses stance without cut parts or when packed pictureId aliases variant.id, in both builder and problems()", () => {
     const size = { width: 32, height: 32 };
     const pic: PixelPicture = {
       ...size,
@@ -497,35 +559,29 @@ describe("soft joints (animatica-foundation/11b)", () => {
       crop: { source: size, region: { x: 0, y: 0, ...size }, output: size },
       pivot: { x: 16, y: 16 },
     };
+    const bones = [
+      {
+        id: "body",
+        name: "Body",
+        joint: { x: 16, y: 16 },
+        tip: { x: 16, y: 4 },
+      },
+    ];
     expect(() =>
       buildRig({
         target,
         variant,
         picture: pic,
-        bones: [
-          {
-            id: "body",
-            name: "Body",
-            joint: { x: 16, y: 16 },
-            tip: { x: 16, y: 4 },
-          },
-        ],
+        bones,
         stance: { size, offset: { x: 0, y: 0 }, scale: 1, turns: {} },
       }),
-    ).toThrow(/Stance requires cut parts/);
+    ).toThrow(/requires cut parts/);
     expect(() =>
       buildRig({
         target,
         variant,
         picture: pic,
-        bones: [
-          {
-            id: "body",
-            name: "Body",
-            joint: { x: 16, y: 16 },
-            tip: { x: 16, y: 4 },
-          },
-        ],
+        bones,
         stance: { size, offset: { x: 0, y: 0 }, scale: 1, turns: {} },
         cuts: {
           pictureId: "v-out",
@@ -534,7 +590,51 @@ describe("soft joints (animatica-foundation/11b)", () => {
           ],
         },
       }),
-    ).toThrow(/must differ from variant ID/);
+    ).toThrow(/must differ from the output variant ID/);
+
+    // Stored uncut rig with a stance added passes readMotion and is caught by problems().
+    const { rig: uncut } = buildRig({ target, variant, picture: pic, bones });
+    const storedUncut = readMotion({
+      schemaVersion: 1,
+      rigs: [
+        {
+          ...uncut,
+          stance: { size, offset: { x: 0, y: 0 }, scale: 1, turns: {} },
+        },
+      ],
+      clips: [],
+    });
+    expect(problems(storedUncut).map((p) => p.code)).toContain(
+      "stance-uncut-parts",
+    );
+
+    // Stored packed stance rig whose part pictureId aliases variant.id is caught by problems().
+    const { rig: validStance } = buildRig({
+      target,
+      variant,
+      picture: pic,
+      bones,
+      stance: { size, offset: { x: 0, y: 0 }, scale: 1, turns: {} },
+      cuts: {
+        pictureId: "atlas",
+        parts: [{ id: "body", region: { x: 0, y: 0, ...size }, picture: pic }],
+      },
+    });
+    const storedAlias = readMotion({
+      schemaVersion: 1,
+      rigs: [
+        {
+          ...validStance,
+          parts: validStance.parts.map((p) => ({ ...p, pictureId: "v-out" })),
+        },
+      ],
+      clips: [],
+    });
+    const aliasProblems = problems(storedAlias);
+    expect(aliasProblems.map((p) => p.code)).toContain("stance-picture-alias");
+    expect(
+      aliasProblems.find((p) => p.code === "stance-picture-alias")!.path,
+    ).toEqual(["rigs", 0, "parts", 0, "pictureId"]);
   });
 
   it("preserves soft bone binding behind the joint, on disabling softness, and rejects ambiguous multi-bone conversion", () => {
@@ -657,7 +757,7 @@ describe("soft joints (animatica-foundation/11b)", () => {
     ).toThrow(/Soft joint requires a single bone/);
   });
 
-  it("uses single child joint as direction for a soft bone without a tip, and refuses 0 or >1 children", () => {
+  it("uses single child joint as direction for a soft bone without a tip, and refuses 0, 2, or coincident children", () => {
     const size = { width: 48, height: 24 };
     const data = new Uint8Array(48 * 24 * 4);
     for (let y = 6; y < 18; y++) {
@@ -673,73 +773,12 @@ describe("soft joints (animatica-foundation/11b)", () => {
       crop: { source: size, region: { x: 0, y: 0, ...size }, output: size },
       pivot: { x: 0, y: 12 },
     };
-    const { rig } = buildRig({
-      target,
-      variant,
-      picture: pic,
-      bones: [
-        {
-          id: "body",
-          name: "Body",
-          joint: { x: 4, y: 12 },
-          tip: { x: 4, y: 4 },
-        },
-        { id: "arm", name: "Arm", parentId: "body", joint: { x: 14, y: 12 } },
-        {
-          id: "hand",
-          name: "Hand",
-          parentId: "arm",
-          joint: { x: 34, y: 12 },
-          tip: { x: 44, y: 12 },
-        },
-      ],
-      cuts: {
-        pictureId: "atlas",
-        parts: [
-          {
-            id: "arm",
-            region: { x: 0, y: 0, ...size },
-            picture: pic,
-            boneIds: ["arm"],
-            softJoint: true,
-          },
-        ],
-      },
-    });
-    const armWeights = rig.parts[0]!.mesh.vertices.map(([, , w]) => w);
-    expect(armWeights.some((w) => w.length === 2)).toBe(true);
-    expect(armWeights.some((w) => w[0]![0] === "arm" && w[0]![1] === 1)).toBe(
-      true,
-    );
-
-    expect(() =>
+    const buildWithBones = (bones: Rig["bones"]) =>
       buildRig({
         target,
         variant,
         picture: pic,
-        bones: [
-          {
-            id: "body",
-            name: "Body",
-            joint: { x: 4, y: 12 },
-            tip: { x: 4, y: 4 },
-          },
-          { id: "arm", name: "Arm", parentId: "body", joint: { x: 14, y: 12 } },
-          {
-            id: "hand1",
-            name: "H1",
-            parentId: "arm",
-            joint: { x: 34, y: 10 },
-            tip: { x: 44, y: 10 },
-          },
-          {
-            id: "hand2",
-            name: "H2",
-            parentId: "arm",
-            joint: { x: 34, y: 14 },
-            tip: { x: 44, y: 14 },
-          },
-        ],
+        bones,
         cuts: {
           pictureId: "atlas",
           parts: [
@@ -752,8 +791,109 @@ describe("soft joints (animatica-foundation/11b)", () => {
             },
           ],
         },
-      }),
-    ).toThrow(/needs a tip or a single child bone/);
+      });
+
+    // Zero children and no explicit tip: refused BEFORE automatic leaf tip fitting, naming the bone.
+    expect(() =>
+      buildWithBones([
+        {
+          id: "body",
+          name: "Body",
+          joint: { x: 4, y: 12 },
+          tip: { x: 4, y: 4 },
+        },
+        { id: "arm", name: "Arm", parentId: "body", joint: { x: 14, y: 12 } },
+      ]),
+    ).toThrow(/\barm\b/);
+
+    // One child at a distinct joint: uses child joint as direction and blends weights.
+    const { rig } = buildWithBones([
+      {
+        id: "body",
+        name: "Body",
+        joint: { x: 4, y: 12 },
+        tip: { x: 4, y: 4 },
+      },
+      { id: "arm", name: "Arm", parentId: "body", joint: { x: 14, y: 12 } },
+      {
+        id: "hand",
+        name: "Hand",
+        parentId: "arm",
+        joint: { x: 34, y: 12 },
+        tip: { x: 44, y: 12 },
+      },
+    ]);
+    const armWeights = rig.parts[0]!.mesh.vertices.map(([, , w]) => w);
+    expect(armWeights.some((w) => w.length === 2)).toBe(true);
+    expect(armWeights.some((w) => w[0]![0] === "arm" && w[0]![1] === 1)).toBe(
+      true,
+    );
+
+    // Two children and no explicit tip: refused, naming the bone.
+    expect(() =>
+      buildWithBones([
+        {
+          id: "body",
+          name: "Body",
+          joint: { x: 4, y: 12 },
+          tip: { x: 4, y: 4 },
+        },
+        { id: "arm", name: "Arm", parentId: "body", joint: { x: 14, y: 12 } },
+        {
+          id: "hand1",
+          name: "H1",
+          parentId: "arm",
+          joint: { x: 34, y: 10 },
+          tip: { x: 44, y: 10 },
+        },
+        {
+          id: "hand2",
+          name: "H2",
+          parentId: "arm",
+          joint: { x: 34, y: 14 },
+          tip: { x: 44, y: 14 },
+        },
+      ]),
+    ).toThrow(/\barm\b/);
+
+    // Single child coincident with the soft bone's joint (zero length): refused, naming the bone.
+    expect(() =>
+      buildWithBones([
+        {
+          id: "body",
+          name: "Body",
+          joint: { x: 4, y: 12 },
+          tip: { x: 4, y: 4 },
+        },
+        { id: "arm", name: "Arm", parentId: "body", joint: { x: 14, y: 12 } },
+        {
+          id: "hand",
+          name: "Hand",
+          parentId: "arm",
+          joint: { x: 14, y: 12 },
+          tip: { x: 44, y: 12 },
+        },
+      ]),
+    ).toThrow(/\barm\b/);
+
+    // Explicit tip coincident with the soft bone's joint (zero length): refused, naming the bone.
+    expect(() =>
+      buildWithBones([
+        {
+          id: "body",
+          name: "Body",
+          joint: { x: 4, y: 12 },
+          tip: { x: 4, y: 4 },
+        },
+        {
+          id: "arm",
+          name: "Arm",
+          parentId: "body",
+          joint: { x: 14, y: 12 },
+          tip: { x: 14, y: 12 },
+        },
+      ]),
+    ).toThrow(/\barm\b/);
   });
 
   it("ignores distant islands, concavities, and measures local width for an outside joint", () => {
@@ -776,94 +916,83 @@ describe("soft joints (animatica-foundation/11b)", () => {
       }
       return { ...size, data };
     };
-    const buildSleeve = (pic: PixelPicture, jointY: number) =>
-      buildRig({
-        target,
-        variant: {
-          id: "v",
-          assetId: "a",
-          sourceId: "s",
-          crop: { source: size, region: { x: 0, y: 0, ...size }, output: size },
-          pivot: { x: 0, y: 15 },
-        },
-        picture: pic,
-        bones: [
-          {
-            id: "body",
-            name: "Body",
-            joint: { x: 4, y: 15 },
-            tip: { x: 4, y: 4 },
-          },
-          {
-            id: "arm",
-            name: "Arm",
-            parentId: "body",
-            joint: { x: 15, y: jointY },
-            tip: { x: 45, y: jointY },
-          },
-        ],
-        cuts: {
-          pictureId: "atlas",
-          parts: [
-            {
-              id: "arm",
-              region: { x: 0, y: 0, ...size },
-              picture: pic,
-              boneIds: ["arm"],
-              softJoint: true,
-            },
-          ],
-        },
-      }).rig.parts[0]!.mesh.vertices;
 
-    const clean = buildSleeve(makeSleeve(false, false), 15);
-    const withIsland = buildSleeve(makeSleeve(true, false), 15);
-    const weightAt23 = (verts: Rig["parts"][number]["mesh"]["vertices"]) =>
-      verts.find(([x, y]) => x >= 23 && y >= 10 && y < 20)![2];
-    expect(weightAt23(withIsland)).toEqual(weightAt23(clean));
+    const sampleAt = (
+      pic: PixelPicture,
+      jointY: number,
+      point: { x: number; y: number },
+    ) => {
+      const armBone = {
+        id: "arm",
+        name: "Arm",
+        parentId: "body",
+        joint: { x: 15, y: jointY },
+        tip: { x: 45, y: jointY },
+      };
+      const sampler = softJointSampler(
+        new Silhouette(pic, { x: 0, y: 0, ...size }),
+        armBone,
+        "body",
+        armBone.tip,
+      );
+      return sampler(point);
+    };
 
-    const concave = buildSleeve(makeSleeve(false, true), 11);
-    const outside = buildSleeve(makeSleeve(false, false), 2);
-    expect(outside.some(([, , w]) => w.length === 2)).toBe(true);
-    expect(concave.some(([, , w]) => w.length === 2)).toBe(true);
+    // Distant 6x5 island must not widen the 10px sleeve's blend band at fixed points.
+    const cleanPic = makeSleeve(false, false);
+    const islandPic = makeSleeve(true, false);
+    expect(sampleAt(cleanPic, 15, { x: 23, y: 15 })).toEqual([["arm", 1]]);
+    expect(sampleAt(islandPic, 15, { x: 23, y: 15 })).toEqual([["arm", 1]]);
+    expect(sampleAt(islandPic, 15, { x: 17, y: 15 })).toEqual(
+      sampleAt(cleanPic, 15, { x: 17, y: 15 }),
+    );
+
+    // Concavity splits the cross-section so the upper lobe (width 3) reaches full arm weight by x=17.
+    const concavePic = makeSleeve(false, true);
+    expect(sampleAt(concavePic, 11, { x: 17, y: 11 })).toEqual([["arm", 1]]);
+
+    // Outside joint measures the local cross-section width (10) at the nearest silhouette pixel.
+    expect(sampleAt(cleanPic, 2, { x: 23, y: 15 })).toEqual([["arm", 1]]);
+    expect(sampleAt(cleanPic, 2, { x: 17, y: 15 })).toEqual(
+      sampleAt(cleanPic, 15, { x: 17, y: 15 }),
+    );
   });
 
   it("preserves non-soft parent mesh and weights when sibling arm enables softJoint", () => {
+    // Opaque 96x96 two-bone torso fills the shared 220-vertex budget alongside a sibling arm,
+    // so restoring a shared mesh budget steals vertices from the torso.
     const size = { width: 96, height: 96 };
-    const torsoData = new Uint8Array(96 * 96 * 4);
-    for (let y = 12; y < 84; y++) {
-      for (let x = 24; x < 64; x++) {
-        torsoData.set([100, 150, 200, 255], (y * 96 + x) * 4);
-      }
-    }
+    const torsoPic: PixelPicture = {
+      ...size,
+      data: new Uint8Array(96 * 96 * 4).fill(255),
+    };
     const armData = new Uint8Array(96 * 96 * 4);
     for (let y = 24; y < 44; y++) {
       for (let x = 56; x < 92; x++) {
         armData.set([200, 100, 50, 255], (y * 96 + x) * 4);
       }
     }
-    const torsoPic: PixelPicture = { ...size, data: torsoData };
     const armPic: PixelPicture = { ...size, data: armData };
     const variant = {
       id: "v",
       assetId: "a",
       sourceId: "s",
       crop: { source: size, region: { x: 0, y: 0, ...size }, output: size },
-      pivot: { x: 44, y: 80 },
+      pivot: { x: 48, y: 80 },
     };
     const bones = [
       {
         id: "body",
         name: "Body",
-        joint: { x: 44, y: 60 },
-        tip: { x: 44, y: 16 },
+        joint: { x: 48, y: 48 },
+        tip: { x: 48, y: 12 },
       },
       {
         id: "leg",
         name: "Leg",
         parentId: "body",
-        joint: { x: 44, y: 62 },
-        tip: { x: 44, y: 82 },
+        joint: { x: 48, y: 54 },
+        tip: { x: 48, y: 90 },
       },
       {
         id: "arm",
@@ -901,7 +1030,20 @@ describe("soft joints (animatica-foundation/11b)", () => {
 
     const rigid = build(false);
     const soft = build(true);
+    expect(rigid.parts[0]!.mesh.vertices.length).toBe(181);
     expect(soft.parts[0]!.mesh).toEqual(rigid.parts[0]!.mesh);
+
+    // Also verify raccoon-soft2 body mesh stays identical when arms/head enable softJoint.
+    const raccoonRigid = buildCharacterRig("raccoon-soft2", {
+      softJoint: false,
+    }).rig;
+    const raccoonSoft = buildCharacterRig("raccoon-soft2", {
+      softJoint: true,
+    }).rig;
+    const rigidBody = raccoonRigid.parts.find((p) => p.id === "body")!;
+    const softBody = raccoonSoft.parts.find((p) => p.id === "body")!;
+    expect(rigidBody.mesh.vertices.length).toBe(63);
+    expect(softBody.mesh).toEqual(rigidBody.mesh);
   });
 });
 
@@ -1274,9 +1416,71 @@ describe("stance, transform order, refit and rest drawing (animatica-foundation/
       checksum: "x",
     });
     expect(foundOwn.map((p) => p.code)).not.toContain("stance-uncut-effects");
+    // Motion-only problems() does not guess stance-uncut-effects from variant.effects.
+    expect(
+      problems({ schemaVersion: 1, rigs: [ownRig], clips: [] }).map(
+        (p) => p.code,
+      ),
+    ).not.toContain("stance-uncut-effects");
+
+    // buildRig allows a stance when variant.effects retains unused IDs (e.g. own-picture scene effects),
+    // and refuses only when uncut effects pixels are actually passed to bind.
+    const ownBuilt = buildRig({
+      target: { kind: "element", id: ownProp.id },
+      variant: {
+        ...variant,
+        effects: { shadow: "unused-s", glow: "unused-g" },
+      },
+      picture: original,
+      bones: spec.bones,
+      stance: { size: spec.size, offset: { x: 0, y: 0 }, scale: 1, turns: {} },
+      cuts: {
+        pictureId: "atlas",
+        parts: parts.map((p) => ({
+          id: p.id,
+          region: p.region,
+          picture: p.picture,
+          boneIds: p.bones,
+        })),
+      },
+    });
+    expect(
+      problems(wholeScene, {
+        document: { schemaVersion: 1, rigs: [ownBuilt.rig], clips: [] },
+        checksum: "x",
+      }).map((p) => p.code),
+    ).not.toContain("stance-uncut-effects");
+
+    expect(() =>
+      buildRig({
+        target: { kind: "element", id: ownProp.id },
+        variant: {
+          ...variant,
+          effects: { shadow: "s-id", glow: "g-id" },
+        },
+        picture: original,
+        effects: { shadow: original, glow: original },
+        bones: spec.bones,
+        stance: {
+          size: spec.size,
+          offset: { x: 0, y: 0 },
+          scale: 1,
+          turns: {},
+        },
+        cuts: {
+          pictureId: "atlas",
+          parts: parts.map((p) => ({
+            id: p.id,
+            region: p.region,
+            picture: p.picture,
+            boneIds: p.bones,
+          })),
+        },
+      }),
+    ).toThrow(/cannot use uncut variant effects/);
   });
 
-  it("handles constructor bone IDs, symbol rigs in renderRigRest, and legacy chained transforms", () => {
+  it("handles constructor bone IDs, symbol rigs in renderRigRest, and exact legacy chained transforms from main", () => {
     const size = { width: 32, height: 32 };
     const pic: PixelPicture = {
       ...size,
@@ -1297,8 +1501,9 @@ describe("stance, transform order, refit and rest drawing (animatica-foundation/
       parts: [
         {
           id: "p",
-          pictureId: "sym-v",
+          pictureId: "sym-atlas",
           region: { x: 0, y: 0, ...size },
+          packed: { size, region: { x: 0, y: 0, ...size } },
           mesh: {
             vertices: [
               [0, 0, [["constructor", 1]]],
@@ -1310,16 +1515,21 @@ describe("stance, transform order, refit and rest drawing (animatica-foundation/
         },
       ],
     };
-    const rendered = renderRigRest(symRig, new Map([["sym-v", pic]]));
+    expect(
+      problems(readMotion({ schemaVersion: 1, rigs: [symRig], clips: [] })),
+    ).toEqual([]);
+    const rendered = renderRigRest(symRig, new Map([["sym-atlas", pic]]));
     expect(rendered.width).toBe(32);
     expect(rendered.data[3]).toBe(255);
 
+    // Exact coordinates captured once from main (693b5da3eb66154f244c6e8a1af405c7aa6de742).
     const legacyRig: Rig = {
       target: { kind: "element", id: "legacy" },
       variant,
       bones: [
         { id: "b0", name: "b0", joint: { x: 10, y: 20 } },
         { id: "b1", name: "b1", parentId: "b0", joint: { x: 15, y: 12 } },
+        { id: "b2", name: "b2", parentId: "b1", joint: { x: 21, y: 9 } },
       ],
       parts: [
         {
@@ -1338,8 +1548,17 @@ describe("stance, transform order, refit and rest drawing (animatica-foundation/
                   ["b1", 0.7],
                 ],
               ],
+              [27, 14, [["b2", 1]]],
+              [
+                18,
+                25,
+                [
+                  ["b1", 0.4],
+                  ["b2", 0.6],
+                ],
+              ],
             ],
-            indices: [0, 1, 2],
+            indices: [0, 1, 2, 1, 2, 3, 2, 3, 4],
           },
         },
       ],
@@ -1357,6 +1576,7 @@ describe("stance, transform order, refit and rest drawing (animatica-foundation/
       bones: [
         { boneId: "b0", keys: [{ at: 0, pose: [1, 2, -0.5, 1, 1] }] },
         { boneId: "b1", keys: [{ at: 0, pose: [0, 0, 1.1, 1, 1] }] },
+        { boneId: "b2", keys: [{ at: 0, pose: [2, -1, -0.83, 1.15, 0.9] }] },
       ],
     };
     const m = momentAt(
@@ -1364,7 +1584,135 @@ describe("stance, transform order, refit and rest drawing (animatica-foundation/
       move,
       0,
     )!;
-    expect(m.parts[0]!.points[0]!.every(Number.isFinite)).toBe(true);
+    expect(m.whole).toEqual({
+      a: -0.7648421872844885,
+      b: -0.644217687237691,
+      c: -0.7730612246852292,
+      d: 0.9178106247413862,
+      tx: 36.10964636654947,
+      ty: 4.085964377549186,
+    });
+    expect(m.parts[0]!.points).toEqual([
+      [30.32314499643482, 2.7335197672814147],
+      [27.854730389003354, 6.738448248232286],
+      [20.20523440547649, 16.905977358206837],
+      [1.7354377971564716, 1.1876965039373815],
+      [3.72999268822716, 19.434138928585746],
+    ]);
+  });
+
+  it("rasterizes shared diagonal edges of a half-transparent square without gaps or double-draws", () => {
+    const texSize = { width: 10, height: 10 };
+    const texData = new Uint8Array(10 * 10 * 4);
+    for (let i = 0; i < 100; i++) {
+      texData.set([200, 120, 60, 128], i * 4);
+    }
+    const pics = new Map<string, PixelPicture>([
+      ["sq-atlas", { ...texSize, data: texData }],
+    ]);
+    const renderSquare = (
+      ox: number,
+      oy: number,
+      scale: number,
+      antiDiagonal: boolean,
+    ) => {
+      const outW = Math.ceil(ox + 10 * scale) + 4;
+      const outH = Math.ceil(oy + 10 * scale) + 4;
+      const outSize = { width: outW, height: outH };
+      const rig: Rig = {
+        target,
+        variant: {
+          id: "sq-v",
+          assetId: "sq-a",
+          sourceId: "sq-s",
+          crop: {
+            source: outSize,
+            region: { x: 0, y: 0, ...outSize },
+            output: outSize,
+          },
+          pivot: { x: 0, y: 0 },
+        },
+        bones: [{ id: "root", name: "Root", joint: { x: 0, y: 0 } }],
+        stance: {
+          size: texSize,
+          offset: { x: ox, y: oy },
+          scale,
+          turns: {},
+        },
+        parts: [
+          {
+            id: "sq",
+            pictureId: "sq-atlas",
+            region: { x: 0, y: 0, ...texSize },
+            packed: { size: texSize, region: { x: 0, y: 0, ...texSize } },
+            mesh: {
+              vertices: [
+                [0, 0, [["root", 1]]],
+                [10, 0, [["root", 1]]],
+                [10, 10, [["root", 1]]],
+                [0, 10, [["root", 1]]],
+              ],
+              indices: antiDiagonal ? [0, 1, 3, 1, 2, 3] : [0, 1, 2, 0, 2, 3],
+            },
+          },
+        ],
+      };
+      return renderRigRest(rig, pics);
+    };
+
+    const assertCleanInterior = (
+      img: PixelPicture,
+      ox: number,
+      oy: number,
+      scale: number,
+      label: string,
+    ) => {
+      const x0 = Math.round(ox * 16);
+      const y0 = Math.round(oy * 16);
+      const x1 = Math.round((ox + 10 * scale) * 16);
+      const y1 = Math.round((oy + 10 * scale) * 16);
+      let checked = 0;
+      for (let y = 0; y < img.height; y++) {
+        const sy = y * 16 + 8;
+        for (let x = 0; x < img.width; x++) {
+          const sx = x * 16 + 8;
+          const a = img.data[(y * img.width + x) * 4 + 3]!;
+          expect(a, `${label} (${x},${y}) double-draw`).toBeLessThanOrEqual(
+            128,
+          );
+          if (sx > x0 && sx < x1 && sy > y0 && sy < y1) {
+            expect(a, `${label} interior (${x},${y})`).toBe(128);
+            checked++;
+          }
+        }
+      }
+      expect(checked, label).toBeGreaterThan(0);
+    };
+
+    // Exact cases from review-3: offset (0.1, 0.9) had alpha 0 at (1, 5);
+    // offset (0.2, 0.8) had alpha 192 at (4, 2) at scale 0.6.
+    const case1 = renderSquare(0.1, 0.9, 0.6, true);
+    expect(case1.data[(5 * case1.width + 1) * 4 + 3]).toBe(128);
+    assertCleanInterior(case1, 0.1, 0.9, 0.6, "case1 (0.1, 0.9)");
+
+    const case2 = renderSquare(0.2, 0.8, 0.6, true);
+    expect(case2.data[(2 * case2.width + 4) * 4 + 3]).toBe(128);
+    assertCleanInterior(case2, 0.2, 0.8, 0.6, "case2 (0.2, 0.8)");
+
+    // 200 fixed deterministic random offsets and scales across both diagonals.
+    let seed = 0x11b2026;
+    const rand = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+    for (let i = 0; i < 200; i++) {
+      const ox = rand() * 3;
+      const oy = rand() * 3;
+      const scale = 0.25 + rand() * 1.75;
+      const anti = i % 2 === 0;
+      const img = renderSquare(ox, oy, scale, anti);
+      assertCleanInterior(img, ox, oy, scale, `rand#${i}`);
+    }
   });
 
   it("pads stance atlases to powers of two and refuses oversized atlases", () => {

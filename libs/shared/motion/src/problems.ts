@@ -31,6 +31,9 @@ const messages = {
   "missing-weight-bone": "A weight refers to a missing bone.",
   "duplicate-weight-bone": "The point already has a weight for this bone.",
   "missing-stance-bone": "The stance refers to a missing bone.",
+  "stance-uncut-parts": "A rig with a stance requires cut parts.",
+  "stance-picture-alias":
+    "A stance part picture ID must differ from the output variant ID.",
   "stance-uncut-effects":
     "A rig with a stance cannot use uncut variant effects.",
   "stance-region-out-of-bounds":
@@ -61,6 +64,23 @@ export type MotionProblem = {
   path: (string | number)[];
   message: string;
 };
+
+export type StancePartProblemCode =
+  "stance-uncut-parts" | "stance-picture-alias";
+
+export function stancePartProblem(
+  variantId: string,
+  hasPacked: boolean,
+  pictureId: string,
+): StancePartProblemCode | undefined {
+  if (!hasPacked) return "stance-uncut-parts";
+  if (pictureId === variantId) return "stance-picture-alias";
+  return undefined;
+}
+
+export function problemMessage(code: MotionProblem["code"]): string {
+  return messages[code];
+}
 
 export function problems(motion: MotionDocument): MotionProblem[];
 export function problems(
@@ -273,14 +293,18 @@ export function problems(
           if (hasPlainSceneEffect) {
             add("stance-uncut-effects", "motion", "rigs", index, "stance");
           }
-        } else if (
-          !scene &&
-          rig.variant.effects &&
-          rig.parts.some((p) => !p.effects)
-        ) {
-          add("stance-uncut-effects", "motion", "rigs", index, "stance");
         }
         for (const [i, part] of rig.parts.entries()) {
+          const partIssue = stancePartProblem(
+            rig.variant.id,
+            part.packed !== undefined,
+            part.pictureId,
+          );
+          if (partIssue === "stance-uncut-parts") {
+            add(partIssue, "motion", "rigs", index, "parts", i);
+          } else if (partIssue === "stance-picture-alias") {
+            add(partIssue, "motion", "rigs", index, "parts", i, "pictureId");
+          }
           if (!contains(rig.stance.size, part.region)) {
             add(
               "stance-region-out-of-bounds",

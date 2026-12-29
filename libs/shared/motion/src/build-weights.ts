@@ -188,7 +188,11 @@ export function softJointSampler(
   const dx = tip.x - joint.x;
   const dy = tip.y - joint.y;
   const length = Math.hypot(dx, dy);
-  if (length === 0) return () => [[bone.id, 1]];
+  if (length === 0) {
+    throw new Error(
+      "Soft joint bone direction must have nonzero length: " + bone.id,
+    );
+  }
   const ux = dx / length;
   const uy = dy / length;
   const vx = -uy;

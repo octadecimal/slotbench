@@ -326,7 +326,7 @@ const ProbeFixtureSpec = z.object({
   ),
 });
 
-async function compareStanceRest(
+export async function compareStanceRest(
   rig: ReturnType<typeof buildRig>["rig"],
   atlasPic: NonNullable<ReturnType<typeof buildRig>["packed"]>["picture"],
 ) {
@@ -403,14 +403,9 @@ async function compareStanceRest(
   rig.parts.forEach((part, pi) => {
     const pts = moment.parts[pi]!.points;
     const ix = part.mesh.indices;
-    const verts = part.mesh.vertices;
-    const isSoftBand = (vIdx: number) =>
-      part.softJoint !== undefined &&
-      (rig.stance?.turns[part.softJoint] ?? 0) !== 0 &&
-      verts[vIdx]![2].length > 1;
     const counts = new Map<
       string,
-      { a: number; b: number; count: number; foldSeam: boolean }
+      { a: number; b: number; count: number; hasPos: boolean; hasNeg: boolean }
     >();
     for (let k = 0; k < ix.length; k += 3) {
       const i0 = ix[k]!;
@@ -421,7 +416,7 @@ async function compareStanceRest(
       const p2 = pts[i2]!;
       const area =
         (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0]);
-      const isFolded = area < 0;
+      if (Math.abs(area) < 1e-9) continue;
       for (const [u, v] of [
         [i0, i1],
         [i1, i2],
@@ -432,15 +427,17 @@ async function compareStanceRest(
           a: u,
           b: v,
           count: 0,
-          foldSeam: false,
+          hasPos: false,
+          hasNeg: false,
         };
         entry.count++;
-        if (isFolded || isSoftBand(u) || isSoftBand(v)) entry.foldSeam = true;
+        if (area > 0) entry.hasPos = true;
+        else entry.hasNeg = true;
         counts.set(key, entry);
       }
     }
-    for (const { a, b, count, foldSeam } of counts.values()) {
-      if (count === 1 || foldSeam) {
+    for (const { a, b, count, hasPos, hasNeg } of counts.values()) {
+      if (count === 1 || (hasPos && hasNeg)) {
         edgeSegments.push({ a: pts[a]!, b: pts[b]! });
       }
     }
@@ -688,9 +685,9 @@ export async function packedNeighborLeakage() {
   return results;
 }
 
-export async function foldedTwoColorOddAtlas() {
-  // Odd-sized cut part (51x51) whose unpadded atlas would be odd, plus a mesh
-  // where a blue triangle folds over a red triangle at stance rest.
+export async function foldedTwoColorHandBuiltAtlas() {
+  // Hand-built 128x128 atlas containing a 51x51 two-color part whose blue half
+  // folds over its red half at stance rest (does not exercise buildRig packing).
   const w = 51;
   const h = 51;
   const picData = new Uint8Array(w * h * 4);
@@ -795,7 +792,7 @@ const motionProbe = {
   translucentGlow,
   restDrawingAgreement,
   packedNeighborLeakage,
-  foldedTwoColorOddAtlas,
+  foldedTwoColorHandBuiltAtlas,
   stanceShadowAndGlow,
 };
 declare global {

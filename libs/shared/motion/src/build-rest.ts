@@ -141,6 +141,9 @@ function sampleTrilinear(
   return sample0;
 }
 
+const SUBPIXEL = 16;
+const snap = (v: number) => Math.round(v * SUBPIXEL);
+
 const isTopLeft = (ax: number, ay: number, bx: number, by: number): boolean =>
   by < ay || (by === ay && bx > ax);
 
@@ -202,13 +205,21 @@ export function renderRigRest(
       const [tx0, ty0] = texCoords[i0]!;
       let [tx1, ty1] = texCoords[i1]!;
       let [tx2, ty2] = texCoords[i2]!;
-      let area = edge(a[0], a[1], b[0], b[1], c[0], c[1]);
-      if (Math.abs(area) < 1e-9) continue;
-      if (area < 0) {
+      const ax = snap(a[0]);
+      const ay = snap(a[1]);
+      let bx = snap(b[0]);
+      let by = snap(b[1]);
+      let cx = snap(c[0]);
+      let cy = snap(c[1]);
+      const sArea = edge(ax, ay, bx, by, cx, cy);
+      if (sArea === 0) continue;
+      if (sArea < 0) {
         [b, c] = [c, b];
+        [bx, by, cx, cy] = [cx, cy, bx, by];
         [tx1, ty1, tx2, ty2] = [tx2, ty2, tx1, ty1];
-        area = -area;
       }
+      const area = edge(a[0], a[1], b[0], b[1], c[0], c[1]);
+      if (Math.abs(area) < 1e-9) continue;
       const dtxDx =
         ((tx1 - tx0) * (c[1] - a[1]) - (tx2 - tx0) * (b[1] - a[1])) / area;
       const dtxDy =
@@ -220,28 +231,33 @@ export function renderRigRest(
       const rho = Math.max(Math.hypot(dtxDx, dtyDx), Math.hypot(dtxDy, dtyDy));
       const lod = rho > 0 ? Math.max(0, Math.log2(rho)) : 0;
 
-      const tl0 = isTopLeft(b[0], b[1], c[0], c[1]);
-      const tl1 = isTopLeft(c[0], c[1], a[0], a[1]);
-      const tl2 = isTopLeft(a[0], a[1], b[0], b[1]);
+      const tl0 = isTopLeft(bx, by, cx, cy);
+      const tl1 = isTopLeft(cx, cy, ax, ay);
+      const tl2 = isTopLeft(ax, ay, bx, by);
 
-      const left = Math.max(0, Math.floor(Math.min(a[0], b[0], c[0])));
-      const right = Math.min(width, Math.ceil(Math.max(a[0], b[0], c[0])));
-      const top = Math.max(0, Math.floor(Math.min(a[1], b[1], c[1])));
-      const bottom = Math.min(height, Math.ceil(Math.max(a[1], b[1], c[1])));
+      const left = Math.max(0, Math.floor(Math.min(ax, bx, cx) / SUBPIXEL));
+      const right = Math.min(width, Math.ceil(Math.max(ax, bx, cx) / SUBPIXEL));
+      const top = Math.max(0, Math.floor(Math.min(ay, by, cy) / SUBPIXEL));
+      const bottom = Math.min(
+        height,
+        Math.ceil(Math.max(ay, by, cy) / SUBPIXEL),
+      );
 
       for (let y = top; y < bottom; y++) {
         const py = y + 0.5;
+        const sy = y * SUBPIXEL + SUBPIXEL / 2;
         for (let x = left; x < right; x++) {
+          const sx = x * SUBPIXEL + SUBPIXEL / 2;
+          const se0 = edge(bx, by, cx, cy, sx, sy);
+          if (tl0 ? se0 < 0 : se0 <= 0) continue;
+          const se1 = edge(cx, cy, ax, ay, sx, sy);
+          if (tl1 ? se1 < 0 : se1 <= 0) continue;
+          const se2 = edge(ax, ay, bx, by, sx, sy);
+          if (tl2 ? se2 < 0 : se2 <= 0) continue;
           const px = x + 0.5;
-          const e0 = edge(b[0], b[1], c[0], c[1], px, py);
-          if (tl0 ? e0 < 0 : e0 <= 0) continue;
-          const e1 = edge(c[0], c[1], a[0], a[1], px, py);
-          if (tl1 ? e1 < 0 : e1 <= 0) continue;
-          const e2 = edge(a[0], a[1], b[0], b[1], px, py);
-          if (tl2 ? e2 < 0 : e2 <= 0) continue;
-          const w0 = e0 / area;
-          const w1 = e1 / area;
-          const w2 = e2 / area;
+          const w0 = edge(b[0], b[1], c[0], c[1], px, py) / area;
+          const w1 = edge(c[0], c[1], a[0], a[1], px, py) / area;
+          const w2 = 1 - w0 - w1;
           const rgba = sampleTrilinear(
             levels,
             w0 * tx0 + w1 * tx1 + w2 * tx2,

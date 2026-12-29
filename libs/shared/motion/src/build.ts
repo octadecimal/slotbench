@@ -13,7 +13,7 @@ import {
   type PixelPicture,
 } from "./build-silhouette.js";
 import { findTips, softJointSampler, weightSampler } from "./build-weights.js";
-import { problems } from "./problems.js";
+import { problemMessage, problems, stancePartProblem } from "./problems.js";
 import { Rig, RigTarget, boneOrder } from "./rig.js";
 
 export { renderRigRest } from "./build-rest.js";
@@ -283,9 +283,13 @@ export function buildRig(input: RigBuildInput): RigBuild {
   const variant = VariantRef.parse(input.variant);
   const target = RigTarget.parse(input.target);
   if (input.stance) {
-    if (!input.cuts) throw new Error("Stance requires cut parts");
-    if (input.cuts.pictureId === variant.id)
-      throw new Error("Stance packed picture ID must differ from variant ID");
+    const stanceIssue = stancePartProblem(
+      variant.id,
+      Boolean(input.cuts),
+      input.cuts?.pictureId ?? variant.id,
+    );
+    if (stanceIssue) throw new Error(problemMessage(stanceIssue));
+    if (input.effects) throw new Error(problemMessage("stance-uncut-effects"));
   }
   const parts = createParts(input, input.stance?.size ?? variant.crop.output);
   if (new Set(parts.map(({ id }) => id)).size !== parts.length)
@@ -310,6 +314,27 @@ export function buildRig(input: RigBuildInput): RigBuild {
       throw new Error("Soft joint requires a single bone with a parent: " + id);
     return eligible;
   });
+  const softTips = new Map<string, Point>();
+  for (const [index, part] of parts.entries()) {
+    if (!part.softJoint) continue;
+    const bone = boneById.get(eligibility[index]![0]!.id)!;
+    let tip = bone.tip;
+    if (!tip) {
+      const children = bones.filter(({ parentId }) => parentId === bone.id);
+      if (children.length !== 1) {
+        throw new Error(
+          "Soft joint bone needs a tip or a single child bone: " + bone.id,
+        );
+      }
+      tip = children[0]!.joint;
+    }
+    if (Math.hypot(tip.x - bone.joint.x, tip.y - bone.joint.y) === 0) {
+      throw new Error(
+        "Soft joint bone direction must have nonzero length: " + bone.id,
+      );
+    }
+    softTips.set(bone.id, tip);
+  }
   const tips = new Map<string, NonNullable<Bone["tip"]>>();
   for (const { silhouette, index } of parts
     .map(({ silhouette }, index) => ({ silhouette, index }))
@@ -333,22 +358,6 @@ export function buildRig(input: RigBuildInput): RigBuild {
     return tip ? { ...bone, tip } : bone;
   });
   const fittedById = new Map(fitted.map((bone) => [bone.id, bone]));
-  const softTips = new Map<string, Point>();
-  for (const [index, part] of parts.entries()) {
-    if (!part.softJoint) continue;
-    const bone = fittedById.get(eligibility[index]![0]!.id)!;
-    if (bone.tip) {
-      softTips.set(bone.id, bone.tip);
-      continue;
-    }
-    const children = fitted.filter(({ parentId }) => parentId === bone.id);
-    if (children.length !== 1) {
-      throw new Error(
-        "Soft joint bone needs a tip or a single child bone: " + bone.id,
-      );
-    }
-    softTips.set(bone.id, children[0]!.joint);
-  }
   const margin = input.stance
     ? input.stance.scale < 1
       ? Math.max(2, Math.ceil(4 / input.stance.scale))

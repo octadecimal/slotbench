@@ -141,11 +141,11 @@ test("player rest drawing of a stance rig agrees with renderRigRest within the t
   }
 });
 
-test("folded two-color mesh and odd-sized stance atlas agree within limits", async ({
+test("folded two-color mesh with a hand-built atlas agrees within limits", async ({
   page,
 }) => {
   const res = await page.evaluate(() =>
-    window.motionProbe.foldedTwoColorOddAtlas(),
+    window.motionProbe.foldedTwoColorHandBuiltAtlas(),
   );
   expect(res.excludedPixels).toBeLessThan(res.visiblePixels * 0.02);
   expect(res.maxInterior, JSON.stringify(res.maxAt)).toBeLessThanOrEqual(8);
