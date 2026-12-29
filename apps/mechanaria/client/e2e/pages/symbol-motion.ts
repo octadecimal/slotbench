@@ -18,6 +18,7 @@ declare global {
     symbolMotionProof: {
       readonly stage: PageStage;
       readonly cell: (col: number, row: number) => SymbolNode;
+      readonly stopSpin: (columns: readonly number[]) => void;
       readonly moveReel: (col: number, dy: number) => void;
       readonly advance: (ms: number) => void;
       readonly draw: () => void;
@@ -359,6 +360,9 @@ function measureRedBounds(
 window.symbolMotionProof = {
   stage,
   cell: (col, row) => cells[col]![row]!,
+  stopSpin(columns) {
+    area.stopSymbolClips({ columns });
+  },
   moveReel(col, dy) {
     area.reel(col).move(0, dy);
   },

@@ -331,8 +331,16 @@ test("interrupting land or win with a spin puts the cell back inside the mask im
 
       const trace = await page.evaluate(
         ({ clip, interruptAt, stepMs }) => {
-          const { stage, cell, moveReel, advance, draw, pixelAt, redBounds } =
-            window.symbolMotionProof;
+          const {
+            stage,
+            cell,
+            stopSpin,
+            moveReel,
+            advance,
+            draw,
+            pixelAt,
+            redBounds,
+          } = window.symbolMotionProof;
           const speed = 28 / 1000;
           const speedUpMs = 250;
           const travelPx = (ms: number) =>
@@ -347,8 +355,7 @@ test("interrupting land or win with a spin puts the cell back inside the mask im
           draw();
           const beforeCol1 = redBounds(220, 320, 80, 180)!;
           // Interrupt both with spin start (cell returns inside mask on the same frame).
-          cell(0, 0).stopClips();
-          cell(1, 0).stopClips();
+          stopSpin([0, 1]);
           draw();
 
           const playingAfterStop = stage.running.read("playing");
