@@ -73,6 +73,7 @@ type WorkbenchProps = {
   actionError?: string | undefined;
   sceneActions?: ReactNode;
   selection?: string;
+  lightingStrip?: boolean | undefined;
   onEscape: (closeOverlay: () => boolean) => boolean | 'review';
   onUndo: (redo: boolean) => boolean;
 };
@@ -84,7 +85,7 @@ function isField(target: EventTarget | null) {
 
 export function Workbench({
   identity, status, account, toolbar, chat, chatHeader, chatTop, chatFooter, chatRail, preferredChatWidth, canvas, inspector, inspectorAttention, inspectorFooter,
-  actionError, sceneActions, selection, onEscape, onUndo, onReviewControlsReady, destination, keepChatDuringReview,
+  actionError, sceneActions, selection, lightingStrip, onEscape, onUndo, onReviewControlsReady, destination, keepChatDuringReview,
 }: WorkbenchProps) {
   const prefix = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -375,7 +376,7 @@ export function Workbench({
         aria-controls={prefix + side} aria-expanded={open[side]} aria-label={(open[side] ? 'Hide ' : 'Show ') + side}
         onClick={event => toggle(side, event.currentTarget)}>{side}</Button>)}
     </header>
-    <div className={overlay ? 'workbench-body overlay' : 'workbench-body'}>
+    <div className={overlay ? 'workbench-body overlay' : 'workbench-body'} data-lighting-strip={lightingStrip || undefined}>
       {pane('Chat', chat, chatHeader, chatFooter)}
       <section {...tour('scene')} className="workbench-scene" aria-label="Scene canvas" tabIndex={-1} ref={activeScene}>
         {canvas}

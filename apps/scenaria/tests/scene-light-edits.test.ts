@@ -752,3 +752,63 @@ void test('stale tie replay via SceneController, uneven/deleted-host restores, z
   assert.throws(() => applyEdit(reachEdit.scene, { ...forgedInverse, commandId: 'forged-same-parent', expectedRevision: reachEdit.scene.revisionId },
     { actor: 'artist', revisionId: 'forged-rev' }), /Use SetLook/);
 });
+
+void test('atomic carrier move updates piece position and lamp height in one edit with undo, redo and locks', () => {
+  const before = fixture();
+  const withLamp = apply(before, 'lamp', lamp('lamp', 'host')).scene;
+  const saved = readSceneLight(withLamp, 'lamp')!;
+  const lampEl = saved.element;
+  assert.ok(isLamp(lampEl));
+  const oldPos = withLamp.layouts.landscape.placements.host!.position;
+  const nextPos = { x: oldPos.x + 12, y: oldPos.y - 18 };
+  const nextHeight = lampEl.height + 18;
+
+  const moved = apply(withLamp, 'lamp', {
+    type: 'SetSceneLight',
+    lightKind: 'lamp',
+    light: { ...saved, element: { ...lampEl, height: nextHeight } },
+    carrier: { id: 'host', position: nextPos },
+  });
+
+  assert.deepEqual(moved.scene.layouts.landscape.placements.host!.position, nextPos);
+  assert.equal(moved.scene.hierarchy.elements.find(isLamp)!.height, nextHeight);
+
+  const undone = applyEdit(moved.scene, { ...moved.inverse, commandId: 'undo-move', expectedRevision: moved.scene.revisionId },
+    { actor: 'artist', revisionId: 'undone-move' });
+  assert.deepEqual(undone.scene.layouts.landscape.placements.host!.position, oldPos);
+  assert.equal(undone.scene.hierarchy.elements.find(isLamp)!.height, lampEl.height);
+
+  const redone = applyEdit(undone.scene, { ...undone.inverse, commandId: 'redo-move', expectedRevision: undone.scene.revisionId },
+    { actor: 'artist', revisionId: 'redone-move' });
+  assert.deepEqual(redone.scene.layouts.landscape.placements.host!.position, nextPos);
+  assert.equal(redone.scene.hierarchy.elements.find(isLamp)!.height, nextHeight);
+
+  // Carrier layout lock blocks atomic carrier move without confirmation.
+  const lockedHost = apply(withLamp, 'host', { type: 'SetLock', lock: 'layout' }).scene;
+  assert.throws(() => apply(lockedHost, 'lamp', {
+    type: 'SetSceneLight',
+    lightKind: 'lamp',
+    light: { ...readSceneLight(lockedHost, 'lamp')!, element: { ...lampEl, height: nextHeight } },
+    carrier: { id: 'host', position: nextPos },
+  }), LockError);
+
+  // Lamp artwork lock blocks height change in atomic carrier move without confirmation.
+  const lockedLamp = apply(withLamp, 'lamp', { type: 'SetLock', lock: 'artwork' }).scene;
+  assert.throws(() => apply(lockedLamp, 'lamp', {
+    type: 'SetSceneLight',
+    lightKind: 'lamp',
+    light: { ...readSceneLight(lockedLamp, 'lamp')!, element: { ...lampEl, height: nextHeight } },
+    carrier: { id: 'host', position: nextPos },
+  }), LockError);
+
+  // Descendant layout locks (lamp or sibling artwork) block atomic carrier move without confirmation.
+  for (const descendant of ['lamp', 'host-art']) {
+    const lockedChild = apply(withLamp, descendant, { type: 'SetLock', lock: 'layout' }).scene;
+    assert.throws(() => apply(lockedChild, 'lamp', {
+      type: 'SetSceneLight',
+      lightKind: 'lamp',
+      light: { ...readSceneLight(lockedChild, 'lamp')!, element: { ...lampEl, height: nextHeight } },
+      carrier: { id: 'host', position: nextPos },
+    }), LockError, `descendant layout lock on ${descendant} should block carrier move`);
+  }
+});

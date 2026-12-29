@@ -149,3 +149,39 @@ it("refuses a carried light on a lit prop and picture or tint overrides for a li
     ).toThrow(/light/);
   }
 });
+
+it("gives the pool full strength at half its depth, caps halo at 2/3 reach, and accepts preview height", () => {
+  const input = scene();
+  // top = 60 (180/3), depth = 0.3, reach = 100 -> pool depth = 30, half depth = 15
+  // lamp y = 50 -> with height = 25, floorY = 75 -> floorY - top = 15 = 0.5 * reach * depth -> full strength (0.36 * 0.6)
+  // halo diameter = min(2/3 * 100, 25 * 4) = 200/3
+  const doc = BuiltScene.parse({
+    ...input,
+    layouts: {
+      ...input.layouts,
+      landscape: {
+        ...input.layouts.landscape,
+        ground: { top: 105, depth: 0.3 },
+      },
+    },
+    hierarchy: {
+      ...input.hierarchy,
+      elements: input.hierarchy.elements.map((e) =>
+        e.id === "lamp" ? { ...e, height: 25 } : e,
+      ),
+    },
+  });
+  const drawn = drawScene(doc);
+  const effects = drawn.sprites.filter((s) => s.kind === "lightEffect");
+  const pool = effects.find((s) => s.blend === "screen")!;
+  const halo = effects.at(-1)!;
+  expect(pool.opacity).toBeCloseTo(0.6 * 0.36, 6);
+  expect(halo.transform.a * 64).toBeCloseTo((100 * 2) / 3, 6);
+
+  const preview = drawScene(doc, 0, { height: 5 });
+  const previewHalo = preview.sprites
+    .filter((s) => s.kind === "lightEffect")
+    .at(-1)!;
+  expect(previewHalo.transform.a * 64).toBeCloseTo(20, 6);
+  expect(() => drawScene(doc, 0, { height: 0 })).toThrow(/height/i);
+});
