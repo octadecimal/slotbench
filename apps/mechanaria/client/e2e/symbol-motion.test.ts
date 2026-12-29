@@ -20,6 +20,30 @@ test("a growing symbol draws outside its cell and outside the mask, stays behind
 
   const restShot = await page.locator("canvas").screenshot();
 
+  // With strength 0 (as reduced motion uses), the symbol is lifted out of the mask
+  // for the clip's full duration while every pixel matches rest exactly.
+  const playingAtZero = await page.evaluate(() => {
+    const { stage, cell, advance, draw } = window.symbolMotionProof;
+    void cell(0, 0).playClip("grow", { blend: 0, strength: 0 });
+    advance(400);
+    draw();
+    return stage.running.read("playing");
+  });
+  expect(playingAtZero).toHaveLength(1);
+  const strengthZeroShot = await page.locator("canvas").screenshot();
+  const strengthZeroDiff = await compare(page, strengthZeroShot, restShot, {
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+  });
+  expect(strengthZeroDiff.different).toBe(0);
+  await page.evaluate(() => {
+    const { advance, draw } = window.symbolMotionProof;
+    advance(450);
+    draw();
+  });
+
   // Grow cell (0, 0) (top-left) and cell (3, 0) (top-right, next to frame) simultaneously.
   const mid = await page.evaluate(() => {
     const { cell, advance, pixelAt } = window.symbolMotionProof;
