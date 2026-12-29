@@ -66,7 +66,7 @@ async function client(folder: string) {
 
 async function prepareSampleSixRounds(folder: string) {
   const bytes = await readFile(join(folder, "math/sample-six.tar"));
-  const verified = await verifyArchive(bytes);
+  const verified = verifyArchive(bytes);
   if (!verified.ok) throw new Error("Bad archive");
   const rounds = verified.archive.rounds.map((r) =>
     mustPass("round", checkRecordedRound(r)),
@@ -133,7 +133,6 @@ async function prepareSampleSixRounds(folder: string) {
 }
 
 const spinEndMs = 1100;
-const nothing = { x: 0, y: 0, width: 0, height: 0 };
 
 test.describe("wins in three sizes", () => {
   for (const [roundName, expectedMs] of [
@@ -443,7 +442,7 @@ test.describe("wins in three sizes", () => {
     ] as const) {
       if (gameName === "pocket-lines") {
         const bytes = await readFile(join(folder, "math/pocket-lines.tar"));
-        const verified = await verifyArchive(bytes);
+        const verified = verifyArchive(bytes);
         if (!verified.ok) throw new Error("Bad pocket-lines archive");
         const rounds = verified.archive.rounds.map((r) =>
           mustPass("round", checkRecordedRound(r)),
