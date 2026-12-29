@@ -738,7 +738,9 @@ void test('subscription slow-probe reports timeout even under forced GC', async 
   const fixtureUrl = new URL('./fixtures/plan-cli.mjs', import.meta.url);
   const subUrl = new URL('../../../libs/scenaria/planning/subscription.ts', import.meta.url);
   const script = `
+    import assert from 'node:assert/strict';
     import { subscriptionPlanSource } from ${JSON.stringify(subUrl.href)};
+    const traces = [];
     const source = subscriptionPlanSource({
       command: process.execPath,
       commandArgs: [${JSON.stringify(fileURLToPath(fixtureUrl))}, ${JSON.stringify(directory)}],
@@ -746,17 +748,24 @@ void test('subscription slow-probe reports timeout even under forced GC', async 
       model: 'gemini-test',
       journal: ${JSON.stringify(join(directory, 'notes'))},
       account: ${JSON.stringify(directory)},
-      commandTimeoutMs: 750,
+      commandTimeoutMs: 1500,
+      report: entry => traces.push(entry),
     });
     const timer = setInterval(() => global.gc(), 50);
     try {
       await source.ask('{"idea":"test"}', new AbortController().signal);
       process.exit(2);
     } catch (error) {
-      if (!(error instanceof Error) || error.message !== 'timeout') {
-        console.error(error);
-        process.exit(1);
-      }
+      assert.ok(error instanceof Error && error.message === 'timeout', String(error));
+      assert.equal(traces.length, 2, JSON.stringify(traces));
+      assert.deepEqual(
+        [traces[0]?.phase, traces[0]?.ended, traces[0]?.exitCode],
+        ['version', 'exited', 0],
+      );
+      assert.deepEqual(
+        [traces[1]?.phase, traces[1]?.ended, traces[1]?.error],
+        ['allowance', 'killed', 'Command timed out'],
+      );
     } finally {
       clearInterval(timer);
     }
