@@ -66,10 +66,15 @@ function loadSampleBundle() {
   };
 }
 
-async function mountSampleStore(page: Page) {
+async function mountSampleStore(
+  page: Page,
+  transformMotion?: (m: MotionDocument) => MotionDocument,
+) {
   const payload = loadSampleBundle();
   let savedScene: BuiltScene = structuredClone(payload.scene);
-  let savedMotion: MotionDocument | undefined = structuredClone(payload.motion);
+  let savedMotion: MotionDocument | undefined = transformMotion
+    ? transformMotion(structuredClone(payload.motion))
+    : structuredClone(payload.motion);
   let savedChecksum = payload.motionChecksum;
   let revNum = 1;
 
@@ -158,9 +163,35 @@ async function tabTo(
     const initial = await handle.evaluate((el) => {
       const active = document.activeElement;
       if (el === active) return "focused";
-      if (!active || active === document.body) return "forward";
-      const pos = active.compareDocumentPosition(el);
-      return pos & Node.DOCUMENT_POSITION_PRECEDING ? "backward" : "forward";
+      const focusables = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((node) => {
+        const r = node.getBoundingClientRect();
+        return r.width > 0 || r.height > 0;
+      });
+      const targetIdx = el instanceof HTMLElement ? focusables.indexOf(el) : -1;
+      if (targetIdx < 0) {
+        if (!active || active === document.body) return "forward";
+        const pos = active.compareDocumentPosition(el);
+        return pos & Node.DOCUMENT_POSITION_PRECEDING ? "backward" : "forward";
+      }
+      if (!active || active === document.body) {
+        const forwardSteps = targetIdx + 1;
+        const backwardSteps = focusables.length - targetIdx;
+        return backwardSteps < forwardSteps ? "backward" : "forward";
+      }
+      const activeIdx =
+        active instanceof HTMLElement ? focusables.indexOf(active) : -1;
+      if (activeIdx < 0) {
+        const pos = active.compareDocumentPosition(el);
+        return pos & Node.DOCUMENT_POSITION_PRECEDING ? "backward" : "forward";
+      }
+      const n = focusables.length;
+      const forwardSteps = (targetIdx - activeIdx + n) % n;
+      const backwardSteps = (activeIdx - targetIdx + n) % n;
+      return backwardSteps < forwardSteps ? "backward" : "forward";
     });
     if (initial === "focused") return;
     const key = initial === "backward" ? "Shift+Tab" : "Tab";
@@ -176,8 +207,21 @@ async function tabTo(
   }
 }
 
+async function pauseInitialScene(page: Page) {
+  const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+  await expect(pauseBtn).toBeVisible();
+  await pauseBtn.click();
+}
+
+async function pauseIfPlaying(page: Page) {
+  const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+  if (await pauseBtn.isVisible()) {
+    await pauseBtn.click();
+  }
+}
+
 test.describe("Studio Slice 12 full sequence suite", () => {
-  test("keyboard-only path: create, name, add 3 clips, move, resize, add/rename/remove marker, clip-and-back", async ({
+  test("keyboard-only path (create & edit blocks): pause, create, name, add 3 clips, move, resize, save", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -185,7 +229,13 @@ test.describe("Studio Slice 12 full sequence suite", () => {
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
 
-    // 100% keyboard-only journey: ZERO .click() calls, ZERO script .focus() calls
+    // 100% keyboard-only journey: ZERO .click() calls, ZERO script .focus() calls.
+    // Press Pause with the keyboard as soon as the scene is ready so software WebGL doesn't burn CPU.
+    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+    await expect(pauseBtn).toBeVisible();
+    await tabTo(page, pauseBtn);
+    await page.keyboard.press("Enter");
+
     const theSceneBtn = page
       .getByRole("button", { name: /The scene/i })
       .first();
@@ -217,7 +267,7 @@ test.describe("Studio Slice 12 full sequence suite", () => {
     }
     await expect(page.locator(".blk")).toHaveCount(3);
 
-    // Move first block by real page.keyboard presses (Tab to block, Space/Enter to select, ArrowRight x2)
+    // Move first block by real page.keyboard presses (Tab to block, Enter to select, ArrowRight x2)
     const blk0 = page.locator(".blk").nth(0);
     await tabTo(page, blk0);
     await page.keyboard.press("Enter");
@@ -237,7 +287,69 @@ test.describe("Studio Slice 12 full sequence suite", () => {
     );
     expect(Math.round((lenBeforeResize - lenAfterResize) * 1000)).toBe(50);
 
-    // Add marker, rename it, remove it — strictly by keyboard
+    // Save check + Mechanaria reader problems()
+    await expect
+      .poll(() => {
+        const seq = store
+          .getSaved()
+          .motion?.clips.find(
+            (c) => c.kind === "sequence" && c.name === "celebration win",
+          );
+        return seq?.kind === "sequence"
+          ? { blocks: seq.blocks.length, start0: seq.blocks[0]?.start ?? -1 }
+          : null;
+      })
+      .toEqual({ blocks: 3, start0: 100 });
+    const saved = store.getSaved();
+    expect(saved.motion).toBeDefined();
+    const parsed = readMotion(JSON.parse(JSON.stringify(saved.motion)));
+    expect(
+      problems(saved.scene, {
+        document: parsed,
+        checksum: saved.checksum,
+      }),
+    ).toEqual([]);
+  });
+
+  test("keyboard-only path (markers & clip-and-back): pause, open sequence, add/rename/remove marker, clip-and-back", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const store = await mountSampleStore(page, (m) => ({
+      ...m,
+      clips: [
+        ...m.clips,
+        {
+          kind: "sequence",
+          id: "kb-celebration",
+          name: "celebration win",
+          length: 5000,
+          blocks: [],
+          markers: [],
+        },
+      ],
+    }));
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+
+    // 100% keyboard-only journey: ZERO .click() calls, ZERO script .focus() calls.
+    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+    await expect(pauseBtn).toBeVisible();
+    await tabTo(page, pauseBtn);
+    await page.keyboard.press("Enter");
+
+    const theSceneBtn = page
+      .getByRole("button", { name: /The scene/i })
+      .first();
+    await tabTo(page, theSceneBtn);
+    await page.keyboard.press("Enter");
+
+    const seqRow = page.locator(".crow .clip", { hasText: "celebration win" });
+    await tabTo(page, seqRow);
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".details h2")).toHaveText("celebration win");
+
+    // Add marker, rename it, remove it while paused — strictly by keyboard
     const addMarkerBtn = page.getByRole("button", {
       name: "Add",
       exact: true,
@@ -261,11 +373,32 @@ test.describe("Studio Slice 12 full sequence suite", () => {
       "impact",
     );
 
-    // Show the clip itself and back — strictly by keyboard
+    const moreImpact = page.getByRole("button", { name: "More for impact" });
+    await tabTo(page, moreImpact);
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("menuitem", { name: "Remove" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".overl .mark")).toHaveCount(0);
+
+    // Add one block by keyboard (keeps sequence paused until clip-and-back), open the clip itself, and return
+    const addClipBtn = page.getByRole("button", { name: "Add clip" });
+    await tabTo(page, addClipBtn);
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Add a clip" });
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeHidden();
+    const blk0 = page.locator(".blk").nth(0);
+    await expect(blk0).toHaveAttribute("aria-pressed", "true");
+
     const showClipBtn = page.getByRole("button", {
       name: /Show the clip itself/i,
     });
     await tabTo(page, showClipBtn);
+    await page.keyboard.press("Enter");
+    await expect(pauseBtn).toBeVisible();
+    await tabTo(page, pauseBtn);
     await page.keyboard.press("Enter");
     const backBtn = page.getByRole("button", {
       name: /Back to celebration win/i,
@@ -279,28 +412,17 @@ test.describe("Studio Slice 12 full sequence suite", () => {
       "true",
     );
 
-    // Remove marker — strictly by keyboard (Enter opens menu -> ArrowDown to Remove -> Enter)
-    const moreImpact = page.getByRole("button", { name: "More for impact" });
-    await tabTo(page, moreImpact);
-    await page.keyboard.press("Enter");
-    await page.keyboard.press("ArrowDown");
-    await expect(page.getByRole("menuitem", { name: "Remove" })).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(page.locator(".overl .mark")).toHaveCount(0);
-
-    // Save check + Mechanaria reader problems() (no wall-clock timer)
+    // Save check + Mechanaria reader problems()
     await expect
       .poll(() => {
         const seq = store
           .getSaved()
-          .motion?.clips.find(
-            (c) => c.kind === "sequence" && c.name === "celebration win",
-          );
+          .motion?.clips.find((c) => c.id === "kb-celebration");
         return seq?.kind === "sequence"
           ? { blocks: seq.blocks.length, markers: seq.markers.length }
           : null;
       })
-      .toEqual({ blocks: 3, markers: 0 });
+      .toEqual({ blocks: 1, markers: 0 });
     const saved = store.getSaved();
     expect(saved.motion).toBeDefined();
     const parsed = readMotion(JSON.parse(JSON.stringify(saved.motion)));
@@ -318,6 +440,8 @@ test.describe("Studio Slice 12 full sequence suite", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await mountSampleStore(page);
     await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+    await pauseInitialScene(page);
 
     await page
       .getByRole("button", { name: /The scene/i })
@@ -334,7 +458,7 @@ test.describe("Studio Slice 12 full sequence suite", () => {
       .first()
       .click();
 
-    await page.getByRole("button", { name: "Pause everything" }).click();
+    await pauseIfPlaying(page);
     await page.evaluate(() => {
       window.__animatica?.seek(0);
     });
@@ -420,6 +544,7 @@ test.describe("Studio Slice 12 full sequence suite", () => {
     await mountSampleStore(page);
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
+    await pauseInitialScene(page);
 
     // Open the existing "big win" sequence (which has 4 blocks) and pause it
     await page
@@ -482,6 +607,8 @@ test.describe("Studio Slice 12 full sequence suite", () => {
   }) => {
     await mountSampleStore(page);
     await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+    await pauseInitialScene(page);
 
     await page
       .getByRole("button", { name: /The scene/i })
@@ -527,8 +654,12 @@ test.describe("Studio Slice 12 full sequence suite", () => {
         });
     }
 
-    // 4x CPU slowdown at phone size (390x844) with 7 blocks
+    // 4x CPU slowdown at phone size (390x844) with 7 blocks playing live
     await page.setViewportSize({ width: 390, height: 844 });
+    const playBtn = page.getByRole("button", { name: "Play everything" });
+    if (await playBtn.isVisible()) {
+      await playBtn.click();
+    }
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
     await page.evaluate(() => {
@@ -558,13 +689,14 @@ test.describe("Studio Slice 12 full sequence suite", () => {
     expect(maxDraw).toBeLessThan(35);
   });
 
-  test("clip renamed/removed while sequence is open, missing clip, Appears at, and 20 blocks", async ({
+  test("clip renamed and removed while sequence is open, and Undo restores both", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await mountSampleStore(page);
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
+    await pauseInitialScene(page);
 
     await page
       .getByRole("button", { name: /The scene/i })
@@ -572,16 +704,9 @@ test.describe("Studio Slice 12 full sequence suite", () => {
       .click();
     await page.locator(".crow .clip", { hasText: "big win" }).click();
     await expect(page.locator(".blk")).toHaveCount(4);
+    await pauseIfPlaying(page);
 
     // Rename a clip while the sequence is open -> block shows new name at once
-    const crownBlk = page.locator(".blk", { hasText: "win" }).first();
-    await crownBlk.click();
-    await expect(page.locator("#bpl")).toBeVisible();
-    await page.locator("#bpl").selectOption("game");
-    await expect(
-      page.getByText(/The game has to say where, or the whole sequence/i),
-    ).toBeVisible();
-
     await page.evaluate(() => {
       window.__animatica?.runCommand({
         kind: "rename-clip",
@@ -607,17 +732,101 @@ test.describe("Studio Slice 12 full sequence suite", () => {
     await expect(page.locator(".blk")).toHaveCount(3);
     await page.keyboard.press("Control+z");
     await expect(page.locator(".blk")).toHaveCount(4);
+  });
 
-    // Add 16 more blocks (total 20) and verify scroll container caps at 7 rows on desktop and 5 on phone
-    for (let i = 0; i < 16; i++) {
-      await page.getByRole("button", { name: "Add clip" }).click();
-      await page
-        .getByRole("dialog", { name: "Add a clip" })
-        .locator("button:not([aria-label='Close'])")
-        .first()
-        .click();
-    }
+  test("missing clip row stays visible and removable, and Appears at sets game place with warning", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mountSampleStore(page, (m) => ({
+      ...m,
+      clips: m.clips.map((c) =>
+        c.kind === "sequence" && c.id === "big-win"
+          ? {
+              ...c,
+              blocks: [
+                ...c.blocks,
+                {
+                  id: "b-missing",
+                  clipId: "missing-clip-id",
+                  start: 300,
+                  length: 600,
+                },
+              ],
+            }
+          : c,
+      ),
+    }));
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+    await pauseInitialScene(page);
+
+    await page
+      .getByRole("button", { name: /The scene/i })
+      .first()
+      .click();
+    await page.locator(".crow .clip", { hasText: "big win" }).click();
+    await expect(page.locator(".blk")).toHaveCount(5);
+    await pauseIfPlaying(page);
+
+    // Appears at: choosing "game" shows the game-place warning
+    const crownBlk = page.locator(".blk", { hasText: "win" }).first();
+    await crownBlk.click();
+    await expect(page.locator("#bpl")).toBeVisible();
+    await page.locator("#bpl").selectOption("game");
+    await expect(
+      page.getByText(/The game has to say where, or the whole sequence/i),
+    ).toBeVisible();
+
+    // Missing clip block stays visible, names the fault, and can be removed + undone
+    const missingBlk = page.locator(".blk.blk-warn");
+    await expect(missingBlk).toContainText("missing clip");
+    await missingBlk.click();
+    await expect(page.getByText("The block’s clip is missing.")).toBeVisible();
+    await page.getByRole("button", { name: "Remove" }).click();
+    await expect(page.locator(".blk")).toHaveCount(4);
+    await page.keyboard.press("Control+z");
+    await expect(page.locator(".blk")).toHaveCount(5);
+  });
+
+  test("twenty blocks cap strip scroll height on desktop and phone", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mountSampleStore(page, (m) => ({
+      ...m,
+      clips: m.clips.map((c) => {
+        if (c.kind !== "sequence" || c.id !== "big-win") return c;
+        const extraBlocks = Array.from({ length: 16 }, (_, idx) => ({
+          id: `b-extra-${(idx + 1).toString()}`,
+          clipId: "guardian-cheer",
+          start: (idx % 10) * 100,
+          length: 1000,
+        }));
+        return { ...c, blocks: [...c.blocks, ...extraBlocks] };
+      }),
+    }));
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+    await pauseInitialScene(page);
+
+    await page
+      .getByRole("button", { name: /The scene/i })
+      .first()
+      .click();
+    await page.locator(".crow .clip", { hasText: "big win" }).click();
     await expect(page.locator(".blk")).toHaveCount(20);
+    await pauseIfPlaying(page);
+
+    // Keep one real "Add clip" flow on top of the 20-block prepared sequence
+    await page.getByRole("button", { name: "Add clip" }).click();
+    await page
+      .getByRole("dialog", { name: "Add a clip" })
+      .locator("button:not([aria-label='Close'])")
+      .first()
+      .click();
+    await expect(page.locator(".blk")).toHaveCount(21);
+
     const desktopScrollH = await page
       .locator(".seq-scroll")
       .evaluate((el) => el.clientHeight);
@@ -636,6 +845,7 @@ test.describe("Studio Slice 12 full sequence suite", () => {
     await mountSampleStore(page);
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
+    await pauseInitialScene(page);
 
     const assertMarksInRows = async () => {
       const result = await page.evaluate(() => {
@@ -687,6 +897,7 @@ test.describe("Studio Slice 12 full sequence suite", () => {
       .click();
     await page.locator(".crow .clip", { hasText: "big win" }).click();
     await expect(page.locator(".seq-strip")).toBeVisible();
+    await pauseIfPlaying(page);
     await assertMarksInRows();
 
     // Phone 390: Elements drawer in sequence view
@@ -702,6 +913,7 @@ test.describe("Studio Slice 12 full sequence suite", () => {
     await mountSampleStore(page);
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
+    await pauseInitialScene(page);
 
     await page
       .getByRole("button", { name: /The scene/i })
@@ -709,6 +921,7 @@ test.describe("Studio Slice 12 full sequence suite", () => {
       .click();
     await page.locator(".crow .clip", { hasText: "big win" }).click();
     await expect(page.locator(".seq-strip")).toBeVisible();
+    await pauseIfPlaying(page);
 
     await page.evaluate(() => {
       window.__animatica?.runCommand({

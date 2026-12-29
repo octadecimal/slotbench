@@ -73,6 +73,7 @@ function loadSampleBundle() {
 async function mountSampleStore(
   page: Page,
   transformMotion?: (m: MotionDocument) => MotionDocument,
+  swapPictureIds?: Readonly<Record<string, string>>,
 ) {
   const payload = loadSampleBundle();
   let savedScene: BuiltScene = structuredClone(payload.scene);
@@ -137,7 +138,8 @@ async function mountSampleStore(
     const id = decodeURIComponent(
       new URL(route.request().url()).pathname.split("/").pop() ?? "",
     );
-    const buf = payload.pictureBytes.get(id);
+    const resolvedId = swapPictureIds?.[id] ?? id;
+    const buf = payload.pictureBytes.get(resolvedId);
     if (buf) {
       await route.fulfill({ status: 200, contentType: "image/png", body: buf });
       return;
@@ -146,10 +148,24 @@ async function mountSampleStore(
   });
 }
 
+async function pauseInitialScene(page: Page) {
+  const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+  await expect(pauseBtn).toBeVisible();
+  await pauseBtn.click();
+}
+
+async function pauseIfPlaying(page: Page) {
+  const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+  if (await pauseBtn.isVisible()) {
+    await pauseBtn.click();
+  }
+}
+
 async function openBigWin(page: Page, width = 1440, height = 900) {
   await page.setViewportSize({ width, height });
   await page.goto("/");
   await page.waitForSelector(".stage-canvas canvas");
+  await pauseInitialScene(page);
   if (width <= 760) {
     await page.getByRole("button", { name: "Elements" }).click();
     await page.locator(".rail-row", { hasText: "The scene" }).first().click();
@@ -295,11 +311,7 @@ test.describe("Studio Slice 12 review findings", () => {
         return { ...m, clips: [...clips, seq] };
       };
 
-    const captureCellAt = async (
-      removeJarIdle: boolean,
-      openSeq: boolean,
-      timeMs: number,
-    ) => {
+    const openForeignContext = async (removeJarIdle: boolean) => {
       const ctx = await browser.newContext({
         viewport: { width: 1440, height: 900 },
       });
@@ -307,16 +319,11 @@ test.describe("Studio Slice 12 review findings", () => {
       await mountSampleStore(page, makeForeignMotion(removeJarIdle));
       await page.goto("/");
       await page.waitForSelector(".stage-canvas canvas");
-      if (openSeq) {
-        await page
-          .locator(".rail-row", { hasText: "The scene" })
-          .first()
-          .click();
-        await page.locator(".crow .clip", { hasText: "foreign cell" }).click();
-        await expect(page.locator(".seq-strip")).toBeVisible();
-      }
-      const pauseBtn = page.getByRole("button", { name: "Pause everything" });
-      if (await pauseBtn.isVisible()) await pauseBtn.click();
+      await pauseInitialScene(page);
+      return { ctx, page };
+    };
+
+    const sampleAt = async (page: Page, timeMs: number) => {
       await page.evaluate(
         ({ t }) => {
           window.__animatica?.seek(t);
@@ -330,8 +337,7 @@ test.describe("Studio Slice 12 review findings", () => {
         },
         { t: timeMs },
       );
-      // Sample pixels inside reel 2 row 1 hit box (col=1, row=0) and a neighbor cell (col=0, row=0)
-      const data = await page.evaluate(() => {
+      return page.evaluate(() => {
         const canvas = document.querySelector<HTMLCanvasElement>(
           ".stage-canvas canvas",
         );
@@ -373,23 +379,37 @@ test.describe("Studio Slice 12 review findings", () => {
           neighbor: sampleBox(neighborBtn),
         };
       });
-      await ctx.close();
-      return data;
     };
 
-    // At 500ms: cell (1,0) with jar idle enabled must be 100% IDENTICAL to cell (1,0) with jar idle removed!
-    const withJarIdle500 = await captureCellAt(false, true, 500);
-    const withoutJarIdle500 = await captureCellAt(true, true, 500);
-    expect(withJarIdle500).not.toBeNull();
-    expect(withoutJarIdle500).not.toBeNull();
-    expect(withJarIdle500?.cell).toBe(withoutJarIdle500?.cell);
+    const withJar = await openForeignContext(false);
+    const withoutJar = await openForeignContext(true);
+    try {
+      // Pure idle at 1600 ms without sequence open
+      const pureIdle1600 = await sampleAt(withJar.page, 1600);
 
-    // At 1600ms (after Crown's 1200ms block finishes): cell (1,0) matches Jar's idle at 1600ms without the sequence,
-    // and neighbor cell (0,0) is unchanged!
-    const afterBlock1600 = await captureCellAt(false, true, 1600);
-    const pureIdle1600 = await captureCellAt(false, false, 1600);
-    expect(afterBlock1600?.cell).toBe(pureIdle1600?.cell);
-    expect(afterBlock1600?.neighbor).toBe(pureIdle1600?.neighbor);
+      for (const p of [withJar.page, withoutJar.page]) {
+        await p.locator(".rail-row", { hasText: "The scene" }).first().click();
+        await p.locator(".crow .clip", { hasText: "foreign cell" }).click();
+        await expect(p.locator(".seq-strip")).toBeVisible();
+        await pauseIfPlaying(p);
+      }
+
+      // At 500ms: cell (1,0) with jar idle enabled must be 100% IDENTICAL to cell (1,0) with jar idle removed!
+      const withJarIdle500 = await sampleAt(withJar.page, 500);
+      const withoutJarIdle500 = await sampleAt(withoutJar.page, 500);
+      expect(withJarIdle500).not.toBeNull();
+      expect(withoutJarIdle500).not.toBeNull();
+      expect(withJarIdle500?.cell).toBe(withoutJarIdle500?.cell);
+
+      // At 1600ms (after Crown's 1200ms block finishes): cell (1,0) matches Jar's idle at 1600ms without the sequence,
+      // and neighbor cell (0,0) is unchanged!
+      const afterBlock1600 = await sampleAt(withJar.page, 1600);
+      expect(afterBlock1600?.cell).toBe(pureIdle1600?.cell);
+      expect(afterBlock1600?.neighbor).toBe(pureIdle1600?.neighbor);
+    } finally {
+      await withJar.ctx.close();
+      await withoutJar.ctx.close();
+    }
   });
 
   test("Finding 3: Undo of last block removal while paused at 1s leaves sequence playable on Play", async ({
@@ -610,7 +630,7 @@ test.describe("Studio Slice 12 review findings", () => {
     );
   });
 
-  test("Findings 6, 8, 10, Come-Along 1-3, missing clip, and clip-and-back time", async ({
+  test("Findings 6, 8, missing clip, marker equality, and clip-and-back time", async ({
     page,
   }) => {
     await mountSampleStore(page, (m) => {
@@ -640,11 +660,13 @@ test.describe("Studio Slice 12 review findings", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
+    await pauseInitialScene(page);
 
     // Open long sixty
     await page.locator(".rail-row", { hasText: "The scene" }).first().click();
     await page.locator(".crow .clip", { hasText: "long sixty" }).click();
     await expect(page.locator(".seq-strip")).toBeVisible();
+    await pauseIfPlaying(page);
 
     // Finding 8 & Review-3 Blocker 2: 60s length -> ArrowLeft to 59.95s tightens max to 59950; Undo restores 60.0s!
     const lenSlider = page.locator("#s-q-len");
@@ -660,7 +682,7 @@ test.describe("Studio Slice 12 review findings", () => {
     await expect(lenSlider).toHaveAttribute("max", "60000");
 
     // Finding 6: pause at 1300ms -> Time slider value is 1300, ArrowRight moves to 1350! (Shift+Tab from first block, no script focus!)
-    await page.getByRole("button", { name: "Pause everything" }).click();
+    await pauseIfPlaying(page);
     await page.evaluate(() => window.__animatica?.seekSequence(1300));
     const timeSlider = page.locator(".seq-time-slider");
     await expect(timeSlider).toHaveValue("1300");
@@ -693,6 +715,14 @@ test.describe("Studio Slice 12 review findings", () => {
     );
     expect(restoredTime).toBeGreaterThanOrEqual(1350);
     expect(restoredTime).toBeLessThan(2500);
+  });
+
+  test("Finding 10 and Come-Along 1-2: Add clip keyboard focus trap, scene click stops playback, and Undo clears Back to sequence", async ({
+    page,
+  }) => {
+    await mountSampleStore(page);
+    await openBigWin(page, 1440, 900);
+    await pauseIfPlaying(page);
 
     // Come-Along 2: Add clip by keyboard traps focus and focuses new block after choice (no script focus!)
     const addClipBtn = page.getByRole("button", { name: "Add clip" });
@@ -746,9 +776,10 @@ test.describe("Studio Slice 12 review findings", () => {
     );
   });
 
-  test("Blocker 4 & Small Point 1: elementFromPoint + real drag for short blocks (0s, 51.50s, 59.90s), close markers (10.00/10.05/10.10s) at 360/390/768/1440, 1px sweep, and backdrop focus", async ({
-    page,
-  }) => {
+  const verifyShortBlocksAndCloseMarkers = async (
+    page: Page,
+    widths: readonly number[],
+  ) => {
     const veryLongName =
       "extremely long celebration sequence name that must truncate with ellipsis without hiding add clip";
     await mountSampleStore(page, (m) => {
@@ -789,12 +820,13 @@ test.describe("Studio Slice 12 review findings", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
+    await pauseInitialScene(page);
     await page.locator(".rail-row", { hasText: "The scene" }).first().click();
     await page.locator(".crow .clip", { hasText: "extremely long" }).click();
     await expect(page.locator(".seq-strip")).toBeVisible();
-    await page.getByRole("button", { name: "Pause everything" }).click();
+    await pauseIfPlaying(page);
 
-    for (const width of [360, 390, 768, 1440]) {
+    for (const width of widths) {
       const height = width <= 760 ? 844 : 900;
       await page.setViewportSize({ width, height });
       await expect
@@ -1066,6 +1098,50 @@ test.describe("Studio Slice 12 review findings", () => {
         ).toHaveCount(1);
       }
     }
+  };
+
+  test("Blocker 4a: elementFromPoint + real drag for short blocks and close markers at phone widths (360, 390)", async ({
+    page,
+  }) => {
+    await verifyShortBlocksAndCloseMarkers(page, [360, 390]);
+  });
+
+  test("Blocker 4b: elementFromPoint + real drag for short blocks and close markers at tablet and desktop widths (768, 1440)", async ({
+    page,
+  }) => {
+    await verifyShortBlocksAndCloseMarkers(page, [768, 1440]);
+  });
+
+  test("Small Point 1: Add clip backdrop returns focus and 1px sweep across 360..1440 never hides Add clip", async ({
+    page,
+  }) => {
+    const veryLongName =
+      "extremely long celebration sequence name that must truncate with ellipsis without hiding add clip";
+    await mountSampleStore(page, (m) => ({
+      ...m,
+      clips: [
+        ...m.clips,
+        {
+          kind: "sequence",
+          id: "seq-long-name",
+          name: veryLongName,
+          length: 60000,
+          blocks: [
+            { id: "b-start", clipId: "guardian-cheer", start: 0, length: 100 },
+          ],
+          markers: [],
+        },
+      ],
+    }));
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+    await pauseInitialScene(page);
+    await page.locator(".rail-row", { hasText: "The scene" }).first().click();
+    await page.locator(".crow .clip", { hasText: "extremely long" }).click();
+    await expect(page.locator(".seq-strip")).toBeVisible();
+    await pauseIfPlaying(page);
 
     // Small Point 1: clicking the Add clip backdrop returns focus to "Add clip"
     const addClipBtn = page.getByRole("button", { name: "Add clip" });
@@ -1184,6 +1260,7 @@ test.describe("Studio Slice 12 review findings", () => {
       const p1 = await ctx1.newPage();
       await p1.goto(`http://127.0.0.1:${port.toString()}/`);
       await p1.waitForSelector(".stage-canvas canvas");
+      await pauseInitialScene(p1);
       await p1.locator(".rail-row", { hasText: "The scene" }).first().click();
       await p1.getByRole("button", { name: "New sequence" }).click();
       await p1.locator("#ren").fill("disk check");
@@ -1204,6 +1281,7 @@ test.describe("Studio Slice 12 review findings", () => {
       const p2 = await ctx2.newPage();
       await p2.goto(`http://127.0.0.1:${port.toString()}/`);
       await p2.waitForSelector(".stage-canvas canvas");
+      await pauseInitialScene(p2);
       await p2.locator(".rail-row", { hasText: "The scene" }).first().click();
       await expect(
         p2.locator(".crow .clip", { hasText: "disk check" }),
@@ -1318,7 +1396,7 @@ test.describe("Studio Slice 12 review findings", () => {
     }
   });
 
-  test("Review-3 Blocker 2 & Small Point 3: slider range follows committed value (Undo restores prior limits), reviewer chain never stores start >= length, drag out-and-back works in one gesture, and lostpointercapture cancels", async ({
+  test("Review-3 Blocker 2a: sequence length slider range follows committed value (850 ms min, 60 s drag out-and-back and 59.95 s max, Undo restores)", async ({
     page,
   }) => {
     await mountSampleStore(page, (m) => {
@@ -1338,37 +1416,18 @@ test.describe("Studio Slice 12 review findings", () => {
         blocks: [],
         markers: [],
       };
-      const blockEdge: Sequence = {
-        kind: "sequence",
-        id: "block-edge",
-        name: "Block edge",
-        length: 5000,
-        blocks: [
-          {
-            id: "b-start-edge",
-            clipId: "guardian-cheer",
-            start: 4950,
-            length: 50,
-          },
-          {
-            id: "b-len-edge",
-            clipId: "guardian-cheer",
-            start: 1000,
-            length: 50,
-          },
-        ],
-        markers: [],
-      };
-      return { ...m, clips: [...m.clips, shortEmpty, long60s, blockEdge] };
+      return { ...m, clips: [...m.clips, shortEmpty, long60s] };
     });
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
+    await pauseInitialScene(page);
     await page.locator(".rail-row", { hasText: "The scene" }).first().click();
 
     // 1. Imported 850 ms empty sequence: 850 -> 900 commits min=900 (Home stays 900); Undo brings 850 back!
     await page.locator(".crow .clip", { hasText: "Short empty" }).click();
+    await pauseIfPlaying(page);
     const seqLenSlider = page.locator("#s-q-len");
     await expect(seqLenSlider).toHaveValue("850");
     await expect(seqLenSlider).toHaveAttribute("min", "850");
@@ -1386,6 +1445,7 @@ test.describe("Studio Slice 12 review findings", () => {
     //    committed 60000 -> 59950 tightens max=59950; Undo brings 60000 back!
     await page.locator(".rail-row", { hasText: "The scene" }).first().click();
     await page.locator(".crow .clip", { hasText: "Long 60s" }).click();
+    await pauseIfPlaying(page);
     await expect(seqLenSlider).toHaveValue("60000");
     await expect(seqLenSlider).toHaveAttribute("max", "60000");
     const sBox = await seqLenSlider.boundingBox();
@@ -1417,15 +1477,50 @@ test.describe("Studio Slice 12 review findings", () => {
     await page.keyboard.press("Control+z");
     await expect(seqLenSlider).toHaveValue("60000");
     await expect(seqLenSlider).toHaveAttribute("max", "60000");
+  });
 
-    // 3. Reviewer chain on UI: Block edge (5000 ms, b-start-edge at 4950, b-len-edge at 1000/50):
-    //    move b-start-edge to 0, shorten sequence to 1100, Undo, Redo, press End on Starts -> 1000 (< 1100)!
+  test("Review-3 Blocker 2b & Small Point 3: reviewer chain never stores start >= length, lasts min tightens, and lostpointercapture cancels", async ({
+    page,
+  }) => {
+    await mountSampleStore(page, (m) => {
+      const blockEdge: Sequence = {
+        kind: "sequence",
+        id: "block-edge",
+        name: "Block edge",
+        length: 5000,
+        blocks: [
+          {
+            id: "b-start-edge",
+            clipId: "guardian-cheer",
+            start: 4950,
+            length: 50,
+          },
+          {
+            id: "b-len-edge",
+            clipId: "guardian-cheer",
+            start: 1000,
+            length: 50,
+          },
+        ],
+        markers: [],
+      };
+      return { ...m, clips: [...m.clips, blockEdge] };
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+    await pauseInitialScene(page);
     await page.locator(".rail-row", { hasText: "The scene" }).first().click();
     await page.locator(".crow .clip", { hasText: "Block edge" }).click();
-    await page.locator('.seq-strip .blk[data-block-id="b-start-edge"]').click();
+    await pauseIfPlaying(page);
+
+    const seqLenSlider = page.locator("#s-q-len");
     const bAtSlider = page.locator("#s-b-at");
     const bLenSlider = page.locator("#s-b-len");
 
+    // 1. Reviewer chain on UI: move b-start-edge to 0, shorten sequence to 1100, Undo, Redo, press End on Starts -> 1000 (< 1100)!
+    await page.locator('.seq-strip .blk[data-block-id="b-start-edge"]').click();
     await expect(bAtSlider).toHaveValue("4950");
     await bAtSlider.focus();
     await page.keyboard.press("Home");
@@ -1435,6 +1530,7 @@ test.describe("Studio Slice 12 review findings", () => {
     // Return to Whole sequence view to shorten sequence to 1100 ms (b-len-edge is at 1000 -> min length 1100)
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await page.locator(".crow .clip", { hasText: "Block edge" }).click();
+    await pauseIfPlaying(page);
     await expect(seqLenSlider).toBeVisible();
     await seqLenSlider.focus();
     await page.keyboard.press("Home");
@@ -1455,7 +1551,7 @@ test.describe("Studio Slice 12 review findings", () => {
     await page.keyboard.press("Control+z");
     await expect(bAtSlider).toHaveValue("4950");
 
-    // Lasts lower limit 50 -> 100 tightens min to 100; Undo restores 50!
+    // 2. Lasts lower limit 50 -> 100 tightens min to 100; Undo restores 50!
     await page.locator('.seq-strip .blk[data-block-id="b-len-edge"]').click();
     await expect(bLenSlider).toHaveValue("50");
     await expect(bLenSlider).toHaveAttribute("min", "50");
@@ -1467,7 +1563,7 @@ test.describe("Studio Slice 12 review findings", () => {
     await expect(bLenSlider).toHaveValue("50");
     await expect(bLenSlider).toHaveAttribute("min", "50");
 
-    // 4. Small Point 3: slider lostpointercapture without pointerup cancels; ordinary pointer drag commits
+    // 3. Small Point 3: slider lostpointercapture without pointerup cancels; ordinary pointer drag commits
     await page.locator('.seq-strip .blk[data-block-id="b-start-edge"]').click();
     await expect(bAtSlider).toHaveValue("4950");
     await bAtSlider.evaluate((el) => {
@@ -1513,202 +1609,212 @@ test.describe("Studio Slice 12 review findings", () => {
     await expect(bAtSlider).toHaveValue("4950");
   });
 
-  test("Review-3 Blocker 3: expanded compact marker label is pointer-events:none — pixel ownership never changes on hover/focus/select for 3 and 6 close markers at 360/390/768/1440", async ({
-    page,
-  }) => {
-    await mountSampleStore(page, (m) => {
-      const seq3: Sequence = {
-        kind: "sequence",
-        id: "close-3",
-        name: "Close three",
-        length: 60000,
-        blocks: [
-          { id: "b1", clipId: "guardian-cheer", start: 0, length: 1500 },
-        ],
-        markers: [
-          { name: "m-1", at: 10000 },
-          { name: "m-2", at: 10050 },
-          { name: "m-3", at: 10100 },
-        ],
-      };
-      const seq6: Sequence = {
-        kind: "sequence",
-        id: "close-6",
-        name: "Close six",
-        length: 60000,
-        blocks: [
-          { id: "b1", clipId: "guardian-cheer", start: 0, length: 1500 },
-        ],
-        markers: [
-          { name: "m-1", at: 10000 },
-          { name: "m-2", at: 10050 },
-          { name: "m-3", at: 10100 },
-          { name: "m-4", at: 10150 },
-          { name: "m-5", at: 10200 },
-          { name: "m-6", at: 10250 },
-        ],
-      };
-      return { ...m, clips: [...m.clips, seq3, seq6] };
-    });
+  const verifyCloseMarkerPixelOwnership = async (
+    page: Page,
+    caseSpec: {
+      readonly id: string;
+      readonly name: string;
+      readonly markers: readonly {
+        readonly name: string;
+        readonly at: number;
+      }[];
+    },
+  ) => {
+    await mountSampleStore(page, (m) => ({
+      ...m,
+      clips: [
+        ...m.clips,
+        {
+          kind: "sequence",
+          id: caseSpec.id,
+          name: caseSpec.name,
+          length: 60000,
+          blocks: [
+            { id: "b1", clipId: "guardian-cheer", start: 0, length: 1500 },
+          ],
+          markers: [...caseSpec.markers],
+        },
+      ],
+    }));
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
-    await page.getByRole("button", { name: "Pause everything" }).click();
+    await pauseInitialScene(page);
+    await page.locator(".rail-row", { hasText: "The scene" }).first().click();
+    await page.locator(".crow .clip", { hasText: caseSpec.name }).click();
+    await expect(page.locator(".seq-strip .mark")).toHaveCount(
+      caseSpec.markers.length,
+    );
+    await pauseIfPlaying(page);
 
-    for (const caseSpec of [
-      { name: "Close three", count: 3 },
-      { name: "Close six", count: 6 },
-    ]) {
-      await page.locator(".rail-row", { hasText: "The scene" }).first().click();
-      await page.locator(".crow .clip", { hasText: caseSpec.name }).click();
-      await expect(page.locator(".seq-strip .mark")).toHaveCount(
-        caseSpec.count,
-      );
+    for (const width of [360, 390, 768, 1440]) {
+      const height = width <= 760 ? 844 : 900;
+      await page.setViewportSize({ width, height });
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              document
+                .querySelector(".seq-strip .overl")
+                ?.getBoundingClientRect().width ?? 0,
+          ),
+        )
+        .toBeGreaterThan(50);
 
-      for (const width of [360, 390, 768, 1440]) {
-        const height = width <= 760 ? 844 : 900;
-        await page.setViewportSize({ width, height });
-        await expect
-          .poll(() =>
-            page.evaluate(
-              () =>
-                document
-                  .querySelector(".seq-strip .overl")
-                  ?.getBoundingClientRect().width ?? 0,
+      const sampleRow = async () =>
+        page.evaluate(() => {
+          const overl =
+            document.querySelector<HTMLElement>(".seq-strip .overl");
+          const btns = Array.from(
+            document.querySelectorAll<HTMLButtonElement>(
+              ".seq-strip .mark button",
             ),
-          )
-          .toBeGreaterThan(50);
-
-        const sampleRow = async () =>
-          page.evaluate(() => {
-            const overl =
-              document.querySelector<HTMLElement>(".seq-strip .overl");
-            const btns = Array.from(
-              document.querySelectorAll<HTMLButtonElement>(
-                ".seq-strip .mark button",
-              ),
-            );
-            if (!overl || btns.length === 0) {
-              return { fits: false, owners: [] as string[] };
-            }
-            const or = overl.getBoundingClientRect();
-            const rects = btns.map((b) => b.getBoundingClientRect());
-            const minLeft = Math.max(
-              or.left + 1,
-              Math.min(...rects.map((r) => r.left)),
-            );
-            const maxRight = Math.min(
-              or.right - 1,
-              Math.max(...rects.map((r) => r.right)),
-            );
-            const midY = (rects[0]?.top ?? or.top) + 9;
-            // Check whether lane holds all marker buttons without overlap
-            let fits = true;
-            for (let i = 1; i < rects.length; i += 1) {
-              const prev = rects[i - 1];
-              const cur = rects[i];
-              if (prev && cur && cur.left < prev.right - 0.5) {
-                fits = false;
-                break;
-              }
-            }
-            const owners: string[] = [];
-            for (let x = minLeft; x <= maxRight; x += 2) {
-              const hit = document.elementFromPoint(x, midY);
-              const btn = hit?.closest<HTMLButtonElement>(
-                ".seq-strip .mark button",
-              );
-              const label = btn?.getAttribute("aria-label") ?? "none";
-              const nameMatch = label.match(/^Marker (\S+)/);
-              owners.push(nameMatch?.[1] ?? "none");
-            }
-            return { fits, owners };
-          });
-
-        // Clear hover & focus first
-        await page.mouse.move(1, 1);
-        await page.evaluate(() => {
-          if (document.activeElement instanceof HTMLElement) {
-            document.activeElement.blur();
+          );
+          if (!overl || btns.length === 0) {
+            return { fits: false, owners: [] as string[] };
           }
+          const or = overl.getBoundingClientRect();
+          const rects = btns.map((b) => b.getBoundingClientRect());
+          const minLeft = Math.max(
+            or.left + 1,
+            Math.min(...rects.map((r) => r.left)),
+          );
+          const maxRight = Math.min(
+            or.right - 1,
+            Math.max(...rects.map((r) => r.right)),
+          );
+          const midY = (rects[0]?.top ?? or.top) + 9;
+          // Check whether lane holds all marker buttons without overlap
+          let fits = true;
+          for (let i = 1; i < rects.length; i += 1) {
+            const prev = rects[i - 1];
+            const cur = rects[i];
+            if (prev && cur && cur.left < prev.right - 0.5) {
+              fits = false;
+              break;
+            }
+          }
+          const owners: string[] = [];
+          for (let x = minLeft; x <= maxRight; x += 2) {
+            const hit = document.elementFromPoint(x, midY);
+            const btn = hit?.closest<HTMLButtonElement>(
+              ".seq-strip .mark button",
+            );
+            const label = btn?.getAttribute("aria-label") ?? "none";
+            const nameMatch = label.match(/^Marker (\S+)/);
+            owners.push(nameMatch?.[1] ?? "none");
+          }
+          return { fits, owners };
         });
-        const baseline = await sampleRow();
-        expect(baseline.owners.length).toBeGreaterThan(0);
 
-        if (baseline.fits) {
-          const btns = page.locator(".seq-strip .mark button");
-          const n = await btns.count();
-          for (let i = 0; i < n; i += 1) {
-            const box = await btns.nth(i).boundingBox();
-            if (!box) continue;
-            // Hover
-            await page.mouse.move(
-              box.x + box.width / 2,
-              box.y + box.height / 2,
-            );
-            const afterHover = await sampleRow();
-            expect(
-              afterHover.owners,
-              `${caseSpec.name} w=${width.toString()} hover #${i.toString()}`,
-            ).toEqual(baseline.owners);
-            // Focus + select (click without dragging)
-            await btns.nth(i).click();
-            const afterFocus = await sampleRow();
-            expect(
-              afterFocus.owners,
-              `${caseSpec.name} w=${width.toString()} focus #${i.toString()}`,
-            ).toEqual(baseline.owners);
-          }
+      // Clear hover & focus first
+      await page.mouse.move(1, 1);
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
         }
+      });
+      const baseline = await sampleRow();
+      expect(baseline.owners.length).toBeGreaterThan(0);
 
-        // At 1440: hover/focus marker #2 (m-2), then drag neighbor marker #3 (m-3) — ONLY m-3 moves!
-        if (width === 1440) {
-          const m2 = page.getByRole("button", { name: /Marker m-2 at/ });
-          const m3 = page.getByRole("button", { name: /Marker m-3 at/ });
-          await m2.click();
-          const m2Box = await m2.boundingBox();
-          const m3Box = await m3.boundingBox();
-          expect(m2Box).not.toBeNull();
-          expect(m3Box).not.toBeNull();
-          if (!m2Box || !m3Box) return;
-          // Hover m-2 first so its expanded visual label is displayed above m-3
-          await page.mouse.move(
-            m2Box.x + m2Box.width / 2,
-            m2Box.y + m2Box.height / 2,
-          );
-          // Now drag m-3's flag right by 40 px
-          await page.mouse.move(
-            m3Box.x + m3Box.width / 2,
-            m3Box.y + m3Box.height / 2,
-          );
-          await page.mouse.down();
-          await page.mouse.move(
-            m3Box.x + m3Box.width / 2 + 40,
-            m3Box.y + m3Box.height / 2,
-            { steps: 4 },
-          );
-          await page.mouse.up();
-          const m2Label = await m2.getAttribute("aria-label");
-          const m3Label = await m3.getAttribute("aria-label");
-          expect(m2Label).toContain("at 10.05 seconds");
-          expect(m3Label).not.toContain("at 10.10 seconds");
-          await page.keyboard.press("Control+z");
-          await expect(
-            page.getByRole("button", { name: /Marker m-3 at 10\.10 seconds/ }),
-          ).toHaveCount(1);
+      if (baseline.fits) {
+        const btns = page.locator(".seq-strip .mark button");
+        const n = await btns.count();
+        for (let i = 0; i < n; i += 1) {
+          const box = await btns.nth(i).boundingBox();
+          if (!box) continue;
+          // Hover
+          await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          const afterHover = await sampleRow();
+          expect(
+            afterHover.owners,
+            `${caseSpec.name} w=${width.toString()} hover #${i.toString()}`,
+          ).toEqual(baseline.owners);
+          // Focus + select (click without dragging)
+          await btns.nth(i).click();
+          const afterFocus = await sampleRow();
+          expect(
+            afterFocus.owners,
+            `${caseSpec.name} w=${width.toString()} focus #${i.toString()}`,
+          ).toEqual(baseline.owners);
         }
       }
+
+      // At 1440: hover/focus marker #2 (m-2), then drag neighbor marker #3 (m-3) — ONLY m-3 moves!
+      if (width === 1440) {
+        const m2 = page.getByRole("button", { name: /Marker m-2 at/ });
+        const m3 = page.getByRole("button", { name: /Marker m-3 at/ });
+        await m2.click();
+        const m2Box = await m2.boundingBox();
+        const m3Box = await m3.boundingBox();
+        expect(m2Box).not.toBeNull();
+        expect(m3Box).not.toBeNull();
+        if (!m2Box || !m3Box) return;
+        // Hover m-2 first so its expanded visual label is displayed above m-3
+        await page.mouse.move(
+          m2Box.x + m2Box.width / 2,
+          m2Box.y + m2Box.height / 2,
+        );
+        // Now drag m-3's flag right by 40 px
+        await page.mouse.move(
+          m3Box.x + m3Box.width / 2,
+          m3Box.y + m3Box.height / 2,
+        );
+        await page.mouse.down();
+        await page.mouse.move(
+          m3Box.x + m3Box.width / 2 + 40,
+          m3Box.y + m3Box.height / 2,
+          { steps: 4 },
+        );
+        await page.mouse.up();
+        const m2Label = await m2.getAttribute("aria-label");
+        const m3Label = await m3.getAttribute("aria-label");
+        expect(m2Label).toContain("at 10.05 seconds");
+        expect(m3Label).not.toContain("at 10.10 seconds");
+        await page.keyboard.press("Control+z");
+        await expect(
+          page.getByRole("button", { name: /Marker m-3 at 10\.10 seconds/ }),
+        ).toHaveCount(1);
+      }
     }
+  };
+
+  test("Review-3 Blocker 3a: expanded compact marker label is pointer-events:none — 3 close markers at 360/390/768/1440", async ({
+    page,
+  }) => {
+    await verifyCloseMarkerPixelOwnership(page, {
+      id: "close-3",
+      name: "Close three",
+      markers: [
+        { name: "m-1", at: 10000 },
+        { name: "m-2", at: 10050 },
+        { name: "m-3", at: 10100 },
+      ],
+    });
+  });
+
+  test("Review-3 Blocker 3b: expanded compact marker label is pointer-events:none — 6 close markers at 360/390/768/1440", async ({
+    page,
+  }) => {
+    await verifyCloseMarkerPixelOwnership(page, {
+      id: "close-6",
+      name: "Close six",
+      markers: [
+        { name: "m-1", at: 10000 },
+        { name: "m-2", at: 10050 },
+        { name: "m-3", at: 10100 },
+        { name: "m-4", at: 10150 },
+        { name: "m-5", at: 10200 },
+        { name: "m-6", at: 10250 },
+      ],
+    });
   });
 
   test("Review-3 Blocker 4: faulty nested sequence holding a crown in the jar cell does NOT hide the jar at 500 ms or 2100 ms", async ({
     browser,
   }) => {
-    const captureJarCellAt = async (
-      includeFaultyNested: boolean,
-      timeMs: number,
-    ) => {
+    const openNestedContext = async (includeFaultyNested: boolean) => {
       const ctx = await browser.newContext({
         viewport: { width: 1440, height: 900 },
       });
@@ -1763,10 +1869,15 @@ test.describe("Studio Slice 12 review findings", () => {
 
       await page.goto("/");
       await page.waitForSelector(".stage-canvas canvas");
+      await pauseInitialScene(page);
       await page.locator(".rail-row", { hasText: "The scene" }).first().click();
       await page.locator(".crow .clip", { hasText: "outer seq" }).click();
       await expect(page.locator(".seq-strip")).toBeVisible();
-      await page.getByRole("button", { name: "Pause everything" }).click();
+      await pauseIfPlaying(page);
+      return { ctx, page };
+    };
+
+    const sampleJarCellAt = async (page: Page, timeMs: number) => {
       await page.evaluate(
         ({ t }) => {
           window.__animatica?.seek(t);
@@ -1781,7 +1892,7 @@ test.describe("Studio Slice 12 review findings", () => {
         { t: timeMs },
       );
 
-      const cellPng = await page.evaluate(() => {
+      return page.evaluate(() => {
         const canvas = document.querySelector<HTMLCanvasElement>(
           ".stage-canvas canvas",
         );
@@ -1814,18 +1925,269 @@ test.describe("Studio Slice 12 review findings", () => {
         ctx2?.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
         return tmp.toDataURL();
       });
-      await ctx.close();
-      return cellPng;
     };
 
-    const withNested500 = await captureJarCellAt(true, 500);
-    const withoutNested500 = await captureJarCellAt(false, 500);
-    expect(withNested500).not.toBeNull();
-    expect(withNested500).toBe(withoutNested500);
+    const withNested = await openNestedContext(true);
+    const withoutNested = await openNestedContext(false);
+    try {
+      const withNested500 = await sampleJarCellAt(withNested.page, 500);
+      const withoutNested500 = await sampleJarCellAt(withoutNested.page, 500);
+      expect(withNested500).not.toBeNull();
+      expect(withNested500).toBe(withoutNested500);
 
-    const withNested2100 = await captureJarCellAt(true, 2100);
-    const withoutNested2100 = await captureJarCellAt(false, 2100);
-    expect(withNested2100).not.toBeNull();
-    expect(withNested2100).toBe(withoutNested2100);
+      const withNested2100 = await sampleJarCellAt(withNested.page, 2100);
+      const withoutNested2100 = await sampleJarCellAt(withoutNested.page, 2100);
+      expect(withNested2100).not.toBeNull();
+      expect(withNested2100).toBe(withoutNested2100);
+    } finally {
+      await withNested.ctx.close();
+      await withoutNested.ctx.close();
+    }
+  });
+
+  test("Review-4 Blocker 1a: foreign symbol holds reel 2 row 1 during 120 ms ease-out after Back and Escape and restores jar alone at 120 ms", async ({
+    browser,
+  }) => {
+    const addForeignSeq = (m: MotionDocument): MotionDocument => ({
+      ...m,
+      clips: [
+        ...m.clips,
+        {
+          kind: "sequence",
+          id: "foreign-ease",
+          name: "foreign ease",
+          length: 2600,
+          blocks: [
+            {
+              id: "b-crown",
+              clipId: "crown-win",
+              start: 0,
+              length: 1200,
+              place: { kind: "reel", column: 1, row: 0 },
+            },
+          ],
+          markers: [],
+        },
+      ],
+    });
+
+    const sampleJarCell = (page: Page) =>
+      page.evaluate(() => {
+        const canvas = document.querySelector<HTMLCanvasElement>(
+          ".stage-canvas canvas",
+        );
+        const targetBtn = document.querySelector<HTMLElement>(
+          'button[aria-label*="reel 2 row 1"]',
+        );
+        if (!canvas || !targetBtn) return null;
+        const cr = canvas.getBoundingClientRect();
+        const er = targetBtn.getBoundingClientRect();
+        const sx = Math.max(
+          0,
+          Math.floor(((er.left - cr.left) / cr.width) * canvas.width),
+        );
+        const sy = Math.max(
+          0,
+          Math.floor(((er.top - cr.top) / cr.height) * canvas.height),
+        );
+        const sw = Math.max(
+          1,
+          Math.floor((er.width / cr.width) * canvas.width),
+        );
+        const sh = Math.max(
+          1,
+          Math.floor((er.height / cr.height) * canvas.height),
+        );
+        const tmp = document.createElement("canvas");
+        tmp.width = sw;
+        tmp.height = sh;
+        const ctx2 = tmp.getContext("2d");
+        ctx2?.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+        return tmp.toDataURL();
+      });
+
+    const openClockPage = async (swapJarPicture: boolean) => {
+      const ctx = await browser.newContext({
+        viewport: { width: 1440, height: 900 },
+      });
+      const page = await ctx.newPage();
+      await page.clock.install();
+      await mountSampleStore(
+        page,
+        addForeignSeq,
+        swapJarPicture ? { "sym-jar-1": "sym-acorn-1" } : undefined,
+      );
+      await page.goto("/");
+      await page.waitForSelector(".stage-canvas canvas");
+      await page.clock.pauseAt(Date.now() + 1000);
+      await page.clock.runFor(64);
+      return { ctx, page };
+    };
+
+    const advanceTo500AndStop = async (page: Page, mode: "back" | "escape") => {
+      await page.evaluate(() => window.__animatica?.seek(0));
+      await page.locator(".rail-row", { hasText: "The scene" }).first().click();
+      await page.locator(".crow .clip", { hasText: "foreign ease" }).click();
+      await expect(page.locator(".seq-strip")).toBeVisible();
+      for (let i = 0; i < 5; i += 1) {
+        await page.clock.fastForward(100);
+      }
+      if (mode === "escape") {
+        await page.keyboard.press("Escape");
+      } else {
+        await page.getByRole("button", { name: "Back", exact: true }).click();
+      }
+      await expect(page.locator(".seq-strip")).toBeHidden();
+    };
+
+    const normal = await openClockPage(false);
+    const swapped = await openClockPage(true);
+    try {
+      // Exact baseline without sequence at t = 620 ms
+      await normal.page.evaluate(() => window.__animatica?.seek(620));
+      const noSeqAt620 = await sampleJarCell(normal.page);
+
+      // Back and Escape:
+      // - at 0, 60, 119 ms: jar is NOT drawn (real jar === acorn-swapped jar)
+      // - at exact 120 ms (natural forward rAF): jar IS drawn alone and equals noSeqAt620
+      for (const mode of ["back", "escape"] as const) {
+        await advanceTo500AndStop(normal.page, mode);
+        await advanceTo500AndStop(swapped.page, mode);
+        const norm0 = await sampleJarCell(normal.page);
+        const swap0 = await sampleJarCell(swapped.page);
+        expect(norm0, `${mode} at 0 ms must not draw jar`).toBe(swap0);
+
+        await normal.page.clock.fastForward(60);
+        await swapped.page.clock.fastForward(60);
+        const norm60 = await sampleJarCell(normal.page);
+        const swap60 = await sampleJarCell(swapped.page);
+        expect(norm60, `${mode} at 60 ms must not draw jar`).toBe(swap60);
+
+        await normal.page.clock.fastForward(59);
+        await swapped.page.clock.fastForward(59);
+        const norm119 = await sampleJarCell(normal.page);
+        const swap119 = await sampleJarCell(swapped.page);
+        expect(norm119, `${mode} at 119 ms must not draw jar`).toBe(swap119);
+
+        // Fresh run hitting exact 120 ms (500 -> 560 -> 620) by natural forward rAF
+        await advanceTo500AndStop(normal.page, mode);
+        await advanceTo500AndStop(swapped.page, mode);
+        await normal.page.clock.fastForward(60);
+        await normal.page.clock.fastForward(60);
+        await swapped.page.clock.fastForward(60);
+        await swapped.page.clock.fastForward(60);
+        const norm120 = await sampleJarCell(normal.page);
+        const swap120 = await sampleJarCell(swapped.page);
+        expect(norm120, `${mode} at 120 ms must draw jar`).not.toBe(swap120);
+        expect(
+          norm120,
+          `${mode} at 120 ms must equal no-sequence picture`,
+        ).toBe(noSeqAt620);
+      }
+    } finally {
+      await normal.ctx.close();
+      await swapped.ctx.close();
+    }
+  });
+
+  test("Review-4 Blocker 1b: seek and Portrait layout switch at 60 ms mid-ease cut immediately and restore jar alone", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.clock.install();
+    await mountSampleStore(page, (m) => ({
+      ...m,
+      clips: [
+        ...m.clips,
+        {
+          kind: "sequence",
+          id: "foreign-ease",
+          name: "foreign ease",
+          length: 2600,
+          blocks: [
+            {
+              id: "b-crown",
+              clipId: "crown-win",
+              start: 0,
+              length: 1200,
+              place: { kind: "reel", column: 1, row: 0 },
+            },
+          ],
+          markers: [],
+        },
+      ],
+    }));
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+    await page.clock.pauseAt(Date.now() + 1000);
+    await page.clock.runFor(64);
+
+    const sampleJarCell = () =>
+      page.evaluate(() => {
+        const canvas = document.querySelector<HTMLCanvasElement>(
+          ".stage-canvas canvas",
+        );
+        const targetBtn = document.querySelector<HTMLElement>(
+          'button[aria-label*="reel 2 row 1"]',
+        );
+        if (!canvas || !targetBtn) return null;
+        const cr = canvas.getBoundingClientRect();
+        const er = targetBtn.getBoundingClientRect();
+        const sx = Math.max(
+          0,
+          Math.floor(((er.left - cr.left) / cr.width) * canvas.width),
+        );
+        const sy = Math.max(
+          0,
+          Math.floor(((er.top - cr.top) / cr.height) * canvas.height),
+        );
+        const sw = Math.max(
+          1,
+          Math.floor((er.width / cr.width) * canvas.width),
+        );
+        const sh = Math.max(
+          1,
+          Math.floor((er.height / cr.height) * canvas.height),
+        );
+        const tmp = document.createElement("canvas");
+        tmp.width = sw;
+        tmp.height = sh;
+        const ctx2 = tmp.getContext("2d");
+        ctx2?.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+        return tmp.toDataURL();
+      });
+
+    // Baselines without sequence at 560 ms (Landscape) and 576 ms (Portrait)
+    await page.evaluate(() => window.__animatica?.seek(560));
+    const noSeqAt560 = await sampleJarCell();
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await page.evaluate(() => window.__animatica?.seek(576));
+    const noSeqPortrait576 = await sampleJarCell();
+    await page.getByRole("radio", { name: "Landscape" }).click();
+
+    const stopAt500 = async () => {
+      await page.evaluate(() => window.__animatica?.seek(0));
+      await page.locator(".rail-row", { hasText: "The scene" }).first().click();
+      await page.locator(".crow .clip", { hasText: "foreign ease" }).click();
+      await expect(page.locator(".seq-strip")).toBeVisible();
+      for (let i = 0; i < 5; i += 1) {
+        await page.clock.fastForward(100);
+      }
+      await page.getByRole("button", { name: "Back", exact: true }).click();
+      await expect(page.locator(".seq-strip")).toBeHidden();
+    };
+
+    // 1. Seek at 60 ms cuts the ease immediately and restores jar alone
+    await stopAt500();
+    await page.clock.fastForward(60);
+    await page.evaluate(() => window.__animatica?.seek(560));
+    expect(await sampleJarCell()).toBe(noSeqAt560);
+
+    // 2. Layout switch to Portrait at 60 ms cuts the ease immediately and restores jar alone
+    await stopAt500();
+    await page.clock.fastForward(60);
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await page.clock.fastForward(16);
+    expect(await sampleJarCell()).toBe(noSeqPortrait576);
   });
 });

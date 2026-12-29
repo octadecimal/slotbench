@@ -909,7 +909,7 @@ describe("sequence commands and rules", () => {
       60000,
     );
 
-    // Default slider range max is 15000 for sequences <= 15000 ms
+    // Default slider range max is 15000 for sequences <= 15000 ms; command refuses lengths above range.max
     expect(
       doc.run({ kind: "set-sequence-length", clipId: "seq", length: 5000 }).ok,
     ).toBe(true);
@@ -917,10 +917,13 @@ describe("sequence commands and rules", () => {
       15000,
     );
     expect(
-      doc.run({ kind: "set-sequence-length", clipId: "seq", length: 20000 }).ok,
+      doc.run({ kind: "set-sequence-length", clipId: "seq", length: 15001 }).ok,
+    ).toBe(false);
+    expect(
+      doc.run({ kind: "set-sequence-length", clipId: "seq", length: 15000 }).ok,
     ).toBe(true);
     expect(sequenceLengthSliderRange(getSeq(doc.read().motion)).max).toBe(
-      20000,
+      15000,
     );
 
     // Shortest block length on add-sequence-block is 100 ms
@@ -1681,6 +1684,27 @@ describe("sequence commands and rules", () => {
         start: 4900,
       }).ok,
     ).toBe(true);
+    // 5. Review-4 Point 3: set-sequence-length refuses lengths above sequenceLengthSliderRange(committed).max
+    //    (60000 -> 59950 -> 60000 fails by command; Undo brings 60000 back; gesture refuses > 60000)
+    expect(
+      doc.run({ kind: "set-sequence-length", clipId: "seq-60s", length: 59950 })
+        .ok,
+    ).toBe(true);
+    expect(
+      doc.run({ kind: "set-sequence-length", clipId: "seq-60s", length: 60000 })
+        .ok,
+    ).toBe(false);
+    expect(getSeq(doc.read().motion, "seq-60s").length).toBe(59950);
+    expect(doc.undo()).toBe(true);
+    expect(getSeq(doc.read().motion, "seq-60s").length).toBe(60000);
+    expect(doc.beginGesture("len-over")).toBe(true);
+    expect(
+      doc.run(
+        { kind: "set-sequence-length", clipId: "seq-60s", length: 60001 },
+        { gesture: "len-over" },
+      ).ok,
+    ).toBe(false);
+    doc.cancelGesture("len-over");
     assertNoMotionProblems(false);
   });
 });

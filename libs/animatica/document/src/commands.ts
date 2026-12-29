@@ -521,8 +521,8 @@ export function applyCommand(
         command.clipId,
       );
       const rangeSeq = committedSeq.ok ? committedSeq.seq : seq;
-      const minLength = sequenceLengthSliderRange(rangeSeq).min;
-      if (command.length < minLength) {
+      const range = sequenceLengthSliderRange(rangeSeq);
+      if (command.length < range.min) {
         const contentFloor = Math.max(
           0,
           ...rangeSeq.blocks.map((b) => b.start + BLOCK_MIN_START_FROM_END_MS),
@@ -534,6 +534,12 @@ export function applyCommand(
             command.length < contentFloor
               ? "The sequence can’t be shorter than its blocks or markers."
               : "A sequence lasts at least 1.0 s.",
+        };
+      }
+      if (command.length > range.max) {
+        return {
+          ok: false,
+          message: `A sequence lasts at most ${(range.max / 1000).toFixed(1)} s.`,
         };
       }
       const updated = { ...seq, length: command.length };

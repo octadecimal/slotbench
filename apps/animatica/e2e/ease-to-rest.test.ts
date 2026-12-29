@@ -1022,3 +1022,67 @@ test("30 clips of 100 ms ending over an idle leave at most two plays", async ({
   expect(afterRounds?.frontChildren).toBeLessThanOrEqual(2);
   expect(afterRounds?.elementMeshX["guardian"]?.x).toBeCloseTo(idleX ?? 0, 4);
 });
+
+test("sequence natural end over an idle cuts back to the idle at 199, 200 and 260 ms", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const idleClip = makeShiftClip("guardian-idle", "idle", -20, 1000, true);
+  const blockClip = makeShiftClip("guardian-block", "block", 90, 200);
+  const seqClip: Clip = {
+    kind: "sequence",
+    id: "seq-cut",
+    name: "seq cut",
+    length: 200,
+    markers: [],
+    blocks: [{ id: "b1", clipId: "guardian-block", start: 0, length: 200 }],
+  };
+  await mountCustomMotionFixture(page, [idleClip, blockClip, seqClip]);
+
+  const idleX = (await liveStats(page))?.elementMeshX["guardian"]?.x;
+  expect(idleX).not.toBeNull();
+  expect(idleX).toBeDefined();
+
+  // Start the 200 ms sequence at clockMs = 100 (after idle started at 0), then check elapsed 199, 200, 260 ms.
+  await page.evaluate(() => window.__animatica?.seek(100));
+  await page
+    .locator(".rail-list button.rail-row", { hasText: "Scene" })
+    .first()
+    .click();
+  await page.locator(".crow .clip", { hasText: "seq cut" }).click();
+  await expect(page.locator(".seq-strip")).toBeVisible();
+
+  // Elapsed 199 ms (clockMs = 299): sequence block is still active at +90 (+110 above idle -20).
+  await page.clock.fastForward(100);
+  await page.clock.fastForward(99);
+  const at199 = await liveStats(page);
+  expect(at199?.clockMs).toBe(299);
+  expect((at199?.elementMeshX["guardian"]?.x ?? 0) - (idleX ?? 0)).toBeCloseTo(
+    110,
+    2,
+  );
+
+  // Elapsed 200 ms via natural forward rAF (start fresh at 100 -> 200 -> 280 -> 300 -> 360):
+  // natural end of sequence must cut immediately to idle (-20), not blend (90, 35, -20).
+  await page.clock.fastForward(61);
+  const at260 = await liveStats(page);
+  expect(at260?.clockMs).toBe(360);
+  expect(at260?.elementMeshX["guardian"]?.x).toBeCloseTo(idleX ?? 0, 4);
+
+  // Also test exact elapsed 200 ms and 260 ms on natural forward rAF (100 -> 200 -> 280 -> 300 -> 360):
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.evaluate(() => window.__animatica?.seek(100));
+  await page.locator(".crow .clip", { hasText: "seq cut" }).click();
+  await expect(page.locator(".seq-strip")).toBeVisible();
+  await page.clock.fastForward(100);
+  await page.clock.fastForward(80);
+  await page.clock.fastForward(20);
+  const at200Fwd = await liveStats(page);
+  expect(at200Fwd?.clockMs).toBe(300);
+  expect(at200Fwd?.elementMeshX["guardian"]?.x).toBeCloseTo(idleX ?? 0, 4);
+
+  await page.clock.fastForward(60);
+  const at260Fwd = await liveStats(page);
+  expect(at260Fwd?.clockMs).toBe(360);
+  expect(at260Fwd?.elementMeshX["guardian"]?.x).toBeCloseTo(idleX ?? 0, 4);
+});

@@ -147,6 +147,7 @@ interface ActiveSoloClip {
   startAt: number;
   endAt: number;
   readonly activeIds: number[];
+  cycleEnded?: boolean;
 }
 
 interface Box {
@@ -358,6 +359,7 @@ export async function createLivePicture(
     readonly target: RigTarget;
     readonly position?: ReelPosition;
   }[] = [];
+  const easingOccupiedCells = new Map<string, number>();
   let forgottenAt: number | undefined;
   let currentElementSlots = new Map<string, ElementSlot>();
   let currentFronts: readonly Container[] = [];
@@ -1177,17 +1179,16 @@ export async function createLivePicture(
     return entry.target ? `${entry.target.kind}:${entry.target.id}` : "scene";
   }
 
-  function occupiedSymbolCellsAt(timeMs: number): ReadonlySet<string> {
+  function sequenceOccupiedCellsAt(
+    solo: ActiveSoloClip | undefined,
+    timeMs: number,
+  ): Set<string> {
     const occupied = new Set<string>();
-    if (
-      !activeSoloClip ||
-      activeSoloClip.clip.kind !== "sequence" ||
-      !currentMotion
-    ) {
+    if (!solo || solo.clip.kind !== "sequence" || !currentMotion) {
       return occupied;
     }
-    const seq = activeSoloClip.clip;
-    const seqElapsed = timeMs - activeSoloClip.startAt;
+    const seq = solo.clip;
+    const seqElapsed = timeMs - solo.startAt;
     if (seqElapsed < 0 || seqElapsed >= seq.length) {
       return occupied;
     }
@@ -1202,6 +1203,16 @@ export async function createLivePicture(
       if (subject.kind === "symbol") {
         const pos = block.place?.kind === "reel" ? block.place : mid;
         occupied.add(`${pos.column.toString()},${pos.row.toString()}`);
+      }
+    }
+    return occupied;
+  }
+
+  function occupiedSymbolCellsAt(timeMs: number): ReadonlySet<string> {
+    const occupied = sequenceOccupiedCellsAt(activeSoloClip, timeMs);
+    for (const [key, until] of easingOccupiedCells) {
+      if (timeMs < until) {
+        occupied.add(key);
       }
     }
     return occupied;
@@ -1405,17 +1416,17 @@ export async function createLivePicture(
         const pos =
           block.place?.kind === "reel"
             ? { column: block.place.column, row: block.place.row }
-            : block.place?.kind === "game"
-              ? mid
-              : undefined;
-        result.push(
-          pos
-            ? { target: childSubject, position: pos }
-            : { target: childSubject },
-        );
+            : mid;
+        result.push({ target: childSubject, position: pos });
       }
     }
     return result;
+  }
+
+  function clearOpenEaseState() {
+    openEaseTargets.length = 0;
+    openEaseUntil = undefined;
+    easingOccupiedCells.clear();
   }
 
   function recordEase(until: number | undefined, clip: Clip) {
@@ -1440,8 +1451,7 @@ export async function createLivePicture(
    * currently active clip and idles at their own start times.
    */
   function settlePlayer() {
-    openEaseTargets.length = 0;
-    openEaseUntil = undefined;
+    clearOpenEaseState();
     forgottenAt = undefined;
     if (!player) return;
     player.clear();
@@ -1456,7 +1466,7 @@ export async function createLivePicture(
           prefersReducedMotion(),
         );
         if (activeIds.length > 0) {
-          activeSoloClip = { ...prev, activeIds };
+          activeSoloClip = { ...prev, activeIds, cycleEnded: false };
         } else {
           emitStatus();
           onActiveClipChange?.(null);
@@ -1476,8 +1486,7 @@ export async function createLivePicture(
         player.cut(item.target, clockMs, item.position, i === lastIndex);
       }
     }
-    openEaseTargets.length = 0;
-    openEaseUntil = undefined;
+    clearOpenEaseState();
   }
 
   function hasActiveIdle(): boolean {
@@ -1494,6 +1503,67 @@ export async function createLivePicture(
     return idleSchedule.some((entry) => entry.activeId !== undefined);
   }
 
+  function stopSoloWithCells(
+    prev: ActiveSoloClip,
+    at: number,
+    shouldEase: boolean,
+    nextCells?: ReadonlySet<string>,
+    syncIdles = true,
+  ) {
+    if (!player) return;
+    if (!shouldEase) {
+      for (const id of prev.activeIds) {
+        player.stop(id);
+      }
+      return;
+    }
+    const outgoingCells = sequenceOccupiedCellsAt(prev, at);
+    const heldCells: string[] = [];
+    for (const key of outgoingCells) {
+      if (nextCells?.has(key)) continue;
+      heldCells.push(key);
+      easingOccupiedCells.set(key, Infinity);
+    }
+    if (nextCells && nextCells.size > 0 && prev.clip.kind === "sequence") {
+      for (const item of clipEaseTargets(prev.clip)) {
+        if (
+          item.target.kind === "symbol" &&
+          item.position !== undefined &&
+          nextCells.has(
+            `${item.position.column.toString()},${item.position.row.toString()}`,
+          )
+        ) {
+          player.cut(item.target, at, item.position, false);
+        }
+      }
+    }
+    if (syncIdles) {
+      syncIdlesAt(at);
+    }
+    let maxUntil: number | undefined;
+    for (const id of prev.activeIds) {
+      const until = player.stop(id, at, false);
+      recordEase(until, prev.clip);
+      if (until !== undefined && (maxUntil === undefined || until > maxUntil)) {
+        maxUntil = until;
+      }
+    }
+    if (heldCells.length > 0) {
+      if (maxUntil !== undefined && maxUntil > at) {
+        for (const key of heldCells) {
+          easingOccupiedCells.set(key, maxUntil);
+        }
+      } else {
+        for (const key of heldCells) {
+          easingOccupiedCells.delete(key);
+        }
+        if (syncIdles) {
+          syncIdlesAt(at);
+        }
+      }
+    }
+  }
+
   function clearActiveSoloClip(notify: boolean, timed = false) {
     if (!activeSoloClip) return;
     const prev = activeSoloClip;
@@ -1501,16 +1571,7 @@ export async function createLivePicture(
     if (player) {
       const shouldEase =
         timed && playing && !contextLost && !prefersReducedMotion();
-      if (shouldEase) {
-        syncIdlesAt(clockMs);
-        for (const id of prev.activeIds) {
-          recordEase(player.stop(id, clockMs), prev.clip);
-        }
-      } else {
-        for (const id of prev.activeIds) {
-          player.stop(id);
-        }
-      }
+      stopSoloWithCells(prev, clockMs, shouldEase);
     }
     if (notify) {
       emitStatus();
@@ -1614,16 +1675,25 @@ export async function createLivePicture(
     };
 
     if (prevSolo) {
-      if (shouldEase) {
-        if (prevSolo.targetKey !== tKey) syncIdlesAt(startAt);
-        for (const id of prevSolo.activeIds) {
-          recordEase(player.stop(id, startAt), prevSolo.clip);
+      const nextCells = new Set<string>();
+      if (subject.kind === "symbol") {
+        for (const cell of drawnCells) {
+          if (cell.symbol === subject.id) {
+            nextCells.add(`${cell.column.toString()},${cell.row.toString()}`);
+          }
         }
-      } else {
-        for (const id of prevSolo.activeIds) {
-          player.stop(id);
+      } else if (clip.kind === "sequence") {
+        for (const key of sequenceOccupiedCellsAt(activeSoloClip, startAt)) {
+          nextCells.add(key);
         }
       }
+      stopSoloWithCells(
+        prevSolo,
+        startAt,
+        shouldEase,
+        nextCells,
+        prevSolo.targetKey !== tKey,
+      );
     }
     forgetAt(startAt);
 
@@ -1649,8 +1719,7 @@ export async function createLivePicture(
       player = undefined;
     }
     idleSchedule = [];
-    openEaseTargets.length = 0;
-    openEaseUntil = undefined;
+    clearOpenEaseState();
     forgottenAt = undefined;
     const prevSolo = activeSoloClip;
     activeSoloClip = undefined;
@@ -1699,6 +1768,17 @@ export async function createLivePicture(
         const activeIds = playSoloIds(activeSoloClip.clip, nextStart, true);
         activeSoloClip.activeIds.push(...activeIds);
         activeSoloClip.startAt = nextStart;
+        activeSoloClip.cycleEnded = false;
+      }
+      if (
+        clockMs - activeSoloClip.startAt >= activeSoloClip.clip.length &&
+        !activeSoloClip.cycleEnded
+      ) {
+        activeSoloClip.cycleEnded = true;
+        for (const item of clipEaseTargets(activeSoloClip.clip)) {
+          player.cut(item.target, clockMs, item.position, false);
+        }
+        forgetAt(clockMs);
       }
     } else if (
       activeSoloClip &&
@@ -1727,8 +1807,7 @@ export async function createLivePicture(
       if (drawDurationsMs.length > 600) drawDurationsMs.shift();
     }
     if (openEaseUntil !== undefined && clockMs >= openEaseUntil) {
-      openEaseTargets.length = 0;
-      openEaseUntil = undefined;
+      clearOpenEaseState();
       forgetAt(clockMs);
       emitStatus();
     }
@@ -2015,8 +2094,7 @@ export async function createLivePicture(
         mountPlayer(nextMotionScene);
       } else {
         clearActiveSoloClip(true, false);
-        openEaseTargets.length = 0;
-        openEaseUntil = undefined;
+        clearOpenEaseState();
         if (player) {
           player.destroy();
           player = undefined;
@@ -2141,8 +2219,7 @@ export async function createLivePicture(
       if (destroyed) return;
       destroyed = true;
       drawScheduled = false;
-      openEaseTargets.length = 0;
-      openEaseUntil = undefined;
+      clearOpenEaseState();
       forgottenAt = undefined;
       activeLivePictureInstances = Math.max(0, activeLivePictureInstances - 1);
       stopLoop();

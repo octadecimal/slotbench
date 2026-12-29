@@ -143,9 +143,17 @@ test.describe("Studio Slice 12 core sequence flow", () => {
   test("creates a sequence, renames in 2 undo steps, adds blocks, and moves by mouse/keyboard/escape", async ({
     page,
   }) => {
+    const pauseIfPlaying = async () => {
+      const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+      if (await pauseBtn.isVisible()) await pauseBtn.click();
+    };
     await page.setViewportSize({ width: 1440, height: 900 });
     await mountSampleStore(page);
     await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+    const initialPause = page.getByRole("button", { name: "Pause everything" });
+    await expect(initialPause).toBeVisible();
+    await initialPause.click();
 
     await page
       .getByRole("button", { name: /The scene/i })
@@ -177,6 +185,7 @@ test.describe("Studio Slice 12 core sequence flow", () => {
     await page.keyboard.press("Control+Shift+z");
     await page.locator(".crow .clip", { hasText: "celebration" }).click();
     await expect(page.locator(".time-strip")).toBeVisible();
+    await pauseIfPlaying();
 
     // Add a clip
     await page.getByRole("button", { name: "Add clip" }).click();
