@@ -897,7 +897,10 @@ body {
   gap: 6px;
   align-items: center;
   justify-content: center;
-  padding-inline: 12px;
+  min-height: 26px;
+  height: 26px;
+  padding: 4px 12px;
+  white-space: nowrap;
 }
 
 .moments-bar .moments-seg .ic {
@@ -1867,6 +1870,7 @@ body {
   }
 
   .moments-bar .moments-seg button {
+    height: auto;
     min-height: 36px;
     padding-inline: 2px;
     flex: 1 1 auto;
@@ -1885,8 +1889,9 @@ body {
   }
 
   .pvnote {
-    white-space: normal;
-    line-height: 15px;
+    flex-shrink: 0;
+    white-space: nowrap;
+    line-height: 16px;
   }
 
   .moments-bar .button-icon {

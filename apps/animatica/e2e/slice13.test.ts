@@ -72,27 +72,28 @@ async function mountSampleStore(
 ) {
   const payload = loadSampleBundle();
   let savedScene: BuiltScene = structuredClone(payload.scene);
-  let savedMotion: MotionDocument | undefined = structuredClone(payload.motion);
-  if (options.stripBigWin && savedMotion) {
-    savedMotion = {
-      ...savedMotion,
-      clips: savedMotion.clips.filter(
+  let baseMotion = structuredClone(payload.motion);
+  if (options.stripBigWin) {
+    baseMotion = {
+      ...baseMotion,
+      clips: baseMotion.clips.filter(
         (c) => !(c.kind === "sequence" && c.name.toLowerCase().includes("big win")),
       ),
     };
   }
-  if (options.longNames && savedMotion) {
-    savedMotion = {
-      ...savedMotion,
-      clips: savedMotion.clips.map((c, idx) =>
+  if (options.longNames) {
+    baseMotion = {
+      ...baseMotion,
+      clips: baseMotion.clips.map((c, idx) =>
         c.name === "win" || c.name === "land"
-          ? { ...c, name: `${c.name}` }
+          ? { ...c, name: c.name }
           : idx === 0
             ? { ...c, name: "extremely-long-clip-name-for-overflow-check" }
             : c,
       ),
     };
   }
+  let savedMotion: MotionDocument | undefined = baseMotion;
 
   let savedChecksum = payload.motionChecksum;
   let revNum = 1;
@@ -238,8 +239,11 @@ test.describe("Studio Slice 13: Preview a moment", () => {
 
     // Break off each moment into the next without waiting for end.
     for (let i = 0; i < moments.length; i++) {
-      await clickMoment(page, moments[i]!);
-      await clickMoment(page, moments[(i + 1) % moments.length]!);
+      const m = moments[i];
+      const next = moments[(i + 1) % moments.length];
+      if (!m || !next) continue;
+      await clickMoment(page, m);
+      await clickMoment(page, next);
     }
 
     expect(store.getPutCount()).toBe(0);
@@ -530,7 +534,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
           : 0;
       const max = durations.length > 0 ? Math.max(...durations) : 0;
       console.log(
-        `[slice13 perf 4x CPU 390x844] ${m}: frames=${durations.length}, avg=${avg.toFixed(2)}ms, max=${max.toFixed(2)}ms`,
+        `[slice13 perf 4x CPU 390x844] ${m}: frames=${String(durations.length)}, avg=${avg.toFixed(2)}ms, max=${max.toFixed(2)}ms`,
       );
       if (!process.env.CI) {
         expect(durations.length).toBeGreaterThan(0);

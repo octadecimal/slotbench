@@ -1,5 +1,6 @@
 import { type MomentPlayRow } from "@slotbench/animatica-document";
 import { Button } from "@slotbench/ui/button";
+import { Chip } from "@slotbench/ui/chip";
 import { useEffect, useRef, useState } from "react";
 import { StudioIcon } from "../../icons.tsx";
 import { useStudio } from "../../studio-context.tsx";
@@ -103,10 +104,10 @@ export function MomentPanel() {
           <div className="panel-sec-h">
             <h3>Plays</h3>
             <span className="spacer" />
-            <span className="chip chip-mec">
+            <Chip className="chip-mec">
               {plan.moment === "win" ? "Timing and places" : "Timing"} from
               Mechanaria
-            </span>
+            </Chip>
           </div>
           {plan.playRows.length > 0 ? (
             <ul className="when" id="when" ref={whenRef}>

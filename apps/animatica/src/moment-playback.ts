@@ -24,6 +24,7 @@ export interface ColumnSpinGeometry {
   readonly topY: number;
   readonly cycleHeight: number;
   readonly slots: readonly ReelCellSlotGeometry[];
+  readonly wrapContainer: { y: number; visible: boolean } | undefined;
 }
 
 export function buildColumnSpinGeometry(
@@ -32,6 +33,7 @@ export function buildColumnSpinGeometry(
     readonly container: SpinSlotContainer;
     readonly box: PlaceBox;
   }[],
+  wrapContainers?: ReadonlyMap<number, { y: number; visible: boolean }>,
 ): readonly ColumnSpinGeometry[] {
   const byCol = new Map<number, ReelCellSlotGeometry[]>();
   for (const slot of cellSlots) {
@@ -65,7 +67,13 @@ export function buildColumnSpinGeometry(
       ? Math.max(0, second.restY - (first.restY + first.box.height))
       : 0;
     const cycleHeight = Math.max(1, bottomY - topY + gap);
-    columns.push({ column, topY, cycleHeight, slots });
+    columns.push({
+      column,
+      topY,
+      cycleHeight,
+      slots,
+      wrapContainer: wrapContainers?.get(column),
+    });
   }
   columns.sort((a, b) => a.column - b.column);
   return columns;
@@ -82,19 +90,22 @@ export function applyColumnSpin(
       for (const slot of col.slots) {
         slot.container.y = 0;
       }
+      if (col.wrapContainer) {
+        col.wrapContainer.y = 0;
+        col.wrapContainer.visible = false;
+      }
       continue;
     }
     const q = Math.max(0, Math.min(1, elapsedMs / stopMs));
     const turns = 4 + col.column;
     const offset =
       (col.cycleHeight * turns * (1 - Math.pow(1 - q, 1.5))) % col.cycleHeight;
-    const wrapLimit = col.topY + col.cycleHeight;
     for (const slot of col.slots) {
-      let y = slot.restY + offset;
-      if (y >= wrapLimit) {
-        y -= col.cycleHeight;
-      }
-      slot.container.y = y - slot.restY;
+      slot.container.y = offset;
+    }
+    if (col.wrapContainer) {
+      col.wrapContainer.y = offset - col.cycleHeight;
+      col.wrapContainer.visible = offset > 0;
     }
   }
 }
@@ -103,6 +114,10 @@ export function resetColumnSpin(columns: readonly ColumnSpinGeometry[]): void {
   for (const col of columns) {
     for (const slot of col.slots) {
       slot.container.y = 0;
+    }
+    if (col.wrapContainer) {
+      col.wrapContainer.y = 0;
+      col.wrapContainer.visible = false;
     }
   }
 }

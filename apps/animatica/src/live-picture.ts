@@ -931,13 +931,28 @@ export async function createLivePicture(
             bandOtherChildren.push(display);
           }
         }
+        const wrapContainers = new Map<number, Container>();
+        for (const slot of bandCellSlots) {
+          const colIdx = Number(slot.key.split(",")[0]);
+          if (!Number.isFinite(colIdx)) continue;
+          let wrapCol = wrapContainers.get(colIdx);
+          if (!wrapCol) {
+            wrapCol = new Container();
+            wrapCol.visible = false;
+            maskedBand.addChild(wrapCol);
+            wrapContainers.set(colIdx, wrapCol);
+          }
+          const copy = new Sprite(slot.normalSprite.texture);
+          copy.setFromMatrix(slot.transform);
+          wrapCol.addChild(copy);
+        }
         maskedBand.addChild(winFrames);
         reelsBandInfo = {
           bandGroup,
           maskedBand,
           maskObject,
           winFrames,
-          columns: buildColumnSpinGeometry(bandCellSlots),
+          columns: buildColumnSpinGeometry(bandCellSlots, wrapContainers),
           otherChildren: bandOtherChildren,
           cellSlots: bandCellSlots,
         };
