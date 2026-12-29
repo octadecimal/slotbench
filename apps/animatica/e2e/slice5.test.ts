@@ -2123,8 +2123,13 @@ test.describe("Slice 5: one element and what everything costs", () => {
                   );
                   continue;
                 }
-                if (!isVis(viewEl)) {
-                  failures.push(`w=${w.toString()}: view-switch not visible`);
+                const viewBtns = [
+                  ...(viewEl?.querySelectorAll("button") ?? []),
+                ].filter(isVis);
+                if (!isVis(viewEl) || viewBtns.length !== 2) {
+                  failures.push(
+                    `w=${w.toString()}: .view-switch has ${viewBtns.length.toString()} visible buttons (expected 2)`,
+                  );
                   continue;
                 }
                 if (isVis(marksEl) !== !isSolo) {
@@ -2133,9 +2138,16 @@ test.describe("Slice 5: one element and what everything costs", () => {
                   );
                   continue;
                 }
-                if (isVis(layoutEl) !== portrait) {
+                const layoutBtns = [
+                  ...(layoutEl?.querySelectorAll("button") ?? []),
+                ].filter(isVis);
+                if (
+                  portrait
+                    ? !isVis(layoutEl) || layoutBtns.length !== 2
+                    : isVis(layoutEl)
+                ) {
                   failures.push(
-                    `w=${w.toString()}: layout-switch vis=${String(isVis(layoutEl))} expected ${String(portrait)}`,
+                    `w=${w.toString()}: .layout-switch has ${layoutBtns.length.toString()} visible buttons (expected ${portrait ? "2" : "0"})`,
                   );
                   continue;
                 }
@@ -2459,19 +2471,36 @@ test.describe("Slice 5: one element and what everything costs", () => {
           // Required controls check.
           const isPhone = w <= 760;
           const elementsVis = isVis(bar.querySelector(".elements-toggle"));
-          const viewVis = isVis(bar.querySelector(".view-switch"));
+          const viewEl = bar.querySelector(".view-switch");
+          const viewVis = isVis(viewEl);
+          const viewBtns = [
+            ...(viewEl?.querySelectorAll("button") ?? []),
+          ].filter(isVis);
           const marksVis = isVis(bar.querySelector(".marks-toggle"));
-          const layoutVis = isVis(bar.querySelector(".layout-switch"));
+          const layoutEl = bar.querySelector(".layout-switch");
+          const layoutVis = isVis(layoutEl);
+          const layoutBtns = [
+            ...(layoutEl?.querySelectorAll("button") ?? []),
+          ].filter(isVis);
           const crumbVis = isVis(bar.querySelector(".selection-crumb"));
           const clearVis = isVis(bar.querySelector(".selection-clear"));
           if (elementsVis !== isPhone) {
             return { ok: false, reason: `elementsVis=${String(elementsVis)}` };
           }
-          if (!viewVis || !marksVis) {
-            return { ok: false, reason: "view or marks missing" };
+          if (!viewVis || viewBtns.length !== 2) {
+            return {
+              ok: false,
+              reason: `w=${w.toString()}: .view-switch has ${viewBtns.length.toString()} visible buttons (expected 2)`,
+            };
           }
-          if (layoutVis !== portrait) {
-            return { ok: false, reason: `layoutVis=${String(layoutVis)}` };
+          if (!marksVis) {
+            return { ok: false, reason: "marks missing" };
+          }
+          if (portrait ? !layoutVis || layoutBtns.length !== 2 : layoutVis) {
+            return {
+              ok: false,
+              reason: `w=${w.toString()}: .layout-switch has ${layoutBtns.length.toString()} visible buttons (expected ${portrait ? "2" : "0"})`,
+            };
           }
           if (isPhone && (crumbVis || clearVis)) {
             return {
@@ -2632,14 +2661,28 @@ test.describe("Slice 5: one element and what everything costs", () => {
         if (isVis(bar.querySelector(".elements-toggle")) !== isPhone) {
           return { ok: false, reason: "elements-toggle visibility mismatch" };
         }
-        if (!isVis(bar.querySelector(".view-switch"))) {
-          return { ok: false, reason: "view-switch missing" };
+        const viewEl = bar.querySelector(".view-switch");
+        const viewBtns = [...(viewEl?.querySelectorAll("button") ?? [])].filter(
+          isVis,
+        );
+        if (!isVis(viewEl) || viewBtns.length !== 2) {
+          return {
+            ok: false,
+            reason: `w=${w.toString()}: .view-switch has ${viewBtns.length.toString()} visible buttons (expected 2)`,
+          };
         }
         if (!isVis(bar.querySelector(".marks-toggle"))) {
           return { ok: false, reason: "marks-toggle (What moves) missing" };
         }
-        if (!isVis(bar.querySelector(".layout-switch"))) {
-          return { ok: false, reason: "layout-switch missing" };
+        const layoutEl = bar.querySelector(".layout-switch");
+        const layoutBtns = [
+          ...(layoutEl?.querySelectorAll("button") ?? []),
+        ].filter(isVis);
+        if (!isVis(layoutEl) || layoutBtns.length !== 2) {
+          return {
+            ok: false,
+            reason: `w=${w.toString()}: .layout-switch has ${layoutBtns.length.toString()} visible buttons (expected 2)`,
+          };
         }
         const barRect = bar.getBoundingClientRect();
         for (const b of bar.querySelectorAll("button")) {
@@ -2700,8 +2743,15 @@ test.describe("Slice 5: one element and what everything costs", () => {
         if (isVis(bar.querySelector(".elements-toggle")) !== isPhone) {
           return { ok: false, reason: "elements-toggle visibility mismatch" };
         }
-        if (!isVis(bar.querySelector(".view-switch"))) {
-          return { ok: false, reason: "view-switch missing" };
+        const viewEl = bar.querySelector(".view-switch");
+        const viewBtns = [...(viewEl?.querySelectorAll("button") ?? [])].filter(
+          isVis,
+        );
+        if (!isVis(viewEl) || viewBtns.length !== 2) {
+          return {
+            ok: false,
+            reason: `w=${w.toString()}: .view-switch has ${viewBtns.length.toString()} visible buttons (expected 2)`,
+          };
         }
         if (!isVis(bar.querySelector(".marks-toggle"))) {
           return { ok: false, reason: "marks-toggle (What moves) missing" };
