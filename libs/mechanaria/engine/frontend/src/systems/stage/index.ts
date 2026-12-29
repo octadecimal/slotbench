@@ -184,7 +184,15 @@ async function openStage(
 
   // The browser may take the graphics away for a while, and phones often do. What it
   // gives back is blank. Pixi listens first, so it is ready to draw again by now.
-  const onContextRestored = () => changed();
+  const onContextRestored = () => {
+    renderer.texture.resetState();
+    if (stageMotion) {
+      for (const tex of stageMotion.prepareGlows()) {
+        renderer.texture.initSource(tex.source);
+      }
+    }
+    changed();
+  };
   canvas.addEventListener("webglcontextrestored", onContextRestored);
   taken.push(() =>
     canvas.removeEventListener("webglcontextrestored", onContextRestored),
@@ -253,6 +261,9 @@ async function openStage(
           changed,
           () => clock.now(),
         );
+        for (const tex of stageMotion.prepareGlows()) {
+          renderer.texture.initSource(tex.source);
+        }
         taken.push(() => stageMotion?.destroy());
       } catch (error) {
         console.warn(

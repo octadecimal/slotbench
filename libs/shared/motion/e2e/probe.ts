@@ -20,6 +20,7 @@ import {
   sceneLayers,
   size,
 } from "../demo/fixture.js";
+import * as glow from "./glow-probe.js";
 import {
   outlineCheck,
   groupedSheet,
@@ -2387,6 +2388,7 @@ const motionProbe = {
   partPicturesPackedNoBleed,
   partPicturesSubjectOrder,
   partPicturesUpdateDepthOrder,
+  glow,
 };
 declare global {
   interface Window {

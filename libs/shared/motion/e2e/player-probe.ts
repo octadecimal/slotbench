@@ -272,13 +272,14 @@ export async function releasePlayer(density: number) {
   const gl = win.app.canvas.getContext("webgl2")!;
   const buffers = new Set<WebGLBuffer>();
   const arrays = new Set<WebGLVertexArrayObject>();
-  let texturesCreated = 0;
+  const textures = new Set<WebGLTexture>();
   let framebuffersCreated = 0;
   const createBuffer = gl.createBuffer.bind(gl);
   const deleteBuffer = gl.deleteBuffer.bind(gl);
   const createArray = gl.createVertexArray.bind(gl);
   const deleteArray = gl.deleteVertexArray.bind(gl);
   const createTexture = gl.createTexture.bind(gl);
+  const deleteTexture = gl.deleteTexture.bind(gl);
   const createFramebuffer = gl.createFramebuffer.bind(gl);
   gl.createBuffer = () => {
     const item = createBuffer();
@@ -299,8 +300,13 @@ export async function releasePlayer(density: number) {
     deleteArray(item);
   };
   gl.createTexture = () => {
-    texturesCreated++;
-    return createTexture();
+    const item = createTexture();
+    if (item) textures.add(item);
+    return item;
+  };
+  gl.deleteTexture = (item) => {
+    if (item) textures.delete(item);
+    deleteTexture(item);
   };
   gl.createFramebuffer = () => {
     framebuffersCreated++;
@@ -318,19 +324,9 @@ export async function releasePlayer(density: number) {
     player.destroy();
   }
   round();
-  const warm = [
-    buffers.size,
-    arrays.size,
-    texturesCreated,
-    framebuffersCreated,
-  ];
+  const warm = [buffers.size, arrays.size, textures.size, framebuffersCreated];
   for (let index = 0; index < 40; index++) round();
-  const after = [
-    buffers.size,
-    arrays.size,
-    texturesCreated,
-    framebuffersCreated,
-  ];
+  const after = [buffers.size, arrays.size, textures.size, framebuffersCreated];
   const childrenReleased =
     win.reelFront.children.length === 0 &&
     win.screenFront.children.length === 0 &&
@@ -377,7 +373,12 @@ export async function outlineCheck(density: number, name: "Sheen" | "Glow") {
   let changed = 0;
   let outside = 0;
   let neutralDiff = 0;
+  let hash = 2166136261;
+  let deltaSum = 0;
   for (let index = 0; index < before.length; index += 4) {
+    for (let channel = 0; channel < 4; channel++) {
+      hash = Math.imul(hash ^ after[index + channel]!, 16777619) >>> 0;
+    }
     if (
       [0, 1, 2].some(
         (channel) =>
@@ -392,6 +393,10 @@ export async function outlineCheck(density: number, name: "Sheen" | "Glow") {
       )
     ) {
       changed++;
+      deltaSum +=
+        Math.abs(after[index]! - before[index]!) +
+        Math.abs(after[index + 1]! - before[index + 1]!) +
+        Math.abs(after[index + 2]! - before[index + 2]!);
       if (
         [0, 1, 2].every(
           (channel) => before[index + channel] === withoutArt[index + channel],
@@ -408,6 +413,8 @@ export async function outlineCheck(density: number, name: "Sheen" | "Glow") {
     changed,
     outside,
     neutralDiff,
+    hash,
+    deltaSum,
     resolution: filter?.resolution,
     antialias: filter?.antialias,
     restored,

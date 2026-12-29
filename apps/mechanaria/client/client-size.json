@@ -1,28 +1,28 @@
 {
-  "commit": "8d98347cc767deff28ae534f86c02af4e84e4331",
+  "commit": "dc2718cbb74c23f92f174c37d36d8df860846677",
   "base": {
-    "raw": 791716,
-    "gzip": 240165,
+    "raw": 794929,
+    "gzip": 240965,
     "files": [
       {
-        "file": "browserAll-C_kgP5dx.js",
+        "file": "browserAll-CWmOOSL9.js",
         "raw": 29,
         "gzip": 49
       },
       {
-        "file": "engine-7Mc1Rx8f.js",
-        "raw": 780543,
-        "gzip": 235036
+        "file": "engine-D4fRnjyo.js",
+        "raw": 783756,
+        "gzip": 235840
       },
       {
-        "file": "index-BrwVJn3o.js",
+        "file": "index-BLOEbvdL.js",
         "raw": 5365,
-        "gzip": 2487
+        "gzip": 2485
       },
       {
-        "file": "start-systems-CJKOpzqd.js",
+        "file": "start-systems-Bs_Cry_P.js",
         "raw": 3011,
-        "gzip": 1447
+        "gzip": 1445
       },
       {
         "file": "start-systems-oUa1607o.css",
@@ -30,35 +30,35 @@
         "gzip": 1097
       },
       {
-        "file": "webworkerAll-C_kgP5dx.js",
+        "file": "webworkerAll-CWmOOSL9.js",
         "raw": 29,
         "gzip": 49
       }
     ]
   },
   "motionPlayer": {
-    "raw": 69496,
-    "gzip": 24238,
+    "raw": 72840,
+    "gzip": 25457,
     "files": [
       {
-        "file": "motion-CUESiPRi.js",
-        "raw": 47672,
-        "gzip": 16963
-      },
-      {
-        "file": "motion-DRRoB_22.js",
+        "file": "motion-B0wbb6Mi.js",
         "raw": 55,
         "gzip": 71
       },
       {
-        "file": "motion-piYg1ns6.js",
-        "raw": 21769,
-        "gzip": 7204
+        "file": "motion-BMr4cuGt.js",
+        "raw": 21984,
+        "gzip": 7265
+      },
+      {
+        "file": "motion-Dh2bIgrb.js",
+        "raw": 50801,
+        "gzip": 18121
       }
     ]
   },
   "total": {
-    "raw": 861212,
-    "gzip": 264403
+    "raw": 867769,
+    "gzip": 266422
   }
 }
