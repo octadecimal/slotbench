@@ -200,6 +200,9 @@ async function createBenchHarness(host: HTMLElement): Promise<BenchHarness> {
   const makeSprite = (s: SceneSprite, tex: Texture): Sprite => {
     const sp = new Sprite(tex);
     sp.setFromMatrix(toPixiMatrix(s.transform));
+    sp.alpha = s.opacity;
+    sp.tint = s.tint;
+    if (s.blend) sp.blendMode = s.blend;
     return sp;
   };
 

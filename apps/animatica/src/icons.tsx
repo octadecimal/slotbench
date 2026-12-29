@@ -37,9 +37,11 @@ export function StudioIcon({
   readonly className?: string;
 }) {
   const filled = name === "play" || name === "pause";
+  const base = filled ? "frame-icon fill" : "frame-icon";
+  const classes = className === "frame-icon" ? base : `${base} ${className}`;
   return (
     <svg
-      className={filled ? `${className} fill` : className}
+      className={classes}
       viewBox="0 0 16 16"
       aria-hidden="true"
     >

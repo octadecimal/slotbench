@@ -48,7 +48,7 @@ export const READY_EFFECTS: readonly ReadyEffectMeta[] = [
   {
     kind: "glow",
     label: "Glow",
-    description: "Light around a picture",
+    description: "Colored light along a picture's edge",
     baseName: "glow",
   },
 ];
@@ -74,7 +74,7 @@ export const EFFECT_STANDARDS = {
   SPREAD_SCREEN_PX: 1000,
   SPREAD_LOCAL_PX: 120,
   SPIN_RAD_PER_SEC: 6,
-  SIZE_COIN_PX: 36,
+  SIZE_COIN_PX: 48,
   SIZE_SPARKLE_PX: 24,
   SIZE_EMBER_PX: 10,
   DEFAULT_LASTS_MS: 3000,
@@ -236,26 +236,23 @@ export function createReadyEffect(
           kind: "particles",
           emission: { kind: "stream", rate: 34, duration: 1900 },
           life: [1700, 1700],
-          speed: [80, 180],
+          speed: [60, 140],
           angle: [Math.PI / 2 - 0.36, Math.PI / 2 + 0.36],
           drag: 0.25,
-          gravity: 560,
+          gravity: 260,
           spin: [-6, 6],
-          spread: [900, 20],
+          spread: [900, 740],
           size: [
-            [0, 22],
-            [0.15, 36],
-            [1, 32],
+            [0, 28],
+            [0.15, 48],
+            [1, 44],
           ],
           opacity: [
             [0, 1],
             [0.85, 1],
             [1, 0],
           ],
-          color: [
-            [0, 0xffc53a],
-            [1, 0xd98a1c],
-          ],
+          color: [[0, 0xffc53a]],
           sprite: { kind: "shape", shape: "coin" },
         },
       };
@@ -355,7 +352,7 @@ export function createReadyEffect(
           kind: "glow",
           color: 0xffc53a,
           opacity: 0.55,
-          radius: 60,
+          radius: 12,
         },
       };
   }

@@ -379,7 +379,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
             {clip.name}
           </h2>
           <span
-            className="chip"
+            className="kb"
             title="What this clip adds to the game's download"
           >
             {sizeBadge}
@@ -415,7 +415,12 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 if (next) changePlace(next);
               }}
             >
-              <option value="screen">Whole screen</option>
+              {!(
+                (controls.kind === "glow" || controls.kind === "sheen") &&
+                clip.place.kind !== "screen"
+              ) ? (
+                <option value="screen">Whole screen</option>
+              ) : null}
               <option value="game">Where the game picks</option>
               <optgroup label="An element">
                 {elements.map((el) => (
@@ -450,6 +455,13 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
               Pick
             </Button>
           </div>
+
+          {(controls.kind === "glow" || controls.kind === "sheen") &&
+          clip.place.kind === "screen" ? (
+            <p className="note warnn" style={{ marginTop: "6px" }}>
+              This needs a picture. Choose an element or a place on the reels.
+            </p>
+          ) : null}
 
           {placeHiddenInLayout ? (
             <p className="note warnn" style={{ marginTop: "6px" }}>
@@ -722,7 +734,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
               <span className="fl" id="fx-keeps-going">
                 Keeps going
               </span>
-              <span className="note">
+              <span className="note fx-dim">
                 {controls.keepsGoing ? "Until the game stops it" : "Plays once"}
               </span>
               <button
@@ -777,9 +789,13 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
           ) : null}
 
           {!showPictureSection ? (
-            <p className="note" style={{ marginTop: "6px" }}>
-              <b>Adds {sizeBadge}.</b> Drawn live, so there are no pictures to
-              send.
+            <p className="note fx-size-note" style={{ marginTop: "6px" }}>
+              <b className="fx-size-lead">Adds {sizeBadge}.</b>{" "}
+              {controls.kind === "glow"
+                ? "The glow is drawn live, so there are no pictures to send."
+                : controls.kind === "sheen"
+                  ? "The sheen is drawn live, so there are no pictures to send."
+                  : "Circles and stars are drawn live, so there are no pictures to send."}
             </p>
           ) : null}
         </section>
@@ -831,15 +847,17 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 applyChange({ kind: "color", color: nextColor });
               }}
             />
-            <p className="note" style={{ marginTop: "6px" }}>
+            <p className="note fx-size-note" style={{ marginTop: "6px" }}>
               {clip.recipe.sprite.kind === "shape" ? (
                 <>
-                  <b>Adds {sizeBadge}.</b> Drawn live, so there are no pictures
-                  to send.
+                  <b className="fx-size-lead">Adds {sizeBadge}.</b>{" "}
+                  {clip.recipe.sprite.shape === "coin"
+                    ? "The coins are drawn live, so there are no pictures to send."
+                    : "Circles and stars are drawn live, so there are no pictures to send."}
                 </>
               ) : (
                 <>
-                  <b>The recipe adds {sizeBadge}.</b>{" "}
+                  <b className="fx-size-lead">The recipe adds {sizeBadge}.</b>{" "}
                   {sizeEntry?.sharesPicture
                     ? "The pictures are sent once, however many pieces fall."
                     : "Sent once."}

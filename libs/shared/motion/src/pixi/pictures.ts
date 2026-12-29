@@ -60,20 +60,20 @@ function shapeTexture(shape: "circle" | "star" | "coin") {
   canvas.width = canvas.height = 128;
   const context = canvas.getContext("2d")!;
   if (shape === "coin") {
-    const g = context.createRadialGradient(46, 44, 6, 64, 66, 64);
+    const g = context.createRadialGradient(44, 42, 8, 64, 66, 64);
     g.addColorStop(0, "#fff");
-    g.addColorStop(0.55, "#e6e6e6");
-    g.addColorStop(1, "#a6a6a6");
+    g.addColorStop(0.58, "#f3f3f3");
+    g.addColorStop(1, "#bdbdbd");
     context.fillStyle = g;
     context.beginPath();
     context.arc(64, 64, 62, 0, Math.PI * 2);
     context.fill();
-    context.strokeStyle = "#b2b2b2";
+    context.strokeStyle = "#c2c2c2";
     context.lineWidth = 7;
     context.beginPath();
     context.arc(64, 64, 56, 0, Math.PI * 2);
     context.stroke();
-    context.fillStyle = "#f4f4f4";
+    context.fillStyle = "#fafafa";
     context.lineWidth = 3;
     context.beginPath();
     context.arc(64, 64, 21, 0, Math.PI * 2);

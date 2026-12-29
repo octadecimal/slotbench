@@ -21,6 +21,7 @@ import {
 } from "react";
 import { StudioIcon, type IconName } from "../../icons.tsx";
 import type { AnyClipLike, SceneItem } from "../../scene-model.ts";
+import { useStudio } from "../../studio-context.tsx";
 import { formatClipRowKb, formatSeconds } from "./format-sizes.ts";
 
 interface KindMeta {
@@ -191,6 +192,7 @@ export function ClipList({
   ) => CommandResult;
   readonly sequencesUsingClip: (clipId: string) => readonly SequenceUsage[];
 }) {
+  const studio = useStudio();
   const [menuClipId, setMenuClipId] = useState<string | null>(null);
   const [newOpen, setNewOpen] = useState(false);
   const [renamingClipId, setRenamingClipId] = useState<string | null>(null);
@@ -466,7 +468,26 @@ export function ClipList({
     const existingNames = selectedItem.clips.map((c) => c.clip.name);
     const name = freeEffectName(existingNames, baseName);
     const id = `fx-${kind}-${Date.now().toString(36)}`;
-    const clip = createReadyEffect(kind, id, name);
+    let clip = createReadyEffect(kind, id, name);
+    if (kind === "glow" || kind === "sheen") {
+      if (selectedItem.target.kind === "element") {
+        clip = { ...clip, place: { kind: "element", id: selectedItem.target.id } };
+      } else {
+        const frontElement = studio?.analysis.realItems.find(
+          (item) =>
+            item.target.kind === "element" &&
+            item.thumbnailId !== undefined,
+        );
+        if (frontElement?.target.kind === "element") {
+          clip = {
+            ...clip,
+            place: { kind: "element", id: frontElement.target.id },
+          };
+        } else {
+          clip = { ...clip, place: { kind: "reel", column: 0, row: 0 } };
+        }
+      }
+    }
     setNewOpen(false);
     const res = runCommand({ kind: "add-clip", clip });
     if (res.ok) {

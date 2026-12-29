@@ -711,4 +711,54 @@ test.describe("Slice 10: live effects", () => {
       await touchCtx.close();
     }
   });
+
+  test("every ready effect visibly changes the scene right after being added in both Sample and Pocket Lines across both layouts", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    for (const [title, root, hasPortrait] of [
+      ["Starlight Meadow", sampleRoot, true],
+      ["Pocket Lines", pocketRoot, true],
+    ] as const) {
+      const bundle = loadBundle(root, hasPortrait);
+      for (const layoutLabel of ["Landscape", "Portrait"] as const) {
+        await mountMockStore(page, { ...bundle, title });
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto("/");
+        await page.getByRole("radio", { name: layoutLabel }).click();
+        const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+        if (await pauseBtn.isVisible().catch(() => false)) {
+          await pauseBtn.click();
+        }
+        await page.evaluate(() => window.__animatica?.seek(0));
+        const canvas = page.locator(".stage-canvas canvas");
+        const restShot = await canvas.screenshot();
+
+        for (const btnName of ["Coins", "Sparkle", "Embers", "Sheen", "Glow"] as const) {
+          await page.getByRole("navigation", { name: "Scene elements" }).getByRole("button", { name: /^The scene/ }).click();
+          await page.getByRole("button", { name: "New", exact: true }).click();
+          await page
+            .getByRole("dialog", { name: "New clip for the scene" })
+            .getByRole("button", { name: new RegExp(`^${btnName}`) })
+            .click();
+
+          if (btnName === "Glow" || btnName === "Sheen") {
+            const screenOpts = await page.locator('#where option[value="screen"]').count();
+            expect(screenOpts).toBe(0);
+          }
+
+          await expect(async () => {
+            await page.evaluate(() => window.__animatica?.seek(350));
+            const during = await canvas.screenshot();
+            expect(during.equals(restShot)).toBe(false);
+          }).toPass({ timeout: 10_000 });
+
+          // Leave panel and restore clean clock for next recipe
+          await page.getByRole("button", { name: "Back", exact: true }).click();
+          await page.keyboard.press("Control+z");
+          await page.evaluate(() => window.__animatica?.seek(0));
+        }
+      }
+    }
+  });
 });
