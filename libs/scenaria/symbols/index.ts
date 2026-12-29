@@ -1,6 +1,7 @@
 export {
   buildSymbolConceptInstructions,
   buildSymbolSheetPrompt,
+  createSymbolSettings,
   DEFAULT_FINISH_LIMITS,
   DEFAULT_SYMBOL_FINISH,
   DEFAULT_SYMBOL_SOURCE,
@@ -9,8 +10,10 @@ export {
   SYMBOL_SETTINGS_VERSION,
   SymbolLook,
   SymbolSettings,
+  validExecutableSymbolSheet,
   type SymbolFinishMode,
   type SymbolSource,
+  type VersionedSymbolSettings,
 } from './settings.ts';
 export {
   applySymbolFinish,

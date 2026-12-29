@@ -16,7 +16,6 @@ import {
 } from '../../../libs/scenaria/provider/index.ts';
 import { getJob } from '../../../libs/scenaria/queue/index.ts';
 import {
-  buildSymbolConceptInstructions, buildSymbolSheetPrompt,
   defaultSymbolSettings, evaluateSymbolSelection, mergeSymbolPicks,
   SYMBOL_SETTINGS_VERSION, type SymbolFinishMode,
 } from '../../../libs/scenaria/symbols/index.ts';
@@ -469,7 +468,7 @@ export async function runSymbolsCli(argv: string[]) {
     const opening = parseRegion(values['board-region']);
 
     if (values.mode === 'concept') {
-      const instructions = buildSymbolConceptInstructions(plan, look);
+      const instructions = defaultSymbolSettings.conceptInstructions(plan, look);
       const job = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
         kind: 'step',
         step: 'symbol-concept',
@@ -483,7 +482,7 @@ export async function runSymbolsCli(argv: string[]) {
         count: 3,
         plan,
         look,
-        settingsVersion: SYMBOL_SETTINGS_VERSION,
+        settingsVersion: defaultSymbolSettings.version,
       }), null, undefined, { wholeGame: true }));
       await runJobTurns(db, ops, worker.handler, projectId, job.id, 3);
       const finalJob = db.read(tx => getJob(tx, projectId, job.id))!;
@@ -551,7 +550,7 @@ export async function runSymbolsCli(argv: string[]) {
       const symbolNames = ids.map(id => symbolById.get(id) ?? id);
       const boardState = spec.boardState ?? 'empty_reels';
       const hasFigure = spec.hasFigure ?? Boolean(plan.host);
-      const prompt = buildSymbolSheetPrompt({ symbolNames, look, boardState, hasFigure });
+      const prompt = defaultSymbolSettings.sheetPrompt({ symbolNames, look, boardState, hasFigure });
       const refRegion = values['ref-region'] ? parseRegion(values['ref-region']) : undefined;
 
       const job = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
@@ -565,7 +564,7 @@ export async function runSymbolsCli(argv: string[]) {
           ...(refRegion && { referenceRegion: refRegion }),
           boardOpening: opening,
           outputDimensions: { width: 1152, height: 672 },
-          promptVersion: SYMBOL_SETTINGS_VERSION,
+          promptVersion: defaultSymbolSettings.version,
           prompt,
           look,
           symbolNames,

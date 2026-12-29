@@ -14,7 +14,7 @@ import {
 import { isDesignProcessing } from '../provider/design.ts';
 import { isGuidedConcept, lookupLayer } from '../provider/workflows.ts';
 import { splitFiles, type SavedSplit, type SplitRepair } from '../splits/saved.ts';
-import { buildSymbolConceptInstructions, SYMBOL_SETTINGS_VERSION } from '../symbols/index.ts';
+import { defaultSymbolSettings, validExecutableSymbolSheet } from '../contracts/symbol-settings.ts';
 import { trySeed } from '../tries/index.ts';
 import {
   controlJob, enqueue, getJob, InvalidTransition, jobByRequest, projectJobs, retryWarning, type Job,
@@ -420,14 +420,14 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
       }
       if (payload.operation.kind === 'concept'
         && (payload.step === 'symbol-concept' || payload.look !== undefined || payload.settingsVersion !== undefined)) {
-        if (!payload.plan || !payload.look || payload.settingsVersion !== SYMBOL_SETTINGS_VERSION
+        if (!payload.plan || !payload.look || payload.settingsVersion !== defaultSymbolSettings.version
           || !isGuidedConcept(payload.workflow)
           || payload.operation.instructions !== undefined
-          || payload.operation.prompt !== buildSymbolConceptInstructions(payload.plan, payload.look)) {
+          || payload.operation.prompt !== defaultSymbolSettings.conceptInstructions(payload.plan, payload.look)) {
           throw new InvalidTransition();
         }
       }
-      if (payload.operation.kind === 'symbolSheet' && !/^v\d+$/.test(payload.operation.promptVersion)) {
+      if (payload.operation.kind === 'symbolSheet' && !validExecutableSymbolSheet(payload.operation, defaultSymbolSettings)) {
         throw new InvalidTransition();
       }
       if (payload.firstJobId) {

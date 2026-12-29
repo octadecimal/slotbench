@@ -1,5 +1,21 @@
 import { z } from 'zod';
 import { contains, CropTransform, Dimensions, Id, Point, Region } from './geometry.ts';
+import {
+  DEFAULT_SYMBOL_BOARD_OPENING,
+  defaultSymbolSettings,
+  formatSymbolSheetPrompt,
+  regionContains,
+  SYMBOL_SETTINGS_VERSION,
+  SymbolLook,
+  validExecutableSymbolSheet,
+} from './symbol-settings.ts';
+
+export {
+  DEFAULT_SYMBOL_BOARD_OPENING,
+  formatSymbolSheetPrompt,
+  regionContains,
+  SymbolLook,
+};
 
 export const JobState = z.enum([
   'queued', 'waiting', 'running', 'paused', 'interrupted', 'blocked', 'failed', 'cancelled', 'completed',
@@ -89,50 +105,6 @@ export type ShapeDrawing = z.infer<typeof ShapeDrawing>;
 export const Workflow = z.strictObject({ id: Id, version: Id });
 export type Workflow = z.infer<typeof Workflow>;
 
-const lookText = z.string().trim().min(1, 'Required').max(240);
-export const SymbolLook = z.strictObject({
-  style: lookText,
-  line: lookText.refine(
-    value => value.toLowerCase() !== 'none',
-    'Line must be a descriptive phrase (for example "no outline around any symbol"), not bare "none"',
-  ),
-  form: lookText,
-  material: lookText,
-  light: lookText,
-});
-export type SymbolLook = z.infer<typeof SymbolLook>;
-
-export const DEFAULT_SYMBOL_BOARD_OPENING = Object.freeze({
-  x: 312, y: 166, width: 528, height: 328,
-} as const);
-
-export function regionContains(outer: Region, inner: Region): boolean {
-  return inner.x >= outer.x
-    && inner.y >= outer.y
-    && inner.x + inner.width <= outer.x + outer.width
-    && inner.y + inner.height <= outer.y + outer.height;
-}
-
-export function formatSymbolSheetPrompt(input: {
-  symbolNames: readonly string[];
-  look: SymbolLook;
-  boardState: 'with_symbols' | 'empty_reels';
-  hasFigure?: boolean;
-}): string {
-  if (input.symbolNames.length !== 6) {
-    throw new RangeError('Expected exactly 6 symbol names for a symbol sheet');
-  }
-  const look = SymbolLook.parse(input.look);
-  const hasFigure = input.hasFigure ?? true;
-  const follow = input.boardState === 'with_symbols'
-    ? (hasFigure ? 'the symbols and the character' : 'the symbols and the frame')
-    : (hasFigure ? 'the character' : 'the frame');
-
-  return `A sheet of six large game symbols in two rows of three on a plain flat dark ground, evenly spaced and not touching: ${input.symbolNames.join(', ')}. `
-    + `Draw them in exactly the same ${look.style} as ${follow} in this picture: ${look.form}, ${look.material}, ${look.light}, and ${look.line}. `
-    + 'Each symbol is large and complete. No frame, no board, no scenery, no text.';
-}
-
 const ConceptLayerOperation = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('removeForeground'), ...source, prompt }),
   z.strictObject({ kind: z.literal('removeFrame'), ...source, prompt }),
@@ -165,7 +137,7 @@ const Operation = z.discriminatedUnion('kind', [
     referenceRegion: Region.optional(),
     boardOpening: Region.optional(),
     outputDimensions: Dimensions,
-    promptVersion: z.string().trim().min(1).regex(/^v\d+(-historical)?$/).default('v1'),
+    promptVersion: z.string().trim().min(1).regex(/^v\d+(-historical)?$/).default(SYMBOL_SETTINGS_VERSION),
     prompt,
     look: SymbolLook,
     symbolNames: z.array(z.string().trim().min(1).max(240)).length(6),
@@ -212,9 +184,9 @@ export function validOperation(operation: z.infer<typeof Operation>): boolean {
         && (operation.boardState === 'with_symbols' || operation.referenceRegion === undefined)
         && (!operation.referenceRegion || contains(dimensions, operation.referenceRegion))
         && (!operation.boardOpening || contains(dimensions, operation.boardOpening))
-        && (!operation.referenceRegion || regionContains(operation.referenceRegion, operation.boardOpening ?? DEFAULT_SYMBOL_BOARD_OPENING))
+        && (!operation.referenceRegion || regionContains(operation.referenceRegion, operation.boardOpening ?? defaultSymbolSettings.defaultBoardOpening))
         && new Set(operation.symbolNames.map(n => n.trim().toLowerCase())).size === 6
-        && (operation.promptVersion !== 'v1' || operation.prompt === formatSymbolSheetPrompt(operation))
+        && (operation.promptVersion !== SYMBOL_SETTINGS_VERSION || operation.prompt === defaultSymbolSettings.sheetPrompt(operation))
         && operation.outputDimensions.width <= 2048
         && operation.outputDimensions.height <= 2048
         && operation.outputDimensions.width * operation.outputDimensions.height <= 1_572_864
@@ -242,8 +214,8 @@ export const OperationInput = z.strictObject({
 }).refine(({ operation, seed }) => !isConceptLayerOperation(operation) || seed !== undefined,
   { path: ['seed'], message: 'Provide a seed for the concept layer stage' })
   .refine(({ operation }) => validOperation(operation), 'Operation lies outside the source')
-  .refine(({ operation }) => operation.kind !== 'symbolSheet' || /^v\d+$/.test(operation.promptVersion),
-    'Unsupported prompt version for executable operation');
+  .refine(({ operation }) => operation.kind !== 'symbolSheet' || validExecutableSymbolSheet(operation, defaultSymbolSettings),
+    'Unsupported prompt version or prompt wording for executable operation');
 export type OperationInput = z.infer<typeof OperationInput>;
 
 const identity = {

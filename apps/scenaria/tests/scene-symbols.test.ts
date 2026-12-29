@@ -1829,7 +1829,10 @@ void test('fifth-review regressions: offset crop containment, omitted boardOpeni
   });
   assert.equal(omittedOpeningValid.success, true);
 
-  // Finding 4: changing settings version to v2 in memory works through StepJob / OperationInput / submitJob while keeping historical v1 readable
+  // Finding 4: executable paths strictly enforce canonical current version & prompt equality, rejecting v2/v999/arbitrary text today,
+  // while createSymbolSettings simulates a real version+wording change and stored v1 remains readable
+  const { createSymbolSettings, validExecutableSymbolSheet } = await import('../../../libs/scenaria/symbols/index.ts');
+
   const historicalV1Job = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
     kind: 'step',
     step: 'sheet-v1-historical',
@@ -1851,27 +1854,37 @@ void test('fifth-review regressions: offset crop containment, omitted boardOpeni
   }), null, undefined, { wholeGame: true }));
   assert.ok(historicalV1Job.id);
 
-  const v2SheetJob = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
-    kind: 'step',
-    step: 'sheet-v2',
-    workflow: symbolSheetWorkflow,
-    operation: {
-      kind: 'symbolSheet',
+  // Unsupported numeric versions (v2, v999) and arbitrary text are rejected by OperationInput and submitJob today
+  for (const badVersion of ['v2', 'v999', 'bogus', 'v0-historical']) {
+    const badOp = {
+      kind: 'symbolSheet' as const,
       sourceId: conceptId,
       dimensions: { width: 1152, height: 672 },
       outputDimensions: { width: 1152, height: 672 },
-      promptVersion: 'v2',
-      prompt: validSheetPrompt,
+      promptVersion: badVersion,
+      prompt: 'unrelated text',
       look: sampleLook,
       symbolNames: samplePlan.symbols.map(s => s.name),
-      boardState: 'with_symbols',
+      boardState: 'with_symbols' as const,
       hasFigure: true,
-    },
-    count: 3,
-    plan: samplePlan,
-  }), null, undefined, { wholeGame: true }));
-  assert.ok(v2SheetJob.id);
-  const v2Input = OperationInput.safeParse({
+    };
+    assert.equal(OperationInput.safeParse({
+      requestId: randomUUID(),
+      workflow: symbolSheetWorkflow,
+      operation: badOp,
+    }).success, false, `OperationInput should reject promptVersion=${badVersion}`);
+    assert.throws(() => db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
+      kind: 'step',
+      step: `sheet-bad-${badVersion}`,
+      workflow: symbolSheetWorkflow,
+      operation: badOp,
+      count: 3,
+      plan: samplePlan,
+    }), null, undefined, { wholeGame: true })));
+  }
+
+  // Also reject 'unrelated text' at current v1
+  assert.equal(OperationInput.safeParse({
     requestId: randomUUID(),
     workflow: symbolSheetWorkflow,
     operation: {
@@ -1879,15 +1892,49 @@ void test('fifth-review regressions: offset crop containment, omitted boardOpeni
       sourceId: conceptId,
       dimensions: { width: 1152, height: 672 },
       outputDimensions: { width: 1152, height: 672 },
-      promptVersion: 'v2',
-      prompt: validSheetPrompt,
+      promptVersion: SYMBOL_SETTINGS_VERSION,
+      prompt: 'unrelated text',
       look: sampleLook,
       symbolNames: samplePlan.symbols.map(s => s.name),
       boardState: 'with_symbols',
       hasFigure: true,
     },
+  }).success, false);
+
+  // Simulate an actual version+wording+defaults change via createSymbolSettings
+  const v2Settings = createSymbolSettings({
+    version: 'v2',
+    defaultBoardOpening: { x: 250, y: 120, width: 600, height: 360 },
+    sheetPrompt: ({ symbolNames, look }) => `V2 symbols (${look.style}): ${symbolNames.join(', ')}`,
   });
-  assert.equal(v2Input.success, true);
+  const v2Op = {
+    kind: 'symbolSheet' as const,
+    sourceId: conceptId,
+    dimensions: { width: 1152, height: 672 },
+    outputDimensions: { width: 1152, height: 672 },
+    promptVersion: v2Settings.version,
+    prompt: v2Settings.sheetPrompt({
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      look: sampleLook,
+      boardState: 'with_symbols',
+      hasFigure: true,
+    }),
+    look: sampleLook,
+    symbolNames: samplePlan.symbols.map(s => s.name),
+    boardState: 'with_symbols' as const,
+    hasFigure: true,
+  };
+  assert.equal(validExecutableSymbolSheet(v2Op, v2Settings), true);
+  assert.equal(validExecutableSymbolSheet({ ...v2Op, prompt: 'unrelated text' }, v2Settings), false);
+  assert.equal(validExecutableSymbolSheet({ ...v2Op, promptVersion: 'v1', prompt: validSheetPrompt }, v2Settings), false);
+  assert.equal(
+    validExecutableSymbolSheet({ ...v2Op, referenceRegion: { x: 200, y: 80, width: 800, height: 500 } }, v2Settings),
+    true,
+  );
+  assert.equal(
+    validExecutableSymbolSheet({ ...v2Op, referenceRegion: { x: 300, y: 150, width: 800, height: 500 } }, v2Settings),
+    false,
+  );
 
   // Stored v1 job remains readable
   const { getJob } = await import('../../../libs/scenaria/queue/index.ts');
