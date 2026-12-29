@@ -45,6 +45,8 @@ export function SceneStage() {
     pictureLabels: studio?.analysis.pictureLabels,
     layout: studio?.layout ?? "landscape",
     playing: studio?.playing ?? false,
+    soloTarget: studio?.soloTarget ?? null,
+    activeClipId: studio?.activeClipId ?? null,
   });
   latestRef.current = {
     scene: studio?.docState.scene,
@@ -54,6 +56,8 @@ export function SceneStage() {
     pictureLabels: studio?.analysis.pictureLabels,
     layout: studio?.layout ?? "landscape",
     playing: studio?.playing ?? false,
+    soloTarget: studio?.soloTarget ?? null,
+    activeClipId: studio?.activeClipId ?? null,
   };
 
   useEffect(() => {
@@ -100,7 +104,7 @@ export function SceneStage() {
         instance = created;
         controllerRef.current = created;
         registerLivePicture(created);
-        // Apply any layout/playing/motion changes that happened while textures decoded.
+        // Apply any layout/playing/motion/solo/clip changes that happened while textures decoded.
         created.setLayout(latestRef.current.layout);
         created.setPlaying(latestRef.current.playing);
         created.update(
@@ -108,6 +112,10 @@ export function SceneStage() {
           latestRef.current.playableClipIds ?? new Set<string>(),
           latestRef.current.playableIdleClipIds ?? new Set<string>(),
         );
+        created.setSoloTarget(latestRef.current.soloTarget);
+        if (latestRef.current.activeClipId !== null) {
+          created.playClip(latestRef.current.activeClipId);
+        }
       })
       .catch(() => {
         if (cancelled) return;

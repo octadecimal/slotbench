@@ -61,6 +61,9 @@ export interface ClipStatus {
   readonly stillReason: string | undefined;
 }
 
+export type AnyClipLike =
+  Clip | { readonly id: string; readonly name: string; readonly kind: string };
+
 /**
  * Returns true only when it is certain a clip cannot move anything in the active
  * layout. In every doubtful case, returns false so playback stays active.
@@ -72,10 +75,10 @@ export function clipCertainlyStill(
   drawnElementIds: ReadonlySet<string>,
   drawnCells: readonly { readonly symbol: string }[],
   motion: MotionDocument,
-  clip: Clip,
+  clip: AnyClipLike,
   placeOverride?: Place,
 ): boolean {
-  if (clip.kind === "movement") {
+  if (clip.kind === "movement" && "target" in clip) {
     if (clip.target.kind === "element") {
       return !drawnElementIds.has(clip.target.id);
     }
@@ -84,7 +87,7 @@ export function clipCertainlyStill(
     }
     return !drawnCells.some((cell) => cell.symbol === clip.target.id);
   }
-  if (clip.kind === "frames" || clip.kind === "effect") {
+  if ((clip.kind === "frames" || clip.kind === "effect") && "place" in clip) {
     const place = placeOverride ?? clip.place;
     if (place.kind === "game") return false;
     return (
@@ -92,23 +95,26 @@ export function clipCertainlyStill(
       "placed"
     );
   }
-  const clipsById = new Map(motion.clips.map((c) => [c.id, c]));
-  return clip.blocks.every((block) => {
-    const child = clipsById.get(block.clipId);
-    return (
-      !child ||
-      clipCertainlyStill(
-        drawableScene,
-        layout,
-        look,
-        drawnElementIds,
-        drawnCells,
-        motion,
-        child,
-        block.place,
-      )
-    );
-  });
+  if (clip.kind === "sequence" && "blocks" in clip) {
+    const clipsById = new Map(motion.clips.map((c) => [c.id, c]));
+    return clip.blocks.every((block) => {
+      const child = clipsById.get(block.clipId);
+      return (
+        !child ||
+        clipCertainlyStill(
+          drawableScene,
+          layout,
+          look,
+          drawnElementIds,
+          drawnCells,
+          motion,
+          child,
+          block.place,
+        )
+      );
+    });
+  }
+  return false;
 }
 
 export interface SceneItem {

@@ -17,6 +17,7 @@ import { describe, expect, test } from "vitest";
 import { z } from "zod";
 import {
   analyzeScene,
+  clipCertainlyStill,
   elementMoves,
   placeTagRects,
   resolveDisplayNames,
@@ -425,6 +426,33 @@ describe("scene-model", () => {
         0,
       ) + orphanAnalysis.unattachedProblems.length;
     expect(shownProblemCount).toBe(orphanState.problems.length);
+  });
+
+  test("Group 3: clipCertainlyStill does not assume an unknown clip kind is a sequence", async () => {
+    const state = await loadSampleState();
+    const drawable = {
+      ...state.scene,
+      variants: state.scene.variants.map((v) => ({
+        ...v,
+        crop: { ...v.crop },
+      })),
+    };
+    const futureClip = {
+      kind: "orbit",
+      id: "future-orbit",
+      name: "orbit",
+    };
+    expect(
+      clipCertainlyStill(
+        drawable,
+        "landscape",
+        "ready",
+        new Set<string>(),
+        [],
+        state.motion ?? { schemaVersion: 1, rigs: [], clips: [] },
+        futureClip,
+      ),
+    ).toBe(false);
   });
 });
 

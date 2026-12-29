@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { StudioIcon, type IconName } from "../../icons.tsx";
-import type { ClipStatus } from "../../scene-model.ts";
+import type { AnyClipLike, ClipStatus } from "../../scene-model.ts";
 import { useStudio } from "../../studio-context.tsx";
 import {
   barSegments,
@@ -32,23 +32,36 @@ const CLIP_KIND_META: Readonly<Record<string, KindMeta>> = {
   sequence: { label: "Sequence", icon: "sequence" },
 };
 
-function clipKindMeta(kind: string): KindMeta {
+export function clipKindMeta(kind: string): KindMeta {
   return CLIP_KIND_META[kind] ?? { label: kind, icon: "movement" };
 }
 
-function clipSubtext(clip: Clip): string {
-  if (clip.kind === "frames") {
-    return `${clip.count.toString()} pictures`;
+export function clipSubtext(clip: AnyClipLike): string {
+  if (clip.kind === "frames" && "count" in clip) {
+    const parts = [`${clip.count.toString()} pictures`];
+    if (Number.isFinite(clip.length) && clip.length > 0) {
+      parts.push(formatSeconds(clip.length));
+    }
+    if (clip.repeat) parts.push("loops");
+    return parts.join(" · ");
   }
-  const end = clipEnd(clip);
-  const parts: string[] = [];
-  if (clip.kind === "movement") {
-    parts.push(formatSeconds(clip.length + clip.hold));
+  if (clip.kind === "movement" && "length" in clip && "hold" in clip) {
+    const end = clipEnd(clip);
+    const parts = [formatSeconds(clip.length + clip.hold)];
     if (!Number.isFinite(end)) parts.push("loops");
-  } else if (Number.isFinite(end)) {
-    parts.push(formatSeconds(end));
+    return parts.join(" · ");
   }
-  return parts.join(" · ");
+  if (clip.kind === "effect" && "recipe" in clip) {
+    const end = clipEnd(clip);
+    const parts: string[] = [];
+    if (clip.length !== null) parts.push(formatSeconds(clip.length));
+    if (!Number.isFinite(end)) parts.push("loops");
+    return parts.join(" · ");
+  }
+  if (clip.kind === "sequence" && "length" in clip) {
+    return formatSeconds(clip.length);
+  }
+  return "";
 }
 
 function formatSequenceUsageDescription(
@@ -205,6 +218,7 @@ export function DetailsPanel() {
     canSolo,
     setSolo,
     activeClipId,
+    playing,
     playOrToggleClip,
     checkCommand,
     runCommand,
@@ -396,7 +410,9 @@ export function DetailsPanel() {
               Sounds are not counted here.
               {sizes.totalBytes !== "not-known"
                 ? ` About ${(sizes.totalBytes / 1_250_000).toFixed(1)} s to load at 10 Mb/s.`
-                : ""}
+                : sizes.incompleteReasons.length > 0
+                  ? ` ${sizes.incompleteReasons.join(" ")}`
+                  : ""}
             </p>
           </section>
 
@@ -607,7 +623,7 @@ export function DetailsPanel() {
                 const { clip } = status;
                 const isRenaming = renamingClipId === clip.id;
                 const isMenuOpen = menuClipId === clip.id;
-                const isPlayingThis = activeClipId === clip.id;
+                const isPlayingThis = activeClipId === clip.id && playing;
                 const meta = clipKindMeta(clip.kind);
                 const sizeEntry = clipSizeById.get(clip.id);
                 const sizeText =

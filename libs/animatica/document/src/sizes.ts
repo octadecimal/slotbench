@@ -212,6 +212,7 @@ export function computeSizes(
     readonly clientSize?: ClientSize;
     readonly clientBytes?: number;
     readonly budgetBytes?: number;
+    readonly motionError?: string;
   },
 ): DocumentSizes {
   const budgetBytes = options?.budgetBytes ?? DEFAULT_BUDGET_BYTES;
@@ -271,7 +272,7 @@ export function computeSizes(
   }
 
   const animationBytes: number | "not-known" =
-    animationPictureBytes === "not-known"
+    options?.motionError !== undefined || animationPictureBytes === "not-known"
       ? "not-known"
       : motionBytes + animationPictureBytes;
 
@@ -485,6 +486,9 @@ export function computeSizes(
   const incompleteReasons: string[] = [];
   for (const id of missingPictures) {
     incompleteReasons.push(`Picture "${id}" is missing.`);
+  }
+  if (options?.motionError !== undefined) {
+    incompleteReasons.push(options.motionError);
   }
   if (clientBytes === "not-known") {
     incompleteReasons.push("Mechanaria client size is not known yet.");

@@ -2073,4 +2073,26 @@ describe("saving concurrency, conflicts, and picture undo", () => {
       lastClipBytes + 24_000,
     );
   });
+
+  it("Group 3: unreadable motion file (e.g. unknown clip kind) marks animationBytes and totalBytes not-known with reason", async () => {
+    const baseScene = loadCleanScene();
+    const reason = 'Unknown clip kind "orbit".';
+    const mem = createMemoryStore(baseScene);
+    const doc = await openDocument({
+      ...mem.store,
+      async open() {
+        const opened = await mem.store.open();
+        return {
+          ...opened,
+          motionError: reason,
+          clientSize: { baseBytes: 200_000, motionPlayerBytes: 22_000 },
+        };
+      },
+    });
+    const sizes = doc.read().sizes;
+    expect(sizes.animationBytes).toBe("not-known");
+    expect(sizes.totalBytes).toBe("not-known");
+    expect(sizes.incomplete).toBe(true);
+    expect(sizes.incompleteReasons).toContain(reason);
+  });
 });

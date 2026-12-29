@@ -506,6 +506,9 @@ function createDocumentFromOpened(
     const getSizes = () => {
       cachedSizes ??= computeSizes(snap.scene, snap.motion, snap.pictureFiles, {
         ...(clientSize !== undefined ? { clientSize } : {}),
+        ...(diskMotionError !== undefined
+          ? { motionError: diskMotionError }
+          : {}),
         budgetBytes,
       });
       return cachedSizes;

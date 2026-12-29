@@ -363,32 +363,6 @@ export function StudioProvider({
     };
   }, [loadPicture, revokeThumbUrls, thumbIdsKey]);
 
-  // Escape clears selection globally (outside inputs).
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
-      setSelection((prev) => (prev === null ? prev : null));
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, []);
-
-  const setLayout = useCallback((next: LayoutName) => {
-    setLayoutState(next);
-  }, []);
-
   const select = useCallback(
     (next: SelectionTarget | null) => {
       setSelection((prev) => {
@@ -402,6 +376,32 @@ export function StudioProvider({
     },
     [onSelectItem],
   );
+
+  // Escape clears selection globally (outside inputs) via the single select(null) path.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      select(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [select]);
+
+  const setLayout = useCallback((next: LayoutName) => {
+    setLayoutState(next);
+  }, []);
 
   const selectedItem = useMemo(
     () =>
@@ -450,7 +450,12 @@ export function StudioProvider({
         setActiveClipId(null);
         return;
       }
-      const started = liveRef.current?.playClip(clipId) ?? false;
+      if (!liveRef.current) {
+        setActiveClipId(clipId);
+        setPlaying(true);
+        return;
+      }
+      const started = liveRef.current.playClip(clipId);
       if (started) {
         setActiveClipId(clipId);
         setPlaying(true);
@@ -543,17 +548,14 @@ export function StudioProvider({
   );
 
   const scrollToDownload = useCallback(() => {
-    setSelection(null);
-    setSoloState(false);
-    liveRef.current?.stopClip();
-    setActiveClipId(null);
+    select(null);
     requestAnimationFrame(() => {
       downloadSectionRef.current?.scrollIntoView({
         behavior: "smooth",
         block: "nearest",
       });
     });
-  }, []);
+  }, [select]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

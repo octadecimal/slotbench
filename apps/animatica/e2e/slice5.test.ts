@@ -772,4 +772,175 @@ test.describe("Slice 5: one element and what everything costs", () => {
       "The scene folder changed outside Animatica.",
     );
   });
+
+  test("Group 3: layout turn keeps clicked clip start time, sequence with game-placed effect draws, Solo during loading holds, Solo of still element draws zero frames, Escape stops clip and paused clip is unpressed", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const pocket = loadBundle(pocketRoot);
+    const clientSize = readRealClientSize();
+    const sparkle = pocket.motion.clips.find((c) => c.id === "win-sparkle");
+    expect(sparkle).toBeDefined();
+    if (!sparkle) return;
+
+    // Add a game-placed effect and a sequence whose sole block plays it.
+    const motionWithGameSeq: MotionDocument = {
+      ...bundle.motion,
+      clips: [
+        ...bundle.motion.clips,
+        { ...sparkle, id: "game-burst", name: "game burst" },
+        {
+          kind: "sequence",
+          id: "game-burst-seq",
+          name: "game burst seq",
+          length: 1000,
+          blocks: [
+            {
+              id: "gb-1",
+              clipId: "game-burst",
+              start: 0,
+              length: 1000,
+            },
+          ],
+          markers: [],
+        },
+      ],
+    };
+
+    let releaseDelayedPic: () => void = () => {
+      // initialized in Promise executor
+    };
+    const delayedPicGate = new Promise<void>((res) => {
+      releaseDelayedPic = res;
+    });
+    let delayedOnce = false;
+
+    await mountMockStore(page, {
+      ...bundle,
+      motion: motionWithGameSeq,
+      clientSize,
+      title: "Starlight Meadow",
+    });
+
+    // Intercept one picture request once to delay live-picture initialization.
+    await page.route("**/scene-store/pictures/*", async (route) => {
+      if (!delayedOnce) {
+        delayedOnce = true;
+        await delayedPicGate;
+      }
+      await route.fallback();
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // 1. Click Solo during loading -> must hold once canvas finishes loading!
+    await page.locator(".rail-row", { hasText: "Hanging lantern" }).click();
+    await page
+      .locator(".details")
+      .getByRole("button", { name: "Solo" })
+      .click();
+    releaseDelayedPic();
+    await page.waitForSelector(".stage canvas");
+    await page.waitForTimeout(300);
+
+    const snapCanvas = () =>
+      page.evaluate(() => {
+        const c = document.querySelector<HTMLCanvasElement>(".stage canvas");
+        return c ? c.toDataURL() : "";
+      });
+
+    // Pause and compare Solo-from-load with Whole scene at identical clock time.
+    const playBtn = page.getByRole("button", {
+      name: /^(Play|Pause) everything$/,
+    });
+    if ((await playBtn.getAttribute("aria-label")) === "Pause everything") {
+      await playBtn.click();
+    }
+    await page.evaluate(() => window.__animatica?.seek(500));
+    const soloFromLoadImg = await snapCanvas();
+    await page.getByRole("radio", { name: "Whole scene" }).click();
+    await page.waitForTimeout(100);
+    await page.evaluate(() => window.__animatica?.seek(500));
+    const wholeSceneImg = await snapCanvas();
+    expect(soloFromLoadImg).not.toBe(wholeSceneImg);
+
+    // 2. Solo of a still element emits ZERO draws even when the scene was playing.
+    if ((await playBtn.getAttribute("aria-label")) === "Play everything") {
+      await playBtn.click();
+    }
+    await page.locator(".rail-row", { hasText: "Stone signpost" }).click();
+    await page
+      .locator(".details")
+      .getByRole("button", { name: "Solo" })
+      .click();
+    await page.waitForTimeout(150);
+    const drawsBefore = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.drawCount ?? -1,
+    );
+    await page.waitForTimeout(350);
+    const drawsAfter = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.drawCount ?? -1,
+    );
+    expect(drawsAfter - drawsBefore).toBe(0);
+    await page.getByRole("radio", { name: "Whole scene" }).click();
+    await page.waitForTimeout(100);
+
+    // 3. Layout turn keeps clicked clip start time: at 720ms into crown's win, Portrait & back matches; ends at 1000ms.
+    await page.locator(".rail-row", { hasText: "Golden crown" }).click();
+    if ((await playBtn.getAttribute("aria-label")) === "Pause everything") {
+      await playBtn.click();
+    }
+    await page.evaluate(() => window.__animatica?.seek(2000));
+    const winBtn = page.locator(".crow .clip", { hasText: "win" });
+    await winBtn.click();
+    await expect(winBtn).toHaveAttribute("aria-pressed", "true");
+    // Pausing unpresses the row!
+    await playBtn.click();
+    await expect(winBtn).toHaveAttribute("aria-pressed", "false");
+
+    await page.evaluate(() => window.__animatica?.seek(2720));
+    const beforeTurnImg = await snapCanvas();
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await page.waitForTimeout(100);
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await page.waitForTimeout(100);
+    await page.evaluate(() => window.__animatica?.seek(2720));
+    const afterTurnImg = await snapCanvas();
+    expect(afterTurnImg).toBe(beforeTurnImg);
+
+    // Still active before 1000ms and lets go at 1000ms.
+    await page.evaluate(() => window.__animatica?.seek(2300));
+    await playBtn.click();
+    await expect(winBtn).toHaveAttribute("aria-pressed", "true");
+    await page.evaluate(() => window.__animatica?.seek(3005));
+    await expect(winBtn).toHaveAttribute("aria-pressed", "false");
+
+    // 4. Escape clears selection AND stops the active clip.
+    await winBtn.click();
+    await expect(winBtn).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".details")).toContainText("Nothing is selected");
+    await page.locator(".rail-row", { hasText: "Golden crown" }).click();
+    await expect(
+      page.locator(".crow .clip", { hasText: "win" }),
+    ).toHaveAttribute("aria-pressed", "false");
+
+    // 5. Sequence with a game-placed effect draws visible pixels (not identical to rest).
+    await page.locator(".rail-row", { hasText: "The scene" }).click();
+    if ((await playBtn.getAttribute("aria-label")) === "Pause everything") {
+      await playBtn.click();
+    }
+    await page.evaluate(() => window.__animatica?.seek(5000));
+    const restBeforeSeq = await snapCanvas();
+    const seqBtn = page.locator(".crow .clip", { hasText: "game burst seq" });
+    await seqBtn.click();
+    await playBtn.click();
+    const seqStart = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.clockMs ?? 0,
+    );
+    await page.evaluate((t) => window.__animatica?.seek(t), seqStart + 300);
+    const duringSeq = await snapCanvas();
+    expect(duringSeq).not.toBe(restBeforeSeq);
+  });
 });
