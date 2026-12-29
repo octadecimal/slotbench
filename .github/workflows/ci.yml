@@ -662,6 +662,16 @@ jobs:
           contains(format(',{0},', fromJSON(needs.hygiene.outputs.route).projects.animatica), ',animatica,') ||
           fromJSON(needs.hygiene.outputs.route).projects.animatica == 'tag:product:animatica'
         run: corepack pnpm exec nx run animatica:e2e
+      - name: Build Mechanaria reader prerequisites for Animatica integration
+        if: >-
+          contains(format(',{0},', fromJSON(needs.hygiene.outputs.route).projects.animatica), ',animatica,') ||
+          fromJSON(needs.hygiene.outputs.route).projects.animatica == 'tag:product:animatica'
+        run: corepack pnpm exec nx run-many --projects=emotiona-consumer,shared-scene,shared-motion,animatica-document --targets=build
+      - name: Verify Mechanaria reads Animatica saves
+        if: >-
+          contains(format(',{0},', fromJSON(needs.hygiene.outputs.route).projects.animatica), ',animatica,') ||
+          fromJSON(needs.hygiene.outputs.route).projects.animatica == 'tag:product:animatica'
+        run: node --test scripts/ci/animatica-mechanaria.test.mjs
 
   # Every affected project whose product has no job of its own, and shared libraries.
   # scripts/ci/route-table.mjs says how to give a product its own job.
