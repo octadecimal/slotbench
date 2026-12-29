@@ -9,7 +9,7 @@ Proposed on Dec 28, 2026. Its slices are released with the merge of this plan (D
 
 [Planning index](../plans.md) · [Decisions](#decisions) · [Design](#design) · [What can start together](#what-can-start-together) · [Slices](#slices) · [Later](#later) · [Risks](#risks)
 
-**Goal** One of the games whose pictures a trial made by rule is played for real: Emotiona's math decides each spin, Mechanaria shows it with that game's own pictures, on a computer and on a phone held upright. The next such game follows with one command.
+**Goal** One of the games whose pictures a trial made by rule is played for real: Emotiona's math decides each spin, Mechanaria shows it with that game's own pictures, on a computer and on a phone held in portrait. The next such game follows with one command.
 
 ## Why
 
@@ -31,7 +31,7 @@ A trial made finished pictures for more than ten games. They move only in demo p
 ## Decided for the owner, can be changed
 
 - **One math for all of these games.** Its symbols have plain ids, and each game says which picture stands for which. A game of its own math can come later.
-- **The upright version keeps the three rows** of the math.
+- **The portrait version keeps the three rows** of the math.
 - **Plain buttons first,** the ones that Pocket Lines has. Displays in the game's own style come [later](#later).
 - **The first game is chosen** (Dec 28, 2026), of the trial's two leading ones. Its reels are evenly spaced, and its figure is the only one that also exists in movable parts, for later. The brief of Slice 4 names it.
 - **The special moment of the math is a short change of look,** and not free spins. Mechanaria cannot play free spins yet. **The first play comes before that change of look,** and has a clear announcement in its place. The second look follows as the very next step, with [Slice 7 of the format plan](shared-scene-format.md#slice-7-switch-to-the-bonus-look).
@@ -56,11 +56,11 @@ A folder holds everything about one game, in the form that Pocket Lines has: `ga
 - **A command reads the list and writes a game's folder:** the scene, copies of the pictures, the manifest, `game.json` with the buttons and readouts wired, and the math. It writes only into an empty folder or one that it made itself. It refuses a folder inside a Git repository, except for the sample game's own, so a private picture cannot be committed by accident. For this it follows links to the real place and looks for `.git` in every folder above it, as a folder or as a file, because worktrees have a file.
 - **From back to front:** background, the pieces that stand behind the frame, the empty reels, the symbols, the frame's shadow on them as the scene's overlay, the frame with its painted dividers, the pieces in front of it, the logo, the pose for a win, the buttons and readouts, and the announcement of a special win, which is hidden at rest.
 - **The frame covers the edge of the symbols.** The scene has one mask for both layouts. It is about 3 pixels larger than the opening in each of them, and the frame's own painted edge in front makes the visible cut. The rules and the four measures are those of [Where the symbols end](scenaria-whole-game.md#where-the-symbols-end).
-- **An upright board needs the proportions of the landscape one,** because both layouts share one grid and a symbol is never stretched. The trial's upright boards are made for four or five rows, and three repaints for three rows failed. So the first game uses its landscape frame in upright too, scaled, on the upright background without its board. A wide frame may reach past the picture at the sides, so that the symbols become larger. The opening stays inside. It is found once, on the landscape frame, and scaled with it: on the small frame the finder missed a thin divider. For a board that is painted for upright, parts of further symbols could show above and below. So the width of the opening must fit within 2 pixels at each side. In height, 5% of a row is allowed, because the reels go on above and below and each symbol has a margin of its own. No part of a further symbol may show at rest. Otherwise the command names the difference.
+- **A portrait board needs the proportions of the landscape one,** because both layouts share one grid and a symbol is never stretched. The trial's portrait boards are made for four or five rows, and three repaints for three rows failed. So the first game uses its landscape frame in portrait too, scaled, on the portrait background without its board. A wide frame may reach past the picture at the sides, so that the symbols become larger. The opening stays inside. It is found once, on the landscape frame, and scaled with it: on the small frame the finder missed a thin divider. For a board that is painted for portrait, parts of further symbols could show above and below. So the width of the opening must fit within 2 pixels at each side. In height, 5% of a row is allowed, because the reels go on above and below and each symbol has a margin of its own. No part of a further symbol may show at rest. Otherwise the command names the difference.
 - **The columns are fitted to the painted strips** and not to the opening. Dividers have a width, so the even grid is a little wider than the opening and reaches under the frame. Each column's center is at most 2 pixels from the center of its strip.
 - **A symbol fills 90% of its strip's width or 84% of its row's height,** whichever comes first, with its own proportions. The list can make one larger or smaller. Taller ones touched each other in the trial.
 - **Shadows keep the pieces on the ground.** A piece and the pose for a win can each bring a shadow picture. The command draws a soft one under each symbol.
-- **The buttons and readouts** are Pocket Lines' own plain pictures. In landscape they stand in one row under the reels, and in upright in two rows under the board, inside the safe area. Places for them in the list can come later.
+- **The buttons and readouts** are Pocket Lines' own plain pictures. In landscape they stand in one row under the reels, and in portrait in two rows under the board, inside the safe area. Places for them in the list can come later.
 - **On a win** the figure changes to its cheering pose if the list has one, and back. **On `feature`** a plate with large words beside the reels says that it is a special win, with a sound of its own, until the end of the round. From [Slice 7 of the format plan](shared-scene-format.md#slice-7-switch-to-the-bonus-look) on, the scene also goes to its second look and back at the end of the round. The second look uses the second pictures that the list names: a background, and from that slice on also a frame and pieces. If the list names none at all, it is a tint.
 - **Before the first round** the reels show the scene's grid at rest, never an empty board. The command writes a grid without a win, with each of the six symbols at least once.
 
@@ -188,7 +188,7 @@ Symbols, figures and particles move only as clips of the [motion format](animati
 - **A second of the trial's games** is made with the command alone, as proof that one command is enough, if its pictures and list are ready by then. If it needs a hand, the report says where. If they are not ready, this stays open in the report and does not hold the pull request.
 - **The pull request merges on green, and the owner plays from the preview** when it suits them: it starts on their phone, can be played with a thumb and runs smoothly. What they find becomes a small pull request of its own.
 
-**Verify** Fifty rounds in a row in the browser, with every picture loaded and no error. A win, a loss and a `feature`, each in landscape and upright, and a turn of the screen in a spin. At ten moments of a spin and at rest, the four measures hold, against the marked inner edge. Reloading in the middle of a round ends it with the same result. Captures at 390 pixels wide go to the coordinator, who judges whether dark symbols stand out from their reels. The report says how large the pictures are together and how long the first start takes.
+**Verify** Fifty rounds in a row in the browser, with every picture loaded and no error. A win, a loss and a `feature`, each in landscape and portrait, and a turn of the screen in a spin. At ten moments of a spin and at rest, the four measures hold, against the marked inner edge. Reloading in the middle of a round ends it with the same result. Captures at 390 pixels wide go to the coordinator, who judges whether dark symbols stand out from their reels. The report says how large the pictures are together and how long the first start takes.
 
 ### Slice 4a: See what won
 
@@ -289,7 +289,7 @@ The first play showed two faults: the sign for a special win covers the middle r
 | Move | What it does | Fixed at |
 | --- | --- | --- |
 | `bend` | bends along a row of joints, most at the free end | the right side, or another one that the list names |
-| `turn` | turns once around its upright axis in 650 ms, with the same picture on its back | the middle |
+| `turn` | turns once around its portrait axis in 650 ms, with the same picture on its back | the middle |
 | `swing` | swings by up to 0.22 radians to each side | the middle of its top |
 | `swell` | grows by up to 10% and comes back | the middle of its foot |
 
