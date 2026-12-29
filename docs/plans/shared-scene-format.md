@@ -184,7 +184,7 @@ How it is drawn:
 - **The shadow is the piece's outline laid on the ground,** away from the light. It is the outline as the scene shows it, already turned and scaled, tilted around the piece's foot. It gets longer, softer and fainter with distance from the light. It never reaches past `top`, but gets shorter there. Where that would make it thinner than the smallest thickness, it fades out instead. A piece whose foot is at or above `top` gets none.
 - **A shadow never jumps.** As the light comes closer to the foot than its own `height`, the shadow shrinks and fades to nothing. When the light is about as deep in the scene as the piece, the shadow would become a line. There, two shadows of a smallest thickness are drawn, one a little towards the back and one a little towards the front. One fades out while the other fades in. No picture is ever drawn with a thickness of zero, which both drawings refuse.
 - **A small soft patch where the piece stands is always there,** so a piece far from the light does not float.
-- **A piece's picture stays as it is painted** (Decision 11). No side of it gets lighter or darker. The light has a soft halo and a pool of light on the ground, and only the halo lies over a piece that is close, as an even, weak warmth. The pool fades out as the light's ground point comes near `top`, and a light above the horizon has none.
+- **A piece's picture stays as it is painted** (Decision 11). No side of it gets lighter or darker. The light has a soft halo and a pool of light on the ground, and only the halo lies over a piece that is close, as an even, weak warmth. The pool fades out as the light's ground point comes near `top`, and a light above the horizon has none. [Slice 6c of Scenaria's plan](scenaria-whole-game.md#slice-6c-a-high-lamp-lights-the-ground) changes how fast it fades and how wide the halo can be.
 - **The order:** the pool, then the shadows straight after the background, so everything else in the scene stands in front of them. The halo comes last.
 - **They have a sprite kind of their own, `lightEffect`.** A click never lands on one. It does not count for the bounds of a selected piece or for the place of an animation, and a piece that is shown alone is shown without them.
 - **All of this is ordinary pictures,** made by shared code and kept in memory, never stored. Every program makes the same bytes. For each `lit` piece: its outline in four steps of softness, each with an empty border as wide as its softness. For everything: one soft round spot, which serves as patch, pool and halo. Color and opacity do the rest. The light's strength scales all of them except the patch.
@@ -216,6 +216,26 @@ type Look = { /* ... */ sun?: { strength: number } };
 
 **Known limits.** Where two shadows from the sun lie over each other, the ground gets darker, and in nature it does not. A frame that is open at a side lets light through there. The sun that is painted in the concept can stand elsewhere, so the user sets the direction to match it.
 
+### Night
+
+One value turns a scene dark and lets its lamp carry the picture. [Slice 6d of Scenaria's plan](scenaria-whole-game.md#slice-6d-turn-a-scene-to-night) builds it.
+
+```ts
+type Scene = { /* ... */ night?: { amount: number; tint: Color; reels: number } };   // the last field
+```
+
+- **It is one soft sheet over the finished scene,** drawn with `multiply` after every picture and before the lamp's halo. It has the sprite kind `lightEffect`, so a click never lands on it. The pictures are not touched. An amount of 0 is the same as no `night`, and then nothing is drawn.
+- **The sheet is a small picture,** an eighth of the layout's size, that shared code makes and both drawings stretch smoothly. It is never stored. It changes only when the night, the lamp or the ground does. Every number below is a start and stands in one place.
+- **Without a lamp each color of the sheet is** b = 1 − `amount` × (1 − `tint`). The tint starts at `#263666`.
+- **The lamp gives back** (1 − b) × share × w, and the sum is at most 1, which is the color as painted. w is 0.1 + 0.9 × the lamp's own color. The share is the larger of two, times the lamp's strength. With f(t) = t²(3 − 2t), and t held within 0 and 1:
+  - **Around the flame:** 0.9 × (1 − f(distance ÷ half the `reach`)).
+  - **On the ground,** below `ground.top`: 1 − f(d ÷ 1.3). d is the distance from the lamp's spot, as a share of the pool. The pool is `reach` wide on each side and `reach` × `depth` deep towards the viewer. Away from the viewer it is as deep, but never past the end of the ground. The share fades in over the first tenth of the layout's height below that end. It fades out with the lamp's spot as the pool does, so a moon lights no ground.
+- **The reels stay brighter:** inside the opening each value v becomes v + (1 − v) × `reels`, with an edge that is soft over 16 pixels of a layout 672 high.
+- **The lamp's shadows take away only the lamp's light.** At night they are drawn with `multiply`, and at full strength they leave the sheet's color without the lamp divided by its color at the piece's foot, times `amount`. So a shadow is never darker than the night around it, and it is gone where the lamp does not reach. At an amount of 0 this is the black of [Slice 9](#a-light-in-the-scene).
+- **The sun's shadows fade out** with 1 − `amount`. In a scene with both lights, a piece's shadow from the lamp comes in with `amount` as the sun's goes. The additive pool of the lamp fades with 1 − `amount`, because the sheet has its own. The halo gets a third weaker at full night.
+
+**Known limits.** The sheet does not know what stands in front. So a piece close to the lamp gets lighter as a whole area would, and not as a body. A sun or a shadow that is painted in the picture stays. Everything in the scene gets darker, also a logo.
+
 ### Drawing
 
 - `drawScene(scene, offset, { layout, look })` draws any combination. Without the last argument it gives today's result. A portrait layout or a look that the scene does not have is an error that names it.
@@ -242,7 +262,7 @@ type Look = { /* ... */ sun?: { strength: number } };
 
 - **A rollback is free until the first scene with new parts is stored.** After that it must not go past the first release with Slices 1 to 4, which reads, draws and keeps every part. Slice 3 merged last, so that release is commit `979f37798fb9fef458d0a2215a5e005f8d426eb7` (#792). A revert of Slices 1 to 4 on `main` is a rollback too.
 - **Before anything writes a new part,** each of these runs that release or a later one: the hosted app, the hosted worker, which [runs from its own copy](../../apps/scenaria/AGENTS.md#deployment) that no deployment replaces, and each local Scenaria with its worker. The first slice that writes one, in Scenaria's whole-game plan or in Animatica's [Slice 18](animatica-studio.md#slice-18-let-scenaria-save-animations), has this list as its gate. Updating the hosted worker is a server step that needs the owner's word.
-- **A light has the same rule with a later release.** Once a scene with a light, `lit` or `ground` is stored, a rollback must not go past the release that has Slice 9, Slice 9b and [Slice 6a of Scenaria's plan](scenaria-whole-game.md#slice-6a-a-light-that-casts-the-shadows). Slice 6a stores new kinds of edits, and an older release cannot read them in a backup. Everything in the list above needs that release first.
+- **A light has the same rule with a later release.** Once a scene with a light, `lit` or `ground` is stored, a rollback must not go past the release that has Slice 9, Slice 9b and [Slice 6a of Scenaria's plan](scenaria-whole-game.md#slice-6a-a-light-that-casts-the-shadows). Slice 6a stores new kinds of edits, and an older release cannot read them in a backup. Everything in the list above needs that release first. A scene with a [night](#night) needs the release with Slice 6d of that plan in the same way.
 - **Mechanaria stores nothing.** Its scenes are files in Git, so a revert takes the scene and the code back together.
 
 ## What the engine trial lacked, and who owns it
@@ -527,7 +547,7 @@ The slice covers:
 
 **Outcome** A game shows its scene's light as Scenaria does, also while the light or a piece moves. **Changes for members** None yet. No game has a light.
 
-- The stage draws what the shared library gives it, with the pictures that it makes. A light or a piece that a module moves brings its shadows along in the same frame. A change of look changes the light too.
+- The stage draws what the shared library gives it, with the pictures that it makes. That includes the [night](#night), if Slice 6d of Scenaria's plan is merged by then. It lies under the boxes and the counting of a win, and under the buttons. A light or a piece that a module moves brings its shadows along in the same frame. A change of look changes the light too.
 - **It merges only after the check on the owner's phone.** The measuring page of Slices 9 and 9b keeps the limits of Slice 9 there, once with a lamp and once with a sun: at most 16 milliseconds for a frame, of which the light takes at most 4, and at most 500 once for making the pictures. If it does not, the pull request says what was measured, and no game shows a light. Until then only Scenaria's local app on a computer draws one ([Decision 34 there](scenaria-whole-game.md#decisions)).
 - This opens the way for a lantern that swings in a bonus round. The clip for that is Animatica's.
 

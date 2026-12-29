@@ -51,6 +51,8 @@ You write your idea in a sentence and choose the grid. An agent turns it into a 
 
 **On Dec 28 you released Slice 13,** the steps behind the trial's games, and named its biggest fault: the symbols are not always cut off right at the frame (Decision 33). Two rules that were to mend it alone did not hold on new pictures (Slices 2d and 2e). **So Slice 2f warns where symbols may cover the frame and offers a tighter edge, and you choose.** Slice 13 no longer waits for a perfect edge. It now starts with the symbols. In a blind test you chose those that belong to their scene over those that were polished more, so symbols start from a sheet that is painted from the concept, with words that name the game's look, and code matches it to the scene (Decision 36). The other steps follow in Slice 13a.
 
+**You also said yes to three additions to the light** (Decision 37). Slice 6b ties a light to its lantern, Slice 6c lets a high lamp light the ground, and Slice 6d turns a scene to night with one control. They come after Slices 13 and 21a, and you see a mockup first.
+
 ### What you must decide, in this order
 
 1. **Switch the live site to the split (Slice 1).** You see the garden pond built that way first. It changes your answer of Dec 26 to keep the present way there. That the live site is your own testing for now follows from Decision 27. It still needs your yes to the switch itself, and one update of its worker. The same update can bring Slices 2a and 2b. They have a switch of their own, which still has to be moved to version 5. It uses no license that the live site does not use today. **I recommend to wait:** the pond's scene looks right, but a separate trial of the same concept was refused in all three ways. On three concepts with the guide, Step by step and Combined each worked three times (Slice 2c), and Slice 2f first shows how often the edge of the reels is wrong.
@@ -112,6 +114,7 @@ The owner's own words, Dec 26 to 28, 2026. Slices cite them by number.
 34. On the light's controls in a preview of Slice 6a: "the light controls look good" (Dec 28, 2026). The measurement on a phone moves to the slice that shows the light to players, because Slice 6a is only in the local app.
 35. On results in general, after a test for Animatica: "Let's just make sure we don't jump to any conclusions too soon, we're still in experimental phase, we may make some new discoveries along the way!" (Dec 28, 2026). So a result in this plan is the best so far. A change of a default says what would change it back.
 36. On whether a symbol has to belong to its scene: "Absolutely. It needs to match the style, theme, and lighting of the overall scene. That means color contrast, stroke/outlines, depth vs flat feeling". And: "Note I'm not saying outlines are bad; if that's the theme of the game, great. But if a game has a cartoon-outline look, so should the symbols, and vise versa" (Dec 28, 2026). It came with their picks in two blind tests ([Symbols that belong to their scene](#symbols-that-belong-to-their-scene)).
+37. Asked whether to plan three additions to the light: a lantern that moves together with its light, a high lamp that also lights the ground, and one control that turns a scene to night, all after the matching symbols: "Yes :)" (Dec 28, 2026). They are Slices 6b, 6c and 6d.
 
 ## Decided for the owner, can be changed
 
@@ -303,7 +306,7 @@ Backup and recovery of the whole server refuse receipts of edits, job results, c
 - **The game plan's `windows` gets a third value, `columns`,** one strip for each reel, and it is the start. Slice 8a adds it, and it has to be in before the first gate too. Slice 9 draws it already, as windows with a space between the reels and none between the rows.
 - **A fourth optional field, `idea`,** holds the user's own words (Slice 8a). It has to be in before the first gate, and the same rule for rollbacks holds for it.
 - **A server setting, `wholeGame`, is off by default.** While it is off, the server refuses the new edits, jobs and restores, and the worker refuses the new steps. Only the local app may turn it on until Slice 30.
-- **A light in a scene (Slice 6a) has the same rule.** Its scenes and its edits need the release that has the format plan's Slices 9 and 9b and Slice 6a. Slice 6a is merged (#840), so the first gate below includes all three.
+- **A light in a scene (Slice 6a) has the same rule.** Its scenes and its edits need the release that has the format plan's Slices 9 and 9b and Slice 6a. Slice 6a is merged (#840), so the first gate below includes all three. **Slices 6b, 6c and 6d add edits and a new part of the format,** so once a lasting project holds one of them, a rollback must not go past the release that has it. Each of the three names that release in its pull request.
 - **Slice 21a or Slice 15 stores the first record of a whole game,** whichever comes first. The new form of a correction in Slice 2f is stored by the local app only, and has a release of its own that a rollback there must not pass. **The first gate** is that plan's list: the hosted app, the hosted worker and each local Scenaria run a release with Slices 4 to 8, 6a, 8a and 13 here, all four added fields of the game plan, and Slices 1 to 4, 9 and 9b there. That slice turns `wholeGame` on in the local app. After that a rollback must not go past that release, which its pull request names. **Slice 15 also needs Slice 13a on every reader,** and names a later release if it stores a kind that the first one cannot read.
 
 ### Edits
@@ -463,7 +466,7 @@ Mockup revision 7 has eleven screens. The owner has not approved it yet, so it i
 - **At once:** Slices 1, 2a and 9. **After Slice 1:** Slice 2. **After Slice 2a:** Slice 2c. The runner that it needs is merged (#801). **After Slice 2c:** Slice 2b, and then Slice 2f. Slices 1 and 2a both add a setting for the live site. Slices 2a and 2b touch the worker's concepts, and Slices 1, 2 and 2b share pages with Slice 5 of the shared interface. The later one rebases, and the live fix waits for none of them.
 - **After the format plan's Slice 2:** Slice 11. **After its Slice 4 as well:** Slice 4. Then Slices 5 and 6 in order, with Slices 7, 8 and 8a beside them. After Slice 6 come the format plan's Slices 9 and 9b and then Slice 6a, beside the main line. Nothing waits for these three. Both lines touch `libs/scenaria/revisions/index.ts`, and the later one rebases.
 - **After the shared interface's Slices 3 and 4:** Slice 10. All screens wait for those two as well. They own `apps/scenaria/studio`, and new tests here are new files.
-- **After Slices 7, 9 and 11:** Slice 13, and then Slice 21a, which brings the new symbols into today's scenes. Neither waits for Slice 2f. **After Slices 2f and 13:** Slice 13a, with the other steps. **Parked:** Slices 3, 3a and 12. **The main line** is then Slices 14, 15, 16 and 17. It comes before every slice on logo, panels and looks, and before the full Slice 21.
+- **After Slices 7, 9 and 11:** Slice 13, and then Slice 21a, which brings the new symbols into today's scenes. Neither waits for Slice 2f. **After Slice 21a:** Slices 6b, 6c and 6d, one after the other, beside the main line. Nothing waits for them. **After Slices 2f and 13:** Slice 13a, with the other steps. **Parked:** Slices 3, 3a and 12. **The main line** is then Slices 14, 15, 16 and 17. It comes before every slice on logo, panels and looks, and before the full Slice 21.
 - **After Slice 17:** Slice 18, and then 19 to 28. Slice 19 also needs Slices 2b and 8a. Two or three can run side by side. Each adds one entry to the scene page and one to the worker's list of steps, and the later one rebases.
 - **Last:** Slices 29, 30 and 31.
 
@@ -796,6 +799,72 @@ The models and their licenses are then read again, because both change fast. The
 - **It does not hold up anything.** If it and the splits, the default of Slice 2c or a first screen need the same person, machine or file, this slice waits.
 
 **Verify** Each edit is applied, undone, redone, rebased and restored, with the generated series of edits. A lantern that is dragged takes its light along, and one undo brings both back. A piece goes from the picture to the light and back, and its own shadow is unchanged. A locked piece, a locked light and a light on a locked prop. One tab moves the lantern and another changes its light. A second lamp, a second sun, a lamp on a `lit` piece and values out of range are refused by name. A lantern is removed, another lamp is added, and the undo is refused. A sun is turned all the way round, by mouse, finger and keyboard. A frame gets the light, and its foot is where it stands. A scene that nobody gave a light has none after every other edit. With `wholeGame` off, each edit and a restore of such a version is refused, and the page offers no light. Portrait and a look keep their own place and strength. Backup and recovery pass. Drags with a mouse and with a finger, at a computer's and a phone's width. The report has the measured times and a short clip.
+
+### Slice 6b: Tie a light to its lantern
+
+- **Status:** proposed
+- **Merge:** on green
+- **Depends on:** Slice 6a, Slice 21a
+- **Gates:** the owner says yes to the mockup of Slices 6b to 6d
+- **Risk:** data
+- **Touches:** `libs/scenaria/scene/**`, `libs/scenaria/revisions/**`, `apps/scenaria/studio/scene/**`, `apps/scenaria/studio/live/**`, `apps/scenaria/hosted/README.md`, `docs/scenaria/design/README.md`, `apps/scenaria/tests/scene-light-edits.test.ts`, `apps/scenaria/tests/whole-game-storage.test.ts`, `apps/scenaria/tests/browser/scene-light-edit.spec.ts`
+
+**Outcome** A light and its lantern move together, whichever one is dragged, and the user can tie and untie them at any time (Decision 37). **Changes for members** None on the live site, where `wholeGame` is off.
+
+**Half of it exists.** A lamp can already belong to a piece, and then the piece takes it along. But that is chosen only when the lamp is added, with the piece selected. Later it cannot be changed, and dragging the lamp moves the lamp alone.
+
+- **Moves with** is a new choice of the lamp: nothing, or one of the props. With it goes **Untie**, on the lamp and on the piece. A piece offers **Tie the lamp to it** when the lamp stands alone. When a lamp that stands alone lies on a prop, the page says so and offers to tie them. It never ties by itself.
+- **Tied, a drag of the lamp moves its piece,** and the lamp goes along, as it does today when the piece is dragged. The arrow keys do the same. To change where the light sits in its lantern, the user unties, moves and ties again.
+- **Tying and untying change nothing in the picture.** The light keeps its place, reach, height and strength in the scene, in both layouts and in every look, also when the piece is turned, scaled, half transparent or in a group. Where that cannot be, such as on a piece with an opacity of 0, it is refused with the reason.
+- **A piece that takes its shadow from the light cannot carry it.** Tying sets it back to **From the picture** in the same edit, and the page says so before. An undo brings the light's shadow back.
+- **One step is one edit and one undo.** A lock on the piece or on the lamp's layout holds both of them still, and the page names the lock. A lamp and a tied piece in two tabs follow the rules of Slice 6a.
+- The format does not change.
+
+**Verify** Tie, drag the lamp, drag the piece, undo each, redo each, with a mouse, a finger and the keyboard. A tied and an untied scene are the same picture before any drag, in landscape, in portrait and in a look, with a turned, an unevenly scaled and a half transparent piece in a group. A `lit` piece is tied, and the undo brings its shadow back. A locked piece and a locked lamp. The lamp is tied from one piece to another. A piece with a lamp is removed and brought back. One tab ties while the other moves the piece. A sun has no such choice. With `wholeGame` off nothing of it is there. The screen matches the approved mockup at each of its widths.
+
+### Slice 6c: A high lamp lights the ground
+
+- **Status:** proposed
+- **Merge:** on green
+- **Depends on:** Slice 6b
+- **Gates:** the owner says yes to the mockup of Slices 6b to 6d
+- **Risk:** data, shared protocol
+- **Touches:** `libs/shared/scene/**`, `libs/scenaria/scene/**`, `libs/scenaria/revisions/**`, `libs/scenaria/renderer/**`, `apps/scenaria/studio/scene/**`, `apps/scenaria/hosted/README.md`, `docs/scenaria/design/README.md`, `docs/plans/shared-scene-format.md`, `apps/scenaria/tests/scene-light.test.ts`, `apps/scenaria/tests/scene-light-edits.test.ts`, `apps/scenaria/tests/browser/scene-light.spec.ts`, `apps/scenaria/tests/browser/scene-light-edit.spec.ts`
+
+**Outcome** A lantern on a pole lights the snow under it, and the user sees and sets where (Decision 37). **Changes for members** None on the live site.
+
+**Why the ground stays dark today.** The lamp's spot on the ground is its `height` straight below it. A new lamp has a height of a thirtieth of the picture's width, whatever it hangs on. In a real winter scene the lantern hung 330 pixels above the snow with a height of 75. So its spot lay in the sky, and [the format](shared-scene-format.md#a-light-in-the-scene) gives such a light no pool. A larger number helps, but nobody can guess it, and it also made the glow around the lamp grow.
+
+- **A ring shows the spot on the ground,** with a dashed line up to the lamp, while the lamp is selected. The user drags it up or down, also with a finger or the arrow keys. It sets the lamp's height. The field is called **Height above the ground**.
+- **A new lamp starts with its ring on the ground:** at the foot of the piece that it belongs to, if that stands on the ground, or else a quarter of the way from the end of the ground to the lower edge. The same is offered as **Put it on the ground** for a lamp whose ring is above the ground. The page says there that the ground stays dark. That is right for a moon, so nothing changes by itself.
+- **A drag keeps the ground lit.** The ring always goes along sideways. Up and down it goes along only with a piece that stands on the ground, which is one whose foot is on it. A hanging or a free lamp goes up and down above its ring, and its height changes in the same edit.
+- **Two numbers of the shared drawing change.** The pool is at full strength as soon as its spot is half the pool's depth away from the end of the ground, and fades out from there to that end. The glow around the lamp is never wider than two thirds of its reach. No light is stored in a lasting project yet, so both can still change.
+- The format does not change. `height` is one number for both layouts. If the portrait layout needs its own, Slice 25 says so.
+
+**Verify** A lamp high on a pole, one on the ground, one that is free, and a moon, each added, dragged up, down and sideways, and undone. The ground is lit for each but the moon, and the light on it never jumps while the ring crosses the end of the ground in small steps. A piece that stands on the ground and one that hangs. A ring at the lower edge of the picture. New reference pictures for the lamp in both drawings, within the [limit](shared-scene-format.md#drawing). The sun's reference pictures and every scene without a lamp stay the same, byte for byte. The pull request shows the winter scene's case as a made-up scene, before and after. The screen matches the approved mockup.
+
+### Slice 6d: Turn a scene to night
+
+- **Status:** proposed
+- **Merge:** on green
+- **Depends on:** Slice 6c
+- **Gates:** the owner says yes to the mockup of Slices 6b to 6d
+- **Risk:** data, shared protocol
+- **Touches:** `libs/shared/scene/**`, `libs/shared/motion/**`, `libs/scenaria/contracts/**`, `libs/scenaria/scene/**`, `libs/scenaria/revisions/**`, `libs/scenaria/renderer/**`, `libs/scenaria/splits/repair-request.ts`, `libs/scenaria/refinements/**`, `apps/scenaria/worker/build-art.ts`, `apps/scenaria/api/**`, `apps/scenaria/studio/scene/**`, `apps/scenaria/studio/live/**`, `apps/scenaria/tools/**`, `apps/scenaria/hosted/README.md`, `libs/mechanaria/engine/frontend/src/scene/**`, `docs/scenaria/design/README.md`, `docs/plans/shared-scene-format.md`, `apps/scenaria/tests/**`, `scripts/ci/scenaria-browser-times.json`
+
+**Outcome** One slider turns a scene from day to night. It gets darker and cooler, and its lamp carries the picture (Decision 37). **Changes for members** None on the live site.
+
+- **Night** stands below the layers, for every scene. The slider goes from **Day** to 100%. Above Day it also shows **Keep the reels bright**, which starts at 35%, the color of the night, and **Back to day**. Everything moves while it is dragged, and one drag is one edit and one undo.
+- **No picture changes, and nothing is painted.** The scene stores how much, the color and how bright the reels stay, by [the format's rule](shared-scene-format.md#night). At Day the scene is drawn byte for byte as before.
+- **The lamp brings back the painted colors** around it and on the ground, warmed by its own color. It is moved, tied and set as before. Without a lamp the page offers to add one, and adds none by itself.
+- **It turns on no shadow and no shading.** A piece keeps its shadow from the picture until the user chooses the light's (Decision 31), and shading stays its own later choice (Decision 30).
+- **Both layouts and all looks share one night.** Slice 26 can give the bonus look its own amount.
+- **While `wholeGame` is off** every edit of the night is refused, as for a light. **Split again** and split corrections are refused by name for a scene with one. A piece that is shown alone, and the picture that a paint step gets, are always by day.
+- **What it cannot do** is said in the pull request and in the design brief: a sun that is painted in the picture becomes a pale disc and stays there, painted daylight shadows stay, and a logo gets darker with the rest. A real night picture is [the bonus look](#slice-26-make-the-bonus-look).
+
+**A first version of the rule was tried** on one real winter scene, painted in bright daylight, on Dec 28, 2026. At full night the lantern lit the snow and its surroundings, and the symbols stayed readable. That is one scene, so the numbers are a start and stand in one place.
+
+**Verify** The slider to the end and back, by mouse, finger and keyboard, with an undo, a redo, a restore, and backup and recovery. Day gives the same bytes as a scene that never had a night. A bright scene, a dark one, and one with a painted sun, each at half and full night, with the lamp left, right, before the reels and gone. A scene with a sun and a lamp: from day to night the shadow never jumps, and the two together are never darker than one. The symbols stay readable at the start value at a phone's size, on dark and on light reels, also while they spin. Portrait and a look. Both drawings agree within the [limit](shared-scene-format.md#drawing). Values out of range are refused by name. Mechanaria refuses such a scene by name until it can draw it. The measured time for each frame while the lamp moves at night. The screen matches the approved mockup. The pull request has a short clip for the owner.
 
 ### Slice 7: Keep steps and tries
 
