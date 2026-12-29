@@ -161,7 +161,7 @@ export function SceneStage() {
 
   const analysis = studio?.analysis;
   const selection = studio?.selection ?? null;
-  const showMarks = studio?.showMarks ?? true;
+  const showMarks = (studio?.showMarks ?? true) && !studio?.openSequence;
 
   const layoutVisibleTags = useCallback(() => {
     const stageBox = stageBoxRef.current;
@@ -325,7 +325,14 @@ export function SceneStage() {
           className={showMarks ? "stage-hits" : "stage-hits nomarks"}
           hidden={studio.solo}
         >
-          {selection?.kind === "scene" ? (
+          {studio.openSequence ? (
+            <div className="here all" aria-hidden="true">
+              <span>
+                <StudioIcon name="sequence" className="ic" />
+                On the whole screen
+              </span>
+            </div>
+          ) : selection?.kind === "scene" ? (
             <div className="here all plain" aria-hidden="true" />
           ) : null}
           {analysis.hitBoxes.map((hit) => {

@@ -19,6 +19,7 @@ import {
   checkSessionStart,
   checkSpinRequest,
   checkWireError,
+  type CheckPlan,
   type WireError,
 } from "mechanaria-engine-core/wire";
 
@@ -27,16 +28,28 @@ const bodyLimit = 4096;
 /** How long an answer may take to leave, once every connection is to end. */
 const sendWaitMs = 500;
 
+export interface CheckRequestMeta {
+  /** Requested recorded round name from `x-mechanaria-check-round` (required on `/api/check/spin`). */
+  readonly roundName?: string;
+}
+
 export interface PlayerServerParts {
   readonly host: string;
   /** 0 takes any free one. */
   readonly port: number;
   readonly fingerprint?: string;
+  readonly check?: CheckPlan;
   /**
    * Answers with a message of the wire contract. A rejection means `unavailable`. The
    * signal says that the client went away before it had the answer.
    */
   readonly answer: (asked: PlayerRequest, gone: AbortSignal) => Promise<Json>;
+  /** Answers `/api/check/session` and `/api/check/spin` only when `check` is enabled. */
+  readonly answerCheck?: (
+    asked: PlayerRequest,
+    gone: AbortSignal,
+    meta: CheckRequestMeta,
+  ) => Promise<Json>;
   /** Hears why a request was answered with `unavailable`. */
   readonly report: (failure: unknown) => void;
 }
@@ -112,6 +125,19 @@ const paths: Readonly<
   },
 };
 
+const checkPaths: Readonly<
+  Record<
+    string,
+    {
+      readonly read: (json: unknown) => PlayerRequest;
+      readonly check: (json: unknown) => Checked<unknown>;
+    }
+  >
+> = {
+  "/api/check/session": paths["/api/session"]!,
+  "/api/check/spin": paths["/api/spin"]!,
+};
+
 /** Says where a message is wrong, and never repeats what it holds. */
 function mustFit<Value>(checked: Checked<Value>): Value {
   if (checked.ok) return checked.value;
@@ -127,21 +153,54 @@ export async function servePlayers({
   host,
   port,
   fingerprint,
+  check,
   answer,
+  answerCheck,
   report,
 }: PlayerServerParts): Promise<PlayerServer> {
   const game =
     fingerprint === undefined
       ? undefined
-      : mustPass("The game fingerprint", checkGameFingerprint({ fingerprint }));
+      : mustPass(
+          "The game fingerprint",
+          checkGameFingerprint({
+            fingerprint,
+            ...(check !== undefined && { check }),
+          }),
+        );
+  const gameBody: Json | undefined =
+    game === undefined
+      ? undefined
+      : game.check !== undefined
+        ? { fingerprint: game.fingerprint, check: game.check }
+        : { fingerprint: game.fingerprint };
+  const checkPlanBody: Json | undefined =
+    check === undefined
+      ? undefined
+      : fingerprint !== undefined
+        ? { fingerprint, check }
+        : { check };
   const handle = async (request: IncomingMessage, gone: AbortSignal) => {
     const address = (request.url ?? "").split("?", 1)[0] ?? "";
-    if (address === "/api/game" && game) {
+    if (address === "/api/game" && gameBody) {
       if (request.method !== "GET")
         throw badRequest(405, "Send this with GET.", { allow: "GET" });
-      return { status: 200, body: game };
+      return { status: 200, body: gameBody };
     }
-    const path = Object.hasOwn(paths, address) ? paths[address] : undefined;
+    if (address === "/api/check/plan" && checkPlanBody) {
+      if (request.method !== "GET")
+        throw badRequest(405, "Send this with GET.", { allow: "GET" });
+      return { status: 200, body: checkPlanBody };
+    }
+    const isCheckPath =
+      check !== undefined &&
+      answerCheck !== undefined &&
+      Object.hasOwn(checkPaths, address);
+    const path = isCheckPath
+      ? checkPaths[address]
+      : Object.hasOwn(paths, address)
+        ? paths[address]
+        : undefined;
     if (!path) throw badRequest(404, "There is nothing at this path.");
     if (request.method !== "POST") {
       throw badRequest(405, "Send this with POST.", { allow: "POST" });
@@ -160,7 +219,25 @@ export async function servePlayers({
     }
     const asked = path.read(await readJson(request));
 
-    const body = await answer(asked, gone);
+    let body: Json;
+    if (isCheckPath) {
+      const rawRound = request.headers["x-mechanaria-check-round"];
+      const roundName =
+        typeof rawRound === "string" && rawRound.trim().length > 0
+          ? rawRound.trim()
+          : undefined;
+      if (asked.for === "spin" && roundName === undefined) {
+        throw badRequest(
+          400,
+          "Check spin requires an x-mechanaria-check-round header.",
+        );
+      }
+      body = await answerCheck(asked, gone, {
+        ...(roundName !== undefined && { roundName }),
+      });
+    } else {
+      body = await answer(asked, gone);
+    }
     const refused = checkWireError(body);
     if (refused.ok) return { status: statusOf[refused.value.error], body };
     const checked = path.check(body);

@@ -1,0 +1,10 @@
+{
+  "fails": {
+    "rule": "schema",
+    "at": "maxFrameRate"
+  },
+  "why": "maxFrameRate must be at least 30.",
+  "document": {
+    "maxFrameRate": 29
+  }
+}

@@ -9,6 +9,10 @@ import {
 } from "mechanaria-engine-frontend/motion";
 import { readScene, type Scene } from "mechanaria-engine-frontend/scene";
 import {
+  createClock,
+  type PageClock,
+} from "mechanaria-engine-frontend/systems/clock";
+import {
   createStage,
   type PageStage,
 } from "mechanaria-engine-frontend/systems/stage";
@@ -91,8 +95,18 @@ declare global {
         readonly canvases: number;
         readonly texCreates: number;
         readonly texUploads: number;
+        readonly imageUploads: number;
+        readonly canvasUploads: number;
         readonly uploads: readonly string[];
       };
+      readonly drawCount: () => number;
+      readonly resetDrawCount: () => void;
+      readonly stopSpinColumn: (
+        sceneId: string,
+        elementId: string,
+        col: number,
+        cut?: boolean,
+      ) => void;
       readonly loseAndRestoreContext: () => Promise<void>;
       readonly holdSeq: (promise: Promise<unknown>) => void;
       readonly awaitSeq: () => Promise<void>;
@@ -158,8 +172,9 @@ const makeVariant = (
   ...more,
 });
 
-const mode =
-  new URLSearchParams(location.search).get("mode") ?? "sample-six-reels";
+const params = new URLSearchParams(location.search);
+const mode = params.get("mode") ?? "sample-six-reels";
+const useRealClock = params.get("clock") === "real";
 const canvas = document.querySelector("canvas");
 if (!canvas) throw new Error("The page has no canvas.");
 
@@ -717,6 +732,45 @@ if (mode === "sample-six-reels") {
         recipe: { kind: "glow", color: 0xffffff, opacity: 1, radius: 60 },
       },
       {
+        kind: "effect",
+        id: "reel-sheen-leaf",
+        name: "reel-sheen",
+        length: 400,
+        place: { kind: "game" },
+        recipe: {
+          kind: "sheen",
+          angle: 0,
+          width: 0.7,
+          color: 0xffffff,
+          opacity: 0.9,
+          period: 400,
+        },
+      },
+      {
+        kind: "effect",
+        id: "reel-glow-long",
+        name: "reel-glow-long",
+        length: 4000,
+        place: { kind: "game" },
+        recipe: { kind: "glow", color: 0xffffff, opacity: 1, radius: 60 },
+      },
+      {
+        kind: "sequence",
+        id: "seq-col1-long-glow",
+        name: "seq-col1-long-glow",
+        length: 4000,
+        blocks: [
+          {
+            id: "b-col1-long",
+            clipId: "reel-glow-long",
+            start: 0,
+            length: 4000,
+            place: { kind: "reel", column: 1, row: 0 },
+          },
+        ],
+        markers: [],
+      },
+      {
         kind: "sequence",
         id: "seq-col1-glow",
         name: "seq-col1-glow",
@@ -779,13 +833,20 @@ const assets: Assets = {
   },
 };
 
-const clock = createStandInClock();
+const standInClock = useRealClock ? undefined : createStandInClock();
+const realClock: PageClock | undefined = useRealClock
+  ? createClock()
+  : undefined;
+let draws = 0;
 const stage = await createStage({
   canvas,
-  clock: clock.system,
+  clock: (realClock ?? standInClock!).system,
   assets,
   scenes,
   onStage,
+  afterDraw: () => {
+    draws += 1;
+  },
 });
 
 // Attach symbols for reel-based modes.
@@ -856,6 +917,8 @@ if (!gl) throw new Error("Missing webgl2 context.");
 let canvases = 0;
 let texCreates = 0;
 let texUploads = 0;
+let imageUploads = 0;
+let canvasUploads = 0;
 const origCreate = document.createElement.bind(document);
 Object.defineProperty(document, "createElement", {
   configurable: true,
@@ -879,10 +942,16 @@ Object.defineProperty(gl, "texImage2D", {
   value: (...args: unknown[]) => {
     texUploads += 1;
     const src = args.at(-1);
-    const desc =
-      src && typeof src === "object" && "width" in src && "height" in src
-        ? `${String(src.width)}x${String(src.height)}`
-        : `${String(args[3])}x${String(args[4])}`;
+    const hasImage =
+      src !== null &&
+      typeof src === "object" &&
+      "width" in src &&
+      "height" in src;
+    if (hasImage) imageUploads += 1;
+    if (src instanceof HTMLCanvasElement) canvasUploads += 1;
+    const desc = hasImage
+      ? `${String((src as { width: unknown }).width)}x${String((src as { height: unknown }).height)}`
+      : `${String(args[3])}x${String(args[4])}`;
     uploadLog.push(desc);
     Reflect.apply(origTex, gl, args);
   },
@@ -892,9 +961,10 @@ const readCanvasPixel = (
   x: number,
   y: number,
 ): readonly [number, number, number] => {
-  const dpr = devicePixelRatio || 1;
-  const px = Math.max(0, Math.min(canvas.width - 1, Math.round(x * dpr)));
-  const py = Math.max(0, Math.min(canvas.height - 1, Math.round(y * dpr)));
+  const sx = canvas.clientWidth > 0 ? canvas.width / canvas.clientWidth : 1;
+  const sy = canvas.clientHeight > 0 ? canvas.height / canvas.clientHeight : 1;
+  const px = Math.max(0, Math.min(canvas.width - 1, Math.round(x * sx)));
+  const py = Math.max(0, Math.min(canvas.height - 1, Math.round(y * sy)));
   const out = new Uint8Array(4);
   gl.readPixels(
     px,
@@ -938,7 +1008,7 @@ window.stageGlowProof = {
     window.stageGlowProof.attachCell(sceneId, elementId, col, row, symbolId);
   },
   advance(ms) {
-    clock.advance(ms);
+    standInClock?.advance(ms);
     stage.draw();
   },
   draw() {
@@ -983,24 +1053,53 @@ window.stageGlowProof = {
     canvases = 0;
     texCreates = 0;
     texUploads = 0;
+    imageUploads = 0;
+    canvasUploads = 0;
     uploadLog.length = 0;
   },
   counters() {
-    return { canvases, texCreates, texUploads, uploads: [...uploadLog] };
+    return {
+      canvases,
+      texCreates,
+      texUploads,
+      imageUploads,
+      canvasUploads,
+      uploads: [...uploadLog],
+    };
+  },
+  drawCount() {
+    return draws;
+  },
+  resetDrawCount() {
+    draws = 0;
+  },
+  stopSpinColumn(sceneId, elementId, col, cut) {
+    stage.system
+      .element({ scene: sceneId, element: elementId })
+      .stopSymbolClips({ columns: [col], ...(cut && { cut }) });
   },
   async loseAndRestoreContext() {
     const ext = gl.getExtension("WEBGL_lose_context");
     if (!ext) throw new Error("Missing WEBGL_lose_context");
+    const lost = new Promise<void>((resolve) => {
+      canvas.addEventListener("webglcontextlost", () => resolve(), {
+        once: true,
+      });
+    });
     const restored = new Promise<void>((resolve) => {
       canvas.addEventListener("webglcontextrestored", () => resolve(), {
         once: true,
       });
     });
     ext.loseContext();
-    await new Promise((r) => setTimeout(r, 50));
+    await lost;
+    await new Promise<void>((resolve) => {
+      const ch = new MessageChannel();
+      ch.port1.onmessage = () => resolve();
+      ch.port2.postMessage(0);
+    });
     ext.restoreContext();
     await restored;
-    await new Promise((r) => requestAnimationFrame(() => r(undefined)));
   },
   holdSeq(promise) {
     heldSeq = promise;

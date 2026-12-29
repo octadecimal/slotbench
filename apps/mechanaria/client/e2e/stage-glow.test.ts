@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import type {} from "./pages/stage-glow.ts";
+import { holdTime } from "./time.ts";
 
 const gamesDir = resolve(
   import.meta.dirname,
@@ -393,6 +394,8 @@ test("A.5 & C: portrait pictures of Pocket Lines table and Sample Six balance pl
       canvases: 0,
       texCreates: 0,
       texUploads: 0,
+      imageUploads: 0,
+      canvasUploads: 0,
       uploads: [],
     });
     expect(portraitRun.litPx[0]).toBeGreaterThan(portraitRun.restPx[0] + 15);
@@ -432,6 +435,8 @@ test("A.5 & C: portrait pictures of Pocket Lines table and Sample Six balance pl
       canvases: 0,
       texCreates: 0,
       texUploads: 0,
+      imageUploads: 0,
+      canvasUploads: 0,
       uploads: [],
     });
     expect(afterLoss.litPx[0]).toBeGreaterThan(afterLoss.restPx[0] + 15);
@@ -794,6 +799,8 @@ for (const vp of [
           canvases: 0,
           texCreates: 0,
           texUploads: 0,
+          imageUploads: 0,
+          canvasUploads: 0,
           uploads: [],
         });
         expect(
@@ -827,9 +834,416 @@ for (const vp of [
         canvases: 0,
         texCreates: 0,
         texUploads: 0,
+        imageUploads: 0,
+        canvasUploads: 0,
         uploads: [],
       });
     }
+
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+}
+
+test("R3.1: real clock draws a lone glow all the way, paints the clean final rest picture on end/stop/spin/replace, and draws nothing after", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await serveSceneJson(page);
+  await page.setViewportSize({ width: 480, height: 270 });
+  await page.clock.install();
+  await page.goto(
+    "/e2e/pages/stage-glow.html?mode=real-pocket-lines&clock=real",
+  );
+  await expect
+    .poll(async () => {
+      if (errors.length) throw new Error(errors.join("\n"));
+      return page.title();
+    })
+    .toBe("Ready");
+
+  // Pause the clock cleanly so time only passes when runFor() steps it.
+  await holdTime(page);
+  await page.clock.runFor(100);
+  const restShot = await page.locator("canvas").screenshot();
+
+  // Helper: confirm no draws happen across 1.5 s at rest AND canvas matches rest byte-for-byte.
+  const expectCleanRest = async (label: string) => {
+    const afterShot = await page.locator("canvas").screenshot();
+    expect(
+      afterShot.equals(restShot),
+      `${label}: final painted screen must match rest (light really gone)`,
+    ).toBe(true);
+    await page.evaluate(() => window.stageGlowProof.resetDrawCount());
+    await page.clock.runFor(1500);
+    const extraDraws = await page.evaluate(() =>
+      window.stageGlowProof.drawCount(),
+    );
+    expect(extraDraws, `${label}: zero draws after end`).toBe(0);
+  };
+
+  // 1. Standalone glow while nothing else moves: draws all the way, lights the screen, then cleans up.
+  await page.evaluate(() => {
+    const { stage, resetDrawCount, holdSeq } = window.stageGlowProof;
+    resetDrawCount();
+    holdSeq(
+      stage.running.call("playSceneClip", {
+        scene: "pocket-lines",
+        clip: "reel-glow",
+        position: { column: 1, row: 0 },
+      }),
+    );
+  });
+  await page.clock.runFor(400);
+  const midGlowShot = await page.locator("canvas").screenshot();
+  expect(
+    midGlowShot.equals(restShot),
+    "lone glow must visibly light the screen mid-play",
+  ).toBe(false);
+  const midDraws = await page.evaluate(() => window.stageGlowProof.drawCount());
+  expect(
+    midDraws,
+    "lone glow draws continuously while playing",
+  ).toBeGreaterThanOrEqual(15);
+  await page.clock.runFor(500);
+  await page.evaluate(() => window.stageGlowProof.awaitSeq());
+  const totalGlowDraws = await page.evaluate(() =>
+    window.stageGlowProof.drawCount(),
+  );
+  expect(
+    totalGlowDraws,
+    "lone glow draws all the way through its 800 ms length",
+  ).toBeGreaterThan(midDraws + 10);
+  await expectCleanRest("standalone glow finished");
+
+  // 2. Standalone sheen finishes -> clean rest, 0 further draws.
+  await page.evaluate(() => {
+    const { stage, holdSeq } = window.stageGlowProof;
+    holdSeq(
+      stage.running.call("playSceneClip", {
+        scene: "pocket-lines",
+        clip: "reel-sheen",
+        position: { column: 1, row: 0 },
+      }),
+    );
+  });
+  await page.clock.runFor(500);
+  await page.evaluate(() => window.stageGlowProof.awaitSeq());
+  await expectCleanRest("standalone sheen finished");
+
+  // 3. Sequence with glow finishes -> clean rest, 0 further draws.
+  await page.evaluate(() => {
+    const { stage, holdSeq } = window.stageGlowProof;
+    holdSeq(
+      stage.running.call("playSceneClip", {
+        scene: "pocket-lines",
+        clip: "seq-col1-glow",
+      }),
+    );
+  });
+  await page.clock.runFor(900);
+  await page.evaluate(() => window.stageGlowProof.awaitSeq());
+  await expectCleanRest("sequence glow finished");
+
+  // 4. Standalone glow stopped mid-play via stopClip -> light gone from screen immediately, 0 draws after.
+  await page.evaluate(() => {
+    const { stage, holdSeq } = window.stageGlowProof;
+    holdSeq(
+      stage.running.call("playSceneClip", {
+        scene: "pocket-lines",
+        clip: "reel-glow",
+        position: { column: 1, row: 0 },
+      }),
+    );
+  });
+  await page.clock.runFor(200);
+  expect(
+    (await page.locator("canvas").screenshot()).equals(restShot),
+    "glow lit before stopClip",
+  ).toBe(false);
+  await page.evaluate(async () => {
+    const { stage, awaitSeq } = window.stageGlowProof;
+    await stage.running.call("stopClip", {
+      scene: "pocket-lines",
+      clip: "reel-glow",
+    });
+    await awaitSeq();
+  });
+  await page.clock.runFor(32);
+  await expectCleanRest("standalone glow stopClip");
+
+  // 5. Standalone glow stopped by spin (stopSymbolClips) -> light gone from screen, 0 draws after.
+  await page.evaluate(() => {
+    const { stage, holdSeq } = window.stageGlowProof;
+    holdSeq(
+      stage.running.call("playSceneClip", {
+        scene: "pocket-lines",
+        clip: "reel-glow",
+        position: { column: 1, row: 0 },
+      }),
+    );
+  });
+  await page.clock.runFor(200);
+  expect(
+    (await page.locator("canvas").screenshot()).equals(restShot),
+    "glow lit before spin stop",
+  ).toBe(false);
+  await page.evaluate(async () => {
+    const { stopSpinColumn, awaitSeq } = window.stageGlowProof;
+    stopSpinColumn("pocket-lines", "reel-cells", 1);
+    await awaitSeq();
+  });
+  await page.clock.runFor(32);
+  await expectCleanRest("standalone glow spin stop");
+
+  // 6. Glow whose cell was replaced mid-play -> finishes cleanly, light gone, 0 draws after.
+  await page.evaluate(() => {
+    const { stage, holdSeq } = window.stageGlowProof;
+    holdSeq(
+      stage.running.call("playSceneClip", {
+        scene: "pocket-lines",
+        clip: "seq-col1-glow",
+      }),
+    );
+  });
+  await page.clock.runFor(200);
+  await page.evaluate(() => {
+    window.stageGlowProof.replaceCell("pocket-lines", "reel-cells", 1, 0);
+  });
+  await page.clock.runFor(700);
+  await page.evaluate(() => window.stageGlowProof.awaitSeq());
+  await expectCleanRest("cell-replaced glow finished");
+
+  expect(errors).toEqual([]);
+});
+
+for (const [modeName, sceneId] of [
+  ["real-pocket-lines", "pocket-lines"],
+  ["real-sample-six", "sample-six"],
+] as const) {
+  test(`R3.2 (${sceneId}): sharpness step-down, resize, and context loss while glow plays keep the light right and create no glow textures`, async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 3,
+      hasTouch: true,
+      isMobile: true,
+    });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await serveSceneJson(page);
+    await page.clock.install();
+    // Drive rAF at 40 Hz (25 ms/frame < 54 fps) so sharpness steps down mid-glow.
+    await page.addInitScript(() => {
+      window.requestAnimationFrame = (cb) =>
+        window.setTimeout(() => cb(performance.now()), 25);
+      window.cancelAnimationFrame = (id) => window.clearTimeout(id);
+    });
+
+    await page.goto(`/e2e/pages/stage-glow.html?mode=${modeName}&clock=real`);
+    await expect
+      .poll(async () => {
+        if (errors.length) throw new Error(errors.join("\n"));
+        return page.title();
+      })
+      .toBe("Ready");
+    await holdTime(page);
+
+    const sampleCellBrighter = async (
+      restPts: readonly (readonly [number, number, number])[],
+      pts: readonly (readonly [number, number])[],
+    ) =>
+      page.evaluate(
+        ({ restPts, pts }) => {
+          const lit = window.stageGlowProof.pixelsAt(pts);
+          return Math.max(
+            ...lit.map(
+              (p, i) =>
+                p[0] +
+                p[1] +
+                p[2] -
+                (restPts[i]![0] + restPts[i]![1] + restPts[i]![2]),
+            ),
+          );
+        },
+        { restPts, pts },
+      );
+
+    const getCellPts = () =>
+      page.evaluate((sceneId) => {
+        const c1 = window.stageGlowProof.cellCenterCss(
+          sceneId,
+          "reel-cells",
+          1,
+          0,
+        );
+        const pts: [number, number][] = [];
+        for (let dy = -0.45; dy <= 0.45; dy += 0.15) {
+          for (let dx = -0.45; dx <= 0.45; dx += 0.15) {
+            pts.push([c1.x + c1.w * dx, c1.y + c1.h * dy]);
+          }
+        }
+        return pts;
+      }, sceneId);
+
+    const portPts = await getCellPts();
+    const portRest = await page.evaluate(
+      (pts) => window.stageGlowProof.pixelsAt(pts),
+      portPts,
+    );
+    const startSharpness = await page.evaluate(() =>
+      window.stageGlowProof.stage.sharpness(),
+    );
+
+    // Start a 4 s glow sequence while nothing else moves, reset counters, and drive until sharpness steps down.
+    await page.evaluate((sceneId) => {
+      const { stage, resetCounters, holdSeq } = window.stageGlowProof;
+      resetCounters();
+      holdSeq(
+        stage.running.call("playSceneClip", {
+          scene: sceneId,
+          clip: "seq-col1-long-glow",
+        }),
+      );
+    }, sceneId);
+
+    // Advance the first 1200 ms in one chunk, then step by 100 ms until sharpness steps down.
+    await page.clock.runFor(1200);
+    let steppedSharpness = await page.evaluate(() =>
+      window.stageGlowProof.stage.sharpness(),
+    );
+    for (
+      let i = 0;
+      i < 20 && steppedSharpness >= startSharpness - 1e-4;
+      i += 1
+    ) {
+      await page.clock.runFor(100);
+      steppedSharpness = await page.evaluate(() =>
+        window.stageGlowProof.stage.sharpness(),
+      );
+    }
+    expect(
+      steppedSharpness,
+      `${sceneId}: sharpness stepped down while glow played`,
+    ).toBeLessThan(startSharpness);
+
+    const stepCounters = await page.evaluate(() =>
+      window.stageGlowProof.counters(),
+    );
+    expect(
+      stepCounters.canvases,
+      `${sceneId}: zero canvases on sharpness step-down`,
+    ).toBe(0);
+    expect(
+      stepCounters.imageUploads,
+      `${sceneId}: zero glow/image uploads on sharpness step-down`,
+    ).toBe(0);
+    if (sceneId === "pocket-lines") {
+      expect(stepCounters.texCreates).toBe(0);
+      expect(stepCounters.texUploads).toBe(0);
+    }
+    expect(
+      await sampleCellBrighter(portRest, portPts),
+      `${sceneId}: glow stays bright after sharpness step-down`,
+    ).toBeGreaterThan(20);
+
+    // 1. Same-orientation resize mid-glow: zero canvases and zero image/glow uploads.
+    await page.evaluate(() => window.stageGlowProof.resetCounters());
+    await page.setViewportSize({ width: 320, height: 690 });
+    await page.clock.runFor(50);
+    const sameResizeCounters = await page.evaluate(() =>
+      window.stageGlowProof.counters(),
+    );
+    expect(
+      sameResizeCounters.canvases,
+      `${sceneId}: zero canvases on mid-glow resize`,
+    ).toBe(0);
+    expect(
+      sameResizeCounters.imageUploads,
+      `${sceneId}: zero glow/image uploads on mid-glow resize`,
+    ).toBe(0);
+    if (sceneId === "pocket-lines") {
+      expect(sameResizeCounters.texCreates).toBe(0);
+      expect(sameResizeCounters.texUploads).toBe(0);
+    }
+
+    // 2. Orientation turn mid-glow (portrait -> landscape): zero glow canvases/uploads
+    // (the scene's own landscape background may upload once, which Mechanaria's preload slice covers).
+    await page.evaluate(() => window.stageGlowProof.resetCounters());
+    await page.setViewportSize({ width: 640, height: 360 });
+    await page.clock.runFor(50);
+    const landPts = await getCellPts();
+    const turnCounters = await page.evaluate(() =>
+      window.stageGlowProof.counters(),
+    );
+    expect(
+      turnCounters.canvases,
+      `${sceneId}: zero canvases on mid-glow turn to landscape`,
+    ).toBe(0);
+    expect(
+      turnCounters.canvasUploads,
+      `${sceneId}: zero glow canvas uploads on mid-glow turn`,
+    ).toBe(0);
+
+    // Lose and restore context mid-glow: prepareGlows() restores glow on context restore,
+    // and subsequent lit frames create/upload nothing.
+    await page.evaluate(() => window.stageGlowProof.loseAndRestoreContext());
+    await page.evaluate(() => window.stageGlowProof.resetCounters());
+    await page.clock.runFor(100);
+    // Also light another cell after restore to prove prepareGlows() uploaded all glow textures on restore.
+    await page.evaluate((sceneId) => {
+      void window.stageGlowProof.stage.running.call("playSceneClip", {
+        scene: sceneId,
+        clip: "seq-col0-glow",
+      });
+    }, sceneId);
+    await page.clock.runFor(50);
+    const afterLossCounters = await page.evaluate(() =>
+      window.stageGlowProof.counters(),
+    );
+    expect(
+      afterLossCounters,
+      `${sceneId}: zero allocations on lit frames after mid-glow context loss`,
+    ).toEqual({
+      canvases: 0,
+      texCreates: 0,
+      texUploads: 0,
+      imageUploads: 0,
+      canvasUploads: 0,
+      uploads: [],
+    });
+    const litLand = await page.evaluate(
+      (pts) => window.stageGlowProof.pixelsAt(pts),
+      landPts,
+    );
+
+    // Stop the glow sequences and confirm the landscape lit frame was brighter than rest.
+    await page.evaluate(async (sceneId) => {
+      const { stage, awaitSeq } = window.stageGlowProof;
+      await stage.running.call("stopClip", { scene: sceneId });
+      await awaitSeq();
+    }, sceneId);
+    await page.clock.runFor(50);
+    const restLand = await page.evaluate(
+      (pts) => window.stageGlowProof.pixelsAt(pts),
+      landPts,
+    );
+    const landBrighter = Math.max(
+      ...litLand.map(
+        (p, i) =>
+          p[0] +
+          p[1] +
+          p[2] -
+          (restLand[i]![0] + restLand[i]![1] + restLand[i]![2]),
+      ),
+    );
+    expect(
+      landBrighter,
+      `${sceneId}: glow stays bright after resize and mid-glow context loss`,
+    ).toBeGreaterThan(20);
 
     expect(errors).toEqual([]);
     await context.close();
