@@ -4,7 +4,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { BuiltScene } from "@slotbench/scene";
 import { check, mustPass } from "mechanaria-engine-core/contract";
-import { checkGame } from "mechanaria-engine-core/document";
+import { checkGame, checkPage, type Page } from "mechanaria-engine-core/document";
 import { checkMathFacts } from "mechanaria-engine-core/math";
 import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
 import {
@@ -30,6 +30,7 @@ const identitySchema = z.strictObject({
 });
 
 const gameFile = "game.json";
+const pageFile = "page.json";
 const sceneFile = "scene/scene.json";
 const manifestFile = "assets/manifest.json";
 const identityFile = "math/identity.json";
@@ -102,6 +103,25 @@ export async function readGameFolder(folder: string) {
   const game =
     gameBytes &&
     checked(gameFile, () => mustPass("The game", checkGame(parse(gameBytes))));
+  let pageBytes: Buffer | undefined;
+  try {
+    const path = await inside(root, pageFile);
+    if (!(await stat(path)).isFile()) {
+      problem(pageFile, "This must be a file.");
+    } else {
+      pageBytes = await readFile(path);
+      files.set(pageFile, pageBytes);
+    }
+  } catch (error) {
+    if (
+      !(error instanceof Error && "code" in error && error.code === "ENOENT")
+    ) {
+      problem(pageFile, reason(error));
+    }
+  }
+  const page: Page | undefined =
+    pageBytes &&
+    checked(pageFile, () => mustPass("The page", checkPage(parse(pageBytes))));
   const sceneBytes = await read(sceneFile, true);
   const built =
     sceneBytes &&
@@ -398,6 +418,7 @@ export async function readGameFolder(folder: string) {
   }
   return {
     game,
+    ...(page !== undefined && { page }),
     scene,
     manifest,
     math,

@@ -1,5 +1,5 @@
 import { check, mustPass } from "mechanaria-engine-core/contract";
-import { checkGame } from "mechanaria-engine-core/document";
+import { checkGame, checkPage, type Page } from "mechanaria-engine-core/document";
 import { checkMathFacts } from "mechanaria-engine-core/math";
 import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
 import {
@@ -33,8 +33,27 @@ export async function loadPageGame(
       );
     }
   };
-  const [game, baseScene, facts, manifest] = await Promise.all([
+  const readOptional = async <Value>(
+    file: string,
+    accept: (json: unknown) => Value,
+  ): Promise<Value | undefined> => {
+    try {
+      const response = await fetch(new URL(file, base));
+      if (response.status === 404) return undefined;
+      if (!response.ok) throw new Error(`The server says ${response.status}.`);
+      return accept(await response.json());
+    } catch (cause) {
+      throw new Error(
+        `${file}: ${cause instanceof Error ? cause.message : String(cause)}`,
+        { cause },
+      );
+    }
+  };
+  const [game, page, baseScene, facts, manifest] = await Promise.all([
     read("game.json", (json) => mustPass("The game", checkGame(json))),
+    readOptional("page.json", (json) =>
+      mustPass("The page", checkPage(json)),
+    ),
     read("scene/scene.json", readScene),
     read("math/facts.json", (json) =>
       mustPass("The math facts", checkMathFacts(json)),
@@ -58,6 +77,7 @@ export async function loadPageGame(
   });
   return {
     game,
+    ...(page !== undefined && { page }),
     scene,
     facts,
     manifest,

@@ -161,6 +161,32 @@ it("names facts from other math", async () => {
   );
 });
 
+it("reads optional page.json without changing the fingerprint and refuses invalid settings by name", async () => {
+  const baseline = await readGameFolder(folder);
+  expect(baseline.page).toBeUndefined();
+  await writeFile(
+    join(folder, "page.json"),
+    JSON.stringify({ maxFrameRate: 60, maxSharpness: { phone: 1.5 } }),
+  );
+  const withPage = await readGameFolder(folder);
+  expect(withPage.page).toEqual({
+    maxFrameRate: 60,
+    maxSharpness: { phone: 1.5 },
+  });
+  expect(withPage.fingerprint).toBe(baseline.fingerprint);
+
+  await writeFile(join(folder, "page.json"), JSON.stringify({ maxFrameRate: 20 }));
+  await expect(readGameFolder(folder)).rejects.toThrow(/page\.json:.*maxFrameRate/s);
+
+  await writeFile(
+    join(folder, "page.json"),
+    JSON.stringify({ maxSharpness: { desktop: 4 } }),
+  );
+  await expect(readGameFolder(folder)).rejects.toThrow(
+    /page\.json:.*maxSharpness\/desktop/s,
+  );
+});
+
 it("accepts a game without recorded rounds", async () => {
   await rm(join(folder, "math/rounds"), { recursive: true });
   expect((await readGameFolder(folder)).rounds.size).toBe(0);

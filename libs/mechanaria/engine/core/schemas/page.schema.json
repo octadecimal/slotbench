@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "$schema": { "type": "string" },
+    "schemaVersion": { "type": "number", "const": 1 },
+    "maxFrameRate": {
+      "description": "Optional frame rate limit for the page, from 30 to 240.",
+      "type": "number",
+      "minimum": 30,
+      "maximum": 240
+    },
+    "maxSharpness": {
+      "description": "Optional sharpness limits per device class.",
+      "type": "object",
+      "properties": {
+        "phone": {
+          "description": "Sharpness limit for phones and tablets, from 1 to 3.",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "desktop": {
+          "description": "Sharpness limit for computers, from 1 to 3.",
+          "type": "number",
+          "minimum": 1,
+          "maximum": 3
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "title": "Page document"
+}

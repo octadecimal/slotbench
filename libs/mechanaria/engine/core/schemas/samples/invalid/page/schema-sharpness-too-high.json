@@ -1,0 +1,12 @@
+{
+  "fails": {
+    "rule": "schema",
+    "at": "maxSharpness/phone"
+  },
+  "why": "maxSharpness.phone must be at most 3.",
+  "document": {
+    "maxSharpness": {
+      "phone": 3.5
+    }
+  }
+}

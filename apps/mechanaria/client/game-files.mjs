@@ -136,6 +136,12 @@ async function builtFiles(out) {
     check(assetManifestSchema, JSON.parse(await read("assets/manifest.json"))),
   );
   const paths = new Set(publicDocs);
+  try {
+    await read("page.json");
+    paths.add("page.json");
+  } catch (error) {
+    if (!(error instanceof Error && error.code === "ENOENT")) throw error;
+  }
   const sceneJson = JSON.parse(await read("scene/scene.json"));
   const requiredImageIds = new Set();
   for (const variant of sceneJson?.variants ?? []) {
@@ -261,6 +267,7 @@ export async function gameFiles({ folder, preview }) {
       if (!opened || path.startsWith("/e2e/")) return;
       const preloaded = [
         ...publicDocs,
+        ...(opened.files.has("page.json") ? ["page.json"] : []),
         ...[...opened.files.keys()].filter((file) =>
           /^scene\/motion-[0-9a-f]{8}\.json$/.test(file),
         ),
