@@ -8,7 +8,7 @@ import {
 } from '../../../libs/scenaria/contracts/index.ts';
 import { appendChat, publishResult } from '../../../libs/scenaria/jobs/index.ts';
 import type { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
-import { conceptGuideSpec, ProviderError } from '../../../libs/scenaria/provider/index.ts';
+import { ProviderError } from '../../../libs/scenaria/provider/index.ts';
 import { InvalidLayerArtwork } from '../../../libs/scenaria/provider/layers.ts';
 import { isDesignProcessing } from '../../../libs/scenaria/provider/design.ts';
 import { lookupConceptLayerStage, lookupLayer } from '../../../libs/scenaria/provider/workflows.ts';
@@ -17,6 +17,7 @@ import {
   applySymbolFinish,
   computeMatchedFinish,
   createSymbolShadow,
+  defaultSymbolSettings,
   extractBoardPlaces,
   fitSymbolToCell,
   measureScene,
@@ -309,7 +310,7 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
           : (payload.plan?.grid ?? { columns: 5, rows: 3 });
         const opening = operation.kind === 'enlargeBoard'
           ? operation.region
-          : (operation.boardOpening ?? conceptGuideSpec.opening);
+          : (operation.boardOpening ?? defaultSymbolSettings.defaultBoardOpening);
         const cellSize = {
           width: Math.max(32, Math.floor((opening.width * 2) / grid.columns)),
           height: Math.max(32, Math.floor((opening.height * 2) / grid.rows)),

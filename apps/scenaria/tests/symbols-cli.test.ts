@@ -1105,3 +1105,203 @@ void test('CLI rejects full/partial conflicts on completed picks (with or withou
   );
   assert.equal(freshStatus.pickedCount, 6);
 });
+
+void test('CLI restores 6 picks on cross-variant replay, allows exact cross-variant replay, blocks unsettled partial picks, and uses settings defaults', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'scenaria-cli-r6-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'scenaria.sqlite');
+  const artDir = join(dir, 'art');
+  const inputPath = join(dir, 'input.json');
+  writeFileSync(inputPath, JSON.stringify({ plan: samplePlan, look: sampleLook }));
+
+  const conceptPng = join(dir, 'concept.png');
+  const conceptBytes = await sharp({
+    create: { width: 1152, height: 672, channels: 4, background: { r: 60, g: 80, b: 120, alpha: 1 } },
+  }).png().toBuffer();
+  writeFileSync(conceptPng, conceptBytes);
+
+  const sixRgba = makeSolidRgba(1152, 672, 0, 0, 0, 0);
+  for (let i = 0; i < 6; i++) {
+    const col = i % 3;
+    const row = Math.floor(i / 3);
+    for (let y = 60 + row * 300; y < 220 + row * 300; y++) {
+      for (let x = 80 + col * 360; x < 240 + col * 360; x++) {
+        const idx = (y * 1152 + x) * 4;
+        sixRgba[idx] = 200;
+        sixRgba[idx + 1] = 100 + i * 20;
+        sixRgba[idx + 2] = 60;
+        sixRgba[idx + 3] = 255;
+      }
+    }
+  }
+  const sixPng = await sharp(sixRgba, { raw: { width: 1152, height: 672, channels: 4 } }).png().toBuffer();
+  const { endpoint } = await startCliComfyDouble(t, { viewPng: sixPng });
+
+  const sheetOut = join(dir, 'sheet-out');
+  await runSymbolsCli([
+    '--mode', 'sheet',
+    '--input', inputPath,
+    '--concept', conceptPng,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', endpoint,
+  ]);
+  const sheetSummary = z.object({
+    jobId: z.string(),
+    result: z.object({ tries: z.array(z.object({ variantId: z.string() })) }),
+  }).parse(JSON.parse(readFileSync(join(sheetOut, 'sheet-summary.json'), 'utf8')));
+  const varA = sheetSummary.result.tries[0]!.variantId;
+
+  // Blocker 3: Pick 4, request more offline (queued retry), then try to pick 5 -> refused before modifying picks.json or pick-status.json
+  const fourAssign = join(dir, 'four-assign.json');
+  writeFileSync(fourAssign, JSON.stringify({
+    tryJobId: sheetSummary.jobId,
+    tryVariantId: varA,
+    assignments: samplePlan.symbols.slice(0, 4).map((s, idx) => ({ pieceIndex: idx, symbolId: s.id })),
+  }));
+  await runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheetSummary.jobId,
+    '--assignments', fourAssign,
+    '--input', inputPath,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]);
+  const picksFour = readFileSync(join(sheetOut, 'picks.json'), 'utf8');
+  const statusFour = readFileSync(join(sheetOut, 'pick-status.json'), 'utf8');
+
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'more',
+    '--job', sheetSummary.jobId,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', 'http://127.0.0.1:1',
+  ]));
+
+  const fiveAssign = join(dir, 'five-assign.json');
+  writeFileSync(fiveAssign, JSON.stringify({
+    tryJobId: sheetSummary.jobId,
+    tryVariantId: varA,
+    assignments: [{ pieceIndex: 4, symbolId: samplePlan.symbols[4]!.id }],
+  }));
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheetSummary.jobId,
+    '--assignments', fiveAssign,
+    '--input', inputPath,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]), /active job|settled/i);
+  assert.equal(readFileSync(join(sheetOut, 'picks.json'), 'utf8'), picksFour);
+  assert.equal(readFileSync(join(sheetOut, 'pick-status.json'), 'utf8'), statusFour);
+
+  // Fresh settled sheet for Blockers 1 & 2: pick 1-5 from A, complete with 1 & 6 from B, then replay B on 5-pick outDir and fresh outDir
+  const sheetOut2 = join(dir, 'sheet-out-2');
+  await runSymbolsCli([
+    '--mode', 'sheet',
+    '--input', inputPath,
+    '--concept', conceptPng,
+    '--out', sheetOut2,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', endpoint,
+  ]);
+  const sheet2 = z.object({
+    jobId: z.string(),
+    result: z.object({ tries: z.array(z.object({ variantId: z.string() })) }),
+  }).parse(JSON.parse(readFileSync(join(sheetOut2, 'sheet-summary.json'), 'utf8')));
+  const s2A = sheet2.result.tries[0]!.variantId;
+  const s2B = sheet2.result.tries[1]!.variantId;
+
+  const fiveOut = join(dir, 'five-only-out');
+  mkdirSync(fiveOut, { recursive: true });
+  const assignA5 = join(dir, 'assign-a5.json');
+  writeFileSync(assignA5, JSON.stringify({
+    tryJobId: sheet2.jobId,
+    tryVariantId: s2A,
+    assignments: samplePlan.symbols.slice(0, 5).map((s, idx) => ({ pieceIndex: idx, symbolId: s.id })),
+  }));
+  await runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheet2.jobId,
+    '--assignments', assignA5,
+    '--input', inputPath,
+    '--out', fiveOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]);
+  const fivePicksSnapshot = readFileSync(join(fiveOut, 'picks.json'), 'utf8');
+
+  const completeOut = join(dir, 'complete-out');
+  writeFileSync(join(dir, 'temp.txt'), '');
+  mkdirSync(completeOut, { recursive: true });
+  writeFileSync(join(completeOut, 'picks.json'), fivePicksSnapshot);
+  const assignB16 = join(dir, 'assign-b16.json');
+  writeFileSync(assignB16, JSON.stringify({
+    tryJobId: sheet2.jobId,
+    tryVariantId: s2B,
+    assignments: [
+      { pieceIndex: 0, symbolId: samplePlan.symbols[0]!.id },
+      { pieceIndex: 5, symbolId: samplePlan.symbols[5]!.id },
+    ],
+  }));
+  await runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheet2.jobId,
+    '--assignments', assignB16,
+    '--input', inputPath,
+    '--out', completeOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]);
+
+  // Blocker 1 & 2: Replay B16 against fiveOut (which only had 5 picks) -> must succeed AND restore 6 picks to fiveOut/picks.json
+  await runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheet2.jobId,
+    '--assignments', assignB16,
+    '--input', inputPath,
+    '--out', fiveOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]);
+  const restoredFiveOut = z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(join(fiveOut, 'picks.json'), 'utf8')));
+  assert.equal(Object.keys(restoredFiveOut).length, 6);
+
+  // Blocker 1 & 2: Replay B16 against fresh dir -> must succeed AND write picks.json with 6 entries
+  const freshReplayOut = join(dir, 'fresh-replay-out');
+  await runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheet2.jobId,
+    '--assignments', assignB16,
+    '--input', inputPath,
+    '--out', freshReplayOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]);
+  const freshPicks = z.record(z.string(), z.unknown()).parse(JSON.parse(readFileSync(join(freshReplayOut, 'picks.json'), 'utf8')));
+  assert.equal(Object.keys(freshPicks).length, 6);
+
+  // Blocker 4: custom settings with defaultSource: 'lifted', defaultFinish: 'none' governs CLI defaults without --mode or --finish
+  const { createSymbolSettings } = await import('../../../libs/scenaria/symbols/index.ts');
+  const liftedSettings = createSymbolSettings({ defaultSource: 'lifted', defaultFinish: 'none' });
+  const liftedOut = join(dir, 'settings-lifted-out');
+  await runSymbolsCli([
+    '--input', inputPath,
+    '--concept', conceptPng,
+    '--board-region', '100,100,125,75',
+    '--out', liftedOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', endpoint,
+  ], liftedSettings);
+  assert.equal(existsSync(join(liftedOut, 'lift-finish.json')), true);
+  const liftedFinish = z.object({ finishMode: z.literal('none') }).parse(
+    JSON.parse(readFileSync(join(liftedOut, 'lift-finish.json'), 'utf8')),
+  );
+  assert.equal(liftedFinish.finishMode, 'none');
+});

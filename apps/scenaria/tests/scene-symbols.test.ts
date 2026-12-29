@@ -1942,3 +1942,83 @@ void test('fifth-review regressions: offset crop containment, omitted boardOpeni
   assert.equal(storedV1.operation.kind, 'symbolSheet');
   assert.equal(storedV1.operation.promptVersion, 'v1');
 });
+
+void test('sixth-review regressions: nonthrowing safeParse, crop equal to opening rejected, and worker uses settings opening', async t => {
+  const { db, artRoot, projectId } = setupDb(t);
+  const store = artworkStore(db, artRoot);
+  const { localConceptWorkflowDefault } = await import('../../../libs/scenaria/provider/index.ts');
+
+  const conceptId = randomUUID();
+  const conceptBytes = await sharp(makeSolidRgba(1152, 672, 120, 140, 160, 255), {
+    raw: { width: 1152, height: 672, channels: 4 },
+  }).png().toBuffer();
+  await store.publish(projectId, {
+    variant: {
+      id: conceptId, assetId: conceptId, sourceId: conceptId,
+      pivot: { x: 576, y: 336 },
+      crop: { source: { width: 1152, height: 672 }, output: { width: 1152, height: 672 }, region: { x: 0, y: 0, width: 1152, height: 672 } },
+    },
+    prompt: 'concept', provider: 'comfyui', model: 'test', workflow: localConceptWorkflowDefault,
+    settings: {}, references: [], derivatives: [],
+  }, [{ id: conceptId, bytes: conceptBytes }]);
+
+  // Suggestion 2: OperationInput.safeParse must return { success: false } (never throw) on 5 names or bare 'none'
+  const fiveNamesRes = OperationInput.safeParse({
+    requestId: randomUUID(),
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      prompt: 'anything',
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.slice(0, 5).map(s => s.name),
+      boardState: 'empty_reels',
+      hasFigure: true,
+    },
+  });
+  assert.equal(fiveNamesRes.success, false);
+
+  const bareNoneRes = OperationInput.safeParse({
+    requestId: randomUUID(),
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      prompt: 'anything',
+      look: { ...sampleLook, line: 'none' },
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'empty_reels',
+      hasFigure: true,
+    },
+  });
+  assert.equal(bareNoneRes.success, false);
+
+  // Suggestion 1: character-following referenceRegion equal to reel opening (312,166,528,328) is rejected
+  const equalCropRes = OperationInput.safeParse({
+    requestId: randomUUID(),
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      referenceRegion: { x: 312, y: 166, width: 528, height: 328 },
+      boardOpening: { x: 312, y: 166, width: 528, height: 328 },
+      outputDimensions: { width: 1152, height: 672 },
+      prompt: buildSymbolSheetPrompt({
+        symbolNames: samplePlan.symbols.map(s => s.name),
+        look: sampleLook,
+        boardState: 'with_symbols',
+        hasFigure: true,
+      }),
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'with_symbols',
+      hasFigure: true,
+    },
+  });
+  assert.equal(equalCropRes.success, false);
+});

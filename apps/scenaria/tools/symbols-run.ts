@@ -17,7 +17,7 @@ import {
 import { getJob } from '../../../libs/scenaria/queue/index.ts';
 import {
   defaultSymbolSettings, evaluateSymbolSelection, mergeSymbolPicks,
-  SYMBOL_SETTINGS_VERSION, type SymbolFinishMode,
+  SYMBOL_SETTINGS_VERSION, type SymbolFinishMode, type VersionedSymbolSettings,
 } from '../../../libs/scenaria/symbols/index.ts';
 import { listSteps, pickStepTry, requestMoreTries } from '../../../libs/scenaria/tries/steps.ts';
 import { migrateApiDatabase, openApiDatabase } from '../api/database.ts';
@@ -151,11 +151,16 @@ async function exportSheetTry(
   }, null, 2));
 }
 
-export async function runSymbolsCli(argv: string[]) {
+export async function runSymbolsCli(
+  argv: string[],
+  symbolSettings: VersionedSymbolSettings = defaultSymbolSettings,
+) {
+  const defaultMode = symbolSettings.defaultSource === 'lifted' ? 'lift' : 'sheet';
+  const defaultOpeningArg = `${symbolSettings.defaultBoardOpening.x},${symbolSettings.defaultBoardOpening.y},${symbolSettings.defaultBoardOpening.width},${symbolSettings.defaultBoardOpening.height}`;
   const { values } = parseArgs({
     args: argv,
     options: {
-      mode: { type: 'string', default: 'sheet' },
+      mode: { type: 'string', default: defaultMode },
       comfy: { type: 'string', default: 'http://127.0.0.1:8188' },
       'check-only': { type: 'boolean', default: false },
       input: { type: 'string' },
@@ -165,11 +170,8 @@ export async function runSymbolsCli(argv: string[]) {
       artwork: { type: 'string' },
       job: { type: 'string' },
       assignments: { type: 'string' },
-      finish: { type: 'string', default: defaultSymbolSettings.defaultFinish },
-      'board-region': {
-        type: 'string',
-        default: `${defaultSymbolSettings.defaultBoardOpening.x},${defaultSymbolSettings.defaultBoardOpening.y},${defaultSymbolSettings.defaultBoardOpening.width},${defaultSymbolSettings.defaultBoardOpening.height}`,
-      },
+      finish: { type: 'string', default: symbolSettings.defaultFinish },
+      'board-region': { type: 'string', default: defaultOpeningArg },
       'ref-region': { type: 'string' },
     },
   });
@@ -238,6 +240,10 @@ export async function runSymbolsCli(argv: string[]) {
       }
       if (stepSummary.plan && !isDeepStrictEqual(stepSummary.plan, plan)) {
         throw new Error('Input plan does not match the recorded plan for this step');
+      }
+      const terminalStates = new Set(['completed', 'failed', 'blocked', 'cancelled']);
+      if (stepSummary.jobs.some(j => !terminalStates.has(j.state))) {
+        throw new Error('Step still has an active job; wait for every job to settle before picking');
       }
       const readyVariants = new Map<string, string>();
       for (const j of stepSummary.jobs) {
@@ -330,13 +336,25 @@ export async function runSymbolsCli(argv: string[]) {
             throw new Error(`Existing picks.json conflicts with completed step pick for ${symbolId}`);
           }
         }
+        const hasMatchingPickForVariant = [...incoming.entries()].some(
+          ([symbolId, pick]) => persistedSymbols[symbolId]?.variantId === assignmentInput.tryVariantId
+            && isDeepStrictEqual(persistedSymbols[symbolId], pick),
+        );
         for (const [symbolId, pick] of incoming) {
-          if (!isDeepStrictEqual(persistedSymbols[symbolId], pick)) {
+          const persisted = persistedSymbols[symbolId];
+          if (isDeepStrictEqual(persisted, pick)) continue;
+          const isCrossVariantPreserved = persisted !== undefined
+            && persisted.variantId !== assignmentInput.tryVariantId
+            && hasMatchingPickForVariant;
+          if (!isCrossVariantPreserved) {
             throw new Error(`Step already has a conflicting pick for ${symbolId}; refusing to overwrite existing picks`);
           }
         }
         if (duplicateSymbols.size > 0) {
           throw new Error('Step already has a completed pick; duplicate assignments conflict with persisted picks');
+        }
+        if (existingPicks.size !== Object.keys(persistedSymbols).length) {
+          writeFileSync(picksPath, JSON.stringify(persistedSymbols, null, 2));
         }
         writeFileSync(join(outDir, 'pick-status.json'), JSON.stringify({
           complete: true,
@@ -468,7 +486,7 @@ export async function runSymbolsCli(argv: string[]) {
     const opening = parseRegion(values['board-region']);
 
     if (values.mode === 'concept') {
-      const instructions = defaultSymbolSettings.conceptInstructions(plan, look);
+      const instructions = symbolSettings.conceptInstructions(plan, look);
       const job = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
         kind: 'step',
         step: 'symbol-concept',
@@ -482,7 +500,7 @@ export async function runSymbolsCli(argv: string[]) {
         count: 3,
         plan,
         look,
-        settingsVersion: defaultSymbolSettings.version,
+        settingsVersion: symbolSettings.version,
       }), null, undefined, { wholeGame: true }));
       await runJobTurns(db, ops, worker.handler, projectId, job.id, 3);
       const finalJob = db.read(tx => getJob(tx, projectId, job.id))!;
@@ -550,7 +568,7 @@ export async function runSymbolsCli(argv: string[]) {
       const symbolNames = ids.map(id => symbolById.get(id) ?? id);
       const boardState = spec.boardState ?? 'empty_reels';
       const hasFigure = spec.hasFigure ?? Boolean(plan.host);
-      const prompt = defaultSymbolSettings.sheetPrompt({ symbolNames, look, boardState, hasFigure });
+      const prompt = symbolSettings.sheetPrompt({ symbolNames, look, boardState, hasFigure });
       const refRegion = values['ref-region'] ? parseRegion(values['ref-region']) : undefined;
 
       const job = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
@@ -564,7 +582,7 @@ export async function runSymbolsCli(argv: string[]) {
           ...(refRegion && { referenceRegion: refRegion }),
           boardOpening: opening,
           outputDimensions: { width: 1152, height: 672 },
-          promptVersion: defaultSymbolSettings.version,
+          promptVersion: symbolSettings.version,
           prompt,
           look,
           symbolNames,

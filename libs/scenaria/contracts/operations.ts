@@ -4,6 +4,7 @@ import {
   DEFAULT_SYMBOL_BOARD_OPENING,
   defaultSymbolSettings,
   formatSymbolSheetPrompt,
+  referenceContainsOpening,
   regionContains,
   SYMBOL_SETTINGS_VERSION,
   SymbolLook,
@@ -184,7 +185,13 @@ export function validOperation(operation: z.infer<typeof Operation>): boolean {
         && (operation.boardState === 'with_symbols' || operation.referenceRegion === undefined)
         && (!operation.referenceRegion || contains(dimensions, operation.referenceRegion))
         && (!operation.boardOpening || contains(dimensions, operation.boardOpening))
-        && (!operation.referenceRegion || regionContains(operation.referenceRegion, operation.boardOpening ?? defaultSymbolSettings.defaultBoardOpening))
+        && (!operation.referenceRegion || referenceContainsOpening(
+          operation.referenceRegion,
+          operation.boardOpening ?? defaultSymbolSettings.defaultBoardOpening,
+          operation.hasFigure,
+        ))
+        && operation.symbolNames.length === 6
+        && SymbolLook.safeParse(operation.look).success
         && new Set(operation.symbolNames.map(n => n.trim().toLowerCase())).size === 6
         && (operation.promptVersion !== SYMBOL_SETTINGS_VERSION || operation.prompt === defaultSymbolSettings.sheetPrompt(operation))
         && operation.outputDimensions.width <= 2048

@@ -27,6 +27,15 @@ export function regionContains(outer: Region, inner: Region): boolean {
     && inner.y + inner.height <= outer.y + outer.height;
 }
 
+export function referenceContainsOpening(
+  referenceRegion: Region,
+  opening: Region,
+  requireLarger = true,
+): boolean {
+  return regionContains(referenceRegion, opening)
+    && (!requireLarger || referenceRegion.width > opening.width || referenceRegion.height > opening.height);
+}
+
 export const FinishLimits = z.strictObject({
   saturation: z.tuple([z.number().positive(), z.number().positive()]),
   contrast: z.tuple([z.number().positive(), z.number().positive()]),
@@ -188,8 +197,11 @@ export function validExecutableSymbolSheet(
   operation: ExecutableSymbolSheetCheck,
   settings: VersionedSymbolSettings = defaultSymbolSettings,
 ): boolean {
+  if (operation.symbolNames.length !== 6 || !SymbolLook.safeParse(operation.look).success) {
+    return false;
+  }
   const opening = operation.boardOpening ?? settings.defaultBoardOpening;
   return operation.promptVersion === settings.version
     && operation.prompt === settings.sheetPrompt(operation)
-    && (!operation.referenceRegion || regionContains(operation.referenceRegion, opening));
+    && (!operation.referenceRegion || referenceContainsOpening(operation.referenceRegion, opening, operation.hasFigure ?? true));
 }
