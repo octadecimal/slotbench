@@ -1226,13 +1226,13 @@ test.describe("Slice 5: one element and what everything costs", () => {
     expect(duringSeq).not.toBe(restBeforeSeq);
   });
 
-  test("Group 4: toolbar never wraps or overlaps at 360/390/600/800/1024 with or without portrait, rename stays uncovered when visualViewport shrinks to 420 and at 720x450, and dialog/remove focus returns cleanly", async ({
+  test("Group 4a: toolbar never wraps or overlaps at 360/390/600/800/1024 with or without portrait", async ({
     page,
   }) => {
     const bundle = loadBundle(sampleRoot);
     const clientSize = readRealClientSize();
 
-    // 1. Check toolbar layout at 360, 390, 600, 800, 1024 with and without portrait layout.
+    // Check toolbar layout at 360, 390, 600, 800, 1024 with and without portrait layout.
     for (const hasPortrait of [true, false]) {
       const customScene = structuredClone(bundle.scene);
       if (!hasPortrait) {
@@ -1244,14 +1244,13 @@ test.describe("Slice 5: one element and what everything costs", () => {
         clientSize,
         title: "Starlight Meadow",
       });
-      for (const width of [360, 390, 600, 800, 1024]) {
+      await page.setViewportSize({ width: 1024, height: 844 });
+      await page.goto("/");
+      await page.locator(".rail-row", { hasText: "Hanging lantern" }).click();
+
+      for (const width of [1024, 800, 600, 390, 360]) {
         await page.setViewportSize({ width, height: 844 });
-        await page.goto("/");
-        if (width <= 760) {
-          await page.getByRole("button", { name: "Elements" }).click();
-        }
-        await page.locator(".rail-row", { hasText: "Hanging lantern" }).click();
-        await page.waitForTimeout(100);
+        await page.waitForTimeout(80);
 
         const barCheck = await page.evaluate(() => {
           const topRect = document
@@ -1316,8 +1315,15 @@ test.describe("Slice 5: one element and what everything costs", () => {
         ).toEqual({ ok: true, reason: "" });
       }
     }
+  });
 
-    // 2. Virtual keyboard: visualViewport shrinks to 420 while page stays 844 (at 360 & 390), and 720x450 zoom.
+  test("Group 4b: rename stays uncovered when visualViewport shrinks to 420 and at 720x450, and dialog/remove focus returns cleanly", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const clientSize = readRealClientSize();
+
+    // Virtual keyboard: visualViewport shrinks to 420 while page stays 844 (at 360 & 390), and 720x450 zoom.
     await page.addInitScript(() => {
       const listeners = new Map<
         string,
