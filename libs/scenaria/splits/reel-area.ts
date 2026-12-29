@@ -124,12 +124,67 @@ function breaksOut(before: LayersInput, was: Mask, is: Mask, size: Dimensions) {
   return past > 4 * depth * depth;
 }
 
+/** Whether `mask` consists of `columns` ordered vertical strips, one covering each reel. */
+export function isVerticalStripMask(mask: Mask, size: Dimensions, columns: number): boolean {
+  if (columns <= 1) return false;
+  const { width, height } = size;
+  const binary = least(mask, 128);
+  const { labels, sizes } = parts(binary, size);
+  const area = binary.reduce((sum, value) => sum + value, 0);
+  if (!area) return false;
+  const substantial = sizes.slice(1).filter(n => n > area / (3 * columns));
+  if (substantial.length !== columns || sizes.length - 1 !== columns) return false;
+  if (parts(least(mask, 1), size).sizes.length - 1 !== columns) return false;
+
+  const bounds = new Map<number, { minX: number; maxX: number; minY: number; maxY: number }>();
+  let totalMinX = width, totalMaxX = -1, totalMinY = height, totalMaxY = -1;
+  for (let i = 0; i < labels.length; i++) {
+    const label = labels[i]!;
+    if (!label) continue;
+    const x = i % width, y = Math.floor(i / width);
+    totalMinX = Math.min(totalMinX, x);
+    totalMaxX = Math.max(totalMaxX, x);
+    totalMinY = Math.min(totalMinY, y);
+    totalMaxY = Math.max(totalMaxY, y);
+    const box = bounds.get(label);
+    if (box) {
+      box.minX = Math.min(box.minX, x);
+      box.maxX = Math.max(box.maxX, x);
+      box.minY = Math.min(box.minY, y);
+      box.maxY = Math.max(box.maxY, y);
+    } else {
+      bounds.set(label, { minX: x, maxX: x, minY: y, maxY: y });
+    }
+  }
+  const span = totalMaxX - totalMinX + 1, tall = totalMaxY - totalMinY + 1;
+  const strips = [...bounds.entries()]
+    .map(([label, box]) => ({ label, ...box, centerX: (box.minX + box.maxX) / 2 }))
+    .sort((a, b) => a.centerX - b.centerX);
+  if (strips.length !== columns) return false;
+
+  const colWidth = span / columns;
+  const midY0 = totalMinY + Math.floor(tall / 4), midY1 = totalMaxY - Math.floor(tall / 4);
+  for (let c = 0; c < columns; c++) {
+    const strip = strips[c]!;
+    if (c > 0 && strips[c - 1]!.maxX >= strip.minX) return false;
+    if (strip.maxY - strip.minY + 1 < tall * 0.5) return false;
+    const expectedCenter = totalMinX + (c + 0.5) * colWidth;
+    if (expectedCenter < strip.minX || expectedCenter > strip.maxX) return false;
+    let hits = 0;
+    const cx = Math.round(expectedCenter);
+    for (let y = midY0; y <= midY1; y++) if (labels[y * width + cx] === strip.label) hits++;
+    if (hits === 0) return false;
+  }
+  return true;
+}
+
 /** What the marks did to the reel area's shape that would let symbols show in the wrong place, for the artist. */
-export function reelAreaFault(before: LayersInput, after: LayersInput): string | undefined {
+export function reelAreaFault(before: LayersInput, after: LayersInput, columns = 1, allowStrips = false): string | undefined {
   const size = { width: after.concept.width, height: after.concept.height };
   const was = scale(before.reelMask, size, 1), is = scale(after.reelMask, size, 1);
   const count = (reel: Mask) => Math.max(...levels.map(level => parts(least(reel, level), size).sizes.length - 1));
-  if (count(is) > Math.max(1, count(was))) {
+  const clearStrips = allowStrips && isVerticalStripMask(is, size, columns);
+  if (count(is) > Math.max(1, count(was)) && !clearStrips) {
     return 'The marks leave the reel area in separate parts. Join them with Keep, or mark only along its edge.';
   }
   if (addedHole(is, holesOf(was, size), size)) {

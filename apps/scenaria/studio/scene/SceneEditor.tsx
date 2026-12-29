@@ -25,6 +25,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
     reviewControls?: ReactNode; currentArtwork?: string | undefined; onReviewControlsReady?: () => void;
     destination?: PaneDestination | undefined;
     keepChatDuringReview?: boolean;
+    stripEdge?: boolean;
     exitInspection: () => void; exitLabel: string; exitInspectionOnEscape: boolean; actionError: string;
   };
   controller: SceneController; session: Session; artwork: Artwork; title: string;
@@ -212,7 +213,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
           edit={change => controller.edit(change)} before={conflict ?? current?.target}
           comparison={conflict ? 'Saved / Local' : 'Snapshot / Current'} />
           {reels && mask && <GridFitNotice key={`${size.width}x${size.height}:${gridKey}`} {...{ gridKey, size, editable }}
-            pixels={mask} visible={!conflict && !current && !inspection}
+            pixels={mask} visible={!conflict && !current && !inspection} centerStrips={production?.stripEdge}
             apply={opening => controller.edit({ target: reels.id, edit: { type: 'SetGridOpening', opening } })} />}
         </>}
         inspectorAttention={conflict ? 'conflict' : history ? 'history' : inspection ? 'inspection' : undefined}

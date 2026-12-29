@@ -67,7 +67,9 @@ export function repairSplit(tx: Transaction, scope: Scope, { requestId, ...asked
   const payload: RepairSplit = { kind: 'repairSplit', ...asked };
   if (!jobByRequest(tx, scope.projectId, requestId)) {
     const { scene } = openLayers(tx, scope, asked);
-    if (!marksFit(scene.layouts.landscape.size, asked.marks)) throw new RepairRefused('These marks cover too much. Use fewer or smaller ones.');
+    if (asked.marks && !marksFit(scene.layouts.landscape.size, asked.marks)) {
+      throw new RepairRefused('These marks cover too much. Use fewer or smaller ones.');
+    }
   }
   return submitJob(tx, scope.projectId, requestId, payload);
 }
@@ -77,9 +79,9 @@ export function repairSplit(tx: Transaction, scope: Scope, { requestId, ...asked
  * pictures, so it comes before the write.
  */
 export async function checkFill(db: ReturnType<typeof openDatabase>, store: ReturnType<typeof artworkStore>, scope: Scope,
-  { requestId, layer, marks, revisionId }: z.infer<typeof SubmitRepair>, checkModels?: CheckModels) {
+  { requestId, layer, revisionId, marks }: z.infer<typeof SubmitRepair>, checkModels?: CheckModels) {
   const found = db.read(tx => jobByRequest(tx, scope.projectId, requestId) ? undefined : openLayers(tx, scope, { revisionId, layer }));
-  if (!found || !isFillLayer(layer)) return;
+  if (!found || !isFillLayer(layer) || !marks) return;
   const { shown: { layers, input }, scene: { layouts: { landscape: { size } } } } = found;
   if (!marksFit(size, marks)) return;
   const read = async (id: string) => (await readPicture(store, scope.projectId, id)).pixels;
