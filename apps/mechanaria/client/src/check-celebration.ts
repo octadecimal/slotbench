@@ -1,7 +1,24 @@
-import {
-  type Json,
-  type Library,
-  type ReferenceTarget,
+/**
+ * Browserless celebration check for Mechanaria games.
+ *
+ * What the check compares:
+ * - Everything `StandInStage.snapshot()` holds (stage flags, active clips minus `play`,
+ *   per-scene look, lifted symbols, and every element's layout, pose, reels, and attachments),
+ *   every started clip request (normalized only for round-relative `start`), and every
+ *   started/playing sound — symmetrically against a matching losing round across `spin` and
+ *   `win` through `idle + 2,000 ms`.
+ * - Allowed differences: (1) plain boxes on highlight elements (exact cell geometry, constant
+ *   color, continuous visibility, single fade-in <= 160 ms, multi-line dim >= 0.55 / restore,
+ *   monotonic leave; non-box drawings compared as an ordered list), (2) win amount (empty
+ *   until boxes finish, then formatted amount at rest scale/look), (3) balance (pre/post-pay
+ *   at rest scale/look), and (4) button opacities seen in the losing round (equal at idle).
+ * - Not checked: rendered pixels (covered by browser tests) and individual voice identity when
+ *   two overlapping voices of the same sound ID play and one stops.
+ */
+import type {
+  Json,
+  Library,
+  ReferenceTarget,
 } from "mechanaria-engine-core/contract";
 import type { Game } from "mechanaria-engine-core/document";
 import { engineFields } from "mechanaria-engine-core/engine";
@@ -12,7 +29,6 @@ import {
   type ResolvedGroup,
   type ResolvedModule,
 } from "mechanaria-engine-core/graph";
-import type { MathFacts } from "mechanaria-engine-core/math";
 import { formatMoney } from "mechanaria-engine-core/money";
 import { clock } from "mechanaria-engine-core/systems/clock";
 import { assets } from "mechanaria-engine-core/systems/frontend/assets";
@@ -38,39 +54,72 @@ import { makeLossFrom, scaleRound } from "./scale-round.ts";
 export interface CelebrationCheckInput {
   readonly game: Game;
   readonly scene: Scene;
-  readonly facts: MathFacts;
   readonly rounds: ReadonlyMap<string, RecordedRound>;
   readonly math?: { readonly rounds: readonly RecordedRound[] };
   readonly extraLibraries?: readonly Library[];
 }
 
-const refKey = (ref: ReferenceTarget | undefined) =>
-  ref && "scene" in ref ? `${ref.scene}.${ref.element}` : undefined;
+const elementAt = (snapshot: StageSnapshot, key: string) => {
+  const [scene, el] = key.split(".");
+  return scene && el ? snapshot.scenes[scene]?.elements[el] : undefined;
+};
+
+const near = (a: number, b: number) => Math.abs(a - b) <= 1e-3;
+
+function acceptedWins(round: RecordedRound) {
+  const ev = round.events.find((e) => e.payload.kind === "win-rules-evaluated");
+  return ev && ev.payload.kind === "win-rules-evaluated"
+    ? ev.payload.candidates.filter((c) => c.disposition === "accepted")
+    : [];
+}
 
 function sameValue(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
-  if (
-    typeof a !== "object" ||
-    typeof b !== "object" ||
-    a === null ||
-    b === null
-  ) {
-    return false;
-  }
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
   if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length)
-      return false;
-    return a.every((v, i) => sameValue(v, b[i]));
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((v, i) => sameValue(v, b[i]))
+    );
   }
-  const aRec = a as Readonly<Record<string, unknown>>;
-  const bRec = b as Readonly<Record<string, unknown>>;
-  const aKeys = Object.keys(aRec).filter((k) => aRec[k] !== undefined);
-  const bKeys = Object.keys(bRec).filter((k) => bRec[k] !== undefined);
-  if (aKeys.length !== bKeys.length) return false;
-  return aKeys.every((k) => sameValue(aRec[k], bRec[k]));
+  const ar = a as Readonly<Record<string, unknown>>;
+  const br = b as Readonly<Record<string, unknown>>;
+  const ak = Object.keys(ar).filter((k) => ar[k] !== undefined);
+  const bk = Object.keys(br).filter((k) => br[k] !== undefined);
+  return ak.length === bk.length && ak.every((k) => sameValue(ar[k], br[k]));
 }
 
-const near = (a: number, b: number, eps = 1e-3) => Math.abs(a - b) <= eps;
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const rec = value as Readonly<Record<string, unknown>>;
+  return `{${Object.keys(rec)
+    .filter((k) => rec[k] !== undefined)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${canonicalJson(rec[k])}`)
+    .join(",")}}`;
+}
+
+function reportDiff(
+  fail: (msg: string) => void,
+  name: string,
+  a: readonly string[],
+  b: readonly string[],
+  quietNote = "",
+) {
+  const counts = new Map<string, number>();
+  for (const item of b) counts.set(item, (counts.get(item) ?? 0) + 1);
+  for (const item of a) {
+    const n = counts.get(item) ?? 0;
+    if (n > 0) counts.set(item, n - 1);
+    else fail(`${name} in quiet only${quietNote}: ${item}`);
+  }
+  for (const [item, n] of counts) {
+    if (n > 0) fail(`${name} in loss only: ${item}`);
+  }
+}
 
 const betLevelsOf = (game: Game): string[] => {
   const op = game.backend.children["operator"];
@@ -80,31 +129,49 @@ const betLevelsOf = (game: Game): string[] => {
     : ["100", "200", "500", "1000"];
 };
 
-interface ResolvedParts {
-  readonly reelsCellsByScene: ReadonlyMap<string, string>;
-  readonly highlightElements: ReadonlySet<string>;
-  readonly winReadoutElements: ReadonlySet<string>;
-  readonly balanceReadoutElements: ReadonlySet<string>;
-  readonly buttonElements: ReadonlySet<string>;
-  readonly spinButton: { readonly scene: string; readonly element: string };
-  readonly extraRules: readonly string[];
+const stripPlay = (value: Json): Json =>
+  Array.isArray(value)
+    ? (value as readonly Json[]).map((item): Json =>
+        item && typeof item === "object" && !Array.isArray(item)
+          ? Object.fromEntries(
+              Object.entries(item).filter(([k]) => k !== "play"),
+            )
+          : item,
+      )
+    : value;
+
+function requestsRound(parent: ResolvedGroup, mod: ResolvedModule): boolean {
+  const name = Object.entries(parent.children).find(([, c]) => c === mod)?.[0];
+  return orchestrationsIn(parent).some((e) => {
+    const on = e.orchestration.on;
+    return (
+      e.group === parent &&
+      on !== undefined &&
+      "target" in on &&
+      on.target === name &&
+      on.event === "pressed" &&
+      blocksOf(e).some(
+        ({ block }) =>
+          block.block === "call" &&
+          block.target === "network" &&
+          block.trigger === "requestRound",
+      )
+    );
+  });
 }
 
 function inspectResolved(
   game: Game,
   scenes: Readonly<Record<string, Scene>>,
   libraries: readonly Library[],
-): ResolvedParts {
+) {
+  const systems = [stage, assets, audio, input, network, clock].map(
+    (s) => s.descriptor,
+  );
   const { top } = resolveGraph(
     game,
     "frontend",
-    {
-      libraries,
-      systems: [stage, assets, audio, input, network, clock].map(
-        ({ descriptor }) => descriptor,
-      ),
-      engineFields,
-    },
+    { libraries, systems, engineFields },
     scenes,
   );
   const reelsCellsByScene = new Map<string, string>();
@@ -117,64 +184,43 @@ function inspectResolved(
   let fallbackButton: { scene: string; element: string } | undefined;
 
   const add = (set: Set<string>, ref: ReferenceTarget | undefined) => {
-    const k = refKey(ref);
-    if (k) set.add(k);
-  };
-  const visit = (mod: ResolvedModule, parent: ResolvedGroup) => {
-    const lib = mod.library.descriptor.name;
-    if (lib === "mechanaria-reels-frontend") {
-      const cells = mod.references["cells"] ?? mod.references["root"];
-      if (cells && "scene" in cells)
-        reelsCellsByScene.set(cells.scene, cells.element);
-    } else if (lib === "mechanaria-win-highlight-frontend") {
-      add(highlightElements, mod.references["cells"] ?? mod.references["root"]);
-    } else if (lib === "mechanaria-counter-frontend") {
-      add(
-        winReadoutElements,
-        mod.references["value"] ?? mod.references["root"],
-      );
-    } else if (
-      lib === "mechanaria-label-frontend" &&
-      mod.settings["format"] !== "none" &&
-      mod.settings["shows"] === "shown.balance"
-    ) {
-      add(
-        balanceReadoutElements,
-        mod.references["value"] ?? mod.references["root"],
-      );
-    } else if (lib === "mechanaria-button-frontend") {
-      const rootRef = mod.references["root"];
-      add(buttonElements, rootRef);
-      add(buttonElements, mod.references["face"]);
-      if (rootRef && "scene" in rootRef) {
-        const name = Object.entries(parent.children).find(
-          ([, c]) => c === mod,
-        )?.[0];
-        const requestsRound = orchestrationsIn(parent).some(
-          (e) =>
-            e.group === parent &&
-            e.orchestration.on !== undefined &&
-            "target" in e.orchestration.on &&
-            e.orchestration.on.target === name &&
-            e.orchestration.on.event === "pressed" &&
-            blocksOf(e).some(
-              ({ block }) =>
-                block.block === "call" &&
-                block.target === "network" &&
-                block.trigger === "requestRound",
-            ),
-        );
-        if (requestsRound)
-          spinButton = { scene: rootRef.scene, element: rootRef.element };
-        else if (!fallbackButton && mod.settings["step"] === "none")
-          fallbackButton = { scene: rootRef.scene, element: rootRef.element };
-      }
-    }
+    if (ref && "scene" in ref) set.add(`${ref.scene}.${ref.element}`);
   };
   const walk = (group: ResolvedGroup) => {
     for (const child of Object.values(group.children)) {
-      if ("library" in child) visit(child, group);
-      else walk(child);
+      if (!("library" in child)) {
+        walk(child);
+        continue;
+      }
+      const lib = child.library.descriptor.name;
+      const ref = child.references;
+      if (lib === "mechanaria-reels-frontend") {
+        const cells = ref["cells"] ?? ref["root"];
+        if (cells && "scene" in cells) {
+          reelsCellsByScene.set(cells.scene, cells.element);
+        }
+      } else if (lib === "mechanaria-win-highlight-frontend") {
+        add(highlightElements, ref["cells"] ?? ref["root"]);
+      } else if (lib === "mechanaria-counter-frontend") {
+        add(winReadoutElements, ref["value"] ?? ref["root"]);
+      } else if (
+        lib === "mechanaria-label-frontend" &&
+        child.settings["format"] !== "none" &&
+        child.settings["shows"] === "shown.balance"
+      ) {
+        add(balanceReadoutElements, ref["value"] ?? ref["root"]);
+      } else if (lib === "mechanaria-button-frontend") {
+        add(buttonElements, ref["root"]);
+        add(buttonElements, ref["face"]);
+        const root = ref["root"];
+        if (root && "scene" in root) {
+          const btn = { scene: root.scene, element: root.element };
+          if (requestsRound(group, child)) spinButton = btn;
+          else if (!fallbackButton && child.settings["step"] === "none") {
+            fallbackButton = btn;
+          }
+        }
+      }
     }
   };
   walk(top);
@@ -182,18 +228,15 @@ function inspectResolved(
   for (const orch of orchestrationsIn(top)) {
     for (const { block } of blocksOf(orch)) {
       if (block.block !== "if" || block.condition.is !== "equal") continue;
-      for (const [a, b] of [
-        [block.condition.left, block.condition.right],
-        [block.condition.right, block.condition.left],
-      ] as const) {
-        if (
-          "from" in a &&
-          a.from.endsWith(".ruleId") &&
-          "value" in b &&
-          typeof b.value === "string"
-        ) {
-          extraRules.add(b.value);
-        }
+      const { left, right } = block.condition;
+      const [a, b] = "from" in left ? [left, right] : [right, left];
+      if (
+        "from" in a &&
+        a.from.endsWith(".ruleId") &&
+        "value" in b &&
+        typeof b.value === "string"
+      ) {
+        extraRules.add(b.value);
       }
     }
   }
@@ -210,144 +253,87 @@ function inspectResolved(
   };
 }
 
-interface RepresentativeRound {
-  readonly label: string;
-  readonly combo: string;
-  readonly round: RecordedRound;
-  readonly overrideRuleId?: string;
-}
+type ResolvedParts = ReturnType<typeof inspectResolved>;
 
 function selectRepresentativeRounds(
   pool: readonly RecordedRound[],
   extraRules: readonly string[],
-): RepresentativeRound[] {
+) {
   const winning = pool.filter(
     (r) =>
       r.total !== "0" &&
       r.events.some((e) => e.payload.kind === "award-applied"),
   );
   if (winning.length === 0) return [];
-  const chosen: RepresentativeRound[] = [];
+  const chosen: {
+    readonly label: string;
+    readonly combo: string;
+    readonly round: RecordedRound;
+    readonly overrideRuleId?: string;
+  }[] = [];
   const seenCombos = new Set<string>();
-  const seenRuleSymbol = new Set<string>();
-  const seenRuleLine = new Set<string>();
+  const seenKinds = new Set<string>();
   const seenRules = new Set<string>();
 
   for (const round of winning) {
-    const ev = round.events.find(
-      (e) => e.payload.kind === "win-rules-evaluated",
-    );
-    if (!ev || ev.payload.kind !== "win-rules-evaluated") continue;
-    const accepted = ev.payload.candidates.filter(
-      (c) => c.disposition === "accepted",
-    );
+    const accepted = acceptedWins(round);
     if (accepted.length === 0) continue;
     const combo = accepted
       .map((c) => c.ruleId)
       .sort()
       .join("+");
-    const symPairs = accepted.map((c) => `${c.ruleId}:${c.symbolId}`);
-    const linePairs = accepted.map((c) => `${c.ruleId}:${c.lineId ?? ""}`);
+    const kinds = accepted.map(
+      (c) => `${c.ruleId}:${c.symbolId}:${c.lineId ?? ""}`,
+    );
     const isNewCombo = !seenCombos.has(combo);
-    const newSym = symPairs.find((p) => !seenRuleSymbol.has(p));
-    const newLine = linePairs.find((p) => !seenRuleLine.has(p));
-    if (isNewCombo || newSym || newLine) {
-      seenCombos.add(combo);
-      for (const p of symPairs) seenRuleSymbol.add(p);
-      for (const p of linePairs) seenRuleLine.add(p);
-      for (const c of accepted) seenRules.add(c.ruleId);
-      chosen.push({
-        label: isNewCombo
-          ? `${combo} (${accepted[0]!.symbolId})`
-          : (newLine ?? newSym!),
-        combo,
-        round,
-      });
-    }
+    const newKind = kinds.find((k) => !seenKinds.has(k));
+    if (!isNewCombo && !newKind) continue;
+    seenCombos.add(combo);
+    for (const k of kinds) seenKinds.add(k);
+    for (const c of accepted) seenRules.add(c.ruleId);
+    chosen.push({
+      label: isNewCombo ? `${combo} (${accepted[0]!.symbolId})` : newKind!,
+      combo,
+      round,
+    });
   }
   for (const ruleId of extraRules) {
-    if (!seenRules.has(ruleId)) {
-      chosen.push({
-        label: ruleId,
-        combo: ruleId,
-        round: winning[0]!,
-        overrideRuleId: ruleId,
-      });
-    }
+    if (seenRules.has(ruleId)) continue;
+    chosen.push({
+      label: ruleId,
+      combo: ruleId,
+      round: winning[0]!,
+      overrideRuleId: ruleId,
+    });
   }
   return chosen;
 }
 
-const clipKey = ({ clip, subject, position }: StageMotionPlay) => {
-  const pos = position ? `@${position.column},${position.row}` : "";
-  if (subject.kind === "symbol") return `${clip} [symbol:${subject.id}${pos}]`;
-  if (subject.kind === "element")
-    return `${clip} [element:${subject.id}${pos}]`;
-  return `${clip} [scene${pos}]`;
-};
-
-function diffMultiset(a: readonly string[], b: readonly string[]) {
-  const counts = new Map<string, number>();
-  for (const item of b) counts.set(item, (counts.get(item) ?? 0) + 1);
-  const onlyA: string[] = [];
-  for (const item of a) {
-    const n = counts.get(item) ?? 0;
-    if (n > 0) counts.set(item, n - 1);
-    else onlyA.push(item);
-  }
-  const onlyB: string[] = [];
-  for (const [item, n] of counts) {
-    for (let i = 0; i < n; i++) onlyB.push(item);
-  }
-  return { onlyA, onlyB };
-}
-
-interface ExpectedCellBox {
-  readonly cellKey: string;
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-  readonly corner: number;
-  readonly lineWidth: number;
-}
-
-function expectedPlainBox(cellKey: string, cell: Box): ExpectedCellBox {
-  const lw = Math.min(cell.width, cell.height) * 0.05;
-  return {
-    cellKey,
-    x: cell.x + lw,
-    y: cell.y + lw,
-    width: cell.width - 2 * lw,
-    height: cell.height - 2 * lw,
-    corner: 2 * lw,
-    lineWidth: lw,
-  };
-}
-
 function plainBoxFault(
   shape: Shape,
-  expectedCells: readonly ExpectedCellBox[],
+  expected: readonly { readonly cellKey: string; readonly cell: Box }[],
 ): { fault: string } | { cellKey: string; color: string; opacity: number } {
   if (shape.shape !== "rectangle") return { fault: `shape "${shape.shape}"` };
-  if (shape.fill !== undefined) return { fault: "fill" };
-  if (typeof shape.line !== "string")
+  if (typeof shape.line !== "string") {
     return { fault: "gradient or missing line" };
-  if (shape.blend !== undefined && shape.blend !== "normal")
+  }
+  if (shape.blend !== undefined && shape.blend !== "normal") {
     return { fault: `blend "${shape.blend}"` };
-  if (shape.shadow !== undefined) return { fault: "shadow" };
-  if (shape.openings !== undefined) return { fault: "openings" };
-  if (shape.dash !== undefined) return { fault: "dash" };
-  if (shape.clip !== undefined) return { fault: "clip" };
-  const match = expectedCells.find(
-    (c) =>
-      near(shape.x, c.x) &&
-      near(shape.y, c.y) &&
-      near(shape.width, c.width) &&
-      near(shape.height, c.height) &&
-      near(shape.corner ?? 0, c.corner) &&
-      near(shape.lineWidth ?? 0, c.lineWidth),
-  );
+  }
+  for (const prop of ["fill", "shadow", "openings", "dash", "clip"] as const) {
+    if (shape[prop] !== undefined) return { fault: prop };
+  }
+  const match = expected.find(({ cell }) => {
+    const lw = Math.min(cell.width, cell.height) * 0.05;
+    return (
+      near(shape.x, cell.x + lw) &&
+      near(shape.y, cell.y + lw) &&
+      near(shape.width, cell.width - 2 * lw) &&
+      near(shape.height, cell.height - 2 * lw) &&
+      near(shape.corner ?? 0, 2 * lw) &&
+      near(shape.lineWidth ?? 0, lw)
+    );
+  });
   if (!match) {
     return {
       fault: `box geometry (${shape.width}x${shape.height}, lineWidth=${shape.lineWidth ?? 0}) does not match any winning cell`,
@@ -360,125 +346,26 @@ function plainBoxFault(
   };
 }
 
-type BoxPhase =
-  | "rising"
-  | "standing"
-  | "dimming"
-  | "dimmed"
-  | "restoring"
-  | "held"
-  | "leaving";
-
 interface BoxTrack {
   readonly firstAtMs: number;
-  readonly cellsSeenAtStart: number;
+  readonly cellsAtStart: number;
   lastOpacity: number;
-  phase: BoxPhase;
+  phase:
+    | "rising"
+    | "standing"
+    | "dimming"
+    | "dimmed"
+    | "restoring"
+    | "held"
+    | "leaving";
+  reachedFull: boolean;
+  left: boolean;
 }
 
-function checkBoxOpacityStep(
-  track: BoxTrack,
-  op: number,
-  atMs: number,
-  isIdle: boolean,
-  multiLine: boolean,
-  cellsDrawn: number,
-  totalCells: number,
-): string | undefined {
-  const eps = 1e-6;
-  if (op < -eps || op > 1 + eps) return `box opacity ${op} outside [0, 1]`;
-  const prev = track.lastOpacity;
-  const delta = op - prev;
-  track.lastOpacity = op;
-  if (isIdle) {
-    track.phase = "leaving";
-    return delta > eps
-      ? `box opacity rose while leaving (${prev} -> ${op})`
-      : undefined;
-  }
-  if (track.phase === "rising") {
-    if (delta > eps) {
-      if (atMs - track.firstAtMs > 160)
-        return `box faded in past 160 ms (${atMs - track.firstAtMs} ms)`;
-      if (op >= 1 - eps) track.phase = "standing";
-      return undefined;
-    }
-    if (delta < -eps) {
-      if (!multiLine || cellsDrawn <= track.cellsSeenAtStart)
-        return `box pulsed while rising (${prev} -> ${op})`;
-      if (op < 0.55 - eps) return `box dimmed below 0.55 (${op})`;
-      track.phase = "dimming";
-      return undefined;
-    }
-    if (op >= 1 - eps) track.phase = "standing";
-    return undefined;
-  }
-  if (!multiLine) {
-    return Math.abs(op - 1) > eps || Math.abs(delta) > eps
-      ? `single-line box pulsed while standing (${prev} -> ${op})`
-      : undefined;
-  }
-  if (track.phase === "standing") {
-    if (Math.abs(delta) <= eps) return undefined;
-    if (delta > eps || cellsDrawn <= track.cellsSeenAtStart)
-      return `multi-line box pulsed while standing (${prev} -> ${op})`;
-    if (op < 0.55 - eps) return `box dimmed below 0.55 (${op})`;
-    track.phase = "dimming";
-    return undefined;
-  }
-  if (track.phase === "dimming" || track.phase === "dimmed") {
-    if (delta < -eps) {
-      if (track.phase === "dimmed")
-        return `multi-line box pulsed (${prev} -> ${op})`;
-      return op < 0.55 - eps ? `box dimmed below 0.55 (${op})` : undefined;
-    }
-    if (Math.abs(delta) <= eps) {
-      track.phase = "dimmed";
-      return undefined;
-    }
-    if (cellsDrawn < totalCells)
-      return `multi-line box pulsed before all lines stood (${prev} -> ${op})`;
-    track.phase = op >= 1 - eps ? "held" : "restoring";
-    return undefined;
-  }
-  if (track.phase === "restoring") {
-    if (delta < -eps)
-      return `multi-line box pulsed after restoring (${prev} -> ${op})`;
-    if (Math.abs(delta) <= eps || op >= 1 - eps) track.phase = "held";
-    return undefined;
-  }
-  return Math.abs(delta) > eps
-    ? `multi-line box pulsed while held (${prev} -> ${op})`
-    : undefined;
-}
-
-interface RecordedStep {
-  readonly phase: "spin" | "win";
-  readonly atMs: number;
-  readonly lifecycle: Json;
-  readonly snapshot: StageSnapshot;
-  readonly clips: readonly string[];
-  readonly sounds: readonly string[];
-  readonly playingSounds: readonly string[];
-}
-
-interface RunResult {
-  readonly restSnapshot: StageSnapshot;
-  readonly spinSteps: readonly RecordedStep[];
-  readonly winSteps: readonly RecordedStep[];
-  readonly failures: readonly unknown[];
-  readonly idleAtMs: number | undefined;
-  readonly lifecycle: Json;
-  readonly settledWin: Json;
-  readonly shownWin: Json;
-  readonly settledBalance: Json;
-  readonly shownBalance: Json;
-  readonly prePayBalance: string;
-  readonly postPayBalance: string;
-  readonly formattedWin: string;
-  readonly highlightGrids: ReadonlyMap<string, readonly (readonly Box[])[]>;
-  readonly preludeLiftedBeforeSkip: boolean;
-}
+type Prelude = {
+  readonly round: RecordedRound;
+  readonly mode: "celebrate" | "mid-boxes" | "early-loss";
+};
 
 async function runSingleRound(
   game: Game,
@@ -487,8 +374,8 @@ async function runSingleRound(
   libraries: readonly Library[],
   round: RecordedRound,
   minWinSteps?: number,
-  prelude?: { readonly round: RecordedRound; readonly skipEarly?: boolean },
-): Promise<RunResult> {
+  prelude?: Prelude,
+) {
   const betLevels = betLevelsOf(game);
   const defaultBet = betLevels[0] ?? "100";
   const session = {
@@ -498,8 +385,8 @@ async function runSingleRound(
     language: "en",
     rules: { betLevels, minimumSpinMs: 0, autoplay: false, turbo: false },
   };
-  const roundQueue = prelude ? [prelude.round, round] : [round];
-  let roundCursor = 0;
+  const queue = prelude ? [prelude.round, round] : [round];
+  let queueIndex = 0;
   let runningBalance = 100_000n;
 
   const { network, engine, input, audio, stage, clock, failures, read } =
@@ -511,18 +398,15 @@ async function runSingleRound(
       post: (path, message) => {
         if (path === "/api/session") return Promise.resolve(session);
         const req = message as Readonly<Record<string, unknown>>;
-        const actualBet =
-          typeof req["bet"] === "string" ? req["bet"] : defaultBet;
-        const served =
-          roundQueue[Math.min(roundCursor++, roundQueue.length - 1)]!;
-        const actualWin =
-          toMinorUnits(served.total, actualBet, served.wager) ?? "0";
-        runningBalance = runningBalance - BigInt(actualBet) + BigInt(actualWin);
+        const bet = typeof req["bet"] === "string" ? req["bet"] : defaultBet;
+        const served = queue[Math.min(queueIndex++, queue.length - 1)]!;
+        const win = toMinorUnits(served.total, bet, served.wager) ?? "0";
+        runningBalance = runningBalance - BigInt(bet) + BigInt(win);
         return Promise.resolve({
           outcome: "settled",
           requestId:
             typeof req["requestId"] === "string" ? req["requestId"] : "",
-          bet: actualBet,
+          bet,
           balance: String(runningBalance),
           round: served,
         });
@@ -536,105 +420,104 @@ async function runSingleRound(
       clock.advance(16);
     }
   };
+  const spinAndStart = async () => {
+    input.press(parts.spinButton);
+    await stepUntil(200, () => read("lifecycle") === "presenting");
+  };
 
   network.start(engine);
   await stepUntil(100, () => read("lifecycle") === "idle");
   const restSnapshot = stage.snapshot();
   const highlightGrids = new Map<string, readonly (readonly Box[])[]>();
   for (const key of parts.highlightElements) {
-    const dot = key.indexOf(".");
-    if (dot >= 0) {
+    const [scene, element] = key.split(".");
+    if (scene && element) {
       highlightGrids.set(
         key,
-        stage.system.element({
-          scene: key.slice(0, dot),
-          element: key.slice(dot + 1),
-        }).grid.cells,
+        stage.system.element({ scene, element }).grid.cells,
       );
     }
   }
 
-  let preludeLiftedBeforeSkip = false;
+  let skippedWhilePresenting = false;
   if (prelude) {
-    const idxOf = (kind: string) =>
-      prelude.round.events.findIndex((e) => e.payload.kind === kind);
+    const idx = (k: string) =>
+      prelude.round.events.findIndex((e) => e.payload.kind === k);
+    const preWinEval = idx("win-rules-evaluated");
     const preTarget =
-      idxOf("award-applied") >= 0
-        ? idxOf("award-applied")
-        : idxOf("win-rules-evaluated");
-    const hasNonLand = Object.values(scenes).some((s) =>
-      s.clips?.some((c) => c.subject.kind === "symbol" && c.name !== "land"),
+      idx("award-applied") >= 0 ? idx("award-applied") : preWinEval;
+    await spinAndStart();
+    const waitTo =
+      prelude.mode === "early-loss" ? idx("grid-revealed") : preWinEval;
+    await stepUntil(
+      300,
+      () =>
+        read("lifecycle") !== "presenting" ||
+        (read("round.cursor") as number) >= waitTo,
     );
-    input.press(parts.spinButton);
-    await stepUntil(200, () => read("lifecycle") === "presenting");
-    if (prelude.skipEarly) {
-      await stepUntil(
-        200,
-        () =>
-          read("lifecycle") !== "presenting" ||
-          (read("round.cursor") as number) >= idxOf("grid-revealed"),
-      );
-    } else {
+    if (prelude.mode !== "early-loss") {
+      const boxesAt = clock.system.now();
+      const clipsAt = stage.playedClips.length;
       await stepUntil(500, () => {
         if (read("lifecycle") !== "presenting") return true;
-        const liftedNow = game.stage.some((id) => stage.lifted(id).length > 0);
-        if (
+        if (prelude.mode === "mid-boxes")
+          return clock.system.now() - boxesAt >= 300;
+        const snap = stage.snapshot();
+        const winText = [...parts.winReadoutElements].some((k) =>
+          elementAt(snap, k)?.attached.some(
+            (a) => "text" in a && a.text !== "",
+          ),
+        );
+        return (
           (read("round.cursor") as number) >= preTarget &&
-          (!hasNonLand || liftedNow)
-        ) {
-          preludeLiftedBeforeSkip = liftedNow;
-          return true;
-        }
-        return false;
+          (game.stage.some((id) => stage.lifted(id).length > 0) ||
+            stage.playedClips.length > clipsAt ||
+            winText)
+        );
       });
     }
-    if (read("lifecycle") === "presenting") input.press(parts.spinButton);
+    skippedWhilePresenting = read("lifecycle") === "presenting";
+    if (skippedWhilePresenting) input.press(parts.spinButton);
     await stepUntil(500, () => read("lifecycle") === "idle");
   }
 
-  const startBalance = runningBalance;
   const winMinor = toMinorUnits(round.total, defaultBet, round.wager) ?? "0";
   const fmt = { currency: session.currency, language: session.language };
-  const prePayBalance = formatMoney(
-    String(startBalance - BigInt(defaultBet)),
-    fmt,
-  );
-  const postPayBalance = formatMoney(
-    String(startBalance - BigInt(defaultBet) + BigInt(winMinor)),
-    fmt,
-  );
+  const baseBalance = runningBalance - BigInt(defaultBet);
+  const bal = (delta: bigint) => formatMoney(String(baseBalance + delta), fmt);
 
-  // Set markers BEFORE pressing spin so nothing at spin or last-reel-stop is missed.
+  // Set markers and roundStartMs BEFORE pressing spin so nothing at spin or last-reel-stop is missed.
+  const roundStartMs = clock.system.now();
   let lastClip = stage.playedClips.length;
   let lastSound = audio.started().length;
-  input.press(parts.spinButton);
-  await stepUntil(200, () => read("lifecycle") === "presenting");
+  await spinAndStart();
 
   const winEvalIndex = round.events.findIndex(
     (e) => e.payload.kind === "win-rules-evaluated",
   );
-  const spinSteps: RecordedStep[] = [];
-  const winSteps: RecordedStep[] = [];
-  const recordStep = (phase: "spin" | "win", atMs: number) => {
-    const step: RecordedStep = {
+  const clipOf = (play: StageMotionPlay) =>
+    canonicalJson({ ...play, start: play.start - roundStartMs });
+  const makeStep = (phase: "spin" | "win", atMs: number) => {
+    const step = {
       phase,
       atMs,
       lifecycle: read("lifecycle"),
       snapshot: stage.snapshot(),
-      clips: stage.playedClips.slice(lastClip).map(clipKey),
+      clips: stage.playedClips.slice(lastClip).map(clipOf),
       sounds: audio.started().slice(lastSound),
       playingSounds: [...audio.playing()],
     };
     lastClip = stage.playedClips.length;
     lastSound = audio.started().length;
-    (phase === "spin" ? spinSteps : winSteps).push(step);
     return step;
   };
+  const spinSteps: ReturnType<typeof makeStep>[] = [];
+  const winSteps: ReturnType<typeof makeStep>[] = [];
 
   for (let i = 0; i < 500; i++) {
     await settleMicrotasks(24);
     if ((read("round.cursor") as number) >= winEvalIndex) break;
-    recordStep("spin", i * 16);
+    spinSteps.push(makeStep("spin", i * 16));
     clock.advance(16);
   }
 
@@ -643,7 +526,8 @@ async function runSingleRound(
   for (let elapsed = 0; elapsed <= 30_000; elapsed += 16) {
     await settleMicrotasks(24);
     const atMs = clock.system.now() - restStart;
-    const step = recordStep("win", atMs);
+    const step = makeStep("win", atMs);
+    winSteps.push(step);
     if (step.lifecycle === "idle" && idleAtMs === undefined) idleAtMs = atMs;
     if (
       idleAtMs !== undefined &&
@@ -662,328 +546,101 @@ async function runSingleRound(
     failures,
     idleAtMs,
     lifecycle: read("lifecycle"),
+    expectedWin: winMinor,
     settledWin: read("settled.win"),
     shownWin: read("shown.win"),
     settledBalance: read("settled.balance"),
     shownBalance: read("shown.balance"),
-    prePayBalance,
-    postPayBalance,
+    prePayBalance: bal(0n),
+    postPayBalance: bal(BigInt(winMinor)),
     formattedWin: winMinor === "0" ? "" : formatMoney(winMinor, fmt),
     highlightGrids,
-    preludeLiftedBeforeSkip,
+    skippedWhilePresenting,
   };
 }
 
-function checkReadoutAttachments(
-  label: string,
-  key: string,
-  kind: "win" | "balance",
-  qAtt: readonly Attached[],
-  restAtt: readonly Attached[],
-  lAtt: readonly Attached[],
-  checkText: (text: string) => string | undefined,
-  issues: Set<string>,
-) {
-  if (qAtt.length !== restAtt.length) {
-    issues.add(
-      `[${label}] Unexpected attachment count on ${key} (${qAtt.length} vs rest ${restAtt.length})`,
-    );
-    return;
-  }
-  for (let i = 0; i < qAtt.length; i++) {
-    const qItem = qAtt[i]!;
-    const rItem = restAtt[i]!;
-    if (!("text" in qItem) || !("text" in rItem)) {
-      if (!sameValue(qItem, lAtt[i]))
-        issues.add(`[${label}] Non-text attachment changed on ${key}`);
-      continue;
-    }
-    const qScale = qItem.scale ?? 1;
-    const rScale = rItem.scale ?? 1;
-    if (qScale !== rScale || qScale !== 1)
-      issues.add(
-        `[${label}] ${kind} readout scale on ${key} was ${qScale} (rest ${rScale})`,
-      );
-    if (!sameValue(qItem.look, rItem.look))
-      issues.add(`[${label}] ${kind} readout look changed on ${key}`);
-    const fault = checkText(qItem.text);
-    if (fault) issues.add(`[${label}] ${fault} on ${key}`);
-  }
-}
+type RunResult = Awaited<ReturnType<typeof runSingleRound>>;
+type RecordedStep = RunResult["winSteps"][number];
 
-interface CompareState {
+interface RepCase {
   readonly label: string;
+  readonly round: RecordedRound;
   readonly isLoss: boolean;
-  readonly multiLine: boolean;
-  readonly winningCellCount: number;
-  readonly parts: ResolvedParts;
-  readonly quiet: RunResult;
-  readonly lossButtons: ReadonlyMap<string, ReadonlySet<number>>;
-  readonly expectedBoxes: ReadonlyMap<string, readonly ExpectedCellBox[]>;
-  readonly boxColors: Map<string, string>;
-  readonly boxTracks: Map<string, BoxTrack>;
-  readonly cellsDrawn: Set<string>;
-  readonly issues: Set<string>;
-  sawWinAmount: boolean;
-}
-
-function checkHighlightElement(
-  state: CompareState,
-  key: string,
-  q: RecordedStep,
-  qAtt: readonly Attached[],
-  lAtt: readonly Attached[],
-) {
-  const { label, issues } = state;
-  const nonDraw = (list: readonly Attached[]) =>
-    list.filter((a) => !("shapes" in a));
-  if (!sameValue(nonDraw(qAtt), nonDraw(lAtt)))
-    issues.add(`[${label}] Attachment changed on ${key}`);
-
-  const qShapes = qAtt.flatMap((a) => ("shapes" in a ? a.shapes : []));
-  const lShapes = lAtt.flatMap((a) => ("shapes" in a ? a.shapes : []));
-  for (const ls of lShapes) {
-    if (!qShapes.some((qs) => sameValue(qs, ls)))
-      issues.add(`[${label}] Loss shape missing on ${key}`);
-  }
-  const extra = qShapes.filter(
-    (qs) => !lShapes.some((ls) => sameValue(qs, ls)),
-  );
-  if (extra.length === 0) return;
-  if (state.isLoss || q.phase === "spin") {
-    issues.add(`[${label}] Unexpected box shape on ${key}`);
-    return;
-  }
-
-  const expected = state.expectedBoxes.get(key) ?? [];
-  const seen = new Set<string>();
-  const parsed: { cellKey: string; color: string; opacity: number }[] = [];
-  for (const shape of extra) {
-    const res = plainBoxFault(shape, expected);
-    if ("fault" in res) {
-      issues.add(`[${label}] Non-plain box on ${key}: ${res.fault}`);
-      continue;
-    }
-    if (seen.has(res.cellKey)) {
-      issues.add(`[${label}] Duplicate box on cell ${res.cellKey} of ${key}`);
-      continue;
-    }
-    seen.add(res.cellKey);
-    state.cellsDrawn.add(res.cellKey);
-    parsed.push(res);
-  }
-  for (const box of parsed) {
-    const knownColor = state.boxColors.get(key);
-    if (knownColor === undefined) state.boxColors.set(key, box.color);
-    else if (box.color !== knownColor)
-      issues.add(
-        `[${label}] Box color changed on ${key}: ${knownColor} -> ${box.color}`,
-      );
-    const trackKey = `${key}:${box.cellKey}`;
-    const track = state.boxTracks.get(trackKey);
-    if (!track) {
-      if (box.opacity < -1e-6 || box.opacity > 1 + 1e-6)
-        issues.add(
-          `[${label}] Box opacity ${box.opacity} outside [0, 1] on ${key}`,
-        );
-      state.boxTracks.set(trackKey, {
-        firstAtMs: q.atMs,
-        cellsSeenAtStart: state.cellsDrawn.size,
-        lastOpacity: box.opacity,
-        phase:
-          q.lifecycle === "idle"
-            ? "leaving"
-            : box.opacity >= 1 - 1e-6
-              ? "standing"
-              : "rising",
-      });
-    } else {
-      const fault = checkBoxOpacityStep(
-        track,
-        box.opacity,
-        q.atMs,
-        q.lifecycle === "idle",
-        state.multiLine,
-        state.cellsDrawn.size,
-        state.winningCellCount,
-      );
-      if (fault) issues.add(`[${label}] ${fault} on ${key}`);
-    }
-  }
-}
-
-function compareElement(
-  state: CompareState,
-  key: string,
-  q: RecordedStep,
-  l: RecordedStep,
-  qEl: ElementSnapshot,
-  lEl: ElementSnapshot,
-  rEl: ElementSnapshot | undefined,
-) {
-  const { label, parts, quiet, issues } = state;
-  const { pose: qPose, attached: qAtt, reels: qReels, ...qRest } = qEl;
-  const { pose: lPose, attached: lAtt, reels: lReels, ...lRest } = lEl;
-  if (!sameValue(qRest, lRest))
-    issues.add(`[${label}] Element state changed: ${key}`);
-  if (!sameValue(qReels, lReels))
-    issues.add(`[${label}] Reel state changed on ${key}`);
-
-  if (parts.buttonElements.has(key)) {
-    const { opacity: qOp, ...qPoseRest } = qPose;
-    const { opacity: lOp, ...lPoseRest } = lPose;
-    const allowed = state.lossButtons.get(key)?.has(qOp) ?? false;
-    const idleMismatch =
-      q.lifecycle === "idle" && l.lifecycle === "idle" && qOp !== lOp;
-    if (!sameValue(qPoseRest, lPoseRest) || !allowed || idleMismatch)
-      issues.add(`[${label}] Piece changed: ${key}`);
-  } else if (!sameValue(qPose, lPose)) {
-    issues.add(`[${label}] Piece changed: ${key}`);
-  }
-
-  if (parts.highlightElements.has(key)) {
-    checkHighlightElement(state, key, q, qAtt, lAtt);
-  } else if (parts.winReadoutElements.has(key) && rEl) {
-    checkReadoutAttachments(
-      label,
-      key,
-      "win",
-      qAtt,
-      rEl.attached,
-      lAtt,
-      (text) => {
-        if (state.isLoss || q.phase === "spin")
-          return text === "" ? undefined : `Unexpected win text "${text}"`;
-        if (q.lifecycle !== "idle" && q.atMs < 600 - 16)
-          return text === ""
-            ? undefined
-            : `Win amount "${text}" shown before boxes finished (at ${q.atMs} ms)`;
-        if (text === "")
-          return q.lifecycle === "idle"
-            ? `Win amount ${quiet.formattedWin} missing at idle`
-            : undefined;
-        if (text !== quiet.formattedWin)
-          return `Unexpected win amount "${text}" (expected "${quiet.formattedWin}")`;
-        state.sawWinAmount = true;
-        return undefined;
-      },
-      issues,
-    );
-  } else if (parts.balanceReadoutElements.has(key) && rEl) {
-    checkReadoutAttachments(
-      label,
-      key,
-      "balance",
-      qAtt,
-      rEl.attached,
-      lAtt,
-      (text) => {
-        if (q.lifecycle === "idle" && q.phase === "win")
-          return text === quiet.postPayBalance
-            ? undefined
-            : `Balance "${text}" at idle (expected "${quiet.postPayBalance}")`;
-        return text === quiet.prePayBalance || text === quiet.postPayBalance
-          ? undefined
-          : `Unexpected balance text "${text}" (expected "${quiet.prePayBalance}" or "${quiet.postPayBalance}")`;
-      },
-      issues,
-    );
-  } else if (!sameValue(qAtt, lAtt)) {
-    issues.add(`[${label}] Attachment changed on ${key}`);
-  }
+  readonly prelude?: Prelude;
 }
 
 function compareCase(
-  label: string,
-  round: RecordedRound,
+  { label, round, isLoss }: RepCase,
   quiet: RunResult,
   loss: RunResult,
   parts: ResolvedParts,
-  isLoss: boolean,
-  bet: string,
-  hasNonLand: boolean,
-  usedPrelude: boolean,
 ): string[] {
-  const problems: string[] = [];
+  const issues = new Set<string>();
+  const fail = (msg: string) => issues.add(`[${label}] ${msg}`);
   for (const [tag, run] of [
     ["Quiet", quiet],
     ["Losing", loss],
   ] as const) {
-    if (run.failures.length > 0)
-      problems.push(
-        `[${label}] ${tag} round failed: ${run.failures.map(String).join("; ")}`,
-      );
-    if (run.lifecycle !== "idle" || run.idleAtMs === undefined)
-      problems.push(
-        `[${label}] ${tag} round never finished (${JSON.stringify(run.lifecycle)}).`,
-      );
+    if (run.failures.length > 0) {
+      fail(`${tag} round failed: ${run.failures.map(String).join("; ")}`);
+    }
+    if (run.lifecycle !== "idle" || run.idleAtMs === undefined) {
+      fail(`${tag} round never finished (${JSON.stringify(run.lifecycle)}).`);
+    }
   }
-  if (usedPrelude && hasNonLand && !quiet.preludeLiftedBeforeSkip)
-    problems.push(
-      `[${label}] Big win prelude never lifted a symbol before skip.`,
-    );
-  if (quiet.idleAtMs === undefined || loss.idleAtMs === undefined)
-    return problems;
+  if (quiet.idleAtMs === undefined || loss.idleAtMs === undefined) {
+    return [...issues];
+  }
 
-  const expectedWin = toMinorUnits(round.total, bet, round.wager) ?? "0";
-  if (quiet.settledWin !== expectedWin || quiet.shownWin !== expectedWin)
-    problems.push(
-      `[${label}] Expected win ${expectedWin}, got settled=${JSON.stringify(quiet.settledWin)} shown=${JSON.stringify(quiet.shownWin)}.`,
+  if (
+    quiet.settledWin !== quiet.expectedWin ||
+    quiet.shownWin !== quiet.expectedWin
+  ) {
+    fail(
+      `Expected win ${quiet.expectedWin}, got ${JSON.stringify(quiet.settledWin)}/${JSON.stringify(quiet.shownWin)}.`,
     );
-  if (quiet.shownBalance !== quiet.settledBalance)
-    problems.push(
-      `[${label}] Balance mismatch: shown=${JSON.stringify(quiet.shownBalance)} settled=${JSON.stringify(quiet.settledBalance)}.`,
+  }
+  if (quiet.shownBalance !== quiet.settledBalance) {
+    fail(
+      `Balance mismatch: ${JSON.stringify(quiet.shownBalance)} vs ${JSON.stringify(quiet.settledBalance)}.`,
     );
+  }
 
-  const winEval = round.events.find(
-    (e) => e.payload.kind === "win-rules-evaluated",
-  );
-  const accepted =
-    winEval && winEval.payload.kind === "win-rules-evaluated"
-      ? winEval.payload.candidates.filter((c) => c.disposition === "accepted")
-      : [];
+  const accepted = acceptedWins(round);
   const multiLine = accepted.length > 1;
   const winningCells = new Map<string, readonly [number, number]>();
   for (const c of accepted) {
-    for (const [reel, row] of c.positions)
+    for (const [reel, row] of c.positions) {
       winningCells.set(`${reel},${row}`, [reel, row]);
+    }
   }
   // Plan-fixed timing: 1 line -> 600 ms (±1 frame); several -> (600..1,200 ms + 1 frame).
   if (!isLoss && parts.highlightElements.size > 0) {
-    if (!multiLine) {
-      if (quiet.idleAtMs < 600 - 16 || quiet.idleAtMs > 600 + 32)
-        problems.push(
-          `[${label}] Single-line quiet duration ${quiet.idleAtMs} ms outside 600 ms (±1 frame).`,
-        );
-    } else if (quiet.idleAtMs <= 600 || quiet.idleAtMs > 1200 + 32) {
-      problems.push(
-        `[${label}] Multi-line quiet duration ${quiet.idleAtMs} ms outside (600..1,200 ms + 1 frame).`,
+    if (!multiLine && (quiet.idleAtMs < 584 || quiet.idleAtMs > 616)) {
+      fail(
+        `Single-line quiet duration ${quiet.idleAtMs} ms outside 600 ms (±1 frame).`,
+      );
+    } else if (multiLine && (quiet.idleAtMs <= 600 || quiet.idleAtMs > 1216)) {
+      fail(
+        `Multi-line quiet duration ${quiet.idleAtMs} ms outside (600..1,200 ms + 1 frame).`,
       );
     }
   }
 
-  const expectedBoxes = new Map<string, ExpectedCellBox[]>();
+  const expectedBoxes = new Map<string, { cellKey: string; cell: Box }[]>();
   for (const key of parts.highlightElements) {
     const grid = quiet.highlightGrids.get(key);
-    const list: ExpectedCellBox[] = [];
-    if (grid) {
-      for (const [cellKey, [reel, row]] of winningCells) {
-        const cell = grid[reel]?.[row];
-        if (cell) list.push(expectedPlainBox(cellKey, cell));
-      }
+    const list: { cellKey: string; cell: Box }[] = [];
+    for (const [cellKey, [reel, row]] of winningCells) {
+      const cell = grid?.[reel]?.[row];
+      if (cell) list.push({ cellKey, cell });
     }
     expectedBoxes.set(key, list);
   }
   const lossButtons = new Map<string, Set<number>>();
   for (const step of [...loss.spinSteps, ...loss.winSteps]) {
     for (const key of parts.buttonElements) {
-      const dot = key.indexOf(".");
-      const el =
-        dot >= 0
-          ? step.snapshot.scenes[key.slice(0, dot)]?.elements[
-              key.slice(dot + 1)
-            ]
-          : undefined;
+      const el = elementAt(step.snapshot, key);
       if (!el) continue;
       let set = lossButtons.get(key);
       if (!set) lossButtons.set(key, (set = new Set()));
@@ -991,30 +648,267 @@ function compareCase(
     }
   }
 
-  const state: CompareState = {
-    label,
-    isLoss,
-    multiLine,
-    winningCellCount: winningCells.size,
-    parts,
-    quiet,
-    lossButtons,
-    expectedBoxes,
-    boxColors: new Map(),
-    boxTracks: new Map(),
-    cellsDrawn: new Set(),
-    issues: new Set(),
-    sawWinAmount: false,
-  };
-  const stripPlay = (value: Json): Json => {
-    if (!Array.isArray(value)) return value;
-    return (value as readonly Json[]).map((item): Json =>
-      typeof item === "object" && item !== null && !Array.isArray(item)
-        ? Object.fromEntries(Object.entries(item).filter(([k]) => k !== "play"))
-        : item,
-    );
+  const boxColors = new Map<string, string>();
+  const boxTracks = new Map<string, Map<string, BoxTrack>>();
+  const cellsDrawn = new Set<string>();
+  let sawWinAmount = false;
+
+  const checkBoxOpacity = (
+    track: BoxTrack,
+    op: number,
+    atMs: number,
+    isIdle: boolean,
+  ): string | undefined => {
+    const eps = 1e-6;
+    if (op < -eps || op > 1 + eps) return `box opacity ${op} outside [0, 1]`;
+    const prev = track.lastOpacity;
+    const delta = op - prev;
+    track.lastOpacity = op;
+    if (op >= 1 - eps) track.reachedFull = true;
+    if (isIdle) {
+      track.phase = "leaving";
+      return delta > eps
+        ? `box rose while leaving (${prev} -> ${op})`
+        : undefined;
+    }
+    if (op <= eps) return `box was not visible before leaving (opacity=${op})`;
+
+    const falling = delta < -eps;
+    const flat = Math.abs(delta) <= eps;
+    const pulse = (where: string) => `box pulsed ${where} (${prev} -> ${op})`;
+    const tryDim = (where: string) => {
+      if (!multiLine || cellsDrawn.size <= track.cellsAtStart)
+        return pulse(where);
+      if (op < 0.55 - eps) return `box dimmed below 0.55 (${op})`;
+      track.phase = "dimming";
+      return undefined;
+    };
+
+    switch (track.phase) {
+      case "rising":
+        if (falling) return tryDim("while rising");
+        if (op >= 1 - eps) track.phase = "standing";
+        else if (atMs - track.firstAtMs > 160) {
+          return `box did not reach full opacity within 160 ms (opacity=${op})`;
+        }
+        return undefined;
+      case "standing":
+        if (!multiLine) {
+          return Math.abs(op - 1) > eps || !flat
+            ? pulse("while standing")
+            : undefined;
+        }
+        if (flat) return undefined;
+        return falling ? tryDim("while standing") : pulse("while standing");
+      case "dimming":
+      case "dimmed":
+        if (falling) {
+          if (track.phase === "dimmed") return pulse("after dimming");
+          return op < 0.55 - eps ? `box dimmed below 0.55 (${op})` : undefined;
+        }
+        if (flat) {
+          track.phase = "dimmed";
+          return undefined;
+        }
+        if (cellsDrawn.size < winningCells.size)
+          return pulse("before all lines stood");
+        track.phase = op >= 1 - eps ? "held" : "restoring";
+        return undefined;
+      case "restoring":
+        if (falling) return pulse("after restoring");
+        if (flat || op >= 1 - eps) track.phase = "held";
+        return undefined;
+      default:
+        return flat ? undefined : pulse("while held");
+    }
   };
 
+  const checkHighlight = (
+    key: string,
+    q: RecordedStep,
+    qAtt: readonly Attached[],
+    lAtt: readonly Attached[],
+  ) => {
+    const nonDraw = (list: readonly Attached[]) =>
+      list.filter((a) => !("shapes" in a));
+    if (!sameValue(nonDraw(qAtt), nonDraw(lAtt))) {
+      fail(`Attachment changed on ${key}`);
+    }
+    const qShapes = qAtt.flatMap((a) => ("shapes" in a ? a.shapes : []));
+    const lShapes = lAtt.flatMap((a) => ("shapes" in a ? a.shapes : []));
+    if (isLoss || q.phase === "spin") {
+      if (!sameValue(qShapes, lShapes)) fail(`Unexpected box shape on ${key}`);
+      return;
+    }
+
+    // Take valid plain boxes out of qShapes first; the remaining drawing list must equal lShapes in order.
+    const expected = expectedBoxes.get(key) ?? [];
+    const seen = new Set<string>();
+    const boxes: { cellKey: string; color: string; opacity: number }[] = [];
+    const restQ: Shape[] = [];
+    const restFaults: string[] = [];
+    for (const shape of qShapes) {
+      const res = plainBoxFault(shape, expected);
+      if ("fault" in res) {
+        restQ.push(shape);
+        restFaults.push(res.fault);
+      } else if (seen.has(res.cellKey)) {
+        fail(`Duplicate box on cell ${res.cellKey} of ${key}`);
+      } else {
+        seen.add(res.cellKey);
+        cellsDrawn.add(res.cellKey);
+        boxes.push(res);
+      }
+    }
+    if (!sameValue(restQ, lShapes)) {
+      if (lShapes.length === 0) {
+        for (const f of restFaults) fail(`Non-plain box on ${key}: ${f}`);
+      }
+      fail(`Highlight drawings list differed on ${key}`);
+    }
+
+    let tracks = boxTracks.get(key);
+    if (!tracks) boxTracks.set(key, (tracks = new Map<string, BoxTrack>()));
+    for (const box of boxes) {
+      const known = boxColors.get(key);
+      if (known === undefined) boxColors.set(key, box.color);
+      else if (box.color !== known) {
+        fail(`Box color changed on ${key}: ${known} -> ${box.color}`);
+      }
+      let track = tracks.get(box.cellKey);
+      if (!track) {
+        track = {
+          firstAtMs: q.atMs,
+          cellsAtStart: cellsDrawn.size,
+          lastOpacity: box.opacity,
+          phase: q.lifecycle === "idle" ? "leaving" : "rising",
+          reachedFull: false,
+          left: false,
+        };
+        tracks.set(box.cellKey, track);
+      } else if (track.left) {
+        fail(`Box for cell ${box.cellKey} reappeared after leaving on ${key}`);
+        continue;
+      }
+      const fault = checkBoxOpacity(
+        track,
+        box.opacity,
+        q.atMs,
+        q.lifecycle === "idle",
+      );
+      if (fault) fail(`${fault} on ${key}`);
+    }
+    for (const [cellKey, track] of tracks) {
+      if (seen.has(cellKey)) continue;
+      if (q.lifecycle === "idle") track.left = true;
+      else
+        fail(
+          `Box ${cellKey} disappeared before leaving on ${key} at ${q.atMs} ms`,
+        );
+    }
+  };
+
+  const checkReadout = (
+    key: string,
+    kind: "win" | "balance",
+    q: RecordedStep,
+    l: RecordedStep,
+    qAtt: readonly Attached[],
+    lAtt: readonly Attached[],
+    restAtt: readonly Attached[],
+  ) => {
+    for (const [side, step, run, att] of [
+      ["quiet", q, quiet, qAtt],
+      ["loss", l, loss, lAtt],
+    ] as const) {
+      if (att.length !== restAtt.length) {
+        fail(
+          `Attachment count in ${side} on ${key} (${att.length} vs ${restAtt.length})`,
+        );
+        continue;
+      }
+      for (let i = 0; i < att.length; i++) {
+        const item = att[i]!;
+        const rItem = restAtt[i]!;
+        if (!("text" in item) || !("text" in rItem)) {
+          if (side === "quiet" && !sameValue(item, lAtt[i])) {
+            fail(`Non-text attachment changed on ${key}`);
+          }
+          continue;
+        }
+        const { text, look, scale = 1 } = item;
+        if (scale !== (rItem.scale ?? 1) || scale !== 1) {
+          fail(`${kind} readout scale in ${side} on ${key} was ${scale}`);
+        }
+        if (!sameValue(look, rItem.look)) {
+          fail(`${kind} readout look changed in ${side} on ${key}`);
+        }
+        if (kind === "balance") {
+          const atIdle = step.lifecycle === "idle" && step.phase === "win";
+          const ok = atIdle
+            ? text === run.postPayBalance
+            : text === run.prePayBalance || text === run.postPayBalance;
+          if (!ok) fail(`Unexpected balance "${text}" (${side}) on ${key}`);
+        } else if (side === "loss" || isLoss || step.phase === "spin") {
+          if (text !== "") {
+            fail(`Unexpected win text "${text}" (${side}) on ${key}`);
+          }
+        } else if (step.lifecycle !== "idle") {
+          if (text !== "") {
+            fail(
+              `Win amount "${text}" before boxes finished (${step.atMs}/${quiet.idleAtMs} ms) on ${key}`,
+            );
+          }
+        } else if (text !== quiet.formattedWin) {
+          fail(
+            `Unexpected win amount "${text}" (expected "${quiet.formattedWin}") on ${key}`,
+          );
+        } else {
+          sawWinAmount = true;
+        }
+      }
+    }
+  };
+
+  const checkElement = (
+    sceneId: string,
+    elId: string,
+    q: RecordedStep,
+    l: RecordedStep,
+    qEl: ElementSnapshot,
+    lEl: ElementSnapshot,
+  ) => {
+    const key = `${sceneId}.${elId}`;
+    const rEl = quiet.restSnapshot.scenes[sceneId]?.elements[elId];
+    const { pose: qPose, attached: qAtt, ...qRest } = qEl;
+    const { pose: lPose, attached: lAtt, ...lRest } = lEl;
+    if (!sameValue(qRest, lRest)) fail(`Element or reel state changed: ${key}`);
+    if (parts.buttonElements.has(key)) {
+      const { opacity: qOp, ...qPoseRest } = qPose;
+      const { opacity: lOp, ...lPoseRest } = lPose;
+      const allowed = lossButtons.get(key)?.has(qOp) ?? false;
+      const idleDiff =
+        q.lifecycle === "idle" && l.lifecycle === "idle" && qOp !== lOp;
+      if (!sameValue(qPoseRest, lPoseRest) || !allowed || idleDiff) {
+        fail(`Piece changed: ${key}`);
+      }
+    } else if (!sameValue(qPose, lPose)) {
+      fail(`Piece changed: ${key}`);
+    }
+
+    if (parts.highlightElements.has(key)) {
+      checkHighlight(key, q, qAtt, lAtt);
+    } else if (parts.winReadoutElements.has(key) && rEl) {
+      checkReadout(key, "win", q, l, qAtt, lAtt, rEl.attached);
+    } else if (parts.balanceReadoutElements.has(key) && rEl) {
+      checkReadout(key, "balance", q, l, qAtt, lAtt, rEl.attached);
+    } else if (!sameValue(qAtt, lAtt)) {
+      fail(`Attachment changed on ${key}`);
+    }
+  };
+
+  const keysOf = (a: object, b: object) =>
+    new Set([...Object.keys(a), ...Object.keys(b)]);
   for (const [qSteps, lSteps] of [
     [quiet.spinSteps, loss.spinSteps],
     [quiet.winSteps, loss.winSteps],
@@ -1023,112 +917,86 @@ function compareCase(
       const q = qSteps[Math.min(i, qSteps.length - 1)];
       const l = lSteps[Math.min(i, lSteps.length - 1)];
       if (!q || !l) continue;
-      for (const [name, a, b] of [
-        ["Clip", q.clips, l.clips],
-        ["Sound", q.sounds, l.sounds],
-        ["Playing sound", q.playingSounds, l.playingSounds],
-      ] as const) {
-        const diff = diffMultiset(a, b);
-        for (const x of diff.onlyA)
-          state.issues.add(`[${label}] ${name} in quiet only: ${x}`);
-        for (const x of diff.onlyB)
-          state.issues.add(`[${label}] ${name} in loss only: ${x}`);
-      }
-      const { playing: qPlay, scenes: qScenes, ...qStageRest } = q.snapshot;
-      const { playing: lPlay, scenes: lScenes, ...lStageRest } = l.snapshot;
-      if (!sameValue(qStageRest, lStageRest))
-        state.issues.add(
-          `[${label}] Stage state differed: quiet=${JSON.stringify(qStageRest)} loss=${JSON.stringify(lStageRest)}`,
+      reportDiff(fail, "Clip", q.clips, l.clips);
+      reportDiff(fail, "Sound", q.sounds, l.sounds);
+      reportDiff(fail, "Playing sound", q.playingSounds, l.playingSounds);
+      const { playing: qPlay, scenes: qScenes, ...qRest } = q.snapshot;
+      const { playing: lPlay, scenes: lScenes, ...lRest } = l.snapshot;
+      if (!sameValue(qRest, lRest)) {
+        fail(
+          `Stage state differed: ${JSON.stringify(qRest)} vs ${JSON.stringify(lRest)}`,
         );
-      if (!sameValue(stripPlay(qPlay), stripPlay(lPlay)))
-        state.issues.add(`[${label}] Active clips differed`);
-
-      for (const sceneId of new Set([
-        ...Object.keys(qScenes),
-        ...Object.keys(lScenes),
-      ])) {
+      }
+      if (!sameValue(stripPlay(qPlay), stripPlay(lPlay))) {
+        fail("Active clips differed");
+      }
+      for (const sceneId of keysOf(qScenes, lScenes)) {
         const qScene = qScenes[sceneId];
         const lScene = lScenes[sceneId];
         if (!qScene || !lScene) {
-          state.issues.add(`[${label}] Scene presence differed: ${sceneId}`);
+          fail(`Scene presence differed: ${sceneId}`);
           continue;
         }
-        const { elements: qEls, lifted: qLift, ...qSceneRest } = qScene;
-        const { elements: lEls, lifted: lLift, ...lSceneRest } = lScene;
-        if (!sameValue(qSceneRest, lSceneRest))
-          state.issues.add(
-            `[${label}] Scene state differed on ${sceneId}: quiet=${JSON.stringify(qSceneRest)} loss=${JSON.stringify(lSceneRest)}`,
+        const { elements: qEls, lifted: qLift, ...qSRest } = qScene;
+        const { elements: lEls, lifted: lLift, ...lSRest } = lScene;
+        if (!sameValue(qSRest, lSRest)) {
+          fail(
+            `Scene state differed on ${sceneId}: ${JSON.stringify(qSRest)} vs ${JSON.stringify(lSRest)}`,
           );
-        if (!sameValue(qLift, lLift)) {
-          const ld = diffMultiset(
-            qLift.map(({ column, row }) => `${sceneId}@${column},${row}`),
-            lLift.map(({ column, row }) => `${sceneId}@${column},${row}`),
-          );
-          for (const c of ld.onlyA)
-            state.issues.add(
-              `[${label}] Lifted symbol in quiet only${q.phase === "spin" ? " (lingered during spin)" : ""}: ${c}`,
-            );
-          for (const c of ld.onlyB)
-            state.issues.add(`[${label}] Lifted symbol in loss only: ${c}`);
         }
-        for (const elId of new Set([
-          ...Object.keys(qEls),
-          ...Object.keys(lEls),
-        ])) {
+        if (!sameValue(qLift, lLift)) {
+          const fmt = ({ column, row }: { column: number; row: number }) =>
+            `${sceneId}@${column},${row}`;
+          reportDiff(
+            fail,
+            "Lifted symbol",
+            qLift.map(fmt),
+            lLift.map(fmt),
+            q.phase === "spin" ? " (lingered during spin)" : "",
+          );
+        }
+        for (const elId of keysOf(qEls, lEls)) {
           const qEl = qEls[elId];
           const lEl = lEls[elId];
-          if (!qEl || !lEl) {
-            state.issues.add(
-              `[${label}] Element presence differed: ${sceneId}.${elId}`,
-            );
-            continue;
-          }
-          compareElement(
-            state,
-            `${sceneId}.${elId}`,
-            q,
-            l,
-            qEl,
-            lEl,
-            quiet.restSnapshot.scenes[sceneId]?.elements[elId],
-          );
+          if (!qEl || !lEl)
+            fail(`Element presence differed: ${sceneId}.${elId}`);
+          else checkElement(sceneId, elId, q, l, qEl, lEl);
         }
       }
     }
   }
 
   if (!isLoss) {
-    if (state.cellsDrawn.size === 0)
-      state.issues.add(`[${label}] No plain win box was shown.`);
+    if (cellsDrawn.size === 0) fail("No plain win box was shown.");
     else {
       for (const cellKey of winningCells.keys()) {
-        if (!state.cellsDrawn.has(cellKey))
-          state.issues.add(
-            `[${label}] Missing plain box for winning cell ${cellKey}.`,
-          );
+        if (!cellsDrawn.has(cellKey)) {
+          fail(`Missing plain box for winning cell ${cellKey}.`);
+        }
       }
     }
-    if (!state.sawWinAmount)
-      state.issues.add(
-        `[${label}] Win amount ${quiet.formattedWin} was never shown.`,
-      );
+    if (!multiLine) {
+      for (const [key, tracks] of boxTracks) {
+        for (const [cellKey, track] of tracks) {
+          if (!track.reachedFull) {
+            fail(
+              `Single-line box ${key}:${cellKey} never reached full opacity.`,
+            );
+          }
+        }
+      }
+    }
+    if (!sawWinAmount)
+      fail(`Win amount ${quiet.formattedWin} was never shown.`);
     const last = quiet.winSteps.at(-1);
-    if (last) {
-      for (const key of parts.highlightElements) {
-        const dot = key.indexOf(".");
-        const el =
-          dot >= 0
-            ? last.snapshot.scenes[key.slice(0, dot)]?.elements[
-                key.slice(dot + 1)
-              ]
-            : undefined;
-        if (el?.attached.some((a) => "shapes" in a && a.shapes.length > 0))
-          state.issues.add(`[${label}] Box remained 2 s after idle on ${key}.`);
+    for (const key of parts.highlightElements) {
+      const shapes = last && elementAt(last.snapshot, key)?.attached;
+      if (shapes?.some((a) => "shapes" in a && a.shapes.length > 0)) {
+        fail(`Box remained 2 s after idle on ${key}.`);
       }
     }
   }
-  problems.push(...state.issues);
-  return problems;
+  return [...issues];
 }
 
 export async function checkCelebration({
@@ -1146,14 +1014,11 @@ export async function checkCelebration({
     [...rounds.values(), ...(math?.rounds ?? [])],
     parts.extraRules,
   );
-  if (reps.length === 0)
+  if (reps.length === 0) {
     return ["The game has no recorded winning round to test."];
+  }
 
-  const bet = betLevelsOf(game)[0] ?? "100";
-  const betNum = BigInt(bet);
-  const hasNonLand = Object.values(scenes).some((s) =>
-    s.clips?.some((c) => c.subject.kind === "symbol" && c.name !== "land"),
-  );
+  const betNum = BigInt(betLevelsOf(game)[0] ?? "100");
   const seenHalfCombos = new Set<string>();
   const firstRep = reps[0]!;
   const bigWin = scaleRound(
@@ -1162,21 +1027,21 @@ export async function checkCelebration({
     betNum,
     firstRep.overrideRuleId,
   );
+  const celebratePrelude: Prelude = { round: bigWin, mode: "celebrate" };
+  const midBoxesPrelude: Prelude = { round: bigWin, mode: "mid-boxes" };
+  const earlyLossPrelude: Prelude = {
+    round: makeLossFrom(bigWin),
+    mode: "early-loss",
+  };
+  const run = (r: RecordedRound, minWinSteps?: number, prelude?: Prelude) =>
+    runSingleRound(game, scenes, parts, libraries, r, minWinSteps, prelude);
 
-  for (let repIndex = 0; repIndex < reps.length; repIndex++) {
-    const rep = reps[repIndex]!;
+  for (const [repIndex, rep] of reps.entries()) {
     const wager = BigInt(rep.round.wager);
-    const repCases: {
-      label: string;
-      round: RecordedRound;
-      isLoss: boolean;
-      prelude?: { readonly round: RecordedRound };
-    }[] = [
-      {
-        label: `${rep.label} exact-bet`,
-        round: scaleRound(rep.round, wager, betNum, rep.overrideRuleId),
-        isLoss: false,
-      },
+    const exactRound = scaleRound(rep.round, wager, betNum, rep.overrideRuleId);
+    const lossRound = makeLossFrom(rep.round);
+    const repCases: RepCase[] = [
+      { label: `${rep.label} exact-bet`, round: exactRound, isLoss: false },
     ];
     if (!seenHalfCombos.has(rep.combo)) {
       seenHalfCombos.add(rep.combo);
@@ -1190,77 +1055,39 @@ export async function checkCelebration({
       repCases.push(
         {
           label: `${rep.label} after-skipped-big-win quiet`,
-          round: scaleRound(rep.round, wager, betNum, rep.overrideRuleId),
+          round: exactRound,
           isLoss: false,
-          prelude: { round: bigWin },
+          prelude: celebratePrelude,
         },
         {
           label: `${rep.label} after-skipped-big-win loss`,
-          round: makeLossFrom(rep.round),
+          round: lossRound,
           isLoss: true,
-          prelude: { round: bigWin },
+          prelude: celebratePrelude,
         },
       );
     }
 
-    const runs: { entry: (typeof repCases)[number]; result: RunResult }[] = [];
-    let maxWinSteps = 0;
-    let maxPreludeWinSteps = 0;
+    const runs: { entry: RepCase; result: RunResult }[] = [];
+    let maxWin = 0;
+    let maxPre = 0;
     for (const entry of repCases) {
-      const result = await runSingleRound(
-        game,
-        scenes,
-        parts,
-        libraries,
-        entry.round,
-        undefined,
-        entry.prelude,
-      );
-      if (entry.prelude)
-        maxPreludeWinSteps = Math.max(
-          maxPreludeWinSteps,
-          result.winSteps.length,
-        );
-      else maxWinSteps = Math.max(maxWinSteps, result.winSteps.length);
+      const first = await run(entry.round, undefined, entry.prelude);
+      const result =
+        entry.prelude && !first.skippedWhilePresenting
+          ? await run(entry.round, undefined, midBoxesPrelude)
+          : first;
+      if (entry.prelude) maxPre = Math.max(maxPre, result.winSteps.length);
+      else maxWin = Math.max(maxWin, result.winSteps.length);
       runs.push({ entry, result });
     }
 
-    const lossRound = makeLossFrom(rep.round);
-    const lossRun = await runSingleRound(
-      game,
-      scenes,
-      parts,
-      libraries,
-      lossRound,
-      maxWinSteps,
-    );
-    const preludeLossRun =
-      maxPreludeWinSteps > 0
-        ? await runSingleRound(
-            game,
-            scenes,
-            parts,
-            libraries,
-            lossRound,
-            maxPreludeWinSteps,
-            { round: makeLossFrom(bigWin), skipEarly: true },
-          )
-        : undefined;
-
+    const lossRun = await run(lossRound, maxWin);
+    const preLoss =
+      maxPre > 0 ? await run(lossRound, maxPre, earlyLossPrelude) : undefined;
     for (const { entry, result } of runs) {
-      problems.push(
-        ...compareCase(
-          entry.label,
-          entry.round,
-          result,
-          entry.prelude && preludeLossRun ? preludeLossRun : lossRun,
-          parts,
-          entry.isLoss,
-          bet,
-          hasNonLand,
-          entry.prelude !== undefined,
-        ),
-      );
+      const refLoss = entry.prelude && preLoss ? preLoss : lossRun;
+      problems.push(...compareCase(entry, result, refLoss, parts));
     }
   }
   return problems;

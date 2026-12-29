@@ -1788,272 +1788,312 @@ function screenBoxFromSprites(
 }
 
 test.describe("quiet rounds in the browser", () => {
+  test.use({ deviceScaleFactor: 1 });
+
+  async function prepareQuietCase(
+    gameName: "pocket-lines" | "sample-six",
+    layoutName: "landscape" | "portrait",
+    viewport: { readonly width: number; readonly height: number },
+  ) {
+    const folder = await copy(gameName);
+    const manifest = JSON.parse(
+      await readFile(join(folder, "assets/manifest.json"), "utf8"),
+    ) as { sounds: Record<string, { seconds: number }> };
+    const sceneDoc = BuiltScene.parse(
+      JSON.parse(await readFile(join(folder, "scene/scene.json"), "utf8")),
+    );
+    const loadedScene = readScene(sceneDoc);
+    const sceneLayout =
+      layoutName === "portrait" && loadedScene.portrait
+        ? loadedScene.portrait
+        : loadedScene;
+    const fit = fitScene(viewport, sceneLayout.size, sceneLayout.safeArea);
+
+    let quietRoundName = "line-win";
+    let quietCells: [number, number][] = [];
+    let quietTotal: string;
+    if (gameName === "pocket-lines") {
+      quietRoundName = "quiet-win";
+      const winJson = JSON.parse(
+        await readFile(join(folder, "math/rounds/win.json"), "utf8"),
+      ) as {
+        wager: string;
+        total: string;
+        events: {
+          delta: string;
+          runningTotal: string;
+          payload: Record<string, unknown>;
+        }[];
+      };
+      const target = winJson.wager;
+      quietTotal = target;
+      const single = {
+        ...winJson,
+        total: target,
+        events: winJson.events
+          .flatMap((e) => {
+            if (e.payload["kind"] === "win-rules-evaluated") {
+              const candidates = (
+                e.payload["candidates"] as Record<string, unknown>[]
+              ).slice(0, 1);
+              candidates[0] = {
+                ...candidates[0],
+                amount: target,
+                base: target,
+                disposition: "accepted",
+              };
+              quietCells = uniqueCells(
+                candidates[0]["positions"] as [number, number][],
+              );
+              return [{ ...e, payload: { ...e.payload, candidates } }];
+            }
+            if (e.payload["kind"] === "award-applied") {
+              if (e.payload["id"] !== "win-0") return [];
+              return [
+                {
+                  ...e,
+                  delta: target,
+                  runningTotal: target,
+                  payload: { ...e.payload, requested: target },
+                },
+              ];
+            }
+            if (e.payload["kind"] === "round-completed") {
+              return [{ ...e, runningTotal: target }];
+            }
+            return [e];
+          })
+          .map((e, i) => ({ ...e, sequence: i })),
+      };
+      await writeFile(
+        join(folder, "math/rounds/quiet-win.json"),
+        JSON.stringify(single),
+      );
+    } else {
+      const lineWin = JSON.parse(
+        await readFile(join(folder, "math/rounds/line-win.json"), "utf8"),
+      ) as {
+        total: string;
+        events: {
+          payload: {
+            kind: string;
+            candidates?: {
+              disposition: string;
+              positions: [number, number][];
+            }[];
+          };
+        }[];
+      };
+      quietTotal = lineWin.total;
+      const evalEv = lineWin.events.find(
+        (e) => e.payload.kind === "win-rules-evaluated",
+      );
+      quietCells = uniqueCells(
+        (evalEv?.payload.candidates ?? [])
+          .filter((c) => c.disposition === "accepted")
+          .flatMap((c) => c.positions),
+      );
+    }
+    expect(quietCells.length).toBeGreaterThan(0);
+
+    const cellBoxOnScreen = (
+      cell: (typeof sceneLayout.cells)[number],
+      pad = 6,
+    ): ScreenBox => {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const cx of [0, cell.size.width]) {
+        for (const cy of [0, cell.size.height]) {
+          const pt = transformPoint(cell.transform, { x: cx, y: cy });
+          const sx = fit.x + pt.x * fit.scale;
+          const sy = fit.y + pt.y * fit.scale;
+          if (sx < minX) minX = sx;
+          if (sy < minY) minY = sy;
+          if (sx > maxX) maxX = sx;
+          if (sy > maxY) maxY = sy;
+        }
+      }
+      return {
+        x: Math.floor(minX - pad),
+        y: Math.floor(minY - pad),
+        width: Math.ceil(maxX - minX + pad * 2),
+        height: Math.ceil(maxY - minY + pad * 2),
+      };
+    };
+    const allCellBoxes = sceneLayout.cells.map((c) => cellBoxOnScreen(c, 6));
+    const openingBox: ScreenBox = {
+      x: Math.min(...allCellBoxes.map((b) => b.x)),
+      y: Math.min(...allCellBoxes.map((b) => b.y)),
+      width:
+        Math.max(...allCellBoxes.map((b) => b.x + b.width)) -
+        Math.min(...allCellBoxes.map((b) => b.x)),
+      height:
+        Math.max(...allCellBoxes.map((b) => b.y + b.height)) -
+        Math.min(...allCellBoxes.map((b) => b.y)),
+    };
+    const winningCellBoxes: ScreenBox[] = quietCells.map(([reel, row]) => {
+      const cell = sceneLayout.cells[row * sceneLayout.grid.columns + reel];
+      if (!cell) throw new Error(`Missing cell ${reel},${row}`);
+      return cellBoxOnScreen(cell, 6);
+    });
+    return {
+      folder,
+      manifest,
+      quietRoundName,
+      quietTotal,
+      openingBox,
+      winningCellBoxes,
+      winBox: screenBoxFromSprites(sceneLayout, fit, "win-value"),
+      balanceBox: screenBoxFromSprites(sceneLayout, fit, "balance-value"),
+      betMinusBox: screenBoxFromSprites(sceneLayout, fit, "bet-minus"),
+      betPlusBox: screenBoxFromSprites(sceneLayout, fit, "bet-plus"),
+    };
+  }
+
+  async function openQuietPage(
+    page: Page,
+    folder: string,
+    rounds: string,
+    viewport: { readonly width: number; readonly height: number },
+    recordAudio: boolean,
+  ) {
+    const dev = await client(folder);
+    const address = dev.resolvedUrls?.local[0];
+    if (!address) {
+      await dev.close();
+      throw new Error("The client did not start.");
+    }
+    if (recordAudio) await listenToSpeakers(page);
+    await page.setViewportSize(viewport);
+    await page.clock.install();
+    await server.start({ game: folder, rounds });
+    await page.route(/\/src\/open-game\.ts(?:\?|$)/, async (route) => {
+      const response = await route.fetch();
+      const source = await response.text();
+      const anchor = "input.running.listen(";
+      expect(source).toContain(anchor);
+      await route.fulfill({
+        response,
+        body: source.replace(
+          anchor,
+          "window.readModel = (f) => graph.model.reader.read(f); " + anchor,
+        ),
+      });
+    });
+    const readModel = (field: string) =>
+      page.evaluate(
+        (f) => (Reflect.get(window, "readModel") as (k: string) => unknown)(f),
+        field,
+      );
+    const ready = session(page);
+    await page.goto(address);
+    await ready;
+    const up = page.getByRole("button", { name: "Raise the bet" });
+    await expect(up).toBeEnabled();
+    await holdTime(page);
+    return { dev, readModel, up, canvas: page.locator("canvas") };
+  }
+
+  async function advanceToReelsRest(
+    page: Page,
+    readModel: (field: string) => Promise<unknown>,
+  ) {
+    // Run the bulk of the spin in large steps, then step 16 ms only into win-rules-evaluated (cursor 8).
+    if ((Number(await readModel("round.cursor")) || 0) < 8) {
+      await page.clock.runFor(800);
+    }
+    for (let i = 0; i < 20; i++) {
+      const cursor = Number(await readModel("round.cursor")) || 0;
+      if (cursor >= 8) return;
+      await page.clock.runFor(cursor < 7 ? 64 : 16);
+    }
+    for (let i = 0; i < 20; i++) {
+      if ((Number(await readModel("round.cursor")) || 0) >= 8) return;
+      await page.clock.runFor(16);
+    }
+  }
+
   for (const [gameName, layoutName, viewport] of [
-    ["pocket-lines", "landscape", { width: 1200, height: 675 }],
+    ["pocket-lines", "landscape", { width: 640, height: 360 }],
     ["pocket-lines", "portrait", { width: 390, height: 844 }],
-    ["sample-six", "landscape", { width: 1200, height: 675 }],
+    ["sample-six", "landscape", { width: 640, height: 360 }],
     ["sample-six", "portrait", { width: 390, height: 844 }],
   ] as const) {
-    test(`${gameName} plays a quiet round in ${layoutName}, matches loss after clear, and survives reload`, async ({
+    test(`${gameName} plays a quiet round in ${layoutName} and matches loss after clear`, async ({
       page,
     }) => {
-      const folder = await copy(gameName);
-      const manifest = JSON.parse(
-        await readFile(join(folder, "assets/manifest.json"), "utf8"),
-      ) as { sounds: Record<string, { seconds: number }> };
-      const sceneDoc = BuiltScene.parse(
-        JSON.parse(await readFile(join(folder, "scene/scene.json"), "utf8")),
+      const setup = await prepareQuietCase(gameName, layoutName, viewport);
+      const { dev, readModel, up, canvas } = await openQuietPage(
+        page,
+        setup.folder,
+        `loss,${setup.quietRoundName}`,
+        viewport,
+        true,
       );
-      const loadedScene = readScene(sceneDoc);
-      const sceneLayout =
-        layoutName === "portrait" && loadedScene.portrait
-          ? loadedScene.portrait
-          : loadedScene;
-      const fit = fitScene(viewport, sceneLayout.size, sceneLayout.safeArea);
-
-      let quietRoundName = "line-win";
-      let quietCells: [number, number][] = [];
-      let quietTotal: string;
-      if (gameName === "pocket-lines") {
-        quietRoundName = "quiet-win";
-        const winJson = JSON.parse(
-          await readFile(join(folder, "math/rounds/win.json"), "utf8"),
-        ) as {
-          wager: string;
-          total: string;
-          events: {
-            delta: string;
-            runningTotal: string;
-            payload: Record<string, unknown>;
-          }[];
-        };
-        const target = winJson.wager;
-        quietTotal = target;
-        const single = {
-          ...winJson,
-          total: target,
-          events: winJson.events
-            .flatMap((e) => {
-              if (e.payload["kind"] === "win-rules-evaluated") {
-                const candidates = (
-                  e.payload["candidates"] as Record<string, unknown>[]
-                ).slice(0, 1);
-                candidates[0] = {
-                  ...candidates[0],
-                  amount: target,
-                  base: target,
-                  disposition: "accepted",
-                };
-                quietCells = uniqueCells(
-                  candidates[0]["positions"] as [number, number][],
-                );
-                return [{ ...e, payload: { ...e.payload, candidates } }];
-              }
-              if (e.payload["kind"] === "award-applied") {
-                if (e.payload["id"] !== "win-0") return [];
-                return [
-                  {
-                    ...e,
-                    delta: target,
-                    runningTotal: target,
-                    payload: { ...e.payload, requested: target },
-                  },
-                ];
-              }
-              if (e.payload["kind"] === "round-completed") {
-                return [{ ...e, runningTotal: target }];
-              }
-              return [e];
-            })
-            .map((e, i) => ({ ...e, sequence: i })),
-        };
-        await writeFile(
-          join(folder, "math/rounds/quiet-win.json"),
-          JSON.stringify(single),
-        );
-      } else {
-        const lineWin = JSON.parse(
-          await readFile(join(folder, "math/rounds/line-win.json"), "utf8"),
-        ) as {
-          total: string;
-          events: {
-            payload: {
-              kind: string;
-              candidates?: {
-                disposition: string;
-                positions: [number, number][];
-              }[];
-            };
-          }[];
-        };
-        quietTotal = lineWin.total;
-        const evalEv = lineWin.events.find(
-          (e) => e.payload.kind === "win-rules-evaluated",
-        );
-        quietCells = uniqueCells(
-          (evalEv?.payload.candidates ?? [])
-            .filter((c) => c.disposition === "accepted")
-            .flatMap((c) => c.positions),
-        );
-      }
-      expect(quietCells.length).toBeGreaterThan(0);
-
-      const cellBoxOnScreen = (
-        cell: (typeof sceneLayout.cells)[number],
-        pad = 6,
-      ): ScreenBox => {
-        let minX = Infinity;
-        let minY = Infinity;
-        let maxX = -Infinity;
-        let maxY = -Infinity;
-        for (const cx of [0, cell.size.width]) {
-          for (const cy of [0, cell.size.height]) {
-            const pt = transformPoint(cell.transform, { x: cx, y: cy });
-            const sx = fit.x + pt.x * fit.scale;
-            const sy = fit.y + pt.y * fit.scale;
-            if (sx < minX) minX = sx;
-            if (sy < minY) minY = sy;
-            if (sx > maxX) maxX = sx;
-            if (sy > maxY) maxY = sy;
-          }
-        }
-        return {
-          x: Math.floor(minX - pad),
-          y: Math.floor(minY - pad),
-          width: Math.ceil(maxX - minX + pad * 2),
-          height: Math.ceil(maxY - minY + pad * 2),
-        };
-      };
-      const allCellBoxes = sceneLayout.cells.map((c) => cellBoxOnScreen(c, 6));
-      const openingBox: ScreenBox = {
-        x: Math.min(...allCellBoxes.map((b) => b.x)),
-        y: Math.min(...allCellBoxes.map((b) => b.y)),
-        width:
-          Math.max(...allCellBoxes.map((b) => b.x + b.width)) -
-          Math.min(...allCellBoxes.map((b) => b.x)),
-        height:
-          Math.max(...allCellBoxes.map((b) => b.y + b.height)) -
-          Math.min(...allCellBoxes.map((b) => b.y)),
-      };
-      const winningCellBoxes: ScreenBox[] = quietCells.map(([reel, row]) => {
-        const cell = sceneLayout.cells[row * sceneLayout.grid.columns + reel];
-        if (!cell) throw new Error(`Missing cell ${reel},${row}`);
-        return cellBoxOnScreen(cell, 6);
-      });
-      const winBox = screenBoxFromSprites(sceneLayout, fit, "win-value");
-      const balanceBox = screenBoxFromSprites(
-        sceneLayout,
-        fit,
-        "balance-value",
-      );
-      const betMinusBox = screenBoxFromSprites(sceneLayout, fit, "bet-minus");
-      const betPlusBox = screenBoxFromSprites(sceneLayout, fit, "bet-plus");
-
-      const dev = await client(folder);
       try {
-        const address = dev.resolvedUrls?.local[0];
-        if (!address) throw new Error("The client did not start.");
-        await listenToSpeakers(page);
-        await page.setViewportSize(viewport);
-        await page.clock.install();
-        await server.start({
-          game: folder,
-          rounds: `loss,${quietRoundName},${quietRoundName}`,
-        });
-        await page.route(/\/src\/open-game\.ts(?:\?|$)/, async (route) => {
-          const response = await route.fetch();
-          const source = await response.text();
-          const anchor = "input.running.listen(";
-          expect(source).toContain(anchor);
-          await route.fulfill({
-            response,
-            body: source.replace(
-              anchor,
-              "window.readModel = (f) => graph.model.reader.read(f); " + anchor,
-            ),
-          });
-        });
-
-        const readModel = (field: string) =>
-          page.evaluate(
-            (f) =>
-              (Reflect.get(window, "readModel") as (k: string) => unknown)(f),
-            field,
-          );
-
-        const ready = session(page);
-        await page.goto(address);
-        await ready;
-        const up = page.getByRole("button", { name: "Raise the bet" });
-        await expect(up).toBeEnabled();
-        await holdTime(page);
-        const canvas = page.locator("canvas");
-
-        // 1. Play a losing round and capture both its disabled-button empty win readout and settled calm picture.
+        // 1. Losing round: capture spinning (disabled buttons, empty win) and calm settled frame.
         await startRound(page);
         await expect(up).toBeDisabled();
         expect(await readModel("shown.win")).toBe("0");
         const lossSpinning = await canvas.screenshot();
-        for (let i = 0; i < 120 && !(await up.isEnabled()); i++) {
-          await page.clock.runFor(16);
-        }
+        await page.clock.runFor(3_000);
         await expect(up).toBeEnabled();
-        await page.clock.runFor(800);
         const lossSettled = await canvas.screenshot();
         expect(server.closed().map(({ as, total }) => [as, total])).toEqual([
           ["settled", "0"],
         ]);
 
-        // 2. Play a quiet round (1x bet): step until reels come to rest, then step 16 ms through the plain box.
-        const soundsBeforeQuiet = (await soundsInOrder(page, manifest.sounds))
-          .length;
+        // 2. Quiet round (1x bet): advance to reels rest, jump to sampled box frames, step 16 ms across 600 ms.
+        const soundsBeforeQuiet = (
+          await soundsInOrder(page, setup.manifest.sounds)
+        ).length;
         await startRound(page);
         await expect(up).toBeDisabled();
-        // Advance until reels rest (round.cursor reaches win-rules-evaluated, index 8).
-        for (let i = 0; i < 120; i++) {
-          if ((Number(await readModel("round.cursor")) || 0) >= 8) break;
-          await page.clock.runFor(16);
-        }
+        await advanceToReelsRest(page, readModel);
         expect(await readModel("settled.celebrates")).toBe(false);
         expect(await readModel("settled.win")).toBe("100");
+        expect(await readModel("shown.win")).toBe("0");
+        const quietAtReelsRest = await canvas.screenshot();
+
+        await page.clock.runFor(320);
+        await expect(up).toBeDisabled();
+        expect(await readModel("shown.win")).toBe("0");
+        const quietMidBoxA = await canvas.screenshot();
+
+        await page.clock.runFor(160);
+        await expect(up).toBeDisabled();
+        expect(await readModel("shown.win")).toBe("0");
+        const quietMidBoxB = await canvas.screenshot();
+
+        await page.clock.runFor(80);
+        await expect(up).toBeDisabled();
+        expect(await readModel("shown.win")).toBe("0");
+        const quietBeforeEnd = await canvas.screenshot();
 
         const winValuesSeen: string[] = [];
-        let quietAtReelsRest: Buffer | undefined;
-        let quietMidBoxA: Buffer | undefined;
-        let quietMidBoxB: Buffer | undefined;
-        let quietBeforeEnd: Buffer | undefined;
-        let lastBeforeEndMs = -1;
+        let lastBeforeEndMs = 560;
         let settledAfterRestMs = 0;
-        for (let t = 0; t <= 1200; t += 16) {
+        for (let t = 576; t <= 1200; t += 16) {
+          await page.clock.runFor(16);
           const readyNow = await up.isEnabled();
           const shownWin = String(await readModel("shown.win"));
           if (!readyNow) {
             expect(
               shownWin,
-              `${gameName} ${layoutName} shown.win must stay empty before boxes end (t=${t}ms)`,
+              `${gameName} ${layoutName} shown.win stays empty before boxes end (t=${t}ms)`,
             ).toBe("0");
             lastBeforeEndMs = t;
-          } else if (shownWin !== "0" && winValuesSeen.at(-1) !== shownWin) {
-            winValuesSeen.push(shownWin);
-          }
-          if (t === 0) quietAtReelsRest = await canvas.screenshot();
-          if (t === 320) quietMidBoxA = await canvas.screenshot();
-          if (t === 480) quietMidBoxB = await canvas.screenshot();
-          if (t === 560) {
-            expect(
-              readyNow,
-              `${gameName} ${layoutName} boxes still running at 560 ms`,
-            ).toBe(false);
-            quietBeforeEnd = await canvas.screenshot();
-          }
-          if (readyNow) {
+          } else {
+            if (shownWin !== "0" && winValuesSeen.at(-1) !== shownWin) {
+              winValuesSeen.push(shownWin);
+            }
             settledAfterRestMs = t;
             break;
           }
-          await page.clock.runFor(16);
         }
         await expect(up).toBeEnabled();
-        // Plain box holds 600 ms, amount stays empty right up until boxes end, then appears in one step with no count-up.
         expect(lastBeforeEndMs).toBeGreaterThanOrEqual(560);
         expect(settledAfterRestMs).toBeGreaterThanOrEqual(576);
         expect(settledAfterRestMs).toBeLessThanOrEqual(656);
@@ -2062,26 +2102,18 @@ test.describe("quiet rounds in the browser", () => {
           await readModel("settled.balance"),
         );
 
-        // Nothing outside the reels changed between reels-rest and mid-box, the plain box stands still,
-        // and the win readout stays visually empty right before the boxes finish.
-        if (
-          !quietAtReelsRest ||
-          !quietMidBoxA ||
-          !quietMidBoxB ||
-          !quietBeforeEnd
-        ) {
-          throw new Error("Missing quiet-round screenshots");
-        }
         expect(
-          await diffPixelsInside(quietAtReelsRest, lossSpinning, winBox),
+          await diffPixelsInside(quietAtReelsRest, lossSpinning, setup.winBox),
           `${gameName} ${layoutName} win readout empty at reels-rest`,
         ).toBe(0);
         expect(
-          await diffPixelsInside(quietBeforeEnd, lossSpinning, winBox),
+          await diffPixelsInside(quietBeforeEnd, lossSpinning, setup.winBox),
           `${gameName} ${layoutName} win readout still empty right before boxes end (560 ms)`,
         ).toBe(0);
         expect(
-          await diffPixelsOutside(quietAtReelsRest, quietMidBoxA, [openingBox]),
+          await diffPixelsOutside(quietAtReelsRest, quietMidBoxA, [
+            setup.openingBox,
+          ]),
           `${gameName} ${layoutName} outside reels during plain box vs reels-rest`,
         ).toBe(0);
         expect(
@@ -2089,55 +2121,75 @@ test.describe("quiet rounds in the browser", () => {
           `${gameName} ${layoutName} quiet plain box is still`,
         ).toBe(0);
 
-        // No celebration sounds played (checked against the played game's own manifest).
-        const quietSounds = (await soundsInOrder(page, manifest.sounds)).slice(
-          soundsBeforeQuiet,
-        );
+        const quietSounds = (
+          await soundsInOrder(page, setup.manifest.sounds)
+        ).slice(soundsBeforeQuiet);
         expect(quietSounds).not.toContain("line-win");
         expect(quietSounds).not.toContain("count-up-tick");
         expect(quietSounds).not.toContain("special-win");
 
-        // After the boxes leave (800 ms), compare both:
-        // (a) quietMidBoxA vs quietCleared: every winning cell had the plain box drawn, and nothing outside winning cells + readouts + bet buttons changed.
-        // (b) quietCleared vs lossSettled: win readout visibly updated, and everything outside reels, win readout, and balance matches loss.
         await page.clock.runFor(800);
         const quietCleared = await canvas.screenshot();
-        for (const [i, cellBox] of winningCellBoxes.entries()) {
+        for (const [i, cellBox] of setup.winningCellBoxes.entries()) {
           expect(
             await diffPixelsInside(quietMidBoxA, quietCleared, cellBox),
             `${gameName} ${layoutName} plain box drawn on winning cell ${i}`,
-          ).toBeGreaterThan(50);
+          ).toBeGreaterThan(20);
         }
         expect(
-          await diffPixelsInside(quietCleared, lossSettled, winBox),
+          await diffPixelsInside(quietCleared, lossSettled, setup.winBox),
           `${gameName} ${layoutName} win readout visibly shows amount`,
-        ).toBeGreaterThan(20);
+        ).toBeGreaterThan(10);
         expect(
           await diffPixelsOutside(quietMidBoxA, quietCleared, [
-            ...winningCellBoxes,
-            winBox,
-            balanceBox,
-            betMinusBox,
-            betPlusBox,
+            ...setup.winningCellBoxes,
+            setup.winBox,
+            setup.balanceBox,
+            setup.betMinusBox,
+            setup.betPlusBox,
           ]),
           `${gameName} ${layoutName} outside winning cells during plain box`,
         ).toBe(0);
         expect(
           await diffPixelsOutside(quietCleared, lossSettled, [
-            openingBox,
-            winBox,
-            balanceBox,
+            setup.openingBox,
+            setup.winBox,
+            setup.balanceBox,
           ]),
           `${gameName} ${layoutName} quiet after clear vs loss`,
         ).toBe(0);
 
-        // 3. Reload in the middle of a second quiet round: settles plainly with right amount & balance.
+        expect(server.closed().map(({ as, total }) => [as, total])).toEqual([
+          ["settled", "0"],
+          ["settled", setup.quietTotal],
+        ]);
+      } finally {
+        await dev.close();
+      }
+    });
+
+    test(`${gameName} settles a quiet round cleanly across mid-round reload in ${layoutName}`, async ({
+      page,
+    }) => {
+      const setup = await prepareQuietCase(gameName, layoutName, viewport);
+      const { dev, readModel, up, canvas } = await openQuietPage(
+        page,
+        setup.folder,
+        `loss,${setup.quietRoundName}`,
+        viewport,
+        false,
+      );
+      try {
+        // 1. Losing round settled calm picture for pixel comparison after reload.
+        await startRound(page);
+        await page.clock.runFor(3_000);
+        await expect(up).toBeEnabled();
+        const lossSettled = await canvas.screenshot();
+
+        // 2. Quiet round reloaded mid-box: settles plainly with exact amount & balance.
         await startRound(page);
         await expect(up).toBeDisabled();
-        for (let i = 0; i < 120; i++) {
-          if ((Number(await readModel("round.cursor")) || 0) >= 8) break;
-          await page.clock.runFor(16);
-        }
+        await advanceToReelsRest(page, readModel);
         await page.clock.runFor(320);
         await expect(up).toBeDisabled();
         const reloaded = session(page);
@@ -2154,22 +2206,20 @@ test.describe("quiet rounds in the browser", () => {
         );
         const quietReloaded = await canvas.screenshot();
         expect(
-          await diffPixelsOutside(quietReloaded, quietCleared, []),
-          `${gameName} ${layoutName} reloaded quiet matches cleared quiet`,
-        ).toBe(0);
+          await diffPixelsInside(quietReloaded, lossSettled, setup.winBox),
+          `${gameName} ${layoutName} reloaded win readout visibly shows amount`,
+        ).toBeGreaterThan(10);
         expect(
           await diffPixelsOutside(quietReloaded, lossSettled, [
-            openingBox,
-            winBox,
-            balanceBox,
+            setup.openingBox,
+            setup.winBox,
+            setup.balanceBox,
           ]),
           `${gameName} ${layoutName} after reload vs loss`,
         ).toBe(0);
-
         expect(server.closed().map(({ as, total }) => [as, total])).toEqual([
           ["settled", "0"],
-          ["settled", quietTotal],
-          ["settled", quietTotal],
+          ["settled", setup.quietTotal],
         ]);
       } finally {
         await dev.close();

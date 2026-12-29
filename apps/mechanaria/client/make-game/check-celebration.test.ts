@@ -376,6 +376,7 @@ describe("celebration check across all games", async () => {
           about: "Injects one visual fault for testing checkCelebration.",
           settings: {},
           triggers: {
+            clear: { finishes: "done" },
             onLoss: { finishes: "done" },
             onQuiet: { finishes: "done" },
           },
@@ -1321,4 +1322,747 @@ describe("celebration check across all games", async () => {
       problems.join("\n"),
     ).toBe(true);
   });
+
+  it("catches a special sound only for low-1 on caret of Sample Six (fixQ3 #1)", async () => {
+    const sample = await readGameFolder(join(gamesRoot, "sample-six"));
+    const problems = await checkCelebration(
+      withGame(sample, (g) => {
+        const orchs = (
+          g["frontend"] as { orchestrations: Record<string, unknown> }
+        ).orchestrations;
+        orchs["low1OnCaretSound"] = {
+          title: "Sound only for low-1 on caret",
+          on: { round: "win-rules-evaluated" },
+          phase: "after",
+          do: [
+            {
+              block: "for-each",
+              item: "win",
+              in: { from: "event.payload.candidates" },
+              do: [
+                {
+                  block: "if",
+                  condition: {
+                    left: { from: "win.symbolId" },
+                    is: "equal",
+                    right: { value: "low-1" },
+                  },
+                  then: [
+                    {
+                      block: "if",
+                      condition: {
+                        left: { from: "win.lineId" },
+                        is: "equal",
+                        right: { value: "caret" },
+                      },
+                      then: [
+                        {
+                          block: "call",
+                          target: "audio",
+                          trigger: "play",
+                          wait: false,
+                          with: { sound: { value: "special-win" } },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        };
+      }),
+    );
+    expect(
+      problems.some((p) => p.includes("special-win")),
+      problems.join("\n"),
+    ).toBe(true);
+  }, 20_000);
+
+  it("catches a clip started with different strength or blend in quiet vs loss (fixQ3 #2)", async () => {
+    const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
+    const problems = await checkCelebration(
+      withGame(pocket, (g) => {
+        const orchs = (
+          g["frontend"] as { orchestrations: Record<string, unknown> }
+        ).orchestrations;
+        orchs["differentStrengthClip"] = {
+          title: "Same clip with different strength/blend in quiet vs loss",
+          on: { round: "win-rules-evaluated" },
+          phase: "before",
+          do: [
+            {
+              block: "if",
+              condition: {
+                left: { from: "settled.win" },
+                is: "equal",
+                right: { value: "0" },
+              },
+              then: [
+                {
+                  block: "call",
+                  target: "stage",
+                  trigger: "playSceneClip",
+                  wait: false,
+                  with: {
+                    scene: { value: "pocket-table" },
+                    clip: { value: "win-sparkle" },
+                    position: { value: [0, 0] },
+                    strength: { value: 1 },
+                    blend: { value: 0 },
+                  },
+                },
+              ],
+              else: [
+                {
+                  block: "call",
+                  target: "stage",
+                  trigger: "playSceneClip",
+                  wait: false,
+                  with: {
+                    scene: { value: "pocket-table" },
+                    clip: { value: "win-sparkle" },
+                    position: { value: [0, 0] },
+                    strength: { value: 0.5 },
+                    blend: { value: 80 },
+                  },
+                },
+              ],
+            },
+          ],
+        };
+      }),
+    );
+    expect(
+      problems.some(
+        (p) =>
+          p.includes("exact-bet") &&
+          p.includes("win-sparkle") &&
+          (p.includes("strength") || p.includes("blend")),
+      ),
+      problems.join("\n"),
+    ).toBe(true);
+  });
+
+  it("catches BONUS shown only in the losing round beside balance or win readout for 192 ms (fixQ3 #3)", async () => {
+    const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
+    const lossOnlyMod = defineModule(
+      {
+        name: "mechanaria-loss-only-bonus-frontend",
+        version: "0.1.0",
+        title: "Loss-only BONUS",
+        about:
+          "Shows BONUS beside balance or win only in a losing round for 192 ms.",
+        settings: {},
+        triggers: { showBonus: { finishes: "done" } },
+        events: { done: {} },
+        reads: {},
+        references: { root: { kind: "element", title: "Target" } },
+        fields: {},
+        orchestrations: {},
+      },
+      (ctx, desc) => {
+        const st = ctx.system(stage);
+        const clk = ctx.system(clock);
+        const el = st.element(ctx.references["root"]);
+        return createRunning(desc, () => ({
+          triggers: {
+            showBonus() {
+              if (!el) return;
+              const node = el.attachText({ size: 18, color: "#ffd34d" });
+              node.write("BONUS");
+              clk.after(192, () => node.remove());
+            },
+          },
+        }));
+      },
+    );
+
+    for (const targetEl of ["balance-value", "win-value"] as const) {
+      const input = withGame(pocket, (g) => {
+        const fe = g["frontend"] as {
+          children: Record<string, unknown>;
+          orchestrations: Record<string, unknown>;
+        };
+        fe.children["lossBonus"] = {
+          library: "mechanaria-loss-only-bonus-frontend",
+          version: "0.1.0",
+          references: { root: { scene: "pocket-table", element: targetEl } },
+        };
+        fe.orchestrations["runLossBonus"] = {
+          title: "Show BONUS only on loss",
+          on: { round: "win-rules-evaluated" },
+          phase: "before",
+          do: [
+            {
+              block: "if",
+              condition: {
+                left: { from: "settled.win" },
+                is: "equal",
+                right: { value: "0" },
+              },
+              then: [
+                { block: "call", target: "lossBonus", trigger: "showBonus" },
+              ],
+            },
+          ],
+        };
+      });
+      const problems = await checkCelebration({
+        ...input,
+        extraLibraries: [lossOnlyMod],
+      });
+      expect(
+        problems.some((p) => p.includes("exact-bet") && p.includes(targetEl)),
+        `${targetEl}: ${problems.join("\n")}`,
+      ).toBe(true);
+    }
+  }, 20_000);
+
+  it("catches reordered or duplicated non-box drawings on the highlight element (fixQ3 #4)", async () => {
+    const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
+    const makeDrawingDiffMod = (mode: "reordered" | "duplicate-count") =>
+      defineModule(
+        {
+          name: "mechanaria-highlight-list-fault-frontend",
+          version: "0.1.0",
+          title: "Highlight drawing list fault",
+          about:
+            "Draws reordered or duplicated non-box shapes on win-outlines.",
+          settings: {},
+          triggers: {
+            clear: { finishes: "done" },
+            onLoss: { finishes: "done" },
+            onQuiet: { finishes: "done" },
+          },
+          events: { done: {} },
+          reads: {},
+          references: { root: { kind: "element", title: "Outlines" } },
+          fields: {},
+          orchestrations: {},
+        },
+        (ctx, desc) => {
+          const st = ctx.system(stage);
+          const clk = ctx.system(clock);
+          const el = st.element(ctx.references["root"]);
+          const drawing = el?.attachDrawing();
+          const rectA = {
+            shape: "rectangle" as const,
+            x: 10,
+            y: 10,
+            width: 8,
+            height: 8,
+            fill: "#112233",
+          };
+          const rectB = {
+            shape: "rectangle" as const,
+            x: 24,
+            y: 10,
+            width: 8,
+            height: 8,
+            fill: "#445566",
+          };
+          let cancel: (() => void) | undefined;
+          const showBriefly = (shapes: (typeof rectA)[]) => {
+            cancel?.();
+            drawing?.draw(shapes);
+            cancel = clk.after(400, () => {
+              cancel = undefined;
+              drawing?.draw([]);
+            });
+          };
+          return createRunning(desc, () => ({
+            triggers: {
+              clear() {
+                cancel?.();
+                cancel = undefined;
+                drawing?.draw([]);
+              },
+              onLoss() {
+                showBriefly(
+                  mode === "reordered" ? [rectA, rectB] : [rectA, rectA],
+                );
+              },
+              onQuiet() {
+                showBriefly(mode === "reordered" ? [rectB, rectA] : [rectA]);
+              },
+            },
+          }));
+        },
+      );
+
+    for (const mode of ["reordered", "duplicate-count"] as const) {
+      const mod = makeDrawingDiffMod(mode);
+      const input = withGame(pocket, (g) => {
+        const fe = g["frontend"] as {
+          children: Record<string, unknown>;
+          orchestrations: Record<string, unknown>;
+        };
+        fe.children["hlListFault"] = {
+          library: "mechanaria-highlight-list-fault-frontend",
+          version: "0.1.0",
+          references: {
+            root: { scene: "pocket-table", element: "win-outlines" },
+          },
+        };
+        fe.orchestrations["clearHlListFault"] = {
+          title: "Clear highlight drawing list fault on spin",
+          on: { round: "round-started" },
+          phase: "before",
+          do: [{ block: "call", target: "hlListFault", trigger: "clear" }],
+        };
+        fe.orchestrations["runHlListFault"] = {
+          title: "Run highlight drawing list fault",
+          on: { round: "win-rules-evaluated" },
+          phase: "before",
+          do: [
+            {
+              block: "if",
+              condition: {
+                left: { from: "settled.win" },
+                is: "equal",
+                right: { value: "0" },
+              },
+              then: [
+                { block: "call", target: "hlListFault", trigger: "onLoss" },
+              ],
+              else: [
+                { block: "call", target: "hlListFault", trigger: "onQuiet" },
+              ],
+            },
+          ],
+        };
+      });
+      const problems = await checkCelebration({
+        ...input,
+        extraLibraries: [mod],
+      });
+      expect(
+        problems.some(
+          (p) =>
+            p.includes("exact-bet") &&
+            p.includes("win-outlines") &&
+            /drawing|order|list/i.test(p),
+        ),
+        `${mode}: ${problems.join("\n")}`,
+      ).toBe(true);
+    }
+  }, 20_000);
+
+  it("catches a box absent for 155 ms, never visible (opacity 0), or half visible all the time (fixQ3 #5)", async () => {
+    const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
+    const makeBoxFaultMod = (
+      mode: "gap-155ms" | "never-visible" | "half-visible",
+    ) =>
+      defineModule(
+        {
+          name: "mechanaria-box-presence-fault-frontend",
+          version: "0.1.0",
+          title: "Box presence fault",
+          about: "Injects gap, invisible, or half-opacity plain box faults.",
+          settings: {},
+          triggers: {
+            showFault: {
+              finishes: "done",
+              with: { positions: { type: "data" } },
+            },
+            clear: { finishes: "done" },
+          },
+          events: { done: {} },
+          reads: {},
+          references: { root: { kind: "element", title: "Outlines" } },
+          fields: {},
+          orchestrations: {},
+        },
+        (ctx, desc) => {
+          const st = ctx.system(stage);
+          const clk = ctx.system(clock);
+          const el = st.element(ctx.references["root"]);
+          const drawing = el?.attachDrawing();
+          let stopFrames: (() => void) | undefined;
+          return createRunning(desc, () => ({
+            triggers: {
+              showFault(data) {
+                stopFrames?.();
+                const raw =
+                  (data["positions"] as [number, number][] | undefined) ?? [];
+                const start = clk.now();
+                const drawAt = (opacity: number | undefined) => {
+                  if (!el || !drawing) return;
+                  if (opacity === undefined) {
+                    drawing.draw([]);
+                    return;
+                  }
+                  const shapes = raw.flatMap(([reel, row]) => {
+                    const cell = el.grid.cells[reel]?.[row];
+                    if (!cell) return [];
+                    const lw = Math.min(cell.width, cell.height) * 0.05;
+                    return [
+                      {
+                        shape: "rectangle" as const,
+                        x: cell.x + lw,
+                        y: cell.y + lw,
+                        width: cell.width - 2 * lw,
+                        height: cell.height - 2 * lw,
+                        corner: 2 * lw,
+                        line: "#ffd34d",
+                        lineWidth: lw,
+                        opacity,
+                      },
+                    ];
+                  });
+                  drawing.draw(shapes);
+                };
+                drawAt(
+                  mode === "never-visible"
+                    ? 0
+                    : mode === "half-visible"
+                      ? 0.5
+                      : 1,
+                );
+                return new Promise<void>((resolve) => {
+                  stopFrames = clk.eachFrame((now) => {
+                    const elapsed = now - start;
+                    if (elapsed >= 600) {
+                      stopFrames?.();
+                      stopFrames = undefined;
+                      drawing?.draw([]);
+                      resolve();
+                      return;
+                    }
+                    if (mode === "gap-155ms") {
+                      drawAt(elapsed >= 200 && elapsed < 355 ? undefined : 1);
+                    } else if (mode === "never-visible") {
+                      drawAt(0);
+                    } else {
+                      drawAt(0.5);
+                    }
+                  });
+                });
+              },
+              clear() {
+                stopFrames?.();
+                stopFrames = undefined;
+                drawing?.draw([]);
+              },
+            },
+            snap() {
+              stopFrames?.();
+              stopFrames = undefined;
+              drawing?.draw([]);
+            },
+          }));
+        },
+      );
+
+    for (const [mode, pattern] of [
+      ["gap-155ms", /disappear|missing|absent|present/i],
+      ["never-visible", /visible|opacity|0/i],
+      ["half-visible", /full opacity|160|0\.5/i],
+    ] as const) {
+      const mod = makeBoxFaultMod(mode);
+      const input = withGame(pocket, (g) => {
+        const fe = g["frontend"] as {
+          children: Record<string, unknown>;
+          orchestrations: Record<string, unknown>;
+        };
+        delete fe.children["winPresentation"];
+        fe.children["idleHighlight"] = {
+          library: "mechanaria-win-highlight-frontend",
+          version: "0.1.0",
+          settings: {
+            time: 600,
+            maxTime: 1200,
+            mediumLimit: 3,
+            bigLimit: 5,
+            strength: 1,
+          },
+          references: {
+            root: { scene: "pocket-table", element: "reel-area" },
+            cells: { scene: "pocket-table", element: "win-outlines" },
+            glow: { scene: "pocket-table", element: "table" },
+            sound: { sound: "line-win" },
+          },
+        };
+        fe.children["winCounter"] = {
+          library: "mechanaria-counter-frontend",
+          version: "0.1.0",
+          settings: { mediumLimit: 3, bigLimit: 5 },
+          references: {
+            root: { scene: "pocket-table", element: "win-readout" },
+            tick: { sound: "count-up-tick" },
+          },
+        };
+        fe.children["faultBox"] = {
+          library: "mechanaria-box-presence-fault-frontend",
+          version: "0.1.0",
+          references: {
+            root: { scene: "pocket-table", element: "win-outlines" },
+          },
+        };
+        delete fe.orchestrations["winSparkle"];
+        delete fe.orchestrations["winFlourish"];
+        delete fe.orchestrations["chimeOnFlourish"];
+        fe.orchestrations["resetWinCounter"] = {
+          title: "Reset counter on round start",
+          on: { round: "round-started" },
+          phase: "before",
+          do: [
+            { block: "call", target: "faultBox", trigger: "clear" },
+            { block: "call", target: "winCounter", trigger: "reset" },
+          ],
+        };
+        fe.orchestrations["presentFaultQuiet"] = {
+          title: "Present faulty plain box then show amount",
+          on: { round: "win-rules-evaluated" },
+          phase: "after",
+          do: [
+            {
+              block: "for-each",
+              item: "win",
+              in: { from: "event.payload.candidates" },
+              do: [
+                {
+                  block: "if",
+                  condition: {
+                    left: { from: "win.disposition" },
+                    is: "equal",
+                    right: { value: "accepted" },
+                  },
+                  then: [
+                    {
+                      block: "call",
+                      target: "faultBox",
+                      trigger: "showFault",
+                      with: { positions: { from: "win.positions" } },
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              block: "if",
+              condition: {
+                left: { from: "settled.win" },
+                is: "above",
+                right: { value: "0" },
+              },
+              then: [
+                {
+                  block: "call",
+                  target: "winCounter",
+                  trigger: "countTo",
+                  with: { amount: { from: "settled.win" } },
+                },
+              ],
+            },
+          ],
+        };
+      });
+      const problems = await checkCelebration({
+        ...input,
+        extraLibraries: [mod],
+      });
+      expect(
+        problems.some((p) => pattern.test(p)),
+        `${mode}: ${problems.join("\n")}`,
+      ).toBe(true);
+    }
+  }, 20_000);
+
+  it("catches two-line quiet amount shown at 736 ms and single-line ending at 624 ms (fixQ3 #6)", async () => {
+    const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
+
+    // 1. Two-line quiet round (1,200 ms): amount appears at 736 ms while line 2 boxes still run
+    const earlyAt736Mod = defineModule(
+      {
+        name: "mechanaria-early-736-frontend",
+        version: "0.1.0",
+        title: "Early 736 ms trigger",
+        about: "Emits ready 736 ms after win-rules-evaluated without blocking.",
+        settings: {},
+        triggers: {
+          schedule: { finishes: "done" },
+          cancel: { finishes: "done" },
+        },
+        events: { done: {}, fire: {} },
+        reads: {},
+        references: { root: { kind: "element", title: "Root" } },
+        fields: {},
+        orchestrations: {},
+      },
+      (ctx, desc) => {
+        const clk = ctx.system(clock);
+        let cancelTimer: (() => void) | undefined;
+        return createRunning(desc, (announce) => ({
+          triggers: {
+            schedule() {
+              cancelTimer?.();
+              cancelTimer = clk.after(736, () => {
+                cancelTimer = undefined;
+                announce("fire", {});
+              });
+            },
+            cancel() {
+              cancelTimer?.();
+              cancelTimer = undefined;
+            },
+          },
+          snap() {
+            cancelTimer?.();
+            cancelTimer = undefined;
+          },
+        }));
+      },
+    );
+    const twoLineEarly = await checkCelebration({
+      ...withGame(pocket, (g) => {
+        const fe = g["frontend"] as {
+          children: Record<string, unknown>;
+          orchestrations: Record<string, unknown>;
+        };
+        fe.children["early736"] = {
+          library: "mechanaria-early-736-frontend",
+          version: "0.1.0",
+          references: { root: { scene: "pocket-table", element: "table" } },
+        };
+        fe.orchestrations["cancelEarly736"] = {
+          title: "Cancel timer on round start",
+          on: { round: "round-started" },
+          phase: "before",
+          do: [{ block: "call", target: "early736", trigger: "cancel" }],
+        };
+        fe.orchestrations["scheduleEarly736"] = {
+          title: "Schedule amount at 736 ms on quiet win",
+          on: { round: "win-rules-evaluated" },
+          phase: "before",
+          do: [
+            {
+              block: "if",
+              condition: {
+                left: { from: "settled.win" },
+                is: "above",
+                right: { value: "0" },
+              },
+              then: [
+                { block: "call", target: "early736", trigger: "schedule" },
+              ],
+            },
+          ],
+        };
+        fe.orchestrations["showEarly736"] = {
+          title: "Show win amount at 736 ms",
+          on: { target: "early736", event: "fire" },
+          do: [
+            {
+              block: "if",
+              condition: {
+                left: { from: "lifecycle" },
+                is: "equal",
+                right: { value: "presenting" },
+              },
+              then: [
+                {
+                  block: "call",
+                  target: "winPresentation.counter",
+                  trigger: "countTo",
+                  with: { amount: { from: "settled.win" } },
+                },
+              ],
+            },
+          ],
+        };
+      }),
+      extraLibraries: [earlyAt736Mod],
+    });
+    expect(
+      twoLineEarly.some(
+        (p) => p.includes("line+line") && /before boxes finished/i.test(p),
+      ),
+      twoLineEarly.join("\n"),
+    ).toBe(true);
+
+    // 2. Single-line quiet round ending at 624 ms (> 600 ms + 1 frame)
+    const lateSingle = await checkCelebration(
+      withGame(pocket, (g) => {
+        const children = (
+          g["frontend"] as {
+            children: Record<string, { settings?: Record<string, unknown> }>;
+          }
+        ).children;
+        const wp = children["winPresentation"]!;
+        wp.settings = { ...wp.settings, "highlight.time": 616 };
+      }),
+    );
+    expect(
+      lateSingle.some((p) => /624 ms.*outside/i.test(p)),
+      lateSingle.join("\n"),
+    ).toBe(true);
+  }, 20_000);
+
+  it("passes a proper game that plays win-sparkle stars without moving symbols even though win clip exists (fixQ3 #7)", async () => {
+    const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
+    const starsOnlyProblems = await checkCelebration(
+      withGame(pocket, (g) => {
+        const orchs = (
+          g["frontend"] as { orchestrations: Record<string, unknown> }
+        ).orchestrations;
+        // Replace winSparkle so it plays only win-sparkle stars (never reelSet.playClip "win"),
+        // while the "win" symbol clip still exists in pocket-table's motion file.
+        orchs["winSparkle"] = {
+          title: "Play win-sparkle stars only on celebrated wins",
+          on: { round: "win-rules-evaluated" },
+          phase: "after",
+          do: [
+            {
+              block: "if",
+              condition: {
+                left: { from: "settled.celebrates" },
+                is: "equal",
+                right: { value: true },
+              },
+              then: [
+                {
+                  block: "for-each",
+                  item: "win",
+                  in: { from: "event.payload.candidates" },
+                  do: [
+                    {
+                      block: "if",
+                      condition: {
+                        left: { from: "win.disposition" },
+                        is: "equal",
+                        right: { value: "accepted" },
+                      },
+                      then: [
+                        {
+                          block: "for-each",
+                          item: "cell",
+                          in: { from: "win.positions" },
+                          do: [
+                            {
+                              block: "call",
+                              target: "stage",
+                              trigger: "playSceneClip",
+                              wait: false,
+                              with: {
+                                scene: { value: "pocket-table" },
+                                clip: { value: "win-sparkle" },
+                                position: { from: "cell" },
+                              },
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        };
+      }),
+    );
+    expect(starsOnlyProblems).toEqual([]);
+  }, 20_000);
 });
