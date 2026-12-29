@@ -179,6 +179,21 @@ For a version 5 concept, **Step by step** is chosen first when the picture is
 split, and **One pass** warns that it may leave a side piece behind. **Split
 again** starts with the way of the split in use.
 
+## Symbol sheets and lifted boards
+
+Run `tools/symbols-run.ts` from `apps/scenaria` after `corepack pnpm run build:libs`
+to probe or run Slice 13 symbol workflows against a local ComfyUI host (`--comfy http://127.0.0.1:8188`):
+
+```sh
+node --import tsx tools/symbols-run.ts --check-only --comfy http://127.0.0.1:8188
+node --import tsx tools/symbols-run.ts --mode concept --input INPUT.json --out OUTPUT --comfy http://127.0.0.1:8188
+node --import tsx tools/symbols-run.ts --mode sheet --input INPUT.json --concept CONCEPT.png --out OUTPUT --comfy http://127.0.0.1:8188
+node --import tsx tools/symbols-run.ts --mode lift --input INPUT.json --concept CONCEPT.png --board-region 312,166,528,328 --out OUTPUT --comfy http://127.0.0.1:8188
+```
+
+`INPUT.json` holds `{ plan, look, boardState?, hasFigure? }` where `look` has all five fields
+(`style`, `line`, `form`, `material`, `light`). Pass `--finish none` to skip the matched finish.
+
 ## Shared boundaries
 
 - [Contracts](../../libs/scenaria/contracts/index.ts) exports Zod values and inferred types

@@ -11,6 +11,11 @@ import { InvalidLayerArtwork } from '../../../libs/scenaria/provider/layers.ts';
 import { isDesignProcessing } from '../../../libs/scenaria/provider/design.ts';
 import { lookupConceptLayerStage, lookupLayer } from '../../../libs/scenaria/provider/workflows.ts';
 import { currentClaim, type Job } from '../../../libs/scenaria/queue/index.ts';
+import {
+  extractBoardPlaces,
+  separateSheetSymbols,
+  SYMBOL_SETTINGS_VERSION,
+} from '../../../libs/scenaria/symbols/index.ts';
 import { firstStepJobId, measureTry, parseTriesCheckpoint, trySeed } from '../../../libs/scenaria/tries/index.ts';
 import { readImage } from './build-art.ts';
 import { advance, publishStep, type BuildStep } from './build-step.ts';
@@ -20,8 +25,9 @@ import type { Handler } from './runner.ts';
 type Database = ReturnType<typeof openDatabase>;
 
 async function stripMetadata(result: OperationResult): Promise<Buffer> {
-  if (result.png) {
-    return sharp(result.png, { ignoreIcc: true }).png().toBuffer();
+  const pngBytes = result.png ?? result.layer?.original;
+  if (pngBytes) {
+    return sharp(pngBytes, { ignoreIcc: true }).png().toBuffer();
   }
   return sharp(result.rgba, {
     raw: { width: result.dimensions.width, height: result.dimensions.height, channels: 4 },
@@ -192,6 +198,8 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
           || (result.layer?.additionalPictures?.length ?? 0) !== (stage ? stage.pictures - 1 : 3)) {
           return { kind: 'reject' };
         }
+      } else if (operation.kind === 'symbolSheet' || operation.kind === 'enlargeBoard') {
+        if (!equal(result.dimensions, operation.outputDimensions)) return { kind: 'reject' };
       } else if (!equal(result.dimensions, operation.dimensions)) {
         return { kind: 'reject' };
       }
@@ -218,13 +226,57 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
         ? [{ x: 0, y: 0, ...cropMeta.output }]
         : 'region' in payload.operation ? [payload.operation.region]
         : 'regions' in payload.operation ? payload.operation.regions : undefined;
-      const measures = measureTry({
+      const baseMeasures = measureTry({
         dimensions: result.dimensions,
         rgba: result.rgba,
         ...(sourceRgba && { sourceRgba }),
         ...(regions && { regions }),
         ...(payload.areas && { areas: payload.areas }),
       });
+
+      let extraSettings: Record<string, z.JSONType> = {};
+      let measures = baseMeasures;
+
+      if (operation.kind === 'symbolSheet') {
+        const separation = separateSheetSymbols(result.rgba, result.dimensions);
+        measures = {
+          ...baseMeasures,
+          symbolCount: separation.pieces.length,
+          settingsVersion: SYMBOL_SETTINGS_VERSION,
+        };
+        extraSettings = {
+          settingsVersion: SYMBOL_SETTINGS_VERSION,
+          look: operation.look,
+          boardState: operation.boardState,
+          symbolNames: operation.symbolNames,
+          symbolCount: separation.pieces.length,
+          countStatus: separation.countStatus,
+          ...(separation.warning && { warning: separation.warning }),
+        };
+      } else if (operation.kind === 'enlargeBoard') {
+        const extraction = extractBoardPlaces(result.rgba, result.dimensions, operation.grid);
+        if (!extraction.canLift) {
+          return recordFailure(job, extraction.reason ?? 'Board has fewer than 6 usable places and cannot be lifted.')
+            ?? { kind: 'blocked' };
+        }
+        measures = {
+          ...baseMeasures,
+          usablePlaces: extraction.usableCount,
+          settingsVersion: SYMBOL_SETTINGS_VERSION,
+        };
+        extraSettings = {
+          settingsVersion: SYMBOL_SETTINGS_VERSION,
+          grid: operation.grid,
+          usableCount: extraction.usableCount,
+          places: extraction.places.map(p => ({
+            index: p.index,
+            row: p.row,
+            column: p.column,
+            status: p.status,
+            cellRegion: p.cellRegion,
+          })),
+        };
+      }
 
       const variantId = randomUUID();
       const { dimensions, provider, model, workflow, requestId } = result;
@@ -251,7 +303,7 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
         workflow,
         references: 'references' in payload.operation ? payload.operation.references : [],
         derivatives: extraLayers.map(l => l.id),
-        settings: { step: payload.step, tryIndex, seed, requestId },
+        settings: { step: payload.step, tryIndex, seed, requestId, ...extraSettings },
       }, [{ id: variantId, bytes: strippedPng }, ...extraLayers]);
 
       const nextTries = [

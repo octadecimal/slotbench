@@ -68,7 +68,8 @@ const fluxNodes = ['CheckpointLoaderSimple', 'CLIPTextEncode', 'FluxGuidance', '
 export const segmenter = BACKGROUND_REMOVAL_MODEL;
 const layerIds = { extract: 'biref-cut', refine: 'guided-mask', regenerate: 'flux-variant',
   inpaint: 'flux-empty', reconstruct: 'flux-plate', reelArea: 'flux-reel-area',
-  removeForeground: 'flux-remove-foreground', removeFrame: 'flux-remove-frame', splitImage: 'qwen-image-layered' } as const;
+  removeForeground: 'flux-remove-foreground', removeFrame: 'flux-remove-frame', splitImage: 'qwen-image-layered',
+  symbolSheet: 'flux-symbol-sheet', enlargeBoard: 'ultrasharp-board' } as const;
 const sceneryId = 'flux-scenery';
 // These fill hidden areas of a split's layers. Local fill paints the Background and the Panel, and Kontext completes a Frame.
 const layerFillId = 'flux-layer-fill', frameFillId = 'flux-frame-fill';
@@ -100,7 +101,8 @@ export function selectLayerWorkflow(kind: keyof typeof layerIds, recorded?: Work
   }
   if (parsed.data && choice !== 'latest') return parsed.data;
   if ([sceneryId, layerFillId, frameFillId, controlId, kontextId, outlineId, layerIds.reelArea,
-    layerIds.removeForeground, layerIds.removeFrame, layerIds.splitImage].includes(id)) return { id, version: 'v1' };
+    layerIds.removeForeground, layerIds.removeFrame, layerIds.splitImage,
+    layerIds.symbolSheet, layerIds.enlargeBoard].includes(id)) return { id, version: 'v1' };
   if (id === 'biref-cut' || id === 'flux-variant') return { id, version: 'v4' };
   const version = id === 'flux-plate' ? 'v6' : 'v2';
   return { id, version };
@@ -403,6 +405,67 @@ export function lookupConceptLayerStage(workflow: Workflow) {
   return stages.get(workflow.id + '/' + workflow.version);
 }
 
+/** Single place naming the enlarger model so another can take over later. */
+export const enlargerModel = '4x-UltraSharp.pth';
+export const symbolSheetWorkflow = Object.freeze({ id: 'flux-symbol-sheet', version: 'v1' } as const);
+export const enlargeBoardWorkflow = Object.freeze({ id: 'ultrasharp-board', version: 'v1' } as const);
+
+export type SymbolStage = {
+  kind: 'symbolSheet' | 'enlargeBoard';
+  model: string;
+  nodes: string[];
+  wholeGame: true;
+  conceptLayers?: Readonly<Record<string, string>>;
+  upscaleModel?: string;
+  settings: Record<string, z.JSONType>;
+  graph: (input: StageInputs, prefix: string) => Graph;
+  timeoutMs: number;
+  maxFileBytes: number;
+  localRedesign?: undefined;
+  controlNet?: undefined;
+};
+
+function enlargeBoardGraph(prefix: string): Graph {
+  return {
+    '1': { class_type: 'LoadImage', inputs: { image: prefix + '.png' } },
+    '2': { class_type: 'UpscaleModelLoader', inputs: { model_name: enlargerModel } },
+    '3': { class_type: 'ImageUpscaleWithModel', inputs: { upscale_model: ['2', 0], image: ['1', 0] } },
+    '4': { class_type: 'BiRefNetRMBG', inputs: { image: ['3', 0], ...backgroundRemovalNode('3').inputs } },
+    '5': { class_type: 'InvertMask', inputs: { mask: ['4', 1] } },
+    '6': { class_type: 'JoinImageWithAlpha', inputs: { image: ['3', 0], alpha: ['5', 0] } },
+    '7': { class_type: 'SaveImage', inputs: { images: ['6', 0], filename_prefix: prefix } },
+  };
+}
+
+const symbolStages = new Map<string, SymbolStage>([
+  [symbolSheetWorkflow.id + '/' + symbolSheetWorkflow.version, {
+    kind: 'symbolSheet',
+    model: kontext.unet,
+    nodes: [...kontextNodes, ...segmentNodes],
+    wholeGame: true,
+    conceptLayers: kontextFiles,
+    settings: kontext,
+    graph: (input, prefix) => kontextGraph({ ...input, model: kontext.unet, settings: kontext }, prefix),
+    timeoutMs: 300_000,
+    maxFileBytes: 8 * 1024 * 1024,
+  }],
+  [enlargeBoardWorkflow.id + '/' + enlargeBoardWorkflow.version, {
+    kind: 'enlargeBoard',
+    model: enlargerModel,
+    nodes: ['LoadImage', 'UpscaleModelLoader', 'ImageUpscaleWithModel', 'BiRefNetRMBG', 'InvertMask', 'JoinImageWithAlpha', 'SaveImage'],
+    wholeGame: true,
+    upscaleModel: enlargerModel,
+    settings: { upscaleModel: enlargerModel, segmenter },
+    graph: (_input, prefix) => enlargeBoardGraph(prefix),
+    timeoutMs: 300_000,
+    maxFileBytes: 32 * 1024 * 1024,
+  }],
+]);
+
+export function lookupSymbolStage(workflow: Workflow) {
+  return symbolStages.get(workflow.id + '/' + workflow.version);
+}
+
 function segment(id: string) {
   const node = backgroundRemovalNode(id);
   return { class_type: node.class_type, inputs: { ...node.inputs } };
@@ -549,8 +612,14 @@ export function prepareConcept(raw: unknown, prefix: string) {
   };
 }
 
-type RequirementSource = Pick<Entry, 'model' | 'nodes' | 'controlNet' | 'localRedesign' | 'conceptLayers'> & {
-  settings: Pick<FluxInputs['settings'], 'sampler' | 'scheduler'>;
+type RequirementSource = {
+  model: string;
+  nodes: string[];
+  controlNet?: string | undefined;
+  localRedesign?: Entry['localRedesign'] | undefined;
+  conceptLayers?: Entry['conceptLayers'] | undefined;
+  upscaleModel?: string | undefined;
+  settings: Record<string, unknown>;
 };
 
 export function workflowRequirements(entry: RequirementSource): ImageHostRequirements {
@@ -575,9 +644,13 @@ export function workflowRequirements(entry: RequirementSource): ImageHostRequire
     if (name === 'VAELoader' && entry.conceptLayers?.vae) {
       menuChecks.push({ node: name, input: 'vae_name', value: entry.conceptLayers.vae, kind: 'file' });
     }
+    if (name === 'UpscaleModelLoader' && entry.upscaleModel) {
+      menuChecks.push({ node: name, input: 'model_name', value: entry.upscaleModel, kind: 'file' });
+      files.push({ folder: 'upscale_models', file: entry.upscaleModel });
+    }
     if (name === 'KSampler') {
-      menuChecks.push({ node: name, input: 'sampler_name', value: entry.settings.sampler, kind: 'option' });
-      menuChecks.push({ node: name, input: 'scheduler', value: entry.settings.scheduler, kind: 'option' });
+      menuChecks.push({ node: name, input: 'sampler_name', value: String(entry.settings.sampler), kind: 'option' });
+      menuChecks.push({ node: name, input: 'scheduler', value: String(entry.settings.scheduler), kind: 'option' });
     }
     if (name === 'BiRefNetRMBG') {
       menuChecks.push(...(backgroundRemovalSegmentRequirements.menuChecks ?? []));

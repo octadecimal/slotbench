@@ -58,7 +58,7 @@ export const StepJob = z.strictObject({
   firstJobId: Id.optional(),
   workflow: Workflow,
   operation: OperationInput.shape.operation,
-  count: z.literal(3).default(3),
+  count: z.union([z.literal(1), z.literal(3)]).default(3),
   plan: GamePlan.optional(),
   areas: z.array(StepArea).min(1).optional(),
 }).refine(({ operation }) => validOperation(operation), 'Operation lies outside the source')
@@ -76,6 +76,10 @@ export const TryMeasures = z.strictObject({
     width: z.number().min(0).max(1),
     height: z.number().min(0).max(1),
   }).optional(),
+  symbolCount: z.int().nonnegative().optional(),
+  usablePlaces: z.int().nonnegative().optional(),
+  settingsVersion: z.string().min(1).optional(),
+  limitsReached: z.array(z.string().min(1)).optional(),
 });
 export type TryMeasures = z.infer<typeof TryMeasures>;
 

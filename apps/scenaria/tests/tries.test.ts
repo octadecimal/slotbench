@@ -232,8 +232,9 @@ void test('all specified record shapes validate and reject invalid inputs', () =
   assert.equal(stepPayload.kind, 'step');
   assert.equal(stepPayload.count, 3);
 
-  // Rejects non-3 count, out-of-bounds operation, and out-of-bounds area.
-  assert.throws(() => StepJob.parse({ ...conceptStepInput(), count: 1 }));
+  // Accepts count 1 (single-try steps) and rejects non-1/3 counts, out-of-bounds operation, and out-of-bounds area.
+  assert.equal(StepJob.parse({ ...conceptStepInput(), count: 1 }).count, 1);
+  assert.throws(() => StepJob.parse({ ...conceptStepInput(), count: 2 }));
   assert.throws(() => StepJob.parse({
     kind: 'step',
     step: 'empty-bg',

@@ -26,6 +26,7 @@ import {
   lookup,
   lookupConceptLayerStage,
   lookupLayer,
+  lookupSymbolStage,
   outlineId,
   prepareConcept,
   ProviderError,
@@ -38,7 +39,8 @@ export { chooseKeyColor, findReelArea, keyColors, reelAreaLimits,
   type KeyColor, type ReelArea, type ReelAreaRefusal } from './reel-area.ts';
 export {
   conceptGuideKind, conceptGuideSpec, conceptGuideSpecFor, conceptGuideSvg, conceptInstructions, ConceptProvenance,
-  guidedConceptWorkflow, isGuidedConcept, ProviderError, selectConceptWorkflow, selectLayerWorkflow, selectRepairWorkflow,
+  enlargeBoardWorkflow, enlargerModel, guidedConceptWorkflow, isGuidedConcept, localConceptWorkflowDefault,
+  lookupSymbolStage, ProviderError, selectConceptWorkflow, selectLayerWorkflow, selectRepairWorkflow, symbolSheetWorkflow,
   type ConceptGuideSpec,
 } from './workflows.ts';
 
@@ -67,15 +69,17 @@ export type CaptureOperation = (input: OperationInput, pictures: readonly Buffer
 
 /** Worker configuration only. Never accept a service address from an operation. */
 export function createComfyProvider(endpoint: string, {
-  timeoutMs, resolve, localRedesign = false, localConceptLayers = false, capture,
+  timeoutMs, resolve, localRedesign = false, localConceptLayers = false, wholeGame = false, capture,
 }: { timeoutMs?: number; resolve?: LayerResolver; localRedesign?: boolean | 'control';
-  localConceptLayers?: boolean; capture?: CaptureOperation } = {}) {
+  localConceptLayers?: boolean; wholeGame?: boolean; capture?: CaptureOperation } = {}) {
   const host = createImageHost(endpoint, timeoutMs !== undefined ? { timeoutMs } : {});
 
   /** A workflow without its grant is treated as one that doesn't exist. */
-  function granted<T extends ReturnType<typeof lookup> | ReturnType<typeof lookupConceptLayerStage>>(workflow: Workflow, entry: T) {
-    return (entry?.localRedesign && !allowsLocalRedesign(workflow))
-      || (entry?.conceptLayers && !localConceptLayers) ? undefined : entry;
+  function granted<T extends ReturnType<typeof lookup> | ReturnType<typeof lookupConceptLayerStage> | ReturnType<typeof lookupSymbolStage>>(workflow: Workflow, entry: T) {
+    if (!entry) return undefined;
+    if ('wholeGame' in entry && entry.wholeGame) return wholeGame ? entry : undefined;
+    return (entry.localRedesign && !allowsLocalRedesign(workflow))
+      || (entry.conceptLayers && !localConceptLayers) ? undefined : entry;
   }
 
   function allowsLocalRedesign(workflow: Workflow) {
@@ -86,7 +90,8 @@ export function createComfyProvider(endpoint: string, {
   async function dependencies(workflow: Workflow, cancellation?: AbortSignal): Promise<WorkflowDependencies> {
     cancellation?.throwIfAborted();
     const parsed = Workflow.safeParse(workflow);
-    const entry = parsed.success && granted(parsed.data, lookupConceptLayerStage(parsed.data) ?? lookup(parsed.data));
+    const entry = parsed.success && granted(parsed.data,
+      lookupSymbolStage(parsed.data) ?? lookupConceptLayerStage(parsed.data) ?? lookup(parsed.data));
     if (!entry) return { status: 'unknown_workflow', missingFiles: [] };
     try {
       return await host.checkDependencies(workflowRequirements(entry), cancellation);
@@ -113,6 +118,7 @@ export function createComfyProvider(endpoint: string, {
     report?: ReportOperationSteps,
     count = 1,
     stageTimeout?: number,
+    maxFileBytes = SCENARIA_PNG_LIMIT,
   ) {
     try {
       const job = defineImageHostJob({
@@ -123,7 +129,7 @@ export function createComfyProvider(endpoint: string, {
           pictures: count,
           format: 'png',
           size,
-          maxFileBytes: SCENARIA_PNG_LIMIT,
+          maxFileBytes,
         },
         ...(stageTimeout !== undefined ? { timeoutMs: stageTimeout } : {}),
         ...(upload ? { uploads: [{ bytes: upload.bytes, format: 'png' }] } : {}),
@@ -246,12 +252,85 @@ export function createComfyProvider(endpoint: string, {
         ...(remaining.length && { additionalPictures: remaining }) } });
   }
 
+  async function runSymbolStage(
+    input: OperationInput,
+    operation: Extract<OperationInput['operation'], { kind: 'symbolSheet' | 'enlargeBoard' }>,
+    signal: AbortSignal,
+    report?: ReportOperationSteps,
+  ) {
+    signal.throwIfAborted();
+    const { requestId, workflow } = input;
+    const stage = granted(workflow, lookupSymbolStage(workflow));
+    if (stage?.kind !== operation.kind) {
+      throw new ProviderError('unavailable', 'Symbol workflow unavailable');
+    }
+    const { status, missingFiles } = await dependencies(workflow, signal);
+    if (status !== 'ready') {
+      if (status !== 'missing_dependency') throw new ProviderError('unavailable', 'Symbol workflow dependencies unavailable');
+      throw new ProviderError(status, missingFiles.length ? 'Missing model files: ' + missingFiles.join(', ') : 'Symbol workflow nodes unavailable');
+    }
+    const { source } = await readLayerSource(operation, resolve, signal);
+    const sourceSize = operation.dimensions;
+    const image = sharp(source, { raw: { ...sourceSize, channels: 4 } });
+    const cropRegion = operation.kind === 'symbolSheet' ? operation.referenceRegion : operation.region;
+    if (cropRegion) {
+      image.extract({
+        left: cropRegion.x,
+        top: cropRegion.y,
+        width: cropRegion.width,
+        height: cropRegion.height,
+      });
+    }
+    if (operation.kind === 'symbolSheet') {
+      const refW = cropRegion?.width ?? sourceSize.width;
+      const refH = cropRegion?.height ?? sourceSize.height;
+      if (refW !== operation.outputDimensions.width || refH !== operation.outputDimensions.height) {
+        image.resize(operation.outputDimensions.width, operation.outputDimensions.height, { fit: 'fill', kernel: 'lanczos3' });
+      }
+    }
+    const bytes = await image.removeAlpha().png().toBuffer();
+    const usedSeed = input.seed ?? 0;
+    const promptText = operation.kind === 'symbolSheet' ? operation.prompt : 'enlarge board';
+    const outputNode = operation.kind === 'enlargeBoard' ? '7' : '8';
+    const { first: { rgba, png } } = await execute(
+      workflowRequirements(stage),
+      runPrefix => stage.graph({ seed: usedSeed, dimensions: operation.outputDimensions, prompt: promptText }, runPrefix),
+      outputNode,
+      operation.outputDimensions,
+      signal,
+      { bytes },
+      report,
+      1,
+      stage.timeoutMs,
+      stage.maxFileBytes,
+    );
+    if (capture) await capture(input, [png], bytes);
+    return OperationResult.parse({
+      requestId,
+      workflow,
+      provider: 'comfyui',
+      model: stage.model,
+      dimensions: operation.outputDimensions,
+      rgba,
+      layer: {
+        operation,
+        original: png,
+        seed: usedSeed,
+        settings: stage.settings,
+        processing: workflow.id + '-' + workflow.version,
+      },
+    });
+  }
+
   const run: ImageOperations['run'] = async (input, signal, report) => {
     const parsed = OperationInput.safeParse(input);
     if (!parsed.success) throw new ProviderError('failed', 'Invalid operation');
     const { operation } = parsed.data;
     if (operation.kind === 'concept') return (await runWithProvenance(parsed.data, signal, report)).result;
     if (isConceptLayerOperation(operation)) return runStage(parsed.data, operation, signal, report);
+    if (operation.kind === 'symbolSheet' || operation.kind === 'enlargeBoard') {
+      return runSymbolStage(parsed.data, operation, signal, report);
+    }
     return (await runLayer(parsed.data, signal)).result;
   };
   return { probe, dependencies, available, run, runWithProvenance, runLayer };

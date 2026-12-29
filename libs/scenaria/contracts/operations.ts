@@ -89,6 +89,19 @@ export type ShapeDrawing = z.infer<typeof ShapeDrawing>;
 export const Workflow = z.strictObject({ id: Id, version: Id });
 export type Workflow = z.infer<typeof Workflow>;
 
+const lookText = z.string().trim().min(1, 'Required').max(240);
+export const SymbolLook = z.strictObject({
+  style: lookText,
+  line: lookText.refine(
+    value => value.toLowerCase() !== 'none',
+    'Line must be a descriptive phrase (for example "no outline around any symbol"), not bare "none"',
+  ),
+  form: lookText,
+  material: lookText,
+  light: lookText,
+});
+export type SymbolLook = z.infer<typeof SymbolLook>;
+
 const ConceptLayerOperation = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('removeForeground'), ...source, prompt }),
   z.strictObject({ kind: z.literal('removeFrame'), ...source, prompt }),
@@ -115,7 +128,31 @@ const Operation = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('refine'), ...source, maskId: Id, marks: z.array(mark).min(1) }),
   z.strictObject({ kind: z.literal('regenerate'), ...source, region: Region, prompt,
     drawing: ShapeDrawing.exactOptional() }),
+  z.strictObject({
+    kind: z.literal('symbolSheet'),
+    ...source,
+    referenceRegion: Region.optional(),
+    outputDimensions: Dimensions,
+    prompt,
+    look: SymbolLook,
+    symbolNames: z.array(z.string().trim().min(1).max(240)).length(6),
+    boardState: z.enum(['with_symbols', 'empty_reels']),
+    hasFigure: z.boolean().default(true),
+  }),
+  z.strictObject({
+    kind: z.literal('enlargeBoard'),
+    ...source,
+    region: Region,
+    outputDimensions: Dimensions,
+    grid: z.strictObject({ columns: z.int().min(1).max(12), rows: z.int().min(1).max(12) }),
+  }),
 ]);
+
+export function isSymbolStageOperation<T extends { kind: string }>(
+  operation: T,
+): operation is T & { kind: 'symbolSheet' | 'enlargeBoard' } {
+  return operation.kind === 'symbolSheet' || operation.kind === 'enlargeBoard';
+}
 
 export function validOperation(operation: z.infer<typeof Operation>): boolean {
   const { dimensions } = operation;
@@ -132,6 +169,19 @@ export function validOperation(operation: z.infer<typeof Operation>): boolean {
     case 'inpaint': return operation.regions.every(region => contains(dimensions, region));
     case 'refine': return operation.marks.every(stroke => stroke.points.every(({ x, y }) =>
       x >= 0 && x < dimensions.width && y >= 0 && y < dimensions.height));
+    case 'symbolSheet':
+      return (!operation.referenceRegion || contains(dimensions, operation.referenceRegion))
+        && operation.outputDimensions.width <= 2048
+        && operation.outputDimensions.height <= 2048
+        && operation.outputDimensions.width * operation.outputDimensions.height <= 1_572_864
+        && operation.outputDimensions.width % 16 === 0
+        && operation.outputDimensions.height % 16 === 0;
+    case 'enlargeBoard':
+      return contains(dimensions, operation.region)
+        && operation.outputDimensions.width === operation.region.width * 4
+        && operation.outputDimensions.height === operation.region.height * 4
+        && operation.outputDimensions.width <= 3072
+        && operation.outputDimensions.height <= 2048;
   }
 }
 
@@ -221,6 +271,12 @@ export const OperationResult = z.strictObject({
         return additionalPictures?.every(picture => picture.rgba.length === rgba.length && pngAtSize(picture.png, dimensions)) ?? false;
       }
       return !additionalPictures && source.width === dimensions.width && source.height === dimensions.height;
+    }
+    if (operation.kind === 'symbolSheet' || operation.kind === 'enlargeBoard') {
+      return !variant && !opening && !additionalPictures
+        && pngAtSize(layer.original, dimensions)
+        && operation.outputDimensions.width === dimensions.width
+        && operation.outputDimensions.height === dimensions.height;
     }
     if (additionalPictures) return false;
     // A whole-picture mask: no crop, no sprites.
