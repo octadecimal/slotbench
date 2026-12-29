@@ -1,0 +1,166 @@
+{
+  "evaluatorVersion": 4,
+  "events": [
+    {
+      "delta": "0",
+      "modePath": ["base"],
+      "payload": {
+        "kind": "round-started"
+      },
+      "runningTotal": "0",
+      "sequence": 0
+    },
+    {
+      "delta": "0",
+      "modePath": ["base"],
+      "payload": {
+        "kind": "spin-started"
+      },
+      "runningTotal": "0",
+      "sequence": 1
+    },
+    {
+      "delta": "0",
+      "modePath": ["base"],
+      "payload": {
+        "bound": 18,
+        "id": "reel-0",
+        "kind": "drawn",
+        "rejected": 0,
+        "value": 8
+      },
+      "runningTotal": "0",
+      "sequence": 2
+    },
+    {
+      "delta": "0",
+      "modePath": ["base"],
+      "payload": {
+        "bound": 18,
+        "id": "reel-1",
+        "kind": "drawn",
+        "rejected": 0,
+        "value": 9
+      },
+      "runningTotal": "0",
+      "sequence": 3
+    },
+    {
+      "delta": "0",
+      "modePath": ["base"],
+      "payload": {
+        "bound": 18,
+        "id": "reel-2",
+        "kind": "drawn",
+        "rejected": 0,
+        "value": 1
+      },
+      "runningTotal": "0",
+      "sequence": 4
+    },
+    {
+      "delta": "0",
+      "modePath": ["base"],
+      "payload": {
+        "bound": 18,
+        "id": "reel-3",
+        "kind": "drawn",
+        "rejected": 0,
+        "value": 6
+      },
+      "runningTotal": "0",
+      "sequence": 5
+    },
+    {
+      "delta": "0",
+      "modePath": ["base"],
+      "payload": {
+        "bound": 18,
+        "id": "reel-4",
+        "kind": "drawn",
+        "rejected": 0,
+        "value": 6
+      },
+      "runningTotal": "0",
+      "sequence": 6
+    },
+    {
+      "delta": "0",
+      "modePath": ["base"],
+      "payload": {
+        "columns": [
+          ["low-3", "high-1", "high-2"],
+          ["high-1", "low-2", "high-2"],
+          ["high-1", "low-1", "high-2"],
+          ["high-1", "low-1", "low-2"],
+          ["low-1", "low-2", "low-3"]
+        ],
+        "kind": "grid-revealed",
+        "stops": [8, 9, 1, 6, 6]
+      },
+      "runningTotal": "0",
+      "sequence": 7
+    },
+    {
+      "delta": "0",
+      "modePath": ["base"],
+      "payload": {
+        "candidates": [
+          {
+            "amount": "2000000",
+            "base": "2000000",
+            "bonuses": [],
+            "disposition": "accepted",
+            "id": "win-0",
+            "lineId": "bottom",
+            "multiplier": "1",
+            "positions": [
+              [0, 2],
+              [1, 2],
+              [2, 2]
+            ],
+            "ruleId": "line",
+            "symbolId": "high-2"
+          }
+        ],
+        "kind": "win-rules-evaluated"
+      },
+      "runningTotal": "0",
+      "sequence": 8
+    },
+    {
+      "delta": "2000000",
+      "modePath": ["base"],
+      "payload": {
+        "id": "win-0",
+        "kind": "award-applied",
+        "requested": "2000000"
+      },
+      "runningTotal": "2000000",
+      "sequence": 9
+    },
+    {
+      "delta": "0",
+      "modePath": ["base"],
+      "payload": {
+        "kind": "round-completed",
+        "reason": "finished"
+      },
+      "runningTotal": "2000000",
+      "sequence": 10
+    }
+  ],
+  "rules": {
+    "cap": "25000000",
+    "stepLimit": 4096
+  },
+  "seed": [
+    115, 97, 109, 112, 108, 101, 45, 115, 105, 120, 45, 100, 101, 109, 111, 45,
+    115, 101, 101, 100, 45, 48, 48, 49, 0, 0, 0, 0, 0, 0, 0, 43
+  ],
+  "snapshotId": "89ab8390cec3c60da3c2bfe3bed8d5c7db9f1dbc6a6c34d5b3a749f87b2220c8",
+  "streamVersion": 1,
+  "total": "2000000",
+  "version": 1,
+  "wager": "1000000"
+}

@@ -1,11 +1,8 @@
-import { mustPass } from "mechanaria-engine-core/contract";
+import { mustPass, type Data } from "mechanaria-engine-core/contract";
+import type { Game } from "mechanaria-engine-core/document";
 import { engineFields } from "mechanaria-engine-core/engine";
 import { formatMoney } from "mechanaria-engine-core/money";
-import {
-  buildGraph,
-  type Game,
-  type SceneTree,
-} from "mechanaria-engine-core/graph";
+import { buildGraph } from "mechanaria-engine-core/graph";
 import type { MathFacts } from "mechanaria-engine-core/math";
 import { createStandInClock } from "mechanaria-engine-core/systems/clock";
 import { createStandInAssets } from "mechanaria-engine-core/systems/frontend/assets";
@@ -13,7 +10,6 @@ import { createStandInAudio } from "mechanaria-engine-core/systems/frontend/audi
 import { createStandInInput } from "mechanaria-engine-core/systems/frontend/input";
 import {
   createStandInStage,
-  type Attached,
   type Pose,
   type Shape,
   type StandInStage,
@@ -24,14 +20,14 @@ import {
   toMinorUnits,
   type RecordedRound,
 } from "mechanaria-engine-core/wire";
-import { restBoxes, type LoadedScene } from "mechanaria-engine-frontend/scene";
+import { restBoxes, type Scene } from "mechanaria-engine-frontend/scene";
 import { createNetwork } from "mechanaria-engine-frontend/systems/network";
 import { scenesOf } from "./game-parts.ts";
 import { registry } from "./registry.ts";
 
 export interface CelebrationCheckInput {
   readonly game: Game;
-  readonly scene: LoadedScene;
+  readonly scene: Scene;
   readonly facts: MathFacts;
   readonly rounds: ReadonlyMap<string, RecordedRound>;
 }
@@ -42,14 +38,36 @@ const settle = async () => {
 
 const spinButtonFor = (game: Game) => {
   const hud = game.frontend.children["hud"];
-  const ref = hud?.references?.["spinButton.root"];
-  if (ref && typeof ref === "object" && "scene" in ref && "element" in ref) {
+  const refs =
+    hud && "references" in hud
+      ? (hud.references as Readonly<Record<string, unknown>>)
+      : undefined;
+  const ref = refs?.["spinButton.root"];
+  if (
+    ref &&
+    typeof ref === "object" &&
+    "scene" in ref &&
+    "element" in ref &&
+    typeof ref.scene === "string" &&
+    typeof ref.element === "string"
+  ) {
     return {
-      scene: String(ref.scene),
-      element: String(ref.element),
+      scene: ref.scene,
+      element: ref.element,
     };
   }
   return { scene: game.stage[0] ?? "pocket-table", element: "spin-button" };
+};
+
+const betLevelsOf = (game: Game): string[] => {
+  const operator = game.backend.children["operator"];
+  const raw =
+    operator && "settings" in operator
+      ? operator.settings["betLevels"]
+      : undefined;
+  return typeof raw === "string"
+    ? raw.split(/\s+/).filter(Boolean)
+    : ["100", "200", "500", "1000"];
 };
 
 function answeredWinRules(game: Game): string[] {
@@ -70,7 +88,9 @@ function answeredWinRules(game: Game): string[] {
       typeof record["right"] === "object" &&
       typeof (record["right"] as Record<string, unknown>)["value"] === "string"
     ) {
-      found.add((record["right"] as Record<string, unknown>)["value"] as string);
+      found.add(
+        (record["right"] as Record<string, unknown>)["value"] as string,
+      );
     }
     for (const value of Object.values(record)) visit(value);
   };
@@ -100,11 +120,14 @@ function makeLossFrom(base: RecordedRound): RecordedRound {
       runningTotal: "0",
     });
   }
-  return checkRecordedRound({
-    ...base,
-    total: "0",
-    events,
-  }).value!;
+  return mustPass(
+    "Loss round",
+    checkRecordedRound({
+      ...base,
+      total: "0",
+      events,
+    }),
+  );
 }
 
 function scaleRound(
@@ -209,7 +232,7 @@ function captureSnapshot(
       const textParts: string[] = [];
       let scale = 1;
       const shapeList: Shape[] = [];
-      for (const item of attached as readonly Attached[]) {
+      for (const item of attached) {
         if ("text" in item) {
           textParts.push(item.text);
           scale = item.scale ?? 1;
@@ -232,10 +255,7 @@ function isPlainBoxShape(shape: Shape): boolean {
   return shape.shape === "rectangle" && shape.fill === undefined;
 }
 
-function elementVisible(
-  elements: LoadedScene["elements"],
-  id: string,
-): boolean {
+function elementVisible(elements: Scene["elements"], id: string): boolean {
   for (const el of elements) {
     if (el.id === id) return el.placement.visible;
     if (el.children.length > 0) {
@@ -247,9 +267,9 @@ function elementVisible(
 }
 
 function findElement(
-  elements: LoadedScene["elements"],
+  elements: Scene["elements"],
   id: string,
-): LoadedScene["elements"][number] | undefined {
+): Scene["elements"][number] | undefined {
   for (const el of elements) {
     if (el.id === id) return el;
     if (el.children.length > 0) {
@@ -262,9 +282,8 @@ function findElement(
 
 async function runSingleRound(
   game: Game,
-  scenes: Readonly<Record<string, LoadedScene>>,
+  scenes: Readonly<Record<string, Scene>>,
   round: RecordedRound,
-  bet: string,
 ) {
   const clock = createStandInClock();
   const failures: unknown[] = [];
@@ -315,10 +334,10 @@ async function runSingleRound(
     ...stage,
     running: {
       ...stage.running,
-      call(trigger: string, data: Record<string, unknown>) {
+      call(trigger: string, data?: Data) {
         if (trigger === "setLook") {
           const nextLook =
-            typeof data["look"] === "string" ? data["look"] : "rest";
+            typeof data?.["look"] === "string" ? data["look"] : "rest";
           if (nextLook !== currentLook) {
             currentLook = nextLook;
             looksCalled.push(nextLook);
@@ -329,11 +348,7 @@ async function runSingleRound(
     },
   };
 
-  const betLevelsRaw = game.backend.children["operator"]?.settings?.["betLevels"];
-  const betLevels =
-    typeof betLevelsRaw === "string"
-      ? betLevelsRaw.split(/\s+/).filter(Boolean)
-      : ["100", "200", "500", "1000"];
+  const betLevels = betLevelsOf(game);
   const defaultBet = betLevels[0] ?? "100";
   const session = {
     sessionId: "a".repeat(32),
@@ -358,10 +373,11 @@ async function runSingleRound(
     report,
     post: (path, message) => {
       if (path === "/api/session") return Promise.resolve(session);
-      const { requestId, bet: actualBet = defaultBet } = message as Record<
-        string,
-        string
-      >;
+      const req = message as Readonly<Record<string, unknown>>;
+      const requestId =
+        typeof req["requestId"] === "string" ? req["requestId"] : "";
+      const actualBet =
+        typeof req["bet"] === "string" ? req["bet"] : defaultBet;
       const actualWin =
         toMinorUnits(round.total, actualBet, round.wager) ?? "0";
       const actualBalance = String(
@@ -447,7 +463,6 @@ async function runSingleRound(
     }
     const clips = stage.playedClips.slice(lastClip).map((c) => ({
       clip: c.clip,
-      ...(c.element ? { element: c.element } : {}),
     }));
     lastClip = stage.playedClips.length;
     const sounds = audio.started().slice(lastSound);
@@ -502,11 +517,7 @@ export async function checkCelebration({
     return ["The game has no recorded winning round to test."];
   }
 
-  const betLevelsRaw = game.backend.children["operator"]?.settings?.["betLevels"];
-  const betLevels =
-    typeof betLevelsRaw === "string"
-      ? betLevelsRaw.split(/\s+/).filter(Boolean)
-      : ["100", "200"];
+  const betLevels = betLevelsOf(game);
   const bet = betLevels[0] ?? "100";
   const betNum = BigInt(bet);
   const wager = BigInt(baseWin.wager);
@@ -543,25 +554,25 @@ export async function checkCelebration({
   for (const { label, round } of cases) {
     const lossRound = makeLossFrom(round);
     const [quiet, loss] = await Promise.all([
-      runSingleRound(game, scenes, round, bet),
-      runSingleRound(game, scenes, lossRound, bet),
+      runSingleRound(game, scenes, round),
+      runSingleRound(game, scenes, lossRound),
     ]);
 
     if (quiet.lifecycle !== "idle") {
       problems.push(
-        `[${label}] The round never finished (lifecycle: ${String(quiet.lifecycle)}, failures: ${quiet.failures.map(String).join("; ")}).`,
+        `[${label}] The round never finished (lifecycle: ${JSON.stringify(quiet.lifecycle)}, failures: ${quiet.failures.map(String).join("; ")}).`,
       );
       continue;
     }
     const expectedWin = toMinorUnits(round.total, bet, round.wager) ?? "0";
     if (quiet.settledWin !== expectedWin || quiet.shownWin !== expectedWin) {
       problems.push(
-        `[${label}] Expected win ${expectedWin}, got settled=${String(quiet.settledWin)} shown=${String(quiet.shownWin)}.`,
+        `[${label}] Expected win ${expectedWin}, got settled=${JSON.stringify(quiet.settledWin)} shown=${JSON.stringify(quiet.shownWin)}.`,
       );
     }
     if (quiet.shownBalance !== quiet.settledBalance) {
       problems.push(
-        `[${label}] Balance mismatch: shown=${String(quiet.shownBalance)} settled=${String(quiet.settledBalance)}.`,
+        `[${label}] Balance mismatch: shown=${JSON.stringify(quiet.shownBalance)} settled=${JSON.stringify(quiet.settledBalance)}.`,
       );
     }
 
@@ -662,7 +673,11 @@ export async function checkCelebration({
           continue;
         }
         const lText = l.snapshot.texts.get(key);
-        if (!lText || lText.text !== qText.text || lText.scale !== qText.scale) {
+        if (
+          !lText ||
+          lText.text !== qText.text ||
+          lText.scale !== qText.scale
+        ) {
           foundIssues.add(`[${label}] Text changed on ${key}`);
         }
       }

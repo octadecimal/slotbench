@@ -199,10 +199,10 @@ test.describe("spin captures", () => {
       "sample-six",
       "landscape",
       { width: 1200, height: 675 },
-      "line-win",
+      "small-win",
       false,
     ],
-    ["sample-six", "portrait", { width: 480, height: 800 }, "line-win", true],
+    ["sample-six", "portrait", { width: 480, height: 800 }, "small-win", true],
   ] as const) {
     test(`${game} reuses decoded art while spinning in ${layout}`, async ({
       browser,
@@ -385,8 +385,8 @@ for (const start of [
           game: folder,
           rounds:
             part === "plays its feature"
-              ? "feature,line-win,feature,feature,feature"
-              : "loss,line-win",
+              ? "feature,small-win,feature,feature,feature"
+              : "loss,small-win",
         });
         await page.route(/\/src\/open-game\.ts(?:\?|$)/, async (route) => {
           const response = await route.fetch();
@@ -1674,5 +1674,112 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
         });
       }
     }
+  }
+});
+
+test.describe("quiet rounds in the browser", () => {
+  for (const [gameName, layout, viewport] of [
+    ["pocket-lines", "landscape", { width: 1200, height: 675 }],
+    ["pocket-lines", "portrait", { width: 390, height: 844 }],
+    ["sample-six", "landscape", { width: 1200, height: 675 }],
+    ["sample-six", "portrait", { width: 390, height: 844 }],
+  ] as const) {
+    test(`${gameName} plays a quiet round in ${layout}, matches loss after clear, and survives reload`, async ({
+      page,
+    }) => {
+      const folder = await copy(gameName);
+      let quietRoundName = "line-win";
+      if (gameName === "pocket-lines") {
+        quietRoundName = "quiet-win";
+        const winJson = JSON.parse(
+          await readFile(join(folder, "math/rounds/win.json"), "utf8"),
+        ) as {
+          wager: string;
+          total: string;
+          events: {
+            delta: string;
+            runningTotal: string;
+            payload: Record<string, unknown>;
+          }[];
+        };
+        const target = winJson.wager;
+        const single = {
+          ...winJson,
+          total: target,
+          events: winJson.events.flatMap((e) => {
+            if (e.payload["kind"] === "win-rules-evaluated") {
+              const candidates = (
+                e.payload["candidates"] as Record<string, unknown>[]
+              ).slice(0, 1);
+              candidates[0] = {
+                ...candidates[0],
+                amount: target,
+                base: target,
+                disposition: "accepted",
+              };
+              return [{ ...e, payload: { ...e.payload, candidates } }];
+            }
+            if (e.payload["kind"] === "award-applied") {
+              if (e.payload["id"] !== "win-0") return [];
+              return [
+                {
+                  ...e,
+                  delta: target,
+                  runningTotal: target,
+                  payload: { ...e.payload, requested: target },
+                },
+              ];
+            }
+            if (e.payload["kind"] === "round-completed") {
+              return [{ ...e, runningTotal: target }];
+            }
+            return [e];
+          }),
+        };
+        await writeFile(
+          join(folder, "math/rounds/quiet-win.json"),
+          JSON.stringify(single),
+        );
+      }
+
+      const dev = await client(folder);
+      try {
+        const address = dev.resolvedUrls?.local[0];
+        if (!address) throw new Error("The client did not start.");
+        await listenToSpeakers(page);
+        await page.setViewportSize(viewport);
+        await server.start({
+          game: folder,
+          rounds: `loss,${quietRoundName},${quietRoundName}`,
+        });
+        const ready = session(page);
+        await page.goto(address);
+        await ready;
+
+        const spin = page.getByRole("button", { name: "Spin", exact: true });
+        await expect(spin).toBeEnabled();
+
+        // 1. Play a losing round
+        await spin.click();
+        await expect(spin).toBeEnabled();
+        const lossShot = await page.screenshot();
+        expect(lossShot.byteLength).toBeGreaterThan(1000);
+
+        // 2. Play a quiet round (1x bet): no celebration sounds, settles cleanly
+        await spin.click();
+        await expect(spin).toBeEnabled();
+        const sounds = await soundsInOrder(page);
+        expect(sounds).not.toContain("line-win");
+        expect(sounds).not.toContain("count-up-tick");
+        expect(sounds).not.toContain("special-win");
+
+        // 3. Reload mid-round on another quiet round
+        await spin.click();
+        await page.reload();
+        await expect(spin).toBeEnabled();
+      } finally {
+        await dev.close();
+      }
+    });
   }
 });

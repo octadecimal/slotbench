@@ -146,7 +146,7 @@ describe("a skip", () => {
   });
 
   it("tells no clipEnded or clipStopped on stage or reelSet on skip or jump at every step and mid-clip moment of a win and a loss", async () => {
-    const winRound = first(({ total }) => total !== "0");
+    const winRound = first(({ total, wager }) => BigInt(total) > BigInt(wager));
     const lossRound = first(({ total }) => total === "0");
 
     // 1. Skip mid-clip at landing and win moments (576, 864, 1120, 1856 ms) on a fresh win.
@@ -512,6 +512,198 @@ describe("one reducedMotion value per round across clips, boxes, and amount", ()
       } else {
         expect(relevant.every((c) => c.strength !== 0)).toBe(true);
       }
+      expect(failures).toEqual([]);
+    }
+  });
+});
+
+describe("celebrating only what is won", () => {
+  const lossRound = rounds.find((r) => r.total === "0")!;
+  const singleLineWin = rounds.find(
+    (r) =>
+      r.total !== "0" &&
+      r.events.filter((e) => e.payload.kind === "award-applied").length === 1,
+  )!;
+  const twoLineWin = rounds[52]!;
+
+  function withTotal(
+    base: RecordedRound,
+    targetTotal: bigint,
+    bet: bigint,
+  ): RecordedRound {
+    const oldTotal = BigInt(base.total);
+    const wager = BigInt(base.wager);
+    const unit = wager % bet === 0n ? wager / bet : 1n;
+    const quantize = (v: bigint) => (v / unit) * unit;
+    const events = base.events.map((e) => {
+      if (e.payload.kind === "win-rules-evaluated") {
+        const candidates = e.payload.candidates.map((c) => ({ ...c }));
+        const accepted = candidates.filter((c) => c.disposition === "accepted");
+        let allocated = 0n;
+        accepted.forEach((c, idx) => {
+          const share =
+            idx === accepted.length - 1
+              ? targetTotal - allocated
+              : quantize((BigInt(c.amount) * targetTotal) / oldTotal);
+          allocated += share;
+          c.amount = String(share);
+          c.base = String(share);
+        });
+        return { ...e, payload: { ...e.payload, candidates } };
+      }
+      return e;
+    });
+    const awardIndices = events
+      .map((e, i) => (e.payload.kind === "award-applied" ? i : -1))
+      .filter((i) => i >= 0);
+    let running = 0n;
+    const updated = events.map((e, i) => {
+      if (e.payload.kind === "award-applied") {
+        const isLast = i === awardIndices[awardIndices.length - 1];
+        const delta = isLast
+          ? targetTotal - running
+          : quantize((BigInt(e.delta) * targetTotal) / oldTotal);
+        running += delta;
+        return {
+          ...e,
+          delta: String(delta),
+          runningTotal: String(running),
+          payload: { ...e.payload, requested: String(delta) },
+        };
+      }
+      if (
+        awardIndices.length > 0 &&
+        i > awardIndices[awardIndices.length - 1]!
+      ) {
+        return { ...e, runningTotal: String(targetTotal) };
+      }
+      return e;
+    });
+    return mustPass(
+      "Scaled",
+      checkRecordedRound({
+        ...base,
+        total: String(targetTotal),
+        events: updated,
+      }),
+    );
+  }
+
+  it("celebrates only when paid > bet across exact boundaries, including multiple lines", async () => {
+    const bet = 100n;
+    const wager = BigInt(singleLineWin.wager);
+    const unit = wager / bet;
+    const cases = [
+      {
+        label: "half",
+        round: withTotal(singleLineWin, wager / 2n, bet),
+        celebrates: false,
+      },
+      {
+        label: "below-by-1",
+        round: withTotal(singleLineWin, wager - unit, bet),
+        celebrates: false,
+      },
+      {
+        label: "exact-bet",
+        round: withTotal(singleLineWin, wager, bet),
+        celebrates: false,
+      },
+      {
+        label: "above-by-1",
+        round: withTotal(singleLineWin, wager + unit, bet),
+        celebrates: true,
+      },
+      {
+        label: "two-lines-exact-bet",
+        round: withTotal(twoLineWin, wager, bet),
+        celebrates: false,
+      },
+      {
+        label: "two-lines-above-bet",
+        round: withTotal(twoLineWin, wager + unit, bet),
+        celebrates: true,
+      },
+    ];
+    for (const { label, round, celebrates } of cases) {
+      const { spin, untilIdle, read, stage, audio, failures } =
+        await open(round);
+      await spin();
+      const clipBefore = stage.playedClips.length;
+      const soundBefore = audio.started().length;
+      await untilIdle();
+      expect(read("settled.celebrates"), label).toBe(celebrates);
+      const clips = stage.playedClips
+        .slice(clipBefore)
+        .map((c) => c.clip)
+        .filter((c) => ["win", "win-sparkle", "win-flourish"].includes(c));
+      const sounds = audio
+        .started()
+        .slice(soundBefore)
+        .filter((s) => ["line-win", "count-up-tick"].includes(s));
+      if (celebrates) {
+        expect(clips.length, label).toBeGreaterThan(0);
+        expect(sounds.length, label).toBeGreaterThan(0);
+      } else {
+        expect(clips, label).toEqual([]);
+        expect(sounds, label).toEqual([]);
+      }
+      expect(failures).toEqual([]);
+    }
+  });
+
+  it("leaves nothing behind after skipping a celebrated win at several moments, followed by a quiet round and a loss", async () => {
+    const bet = 100n;
+    const wager = BigInt(twoLineWin.wager);
+    const bigWin = withTotal(twoLineWin, wager * 8n, bet);
+    const quietRound = withTotal(singleLineWin, wager, bet);
+
+    for (const skipAfterMs of [120, 640, 1200]) {
+      const { spin, untilIdle, read, stage, audio, clock, input, failures } =
+        await open(bigWin, quietRound, lossRound);
+
+      // 1. Celebrated win skipped mid-way
+      await spin();
+      for (let t = 0; t < skipAfterMs; t += 16) {
+        await settle();
+        clock.advance(16);
+      }
+      if (read("lifecycle") === "presenting") input.press(spinButton);
+      await untilIdle();
+
+      // 2. Next round at the bet: must be completely quiet
+      const clipsBeforeQuiet = stage.playedClips.length;
+      const soundsBeforeQuiet = audio.started().length;
+      await spin();
+      await untilIdle();
+      expect(read("settled.celebrates")).toBe(false);
+      expect(
+        stage.playedClips
+          .slice(clipsBeforeQuiet)
+          .filter((c) =>
+            ["win", "win-sparkle", "win-flourish"].includes(c.clip),
+          ),
+      ).toEqual([]);
+      expect(
+        audio
+          .started()
+          .slice(soundsBeforeQuiet)
+          .filter((s) => ["line-win", "count-up-tick"].includes(s)),
+      ).toEqual([]);
+
+      // 3. Next losing round: no leftover outlines, glow, or win readout
+      await spin();
+      await untilIdle();
+      expect(read("shown.win")).toBe("0");
+      const outlines = stage.attached(
+        stage.system.element({
+          scene: "pocket-table",
+          element: "win-outlines",
+        }),
+      );
+      expect(outlines.flatMap((a) => ("shapes" in a ? a.shapes : []))).toEqual(
+        [],
+      );
       expect(failures).toEqual([]);
     }
   });

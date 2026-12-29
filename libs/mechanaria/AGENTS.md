@@ -81,6 +81,7 @@ A system has a folder in `engine/core/src/systems` with its contract and its sta
 - Backend groups are locked. Their settings are open (25g).
 - What crosses between the apps is plain JSON with a schema (25h).
 - Show nothing with a meaning in the game that the math did not record (25i).
+- Nothing is celebrated that is not won: read `settled.celebrates` before showing any celebration (win sounds, count-up, non-plain boxes, dark sheet, clips, pose, or special-win sign), so a round paying its bet or less is shown plainly.
 - Wallet calls carry ids that are safe to repeat. Records are only added (25j).
 - Trying again belongs in the module that calls out. Its trigger finishes when there is an answer, so an orchestration needs no loop for it.
 - A module waits with the clock system, never with a timer of the platform, so that tests control time.

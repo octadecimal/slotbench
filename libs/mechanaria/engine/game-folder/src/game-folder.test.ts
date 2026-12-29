@@ -151,7 +151,12 @@ it("accepts the Sample Six folder copied by hand", async () => {
     "low-3",
     "top",
   ]);
-  expect([...opened.rounds.keys()]).toEqual(["feature", "line-win", "loss"]);
+  expect([...opened.rounds.keys()]).toEqual([
+    "feature",
+    "line-win",
+    "loss",
+    "small-win",
+  ]);
 });
 
 it("names facts from other math", async () => {

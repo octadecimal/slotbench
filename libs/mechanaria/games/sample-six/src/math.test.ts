@@ -82,6 +82,20 @@ describe("the committed math package", () => {
     expect(wins.some((win) => win.ruleId === "feature")).toBe(false);
   });
 
+  it("records the small-win sample round above the bet without feature", () => {
+    const smallWin = readJson("rounds/small-win.json") as {
+      total: string;
+      wager: string;
+    };
+
+    expect(rounds).toContainEqual(smallWin);
+    expect(BigInt(smallWin.total)).toBeGreaterThan(BigInt(smallWin.wager));
+    expect(BigInt(smallWin.total)).toBeLessThan(3n * BigInt(smallWin.wager));
+    const wins = appliedCandidates(smallWin);
+    expect(wins.some((win) => win.ruleId === "line")).toBe(true);
+    expect(wins.some((win) => win.ruleId === "feature")).toBe(false);
+  });
+
   it("records the feature sample round with its cells", () => {
     const feature = readJson("rounds/feature.json");
 
