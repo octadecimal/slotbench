@@ -1,6 +1,6 @@
 import { constants, existsSync, fstatSync, openSync, readFileSync, closeSync } from 'node:fs';
 import { z } from 'zod';
-import { rules } from './idea.ts';
+import { rulesFor } from './idea.ts';
 import { PlanningError, type PlanSources, type PlanningIssue } from './service.ts';
 
 export const openRouterEndpoint = 'https://openrouter.ai/api/v1/chat/completions';
@@ -31,8 +31,13 @@ function readKey(path: string): string {
 }
 
 export function openRouterPlanSource(
-  keyPath: string, model: string, estimatedCostUsd: number, request = fetch,
+  keyPath: string,
+  model: string,
+  estimatedCostUsd: number,
+  request = fetch,
+  options?: { autofillShapes?: boolean },
 ): PlanSources['openrouter'] {
+  const systemRules = rulesFor(options);
   return {
     model, estimatedCostUsd,
     hasKey: () => existsSync(keyPath),
@@ -43,7 +48,7 @@ export function openRouterPlanSource(
         body: JSON.stringify({
           model, max_tokens: 4096, response_format: { type: 'json_object' },
           provider: { allow_fallbacks: false, require_parameters: true },
-          messages: [{ role: 'system', content: rules }, { role: 'user', content: data }],
+          messages: [{ role: 'system', content: systemRules }, { role: 'user', content: data }],
         }),
       });
       if (!response.ok || !response.body) {

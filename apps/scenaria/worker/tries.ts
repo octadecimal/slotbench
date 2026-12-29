@@ -206,6 +206,20 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
         };
       }
       const payload = StepJob.parse(job.payload);
+      const isOldSymbolSheet = payload.operation.kind === 'symbolSheet'
+        && payload.operation.promptVersion !== SYMBOL_SETTINGS_VERSION;
+      const isOldNamedConcept = payload.operation.kind === 'concept'
+        && (payload.step === 'symbol-concept' || payload.look !== undefined || payload.settingsVersion !== undefined)
+        && payload.settingsVersion !== SYMBOL_SETTINGS_VERSION;
+      if (isOldSymbolSheet || isOldNamedConcept) {
+        return {
+          local: () => Promise.resolve({
+            kind: 'blocked',
+            reason: 'unknown_workflow',
+            message: 'This symbol step uses an older prompt version and cannot run anymore. Please start it again.',
+          }),
+        };
+      }
       const checkpoint = parseTriesCheckpoint(job.checkpoint);
       const tryIndex = checkpoint.tries.length + 1;
       if (tryIndex > payload.count) {
