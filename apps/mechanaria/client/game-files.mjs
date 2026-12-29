@@ -171,6 +171,9 @@ async function builtFiles(out) {
             rig?.variant?.effects?.glow,
             ...(rig?.parts ?? []).flatMap((part) => [
               part?.pictureId,
+              ...Object.values(part?.pictures ?? {}).map(
+                (alt) => alt?.pictureId,
+              ),
               part?.effects?.shadow,
               part?.effects?.glow,
             ]),
