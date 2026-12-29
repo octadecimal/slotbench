@@ -129,8 +129,6 @@ export function countVisibleRigDrawings(
   return count;
 }
 
-export const cellRigTestPrimitives = { Container, Sprite, Texture };
-
 export interface LivePictureController {
   setPlaying(playing: boolean): void;
   setLayout(layout: LayoutName): void;

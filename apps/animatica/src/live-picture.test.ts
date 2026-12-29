@@ -1,12 +1,9 @@
+import { Container, Sprite, Texture } from "pixi.js";
 import { describe, expect, it } from "vitest";
-import {
-  cellRigTestPrimitives,
-  countVisibleRigDrawings,
-} from "./live-picture.ts";
+import { countVisibleRigDrawings } from "./live-picture.ts";
 
 describe("countVisibleRigDrawings", () => {
   it("counts only visible moving rig containers and ignores resting and glow Sprites in the cell", () => {
-    const { Container, Sprite, Texture } = cellRigTestPrimitives;
     const cell = new Container();
     const rest = new Container();
     const glowSprite = new Sprite(Texture.EMPTY);

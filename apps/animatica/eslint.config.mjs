@@ -4,7 +4,10 @@ import { productBoundaries } from "@slotbench/lint/product-boundaries";
 import { defineConfig, globalIgnores } from "eslint/config";
 import tseslint from "typescript-eslint";
 
-const allowedPixiEntry = resolve(import.meta.dirname, "src/live-picture.ts");
+const allowedPixiFiles = new Set([
+  resolve(import.meta.dirname, "src/live-picture.ts"),
+  resolve(import.meta.dirname, "src/live-picture.test.ts"),
+]);
 
 const pixiDrawing = {
   meta: {
@@ -14,7 +17,7 @@ const pixiDrawing = {
     },
   },
   create(context) {
-    if (resolve(context.filename) === allowedPixiEntry) return {};
+    if (allowedPixiFiles.has(resolve(context.filename))) return {};
     const report = (node) => context.report({ node, messageId: "entry" });
     return {
       ':matches(ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression) > Literal.source, CallExpression[callee.name="require"] > Literal.arguments'(

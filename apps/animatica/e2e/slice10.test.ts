@@ -2458,10 +2458,6 @@ test.describe("Slice 10: live effects", () => {
     await page.locator(".crow .clip", { hasText: "crown and glow" }).click();
     await expect(page.locator(".seq-strip")).toBeVisible();
 
-    await page.clock.fastForward(100);
-    await page.clock.fastForward(100);
-    await page.getByRole("button", { name: "Back", exact: true }).click();
-
     const checkCells = async (label: string) => {
       const counts = await page.evaluate(
         () => window.__animatica?.getLiveStats()?.reelCellDrawnCount ?? {},
@@ -2471,6 +2467,11 @@ test.describe("Slice 10: live effects", () => {
       const bad = entries.filter(([, count]) => count !== 1);
       expect(bad, `${label}: every cell must draw 1 symbol`).toEqual([]);
     };
+
+    await page.clock.fastForward(100);
+    await page.clock.fastForward(100);
+    await checkCells("during sequence +200ms");
+    await page.getByRole("button", { name: "Back", exact: true }).click();
 
     await checkCells("after Back +0ms");
     await page.clock.fastForward(60);
@@ -2521,8 +2522,11 @@ test.describe("Slice 10: live effects", () => {
         );
         if (!canvas || canvas.width === 0 || canvas.height === 0) return false;
         const id = `__animatica-base-${k}`;
-        let snap = document.getElementById(id);
-        if (!(snap instanceof HTMLCanvasElement)) {
+        const existing = document.getElementById(id);
+        let snap: HTMLCanvasElement;
+        if (existing instanceof HTMLCanvasElement) {
+          snap = existing;
+        } else {
           snap = document.createElement("canvas");
           snap.id = id;
           snap.style.display = "none";
@@ -2680,7 +2684,9 @@ test.describe("Slice 10: live effects", () => {
     await page.locator(".crow .clip", { hasText: "fox seq" }).click();
     await expect(page.locator(".seq-strip")).toBeVisible();
     await page.locator(".seq-strip .blk").first().click();
-    await page.evaluate(() => window.scrollTo(0, 240));
+    await page.evaluate(() => {
+      window.scrollTo(0, 240);
+    });
     await page.getByRole("button", { name: "Show the clip itself" }).click();
     await expect(page.locator(".fx-panel")).toBeVisible();
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
@@ -2712,8 +2718,11 @@ test.describe("Slice 10: live effects", () => {
         );
         if (!canvas || canvas.width === 0 || canvas.height === 0) return false;
         const id = `__animatica-base-${k}`;
-        let snap = document.getElementById(id);
-        if (!(snap instanceof HTMLCanvasElement)) {
+        const existing = document.getElementById(id);
+        let snap: HTMLCanvasElement;
+        if (existing instanceof HTMLCanvasElement) {
+          snap = existing;
+        } else {
           snap = document.createElement("canvas");
           snap.id = id;
           snap.style.display = "none";
