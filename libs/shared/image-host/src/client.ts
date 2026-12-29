@@ -53,11 +53,12 @@ const SavedImagesSchema = z.object({
 const NodeInfoSchema = z.object({
   input: z.object({ required: z.record(z.string(), z.unknown()) }),
 });
-const LegacyMenuChoicesSchema = z.tuple([z.array(z.string())]).rest(z.unknown());
-const ComboMenuChoicesSchema = z.tuple([
-  z.literal("COMBO"),
-  z.object({ options: z.array(z.string()) }),
-]).rest(z.unknown());
+const LegacyMenuChoicesSchema = z
+  .tuple([z.array(z.string())])
+  .rest(z.unknown());
+const ComboMenuChoicesSchema = z
+  .tuple([z.literal("COMBO"), z.object({ options: z.array(z.string()) })])
+  .rest(z.unknown());
 
 function extractMenuChoices(spec: unknown): readonly string[] | undefined {
   const legacy = LegacyMenuChoicesSchema.safeParse(spec);

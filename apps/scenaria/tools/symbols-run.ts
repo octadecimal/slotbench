@@ -95,9 +95,10 @@ function ensureFreshOutDir(dir: string, mode: string) {
     'board-enlarged.png',
   ]);
   const conflict = readdirSync(dir).find(name => {
-    if (mode === 'concept') return name === 'concept-summary.json' || name.startsWith('try-');
-    if (mode === 'sheet') return name === 'sheet-summary.json' || name.startsWith('try-');
-    if (mode === 'lift') return ownedNames.has(name) || name.startsWith('place-');
+    const lower = name.toLowerCase();
+    if (mode === 'concept') return lower === 'concept-summary.json' || lower.startsWith('try-');
+    if (mode === 'sheet') return lower === 'sheet-summary.json' || lower.startsWith('try-');
+    if (mode === 'lift') return ownedNames.has(lower) || lower.startsWith('place-');
     return false;
   });
   if (conflict) {
@@ -128,27 +129,27 @@ async function exportSheetTry(
   tryDir: string,
   settings: z.infer<typeof ArtworkSymbolSettings>,
 ) {
-  mkdirSync(tryDir, { recursive: true });
+  mkdirSync(tryDir);
   const cutFile = await store.read(projectId, variantId);
-  writeFileSync(join(tryDir, 'sheet-cut.png'), cutFile.bytes);
+  writeFileSync(join(tryDir, 'sheet-cut.png'), cutFile.bytes, { flag: 'wx' });
   if (settings.unmaskedId) {
     const rawFile = await store.read(projectId, settings.unmaskedId);
-    writeFileSync(join(tryDir, 'sheet-unsegmented.png'), rawFile.bytes);
+    writeFileSync(join(tryDir, 'sheet-unsegmented.png'), rawFile.bytes, { flag: 'wx' });
   }
   for (const piece of settings.pieces ?? []) {
     const raw = await store.read(projectId, piece.rawId);
     const fin = await store.read(projectId, piece.finishedId);
     const shd = await store.read(projectId, piece.shadowId);
-    writeFileSync(join(tryDir, `piece-${piece.index}-raw.png`), raw.bytes);
-    writeFileSync(join(tryDir, `piece-${piece.index}-finished.png`), fin.bytes);
-    writeFileSync(join(tryDir, `piece-${piece.index}-shadow.png`), shd.bytes);
+    writeFileSync(join(tryDir, `piece-${piece.index}-raw.png`), raw.bytes, { flag: 'wx' });
+    writeFileSync(join(tryDir, `piece-${piece.index}-finished.png`), fin.bytes, { flag: 'wx' });
+    writeFileSync(join(tryDir, `piece-${piece.index}-shadow.png`), shd.bytes, { flag: 'wx' });
   }
   writeFileSync(join(tryDir, 'finish.json'), JSON.stringify({
     settingsVersion: SYMBOL_SETTINGS_VERSION,
     finishPlan: settings.finishPlan,
     warning: settings.warning,
     pieces: settings.pieces ?? [],
-  }, null, 2));
+  }, null, 2), { flag: 'wx' });
 }
 
 export async function runSymbolsCli(
@@ -170,7 +171,7 @@ export async function runSymbolsCli(
       artwork: { type: 'string' },
       job: { type: 'string' },
       assignments: { type: 'string' },
-      finish: { type: 'string', default: symbolSettings.defaultFinish },
+      finish: { type: 'string' },
       'board-region': { type: 'string', default: defaultOpeningArg },
       'ref-region': { type: 'string' },
     },
@@ -180,13 +181,14 @@ export async function runSymbolsCli(
     throw new Error('Expected --comfy http://127.0.0.1:PORT');
   }
 
-  if (values.finish !== 'matched' && values.finish !== 'none') {
-    throw new Error(`Invalid --finish ${values.finish}; expected matched or none`);
+  const resolvedFinish = values.finish ?? (values.mode === 'lift' ? symbolSettings.defaultFinish : 'matched');
+  if (resolvedFinish !== 'matched' && resolvedFinish !== 'none') {
+    throw new Error(`Invalid --finish ${resolvedFinish}; expected matched or none`);
   }
-  if (values.mode === 'sheet' && values.finish === 'none') {
+  if (values.mode === 'sheet' && resolvedFinish === 'none') {
     throw new Error('--finish none is only supported for lifted boards (--mode lift), not symbol sheets');
   }
-  const finishMode: SymbolFinishMode = values.finish;
+  const finishMode: SymbolFinishMode = resolvedFinish;
 
   if (!values['check-only'] && !values.out) {
     throw new Error('Supply --out DIRECTORY (or --check-only)');
@@ -294,11 +296,23 @@ export async function runSymbolsCli(
         usedKeys.add(key);
       }
 
-      // Validate incoming assignments
+      // Validate incoming assignments (check piece ownership across the entire request BEFORE fill-only filtering)
+      const persistedSymbols = stepSummary.pick?.choice.kind === 'try'
+        ? stepSummary.pick.choice.symbols
+        : undefined;
       const incoming = new Map<string, z.infer<typeof PickRecord>>();
       const incomingList: { pieceIndex: number; symbolId: string; usable: boolean }[] = [];
       const duplicateSymbols = new Set<string>();
-      const seenPieceKeys = new Set<string>(usedKeys);
+      const requestPieceKeys = new Set<string>();
+      const ownerByPieceKey = new Map<string, string>();
+      for (const [symbolId, pick] of existingPicks) {
+        ownerByPieceKey.set(`${pick.variantId}:${pick.pieceIndex}`, symbolId);
+      }
+      if (persistedSymbols) {
+        for (const [symbolId, pick] of Object.entries(persistedSymbols)) {
+          ownerByPieceKey.set(`${pick.variantId}:${pick.pieceIndex}`, symbolId);
+        }
+      }
       for (const a of assignmentInput.assignments) {
         if (!a.symbolId) continue;
         if (!expectedSet.has(a.symbolId)) {
@@ -309,10 +323,21 @@ export async function runSymbolsCli(
           throw new Error(`Invalid pieceIndex ${a.pieceIndex} for variant ${assignmentInput.tryVariantId}`);
         }
         const key = `${assignmentInput.tryVariantId}:${a.pieceIndex}`;
-        if (!existingPicks.has(a.symbolId) && seenPieceKeys.has(key)) {
-          throw new Error(`Piece ${key} is already assigned to another symbol`);
+        if (requestPieceKeys.has(key)) {
+          throw new Error(`Piece ${key} is already assigned to another symbol in this request`);
         }
-        seenPieceKeys.add(key);
+        requestPieceKeys.add(key);
+        const priorOwner = ownerByPieceKey.get(key);
+        if (priorOwner !== undefined && priorOwner !== a.symbolId) {
+          throw new Error(`Piece ${key} is already assigned to another symbol (${priorOwner})`);
+        }
+        const priorForSymbol = existingPicks.get(a.symbolId);
+        if (priorForSymbol && priorForSymbol.variantId === assignmentInput.tryVariantId
+          && priorForSymbol.pieceIndex !== a.pieceIndex) {
+          throw new Error(
+            `Symbol ${a.symbolId} is already picked as piece ${priorForSymbol.pieceIndex} on variant ${priorForSymbol.variantId}; refusing conflicting piece ${a.pieceIndex}`,
+          );
+        }
         incomingList.push({ pieceIndex: a.pieceIndex, symbolId: a.symbolId, usable: true });
         if (incoming.has(a.symbolId)) {
           duplicateSymbols.add(a.symbolId);
@@ -327,9 +352,6 @@ export async function runSymbolsCli(
         });
       }
 
-      const persistedSymbols = stepSummary.pick?.choice.kind === 'try'
-        ? stepSummary.pick.choice.symbols
-        : undefined;
       if (persistedSymbols) {
         for (const [symbolId, pick] of existingPicks) {
           if (!isDeepStrictEqual(persistedSymbols[symbolId], pick)) {
@@ -445,8 +467,8 @@ export async function runSymbolsCli(
           const tryDir = join(outDir, `more-${moreJob.id}-try-${entry.index}`);
           if (morePayload.operation.kind === 'concept') {
             const file = await store.read(projectId, entry.variantId);
-            mkdirSync(tryDir, { recursive: true });
-            writeFileSync(join(tryDir, 'concept.png'), file.bytes);
+            mkdirSync(tryDir);
+            writeFileSync(join(tryDir, 'concept.png'), file.bytes, { flag: 'wx' });
           } else {
             const art = db.read(tx => getArtwork(tx, projectId, entry.variantId));
             const settings = ArtworkSymbolSettings.parse(art.settings);
@@ -514,8 +536,8 @@ export async function runSymbolsCli(
           readyCount++;
           const file = await store.read(projectId, entry.variantId);
           const tryDir = join(outDir, `try-${entry.index}`);
-          mkdirSync(tryDir, { recursive: true });
-          writeFileSync(join(tryDir, 'concept.png'), file.bytes);
+          mkdirSync(tryDir);
+          writeFileSync(join(tryDir, 'concept.png'), file.bytes, { flag: 'wx' });
         }
       }
       writeFileSync(join(outDir, 'concept-summary.json'), JSON.stringify({
@@ -539,6 +561,9 @@ export async function runSymbolsCli(
       throw new Error(`--concept FILE.png is required for mode=${values.mode}`);
     }
     const conceptBytes = readFileSync(resolve(values.concept));
+    if (conceptBytes.byteLength > 8 * 1024 * 1024) {
+      throw new Error('Concept image exceeds 8 MiB limit');
+    }
     const { info } = await sharp(conceptBytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
     const conceptDims = { width: info.width, height: info.height };
     if (conceptDims.width > 2048 || conceptDims.height > 2048 || conceptDims.width * conceptDims.height > 1_572_864) {
@@ -654,18 +679,18 @@ export async function runSymbolsCli(
         const art = db.read(tx => getArtwork(tx, projectId, entryVariantId));
         const settings = ArtworkSymbolSettings.parse(art.settings);
         const cutFile = await store.read(projectId, entryVariantId);
-        writeFileSync(join(outDir, 'board-cut.png'), cutFile.bytes);
+        writeFileSync(join(outDir, 'board-cut.png'), cutFile.bytes, { flag: 'wx' });
         if (settings.unmaskedId) {
           const rawFile = await store.read(projectId, settings.unmaskedId);
-          writeFileSync(join(outDir, 'board-enlarged.png'), rawFile.bytes);
+          writeFileSync(join(outDir, 'board-enlarged.png'), rawFile.bytes, { flag: 'wx' });
         }
         for (const piece of settings.pieces ?? []) {
           const raw = await store.read(projectId, piece.rawId);
           const fin = await store.read(projectId, piece.finishedId);
           const shd = await store.read(projectId, piece.shadowId);
-          writeFileSync(join(outDir, `place-${piece.index}-raw.png`), raw.bytes);
-          writeFileSync(join(outDir, `place-${piece.index}-finished.png`), fin.bytes);
-          writeFileSync(join(outDir, `place-${piece.index}-shadow.png`), shd.bytes);
+          writeFileSync(join(outDir, `place-${piece.index}-raw.png`), raw.bytes, { flag: 'wx' });
+          writeFileSync(join(outDir, `place-${piece.index}-finished.png`), fin.bytes, { flag: 'wx' });
+          writeFileSync(join(outDir, `place-${piece.index}-shadow.png`), shd.bytes, { flag: 'wx' });
         }
         writeFileSync(join(outDir, 'lift-finish.json'), JSON.stringify({
           settingsVersion: SYMBOL_SETTINGS_VERSION,
@@ -674,7 +699,7 @@ export async function runSymbolsCli(
           usableCount: settings.usableCount,
           places: settings.places,
           pieces: settings.pieces ?? [],
-        }, null, 2));
+        }, null, 2), { flag: 'wx' });
       }
 
       writeFileSync(join(outDir, 'lift-summary.json'), JSON.stringify({

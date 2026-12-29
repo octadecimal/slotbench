@@ -1033,7 +1033,7 @@ void test('CLI rejects full/partial conflicts on completed picks (with or withou
     '--out', sheetOut2,
     '--db', dbPath,
     '--artwork', artDir,
-  ]), /conflict/i);
+  ]), /conflict|already assigned/i);
   assert.equal(readFileSync(join(sheetOut2, 'picks.json'), 'utf8'), picksFull);
 
   // Same-variant partial conflict (piece 1 -> sym-1 alone) with existing picks.json -> must reject
@@ -1051,7 +1051,7 @@ void test('CLI rejects full/partial conflicts on completed picks (with or withou
     '--out', sheetOut2,
     '--db', dbPath,
     '--artwork', artDir,
-  ]), /conflict/i);
+  ]), /conflict|already assigned/i);
 
   // Exact partial replay with existing picks.json -> succeeds and preserves 6 picks
   const partialMatch = join(dir, 'partial-match.json');
@@ -1081,7 +1081,7 @@ void test('CLI rejects full/partial conflicts on completed picks (with or withou
     '--out', freshPickOut,
     '--db', dbPath,
     '--artwork', artDir,
-  ]), /conflict/i);
+  ]), /conflict|already assigned/i);
   await assert.rejects(() => runSymbolsCli([
     '--mode', 'pick',
     '--job', sheet2.jobId,
@@ -1090,7 +1090,7 @@ void test('CLI rejects full/partial conflicts on completed picks (with or withou
     '--out', freshPickOut,
     '--db', dbPath,
     '--artwork', artDir,
-  ]), /conflict/i);
+  ]), /conflict|already assigned/i);
   await runSymbolsCli([
     '--mode', 'pick',
     '--job', sheet2.jobId,
@@ -1304,4 +1304,226 @@ void test('CLI restores 6 picks on cross-variant replay, allows exact cross-vari
     JSON.parse(readFileSync(join(liftedOut, 'lift-finish.json'), 'utf8')),
   );
   assert.equal(liftedFinish.finishMode, 'none');
+
+  // Settings follow-up: explicit --mode sheet with liftedSettings (defaultFinish: 'none') succeeds without --finish matched
+  const sheetWithLiftedSettingsOut = join(dir, 'settings-sheet-override-out');
+  await runSymbolsCli([
+    '--mode', 'sheet',
+    '--input', inputPath,
+    '--concept', conceptPng,
+    '--out', sheetWithLiftedSettingsOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', endpoint,
+  ], liftedSettings);
+  assert.equal(existsSync(join(sheetWithLiftedSettingsOut, 'sheet-summary.json')), true);
+});
+
+void test('CLI blocks case-insensitive output collisions, rejects duplicate piece ownership regardless of picks.json, and enforces 8 MiB concept byte cap', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'scenaria-cli-r7-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'scenaria.sqlite');
+  const artDir = join(dir, 'art');
+  const inputPath = join(dir, 'input.json');
+  writeFileSync(inputPath, JSON.stringify({ plan: samplePlan, look: sampleLook }));
+
+  const conceptPng = join(dir, 'concept.png');
+  const conceptBytes = await sharp({
+    create: { width: 1152, height: 672, channels: 4, background: { r: 60, g: 80, b: 120, alpha: 1 } },
+  }).png().toBuffer();
+  writeFileSync(conceptPng, conceptBytes);
+
+  const sixRgba = makeSolidRgba(1152, 672, 0, 0, 0, 0);
+  for (let i = 0; i < 6; i++) {
+    const col = i % 3;
+    const row = Math.floor(i / 3);
+    for (let y = 60 + row * 300; y < 220 + row * 300; y++) {
+      for (let x = 80 + col * 360; x < 240 + col * 360; x++) {
+        const idx = (y * 1152 + x) * 4;
+        sixRgba[idx] = 200;
+        sixRgba[idx + 1] = 100 + i * 20;
+        sixRgba[idx + 2] = 60;
+        sixRgba[idx + 3] = 255;
+      }
+    }
+  }
+  const sixPng = await sharp(sixRgba, { raw: { width: 1152, height: 672, channels: 4 } }).png().toBuffer();
+  const { endpoint } = await startCliComfyDouble(t, { viewPng: sixPng });
+
+  // Blocker 1: Case-insensitive collision guard protects pre-existing TRY-1/sheet-cut.png
+  const collisionOut = join(dir, 'collision-out');
+  mkdirSync(join(collisionOut, 'TRY-1'), { recursive: true });
+  writeFileSync(join(collisionOut, 'TRY-1', 'sheet-cut.png'), 'do-not-overwrite');
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'sheet',
+    '--input', inputPath,
+    '--concept', conceptPng,
+    '--out', collisionOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', endpoint,
+  ]), /already contains/);
+  assert.equal(readFileSync(join(collisionOut, 'TRY-1', 'sheet-cut.png'), 'utf8'), 'do-not-overwrite');
+
+  // Blocker 3: Concept file > 8 MiB is rejected before decoding/publication
+  const bigConceptPng = join(dir, 'big-concept.png');
+  writeFileSync(bigConceptPng, Buffer.concat([conceptBytes, Buffer.alloc(8 * 1024 * 1024)]));
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'sheet',
+    '--input', inputPath,
+    '--concept', bigConceptPng,
+    '--out', join(dir, 'big-out'),
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', endpoint,
+  ]), /8 MiB/);
+
+  // Blocker 2: Assigning one piece index to two symbols in the same request is rejected both during completion and replay regardless of picks.json
+  const sheetOut = join(dir, 'sheet-out');
+  await runSymbolsCli([
+    '--mode', 'sheet',
+    '--input', inputPath,
+    '--concept', conceptPng,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', endpoint,
+  ]);
+  const sheetSummary = z.object({
+    jobId: z.string(),
+    result: z.object({ tries: z.array(z.object({ variantId: z.string() })) }),
+  }).parse(JSON.parse(readFileSync(join(sheetOut, 'sheet-summary.json'), 'utf8')));
+  const varA = sheetSummary.result.tries[0]!.variantId;
+  const varB = sheetSummary.result.tries[1]!.variantId;
+
+  const assignA5 = join(dir, 'a5.json');
+  writeFileSync(assignA5, JSON.stringify({
+    tryJobId: sheetSummary.jobId,
+    tryVariantId: varA,
+    assignments: samplePlan.symbols.slice(0, 5).map((s, idx) => ({ pieceIndex: idx, symbolId: s.id })),
+  }));
+  await runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheetSummary.jobId,
+    '--assignments', assignA5,
+    '--input', inputPath,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]);
+
+  // Conflict: B piece 5 assigned to both sym-1 and sym-6 during completion -> must reject
+  const conflictB5Both = join(dir, 'conflict-b5-both.json');
+  writeFileSync(conflictB5Both, JSON.stringify({
+    tryJobId: sheetSummary.jobId,
+    tryVariantId: varB,
+    assignments: [
+      { pieceIndex: 5, symbolId: samplePlan.symbols[0]!.id },
+      { pieceIndex: 5, symbolId: samplePlan.symbols[5]!.id },
+    ],
+  }));
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheetSummary.jobId,
+    '--assignments', conflictB5Both,
+    '--input', inputPath,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]), /already assigned/i);
+
+  // Complete validly with B1 + B6, then replay conflictB5Both with picks.json present -> must ALSO reject!
+  const validB16 = join(dir, 'valid-b16.json');
+  writeFileSync(validB16, JSON.stringify({
+    tryJobId: sheetSummary.jobId,
+    tryVariantId: varB,
+    assignments: [
+      { pieceIndex: 0, symbolId: samplePlan.symbols[0]!.id },
+      { pieceIndex: 5, symbolId: samplePlan.symbols[5]!.id },
+    ],
+  }));
+  await runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheetSummary.jobId,
+    '--assignments', validB16,
+    '--input', inputPath,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]);
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sheetSummary.jobId,
+    '--assignments', conflictB5Both,
+    '--input', inputPath,
+    '--out', sheetOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]), /already assigned/i);
+
+  // Also test 7-piece variant A: partial sym1..5 = A0..4, then same-variant sym1 = A6 (unused) + sym6 = A5 -> must reject
+  const sevenRgba = makeSolidRgba(1152, 672, 0, 0, 0, 0);
+  for (let i = 0; i < 7; i++) {
+    const col = i % 4;
+    const row = Math.floor(i / 4);
+    for (let y = 60 + row * 300; y < 200 + row * 300; y++) {
+      for (let x = 40 + col * 270; x < 180 + col * 270; x++) {
+        const idx = (y * 1152 + x) * 4;
+        sevenRgba[idx] = 200;
+        sevenRgba[idx + 1] = 80 + i * 20;
+        sevenRgba[idx + 2] = 60;
+        sevenRgba[idx + 3] = 255;
+      }
+    }
+  }
+  const sevenPng = await sharp(sevenRgba, { raw: { width: 1152, height: 672, channels: 4 } }).png().toBuffer();
+  const { endpoint: sevenEndpoint } = await startCliComfyDouble(t, { viewPng: sevenPng });
+  const sevenOut = join(dir, 'seven-out');
+  await runSymbolsCli([
+    '--mode', 'sheet',
+    '--input', inputPath,
+    '--concept', conceptPng,
+    '--out', sevenOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+    '--comfy', sevenEndpoint,
+  ]);
+  const sevenSummary = z.object({
+    jobId: z.string(),
+    result: z.object({ tries: z.array(z.object({ variantId: z.string() })) }),
+  }).parse(JSON.parse(readFileSync(join(sevenOut, 'sheet-summary.json'), 'utf8')));
+  const sevenVarA = sevenSummary.result.tries[0]!.variantId;
+  const sevenA5 = join(dir, 'seven-a5.json');
+  writeFileSync(sevenA5, JSON.stringify({
+    tryJobId: sevenSummary.jobId,
+    tryVariantId: sevenVarA,
+    assignments: samplePlan.symbols.slice(0, 5).map((s, idx) => ({ pieceIndex: idx, symbolId: s.id })),
+  }));
+  await runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sevenSummary.jobId,
+    '--assignments', sevenA5,
+    '--input', inputPath,
+    '--out', sevenOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]);
+  const sevenConflict = join(dir, 'seven-conflict.json');
+  writeFileSync(sevenConflict, JSON.stringify({
+    tryJobId: sevenSummary.jobId,
+    tryVariantId: sevenVarA,
+    assignments: [
+      { pieceIndex: 6, symbolId: samplePlan.symbols[0]!.id },
+      { pieceIndex: 5, symbolId: samplePlan.symbols[5]!.id },
+    ],
+  }));
+  await assert.rejects(() => runSymbolsCli([
+    '--mode', 'pick',
+    '--job', sevenSummary.jobId,
+    '--assignments', sevenConflict,
+    '--input', inputPath,
+    '--out', sevenOut,
+    '--db', dbPath,
+    '--artwork', artDir,
+  ]), /already picked/i);
 });

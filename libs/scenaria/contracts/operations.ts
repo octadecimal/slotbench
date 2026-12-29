@@ -151,7 +151,7 @@ const Operation = z.discriminatedUnion('kind', [
     region: Region,
     outputDimensions: Dimensions,
     grid: z.strictObject({ columns: z.int().min(1).max(12), rows: z.int().min(1).max(12) }),
-    finishMode: z.enum(['matched', 'none']).default('matched'),
+    finishMode: z.enum(['matched', 'none']).default(defaultSymbolSettings.defaultFinish),
   }),
 ]);
 
