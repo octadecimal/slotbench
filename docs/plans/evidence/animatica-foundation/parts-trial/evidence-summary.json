@@ -1,0 +1,3351 @@
+{
+  "generatedAt": "2026-12-29T08:35:11.972Z",
+  "cuttingWay": "arms-out",
+  "status": "complete",
+  "allMeasuredPassed": false,
+  "summary": {
+    "totalRows": 416,
+    "measuredRows": 416,
+    "passedRows": 256,
+    "failedRows": 136,
+    "cantBeMeasuredRows": 0,
+    "notNeededRows": 24,
+    "notMeasuredRows": 0
+  },
+  "absentSummary": {
+    "tail": {
+      "item": "tail",
+      "absentCount": 2,
+      "expectedCuttingPictures": 12,
+      "expectedAllPictures": 30,
+      "pictures": [
+        {
+          "picture": "06-tabby-cat:cut-2",
+          "marksPath": "stage-b/06-tabby-cat/cut-2/marks.json",
+          "why": "The painter stood the four-legged cat upright facing the viewer and omitted the tail completely (checked zoomed in on #7CFC9A; no tail pixels visible)."
+        },
+        {
+          "picture": "08-mouse-waistcoat:cut-1",
+          "marksPath": "stage-b/08-mouse-waistcoat/cut-1/marks.json",
+          "why": "The painter omitted the mouse's thin tail completely (checked zoomed in on #7CFC9A; no tail pixels visible)."
+        }
+      ]
+    },
+    "prop": {
+      "item": "prop",
+      "absentCount": 4,
+      "expectedCuttingPictures": 4,
+      "expectedAllPictures": 4,
+      "pictures": [
+        {
+          "picture": "04-rabbit-cook:cut-1",
+          "marksPath": "stage-b/04-rabbit-cook/cut-1/marks.json",
+          "why": "Both hands are held straight out open and empty; the painter left out the wooden spoon completely."
+        },
+        {
+          "picture": "04-rabbit-cook:cut-2",
+          "marksPath": "stage-b/04-rabbit-cook/cut-2/marks.json",
+          "why": "Both hands are held straight out open and empty; the painter left out the wooden spoon completely."
+        },
+        {
+          "picture": "07-gardener-woman:cut-1",
+          "marksPath": "stage-b/07-gardener-woman/cut-1/marks.json",
+          "why": "Both hands are held straight out open and empty; the painter left out the hanging lantern completely."
+        },
+        {
+          "picture": "07-gardener-woman:cut-2",
+          "marksPath": "stage-b/07-gardener-woman/cut-2/marks.json",
+          "why": "Both hands are held straight out open and empty; the painter left out the hanging lantern completely."
+        }
+      ]
+    }
+  },
+  "cohortRows": [
+    {
+      "rowId": "cohort:all-36-pairs:refit-limit-outline-rect",
+      "characterId": "cohort",
+      "subject": "all-36-pairs",
+      "measurement": "refit-limit-outline-rect",
+      "value": 0.026666401776341345,
+      "limit": "36 unique measurable pairs",
+      "status": "pass",
+      "details": {
+        "highestGoodBelowLimit": 0.026081900137518887,
+        "lowestBadRefit": 0.027250903415163803,
+        "goodBelowCount": 8,
+        "badCount": 16
+      }
+    },
+    {
+      "rowId": "cohort:all-36-pairs:refit-limit-slice10-model",
+      "characterId": "cohort",
+      "subject": "all-36-pairs",
+      "measurement": "refit-limit-slice10-model",
+      "value": 0.007982440277290614,
+      "limit": "36 unique measurable pairs",
+      "status": "pass",
+      "details": {
+        "highestGoodBelowLimit": 0.007347501084266653,
+        "lowestBadRefit": 0.008617379470314577,
+        "goodBelowCount": 2,
+        "badCount": 26
+      }
+    },
+    {
+      "rowId": "cohort:kind-decision:upright",
+      "characterId": "cohort",
+      "characterKind": "upright",
+      "cuttingWay": "arms-out",
+      "subject": "kind-decision",
+      "measurement": "upright",
+      "value": 0,
+      "limit": ">= 12 of 16",
+      "status": "fail",
+      "reason": "0 of 16 passed (< 12)",
+      "details": {
+        "passedCount": 0,
+        "totalCount": 16,
+        "autoCutApproved": false,
+        "rule": ">= 12 of 16",
+        "cantBeMeasuredPictures": []
+      }
+    },
+    {
+      "rowId": "cohort:better-way:upright",
+      "characterId": "cohort",
+      "characterKind": "upright",
+      "cuttingWay": "arms-out",
+      "subject": "better-way",
+      "measurement": "upright",
+      "value": "trial",
+      "limit": "more passing, fewer corrections, else trial",
+      "status": "pass",
+      "details": {
+        "winner": "trial",
+        "reason": "tied on passing pictures (0) and corrections (0); trial method wins ties",
+        "trial": {
+          "passingPictures": 0,
+          "totalPictures": 16,
+          "totalCorrections": 0,
+          "cantBeMeasuredPictures": []
+        },
+        "slice9Names": {
+          "passingPictures": 0,
+          "totalPictures": 16,
+          "totalCorrections": 0,
+          "cantBeMeasuredPictures": []
+        },
+        "slice9Points": {
+          "passingPictures": 0,
+          "totalPictures": 16,
+          "totalCorrections": 0,
+          "cantBeMeasuredPictures": []
+        }
+      }
+    },
+    {
+      "rowId": "cohort:kind-decision:bird",
+      "characterId": "cohort",
+      "characterKind": "bird",
+      "cuttingWay": "arms-out",
+      "subject": "kind-decision",
+      "measurement": "bird",
+      "value": 0,
+      "limit": "count only (no rule)",
+      "status": "pass",
+      "details": {
+        "passedCount": 0,
+        "totalCount": 4,
+        "autoCutApproved": null,
+        "rule": null,
+        "cantBeMeasuredPictures": []
+      }
+    },
+    {
+      "rowId": "cohort:better-way:bird",
+      "characterId": "cohort",
+      "characterKind": "bird",
+      "cuttingWay": "arms-out",
+      "subject": "better-way",
+      "measurement": "bird",
+      "value": "trial",
+      "limit": "more passing, fewer corrections, else trial",
+      "status": "pass",
+      "details": {
+        "winner": "trial",
+        "reason": "tied on passing pictures (0) and corrections (0); trial method wins ties",
+        "trial": {
+          "passingPictures": 0,
+          "totalPictures": 4,
+          "totalCorrections": 0,
+          "cantBeMeasuredPictures": []
+        },
+        "slice9Names": {
+          "passingPictures": 0,
+          "totalPictures": 4,
+          "totalCorrections": 0,
+          "cantBeMeasuredPictures": []
+        },
+        "slice9Points": {
+          "passingPictures": 0,
+          "totalPictures": 4,
+          "totalCorrections": 0,
+          "cantBeMeasuredPictures": []
+        }
+      }
+    },
+    {
+      "rowId": "cohort:kind-decision:four-legs",
+      "characterId": "cohort",
+      "characterKind": "four-legs",
+      "cuttingWay": "arms-out",
+      "subject": "kind-decision",
+      "measurement": "four-legs",
+      "value": 0,
+      "limit": "count only (no rule)",
+      "status": "pass",
+      "details": {
+        "passedCount": 0,
+        "totalCount": 4,
+        "autoCutApproved": null,
+        "rule": null,
+        "cantBeMeasuredPictures": [],
+        "cuttingHint": "Cutting works best for characters that stand on two legs. A four-legged animal may come out standing upright or with a leg too many, so look at the picture before you go on."
+      }
+    },
+    {
+      "rowId": "cohort:better-way:four-legs",
+      "characterId": "cohort",
+      "characterKind": "four-legs",
+      "cuttingWay": "arms-out",
+      "subject": "better-way",
+      "measurement": "four-legs",
+      "value": "trial",
+      "limit": "more passing, fewer corrections, else trial",
+      "status": "pass",
+      "details": {
+        "winner": "trial",
+        "reason": "tied on passing pictures (0) and corrections (0); trial method wins ties",
+        "trial": {
+          "passingPictures": 0,
+          "totalPictures": 4,
+          "totalCorrections": 0,
+          "cantBeMeasuredPictures": []
+        },
+        "slice9Names": {
+          "passingPictures": 0,
+          "totalPictures": 4,
+          "totalCorrections": 0,
+          "cantBeMeasuredPictures": []
+        },
+        "slice9Points": {
+          "passingPictures": 0,
+          "totalPictures": 4,
+          "totalCorrections": 0,
+          "cantBeMeasuredPictures": []
+        }
+      }
+    }
+  ],
+  "cuttingRows": [
+    {
+      "rowId": "01-fox-wizard:cut-1:rest-difference",
+      "kind": "upright",
+      "value": 0.0009224819495118533,
+      "status": "pass"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-1:unclaimed-pixels",
+      "kind": "upright",
+      "value": 0.0009047419120212408,
+      "status": "pass"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-1:parts-missed",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-1:left-right-swapped",
+      "kind": "upright",
+      "value": false,
+      "status": "pass"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-1:wrong-part-share",
+      "kind": "upright",
+      "value": 0.05904299014238773,
+      "status": "pass",
+      "reason": "body: inspect"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-1:body-stump",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-1:parts-look",
+      "kind": "upright",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-1:gaps",
+      "kind": "upright",
+      "value": 72,
+      "status": "fail",
+      "reason": "new gap 72 px (width 4 px) > 4 px at right-arm 50°"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-1:in-place",
+      "kind": "upright",
+      "value": 2.422418972890821,
+      "status": "pass"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-1:joint-errors-shapes",
+      "kind": "upright",
+      "value": 0.02214342441255457,
+      "status": "pass"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-1:joint-errors-slice10",
+      "kind": "upright",
+      "value": 0.07689484996389019,
+      "status": "pass"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-1:corrections",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-1:slice9-find-parts-names",
+      "kind": "upright",
+      "value": 0.11750509727979312,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, left-arm, right-arm; unclear treated as missed: head (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; body-stump: left-arm stump on body: 30356 solid px (>= 50), reach 283.8 px at (235, 408); right-arm stump on body: 30285 solid px (>= 50), reach 289.5 px at (784, 408); gaps: gap check not run"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-1:slice9-find-parts-points",
+      "kind": "upright",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-arm, right-arm; unclear treated as missed: head (unclear), body (missing), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-2:rest-difference",
+      "kind": "upright",
+      "value": 0.0011081716448982468,
+      "status": "pass"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-2:unclaimed-pixels",
+      "kind": "upright",
+      "value": 0.0010889547955647513,
+      "status": "pass"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-2:parts-missed",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-2:left-right-swapped",
+      "kind": "upright",
+      "value": false,
+      "status": "pass"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-2:wrong-part-share",
+      "kind": "upright",
+      "value": 0.07573629112053064,
+      "status": "pass",
+      "reason": "body: inspect"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-2:body-stump",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-2:parts-look",
+      "kind": "upright",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-2:gaps",
+      "kind": "upright",
+      "value": 96,
+      "status": "fail",
+      "reason": "new gap 96 px (width 4 px) > 4 px at right-arm 15°"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-2:in-place",
+      "kind": "upright",
+      "value": 2.67056601474441,
+      "status": "pass"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-2:joint-errors-shapes",
+      "kind": "upright",
+      "value": 0.0459422885536955,
+      "status": "pass"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-2:joint-errors-slice10",
+      "kind": "upright",
+      "value": 0.10986893861992746,
+      "status": "pass"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-2:corrections",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-2:slice9-find-parts-names",
+      "kind": "upright",
+      "value": 0.06173038917604135,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, left-arm, right-arm; unclear treated as missed: head (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; body-stump: left-arm stump on body: 29740 solid px (>= 50), reach 288.9 px at (235, 444); right-arm stump on body: 30371 solid px (>= 50), reach 298.8 px at (786, 444); gaps: gap check not run"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-2:slice9-find-parts-points",
+      "kind": "upright",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-arm, right-arm; unclear treated as missed: head (unclear), body (missing), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "02-brass-robot:cut-1:rest-difference",
+      "kind": "upright",
+      "value": 0.0011135242582640064,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:cut-1:unclaimed-pixels",
+      "kind": "upright",
+      "value": 0.000800633144371641,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:cut-1:parts-missed",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:cut-1:left-right-swapped",
+      "kind": "upright",
+      "value": false,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:cut-1:wrong-part-share",
+      "kind": "upright",
+      "value": 0.00597309209000232,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:cut-1:body-stump",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:cut-1:parts-look",
+      "kind": "upright",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "02-brass-robot:cut-1:gaps",
+      "kind": "upright",
+      "value": 1,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:cut-1:in-place",
+      "kind": "upright",
+      "value": 10.120088719898606,
+      "status": "fail",
+      "reason": "in-place diff 10.12 >= 5"
+    },
+    {
+      "rowId": "02-brass-robot:cut-1:joint-errors-shapes",
+      "kind": "upright",
+      "value": 0.035196687370600416,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:cut-1:joint-errors-slice10",
+      "kind": "upright",
+      "value": 0.03629098994401264,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:cut-1:corrections",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:cut-1:slice9-find-parts-names",
+      "kind": "upright",
+      "value": 0.03500878356576919,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, left-arm, right-arm; unclear treated as missed: head (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; body-stump: left-arm stump on body: 13346 solid px (>= 50), reach 356.4 px at (265, 274); right-arm stump on body: 13076 solid px (>= 50), reach 356.3 px at (757, 275); gaps: gap check not run"
+    },
+    {
+      "rowId": "02-brass-robot:cut-1:slice9-find-parts-points",
+      "kind": "upright",
+      "value": 0.893871222170437,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; gaps: new gap 11 px (width 3 px) > 4 px at head -20°"
+    },
+    {
+      "rowId": "02-brass-robot:cut-2:rest-difference",
+      "kind": "upright",
+      "value": 0.001027350966520975,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:cut-2:unclaimed-pixels",
+      "kind": "upright",
+      "value": 0.0008200784031000766,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:cut-2:parts-missed",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:cut-2:left-right-swapped",
+      "kind": "upright",
+      "value": false,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:cut-2:wrong-part-share",
+      "kind": "upright",
+      "value": 0.0013740168672415427,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:cut-2:body-stump",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:cut-2:parts-look",
+      "kind": "upright",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "02-brass-robot:cut-2:gaps",
+      "kind": "upright",
+      "value": 8,
+      "status": "fail",
+      "reason": "new gap 8 px (width 2 px) > 4 px at head 10°"
+    },
+    {
+      "rowId": "02-brass-robot:cut-2:in-place",
+      "kind": "upright",
+      "value": 11.573116485960522,
+      "status": "fail",
+      "reason": "in-place diff 11.57 >= 5"
+    },
+    {
+      "rowId": "02-brass-robot:cut-2:joint-errors-shapes",
+      "kind": "upright",
+      "value": 0.0375,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:cut-2:joint-errors-slice10",
+      "kind": "upright",
+      "value": 0.016699187022793122,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:cut-2:corrections",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:cut-2:slice9-find-parts-names",
+      "kind": "upright",
+      "value": 0.03178300003502259,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, left-arm, right-arm; unclear treated as missed: head (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; body-stump: left-arm stump on body: 11995 solid px (>= 50), reach 90.4 px at (379, 430); right-arm stump on body: 11996 solid px (>= 50), reach 90.2 px at (645, 427); gaps: gap check not run"
+    },
+    {
+      "rowId": "02-brass-robot:cut-2:slice9-find-parts-points",
+      "kind": "upright",
+      "value": 0.8953525023640247,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: body; unclear treated as missed: body (missing); gaps: gap check not run"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-1:rest-difference",
+      "kind": "bird",
+      "value": 0.0010918214440632516,
+      "status": "pass"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-1:unclaimed-pixels",
+      "kind": "bird",
+      "value": 0.0008749359201861272,
+      "status": "pass"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-1:parts-missed",
+      "kind": "bird",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-1:left-right-swapped",
+      "kind": "bird",
+      "value": false,
+      "status": "pass"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-1:wrong-part-share",
+      "kind": "bird",
+      "value": 0.5070859059750109,
+      "status": "pass",
+      "reason": "head: inspect; left-wing: inspect; right-wing: inspect"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-1:body-stump",
+      "kind": "bird",
+      "value": 14518,
+      "status": "fail",
+      "reason": "left-wing stump on body: 11236 solid px (>= 50), reach 88.8 px at (297, 441); right-wing stump on body: 14518 solid px (>= 50), reach 101.9 px at (724, 446)"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-1:parts-look",
+      "kind": "bird",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-1:gaps",
+      "kind": "bird",
+      "value": 28,
+      "status": "fail",
+      "reason": "new gap 28 px (width 3 px) > 4 px at left-arm 60°"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-1:in-place",
+      "kind": "bird",
+      "value": 3.9223975611942974,
+      "status": "pass"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-1:joint-errors-shapes",
+      "kind": "bird",
+      "value": 0.14760398754000978,
+      "status": "pass"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-1:joint-errors-slice10",
+      "kind": "bird",
+      "value": 0.04147889689914898,
+      "status": "pass"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-1:corrections",
+      "kind": "bird",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-1:slice9-find-parts-names",
+      "kind": "bird",
+      "value": 0.02184471943569842,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, left-wing, right-wing; unclear treated as missed: head (unclear), left-wing (unclear), right-wing (unclear); left-right-swapped: left-wing or right-wing missing for swap check; body-stump: left-wing stump on body: 46666 solid px (>= 50), reach 241.5 px at (222, 556); right-wing stump on body: 51571 solid px (>= 50), reach 251.1 px at (796, 554); gaps: gap check not run"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-1:slice9-find-parts-points",
+      "kind": "bird",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-wing, right-wing; unclear treated as missed: head (unclear), body (unclear), left-wing (unclear), right-wing (unclear); left-right-swapped: left-wing or right-wing missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-2:rest-difference",
+      "kind": "bird",
+      "value": 0.0009448033163657982,
+      "status": "pass"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-2:unclaimed-pixels",
+      "kind": "bird",
+      "value": 0.0006608315330760779,
+      "status": "pass"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-2:parts-missed",
+      "kind": "bird",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-2:left-right-swapped",
+      "kind": "bird",
+      "value": false,
+      "status": "pass"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-2:wrong-part-share",
+      "kind": "bird",
+      "value": 0.5380358941377762,
+      "status": "pass",
+      "reason": "head: inspect; body: inspect"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-2:body-stump",
+      "kind": "bird",
+      "value": 136,
+      "status": "fail",
+      "reason": "right-wing stump on body: 136 solid px (>= 50), reach 18.0 px at (677, 429)"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-2:parts-look",
+      "kind": "bird",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-2:gaps",
+      "kind": "bird",
+      "value": 51,
+      "status": "fail",
+      "reason": "new gap 51 px (width 4 px) > 4 px at head -20°"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-2:in-place",
+      "kind": "bird",
+      "value": 3.199654243557271,
+      "status": "pass"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-2:joint-errors-shapes",
+      "kind": "bird",
+      "value": 0.02847327840650521,
+      "status": "pass"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-2:joint-errors-slice10",
+      "kind": "bird",
+      "value": 0.027594507535249307,
+      "status": "pass"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-2:corrections",
+      "kind": "bird",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-2:slice9-find-parts-names",
+      "kind": "bird",
+      "value": 0.024422551318571212,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, left-wing, right-wing; unclear treated as missed: head (unclear), left-wing (unclear), right-wing (unclear); left-right-swapped: left-wing or right-wing missing for swap check; body-stump: left-wing stump on body: 37839 solid px (>= 50), reach 246.8 px at (212, 461); right-wing stump on body: 45552 solid px (>= 50), reach 284.8 px at (793, 461); gaps: gap check not run"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-2:slice9-find-parts-points",
+      "kind": "bird",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-wing, right-wing; unclear treated as missed: head (unclear), body (missing), left-wing (unclear), right-wing (unclear); left-right-swapped: left-wing or right-wing missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-1:rest-difference",
+      "kind": "upright",
+      "value": 0.012273503794774134,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-1:unclaimed-pixels",
+      "kind": "upright",
+      "value": 0.0005951214047665724,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-1:parts-missed",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-1:left-right-swapped",
+      "kind": "upright",
+      "value": false,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-1:wrong-part-share",
+      "kind": "upright",
+      "value": 0.006757201465522915,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-1:body-stump",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-1:parts-look",
+      "kind": "upright",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-1:gaps",
+      "kind": "upright",
+      "value": 91,
+      "status": "fail",
+      "reason": "new gap 91 px (width 4 px) > 4 px at left-arm 60°"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-1:in-place",
+      "kind": "upright",
+      "value": 1.7385265700483092,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-1:joint-errors-shapes",
+      "kind": "upright",
+      "value": 0.05297297297297297,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-1:joint-errors-slice10",
+      "kind": "upright",
+      "value": 0.1603648141906046,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-1:corrections",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-1:slice9-find-parts-names",
+      "kind": "upright",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-arm, right-arm; unclear treated as missed: head (unclear), body (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-1:slice9-find-parts-points",
+      "kind": "upright",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-arm, right-arm; unclear treated as missed: head (unclear), body (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-2:rest-difference",
+      "kind": "upright",
+      "value": 0.0103683386685093,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-2:unclaimed-pixels",
+      "kind": "upright",
+      "value": 0.0003384428807129863,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-2:parts-missed",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-2:left-right-swapped",
+      "kind": "upright",
+      "value": false,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-2:wrong-part-share",
+      "kind": "upright",
+      "value": 0.01342071758051387,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-2:body-stump",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-2:parts-look",
+      "kind": "upright",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-2:gaps",
+      "kind": "upright",
+      "value": 343,
+      "status": "fail",
+      "reason": "new gap 343 px (width 10 px) > 4 px at left-arm -75°"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-2:in-place",
+      "kind": "upright",
+      "value": 1.3429166124625993,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-2:joint-errors-shapes",
+      "kind": "upright",
+      "value": 0.05370151473171267,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-2:joint-errors-slice10",
+      "kind": "upright",
+      "value": 0.0806979280261723,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-2:corrections",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-2:slice9-find-parts-names",
+      "kind": "upright",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-arm, right-arm; unclear treated as missed: head (unclear), body (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-2:slice9-find-parts-points",
+      "kind": "upright",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-arm, right-arm; unclear treated as missed: head (unclear), body (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "05-short-viking:cut-1:rest-difference",
+      "kind": "upright",
+      "value": 0.0000914897582298426,
+      "status": "pass"
+    },
+    {
+      "rowId": "05-short-viking:cut-1:unclaimed-pixels",
+      "kind": "upright",
+      "value": 0.00005421615302509191,
+      "status": "pass"
+    },
+    {
+      "rowId": "05-short-viking:cut-1:parts-missed",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "05-short-viking:cut-1:left-right-swapped",
+      "kind": "upright",
+      "value": false,
+      "status": "pass"
+    },
+    {
+      "rowId": "05-short-viking:cut-1:wrong-part-share",
+      "kind": "upright",
+      "value": 0.3681143047870906,
+      "status": "pass",
+      "reason": "head: inspect; body: inspect"
+    },
+    {
+      "rowId": "05-short-viking:cut-1:body-stump",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "05-short-viking:cut-1:parts-look",
+      "kind": "upright",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "05-short-viking:cut-1:gaps",
+      "kind": "upright",
+      "value": 172,
+      "status": "fail",
+      "reason": "new gap 172 px (width 8 px) > 4 px at right-arm 10°"
+    },
+    {
+      "rowId": "05-short-viking:cut-1:in-place",
+      "kind": "upright",
+      "value": 2.2764070102915213,
+      "status": "pass"
+    },
+    {
+      "rowId": "05-short-viking:cut-1:joint-errors-shapes",
+      "kind": "upright",
+      "value": 0.19569778000497523,
+      "status": "pass"
+    },
+    {
+      "rowId": "05-short-viking:cut-1:joint-errors-slice10",
+      "kind": "upright",
+      "value": 0.04286635387435047,
+      "status": "pass"
+    },
+    {
+      "rowId": "05-short-viking:cut-1:corrections",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "05-short-viking:cut-1:slice9-find-parts-names",
+      "kind": "upright",
+      "value": 0.027652612380645855,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, left-arm, right-arm; unclear treated as missed: head (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; body-stump: left-arm stump on body: 30410 solid px (>= 50), reach 250.1 px at (192, 422); right-arm stump on body: 32041 solid px (>= 50), reach 259.8 px at (825, 421); gaps: gap check not run"
+    },
+    {
+      "rowId": "05-short-viking:cut-1:slice9-find-parts-points",
+      "kind": "upright",
+      "value": 0.8017178950756356,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: body, left-arm, right-arm; unclear treated as missed: body (missing), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "05-short-viking:cut-2:rest-difference",
+      "kind": "upright",
+      "value": 0.00006969636777379347,
+      "status": "pass"
+    },
+    {
+      "rowId": "05-short-viking:cut-2:unclaimed-pixels",
+      "kind": "upright",
+      "value": 0.00005924191260772445,
+      "status": "pass"
+    },
+    {
+      "rowId": "05-short-viking:cut-2:parts-missed",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "05-short-viking:cut-2:left-right-swapped",
+      "kind": "upright",
+      "value": false,
+      "status": "pass"
+    },
+    {
+      "rowId": "05-short-viking:cut-2:wrong-part-share",
+      "kind": "upright",
+      "value": 0.36555299539170505,
+      "status": "pass",
+      "reason": "head: inspect; body: inspect"
+    },
+    {
+      "rowId": "05-short-viking:cut-2:body-stump",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "05-short-viking:cut-2:parts-look",
+      "kind": "upright",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "05-short-viking:cut-2:gaps",
+      "kind": "upright",
+      "value": 335,
+      "status": "fail",
+      "reason": "new gap 335 px (width 9 px) > 4 px at right-arm 15°"
+    },
+    {
+      "rowId": "05-short-viking:cut-2:in-place",
+      "kind": "upright",
+      "value": 1.6458822378716744,
+      "status": "pass"
+    },
+    {
+      "rowId": "05-short-viking:cut-2:joint-errors-shapes",
+      "kind": "upright",
+      "value": 0.1800375361344414,
+      "status": "pass"
+    },
+    {
+      "rowId": "05-short-viking:cut-2:joint-errors-slice10",
+      "kind": "upright",
+      "value": 0.07330754892971961,
+      "status": "pass"
+    },
+    {
+      "rowId": "05-short-viking:cut-2:corrections",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "05-short-viking:cut-2:slice9-find-parts-names",
+      "kind": "upright",
+      "value": 0.0344940425956991,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, left-arm, right-arm; unclear treated as missed: head (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; body-stump: left-arm stump on body: 27139 solid px (>= 50), reach 244.3 px at (191, 415); right-arm stump on body: 28801 solid px (>= 50), reach 255.1 px at (822, 415); gaps: gap check not run"
+    },
+    {
+      "rowId": "05-short-viking:cut-2:slice9-find-parts-points",
+      "kind": "upright",
+      "value": 0.021745645187402476,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-arm; unclear treated as missed: head (unclear), body (missing), left-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-1:rest-difference",
+      "kind": "four-legs",
+      "value": 1,
+      "status": "fail",
+      "reason": "original picture unavailable"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-1:unclaimed-pixels",
+      "kind": "four-legs",
+      "value": 1,
+      "status": "fail",
+      "reason": "original picture unavailable"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-1:parts-missed",
+      "kind": "four-legs",
+      "value": 1,
+      "status": "fail",
+      "reason": "missing-arms; missed: right-front-leg"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-1:left-right-swapped",
+      "kind": "four-legs",
+      "value": null,
+      "status": "fail",
+      "reason": "left-front-leg or right-front-leg missing for swap check"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-1:wrong-part-share",
+      "kind": "four-legs",
+      "value": 0.8784837710746646,
+      "status": "pass",
+      "reason": "left-front-leg: inspect; right-front-leg: inspect"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-1:body-stump",
+      "kind": "four-legs",
+      "value": 30703,
+      "status": "fail",
+      "reason": "left-front-leg stump on body: 2455 solid px (>= 50), reach 44.0 px at (313, 523); right-front-leg stump on body: 30703 solid px (>= 50), reach 67.7 px at (522, 739)"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-1:parts-look",
+      "kind": "four-legs",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-1:gaps",
+      "kind": "four-legs",
+      "value": null,
+      "status": "fail",
+      "reason": "rig build failed: missing-arms"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-1:in-place",
+      "kind": "four-legs",
+      "value": 2.126682569432612,
+      "status": "pass"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-1:joint-errors-shapes",
+      "kind": "four-legs",
+      "value": null,
+      "status": "fail",
+      "reason": "missing joint \"left-shoulder\"; missing joint \"right-shoulder\""
+    },
+    {
+      "rowId": "06-tabby-cat:cut-1:joint-errors-slice10",
+      "kind": "four-legs",
+      "value": 0.12650130577141908,
+      "status": "pass"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-1:corrections",
+      "kind": "four-legs",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-1:slice9-find-parts-names",
+      "kind": "four-legs",
+      "value": 0.02129255357984376,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, left-front-leg, right-front-leg; unclear treated as missed: head (unclear), left-front-leg (unclear), right-front-leg (unclear); left-right-swapped: left-front-leg or right-front-leg missing for swap check; body-stump: left-front-leg stump on body: 22228 solid px (>= 50), reach 206.0 px at (239, 504); right-front-leg stump on body: 31208 solid px (>= 50), reach 67.7 px at (522, 741); gaps: gap check not run"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-1:slice9-find-parts-points",
+      "kind": "four-legs",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-front-leg, right-front-leg; unclear treated as missed: head (unclear), body (unclear), left-front-leg (unclear), right-front-leg (unclear); left-right-swapped: left-front-leg or right-front-leg missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-2:rest-difference",
+      "kind": "four-legs",
+      "value": 0.00032560259737843397,
+      "status": "pass"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-2:unclaimed-pixels",
+      "kind": "four-legs",
+      "value": 0.0002046644897807299,
+      "status": "pass"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-2:parts-missed",
+      "kind": "four-legs",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-2:left-right-swapped",
+      "kind": "four-legs",
+      "value": false,
+      "status": "pass"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-2:wrong-part-share",
+      "kind": "four-legs",
+      "value": 0.03957135132478002,
+      "status": "pass",
+      "reason": "right-front-leg: inspect"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-2:body-stump",
+      "kind": "four-legs",
+      "value": 5199,
+      "status": "fail",
+      "reason": "left-front-leg stump on body: 4035 solid px (>= 50), reach 55.7 px at (371, 423); right-front-leg stump on body: 5199 solid px (>= 50), reach 62.0 px at (639, 424)"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-2:parts-look",
+      "kind": "four-legs",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-2:gaps",
+      "kind": "four-legs",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-2:in-place",
+      "kind": "four-legs",
+      "value": 2.5078153398764087,
+      "status": "pass"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-2:joint-errors-shapes",
+      "kind": "four-legs",
+      "value": 0.07653429604747289,
+      "status": "pass"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-2:joint-errors-slice10",
+      "kind": "four-legs",
+      "value": 0.04509406323742706,
+      "status": "pass"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-2:corrections",
+      "kind": "four-legs",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-2:slice9-find-parts-names",
+      "kind": "four-legs",
+      "value": 0.022530038540013602,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, left-front-leg, right-front-leg; unclear treated as missed: head (unclear), left-front-leg (unclear), right-front-leg (unclear); left-right-swapped: left-front-leg or right-front-leg missing for swap check; body-stump: left-front-leg stump on body: 14795 solid px (>= 50), reach 116.4 px at (327, 482); right-front-leg stump on body: 15331 solid px (>= 50), reach 119.2 px at (680, 479); gaps: gap check not run"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-2:slice9-find-parts-points",
+      "kind": "four-legs",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-front-leg, right-front-leg; unclear treated as missed: head (unclear), body (unclear), left-front-leg (unclear), right-front-leg (unclear); left-right-swapped: left-front-leg or right-front-leg missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-1:rest-difference",
+      "kind": "upright",
+      "value": 0.00009881156634298393,
+      "status": "pass"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-1:unclaimed-pixels",
+      "kind": "upright",
+      "value": 0.000008982869667543994,
+      "status": "pass"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-1:parts-missed",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-1:left-right-swapped",
+      "kind": "upright",
+      "value": false,
+      "status": "pass"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-1:wrong-part-share",
+      "kind": "upright",
+      "value": 0.3199201155774624,
+      "status": "pass",
+      "reason": "head: inspect"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-1:body-stump",
+      "kind": "upright",
+      "value": 657,
+      "status": "fail",
+      "reason": "left-arm stump on body: 104 solid px (>= 50), reach 18.4 px at (385, 338); right-arm stump on body: 657 solid px (>= 50), reach 29.0 px at (622, 330)"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-1:parts-look",
+      "kind": "upright",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-1:gaps",
+      "kind": "upright",
+      "value": 96,
+      "status": "fail",
+      "reason": "new gap 96 px (width 4 px) > 4 px at head -5°"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-1:in-place",
+      "kind": "upright",
+      "value": 1.299784146229448,
+      "status": "pass"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-1:joint-errors-shapes",
+      "kind": "upright",
+      "value": 0.03191785661274243,
+      "status": "pass"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-1:joint-errors-slice10",
+      "kind": "upright",
+      "value": 0.0563091018944489,
+      "status": "pass"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-1:corrections",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-1:slice9-find-parts-names",
+      "kind": "upright",
+      "value": 0.052211072333092544,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, left-arm, right-arm; unclear treated as missed: head (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; body-stump: left-arm stump on body: 21049 solid px (>= 50), reach 293.2 px at (263, 377); right-arm stump on body: 23302 solid px (>= 50), reach 312.2 px at (747, 373); gaps: gap check not run"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-1:slice9-find-parts-points",
+      "kind": "upright",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-arm, right-arm; unclear treated as missed: head (unclear), body (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-2:rest-difference",
+      "kind": "upright",
+      "value": 0.0007007368755068223,
+      "status": "pass"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-2:unclaimed-pixels",
+      "kind": "upright",
+      "value": 0.000013221450481260797,
+      "status": "pass"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-2:parts-missed",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-2:left-right-swapped",
+      "kind": "upright",
+      "value": false,
+      "status": "pass"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-2:wrong-part-share",
+      "kind": "upright",
+      "value": 0.3084979451146759,
+      "status": "pass",
+      "reason": "head: inspect"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-2:body-stump",
+      "kind": "upright",
+      "value": 336,
+      "status": "fail",
+      "reason": "left-arm stump on body: 171 solid px (>= 50), reach 20.0 px at (383, 351); right-arm stump on body: 336 solid px (>= 50), reach 23.0 px at (641, 350)"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-2:parts-look",
+      "kind": "upright",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-2:gaps",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-2:in-place",
+      "kind": "upright",
+      "value": 1.5554820061340218,
+      "status": "pass"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-2:joint-errors-shapes",
+      "kind": "upright",
+      "value": 0.024242424242424242,
+      "status": "pass"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-2:joint-errors-slice10",
+      "kind": "upright",
+      "value": 0.06740091527009864,
+      "status": "pass"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-2:corrections",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-2:slice9-find-parts-names",
+      "kind": "upright",
+      "value": 0.042904163130962486,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, left-arm, right-arm; unclear treated as missed: head (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; body-stump: left-arm stump on body: 21616 solid px (>= 50), reach 302.9 px at (260, 400); right-arm stump on body: 21844 solid px (>= 50), reach 303.7 px at (762, 399); gaps: gap check not run"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-2:slice9-find-parts-points",
+      "kind": "upright",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-arm, right-arm; unclear treated as missed: head (unclear), body (missing), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-1:rest-difference",
+      "kind": "upright",
+      "value": 0.013545940088242125,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-1:unclaimed-pixels",
+      "kind": "upright",
+      "value": 0.003102665324973553,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-1:parts-missed",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-1:left-right-swapped",
+      "kind": "upright",
+      "value": false,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-1:wrong-part-share",
+      "kind": "upright",
+      "value": 0.008722674667809687,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-1:body-stump",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-1:parts-look",
+      "kind": "upright",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-1:gaps",
+      "kind": "upright",
+      "value": 80,
+      "status": "fail",
+      "reason": "new gap 80 px (width 8 px) > 4 px at left-arm 40°"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-1:in-place",
+      "kind": "upright",
+      "value": 1.4867416116021626,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-1:joint-errors-shapes",
+      "kind": "upright",
+      "value": 0.04455752714515121,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-1:joint-errors-slice10",
+      "kind": "upright",
+      "value": 0.20205657754568226,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-1:corrections",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-1:slice9-find-parts-names",
+      "kind": "upright",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-arm, right-arm; unclear treated as missed: head (unclear), body (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-1:slice9-find-parts-points",
+      "kind": "upright",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-arm, right-arm; unclear treated as missed: head (unclear), body (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-2:rest-difference",
+      "kind": "upright",
+      "value": 0.012486131412570664,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-2:unclaimed-pixels",
+      "kind": "upright",
+      "value": 0.001088353908740292,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-2:parts-missed",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-2:left-right-swapped",
+      "kind": "upright",
+      "value": false,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-2:wrong-part-share",
+      "kind": "upright",
+      "value": 0.018605299860529986,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-2:body-stump",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-2:parts-look",
+      "kind": "upright",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-2:gaps",
+      "kind": "upright",
+      "value": 956,
+      "status": "fail",
+      "reason": "new gap 956 px (width 20 px) > 4 px at right-arm -35°"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-2:in-place",
+      "kind": "upright",
+      "value": 1.5381825311243995,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-2:joint-errors-shapes",
+      "kind": "upright",
+      "value": 0.14631682321170933,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-2:joint-errors-slice10",
+      "kind": "upright",
+      "value": 0.06666666666666667,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-2:corrections",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-2:slice9-find-parts-names",
+      "kind": "upright",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-arm, right-arm; unclear treated as missed: head (unclear), body (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-2:slice9-find-parts-points",
+      "kind": "upright",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-arm, right-arm; unclear treated as missed: head (unclear), body (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-1:rest-difference",
+      "kind": "bird",
+      "value": 0.001086832170232239,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-1:unclaimed-pixels",
+      "kind": "bird",
+      "value": 0.0008907120793632635,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-1:parts-missed",
+      "kind": "bird",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-1:left-right-swapped",
+      "kind": "bird",
+      "value": false,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-1:wrong-part-share",
+      "kind": "bird",
+      "value": 0.010346739300736384,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-1:body-stump",
+      "kind": "bird",
+      "value": 2490,
+      "status": "fail",
+      "reason": "left-wing stump on body: 69 solid px (>= 50), reach 13.9 px at (329, 468); right-wing stump on body: 2490 solid px (>= 50), reach 37.6 px at (691, 473)"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-1:parts-look",
+      "kind": "bird",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-1:gaps",
+      "kind": "bird",
+      "value": 112,
+      "status": "fail",
+      "reason": "new gap 112 px (width 8 px) > 4 px at head -20°"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-1:in-place",
+      "kind": "bird",
+      "value": 2.191348393369966,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-1:joint-errors-shapes",
+      "kind": "bird",
+      "value": 0.12667446215097125,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-1:joint-errors-slice10",
+      "kind": "bird",
+      "value": 0.06565556068060092,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-1:corrections",
+      "kind": "bird",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-1:slice9-find-parts-names",
+      "kind": "bird",
+      "value": 0.5006019503190337,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: left-wing, right-wing; unclear treated as missed: left-wing (unclear), right-wing (unclear); left-right-swapped: left-wing or right-wing missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-1:slice9-find-parts-points",
+      "kind": "bird",
+      "value": 0.045270676993458804,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, left-wing, right-wing; unclear treated as missed: head (unclear), left-wing (unclear), right-wing (unclear); left-right-swapped: left-wing or right-wing missing for swap check; body-stump: left-wing stump on body: 20174 solid px (>= 50), reach 180.5 px at (231, 529); right-wing stump on body: 21218 solid px (>= 50), reach 182.7 px at (776, 525); gaps: gap check not run"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-2:rest-difference",
+      "kind": "bird",
+      "value": 0.0004880262009066612,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-2:unclaimed-pixels",
+      "kind": "bird",
+      "value": 0.0004384610398770784,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-2:parts-missed",
+      "kind": "bird",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-2:left-right-swapped",
+      "kind": "bird",
+      "value": false,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-2:wrong-part-share",
+      "kind": "bird",
+      "value": 0.011645460427000216,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-2:body-stump",
+      "kind": "bird",
+      "value": 6047,
+      "status": "fail",
+      "reason": "left-wing stump on body: 4554 solid px (>= 50), reach 52.4 px at (311, 480); right-wing stump on body: 6047 solid px (>= 50), reach 62.0 px at (695, 475)"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-2:parts-look",
+      "kind": "bird",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-2:gaps",
+      "kind": "bird",
+      "value": 1,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-2:in-place",
+      "kind": "bird",
+      "value": 3.900751695899285,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-2:joint-errors-shapes",
+      "kind": "bird",
+      "value": 0.14708994685942256,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-2:joint-errors-slice10",
+      "kind": "bird",
+      "value": 0.027082507156707007,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-2:corrections",
+      "kind": "bird",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-2:slice9-find-parts-names",
+      "kind": "bird",
+      "value": 0.5344503849605237,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: left-wing, right-wing; unclear treated as missed: left-wing (unclear), right-wing (unclear); left-right-swapped: left-wing or right-wing missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-2:slice9-find-parts-points",
+      "kind": "bird",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-wing, right-wing; unclear treated as missed: head (unclear), body (unclear), left-wing (unclear), right-wing (unclear); left-right-swapped: left-wing or right-wing missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "10-yeti:cut-1:rest-difference",
+      "kind": "upright",
+      "value": 0.0012099982579791616,
+      "status": "pass"
+    },
+    {
+      "rowId": "10-yeti:cut-1:unclaimed-pixels",
+      "kind": "upright",
+      "value": 0.0002966143589598723,
+      "status": "pass"
+    },
+    {
+      "rowId": "10-yeti:cut-1:parts-missed",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "10-yeti:cut-1:left-right-swapped",
+      "kind": "upright",
+      "value": false,
+      "status": "pass"
+    },
+    {
+      "rowId": "10-yeti:cut-1:wrong-part-share",
+      "kind": "upright",
+      "value": 0.09230267449445531,
+      "status": "pass",
+      "reason": "left-arm: inspect; body: inspect"
+    },
+    {
+      "rowId": "10-yeti:cut-1:body-stump",
+      "kind": "upright",
+      "value": 1754,
+      "status": "fail",
+      "reason": "left-arm stump on body: 1754 solid px (>= 50), reach 95.8 px at (309, 318)"
+    },
+    {
+      "rowId": "10-yeti:cut-1:parts-look",
+      "kind": "upright",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "10-yeti:cut-1:gaps",
+      "kind": "upright",
+      "value": 1213,
+      "status": "fail",
+      "reason": "new gap 1213 px (width 22 px) > 4 px at right-arm 70°"
+    },
+    {
+      "rowId": "10-yeti:cut-1:in-place",
+      "kind": "upright",
+      "value": 2.6470992104359765,
+      "status": "pass"
+    },
+    {
+      "rowId": "10-yeti:cut-1:joint-errors-shapes",
+      "kind": "upright",
+      "value": 0.17373972341805932,
+      "status": "pass"
+    },
+    {
+      "rowId": "10-yeti:cut-1:joint-errors-slice10",
+      "kind": "upright",
+      "value": 0.04585874589071519,
+      "status": "pass"
+    },
+    {
+      "rowId": "10-yeti:cut-1:corrections",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "10-yeti:cut-1:slice9-find-parts-names",
+      "kind": "upright",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-arm, right-arm; unclear treated as missed: head (unclear), body (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "10-yeti:cut-1:slice9-find-parts-points",
+      "kind": "upright",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-arm, right-arm; unclear treated as missed: head (unclear), body (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "10-yeti:cut-2:rest-difference",
+      "kind": "upright",
+      "value": 0.000751051604941548,
+      "status": "pass"
+    },
+    {
+      "rowId": "10-yeti:cut-2:unclaimed-pixels",
+      "kind": "upright",
+      "value": 0.00022558087074216106,
+      "status": "pass"
+    },
+    {
+      "rowId": "10-yeti:cut-2:parts-missed",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "10-yeti:cut-2:left-right-swapped",
+      "kind": "upright",
+      "value": false,
+      "status": "pass"
+    },
+    {
+      "rowId": "10-yeti:cut-2:wrong-part-share",
+      "kind": "upright",
+      "value": 0.028376825118639825,
+      "status": "pass"
+    },
+    {
+      "rowId": "10-yeti:cut-2:body-stump",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "10-yeti:cut-2:parts-look",
+      "kind": "upright",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "10-yeti:cut-2:gaps",
+      "kind": "upright",
+      "value": 467,
+      "status": "fail",
+      "reason": "new gap 467 px (width 16 px) > 4 px at right-arm 45°"
+    },
+    {
+      "rowId": "10-yeti:cut-2:in-place",
+      "kind": "upright",
+      "value": 3.736744723908644,
+      "status": "pass"
+    },
+    {
+      "rowId": "10-yeti:cut-2:joint-errors-shapes",
+      "kind": "upright",
+      "value": 0.1110500449371158,
+      "status": "pass"
+    },
+    {
+      "rowId": "10-yeti:cut-2:joint-errors-slice10",
+      "kind": "upright",
+      "value": 0.05512679162072767,
+      "status": "pass"
+    },
+    {
+      "rowId": "10-yeti:cut-2:corrections",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "10-yeti:cut-2:slice9-find-parts-names",
+      "kind": "upright",
+      "value": 0.02735711824325213,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, left-arm, right-arm; unclear treated as missed: head (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; body-stump: left-arm stump on body: 53479 solid px (>= 50), reach 286.5 px at (229, 447); right-arm stump on body: 53396 solid px (>= 50), reach 283.8 px at (794, 445); gaps: gap check not run"
+    },
+    {
+      "rowId": "10-yeti:cut-2:slice9-find-parts-points",
+      "kind": "upright",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-arm, right-arm; unclear treated as missed: head (unclear), body (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "11-astronaut:cut-1:rest-difference",
+      "kind": "upright",
+      "value": 0.000038045339174198736,
+      "status": "pass"
+    },
+    {
+      "rowId": "11-astronaut:cut-1:unclaimed-pixels",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "11-astronaut:cut-1:parts-missed",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "11-astronaut:cut-1:left-right-swapped",
+      "kind": "upright",
+      "value": false,
+      "status": "pass"
+    },
+    {
+      "rowId": "11-astronaut:cut-1:wrong-part-share",
+      "kind": "upright",
+      "value": 0.609479880210664,
+      "status": "pass",
+      "reason": "head: inspect; left-arm: inspect"
+    },
+    {
+      "rowId": "11-astronaut:cut-1:body-stump",
+      "kind": "upright",
+      "value": 6467,
+      "status": "fail",
+      "reason": "left-arm stump on body: 2758 solid px (>= 50), reach 53.2 px at (359, 431); right-arm stump on body: 6467 solid px (>= 50), reach 77.5 px at (674, 435)"
+    },
+    {
+      "rowId": "11-astronaut:cut-1:parts-look",
+      "kind": "upright",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "11-astronaut:cut-1:gaps",
+      "kind": "upright",
+      "value": 18690,
+      "status": "fail",
+      "reason": "new gap 18690 px (width 76 px) > 4 px at right-arm 30°"
+    },
+    {
+      "rowId": "11-astronaut:cut-1:in-place",
+      "kind": "upright",
+      "value": 1.8209670644627283,
+      "status": "pass"
+    },
+    {
+      "rowId": "11-astronaut:cut-1:joint-errors-shapes",
+      "kind": "upright",
+      "value": 0.07718156728729014,
+      "status": "pass"
+    },
+    {
+      "rowId": "11-astronaut:cut-1:joint-errors-slice10",
+      "kind": "upright",
+      "value": 0.09965085551901237,
+      "status": "pass"
+    },
+    {
+      "rowId": "11-astronaut:cut-1:corrections",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "11-astronaut:cut-1:slice9-find-parts-names",
+      "kind": "upright",
+      "value": 0.02901416048550236,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, left-arm, right-arm; unclear treated as missed: head (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; body-stump: left-arm stump on body: 37189 solid px (>= 50), reach 335.7 px at (218, 432); right-arm stump on body: 37560 solid px (>= 50), reach 302.4 px at (804, 432); gaps: gap check not run"
+    },
+    {
+      "rowId": "11-astronaut:cut-1:slice9-find-parts-points",
+      "kind": "upright",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-arm, right-arm; unclear treated as missed: head (unclear), body (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "11-astronaut:cut-2:rest-difference",
+      "kind": "upright",
+      "value": 1,
+      "status": "fail",
+      "reason": "original picture unavailable"
+    },
+    {
+      "rowId": "11-astronaut:cut-2:unclaimed-pixels",
+      "kind": "upright",
+      "value": 1,
+      "status": "fail",
+      "reason": "original picture unavailable"
+    },
+    {
+      "rowId": "11-astronaut:cut-2:parts-missed",
+      "kind": "upright",
+      "value": 2,
+      "status": "fail",
+      "reason": "missing-arms; missed: left-arm, right-arm"
+    },
+    {
+      "rowId": "11-astronaut:cut-2:left-right-swapped",
+      "kind": "upright",
+      "value": null,
+      "status": "fail",
+      "reason": "left-arm or right-arm missing for swap check"
+    },
+    {
+      "rowId": "11-astronaut:cut-2:wrong-part-share",
+      "kind": "upright",
+      "value": 0.8552717747216765,
+      "status": "pass",
+      "reason": "head: inspect; left-arm: inspect; right-arm: inspect"
+    },
+    {
+      "rowId": "11-astronaut:cut-2:body-stump",
+      "kind": "upright",
+      "value": 35815,
+      "status": "fail",
+      "reason": "left-arm stump on body: 35026 solid px (>= 50), reach 314.8 px at (228, 459); right-arm stump on body: 35815 solid px (>= 50), reach 321.8 px at (793, 459)"
+    },
+    {
+      "rowId": "11-astronaut:cut-2:parts-look",
+      "kind": "upright",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "11-astronaut:cut-2:gaps",
+      "kind": "upright",
+      "value": null,
+      "status": "fail",
+      "reason": "rig build failed: missing-arms"
+    },
+    {
+      "rowId": "11-astronaut:cut-2:in-place",
+      "kind": "upright",
+      "value": 1.4704963507581266,
+      "status": "pass"
+    },
+    {
+      "rowId": "11-astronaut:cut-2:joint-errors-shapes",
+      "kind": "upright",
+      "value": null,
+      "status": "fail",
+      "reason": "missing joint \"left-shoulder\"; missing joint \"right-shoulder\""
+    },
+    {
+      "rowId": "11-astronaut:cut-2:joint-errors-slice10",
+      "kind": "upright",
+      "value": 0.09792869015455852,
+      "status": "pass"
+    },
+    {
+      "rowId": "11-astronaut:cut-2:corrections",
+      "kind": "upright",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "11-astronaut:cut-2:slice9-find-parts-names",
+      "kind": "upright",
+      "value": 0.022228879568603956,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, left-arm, right-arm; unclear treated as missed: head (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; body-stump: left-arm stump on body: 34766 solid px (>= 50), reach 313.3 px at (228, 459); right-arm stump on body: 35480 solid px (>= 50), reach 320.9 px at (792, 459); gaps: gap check not run"
+    },
+    {
+      "rowId": "11-astronaut:cut-2:slice9-find-parts-points",
+      "kind": "upright",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-arm, right-arm; unclear treated as missed: head (unclear), body (unclear), left-arm (unclear), right-arm (unclear); left-right-swapped: left-arm or right-arm missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "12-triceratops:cut-1:rest-difference",
+      "kind": "four-legs",
+      "value": 0.0008256394811453022,
+      "status": "pass"
+    },
+    {
+      "rowId": "12-triceratops:cut-1:unclaimed-pixels",
+      "kind": "four-legs",
+      "value": 0.0006750511481062219,
+      "status": "pass"
+    },
+    {
+      "rowId": "12-triceratops:cut-1:parts-missed",
+      "kind": "four-legs",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "12-triceratops:cut-1:left-right-swapped",
+      "kind": "four-legs",
+      "value": false,
+      "status": "pass"
+    },
+    {
+      "rowId": "12-triceratops:cut-1:wrong-part-share",
+      "kind": "four-legs",
+      "value": 0.010646795975935494,
+      "status": "pass"
+    },
+    {
+      "rowId": "12-triceratops:cut-1:body-stump",
+      "kind": "four-legs",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "12-triceratops:cut-1:parts-look",
+      "kind": "four-legs",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "12-triceratops:cut-1:gaps",
+      "kind": "four-legs",
+      "value": 709,
+      "status": "fail",
+      "reason": "new gap 709 px (width 17 px) > 4 px at right-arm 40°"
+    },
+    {
+      "rowId": "12-triceratops:cut-1:in-place",
+      "kind": "four-legs",
+      "value": 17.91585956416465,
+      "status": "fail",
+      "reason": "in-place diff 17.92 >= 5"
+    },
+    {
+      "rowId": "12-triceratops:cut-1:joint-errors-shapes",
+      "kind": "four-legs",
+      "value": 0.04177897574123989,
+      "status": "pass"
+    },
+    {
+      "rowId": "12-triceratops:cut-1:joint-errors-slice10",
+      "kind": "four-legs",
+      "value": 0.04764870493170806,
+      "status": "pass"
+    },
+    {
+      "rowId": "12-triceratops:cut-1:corrections",
+      "kind": "four-legs",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "12-triceratops:cut-1:slice9-find-parts-names",
+      "kind": "four-legs",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-front-leg, right-front-leg; unclear treated as missed: head (unclear), body (unclear), left-front-leg (unclear), right-front-leg (unclear); left-right-swapped: left-front-leg or right-front-leg missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "12-triceratops:cut-1:slice9-find-parts-points",
+      "kind": "four-legs",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-front-leg, right-front-leg; unclear treated as missed: head (unclear), body (unclear), left-front-leg (unclear), right-front-leg (unclear); left-right-swapped: left-front-leg or right-front-leg missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "12-triceratops:cut-2:rest-difference",
+      "kind": "four-legs",
+      "value": 0.004445282612209709,
+      "status": "pass"
+    },
+    {
+      "rowId": "12-triceratops:cut-2:unclaimed-pixels",
+      "kind": "four-legs",
+      "value": 0.0014593099484526825,
+      "status": "pass"
+    },
+    {
+      "rowId": "12-triceratops:cut-2:parts-missed",
+      "kind": "four-legs",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "12-triceratops:cut-2:left-right-swapped",
+      "kind": "four-legs",
+      "value": false,
+      "status": "pass"
+    },
+    {
+      "rowId": "12-triceratops:cut-2:wrong-part-share",
+      "kind": "four-legs",
+      "value": 0.01873536299765808,
+      "status": "pass"
+    },
+    {
+      "rowId": "12-triceratops:cut-2:body-stump",
+      "kind": "four-legs",
+      "value": 920,
+      "status": "fail",
+      "reason": "left-front-leg stump on body: 435 solid px (>= 50), reach 27.9 px at (372, 675); right-front-leg stump on body: 920 solid px (>= 50), reach 30.4 px at (623, 633)"
+    },
+    {
+      "rowId": "12-triceratops:cut-2:parts-look",
+      "kind": "four-legs",
+      "value": "not needed",
+      "status": "not needed",
+      "reason": "not needed (picture already failed a measured check)"
+    },
+    {
+      "rowId": "12-triceratops:cut-2:gaps",
+      "kind": "four-legs",
+      "value": 479,
+      "status": "fail",
+      "reason": "new gap 479 px (width 11 px) > 4 px at right-arm -10°"
+    },
+    {
+      "rowId": "12-triceratops:cut-2:in-place",
+      "kind": "four-legs",
+      "value": 1.889865871833085,
+      "status": "pass"
+    },
+    {
+      "rowId": "12-triceratops:cut-2:joint-errors-shapes",
+      "kind": "four-legs",
+      "value": 0.047744786927077655,
+      "status": "pass"
+    },
+    {
+      "rowId": "12-triceratops:cut-2:joint-errors-slice10",
+      "kind": "four-legs",
+      "value": 0.06692414229909453,
+      "status": "pass"
+    },
+    {
+      "rowId": "12-triceratops:cut-2:corrections",
+      "kind": "four-legs",
+      "value": 0,
+      "status": "pass"
+    },
+    {
+      "rowId": "12-triceratops:cut-2:slice9-find-parts-names",
+      "kind": "four-legs",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-front-leg, right-front-leg; unclear treated as missed: head (unclear), body (unclear), left-front-leg (unclear), right-front-leg (unclear); left-right-swapped: left-front-leg or right-front-leg missing for swap check; gaps: gap check not run"
+    },
+    {
+      "rowId": "12-triceratops:cut-2:slice9-find-parts-points",
+      "kind": "four-legs",
+      "value": 1,
+      "status": "fail",
+      "reason": "rest-difference: fail; unclaimed-pixels: fail; parts-missed: missed: head, body, left-front-leg, right-front-leg; unclear treated as missed: head (unclear), body (unclear), left-front-leg (unclear), right-front-leg (unclear); left-right-swapped: left-front-leg or right-front-leg missing for swap check; gaps: gap check not run"
+    }
+  ],
+  "refitRows": [
+    {
+      "rowId": "01-fox-wizard:cut-1-vs-cut-2:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.15945002349392984,
+      "unalignedRefitNumber": 0.24865105279137525,
+      "status": "pass"
+    },
+    {
+      "rowId": "01-fox-wizard:cut-1-vs-cut-2:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.15945002349392984,
+      "unalignedRefitNumber": 0.24865105279137525,
+      "status": "fail",
+      "reason": "joint neck error 5.22% > 5%; joint left-shoulder error 10.77% > 5%; joint right-shoulder error 10.99% > 5%"
+    },
+    {
+      "rowId": "01-fox-wizard:redraw-1:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.01447203572231681,
+      "unalignedRefitNumber": 0.1217342799188641,
+      "status": "pass"
+    },
+    {
+      "rowId": "01-fox-wizard:redraw-1:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.01447203572231681,
+      "unalignedRefitNumber": 0.1217342799188641,
+      "status": "fail",
+      "reason": "joint neck error 5.45% > 5%"
+    },
+    {
+      "rowId": "01-fox-wizard:redraw-2:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.4057878856421002,
+      "unalignedRefitNumber": 0.22369752483523833,
+      "status": "fail",
+      "reason": "joint neck error 7.87% > 5%; joint left-shoulder error 5.19% > 5%; joint right-shoulder error 9.62% > 5%"
+    },
+    {
+      "rowId": "01-fox-wizard:redraw-2:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.4057878856421002,
+      "unalignedRefitNumber": 0.22369752483523833,
+      "status": "fail",
+      "reason": "joint left-shoulder error 6.05% > 5%; joint right-shoulder error 6.25% > 5%"
+    },
+    {
+      "rowId": "02-brass-robot:cut-1-vs-cut-2:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.7413973214564972,
+      "unalignedRefitNumber": 0.5574658667637795,
+      "status": "fail",
+      "reason": "joint neck error 5.01% > 5%; joint left-shoulder error 6.07% > 5%; joint right-shoulder error 6.48% > 5%"
+    },
+    {
+      "rowId": "02-brass-robot:cut-1-vs-cut-2:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.7413973214564972,
+      "unalignedRefitNumber": 0.5574658667637795,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:redraw-1:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.31977515914939725,
+      "unalignedRefitNumber": 0.27524292353189694,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:redraw-1:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.31977515914939725,
+      "unalignedRefitNumber": 0.27524292353189694,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:redraw-2:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.32103073596628073,
+      "unalignedRefitNumber": 0.2910602622987106,
+      "status": "pass"
+    },
+    {
+      "rowId": "02-brass-robot:redraw-2:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.32103073596628073,
+      "unalignedRefitNumber": 0.2910602622987106,
+      "status": "fail",
+      "reason": "joint neck error 29.33% > 5%"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-1-vs-cut-2:refit-outline-rect",
+      "kind": "bird",
+      "alignedRefitNumber": 0.3194950189304055,
+      "unalignedRefitNumber": 0.3131094257854821,
+      "status": "fail",
+      "reason": "joint left-shoulder error 14.43% > 5%; joint right-shoulder error 17.21% > 5%"
+    },
+    {
+      "rowId": "03-pirate-parrot:cut-1-vs-cut-2:refit-slice10-model",
+      "kind": "bird",
+      "alignedRefitNumber": 0.3194950189304055,
+      "unalignedRefitNumber": 0.3131094257854821,
+      "status": "pass"
+    },
+    {
+      "rowId": "03-pirate-parrot:redraw-1:refit-outline-rect",
+      "kind": "bird",
+      "alignedRefitNumber": 0.026081900137518887,
+      "unalignedRefitNumber": 0.1349150599102154,
+      "status": "pass"
+    },
+    {
+      "rowId": "03-pirate-parrot:redraw-1:refit-slice10-model",
+      "kind": "bird",
+      "alignedRefitNumber": 0.026081900137518887,
+      "unalignedRefitNumber": 0.1349150599102154,
+      "status": "fail",
+      "reason": "joint neck error 5.08% > 5%; joint left-shoulder error 5.17% > 5%; refit hole appeared at right-wing (27 px > 4 px vs marked 1 px <= 4 px)"
+    },
+    {
+      "rowId": "03-pirate-parrot:redraw-2:refit-outline-rect",
+      "kind": "bird",
+      "alignedRefitNumber": 0.4111231994753981,
+      "unalignedRefitNumber": 0.3406719040077197,
+      "status": "fail",
+      "reason": "joint neck error 12.43% > 5%; joint left-shoulder error 15.66% > 5%; joint right-shoulder error 6.88% > 5%; refit hole appeared at head (129 px > 4 px vs marked 0 px <= 4 px)"
+    },
+    {
+      "rowId": "03-pirate-parrot:redraw-2:refit-slice10-model",
+      "kind": "bird",
+      "alignedRefitNumber": 0.4111231994753981,
+      "unalignedRefitNumber": 0.3406719040077197,
+      "status": "fail",
+      "reason": "joint neck error 5.67% > 5%; refit hole appeared at right-wing (297 px > 4 px vs marked 0 px <= 4 px)"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-1-vs-cut-2:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.24649931647486206,
+      "unalignedRefitNumber": 0.2058184326677126,
+      "status": "fail",
+      "reason": "joint neck error 5.91% > 5%"
+    },
+    {
+      "rowId": "04-rabbit-cook:cut-1-vs-cut-2:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.24649931647486206,
+      "unalignedRefitNumber": 0.2058184326677126,
+      "status": "fail",
+      "reason": "joint neck error 8.07% > 5%; joint left-shoulder error 6.20% > 5%; joint right-shoulder error 6.20% > 5%"
+    },
+    {
+      "rowId": "04-rabbit-cook:redraw-1:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.007347501084266653,
+      "unalignedRefitNumber": 0.007203065134099617,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:redraw-1:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.007347501084266653,
+      "unalignedRefitNumber": 0.007203065134099617,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:redraw-2:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.09424781525262552,
+      "unalignedRefitNumber": 0.055608645700235146,
+      "status": "pass"
+    },
+    {
+      "rowId": "04-rabbit-cook:redraw-2:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.09424781525262552,
+      "unalignedRefitNumber": 0.055608645700235146,
+      "status": "fail",
+      "reason": "joint left-shoulder error 6.73% > 5%"
+    },
+    {
+      "rowId": "05-short-viking:cut-1-vs-cut-2:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.09156612289448067,
+      "unalignedRefitNumber": 0.10146764724856461,
+      "status": "fail",
+      "reason": "joint neck error 19.32% > 5%; joint left-shoulder error 13.09% > 5%; joint right-shoulder error 17.86% > 5%; refit hole appeared at head (21 px > 4 px vs marked 4 px <= 4 px)"
+    },
+    {
+      "rowId": "05-short-viking:cut-1-vs-cut-2:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.09156612289448067,
+      "unalignedRefitNumber": 0.10146764724856461,
+      "status": "fail",
+      "reason": "joint neck error 7.33% > 5%; refit hole appeared at head (5 px > 4 px vs marked 4 px <= 4 px)"
+    },
+    {
+      "rowId": "05-short-viking:redraw-1:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.015648994078597506,
+      "unalignedRefitNumber": 0.07517484016450837,
+      "status": "pass"
+    },
+    {
+      "rowId": "05-short-viking:redraw-1:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.015648994078597506,
+      "unalignedRefitNumber": 0.07517484016450837,
+      "status": "fail",
+      "reason": "joint neck error 7.40% > 5%"
+    },
+    {
+      "rowId": "05-short-viking:redraw-2:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.29084560401422144,
+      "unalignedRefitNumber": 0.23325881984323205,
+      "status": "pass"
+    },
+    {
+      "rowId": "05-short-viking:redraw-2:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.29084560401422144,
+      "unalignedRefitNumber": 0.23325881984323205,
+      "status": "fail",
+      "reason": "joint neck error 6.42% > 5%; joint left-shoulder error 5.35% > 5%; joint right-shoulder error 5.44% > 5%"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-1-vs-cut-2:refit-outline-rect",
+      "kind": "four-legs",
+      "alignedRefitNumber": 0.4011024676729689,
+      "unalignedRefitNumber": 0.42921511321669037,
+      "status": "fail",
+      "reason": "cut-1 rig build failed: missing-arms; counted as bad refit at outline number (decided by the coordinator after the first full run)"
+    },
+    {
+      "rowId": "06-tabby-cat:cut-1-vs-cut-2:refit-slice10-model",
+      "kind": "four-legs",
+      "alignedRefitNumber": 0.4011024676729689,
+      "unalignedRefitNumber": 0.42921511321669037,
+      "status": "fail",
+      "reason": "cut-1 rig build failed: missing-arms; counted as bad refit at outline number (decided by the coordinator after the first full run)"
+    },
+    {
+      "rowId": "06-tabby-cat:redraw-1:refit-outline-rect",
+      "kind": "four-legs",
+      "alignedRefitNumber": 0.035226608212132506,
+      "unalignedRefitNumber": 0.03932775396339389,
+      "status": "fail",
+      "reason": "refit hole appeared at right-front-leg (66 px > 4 px vs marked 1 px <= 4 px)"
+    },
+    {
+      "rowId": "06-tabby-cat:redraw-1:refit-slice10-model",
+      "kind": "four-legs",
+      "alignedRefitNumber": 0.035226608212132506,
+      "unalignedRefitNumber": 0.03932775396339389,
+      "status": "fail",
+      "reason": "joint neck error 5.03% > 5%"
+    },
+    {
+      "rowId": "06-tabby-cat:redraw-2:refit-outline-rect",
+      "kind": "four-legs",
+      "alignedRefitNumber": 0.16914796410917063,
+      "unalignedRefitNumber": 0.10790472408652688,
+      "status": "pass"
+    },
+    {
+      "rowId": "06-tabby-cat:redraw-2:refit-slice10-model",
+      "kind": "four-legs",
+      "alignedRefitNumber": 0.16914796410917063,
+      "unalignedRefitNumber": 0.10790472408652688,
+      "status": "fail",
+      "reason": "joint left-shoulder error 19.97% > 5%; joint right-shoulder error 13.65% > 5%; left and right swapped"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-1-vs-cut-2:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.1204886722866175,
+      "unalignedRefitNumber": 0.19040995264367097,
+      "status": "pass"
+    },
+    {
+      "rowId": "07-gardener-woman:cut-1-vs-cut-2:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.1204886722866175,
+      "unalignedRefitNumber": 0.19040995264367097,
+      "status": "fail",
+      "reason": "joint left-shoulder error 6.19% > 5%; joint right-shoulder error 6.74% > 5%"
+    },
+    {
+      "rowId": "07-gardener-woman:redraw-1:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.020686183517123126,
+      "unalignedRefitNumber": 0.016903653370244538,
+      "status": "pass"
+    },
+    {
+      "rowId": "07-gardener-woman:redraw-1:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.020686183517123126,
+      "unalignedRefitNumber": 0.016903653370244538,
+      "status": "fail",
+      "reason": "joint left-shoulder error 6.84% > 5%; joint right-shoulder error 6.07% > 5%; refit hole appeared at left-arm (24 px > 4 px vs marked 0 px <= 4 px)"
+    },
+    {
+      "rowId": "07-gardener-woman:redraw-2:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.2570587320616162,
+      "unalignedRefitNumber": 0.16543007700847445,
+      "status": "pass"
+    },
+    {
+      "rowId": "07-gardener-woman:redraw-2:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.2570587320616162,
+      "unalignedRefitNumber": 0.16543007700847445,
+      "status": "fail",
+      "reason": "joint left-shoulder error 7.49% > 5%; joint right-shoulder error 7.11% > 5%; refit hole appeared at right-arm (37 px > 4 px vs marked 0 px <= 4 px)"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-1-vs-cut-2:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.1526091992103541,
+      "unalignedRefitNumber": 0.20828147882310039,
+      "status": "fail",
+      "reason": "joint neck error 5.81% > 5%; tail absent in cut-1; tail takes no part in this refit"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:cut-1-vs-cut-2:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.1526091992103541,
+      "unalignedRefitNumber": 0.20828147882310039,
+      "status": "fail",
+      "reason": "joint neck error 6.67% > 5%; tail absent in cut-1; tail takes no part in this refit"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:redraw-1:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.014725147168559822,
+      "unalignedRefitNumber": 0.014562884996407047,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:redraw-1:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.014725147168559822,
+      "unalignedRefitNumber": 0.014562884996407047,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:redraw-2:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.17883368509117184,
+      "unalignedRefitNumber": 0.12143433697324135,
+      "status": "pass"
+    },
+    {
+      "rowId": "08-mouse-waistcoat:redraw-2:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.17883368509117184,
+      "unalignedRefitNumber": 0.12143433697324135,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-1-vs-cut-2:refit-outline-rect",
+      "kind": "bird",
+      "alignedRefitNumber": 0.1609544130260649,
+      "unalignedRefitNumber": 0.18915560436929943,
+      "status": "fail",
+      "reason": "joint right-shoulder error 10.61% > 5%"
+    },
+    {
+      "rowId": "09-puffin-scarf:cut-1-vs-cut-2:refit-slice10-model",
+      "kind": "bird",
+      "alignedRefitNumber": 0.1609544130260649,
+      "unalignedRefitNumber": 0.18915560436929943,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:redraw-1:refit-outline-rect",
+      "kind": "bird",
+      "alignedRefitNumber": 0.006630166986038872,
+      "unalignedRefitNumber": 0.0019512088177099606,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:redraw-1:refit-slice10-model",
+      "kind": "bird",
+      "alignedRefitNumber": 0.006630166986038872,
+      "unalignedRefitNumber": 0.0019512088177099606,
+      "status": "pass"
+    },
+    {
+      "rowId": "09-puffin-scarf:redraw-2:refit-outline-rect",
+      "kind": "bird",
+      "alignedRefitNumber": 0.47492163009404387,
+      "unalignedRefitNumber": 0.4704059531600852,
+      "status": "fail",
+      "reason": "joint neck error 5.65% > 5%; joint left-shoulder error 14.74% > 5%; joint right-shoulder error 6.79% > 5%"
+    },
+    {
+      "rowId": "09-puffin-scarf:redraw-2:refit-slice10-model",
+      "kind": "bird",
+      "alignedRefitNumber": 0.47492163009404387,
+      "unalignedRefitNumber": 0.4704059531600852,
+      "status": "fail",
+      "reason": "joint left-shoulder error 6.37% > 5%; joint right-shoulder error 11.31% > 5%"
+    },
+    {
+      "rowId": "10-yeti:cut-1-vs-cut-2:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.31714694587269104,
+      "unalignedRefitNumber": 0.3060500756626243,
+      "status": "fail",
+      "reason": "joint neck error 12.06% > 5%; joint left-shoulder error 16.99% > 5%; joint right-shoulder error 17.39% > 5%"
+    },
+    {
+      "rowId": "10-yeti:cut-1-vs-cut-2:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.31714694587269104,
+      "unalignedRefitNumber": 0.3060500756626243,
+      "status": "fail",
+      "reason": "joint left-shoulder error 5.51% > 5%; joint right-shoulder error 5.51% > 5%"
+    },
+    {
+      "rowId": "10-yeti:redraw-1:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.027250903415163803,
+      "unalignedRefitNumber": 0.09207700971534603,
+      "status": "fail",
+      "reason": "refit hole appeared at left-arm (55 px > 4 px vs marked 1 px <= 4 px)"
+    },
+    {
+      "rowId": "10-yeti:redraw-1:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.027250903415163803,
+      "unalignedRefitNumber": 0.09207700971534603,
+      "status": "fail",
+      "reason": "joint right-shoulder error 6.05% > 5%; refit hole appeared at left-arm (446 px > 4 px vs marked 1 px <= 4 px)"
+    },
+    {
+      "rowId": "10-yeti:redraw-2:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.23207977207977207,
+      "unalignedRefitNumber": 0.286203090695432,
+      "status": "pass"
+    },
+    {
+      "rowId": "10-yeti:redraw-2:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.23207977207977207,
+      "unalignedRefitNumber": 0.286203090695432,
+      "status": "pass"
+    },
+    {
+      "rowId": "11-astronaut:cut-1-vs-cut-2:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.10722658061863322,
+      "unalignedRefitNumber": 0.13794634859033206,
+      "status": "fail",
+      "reason": "joint neck error 7.72% > 5%; joint right-shoulder error 5.69% > 5%"
+    },
+    {
+      "rowId": "11-astronaut:cut-1-vs-cut-2:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.10722658061863322,
+      "unalignedRefitNumber": 0.13794634859033206,
+      "status": "fail",
+      "reason": "joint left-shoulder error 9.79% > 5%; joint right-shoulder error 9.58% > 5%; refit hole appeared at head (38 px > 4 px vs marked 0 px <= 4 px)"
+    },
+    {
+      "rowId": "11-astronaut:redraw-1:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.008617379470314577,
+      "unalignedRefitNumber": 0.10786552592147147,
+      "status": "pass"
+    },
+    {
+      "rowId": "11-astronaut:redraw-1:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.008617379470314577,
+      "unalignedRefitNumber": 0.10786552592147147,
+      "status": "fail",
+      "reason": "joint left-shoulder error 5.69% > 5%; joint right-shoulder error 5.48% > 5%"
+    },
+    {
+      "rowId": "11-astronaut:redraw-2:refit-outline-rect",
+      "kind": "upright",
+      "alignedRefitNumber": 0.3654168265003919,
+      "unalignedRefitNumber": 0.3177030625989276,
+      "status": "fail",
+      "reason": "joint left-shoulder error 5.68% > 5%"
+    },
+    {
+      "rowId": "11-astronaut:redraw-2:refit-slice10-model",
+      "kind": "upright",
+      "alignedRefitNumber": 0.3654168265003919,
+      "unalignedRefitNumber": 0.3177030625989276,
+      "status": "pass"
+    },
+    {
+      "rowId": "12-triceratops:cut-1-vs-cut-2:refit-outline-rect",
+      "kind": "four-legs",
+      "alignedRefitNumber": 0.5691877216888399,
+      "unalignedRefitNumber": 0.37423229681294196,
+      "status": "fail",
+      "reason": "joint neck error 6.91% > 5%; joint left-shoulder error 7.66% > 5%; joint right-shoulder error 7.59% > 5%"
+    },
+    {
+      "rowId": "12-triceratops:cut-1-vs-cut-2:refit-slice10-model",
+      "kind": "four-legs",
+      "alignedRefitNumber": 0.5691877216888399,
+      "unalignedRefitNumber": 0.37423229681294196,
+      "status": "fail",
+      "reason": "joint right-shoulder error 6.69% > 5%"
+    },
+    {
+      "rowId": "12-triceratops:redraw-1:refit-outline-rect",
+      "kind": "four-legs",
+      "alignedRefitNumber": 0.0608668453976765,
+      "unalignedRefitNumber": 0.2004871396768284,
+      "status": "pass"
+    },
+    {
+      "rowId": "12-triceratops:redraw-1:refit-slice10-model",
+      "kind": "four-legs",
+      "alignedRefitNumber": 0.0608668453976765,
+      "unalignedRefitNumber": 0.2004871396768284,
+      "status": "fail",
+      "reason": "joint neck error 9.65% > 5%"
+    },
+    {
+      "rowId": "12-triceratops:redraw-2:refit-outline-rect",
+      "kind": "four-legs",
+      "alignedRefitNumber": 0.32049263967220637,
+      "unalignedRefitNumber": 0.4104728099430569,
+      "status": "pass"
+    },
+    {
+      "rowId": "12-triceratops:redraw-2:refit-slice10-model",
+      "kind": "four-legs",
+      "alignedRefitNumber": 0.32049263967220637,
+      "unalignedRefitNumber": 0.4104728099430569,
+      "status": "fail",
+      "reason": "joint neck error 12.77% > 5%; joint left-shoulder error 9.07% > 5%; joint right-shoulder error 18.53% > 5%; left and right swapped"
+    }
+  ],
+  "headLeftDiagnostic": [
+    {
+      "pic": "01-fox-wizard:cut-1",
+      "kind": "upright",
+      "coordTen": false,
+      "findSameRgbPct": 5.3,
+      "findSameFgRgbPct": 0.2,
+      "findFgPct": 19.4,
+      "findMad": 97.4,
+      "markSameRgbPct": 7,
+      "markSameFgRgbPct": 0.3,
+      "markFgPct": 18,
+      "markMad": 95.3
+    },
+    {
+      "pic": "01-fox-wizard:cut-2",
+      "kind": "upright",
+      "coordTen": false,
+      "findSameRgbPct": 6.5,
+      "findSameFgRgbPct": 0.7,
+      "findFgPct": 19.8,
+      "findMad": 98.7,
+      "markSameRgbPct": 8.5,
+      "markSameFgRgbPct": 2.6,
+      "markFgPct": 21.5,
+      "markMad": 94.8
+    },
+    {
+      "pic": "02-brass-robot:cut-1",
+      "kind": "upright",
+      "coordTen": false,
+      "findSameRgbPct": 1.7,
+      "findSameFgRgbPct": 0.8,
+      "findFgPct": 87.2,
+      "findMad": 113.5,
+      "markSameRgbPct": 5.5,
+      "markSameFgRgbPct": 4,
+      "markFgPct": 85.8,
+      "markMad": 107.9
+    },
+    {
+      "pic": "02-brass-robot:cut-2",
+      "kind": "upright",
+      "coordTen": false,
+      "findSameRgbPct": 5.8,
+      "findSameFgRgbPct": 0,
+      "findFgPct": 0,
+      "findMad": 100.4,
+      "markSameRgbPct": 9.1,
+      "markSameFgRgbPct": 0,
+      "markFgPct": 0,
+      "markMad": 96.3
+    },
+    {
+      "pic": "03-pirate-parrot:cut-1",
+      "kind": "bird",
+      "coordTen": true,
+      "findSameRgbPct": 96.9,
+      "findSameFgRgbPct": 96.9,
+      "findFgPct": 100,
+      "findMad": 5.5,
+      "markSameRgbPct": 52.1,
+      "markSameFgRgbPct": 42.7,
+      "markFgPct": 47.8,
+      "markMad": 24.7
+    },
+    {
+      "pic": "03-pirate-parrot:cut-2",
+      "kind": "bird",
+      "coordTen": true,
+      "findSameRgbPct": 96.1,
+      "findSameFgRgbPct": 96.1,
+      "findFgPct": 100,
+      "findMad": 5.1,
+      "markSameRgbPct": 58,
+      "markSameFgRgbPct": 42.1,
+      "markFgPct": 53,
+      "markMad": 29.7
+    },
+    {
+      "pic": "04-rabbit-cook:cut-1",
+      "kind": "upright",
+      "coordTen": true,
+      "findSameRgbPct": 100,
+      "findSameFgRgbPct": 100,
+      "findFgPct": 100,
+      "findMad": 1.9,
+      "markSameRgbPct": 100,
+      "markSameFgRgbPct": 99.9,
+      "markFgPct": 99.9,
+      "markMad": 2
+    },
+    {
+      "pic": "04-rabbit-cook:cut-2",
+      "kind": "upright",
+      "coordTen": true,
+      "findSameRgbPct": 100,
+      "findSameFgRgbPct": 100,
+      "findFgPct": 100,
+      "findMad": 1.7,
+      "markSameRgbPct": 100,
+      "markSameFgRgbPct": 99.9,
+      "markFgPct": 99.9,
+      "markMad": 1.7
+    },
+    {
+      "pic": "05-short-viking:cut-1",
+      "kind": "upright",
+      "coordTen": false,
+      "findSameRgbPct": 2,
+      "findSameFgRgbPct": 1.8,
+      "findFgPct": 89.3,
+      "findMad": 55.2,
+      "markSameRgbPct": 2.8,
+      "markSameFgRgbPct": 1.7,
+      "markFgPct": 53.5,
+      "markMad": 63.9
+    },
+    {
+      "pic": "05-short-viking:cut-2",
+      "kind": "upright",
+      "coordTen": false,
+      "findSameRgbPct": 1.9,
+      "findSameFgRgbPct": 1.8,
+      "findFgPct": 90,
+      "findMad": 55.8,
+      "markSameRgbPct": 6.1,
+      "markSameFgRgbPct": 5.4,
+      "markFgPct": 55,
+      "markMad": 65.2
+    },
+    {
+      "pic": "06-tabby-cat:cut-1",
+      "kind": "four-legs",
+      "coordTen": true,
+      "findSameRgbPct": 100,
+      "findSameFgRgbPct": 100,
+      "findFgPct": 100,
+      "findMad": 3,
+      "markSameRgbPct": 100,
+      "markSameFgRgbPct": 98.7,
+      "markFgPct": 98.7,
+      "markMad": 3.1
+    },
+    {
+      "pic": "06-tabby-cat:cut-2",
+      "kind": "four-legs",
+      "coordTen": false,
+      "findSameRgbPct": 7.6,
+      "findSameFgRgbPct": 5.5,
+      "findFgPct": 20,
+      "findMad": 109.7,
+      "markSameRgbPct": 7.4,
+      "markSameFgRgbPct": 5.3,
+      "markFgPct": 19.2,
+      "markMad": 106.9
+    },
+    {
+      "pic": "07-gardener-woman:cut-1",
+      "kind": "upright",
+      "coordTen": false,
+      "findSameRgbPct": 1.3,
+      "findSameFgRgbPct": 1.3,
+      "findFgPct": 6.6,
+      "findMad": 119.1,
+      "markSameRgbPct": 1.3,
+      "markSameFgRgbPct": 1.3,
+      "markFgPct": 4.2,
+      "markMad": 100.6
+    },
+    {
+      "pic": "07-gardener-woman:cut-2",
+      "kind": "upright",
+      "coordTen": true,
+      "findSameRgbPct": 100,
+      "findSameFgRgbPct": 100,
+      "findFgPct": 100,
+      "findMad": 1.9,
+      "markSameRgbPct": 100,
+      "markSameFgRgbPct": 99.9,
+      "markFgPct": 99.9,
+      "markMad": 1.7
+    },
+    {
+      "pic": "08-mouse-waistcoat:cut-1",
+      "kind": "upright",
+      "coordTen": true,
+      "findSameRgbPct": 100,
+      "findSameFgRgbPct": 100,
+      "findFgPct": 100,
+      "findMad": 1.8,
+      "markSameRgbPct": 100,
+      "markSameFgRgbPct": 99.8,
+      "markFgPct": 99.8,
+      "markMad": 1.8
+    },
+    {
+      "pic": "08-mouse-waistcoat:cut-2",
+      "kind": "upright",
+      "coordTen": true,
+      "findSameRgbPct": 100,
+      "findSameFgRgbPct": 100,
+      "findFgPct": 100,
+      "findMad": 1.7,
+      "markSameRgbPct": 100,
+      "markSameFgRgbPct": 99.9,
+      "markFgPct": 99.9,
+      "markMad": 1.7
+    },
+    {
+      "pic": "09-puffin-scarf:cut-1",
+      "kind": "bird",
+      "coordTen": false,
+      "findSameRgbPct": 2.5,
+      "findSameFgRgbPct": 1.1,
+      "findFgPct": 34,
+      "findMad": 122.6,
+      "markSameRgbPct": 2.7,
+      "markSameFgRgbPct": 1,
+      "markFgPct": 30,
+      "markMad": 118.2
+    },
+    {
+      "pic": "09-puffin-scarf:cut-2",
+      "kind": "bird",
+      "coordTen": false,
+      "findSameRgbPct": 17.4,
+      "findSameFgRgbPct": 0.4,
+      "findFgPct": 30.7,
+      "findMad": 84.7,
+      "markSameRgbPct": 20.8,
+      "markSameFgRgbPct": 1.9,
+      "markFgPct": 29.4,
+      "markMad": 80.9
+    },
+    {
+      "pic": "10-yeti:cut-1",
+      "kind": "upright",
+      "coordTen": false,
+      "findSameRgbPct": 53.9,
+      "findSameFgRgbPct": 53.9,
+      "findFgPct": 97.3,
+      "findMad": 44.2,
+      "markSameRgbPct": 49.3,
+      "markSameFgRgbPct": 49.2,
+      "markFgPct": 96.6,
+      "markMad": 48.6
+    },
+    {
+      "pic": "10-yeti:cut-2",
+      "kind": "upright",
+      "coordTen": false,
+      "findSameRgbPct": 50.6,
+      "findSameFgRgbPct": 50.6,
+      "findFgPct": 97.2,
+      "findMad": 43.9,
+      "markSameRgbPct": 48.7,
+      "markSameFgRgbPct": 48.6,
+      "markFgPct": 96.8,
+      "markMad": 45.4
+    },
+    {
+      "pic": "11-astronaut:cut-1",
+      "kind": "upright",
+      "coordTen": false,
+      "findSameRgbPct": 3.3,
+      "findSameFgRgbPct": 3.3,
+      "findFgPct": 100,
+      "findMad": 105.1,
+      "markSameRgbPct": 64.1,
+      "markSameFgRgbPct": 64.1,
+      "markFgPct": 100,
+      "markMad": 39.9
+    },
+    {
+      "pic": "11-astronaut:cut-2",
+      "kind": "upright",
+      "coordTen": false,
+      "findSameRgbPct": 3.9,
+      "findSameFgRgbPct": 0.2,
+      "findFgPct": 0.9,
+      "findMad": 117.5,
+      "markSameRgbPct": 70.9,
+      "markSameFgRgbPct": 69.7,
+      "markFgPct": 70.2,
+      "markMad": 36.5
+    },
+    {
+      "pic": "12-triceratops:cut-1",
+      "kind": "four-legs",
+      "coordTen": true,
+      "findSameRgbPct": 13.5,
+      "findSameFgRgbPct": 12.2,
+      "findFgPct": 48.9,
+      "findMad": 124.3,
+      "markSameRgbPct": 13.3,
+      "markSameFgRgbPct": 11.8,
+      "markFgPct": 50.1,
+      "markMad": 122.3
+    },
+    {
+      "pic": "12-triceratops:cut-2",
+      "kind": "four-legs",
+      "coordTen": true,
+      "findSameRgbPct": 99.9,
+      "findSameFgRgbPct": 99.9,
+      "findFgPct": 100,
+      "findMad": 2.3,
+      "markSameRgbPct": 99.9,
+      "markSameFgRgbPct": 99.8,
+      "markFgPct": 99.9,
+      "markMad": 2.4
+    }
+  ],
+  "separateThingsEyeVerdicts": {
+    "judgedBy": "coordinator, by eye, beside the finished picture",
+    "judgedAt": "2026-12-28",
+    "question": "Is it the same thing, is it whole, is there a hand or a second thing in it?",
+    "items": [
+      {
+        "id": "04-rabbit-cook-cut-1-prop",
+        "verdict": "usable",
+        "note": "Same spoon, whole, no hand. A small hole at the end of the handle that the finished picture doesn't show."
+      },
+      {
+        "id": "04-rabbit-cook-cut-2-prop",
+        "verdict": "usable",
+        "note": "Same spoon, whole, no hand."
+      },
+      {
+        "id": "07-gardener-woman-cut-1-prop",
+        "verdict": "not usable",
+        "note": "Its wire handle is missing. A chain up to the edge and grass were added. The outline leaves the grass out but keeps the chain."
+      },
+      {
+        "id": "07-gardener-woman-cut-2-prop",
+        "verdict": "one correction",
+        "note": "Same lantern with its handle. A chain up to the edge was added and must be cut off."
+      },
+      {
+        "id": "06-tabby-cat-cut-2-tail",
+        "verdict": "not usable",
+        "note": "The whole back half of the cat from behind, not the tail."
+      },
+      {
+        "id": "08-mouse-waistcoat-cut-1-tail",
+        "verdict": "usable",
+        "note": "A whole tail in the same style and color. Its curve is another one, and it is thin at both ends."
+      }
+    ],
+    "summary": "Held things: 2 of 4 usable, 1 after one correction, 1 not. Tails: 1 of 2. A loose thing works; a thing that is part of the body is hard to ask for by itself. The word 'hanging' in the lantern's name is the likely reason for the chain, not proven: one try each."
+  },
+  "cardTimingMinutes": 119.7,
+  "cardTimingByKind": {
+    "stage-a": {
+      "count": 12,
+      "knownSec": 268.93,
+      "unknown": 0
+    },
+    "other": {
+      "count": 108,
+      "knownSec": 2857.39,
+      "unknown": 0
+    },
+    "find-head": {
+      "count": 24,
+      "knownSec": 53.969999999999985,
+      "unknown": 0
+    },
+    "nohead": {
+      "count": 24,
+      "knownSec": 1091.1499999999999,
+      "unknown": 0
+    },
+    "nohead-outline": {
+      "count": 24,
+      "knownSec": 184.98,
+      "unknown": 0
+    },
+    "headonly": {
+      "count": 24,
+      "knownSec": 1093.1200000000001,
+      "unknown": 0
+    },
+    "find-tail": {
+      "count": 10,
+      "knownSec": 45.94,
+      "unknown": 0
+    },
+    "find-parts-names": {
+      "count": 24,
+      "knownSec": 161.57999999999998,
+      "unknown": 0
+    },
+    "find-parts-points": {
+      "count": 24,
+      "knownSec": 139.52999999999997,
+      "unknown": 0
+    },
+    "slice10-joints": {
+      "count": 48,
+      "knownSec": 1285.76,
+      "unknown": 0
+    }
+  }
+}

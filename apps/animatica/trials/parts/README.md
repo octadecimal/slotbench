@@ -107,20 +107,19 @@ Reproducible TypeScript implementation for `animatica-foundation/11` ("Prove par
 - **Joint distance from hand marks (`joint-errors`):** Distance from placed joints to hand-marked joints divided by character height is recorded (`< 5%` for refit matching).
 - **Hand corrections needed (`corrections`):** Zero hand corrections allowed.
 
-## What the cutting pictures showed
+## Results
 
-Recorded in [docs/plans/evidence/animatica-foundation/parts-trial/RESULTS.md](../../../../docs/plans/evidence/animatica-foundation/parts-trial/RESULTS.md) (one try for each picture, counts from `absent.json` and `fixed-set.ts`):
+Recorded in [docs/plans/evidence/animatica-foundation/parts-trial/RESULTS.md](../../../../docs/plans/evidence/animatica-foundation/parts-trial/RESULTS.md) (all 12 characters, 24 cutting pictures, 36 refit pairs, 322 completed card jobs, and side-by-side visual verdicts):
 
-- Held thing missing in 4 of 4 cutting pictures (`04-rabbit-cook` `cut-1`/`cut-2`, `07-gardener-woman` `cut-1`/`cut-2`); tail missing in 2 of 12 (`06-tabby-cat` `cut-2`, `08-mouse-waistcoat` `cut-1`).
-- Four-legged animals: `06-tabby-cat` `cut-2` and `12-triceratops` `cut-1`/`cut-2` stand upright on two legs; `06-tabby-cat` `cut-1` has five legs (0 of 4 as it was).
-- Tail piece cut off behind a boot, leg, or wrist in 5 cutting pictures (`01-fox-wizard` `cut-1`/`cut-2`, `03-pirate-parrot` `cut-1`/`cut-2`, `08-mouse-waistcoat` `cut-2`).
-- Hint for `four-legs` (also in `CHARACTER_KINDS["four-legs"].cuttingHint`): _"Cutting works best for characters that stand on two legs. A four-legged animal may come out standing upright or with a leg too many, so look at the picture before you go on."_
+- **Cutting by itself:** `0 of 24` passed all measured checks across all three cutting ways (`0 of 16` upright vs. the `>= 12` rule; `0 of 4` birds; `0 of 4` four-legged animals). By eye, `0` work by themselves, `10` need a hand (`4` very close), and `14` don't work.
+- **Head left behind in `nohead-1.png` (`10 of 24`):** Caught by eye, not by `in-place` (which passed them with low scores). Comparing the head region between `pose-1.png` and `nohead-1.png` catches 9 of the 10 verbatim copies (`96.1%–100.0%` unchanged vs. `<= 53.9%` for the rest).
+- **Proposed refit limit:** `2.67%` aligned outline difference when moving joints with the outline box (`8` good below, highest good `2.61%`, lowest bad `2.73%`, `12` good above stopped for a look; `0.80%` with Slice 10's model).
+- **Omissions & separate things:** Held props omitted in `4 of 4` cutting pictures, tails omitted in `2 of 12`, `0 of 4` four-legged animals kept four-legged (`four-legs` cutting hint added). Separate one-try follow-up judged by eye: `2 of 4` props usable (`1` after one correction, `1` not), `1 of 2` tails usable.
 
-## What is left
+## Known runner limits (recorded, not repaired)
 
-- On Desktop (with GPU / ComfyUI): generate the 9 new finished pictures for characters 4–12 (about 15 minutes), build the Stage A preview page of the 12 finished pictures, and hand off for owner review before Stage B.
-- Stage B: hand-mark the 12 finished pictures, 24 cutting poses, and 24 changed pictures; run both part/joint methods; and compute refits.
-- Stage C: compile results and build the responsive review page.
+1. A dependency check cut short by the 15-minute piece time limit is reported as `"host unavailable"` (`src/runner.ts:1337`).
+2. Requests that never reached the model were asked again and do not count as a try.
 
 ## Notes on `rigbuild` (documented without changing rules)
 
