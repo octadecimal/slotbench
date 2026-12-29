@@ -1,16 +1,20 @@
 import {
   freeSequenceClipId,
   freeSequenceName,
+  momentPlan,
   openDocument,
   SEQUENCE_DEFAULT_LENGTH_MS,
   type AnimaticaDocument,
   type CommandResult,
   type DocumentCommand,
   type DocumentState,
+  type MomentPlan,
+  type MomentPlayRow,
+  type PreviewMoment,
   type SceneStore,
   type SequenceUsage,
 } from "@slotbench/animatica-document";
-import type { Sequence } from "@slotbench/motion";
+import type { MotionDocument, Sequence } from "@slotbench/motion";
 import { showToast, dismissToast } from "@slotbench/ui/toast";
 import {
   createContext,
@@ -112,6 +116,18 @@ export interface StudioContextValue {
   readonly openBlockOwnClip: (block: Sequence["blocks"][number]) => void;
   readonly clipReturnTarget: ClipReturnTarget | null;
   readonly returnFromClipToSequence: () => void;
+  readonly activeMoment: PreviewMoment | null;
+  readonly momentDone: boolean;
+  readonly currentMomentPlan: MomentPlan | null;
+  readonly startMoment: (moment: PreviewMoment) => void;
+  readonly stopMoment: () => void;
+  readonly createBigWinSequence: () => void;
+  readonly openMomentClip: (row: MomentPlayRow) => void;
+  readonly registerMomentHighlightListener: (
+    listener: ((timeMs: number, done: boolean) => void) | null,
+  ) => void;
+  readonly reportMomentProgress: (timeMs: number, done: boolean) => void;
+  readonly reportMomentDone: () => void;
   readonly seekSequence: (timeMs: number) => void;
   readonly getSequenceTimeMs: () => number | null;
   readonly sequenceTimeMsRef: React.RefObject<number>;
@@ -176,6 +192,20 @@ function isPhoneViewport(): boolean {
   );
 }
 
+function freeBigWinSequenceName(motion: MotionDocument | undefined): string {
+  const used = new Set(
+    (motion?.clips ?? [])
+      .filter((clip) => clip.kind !== "movement")
+      .map((clip) => clip.name.trim().toLowerCase()),
+  );
+  if (!used.has("big win")) return "big win";
+  let n = 2;
+  while (used.has(`big win ${n.toString()}`)) {
+    n += 1;
+  }
+  return `big win ${n.toString()}`;
+}
+
 type OpenPhase =
   | { readonly kind: "loading" }
   | { readonly kind: "error"; readonly error: OpeningErrorKind }
@@ -205,6 +235,13 @@ export function StudioProvider({
   const [renamingNewSequence, setRenamingNewSequence] = useState(false);
   const [clipReturnTarget, setClipReturnTarget] =
     useState<ClipReturnTarget | null>(null);
+  const [activeMoment, setActiveMoment] = useState<PreviewMoment | null>(null);
+  const [momentDone, setMomentDone] = useState(false);
+  const activeMomentRef = useRef<PreviewMoment | null>(null);
+  activeMomentRef.current = activeMoment;
+  const momentHighlightListenerRef = useRef<
+    ((timeMs: number, done: boolean) => void) | null
+  >(null);
   const [showMarks, setShowMarks] = useState(true);
   const [playing, setPlaying] = useState(false);
   const [liveStatus, setLiveStatus] = useState<LivePictureStatus>({
@@ -278,6 +315,8 @@ export function StudioProvider({
       setSelectedBlockId(null);
       setRenamingNewSequence(false);
       setClipReturnTarget(null);
+      setActiveMoment(null);
+      setMomentDone(false);
       sequenceTimeMsRef.current = 0;
       setShowMarks(true);
       setLastSaveError(null);
@@ -468,6 +507,8 @@ export function StudioProvider({
 
   const select = useCallback(
     (next: SelectionTarget | null) => {
+      setActiveMoment(null);
+      setMomentDone(false);
       const wasInSequence = openSequenceIdRef.current !== null;
       if (wasInSequence) {
         leaveSequenceView();
@@ -631,6 +672,91 @@ export function StudioProvider({
     });
   }, [clipReturnTarget, openSequenceView]);
 
+  const currentMomentPlan = useMemo(() => {
+    if (!activeMoment || !docState || !analysis) return null;
+    return momentPlan(
+      docState.scene,
+      docState.motion,
+      analysis.layout,
+      activeMoment,
+      { playableClipIds: analysis.playableClipIds },
+    );
+  }, [activeMoment, analysis, docState]);
+
+  const startMoment = useCallback((moment: PreviewMoment) => {
+    setActiveMoment(moment);
+    setMomentDone(false);
+    setPlaying(true);
+    liveRef.current?.setPlaying(true);
+  }, []);
+
+  const stopMoment = useCallback(() => {
+    setActiveMoment(null);
+    setMomentDone(false);
+  }, []);
+
+  const createBigWinSequence = useCallback(() => {
+    const doc = docRef.current;
+    if (!doc) return;
+    setActiveMoment(null);
+    setMomentDone(false);
+    const currentMotion = doc.read().motion;
+    const clipId = freeSequenceClipId(currentMotion);
+    const name = freeBigWinSequenceName(currentMotion);
+    const res = doc.run({
+      kind: "create-sequence",
+      clipId,
+      name,
+      length: SEQUENCE_DEFAULT_LENGTH_MS,
+    });
+    if (res.ok) {
+      openSequenceView(clipId, { rename: true, blockId: null, timeMs: 0 });
+    }
+  }, [openSequenceView]);
+
+  const openMomentClip = useCallback(
+    (row: MomentPlayRow) => {
+      setActiveMoment(null);
+      setMomentDone(false);
+      if (row.clip.kind === "sequence") {
+        openSequenceView(row.clip.id);
+        return;
+      }
+      select(row.target);
+      activeClipIdRef.current = row.clip.id;
+      setActiveClipId(row.clip.id);
+      setPlaying(true);
+      if (liveRef.current) {
+        const started = liveRef.current.playClip(row.clip.id);
+        if (!started) {
+          activeClipIdRef.current = null;
+          setActiveClipId(null);
+        }
+      }
+    },
+    [openSequenceView, select],
+  );
+
+  const registerMomentHighlightListener = useCallback(
+    (listener: ((timeMs: number, done: boolean) => void) | null) => {
+      momentHighlightListenerRef.current = listener;
+    },
+    [],
+  );
+
+  const reportMomentProgress = useCallback((timeMs: number, done: boolean) => {
+    momentHighlightListenerRef.current?.(timeMs, done);
+  }, []);
+
+  const reportMomentDone = useCallback(() => {
+    if (openSequenceIdRef.current !== null || activeClipIdRef.current !== null) {
+      setActiveMoment(null);
+      setMomentDone(false);
+    } else {
+      setMomentDone(true);
+    }
+  }, []);
+
   // Capture-phase Escape and window blur cancel any active gesture first, closing nothing else.
   useEffect(() => {
     const onCaptureEscape = (event: KeyboardEvent) => {
@@ -679,6 +805,10 @@ export function StudioProvider({
         closeSequenceView();
         return;
       }
+      if (activeMomentRef.current !== null && selection === null) {
+        stopMoment();
+        return;
+      }
       select(null);
     };
     window.addEventListener("keydown", onKeyDown);
@@ -691,6 +821,8 @@ export function StudioProvider({
     openSequenceId,
     returnFromClipToSequence,
     select,
+    selection,
+    stopMoment,
   ]);
 
   const setLayout = useCallback((next: LayoutName) => {
@@ -970,12 +1102,20 @@ export function StudioProvider({
   }, []);
 
   const togglePlaying = useCallback(() => {
+    if (
+      activeMomentRef.current &&
+      activeMomentRef.current !== "idle" &&
+      momentDone
+    ) {
+      startMoment(activeMomentRef.current);
+      return;
+    }
     setPlaying((prev) => {
       const next = !prev;
       liveRef.current?.setPlaying(next);
       return next;
     });
-  }, []);
+  }, [momentDone, startMoment]);
 
   const registerLivePicture = useCallback(
     (controller: LivePictureController | null) => {
@@ -1050,7 +1190,9 @@ export function StudioProvider({
     if (!docState || !analysis) return null;
     const canPlay =
       liveStatus.drawError === null &&
-      (liveStatus.canPlay || activeClipId !== null);
+      (liveStatus.canPlay ||
+        activeClipId !== null ||
+        (activeMoment !== null && activeMoment !== "idle"));
     return {
       sceneGeneration: currentGeneration,
       docState,
@@ -1086,6 +1228,16 @@ export function StudioProvider({
       openBlockOwnClip,
       clipReturnTarget,
       returnFromClipToSequence,
+      activeMoment,
+      momentDone,
+      currentMomentPlan,
+      startMoment,
+      stopMoment,
+      createBigWinSequence,
+      openMomentClip,
+      registerMomentHighlightListener,
+      reportMomentProgress,
+      reportMomentDone,
       seekSequence,
       getSequenceTimeMs,
       sequenceTimeMsRef,
@@ -1115,6 +1267,7 @@ export function StudioProvider({
     };
   }, [
     activeClipId,
+    activeMoment,
     analysis,
     beginGesture,
     canSolo,
@@ -1122,8 +1275,10 @@ export function StudioProvider({
     clipReturnTarget,
     clearRenamingNewSequence,
     closeSequenceView,
+    createBigWinSequence,
     createNewSequence,
     currentGeneration,
+    currentMomentPlan,
     docState,
     endGesture,
     cancelGesture,
@@ -1132,8 +1287,10 @@ export function StudioProvider({
     lastSaveError,
     liveStatus,
     loadPicture,
+    momentDone,
     onSelectItem,
     openBlockOwnClip,
+    openMomentClip,
     openSequence,
     openSequenceId,
     openSequenceView,
@@ -1141,13 +1298,18 @@ export function StudioProvider({
     playing,
     redo,
     registerLivePicture,
+    registerMomentHighlightListener,
     removeClipWithToast,
     renamingNewSequence,
     reportActiveClipChange,
     reportLiveStatus,
+    reportMomentDone,
+    reportMomentProgress,
     retrySave,
     returnFromClipToSequence,
     runCommand,
+    startMoment,
+    stopMoment,
     runGestureCommand,
     scrollToDownload,
     seekSequence,

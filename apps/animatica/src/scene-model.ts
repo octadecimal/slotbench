@@ -643,6 +643,7 @@ export interface StageHitBox {
 export interface SceneAnalysis {
   readonly layout: LayoutName;
   readonly hasPortraitLayout: boolean;
+  readonly hasReels: boolean;
   readonly sceneSize: { readonly width: number; readonly height: number };
   readonly motionUnusable: DocumentProblem | undefined;
   readonly railEntries: readonly RailEntry[];
@@ -1441,9 +1442,16 @@ export function analyzeScene(
     }
   }
 
+  const hasReels =
+    reelsVisible &&
+    drawn.cells.length > 0 &&
+    scene.grid.columns > 0 &&
+    scene.grid.rows > 0;
+
   return {
     layout,
     hasPortraitLayout,
+    hasReels,
     sceneSize,
     motionUnusable,
     railEntries,

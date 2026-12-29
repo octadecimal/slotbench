@@ -161,7 +161,10 @@ export function SceneStage() {
 
   const analysis = studio?.analysis;
   const selection = studio?.selection ?? null;
-  const showMarks = (studio?.showMarks ?? true) && !studio?.openSequence;
+  const showMarks =
+    (studio?.showMarks ?? true) &&
+    !studio?.openSequence &&
+    (!studio?.activeMoment || studio.activeMoment === "idle");
 
   const layoutVisibleTags = useCallback(() => {
     const stageBox = stageBoxRef.current;
