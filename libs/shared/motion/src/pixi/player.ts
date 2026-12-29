@@ -1,5 +1,11 @@
 import type { BuiltScene } from "@slotbench/scene";
-import { Container, Matrix, type Texture } from "pixi.js";
+import {
+  Container,
+  Matrix,
+  Sprite,
+  type RenderLayer,
+  type Texture,
+} from "pixi.js";
 import { clipEnd } from "../clip-end.js";
 import type { Clip } from "../clip.js";
 import { clipSubject } from "../clip-subject.js";
@@ -22,9 +28,15 @@ import {
 import { sequenceEntries } from "../sequence-sample.js";
 import { placeKey } from "../place-sample.js";
 import { resolvePlace } from "../place-layout.js";
-import type { PlacedAt, ReelPosition } from "../place.js";
+import type { Place, PlacedAt, ReelPosition } from "../place.js";
 import { targetKey } from "../rig-sample.js";
 import type { Rig, RigTarget } from "../rig.js";
+import {
+  buildGlowTexture,
+  fitRigTransform,
+  glowDrawing,
+  type GlowEntry,
+} from "./glow.js";
 import { outlineDrawing } from "./outline.js";
 import { frameDrawing, particleDrawing } from "./pictures.js";
 import {
@@ -52,8 +64,11 @@ export type MotionScene = {
   /** In a transformed group, give this slot the inverse of the group's rest
    * world transform so that its local coordinates are scene pixels. */
   front(elementId?: string): Container | undefined;
-  /** Local coordinates are artwork output pixels. A half-size texture uses resolution 0.5. */
+  /** Local coordinates are artwork output pixels. A half-size texture uses resolution 0.5.
+   * Hand over the artwork Sprite directly so glow uses its exact texture and transform. */
   artwork(place: PlacedAt): Container | undefined;
+  /** Optional render layer for glow sprites at this place (e.g. a shared reel glow layer). */
+  glowLayer?(place: PlacedAt): RenderLayer | undefined;
   /** For a symbol without a position, return the slot for its isolated rig. */
   rig(
     rig: Rig,
@@ -89,13 +104,16 @@ export type MotionPlayer = {
   forget(time: number): void;
   /** Keep playing clip IDs and refresh scene bindings and artwork. */
   update(motion: MotionDocument): void;
+  /** Prebuild every soft glow texture the current document can need and return them. */
+  prepareGlows(): readonly Texture[];
   destroy(): void;
 };
 
 type Visual =
   | { kind: "frames"; view: ReturnType<typeof frameDrawing> }
   | { kind: "particles"; view: NonNullable<ReturnType<typeof particleDrawing>> }
-  | { kind: "outline"; view: ReturnType<typeof outlineDrawing> };
+  | { kind: "outline"; view: ReturnType<typeof outlineDrawing> }
+  | { kind: "glow"; view: ReturnType<typeof glowDrawing> };
 type Started = {
   clip: Clip;
   start: number;
@@ -124,6 +142,7 @@ type RigView = {
   place: string | undefined;
   parent: Container;
   layers: string;
+  artTransform: Matrix;
   pictures: readonly [string, Texture | undefined][];
   drawing: ReturnType<typeof createRigDrawing>;
   rest: Container;
@@ -176,13 +195,74 @@ export function playMotion(
   const cuts = new Map<string, number>();
   const rigs = new Map<string, RigView>();
   const boxes = new Map<string, ReturnType<typeof resolvePlace>>();
+  const glows = new Map<string, GlowEntry>();
   const order = new WeakMap<Container, [number, number]>();
   const shown = new Set<Visual>();
+  const tmpMat = new Matrix();
   let nextId = 0;
   let lastTime: number | undefined;
   let recheck = false;
   let destroyed = false;
   let clips = clipIndex(motion);
+
+  function getOrBuildGlow(
+    source: Texture,
+    radius: number,
+  ): GlowEntry | undefined {
+    const key = `${source.uid}:${radius}`;
+    let entry = glows.get(key);
+    if (!entry) {
+      entry = buildGlowTexture(source, radius);
+      if (entry) glows.set(key, entry);
+    }
+    return entry;
+  }
+
+  function syncGlows(doc: MotionDocument, build: boolean) {
+    const needed = new Set<string>();
+    const add = (tex: Texture | undefined, radius: number) => {
+      if (!tex) return;
+      needed.add(`${tex.uid}:${radius}`);
+      if (build) getOrBuildGlow(tex, radius);
+    };
+    const addId = (id: string | undefined, radius: number) => {
+      if (id) add(scene.pictures.get(id), radius);
+    };
+    const { hierarchy, layouts, looks, symbols } = scene.layout;
+    const visit = (c: Clip | undefined, place?: Place) => {
+      if (c?.kind !== "effect" || c.recipe.kind !== "glow") return;
+      const p = place ?? c.place;
+      const r = c.recipe.radius;
+      if (p.kind !== "game") {
+        const art = scene.artwork(p);
+        if (art instanceof Sprite) add(art.texture, r);
+      }
+      if (p.kind === "element") {
+        const el = hierarchy.elements.find((e) => e.id === p.id);
+        if (el && "variantId" in el) addId(el.variantId, r);
+        addId(layouts.portrait?.pictures?.[p.id], r);
+        for (const l of looks ?? []) {
+          addId(l.pictures?.[p.id], r);
+          addId(l.portraitPictures?.[p.id], r);
+        }
+      } else {
+        for (const s of symbols ?? []) addId(s.variantId, r);
+        for (const l of looks ?? [])
+          for (const s of l.symbols ?? []) addId(s.variantId, r);
+      }
+    };
+    for (const clip of doc.clips) {
+      if (clip.kind === "sequence") {
+        for (const b of clip.blocks) visit(clips.get(b.clipId), b.place);
+      } else visit(clip);
+    }
+    for (const [key, entry] of glows) {
+      if (!needed.has(key)) {
+        entry.texture.destroy(true);
+        glows.delete(key);
+      }
+    }
+  }
 
   function rigForTarget(target: RigTarget) {
     return chooseRig(motion.rigs, target, scene.shownPictures);
@@ -256,12 +336,24 @@ export function playMotion(
       rig.target.kind === "element"
         ? targetKey(rig.target)
         : position && placeKey({ kind: "reel", ...position });
+    const artLayer = binding.layers.find((l) => l.kind === "artwork");
+    const artTransform = artLayer
+      ? new Matrix(
+          artLayer.transform.a,
+          artLayer.transform.b,
+          artLayer.transform.c,
+          artLayer.transform.d,
+          artLayer.transform.tx,
+          artLayer.transform.ty,
+        )
+      : new Matrix();
     const view: RigView = {
       rig,
       position,
       place,
       parent: binding.parent,
       layers: JSON.stringify(binding.layers),
+      artTransform,
       pictures: [...rigPictureIds(rig)].map((id) => [
         id,
         scene.pictures.get(id),
@@ -431,9 +523,12 @@ export function playMotion(
       }
     }
     recheck = false;
-    const animated = new Map<string, Container>();
+    const animated = new Map<
+      string,
+      { view: RigView; moment: MovementMoment }
+    >();
     for (const [key, view] of rigs) {
-      const { rig, position, place, drawing, subjectBones } = view;
+      const { rig, position, place, subjectBones } = view;
       const moment = drawMovement(
         rig,
         bySubject.get(key) ?? [],
@@ -442,12 +537,11 @@ export function playMotion(
         subjectBones,
       );
       showRig(view, moment);
-      if (moment && place && drawing.artwork)
-        animated.set(place, drawing.artwork);
+      if (moment && place) animated.set(place, { view, moment });
     }
     for (const visual of shown) {
       if (visual.kind === "outline") visual.view.hide();
-      else visual.view.view.visible = false;
+      else if (!visual.view.view.destroyed) visual.view.view.visible = false;
     }
     shown.clear();
 
@@ -521,21 +615,48 @@ export function playMotion(
           visual = { kind: "particles", view };
         }
         visual.view.draw(moment.recipe.particles, box);
+      } else if (moment.recipe.kind === "glow") {
+        const rigEntry = animated.get(place);
+        const rigArt = rigEntry?.view.drawing.artwork;
+        const art = scene.artwork(moment.place);
+        const restSprite = art instanceof Sprite ? art : undefined;
+        const before = rigArt ?? restSprite;
+        if (!restSprite || !before?.parent) continue;
+        const glowEntry = getOrBuildGlow(
+          restSprite.texture,
+          moment.recipe.radius,
+        );
+        if (!glowEntry) continue;
+        if (visual?.kind !== "glow" || visual.view.view.destroyed)
+          visual = { kind: "glow", view: glowDrawing() };
+        const { width: fw, height: fh } = restSprite.texture.frame;
+        const base = rigArt
+          ? fitRigTransform(rigEntry.view.rig, rigEntry.moment, tmpMat).prepend(
+              rigEntry.view.artTransform,
+            )
+          : (restSprite.updateLocalTransform(), restSprite.localTransform);
+        visual.view.draw(
+          glowEntry,
+          moment.recipe.color,
+          moment.recipe.opacity,
+          before.parent,
+          before,
+          base,
+          (rigArt ? 0.5 : 0.5 - restSprite.anchor.x) * fw,
+          (rigArt ? 0.5 : 0.5 - restSprite.anchor.y) * fh,
+          scene.glowLayer?.(moment.place),
+        );
       } else {
-        const rigArt = animated.get(place);
+        const rigArt = animated.get(place)?.view.drawing.artwork;
         const artwork = rigArt ?? scene.artwork(moment.place);
         if (!artwork) continue;
         if (visual?.kind !== "outline")
           visual = { kind: "outline", view: outlineDrawing() };
-        visual.view.draw(
-          artwork,
-          moment.recipe,
-          rigArt?.children[0] ?? artwork,
-        );
+        visual.view.draw(artwork, moment.recipe);
       }
       play.visuals.set(key, visual);
       shown.add(visual);
-      if (visual.kind !== "outline") {
+      if (visual.kind !== "outline" && visual.kind !== "glow") {
         const { view } = visual.view;
         if (!view.parent) {
           const front = scene.front(elementId);
@@ -670,6 +791,7 @@ export function playMotion(
         unbind(key, view);
       }
       bindElements();
+      syncGlows(next, false);
       for (const [id, play] of plays) {
         const clip = clips.get(play.clip.id);
         if (clip) {
@@ -681,10 +803,16 @@ export function playMotion(
         } else plays.delete(id);
       }
     },
+    prepareGlows() {
+      if (!destroyed) syncGlows(motion, true);
+      return [...glows.values()].map((entry) => entry.texture);
+    },
     destroy() {
       if (destroyed) return;
       destroyed = true;
       reset();
+      for (const entry of glows.values()) entry.texture.destroy(true);
+      glows.clear();
       plays.clear();
     },
   };

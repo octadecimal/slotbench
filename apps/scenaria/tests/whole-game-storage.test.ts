@@ -1290,3 +1290,59 @@ void test('legacy 6a grouped reparent receipt missing carrier ancestor parts rec
     await restorePoint(tamperedPoint, tamperedRecovered, tamperedRemote);
   });
 });
+
+void test('atomic carrier move persists, undoes, redoes, rejects with lighting off, and recovers through backup', async t => {
+  const { db, dir, scope, initial } = await seedWholeGameDb(t, syntheticScene());
+  const lamp = initial.hierarchy.elements.find(isLamp)!;
+  const saved = {
+    element: lamp,
+    parent: 'piece-3',
+    index: 0,
+    landscape: initial.layouts.landscape.placements[lamp.id]!,
+    portrait: initial.layouts.portrait!.placements[lamp.id]!,
+    ...(initial.looks?.some(l => l.light) && {
+      looks: initial.looks.filter(l => l.light).map(l => ({ id: l.id, light: l.light! })),
+    }),
+  };
+  const oldPos = initial.layouts.landscape.placements['piece-3']!.position;
+  const nextPos = { x: oldPos.x + 10, y: oldPos.y - 14 };
+  const nextHeight = lamp.height + 14;
+  const moveEdit: Edit = {
+    type: 'SetSceneLight',
+    lightKind: 'lamp',
+    light: { ...saved, element: { ...lamp, height: nextHeight } },
+    carrier: { id: 'piece-3', position: nextPos },
+  };
+  assert.throws(() => db.write(tx => editScene(tx, scope, {
+    commandId: 'carrier-move-off', expectedRevision: initial.revisionId, target: lamp.id, edit: moveEdit,
+  }, { actor: 'artist' }, { wholeGame: true, sceneLighting: false })), /wholeGame.*light|lighting/);
+
+  const moved = db.write(tx => editScene(tx, scope, {
+    commandId: 'carrier-move-on', expectedRevision: initial.revisionId, target: lamp.id, edit: moveEdit,
+  }, { actor: 'artist' }, { wholeGame: true, sceneLighting: true }));
+  assert.deepEqual(moved.scene.layouts.landscape.placements['piece-3']!.position, nextPos);
+  assert.equal(moved.scene.hierarchy.elements.find(isLamp)!.height, nextHeight);
+
+  const undone = db.write(tx => editScene(tx, scope, {
+    ...moved.inverse!, commandId: 'carrier-move-undo', expectedRevision: moved.scene.revisionId,
+  }, { actor: 'artist' }, { wholeGame: true, sceneLighting: true }));
+  assert.deepEqual(undone.scene.layouts.landscape.placements['piece-3']!.position, oldPos);
+  assert.equal(undone.scene.hierarchy.elements.find(isLamp)!.height, lamp.height);
+
+  const redone = db.write(tx => editScene(tx, scope, {
+    ...undone.inverse!, commandId: 'carrier-move-redo', expectedRevision: undone.scene.revisionId,
+  }, { actor: 'artist' }, { wholeGame: true, sceneLighting: true }));
+  assert.deepEqual(redone.scene, { ...moved.scene, revisionId: redone.scene.revisionId });
+
+  const remote = memoryStore();
+  const point = await backupPoint(dir, remote);
+  const recovered = mkdtempSync(join(tmpdir(), 'wg-6c-carrier-'));
+  t.after(() => rmSync(recovered, { recursive: true, force: true }));
+  await restorePoint(point, recovered, remote);
+  const recoveredDb = openDatabase(join(recovered, 'scenaria.sqlite'));
+  try {
+    assert.deepEqual(recoveredDb.read(tx => openScene(tx, scope)).scene, redone.scene);
+  } finally {
+    recoveredDb.close();
+  }
+});

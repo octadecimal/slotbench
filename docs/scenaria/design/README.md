@@ -41,7 +41,12 @@ on a visible prop), or **Tie the lamp to it**. A tied lamp keeps its canvas
 mark and moves together with its prop on pointer drag, touch drag, or arrow
 keys, while a standalone lamp moves on its own and the sun turns with the
 Direction dial. Select Background to adjust the ground line and flatness. Each
-drag or tie/untie makes one undoable edit.
+drag or tie/untie makes one undoable edit. When a lamp is selected, a ground
+ring with a dashed line shows where it lights the ground; dragging the ring
+or pressing **Put it on the ground** sets **Height above the ground** (clamped
+to at least 3% of the layout height), while dragging a hanging or standalone
+lamp keeps its ground spot lit in one atomic edit. At phone widths (`390px`),
+a picture strip stays visible above the Inspector for dragging the ring.
 
 After building Scenaria, run `node --import tsx tests/whole-game-preview.ts 4326 --scene-lighting`
 from `apps/scenaria` to open a temporary demo. See the

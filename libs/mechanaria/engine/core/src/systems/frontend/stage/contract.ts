@@ -87,8 +87,10 @@ export interface StageElement extends StagePart {
     readonly problem: string;
   }): SymbolClipResult;
   /**
-   * Stops active symbol clips across the given reel columns in one atomic snapshot,
-   * so plays started from a resulting clipEnded listener are not stopped.
+   * Stops active symbol clips and standalone reel or game-placed glow/sheen clips
+   * across the given reel columns in one atomic snapshot, so plays started from a
+   * resulting clipEnded listener are not stopped. Sequences with a block on those
+   * columns run on whole until they end or the game stops them.
    */
   stopSymbolClips(options: {
     readonly columns: readonly number[];
@@ -239,7 +241,7 @@ export interface SymbolNode {
     clip: string,
     options?: SymbolClipOptions,
   ): Promise<SymbolClipResult>;
-  /** Stops active clips on this grid cell (emitting clipEnded with reason "stopped"). */
+  /** Stops active symbol clips and standalone glow/sheen clips on this grid cell (emitting clipEnded with reason "stopped"). Sequences with a block here run on until they end or the game stops them. */
   stopClips(clip?: string, options?: { readonly cut?: boolean }): void;
   remove(): void;
 }
@@ -371,6 +373,10 @@ export interface ClipFact {
   readonly needsPosition?: boolean;
   /** Named markers sorted by `at` (for sequences). */
   readonly markers?: readonly ClipMarkerFact[];
+  /** For standalone glow or sheen clips targeting a reel cell or a game-picked cell. */
+  readonly reelPlace?:
+    | { readonly kind: "game" }
+    | { readonly kind: "reel"; readonly column: number; readonly row: number };
 }
 
 /** Shared lookup for element clips by element id and name. */

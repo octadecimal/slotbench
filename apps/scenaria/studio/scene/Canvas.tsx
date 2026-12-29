@@ -8,6 +8,7 @@ import { createSceneRenderer, prepareSceneView, sceneView, type View } from '../
 import { drawScene, reelLength, ReelMaskError, transformPoint } from '../../../../libs/scenaria/scene/index.ts';
 import { Button, capturePointer, Divider, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import { tour } from '../tours/controls.ts';
+import { readSceneLight } from '../../../../libs/scenaria/scene/lights.ts';
 import type { Change } from './revisions.ts';
 import { LightingSlider, type LightingDraft } from './Lighting.tsx';
 import type { Turn } from './spin.ts';
@@ -21,12 +22,26 @@ type Drag = {
   id: number; base: BuiltScene; target: string; select?: string; resize: boolean;
   clientX: number; clientY: number;
   pose: Placement; change?: Change; invalid?: boolean;
+  lampId?: string;
+  lampStart?: {
+    lampId: string; startFlameY: number; startFloorY: number;
+    lampScale: number; minSceneHeight: number; carrierId?: string;
+  };
+  nextHeight?: number;
+  lampPreview?: { height: number; flameY?: number | undefined; lampScale?: number | undefined };
 };
 
-function samePlacement(drag: Drag, scene: BuiltScene) {
+function samePlacement(drag: Pick<Drag, 'base' | 'target' | 'lampId' | 'lampStart'>, scene: BuiltScene) {
   const before = drag.base.layouts.landscape;
   const after = scene.layouts.landscape;
   if (JSON.stringify(before.safeArea) !== JSON.stringify(after.safeArea)) return false;
+  const lightId = drag.lampStart?.lampId ?? drag.lampId;
+  if (lightId) {
+    if ((before.ground?.top ?? before.size.height / 3) !== (after.ground?.top ?? after.size.height / 3)) return false;
+    const oldLamp = readSceneLight(drag.base, lightId);
+    const newLamp = readSceneLight(scene, lightId);
+    if (!oldLamp || !newLamp || JSON.stringify(oldLamp) !== JSON.stringify(newLamp)) return false;
+  }
   const parent = (s: BuiltScene, id: string) =>
     s.hierarchy.elements.find(e => 'children' in e && e.children.includes(id))?.id;
   let id: string | undefined = drag.target;
@@ -50,8 +65,8 @@ function refreshDrag(drag: Drag, scene: BuiltScene): Drag | undefined {
   if (!light && (!sprites.length || (!sprites.some(sprite => sprite.opacity > 0)
     && sceneView(drag.base, drag.target).sprites.some(sprite => sprite.opacity > 0)))) return;
   // A press has no movement to lose yet. Use the new pose for its full
-  // pointer delta. A moved resize handle or an active drag needs a fresh start.
-  if ((drag.change || drag.resize) && !samePlacement(drag, scene)) return;
+  // pointer delta. A moved resize handle or an active/lamp drag needs a fresh start.
+  if ((drag.change || drag.resize || drag.lampStart || drag.lampId) && !samePlacement(drag, scene)) return;
   return { ...drag, base: scene, pose: drag.change ? drag.pose : pose };
 }
 
@@ -89,6 +104,36 @@ function adjust(drag: Drag, start: Point, point: Point, nodes: ReturnType<typeof
     x: pose.position.x + (d * dx - c * dy) / (a * d - b * c),
     y: pose.position.y + (a * dy - b * dx) / (a * d - b * c),
   };
+  if (drag.lampStart) {
+    const { lampId, startFlameY, startFloorY, lampScale, minSceneHeight, carrierId } = drag.lampStart;
+    const saved = readSceneLight(base, lampId);
+    if (saved && isLamp(saved.element)) {
+      const nextHeight = Math.max(minSceneHeight, startFloorY - (startFlameY + dy)) / lampScale;
+      const change: Change = carrierId
+        ? {
+            target: lampId,
+            edit: {
+              type: 'SetSceneLight',
+              lightKind: 'lamp',
+              light: { ...saved, element: { ...saved.element, height: nextHeight } },
+              carrier: { id: carrierId, position },
+            },
+          }
+        : {
+            target: lampId,
+            edit: {
+              type: 'SetSceneLight',
+              lightKind: 'lamp',
+              light: {
+                ...saved,
+                element: { ...saved.element, height: nextHeight },
+                landscape: { ...saved.landscape, position },
+              },
+            },
+          };
+      return { ...drag, pose: { ...pose, position }, nextHeight, change };
+    }
+  }
   return { ...drag, pose: { ...pose, position }, change: { target, edit: { type: 'MoveElement', position } } };
 }
 
@@ -126,6 +171,11 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   const splitKey = inspection?.sides ? 'labeled comparison' : inspection?.label;
   useLayoutEffect(() => { setSplit(undefined); }, [splitKey, selected]);
   const [drag, setDrag] = useState<Drag>();
+  const [ringDrag, setRingDrag] = useState<{
+    id: number; startY: number; startFloorY: number; flameY: number; lampScale: number; minSceneHeight: number;
+    lampId: string; base: BuiltScene; moved: boolean; nextHeight?: number;
+  }>();
+  const [ringTipped, setRingTipped] = useState(false);
   const turn = useRef<Turn>({ offset: 0 });
   const paint = useRef<() => void>(undefined);
   const [cancelled, setCancelled] = useState(false);
@@ -137,23 +187,29 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   useLayoutEffect(() => {
     if (!drag) return;
     if (selected !== (drag.select ?? drag.target)) {
+      if (drag.nextHeight !== undefined || (lighting?.draft && 'height' in lighting.draft)) lighting?.preview();
       setDrag(undefined);
       return;
     }
     if (drag.invalid) return;
     const next = editable && !error && refreshDrag(drag, scene);
     if (next) {
-      if (next !== drag) setDrag(next);
+      if (next !== drag) {
+        setDrag(next);
+        if (next.lampPreview && next.base !== drag.base) lighting?.preview(next.lampPreview);
+      }
     } else if (drag.change) {
+      if (drag.nextHeight !== undefined || drag.lampPreview || (lighting?.draft && 'height' in lighting.draft)) lighting?.preview();
       setDrag(undefined);
       setCancelled(true);
     } else {
       // Keep the captured press until we can distinguish a click from a drag.
       setDrag({ ...drag, invalid: true });
     }
-  }, [drag, editable, scene, selected, error]);
+  }, [drag, editable, lighting, scene, selected, error]);
   const draft = lighting?.draft;
   const groundDraft = draft && 'ground' in draft ? draft.ground : undefined;
+  const heightDraft = draft && 'height' in draft ? draft.height : undefined;
   const ground = layout.ground ?? { top: layout.size.height / 3, depth: 0.3 };
   const display = drag?.change && drag.resize ? {
     ...scene,
@@ -161,6 +217,31 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   } : scene;
   const positions = useMemo(() => drag?.change && !drag.resize ? new Map([[drag.target, drag.pose.position]]) : undefined, [drag]);
   const isolate = solo && !before && layout.placements[selected] ? selected : undefined;
+  useLayoutEffect(() => {
+    if (!ringDrag) return;
+    const active = editable && !error && !before && !inspection && !isolate && !!lighting
+      && selected === ringDrag.lampId
+      && samePlacement({ base: ringDrag.base, target: ringDrag.lampId, lampId: ringDrag.lampId }, scene)
+      && scene.hierarchy.elements.some(e => e.id === ringDrag.lampId && isLamp(e));
+    if (!active) {
+      lighting?.preview();
+      setRingDrag(undefined);
+    } else if (ringDrag.base !== scene) {
+      setRingDrag({ ...ringDrag, base: scene });
+      if (ringDrag.moved && ringDrag.nextHeight !== undefined) lighting?.preview({ height: ringDrag.nextHeight });
+    }
+  }, [ringDrag, editable, error, before, inspection, isolate, lighting, selected, scene]);
+  useEffect(() => {
+    if (!drag && !ringDrag) return;
+    function onKey(event: globalThis.KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      if (ringDrag) setRingDrag(undefined);
+      if (drag) setDrag(undefined);
+      lighting?.preview();
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [drag, ringDrag, lighting]);
   useEffect(() => {
     const canvas = document.createElement('canvas');
     host.current!.append(canvas);
@@ -194,7 +275,11 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
           ? artwork(inspection.spinScene)
           : before ? new Map([...artwork(before), ...artwork(display)]) : artwork(display);
         const previous = before ? sceneView(before) : inspection?.before;
-        const options = { ...(draft && 'direction' in draft && { sun: draft }), ...(groundDraft && { ground: groundDraft }) };
+        const options = {
+          ...(draft && 'direction' in draft && { sun: draft }),
+          ...(groundDraft && { ground: groundDraft }),
+          ...(heightDraft !== undefined && { height: heightDraft }),
+        };
         const view = inspection?.spinScene
           ? sceneView(inspection.spinScene, undefined, turn.current.offset, options)
           : inspection?.view ?? (display === scene ? preparedView(isolate, turn.current.offset, options, positions)
@@ -211,7 +296,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
       }
     };
     paint.current();
-  }, [renderer, display, scene, preparedView, positions, isolate, before, split, artwork, inspection, still, draft, groundDraft]);
+  }, [renderer, display, scene, preparedView, positions, isolate, before, split, artwork, inspection, still, draft, groundDraft, heightDraft]);
   useSpin({ turn, paint, spinning, still, length: reelLength(spinTarget.grid, spinTarget.symbols) });
 
   function point(event: { clientX: number; clientY: number }) {
@@ -221,13 +306,16 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   }
 
   function prepareSelection(event: PointerEvent<HTMLDivElement>) {
-    if (!editable || before || event.button !== 0 || event.target instanceof HTMLButtonElement
-      || (event.target instanceof Element && event.target.closest('[role="slider"]'))) return;
+    if (!editable || before || event.button !== 0) return;
+    const isRing = event.target instanceof HTMLButtonElement && !!event.target.dataset.ring;
+    const isLampBtn = event.target instanceof HTMLButtonElement && !!event.target.dataset.lamp;
+    if (!isRing && !isLampBtn && (event.target instanceof HTMLButtonElement
+      || (event.target instanceof Element && event.target.closest('[role="slider"]')))) return;
     const field = event.currentTarget.ownerDocument.activeElement;
     if (field instanceof HTMLInputElement && field.closest('.workspace-inspector')) {
       // Committing the draft can remove a warning and shift the board.
-      // Keep the original scene point but pick against the updated hit map.
-      pickPoints.set(event.nativeEvent, point(event));
+      // Keep the original scene point for canvas picking against the updated hit map.
+      if (!isRing && !isLampBtn) pickPoints.set(event.nativeEvent, point(event));
       flushSync(() => field.blur());
     }
   }
@@ -235,24 +323,47 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     if (!editable || before || !hit.current || event.button !== 0) return;
     // After a native dialog, the next down may precede any hover or loss of capture.
     if (drag && drag.id !== event.pointerId) return;
-    const lampId = event.target instanceof HTMLButtonElement ? event.target.dataset.lamp : undefined;
-    const resize = event.target instanceof HTMLButtonElement && !lampId;
+    const cur = latest.current;
+    const pressedLampId = event.target instanceof HTMLButtonElement ? event.target.dataset.lamp : undefined;
+    const resize = event.target instanceof HTMLButtonElement && !pressedLampId;
     const origin = pickPoints.get(event.nativeEvent) ?? point(event);
     setCancelled(false);
     const path = hit.current.hitTest(origin);
-    const selectionTarget = lampId ?? (resize ? selected : event.ctrlKey ? path.at(-1) : path.includes(selected) ? selected : path[0]);
+    const selectionTarget = pressedLampId ?? (resize ? selected : event.ctrlKey ? path.at(-1) : path.includes(selected) ? selected : path[0]);
     select(selectionTarget ?? '');
     if (!selectionTarget) return;
-    const target = lampId && lampCarrier && lampId === lamp?.id ? lampCarrier.id : selectionTarget;
+    const target = pressedLampId && cur.lampCarrier && pressedLampId === cur.lamp?.id ? cur.lampCarrier.id : selectionTarget;
+    const lampId = cur.showLighting && cur.lamp && (target === cur.lamp.id || target === cur.lampCarrier?.id)
+      ? cur.lamp.id : undefined;
+    let lampStart: Drag['lampStart'];
+    if (!resize && lampId && cur.lamp) {
+      const heightLocked = cur.lamp.lock === 'artwork' || cur.lamp.lock === 'all';
+      const stands = cur.lampCarrier ? cur.anchors.get(cur.lampCarrier.id)!.world.ty > cur.ground.top : false;
+      if (!heightLocked && (!cur.lampCarrier || !stands)) {
+        const lampWorld = cur.anchors.get(cur.lamp.id)!.world;
+        const lampScale = (Math.hypot(lampWorld.a, lampWorld.b) + Math.hypot(lampWorld.c, lampWorld.d)) / 2 || 1;
+        lampStart = {
+          lampId: cur.lamp.id,
+          startFlameY: lampWorld.ty,
+          startFloorY: lampWorld.ty + cur.lamp.height * lampScale,
+          lampScale,
+          minSceneHeight: cur.layout.size.height * 0.03,
+          ...(cur.lampCarrier && { carrierId: cur.lampCarrier.id }),
+        };
+      }
+    }
     capturePointer(event);
-    setDrag({ resize, id: event.pointerId, base: scene, target, select: selectionTarget, pose: layout.placements[target]!,
-      clientX: event.clientX, clientY: event.clientY });
+    setDrag({ resize, id: event.pointerId, base: cur.scene, target, select: selectionTarget, pose: cur.layout.placements[target]!,
+      clientX: event.clientX, clientY: event.clientY, ...(lampId && { lampId }), ...(lampStart && { lampStart }) });
   }
   function cancel(event: PointerEvent<HTMLDivElement>) {
-    if (drag?.id === event.pointerId) setDrag(undefined);
+    if (drag?.id !== event.pointerId) return;
+    if (drag.nextHeight !== undefined || drag.lampPreview || (showLighting?.draft && 'height' in showLighting.draft)) showLighting?.preview();
+    setDrag(undefined);
   }
   function finish(event: PointerEvent<HTMLDivElement>) {
     if (drag?.id !== event.pointerId) return;
+    if (drag.nextHeight !== undefined || drag.lampPreview || (showLighting?.draft && 'height' in showLighting.draft)) showLighting?.preview();
     setDrag(undefined);
     if (event.button === 0 && drag.change && editable) edit(drag.change);
   }
@@ -268,6 +379,8 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   const lampCarrier = lamp && scene.hierarchy.elements.find(node => node.kind === 'prop' && node.children.includes(lamp.id));
   const flame = lamp && liveNodes.get(lamp.id)?.world;
   const background = showLighting && scene.hierarchy.elements.find(node => node.kind === 'background');
+  const latest = useRef({ scene, layout, anchors, ground, showLighting, lamp, lampCarrier, flame, heightDraft });
+  latest.current = { scene, layout, anchors, ground, showLighting, lamp, lampCarrier, flame, heightDraft };
   const artboardStyle: CSSProperties & { '--art-ratio': number } = { '--art-ratio': layout.size.width / layout.size.height };
   const splitStyle: CSSProperties & { '--split': string } = { '--split': split + '%' };
   return <>
@@ -303,7 +416,19 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
               return;
             }
             // Map both ends through the current board rectangle after a refresh.
-            setDrag(adjust(drag, point(drag), point(event), anchors));
+            const nextDrag = adjust(drag, point(drag), point(event), anchors);
+            let lampPreview: Drag['lampPreview'];
+            if (showLighting && lamp && (nextDrag.nextHeight !== undefined
+              || nextDrag.target === lamp.id || nextDrag.target === lampCarrier?.id)) {
+              const live = preparedDraw(0, { lighting: false }, new Map([[nextDrag.target, nextDrag.pose.position]])).nodes.get(lamp.id)?.world;
+              const liveScale = live ? (Math.hypot(live.a, live.b) + Math.hypot(live.c, live.d)) / 2 || 1 : undefined;
+              lampPreview = {
+                height: nextDrag.nextHeight ?? lamp.height,
+                ...(live && { flameY: live.ty, lampScale: liveScale }),
+              };
+              showLighting.preview(lampPreview);
+            }
+            setDrag(lampPreview ? { ...nextDrag, lampPreview } : nextDrag);
           }}
           onPointerCancel={cancel}
           onLostPointerCapture={cancel}
@@ -331,9 +456,131 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
               if (!det || !Number.isFinite(det)) return;
               const pose = layout.placements[moveTarget]!;
               const dx = step.x * scale, dy = step.y * scale;
-              edit({ target: moveTarget, edit: { type: 'MoveElement', layout: 'landscape',
-                position: { x: pose.position.x + (d * dx - c * dy) / det, y: pose.position.y + (a * dy - b * dx) / det } } });
+              const position = { x: pose.position.x + (d * dx - c * dy) / det, y: pose.position.y + (a * dy - b * dx) / det };
+              const heightLocked = lamp.lock === 'artwork' || lamp.lock === 'all';
+              const stands = lampCarrier ? liveNodes.get(lampCarrier.id)!.world.ty > ground.top : false;
+              if (dy !== 0 && !heightLocked && (!lampCarrier || !stands)) {
+                const saved = readSceneLight(scene, lamp.id);
+                if (saved && isLamp(saved.element)) {
+                  const lampScale = (Math.hypot(flame.a, flame.b) + Math.hypot(flame.c, flame.d)) / 2 || 1;
+                  const minSceneHeight = layout.size.height * 0.03;
+                  const oldFloorY = flame.ty + lamp.height * lampScale;
+                  const nextHeight = Math.max(minSceneHeight, oldFloorY - (flame.ty + dy)) / lampScale;
+                  edit({
+                    target: lamp.id,
+                    edit: lampCarrier
+                      ? { type: 'SetSceneLight', lightKind: 'lamp',
+                        light: { ...saved, element: { ...saved.element, height: nextHeight } },
+                        carrier: { id: lampCarrier.id, position } }
+                      : { type: 'SetSceneLight', lightKind: 'lamp',
+                        light: { ...saved, element: { ...saved.element, height: nextHeight },
+                          landscape: { ...saved.landscape, position } } },
+                  });
+                  return;
+                }
+              }
+              edit({ target: moveTarget, edit: { type: 'MoveElement', layout: 'landscape', position } });
             }} />}
+          {lamp && flame && selected === lamp.id && (() => {
+            const lampScale = (Math.hypot(flame.a, flame.b) + Math.hypot(flame.c, flame.d)) / 2 || 1;
+            const minSceneHeight = layout.size.height * 0.03;
+            const liveHeight = heightDraft ?? lamp.height;
+            const floorY = flame.ty + liveHeight * lampScale;
+            const ringY = Math.min(layout.size.height - 8, floorY);
+            const isDark = floorY <= ground.top;
+            const cancelRing = (event: PointerEvent<HTMLButtonElement>) => {
+              if (ringDrag?.id !== event.pointerId) return;
+              event.stopPropagation();
+              setRingDrag(undefined);
+              showLighting.preview();
+            };
+            const commitHeight = (nextHeight: number) => {
+              const saved = readSceneLight(scene, lamp.id);
+              if (!saved || !isLamp(saved.element) || nextHeight === lamp.height) return;
+              edit({ target: lamp.id, edit: { type: 'SetSceneLight', lightKind: 'lamp',
+                light: { ...saved, element: { ...saved.element, height: nextHeight } } } });
+            };
+            return <>
+              {ringY - 8 > flame.ty + 14 && <svg className="scene-ring-line"
+                viewBox={`0 0 ${layout.size.width} ${layout.size.height}`} preserveAspectRatio="none" aria-hidden="true">
+                <path d={`M${flame.tx} ${flame.ty + 14}V${ringY - 8}`} />
+              </svg>}
+              <button type="button" data-ring={lamp.id} aria-label="Spot on the ground"
+                className={'scene-lamp-ring' + (isDark ? ' dark' : '')} disabled={!editable}
+                style={{ left: flame.tx / layout.size.width * 100 + '%', top: ringY / layout.size.height * 100 + '%' }}
+                onPointerDown={event => {
+                  event.stopPropagation();
+                  if (!editable || event.button !== 0 || ringDrag) return;
+                  event.preventDefault();
+                  const cur = latest.current;
+                  const curLamp = cur.lamp;
+                  const curFlame = cur.flame;
+                  if (!curLamp || !curFlame) return;
+                  const curScale = (Math.hypot(curFlame.a, curFlame.b) + Math.hypot(curFlame.c, curFlame.d)) / 2 || 1;
+                  const curMinHeight = cur.layout.size.height * 0.03;
+                  const curHeight = cur.heightDraft ?? curLamp.height;
+                  const curFloorY = curFlame.ty + curHeight * curScale;
+                  const curRingY = Math.min(cur.layout.size.height - 8, curFloorY);
+                  capturePointer(event);
+                  setRingDrag({ id: event.pointerId, startY: event.clientY,
+                    startFloorY: curFloorY > cur.layout.size.height ? curRingY : curFloorY,
+                    flameY: curFlame.ty, lampScale: curScale, minSceneHeight: curMinHeight,
+                    lampId: curLamp.id, base: cur.scene, moved: false });
+                }}
+                onPointerMove={event => {
+                  if (!ringDrag || ringDrag.id !== event.pointerId) return;
+                  event.stopPropagation();
+                  if (!editable || !samePlacement({ base: ringDrag.base, target: ringDrag.lampId, lampId: ringDrag.lampId }, scene)
+                    || !(event.buttons & 1)) return cancelRing(event);
+                  if (!ringDrag.moved && Math.abs(event.clientY - ringDrag.startY) < 4) return;
+                  if (!ringDrag.moved) setRingTipped(true);
+                  const rect = host.current?.getBoundingClientRect();
+                  const dy = (event.clientY - ringDrag.startY) * layout.size.height / (rect?.height || 1);
+                  const nextFloorY = Math.max(ringDrag.flameY + ringDrag.minSceneHeight,
+                    Math.min(layout.size.height, ringDrag.startFloorY + dy));
+                  const nextHeight = (nextFloorY - ringDrag.flameY) / ringDrag.lampScale;
+                  setRingDrag(cur => cur && cur.id === event.pointerId ? { ...cur, moved: true, nextHeight } : cur);
+                  showLighting.preview({ height: nextHeight });
+                }}
+                onPointerUp={event => {
+                  if (!ringDrag || ringDrag.id !== event.pointerId) return;
+                  event.stopPropagation();
+                  const rect = host.current?.getBoundingClientRect();
+                  const dy = (event.clientY - ringDrag.startY) * layout.size.height / (rect?.height || 1);
+                  const nextFloorY = Math.max(ringDrag.flameY + ringDrag.minSceneHeight,
+                    Math.min(layout.size.height, ringDrag.startFloorY + dy));
+                  const nextHeight = (nextFloorY - ringDrag.flameY) / ringDrag.lampScale;
+                  const valid = editable
+                    && samePlacement({ base: ringDrag.base, target: ringDrag.lampId, lampId: ringDrag.lampId }, scene)
+                    && ringDrag.moved;
+                  setRingDrag(undefined);
+                  showLighting.preview();
+                  if (valid) commitHeight(nextHeight);
+                }}
+                onPointerCancel={cancelRing} onLostPointerCapture={cancelRing}
+                onKeyDown={event => {
+                  if (event.key === 'Escape' && ringDrag) {
+                    event.stopPropagation();
+                    setRingDrag(undefined);
+                    showLighting.preview();
+                    return;
+                  }
+                  if (!editable) return;
+                  const dy = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
+                  if (!dy) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setRingTipped(true);
+                  const step = event.shiftKey ? 10 : 1;
+                  const nextFloorY = Math.max(flame.ty + minSceneHeight, floorY + dy * step);
+                  commitHeight((nextFloorY - flame.ty) / lampScale);
+                }} />
+              {!ringTipped && <span className={'la-tip' + (flame.tx > layout.size.width * 0.7 ? ' left' : '')}
+                style={{ left: flame.tx / layout.size.width * 100 + '%', top: ringY / layout.size.height * 100 + '%' }}>
+                Drag it nearer or farther
+              </span>}
+            </>;
+          })()}
           {showLighting && background && selected === background.id && scene.hierarchy.elements.some(node => node.kind === 'light') &&
             <LightingSlider label="Ground line" value={groundDraft?.top ?? ground.top} max={layout.size.height}
               disabled={!editable} revision={scene.revisionId} className="scene-ground-line"

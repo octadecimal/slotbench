@@ -58,7 +58,7 @@ export function clipSubtext(clip: AnyClipLike): string {
     return parts.join(" · ");
   }
   if (clip.kind === "sequence" && "length" in clip) {
-    return formatSeconds(clip.length);
+    return `${formatSeconds(clip.length)} · on the whole screen`;
   }
   return "";
 }
@@ -102,6 +102,8 @@ export function ClipList({
   thumbnailUrl,
   panelHeadingRef,
   playOrToggleClip,
+  openSequenceView,
+  createNewSequence,
   checkCommand,
   runCommand,
   removeClipWithToast,
@@ -115,6 +117,8 @@ export function ClipList({
   readonly thumbnailUrl: (pictureId: string) => string | undefined;
   readonly panelHeadingRef: RefObject<HTMLHeadingElement | null>;
   readonly playOrToggleClip: (clipId: string) => void;
+  readonly openSequenceView: (clipId: string) => void;
+  readonly createNewSequence: () => void;
   readonly checkCommand: (command: DocumentCommand) => CommandResult;
   readonly runCommand: (command: DocumentCommand) => CommandResult;
   readonly removeClipWithToast: (
@@ -367,13 +371,28 @@ export function ClipList({
     }
   };
 
-  if (selectedItem.clips.length === 0) return null;
+  const isSceneTarget = selectedItem.target.kind === "scene";
+  if (selectedItem.clips.length === 0 && !isSceneTarget) return null;
 
   return (
     <>
       <section className="panel-sec">
         <div className="panel-sec-h">
           <h3>Clips</h3>
+          {isSceneTarget ? (
+            <>
+              <span className="spacer" />
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                onClick={createNewSequence}
+              >
+                <StudioIcon name="plus" />
+                New sequence
+              </Button>
+            </>
+          ) : null}
         </div>
         <div className="clips">
           {selectedItem.clips.map((status) => {
@@ -388,7 +407,9 @@ export function ClipList({
             const sizeInfo = isUnknownSize
               ? { text: "not known" }
               : formatClipRowKb(sizeEntry.bytes);
-            const canClickPlay = status.playable && !status.stillInLayout;
+            const isSequence = clip.kind === "sequence";
+            const canClickRow =
+              isSequence || (status.playable && !status.stillInLayout);
             const detail = clipSubtext(clip);
 
             const sheetUrl =
@@ -475,10 +496,15 @@ export function ClipList({
                 <button
                   type="button"
                   className="clip"
-                  aria-pressed={isPlayingThis}
-                  disabled={!canClickPlay}
+                  aria-pressed={!isSequence && isPlayingThis}
+                  disabled={!canClickRow}
                   onClick={() => {
-                    if (canClickPlay) playOrToggleClip(clip.id);
+                    if (!canClickRow) return;
+                    if (isSequence) {
+                      openSequenceView(clip.id);
+                    } else {
+                      playOrToggleClip(clip.id);
+                    }
                   }}
                 >
                   {thumb}
@@ -490,7 +516,10 @@ export function ClipList({
                           {status.problems[0]?.message ??
                             "This clip can’t be played."}
                         </span>
-                      ) : status.stillInLayout ? (
+                      ) : status.stillInLayout &&
+                        !(
+                          clip.kind === "sequence" && clip.blocks.length === 0
+                        ) ? (
                         <span className="clip-meta-text">
                           {status.stillReason ?? "Not shown in this layout."}
                         </span>

@@ -1,6 +1,6 @@
-import { isLamp, isSun, propContact } from '@slotbench/scene';
+import { drawScene, isLamp, isSun, propContact, transformPoint } from '@slotbench/scene';
 import { SelectField } from '@slotbench/ui/field';
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import type { BuiltScene, Element, Layout, Placement } from '../../../../libs/scenaria/contracts/index.ts';
 import { flameOnProp, lightKindOf, readSceneLight, tieSceneLight, type SetLightShadows } from '../../../../libs/scenaria/scene/lights.ts';
 import { Button, capturePointer, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
@@ -8,7 +8,10 @@ import type { Artwork } from './Canvas.tsx';
 import { ColorField, NumberField } from './Inspector.tsx';
 import type { Change } from './revisions.ts';
 
-export type LightingDraft = { direction: number; rise: number } | { ground: NonNullable<Layout['ground']> };
+export type LightingDraft =
+  | { direction: number; rise: number }
+  | { ground: NonNullable<Layout['ground']> }
+  | { height: number; flameY?: number | undefined; lampScale?: number | undefined };
 
 type Controls = {
   scene: BuiltScene; element?: Element | undefined; disabled: boolean; artwork: Artwork;
@@ -38,6 +41,21 @@ function frameFeet(scene: BuiltScene, frame: Extract<Element, { kind: 'frame' }>
   return feet;
 }
 
+function groundRingFloorY(
+  layout: Layout,
+  nodes: ReturnType<typeof drawScene>['nodes'],
+  parentId: string | undefined,
+  flameY: number,
+) {
+  const top = layout.ground?.top ?? layout.size.height / 3;
+  const minSceneHeight = layout.size.height * 0.03;
+  const quarterGroundY = top + (layout.size.height - top) * 0.25;
+  const parentFootY = parentId ? nodes.get(parentId)?.world.ty : undefined;
+  return parentFootY !== undefined && parentFootY > top && parentFootY > flameY
+    ? Math.max(parentFootY, flameY + minSceneHeight)
+    : Math.max(quarterGroundY, flameY + minSceneHeight);
+}
+
 export function AddSceneLight({ scene, element, disabled, select, edit }: Controls) {
   const lamps = scene.hierarchy.elements.some(isLamp);
   const suns = scene.hierarchy.elements.some(isSun);
@@ -46,14 +64,27 @@ export function AddSceneLight({ scene, element, disabled, select, edit }: Contro
   function add(lightKind: 'lamp' | 'sun') {
     const id = crypto.randomUUID();
     const parent = lightKind === 'lamp' && element?.kind === 'prop' ? element : undefined;
-    const { width } = scene.layouts.landscape.size;
+    const { width, height: layoutHeight } = scene.layouts.landscape.size;
+    let lampHeight = width / 30;
+    if (lightKind === 'lamp') {
+      if (parent) {
+        const nodes = drawScene(scene, 0, { lighting: false, layout: 'landscape' }).nodes;
+        const m = nodes.get(parent.id)!.world;
+        const parentScale = (Math.hypot(m.a, m.b) + Math.hypot(m.c, m.d)) / 2 || 1;
+        const flameY = transformPoint(m, { x: 0, y: -width / 30 }).y;
+        lampHeight = (groundRingFloorY(scene.layouts.landscape, nodes, parent.id, flameY) - flameY) / parentScale;
+      } else {
+        const flameY = layoutHeight * 0.45;
+        lampHeight = groundRingFloorY(scene.layouts.landscape, new Map(), undefined, flameY) - flameY;
+      }
+    }
     const pose = (layout: Layout): Placement => ({
       position: parent ? { x: 0, y: -width / 30 }
-        : { x: layout.size.width / 2 - layout.safeArea.x, y: layout.size.height * 0.65 - layout.safeArea.y },
+        : { x: layout.size.width / 2 - layout.safeArea.x, y: layout.size.height * (lightKind === 'lamp' ? 0.45 : 0.65) - layout.safeArea.y },
       rotation: 0, scaleX: 1, scaleY: 1, opacity: 0.6, visible: true,
     });
     const definition = lightKind === 'lamp'
-      ? { tint: '#ffb254', reach: width / 3, height: width / 30 }
+      ? { tint: '#ffb254', reach: width / 3, height: lampHeight }
       : { sun: { direction: 45, rise: 45 } };
     if (edit({ target: id, edit: { type: 'SetSceneLight', lightKind, light: {
       element: { kind: 'light', id, name: lightKind === 'lamp' ? 'Lamp' : 'Sun', ...definition },
@@ -79,6 +110,12 @@ export function AddSceneLight({ scene, element, disabled, select, edit }: Contro
 export function SceneLightingFields({ scene, element, disabled, artwork, edit, preview, draft }: Controls & { draft?: LightingDraft | undefined }) {
   const [tieError, setTieError] = useState('');
   useEffect(() => { setTieError(''); }, [scene.revisionId, element?.id]);
+  const landscapeNodes = useMemo(() => drawScene(scene, 0, { lighting: false, layout: 'landscape' }).nodes, [scene]);
+  const lampSavedForMemo = element && isLamp(element) ? readSceneLight(scene, element.id) : undefined;
+  const nearId = useMemo(
+    () => (element && isLamp(element) && !lampSavedForMemo?.parent ? flameOnProp(scene, element.id, artwork(scene)) : undefined),
+    [scene, element, lampSavedForMemo?.parent, artwork],
+  );
   const tie = (lampId: string, nextParentId: string | undefined) => {
     const result = tieSceneLight(scene, lampId, nextParentId);
     if (!result.ok) {
@@ -110,7 +147,6 @@ export function SceneLightingFields({ scene, element, disabled, artwork, edit, p
     const props = scene.hierarchy.elements.filter(node => node.kind === 'prop');
     const pieces = props.filter(node => !carries(scene, node));
     const parentNode = saved.parent ? scene.hierarchy.elements.find(node => node.id === saved.parent) : undefined;
-    const nearId = isLamp(element) && !saved.parent ? flameOnProp(scene, id, artwork(scene)) : undefined;
     const nearProp = nearId ? props.find(node => node.id === nearId) : undefined;
     const otherLit = props.some(node => node.id !== saved.parent && Boolean(node.lit));
     return <fieldset className="scene-fields" disabled={disabled}>
@@ -135,13 +171,36 @@ export function SceneLightingFields({ scene, element, disabled, artwork, edit, p
       </>}
       <NumberField label="Strength" value={saved.landscape.opacity} min={0} max={1}
         commit={opacity => writeLight({ ...saved, landscape: { ...saved.landscape, opacity } })} />
-      {isLamp(element) && <>
-        <NumberField label="Reach" value={element.reach} min={Number.MIN_VALUE}
-          commit={reach => writeLight({ ...saved, element: { ...element, reach } })} />
-        <NumberField label="Height" value={element.height} min={Number.MIN_VALUE}
-          commit={height => writeLight({ ...saved, element: { ...element, height } })} />
-        <ColorField value={element.tint} commit={tint => writeLight({ ...saved, element: { ...element, tint } })} />
-      </>}
+      {isLamp(element) && (() => {
+        const lampWorld = landscapeNodes.get(id)!.world;
+        const lampScale = (Math.hypot(lampWorld.a, lampWorld.b) + Math.hypot(lampWorld.c, lampWorld.d)) / 2 || 1;
+        const minSceneHeight = scene.layouts.landscape.size.height * 0.03;
+        const minLampHeight = minSceneHeight / lampScale;
+        const effectiveFlameY = draft && 'flameY' in draft && draft.flameY !== undefined ? draft.flameY : lampWorld.ty;
+        const effectiveScale = draft && 'lampScale' in draft && draft.lampScale !== undefined ? draft.lampScale : lampScale;
+        const effectiveHeight = draft && 'height' in draft ? draft.height : element.height;
+        const floorY = effectiveFlameY + effectiveHeight * effectiveScale;
+        const groundTop = draft && 'ground' in draft ? draft.ground.top : ground.top;
+        const reachGround = floorY > groundTop;
+        return <>
+          <NumberField label="Reach" value={element.reach} min={Number.MIN_VALUE} maxDecimals={1}
+            commit={reach => writeLight({ ...saved, element: { ...element, reach } })} />
+          <div>
+            <NumberField label="Height above the ground" value={effectiveHeight} min={minLampHeight} maxDecimals={1}
+              commit={height => writeLight({ ...saved, element: { ...element, height } })} />
+            <p className={'la-note' + (reachGround ? '' : ' wg-warn')}>
+              {reachGround
+                ? 'The ring in the picture shows where it lights the ground. Drag it nearer or farther.'
+                : 'The ring is above the ground, so the ground stays dark.'}
+            </p>
+            {!reachGround && <Button size="small" onClick={() => {
+              const targetFloorY = groundRingFloorY(scene.layouts.landscape, landscapeNodes, saved.parent, effectiveFlameY);
+              writeLight({ ...saved, element: { ...element, height: (targetFloorY - effectiveFlameY) / effectiveScale } });
+            }}>Put it on the ground</Button>}
+          </div>
+          <ColorField value={element.tint} commit={tint => writeLight({ ...saved, element: { ...element, tint } })} />
+        </>;
+      })()}
       {isSun(element) && <>
         <NumberField label="How high" value={element.sun.rise} min={15} max={80}
           commit={rise => writeLight({ ...saved, element: { ...element, sun: { ...element.sun, rise } } })} />

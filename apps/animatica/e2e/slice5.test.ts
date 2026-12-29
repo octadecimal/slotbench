@@ -915,7 +915,33 @@ test.describe("Slice 5: one element and what everything costs", () => {
         await row.click();
         const clipBtns = await page.locator(".crow .clip:not(:disabled)").all();
         for (const btn of clipBtns) {
+          const isSequence =
+            (await btn
+              .locator(".clip-meta-text", { hasText: /^Sequence/ })
+              .count()) > 0;
           await page.evaluate(() => window.__animatica?.seek(0));
+          if (isSequence) {
+            await btn.click();
+            const backBtn = page.getByRole("button", {
+              name: "Back",
+              exact: true,
+            });
+            await expect(backBtn).toBeVisible();
+            await page.evaluate(() => {
+              const pauseBtn = document.querySelector<HTMLButtonElement>(
+                'button[aria-label="Pause everything"]',
+              );
+              if (pauseBtn && !pauseBtn.disabled) {
+                pauseBtn.click();
+              }
+              window.__animatica?.seek(120);
+            });
+            const duringImg = await snapCanvas();
+            expect(duringImg).not.toBe(restImg);
+            playedCount += 1;
+            await backBtn.click();
+            continue;
+          }
           // Pause in the same browser turn as the click (right after React commits) so 300ms clips stay active even under 4x CPU throttling.
           await btn.evaluate((el) => {
             window.__clipPressedOnClick = false;
@@ -1064,18 +1090,18 @@ test.describe("Slice 5: one element and what everything costs", () => {
     // Confirm remove -> auto-save runs (> 400ms) -> Undo toast MUST survive auto-save!
     const putsBeforeRemove = putCount;
     await dlg.getByRole("button", { name: "Remove from all" }).click();
+    // The notice leaves by itself, but not while it has the focus.
+    const undo = page
+      .locator(".ui-toast-host")
+      .getByRole("button", { name: "Undo" });
+    await undo.focus();
     await expect.poll(() => putCount).toBeGreaterThan(putsBeforeRemove);
     await page.waitForTimeout(350);
-    await expect(
-      page.getByRole("button", { name: "Undo" }).last(),
-    ).toBeVisible();
+    await expect(undo).toBeFocused();
     await expect(page.locator(".ui-toast-host")).toContainText("Removed");
 
-    // Click toast Undo -> brings clip back into BOTH sequences in one step.
-    await page
-      .locator(".ui-toast-host")
-      .getByRole("button", { name: "Undo" })
-      .click();
+    // The notice's Undo brings the clip back into BOTH sequences in one step.
+    await page.keyboard.press("Enter");
     await expect(
       page.locator(".crow .clip .tx b", { hasText: "win" }),
     ).toBeVisible();
@@ -3192,8 +3218,20 @@ test.describe("Slice 5: one element and what everything costs", () => {
   test("A.2: clicking a paused clip restarts it from the beginning; only playing repeating clips stop on second click", async ({
     page,
   }) => {
-    const sample = loadBundle(sampleRoot);
-    const pocket = loadBundle(pocketRoot);
+    // Both wins last long enough not to end by themselves on a slow computer.
+    const withLongWins = (bundle: ReturnType<typeof loadBundle>) => ({
+      ...bundle,
+      motion: {
+        ...bundle.motion,
+        clips: bundle.motion.clips.map((clip) =>
+          clip.kind === "movement" && clip.name === "win"
+            ? { ...clip, length: 60_000 }
+            : clip,
+        ),
+      },
+    });
+    const sample = withLongWins(loadBundle(sampleRoot));
+    const pocket = withLongWins(loadBundle(pocketRoot));
     const clientSize = readRealClientSize();
 
     // 1. Starlight Meadow: crown win (non-repeating) & lantern idle (repeating) while paused.

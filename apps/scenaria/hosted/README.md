@@ -245,8 +245,13 @@ rollout is unchanged: regular local builds have `wholeGame` on and
 `sceneLighting` off. Demo-only histories or backups that contain a Slice 6b
 `SetSceneLight` receipt with `carrier` (tying or untying a `lit` prop) require
 Slice 6b to replay or restore, because Slice 6a's strict `SetSceneLight`
-schema rejects `carrier`. The lighting editor is enabled in the isolated
-demonstration only. The check on a physical phone belongs to Slice 10 of the
+schema rejects `carrier`. Slice 6c updates the shared lamp pool fade and halo
+cap, adds the ground ring UI, and extends `SetSceneLight` `carrier` with
+optional `position` and `layout` for atomic hanging-carrier drags without
+changing `BuiltScene`; demo-only histories or backups containing
+`carrier.position` require Slice 6c to replay or restore. The lighting editor
+is enabled in the isolated demonstration only. The check on a physical phone
+belongs to Slice 10 of the
 [shared scene format](../../../docs/plans/shared-scene-format.md#slice-10-mechanaria-shows-the-light),
 before a player sees a light. Use the measurement page for it. From the repository
 root, run the following and open <http://127.0.0.1:4320/>. The server uses synthetic pictures.
