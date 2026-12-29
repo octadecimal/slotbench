@@ -101,6 +101,7 @@ async function buildJumpFixture(options?: {
   swapLayers?: boolean;
   portraitNoRigForHeroA?: boolean;
   bonusNoRigForHeroA?: boolean;
+  heroBShadowLook?: boolean;
 }) {
   const heroALand = makeVariant("hero-a-land", 80, 120, { assetId: "hero-a" });
   const heroAPort = makeVariant("hero-a-port", 80, 120, { assetId: "hero-a" });
@@ -113,6 +114,14 @@ async function buildJumpFixture(options?: {
   const groundShadow = makeVariant("ground-shadow-1", 70, 20, {
     assetId: "ground-shadow",
     pivot: { x: 35, y: 10 },
+  });
+  const heroBShadowNormal = makeVariant("hero-b-shadow-normal", 70, 20, {
+    assetId: "hero-b-shadow",
+    pivot: { x: 35, y: 10 },
+  });
+  const heroBShadowBonus = makeVariant("hero-b-shadow-bonus", 70, 20, {
+    assetId: "hero-b-shadow",
+    pivot: { x: 5, y: 2 },
   });
   const bg1 = makeVariant("bg-1", 640, 360, {
     assetId: "bg",
@@ -372,6 +381,7 @@ async function buildJumpFixture(options?: {
         "fg",
         "frame",
         "hero-b",
+        ...(options?.heroBShadowLook ? ["hero-b-shadow"] : []),
         "hero-air",
         "hero-a",
         "ground-shadow",
@@ -402,6 +412,19 @@ async function buildJumpFixture(options?: {
           children: ["hero-b-art"],
         },
         { id: "hero-b-art", name: "artwork", kind: "artwork" },
+        ...(options?.heroBShadowLook
+          ? [
+              {
+                id: "hero-b-shadow",
+                name: "hero b shadow",
+                kind: "shadow" as const,
+                tint: "#000000",
+                assetId: "hero-b-shadow",
+                variantId: "hero-b-shadow-normal",
+                castBy: "hero-b",
+              },
+            ]
+          : []),
         {
           id: "hero-air",
           name: "hero air",
@@ -448,6 +471,9 @@ async function buildJumpFixture(options?: {
           frame: place(320, 180),
           "hero-b": place(520, 300),
           "hero-b-art": place(0, 0),
+          ...(options?.heroBShadowLook && {
+            "hero-b-shadow": place(520, 300, { opacity: 0.5 }),
+          }),
           "hero-air": place(120, 300, { visible: false }),
           "hero-air-art": place(0, 0),
           "hero-a": place(120, 300),
@@ -466,6 +492,9 @@ async function buildJumpFixture(options?: {
           frame: place(180, 320),
           "hero-b": place(280, 520),
           "hero-b-art": place(0, 0),
+          ...(options?.heroBShadowLook && {
+            "hero-b-shadow": place(280, 520, { opacity: 0.5 }),
+          }),
           "hero-air": place(80, 520, { visible: false }),
           "hero-air-art": place(0, 0),
           "hero-a": place(80, 520),
@@ -486,7 +515,12 @@ async function buildJumpFixture(options?: {
       {
         id: "bonus",
         name: "Bonus",
-        pictures: { "hero-a": "hero-a-bonus" },
+        pictures: {
+          "hero-a": "hero-a-bonus",
+          ...(options?.heroBShadowLook && {
+            "hero-b-shadow": "hero-b-shadow-bonus",
+          }),
+        },
       },
     ],
     variants: [
@@ -496,6 +530,9 @@ async function buildJumpFixture(options?: {
       heroAir,
       heroB,
       groundShadow,
+      ...(options?.heroBShadowLook
+        ? [heroBShadowNormal, heroBShadowBonus]
+        : []),
       ...(options?.swapLayers ? [bg2, frame2, fg2] : [bg1, frame1, fg1]),
     ],
     animation: {
@@ -542,6 +579,8 @@ async function buildJumpFixture(options?: {
     "hero-air-1",
     "hero-b-1",
     "ground-shadow-1",
+    "hero-b-shadow-normal",
+    "hero-b-shadow-bonus",
     "bg-1",
     "bg-2",
     "frame-1",
@@ -1581,6 +1620,92 @@ describe("real Pixi stage motion behavior", () => {
       expect(built.art.get("hero-b-art")?.renderable).toBe(false);
     } finally {
       dispose();
+    }
+  });
+
+  it("refreshes a kept element's own-picture shadow rest position when a look changes it at rest or mid-movement", async () => {
+    // 1. Switch look at rest, then play a whole-element movement on hero-b.
+    {
+      const { scene, textures } = await buildJumpFixture({
+        heroBShadowLook: true,
+      });
+      const { clock, stage, built, draw, dispose } = openRealStage(
+        scene,
+        textures,
+      );
+      try {
+        draw();
+        const meshBefore = meshOf(built, "hero-b")!;
+        const shadow = built.art.get("hero-b-shadow")!;
+        expect(shadow.position.x).toBeCloseTo(-35);
+        expect(shadow.position.y).toBeCloseTo(-10);
+
+        await stage.running.call("setLook", { scene: "arena", look: "bonus" });
+        draw();
+        expect(meshOf(built, "hero-b")).toBe(meshBefore);
+        expect(shadow.position.x).toBeCloseTo(-5);
+        expect(shadow.position.y).toBeCloseTo(-2);
+
+        const done = stage.running.call("playClip", {
+          element: { scene: "arena", element: "hero-b" },
+          clip: "jump",
+          blend: 0,
+        });
+        clock.advance(385);
+        draw();
+        // Mid-movement: shadow moved upward from (-5, -2) with whole element.
+        expect(shadow.position.y).toBeLessThan(-30);
+
+        clock.advance(450);
+        draw();
+        await done;
+        // After movement ends: shadow rests at bonus pivot (-5, -2), NOT old (-35, -10).
+        expect(shadow.position.x).toBeCloseTo(-5);
+        expect(shadow.position.y).toBeCloseTo(-2);
+        expect(meshOf(built, "hero-b")).toBe(meshBefore);
+      } finally {
+        dispose();
+      }
+    }
+
+    // 2. Switch look in the middle of hero-b's whole-element movement.
+    {
+      const { scene, textures } = await buildJumpFixture({
+        heroBShadowLook: true,
+      });
+      const { clock, stage, built, draw, dispose } = openRealStage(
+        scene,
+        textures,
+      );
+      try {
+        const done = stage.running.call("playClip", {
+          element: { scene: "arena", element: "hero-b" },
+          clip: "jump",
+          blend: 0,
+        });
+        clock.advance(385);
+        draw();
+        const meshBefore = meshOf(built, "hero-b")!;
+        const heroBYBefore = firstVertexY(built, "hero-b")!;
+        const shadow = built.art.get("hero-b-shadow")!;
+        expect(shadow.position.y).toBeLessThan(-30);
+
+        // Switch to bonus look mid-movement: hero-b keeps its mesh, play, and place.
+        await stage.running.call("setLook", { scene: "arena", look: "bonus" });
+        draw();
+        expect(meshOf(built, "hero-b")).toBe(meshBefore);
+        expect(firstVertexY(built, "hero-b")!).toBeCloseTo(heroBYBefore, 4);
+
+        // Finish movement: shadow must settle at bonus rest (-5, -2), NOT (-35, -10) or a moved pose.
+        clock.advance(450);
+        draw();
+        await done;
+        expect(shadow.position.x).toBeCloseTo(-5);
+        expect(shadow.position.y).toBeCloseTo(-2);
+        expect(meshOf(built, "hero-b")).toBe(meshBefore);
+      } finally {
+        dispose();
+      }
     }
   });
 });

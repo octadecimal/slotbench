@@ -14,6 +14,7 @@ import {
 import {
   loadSceneMotion,
   motionFileName,
+  readMotionPictures,
 } from "mechanaria-engine-frontend/motion";
 import type { SceneWarning } from "mechanaria-engine-frontend/scene";
 import { readScene } from "mechanaria-engine-frontend/scene";
@@ -110,6 +111,7 @@ export async function readGameFolder(folder: string) {
   const baseScene = built && checked(sceneFile, () => readScene(built));
   let scene = baseScene;
   let motionFile: string | undefined;
+  let motionPictures: readonly string[] = [];
   if (built?.animation && scene) {
     motionFile = motionFileName(built.animation.motion);
     let motionBytes: Buffer | undefined;
@@ -139,6 +141,9 @@ export async function readGameFolder(folder: string) {
         parsedMotion = parse(motionBytes);
       } catch (error) {
         motionReadProblem = reason(error);
+      }
+      if (motionReadProblem === undefined) {
+        motionPictures = readMotionPictures(built, parsedMotion);
       }
       scene =
         motionReadProblem !== undefined
@@ -178,7 +183,7 @@ export async function readGameFolder(folder: string) {
   }
 
   const manifestBytes = await read(manifestFile, true);
-  const manifest =
+  let manifest =
     manifestBytes &&
     checked(manifestFile, () =>
       mustPass(
@@ -214,6 +219,7 @@ export async function readGameFolder(folder: string) {
     const animationOnlyIds = new Set<string>(
       [
         ...(built?.animation?.pictures ?? []),
+        ...motionPictures,
         ...(scene?.motion?.pictures ?? []),
       ].filter((id) => !dimensions.has(id)),
     );
@@ -251,49 +257,60 @@ export async function readGameFolder(folder: string) {
       }
     }
     if (animationOnlyIds.size > 0 && scene) {
-      const animWarnings: SceneWarning[] = [];
-      const animFiles = new Map<string, Buffer>();
-      for (const id of animationOnlyIds) {
-        const entry = Object.hasOwn(manifest.images, id)
-          ? manifest.images[id]
-          : undefined;
-        if (!entry) {
-          animWarnings.push({
-            kind: "animation",
-            file: manifestFile,
-            message: `${manifestFile}: No file for animation picture "${id}".`,
-          });
-          continue;
-        }
-        for (const { file } of entry.levels) {
-          const name = `assets/${file}`;
-          if (requiredNames.has(name) || animFiles.has(name)) continue;
-          try {
-            const path = await inside(root, name);
-            if (!(await stat(path)).isFile()) {
-              throw new Error("This must be a file.");
-            }
-            const bytes = await readFile(path);
-            await sharp(bytes).raw().toBuffer();
-            animFiles.set(name, bytes);
-          } catch (error) {
+      if (scene.motion) {
+        const animWarnings: SceneWarning[] = [];
+        const animFiles = new Map<string, Buffer>();
+        for (const id of animationOnlyIds) {
+          const entry = Object.hasOwn(manifest.images, id)
+            ? manifest.images[id]
+            : undefined;
+          if (!entry) {
             animWarnings.push({
               kind: "animation",
-              file: name,
-              message: `${name}: ${reason(error)}`,
+              file: manifestFile,
+              message: `${manifestFile}: No file for animation picture "${id}".`,
             });
+            continue;
+          }
+          for (const { file } of entry.levels) {
+            const name = `assets/${file}`;
+            if (requiredNames.has(name) || animFiles.has(name)) continue;
+            try {
+              const path = await inside(root, name);
+              if (!(await stat(path)).isFile()) {
+                throw new Error("This must be a file.");
+              }
+              const bytes = await readFile(path);
+              await sharp(bytes).raw().toBuffer();
+              animFiles.set(name, bytes);
+            } catch (error) {
+              animWarnings.push({
+                kind: "animation",
+                file: name,
+                message: `${name}: ${reason(error)}`,
+              });
+            }
           }
         }
+        if (animWarnings.length > 0 && baseScene) {
+          // Omit all animations for this scene when any animation-only picture is unusable.
+          if (motionFile) files.delete(motionFile);
+          scene = {
+            ...baseScene,
+            warnings: [...(scene.warnings ?? []), ...animWarnings],
+          };
+        } else if (animWarnings.length === 0) {
+          for (const [name, bytes] of animFiles) files.set(name, bytes);
+        }
       }
-      if (animWarnings.length > 0 && baseScene) {
-        // Omit all animations for this scene when any animation-only picture is unusable.
-        if (motionFile) files.delete(motionFile);
-        scene = {
-          ...baseScene,
-          warnings: [...(scene.warnings ?? []), ...animWarnings],
-        };
-      } else if (animWarnings.length === 0) {
-        for (const [name, bytes] of animFiles) files.set(name, bytes);
+      if (!scene.motion) {
+        const trimmedImages = Object.fromEntries(
+          Object.entries(manifest.images).filter(
+            ([id]) => !animationOnlyIds.has(id),
+          ),
+        );
+        manifest = { ...manifest, images: trimmedImages };
+        files.set(manifestFile, Buffer.from(JSON.stringify(manifest)));
       }
     }
   }

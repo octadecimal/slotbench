@@ -628,8 +628,16 @@ export function createStageMotion(
         changed();
         return;
       }
-      // Reuse existing rig meshes without destroying or creating any Pixi nodes.
+      // Reuse existing rig meshes without destroying or creating any Pixi nodes,
+      // while still restoring and recollecting follower rest transforms across applyLook.
+      const boundShown = new Map<string, string>();
+      for (const [elementId, binding] of entry.boundRigs) {
+        boundShown.set(`element:${elementId}`, binding.variantId);
+      }
+      entry.motionScene.shownPictures = boundShown;
+      entry.player.update(entry.motion);
       applyLook();
+      entry.player.update(entry.motion);
       entry.motionScene.shownPictures = nextShown;
       entry.motionScene.view = {
         layout: entry.built.layoutName,

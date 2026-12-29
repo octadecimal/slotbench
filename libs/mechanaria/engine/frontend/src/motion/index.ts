@@ -36,6 +36,15 @@ export function readMotionClips(raw: unknown): readonly ClipFact[] | undefined {
   }
 }
 
+/** Synchronously collects every picture id named by `scene.animation` or a raw motion document. */
+export function readMotionPictures(scene: BuiltScene, raw: unknown): string[] {
+  try {
+    return collectMotionPictures(scene, readMotion(raw));
+  } catch {
+    return [...(scene.animation?.pictures ?? [])];
+  }
+}
+
 /** Collects every picture id referenced by a scene's animations and motion document. */
 export function collectMotionPictures(
   scene: BuiltScene,

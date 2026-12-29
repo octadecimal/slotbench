@@ -441,6 +441,88 @@ it("warns and disables animation when an animation-only PNG is truncated (half a
   });
 });
 
+it("drops a motion-only picture from the published manifest when animation is disabled (missing or half file)", async () => {
+  const spinBytes = await readFile(join(folder, "assets/images/spin.png"));
+  const halfBytes = spinBytes.subarray(0, Math.floor(spinBytes.length / 2));
+  const sceneJson = JSON.parse(
+    await readFile(join(folder, "scene/scene.json"), "utf8"),
+  ) as {
+    variants: {
+      id: string;
+      assetId: string;
+      sourceId: string;
+      crop: {
+        source: { width: number; height: number };
+        region: { x: number; y: number; width: number; height: number };
+        output: { width: number; height: number };
+      };
+      pivot: { x: number; y: number };
+    }[];
+  };
+  const spinVariant = sceneJson.variants[0]!;
+  const motionWithOrphanPart: MotionDocument = {
+    schemaVersion: 1,
+    rigs: [
+      {
+        target: { kind: "element", id: "spin-button" },
+        variant: spinVariant,
+        bones: [{ id: "root", name: "root", joint: { x: 10, y: 10 } }],
+        parts: [
+          {
+            id: "body",
+            pictureId: "orphan",
+            region: { x: 0, y: 0, width: 10, height: 10 },
+            mesh: {
+              vertices: [
+                [0, 0, [["root", 1]]],
+                [10, 0, [["root", 1]]],
+                [0, 10, [["root", 1]]],
+              ],
+              indices: [0, 1, 2],
+            },
+          },
+        ],
+      },
+    ],
+    clips: sampleMotion.clips,
+  };
+
+  for (const mode of ["missing", "half"] as const) {
+    const manifestPath = join(folder, "assets/manifest.json");
+    const manifest = assetManifestSchema.parse(
+      JSON.parse(await readFile(manifestPath, "utf8")),
+    );
+    manifest.images["orphan"] = { levels: [{ file: "images/orphan.png" }] };
+    await writeFile(manifestPath, JSON.stringify(manifest));
+    const orphanPath = join(folder, "assets/images/orphan.png");
+    if (mode === "half") {
+      await writeFile(orphanPath, halfBytes);
+    } else {
+      await rm(orphanPath, { force: true });
+    }
+    // Leave animation.pictures EMPTY — only the motion file's rig part names "orphan".
+    const motionFile = await addMotion(folder, motionWithOrphanPart, {
+      pictures: [],
+    });
+
+    const opened = await readGameFolder(folder);
+    expect(opened.scene.motion).toBeUndefined();
+    expect(opened.files.has(motionFile)).toBe(false);
+    expect(opened.files.has("assets/images/orphan.png")).toBe(false);
+    expect(opened.warnings).toContainEqual(
+      expect.objectContaining({
+        kind: "animation",
+        file: "assets/images/orphan.png",
+      }),
+    );
+    expect(Object.hasOwn(opened.manifest.images, "orphan")).toBe(false);
+    const publishedManifest = assetManifestSchema.parse(
+      JSON.parse(opened.files.get("assets/manifest.json")!.toString("utf8")),
+    );
+    expect(Object.hasOwn(publishedManifest.images, "orphan")).toBe(false);
+  }
+});
+
 it("warns and omits animation without failing when an animation-only picture is missing, broken, or linked", async () => {
   // 1. Animation-only picture missing from manifest.json.
   const motionFile = await addMotion(folder, sampleMotion, {

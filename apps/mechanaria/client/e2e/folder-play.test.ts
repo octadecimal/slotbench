@@ -9,6 +9,11 @@ import { promisify } from "node:util";
 import { verifyArchive } from "@emotiona/consumer";
 import { expect, test } from "@playwright/test";
 import { BuiltScene } from "@slotbench/scene";
+import {
+  motionChecksum,
+  motionFileName,
+  type MotionDocument,
+} from "mechanaria-engine-frontend/motion";
 import { fitScene } from "mechanaria-engine-frontend/scene";
 import { checkRecordedRound } from "mechanaria-engine-core/wire";
 import sharp from "sharp";
@@ -1448,7 +1453,9 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
 
       const warnings: string[] = [];
       page.on("console", (msg) => {
-        if (msg.type() === "warning") warnings.push(msg.text());
+        if (msg.type() === "warning" && !msg.text().startsWith("[.WebGL-")) {
+          warnings.push(msg.text());
+        }
       });
 
       const openAndPlayRound = async (
@@ -1562,32 +1569,78 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
       }
 
       // 6. Folder with missing or truncated animation-only picture at read/build time
-      // must still serve/build and open cleanly in the browser.
-      for (const variant of ["missing-file", "half-file"] as const) {
-        const brokenRoot = await mkdtemp(join(temp, `${variant}-`));
-        const brokenFolder = await copyGame(brokenRoot, "pocket-lines");
-        await addOrphanAnimationPicture(
-          brokenFolder,
-          variant === "half-file" ? halfBytes : undefined,
-        );
-        const broken =
-          mode === "served"
-            ? { srv: await client(brokenFolder) }
-            : await openBuilt(brokenFolder, `built-${variant}`);
-        try {
-          const brokenUrl = broken.srv.resolvedUrls?.local[0];
-          if (!brokenUrl)
-            throw new Error("Broken folder server did not start.");
-          await server.kill();
-          server.forget();
-          await server.start({ game: brokenFolder, rounds: "win" });
-          await openAndPlayRound(
-            brokenUrl,
-            /scene\/motion-[0-9a-f]{8}\.json/,
-            1,
-          );
-        } finally {
-          await broken.srv.close();
+      // must still serve/build and open cleanly in the browser — both when named in
+      // animation.pictures and when named ONLY inside the motion file's rig parts.
+      for (const source of ["scene-pictures", "motion-only"] as const) {
+        for (const variant of ["missing-file", "half-file"] as const) {
+          const brokenRoot = await mkdtemp(join(temp, `${source}-${variant}-`));
+          const brokenFolder = await copyGame(brokenRoot, "pocket-lines");
+          if (source === "scene-pictures") {
+            await addOrphanAnimationPicture(
+              brokenFolder,
+              variant === "half-file" ? halfBytes : undefined,
+            );
+          } else {
+            const scenePath = join(brokenFolder, "scene/scene.json");
+            const sceneJson = JSON.parse(await readFile(scenePath, "utf8")) as {
+              animation: {
+                motion: string;
+                pictures: string[];
+                fitted: unknown[];
+              };
+            };
+            const oldFile = motionFileName(sceneJson.animation.motion);
+            const motionJson = JSON.parse(
+              await readFile(join(brokenFolder, oldFile), "utf8"),
+            ) as MotionDocument;
+            motionJson.rigs[0]!.parts[0]!.pictureId = "orphan";
+            const nextHash = await motionChecksum(motionJson);
+            const nextFile = motionFileName(nextHash);
+            await rm(join(brokenFolder, oldFile));
+            await writeFile(
+              join(brokenFolder, nextFile),
+              JSON.stringify(motionJson),
+            );
+            sceneJson.animation.motion = nextHash;
+            sceneJson.animation.pictures = [];
+            await writeFile(scenePath, JSON.stringify(sceneJson));
+            const manifestPath = join(brokenFolder, "assets/manifest.json");
+            const manifestJson = JSON.parse(
+              await readFile(manifestPath, "utf8"),
+            ) as {
+              images: Record<string, { levels: { file: string }[] }>;
+            };
+            manifestJson.images["orphan"] = {
+              levels: [{ file: "images/orphan.png" }],
+            };
+            await writeFile(manifestPath, JSON.stringify(manifestJson));
+            if (variant === "half-file") {
+              await writeFile(
+                join(brokenFolder, "assets/images/orphan.png"),
+                halfBytes,
+              );
+            }
+          }
+          const broken =
+            mode === "served"
+              ? { srv: await client(brokenFolder) }
+              : await openBuilt(brokenFolder, `built-${source}-${variant}`);
+          try {
+            const brokenUrl = broken.srv.resolvedUrls?.local[0];
+            if (!brokenUrl)
+              throw new Error("Broken folder server did not start.");
+            await server.kill();
+            server.forget();
+            await server.start({ game: brokenFolder, rounds: "win" });
+            await openAndPlayRound(
+              brokenUrl,
+              /scene\/motion-[0-9a-f]{8}\.json/,
+              1,
+            );
+            expect(warnings).toHaveLength(1);
+          } finally {
+            await broken.srv.close();
+          }
         }
       }
     });
