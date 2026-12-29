@@ -157,10 +157,21 @@ async function preparePocketLinesRounds(folder: string) {
   const rounds = verified.archive.rounds.map((r) =>
     mustPass("round", checkRecordedRound(r)),
   );
+  const acceptedCount = (r: (typeof rounds)[number]) => {
+    const ev = r.events.find((e) => e.payload.kind === "win-rules-evaluated");
+    if (ev?.payload.kind !== "win-rules-evaluated") return 0;
+    return ev.payload.candidates.filter((c) => c.disposition === "accepted")
+      .length;
+  };
   const small = rounds.find(
-    (r) => Number(r.total) > 0 && Number(r.total) / Number(r.wager) < 3,
+    (r) =>
+      Number(r.total) > 0 &&
+      Number(r.total) / Number(r.wager) < 3 &&
+      acceptedCount(r) === 1,
   );
-  const medium = rounds.find((r) => Number(r.total) / Number(r.wager) >= 3);
+  const medium = rounds.find(
+    (r) => Number(r.total) / Number(r.wager) >= 3 && acceptedCount(r) === 1,
+  );
   if (!small || !medium) throw new Error("Missing pocket-lines rounds");
   await writeFile(
     join(folder, "math/rounds/small.json"),
@@ -447,8 +458,10 @@ test.describe("wins in three sizes", () => {
       await page.goto(dev.resolvedUrls!.local[0]!);
       await ready;
       const up = page.getByRole("button", { name: "Raise the bet" });
+      const down = page.getByRole("button", { name: "Lower the bet" });
       await expect(up).toBeEnabled();
       await holdTime(page);
+      let betRaised = false;
 
       const measureInPlate = async (
         viewport: { width: number; height: number },
@@ -460,6 +473,7 @@ test.describe("wins in three sizes", () => {
         for (let i = 0; i < raiseBet; i++) {
           await up.dispatchEvent("click");
           await page.clock.runFor(16);
+          betRaised = true;
         }
         const isLandscape = viewport.width > viewport.height;
         const clip = {
@@ -538,7 +552,13 @@ test.describe("wins in three sizes", () => {
                 Math.abs(data[i + 1]! - restRaw.data[i + 1]!),
                 Math.abs(data[i + 2]! - restRaw.data[i + 2]!),
               ) > 35;
+            const isLabelPixel =
+              y <= labelMaxY &&
+              restRaw.data[i]! > 150 &&
+              restRaw.data[i + 1]! > 150 &&
+              restRaw.data[i + 2]! > 150;
             const isAmount =
+              !isLabelPixel &&
               data[i]! > 150 &&
               data[i + 1]! > 150 &&
               data[i + 2]! > 150 &&
@@ -563,7 +583,7 @@ test.describe("wins in three sizes", () => {
           plateBottom,
         );
         await page.clock.runFor(2200);
-        await expect(up).toBeEnabled();
+        await expect(betRaised ? down : up).toBeEnabled();
         return { w: maxX - minX, h: maxY - minY };
       };
 
@@ -585,11 +605,18 @@ test.describe("wins in three sizes", () => {
     }
 
     // Arabic + AED on Sample Six round 265 at 390x844 and 360x640 at the beat's peak.
+    const arGamePath = join(folder, "game.json");
+    const arGame = JSON.parse(await readFile(arGamePath, "utf8")) as {
+      text: Record<string, Record<string, string>>;
+    };
+    arGame.text["ar"] = { ...arGame.text["en"], win: "ربح" };
+    await writeFile(arGamePath, JSON.stringify(arGame));
     await server.end();
     server = createServer(serverPort);
     await server.start({ game: folder, rounds: "r265,r265" });
     const devAr = await client(folder);
     try {
+      await page.clock.resume();
       await page.route("**/api/session", async (route) => {
         const res = await route.fetch();
         const body = (await res.json()) as Record<string, unknown>;
@@ -622,6 +649,7 @@ test.describe("wins in three sizes", () => {
         const restRaw = await sharp(restBuf)
           .raw()
           .toBuffer({ resolveWithObject: true });
+        let plateTop = restRaw.info.height;
         let plateBottom = 0;
         let plateLeft = restRaw.info.width;
         let plateRight = 0;
@@ -634,7 +662,22 @@ test.describe("wins in three sizes", () => {
             if (g > 110 && r < 110 && b > 90 && g - r > 35) {
               if (x < plateLeft) plateLeft = x;
               if (x > plateRight) plateRight = x;
+              if (y < plateTop) plateTop = y;
               if (y > plateBottom) plateBottom = y;
+            }
+          }
+        }
+        const plateMidY = Math.floor((plateTop + plateBottom) / 2);
+        let labelMaxY = plateTop;
+        for (let y = plateTop; y <= plateMidY; y++) {
+          for (let x = plateLeft; x <= plateRight; x++) {
+            const i = (y * restRaw.info.width + x) * restRaw.info.channels;
+            if (
+              restRaw.data[i]! > 150 &&
+              restRaw.data[i + 1]! > 150 &&
+              restRaw.data[i + 2]! > 150
+            ) {
+              if (y > labelMaxY) labelMaxY = y;
             }
           }
         }
@@ -648,19 +691,31 @@ test.describe("wins in three sizes", () => {
         let maxY = 0;
         let minX = info.width;
         let maxX = 0;
-        for (let y = 0; y < info.height; y++) {
-          for (let x = 0; x < info.width; x++) {
+        const scanLeft = Math.max(0, plateLeft - 12);
+        const scanRight = Math.min(info.width - 1, plateRight + 12);
+        const scanBottom = Math.min(info.height - 1, plateBottom + 12);
+        for (let y = labelMaxY; y <= scanBottom; y++) {
+          for (let x = scanLeft; x <= scanRight; x++) {
             const i = (y * info.width + x) * info.channels;
-            const diff = Math.max(
-              Math.abs(data[i]! - restRaw.data[i]!),
-              Math.abs(data[i + 1]! - restRaw.data[i + 1]!),
-              Math.abs(data[i + 2]! - restRaw.data[i + 2]!),
-            );
+            const insidePlate =
+              x >= plateLeft && x <= plateRight && y <= plateBottom;
+            const changed =
+              Math.max(
+                Math.abs(data[i]! - restRaw.data[i]!),
+                Math.abs(data[i + 1]! - restRaw.data[i + 1]!),
+                Math.abs(data[i + 2]! - restRaw.data[i + 2]!),
+              ) > 35;
+            const isLabelPixel =
+              y <= labelMaxY &&
+              restRaw.data[i]! > 150 &&
+              restRaw.data[i + 1]! > 150 &&
+              restRaw.data[i + 2]! > 150;
             if (
-              diff > 35 &&
+              !isLabelPixel &&
               data[i]! > 110 &&
               data[i + 1]! > 110 &&
-              data[i + 2]! > 110
+              data[i + 2]! > 110 &&
+              (insidePlate || changed)
             ) {
               if (y > maxY) maxY = y;
               if (x < minX) minX = x;
@@ -692,6 +747,7 @@ test.describe("wins in three sizes", () => {
     await server.start({ game: plFolder, rounds: "small,medium" });
     const devPl = await client(plFolder);
     try {
+      await page.clock.resume();
       await page.setViewportSize({ width: 390, height: 844 });
       const ready = session(page);
       await page.goto(devPl.resolvedUrls!.local[0]!);
@@ -701,7 +757,8 @@ test.describe("wins in three sizes", () => {
       await holdTime(page);
 
       const measurePl = async () => {
-        const clip = { x: 110, y: 490, width: 220, height: 120 };
+        // In Pocket Lines portrait at 390x844, win-value sits around x: 117..273, y: 398..440.
+        const clip = { x: 100, y: 390, width: 190, height: 60 };
         const restBuf = await page.screenshot({ clip });
         const restRaw = await sharp(restBuf)
           .raw()
@@ -714,34 +771,29 @@ test.describe("wins in three sizes", () => {
           .toBuffer({ resolveWithObject: true });
         let minY = info.height;
         let maxY = 0;
+        let minX = info.width;
+        let maxX = 0;
         for (let y = 0; y < info.height; y++) {
           for (let x = 0; x < info.width; x++) {
             const i = (y * info.width + x) * info.channels;
-            const diff = Math.max(
-              Math.abs(data[i]! - restRaw.data[i]!),
-              Math.abs(data[i + 1]! - restRaw.data[i + 1]!),
-              Math.abs(data[i + 2]! - restRaw.data[i + 2]!),
-            );
-            if (
-              diff > 40 &&
-              data[i]! > 150 &&
-              data[i + 1]! > 150 &&
-              data[i + 2]! > 150
-            ) {
+            if (data[i]! > 150 && data[i + 1]! > 150 && data[i + 2]! > 150) {
               if (y < minY) minY = y;
               if (y > maxY) maxY = y;
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
             }
           }
         }
         expect(maxY).toBeGreaterThan(minY);
         await page.clock.runFor(2200);
         await expect(up).toBeEnabled();
-        return maxY - minY;
+        return { w: maxX - minX, h: maxY - minY };
       };
 
       const plSmall = await measurePl();
       const plMed = await measurePl();
-      expect(plMed).toBeGreaterThan(plSmall);
+      expect(plMed.h).toBeGreaterThan(plSmall.h);
+      expect(plMed.w).toBeGreaterThan(plSmall.w);
       assertAllSettled(server, 2);
     } finally {
       await devPl.close();
