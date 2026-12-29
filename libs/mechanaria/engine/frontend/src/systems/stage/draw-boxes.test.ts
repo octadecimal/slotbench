@@ -350,17 +350,8 @@ describe("BoxLayer", () => {
       shadow: { color: "#ffe9b0", opacity: shadowOpacity, blur: 12 },
     });
 
-    const collectMeshes = (root: BoxLayer["container"]): Mesh[] => {
-      const out: Mesh[] = [];
-      const walk = (node: { children?: readonly unknown[] }) => {
-        if (node instanceof Mesh) out.push(node);
-        for (const c of node.children ?? []) {
-          walk(c as { children?: readonly unknown[] });
-        }
-      };
-      walk(root);
-      return out;
-    };
+    const collectMeshes = (root: BoxLayer["container"]): Mesh[] =>
+      root.children.filter((c): c is Mesh => c instanceof Mesh);
 
     const layerPlayed = new BoxLayer(() => {});
     // First seen at tiny fade-in opacity, then at full strength.
@@ -427,14 +418,9 @@ describe("BoxLayer", () => {
       },
     ]);
 
-    const meshes: Mesh[] = [];
-    const walk = (node: { children?: readonly unknown[] }) => {
-      if (node instanceof Mesh) meshes.push(node);
-      for (const c of node.children ?? []) {
-        walk(c as { children?: readonly unknown[] });
-      }
-    };
-    walk(layer.container);
+    const meshes = layer.container.children.filter(
+      (c): c is Mesh => c instanceof Mesh,
+    );
     expect(meshes).toHaveLength(1);
     const pos = meshes[0]!.geometry.positions;
     const cx = x + r;
@@ -498,17 +484,8 @@ describe("BoxLayer", () => {
       blend: "add" as const,
       shadow: { color: "#ffd34d", opacity: 1, blur: 12 },
     });
-    const collectMeshes = () => {
-      const out: Mesh[] = [];
-      const walk = (node: { children?: readonly unknown[] }) => {
-        if (node instanceof Mesh) out.push(node);
-        for (const c of node.children ?? []) {
-          walk(c as { children?: readonly unknown[] });
-        }
-      };
-      walk(layer.container);
-      return out;
-    };
+    const collectMeshes = () =>
+      layer.container.children.filter((c): c is Mesh => c instanceof Mesh);
 
     layer.draw([
       {
