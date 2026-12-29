@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 /**
  * From now on, time passes on the page only when the test says so. The page needs
@@ -7,6 +7,23 @@ import type { Page } from "@playwright/test";
  */
 export const holdTime = async (page: Page) =>
   page.clock.pauseAt(await page.evaluate(() => Date.now() + 60_000));
+
+/**
+ * Starts a round and waits until the page has taken the server's answer. Held time that
+ * passes before that isn't part of the round, and a slow machine can take a while.
+ */
+export async function startRound(
+  page: Page,
+  press = () => page.keyboard.press("Space"),
+) {
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await press();
+  // The bet is out of reach until the round is over, and Spin until the answer is there.
+  await expect(button("Raise the bet")).toBeDisabled();
+  await expect(button("Lower the bet")).toBeDisabled();
+  await expect(button("Spin")).toBeEnabled();
+}
 
 /**
  * From now on, the page draws twenty times a second instead of sixty, also after a reload.

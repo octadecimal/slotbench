@@ -20,7 +20,7 @@ import {
 } from "./made-edge.test-support.ts";
 import { createServer } from "./server.ts";
 import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
-import { drawLess, holdTime } from "./time.ts";
+import { drawLess, holdTime, startRound } from "./time.ts";
 
 const configFile = fileURLToPath(
   new URL("../vite.config.mjs", import.meta.url),
@@ -182,12 +182,7 @@ for (const layout of ["landscape", "portrait"] as const) {
         };
         await check(0);
         await holdTime(page);
-        const response = page.waitForResponse(
-          (answer) => new URL(answer.url()).pathname === "/api/spin",
-        );
-        await page.keyboard.press("Space");
-        await response;
-        await expect(up).toBeDisabled();
+        await startRound(page);
         for (let step = 1; step <= 10; step++) {
           await page.clock.runFor(33);
           await check(step);
@@ -353,18 +348,10 @@ test("the browser measurements catch broken frame, mask, spinning tile and resti
     await open(address);
     const up = page.getByRole("button", { name: "Raise the bet" });
     await holdTime(page);
-    const spin = async () => {
-      const response = page.waitForResponse(
-        (answer) => new URL(answer.url()).pathname === "/api/spin",
-      );
-      await page.keyboard.press("Space");
-      await response;
-      await expect(up).toBeDisabled();
-    };
-    await spin();
+    await startRound(page);
     await page.clock.runFor(16_000);
     await expect(up).toBeEnabled();
-    await spin();
+    await startRound(page);
     await page.clock.runFor(190);
     expect((await measure()).gap).toBeGreaterThan(100);
   } finally {
@@ -471,14 +458,6 @@ for (const start of [
           .raw()
           .toBuffer();
       };
-      const startRound = async () => {
-        const response = page.waitForResponse(
-          (answer) => new URL(answer.url()).pathname === "/api/spin",
-        );
-        await page.keyboard.press("Space");
-        await response;
-        await expect(up).toBeDisabled();
-      };
       const finishAt = async (started: number) => {
         for (let i = 0; i < 160; i++) {
           if (await up.isEnabled())
@@ -498,7 +477,7 @@ for (const start of [
       expect(await hasSecondBackground()).toBe(false);
       const restingFigure = await figure(await picture());
       const lossStarted = await page.evaluate(() => Date.now());
-      await startRound();
+      await startRound(page);
       await page.clock.runFor(300);
       await picture("spin.png");
       const lossAt = await finishAt(lossStarted);
@@ -506,7 +485,7 @@ for (const start of [
       expect(lossAt).toBeLessThanOrEqual(1200);
       expect(await hasPlate()).toBe(false);
       const lineStarted = await page.evaluate(() => Date.now());
-      await startRound();
+      await startRound(page);
       await advanceUntil("line-win", 1);
       expect(await hasPlate()).toBe(false);
       expect(await hasSecondBackground()).toBe(false);
@@ -522,7 +501,7 @@ for (const start of [
 
       // The times are measured. The other five rounds need only some of their pictures.
       await drawLess(page);
-      await startRound();
+      await startRound(page);
       await advanceUntil("620 ms", 1);
       await page.clock.runFor(650);
       expect(await hasPlate("feature.png")).toBe(true);
@@ -538,7 +517,7 @@ for (const start of [
       expect(await hasSecondBackground()).toBe(false);
       await page.setViewportSize(start);
       const nextLineSound = (await soundCount("line-win")) + 1;
-      await startRound();
+      await startRound(page);
       await advanceUntil("line-win", nextLineSound);
       expect(await hasPlate()).toBe(false);
       await page.clock.runFor(16_000);
@@ -546,7 +525,7 @@ for (const start of [
       expect(await hasPlate()).toBe(false);
       expect(await soundCount("620 ms")).toBe(1);
 
-      await startRound();
+      await startRound(page);
       await advanceUntil("620 ms", 2);
       expect(await hasPlate()).toBe(true);
       await expect(spin).toBeEnabled();
@@ -555,7 +534,7 @@ for (const start of [
       expect(await hasPlate()).toBe(false);
       expect(await hasSecondBackground()).toBe(false);
 
-      await startRound();
+      await startRound(page);
       await advanceUntil("620 ms", 3);
       expect(await hasPlate()).toBe(true);
       const resumed = session(page);
@@ -565,7 +544,7 @@ for (const start of [
       expect(await hasPlate()).toBe(false);
       expect(await hasSecondBackground()).toBe(false);
 
-      await startRound();
+      await startRound(page);
       await advanceUntil("620 ms", 1);
       expect(await hasPlate()).toBe(true);
       await page.evaluate(() => {
@@ -597,7 +576,7 @@ for (const start of [
         await page.reload();
         await fresh;
         await expect(up).toBeEnabled();
-        await startRound();
+        await startRound(page);
         for (let frame = 0; frame < 54; frame++) {
           await picture(`clip/${String(frame).padStart(3, "0")}.png`);
           await page.clock.runFor(100);
@@ -693,12 +672,8 @@ for (const viewport of [
       for (let level = 0; level < 3; level++) await press("bet-plus");
       await expect(up).toBeDisabled();
       await holdTime(page);
-      const response = page.waitForResponse(
-        (answer) => new URL(answer.url()).pathname === "/api/spin",
-      );
       await expect(spin).toBeEnabled();
-      await press("spin-button");
-      await response;
+      await startRound(page, () => press("spin-button"));
       await page.clock.runFor(16_000);
       await expect(down).toBeEnabled();
       expect(server.closed()).toMatchObject([
@@ -804,12 +779,7 @@ test("Sample Six places special-win clear of every forbidden area at all five si
     const up = page.getByRole("button", { name: "Raise the bet" });
     await expect(up).toBeEnabled();
     await holdTime(page);
-    const response = page.waitForResponse(
-      (answer) => new URL(answer.url()).pathname === "/api/spin",
-    );
-    await page.keyboard.press("Space");
-    await response;
-    await expect(up).toBeDisabled();
+    await startRound(page);
     for (let i = 0; i < 70; i++) {
       if ((await soundsInOrder(page)).includes("620 ms")) break;
       await page.clock.runFor(100);
@@ -1204,12 +1174,7 @@ test("Sample Six and Pocket Lines keep all winning gold boxes through count, tur
         (s) => s === "count-up-tick",
       ).length;
       await page.setViewportSize({ width: 640, height: 360 });
-      const response = page.waitForResponse(
-        (answer) => new URL(answer.url()).pathname === "/api/spin",
-      );
-      await page.keyboard.press("Space");
-      await response;
-      await expect(up).toBeDisabled();
+      await startRound(page);
       for (let i = 0; i < 80; i++) {
         const ticks = (await soundsInOrder(page)).filter(
           (s) => s === "count-up-tick",
@@ -1301,12 +1266,7 @@ test("Sample Six and Pocket Lines keep all winning gold boxes through count, tur
     const ticksBefore = (await soundsInOrder(page)).filter(
       (s) => s === "count-up-tick",
     ).length;
-    const response = page.waitForResponse(
-      (answer) => new URL(answer.url()).pathname === "/api/spin",
-    );
-    await page.keyboard.press("Space");
-    await response;
-    await expect(up).toBeDisabled();
+    await startRound(page);
     for (let i = 0; i < 80; i++) {
       const ticks = (await soundsInOrder(page)).filter(
         (s) => s === "count-up-tick",
