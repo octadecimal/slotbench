@@ -30,16 +30,7 @@ type Drag = {
   nextHeight?: number;
 };
 
-function discardPendingInspectorInput(doc: Document) {
-  const field = doc.activeElement;
-  if (!(field instanceof HTMLInputElement) || field.type !== 'number' || !field.closest('.workspace-inspector')) return;
-  flushSync(() => {
-    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  });
-  flushSync(() => field.blur());
-}
-
-function samePlacement(drag: Drag, scene: BuiltScene) {
+function samePlacement(drag: Pick<Drag, 'base' | 'target' | 'lampId' | 'lampStart'>, scene: BuiltScene) {
   const before = drag.base.layouts.landscape;
   const after = scene.layouts.landscape;
   if (JSON.stringify(before.safeArea) !== JSON.stringify(after.safeArea)) return false;
@@ -181,7 +172,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   const [drag, setDrag] = useState<Drag>();
   const [ringDrag, setRingDrag] = useState<{
     id: number; startY: number; startFloorY: number; flameY: number; lampScale: number; minSceneHeight: number;
-    lampId: string; revision: string; moved: boolean;
+    lampId: string; base: BuiltScene; moved: boolean;
   }>();
   const [ringTipped, setRingTipped] = useState(false);
   const turn = useRef<Turn>({ offset: 0 });
@@ -225,11 +216,14 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   useLayoutEffect(() => {
     if (!ringDrag) return;
     const active = editable && !error && !before && !inspection && !isolate && !!lighting
-      && selected === ringDrag.lampId && ringDrag.revision === scene.revisionId
+      && selected === ringDrag.lampId
+      && samePlacement({ base: ringDrag.base, target: ringDrag.lampId, lampId: ringDrag.lampId }, scene)
       && scene.hierarchy.elements.some(e => e.id === ringDrag.lampId && isLamp(e));
     if (!active) {
       lighting?.preview();
       setRingDrag(undefined);
+    } else if (ringDrag.base !== scene) {
+      setRingDrag({ ...ringDrag, base: scene });
     }
   }, [ringDrag, editable, error, before, inspection, isolate, lighting, selected, scene]);
   useEffect(() => {
@@ -310,17 +304,15 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
 
   function prepareSelection(event: PointerEvent<HTMLDivElement>) {
     if (!editable || before || event.button !== 0) return;
-    if (event.target instanceof HTMLButtonElement && event.target.dataset.lamp) {
-      discardPendingInspectorInput(event.currentTarget.ownerDocument);
-      return;
-    }
-    if (event.target instanceof HTMLButtonElement
-      || (event.target instanceof Element && event.target.closest('[role="slider"]'))) return;
+    const isRing = event.target instanceof HTMLButtonElement && !!event.target.dataset.ring;
+    const isLampBtn = event.target instanceof HTMLButtonElement && !!event.target.dataset.lamp;
+    if (!isRing && !isLampBtn && (event.target instanceof HTMLButtonElement
+      || (event.target instanceof Element && event.target.closest('[role="slider"]')))) return;
     const field = event.currentTarget.ownerDocument.activeElement;
     if (field instanceof HTMLInputElement && field.closest('.workspace-inspector')) {
       // Committing the draft can remove a warning and shift the board.
-      // Keep the original scene point but pick against the updated hit map.
-      pickPoints.set(event.nativeEvent, point(event));
+      // Keep the original scene point for canvas picking against the updated hit map.
+      if (!isRing && !isLampBtn) pickPoints.set(event.nativeEvent, point(event));
       flushSync(() => field.blur());
     }
   }
@@ -328,6 +320,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     if (!editable || before || !hit.current || event.button !== 0) return;
     // After a native dialog, the next down may precede any hover or loss of capture.
     if (drag && drag.id !== event.pointerId) return;
+    const cur = latest.current;
     const lampId = event.target instanceof HTMLButtonElement ? event.target.dataset.lamp : undefined;
     const resize = event.target instanceof HTMLButtonElement && !lampId;
     const origin = pickPoints.get(event.nativeEvent) ?? point(event);
@@ -336,26 +329,26 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     const selectionTarget = lampId ?? (resize ? selected : event.ctrlKey ? path.at(-1) : path.includes(selected) ? selected : path[0]);
     select(selectionTarget ?? '');
     if (!selectionTarget) return;
-    const target = lampId && lampCarrier && lampId === lamp?.id ? lampCarrier.id : selectionTarget;
+    const target = lampId && cur.lampCarrier && lampId === cur.lamp?.id ? cur.lampCarrier.id : selectionTarget;
     let lampStart: Drag['lampStart'];
-    if (!resize && showLighting && lamp && (target === lamp.id || target === lampCarrier?.id)) {
-      const heightLocked = lamp.lock === 'artwork' || lamp.lock === 'all';
-      const stands = lampCarrier ? anchors.get(lampCarrier.id)!.world.ty > ground.top : false;
-      if (!heightLocked && (!lampCarrier || !stands)) {
-        const lampWorld = anchors.get(lamp.id)!.world;
+    if (!resize && cur.showLighting && cur.lamp && (target === cur.lamp.id || target === cur.lampCarrier?.id)) {
+      const heightLocked = cur.lamp.lock === 'artwork' || cur.lamp.lock === 'all';
+      const stands = cur.lampCarrier ? cur.anchors.get(cur.lampCarrier.id)!.world.ty > cur.ground.top : false;
+      if (!heightLocked && (!cur.lampCarrier || !stands)) {
+        const lampWorld = cur.anchors.get(cur.lamp.id)!.world;
         const lampScale = (Math.hypot(lampWorld.a, lampWorld.b) + Math.hypot(lampWorld.c, lampWorld.d)) / 2 || 1;
         lampStart = {
-          lampId: lamp.id,
+          lampId: cur.lamp.id,
           startFlameY: lampWorld.ty,
-          startFloorY: lampWorld.ty + lamp.height * lampScale,
+          startFloorY: lampWorld.ty + cur.lamp.height * lampScale,
           lampScale,
-          minSceneHeight: layout.size.height * 0.03,
-          ...(lampCarrier && { carrierId: lampCarrier.id }),
+          minSceneHeight: cur.layout.size.height * 0.03,
+          ...(cur.lampCarrier && { carrierId: cur.lampCarrier.id }),
         };
       }
     }
     capturePointer(event);
-    setDrag({ resize, id: event.pointerId, base: scene, target, select: selectionTarget, pose: layout.placements[target]!,
+    setDrag({ resize, id: event.pointerId, base: cur.scene, target, select: selectionTarget, pose: cur.layout.placements[target]!,
       clientX: event.clientX, clientY: event.clientY, ...(lampId && { lampId }), ...(lampStart && { lampStart }) });
   }
   function cancel(event: PointerEvent<HTMLDivElement>) {
@@ -381,6 +374,8 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   const lampCarrier = lamp && scene.hierarchy.elements.find(node => node.kind === 'prop' && node.children.includes(lamp.id));
   const flame = lamp && liveNodes.get(lamp.id)?.world;
   const background = showLighting && scene.hierarchy.elements.find(node => node.kind === 'background');
+  const latest = useRef({ scene, layout, anchors, ground, showLighting, lamp, lampCarrier, flame, heightDraft });
+  latest.current = { scene, layout, anchors, ground, showLighting, lamp, lampCarrier, flame, heightDraft };
   const artboardStyle: CSSProperties & { '--art-ratio': number } = { '--art-ratio': layout.size.width / layout.size.height };
   const splitStyle: CSSProperties & { '--split': string } = { '--split': split + '%' };
   return <>
@@ -510,15 +505,26 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
                   event.stopPropagation();
                   if (!editable || event.button !== 0 || ringDrag) return;
                   event.preventDefault();
-                  discardPendingInspectorInput(event.currentTarget.ownerDocument);
+                  const cur = latest.current;
+                  const curLamp = cur.lamp;
+                  const curFlame = cur.flame;
+                  if (!curLamp || !curFlame) return;
+                  const curScale = (Math.hypot(curFlame.a, curFlame.b) + Math.hypot(curFlame.c, curFlame.d)) / 2 || 1;
+                  const curMinHeight = cur.layout.size.height * 0.03;
+                  const curHeight = cur.heightDraft ?? curLamp.height;
+                  const curFloorY = curFlame.ty + curHeight * curScale;
+                  const curRingY = Math.min(cur.layout.size.height - 8, curFloorY);
                   capturePointer(event);
-                  setRingDrag({ id: event.pointerId, startY: event.clientY, startFloorY: ringY,
-                    flameY: flame.ty, lampScale, minSceneHeight, lampId: lamp.id, revision: scene.revisionId, moved: false });
+                  setRingDrag({ id: event.pointerId, startY: event.clientY,
+                    startFloorY: curFloorY > cur.layout.size.height ? curRingY : curFloorY,
+                    flameY: curFlame.ty, lampScale: curScale, minSceneHeight: curMinHeight,
+                    lampId: curLamp.id, base: cur.scene, moved: false });
                 }}
                 onPointerMove={event => {
                   if (!ringDrag || ringDrag.id !== event.pointerId) return;
                   event.stopPropagation();
-                  if (!editable || ringDrag.revision !== scene.revisionId || !(event.buttons & 1)) return cancelRing(event);
+                  if (!editable || !samePlacement({ base: ringDrag.base, target: ringDrag.lampId, lampId: ringDrag.lampId }, scene)
+                    || !(event.buttons & 1)) return cancelRing(event);
                   if (!ringDrag.moved && Math.abs(event.clientY - ringDrag.startY) < 4) return;
                   if (!ringDrag.moved) {
                     setRingTipped(true);
@@ -538,7 +544,9 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
                   const nextFloorY = Math.max(ringDrag.flameY + ringDrag.minSceneHeight,
                     Math.min(layout.size.height, ringDrag.startFloorY + dy));
                   const nextHeight = (nextFloorY - ringDrag.flameY) / ringDrag.lampScale;
-                  const valid = editable && ringDrag.revision === scene.revisionId && ringDrag.moved;
+                  const valid = editable
+                    && samePlacement({ base: ringDrag.base, target: ringDrag.lampId, lampId: ringDrag.lampId }, scene)
+                    && ringDrag.moved;
                   setRingDrag(undefined);
                   showLighting.preview();
                   if (valid) commitHeight(nextHeight);

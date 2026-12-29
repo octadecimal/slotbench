@@ -822,10 +822,8 @@ test('pending numeric edit, stale standing-carrier untie, and offscreen ring dra
       await heightField.fill('60');
       await edit(() => heightField.press('Enter'));
 
-      // 1) Pending height edit without Enter must not mask ring drag or commit on subsequent blur.
-      let commandCount = 0;
-      page.on('request', req => { if (req.url().endsWith('/commands') && req.method() === 'POST') commandCount++; });
-      await heightField.fill('42');
+      // 1) Valid pending Reach edit + ring drag commits Reach and dragged Height; no-op flame click commits pending Reach.
+      await reachField.fill('111');
       const ring = page.getByRole('button', { name: 'Spot on the ground', exact: true });
       const ringBox = (await ring.boundingBox())!;
       await page.mouse.move(ringBox.x + ringBox.width / 2, ringBox.y + ringBox.height / 2);
@@ -834,26 +832,58 @@ test('pending numeric edit, stale standing-carrier untie, and offscreen ring dra
       expect(Number(await heightField.inputValue())).toBeGreaterThan(65);
       await edit(() => page.mouse.up());
       await reachField.focus();
-      expect((await readScene()).hierarchy.elements.find(isLamp)!.height).toBeGreaterThan(65);
-      expect(commandCount).toBe(1);
+      const afterReachRing = (await readScene()).hierarchy.elements.find(isLamp)!;
+      expect(afterReachRing.reach).toBe(111);
+      expect(afterReachRing.height).toBeGreaterThan(65);
 
-      // Pending height edit + flame press also discards pending draft without extra blur save.
-      commandCount = 0;
-      await heightField.fill('42');
+      // Valid pending Reach + flame click commits Reach on blur.
+      await reachField.fill('115');
       const lampMark = page.getByRole('button', { name: 'Move lamp', exact: true });
       const lampBox = (await lampMark.boundingBox())!;
       await page.mouse.move(lampBox.x + lampBox.width / 2, lampBox.y + lampBox.height / 2);
+      await edit(() => page.mouse.down());
+      await page.mouse.up();
+      expect((await readScene()).hierarchy.elements.find(isLamp)!.reach).toBe(115);
+
+      // Pending Height edit + ring drag: blur commits Height 42, ring drag starts from post-blur 42, and last gesture wins.
+      await heightField.fill('42');
+      const postBlurRingBox = (await ring.boundingBox())!;
+      await page.mouse.move(postBlurRingBox.x + postBlurRingBox.width / 2, postBlurRingBox.y + postBlurRingBox.height / 2);
       await page.mouse.down();
-      await page.mouse.move(lampBox.x + lampBox.width / 2 + 20, lampBox.y + lampBox.height / 2, { steps: 3 });
+      await page.mouse.move(postBlurRingBox.x + postBlurRingBox.width / 2, postBlurRingBox.y + postBlurRingBox.height / 2 + 30, { steps: 3 });
+      const liveDraggedHeight = Number(await heightField.inputValue());
+      expect(liveDraggedHeight).toBeGreaterThan(48);
+      expect(liveDraggedHeight).toBeLessThan(65);
       await edit(() => page.mouse.up());
       await reachField.focus();
-      expect((await readScene()).hierarchy.elements.find(isLamp)!.height).toBeGreaterThan(65);
-      expect(commandCount).toBe(1);
+      const afterHeightDrag = (await readScene()).hierarchy.elements.find(isLamp)!.height;
+      expect(afterHeightDrag).toBeGreaterThan(48);
+      expect(afterHeightDrag).toBeLessThan(65);
 
-      // 2) Offscreen ring drag starts from displayed bottom edge (flame Y ~ 81, height 200 -> drag up 30 gives ~61, not 99).
-      await heightField.fill('200');
+      // Pending Height edit + no-op ring click commits Height 55 on blur without ring override.
+      await heightField.fill('55');
+      const noopRingBox = (await ring.boundingBox())!;
+      await page.mouse.move(noopRingBox.x + noopRingBox.width / 2, noopRingBox.y + noopRingBox.height / 2);
+      await edit(() => page.mouse.down());
+      await page.mouse.up();
+      expect((await readScene()).hierarchy.elements.find(isLamp)!.height).toBeCloseTo(55, 4);
+
+      // 2) In-bounds near-edge floorY (~176 <= 180) drags smoothly from 176 without jumping from 172,
+      // while offscreen floorY (height 200) starts from displayed bottom edge (172).
+      await heightField.fill('95');
       await edit(() => heightField.press('Enter'));
       const boardBox = (await page.locator('.scene-board').boundingBox())!;
+      const nearEdgeBox = (await ring.boundingBox())!;
+      const dy10 = boardBox.height * 10 / 180;
+      await page.mouse.move(nearEdgeBox.x + nearEdgeBox.width / 2, nearEdgeBox.y + nearEdgeBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(nearEdgeBox.x + nearEdgeBox.width / 2, nearEdgeBox.y + nearEdgeBox.height / 2 - dy10, { steps: 3 });
+      await edit(() => page.mouse.up());
+      const afterNearEdge = (await readScene()).hierarchy.elements.find(isLamp)!.height;
+      expect(afterNearEdge).toBeGreaterThan(82);
+
+      await heightField.fill('200');
+      await edit(() => heightField.press('Enter'));
       const edgeRingBox = (await ring.boundingBox())!;
       const dy30 = boardBox.height * 30 / 180;
       await page.mouse.move(edgeRingBox.x + edgeRingBox.width / 2, edgeRingBox.y + edgeRingBox.height / 2);
