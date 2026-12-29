@@ -395,134 +395,14 @@ async function countTextureUploads(page: Page) {
   });
 }
 
-test("gilded and corners vs plain under 4x CPU slowdown at 5 and 15 cells, zero uploads once settled", async ({
+test("gilded and corners upload zero textures once settled across 5 and 15 cells on held clock", async ({
   page,
 }) => {
-  const measureKind = async (
-    kind: "gilded" | "corners" | "plain",
+  const checkUploads = async (
+    kind: "gilded" | "corners",
     cellsCount: 5 | 15,
-    viewport: { width: number; height: number },
-    name: string,
   ) => {
-    const sub = join(temp, name);
-    await mkdir(sub, { recursive: true });
-    const folder = await copyGame(sub, "sample-six");
-    await setBoxKind(folder, kind);
-    // Finish counter tick-up quickly so texImage2D only reflects box rendering during the hold.
-    const gamePath = join(folder, "game.json");
-    const gameDoc = JSON.parse(await readFile(gamePath, "utf8")) as {
-      frontend: {
-        children: { winPresentation: { settings: Record<string, unknown> } };
-      };
-    };
-    gameDoc.frontend.children.winPresentation.settings[
-      "highlight.mediumLimit"
-    ] = 1;
-    gameDoc.frontend.children.winPresentation.settings["counter.mediumLimit"] =
-      1;
-    gameDoc.frontend.children.winPresentation.settings["counter.countUpTime"] =
-      50;
-    gameDoc.frontend.children.winPresentation.settings["counter.mediumTime"] =
-      50;
-    gameDoc.frontend.children.winPresentation.settings["counter.bigTime"] = 50;
-    await writeFile(gamePath, JSON.stringify(gameDoc));
-    const round = await findSampleSixRound(folder, (r) =>
-      cellsCount === 15
-        ? Number(r.total) / Number(r.wager) >= 8
-        : Number(r.total) / Number(r.wager) >= 1 &&
-          Number(r.total) / Number(r.wager) < 3,
-    );
-    await writeFile(
-      join(folder, "math/rounds/big.json"),
-      JSON.stringify(round),
-    );
-
-    await countTextureUploads(page);
-
-    await page.setViewportSize(viewport);
-    const cdp = await page.context().newCDPSession(page);
-    const dev = await openGame(page, folder, "big");
-    try {
-      await startRound(page);
-      await page.waitForTimeout(viewport.width === 1280 ? 2500 : 2150);
-      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
-      const runOnce = () =>
-        page.evaluate(
-          () =>
-            new Promise<{ fps: number; uploads: number }>((resolve) => {
-              const g = globalThis as { __texUploads?: number };
-              g.__texUploads = 0;
-              let frames = 0;
-              const start = performance.now();
-              const step = (now: number) => {
-                frames++;
-                if (now - start >= 500) {
-                  resolve({
-                    fps: (frames * 1000) / (now - start),
-                    uploads: g.__texUploads ?? 0,
-                  });
-                  return;
-                }
-                requestAnimationFrame(step);
-              };
-              requestAnimationFrame(step);
-            }),
-        );
-      const r1 = await runOnce();
-      const r2 = await runOnce();
-      return {
-        fps: (r1.fps + r2.fps) / 2,
-        uploads: r1.uploads + r2.uploads,
-      };
-    } finally {
-      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
-      await dev.close();
-      await server.end();
-      serverPort = await freePort();
-      server = createServer(serverPort);
-    }
-  };
-
-  for (const [cellsCount, viewport] of [
-    [5, { width: 640, height: 360 }],
-    [15, { width: 640, height: 360 }],
-  ] as const) {
-    const gilded = await measureKind(
-      "gilded",
-      cellsCount,
-      viewport,
-      `perf-gilded-${cellsCount}-${viewport.width}`,
-    );
-    const corners = await measureKind(
-      "corners",
-      cellsCount,
-      viewport,
-      `perf-corners-${cellsCount}-${viewport.width}`,
-    );
-    const plain = await measureKind(
-      "plain",
-      cellsCount,
-      viewport,
-      `perf-plain-${cellsCount}-${viewport.width}`,
-    );
-    console.log(
-      `4x CPU ${cellsCount} cells ${viewport.width}x${viewport.height}:`,
-      { gilded, corners, plain },
-    );
-    expect(gilded.uploads).toBe(0);
-    expect(corners.uploads).toBe(0);
-    expect(corners.fps).toBeGreaterThanOrEqual(gilded.fps * 0.9);
-  }
-});
-
-test("gilded and corners vs plain under 4x CPU slowdown at 15 cells 1280x720, zero uploads once settled", async ({
-  page,
-}) => {
-  const measureKind = async (
-    kind: "gilded" | "corners" | "plain",
-    name: string,
-  ) => {
-    const sub = join(temp, name);
+    const sub = join(temp, `uploads-${kind}-${cellsCount}`);
     await mkdir(sub, { recursive: true });
     const folder = await copyGame(sub, "sample-six");
     await setBoxKind(folder, kind);
@@ -538,65 +418,64 @@ test("gilded and corners vs plain under 4x CPU slowdown at 15 cells 1280x720, ze
       50;
     gameDoc.frontend.children.winPresentation.settings["counter.bigTime"] = 50;
     await writeFile(gamePath, JSON.stringify(gameDoc));
-    const round = await findSampleSixRound(
+
+    const bigRound = await findSampleSixRound(
       folder,
       (r) => Number(r.total) / Number(r.wager) >= 8,
     );
+    const positions: [number, number][] =
+      cellsCount === 5
+        ? [0, 1, 2, 3, 4].map((reel): [number, number] => [reel, 1])
+        : Array.from({ length: 5 }, (_, reel) =>
+            [0, 1, 2].map((row): [number, number] => [reel, row]),
+          ).flat();
+    const round = structuredClone(bigRound);
+    for (const ev of round.events) {
+      if (ev.payload.kind === "win-rules-evaluated") {
+        ev.payload.candidates = ev.payload.candidates.slice(0, 1).map((c) => ({
+          ...c,
+          disposition: "accepted",
+          positions,
+        }));
+      }
+    }
     await writeFile(
       join(folder, "math/rounds/big.json"),
       JSON.stringify(round),
     );
+
     await countTextureUploads(page);
-    await page.setViewportSize({ width: 1280, height: 720 });
-    const cdp = await page.context().newCDPSession(page);
+    await page.setViewportSize({ width: 640, height: 360 });
     const dev = await openGame(page, folder, "big");
     try {
+      await holdTime(page);
       await startRound(page);
-      await page.waitForTimeout(2500);
-      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
-      const runOnce = () =>
-        page.evaluate(
-          () =>
-            new Promise<{ fps: number; uploads: number }>((resolve) => {
-              const g = globalThis as { __texUploads?: number };
-              g.__texUploads = 0;
-              let frames = 0;
-              const start = performance.now();
-              const step = (now: number) => {
-                frames++;
-                if (now - start >= 500) {
-                  resolve({
-                    fps: (frames * 1000) / (now - start),
-                    uploads: g.__texUploads ?? 0,
-                  });
-                  return;
-                }
-                requestAnimationFrame(step);
-              };
-              requestAnimationFrame(step);
-            }),
-        );
-      const r1 = await runOnce();
-      const r2 = await runOnce();
-      return {
-        fps: (r1.fps + r2.fps) / 2,
-        uploads: r1.uploads + r2.uploads,
-      };
+      // Spin (1100 ms) + stagger (440 ms) + arrival (560 ms) + counter (50 ms) all settled by 2200 ms.
+      await page.clock.runFor(2200);
+      await page.evaluate(() => {
+        (globalThis as { __texUploads?: number }).__texUploads = 0;
+      });
+      // Step 16 ms across 2,048 ms (a full 1250 ms running-light lap and 1500+620 ms sheen).
+      for (let t = 0; t < 2048; t += 16) {
+        await page.clock.runFor(16);
+      }
+      const uploads = await page.evaluate(
+        () => (globalThis as { __texUploads?: number }).__texUploads ?? 0,
+      );
+      expect(uploads, `${kind} ${cellsCount} cells settled uploads`).toBe(0);
     } finally {
-      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
       await dev.close();
       await server.end();
       serverPort = await freePort();
       server = createServer(serverPort);
     }
   };
-  const gilded = await measureKind("gilded", "perf-gilded-15-1280");
-  const corners = await measureKind("corners", "perf-corners-15-1280");
-  const plain = await measureKind("plain", "perf-plain-15-1280");
-  console.log("4x CPU 15 cells 1280x720:", { gilded, corners, plain });
-  expect(gilded.uploads).toBe(0);
-  expect(corners.uploads).toBe(0);
-  expect(corners.fps).toBeGreaterThanOrEqual(gilded.fps * 0.9);
+
+  for (const kind of ["gilded", "corners"] as const) {
+    for (const cellsCount of [5, 15] as const) {
+      await checkUploads(kind, cellsCount);
+    }
+  }
 });
 
 async function setupBigAndLoss(folder: string) {

@@ -22,8 +22,7 @@ export interface RoundForm {
 
 /**
  * Writes the settled values of a recorded round (for fields declared in the graph)
- * in one step, and sends the round's events to the graph. Does not go on to the end
- * of the round after a snap, as the engine does.
+ * in one step.
  */
 export function writeRoundSettled(
   graph: Graph,
@@ -40,6 +39,10 @@ export function writeRoundSettled(
   }
 }
 
+/**
+ * Sends the events of a recorded round to a graph after writing its settled values,
+ * and does not go on to the end of the round after a snap, as the engine does.
+ */
 export function createRoundForm(
   graph: Graph,
   rounds: Rounds,
