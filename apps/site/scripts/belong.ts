@@ -3,7 +3,7 @@ const wide = "(max-width: 1120px) calc(100vw - 40px), 1024px";
 const two = "(max-width: 699.98px) calc(100vw - 40px), 512px";
 const three = "(max-width: 699.98px) calc(100vw - 40px), 332px";
 const headline = "The star that didn’t belong";
-const date = '<time datetime="2026-12-28">December 28, 2026</time>';
+const date = '<time datetime="2026-12-29">December 29, 2026</time>';
 
 export const belongMetadata = {
   path: "blog/the-star-that-didnt-belong",
