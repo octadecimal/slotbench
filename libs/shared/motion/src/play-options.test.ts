@@ -1,0 +1,476 @@
+import { BuiltScene } from "@slotbench/scene";
+import { Container, Mesh, MeshGeometry, Sprite, Texture } from "pixi.js";
+import { describe, expect, it } from "vitest";
+import { clipEnd } from "./clip-end.js";
+import type { Clip } from "./clip.js";
+import type { MotionDocument } from "./document.js";
+import { markersBetween } from "./index.js";
+import { momentAt } from "./moment.js";
+import { playMotion } from "./pixi/player.js";
+
+const variant = {
+  id: "hero-1",
+  assetId: "hero",
+  sourceId: "hero-src",
+  crop: {
+    source: { width: 100, height: 100 },
+    region: { x: 0, y: 0, width: 100, height: 100 },
+    output: { width: 100, height: 100 },
+  },
+  pivot: { x: 50, y: 50 },
+};
+
+const scene = BuiltScene.parse({
+  projectId: "test",
+  sceneId: "demo",
+  state: "built",
+  schemaVersion: 1,
+  revisionId: "1",
+  hierarchy: {
+    roots: ["hero", "reels", "bg"],
+    elements: [
+      {
+        id: "hero",
+        name: "hero",
+        kind: "prop",
+        assetId: "hero",
+        variantId: "hero-1",
+        children: ["hero-art"],
+      },
+      { id: "hero-art", name: "artwork", kind: "artwork" },
+      { id: "reels", name: "cells", kind: "reels" },
+      {
+        id: "bg",
+        name: "bg",
+        kind: "background",
+        assetId: "hero",
+        variantId: "hero-1",
+      },
+    ],
+  },
+  layouts: {
+    landscape: {
+      size: { width: 400, height: 300 },
+      safeArea: { x: 0, y: 0, width: 400, height: 300 },
+      placements: {
+        hero: {
+          position: { x: 200, y: 150 },
+          scaleX: 1,
+          scaleY: 1,
+          rotation: 0,
+          visible: true,
+          opacity: 1,
+        },
+        "hero-art": {
+          position: { x: 0, y: 0 },
+          scaleX: 1,
+          scaleY: 1,
+          rotation: 0,
+          visible: true,
+          opacity: 1,
+        },
+        reels: {
+          position: { x: 0, y: 0 },
+          scaleX: 1,
+          scaleY: 1,
+          rotation: 0,
+          visible: true,
+          opacity: 1,
+        },
+        bg: {
+          position: { x: 0, y: 0 },
+          scaleX: 1,
+          scaleY: 1,
+          rotation: 0,
+          visible: true,
+          opacity: 1,
+        },
+      },
+    },
+  },
+  grid: {
+    opening: { x: 0, y: 0, width: 100, height: 100 },
+    columns: 1,
+    rows: 1,
+    symbols: ["a"],
+  },
+  variants: [variant],
+});
+
+const moveA: Clip = {
+  kind: "movement",
+  id: "move-a",
+  name: "a",
+  target: { kind: "element", id: "hero" },
+  length: 1000,
+  hold: 0,
+  strength: 1,
+  easing: "even",
+  whole: [
+    { at: 0, pose: [100, 0, 0, 1, 1] },
+    { at: 1, pose: [100, 0, 0, 1, 1] },
+  ],
+  bones: [],
+};
+
+const moveB: Clip = {
+  kind: "movement",
+  id: "move-b",
+  name: "b",
+  target: { kind: "element", id: "hero" },
+  length: 1000,
+  hold: 0,
+  strength: 0.8,
+  easing: "even",
+  whole: [
+    { at: 0, pose: [0, -100, 0, 1, 1] },
+    { at: 1, pose: [0, -100, 0, 1, 1] },
+  ],
+  bones: [],
+};
+
+const particlesClip: Clip = {
+  kind: "effect",
+  id: "spark",
+  name: "spark",
+  place: { kind: "element", id: "hero" },
+  length: 500,
+  recipe: {
+    kind: "particles",
+    emission: { kind: "burst", count: 4 },
+    life: [500, 500],
+    speed: [10, 10],
+    angle: [0, 0],
+    drag: 0,
+    gravity: 0,
+    spin: [0, 0],
+    spread: [0, 0],
+    size: [[0, 10]],
+    opacity: [[0, 0.8]],
+    color: [[0, 0xffffff]],
+    sprite: { kind: "picture", pictureId: "hero-1" },
+  },
+};
+
+const sheenClip: Clip = {
+  kind: "effect",
+  id: "sheen",
+  name: "sheen",
+  place: { kind: "element", id: "hero" },
+  length: 500,
+  recipe: {
+    kind: "sheen",
+    color: 0xffffff,
+    opacity: 0.8,
+    width: 0.2,
+    angle: 0,
+    period: 500,
+  },
+};
+
+const glowClip: Clip = {
+  kind: "effect",
+  id: "glow",
+  name: "glow",
+  place: { kind: "element", id: "hero" },
+  length: 500,
+  recipe: {
+    kind: "glow",
+    color: 0xffd779,
+    opacity: 0.6,
+    radius: 8,
+  },
+};
+
+const framesClip: Clip = {
+  kind: "frames",
+  id: "burst-frames",
+  name: "burst-frames",
+  place: { kind: "element", id: "hero" },
+  sheet: "hero-1",
+  columns: 2,
+  count: 4,
+  fps: 10,
+  length: 400,
+  repeat: false,
+};
+
+const seqClip: Clip = {
+  kind: "sequence",
+  id: "combo",
+  name: "combo",
+  length: 1000,
+  markers: [{ name: "hit", at: 200 }],
+  blocks: [
+    { id: "m", clipId: "move-b", start: 0, length: 1000 },
+    { id: "p", clipId: "spark", start: 0, length: 500 },
+    { id: "s", clipId: "sheen", start: 0, length: 500 },
+    { id: "g", clipId: "glow", start: 0, length: 500 },
+    { id: "f", clipId: "burst-frames", start: 0, length: 400 },
+  ],
+};
+
+const motion: MotionDocument = {
+  schemaVersion: 1,
+  rigs: [
+    {
+      target: { kind: "element", id: "hero" },
+      variant,
+      bones: [{ id: "root", name: "root", joint: { x: 50, y: 50 } }],
+      parts: [
+        {
+          id: "body",
+          pictureId: "hero-1",
+          region: { x: 0, y: 0, width: 100, height: 100 },
+          mesh: {
+            vertices: [
+              [0, 0, [["root", 1]]],
+              [100, 0, [["root", 1]]],
+              [100, 100, [["root", 1]]],
+              [0, 100, [["root", 1]]],
+            ],
+            indices: [0, 1, 2, 0, 2, 3],
+          },
+        },
+      ],
+    },
+  ],
+  clips: [
+    moveA,
+    moveB,
+    particlesClip,
+    sheenClip,
+    glowClip,
+    framesClip,
+    seqClip,
+  ],
+};
+
+function openPlayer() {
+  const rigParent = new Container();
+  const rest = new Container();
+  const front = new Container();
+  const artwork = new Container();
+  const texture = new Texture({ label: "hero-1" });
+  const player = playMotion(
+    {
+      layout: scene,
+      pictures: new Map([["hero-1", texture]]),
+      front: () => front,
+      artwork: () => artwork,
+      rig: () => ({
+        parent: rigParent,
+        rest,
+        layers: [
+          {
+            kind: "artwork",
+            transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+            tint: "#ffffff",
+            opacity: 1,
+          },
+        ],
+      }),
+    },
+    motion,
+  );
+  const firstVertex = () => {
+    const search = (node: Container): Mesh | undefined => {
+      if (node instanceof Mesh) return node;
+      for (const child of node.children) {
+        const found = search(child);
+        if (found) return found;
+      }
+      return undefined;
+    };
+    const mesh = search(rigParent);
+    if (!mesh || !(mesh.geometry instanceof MeshGeometry)) return undefined;
+    return [mesh.geometry.positions[0]!, mesh.geometry.positions[1]!] as const;
+  };
+  return { player, front, artwork, firstVertex };
+}
+
+describe("play options: blend", () => {
+  it("blends over 120 ms by default, shows at once with blend 0, and honors custom blend durations", () => {
+    const earlier = [{ clip: moveA, start: -500, end: 500 }];
+
+    const def = momentAt(motion, moveB, 60, { earlier });
+    expect(def?.whole.tx).toBeCloseTo(50);
+    expect(def?.whole.ty).toBeCloseTo(-40);
+
+    const instant = momentAt(motion, moveB, 0, { earlier, blend: 0 });
+    expect(instant?.whole.tx).toBeCloseTo(0);
+    expect(instant?.whole.ty).toBeCloseTo(-80);
+
+    const slow = momentAt(motion, moveB, 150, { earlier, blend: 300 });
+    expect(slow?.whole.tx).toBeCloseTo(50);
+    expect(slow?.whole.ty).toBeCloseTo(-40);
+  });
+
+  it("keeps an ended earlier clip alive for custom blend > 120 in playMotion even after forget", () => {
+    const { player, firstVertex } = openPlayer();
+    const idA = player.play("a", 0, {
+      target: { kind: "element", id: "hero" },
+    });
+    expect(idA).toBeDefined();
+    player.stop(idA!, 500);
+    player.play("b", 500, {
+      target: { kind: "element", id: "hero" },
+      blend: 400,
+    });
+    // Past 500 + 120, still halfway through the 400 ms blend at t = 700.
+    player.forget(650);
+    player.draw(700);
+    const [x, y] = firstVertex()!;
+    expect(x).toBeCloseTo(50);
+    expect(y).toBeCloseTo(-40);
+
+    // At t = 900, blend has completed.
+    player.draw(900);
+    const [xEnd, yEnd] = firstVertex()!;
+    expect(xEnd).toBeCloseTo(0);
+    expect(yEnd).toBeCloseTo(-80);
+    player.destroy();
+  });
+
+  it("shows at once with blend 0 in playMotion", () => {
+    const { player, firstVertex } = openPlayer();
+    player.play("a", 0, { target: { kind: "element", id: "hero" } });
+    player.play("b", 200, {
+      target: { kind: "element", id: "hero" },
+      blend: 0,
+    });
+    player.draw(200);
+    const [x, y] = firstVertex()!;
+    expect(x).toBeCloseTo(0);
+    expect(y).toBeCloseTo(-80);
+    player.destroy();
+  });
+
+  it("rejects invalid blend values", () => {
+    const { player } = openPlayer();
+    for (const bad of [-1, Number.NaN, Infinity]) {
+      expect(() => momentAt(motion, moveB, 0, { blend: bad })).toThrow(
+        RangeError,
+      );
+      expect(() =>
+        player.play("b", 0, {
+          target: { kind: "element", id: "hero" },
+          blend: bad,
+        }),
+      ).toThrow(RangeError);
+    }
+    player.destroy();
+  });
+});
+
+describe("play options: strength", () => {
+  it("multiplies movement strength, with 0 returning the rest pose", () => {
+    // moveB has own strength 0.8 and pose y = -100, so full = -80, half = -40, zero = 0.
+    const full = momentAt(motion, moveB, 500);
+    const half = momentAt(motion, moveB, 500, { strength: 0.5 });
+    const zero = momentAt(motion, moveB, 500, { strength: 0 });
+    expect(full?.whole.ty).toBeCloseTo(-80);
+    expect(half?.whole.ty).toBeCloseTo(-40);
+    expect(zero?.whole.ty).toBeCloseTo(0);
+  });
+
+  it("fades particles, sheen, and glow and draws nothing for effects and frames at strength 0", () => {
+    const pHalf = momentAt(motion, particlesClip, 100, { strength: 0.5 });
+    expect(
+      pHalf?.kind === "effect" &&
+        pHalf.recipe.kind === "particles" &&
+        pHalf.recipe.particles.every((p) => Math.abs(p.opacity - 0.4) < 1e-6),
+    ).toBe(true);
+    expect(
+      momentAt(motion, particlesClip, 100, { strength: 0 }),
+    ).toBeUndefined();
+
+    const sHalf = momentAt(motion, sheenClip, 100, { strength: 0.5 });
+    expect(
+      sHalf?.kind === "effect" &&
+        sHalf.recipe.kind === "sheen" &&
+        sHalf.recipe.opacity,
+    ).toBeCloseTo(0.4);
+    expect(momentAt(motion, sheenClip, 100, { strength: 0 })).toBeUndefined();
+
+    const gHalf = momentAt(motion, glowClip, 100, { strength: 0.5 });
+    expect(
+      gHalf?.kind === "effect" &&
+        gHalf.recipe.kind === "glow" &&
+        gHalf.recipe.opacity,
+    ).toBeCloseTo(0.3);
+    expect(momentAt(motion, glowClip, 100, { strength: 0 })).toBeUndefined();
+
+    const fHalf = momentAt(motion, framesClip, 100, { strength: 0.5 });
+    expect(fHalf?.kind).toBe("frames");
+    expect(momentAt(motion, framesClip, 100, { strength: 0 })).toBeUndefined();
+  });
+
+  it("applies strength to every block of a sequence while keeping marker and end times", () => {
+    expect(clipEnd(seqClip)).toBe(1000);
+    expect(markersBetween(seqClip, 0, 500)).toEqual([{ name: "hit", at: 200 }]);
+
+    const zero = momentAt(motion, seqClip, 100, { strength: 0 });
+    expect(zero.kind).toBe("sequence");
+    if (zero.kind === "sequence") {
+      // Only the movement block remains (at rest pose); effects and frames draw nothing.
+      expect(zero.blocks.map((b) => b.id)).toEqual(["m"]);
+      expect(
+        zero.blocks[0]?.moment.kind === "movement" &&
+          zero.blocks[0].moment.whole.ty,
+      ).toBeCloseTo(0);
+    }
+
+    const half = momentAt(motion, seqClip, 100, { strength: 0.5 });
+    expect(half.kind).toBe("sequence");
+    if (half.kind === "sequence") {
+      expect(half.blocks.map((b) => b.id)).toEqual(["m", "p", "s", "g", "f"]);
+      const moveBlock = half.blocks.find((b) => b.id === "m")!.moment;
+      expect(moveBlock.kind === "movement" && moveBlock.whole.ty).toBeCloseTo(
+        -40,
+      );
+      const glowBlock = half.blocks.find((b) => b.id === "g")!.moment;
+      expect(
+        glowBlock.kind === "effect" &&
+          glowBlock.recipe.kind === "glow" &&
+          glowBlock.recipe.opacity,
+      ).toBeCloseTo(0.3);
+    }
+  });
+
+  it("fades particles and hides effects and frames at strength 0 in playMotion", () => {
+    const { player, front, firstVertex } = openPlayer();
+    player.play("combo", 0, { strength: 0 });
+    player.draw(100);
+    expect(firstVertex()![1]).toBeCloseTo(0);
+    expect(front.children).toHaveLength(0);
+    player.destroy();
+
+    const half = openPlayer();
+    half.player.play("spark", 0, { strength: 0.5 });
+    half.player.draw(100);
+    const particleGroup = half.front.children[0]!;
+    const sprites = particleGroup.children.filter(
+      (child): child is Sprite => child instanceof Sprite && child.visible,
+    );
+    expect(sprites.length).toBe(4);
+    expect(sprites[0]!.alpha).toBeCloseTo(0.4);
+    half.player.destroy();
+  });
+
+  it("rejects invalid strength values", () => {
+    const { player } = openPlayer();
+    for (const bad of [-0.1, 1.1, Number.NaN, Infinity]) {
+      expect(() => momentAt(motion, moveB, 0, { strength: bad })).toThrow(
+        RangeError,
+      );
+      expect(() =>
+        player.play("b", 0, {
+          target: { kind: "element", id: "hero" },
+          strength: bad,
+        }),
+      ).toThrow(RangeError);
+    }
+    player.destroy();
+  });
+});
