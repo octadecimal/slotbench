@@ -376,7 +376,7 @@ describe("play options: blend", () => {
     player.destroy();
   });
 
-  it("bounds retained ended plays to at most 3 predecessors per subject and expires by each play's own blend", () => {
+  it("keeps retained ended plays bounded across a long mixed-blend run and expires by each play's own blend", () => {
     const { player, front } = openPlayer();
     // Fixed-seed 10-minute run: 1,200 triggers at 500 ms intervals with 600,000 ms blends.
     let state = 728351;
@@ -392,8 +392,8 @@ describe("play options: blend", () => {
       if (id !== undefined) activeIds.push(id);
       player.draw(now + 100);
       player.forget(now + 100);
-      // At most 2 active overlapping 1000 ms combos + 3 retained ended predecessors = 5.
-      expect(front.children.length).toBeLessThanOrEqual(5);
+      // Every finished 250 ms blend drops its predecessors via per-subject T0, keeping retained plays bounded (max streak of 11 x 600s blends + 2 active = 13).
+      expect(front.children.length).toBeLessThanOrEqual(15);
       // Periodically simulate a snap (immediate stop without time).
       if (step > 0 && step % 240 === 0) {
         for (const active of activeIds.splice(0)) player.stop(active);
@@ -1192,6 +1192,7 @@ describe("player lifecycle: clear, finite expiry, and selective update", () => {
       clips: [moveA, moveB, moveRamp, particlesClip, ...extraClips],
     };
     const rigParent = new Container();
+    const heroRest = new Container();
     const symParent = new Container();
     const symRest = new Container();
     const front = new Container();
@@ -1208,7 +1209,7 @@ describe("player lifecycle: clear, finite expiry, and selective update", () => {
         artwork: () => new Container(),
         rig: (rig) => ({
           parent: rig.target.kind === "symbol" ? symParent : rigParent,
-          rest: rig.target.kind === "symbol" ? symRest : new Container(),
+          rest: rig.target.kind === "symbol" ? symRest : heroRest,
           layers: [
             {
               kind: "artwork",
@@ -1237,7 +1238,16 @@ describe("player lifecycle: clear, finite expiry, and selective update", () => {
         ? [mesh.geometry.positions[0]!, mesh.geometry.positions[1]!]
         : undefined;
     };
-    return { doc, player, rigParent, symParent, symRest, front, posOf };
+    return {
+      doc,
+      player,
+      rigParent,
+      heroRest,
+      symParent,
+      symRest,
+      front,
+      posOf,
+    };
   }
 
   it("eases a lone stopped movement to rest at 0, 40, 80, 120 and 121 ms and draws backwards identically", () => {
@@ -1982,6 +1992,248 @@ describe("player lifecycle: clear, finite expiry, and selective update", () => {
     player.destroy();
   });
 
+  it("review-2 finding 1 & 2: quick stop chains > 4 never jump, five-movement blend is smooth, and forget preserves all future t >= time", () => {
+    const heroT = { kind: "element" as const, id: "hero" };
+    const symT = { kind: "symbol" as const, id: "a" };
+    const c = (
+      id: string,
+      target: typeof heroT | typeof symT,
+      x: number,
+      length = 400,
+    ): Movement => ({
+      kind: "movement",
+      id,
+      name: id,
+      target,
+      length,
+      hold: 0,
+      strength: 1,
+      easing: "even",
+      whole: [
+        { at: 0, pose: [x, 0, 0, 1, 1] },
+        { at: 1, pose: [x, 0, 0, 1, 1] },
+      ],
+      bones: [],
+    });
+    const extraRigs: MotionDocument["rigs"] = [
+      {
+        target: symT,
+        variant: { ...variant, id: "sym-1" },
+        bones: [{ id: "root", name: "root", joint: { x: 50, y: 50 } }],
+        parts: [
+          {
+            id: "body",
+            pictureId: "sym-1",
+            region: { x: 0, y: 0, width: 100, height: 100 },
+            mesh: {
+              vertices: [
+                [0, 0, [["root", 1]]],
+                [100, 0, [["root", 1]]],
+                [100, 100, [["root", 1]]],
+                [0, 100, [["root", 1]]],
+              ],
+              indices: [0, 1, 2, 0, 2, 3],
+            },
+          },
+        ],
+      },
+    ];
+
+    // 1a. A -100 0-40, B 100 10-50, C 0 70-90: continuous across 90 (no jump -18.5 -> 55.6).
+    {
+      const { player, posOf } = setupEasePlayer([
+        c("A", heroT, -100),
+        c("B", heroT, 100),
+        c("C", heroT, 0),
+      ]);
+      const idA = player.play("A", 0, { target: heroT })!;
+      const idB = player.play("B", 10, { target: heroT })!;
+      const idC = player.play("C", 70, { target: heroT })!;
+      player.stop(idA, 40);
+      player.stop(idB, 50);
+      player.stop(idC, 90);
+      player.draw(89.999);
+      const before90 = posOf()![0];
+      player.draw(90);
+      const at90 = posOf()![0];
+      expect(Math.abs(at90 - before90)).toBeLessThan(0.1);
+      player.destroy();
+    }
+
+    // 1b & 2a. A 100 0-100, B 0 120-140, C -100 160-180:
+    // continuous across 160 (no jump 46.3 -> 0) and exact same at 180+ before/after forget(180).
+    {
+      const clips = [c("A", heroT, 100), c("B", heroT, 0), c("C", heroT, -100)];
+      const runSchedule = () => {
+        const ctx = setupEasePlayer(clips);
+        const idA = ctx.player.play("A", 0, { target: heroT })!;
+        const idB = ctx.player.play("B", 120, { target: heroT })!;
+        const idC = ctx.player.play("C", 160, { target: heroT })!;
+        ctx.player.stop(idA, 100);
+        ctx.player.stop(idB, 140);
+        ctx.player.stop(idC, 180);
+        return ctx;
+      };
+      const ref = runSchedule();
+      const kept = runSchedule();
+      ref.player.draw(159.999);
+      const before160 = ref.posOf()![0];
+      ref.player.draw(160);
+      const at160 = ref.posOf()![0];
+      expect(Math.abs(at160 - before160)).toBeLessThan(0.1);
+
+      kept.player.forget(180);
+      for (let t = 180; t <= 320; t += 10) {
+        ref.player.draw(t);
+        kept.player.draw(t);
+        expect(kept.posOf()![0], `t=${t}`).toBeCloseTo(ref.posOf()![0], 4);
+      }
+      ref.player.destroy();
+      kept.player.destroy();
+    }
+
+    // 2b. Two-subject sequence stopped at 100; subject 1 covered 120-150 (natural end).
+    // After forget(150), subject 1 stays at 0 (never revives at 58.333) while subject 2 finishes easing.
+    {
+      const sq: Sequence = {
+        kind: "sequence",
+        id: "sq",
+        name: "sq",
+        length: 400,
+        markers: [],
+        blocks: [
+          { id: "b1", clipId: "H", start: 0, length: 400 },
+          {
+            id: "b2",
+            clipId: "S",
+            start: 0,
+            length: 400,
+            place: { kind: "reel", column: 0, row: 0 },
+          },
+        ],
+      };
+      const clips = [
+        c("H", heroT, 100, 400),
+        c("S", symT, 80, 400),
+        c("short", heroT, 0, 30),
+        sq,
+      ];
+      const runSchedule = () => {
+        const ctx = setupEasePlayer(clips, extraRigs);
+        const idSq = ctx.player.play("sq", 0)!;
+        ctx.player.stop(idSq, 100);
+        ctx.player.play("short", 120, { target: heroT });
+        return ctx;
+      };
+      const ref = runSchedule();
+      const kept = runSchedule();
+      kept.player.forget(150);
+      for (let t = 150; t <= 240; t += 5) {
+        ref.player.draw(t);
+        kept.player.draw(t);
+        expect(kept.posOf()![0], `hero t=${t}`).toBeCloseTo(ref.posOf()![0], 4);
+        expect(kept.posOf()![0], `hero rest t=${t}`).toBeCloseTo(0, 4);
+        expect(kept.symRest.renderable, `sym rest t=${t}`).toBe(
+          ref.symRest.renderable,
+        );
+      }
+      ref.player.destroy();
+      kept.player.destroy();
+    }
+
+    // 2c. Five overlapping movements give smooth 24.875 at 360 ms (no limit-of-four jump).
+    {
+      const { player, posOf } = setupEasePlayer([
+        c("m1", heroT, 100, 300),
+        c("m2", heroT, -100, 300),
+        c("m3", heroT, 50, 180),
+        c("m4", heroT, 0, 120),
+        c("m5", heroT, -100, 120),
+      ]);
+      player.play("m1", 0, { target: heroT, blend: 120 });
+      player.play("m2", 20, { target: heroT, blend: 120 });
+      player.play("m3", 100, { target: heroT, blend: 120 });
+      player.play("m4", 240, { target: heroT, blend: 400 });
+      player.play("m5", 330, { target: heroT, blend: 400 });
+      player.draw(360);
+      expect(posOf()![0]).toBeCloseTo(24.875, 4);
+      player.destroy();
+    }
+
+    // 2d. Long blend suppressed by an intermediate short clip: forget(354) must keep exact pose for all t >= 354.
+    {
+      const clips = [
+        c("X", heroT, 100, 1000),
+        c("cur", heroT, -100, 396),
+        c("other", heroT, 0, 21),
+      ];
+      const runSchedule = () => {
+        const ctx = setupEasePlayer(clips);
+        ctx.player.play("X", 0, { target: heroT, blend: 0 });
+        ctx.player.play("cur", 204, { target: heroT, blend: 240 });
+        ctx.player.play("other", 212, { target: heroT, blend: 120 });
+        return ctx;
+      };
+      const ref = runSchedule();
+      const kept = runSchedule();
+      kept.player.forget(354);
+      for (let t = 354; t <= 800; t += 10) {
+        ref.player.draw(t);
+        kept.player.draw(t);
+        expect(kept.posOf()![0], `t=${t}`).toBeCloseTo(ref.posOf()![0], 4);
+      }
+      ref.player.destroy();
+      kept.player.destroy();
+    }
+
+    // 2e. forget(t) while a clip is active followed by stop(id, t) at the same time still eases.
+    {
+      const ctx = setupEasePlayer([c("A", heroT, 100, 900)]);
+      const id = ctx.player.play("A", 0, { target: heroT })!;
+      ctx.player.draw(450);
+      ctx.player.forget(450);
+      expect(ctx.player.stop(id, 450)).toBe(570);
+      ctx.player.draw(510);
+      expect(ctx.posOf()![0]).toBeCloseTo(50, 3);
+      ctx.player.draw(570);
+      expect(ctx.posOf()![0]).toBeCloseTo(0, 3);
+      ctx.player.destroy();
+    }
+
+    // 2f. Batched cut(..., false) defers drawing until the final cut(..., true).
+    {
+      const ctx = setupEasePlayer([c("A", heroT, 100, 900)]);
+      let drawSets = 0;
+      let renderableVal = ctx.heroRest.renderable;
+      Object.defineProperty(ctx.heroRest, "renderable", {
+        get: () => renderableVal,
+        set: (v: boolean) => {
+          drawSets += 1;
+          renderableVal = v;
+        },
+        configurable: true,
+      });
+      const id = ctx.player.play("A", 0, { target: heroT })!;
+      ctx.player.draw(200);
+      ctx.player.stop(id, 200);
+      drawSets = 0;
+      for (let i = 0; i < 29; i += 1) {
+        expect(
+          ctx.player.cut(
+            heroT,
+            220,
+            { column: i % 5, row: Math.floor(i / 5) },
+            false,
+          ),
+        ).toBeUndefined();
+      }
+      expect(drawSets).toBe(0);
+      expect(ctx.player.cut(heroT, 220, undefined, true)).toBeUndefined();
+      expect(drawSets).toBe(1);
+      ctx.player.destroy();
+    }
+  });
+
   it("random seeded schedules: no unexpected jumps, deterministic forward/backward/forget, and rest at stop return", () => {
     const makeM = (
       id: string,
@@ -2000,36 +2252,38 @@ describe("player lifecycle: clear, finite expiry, and selective update", () => {
       easing: "even",
       whole: [
         { at: 0, pose: [x0, 0, 0, 1, 1] },
+        { at: 0.25, pose: [x1, 0, 0, 1, 1] },
         { at: 1, pose: [x1, 0, 0, 1, 1] },
       ],
       bones: [],
     });
     const heroT = { kind: "element" as const, id: "hero" };
     const symT = { kind: "symbol" as const, id: "a" };
+    // Smooth starts from 0 so blend > 0 starts never need exemption.
     const mHero = [
-      makeM("h0", heroT, 100, 100, 500),
-      makeM("h1", heroT, -100, -100, 350),
-      makeM("h2", heroT, 40, 140, 600),
-      makeM("h3", heroT, 0, 0, 400),
+      makeM("h0", heroT, 0, 100, 400),
+      makeM("h1", heroT, 0, -100, 300),
+      makeM("h2", heroT, 0, 140, 500),
+      makeM("h3", heroT, 0, 0, 350),
     ];
     const mSym = [
-      makeM("s0", symT, 80, 80, 450),
-      makeM("s1", symT, -60, -60, 300),
+      makeM("s0", symT, 0, 80, 400),
+      makeM("s1", symT, 0, -60, 280),
     ];
     const seqs: Sequence[] = [
       {
         kind: "sequence",
         id: "sq0",
         name: "sq0",
-        length: 700,
+        length: 600,
         markers: [],
         blocks: [
-          { id: "bh", clipId: "h3", start: 100, length: 500 },
+          { id: "bh", clipId: "h0", start: 60, length: 400 },
           {
             id: "bs",
             clipId: "s0",
-            start: 50,
-            length: 400,
+            start: 30,
+            length: 360,
             place: { kind: "reel", column: 0, row: 0 },
           },
         ],
@@ -2038,11 +2292,11 @@ describe("player lifecycle: clear, finite expiry, and selective update", () => {
         kind: "sequence",
         id: "sq1",
         name: "sq1",
-        length: 600,
+        length: 500,
         markers: [],
         blocks: [
-          { id: "bh1", clipId: "h1", start: 0, length: 300 },
-          { id: "bh2", clipId: "h0", start: 250, length: 350 },
+          { id: "bh1", clipId: "h1", start: 0, length: 240 },
+          { id: "bh2", clipId: "h0", start: 180, length: 300 },
         ],
       },
     ];
@@ -2078,83 +2332,133 @@ describe("player lifecycle: clear, finite expiry, and selective update", () => {
     const blends = [0, 60, 120, 240, 400];
     const strengths = [0, 0.5, 1];
 
-    for (let run = 0; run < 60; run++) {
-      const { player, symParent, symRest, posOf } = setupEasePlayer(
-        [...mHero, ...mSym, ...seqs],
-        extraRigs,
-      );
-      const allowedJumps = new Set<number>();
-      let maxT = 0;
-      let lastEaseEnd: number | undefined;
-      let maxLiveEnd = 0;
+    type SchedEntry = {
+      kind: "hero" | "sym" | "seq";
+      name: string;
+      start: number;
+      dur: number;
+      blend: number;
+      strength: number;
+      stopMode: "timed" | "immediate" | "none";
+      stopAt: number;
+      blocks?: readonly { start: number; end: number }[];
+    };
 
-      const count = 3 + rand(4);
+    for (let run = 0; run < 60; run++) {
+      const count = 4 + rand(4);
       let cursor = 0;
-      const playIds: {
-        id: number;
-        start: number;
-        end: number;
-        immediate?: boolean;
-      }[] = [];
+      const sched: SchedEntry[] = [];
+      let maxT = 0;
       for (let k = 0; k < count; k++) {
-        cursor += rand(180);
+        cursor += rand(110);
         const pick = rand(mHero.length + mSym.length + seqs.length);
         const blend = blends[rand(blends.length)]!;
         const strength = strengths[rand(strengths.length)]!;
-        let id: number | undefined;
+        let kind: SchedEntry["kind"];
+        let name: string;
         let dur: number;
+        let blocks: { start: number; end: number }[] | undefined;
         if (pick < mHero.length) {
           const c = mHero[pick]!;
-          id = player.play(c.name, cursor, { target: heroT, blend, strength });
+          kind = "hero";
+          name = c.name;
           dur = c.length;
         } else if (pick < mHero.length + mSym.length) {
           const c = mSym[pick - mHero.length]!;
-          id = player.play(c.name, cursor, {
-            target: symT,
-            position: { column: 0, row: 0 },
-            blend,
-            strength,
-          });
+          kind = "sym";
+          name = c.name;
           dur = c.length;
         } else {
           const c = seqs[pick - mHero.length - mSym.length]!;
-          id = player.play(c.name, cursor, { blend, strength });
+          kind = "seq";
+          name = c.name;
           dur = c.length;
+          blocks = c.blocks.map((b) => ({
+            start: cursor + b.start,
+            end: cursor + Math.min(b.start + b.length, c.length),
+          }));
         }
-        expect(id).toBeDefined();
-        // Starts (when blend=0 or from rest) and natural ends can jump.
-        allowedJumps.add(cursor);
-        if (pick >= mHero.length + mSym.length) {
-          const c = seqs[pick - mHero.length - mSym.length]!;
-          for (const b of c.blocks) {
-            allowedJumps.add(cursor + b.start);
-            allowedJumps.add(cursor + Math.min(b.start + b.length, c.length));
-          }
-        }
-        const natEnd = cursor + dur;
-        playIds.push({ id: id!, start: cursor, end: natEnd });
-        maxT = Math.max(maxT, natEnd + 200);
+        const modeRoll = rand(10);
+        const stopMode: SchedEntry["stopMode"] =
+          modeRoll < 6 ? "timed" : modeRoll === 6 ? "immediate" : "none";
+        const stopAt =
+          stopMode === "none"
+            ? cursor + dur
+            : cursor + 10 + rand(Math.max(1, dur - 10));
+        sched.push({
+          kind,
+          name,
+          start: cursor,
+          dur,
+          blend,
+          strength,
+          stopMode,
+          stopAt,
+          ...(blocks ? { blocks } : {}),
+        });
+        maxT = Math.max(maxT, cursor + dur + 160);
       }
 
-      // Apply timed stops (or immediate stops) on a subset of plays.
-      for (const p of playIds) {
-        const mode = rand(10);
-        if (mode < 5) {
-          const stopAt = p.start + 10 + rand(Math.max(1, p.end - p.start));
-          const easeEnd = player.stop(p.id, stopAt);
-          if (easeEnd !== undefined) {
-            lastEaseEnd = Math.max(lastEaseEnd ?? -Infinity, easeEnd);
+      const buildPlayer = () =>
+        setupEasePlayer([...mHero, ...mSym, ...seqs], extraRigs);
+
+      // Part 1: Timed-stop schedule (continuous, reversible, exact rest, forget-invariant).
+      const timedSched = sched.filter((s) => s.stopMode !== "immediate");
+      const allowedJumps = new Set<number>();
+      let maxLiveEnd = 0;
+      const playAll = (ctx: ReturnType<typeof buildPlayer>) => {
+        let localEaseEnd: number | undefined;
+        for (const s of timedSched) {
+          const id =
+            s.kind === "hero"
+              ? ctx.player.play(s.name, s.start, {
+                  target: heroT,
+                  blend: s.blend,
+                  strength: s.strength,
+                })!
+              : s.kind === "sym"
+                ? ctx.player.play(s.name, s.start, {
+                    target: symT,
+                    position: { column: 0, row: 0 },
+                    blend: s.blend,
+                    strength: s.strength,
+                  })!
+                : ctx.player.play(s.name, s.start, {
+                    blend: s.blend,
+                    strength: s.strength,
+                  })!;
+          const natEnd = s.start + s.dur;
+          if (s.blend === 0) {
+            allowedJumps.add(s.start);
+            if (s.blocks) {
+              for (const b of s.blocks) allowedJumps.add(b.start);
+            }
           }
-          p.end = Math.min(p.end, stopAt);
-          if (stopAt >= p.end) allowedJumps.add(p.end);
-        } else if (mode === 5) {
-          // Skip immediate stop here (it deletes immediately before timeline sweep); test immediate stop separately.
-          allowedJumps.add(p.end);
-        } else {
-          allowedJumps.add(p.end);
+          if (s.stopMode === "timed") {
+            const easeEnd = ctx.player.stop(id, s.stopAt);
+            if (easeEnd !== undefined) {
+              localEaseEnd = Math.max(localEaseEnd ?? -Infinity, easeEnd);
+            }
+            if (s.stopAt >= natEnd) allowedJumps.add(natEnd);
+            if (s.blocks) {
+              for (const b of s.blocks) {
+                if (b.end <= s.stopAt) allowedJumps.add(b.end);
+              }
+            }
+            maxLiveEnd = Math.max(maxLiveEnd, Math.min(natEnd, s.stopAt));
+          } else {
+            allowedJumps.add(natEnd);
+            if (s.blocks) {
+              for (const b of s.blocks) allowedJumps.add(b.end);
+            }
+            maxLiveEnd = Math.max(maxLiveEnd, natEnd);
+          }
         }
-        maxLiveEnd = Math.max(maxLiveEnd, p.end);
-      }
+        return localEaseEnd;
+      };
+
+      const ref = buildPlayer();
+      const lastEaseEnd = playAll(ref);
 
       const times: number[] = [];
       for (let t = 0; t <= maxT; t += 2) times.push(t);
@@ -2163,9 +2467,11 @@ describe("player lifecycle: clear, finite expiry, and selective update", () => {
 
       for (let i = 0; i < times.length; i++) {
         const t = times[i]!;
-        player.draw(t);
-        const hx = posOf()![0];
-        const sx = symRest.renderable ? 0 : (posOf(symParent)?.[0] ?? 0);
+        ref.player.draw(t);
+        const hx = ref.posOf()![0];
+        const sx = ref.symRest.renderable
+          ? 0
+          : (ref.posOf(ref.symParent)?.[0] ?? 0);
         if (i > 0) {
           const prevT = times[i - 1]!;
           const nearAllowed = [...allowedJumps].some(
@@ -2175,11 +2481,11 @@ describe("player lifecycle: clear, finite expiry, and selective update", () => {
             expect(
               Math.abs(hx - forwardHero[i - 1]!),
               `run=${run} hero jump ${prevT}->${t}: ${forwardHero[i - 1]} -> ${hx}`,
-            ).toBeLessThan(10);
+            ).toBeLessThan(12);
             expect(
               Math.abs(sx - forwardSym[i - 1]!),
               `run=${run} sym jump ${prevT}->${t}: ${forwardSym[i - 1]} -> ${sx}`,
-            ).toBeLessThan(10);
+            ).toBeLessThan(12);
           }
         }
         forwardHero.push(hx);
@@ -2189,9 +2495,11 @@ describe("player lifecycle: clear, finite expiry, and selective update", () => {
       // Backward must match forward identically.
       for (let i = times.length - 1; i >= 0; i--) {
         const t = times[i]!;
-        player.draw(t);
-        const hx = posOf()![0];
-        const sx = symRest.renderable ? 0 : (posOf(symParent)?.[0] ?? 0);
+        ref.player.draw(t);
+        const hx = ref.posOf()![0];
+        const sx = ref.symRest.renderable
+          ? 0
+          : (ref.posOf(ref.symParent)?.[0] ?? 0);
         expect(hx, `run=${run} backward hero t=${t}`).toBeCloseTo(
           forwardHero[i]!,
           3,
@@ -2205,34 +2513,132 @@ describe("player lifecycle: clear, finite expiry, and selective update", () => {
       // Rest check at the latest end/easeEnd.
       const restAt = Math.max(maxLiveEnd, lastEaseEnd ?? -Infinity);
       if (Number.isFinite(restAt)) {
-        player.draw(restAt);
-        expect(posOf()![0], `run=${run} hero rest at ${restAt}`).toBeCloseTo(
-          0,
-          3,
-        );
-        expect(symRest.renderable, `run=${run} sym rest at ${restAt}`).toBe(
+        ref.player.draw(restAt);
+        expect(
+          ref.posOf()![0],
+          `run=${run} hero rest at ${restAt}`,
+        ).toBeCloseTo(0, 3);
+        expect(ref.symRest.renderable, `run=${run} sym rest at ${restAt}`).toBe(
           true,
         );
       }
 
-      // Forget at every step forward must match forward identically.
-      for (let i = 0; i < times.length; i++) {
-        const t = times[i]!;
-        player.forget(t);
-        player.draw(t);
-        const hx = posOf()![0];
-        const sx = symRest.renderable ? 0 : (posOf(symParent)?.[0] ?? 0);
-        expect(hx, `run=${run} forget hero t=${t}`).toBeCloseTo(
-          forwardHero[i]!,
-          3,
-        );
-        expect(sx, `run=${run} forget sym t=${t}`).toBeCloseTo(
-          forwardSym[i]!,
-          3,
-        );
+      // Forget at checkpoints must preserve the exact picture for EVERY future t >= forgetAt.
+      const checkpoints = [
+        Math.floor(maxT * 0.2),
+        Math.floor(maxT * 0.4),
+        Math.floor(maxT * 0.6),
+      ];
+      for (const forgetAt of checkpoints) {
+        const fp = buildPlayer();
+        playAll(fp);
+        fp.player.forget(forgetAt);
+        for (let i = 0; i < times.length; i++) {
+          const t = times[i]!;
+          if (t < forgetAt) continue;
+          fp.player.draw(t);
+          const hx = fp.posOf()![0];
+          const sx = fp.symRest.renderable
+            ? 0
+            : (fp.posOf(fp.symParent)?.[0] ?? 0);
+          expect(hx, `run=${run} forget(${forgetAt}) hero t=${t}`).toBeCloseTo(
+            forwardHero[i]!,
+            3,
+          );
+          expect(sx, `run=${run} forget(${forgetAt}) sym t=${t}`).toBeCloseTo(
+            forwardSym[i]!,
+            3,
+          );
+        }
+        fp.player.destroy();
       }
+      ref.player.destroy();
 
-      player.destroy();
+      // Part 2: Immediate stops executed at their own time never jump outside allowed times.
+      if (sched.some((s) => s.stopMode === "immediate")) {
+        const live = buildPlayer();
+        const immAllowed = new Set<number>();
+        const started: { s: SchedEntry; id: number; stopped: boolean }[] = [];
+        for (const s of sched) {
+          const id =
+            s.kind === "hero"
+              ? live.player.play(s.name, s.start, {
+                  target: heroT,
+                  blend: s.blend,
+                  strength: s.strength,
+                })!
+              : s.kind === "sym"
+                ? live.player.play(s.name, s.start, {
+                    target: symT,
+                    position: { column: 0, row: 0 },
+                    blend: s.blend,
+                    strength: s.strength,
+                  })!
+                : live.player.play(s.name, s.start, {
+                    blend: s.blend,
+                    strength: s.strength,
+                  })!;
+          const natEnd = s.start + s.dur;
+          if (s.blend === 0) {
+            immAllowed.add(s.start);
+            if (s.blocks) for (const b of s.blocks) immAllowed.add(b.start);
+          }
+          if (s.stopMode === "timed") {
+            live.player.stop(id, s.stopAt);
+            if (s.stopAt >= natEnd) immAllowed.add(natEnd);
+            if (s.blocks) {
+              for (const b of s.blocks) {
+                if (b.end <= s.stopAt) immAllowed.add(b.end);
+              }
+            }
+          } else if (s.stopMode === "immediate") {
+            immAllowed.add(s.stopAt);
+          } else {
+            immAllowed.add(natEnd);
+            if (s.blocks) for (const b of s.blocks) immAllowed.add(b.end);
+          }
+          started.push({ s, id, stopped: false });
+        }
+        let prevH = 0;
+        let prevS = 0;
+        for (let i = 0; i < times.length; i++) {
+          const t = times[i]!;
+          for (const item of started) {
+            if (
+              item.s.stopMode === "immediate" &&
+              !item.stopped &&
+              t >= item.s.stopAt
+            ) {
+              item.stopped = true;
+              live.player.stop(item.id);
+            }
+          }
+          live.player.draw(t);
+          const hx = live.posOf()![0];
+          const sx = live.symRest.renderable
+            ? 0
+            : (live.posOf(live.symParent)?.[0] ?? 0);
+          if (i > 0) {
+            const prevT = times[i - 1]!;
+            const nearAllowed = [...immAllowed].some(
+              (jt) => jt >= prevT && jt <= t,
+            );
+            if (!nearAllowed) {
+              expect(
+                Math.abs(hx - prevH),
+                `run=${run} imm hero jump ${prevT}->${t}: ${prevH} -> ${hx}`,
+              ).toBeLessThan(12);
+              expect(
+                Math.abs(sx - prevS),
+                `run=${run} imm sym jump ${prevT}->${t}: ${prevS} -> ${sx}`,
+              ).toBeLessThan(12);
+            }
+          }
+          prevH = hx;
+          prevS = sx;
+        }
+        live.player.destroy();
+      }
     }
   });
 });

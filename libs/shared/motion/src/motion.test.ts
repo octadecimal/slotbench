@@ -465,10 +465,10 @@ describe("momentAt", () => {
     expect(pointAt(incoming, 120, 0, options)?.[0]).toBeCloseTo(52);
   });
 
-  it("drops an oldest fourth predecessor and keeps different rigs independent", () => {
+  it("blends through a fourth predecessor smoothly and keeps different rigs independent", () => {
     const incoming = clip("current");
     const earlier = [
-      { clip: clip("drop", 1000), start: -40 },
+      { clip: clip("first", 1000), start: -40 },
       { clip: clip("oldest", 40), start: -30 },
       { clip: clip("middle", 60), start: -20 },
       { clip: clip("latest", 100), start: -10 },
@@ -480,7 +480,7 @@ describe("momentAt", () => {
         start: -5,
       },
     ];
-    expect(pointAt(incoming, 0, 0, { earlier })?.[0]).toBeCloseTo(52.0555556);
+    expect(pointAt(incoming, 0, 0, { earlier })?.[0]).toBeCloseTo(602.0555556);
   });
 
   it("blends a restarted clip from its own previous play and respects equal-start order", () => {

@@ -168,9 +168,9 @@ function movementStart(
   clip: Movement,
   start: number,
   end: number,
-  position?: ReelPosition,
-  blend = blendMs,
-  strength = 1,
+  position: ReelPosition | undefined,
+  blend: number,
+  strength: number,
   stop = false,
 ): MovementStart {
   return {
@@ -197,7 +197,7 @@ const byStart = (a: MovementStart, b: MovementStart) => a.start - b.start;
 export function planSubject(
   starts: readonly MovementStart[],
   time: number,
-  kept?: Set<number>,
+  findCut = false,
 ) {
   const ordered = [...starts].sort(byStart);
   const win = (t: number, before = false) => {
@@ -212,12 +212,7 @@ export function planSubject(
     }
     return -1;
   };
-  const at = (
-    index: number,
-    boundary: number,
-    atTime = boundary,
-    included = new Set([index]),
-  ): Sample => {
+  const at = (index: number, boundary: number, atTime = boundary): Sample => {
     const entry = ordered[index]!;
     const to = entry.rest
       ? restSample
@@ -232,10 +227,9 @@ export function planSubject(
     }
     if (atTime - change >= duration) return to;
     const prev = win(change, true);
-    if (prev < 0 || (included.size === 4 && !included.has(prev))) return to;
-    included.add(prev);
+    if (prev < 0) return to;
     return blend(
-      at(prev, change, entry.rest ? change : atTime, included),
+      at(prev, change, entry.rest ? change : atTime),
       to,
       (atTime - change) / duration,
     );
@@ -256,28 +250,31 @@ export function planSubject(
     });
     ordered.sort(byStart);
   }
-  if (kept) {
-    const visit = (i: number, t: number, d: number) => {
-      if (i < 0 || d > 4) return;
-      const e = ordered[i]!;
-      if (e.id !== undefined) kept.add(e.id);
-      if (e.rest) return visit(win(e.start, true), e.start, d + 1);
-      if (e.start + e.blend > t) visit(win(e.start, true), t, d + 1);
-      for (const o of ordered.slice(i + 1)) {
-        if (o.end <= e.end && (o.end + blendMs > t || e.start + e.blend > t))
-          visit(win(o.end, true), t, d + 1);
+  if (findCut) {
+    let t0 = win(time) < 0 ? time : -Infinity;
+    for (const { start, end, blend } of ordered)
+      for (const p of [end, start + blend, end + blendMs]) {
+        if (p >= time || p <= t0) continue;
+        const c = win(p);
+        const cur = ordered[c];
+        if (
+          !cur ||
+          (!cur.rest &&
+            (p >= cur.start + cur.blend || win(cur.start, true) < 0) &&
+            ordered
+              .slice(c + 1)
+              .every((o) => o.end > p || p >= o.end + blendMs))
+        )
+          t0 = p;
       }
-    };
-    ordered.forEach(
-      (m, i) => m.end > time && visit(i, Math.max(time, m.start), 1),
-    );
-    return [ordered, undefined] as const;
+    return [ordered, undefined, t0] as const;
   }
   const current = win(time);
   const raw = current < 0 ? undefined : at(current, time);
   return [
     ordered,
     raw && !(ordered[current]!.strength === 0 && isRest(raw)) ? raw : undefined,
+    -Infinity,
   ] as const;
 }
 
@@ -290,11 +287,11 @@ export function clipIndex(motion: MotionDocument) {
 
 function blockMovement(
   entry: NonNullable<ReturnType<typeof sequenceEntries>>[number],
-  position?: ReelPosition,
-  blend = blendMs,
-  strength = 1,
-  end = entry.end,
-  stopped = false,
+  position: ReelPosition | undefined,
+  blend: number,
+  strength: number,
+  end: number,
+  stop: boolean,
 ) {
   const place = placedAt(entry.place, position);
   return entry.clip.kind === "movement"
@@ -305,7 +302,7 @@ function blockMovement(
         place?.kind === "reel" ? place : undefined,
         blend,
         strength,
-        stopped,
+        stop,
       )
     : undefined;
 }
@@ -487,6 +484,8 @@ export function momentAt(
       options.position,
       playBlend,
       playStrength,
+      entry.end,
+      false,
     );
     if (!start) continue;
     if (!validTracks(start.clip, subjectBoneIds(motion, start.clip.target))) {
