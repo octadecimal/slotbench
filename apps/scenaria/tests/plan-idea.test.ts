@@ -440,7 +440,7 @@ void test('Slice 13b: agent rules include shape, autofill is enabled by default,
   const tmpDir = await mkdtemp(join(tmpdir(), 'scenaria-13b-paths-'));
   t.after(async () => { await rm(tmpDir, { recursive: true, force: true }); });
   const keyPath = join(tmpDir, 'or-key');
-  await writeFile(keyPath, 'sk-or-v1-' + 'a'.repeat(64));
+  await writeFile(keyPath, 'sk-or-v1-' + 'a'.repeat(64), { mode: 0o600 });
   let capturedSystemPrompt = '';
   const mockFetch = ((_url: string | URL | Request, init?: RequestInit) => {
     const rawBody = typeof init?.body === 'string' ? init.body : '{}';
