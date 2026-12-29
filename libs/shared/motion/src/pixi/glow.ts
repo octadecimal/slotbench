@@ -36,7 +36,7 @@ export function buildGlowTexture(
     !isDrawable(resource)
   )
     return undefined;
-  const s = Math.min(1, 128 / Math.max(w + 2 * radius, h + 2 * radius));
+  const s = Math.min(1, 128 / (Math.max(w, h) + 2 * radius));
   const px = (v: number) => Math.max(1, Math.floor(v * s));
   const sw = px(w),
     sh = px(h),
@@ -79,8 +79,8 @@ export function glowDrawing() {
       layer?: RenderLayer,
     ) {
       const idx = parent.getChildIndex(before);
-      const cur = sprite.parent === parent ? parent.getChildIndex(sprite) : -1;
-      if (sprite.parent !== parent || cur !== idx - 1)
+      const cur = sprite.parent === parent ? parent.getChildIndex(sprite) : -2;
+      if (cur !== idx - 1)
         parent.addChildAt(sprite, cur >= 0 && cur < idx ? idx - 1 : idx);
       if (layer) layer.attach(sprite);
       else sprite.parentRenderLayer?.detach(sprite);
@@ -119,12 +119,15 @@ export function fitRigTransform(
     r2 = 0,
     dot = 0,
     cross = 0;
-  for (const [i, part] of rig.parts.entries()) {
-    const rest = part.mesh.vertices;
+  for (let i = 0; i < rig.parts.length; i++) {
+    const rest = rig.parts[i]!.mesh.vertices;
     const pts = moment.parts[i]?.points;
     if (pts?.length !== rest.length) continue;
-    for (const [j, [rx, ry]] of rest.entries()) {
-      const [px, py] = pts[j]!;
+    for (let j = 0; j < rest.length; j++) {
+      const rx = rest[j]![0],
+        ry = rest[j]![1],
+        px = pts[j]![0],
+        py = pts[j]![1];
       sx0 += rx;
       sy0 += ry;
       sx1 += px;

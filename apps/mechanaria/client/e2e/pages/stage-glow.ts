@@ -94,6 +94,8 @@ declare global {
         readonly uploads: readonly string[];
       };
       readonly loseAndRestoreContext: () => Promise<void>;
+      readonly holdSeq: (promise: Promise<unknown>) => void;
+      readonly awaitSeq: () => Promise<void>;
     };
   }
 }
@@ -712,7 +714,7 @@ if (mode === "sample-six-reels") {
         name: "reel-glow",
         length: 800,
         place: { kind: "game" },
-        recipe: { kind: "glow", color: 0xffb52e, opacity: 0.9, radius: 60 },
+        recipe: { kind: "glow", color: 0xffffff, opacity: 1, radius: 60 },
       },
       {
         kind: "sequence",
@@ -906,6 +908,8 @@ const readCanvasPixel = (
   return [out[0]!, out[1]!, out[2]!];
 };
 
+let heldSeq: Promise<unknown> | undefined;
+
 window.stageGlowProof = {
   stage,
   canvas,
@@ -997,6 +1001,13 @@ window.stageGlowProof = {
     ext.restoreContext();
     await restored;
     await new Promise((r) => requestAnimationFrame(() => r(undefined)));
+  },
+  holdSeq(promise) {
+    heldSeq = promise;
+  },
+  async awaitSeq() {
+    await heldSeq;
+    heldSeq = undefined;
   },
 };
 
