@@ -452,9 +452,9 @@ Mockup revision 7 has eleven screens. The owner has not approved it yet, so it i
 | The check is right about where the reels are bounded. **No:** it missed 5 of 18 open ones | Slice 2b | It only warns, and the user looks |
 | The symbols end at the painted edge on pictures that nobody tuned the rule on. **No:** Slice 2e's rule met the strict test on 2 of 5 | Slice 2e | Slice 2f warns, and the user chooses |
 | The warning rings when symbols cover the frame, and only then. On 19 saved results it was right every time, but its limit was set after seeing them. On 12 new pictures it rang once too often and missed nothing | Slice 2f, on the next ten new games | The limit changes, or the user looks at every edge |
-| Words that name the look bring a sheet close to its scene, with outlines and without. One outlined game says yes, with one try. A game without outlines is untested | The real runs of Slice 13 | Other words, which is one change in one file, and more tries. Another model later |
+| Words that name the look bring a sheet close to its scene, with outlines and without. **Yes, on two new games,** one of each kind, by the owner's own look (Decision 39) | The real runs of Slice 13 | Other words, which is one change in one file, and more tries. Another model later |
 | A sheet belongs to its scene when the concept's reels are empty, as in every scene of the local app today. In one game the style was right, but heavier and glossier than the scene | The real runs of Slice 13 | A concept with named symbols, or a second sheet that follows the best symbols of the first |
-| A few words about the shape bring the right thing when the name alone does not. A gold ingot was painted as a round disc on six sheets of six. With its shape in words, one sheet had two clear bars, and its other five symbols stayed easy to know | The real runs of Slice 13b | The user names another thing, or paints again. The field stays for the user, and the agent leaves it empty |
+| A few words about the shape bring the right thing when the name alone does not. **Yes:** on two games, names that can mean two things were right 16 times of 18 with them and 6 times of 18 without. Clear names beside them stayed right. The sheets were judged without knowing which was which. In a concept it is untried | Slice 13b, and Slice 19 for a concept | The user names another thing, or paints again |
 | One finish, matched by code, helps in games that it was not tuned on. Its limits were set by eye on four, and decide most of the result | Slice 13 | No finish, which stays a choice |
 | Both pieces at the sides come out whole often enough, also beside a larger opening | Slice 13a | The smaller opening stays, more tries, or one edit that adds the missing piece |
 | A piece's own shadow and light look right on more games than the trial's | Slice 17 | The drawn shadow |
@@ -1018,7 +1018,7 @@ The light has a setting of its own, `sceneLighting`, beside `wholeGame`. Only th
 
 ### Slice 13: Paint symbols with today's models
 
-- **Status:** authorized on Dec 28, 2026
+- **Status:** merged in #898
 - **Merge:** on green
 - **Depends on:** Slice 7, Slice 9, Slice 11
 - **Risk:** data, shared protocol
@@ -1107,7 +1107,7 @@ The pictures stay out of the repository. The owner gets the page to look at, and
 
 ### Slice 13b: Say what shape a symbol has
 
-- **Status:** in progress
+- **Status:** merged in #901
 - **Merge:** on green
 - **Depends on:** Slice 8a, Slice 13
 - **Risk:** data, shared protocol
