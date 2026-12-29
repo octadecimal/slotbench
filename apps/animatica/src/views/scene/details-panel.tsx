@@ -8,6 +8,7 @@ import {
   ElementDownloadSummary,
   SceneDownloadSummary,
 } from "./download-summary.tsx";
+import { EffectPanel } from "./effect-panel.tsx";
 
 export { clipKindMeta, clipSubtext };
 
@@ -48,6 +49,8 @@ export function DetailsPanel() {
     canSolo,
     setSolo,
     activeClipId,
+    openEffectId,
+    openEffect,
     playing,
     playOrToggleClip,
     checkCommand,
@@ -59,6 +62,17 @@ export function DetailsPanel() {
     downloadSectionRef,
   } = studio;
   const { sizes } = docState;
+
+  const openEffectClip =
+    openEffectId !== null
+      ? docState.motion?.clips.find(
+          (c) => c.id === openEffectId && c.kind === "effect",
+        )
+      : undefined;
+
+  if (openEffectClip && openEffectClip.kind === "effect") {
+    return <EffectPanel clip={openEffectClip} />;
+  }
 
   if (!selectedItem) {
     const noneAnimated =
@@ -244,6 +258,7 @@ export function DetailsPanel() {
           thumbnailUrl={thumbnailUrl}
           panelHeadingRef={panelHeadingRef}
           playOrToggleClip={playOrToggleClip}
+          openEffect={openEffect}
           checkCommand={checkCommand}
           runCommand={runCommand}
           removeClipWithToast={removeClipWithToast}

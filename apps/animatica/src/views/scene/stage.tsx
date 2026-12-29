@@ -1,3 +1,5 @@
+import { effectUsesAppearsAt } from "@slotbench/animatica-document";
+import { resolvePlace, type LiveEffect, type Place } from "@slotbench/motion";
 import {
   useCallback,
   useEffect,
@@ -14,6 +16,7 @@ import {
 import {
   placeTagRects,
   sameSelection,
+  sceneForDrawing,
   type Rect,
   type TagPlacementInput,
 } from "../../scene-model.ts";
@@ -32,6 +35,7 @@ export function SceneStage() {
   const loadPicture = studio?.loadPicture;
   const registerLivePicture = studio?.registerLivePicture;
   const reportLiveStatus = studio?.reportLiveStatus;
+  const reportParticleCount = studio?.reportParticleCount;
   const reportActiveClipChange = studio?.reportActiveClipChange;
   const reportActiveClipChangeRef = useRef(reportActiveClipChange);
   reportActiveClipChangeRef.current = reportActiveClipChange;
@@ -95,6 +99,9 @@ export function SceneStage() {
       onActiveClipChange: (clipId) => {
         if (!cancelled) reportActiveClipChangeRef.current?.(clipId);
       },
+      onParticleCount: (count) => {
+        if (!cancelled) reportParticleCount?.(count);
+      },
     })
       .then((created) => {
         if (cancelled) {
@@ -114,7 +121,15 @@ export function SceneStage() {
         );
         created.setSoloTarget(latestRef.current.soloTarget);
         if (latestRef.current.activeClipId !== null) {
-          const started = created.playClip(latestRef.current.activeClipId);
+          const started = created.playClip(latestRef.current.activeClipId, {
+            loop: Boolean(
+              latestRef.current.motion?.clips.find(
+                (c) =>
+                  c.id === latestRef.current.activeClipId &&
+                  c.kind === "effect",
+              ),
+            ),
+          });
           if (!started) {
             reportActiveClipChangeRef.current?.(null);
           }
@@ -138,7 +153,13 @@ export function SceneStage() {
       controllerRef.current = null;
       registerLivePicture(null);
     };
-  }, [loadPicture, registerLivePicture, reportLiveStatus, sceneGeneration]);
+  }, [
+    loadPicture,
+    registerLivePicture,
+    reportLiveStatus,
+    reportParticleCount,
+    sceneGeneration,
+  ]);
 
   // Synchronously switch layout or solo box dimensions after DOM updates so there is no stretched or blank frame.
   const layout = studio?.layout;
@@ -298,6 +319,85 @@ export function SceneStage() {
     "--scene-h": height,
   };
 
+  const openEffectId = studio.openEffectId;
+  const pickingMode = studio.pickingMode;
+  const openEffectClip =
+    openEffectId !== null
+      ? (studio.docState.motion?.clips.find(
+          (c): c is LiveEffect => c.id === openEffectId && c.kind === "effect",
+        ) ?? undefined)
+      : undefined;
+  const examplePos = openEffectClip
+    ? studio.examplePositionFor(openEffectClip.id)
+    : undefined;
+
+  const activeLayout =
+    studio.layout === "portrait" && studio.docState.scene.layouts.portrait
+      ? studio.docState.scene.layouts.portrait
+      : studio.docState.scene.layouts.landscape;
+
+  let hereOverlay: {
+    readonly leftPct: number;
+    readonly topPct: number;
+    readonly widthPct: number;
+    readonly heightPct: number;
+    readonly isScreen: boolean;
+    readonly isGame: boolean;
+    readonly label: string;
+  } | null = null;
+
+  if (openEffectClip && pickingMode === null && !studio.solo) {
+    const resolved = resolvePlace(
+      sceneForDrawing(studio.docState.scene),
+      openEffectClip.place,
+      openEffectClip.place.kind === "game" ? examplePos : undefined,
+      studio.layout,
+    );
+    if (resolved.kind === "placed") {
+      const { box } = resolved;
+      const isScreen = openEffectClip.place.kind === "screen";
+      const isGame = openEffectClip.place.kind === "game";
+      const prefix = effectUsesAppearsAt(openEffectClip) ? "At" : "From";
+      let placeLabel = "the whole screen";
+      if (openEffectClip.place.kind === "element") {
+        const elId = openEffectClip.place.id;
+        placeLabel = analysis.itemByKey(`element:${elId}`)?.name ?? elId;
+      } else if (openEffectClip.place.kind === "reel") {
+        placeLabel = `Reel ${(openEffectClip.place.column + 1).toString()}, row ${(openEffectClip.place.row + 1).toString()}`;
+      }
+      hereOverlay = {
+        leftPct: (box.x / activeLayout.size.width) * 100,
+        topPct: (box.y / activeLayout.size.height) * 100,
+        widthPct: (box.width / activeLayout.size.width) * 100,
+        heightPct: (box.height / activeLayout.size.height) * 100,
+        isScreen,
+        isGame,
+        label: isGame
+          ? "Example. The game picks the real place"
+          : `${prefix} ${placeLabel}`,
+      };
+    }
+  }
+
+  const pickPlace = (nextPlace: Place) => {
+    if (!openEffectClip) return;
+    if (pickingMode === "example") {
+      if (nextPlace.kind === "reel") {
+        studio.setExamplePositionFor(openEffectClip.id, {
+          column: nextPlace.column,
+          row: nextPlace.row,
+        });
+      }
+    } else if (pickingMode === "place") {
+      studio.runCommand({
+        kind: "change-clip",
+        clipId: openEffectClip.id,
+        clip: { ...openEffectClip, place: nextPlace },
+      });
+    }
+    studio.setPickingMode(null);
+  };
+
   return (
     <div className="stage-wrap">
       {studio.solo && studio.selectedItem ? (
@@ -322,13 +422,107 @@ export function SceneStage() {
           </div>
         ) : null}
         <div
-          className={showMarks ? "stage-hits" : "stage-hits nomarks"}
+          className={
+            showMarks && !openEffectClip ? "stage-hits" : "stage-hits nomarks"
+          }
           hidden={studio.solo}
+          onClick={(event) => {
+            if (
+              pickingMode === "place" &&
+              event.target === event.currentTarget
+            ) {
+              pickPlace({ kind: "screen" });
+            }
+          }}
         >
-          {selection?.kind === "scene" ? (
+          {selection?.kind === "scene" && !openEffectClip ? (
             <div className="here all plain" aria-hidden="true" />
           ) : null}
-          {analysis.hitBoxes.map((hit) => {
+          {hereOverlay ? (
+            <div
+              className={`here${hereOverlay.isScreen ? " all" : ""}${hereOverlay.isGame ? " game" : ""}`}
+              style={
+                hereOverlay.isScreen
+                  ? undefined
+                  : {
+                      left: `${hereOverlay.leftPct.toFixed(3)}%`,
+                      top: `${hereOverlay.topPct.toFixed(3)}%`,
+                      width: `${hereOverlay.widthPct.toFixed(3)}%`,
+                      height: `${hereOverlay.heightPct.toFixed(3)}%`,
+                    }
+              }
+            >
+              <span>
+                <StudioIcon name="pin" className="ic" />
+                {hereOverlay.label}
+              </span>
+            </div>
+          ) : null}
+          {pickingMode !== null && openEffectClip
+            ? analysis.hitBoxes
+                .filter((hit) =>
+                  pickingMode === "example"
+                    ? hit.isSymbolCell && hit.cell !== undefined
+                    : (hit.isSymbolCell && hit.cell !== undefined) ||
+                      (!hit.isSymbolCell &&
+                        hit.item.target.kind === "element" &&
+                        hit.item.elementKind !== "reels"),
+                )
+                .map((hit) => {
+                  const cell = hit.cell;
+                  const isReel = hit.isSymbolCell && cell !== undefined;
+                  const targetPlace: Place = isReel
+                    ? {
+                        kind: "reel",
+                        column: cell.column,
+                        row: cell.row,
+                      }
+                    : {
+                        kind: "element",
+                        id:
+                          hit.item.target.kind === "element"
+                            ? hit.item.target.id
+                            : "",
+                      };
+                  const currentPlace =
+                    pickingMode === "example" && examplePos
+                      ? { kind: "reel" as const, ...examplePos }
+                      : openEffectClip.place;
+                  const isCurrent =
+                    targetPlace.kind === currentPlace.kind &&
+                    (targetPlace.kind === "reel" && currentPlace.kind === "reel"
+                      ? targetPlace.column === currentPlace.column &&
+                        targetPlace.row === currentPlace.row
+                      : targetPlace.kind === "element" &&
+                          currentPlace.kind === "element"
+                        ? targetPlace.id === currentPlace.id
+                        : false);
+                  const label = isReel
+                    ? `Reel ${(cell.column + 1).toString()}, row ${(cell.row + 1).toString()}`
+                    : hit.item.name;
+                  return (
+                    <button
+                      key={`pick:${hit.key}`}
+                      type="button"
+                      className="hit place"
+                      style={{
+                        left: `${hit.leftPct.toFixed(3)}%`,
+                        top: `${hit.topPct.toFixed(3)}%`,
+                        width: `${hit.widthPct.toFixed(3)}%`,
+                        height: `${hit.heightPct.toFixed(3)}%`,
+                      }}
+                      aria-label={label}
+                      aria-pressed={isCurrent}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        pickPlace(targetPlace);
+                      }}
+                    >
+                      {!isReel ? <span className="tag">{label}</span> : null}
+                    </button>
+                  );
+                })
+            : analysis.hitBoxes.map((hit) => {
             const selected = sameSelection(selection, hit.item.target);
             const active =
               selected || hoveredKey === hit.key || focusedKey === hit.key;

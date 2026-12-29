@@ -1,8 +1,12 @@
-import type {
-  ClipSizeEntry,
-  CommandResult,
-  DocumentCommand,
-  SequenceUsage,
+import {
+  createReadyEffect,
+  freeEffectName,
+  READY_EFFECTS,
+  type ClipSizeEntry,
+  type CommandResult,
+  type DocumentCommand,
+  type ReadyEffectKind,
+  type SequenceUsage,
 } from "@slotbench/animatica-document";
 import { clipEnd, type Clip } from "@slotbench/motion";
 import { Button, IconButton } from "@slotbench/ui/button";
@@ -93,6 +97,68 @@ type FocusTarget =
   | { readonly kind: "more"; readonly clipId: string }
   | { readonly kind: "heading" };
 
+function ReadyEffectIcon({ kind }: { readonly kind: ReadyEffectKind }) {
+  switch (kind) {
+    case "coins":
+      return (
+        <svg viewBox="0 0 40 40" className="rp" aria-hidden="true">
+          <circle
+            cx="14"
+            cy="15"
+            r="6"
+            fill="#ffc53a"
+            stroke="#8d5208"
+            strokeWidth="1.5"
+          />
+          <circle
+            cx="29"
+            cy="26"
+            r="7"
+            fill="#ffc53a"
+            stroke="#8d5208"
+            strokeWidth="1.5"
+          />
+          <ellipse cx="30" cy="9" rx="2.5" ry="5" fill="#d98a1c" />
+          <ellipse cx="13" cy="33" rx="3" ry="5" fill="#d98a1c" />
+        </svg>
+      );
+    case "sparkle":
+      return (
+        <svg viewBox="0 0 40 40" className="rp" aria-hidden="true">
+          <path
+            d="M20 7l3 10 10 3-10 3-3 10-3-10-10-3 10-3zM32 5l1 4 4 1-4 1-1 4-1-4-4-1 4-1z"
+            fill="#fff6d8"
+          />
+        </svg>
+      );
+    case "embers":
+      return (
+        <svg viewBox="0 0 40 40" className="rp" aria-hidden="true">
+          <circle cx="12" cy="31" r="2.6" fill="#ff8a2b" />
+          <circle cx="22" cy="22" r="2" fill="#ff8a2b" opacity=".8" />
+          <circle cx="29" cy="30" r="2.2" fill="#ffb469" />
+          <circle cx="17" cy="12" r="1.5" fill="#ff8a2b" opacity=".5" />
+          <circle cx="30" cy="11" r="1.4" fill="#ffb469" opacity=".45" />
+        </svg>
+      );
+    case "sheen":
+      return (
+        <svg viewBox="0 0 40 40" className="rp" aria-hidden="true">
+          <rect x="6" y="9" width="28" height="22" rx="4" fill="#7a4524" />
+          <path d="M19 9h7l-6 22h-7z" fill="#fff4e6" opacity=".75" />
+        </svg>
+      );
+    case "glow":
+      return (
+        <svg viewBox="0 0 40 40" className="rp" aria-hidden="true">
+          <circle cx="20" cy="20" r="16" fill="#ffb52e" opacity=".18" />
+          <circle cx="20" cy="20" r="12" fill="#ffb52e" opacity=".3" />
+          <circle cx="20" cy="20" r="7" fill="#7a4524" />
+        </svg>
+      );
+  }
+}
+
 export function ClipList({
   selectedItem,
   clipSizeById,
@@ -102,6 +168,7 @@ export function ClipList({
   thumbnailUrl,
   panelHeadingRef,
   playOrToggleClip,
+  openEffect,
   checkCommand,
   runCommand,
   removeClipWithToast,
@@ -115,6 +182,7 @@ export function ClipList({
   readonly thumbnailUrl: (pictureId: string) => string | undefined;
   readonly panelHeadingRef: RefObject<HTMLHeadingElement | null>;
   readonly playOrToggleClip: (clipId: string) => void;
+  readonly openEffect: (clipId: string) => void;
   readonly checkCommand: (command: DocumentCommand) => CommandResult;
   readonly runCommand: (command: DocumentCommand) => CommandResult;
   readonly removeClipWithToast: (
@@ -124,6 +192,7 @@ export function ClipList({
   readonly sequencesUsingClip: (clipId: string) => readonly SequenceUsage[];
 }) {
   const [menuClipId, setMenuClipId] = useState<string | null>(null);
+  const [newOpen, setNewOpen] = useState(false);
   const [renamingClipId, setRenamingClipId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [renameError, setRenameError] = useState<string | null>(null);
@@ -132,6 +201,8 @@ export function ClipList({
   );
 
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const newButtonRef = useRef<HTMLButtonElement | null>(null);
+  const newDialogRef = useRef<HTMLDivElement | null>(null);
   const moreButtonsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const renameRowRef = useRef<HTMLDivElement | null>(null);
@@ -140,10 +211,31 @@ export function ClipList({
   const selectedKey = selectedItem.key;
   useEffect(() => {
     setMenuClipId(null);
+    setNewOpen(false);
     setRenamingClipId(null);
     setRenameError(null);
     setPendingRemove(null);
   }, [selectedKey]);
+
+  useEffect(() => {
+    if (!newOpen) return;
+    const first = newDialogRef.current?.querySelector<HTMLButtonElement>(
+      ".addb button",
+    );
+    first?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setNewOpen(false);
+        newButtonRef.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [newOpen]);
 
   // Focus first menu item when menu opens and close on outside click / Escape.
   useEffect(() => {
@@ -367,14 +459,116 @@ export function ClipList({
     }
   };
 
-  if (selectedItem.clips.length === 0) return null;
+  const isSceneTarget = selectedItem.target.kind === "scene";
+  if (selectedItem.clips.length === 0 && !isSceneTarget) return null;
+
+  const handlePickReadyEffect = (kind: ReadyEffectKind, baseName: string) => {
+    const existingNames = selectedItem.clips.map((c) => c.clip.name);
+    const name = freeEffectName(existingNames, baseName);
+    const id = `fx-${kind}-${Date.now().toString(36)}`;
+    const clip = createReadyEffect(kind, id, name);
+    setNewOpen(false);
+    const res = runCommand({ kind: "add-clip", clip });
+    if (res.ok) {
+      openEffect(clip.id);
+    }
+  };
+
+  const newButtonRect = newOpen
+    ? newButtonRef.current?.getBoundingClientRect()
+    : undefined;
 
   return (
     <>
       <section className="panel-sec">
         <div className="panel-sec-h">
           <h3>Clips</h3>
+          {isSceneTarget ? (
+            <>
+              <span className="spacer" />
+              <Button
+                ref={newButtonRef}
+                type="button"
+                variant="secondary"
+                size="small"
+                aria-haspopup="dialog"
+                aria-expanded={newOpen}
+                onClick={() => {
+                  setNewOpen((prev) => !prev);
+                }}
+              >
+                <StudioIcon name="plus" />
+                New
+              </Button>
+            </>
+          ) : null}
         </div>
+        {newOpen ? (
+          <>
+            <div
+              className="addscr"
+              onClick={() => {
+                setNewOpen(false);
+                newButtonRef.current?.focus();
+              }}
+            />
+            <div
+              ref={newDialogRef}
+              className="addl newl"
+              role="dialog"
+              aria-label="New clip for the scene"
+              style={
+                newButtonRect &&
+                typeof window !== "undefined" &&
+                window.innerWidth > 760
+                  ? {
+                      right: `${(window.innerWidth - newButtonRect.right).toString()}px`,
+                      top: `${(newButtonRect.bottom + 6).toString()}px`,
+                      bottom: "auto",
+                    }
+                  : undefined
+              }
+            >
+              <div className="addh">
+                <b>New clip for the scene</b>
+                <span className="muted">
+                  Everything can be changed afterwards
+                </span>
+                <IconButton
+                  type="button"
+                  size="small"
+                  label="Close"
+                  onClick={() => {
+                    setNewOpen(false);
+                    newButtonRef.current?.focus();
+                  }}
+                >
+                  <StudioIcon name="x" />
+                </IconButton>
+              </div>
+              <div className="addb">
+                <div className="addg" role="group" aria-label="Live effects">
+                  <span className="eyebrow">Live effects</span>
+                  {READY_EFFECTS.map((item) => (
+                    <button
+                      key={item.kind}
+                      type="button"
+                      onClick={() => {
+                        handlePickReadyEffect(item.kind, item.baseName);
+                      }}
+                    >
+                      <ReadyEffectIcon kind={item.kind} />
+                      <span>
+                        <b>{item.label}</b>
+                        <small>{item.description}</small>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </>
+        ) : null}
         <div className="clips">
           {selectedItem.clips.map((status) => {
             const { clip } = status;
@@ -388,7 +582,9 @@ export function ClipList({
             const sizeInfo = isUnknownSize
               ? { text: "not known" }
               : formatClipRowKb(sizeEntry.bytes);
-            const canClickPlay = status.playable && !status.stillInLayout;
+            const isEffect = clip.kind === "effect";
+            const canClickRow =
+              isEffect || (status.playable && !status.stillInLayout);
             const detail = clipSubtext(clip);
 
             const sheetUrl =
@@ -475,10 +671,15 @@ export function ClipList({
                 <button
                   type="button"
                   className="clip"
-                  aria-pressed={isPlayingThis}
-                  disabled={!canClickPlay}
+                  aria-pressed={!isEffect && isPlayingThis}
+                  disabled={!canClickRow}
                   onClick={() => {
-                    if (canClickPlay) playOrToggleClip(clip.id);
+                    if (!canClickRow) return;
+                    if (isEffect) {
+                      openEffect(clip.id);
+                    } else {
+                      playOrToggleClip(clip.id);
+                    }
                   }}
                 >
                   {thumb}

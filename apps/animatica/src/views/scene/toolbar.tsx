@@ -11,10 +11,14 @@ export function SceneToolbar() {
   if (!studio) return null;
 
   const {
+    docState,
     analysis,
     layout,
     setLayout,
     selectedItem,
+    openEffectId,
+    pickingMode,
+    setPickingMode,
     select,
     solo,
     canSolo,
@@ -22,6 +26,40 @@ export function SceneToolbar() {
     showMarks,
     toggleMarks,
   } = studio;
+
+  const openEffectClip =
+    openEffectId !== null
+      ? docState.motion?.clips.find(
+          (c) => c.id === openEffectId && c.kind === "effect",
+        )
+      : undefined;
+
+  if (pickingMode !== null && openEffectClip) {
+    return (
+      <>
+        <b>
+          <StudioIcon name="pin" className="ic" />{" "}
+          {pickingMode === "example"
+            ? "Click a place for the example"
+            : `Click where ${openEffectClip.name} appears`}
+        </b>
+        {pickingMode === "example" ? (
+          <span className="muted long">The game still picks the real one</span>
+        ) : null}
+        <span className="spacer" />
+        <Button
+          type="button"
+          size="small"
+          variant="secondary"
+          onClick={() => {
+            setPickingMode(null);
+          }}
+        >
+          Cancel
+        </Button>
+      </>
+    );
+  }
 
   const soloTitle = !selectedItem
     ? "Select something first"
@@ -63,7 +101,7 @@ export function SceneToolbar() {
           },
         ]}
       />
-      {!solo ? (
+      {!solo && !openEffectClip ? (
         <Button
           type="button"
           size="small"
@@ -116,7 +154,11 @@ export function SceneToolbar() {
       <span className="spacer" />
       {selectedItem ? (
         <>
-          <span className="selection-crumb">{selectedItem.name}</span>
+          <span className="selection-crumb">
+            {openEffectClip
+              ? `${selectedItem.name} › ${openEffectClip.name}`
+              : selectedItem.name}
+          </span>
           <IconButton
             type="button"
             size="small"

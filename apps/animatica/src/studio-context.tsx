@@ -7,6 +7,7 @@ import {
   type SceneStore,
   type SequenceUsage,
 } from "@slotbench/animatica-document";
+import type { ReelPosition } from "@slotbench/motion";
 import { showToast, dismissToast } from "@slotbench/ui/toast";
 import {
   createContext,
@@ -35,7 +36,12 @@ import {
   type SceneItem,
   type SelectionTarget,
 } from "./scene-model.ts";
-import { sceneStore } from "./storage.ts";
+import {
+  loadExamplePosition,
+  removeExamplePosition,
+  saveExamplePosition,
+  sceneStore,
+} from "./storage.ts";
 
 export interface AnimaticaHarness {
   readonly getRenderCount: () => number;
@@ -67,10 +73,21 @@ export interface StudioContextValue {
   readonly soloTarget: SoloTarget;
   readonly setSolo: (next: boolean) => void;
   readonly activeClipId: string | null;
+  readonly openEffectId: string | null;
+  readonly openEffect: (clipId: string) => void;
+  readonly closeEffect: () => void;
+  readonly pickingMode: "place" | "example" | null;
+  readonly setPickingMode: (mode: "place" | "example" | null) => void;
+  readonly examplePositionFor: (clipId: string) => ReelPosition;
+  readonly setExamplePositionFor: (clipId: string, position: ReelPosition) => void;
   readonly playOrToggleClip: (clipId: string) => void;
   readonly reportActiveClipChange: (clipId: string | null) => void;
   readonly checkCommand: (command: DocumentCommand) => CommandResult;
-  readonly runCommand: (command: DocumentCommand) => CommandResult;
+  readonly runCommand: (
+    command: DocumentCommand,
+    options?: { readonly gesture?: string },
+  ) => CommandResult;
+  readonly endGesture: () => void;
   readonly retrySave: () => Promise<void>;
   readonly lastSaveError: string | null;
   readonly isSaving: boolean;
@@ -94,6 +111,10 @@ export interface StudioContextValue {
     controller: LivePictureController | null,
   ) => void;
   readonly reportLiveStatus: (status: LivePictureStatus) => void;
+  readonly reportParticleCount: (count: number) => void;
+  readonly subscribeParticleCount: (
+    listener: (count: number) => void,
+  ) => () => void;
   readonly closeRailOnSelect: () => void;
   readonly scrollToDownload: () => void;
   readonly downloadSectionRef: React.RefObject<HTMLElement | null>;
@@ -156,6 +177,13 @@ export function StudioProvider({
   const [selection, setSelection] = useState<SelectionTarget | null>(null);
   const [solo, setSoloState] = useState(false);
   const [activeClipId, setActiveClipId] = useState<string | null>(null);
+  const [openEffectId, setOpenEffectId] = useState<string | null>(null);
+  const [pickingMode, setPickingMode] = useState<"place" | "example" | null>(
+    null,
+  );
+  const [examplePositions, setExamplePositions] = useState<
+    Readonly<Record<string, ReelPosition>>
+  >({});
   const [showMarks, setShowMarks] = useState(true);
   const [playing, setPlaying] = useState(false);
   const [liveStatus, setLiveStatus] = useState<LivePictureStatus>({
@@ -179,6 +207,8 @@ export function StudioProvider({
   const removalToastIdRef = useRef<number | null>(null);
   const suppressToastDismissRef = useRef(false);
   const downloadSectionRef = useRef<HTMLElement | null>(null);
+  const particleListenersRef = useRef<Set<(count: number) => void>>(new Set());
+  const lastParticleCountRef = useRef(0);
 
   const revokeThumbUrls = useCallback(() => {
     for (const url of activeThumbUrlsRef.current.splice(0)) {
@@ -380,6 +410,8 @@ export function StudioProvider({
 
   const select = useCallback(
     (next: SelectionTarget | null) => {
+      setPickingMode(null);
+      setOpenEffectId(null);
       setSelection((prev) => {
         if (sameSelection(prev, next)) return prev;
         liveRef.current?.stopClip();
@@ -392,7 +424,35 @@ export function StudioProvider({
     [onSelectItem],
   );
 
-  // Escape clears selection globally (outside inputs and open dialogs) via the single select(null) path.
+  const openEffect = useCallback(
+    (clipId: string) => {
+      setPickingMode(null);
+      setSoloState(false);
+      setSelection((prev) =>
+        prev?.kind === "scene" ? prev : { kind: "scene" },
+      );
+      setOpenEffectId(clipId);
+      setActiveClipId(clipId);
+      setPlaying(true);
+      const st = docRef.current?.read();
+      if (st) {
+        const pos = loadExamplePosition(st.title, clipId, st.scene.grid);
+        liveRef.current?.setExamplePosition(pos);
+      }
+      liveRef.current?.playClip(clipId, { loop: true });
+      onSelectItem?.();
+    },
+    [onSelectItem],
+  );
+
+  const closeEffect = useCallback(() => {
+    setPickingMode(null);
+    setOpenEffectId(null);
+    liveRef.current?.stopClip();
+    setActiveClipId(null);
+  }, []);
+
+  // Escape cancels picking, closes an open effect, exits solo, or clears selection.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -402,20 +462,26 @@ export function StudioProvider({
       const target = event.target;
       if (
         target instanceof HTMLElement &&
-        (target.tagName === "INPUT" ||
+        ((target instanceof HTMLInputElement && target.type !== "range") ||
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT" ||
           target.isContentEditable)
       ) {
         return;
       }
-      select(null);
+      if (pickingMode !== null) {
+        setPickingMode(null);
+      } else if (openEffectId !== null) {
+        closeEffect();
+      } else {
+        select(null);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [select]);
+  }, [closeEffect, openEffectId, pickingMode, select]);
 
   const setLayout = useCallback((next: LayoutName) => {
     setLayoutState(next);
@@ -506,13 +572,23 @@ export function StudioProvider({
       if (!doc) return { ok: false, message: "No scene is open." };
       return doc.checkCommand(command);
     },
-    [],
+    [openEffectId],
   );
 
-  const runCommand = useCallback((command: DocumentCommand): CommandResult => {
-    const doc = docRef.current;
-    if (!doc) return { ok: false, message: "No scene is open." };
-    return doc.run(command);
+  const runCommand = useCallback(
+    (
+      command: DocumentCommand,
+      options?: { readonly gesture?: string },
+    ): CommandResult => {
+      const doc = docRef.current;
+      if (!doc) return { ok: false, message: "No scene is open." };
+      return doc.run(command, options);
+    },
+    [openEffectId],
+  );
+
+  const endGesture = useCallback(() => {
+    docRef.current?.endGesture();
   }, []);
 
   const retrySave = useCallback(async (): Promise<void> => {
@@ -545,6 +621,12 @@ export function StudioProvider({
         suppressToastDismissRef.current = false;
       }
       if (result.ok && result.changed) {
+        const st = doc.read();
+        removeExamplePosition(st.title, clipId);
+        if (openEffectId === clipId) {
+          setOpenEffectId(null);
+          setPickingMode(null);
+        }
         const toastId = showToast({
           message: `Removed ${clipName}`,
           status: "passed",
@@ -562,7 +644,7 @@ export function StudioProvider({
       }
       return result;
     },
-    [],
+    [openEffectId],
   );
 
   const sequencesUsingClip = useCallback(
@@ -570,7 +652,7 @@ export function StudioProvider({
       const doc = docRef.current;
       return doc ? doc.sequencesUsingClip(clipId) : [];
     },
-    [],
+    [openEffectId],
   );
 
   const scrollToDownload = useCallback(() => {
@@ -657,7 +739,7 @@ export function StudioProvider({
     (controller: LivePictureController | null) => {
       liveRef.current = controller;
     },
-    [],
+    [openEffectId],
   );
 
   const reportLiveStatus = useCallback((next: LivePictureStatus) => {
@@ -675,6 +757,46 @@ export function StudioProvider({
       return next;
     });
   }, []);
+
+  const reportParticleCount = useCallback((count: number) => {
+    lastParticleCountRef.current = count;
+    for (const listener of particleListenersRef.current) {
+      listener(count);
+    }
+  }, []);
+
+  const subscribeParticleCount = useCallback(
+    (listener: (count: number) => void) => {
+      particleListenersRef.current.add(listener);
+      listener(lastParticleCountRef.current);
+      return () => {
+        particleListenersRef.current.delete(listener);
+      };
+    },
+    [],
+  );
+
+  const examplePositionFor = useCallback(
+    (clipId: string): ReelPosition => {
+      const cached = examplePositions[clipId];
+      if (cached) return cached;
+      const st = docRef.current?.read();
+      if (!st) return { column: 0, row: 0 };
+      return loadExamplePosition(st.title, clipId, st.scene.grid);
+    },
+    [examplePositions],
+  );
+
+  const setExamplePositionFor = useCallback(
+    (clipId: string, position: ReelPosition) => {
+      const st = docRef.current?.read();
+      if (!st) return;
+      saveExamplePosition(st.title, clipId, position);
+      setExamplePositions((prev) => ({ ...prev, [clipId]: position }));
+      liveRef.current?.setExamplePosition(position);
+    },
+    [],
+  );
 
   const thumbnailUrl = useCallback(
     (pictureId: string) => thumbUrls.get(pictureId),
@@ -727,10 +849,18 @@ export function StudioProvider({
       soloTarget,
       setSolo,
       activeClipId,
+      openEffectId,
+      openEffect,
+      closeEffect,
+      pickingMode,
+      setPickingMode,
+      examplePositionFor,
+      setExamplePositionFor,
       playOrToggleClip,
       reportActiveClipChange,
       checkCommand,
       runCommand,
+      endGesture,
       retrySave,
       lastSaveError,
       isSaving: docState.saveState.status === "saving",
@@ -749,6 +879,8 @@ export function StudioProvider({
       loadPicture,
       registerLivePicture,
       reportLiveStatus,
+      reportParticleCount,
+      subscribeParticleCount,
       closeRailOnSelect: () => {
         onSelectItem?.();
       },
@@ -760,12 +892,18 @@ export function StudioProvider({
     analysis,
     canSolo,
     checkCommand,
+    closeEffect,
     currentGeneration,
     docState,
+    endGesture,
+    examplePositionFor,
     lastSaveError,
     liveStatus,
     loadPicture,
     onSelectItem,
+    openEffect,
+    openEffectId,
+    pickingMode,
     playOrToggleClip,
     playing,
     redo,
@@ -773,6 +911,7 @@ export function StudioProvider({
     removeClipWithToast,
     reportActiveClipChange,
     reportLiveStatus,
+    reportParticleCount,
     retrySave,
     runCommand,
     scrollToDownload,
@@ -780,11 +919,13 @@ export function StudioProvider({
     selectedItem,
     selection,
     sequencesUsingClip,
+    setExamplePositionFor,
     setLayout,
     setSolo,
     showMarks,
     solo,
     soloTarget,
+    subscribeParticleCount,
     thumbnailUrl,
     toggleMarks,
     togglePlaying,

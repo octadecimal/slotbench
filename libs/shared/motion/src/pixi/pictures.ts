@@ -55,25 +55,65 @@ export function frameDrawing(source: Texture, sheet: Sheet) {
   };
 }
 
-function shapeTexture(shape: "circle" | "star") {
+function shapeTexture(shape: "circle" | "star" | "coin") {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 128;
   const context = canvas.getContext("2d")!;
-  context.fillStyle = "#fff";
-  context.beginPath();
-  if (shape === "circle") {
+  if (shape === "coin") {
+    const face = context.createLinearGradient(0, 2, 0, 126);
+    face.addColorStop(0, "#ffffff");
+    face.addColorStop(0.55, "#e8e8e8");
+    face.addColorStop(1, "#aeaeae");
+    context.fillStyle = face;
+    context.beginPath();
     context.arc(64, 64, 62, 0, Math.PI * 2);
+    context.fill();
+
+    // Rim with slightly darker lower edge
+    const rim = context.createLinearGradient(0, 2, 0, 126);
+    rim.addColorStop(0, "#d8d8d8");
+    rim.addColorStop(1, "#8c8c8c");
+    context.strokeStyle = rim;
+    context.lineWidth = 8;
+    context.beginPath();
+    context.arc(64, 64, 56, 0, Math.PI * 2);
+    context.stroke();
+
+    // Soft light side
+    const sheen = context.createLinearGradient(16, 16, 86, 86);
+    sheen.addColorStop(0, "rgba(255,255,255,0.45)");
+    sheen.addColorStop(0.6, "rgba(255,255,255,0)");
+    context.fillStyle = sheen;
+    context.beginPath();
+    context.arc(64, 64, 52, 0, Math.PI * 2);
+    context.fill();
+
+    // Small raised middle
+    context.fillStyle = "#c8c8c8";
+    context.beginPath();
+    context.arc(65, 66, 22, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = "#ffffff";
+    context.beginPath();
+    context.arc(64, 64, 21, 0, Math.PI * 2);
+    context.fill();
   } else {
-    for (let point = 0; point < 10; point++) {
-      const angle = (point * Math.PI) / 5 - Math.PI / 2;
-      const radius = point % 2 ? 28 : 62;
-      context.lineTo(
-        64 + Math.cos(angle) * radius,
-        64 + Math.sin(angle) * radius,
-      );
+    context.fillStyle = "#fff";
+    context.beginPath();
+    if (shape === "circle") {
+      context.arc(64, 64, 62, 0, Math.PI * 2);
+    } else {
+      for (let point = 0; point < 10; point++) {
+        const angle = (point * Math.PI) / 5 - Math.PI / 2;
+        const radius = point % 2 ? 28 : 62;
+        context.lineTo(
+          64 + Math.cos(angle) * radius,
+          64 + Math.sin(angle) * radius,
+        );
+      }
     }
+    context.fill();
   }
-  context.fill();
   const texture = Texture.from(canvas, true);
   texture.source.autoGenerateMipmaps = true;
   return texture;
@@ -92,6 +132,7 @@ export function particleDrawing(
   if (!texture) return;
   const frames =
     sprite.kind === "frames" ? sheetFrames(texture, sprite) : undefined;
+  const isCoin = sprite.kind === "shape" && sprite.shape === "coin";
   // Consecutive sprites share their sheet source, so Pixi batches them together.
   const view = new Container();
   const pool: Sprite[] = [];
@@ -110,8 +151,17 @@ export function particleDrawing(
         particle.visible = true;
         particle.texture = frame;
         particle.position.set(sample.x, sample.y);
-        particle.rotation = sample.angle;
-        particle.scale.set(sample.size / Math.max(frame.width, frame.height));
+        const scale = sample.size / Math.max(frame.width, frame.height);
+        if (isCoin) {
+          particle.rotation = ((sample.id % 11) - 5) * 0.04;
+          particle.scale.set(
+            scale * Math.max(0.14, Math.abs(Math.cos(sample.angle))),
+            scale,
+          );
+        } else {
+          particle.rotation = sample.angle;
+          particle.scale.set(scale);
+        }
         particle.tint = sample.color;
         particle.alpha = sample.opacity;
       }
