@@ -107,7 +107,8 @@ export async function readGameFolder(folder: string) {
     checked(sceneFile, () =>
       mustPass("The scene", check(BuiltScene, parse(sceneBytes))),
     );
-  let scene = built && checked(sceneFile, () => readScene(built));
+  const baseScene = built && checked(sceneFile, () => readScene(built));
+  let scene = baseScene;
   let motionFile: string | undefined;
   if (built?.animation && scene) {
     motionFile = motionFileName(built.animation.motion);
@@ -281,15 +282,14 @@ export async function readGameFolder(folder: string) {
           }
         }
       }
-      if (animWarnings.length > 0) {
+      if (animWarnings.length > 0 && baseScene) {
         // Omit all animations for this scene when any animation-only picture is unusable.
         if (motionFile) files.delete(motionFile);
-        const { motion: _dropMotion, clips: _dropClips, ...rest } = scene;
         scene = {
-          ...rest,
+          ...baseScene,
           warnings: [...(scene.warnings ?? []), ...animWarnings],
         };
-      } else {
+      } else if (animWarnings.length === 0) {
         for (const [name, bytes] of animFiles) files.set(name, bytes);
       }
     }

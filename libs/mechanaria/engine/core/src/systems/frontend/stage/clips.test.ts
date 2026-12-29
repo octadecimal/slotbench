@@ -774,13 +774,13 @@ describe("stage clip contract on stand-in", () => {
       ["pocket-table"],
     );
     const playedSounds: string[] = [];
-    const instant = (offer: Offer) =>
+    const instant = (offer: Offer, trackAudio = false) =>
       createRunning(offer, () => ({
         triggers: Object.fromEntries(
           Object.keys(offer.triggers).map((name) => [
             name,
             (data: Data) => {
-              if (offer.name === "audio" && name === "play") {
+              if (trackAudio && name === "play") {
                 playedSounds.push(data["sound"] as string);
               }
               return {};
@@ -824,6 +824,7 @@ describe("stage clip contract on stand-in", () => {
           onMidMarker: {
             title: "Sound on mid marker",
             on: { target: "stage", event: "clipMarker" },
+            phase: "main" as const,
             do: [
               {
                 block: "if" as const,
@@ -837,6 +838,7 @@ describe("stage clip contract on stand-in", () => {
                     block: "call" as const,
                     target: "audio",
                     trigger: "play",
+                    wait: false,
                     with: { sound: { value: "button-click" } },
                   },
                 ],
@@ -854,7 +856,7 @@ describe("stage clip contract on stand-in", () => {
           : {
               contract: { descriptor },
               system: {},
-              running: instant(descriptor),
+              running: instant(descriptor, descriptor.name === "audio"),
             },
     );
     const graph = mustPass(

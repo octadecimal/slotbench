@@ -103,13 +103,15 @@ function parsePosition(value: Json | undefined):
   let column: unknown;
   let row: unknown;
   if (Array.isArray(value)) {
-    if (value.length !== 2) {
+    const items: readonly unknown[] = value;
+    if (items.length !== 2) {
       return {
         ok: false,
         problem: "The reel position must be { column, row } or [column, row].",
       };
     }
-    [column, row] = value;
+    column = items[0];
+    row = items[1];
   } else if (typeof value === "object") {
     ({ column, row } = value as Record<string, unknown>);
   } else {

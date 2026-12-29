@@ -179,7 +179,7 @@ export function runStage(parts: StageParts): StageRun {
       onStage: () => display.onStage,
       find,
       announce,
-      report: parts.report,
+      report: parts.report ? (failure) => parts.report?.(failure) : undefined,
     });
     return {
       triggers: {
