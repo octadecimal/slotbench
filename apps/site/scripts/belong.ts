@@ -167,7 +167,7 @@ export function belong(scenariaCard: string) {
   </div>
   <p>So we worked on wood, glass and metal, until you could almost smell the gunpowder.</p>
   <div class="shots s1">
-    <figure>${row("things", "A wooden rocket, a wooden firework wheel, a round blue bomb, a green flask, leather goggles and a purple potion bottle")}<figcaption>Much better. Please keep away from children.</figcaption></figure>
+    <figure>${row("things", "A wooden rocket, a wooden firework wheel, a round blue bomb, a green flask, leather goggles and a purple potion bottle")}<figcaption>Much better. Now you actually need the goggles.</figcaption></figure>
   </div>
   <p>Then we put them in their game.</p>
   <div class="shots s1">
@@ -185,7 +185,8 @@ export function belong(scenariaCard: string) {
     <p class="sr" role="status"></p>
   </figure>
   <p>The shiniest set never won. Not once in four games.</p>
-  <p>We asked a few AI judges as well. They put the shiny set first in two of the games. Taste is still a job for a person.</p>
+  <p>We asked a few AI judges as well. They put the shiny set first in two of the games.</p>
+  <p class="punch">Taste is still a job for a&nbsp;<em>person</em>.</p>
 
   <h2>The winner with holes in it</h2>
   <p>The fourth game was a flat, papery beach. Here’s the set that took it:</p>
