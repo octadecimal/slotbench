@@ -130,4 +130,44 @@ describe("rigbuild TypeScript port (in-code fixtures)", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("returns partial failure with reason empty-head when head mask is empty while keeping body and both arms measurable (Finding 13)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rigbuild-empty-head-"));
+    try {
+      const N = 128;
+      const inBody = (x: number, y: number) =>
+        x >= 44 && x <= 84 && y >= 44 && y <= 112;
+      const inLeft = (x: number, y: number) =>
+        x >= 12 && x < 44 && y >= 48 && y <= 62;
+      const inRight = (x: number, y: number) =>
+        x > 84 && x <= 116 && y >= 48 && y <= 62;
+      const inFig = (x: number, y: number) =>
+        inBody(x, y) || inLeft(x, y) || inRight(x, y);
+
+      await Promise.all([
+        saveSyntheticMask(dir, "pose-1.png", N, inFig, true),
+        saveSyntheticMask(dir, "nohead-1.png", N, inFig, true),
+        saveSyntheticMask(dir, "outline.png", N, inFig),
+        saveSyntheticMask(dir, "find-head.png", N, () => false),
+        saveSyntheticMask(dir, "nohead-1-outline.png", N, inFig),
+      ]);
+
+      const res = await tryBuildRigFromDir(dir, {
+        ...FIXED_RIGBUILD_OPTIONS,
+        size: N,
+      });
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.reason).toBe("empty-head");
+        expect(res.foundArms).toBe(2);
+        expect(res.parts["body"]).toBeDefined();
+        expect(res.parts["left-arm"]).toBeDefined();
+        expect(res.parts["right-arm"]).toBeDefined();
+        expect(res.original).toBeDefined();
+        expect(res.intentionalOverlap?.armCapMasks["left-arm"]).toBeDefined();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

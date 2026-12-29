@@ -1,0 +1,784 @@
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import sharp from "sharp";
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { runCli } from "./cli.js";
+import { TWELVE_CHARACTERS, type CharacterDef } from "./fixed-set.js";
+import { CHARACTER_KINDS } from "./kinds.js";
+import { sealHandMarks } from "./marks.js";
+import { sha256File } from "./runner.js";
+
+const N = 128;
+
+const inHead = (x: number, y: number) => Math.hypot(x - 64, y - 30) <= 16;
+const inBody = (x: number, y: number) =>
+  x >= 46 && x <= 82 && y >= 44 && y <= 112;
+const inLeft = (x: number, y: number) =>
+  x >= 18 && x < 46 && y >= 48 && y <= 60;
+const inRight = (x: number, y: number) =>
+  x > 82 && x <= 110 && y >= 48 && y <= 60;
+const inNoHead = (x: number, y: number) =>
+  inBody(x, y) || inLeft(x, y) || inRight(x, y);
+const inFig = (x: number, y: number) => inHead(x, y) || inNoHead(x, y);
+const inTailStrip = (x: number, y: number) =>
+  x >= 56 && x <= 72 && y >= 113 && y <= 122;
+
+async function renderMaskPng(
+  pred: (x: number, y: number) => boolean,
+  rgb = false,
+): Promise<Buffer> {
+  const ch = rgb ? 3 : 1;
+  const buf = Buffer.alloc(N * N * ch);
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      if (pred(x, y)) {
+        const i = (y * N + x) * ch;
+        buf[i] = 255;
+        if (rgb) {
+          buf[i + 1] = 180;
+          buf[i + 2] = 120;
+        }
+      }
+    }
+  }
+  return sharp(buf, { raw: { width: N, height: N, channels: ch } })
+    .png()
+    .toBuffer();
+}
+
+function rectPoly(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): Array<[number, number]> {
+  // 12 vertices (3 segments per side) to satisfy HandMarksPayloadSchema >= 12 points
+  const pts: Array<[number, number]> = [];
+  const lerp = (a: number, b: number, t: number) => Math.round(a + (b - a) * t);
+  for (let i = 0; i < 3; i++) pts.push([lerp(x0, x1, i / 3), y0]);
+  for (let i = 0; i < 3; i++) pts.push([x1, lerp(y0, y1, i / 3)]);
+  for (let i = 0; i < 3; i++) pts.push([lerp(x1, x0, i / 3), y1]);
+  for (let i = 0; i < 3; i++) pts.push([x0, lerp(y1, y0, i / 3)]);
+  return pts;
+}
+
+function circlePoly(
+  cx: number,
+  cy: number,
+  r: number,
+): Array<[number, number]> {
+  const pts: Array<[number, number]> = [];
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    pts.push([
+      Math.round(cx + Math.cos(a) * r),
+      Math.round(cy + Math.sin(a) * r),
+    ]);
+  }
+  return pts;
+}
+
+function makeSealedMarks(params: {
+  outDir: string;
+  ch: CharacterDef;
+  imageRelPath: string;
+  mode: "full" | "joints-only";
+  markedAt: string;
+}) {
+  const [leftId, rightId] = CHARACTER_KINDS[params.ch.kind].limbPair;
+  const joints: Record<string, [number, number]> = {
+    neck: [64, 44],
+    "left-shoulder": [42, 54],
+    "right-shoulder": [86, 54],
+    ...(params.ch.hasTail ? { "tail-root": [64, 112] } : {}),
+  };
+  const parts: Record<string, Array<[number, number]>> | undefined =
+    params.mode === "full"
+      ? {
+          head: circlePoly(64, 28, 16),
+          body: rectPoly(46, 44, 82, 112),
+          [leftId]: rectPoly(18, 48, 45, 60),
+          [rightId]: rectPoly(83, 48, 110, 60),
+          ...(params.ch.hasTail ? { tail: rectPoly(56, 113, 72, 122) } : {}),
+          ...(params.ch.hasProp ? { prop: rectPoly(6, 48, 17, 60) } : {}),
+        }
+      : undefined;
+
+  return sealHandMarks({
+    characterId: params.ch.id,
+    mode: params.mode,
+    imageRelPath: params.imageRelPath,
+    imageSha256: sha256File(join(params.outDir, params.imageRelPath)),
+    width: N,
+    height: N,
+    orderIndex: 0,
+    markedAt: params.markedAt,
+    correctedOnce: true,
+    ...(parts ? { parts } : {}),
+    joints,
+  });
+}
+
+async function createSyntheticStageBServers() {
+  const pngPose = await renderMaskPng(inFig, true);
+  const pngNoHead = await renderMaskPng(inNoHead, true);
+  const pngOutline = await renderMaskPng(inFig, false);
+  const pngNoHeadOutline = await renderMaskPng(inNoHead, false);
+  const pngHeadMask = await renderMaskPng(inHead, false);
+  const pngBodyMask = await renderMaskPng(inBody, false);
+  const pngLeftMask = await renderMaskPng(inLeft, false);
+  const pngRightMask = await renderMaskPng(inRight, false);
+  const pngTailMask = await renderMaskPng(inTailStrip, false);
+  const pngEmpty = await renderMaskPng(() => false, false);
+
+  const uploadedKind = new Map<string, "pose" | "nohead">();
+  const filePayloads = new Map<string, Buffer>();
+  const historyRecords: Record<string, unknown> = {};
+  let submitted = 0;
+
+  const comfyServer = createServer((req, res) => {
+    const url = req.url ?? "/";
+    if (url === "/queue") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ queue_running: [], queue_pending: [] }));
+      return;
+    }
+    if (url.startsWith("/object_info/")) {
+      const nodeName = decodeURIComponent(url.slice("/object_info/".length));
+      const reqByNode: Record<string, Record<string, unknown>> = {
+        CheckpointLoaderSimple: {
+          ckpt_name: [
+            ["flux1-dev-fp8.safetensors", "sam3.1_multiplex_fp16.safetensors"],
+          ],
+        },
+        UNETLoader: {
+          unet_name: [["flux1-dev-kontext_fp8_scaled.safetensors"]],
+        },
+        BiRefNetRMBG: { model: [["BiRefNet-general"]] },
+        LoadImage: { image: [["input.png"]] },
+      };
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          [nodeName]: { input: { required: reqByNode[nodeName] ?? {} } },
+        }),
+      );
+      return;
+    }
+    if (url.startsWith("/models/checkpoints")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify([
+          "flux1-dev-fp8.safetensors",
+          "sam3.1_multiplex_fp16.safetensors",
+        ]),
+      );
+      return;
+    }
+    if (url.startsWith("/models/rmbg")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify([
+          "BiRefNet/BiRefNet-general.safetensors",
+          "BiRefNet/birefnet.py",
+          "BiRefNet/BiRefNet_config.py",
+          "BiRefNet/config.json",
+        ]),
+      );
+      return;
+    }
+    if (url.startsWith("/models/diffusion_models")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(["flux1-dev-kontext_fp8_scaled.safetensors"]));
+      return;
+    }
+    if (url === "/upload/image" && req.method === "POST") {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const raw = Buffer.concat(chunks);
+        const text = raw.toString("latin1");
+        const m = /filename="([^"]+)"/.exec(text);
+        const filename = m?.[1] ?? "input.png";
+        uploadedKind.set(filename, raw.includes(pngNoHead) ? "nohead" : "pose");
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({ name: filename, subfolder: "", type: "input" }),
+        );
+      });
+      return;
+    }
+    if (url === "/prompt" && req.method === "POST") {
+      let body = "";
+      req.on("data", (c) => {
+        body += String(c);
+      });
+      req.on("end", () => {
+        submitted++;
+        const parsed = z
+          .object({
+            client_id: z.string().optional(),
+            prompt: z.record(
+              z.string(),
+              z.object({
+                class_type: z.string(),
+                inputs: z.record(z.string(), z.unknown()),
+              }),
+            ),
+          })
+          .parse(JSON.parse(body));
+        const graph = parsed.prompt;
+
+        let saveNodeId = "8";
+        let prefix = "out";
+        let promptText = "";
+        let loadImgName = "";
+        let samDetectCount = 0;
+        let isBiRefNet = false;
+
+        for (const [nodeId, node] of Object.entries(graph)) {
+          if (node.class_type === "SaveImage") {
+            saveNodeId = nodeId;
+            const fp = node.inputs["filename_prefix"];
+            if (typeof fp === "string") prefix = fp;
+          }
+          if (node.class_type === "CLIPTextEncode") {
+            const t = node.inputs["text"];
+            if (typeof t === "string" && t.length > 0) promptText = t;
+          }
+          if (node.class_type === "LoadImage") {
+            const im = node.inputs["image"];
+            if (typeof im === "string") loadImgName = im;
+          }
+          if (node.class_type === "SAM3_Detect") samDetectCount++;
+          if (node.class_type === "BiRefNetRMBG") isBiRefNet = true;
+        }
+
+        const images: Array<{
+          filename: string;
+          subfolder: string;
+          type: string;
+        }> = [];
+        const addFile = (idx: number, payload: Buffer) => {
+          const filename = `${prefix}_${String(idx).padStart(5, "0")}_.png`;
+          filePayloads.set(filename, payload);
+          images.push({ filename, subfolder: "", type: "output" });
+        };
+
+        if (saveNodeId === "99") {
+          // Slice 9 find-parts: order matches CHARACTER_KINDS[kind].parts (head, body, left, right, [tail])
+          const masks = [
+            pngHeadMask,
+            pngBodyMask,
+            pngLeftMask,
+            pngRightMask,
+            pngTailMask,
+          ];
+          for (let i = 0; i < samDetectCount; i++) {
+            addFile(i + 1, masks[i] ?? pngBodyMask);
+          }
+        } else if (samDetectCount === 1) {
+          addFile(1, promptText === "tail" ? pngTailMask : pngHeadMask);
+        } else if (isBiRefNet) {
+          const srcKind = uploadedKind.get(loadImgName);
+          addFile(1, srcKind === "nohead" ? pngNoHeadOutline : pngOutline);
+        } else if (promptText.includes("Remove the head")) {
+          addFile(1, pngNoHead);
+        } else {
+          addFile(1, pngPose);
+        }
+
+        const id = `00000000-0000-4000-8000-${String(submitted).padStart(12, "0")}`;
+        historyRecords[id] = {
+          prompt: [
+            0,
+            id,
+            graph,
+            { client_id: parsed.client_id ?? "c" },
+            [saveNodeId],
+          ],
+          status: { completed: true, status_str: "success" },
+          outputs: { [saveNodeId]: { images } },
+        };
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ prompt_id: id }));
+      });
+      return;
+    }
+    if (url === "/history") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(historyRecords));
+      return;
+    }
+    if (url.startsWith("/history/")) {
+      const id = decodeURIComponent(url.slice("/history/".length));
+      const rec = historyRecords[id];
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(rec ? { [id]: rec } : {}));
+      return;
+    }
+    if (url.startsWith("/view")) {
+      const filename =
+        new URL(url, "http://127.0.0.1").searchParams.get("filename") ?? "";
+      const payload = filePayloads.get(filename);
+      if (!payload) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "image/png" });
+      res.end(payload);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  const llamaServer = createServer((req, res) => {
+    if (req.url === "/v1/chat/completions" && req.method === "POST") {
+      let body = "";
+      req.on("data", (c) => {
+        body += String(c);
+      });
+      req.on("end", () => {
+        const parsed = z
+          .object({
+            response_format: z.object({
+              json_schema: z.object({
+                schema: z.object({
+                  properties: z.object({
+                    joints: z.object({
+                      items: z.object({
+                        properties: z.object({
+                          name: z.object({ enum: z.array(z.string()) }),
+                        }),
+                      }),
+                    }),
+                  }),
+                }),
+              }),
+            }),
+          })
+          .parse(JSON.parse(body));
+        const boneNames =
+          parsed.response_format.json_schema.schema.properties.joints.items
+            .properties.name.enum;
+
+        const coordByName = (name: string): { x: number; y: number } => {
+          const low = name.toLowerCase();
+          if (low === "body") return { x: 500, y: 875 };
+          if (low === "head") return { x: 500, y: 344 };
+          if (low.startsWith("left")) return { x: 328, y: 422 };
+          if (low.startsWith("right")) return { x: 672, y: 422 };
+          return { x: 500, y: 875 }; // Tail (64, 112)
+        };
+
+        const joints = boneNames.map((name) => ({
+          name,
+          ...coordByName(name),
+        }));
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            choices: [{ message: { content: JSON.stringify({ joints }) } }],
+          }),
+        );
+      });
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise<void>((r) => comfyServer.listen(0, "127.0.0.1", r));
+  await new Promise<void>((r) => llamaServer.listen(0, "127.0.0.1", r));
+  const cAddr = comfyServer.address();
+  const lAddr = llamaServer.address();
+  if (
+    !cAddr ||
+    typeof cAddr === "string" ||
+    !lAddr ||
+    typeof lAddr === "string"
+  ) {
+    throw new Error("Bad server address");
+  }
+
+  return {
+    comfyUrl: `http://127.0.0.1:${cAddr.port}`,
+    llamaUrl: `http://127.0.0.1:${lAddr.port}`,
+    pngPose,
+    pngEmpty,
+    close: () => {
+      comfyServer.close();
+      llamaServer.close();
+    },
+  };
+}
+
+const EvidenceSchema = z.object({
+  outputDir: z.string(),
+  generatedAt: z.string(),
+  status: z.enum(["complete", "incomplete"]),
+  allMeasuredPassed: z.boolean(),
+  summary: z.object({
+    totalRows: z.number(),
+    measuredRows: z.number(),
+    passedRows: z.number(),
+    failedRows: z.number(),
+    notMeasuredRows: z.number(),
+  }),
+  rows: z.array(
+    z.object({
+      rowId: z.string(),
+      characterId: z.string(),
+      subject: z.string(),
+      measurement: z.string(),
+      value: z.union([z.number(), z.string(), z.boolean(), z.null()]),
+      limit: z.string(),
+      status: z.enum(["pass", "fail", "not measured"]),
+      reason: z.string().optional(),
+      details: z.record(z.string(), z.unknown()).optional(),
+    }),
+  ),
+});
+
+type ParsedEvidence = z.infer<typeof EvidenceSchema>;
+
+function asEvidence(output: unknown): ParsedEvidence {
+  return EvidenceSchema.parse(output);
+}
+
+function findRow(ev: ParsedEvidence, rowId: string) {
+  const row = ev.rows.find((r) => r.rowId === rowId);
+  if (!row) throw new Error(`Missing expected row ${rowId}`);
+  return row;
+}
+
+describe("Finding 20 & evaluate: full 12-character Stage B CLI run and single-fault matrix", () => {
+  it("runs all 12 characters through real CLI commands to complete evidence.json (exit 0) and catches every single fault", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-full-evaluate-"));
+    const backupDir = mkdtempSync(join(tmpdir(), "parts-full-backup-"));
+    const cardStopPath = join(outDir, "card-stop.txt");
+    const servers = await createSyntheticStageBServers();
+
+    try {
+      // Seed all 12 finished pictures
+      for (const ch of TWELVE_CHARACTERS) {
+        const fin = join(outDir, `stage-a/${ch.id}/finished.png`);
+        mkdirSync(dirname(fin), { recursive: true });
+        writeFileSync(fin, servers.pngPose);
+      }
+
+      const cliOpts = {
+        comfyUrl: servers.comfyUrl,
+        llamaUrl: servers.llamaUrl,
+        cardStopPath,
+        gpuTurnDir: undefined,
+        editOutputSize: N,
+        stepDeg: 60,
+        silent: true,
+      };
+
+      // 1. Real CLI card commands for all 12 characters
+      expect(
+        (await runCli(["cutting-pictures", outDir], cliOpts)).exitCode,
+      ).toBe(0);
+      expect(
+        (await runCli(["changed-pictures", outDir], cliOpts)).exitCode,
+      ).toBe(0);
+
+      // Seal hand marks for all 60 poses + visual look verdicts for all 24 cutting poses
+      const futureIso = new Date(Date.now() + 60_000).toISOString();
+      for (const ch of TWELVE_CHARACTERS) {
+        writeFileSync(
+          join(outDir, `stage-a/${ch.id}/marks.json`),
+          JSON.stringify(
+            makeSealedMarks({
+              outDir,
+              ch,
+              imageRelPath: `stage-a/${ch.id}/finished.png`,
+              mode: "joints-only",
+              markedAt: futureIso,
+            }),
+          ),
+        );
+        for (const cutIdx of [1, 2] as const) {
+          const cutRel = `stage-b/${ch.id}/cut-${cutIdx}`;
+          const poseRel = `${cutRel}/pose-1.png`;
+          writeFileSync(
+            join(outDir, `${cutRel}/marks.json`),
+            JSON.stringify(
+              makeSealedMarks({
+                outDir,
+                ch,
+                imageRelPath: poseRel,
+                mode: "full",
+                markedAt: futureIso,
+              }),
+            ),
+          );
+          writeFileSync(
+            join(outDir, `${cutRel}/look-verdict.json`),
+            JSON.stringify({
+              imageSha256: sha256File(join(outDir, poseRel)),
+              passed: true,
+              reviewer: "owner",
+              lookedAt: futureIso,
+              sentence: "Clean synthetic silhouette parts.",
+            }),
+          );
+        }
+        for (const redrawIdx of [1, 2] as const) {
+          const redrawRel = `stage-b/${ch.id}/redraw-${redrawIdx}`;
+          writeFileSync(
+            join(outDir, `${redrawRel}/marks.json`),
+            JSON.stringify(
+              makeSealedMarks({
+                outDir,
+                ch,
+                imageRelPath: `${redrawRel}/changed.png`,
+                mode: "joints-only",
+                markedAt: futureIso,
+              }),
+            ),
+          );
+        }
+      }
+
+      expect((await runCli(["check-marks", outDir], cliOpts)).exitCode).toBe(0);
+      expect((await runCli(["joints", outDir], cliOpts)).exitCode).toBe(0);
+      expect((await runCli(["parts", outDir], cliOpts)).exitCode).toBe(0);
+
+      // 2. Full evaluate on clean 12-character output -> exitCode 0, complete, all 386 rows passing
+      const fullRes = await runCli(["evaluate", outDir], cliOpts);
+      expect(fullRes.exitCode).toBe(0);
+      const fullEv = asEvidence(fullRes.output);
+      expect(fullEv.status).toBe("complete");
+      expect(fullEv.rows.filter((r) => r.status !== "pass")).toEqual([]);
+      expect(fullEv.allMeasuredPassed).toBe(true);
+      expect(fullEv.summary.totalRows).toBe(386);
+      expect(fullEv.summary.notMeasuredRows).toBe(0);
+      expect(fullEv.summary.failedRows).toBe(0);
+      expect(existsSync(join(outDir, "evidence.json"))).toBe(true);
+
+      // Verify hand-checkable numbers across upright, bird (wings), and four-legs (front legs)
+      for (const id of ["01-fox-wizard", "03-pirate-parrot", "06-tabby-cat"]) {
+        expect(findRow(fullEv, `${id}:cut-1:rest-difference`).value).toBe(0);
+        expect(findRow(fullEv, `${id}:cut-1:unclaimed-pixels`).value).toBe(0);
+        expect(findRow(fullEv, `${id}:cut-1:in-place`).value).toBe(0);
+        expect(findRow(fullEv, `${id}:cut-1:gaps`).status).toBe("pass");
+        expect(
+          findRow(fullEv, `${id}:cut-1:slice9-find-parts-names`).status,
+        ).toBe("pass");
+        expect(
+          findRow(fullEv, `${id}:cut-1:slice9-find-parts-points`).status,
+        ).toBe("pass");
+        expect(
+          findRow(fullEv, `${id}:cut-1-vs-cut-2:refit-outline-rect`).value,
+        ).toBe(0);
+        expect(
+          findRow(fullEv, `${id}:redraw-1:refit-slice10-model`).value,
+        ).toBe(0);
+      }
+      expect(
+        findRow(fullEv, "cohort:all-36-pairs:refit-limit-outline-rect").status,
+      ).toBe("pass");
+      expect(
+        findRow(fullEv, "cohort:all-36-pairs:refit-limit-slice10-model").status,
+      ).toBe("pass");
+
+      // Helper to run an isolated single-file fault and restore afterwards
+      const withFault = async (
+        relPath: string,
+        mutate: (absPath: string) => void,
+        check: (res: { exitCode: number; ev: ParsedEvidence }) => void,
+        characterFilter?: string,
+      ) => {
+        const abs = join(outDir, relPath);
+        const bak = join(backupDir, relPath.replaceAll("/", "__"));
+        copyFileSync(abs, bak);
+        try {
+          mutate(abs);
+          const args = characterFilter
+            ? ["evaluate", outDir, "--character", characterFilter]
+            : ["evaluate", outDir];
+          const res = await runCli(args, cliOpts);
+          check({ exitCode: res.exitCode, ev: asEvidence(res.output) });
+        } finally {
+          copyFileSync(bak, abs);
+        }
+      };
+
+      // Fault 1: nonexistent directory -> exit 1, incomplete, all 386 rows not measured
+      const missingRes = await runCli(
+        ["evaluate", join(outDir, "nonexistent-dir")],
+        cliOpts,
+      );
+      expect(missingRes.exitCode).toBe(1);
+      const missingEv = asEvidence(missingRes.output);
+      expect(missingEv.status).toBe("incomplete");
+      expect(missingEv.summary.notMeasuredRows).toBe(386);
+
+      // Fault 2: broken marks.json ("not json") -> exit 1, incomplete, cut-1 + pair + cohort not measured
+      await withFault(
+        "stage-b/01-fox-wizard/cut-1/marks.json",
+        (p) => writeFileSync(p, "not json"),
+        ({ exitCode, ev }) => {
+          expect(exitCode).toBe(1);
+          expect(ev.status).toBe("incomplete");
+          expect(
+            findRow(ev, "01-fox-wizard:cut-1:rest-difference").status,
+          ).toBe("not measured");
+          expect(
+            findRow(ev, "cohort:all-36-pairs:refit-limit-outline-rect").status,
+          ).toBe("not measured");
+          expect(
+            findRow(ev, "cohort:all-36-pairs:refit-limit-outline-rect").reason,
+          ).toContain("01-fox-wizard:cut-1-vs-cut-2");
+        },
+      );
+
+      // Fault 3: missing changed picture -> exit 1, incomplete, redraw-1 + cohort not measured
+      await withFault(
+        "stage-b/03-pirate-parrot/redraw-1/changed.png",
+        (p) => unlinkSync(p),
+        ({ exitCode, ev }) => {
+          expect(exitCode).toBe(1);
+          expect(ev.status).toBe("incomplete");
+          expect(
+            findRow(ev, "03-pirate-parrot:redraw-1:refit-outline-rect").status,
+          ).toBe("not measured");
+          expect(
+            findRow(ev, "cohort:all-36-pairs:refit-limit-outline-rect").reason,
+          ).toContain("03-pirate-parrot:redraw-1");
+        },
+      );
+
+      // Fault 4a: missing look-verdict.json -> exit 1, incomplete, parts-look not measured
+      await withFault(
+        "stage-b/01-fox-wizard/cut-1/look-verdict.json",
+        (p) => unlinkSync(p),
+        ({ exitCode, ev }) => {
+          expect(exitCode).toBe(1);
+          expect(ev.status).toBe("incomplete");
+          expect(findRow(ev, "01-fox-wizard:cut-1:parts-look").status).toBe(
+            "not measured",
+          );
+        },
+        "01-fox-wizard",
+      );
+
+      // Fault 4b: incomplete look-verdict.json ({ passed: true }) -> exit 1, parts-look not measured
+      await withFault(
+        "stage-b/01-fox-wizard/cut-1/look-verdict.json",
+        (p) => writeFileSync(p, JSON.stringify({ passed: true })),
+        ({ exitCode, ev }) => {
+          expect(exitCode).toBe(1);
+          expect(ev.status).toBe("incomplete");
+          expect(findRow(ev, "01-fox-wizard:cut-1:parts-look").status).toBe(
+            "not measured",
+          );
+        },
+        "01-fox-wizard",
+      );
+
+      // Fault 5: empty/transparent head mask -> exit 0 (every row IS measured!), complete,
+      // allMeasuredPassed = false, parts-missed & gaps FAIL, rest of character still measured (Finding 13)
+      await withFault(
+        "stage-b/06-tabby-cat/cut-1/find-head.png",
+        (p) => writeFileSync(p, servers.pngEmpty),
+        ({ exitCode, ev }) => {
+          expect(exitCode).toBe(0);
+          expect(ev.status).toBe("complete");
+          expect(ev.allMeasuredPassed).toBe(false);
+          expect(ev.summary.notMeasuredRows).toBe(0);
+          const missed = findRow(ev, "06-tabby-cat:cut-1:parts-missed");
+          expect(missed.status).toBe("fail");
+          expect(missed.reason).toContain("empty-head");
+          expect(findRow(ev, "06-tabby-cat:cut-1:gaps").status).toBe("fail");
+          expect(
+            findRow(ev, "06-tabby-cat:cut-1:rest-difference").status,
+          ).not.toBe("not measured");
+          expect(findRow(ev, "06-tabby-cat:cut-1:in-place").status).not.toBe(
+            "not measured",
+          );
+        },
+        "06-tabby-cat",
+      );
+
+      // Fault 6: missing optional tail in Slice 10 joints -> still passes decision (Finding 8)
+      await withFault(
+        "stage-b/01-fox-wizard/cut-1/slice10-joints.json",
+        (p) => {
+          const obj = z
+            .object({
+              joints: z.record(z.string(), z.tuple([z.number(), z.number()])),
+            })
+            .passthrough()
+            .parse(JSON.parse(readFileSync(p, "utf8")));
+          delete obj.joints["tail-root"];
+          writeFileSync(p, JSON.stringify(obj, null, 2));
+        },
+        ({ exitCode, ev }) => {
+          expect(exitCode).toBe(0);
+          expect(ev.status).toBe("complete");
+          expect(
+            findRow(ev, "01-fox-wizard:cut-1:joint-errors-slice10").status,
+          ).toBe("pass");
+        },
+        "01-fox-wizard",
+      );
+
+      // Fault 7: empty redraw-2 outline -> unmeasurable pair -> exit 1, cohort limit withheld naming pair (Finding 16)
+      await withFault(
+        "stage-b/08-mouse-waistcoat/redraw-2/outline.png",
+        (p) => writeFileSync(p, servers.pngEmpty),
+        ({ exitCode, ev }) => {
+          expect(exitCode).toBe(1);
+          expect(ev.status).toBe("incomplete");
+          expect(
+            findRow(ev, "08-mouse-waistcoat:redraw-2:refit-outline-rect")
+              .status,
+          ).toBe("not measured");
+          const cohortRow = findRow(
+            ev,
+            "cohort:all-36-pairs:refit-limit-outline-rect",
+          );
+          expect(cohortRow.status).toBe("not measured");
+          expect(cohortRow.value).toBeNull();
+          expect(cohortRow.reason).toContain("08-mouse-waistcoat:redraw-2");
+        },
+      );
+
+      // Fault 8: broken slice10-joints.json on redraw-1 -> exit 1, incomplete, refit-slice10-model not measured
+      await withFault(
+        "stage-b/02-brass-robot/redraw-1/slice10-joints.json",
+        (p) => writeFileSync(p, "{broken"),
+        ({ exitCode, ev }) => {
+          expect(exitCode).toBe(1);
+          expect(ev.status).toBe("incomplete");
+          expect(
+            findRow(ev, "02-brass-robot:redraw-1:refit-slice10-model").status,
+          ).toBe("not measured");
+        },
+        "02-brass-robot",
+      );
+    } finally {
+      servers.close();
+      rmSync(outDir, { recursive: true, force: true });
+      rmSync(backupDir, { recursive: true, force: true });
+    }
+  }, 180_000);
+});

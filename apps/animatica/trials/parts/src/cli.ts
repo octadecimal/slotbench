@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -7,6 +6,7 @@ import {
   buildCuttingPicturesJobs,
   buildJointsJobs,
   buildPartsExtractionJobs,
+  TWELVE_CHARACTERS,
 } from "./fixed-set.js";
 import { DEFAULT_LLAMA_URL } from "./joints.js";
 import { readAndVerifyMarksFile } from "./marks.js";
@@ -27,6 +27,8 @@ import {
 import { verifyFrozenCharacters } from "./verify-frozen.js";
 
 const DEFAULT_DESKTOP_OUT_DIR = "C:\\code\\animatica-parts-trial";
+const VALID_SCOPES = new Set(["all", "cutting", "changed", "finished"]);
+const KNOWN_CHARACTER_IDS = new Set(TWELVE_CHARACTERS.map((c) => c.id));
 
 export type CliOverrides = {
   comfyUrl?: string;
@@ -35,6 +37,8 @@ export type CliOverrides = {
   gpuTurnDir?: string | undefined;
   maxMinutes?: number;
   editOutputSize?: number;
+  stepDeg?: number;
+  seamBandPx?: number;
   nowMs?: () => number;
   fetchFn?: typeof fetch;
   evidenceRoot?: string;
@@ -46,9 +50,10 @@ export type CliRunOutcome = {
   output: unknown;
 };
 
-function parseCliFlags(args: readonly string[]): {
+type ParsedCli = {
   positional: string[];
   resetConsecutiveFailures: boolean;
+  retryFailed: boolean;
   comfyUrl?: string;
   llamaUrl?: string;
   cardStopPath?: string;
@@ -57,9 +62,14 @@ function parseCliFlags(args: readonly string[]): {
   maxMinutes?: number;
   characterId?: string;
   marksScope?: "all" | "cutting" | "changed" | "finished";
-} {
+};
+
+function parseCliFlags(
+  args: readonly string[],
+): { ok: true; value: ParsedCli } | { ok: false; error: string } {
   const positional: string[] = [];
   let resetConsecutiveFailures = false;
+  let retryFailed = false;
   let comfyUrl: string | undefined;
   let llamaUrl: string | undefined;
   let cardStopPath: string | undefined;
@@ -69,66 +79,136 @@ function parseCliFlags(args: readonly string[]): {
   let characterId: string | undefined;
   let marksScope: "all" | "cutting" | "changed" | "finished" | undefined;
 
+  const takeValue = (flag: string, nextIdx: number): string | null => {
+    const v = args[nextIdx];
+    if (v === undefined || v.startsWith("--")) return null;
+    return v;
+  };
+
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
     if (a === "--reset-failures") {
       resetConsecutiveFailures = true;
+    } else if (a === "--retry-failed") {
+      retryFailed = true;
     } else if (a === "--no-gpu-turn") {
       noGpuTurn = true;
-    } else if (a === "--comfy-url" && args[i + 1]) {
-      comfyUrl = args[++i];
-    } else if (a === "--llama-url" && args[i + 1]) {
-      llamaUrl = args[++i];
-    } else if (a === "--card-stop" && args[i + 1]) {
-      cardStopPath = args[++i];
-    } else if (a === "--gpu-turn-dir" && args[i + 1]) {
-      gpuTurnDir = args[++i];
-    } else if (a === "--max-minutes" && args[i + 1]) {
-      maxMinutes = Number(args[++i]);
-    } else if (a === "--character" && args[i + 1]) {
-      characterId = args[++i];
-    } else if (a === "--scope" && args[i + 1]) {
-      const s = args[++i];
-      if (
-        s === "all" ||
-        s === "cutting" ||
-        s === "changed" ||
-        s === "finished"
-      ) {
-        marksScope = s;
+    } else if (a === "--comfy-url") {
+      const v = takeValue(a, i + 1);
+      if (v === null)
+        return { ok: false, error: `Option ${a} requires a value` };
+      comfyUrl = v;
+      i++;
+    } else if (a === "--llama-url") {
+      const v = takeValue(a, i + 1);
+      if (v === null)
+        return { ok: false, error: `Option ${a} requires a value` };
+      llamaUrl = v;
+      i++;
+    } else if (a === "--card-stop") {
+      const v = takeValue(a, i + 1);
+      if (v === null)
+        return { ok: false, error: `Option ${a} requires a value` };
+      cardStopPath = v;
+      i++;
+    } else if (a === "--gpu-turn-dir") {
+      const v = takeValue(a, i + 1);
+      if (v === null)
+        return { ok: false, error: `Option ${a} requires a value` };
+      gpuTurnDir = v;
+      i++;
+    } else if (a === "--max-minutes") {
+      const v = takeValue(a, i + 1);
+      if (v === null)
+        return { ok: false, error: `Option ${a} requires a value` };
+      const num = Number(v);
+      if (!Number.isFinite(num) || num <= 0) {
+        return {
+          ok: false,
+          error: `Invalid --max-minutes "${v}": expected a finite number > 0`,
+        };
       }
+      maxMinutes = num;
+      i++;
+    } else if (a === "--character") {
+      const v = takeValue(a, i + 1);
+      if (v === null)
+        return { ok: false, error: `Option ${a} requires a value` };
+      if (!KNOWN_CHARACTER_IDS.has(v)) {
+        return { ok: false, error: `Unknown --character "${v}"` };
+      }
+      characterId = v;
+      i++;
+    } else if (a === "--scope") {
+      const v = takeValue(a, i + 1);
+      if (v === null)
+        return { ok: false, error: `Option ${a} requires a value` };
+      if (!VALID_SCOPES.has(v)) {
+        return {
+          ok: false,
+          error: `Invalid --scope "${v}": expected one of all, cutting, changed, finished`,
+        };
+      }
+      if (
+        v === "all" ||
+        v === "cutting" ||
+        v === "changed" ||
+        v === "finished"
+      ) {
+        marksScope = v;
+      }
+      i++;
+    } else if (a.startsWith("-")) {
+      return { ok: false, error: `Unknown option "${a}"` };
     } else {
       positional.push(a);
     }
   }
 
   return {
-    positional,
-    resetConsecutiveFailures,
-    ...(comfyUrl ? { comfyUrl } : {}),
-    ...(llamaUrl ? { llamaUrl } : {}),
-    ...(cardStopPath ? { cardStopPath } : {}),
-    ...(gpuTurnDir ? { gpuTurnDir } : {}),
-    noGpuTurn,
-    ...(maxMinutes !== undefined ? { maxMinutes } : {}),
-    ...(characterId ? { characterId } : {}),
-    ...(marksScope ? { marksScope } : {}),
+    ok: true,
+    value: {
+      positional,
+      resetConsecutiveFailures,
+      retryFailed,
+      ...(comfyUrl ? { comfyUrl } : {}),
+      ...(llamaUrl ? { llamaUrl } : {}),
+      ...(cardStopPath ? { cardStopPath } : {}),
+      ...(gpuTurnDir ? { gpuTurnDir } : {}),
+      noGpuTurn,
+      ...(maxMinutes !== undefined ? { maxMinutes } : {}),
+      ...(characterId ? { characterId } : {}),
+      ...(marksScope ? { marksScope } : {}),
+    },
   };
 }
 
-function runnerResultExitCode(res: RunnerResult): number {
-  if (
-    res.stoppedByInvalidMarks ||
-    res.stoppedByMissingDependency ||
-    res.stoppedByChecksumMismatch ||
-    res.stoppedByUnclearPending ||
+/**
+ * Card command exit codes:
+ * - 0: every requested job is done (no remaining, no failed, no not-possible, no skipped-failed/not-possible)
+ * - 2: stopped ONLY at the time limit with jobs still left (and no failures/not-possible/other stops)
+ * - 1: everything else (failed, not-possible, skipped-failed, skipped-not-possible, stop file, busy queue, locks, invalid marks, etc.)
+ */
+export function runnerResultExitCode(res: RunnerResult): number {
+  const hasHardProblem =
+    Boolean(res.stoppedByInvalidMarks) ||
+    Boolean(res.stoppedByMissingDependency) ||
+    Boolean(res.stoppedByChecksumMismatch) ||
+    Boolean(res.stoppedByUnclearPending) ||
     res.stoppedByConsecutiveFailures ||
     res.stoppedByHostUnavailable ||
-    res.stoppedByActiveLock ||
-    res.stoppedByGpuTurnBusy
-  ) {
-    return 1;
-  }
+    Boolean(res.stoppedByActiveLock) ||
+    Boolean(res.stoppedByGpuTurnBusy) ||
+    res.stoppedByCardStop ||
+    res.stoppedByBusyQueue ||
+    res.failed.length > 0 ||
+    res.notPossible.length > 0 ||
+    res.skippedFailed.length > 0 ||
+    res.skippedNotPossible.length > 0;
+
+  if (hasHardProblem) return 1;
+  if (res.stoppedByTimeBudget && res.remainingJobIds.length > 0) return 2;
+  if (res.remainingJobIds.length > 0) return 1;
   return 0;
 }
 
@@ -136,15 +216,29 @@ export async function runCli(
   args: readonly string[],
   overrides: CliOverrides = {},
 ): Promise<CliRunOutcome> {
-  const parsed = parseCliFlags(args);
-  const cmd = parsed.positional[0];
-  const outDir = parsed.positional[1] ?? DEFAULT_DESKTOP_OUT_DIR;
-
   const log = (value: unknown) => {
     if (!overrides.silent) {
       console.log(JSON.stringify(value, null, 2));
     }
   };
+
+  const flagRes = parseCliFlags(args);
+  if (!flagRes.ok) {
+    const out = { error: flagRes.error };
+    if (!overrides.silent) console.error(flagRes.error);
+    return { exitCode: 1, output: out };
+  }
+  const parsed = flagRes.value;
+  const cmd = parsed.positional[0];
+  const outDir = parsed.positional[1] ?? DEFAULT_DESKTOP_OUT_DIR;
+
+  const resolvedMaxMinutes =
+    overrides.maxMinutes ?? parsed.maxMinutes ?? DEFAULT_PIECE_MINUTES;
+  if (!Number.isFinite(resolvedMaxMinutes) || resolvedMaxMinutes <= 0) {
+    const error = `Invalid maxMinutes (${String(resolvedMaxMinutes)}): expected a finite number > 0`;
+    if (!overrides.silent) console.error(error);
+    return { exitCode: 1, output: { error } };
+  }
 
   const makeCardOptions = (): RunCardJobsOptions => {
     const resolvedGpuTurn = parsed.noGpuTurn
@@ -159,9 +253,9 @@ export async function runCli(
       cardStopPath:
         overrides.cardStopPath ?? parsed.cardStopPath ?? DEFAULT_CARD_STOP_PATH,
       ...(resolvedGpuTurn ? { gpuTurnDir: resolvedGpuTurn } : {}),
-      maxMinutes:
-        overrides.maxMinutes ?? parsed.maxMinutes ?? DEFAULT_PIECE_MINUTES,
+      maxMinutes: resolvedMaxMinutes,
       resetConsecutiveFailures: parsed.resetConsecutiveFailures,
+      retryFailed: parsed.retryFailed,
       ...(overrides.editOutputSize !== undefined
         ? { editOutputSize: overrides.editOutputSize }
         : {}),
@@ -188,7 +282,20 @@ export async function runCli(
 
   if (cmd === "run-stage-a") {
     const characterId = parsed.characterId ?? parsed.positional[2];
-    const retryIndex = parsed.positional[3] ? Number(parsed.positional[3]) : 0;
+    if (characterId && !KNOWN_CHARACTER_IDS.has(characterId)) {
+      const error = `Unknown characterId "${characterId}"`;
+      if (!overrides.silent) console.error(error);
+      return { exitCode: 1, output: { error } };
+    }
+    let retryIndex = 0;
+    if (parsed.positional[3] !== undefined) {
+      retryIndex = Number(parsed.positional[3]);
+      if (!Number.isInteger(retryIndex) || retryIndex < 0 || retryIndex > 1) {
+        const error = `Invalid retryIndex "${parsed.positional[3]}": expected 0 or 1`;
+        if (!overrides.silent) console.error(error);
+        return { exitCode: 1, output: { error } };
+      }
+    }
     const retryReason =
       parsed.positional.slice(4).join(" ").trim() || undefined;
     copyFirstThreeFinishedPictures(
@@ -271,8 +378,7 @@ export async function runCli(
     }
 
     log(report);
-    const exitCode = report.some((r) => !r.valid) ? 1 : 0;
-    return { exitCode, output: report };
+    return { exitCode: report.some((r) => !r.valid) ? 1 : 0, output: report };
   }
 
   if (cmd === "joints") {
@@ -296,20 +402,23 @@ export async function runCli(
   }
 
   if (cmd === "evaluate") {
-    const out = {
-      status: "incomplete" as const,
-      outputDir: outDir,
-      directoryExists: existsSync(outDir),
-      reason:
-        "evaluate measurement pipeline is scheduled for Delivery B; refusing to report ready without measuring.",
-    };
-    log(out);
-    return { exitCode: 1, output: out };
+    const { evaluateTrialDirectory } = await import("./evaluate.js");
+    const res = await evaluateTrialDirectory(outDir, {
+      ...(parsed.characterId ? { characterId: parsed.characterId } : {}),
+      ...(overrides.stepDeg !== undefined
+        ? { stepDeg: overrides.stepDeg }
+        : {}),
+      ...(overrides.seamBandPx !== undefined
+        ? { seamBandPx: overrides.seamBandPx }
+        : {}),
+    });
+    log(res.evidence);
+    return { exitCode: res.exitCode, output: res.evidence };
   }
 
   if (!overrides.silent) {
     console.error(
-      "Usage: node dist/cli.js <verify-frozen|copy-first-three|run-stage-a|cutting-pictures|changed-pictures|check-marks|joints|parts|evaluate> [outputDir] [--reset-failures] [--character <id>] [--scope all|cutting|changed|finished]",
+      "Usage: node dist/cli.js <verify-frozen|copy-first-three|run-stage-a|cutting-pictures|changed-pictures|check-marks|joints|parts|evaluate> [outputDir] [--reset-failures] [--retry-failed] [--character <id>] [--scope all|cutting|changed|finished] [--max-minutes <n>]",
     );
   }
   return { exitCode: 1, output: { error: "unknown command", command: cmd } };

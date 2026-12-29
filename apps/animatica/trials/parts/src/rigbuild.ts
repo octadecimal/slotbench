@@ -254,10 +254,11 @@ export type RigBuildResult =
   | { ok: true; outputs: RigBuildOutputs }
   | {
       ok: false;
-      reason: "missing-arms" | "detached-arm";
+      reason: "missing-arms" | "detached-arm" | "empty-head";
       foundArms: number;
       neck: [number, number];
       feet: [number, number];
+      limbs?: RigBuildStats["limbs"];
       inPlaceShift: {
         e: number;
         dx: number;
@@ -267,7 +268,9 @@ export type RigBuildResult =
       figure: number;
       top: number;
       bottom: number;
+      original?: Buffer;
       parts: Record<string, Buffer>;
+      intentionalOverlap?: IntentionalOverlapMasks;
       backEmpty: boolean;
     };
 
@@ -868,30 +871,32 @@ export async function tryBuildRigFromDir(
         c++;
       }
     }
-    hcx /= c;
-    hcy /= c;
-    for (const k of Object.keys(parts)) {
-      if (k === "head" || k === "body-back") continue;
-      const b = parts[k];
-      if (!b) continue;
-      const src = Buffer.from(b);
-      for (let i = 0; i < n; i++) {
-        if (H[i] || (dOut[i] ?? 0) > BESIDE || (b[i * 4 + 3] ?? 0) < 25) {
-          continue;
+    if (c > 0) {
+      hcx /= c;
+      hcy /= c;
+      for (const k of Object.keys(parts)) {
+        if (k === "head" || k === "body-back") continue;
+        const b = parts[k];
+        if (!b) continue;
+        const src = Buffer.from(b);
+        for (let i = 0; i < n; i++) {
+          if (H[i] || (dOut[i] ?? 0) > BESIDE || (b[i * 4 + 3] ?? 0) < 25) {
+            continue;
+          }
+          const x = i % N;
+          const y = (i / N) | 0;
+          const d = Math.hypot(x - hcx, y - hcy) || 1;
+          const step = BESIDE + 3 - (dOut[i] ?? 0);
+          const X = Math.round(x + ((x - hcx) / d) * step);
+          const Y = Math.round(y + ((y - hcy) / d) * step);
+          if (X < 0 || Y < 0 || X >= N || Y >= N) continue;
+          const j = Y * N + X;
+          if ((src[j * 4 + 3] ?? 0) < 200 || H[j]) continue;
+          b[i * 4] = src[j * 4] ?? 0;
+          b[i * 4 + 1] = src[j * 4 + 1] ?? 0;
+          b[i * 4 + 2] = src[j * 4 + 2] ?? 0;
+          besideFixed++;
         }
-        const x = i % N;
-        const y = (i / N) | 0;
-        const d = Math.hypot(x - hcx, y - hcy) || 1;
-        const step = BESIDE + 3 - (dOut[i] ?? 0);
-        const X = Math.round(x + ((x - hcx) / d) * step);
-        const Y = Math.round(y + ((y - hcy) / d) * step);
-        if (X < 0 || Y < 0 || X >= N || Y >= N) continue;
-        const j = Y * N + X;
-        if ((src[j * 4 + 3] ?? 0) < 200 || H[j]) continue;
-        b[i * 4] = src[j * 4] ?? 0;
-        b[i * 4 + 1] = src[j * 4 + 1] ?? 0;
-        b[i * 4 + 2] = src[j * 4 + 2] ?? 0;
-        besideFixed++;
       }
     }
   }
@@ -1043,6 +1048,38 @@ export async function tryBuildRigFromDir(
     if (buf) retainedParts[id] = buf;
   }
 
+  let headHasVisiblePixels = false;
+  const headPartBuf = parts["head"];
+  if (headPartBuf) {
+    for (let i = 3; i < headPartBuf.length; i += 4) {
+      if ((headPartBuf[i] ?? 0) > 24) {
+        headHasVisiblePixels = true;
+        break;
+      }
+    }
+  }
+  if (hc === 0 || !headHasVisiblePixels) {
+    return {
+      ok: false,
+      reason: "empty-head",
+      foundArms: limbs.length,
+      neck,
+      feet,
+      limbs: stats.limbs,
+      inPlaceShift: shift,
+      figure,
+      top,
+      bottom,
+      original,
+      parts: retainedParts,
+      intentionalOverlap: {
+        neckUnderMask: underMask ?? new Uint8Array(n),
+        armCapMasks,
+      },
+      backEmpty,
+    };
+  }
+
   return {
     ok: true,
     outputs: {
@@ -1066,7 +1103,11 @@ export async function buildRigFromDir(
 ): Promise<RigBuildOutputs> {
   const res = await tryBuildRigFromDir(inputDir, options);
   if (!res.ok) {
-    throw new Error(`found ${res.foundArms} arms, wanted 2`);
+    throw new Error(
+      res.reason === "empty-head"
+        ? "head detection produced no visible pixels"
+        : `found ${res.foundArms} arms, wanted 2`,
+    );
   }
   return res.outputs;
 }

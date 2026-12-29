@@ -1,4 +1,10 @@
 import { momentAt, type Movement, type Rig } from "@slotbench/motion";
+import {
+  CHARACTER_KINDS,
+  getMovableBoneIdsForKind,
+  normalizePartId,
+  type CharacterKind,
+} from "./kinds.js";
 import { connectedComponents } from "./rigbuild.js";
 
 export type RgbaPicture = {
@@ -51,7 +57,11 @@ export const VISIBLE_ALPHA_THRESHOLD = 24;
 /**
  * Apply the trial's `play-parts/soft-joint.mjs` smoothstep weights to a Rig.
  */
-export function applySoftJointWeights(rig: Rig, bandScale = 1): Rig {
+export function applySoftJointWeights(
+  rig: Rig,
+  bandScale = 1,
+  kind: CharacterKind = "upright",
+): Rig {
   const soft: Rig = structuredClone(rig);
   for (let i = 0; i < soft.parts.length; i++) {
     const part = soft.parts[i];
@@ -68,7 +78,7 @@ export function applySoftJointWeights(rig: Rig, bandScale = 1): Rig {
     const ux = (tx - jx) / L;
     const uy = (ty - jy) / L;
     const [from, to] =
-      boneId === "head"
+      normalizePartId(boneId, kind) === "head"
         ? [-40 * bandScale, 60 * bandScale]
         : [-45 * bandScale, 75 * bandScale];
 
@@ -176,8 +186,6 @@ export function rasterizeRigAtMoment(
           const w2 = edgeFn(p0[0], p0[1], p1[0], p1[1], px, py) / area;
           if (w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4) continue;
 
-          partPainted[pixelIdx] = 1;
-
           const u = w0 * v0[0] + w1 * v1[0] + w2 * v2[0];
           const v = w0 * v0[1] + w1 * v1[1] + w2 * v2[1];
           const tx = Math.round(u - 0.5) - rx;
@@ -189,6 +197,9 @@ export function rasterizeRigAtMoment(
           const srcIdx = (ty * tex.width + tx) * 4;
           const saByte = tex.data[srcIdx + 3] ?? 0;
           if (saByte <= 0) continue;
+
+          // Match frozen core.mjs order: mark destination pixel painted ONLY after confirming non-zero source alpha.
+          partPainted[pixelIdx] = 1;
 
           const sr = tex.data[srcIdx] ?? 0;
           const sg = tex.data[srcIdx + 1] ?? 0;
@@ -312,6 +323,62 @@ export function measurePartWidthAtJoint(
   }
   if (!Number.isFinite(minProj) || !Number.isFinite(maxProj)) return 24;
   return Math.max(12, Math.round(maxProj - minProj + 1));
+}
+
+/**
+ * Measure contiguous visible width across a joint on an uncut picture (single-body refits),
+ * sampling perpendicular scans at t in [0, 0.15, 0.25, 0.35, 0.5] along `joint -> tip` and
+ * taking the narrowest cross-section so a shoulder embedded in the torso measures the limb's
+ * actual width rather than the full torso height.
+ */
+export function measureContiguousPartWidthAtJoint(
+  pic: RgbaPicture,
+  joint: { x: number; y: number },
+  tip?: { x: number; y: number },
+): number {
+  const dx = (tip?.x ?? joint.x) - joint.x;
+  const dy = (tip?.y ?? joint.y - 1) - joint.y;
+  const len = Math.hypot(dx, dy);
+  const px = len > 1e-6 ? -dy / len : 1;
+  const py = len > 1e-6 ? dx / len : 0;
+  const maxScan = Math.max(pic.width, pic.height);
+
+  const scanAt = (cx: number, cy: number): number | null => {
+    const isVis = (s: number): boolean => {
+      const x = Math.round(cx + px * s);
+      const y = Math.round(cy + py * s);
+      if (x < 0 || y < 0 || x >= pic.width || y >= pic.height) return false;
+      return (
+        (pic.data[(y * pic.width + x) * 4 + 3] ?? 0) > VISIBLE_ALPHA_THRESHOLD
+      );
+    };
+    let seed: number | null = null;
+    for (let d = 0; d <= 6; d++) {
+      if (isVis(d)) {
+        seed = d;
+        break;
+      }
+      if (d > 0 && isVis(-d)) {
+        seed = -d;
+        break;
+      }
+    }
+    if (seed === null) return null;
+    let lo = seed;
+    while (lo > -maxScan && isVis(lo - 1)) lo--;
+    let hi = seed;
+    while (hi < maxScan && isVis(hi + 1)) hi++;
+    return Math.round(hi - lo + 1);
+  };
+
+  const fractions = len > 1e-6 ? [0, 0.15, 0.25, 0.35, 0.5] : [0];
+  let best = Number.POSITIVE_INFINITY;
+  for (const t of fractions) {
+    const w = scanAt(joint.x + dx * t, joint.y + dy * t);
+    if (w !== null && w < best) best = w;
+  }
+  if (!Number.isFinite(best)) return 24;
+  return Math.max(12, best);
 }
 
 export function classifyTransparentSpaces(
@@ -461,14 +528,20 @@ export function checkSoftJointGaps(params: {
   partPictures: Readonly<Record<string, RgbaPicture>>;
   restPicture: RgbaPicture;
   size: number;
+  kind?: CharacterKind;
   maxHolePixels?: number;
   stepDeg?: number;
   bandScale?: number;
+  requireAllMovableBones?: boolean;
+  /** @deprecated Alias for `requireAllMovableBones`. */
   requireArmOrWingBones?: boolean;
   notchRadii?: Readonly<Record<string, number>>;
 }): GapCheckResult {
+  const kind = params.kind ?? "upright";
   const maxHolePixels = params.maxHolePixels ?? MAX_ALLOWED_HOLE_PIXELS;
   const stepDeg = params.stepDeg ?? 5;
+  const requireAllMovable =
+    params.requireAllMovableBones ?? params.requireArmOrWingBones ?? true;
 
   if (
     params.restPicture.width !== params.size ||
@@ -537,45 +610,69 @@ export function checkSoftJointGaps(params: {
         reason: `empty mesh geometry for rig part "${part.id}"`,
       };
     }
-  }
-
-  const softRig = applySoftJointWeights(params.rig, params.bandScale ?? 1);
-  const boneSweeps: Array<{ boneId: string; angles: number[] }> = [];
-  let hasLeftLimb = false;
-  let hasRightLimb = false;
-  let hasHead = false;
-
-  for (const bone of softRig.bones) {
-    if (
-      bone.id === "left-arm" ||
-      bone.id === "left-wing" ||
-      bone.id === "left-front-leg"
-    ) {
-      hasLeftLimb = true;
-      const angles: number[] = [];
-      for (let a = -75; a <= 60; a += stepDeg) angles.push(a);
-      boneSweeps.push({ boneId: bone.id, angles });
-    } else if (
-      bone.id === "right-arm" ||
-      bone.id === "right-wing" ||
-      bone.id === "right-front-leg"
-    ) {
-      hasRightLimb = true;
-      const angles: number[] = [];
-      for (let a = -60; a <= 75; a += stepDeg) angles.push(a);
-      boneSweeps.push({ boneId: bone.id, angles });
-    } else if (bone.id === "head") {
-      hasHead = true;
-      const angles: number[] = [];
-      for (let a = -20; a <= 20; a += stepDeg) angles.push(a);
-      boneSweeps.push({ boneId: bone.id, angles });
+    let hasVisiblePixel = false;
+    for (let i = 3; i < tex.data.length; i += 4) {
+      if ((tex.data[i] ?? 0) > VISIBLE_ALPHA_THRESHOLD) {
+        hasVisiblePixel = true;
+        break;
+      }
+    }
+    if (!hasVisiblePixel) {
+      return {
+        passed: false,
+        maxNewGapPixels: 0,
+        maxNewGapWidthPx: 0,
+        poseSpacePixels: 0,
+        openNotchPixels: 0,
+        stepsChecked: 0,
+        worstStep: null,
+        worstNotchStep: null,
+        steps: [],
+        reason: `part "${part.id}" texture has no visible pixels`,
+      };
     }
   }
 
+  const softRig = applySoftJointWeights(
+    params.rig,
+    params.bandScale ?? 1,
+    kind,
+  );
+  const [leftCanon, rightCanon] = CHARACTER_KINDS[kind].limbPair;
+  const boneSweeps: Array<{
+    boneId: string;
+    canonicalId: string;
+    angles: number[];
+  }> = [];
+  const sweptCanonical = new Set<string>();
+
+  for (const bone of softRig.bones) {
+    const canon = normalizePartId(bone.id, kind);
+    if (canon === leftCanon) {
+      sweptCanonical.add(canon);
+      const angles: number[] = [];
+      for (let a = -75; a <= 60; a += stepDeg) angles.push(a);
+      boneSweeps.push({ boneId: bone.id, canonicalId: canon, angles });
+    } else if (canon === rightCanon) {
+      sweptCanonical.add(canon);
+      const angles: number[] = [];
+      for (let a = -60; a <= 75; a += stepDeg) angles.push(a);
+      boneSweeps.push({ boneId: bone.id, canonicalId: canon, angles });
+    } else if (canon === "head") {
+      sweptCanonical.add(canon);
+      const angles: number[] = [];
+      for (let a = -20; a <= 20; a += stepDeg) angles.push(a);
+      boneSweeps.push({ boneId: bone.id, canonicalId: canon, angles });
+    }
+  }
+
+  const requiredMovable = getMovableBoneIdsForKind(kind, false);
+  const missingMovable = requiredMovable.filter(
+    (id) => !sweptCanonical.has(id),
+  );
   if (
     boneSweeps.length === 0 ||
-    (params.requireArmOrWingBones &&
-      (!hasLeftLimb || !hasRightLimb || !hasHead))
+    (requireAllMovable && missingMovable.length > 0)
   ) {
     return {
       passed: false,
@@ -587,7 +684,10 @@ export function checkSoftJointGaps(params: {
       worstStep: null,
       worstNotchStep: null,
       steps: [],
-      reason: "missing required movable bones for gap sweep",
+      reason:
+        missingMovable.length > 0
+          ? `missing required movable bones for kind "${kind}": ${missingMovable.join(", ")}`
+          : "missing required movable bones for gap sweep",
     };
   }
 
@@ -604,9 +704,16 @@ export function checkSoftJointGaps(params: {
     const partPic = params.partPictures[sweep.boneId];
     const notchRadius =
       params.notchRadii?.[sweep.boneId] ??
+      params.notchRadii?.[sweep.canonicalId] ??
       (bone && partPic
         ? measurePartWidthAtJoint(partPic, bone.joint, bone.tip)
-        : undefined);
+        : bone
+          ? measureContiguousPartWidthAtJoint(
+              params.restPicture,
+              bone.joint,
+              bone.tip,
+            )
+          : undefined);
     const notchNeighborhood =
       bone && notchRadius !== undefined
         ? { cx: bone.joint.x, cy: bone.joint.y, radius: notchRadius }

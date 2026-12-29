@@ -1,8 +1,12 @@
 import { z } from "zod";
 import {
+  isDecisionJoint,
   isIntendedOverlapForKind,
   LIMB_PAIR_BY_KIND,
   mapPartsByKind,
+  normalizeJointId,
+  normalizeJointMap,
+  normalizePartId,
   REQUIRED_PARTS_BY_KIND,
   type CharacterKind,
   type Point2D,
@@ -19,6 +23,9 @@ export type { Point2D };
 
 export type JointMap = Readonly<Record<string, Point2D>>;
 
+const ISO_TIMESTAMP_RE =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+
 export const VISIBLE_ALPHA_THRESHOLD = 24;
 export const REST_DIFF_LIMIT = 0.02;
 export const UNCLAIMED_LIMIT = 0.02;
@@ -28,11 +35,17 @@ export const MIN_VALID_PART_SOLID_PIXELS = 50;
 export const IN_PLACE_DIFF_LIMIT = 5.0;
 export const REFIT_JOINT_LIMIT = 0.05;
 
-export const VisualLookVerdictSchema = z.object({
+export const VisualLookVerdictSchema = z.strictObject({
   imageSha256: z.string().regex(/^[0-9a-f]{64}$/),
-  reviewer: z.string().min(1),
-  sentence: z.string().min(3),
   passed: z.boolean(),
+  reviewer: z.string().trim().min(1),
+  lookedAt: z
+    .string()
+    .refine(
+      (s) => ISO_TIMESTAMP_RE.test(s) && !Number.isNaN(Date.parse(s)),
+      "lookedAt must be a valid ISO-8601 timestamp",
+    ),
+  sentence: z.string().trim().min(3),
 });
 
 export type VisualLookVerdict = z.infer<typeof VisualLookVerdictSchema>;
@@ -363,20 +376,31 @@ export function measureLeftRightSwapped(
 }
 
 /**
- * Compute distance from the marked seam for `partId` and check overlap depth:
- * - A gap of up to `SEAM_BAND_PX` (12 px) between two marked outlines still forms a seam.
- * - An overlap of more than 12 px in depth is reported via `seamOverlapDepthPx`.
+ * Compute interior overlap depth and exact seam-band distance for `partId` (Finding 7):
+ * - Interior overlap depth uses the UNINVERTED `own` mask (`chamferDistance(own, size)`).
+ * - A seam pixel of `own` is either an overlapping pixel (`own & others`) or a boundary pixel
+ *   of `own` within `seamBandPx + 1` of another part (so gaps of 0..12 px all form a seam).
+ * - `distFromSeamEdge` is the distance from that seam edge; pixels with `< seamBandPx`
+ *   (exact 12-pixel band inward from the seam) are excluded from `wrong-part-share`.
  */
 function analyzePartSeam(
   partId: string,
   markedMasks: Readonly<Record<string, Uint8Array>>,
   size: number,
   seamBandPx = SEAM_BAND_PX,
-): { distToSeam: Float32Array; seamOverlapDepthPx: number } {
+): {
+  distFromSeamEdge: Float32Array;
+  seamOverlapDepthPx: number;
+  completelyCovered: boolean;
+} {
   const own = markedMasks[partId];
   const n = size * size;
   if (!own) {
-    return { distToSeam: new Float32Array(n).fill(1e9), seamOverlapDepthPx: 0 };
+    return {
+      distFromSeamEdge: new Float32Array(n).fill(1e9),
+      seamOverlapDepthPx: 0,
+      completelyCovered: false,
+    };
   }
 
   const othersUnion = new Uint8Array(n);
@@ -387,77 +411,89 @@ function analyzePartSeam(
     }
   }
 
-  // Distance from every pixel to the union of other marked parts
+  // Distance from every pixel to the nearest pixel of `othersUnion`
   const othersInv = Uint8Array.from(othersUnion, (v) => (v ? 0 : 1));
   const distToOthers = chamferDistance(othersInv, size);
 
-  // Measure overlap depth inside `own` where `othersUnion` is also present
-  const ownInv = Uint8Array.from(own, (v) => (v ? 0 : 1));
-  const distToOwnOut = chamferDistance(ownInv, size);
+  // Interior distance inside `own` (UNINVERTED `own`: distance to nearest 0 of `own`)
+  const distInOwn = chamferDistance(own, size);
   let maxOverlapDepth = 0;
+  let ownPixels = 0;
+  let exclusivePixels = 0;
+  const seamEdge = new Uint8Array(n);
+
   for (let i = 0; i < n; i++) {
-    if (own[i] && othersUnion[i]) {
-      const d = distToOwnOut[i] ?? 0;
+    if (!own[i]) continue;
+    ownPixels++;
+    if (othersUnion[i]) {
+      seamEdge[i] = 1;
+      const d = distInOwn[i] ?? 0;
       if (d > maxOverlapDepth) maxOverlapDepth = d;
+    } else {
+      exclusivePixels++;
+      // Boundary pixel of `own` facing another part across a gap of <= seamBandPx:
+      // it must be within `seamBandPx + 1` of another part AND have a 4-connected
+      // neighbor outside `own` that is strictly closer to that other part.
+      const dToOther = distToOthers[i] ?? 1e9;
+      if ((distInOwn[i] ?? 1e9) <= 1.5 && dToOther <= seamBandPx + 1) {
+        const x = i % size;
+        const y = Math.floor(i / size);
+        const facesOther =
+          (x > 0 &&
+            !own[i - 1] &&
+            (distToOthers[i - 1] ?? 1e9) < dToOther - 0.5) ||
+          (x + 1 < size &&
+            !own[i + 1] &&
+            (distToOthers[i + 1] ?? 1e9) < dToOther - 0.5) ||
+          (y > 0 &&
+            !own[i - size] &&
+            (distToOthers[i - size] ?? 1e9) < dToOther - 0.5) ||
+          (y + 1 < size &&
+            !own[i + size] &&
+            (distToOthers[i + size] ?? 1e9) < dToOther - 0.5);
+        if (facesOther) {
+          seamEdge[i] = 1;
+        }
+      }
     }
   }
 
-  // A pixel of `own` is on/near the seam if it is within `seamBandPx` of any other part
-  // (covers both 0-px touching seams and gaps up to 12 px between two outlines).
-  const seamMask = new Uint8Array(n);
-  for (let i = 0; i < n; i++) {
-    if (own[i] && (distToOthers[i] ?? 1e9) <= seamBandPx + 1) {
-      seamMask[i] = 1;
-    }
-  }
-  const seamInv = Uint8Array.from(seamMask, (v) => (v ? 0 : 1));
-  const distFromSeamBand = chamferDistance(seamInv, size);
-  // Return distance from the inner edge of the seam (distToOthers already gives
-  // exact distance to the nearest other part!).
-  void distFromSeamBand;
+  const seamEdgeInv = Uint8Array.from(seamEdge, (v) => (v ? 0 : 1));
+  const distFromSeamEdge = chamferDistance(seamEdgeInv, size);
+
   return {
-    distToSeam: distToOthers,
+    distFromSeamEdge,
     seamOverlapDepthPx: maxOverlapDepth,
+    completelyCovered: ownPixels > 0 && exclusivePixels === 0,
   };
 }
 
-function isIntentionalOverlap(
-  partId: string,
-  otherId: string,
-  pixelIndex: number,
-  intentional?: IntentionalOverlapMasks,
-  kind: CharacterKind = "upright",
-): boolean {
-  return isIntendedOverlapForKind(
-    kind,
-    partId,
-    otherId,
-    pixelIndex,
-    intentional,
-  );
-}
-
 /**
- * Normalize marked masks by merging an optional `prop` into its carrying arm
- * (Decision 14: a prop belongs to the arm that holds it).
+ * Normalize marked masks by merging an optional `prop` into its carrying limb
+ * (Decision 14: a prop belongs to the limb that holds it).
  */
 export function mergePropIntoCarryingArm(
   markedMasks: Readonly<Record<string, Uint8Array>>,
   carryingArm?: string,
+  kind: CharacterKind = "upright",
 ): Record<string, Uint8Array> {
   const out: Record<string, Uint8Array> = {};
   for (const [k, v] of Object.entries(markedMasks)) {
-    if (k === "prop") continue;
-    out[k] = v;
+    const canon = normalizePartId(k, kind);
+    if (canon === "prop") continue;
+    out[canon] = v;
   }
   const propMask = markedMasks["prop"];
-  if (propMask && carryingArm && out[carryingArm]) {
-    const arm = out[carryingArm];
+  const targetLimb = carryingArm
+    ? normalizePartId(carryingArm, kind)
+    : undefined;
+  if (propMask && targetLimb && out[targetLimb]) {
+    const arm = out[targetLimb];
     const merged = new Uint8Array(arm.length);
     for (let i = 0; i < arm.length; i++) {
       merged[i] = arm[i] || propMask[i] ? 1 : 0;
     }
-    out[carryingArm] = merged;
+    out[targetLimb] = merged;
   } else if (propMask) {
     out["prop"] = propMask;
   }
@@ -466,7 +502,8 @@ export function mergePropIntoCarryingArm(
 
 /**
  * Measure the share of each marked part's pixels (outside a `seamBandPx` band along
- * the marked seam) that the method gave to another part, excluding intentional overlap.
+ * the marked seam) that the method gave to another part, excluding intentional overlap
+ * normalized through the single kind table.
  */
 export function measureWrongPartShare(
   markedMasks: Readonly<Record<string, Uint8Array>>,
@@ -475,24 +512,23 @@ export function measureWrongPartShare(
   seamBandPx = SEAM_BAND_PX,
   flagThreshold = WRONG_PART_LOOK_THRESHOLD,
   intentional?: IntentionalOverlapMasks,
+  kind: CharacterKind = "upright",
 ): WrongPartMeasurement[] {
-  const markedIds = Object.keys(markedMasks);
-  const producedEntries = Object.entries(producedParts);
+  const normMarked: Record<string, Uint8Array> = {};
+  for (const [id, m] of Object.entries(markedMasks)) {
+    normMarked[normalizePartId(id, kind)] = m;
+  }
+  const normProduced = mapPartsByKind(producedParts, kind);
+  const producedEntries = Object.entries(normProduced);
   const results: WrongPartMeasurement[] = [];
 
-  for (const partId of markedIds) {
+  for (const [partId, mask] of Object.entries(normMarked)) {
     if (partId === "body-back") continue;
-    const mask = markedMasks[partId];
-    if (!mask) continue;
 
-    const { distToSeam, seamOverlapDepthPx } = analyzePartSeam(
-      partId,
-      markedMasks,
-      size,
-      seamBandPx,
-    );
+    const { distFromSeamEdge, seamOverlapDepthPx, completelyCovered } =
+      analyzePartSeam(partId, normMarked, size, seamBandPx);
 
-    if (seamOverlapDepthPx > seamBandPx) {
+    if (completelyCovered || seamOverlapDepthPx > seamBandPx) {
       results.push({
         partId,
         eligiblePixels: 0,
@@ -501,8 +537,12 @@ export function measureWrongPartShare(
         share: 1,
         noEligiblePixels: true,
         flaggedForLook: true,
-        seamOverlapDepthPx,
-        reason: `marked outlines overlap by ${seamOverlapDepthPx.toFixed(1)} px (> ${seamBandPx} px); marker must resolve`,
+        seamOverlapDepthPx: completelyCovered
+          ? Math.max(seamOverlapDepthPx, seamBandPx + 1)
+          : seamOverlapDepthPx,
+        reason: completelyCovered
+          ? `marked outline "${partId}" is completely covered by neighboring outlines; marker must resolve`
+          : `marked outlines overlap by ${seamOverlapDepthPx.toFixed(1)} px (> ${String(seamBandPx)} px); marker must resolve`,
       });
       continue;
     }
@@ -513,7 +553,7 @@ export function measureWrongPartShare(
 
     for (let i = 0; i < mask.length; i++) {
       if (!mask[i]) continue;
-      if ((distToSeam[i] ?? 0) <= seamBandPx) continue;
+      if ((distFromSeamEdge[i] ?? 1e9) < seamBandPx) continue;
       eligiblePixels++;
 
       let hasNonIntentionalOther = false;
@@ -522,7 +562,7 @@ export function measureWrongPartShare(
       for (const [otherId, otherRgba] of producedEntries) {
         if (otherId === partId) continue;
         if ((otherRgba[i * 4 + 3] ?? 0) <= VISIBLE_ALPHA_THRESHOLD) continue;
-        if (isIntentionalOverlap(partId, otherId, i, intentional)) {
+        if (isIntendedOverlapForKind(kind, partId, otherId, i, intentional)) {
           hasIntentionalOther = true;
         } else {
           hasNonIntentionalOther = true;
@@ -546,7 +586,7 @@ export function measureWrongPartShare(
         noEligiblePixels: true,
         flaggedForLook: true,
         seamOverlapDepthPx,
-        reason: "no eligible pixels outside 12px marked seam band",
+        reason: `no eligible pixels outside ${String(seamBandPx)}px marked seam band`,
       });
       continue;
     }
@@ -569,7 +609,7 @@ export function measureWrongPartShare(
 
 /**
  * Measure joint distance from hand-marked joints as a share of character height.
- * Missing counterparts are never skipped; they fail with `missing: true`.
+ * Normalizes joint names through the single kind table; missing counterparts fail explicitly.
  */
 export function measureJointErrors(
   markedJoints: JointMap,
@@ -580,9 +620,11 @@ export function measureJointErrors(
   if (characterHeight <= 0) {
     throw new RangeError("characterHeight must be positive");
   }
+  const normActual = normalizeJointMap(actualJoints);
   const out: JointErrorMeasurement[] = [];
-  for (const [jointId, marked] of Object.entries(markedJoints)) {
-    const actual = actualJoints[jointId];
+  for (const [rawJointId, marked] of Object.entries(markedJoints)) {
+    const jointId = normalizeJointId(rawJointId);
+    const actual = normActual[jointId];
     if (!actual) {
       out.push({
         jointId,
@@ -655,7 +697,7 @@ export function evaluateWholePicture(params: {
   correctionCount: number;
   size: number;
   imageSha256?: string;
-  visualVerdict?: VisualLookVerdict;
+  visualVerdict?: unknown;
   originalRgba?: Uint8Array;
   gapInput?: Parameters<typeof checkSoftJointGaps>[0];
   intentionalOverlap?: IntentionalOverlapMasks;
@@ -674,11 +716,13 @@ export function evaluateWholePicture(params: {
 
   const intentional =
     params.intentionalOverlap ??
-    (rigBuild.ok ? rigBuild.outputs.intentionalOverlap : undefined);
+    (rigBuild.ok
+      ? rigBuild.outputs.intentionalOverlap
+      : rigBuild.intentionalOverlap);
 
   const originalRgba =
     params.originalRgba ??
-    (rigBuild.ok ? rigBuild.outputs.original : undefined);
+    (rigBuild.ok ? rigBuild.outputs.original : rigBuild.original);
 
   const orderedPartBufs: Uint8Array[] = rigBuild.ok
     ? rigBuild.outputs.rig.parts
@@ -717,6 +761,7 @@ export function evaluateWholePicture(params: {
   const markedWithProp = mergePropIntoCarryingArm(
     params.markedMasks,
     params.carryingArm,
+    kind,
   );
   const tailMask = markedWithProp["tail"];
   const requiredMarkedMasks: Record<string, Uint8Array> = {};
@@ -750,6 +795,7 @@ export function evaluateWholePicture(params: {
     params.seamBandPx ?? SEAM_BAND_PX,
     params.wrongPartThreshold ?? WRONG_PART_LOOK_THRESHOLD,
     intentional,
+    kind,
   );
   const seamErrors = wrongPartShares.filter(
     (w) => w.seamOverlapDepthPx > (params.seamBandPx ?? SEAM_BAND_PX),
@@ -767,6 +813,7 @@ export function evaluateWholePicture(params: {
         params.seamBandPx ?? SEAM_BAND_PX,
         params.wrongPartThreshold ?? WRONG_PART_LOOK_THRESHOLD,
         intentional,
+        kind,
       ).find((w) => w.partId === "tail") ?? null)
     : null;
 
@@ -776,10 +823,16 @@ export function evaluateWholePicture(params: {
   if (rigBuild.ok && params.gapInput) {
     for (const limb of rigBuild.outputs.stats.limbs) {
       gapNotchRadii[limb.id] ??= limb.cap;
+      gapNotchRadii[normalizePartId(limb.id, kind)] ??= limb.cap;
     }
   }
   const gaps = params.gapInput
-    ? checkSoftJointGaps({ ...params.gapInput, notchRadii: gapNotchRadii })
+    ? checkSoftJointGaps({
+        ...params.gapInput,
+        kind: params.gapInput.kind ?? kind,
+        requireAllMovableBones: params.gapInput.requireAllMovableBones ?? true,
+        notchRadii: gapNotchRadii,
+      })
     : null;
 
   const shiftError = rigBuild.ok
@@ -799,13 +852,34 @@ export function evaluateWholePicture(params: {
     characterHeight,
     REFIT_JOINT_LIMIT,
   );
+  // Optional joints (e.g. tail-root) are measured and shown, but NEVER decide pass/fail (Decision 8).
+  const decisionJointErrors = jointErrors.filter((j) =>
+    isDecisionJoint(j.jointId, kind),
+  );
   const jointsMeasurable =
-    jointErrors.length > 0 && jointErrors.every((j) => !j.missing);
+    decisionJointErrors.length > 0 &&
+    decisionJointErrors.every((j) => !j.missing);
 
+  // Validate look verdict strictly at runtime (hash, passed, reviewer, lookedAt, sentence).
+  const parsedVerdict =
+    params.visualVerdict !== undefined
+      ? VisualLookVerdictSchema.safeParse(params.visualVerdict)
+      : null;
+  const validatedVerdict = parsedVerdict?.success ? parsedVerdict.data : null;
   const visualVerdictValid =
-    params.visualVerdict !== undefined &&
+    validatedVerdict !== null &&
     (!params.imageSha256 ||
-      params.visualVerdict.imageSha256 === params.imageSha256);
+      validatedVerdict.imageSha256 === params.imageSha256);
+  const visualVerdictReason =
+    params.visualVerdict === undefined
+      ? "not looked at yet"
+      : !parsedVerdict?.success
+        ? `invalid visual verdict: ${parsedVerdict?.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ") ?? "schema error"}`
+        : !visualVerdictValid
+          ? "visual verdict imageSha256 mismatch"
+          : !validatedVerdict?.passed
+            ? (validatedVerdict?.sentence ?? "failed visual look")
+            : undefined;
 
   const rows: TableRowResult[] = [
     {
@@ -863,20 +937,10 @@ export function evaluateWholePicture(params: {
     {
       id: "parts-look",
       label: "Are the parts right? (visual look)",
-      value: visualVerdictValid
-        ? params.visualVerdict!.passed
-        : "not looked at yet",
+      value: visualVerdictValid ? validatedVerdict.passed : "not looked at yet",
       limit: "visual pass",
-      passed: visualVerdictValid && Boolean(params.visualVerdict?.passed),
-      ...(!visualVerdictValid
-        ? {
-            reason: params.visualVerdict
-              ? "visual verdict imageSha256 mismatch"
-              : "not looked at yet",
-          }
-        : !params.visualVerdict?.passed
-          ? { reason: params.visualVerdict?.sentence ?? "failed visual look" }
-          : {}),
+      passed: visualVerdictValid && Boolean(validatedVerdict?.passed),
+      ...(visualVerdictReason ? { reason: visualVerdictReason } : {}),
     },
     {
       id: "gaps",
@@ -906,7 +970,7 @@ export function evaluateWholePicture(params: {
       id: "joint-errors",
       label: "Joint distance from hand marks (recorded)",
       value: Number(
-        jointErrors
+        decisionJointErrors
           .reduce(
             (m, j) =>
               Number.isFinite(j.errorShare)
@@ -921,10 +985,10 @@ export function evaluateWholePicture(params: {
       ...(!jointsMeasurable
         ? {
             reason:
-              jointErrors
+              decisionJointErrors
                 .filter((j) => j.missing)
                 .map((j) => j.reason ?? j.jointId)
-                .join("; ") || "no joints",
+                .join("; ") || "no decision joints",
           }
         : {}),
     },
@@ -950,6 +1014,6 @@ export function evaluateWholePicture(params: {
     inPlace,
     jointErrors,
     correctionCount: params.correctionCount,
-    visualVerdict: visualVerdictValid ? (params.visualVerdict ?? null) : null,
+    visualVerdict: visualVerdictValid ? validatedVerdict : null,
   };
 }

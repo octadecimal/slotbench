@@ -11,7 +11,8 @@ Reproducible TypeScript implementation for `animatica-foundation/11` ("Prove par
 - `src/joints.ts`: Both ways to place joints — shapes-only (`placeJointsByShapes` with `FIXED_RIGBUILD_OPTIONS`) and Slice 10's `Qwen4-35B-A3B` via `llama.cpp` (`placeJointsByModel` with exact `buildJointsPrompt`, `jointsJsonSchema`, and 768×768 / 3,072-token settings).
 - `src/refit.ts`: Plan's refit number (outline-rectangle aligned and unaligned visible-pixel symmetric difference), `moveJointsByOutlineRect` vs `placeJointsByModel`, `evaluateRefitBadness`, and `deriveRefitLimit`.
 - `src/fixed-set.ts`: The 12 characters, styles, base seeds (`27120100 + number`), single-character `retryIndex` (`+100`), Stage A prompts, and Stage B job definitions (2 cutting poses from `finished.png` + 2 changed pictures from `finished.png` per character, outlines, `find-head`, `nohead`, `headonly`, optional `find-tail`, and Slice 9 `find-parts`).
-- `src/runner.ts` & `src/cli.ts`: Single card runner (`runCardJobs`) for both ComfyUI and `llama-server` using `@slotbench/image-host` (`defineImageHostJob`) and `@slotbench/pictures` (`buildFindPartsJob` + `parseFindPartsResult`), holding shared output/GPU-turn locks, 15-minute piece budget, `card-stop.txt` check after uploads immediately before submission, verified marks gate, full mask persistence, unified parser/atomic writer for normal runs and pending recovery, and native-size/input-checksum/request-hash resume checks.
+- `src/runner.ts`, `src/card-turn.ts`, `src/comfy-requests.ts`, `src/result-io.ts`, & `src/cli.ts`: Single card runner (`runCardJobs`) split along natural boundaries (shared turn/lock/manifest, ComfyUI requests/recovery, unified parser/atomic writer, and CLI). Both ComfyUI and `llama-server` share output/GPU-turn locks, SIGINT/SIGTERM cleanup, 15-minute budget, stop-file/queue checks directly before submission (after uploads), verified marks gate, `--retry-failed`, and exit codes (`0` all done, `2` time-limit pause with remaining jobs, `1` errors/incomplete).
+- `src/evaluate.ts`: Full Stage B evaluator starting every expected row at `"not measured"`, writing `evidence.json`, deriving `"complete"` strictly from the rows (`exitCode = 0` iff every row is measured; pass/fail reported separately in `allMeasuredPassed`).
 - `src/marks.ts`: Unified marks reader (`readAndVerifyMarksFile`), 64 px labeled grid picture generator, Zod-validated hand-marks schema with SHA-256 seal, pose/time/kind/image verification, uninverted interior overlap-depth check (`<= 12 px`), and overlay renderer.
 
 ## Running on Windows (Desktop)
@@ -74,7 +75,7 @@ Reproducible TypeScript implementation for `animatica-foundation/11` ("Prove par
      ```powershell
      node apps/animatica/trials/parts/dist/cli.js parts C:\code\animatica-parts-trial
      ```
-   - **Evaluate** (implemented in Delivery B; refuses to report ready until measurements run):
+   - **Evaluate** (measures all 12 characters, 24 cutting poses, 36 refit pairs, and both cohort refit limits, writing `evidence.json`; exits `0` only when every expected row is measured):
      ```powershell
      node apps/animatica/trials/parts/dist/cli.js evaluate C:\code\animatica-parts-trial
      ```
@@ -83,7 +84,7 @@ Reproducible TypeScript implementation for `animatica-foundation/11` ("Prove par
      node apps/animatica/trials/parts/dist/evaluate-frozen.js
      ```
 
-   All GPU runner commands (`run-stage-a`, `cutting-pictures`, `changed-pictures`, `joints`, `parts`) share the same card runner and support `--reset-failures` (to clear a 3-failure-in-a-row lock after coordinator inspection), `--gpu-turn-dir <path>` (defaults to `C:\Users\dheye\scenaria-evidence\workspace-22\gpu-turn`), `--card-stop <path>`, `--max-minutes <n>`, and `--character <id>`.
+   All GPU runner commands (`run-stage-a`, `cutting-pictures`, `changed-pictures`, `joints`, `parts`) share the same card runner and support `--reset-failures`, `--retry-failed`, `--gpu-turn-dir <path>` (defaults to `C:\Users\dheye\scenaria-evidence\workspace-22\gpu-turn`), `--card-stop <path>`, `--max-minutes <n>`, and `--character <id>`. Exit codes: `0` when all requested jobs completed, `2` when paused solely at the 15-minute limit with remaining jobs, and `1` for any failure, not-possible, skipped-failed, or invalid input.
 
 ## Final Measurement Rules (One Line Per Row)
 
