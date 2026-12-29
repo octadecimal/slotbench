@@ -33,7 +33,7 @@ Captured from the isolated synthetic preview harness across all 8 states (`start
 
 ## Observed Differences
 
-- **Existing editor shell:** Live captures include the live editor toolbar (`Undo`, `Redo`, `Spin`, `History`, `Compare concept`), account/save status, chat timeline, placement controls, and narrow/phone side-pane rails.
+- **Existing editor shell:** Live captures include the live editor toolbar (`Undo`, `Redo`, `Spin`, `History`, `Compare concept`), account/save status, chat timeline, placement controls, and narrow/phone side-pane rails. At 1440 pixels, the starting and finished scenes keep the standard 392-pixel Chat pane so the editor and guided tours retain their usual layout. The symbol screens use the 300-pixel default from the mockup. A manual resize takes precedence.
 - **Seeded sets shortcut:** On `start` in the seeded synthetic preview, `Look at the three sets` appears alongside `Paint symbols for this scene` because completed sets are already seeded on the project.
 - **Synthetic artwork and geometry:** Live scenes and symbol tiles render synthetic SVG-rasterized PNG fixtures with fixture scene dimensions and reel outlines rather than the mockup's hand-drawn SVG illustrations.
 - **Fixture copy and notes:** Symbol names, agent check notes, and failure/progress messages come from the synthetic preview fixtures (`Lantern Cove`, `Harbor Painting`, `Harbor Failed`) rather than static mockup sample strings, with no fabricated timing or live provider/GPU calls.
