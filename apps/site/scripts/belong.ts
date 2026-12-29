@@ -240,7 +240,7 @@ export function belong(scenariaCard: string) {
 
   <h2>What still isn’t done</h2>
   <p>Scenaria drew both scenes and every symbol in them. It doesn’t put the symbols on the reels yet, so we set these boards by hand.</p>
-  <p>And not every symbol comes out right the first time. We still choose the ones we like.</p>
+  <p>And not every symbol comes out right the first time. So we’re making that part easy: Scenaria draws a few versions, and you pick the ones you love.</p>
 
   <h2>The short version</h2>
   <p>Don’t ask if a symbol looks good. Ask if it looks good <em>here</em>.</p>
