@@ -476,23 +476,34 @@ body {
   grid-area: sbar;
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 8px;
   padding: 0 10px;
   background: var(--color-chrome);
   border-bottom: 1px solid var(--color-line);
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .elements-toggle {
   display: none;
+  flex: none;
+  white-space: nowrap;
 }
 
-.layout-switch {
+.view-switch,
+.layout-switch,
+.marks-toggle,
+.selection-clear {
   flex: none;
 }
 
-.layout-switch.ui-segmented.ui-segmented > button {
+.view-switch.ui-segmented.ui-segmented > button,
+.layout-switch.ui-segmented.ui-segmented > button,
+.marks-toggle {
   white-space: nowrap;
+  flex: none;
 }
 
 .layout-switch .layout-icon {
@@ -1312,6 +1323,7 @@ body {
     height: 36px;
     min-height: 36px;
     padding: 0 8px;
+    font-size: 12px;
   }
 
   .elements-toggle {
@@ -1328,7 +1340,32 @@ body {
 
   .view-switch.ui-segmented.ui-segmented > button {
     min-height: 36px;
-    padding: 4px 8px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+
+  .studio-frame.no-portrait .scene-toolbar {
+    gap: 4px;
+  }
+
+  .studio-frame.no-portrait .elements-toggle,
+  .studio-frame.no-portrait .marks-toggle {
+    padding: 0 7px;
+    gap: 4px;
+  }
+
+  .studio-frame.no-portrait .view-switch.ui-segmented.ui-segmented > button {
+    padding: 0 7px;
+  }
+
+  [data-renaming="true"] .scene-toolbar,
+  [data-renaming="true"] .moments-bar {
+    position: static;
+  }
+
+  [data-renaming="true"] .stage {
+    position: relative;
+    top: auto;
   }
 
   .studio-frame:not(.no-portrait) .scene-toolbar .lng {

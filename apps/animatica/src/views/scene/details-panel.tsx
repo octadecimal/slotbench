@@ -123,9 +123,14 @@ export function DetailsPanel() {
 
   const menuRef = useRef<HTMLDivElement | null>(null);
   const moreButtonsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const panelHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const renameRowRef = useRef<HTMLDivElement | null>(null);
-  const returnFocusClipRef = useRef<string | null>(null);
+  const pendingFocusAfterCloseRef = useRef<
+    | { readonly kind: "more"; readonly clipId: string }
+    | { readonly kind: "heading" }
+    | null
+  >(null);
 
   const selectedKey = studio?.selectedItem?.key ?? null;
 
@@ -168,9 +173,12 @@ export function DetailsPanel() {
     };
   }, [menuClipId]);
 
-  // Focus rename input and keep row visible above phone keyboard (visualViewport).
+  // Focus rename input and keep row visible above phone keyboard (visualViewport) and sticky bars.
   useEffect(() => {
     if (!renamingClipId) return;
+    const detailsEl = document.querySelector<HTMLElement>(".details");
+    document.documentElement.dataset.renaming = "true";
+
     const input = renameInputRef.current;
     if (input) {
       input.focus();
@@ -179,31 +187,42 @@ export function DetailsPanel() {
     const ensureVisible = () => {
       const row = renameRowRef.current;
       if (!row) return;
-      row.scrollIntoView({ block: "nearest", behavior: "auto" });
       const vv = window.visualViewport;
-      if (!vv) return;
+      const visibleHeight = vv ? vv.height : window.innerHeight;
+      const visibleTop = vv ? vv.offsetTop : 0;
+      const visibleBottom = visibleTop + visibleHeight;
+      const kbInset = Math.max(0, window.innerHeight - visibleHeight);
+      if (detailsEl) {
+        detailsEl.style.paddingBottom =
+          kbInset > 0 ? `${Math.ceil(kbInset + 80).toString()}px` : "";
+      }
+      row.scrollIntoView({ block: "nearest", behavior: "auto" });
       const rect = row.getBoundingClientRect();
-      const visibleBottom = vv.offsetTop + vv.height;
-      const visibleTop = vv.offsetTop;
       if (rect.bottom > visibleBottom - 8) {
         window.scrollBy({
-          top: rect.bottom - (visibleBottom - 12),
+          top: rect.bottom - (visibleBottom - 16),
           behavior: "auto",
         });
       } else if (rect.top < visibleTop + 8) {
         window.scrollBy({
-          top: rect.top - (visibleTop + 12),
+          top: rect.top - (visibleTop + 16),
           behavior: "auto",
         });
       }
     };
     ensureVisible();
+    const raf = requestAnimationFrame(ensureVisible);
     const vv = window.visualViewport;
     vv?.addEventListener("resize", ensureVisible);
     vv?.addEventListener("scroll", ensureVisible);
+    window.addEventListener("resize", ensureVisible);
     return () => {
+      cancelAnimationFrame(raf);
+      delete document.documentElement.dataset.renaming;
+      if (detailsEl) detailsEl.style.paddingBottom = "";
       vv?.removeEventListener("resize", ensureVisible);
       vv?.removeEventListener("scroll", ensureVisible);
+      window.removeEventListener("resize", ensureVisible);
     };
   }, [renamingClipId]);
 
@@ -470,7 +489,6 @@ export function DetailsPanel() {
     : undefined;
 
   const startRename = (clip: Clip) => {
-    returnFocusClipRef.current = clip.id;
     setMenuClipId(null);
     setRenameValue(clip.name);
     setRenameError(null);
@@ -517,12 +535,45 @@ export function DetailsPanel() {
     });
   };
 
+  const nextFocusAfterRemoval = (
+    removedClipId: string,
+  ):
+    | { readonly kind: "more"; readonly clipId: string }
+    | { readonly kind: "heading" } => {
+    const idx = selectedItem.clips.findIndex(
+      (c) => c.clip.id === removedClipId,
+    );
+    const neighbor = selectedItem.clips[idx + 1] ?? selectedItem.clips[idx - 1];
+    return neighbor
+      ? { kind: "more", clipId: neighbor.clip.id }
+      : { kind: "heading" };
+  };
+
+  const applyFocusTarget = (
+    target:
+      | { readonly kind: "more"; readonly clipId: string }
+      | { readonly kind: "heading" }
+      | null,
+  ) => {
+    if (!target) return;
+    requestAnimationFrame(() => {
+      if (target.kind === "more") {
+        moreButtonsRef.current.get(target.clipId)?.focus();
+      } else {
+        panelHeadingRef.current?.focus();
+      }
+    });
+  };
+
   const requestRemove = (clip: Clip) => {
     setMenuClipId(null);
     const usages = sequencesUsingClip(clip.id);
     if (usages.length === 0) {
+      const target = nextFocusAfterRemoval(clip.id);
       removeClipWithToast(clip.id, clip.name);
+      applyFocusTarget(target);
     } else {
+      pendingFocusAfterCloseRef.current = { kind: "more", clipId: clip.id };
       setPendingRemove({
         clipId: clip.id,
         clipName: clip.name,
@@ -580,7 +631,9 @@ export function DetailsPanel() {
           >
             <StudioIcon name="back" />
           </IconButton>
-          <h2>{selectedItem.name}</h2>
+          <h2 ref={panelHeadingRef} tabIndex={-1}>
+            {selectedItem.name}
+          </h2>
           <span className="spacer" />
           {selectedItem.target.kind !== "scene" ? (
             <Button
@@ -880,7 +933,15 @@ export function DetailsPanel() {
             ? formatSequenceUsageDescription(pendingRemove.usages)
             : ""
         }
-        dialogProps={{ role: "alertdialog" }}
+        dialogProps={{
+          role: "alertdialog",
+          onCloseAutoFocus: (event) => {
+            event.preventDefault();
+            const target = pendingFocusAfterCloseRef.current;
+            pendingFocusAfterCloseRef.current = null;
+            applyFocusTarget(target);
+          },
+        }}
       >
         <DialogActions>
           <Button
@@ -898,6 +959,7 @@ export function DetailsPanel() {
             onClick={() => {
               if (!pendingRemove) return;
               const { clipId, clipName } = pendingRemove;
+              pendingFocusAfterCloseRef.current = nextFocusAfterRemoval(clipId);
               setPendingRemove(null);
               removeClipWithToast(clipId, clipName);
             }}

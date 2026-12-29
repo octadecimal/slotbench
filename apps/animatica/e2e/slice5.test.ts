@@ -6,6 +6,12 @@ import { MotionDocument, readMotion } from "@slotbench/motion";
 import { BuiltScene } from "@slotbench/scene";
 import { z } from "zod";
 
+declare global {
+  interface Window {
+    __setMockVVHeight?: (h: number) => void;
+  }
+}
+
 const sampleRoot = resolve(import.meta.dirname, "../sample");
 const pocketRoot = resolve(
   import.meta.dirname,
@@ -942,5 +948,237 @@ test.describe("Slice 5: one element and what everything costs", () => {
     await page.evaluate((t) => window.__animatica?.seek(t), seqStart + 300);
     const duringSeq = await snapCanvas();
     expect(duringSeq).not.toBe(restBeforeSeq);
+  });
+
+  test("Group 4: toolbar never wraps or overlaps at 360/390/600/800/1024 with or without portrait, rename stays uncovered when visualViewport shrinks to 420 and at 720x450, and dialog/remove focus returns cleanly", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const clientSize = readRealClientSize();
+
+    // 1. Check toolbar layout at 360, 390, 600, 800, 1024 with and without portrait layout.
+    for (const hasPortrait of [true, false]) {
+      const customScene = structuredClone(bundle.scene);
+      if (!hasPortrait) {
+        delete customScene.layouts.portrait;
+      }
+      await mountMockStore(page, {
+        ...bundle,
+        scene: customScene,
+        clientSize,
+        title: "Starlight Meadow",
+      });
+      for (const width of [360, 390, 600, 800, 1024]) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.goto("/");
+        if (width <= 760) {
+          await page.getByRole("button", { name: "Elements" }).click();
+        }
+        await page.locator(".rail-row", { hasText: "Hanging lantern" }).click();
+        await page.waitForTimeout(100);
+
+        const barCheck = await page.evaluate(() => {
+          const topRect = document
+            .querySelector(".top-bar")
+            ?.getBoundingClientRect();
+          const bar = document.querySelector(".scene-toolbar");
+          if (!bar || !topRect) return { ok: false, reason: "missing bar" };
+          const btns = [...bar.querySelectorAll("button")].filter((b) => {
+            const r = b.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+          });
+          const rects = btns.map((b) => ({
+            text: b.textContent.trim(),
+            rect: b.getBoundingClientRect(),
+            scrollW: b.scrollWidth,
+            clientW: b.clientWidth,
+          }));
+          for (const item of rects) {
+            if (item.rect.height > 44) {
+              return {
+                ok: false,
+                reason: `button "${item.text}" wrapped/too tall: ${item.rect.height.toString()}px`,
+              };
+            }
+            if (item.scrollW > item.clientW + 1) {
+              return {
+                ok: false,
+                reason: `button "${item.text}" clipped: scrollW=${item.scrollW.toString()} > clientW=${item.clientW.toString()}`,
+              };
+            }
+            if (item.rect.top < topRect.bottom - 1) {
+              return {
+                ok: false,
+                reason: `button "${item.text}" overlaps top-bar`,
+              };
+            }
+          }
+          for (let i = 0; i < rects.length; i++) {
+            for (let j = i + 1; j < rects.length; j++) {
+              const a = rects[i];
+              const b = rects[j];
+              if (
+                a &&
+                b &&
+                a.rect.left < b.rect.right - 1 &&
+                a.rect.right > b.rect.left + 1 &&
+                a.rect.top < b.rect.bottom - 1 &&
+                a.rect.bottom > b.rect.top + 1
+              ) {
+                return {
+                  ok: false,
+                  reason: `buttons "${a.text}" and "${b.text}" overlap`,
+                };
+              }
+            }
+          }
+          return { ok: true, reason: "" };
+        });
+        expect(
+          barCheck,
+          `width=${width.toString()} portrait=${String(hasPortrait)}`,
+        ).toEqual({ ok: true, reason: "" });
+      }
+    }
+
+    // 2. Virtual keyboard: visualViewport shrinks to 420 while page stays 844 (at 360 & 390), and 720x450 zoom.
+    await page.addInitScript(() => {
+      const listeners = new Map<
+        string,
+        Set<EventListenerOrEventListenerObject>
+      >();
+      const mockVv = {
+        height: window.innerHeight,
+        width: window.innerWidth,
+        offsetTop: 0,
+        offsetLeft: 0,
+        pageTop: 0,
+        pageLeft: 0,
+        scale: 1,
+        addEventListener(type: string, fn: EventListenerOrEventListenerObject) {
+          let set = listeners.get(type);
+          if (!set) {
+            set = new Set();
+            listeners.set(type, set);
+          }
+          set.add(fn);
+        },
+        removeEventListener(
+          type: string,
+          fn: EventListenerOrEventListenerObject,
+        ) {
+          listeners.get(type)?.delete(fn);
+        },
+      };
+      Object.defineProperty(window, "visualViewport", {
+        configurable: true,
+        get: () => mockVv,
+      });
+      window.__setMockVVHeight = (h: number) => {
+        mockVv.height = h;
+        const ev = new Event("resize");
+        for (const fn of listeners.get("resize") ?? []) {
+          if (typeof fn === "function") fn(ev);
+          else fn.handleEvent(ev);
+        }
+      };
+    });
+
+    await mountMockStore(page, {
+      ...bundle,
+      clientSize,
+      title: "Starlight Meadow",
+    });
+
+    for (const vp of [
+      { width: 390, height: 844, vvHeight: 420 },
+      { width: 360, height: 844, vvHeight: 420 },
+      { width: 720, height: 450, vvHeight: 450 },
+    ]) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.goto("/");
+      await page.getByRole("button", { name: "Elements" }).click();
+      await page.locator(".rail-row", { hasText: "Golden crown" }).click();
+      await page.getByRole("button", { name: "More for win" }).click();
+      await page.getByRole("menuitem", { name: "Rename" }).click();
+      if (vp.vvHeight < vp.height) {
+        await page.evaluate((h) => {
+          window.__setMockVVHeight?.(h);
+        }, vp.vvHeight);
+      }
+      await page.waitForTimeout(150);
+
+      const visCheck = await page.evaluate((limitH) => {
+        const input = document.querySelector<HTMLInputElement>(".ren input");
+        if (!input)
+          return { visible: false, hitInput: false, top: -1, bottom: -1 };
+        const r = input.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        const hit = document.elementFromPoint(cx, cy);
+        return {
+          visible: r.top >= 0 && r.bottom <= limitH,
+          hitInput: hit === input,
+          top: Math.round(r.top),
+          bottom: Math.round(r.bottom),
+        };
+      }, vp.vvHeight);
+      expect(
+        visCheck,
+        `rename visible at ${vp.width.toString()}x${vp.height.toString()} vv=${vp.vvHeight.toString()}`,
+      ).toMatchObject({ visible: true, hitInput: true });
+    }
+
+    // 3. Focus return on Keep, Escape, click outside, and after removal (next row -> panel heading).
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await page.locator(".rail-row", { hasText: "Golden crown" }).click();
+
+    const activeLabel = () =>
+      page.evaluate(() => {
+        const el = document.activeElement;
+        return {
+          tag: el?.tagName ?? "",
+          ariaLabel: el?.getAttribute("aria-label") ?? "",
+          text: (el?.textContent ?? "").trim(),
+        };
+      });
+
+    // Escape in confirm dialog closes ONLY dialog and returns focus to "More for win".
+    await page.getByRole("button", { name: "More for win" }).click();
+    await page.getByRole("menuitem", { name: "Remove" }).click();
+    await expect(page.getByRole("alertdialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("alertdialog")).toBeHidden();
+    await expect(page.locator(".details h2")).toHaveText("Golden crown");
+    expect((await activeLabel()).ariaLabel).toBe("More for win");
+
+    // Keep returns focus to "More for win".
+    await page.getByRole("button", { name: "More for win" }).click();
+    await page.getByRole("menuitem", { name: "Remove" }).click();
+    await page.getByRole("button", { name: "Keep" }).click();
+    await expect(page.getByRole("alertdialog")).toBeHidden();
+    expect((await activeLabel()).ariaLabel).toBe("More for win");
+
+    // Click outside backdrop returns focus to "More for win".
+    await page.getByRole("button", { name: "More for win" }).click();
+    await page.getByRole("menuitem", { name: "Remove" }).click();
+    await page.mouse.click(10, 10);
+    await expect(page.getByRole("alertdialog")).toBeHidden();
+    expect((await activeLabel()).ariaLabel).toBe("More for win");
+
+    // Confirm remove -> focus moves to remaining clip's "More for idle".
+    await page.getByRole("button", { name: "More for win" }).click();
+    await page.getByRole("menuitem", { name: "Remove" }).click();
+    await page.getByRole("button", { name: "Remove from both" }).click();
+    await expect(page.getByRole("alertdialog")).toBeHidden();
+    expect((await activeLabel()).ariaLabel).toBe("More for idle");
+
+    // Remove last clip ("idle") -> focus moves to panel heading <h2>.
+    await page.getByRole("button", { name: "More for idle" }).click();
+    await page.getByRole("menuitem", { name: "Remove" }).click();
+    const afterLastFocus = await activeLabel();
+    expect(afterLastFocus.tag).toBe("H2");
+    expect(afterLastFocus.text).toBe("Golden crown");
   });
 });

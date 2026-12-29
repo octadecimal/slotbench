@@ -377,10 +377,13 @@ export function StudioProvider({
     [onSelectItem],
   );
 
-  // Escape clears selection globally (outside inputs) via the single select(null) path.
+  // Escape clears selection globally (outside inputs and open dialogs) via the single select(null) path.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (document.querySelector('[role="alertdialog"], [role="dialog"]')) {
+        return;
+      }
       const target = event.target;
       if (
         target instanceof HTMLElement &&
