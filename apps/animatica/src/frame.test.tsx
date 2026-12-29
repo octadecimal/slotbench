@@ -40,17 +40,16 @@ describe("Frame view registry", () => {
     expect(secondIndex).toBeGreaterThan(firstIndex);
   });
 
-  test("default top registry renders the demo meter and replacing top shows only the replacement", () => {
+  test("default top registry omits the demo meter and accepts a replacement top view", () => {
     const defaultHtml = renderToStaticMarkup(<Frame />);
-    expect(defaultHtml.match(/class="download-meter"/g)).toHaveLength(1);
-    expect(defaultHtml).toContain("3.11");
+    expect(defaultHtml).not.toContain('class="download-meter"');
+    expect(defaultHtml).not.toContain("3.11");
 
     const replacedHtml = renderToStaticMarkup(
       <Frame registry={{ top: [CustomDownloadMeter] }} />,
     );
     expect(replacedHtml.match(/class="download-meter"/g)).toHaveLength(1);
     expect(replacedHtml).toContain('data-custom-meter="true"');
-    expect(replacedHtml).not.toContain("3.11");
   });
 
   test("time strip is strictly empty when its view returns null and populated otherwise", () => {

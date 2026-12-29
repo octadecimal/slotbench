@@ -150,10 +150,7 @@ export function effectAt(
     return {
       kind: "effect",
       place,
-      recipe:
-        strength < 1
-          ? { ...recipe, opacity: recipe.opacity * strength }
-          : recipe,
+      recipe: { ...recipe, opacity: recipe.opacity * strength },
     };
   if (recipe.kind === "sheen") {
     const { period, ...shader } = recipe;

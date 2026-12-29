@@ -10,7 +10,12 @@ const layered = 'Qwen-Image-Layered', kontext = 'FLUX.1 Kontext', checkpoint = '
 export function missingNames({ id }: Workflow, files: readonly string[]) {
   const names = files.map(file => /^qwen/.test(file) ? layered : /kontext/.test(file) ? kontext : /^flux1-dev/.test(file) && !/controlnet/.test(file) ? checkpoint : file);
   return names.length ? [...new Set(names)]
-    : [`the ComfyUI nodes for ${id === 'qwen-image-layered' ? layered : id === 'flux-layer-fill' || id === 'flux-concept' ? checkpoint : kontext}`];
+    : [`the ComfyUI nodes for ${
+      id === 'qwen-image-layered' ? layered
+      : id === 'flux-layer-fill' || id === 'flux-concept' ? checkpoint
+      : id === 'ultrasharp-board' ? '4x-UltraSharp'
+      : kontext
+    }`];
 }
 
 /** Shown beside a method and in Chat. */

@@ -8,6 +8,8 @@ signups in a Cloudflare D1 database.
 | --- | --- |
 | `site/` | Published HTML, CSS, script, fonts, images and clips. |
 | `scripts/pages.ts` | The shared markup and product list used to generate the HTML pages. |
+| `scripts/calm-or-wild.ts` | The content for `/blog/same-96-percent-very-different-night` and its entry on `/blog`. |
+| `site/calm-or-wild.js`, `site/calm-or-wild-games.js`, `site/calm-or-wild-art.js`, `site/calm-or-wild.css` | The calm-or-wild post’s interactive figures, games, canvas drawings and styles. |
 | `scripts/belong.ts` | The content for `/blog/the-star-that-didnt-belong` and its entry on `/blog`. |
 | `site/belong.js` | The belonging post’s three interactive figures. |
 | `scripts/one-picture.ts` | The content for `/blog/one-picture-one-slot-game` and its entry on `/blog`. |
