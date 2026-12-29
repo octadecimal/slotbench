@@ -103,6 +103,7 @@ async function loadSampleState(options?: {
   return {
     scene: nextScene,
     motion,
+    committedMotion: motion,
     motionChecksum: checksum,
     revision: "rev-test",
     title: "Starlight Meadow",
@@ -247,6 +248,7 @@ describe("scene-model", () => {
     const pocketState: DocumentState = {
       scene: pocketScene,
       motion: pocketMotion,
+      committedMotion: pocketMotion,
       motionChecksum: motionSha,
       revision: "rev-pocket",
       title: "Pocket Lines",
@@ -535,6 +537,7 @@ describe("scene-model", () => {
         seqA,
       ),
     ).toBe(false);
+    // seqB has only a faulty nested sequence block and no direct playable blocks -> still (never walks into seqA)
     expect(
       clipCertainlyStill(
         drawable,
@@ -545,7 +548,7 @@ describe("scene-model", () => {
         cyclicMotion,
         seqB,
       ),
-    ).toBe(false);
+    ).toBe(true);
   });
 });
 

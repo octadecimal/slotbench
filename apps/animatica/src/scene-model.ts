@@ -1,7 +1,6 @@
-import {
-  walkSequenceLeafBlocks,
-  type DocumentProblem,
-  type DocumentState,
+import type {
+  DocumentProblem,
+  DocumentState,
 } from "@slotbench/animatica-document";
 import { clipPictureIds, rigPictureIds } from "@slotbench/animatica-document";
 import {
@@ -12,6 +11,7 @@ import {
   type Clip,
   type MotionDocument,
   type Place,
+  type Sequence,
 } from "@slotbench/motion";
 import {
   drawScene,
@@ -65,6 +65,38 @@ export interface ClipStatus {
 export type AnyClipLike =
   Clip | { readonly id: string; readonly name: string; readonly kind: string };
 
+export interface PlayableDirectBlock {
+  readonly block: Sequence["blocks"][number];
+  readonly clip: Exclude<Clip, Sequence>;
+}
+
+/**
+ * Single source of truth for a sequence's playable direct blocks:
+ * direct blocks whose target clip exists, is not a sequence, and passes `isPlayableLeaf`.
+ * Nested sequences are never followed.
+ */
+export function playableDirectSequenceBlocks(
+  motion: MotionDocument,
+  sequence: {
+    readonly kind: string;
+    readonly blocks?: readonly Sequence["blocks"][number][];
+  },
+  isPlayableLeaf?: (clip: Exclude<Clip, Sequence>) => boolean,
+): PlayableDirectBlock[] {
+  if (sequence.kind !== "sequence" || !Array.isArray(sequence.blocks)) {
+    return [];
+  }
+  const byId = new Map(motion.clips.map((c) => [c.id, c]));
+  const out: PlayableDirectBlock[] = [];
+  for (const block of sequence.blocks) {
+    const child = byId.get(block.clipId);
+    if (!child || child.kind === "sequence") continue;
+    if (isPlayableLeaf && !isPlayableLeaf(child)) continue;
+    out.push({ block, clip: child });
+  }
+  return out;
+}
+
 /**
  * Returns true only when it is certain a clip cannot move anything in the active
  * layout. In every doubtful case, returns false so playback stays active.
@@ -97,10 +129,9 @@ export function clipCertainlyStill(
     );
   }
   if (clip.kind === "sequence" && "blocks" in clip) {
-    let anyMoving = false;
-    walkSequenceLeafBlocks(motion, clip, ({ block, clip: child }) => {
-      if (anyMoving) return;
-      if (
+    const direct = playableDirectSequenceBlocks(motion, clip);
+    return !direct.some(
+      ({ block, clip: child }) =>
         !clipCertainlyStill(
           drawableScene,
           layout,
@@ -110,12 +141,8 @@ export function clipCertainlyStill(
           motion,
           child,
           block.place,
-        )
-      ) {
-        anyMoving = true;
-      }
-    });
-    return !anyMoving;
+        ),
+    );
   }
   return false;
 }

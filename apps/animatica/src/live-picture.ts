@@ -2,7 +2,6 @@ import {
   clipPictureIds,
   motionPictureIds,
   sceneArtworkPictureIds,
-  walkSequenceLeafBlocks,
 } from "@slotbench/animatica-document";
 import {
   clipEnd,
@@ -12,6 +11,7 @@ import {
   type Place,
   type ReelPosition,
   type Rig,
+  type Sequence,
 } from "@slotbench/motion";
 import {
   playMotion,
@@ -43,6 +43,7 @@ import {
 } from "pixi.js";
 import {
   clipCertainlyStill,
+  playableDirectSequenceBlocks,
   sceneForDrawing,
   type LayoutName,
 } from "./scene-model.ts";
@@ -1168,22 +1169,20 @@ export async function createLivePicture(
       column: Math.floor(scene.grid.columns / 2),
       row: Math.floor(scene.grid.rows / 2),
     };
-    walkSequenceLeafBlocks(
+    for (const { block, clip: targetClip } of playableSequenceBlocks(
       currentMotion,
       seq,
-      ({ block, clip: targetClip, effectivePlace }) => {
-        const bEnd = Math.min(block.start + block.length, seq.length);
-        if (seqElapsed < block.start || seqElapsed >= bEnd) return;
-        if (
-          targetClip.kind === "movement" &&
-          targetClip.target.kind === "symbol"
-        ) {
-          const pos =
-            effectivePlace?.kind === "reel" ? effectivePlace : middleOfReels;
-          occupied.add(`${pos.column.toString()},${pos.row.toString()}`);
-        }
-      },
-    );
+    )) {
+      const bEnd = Math.min(block.start + block.length, seq.length);
+      if (seqElapsed < block.start || seqElapsed >= bEnd) continue;
+      if (
+        targetClip.kind === "movement" &&
+        targetClip.target.kind === "symbol"
+      ) {
+        const pos = block.place?.kind === "reel" ? block.place : middleOfReels;
+        occupied.add(`${pos.column.toString()},${pos.row.toString()}`);
+      }
+    }
     return occupied;
   }
 
@@ -1227,11 +1226,10 @@ export async function createLivePicture(
     }
   }
 
-  function sanitizeMotionForPlayer(
-    motion: MotionDocument,
-    playableClipIds: ReadonlySet<string>,
-  ): MotionDocument {
-    // Only pass rigs whose referenced textures are loaded so one broken rig never throws in createRigDrawing.
+  function safeRigTargetSet(motion: MotionDocument): {
+    readonly safeRigs: Rig[];
+    readonly safeRigTargets: Set<string>;
+  } {
     const safeRigs = motion.rigs.filter((rig) => {
       for (const picId of rigPictureIds(rig)) {
         if (!textures.has(picId)) return false;
@@ -1241,23 +1239,61 @@ export async function createLivePicture(
     const safeRigTargets = new Set(
       safeRigs.map((rig) => `${rig.target.kind}:${rig.target.id}`),
     );
-    const leafClips = motion.clips.filter((clip) => {
-      if (!playableClipIds.has(clip.id)) return false;
-      if (clip.kind === "sequence") return false;
-      if (clip.kind === "movement") {
-        const key = `${clip.target.kind}:${clip.target.id}`;
-        return safeRigTargets.has(key);
-      }
-      for (const picId of clipPictureIds(clip)) {
-        if (!textures.has(picId)) return false;
-      }
-      return true;
-    });
-    const leafClipIds = new Set(leafClips.map((c) => c.id));
+    return { safeRigs, safeRigTargets };
+  }
+
+  function isPlayableLeafForPlayer(
+    clip: Exclude<Clip, Sequence>,
+    playableClipIds: ReadonlySet<string>,
+    safeRigTargets: ReadonlySet<string>,
+  ): boolean {
+    if (!playableClipIds.has(clip.id)) return false;
+    if (clip.kind === "movement") {
+      return safeRigTargets.has(`${clip.target.kind}:${clip.target.id}`);
+    }
+    for (const picId of clipPictureIds(clip)) {
+      if (!textures.has(picId)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Single source of truth for a sequence's playable direct blocks across
+   * player input, stillness check, occupied symbol cells, and game-position check.
+   */
+  function playableSequenceBlocks(
+    motion: MotionDocument,
+    seq: Sequence,
+    playableClipIds: ReadonlySet<string> = currentPlayableClipIds,
+    safeRigTargets?: ReadonlySet<string>,
+  ) {
+    const rigTargets =
+      safeRigTargets ?? safeRigTargetSet(motion).safeRigTargets;
+    return playableDirectSequenceBlocks(motion, seq, (child) =>
+      isPlayableLeafForPlayer(child, playableClipIds, rigTargets),
+    );
+  }
+
+  function sanitizeMotionForPlayer(
+    motion: MotionDocument,
+    playableClipIds: ReadonlySet<string>,
+  ): MotionDocument {
+    // Only pass rigs whose referenced textures are loaded so one broken rig never throws in createRigDrawing.
+    const { safeRigs, safeRigTargets } = safeRigTargetSet(motion);
+    const leafClips = motion.clips.filter(
+      (clip): clip is Exclude<Clip, Sequence> =>
+        clip.kind !== "sequence" &&
+        isPlayableLeafForPlayer(clip, playableClipIds, safeRigTargets),
+    );
     const safeSequences: Clip[] = [];
     for (const clip of motion.clips) {
       if (clip.kind !== "sequence") continue;
-      const validBlocks = clip.blocks.filter((b) => leafClipIds.has(b.clipId));
+      const validBlocks = playableSequenceBlocks(
+        motion,
+        clip,
+        playableClipIds,
+        safeRigTargets,
+      ).map((entry) => entry.block);
       if (validBlocks.length === 0) continue;
       safeSequences.push({ ...clip, blocks: validBlocks });
     }
@@ -1273,11 +1309,16 @@ export async function createLivePicture(
       return clip.place.kind === "game";
     }
     if (clip.kind === "sequence") {
-      let needs = false;
-      walkSequenceLeafBlocks(motion, clip, ({ effectivePlace }) => {
-        if (effectivePlace?.kind === "game") needs = true;
-      });
-      return needs;
+      return playableSequenceBlocks(motion, clip).some(
+        ({ block, clip: child }) => {
+          const place =
+            block.place ??
+            (child.kind === "effect" || child.kind === "frames"
+              ? child.place
+              : undefined);
+          return place?.kind === "game";
+        },
+      );
     }
     return false;
   }
@@ -1314,14 +1355,9 @@ export async function createLivePicture(
     const isSequence = clip.kind === "sequence";
     let clipForStillnessCheck: Clip = clip;
     if (isSequence) {
-      const validBlocks = clip.blocks.filter((b) => {
-        const child = currentMotion?.clips.find((c) => c.id === b.clipId);
-        return (
-          child !== undefined &&
-          child.kind !== "sequence" &&
-          currentPlayableClipIds.has(child.id)
-        );
-      });
+      const validBlocks = playableSequenceBlocks(currentMotion, clip).map(
+        (entry) => entry.block,
+      );
       if (validBlocks.length === 0) {
         return false;
       }

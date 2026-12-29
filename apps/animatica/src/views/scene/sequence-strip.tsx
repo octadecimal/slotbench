@@ -1,9 +1,10 @@
 import {
-  BLOCK_MIN_LENGTH_MS,
   BLOCK_MIN_START_FROM_END_MS,
   SEQUENCE_SNAP_PX,
   SEQUENCE_SNAP_SECONDS,
   SEQUENCE_STEP_MS,
+  blockLengthSliderRange,
+  blockStartSliderRange,
   clampBlockStartMs,
   defaultBlockPlace,
   defaultNewBlockLengthMs,
@@ -47,6 +48,7 @@ interface PlacedMarker {
   readonly flip: boolean;
   readonly compact: boolean;
   readonly displaced: boolean;
+  readonly overlaps: boolean;
   readonly left: number;
   readonly width: number;
 }
@@ -85,7 +87,7 @@ function computeMarkerLayout(
     const prev = items[items.length - 1];
     if (prev && naturalLeft < prev.right + 2) {
       const width = compactHitWidthPx;
-      const left = Math.max(exactX, prev.right);
+      const left = Math.ceil(Math.max(exactX, prev.right));
       const right = left + width;
       items.push({
         idx,
@@ -115,8 +117,8 @@ function computeMarkerLayout(
   const last = items[items.length - 1];
   if (last && last.right > trackWidthPx) {
     const shift = Math.min(last.right - trackWidthPx, last.left);
-    last.left -= shift;
-    last.right -= shift;
+    last.left = Math.max(0, Math.floor(last.left - shift));
+    last.right = last.left + last.width;
     last.displaced = true;
     for (let i = items.length - 2; i >= 0; i -= 1) {
       const cur = items[i];
@@ -124,20 +126,27 @@ function computeMarkerLayout(
       if (!cur || !next) continue;
       if (cur.right > next.left) {
         const pull = Math.min(cur.right - next.left, cur.left);
-        cur.left -= pull;
-        cur.right -= pull;
+        cur.left = Math.max(0, Math.floor(cur.left - pull));
+        cur.right = cur.left + cur.width;
         cur.displaced = true;
       }
     }
   }
 
-  for (const item of items) {
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    const prev = i > 0 ? items[i - 1] : undefined;
+    const next = i + 1 < items.length ? items[i + 1] : undefined;
+    const overlaps =
+      (prev !== undefined && item.left < prev.right - 0.5) ||
+      (next !== undefined && next.left < item.right - 0.5);
     result.set(item.idx, {
       idx: item.idx,
       exactX: item.exactX,
       flip: item.flip,
       compact: item.compact,
       displaced: item.displaced,
+      overlaps,
       left: item.left,
       width: item.width,
     });
@@ -599,6 +608,12 @@ export function SequenceStrip() {
       drag.trackWidth > 0
         ? ((e.clientX - drag.startX) / drag.trackWidth) * sequence.length
         : 0;
+    const committedSeqFound = docState.committedMotion?.clips.find(
+      (c) => c.id === sequence.id && c.kind === "sequence",
+    );
+    const committedSeq =
+      committedSeqFound?.kind === "sequence" ? committedSeqFound : sequence;
+
     if (drag.kind === "block" && drag.blockId) {
       const rawStart = drag.startValueMs + deltaMs;
       const snapped = snapToMarkerMs(
@@ -607,7 +622,19 @@ export function SequenceStrip() {
         sequence.length,
         drag.trackWidth,
       );
-      const clamped = clampBlockStartMs(snapped, sequence.length);
+      const committedBlk =
+        committedSeq.blocks.find((b) => b.id === drag.blockId) ??
+        sequence.blocks.find((b) => b.id === drag.blockId);
+      const startRange = committedBlk
+        ? blockStartSliderRange(committedSeq, committedBlk)
+        : {
+            min: 0,
+            max: Math.max(0, sequence.length - BLOCK_MIN_START_FROM_END_MS),
+          };
+      const clamped = Math.max(
+        startRange.min,
+        Math.min(startRange.max, snapped),
+      );
       selectBlock(drag.blockId);
       runGestureCommand(
         {
@@ -630,12 +657,18 @@ export function SequenceStrip() {
         sequence.length,
         drag.trackWidth,
       );
-      const maxLen = Math.max(
-        BLOCK_MIN_LENGTH_MS,
+      const committedBlk =
+        committedSeq.blocks.find((b) => b.id === drag.blockId) ??
+        sequence.blocks.find((b) => b.id === drag.blockId);
+      const lenRange = committedBlk
+        ? blockLengthSliderRange(committedSeq, committedBlk)
+        : { min: 100, max: Math.max(100, sequence.length - drag.blockStartMs) };
+      const maxLen = Math.min(
+        lenRange.max,
         sequence.length - drag.blockStartMs,
       );
       const nextLen = Math.max(
-        BLOCK_MIN_LENGTH_MS,
+        lenRange.min,
         Math.min(maxLen, snappedEnd - drag.blockStartMs),
       );
       runGestureCommand(
@@ -752,7 +785,18 @@ export function SequenceStrip() {
     e.preventDefault();
     const owner = beginOrContinueKeyGesture(e, `key-blk-${block.id}`);
     if (!owner) return;
-    const nextStart = clampBlockStartMs(block.start + delta, sequence.length);
+    const committedSeqFound = docState.committedMotion?.clips.find(
+      (c) => c.id === sequence.id && c.kind === "sequence",
+    );
+    const committedSeq =
+      committedSeqFound?.kind === "sequence" ? committedSeqFound : sequence;
+    const committedBlk =
+      committedSeq.blocks.find((b) => b.id === block.id) ?? block;
+    const startRange = blockStartSliderRange(committedSeq, committedBlk);
+    const nextStart = Math.max(
+      startRange.min,
+      Math.min(startRange.max, block.start + delta),
+    );
     selectBlock(block.id);
     runGestureCommand(
       {
@@ -779,10 +823,18 @@ export function SequenceStrip() {
     e.preventDefault();
     const owner = beginOrContinueKeyGesture(e, `key-len-${block.id}`);
     if (!owner) return;
-    const maxLen = Math.max(BLOCK_MIN_LENGTH_MS, sequence.length - block.start);
+    const committedSeqFound = docState.committedMotion?.clips.find(
+      (c) => c.id === sequence.id && c.kind === "sequence",
+    );
+    const committedSeq =
+      committedSeqFound?.kind === "sequence" ? committedSeqFound : sequence;
+    const committedBlk =
+      committedSeq.blocks.find((b) => b.id === block.id) ?? block;
+    const lenRange = blockLengthSliderRange(committedSeq, committedBlk);
+    const maxLen = Math.min(lenRange.max, sequence.length - block.start);
     const visibleLen = Math.min(block.length, maxLen);
     const nextLen = Math.max(
-      BLOCK_MIN_LENGTH_MS,
+      lenRange.min,
       Math.min(maxLen, visibleLen + delta),
     );
     runGestureCommand(
@@ -1085,25 +1137,26 @@ export function SequenceStrip() {
               hoveredMarkerIdx === idx ||
               focusedMarkerIdx === idx ||
               draggingMarkerIdx === idx;
-            const isCompact = !isActive && (placed?.compact ?? false);
+            const isCompact = placed?.compact ?? false;
             const classes = [
               "mark",
               flip ? "flip" : undefined,
               isCompact ? "compact" : undefined,
-              isActive ? "active" : undefined,
+              isActive && placed?.overlaps ? "active" : undefined,
             ]
               .filter(Boolean)
               .join(" ");
+            const borderOffset = flip ? 0 : 1.5;
             const btnStyle: CSSProperties | undefined =
               isCompact && placed
                 ? {
-                    left: `${(placed.left - placed.exactX).toFixed(2)}px`,
+                    left: `${(placed.left - placed.exactX - borderOffset).toFixed(2)}px`,
                     right: "auto",
                     width: `${placed.width.toString()}px`,
                   }
                 : placed?.displaced
                   ? {
-                      left: `${(placed.left - placed.exactX).toFixed(2)}px`,
+                      left: `${(placed.left - placed.exactX - borderOffset).toFixed(2)}px`,
                       right: "auto",
                     }
                   : undefined;
@@ -1152,6 +1205,28 @@ export function SequenceStrip() {
               </div>
             );
           })}
+          {(() => {
+            const activeIdx =
+              draggingMarkerIdx ?? focusedMarkerIdx ?? hoveredMarkerIdx;
+            if (activeIdx === null) return null;
+            const activeMarker = sequence.markers[activeIdx];
+            const placed = markerLayout.get(activeIdx);
+            if (!activeMarker || !placed || !placed.compact) return null;
+            const labelW = measureMarkerLabelPx(activeMarker.name);
+            const popLeft = Math.max(
+              0,
+              Math.min(placed.left, Math.max(0, rulerWidth - labelW)),
+            );
+            return (
+              <span
+                className="mk-pop"
+                aria-hidden="true"
+                style={{ left: `${popLeft.toFixed(2)}px` }}
+              >
+                {activeMarker.name}
+              </span>
+            );
+          })()}
           <div ref={playheadRef} className="play" />
         </div>
       </div>

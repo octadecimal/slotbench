@@ -13,12 +13,14 @@ import {
   BLOCK_MIN_START_FROM_END_MS,
   SEQUENCE_DEFAULT_LENGTH_MS,
   SEQUENCE_MIN_LENGTH_MS,
+  blockLengthSliderRange,
+  blockStartSliderRange,
   defaultNewBlockLengthMs,
   freeMarkerName,
   freeSequenceBlockId,
   freeSequenceClipId,
   freeSequenceName,
-  minSequenceLengthMs,
+  sequenceLengthSliderRange,
 } from "./sequence-rules.js";
 import {
   clipPictureIds,
@@ -222,12 +224,6 @@ function checkPicturesExist(
   return undefined;
 }
 
-export interface SequenceCommandBounds {
-  readonly minSequenceLengthById?: ReadonlyMap<string, number>;
-  readonly maxBlockStartByKey?: ReadonlyMap<string, number>;
-  readonly minBlockLengthByKey?: ReadonlyMap<string, number>;
-}
-
 /**
  * Applies a single command to the motion document, validating every clip and rig
  * through @slotbench/motion schemas and shared problems() rules.
@@ -240,7 +236,7 @@ export function applyCommand(
     readonly pictureFiles?: Readonly<Record<string, PictureFile>>;
     readonly subjectName?: string;
     readonly grid?: { readonly columns: number; readonly rows: number };
-    readonly sequenceBounds?: SequenceCommandBounds;
+    readonly committedMotion?: MotionDocument | undefined;
   },
 ): ApplyOutcome {
   const base = current ?? emptyMotion();
@@ -520,15 +516,17 @@ export function applyCommand(
           message: "Sequence length must be whole milliseconds.",
         };
       }
-      const floorMinMs = options?.sequenceBounds?.minSequenceLengthById?.get(
-        seq.id,
+      const committedSeq = findSequence(
+        options?.committedMotion ?? base,
+        command.clipId,
       );
-      const minLength = minSequenceLengthMs(seq, floorMinMs);
+      const rangeSeq = committedSeq.ok ? committedSeq.seq : seq;
+      const minLength = sequenceLengthSliderRange(rangeSeq).min;
       if (command.length < minLength) {
         const contentFloor = Math.max(
           0,
-          ...seq.blocks.map((b) => b.start + BLOCK_MIN_START_FROM_END_MS),
-          ...seq.markers.map((m) => m.at),
+          ...rangeSeq.blocks.map((b) => b.start + BLOCK_MIN_START_FROM_END_MS),
+          ...rangeSeq.markers.map((m) => m.at),
         );
         return {
           ok: false,
@@ -625,26 +623,21 @@ export function applyCommand(
           message: `Block "${command.blockId}" was not found.`,
         };
       }
-      const openedMaxStart =
-        options?.sequenceBounds?.maxBlockStartByKey?.get(
-          `${seq.id}:${block.id}`,
-        ) ?? 0;
-      const maxStart = Math.min(
-        seq.length,
-        Math.max(
-          0,
-          seq.length - BLOCK_MIN_START_FROM_END_MS,
-          block.start,
-          openedMaxStart,
-        ),
+      const committedSeq = findSequence(
+        options?.committedMotion ?? base,
+        command.clipId,
       );
+      const rangeSeq = committedSeq.ok ? committedSeq.seq : seq;
+      const rangeBlock =
+        rangeSeq.blocks.find((b) => b.id === command.blockId) ?? block;
+      const startRange = blockStartSliderRange(rangeSeq, rangeBlock);
       if (!Number.isInteger(command.start)) {
         return {
           ok: false,
           message: "Block start must be whole milliseconds.",
         };
       }
-      if (command.start < 0 || command.start > maxStart) {
+      if (command.start < startRange.min || command.start > startRange.max) {
         return {
           ok: false,
           message:
@@ -672,22 +665,22 @@ export function applyCommand(
           message: `Block "${command.blockId}" was not found.`,
         };
       }
-      const maxLength = seq.length - block.start;
-      const openedMinLength =
-        options?.sequenceBounds?.minBlockLengthByKey?.get(
-          `${seq.id}:${block.id}`,
-        ) ?? BLOCK_MIN_LENGTH_MS;
-      const minLength = Math.max(
-        1,
-        Math.min(BLOCK_MIN_LENGTH_MS, block.length, openedMinLength),
+      const committedSeq = findSequence(
+        options?.committedMotion ?? base,
+        command.clipId,
       );
+      const rangeSeq = committedSeq.ok ? committedSeq.seq : seq;
+      const rangeBlock =
+        rangeSeq.blocks.find((b) => b.id === command.blockId) ?? block;
+      const lenRange = blockLengthSliderRange(rangeSeq, rangeBlock);
+      const maxLength = Math.min(lenRange.max, seq.length - block.start);
       if (!Number.isInteger(command.length)) {
         return {
           ok: false,
           message: "Block length must be whole milliseconds.",
         };
       }
-      if (command.length < minLength || command.length > maxLength) {
+      if (command.length < lenRange.min || command.length > maxLength) {
         return {
           ok: false,
           message:

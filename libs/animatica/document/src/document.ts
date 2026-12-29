@@ -17,14 +17,8 @@ import {
   shouldCollapseEmptyMotion,
   type CommandResult,
   type DocumentCommand,
-  type SequenceCommandBounds,
   type SequenceUsage,
 } from "./commands.js";
-import {
-  BLOCK_MIN_LENGTH_MS,
-  BLOCK_MIN_START_FROM_END_MS,
-  SEQUENCE_MIN_LENGTH_MS,
-} from "./sequence-rules.js";
 import {
   addedClipDifference,
   computeSizes,
@@ -68,6 +62,8 @@ export type DocumentProblem = MotionProblem | StoreProblem;
 export interface DocumentState {
   readonly scene: BuiltScene;
   readonly motion: MotionDocument | undefined;
+  /** Last committed motion document (equals `motion` when idle, or the pre-gesture snapshot during an active gesture). */
+  readonly committedMotion: MotionDocument | undefined;
   /** Real SHA-256 hex when known (saved/opened), `"not-known"` for unsaved drafts, or undefined when there is no motion. */
   readonly motionChecksum: string | undefined;
   readonly revision: string;
@@ -443,57 +439,6 @@ function createDocumentFromOpened(
   let activeGesture: ActiveGesture | undefined;
   const knownPictures = new Map<string, KnownPicture>();
   const knownChecksums = new Map<string, string>();
-  const minSequenceLengthById = new Map<string, number>();
-  const maxBlockStartByKey = new Map<string, number>();
-  const minBlockLengthByKey = new Map<string, number>();
-
-  const recordSequenceBoundsFromMotion = (
-    motion: MotionDocument | undefined,
-  ) => {
-    if (!motion) return;
-    for (const clip of motion.clips) {
-      if (clip.kind !== "sequence") continue;
-      if (clip.length < SEQUENCE_MIN_LENGTH_MS) {
-        const prev = minSequenceLengthById.get(clip.id);
-        minSequenceLengthById.set(
-          clip.id,
-          prev === undefined ? clip.length : Math.min(prev, clip.length),
-        );
-      }
-      const naturalMaxStart = Math.max(
-        0,
-        clip.length - BLOCK_MIN_START_FROM_END_MS,
-      );
-      for (const block of clip.blocks) {
-        const key = `${clip.id}:${block.id}`;
-        if (block.start > naturalMaxStart) {
-          const prevStart = maxBlockStartByKey.get(key);
-          maxBlockStartByKey.set(
-            key,
-            prevStart === undefined
-              ? block.start
-              : Math.max(prevStart, block.start),
-          );
-        }
-        if (block.length < BLOCK_MIN_LENGTH_MS) {
-          const prevLen = minBlockLengthByKey.get(key);
-          minBlockLengthByKey.set(
-            key,
-            prevLen === undefined
-              ? block.length
-              : Math.min(prevLen, block.length),
-          );
-        }
-      }
-    }
-  };
-  recordSequenceBoundsFromMotion(initial.motion);
-
-  const sequenceBounds: SequenceCommandBounds = {
-    minSequenceLengthById,
-    maxBlockStartByKey,
-    minBlockLengthByKey,
-  };
 
   const recordKnownChecksum = (
     motion: MotionDocument | undefined,
@@ -539,6 +484,27 @@ function createDocumentFromOpened(
 
   const committedSnapshot = (): Snapshot =>
     activeGesture !== undefined ? activeGesture.savedCurrent : current;
+
+  /**
+   * Cancels any active gesture back to the committed state before applying an
+   * awaited store result and recording its single history step.
+   */
+  const applyStoreResult = (
+    buildNext: (committed: Snapshot) => Snapshot,
+  ): void => {
+    if (activeGesture !== undefined) {
+      const saved = activeGesture;
+      activeGesture = undefined;
+      current = hydrateSnapshotChecksum(cloneSnapshot(saved.savedCurrent));
+      undoStack = [...saved.savedUndoStack];
+      redoStack = [...saved.savedRedoStack];
+    }
+    const beforeApply = current;
+    const nextSnapshot = buildNext(beforeApply);
+    current = nextSnapshot;
+    undoStack = [...undoStack, { before: beforeApply, after: nextSnapshot }];
+    redoStack = [];
+  };
 
   const isSyncedWithDisk = (): boolean => {
     const committed = committedSnapshot();
@@ -589,6 +555,7 @@ function createDocumentFromOpened(
     return {
       scene: snap.scene,
       motion: snap.motion,
+      committedMotion: committedSnapshot().motion,
       motionChecksum: snap.motionChecksum,
       revision: rev,
       title,
@@ -871,7 +838,7 @@ function createDocumentFromOpened(
       collapseEmptyToUndefined: false,
       pictureFiles: current.pictureFiles,
       grid: current.scene.grid,
-      sequenceBounds,
+      committedMotion: committedSnapshot().motion,
       ...(subjectName !== undefined ? { subjectName } : {}),
     });
     if (!outcome.ok) return outcome;
@@ -959,7 +926,7 @@ function createDocumentFromOpened(
       collapseEmptyToUndefined: false,
       pictureFiles: current.pictureFiles,
       grid: current.scene.grid,
-      sequenceBounds,
+      committedMotion: committedSnapshot().motion,
       ...(subjectName !== undefined ? { subjectName } : {}),
     });
     if (!outcome.ok) {
@@ -1022,7 +989,6 @@ function createDocumentFromOpened(
     undoStack = undoStack.slice(0, -1);
     redoStack = [...redoStack, entry];
     current = hydrateSnapshotChecksum(cloneSnapshot(entry.before));
-    recordSequenceBoundsFromMotion(current.motion);
     if (saveFailure?.why !== "changed-on-disk") {
       saveFailure = undefined;
     }
@@ -1040,7 +1006,6 @@ function createDocumentFromOpened(
     redoStack = redoStack.slice(0, -1);
     undoStack = [...undoStack, entry];
     current = hydrateSnapshotChecksum(cloneSnapshot(entry.after));
-    recordSequenceBoundsFromMotion(current.motion);
     if (saveFailure?.why !== "changed-on-disk") {
       saveFailure = undefined;
     }
@@ -1096,42 +1061,37 @@ function createDocumentFromOpened(
         diskMotionError = undefined;
         saveFailure = undefined;
 
-        // Rebase newly added pictures onto LIVE `current` (preserving edits made while awaiting!).
-        const beforeApply = current;
+        // Cancel any active gesture first, then rebase newly added pictures onto committed state.
         const addedIds = result.added.map((a) => a.id);
-        const liveMotion: MotionDocument = current.motion ?? {
-          schemaVersion: 1,
-          rigs: [],
-          clips: [],
-        };
-        const mergedPictures = [
-          ...new Set([
-            ...(current.scene.animation?.pictures ?? []),
-            ...addedIds,
-          ]),
-        ];
-        const liveChecksum = checksumForMotion(liveMotion) ?? UNKNOWN_CHECKSUM;
-        const nextScene: BuiltScene = {
-          ...current.scene,
-          animation: {
-            motion: liveChecksum,
-            pictures: mergedPictures,
-            fitted: [...(current.scene.animation?.fitted ?? [])],
-          },
-        };
-        const nextSnapshot: Snapshot = {
-          scene: nextScene,
-          motion: cloneMotion(liveMotion),
-          motionChecksum: liveChecksum,
-          pictureFiles: { ...current.pictureFiles, ...result.pictureFiles },
-        };
-        current = nextSnapshot;
-        activeGesture = undefined;
-        undoStack = [
-          ...undoStack,
-          { before: beforeApply, after: nextSnapshot },
-        ];
-        redoStack = [];
+        applyStoreResult((committed) => {
+          const liveMotion: MotionDocument = committed.motion ?? {
+            schemaVersion: 1,
+            rigs: [],
+            clips: [],
+          };
+          const mergedPictures = [
+            ...new Set([
+              ...(committed.scene.animation?.pictures ?? []),
+              ...addedIds,
+            ]),
+          ];
+          const liveChecksum =
+            checksumForMotion(liveMotion) ?? UNKNOWN_CHECKSUM;
+          const nextScene: BuiltScene = {
+            ...committed.scene,
+            animation: {
+              motion: liveChecksum,
+              pictures: mergedPictures,
+              fitted: [...(committed.scene.animation?.fitted ?? [])],
+            },
+          };
+          return {
+            scene: nextScene,
+            motion: cloneMotion(liveMotion),
+            motionChecksum: liveChecksum,
+            pictureFiles: { ...committed.pictureFiles, ...result.pictureFiles },
+          };
+        });
 
         // If edits occurred while addPictures was in flight, flush them so disk matches memory!
         if (!isSyncedWithDisk()) {
@@ -1247,32 +1207,28 @@ function createDocumentFromOpened(
         diskScene = cloneScene(result.scene);
         saveFailure = undefined;
 
-        // Rebase ONLY this target's picture swap onto LIVE `current` (preserving concurrent edits!).
-        const beforeApply = current;
-        let rebasedScene = replaceTargetVariant(
-          current.scene,
-          request.target,
-          result.variant,
-        );
-        if (findDifferingPictureTarget(diskScene, rebasedScene) === undefined) {
-          rebasedScene = {
-            ...rebasedScene,
-            variants: cloneScene(diskScene).variants,
+        // Cancel any active gesture first, then rebase ONLY this target's picture swap onto committed state.
+        applyStoreResult((committed) => {
+          let rebasedScene = replaceTargetVariant(
+            committed.scene,
+            request.target,
+            result.variant,
+          );
+          if (
+            findDifferingPictureTarget(diskScene, rebasedScene) === undefined
+          ) {
+            rebasedScene = {
+              ...rebasedScene,
+              variants: cloneScene(diskScene).variants,
+            };
+          }
+          return {
+            scene: rebasedScene,
+            motion: committed.motion,
+            motionChecksum: committed.motionChecksum,
+            pictureFiles: { ...committed.pictureFiles, ...result.pictureFiles },
           };
-        }
-        const nextSnapshot: Snapshot = {
-          scene: rebasedScene,
-          motion: current.motion,
-          motionChecksum: current.motionChecksum,
-          pictureFiles: { ...current.pictureFiles, ...result.pictureFiles },
-        };
-        current = nextSnapshot;
-        activeGesture = undefined;
-        undoStack = [
-          ...undoStack,
-          { before: beforeApply, after: nextSnapshot },
-        ];
-        redoStack = [];
+        });
 
         // If edits occurred while replacePicture was in flight, flush them so disk matches memory!
         if (!isSyncedWithDisk()) {
@@ -1312,10 +1268,6 @@ function createDocumentFromOpened(
         undoStack = [];
         redoStack = [];
         activeGesture = undefined;
-        minSequenceLengthById.clear();
-        maxBlockStartByKey.clear();
-        minBlockLengthByKey.clear();
-        recordSequenceBoundsFromMotion(reopened.motion);
       });
     } catch (error) {
       saveFailure = { why: "error", message: errorMessage(error) };

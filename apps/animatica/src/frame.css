@@ -2284,6 +2284,20 @@ body {
   display: none;
 }
 
+.seq-strip .overl .mk-pop {
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 0 4px 4px 0;
+  background: var(--color-warning);
+  color: #2a1602;
+  font: 700 11px/18px var(--font-sans);
+  white-space: nowrap;
+  z-index: 6;
+}
+
 .seq-strip .mark.flip {
   border-left: 0;
   border-right: 1.5px dashed var(--color-warning);

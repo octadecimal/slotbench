@@ -1,8 +1,6 @@
 import {
   BLOCK_MIN_LENGTH_MS,
   BLOCK_MIN_START_FROM_END_MS,
-  SEQUENCE_MAX_LENGTH_MS,
-  SEQUENCE_MIN_LENGTH_MS,
   SEQUENCE_STEP_MS,
   blockLengthSliderRange,
   blockStartSliderRange,
@@ -192,133 +190,6 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
       window.removeEventListener("resize", ensureVisible);
     };
   }, [renamingMarkerIndex]);
-
-  const [openedSliderRange, setOpenedSliderRange] = useState<{
-    readonly seqId: string;
-    readonly minMs: number;
-    readonly maxMs: number;
-  }>(() => ({
-    seqId: sequence.id,
-    minMs: Math.min(SEQUENCE_MIN_LENGTH_MS, sequence.length),
-    maxMs: Math.max(SEQUENCE_MAX_LENGTH_MS, sequence.length),
-  }));
-
-  const effectiveOpenedMinMs =
-    openedSliderRange.seqId === sequence.id
-      ? Math.min(openedSliderRange.minMs, sequence.length)
-      : Math.min(SEQUENCE_MIN_LENGTH_MS, sequence.length);
-
-  const effectiveOpenedMaxMs =
-    openedSliderRange.seqId === sequence.id
-      ? Math.max(openedSliderRange.maxMs, sequence.length)
-      : Math.max(SEQUENCE_MAX_LENGTH_MS, sequence.length);
-
-  useEffect(() => {
-    setOpenedSliderRange((prev) => {
-      if (prev.seqId !== sequence.id) {
-        return {
-          seqId: sequence.id,
-          minMs: Math.min(SEQUENCE_MIN_LENGTH_MS, sequence.length),
-          maxMs: Math.max(SEQUENCE_MAX_LENGTH_MS, sequence.length),
-        };
-      }
-      const nextMin = Math.min(prev.minMs, sequence.length);
-      const nextMax = Math.max(prev.maxMs, sequence.length);
-      if (nextMin !== prev.minMs || nextMax !== prev.maxMs) {
-        return { seqId: sequence.id, minMs: nextMin, maxMs: nextMax };
-      }
-      return prev;
-    });
-  }, [sequence.id, sequence.length]);
-
-  const currentSelectedBlock = studio?.selectedBlockId
-    ? sequence.blocks.find((b) => b.id === studio.selectedBlockId)
-    : undefined;
-  const selectedBlockKey = currentSelectedBlock
-    ? `${sequence.id}:${currentSelectedBlock.id}`
-    : null;
-
-  const [openedBlockRange, setOpenedBlockRange] = useState<{
-    readonly key: string | null;
-    readonly startMinMs: number;
-    readonly startMaxMs: number;
-    readonly lenMinMs: number;
-    readonly lenMaxMs: number;
-  }>(() => ({
-    key: selectedBlockKey,
-    startMinMs: 0,
-    startMaxMs: currentSelectedBlock
-      ? Math.max(
-          0,
-          sequence.length - BLOCK_MIN_START_FROM_END_MS,
-          currentSelectedBlock.start,
-        )
-      : Math.max(0, sequence.length - BLOCK_MIN_START_FROM_END_MS),
-    lenMinMs: currentSelectedBlock
-      ? Math.min(BLOCK_MIN_LENGTH_MS, currentSelectedBlock.length)
-      : BLOCK_MIN_LENGTH_MS,
-    lenMaxMs: currentSelectedBlock
-      ? Math.max(
-          BLOCK_MIN_LENGTH_MS,
-          sequence.length - currentSelectedBlock.start,
-        )
-      : sequence.length,
-  }));
-
-  useEffect(() => {
-    if (!currentSelectedBlock || !selectedBlockKey) {
-      setOpenedBlockRange((prev) =>
-        prev.key === null ? prev : { ...prev, key: null },
-      );
-      return;
-    }
-    const naturalStartMax = Math.max(
-      0,
-      sequence.length - BLOCK_MIN_START_FROM_END_MS,
-      currentSelectedBlock.start,
-    );
-    const naturalLenMin = Math.min(
-      BLOCK_MIN_LENGTH_MS,
-      currentSelectedBlock.length,
-    );
-    const naturalLenMax = Math.max(
-      naturalLenMin,
-      sequence.length - currentSelectedBlock.start,
-    );
-    setOpenedBlockRange((prev) => {
-      if (prev.key !== selectedBlockKey) {
-        return {
-          key: selectedBlockKey,
-          startMinMs: 0,
-          startMaxMs: naturalStartMax,
-          lenMinMs: naturalLenMin,
-          lenMaxMs: naturalLenMax,
-        };
-      }
-      const nextStartMin = Math.min(
-        prev.startMinMs,
-        currentSelectedBlock.start,
-      );
-      const nextStartMax = Math.max(prev.startMaxMs, naturalStartMax);
-      const nextLenMin = Math.min(prev.lenMinMs, naturalLenMin);
-      const nextLenMax = Math.max(prev.lenMaxMs, naturalLenMax);
-      if (
-        nextStartMin !== prev.startMinMs ||
-        nextStartMax !== prev.startMaxMs ||
-        nextLenMin !== prev.lenMinMs ||
-        nextLenMax !== prev.lenMaxMs
-      ) {
-        return {
-          key: selectedBlockKey,
-          startMinMs: nextStartMin,
-          startMaxMs: nextStartMax,
-          lenMinMs: nextLenMin,
-          lenMaxMs: nextLenMax,
-        };
-      }
-      return prev;
-    });
-  }, [currentSelectedBlock, selectedBlockKey, sequence.length]);
 
   const sliderGestureRef = useRef<{
     readonly owner: string;
@@ -622,37 +493,25 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
     }
   };
 
-  const lengthRange = sequenceLengthSliderRange(sequence, {
-    minMs: effectiveOpenedMinMs,
-    maxMs: effectiveOpenedMaxMs,
-  });
-  const activeBlockBounds =
-    selectedBlock &&
-    openedBlockRange.key === `${sequence.id}:${selectedBlock.id}`
-      ? openedBlockRange
-      : undefined;
-  const blockStartRange = selectedBlock
-    ? blockStartSliderRange(sequence, selectedBlock, {
-        ...(activeBlockBounds !== undefined
-          ? {
-              minMs: activeBlockBounds.startMinMs,
-              maxMs: activeBlockBounds.startMaxMs,
-            }
-          : {}),
-      })
+  const committedSeqFound = docState.committedMotion?.clips.find(
+    (c) => c.id === sequence.id && c.kind === "sequence",
+  );
+  const committedSeq =
+    committedSeqFound?.kind === "sequence" ? committedSeqFound : sequence;
+  const committedSelectedBlock = selectedBlock
+    ? (committedSeq.blocks.find((b) => b.id === selectedBlock.id) ??
+      selectedBlock)
+    : undefined;
+
+  const lengthRange = sequenceLengthSliderRange(committedSeq);
+  const blockStartRange = committedSelectedBlock
+    ? blockStartSliderRange(committedSeq, committedSelectedBlock)
     : {
         min: 0,
         max: Math.max(0, sequence.length - BLOCK_MIN_START_FROM_END_MS),
       };
-  const blockLenRange = selectedBlock
-    ? blockLengthSliderRange(sequence, selectedBlock, {
-        ...(activeBlockBounds !== undefined
-          ? {
-              minMs: activeBlockBounds.lenMinMs,
-              maxMs: activeBlockBounds.lenMaxMs,
-            }
-          : {}),
-      })
+  const blockLenRange = committedSelectedBlock
+    ? blockLengthSliderRange(committedSeq, committedSelectedBlock)
     : { min: BLOCK_MIN_LENGTH_MS, max: sequence.length };
   const maxStartMs = blockStartRange.max;
   const maxBlockLenMs = blockLenRange.max;

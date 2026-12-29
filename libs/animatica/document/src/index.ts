@@ -49,9 +49,6 @@ export {
   minSequenceLengthMs,
   roundToSequenceStepMs,
   sequenceLengthSliderRange,
-  walkSequenceLeafBlocks,
-  type SequenceLeafBlockVisit,
-  type SliderRangeBounds,
 } from "./sequence-rules.js";
 export {
   ANIMATICA_PICTURE_ID_PATTERN,

@@ -783,23 +783,29 @@ test.describe("Studio Slice 12 full sequence suite", () => {
       expect(m3?.flagWidth).toBe(8);
       expect(m3?.btnWidth).toBeGreaterThanOrEqual(minHitW);
 
-      // Tabbing from m-close-1 to m-close-2 reveals m-close-2's full label above the others (real keyboard, no script focus)
+      // Tabbing from m-close-1 to m-close-2 reveals m-close-2's full label (.mk-pop, pointer-events: none) without expanding its hit box
       const m1Btn = page.getByRole("button", { name: /Marker m-close-1 at/ });
       const m2Btn = page.getByRole("button", { name: /Marker m-close-2 at/ });
       await m1Btn.click();
       await page.keyboard.press("Tab");
       await expect(m2Btn).toBeFocused();
       const focusedInfo = await m2Btn.evaluate((btn) => {
-        const mark = btn.closest(".mark");
+        const pop = document.querySelector<HTMLElement>(
+          ".seq-strip .overl .mk-pop",
+        );
         return {
-          width: Math.round(btn.getBoundingClientRect().width),
-          active: mark?.classList.contains("active") ?? false,
-          zIndex: mark ? getComputedStyle(mark).zIndex : "",
+          btnWidth: Math.round(btn.getBoundingClientRect().width),
+          popWidth: pop ? Math.round(pop.getBoundingClientRect().width) : 0,
+          popText: pop?.textContent ?? "",
+          popPointerEvents: pop ? getComputedStyle(pop).pointerEvents : "",
+          popZIndex: pop ? getComputedStyle(pop).zIndex : "",
         };
       });
-      expect(focusedInfo.active).toBe(true);
-      expect(focusedInfo.width).toBeGreaterThan(20);
-      expect(focusedInfo.zIndex).toBe("5");
+      expect(focusedInfo.btnWidth).toBe(minHitW);
+      expect(focusedInfo.popText).toBe("m-close-2");
+      expect(focusedInfo.popWidth).toBeGreaterThan(20);
+      expect(focusedInfo.popPointerEvents).toBe("none");
+      expect(focusedInfo.popZIndex).toBe("6");
       await page.keyboard.press("Shift+Tab");
     }
   });

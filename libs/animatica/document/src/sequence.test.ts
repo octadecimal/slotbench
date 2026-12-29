@@ -11,6 +11,8 @@ import {
 import { BuiltScene } from "@slotbench/scene";
 import { describe, expect, it } from "vitest";
 import {
+  blockLengthSliderRange,
+  blockStartSliderRange,
   clipNeedsBlockPlace,
   defaultBlockPlace,
   defaultNewBlockLengthMs,
@@ -892,15 +894,20 @@ describe("sequence commands and rules", () => {
       }).ok,
     ).toBe(false);
 
-    // Slider range floor keeps 60000 reachable after shrinking to 59950
-    const openedMax = sequenceLengthSliderRange(getSeq(doc.read().motion)).max;
-    expect(openedMax).toBe(60000);
+    // Slider range follows the committed value (60000 -> 59950 tightens max to 59950; Undo restores 60000)
+    expect(sequenceLengthSliderRange(getSeq(doc.read().motion)).max).toBe(
+      60000,
+    );
     expect(
       doc.run({ kind: "set-sequence-length", clipId: "seq", length: 59950 }).ok,
     ).toBe(true);
-    expect(
-      sequenceLengthSliderRange(getSeq(doc.read().motion), openedMax).max,
-    ).toBe(60000);
+    expect(sequenceLengthSliderRange(getSeq(doc.read().motion)).max).toBe(
+      59950,
+    );
+    expect(doc.undo()).toBe(true);
+    expect(sequenceLengthSliderRange(getSeq(doc.read().motion)).max).toBe(
+      60000,
+    );
 
     // Default slider range max is 15000 for sequences <= 15000 ms
     expect(
@@ -1193,7 +1200,248 @@ describe("sequence commands and rules", () => {
     doc.cancelGesture("next-owner");
   });
 
-  it("Blocker 3: keeps lower and upper limits on imported short/long sequences and blocks across edits and Undo/Redo", async () => {
+  it("Review-3 Blocker 1: addPictures and replacePicture cancel an active gesture before applying the store answer", async () => {
+    const scene = loadWholeGameScene();
+    const base = makeBaseMotion(scene);
+    const targetEl = scene.hierarchy.elements.find(
+      (e) =>
+        e.variantId !== undefined &&
+        scene.variants.some((v) => v.id === e.variantId),
+    );
+    if (!targetEl || targetEl.variantId === undefined) {
+      throw new Error("Expected an element with variantId");
+    }
+    const origVariantId = targetEl.variantId;
+    const origVariant = scene.variants.find((v) => v.id === origVariantId);
+    if (!origVariant) throw new Error("Expected element variant");
+
+    let currentScene = structuredClone(scene);
+    let currentMotion: MotionDocument | undefined = {
+      ...structuredClone(base),
+      clips: [
+        ...structuredClone(base.clips),
+        {
+          kind: "sequence",
+          id: "seq",
+          name: "win",
+          length: 4000,
+          blocks: [{ id: "b1", clipId: "el-cheer", start: 200, length: 1000 }],
+          markers: [],
+        },
+      ],
+    };
+    let rev = 1;
+    let holdAdd = false;
+    let addEnteredResolve: (() => void) | undefined;
+    let addReleaseResolve: (() => void) | undefined;
+    let holdReplace = false;
+    let replaceEnteredResolve: (() => void) | undefined;
+    let replaceReleaseResolve: (() => void) | undefined;
+    const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+
+    const store: SceneStore = {
+      async open(): Promise<OpenedScene> {
+        const checksum = await motionChecksum(currentMotion!);
+        return {
+          scene: structuredClone(currentScene),
+          motion: structuredClone(currentMotion),
+          motionChecksum: checksum,
+          revision: rev.toString(),
+          pictureFiles: {},
+          clientSize: { baseBytes: 1000, motionPlayerBytes: 500 },
+          title: "Test",
+        };
+      },
+      async saveAnimations(
+        req: SaveAnimationsRequest,
+      ): Promise<SaveAnimationsResult> {
+        rev += 1;
+        currentMotion = req.motion ? structuredClone(req.motion) : undefined;
+        const checksum = currentMotion
+          ? await motionChecksum(currentMotion)
+          : undefined;
+        currentScene = {
+          ...structuredClone(currentScene),
+          ...(currentMotion && checksum
+            ? {
+                animation: {
+                  motion: checksum,
+                  pictures: [...req.pictures],
+                  fitted: [...req.fitted],
+                },
+              }
+            : {}),
+        };
+        return {
+          ok: true,
+          revision: rev.toString(),
+          scene: structuredClone(currentScene),
+          motion: structuredClone(currentMotion),
+          ...(checksum !== undefined ? { motionChecksum: checksum } : {}),
+          pictureFiles: {},
+        };
+      },
+      async addPictures(): Promise<AddPicturesResult> {
+        if (holdAdd) {
+          addEnteredResolve?.();
+          await new Promise<void>((r) => {
+            addReleaseResolve = r;
+          });
+        }
+        rev += 1;
+        const addedId = "animatica-pic-added";
+        const checksum = await motionChecksum(currentMotion!);
+        currentScene = {
+          ...structuredClone(currentScene),
+          animation: {
+            motion: checksum,
+            pictures: [...(currentScene.animation?.pictures ?? []), addedId],
+            fitted: [...(currentScene.animation?.fitted ?? [])],
+          },
+        };
+        return {
+          ok: true,
+          revision: rev.toString(),
+          added: [{ id: addedId, width: 16, height: 16 }],
+          scene: structuredClone(currentScene),
+          motion: structuredClone(currentMotion),
+          motionChecksum: checksum,
+          pictureFiles: { [addedId]: { file: `${addedId}.png`, bytes: 8 } },
+        };
+      },
+      async readPicture(): Promise<Uint8Array> {
+        return new Uint8Array(pngBytes);
+      },
+      async replacePicture(req): Promise<ReplacePictureResult> {
+        if (holdReplace) {
+          replaceEnteredResolve?.();
+          await new Promise<void>((r) => {
+            replaceReleaseResolve = r;
+          });
+        }
+        rev += 1;
+        const newPicId = "animatica-pic-replaced";
+        const newVariant = { ...structuredClone(origVariant), id: newPicId };
+        currentScene = {
+          ...structuredClone(currentScene),
+          variants: [...currentScene.variants, newVariant],
+          hierarchy: {
+            ...currentScene.hierarchy,
+            elements: currentScene.hierarchy.elements.map((e) =>
+              e.id === req.target.id ? { ...e, variantId: newPicId } : e,
+            ),
+          },
+        };
+        return {
+          ok: true,
+          revision: rev.toString(),
+          pictureId: newPicId,
+          variant: newVariant,
+          scene: structuredClone(currentScene),
+          pictureFiles: { [newPicId]: { file: `${newPicId}.png`, bytes: 8 } },
+        };
+      },
+    };
+
+    const doc = await openDocument(store);
+    const waitForIdle = async () => {
+      if (doc.read().saveState.status !== "saving") return;
+      await new Promise<void>((resolve) => {
+        const unsub = doc.subscribe(() => {
+          if (doc.read().saveState.status !== "saving") {
+            unsub();
+            resolve();
+          }
+        });
+      });
+    };
+
+    // 1. addPictures with an active gesture starting during the wait
+    holdAdd = true;
+    const addEntered = new Promise<void>((r) => {
+      addEnteredResolve = r;
+    });
+    const addPromise = doc.addPictures([{ png: pngBytes }]);
+    await addEntered;
+
+    expect(doc.beginGesture("drag-add")).toBe(true);
+    expect(
+      doc.run(
+        {
+          kind: "move-sequence-block",
+          clipId: "seq",
+          blockId: "b1",
+          start: 700,
+        },
+        { gesture: "drag-add" },
+      ).ok,
+    ).toBe(true);
+    expect(getSeq(doc.read().motion).blocks[0]?.start).toBe(700);
+
+    addReleaseResolve?.();
+    const addRes = await addPromise;
+    expect(addRes.ok).toBe(true);
+    await waitForIdle();
+
+    // Disk and live editor both stay at 200 ms; gesture was cancelled first
+    expect(doc.hasActiveGesture()).toBe(false);
+    expect(getSeq(currentMotion).blocks[0]?.start).toBe(200);
+    expect(getSeq(doc.read().motion).blocks[0]?.start).toBe(200);
+    // Pointer release afterwards changes nothing
+    doc.endGesture("drag-add");
+    expect(getSeq(doc.read().motion).blocks[0]?.start).toBe(200);
+    // Undo takes the picture back with Pip still at 200 ms
+    expect(doc.undo()).toBe(true);
+    await waitForIdle();
+    expect(getSeq(currentMotion).blocks[0]?.start).toBe(200);
+    expect(getSeq(doc.read().motion).blocks[0]?.start).toBe(200);
+    expect(
+      doc.read().scene.animation?.pictures.includes("animatica-pic-added") ??
+        false,
+    ).toBe(false);
+
+    // 2. replacePicture with an active gesture starting during the wait
+    holdReplace = true;
+    const replaceEntered = new Promise<void>((r) => {
+      replaceEnteredResolve = r;
+    });
+    const replacePromise = doc.replacePicture({
+      target: { kind: "element", id: targetEl.id },
+      png: pngBytes,
+    });
+    await replaceEntered;
+
+    expect(doc.beginGesture("drag-replace")).toBe(true);
+    expect(
+      doc.run(
+        {
+          kind: "move-sequence-block",
+          clipId: "seq",
+          blockId: "b1",
+          start: 700,
+        },
+        { gesture: "drag-replace" },
+      ).ok,
+    ).toBe(true);
+    expect(getSeq(doc.read().motion).blocks[0]?.start).toBe(700);
+
+    replaceReleaseResolve?.();
+    const replaceRes = await replacePromise;
+    expect(replaceRes.ok).toBe(true);
+    await waitForIdle();
+
+    expect(doc.hasActiveGesture()).toBe(false);
+    expect(getSeq(currentMotion).blocks[0]?.start).toBe(200);
+    expect(getSeq(doc.read().motion).blocks[0]?.start).toBe(200);
+    doc.endGesture("drag-replace");
+    expect(getSeq(doc.read().motion).blocks[0]?.start).toBe(200);
+    expect(doc.undo()).toBe(true);
+    await waitForIdle();
+    expect(getSeq(currentMotion).blocks[0]?.start).toBe(200);
+    expect(getSeq(doc.read().motion).blocks[0]?.start).toBe(200);
+  });
+
+  it("Review-3 Blocker 2: no remembered limits — range widens only to committed value, reviewer chain never stores start >= length, recycled IDs get usual limits, and gesture drag out-and-back works", async () => {
     const scene = loadWholeGameScene();
     const base = makeBaseMotion(scene);
     const shortEmptySeq: Sequence = {
@@ -1204,29 +1452,131 @@ describe("sequence commands and rules", () => {
       blocks: [],
       markers: [],
     };
+    const long60sSeq: Sequence = {
+      kind: "sequence",
+      id: "seq-60s",
+      name: "long 60s",
+      length: 60000,
+      blocks: [],
+      markers: [],
+    };
     const edgeBlockSeq: Sequence = {
       kind: "sequence",
       id: "seq-edge",
       name: "edge block",
       length: 5000,
-      blocks: [
-        {
-          id: "b-edge",
-          clipId: "el-cheer",
-          start: 4950,
-          length: 50,
-        },
-      ],
+      blocks: [{ id: "b1", clipId: "el-cheer", start: 4950, length: 50 }],
+      markers: [],
+    };
+    const faultyAfterEndSeq: Sequence = {
+      kind: "sequence",
+      id: "seq-faulty",
+      name: "faulty after end",
+      length: 5000,
+      blocks: [{ id: "b-bad", clipId: "el-cheer", start: 5000, length: 50 }],
       markers: [],
     };
     const doc = await openDocument(
       makeMemoryStore(scene, {
         ...base,
-        clips: [...base.clips, shortEmptySeq, edgeBlockSeq],
+        clips: [
+          ...base.clips,
+          shortEmptySeq,
+          long60sSeq,
+          edgeBlockSeq,
+          faultyAfterEndSeq,
+        ],
       }),
     );
 
-    // Imported empty 850 ms sequence: 850 -> 900 -> 850 succeeds, 849 refused
+    const assertNoMotionProblems = (excludeFaulty = true) => {
+      const m = doc.read().motion;
+      if (!m) throw new Error("Expected motion");
+      const checked: MotionDocument = excludeFaulty
+        ? {
+            ...m,
+            clips: m.clips.filter((c) => c.id !== "seq-faulty"),
+          }
+        : m;
+      expect(motionProblems(checked)).toEqual([]);
+    };
+
+    // 1. Reviewer's exact chain: 5000 ms with 50 ms block b1 at 4950 -> move to 0 -> shorten to 1000 -> Undo -> Redo -> End on Starts
+    expect(
+      doc.run({
+        kind: "move-sequence-block",
+        clipId: "seq-edge",
+        blockId: "b1",
+        start: 0,
+      }).ok,
+    ).toBe(true);
+    expect(
+      doc.run({ kind: "set-sequence-length", clipId: "seq-edge", length: 1000 })
+        .ok,
+    ).toBe(true);
+    expect(doc.undo()).toBe(true);
+    expect(doc.redo()).toBe(true);
+    const seqAfterChain = getSeq(doc.read().motion, "seq-edge");
+    const b1AfterChain = seqAfterChain.blocks[0]!;
+    const rangeAfterChain = blockStartSliderRange(seqAfterChain, b1AfterChain);
+    expect(rangeAfterChain.max).toBe(900);
+    expect(rangeAfterChain.max).toBeLessThan(seqAfterChain.length);
+    // Moving to 1000 (== length) MUST be refused!
+    expect(
+      doc.run({
+        kind: "move-sequence-block",
+        clipId: "seq-edge",
+        blockId: "b1",
+        start: 1000,
+      }).ok,
+    ).toBe(false);
+    // Moving to End (900) succeeds and produces zero motion problems!
+    expect(
+      doc.run({
+        kind: "move-sequence-block",
+        clipId: "seq-edge",
+        blockId: "b1",
+        start: rangeAfterChain.max,
+      }).ok,
+    ).toBe(true);
+    assertNoMotionProblems();
+
+    // 2. Recycled block ID `b1` and recycled sequence ID `seq-850` get ONLY the usual limits
+    expect(
+      doc.run({
+        kind: "remove-sequence-block",
+        clipId: "seq-edge",
+        blockId: "b1",
+      }).ok,
+    ).toBe(true);
+    expect(
+      doc.run({
+        kind: "add-sequence-block",
+        clipId: "seq-edge",
+        blockId: "b1",
+        targetClipId: "el-cheer",
+        start: 0,
+        length: 500,
+      }).ok,
+    ).toBe(true);
+    expect(
+      doc.run({
+        kind: "resize-sequence-block",
+        clipId: "seq-edge",
+        blockId: "b1",
+        length: 50,
+      }).ok,
+    ).toBe(false);
+    expect(
+      doc.run({
+        kind: "move-sequence-block",
+        clipId: "seq-edge",
+        blockId: "b1",
+        start: 950,
+      }).ok,
+    ).toBe(false);
+
+    // 850 -> 900 committed: cannot go back to 850 via set-sequence-length; Undo brings 850 back!
     expect(
       doc.run({ kind: "set-sequence-length", clipId: "seq-850", length: 900 })
         .ok,
@@ -1234,61 +1584,70 @@ describe("sequence commands and rules", () => {
     expect(
       doc.run({ kind: "set-sequence-length", clipId: "seq-850", length: 850 })
         .ok,
-    ).toBe(true);
+    ).toBe(false);
+    expect(doc.undo()).toBe(true);
     expect(getSeq(doc.read().motion, "seq-850").length).toBe(850);
+
+    // Remove seq-850 and recreate with same ID: gets usual 1000 ms minimum (not 850)
+    expect(doc.run({ kind: "remove-clip", clipId: "seq-850" }).ok).toBe(true);
+    expect(doc.run({ kind: "create-sequence", clipId: "seq-850" }).ok).toBe(
+      true,
+    );
     expect(
-      doc.run({ kind: "set-sequence-length", clipId: "seq-850", length: 849 })
+      doc.run({ kind: "set-sequence-length", clipId: "seq-850", length: 900 })
         .ok,
     ).toBe(false);
+    assertNoMotionProblems();
 
-    // Imported block at start=4950, length=50 on 5000 ms: 4950 -> 4900 -> 4950 and 50 -> 100 -> 50 succeed
+    // 3. Committed range during a gesture: 60000 -> 40000 -> 60000 inside ONE gesture works;
+    //    committing 40000 tightens max to 40000 (and 12000 tightens max to 15000); Undo restores 60000
+    expect(doc.beginGesture("len-drag")).toBe(true);
+    expect(
+      doc.run(
+        { kind: "set-sequence-length", clipId: "seq-60s", length: 40000 },
+        { gesture: "len-drag" },
+      ).ok,
+    ).toBe(true);
+    expect(
+      doc.run(
+        { kind: "set-sequence-length", clipId: "seq-60s", length: 60000 },
+        { gesture: "len-drag" },
+      ).ok,
+    ).toBe(true);
+    expect(
+      doc.run(
+        { kind: "set-sequence-length", clipId: "seq-60s", length: 12000 },
+        { gesture: "len-drag" },
+      ).ok,
+    ).toBe(true);
+    doc.endGesture("len-drag");
+    expect(
+      sequenceLengthSliderRange(getSeq(doc.read().motion, "seq-60s")).max,
+    ).toBe(15000);
+    expect(doc.undo()).toBe(true);
+    expect(getSeq(doc.read().motion, "seq-60s").length).toBe(60000);
+    assertNoMotionProblems();
+
+    // 4. Faulty file with block.start >= sequence.length does NOT widen range past valid starts
+    const faultySeq = getSeq(doc.read().motion, "seq-faulty");
+    const faultyBlock = faultySeq.blocks[0]!;
+    expect(blockStartSliderRange(faultySeq, faultyBlock).max).toBe(4900);
     expect(
       doc.run({
         kind: "move-sequence-block",
-        clipId: "seq-edge",
-        blockId: "b-edge",
-        start: 4800,
-      }).ok,
-    ).toBe(true);
-    expect(
-      doc.run({
-        kind: "resize-sequence-block",
-        clipId: "seq-edge",
-        blockId: "b-edge",
-        length: 100,
-      }).ok,
-    ).toBe(true);
-    expect(
-      doc.run({
-        kind: "resize-sequence-block",
-        clipId: "seq-edge",
-        blockId: "b-edge",
-        length: 50,
-      }).ok,
-    ).toBe(true);
-    expect(
-      doc.run({
-        kind: "resize-sequence-block",
-        clipId: "seq-edge",
-        blockId: "b-edge",
-        length: 49,
+        clipId: "seq-faulty",
+        blockId: "b-bad",
+        start: 5000,
       }).ok,
     ).toBe(false);
     expect(
       doc.run({
         kind: "move-sequence-block",
-        clipId: "seq-edge",
-        blockId: "b-edge",
-        start: 4950,
+        clipId: "seq-faulty",
+        blockId: "b-bad",
+        start: 4900,
       }).ok,
     ).toBe(true);
-    expect(
-      doc.run({
-        kind: "move-sequence-block",
-        clipId: "seq-edge",
-        blockId: "b-edge",
-        start: 4951,
-      }).ok,
-    ).toBe(false);
+    assertNoMotionProblems(false);
   });
 });
