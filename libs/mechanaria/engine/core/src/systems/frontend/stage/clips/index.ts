@@ -929,7 +929,7 @@ export function createStageClips(
         }
         const epoch = motionEpoch;
         terminatePlay(active, { kind: "stopped", time: now });
-        if (epoch === motionEpoch) {
+        if (active.clip.subject.kind !== "scene" && epoch === motionEpoch) {
           recordEaseUntil(active.scene, now + EASE_OUT_MS);
         }
         config.motion?.step(now);
@@ -998,7 +998,7 @@ export function createStageClips(
       const epoch = motionEpoch;
       for (const active of matched) {
         terminatePlay(active, { kind: "stopped", time: now });
-        if (epoch === motionEpoch) {
+        if (active.clip.subject.kind !== "scene" && epoch === motionEpoch) {
           recordEaseUntil(active.scene, now + EASE_OUT_MS);
         }
       }
