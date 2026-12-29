@@ -2,6 +2,7 @@ import type { BuiltScene } from "@slotbench/scene";
 import { Container, Matrix, type Texture } from "pixi.js";
 import { clipEnd } from "../clip-end.js";
 import type { Clip } from "../clip.js";
+import { clipSubject } from "../clip-subject.js";
 import type { MotionDocument } from "../document.js";
 import {
   blendMs,
@@ -227,8 +228,18 @@ export function playMotion(
     const target = targetKey(rig.target);
     const key = rigKey(rig.target, position);
     const cached = rigs.get(key);
-    if (cached) return cached;
     const binding = scene.rig(rig, position);
+    if (cached) {
+      if (
+        binding &&
+        binding.parent === cached.parent &&
+        !cached.parent.destroyed &&
+        binding.rest === cached.rest
+      ) {
+        return cached;
+      }
+      unbind(key, cached);
+    }
     if (!binding?.layers.length) return;
     const place =
       rig.target.kind === "element"
@@ -370,42 +381,43 @@ export function playMotion(
 
   function keepPlays(time: number): Set<number> {
     const kept = new Set<number>();
-    const bySubject = new Map<string, [number, Started][]>();
+    const bySubject = new Map<string, [number, Started, number][]>();
     for (const [id, play] of plays) {
-      if (play.end > time) kept.add(id);
+      const starts = movementStarts(clips, [play]);
+      const end = Math.max(play.end, ...starts.map((s) => s.easeEnd));
+      if (end > time) kept.add(id);
       const subjects = new Set(
-        movementStarts(clips, [play]).map(({ clip, position }) =>
-          rigKey(clip.target, position),
-        ),
+        starts.map(({ clip, position }) => rigKey(clip.target, position)),
       );
       for (const key of subjects) {
         let list = bySubject.get(key);
         if (!list) bySubject.set(key, (list = []));
-        list.push([id, play]);
+        list.push([id, play, end]);
       }
     }
     for (const list of bySubject.values()) {
       list.sort(
-        (a, b) => b[1].end - a[1].end || b[1].start - a[1].start || b[0] - a[0],
+        (a, b) => b[2] - a[2] || b[1].start - a[1].start || b[0] - a[0],
       );
-      const alive: Started[] = [];
+      const alive: [Started, number][] = [];
       let ended = 0;
-      for (const [id, play] of list) {
-        if (play.end > time) {
-          alive.push(play);
+      for (const [id, play, end] of list) {
+        if (end > time) {
+          alive.push([play, end]);
         } else if (
           ended < 3 &&
           alive.length &&
-          (play.end + blendMs > time ||
+          (end + blendMs > time ||
             alive.some(
-              (other) =>
-                other.start <= play.end &&
-                other.start + (other.blend ?? blendMs) > time,
+              ([other]) =>
+                other.start <= end &&
+                other.start + (other.blend ?? blendMs) >
+                  Math.min(time, other.end),
             ))
         ) {
           ended += 1;
           kept.add(id);
-          alive.push(play);
+          alive.push([play, end]);
         }
       }
     }
@@ -424,8 +436,8 @@ export function playMotion(
         play.start <= time && kept.has(id) ? [play] : [],
       ),
     );
-    for (const { clip, start, end, position } of starts) {
-      if (clip.target.kind === "symbol" && start <= time && time < end) {
+    for (const { clip, start, easeEnd, position } of starts) {
+      if (clip.target.kind === "symbol" && start <= time && time < easeEnd) {
         const rig = rigForTarget(clip.target);
         if (rig) bind(rig, position);
       }
@@ -557,13 +569,15 @@ export function playMotion(
       const blend = checkBlend(options.blend);
       const strength = checkStrength(options.strength);
       const target = options.target && targetKey(options.target);
-      const [clip, duplicate] = motion.clips.filter(
-        (clip) =>
+      const [clip, duplicate] = motion.clips.filter((clip) => {
+        const subject = clipSubject(clip);
+        return (
           clip.name === name &&
-          (clip.kind === "movement"
-            ? targetKey(clip.target) === target
-            : target === undefined),
-      );
+          (subject.kind === "scene"
+            ? target === undefined
+            : targetKey(subject) === target)
+        );
+      });
       if (!clip || duplicate) return;
       const id = ++nextId;
       const play: Started = {

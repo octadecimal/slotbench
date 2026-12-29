@@ -8,6 +8,7 @@ import { markersBetween } from "./index.js";
 import { momentAt } from "./moment.js";
 import type { Movement } from "./movement.js";
 import { playMotion } from "./pixi/player.js";
+import type { Sequence } from "./sequence.js";
 
 const variant = {
   id: "hero-1",
@@ -1140,6 +1141,533 @@ describe("player lifecycle: clear, finite expiry, and selective update", () => {
       steps++;
     }
     expect(steps).toBeGreaterThan(200);
+    player.destroy();
+  });
+
+  function setupEasePlayer(
+    extraClips: Clip[] = [],
+    extraRigs: MotionDocument["rigs"] = [],
+  ) {
+    const moveRamp: Movement = {
+      kind: "movement",
+      id: "move-ramp",
+      name: "ramp",
+      target: { kind: "element", id: "hero" },
+      length: 1000,
+      hold: 0,
+      strength: 1,
+      easing: "even",
+      whole: [
+        { at: 0, pose: [0, 0, 0, 1, 1] },
+        { at: 1, pose: [200, 0, 0, 1, 1] },
+      ],
+      bones: [],
+    };
+    const doc: MotionDocument = {
+      schemaVersion: 1,
+      rigs: [
+        {
+          target: { kind: "element", id: "hero" },
+          variant,
+          bones: [{ id: "root", name: "root", joint: { x: 50, y: 50 } }],
+          parts: [
+            {
+              id: "body",
+              pictureId: "hero-1",
+              region: { x: 0, y: 0, width: 100, height: 100 },
+              mesh: {
+                vertices: [
+                  [0, 0, [["root", 1]]],
+                  [100, 0, [["root", 1]]],
+                  [100, 100, [["root", 1]]],
+                  [0, 100, [["root", 1]]],
+                ],
+                indices: [0, 1, 2, 0, 2, 3],
+              },
+            },
+          ],
+        },
+        ...extraRigs,
+      ],
+      clips: [moveA, moveB, moveRamp, particlesClip, ...extraClips],
+    };
+    const rigParent = new Container();
+    const symParent = new Container();
+    const symRest = new Container();
+    const front = new Container();
+    const tex = new Texture({ label: "hero-1" });
+    const player = playMotion(
+      {
+        layout: scene,
+        pictures: new Map([
+          ["hero-1", tex],
+          ["sym-1", tex],
+          ["head-closed", tex],
+        ]),
+        front: () => front,
+        artwork: () => new Container(),
+        rig: (rig) => ({
+          parent: rig.target.kind === "symbol" ? symParent : rigParent,
+          rest: rig.target.kind === "symbol" ? symRest : new Container(),
+          layers: [
+            {
+              kind: "artwork",
+              transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+              tint: "#ffffff",
+              opacity: 1,
+            },
+          ],
+        }),
+      },
+      doc,
+    );
+    const posOf = (
+      container: Container = rigParent,
+    ): [number, number] | undefined => {
+      const search = (node: Container): Mesh | undefined => {
+        if (node instanceof Mesh) return node;
+        for (const child of node.children) {
+          const found = search(child);
+          if (found) return found;
+        }
+        return undefined;
+      };
+      const mesh = search(container);
+      return mesh && mesh.geometry instanceof MeshGeometry
+        ? [mesh.geometry.positions[0]!, mesh.geometry.positions[1]!]
+        : undefined;
+    };
+    return { doc, player, rigParent, symParent, symRest, front, posOf };
+  }
+
+  it("eases a lone stopped movement to rest at 0, 40, 80, 120 and 121 ms and draws backwards identically", () => {
+    const { player, posOf } = setupEasePlayer();
+    const id = player.play("ramp", 0, {
+      target: { kind: "element", id: "hero" },
+    })!;
+    player.stop(id, 400);
+    // At t=400, ramp (even easing = smoothstep) is at 0.352 * 200 = 70.4.
+    const atStop = 70.4;
+    const expected: [number, number][] = [
+      [400, atStop],
+      [440, (atStop * 2) / 3],
+      [480, atStop / 3],
+      [520, 0],
+      [521, 0],
+    ];
+    for (const [t, x] of expected) {
+      player.draw(t);
+      expect(posOf()?.[0], `forward t=${t}`).toBeCloseTo(x, 4);
+    }
+    for (const [t, x] of [...expected].reverse()) {
+      player.draw(t);
+      expect(posOf()?.[0], `backward t=${t}`).toBeCloseTo(x, 4);
+    }
+    player.destroy();
+  });
+
+  it("blends a new clip started 60 ms after a stop without any jump", () => {
+    const { player, posOf } = setupEasePlayer();
+    const id = player.play("a", 0, {
+      target: { kind: "element", id: "hero" },
+    })!;
+    player.stop(id, 400);
+    player.play("b", 460, { target: { kind: "element", id: "hero" } });
+    player.draw(459.999);
+    const before = posOf()!;
+    player.draw(460);
+    const atStart = posOf()!;
+    expect(atStart[0]).toBeCloseTo(before[0], 2);
+    expect(atStart[1]).toBeCloseTo(before[1], 2);
+    expect(atStart[0]).toBeCloseTo(50, 2);
+    player.draw(490);
+    const mid = posOf()!;
+    expect(mid[0]).toBeCloseTo(18.75, 2);
+    expect(mid[1]).toBeCloseTo(-20, 2);
+    player.destroy();
+  });
+
+  it("eases from the blended pose when stopped during an earlier blend", () => {
+    const { player, posOf } = setupEasePlayer();
+    player.play("a", 0, { target: { kind: "element", id: "hero" } });
+    const idB = player.play("b", 300, {
+      target: { kind: "element", id: "hero" },
+      blend: 120,
+    })!;
+    // Stop b at 360 (50% a [100,0] + 50% b [0,-80] = [50, -40]).
+    // Wait: a is still playing, so b eases into a! To test easing to rest from a blend, a must end at 300.
+    player.stop(idB, 360);
+    player.draw(360);
+    // While a is still playing, b eases back into a, not rest.
+    expect(posOf()![0]).toBeCloseTo(50, 2);
+    player.destroy();
+
+    const p2 = setupEasePlayer([
+      {
+        ...moveA,
+        id: "short-a",
+        name: "short-a",
+        length: 300,
+      },
+    ]);
+    p2.player.play("short-a", 0, { target: { kind: "element", id: "hero" } });
+    const idB2 = p2.player.play("b", 300, {
+      target: { kind: "element", id: "hero" },
+      blend: 120,
+    })!;
+    p2.player.stop(idB2, 360);
+    p2.player.draw(360);
+    expect(p2.posOf()![0]).toBeCloseTo(50, 2);
+    expect(p2.posOf()![1]).toBeCloseTo(-40, 2);
+    p2.player.draw(420);
+    expect(p2.posOf()![0]).toBeCloseTo(25, 2);
+    expect(p2.posOf()![1]).toBeCloseTo(-20, 2);
+    p2.player.draw(480);
+    expect(p2.posOf()![0]).toBeCloseTo(0, 4);
+    expect(p2.posOf()![1]).toBeCloseTo(0, 4);
+    p2.player.destroy();
+  });
+
+  it("handles stopping twice, immediate stop(id) during easing, and stop at/after natural end", () => {
+    const { player, posOf } = setupEasePlayer();
+    const id1 = player.play("a", 0, {
+      target: { kind: "element", id: "hero" },
+    })!;
+    player.stop(id1, 400);
+    player.stop(id1, 500); // later stop ignored
+    player.draw(460);
+    expect(posOf()![0]).toBeCloseTo(50, 2);
+    player.stop(id1, 300); // earlier stop wins
+    player.draw(360);
+    expect(posOf()![0]).toBeCloseTo(50, 2);
+    player.stop(id1); // immediate cut during easing
+    player.draw(360);
+    expect(posOf()![0]).toBeCloseTo(0, 4);
+
+    // Stop at natural end (1000) and after it (1200): no ease.
+    const id2 = player.play("a", 0, {
+      target: { kind: "element", id: "hero" },
+    })!;
+    player.stop(id2, 1000);
+    player.draw(1040);
+    expect(posOf()![0]).toBeCloseTo(0, 4);
+
+    const id3 = player.play("a", 0, {
+      target: { kind: "element", id: "hero" },
+    })!;
+    player.stop(id3, 1200);
+    player.draw(1240);
+    expect(posOf()![0]).toBeCloseTo(0, 4);
+    player.destroy();
+  });
+
+  it("respects strength 0 and 0.5 while easing", () => {
+    const { player, posOf } = setupEasePlayer();
+    const id0 = player.play("a", 0, {
+      target: { kind: "element", id: "hero" },
+      strength: 0,
+    })!;
+    player.stop(id0, 400);
+    player.draw(440);
+    expect(posOf()![0]).toBeCloseTo(0, 4);
+    player.stop(id0);
+
+    const idHalf = player.play("a", 0, {
+      target: { kind: "element", id: "hero" },
+      strength: 0.5,
+    })!;
+    player.stop(idHalf, 400);
+    player.draw(400);
+    expect(posOf()![0]).toBeCloseTo(50, 2);
+    player.draw(460);
+    expect(posOf()![0]).toBeCloseTo(25, 2);
+    player.draw(520);
+    expect(posOf()![0]).toBeCloseTo(0, 4);
+    player.destroy();
+  });
+
+  it("eases movement blocks of two subjects in a stopped sequence while ending effects at the stop", () => {
+    const symMove: Movement = {
+      kind: "movement",
+      id: "sym-move",
+      name: "sym-move",
+      target: { kind: "symbol", id: "a" },
+      length: 1000,
+      hold: 0,
+      strength: 1,
+      easing: "even",
+      whole: [
+        { at: 0, pose: [0, 60, 0, 1, 1] },
+        { at: 1, pose: [0, 60, 0, 1, 1] },
+      ],
+      bones: [],
+    };
+    const seq: Sequence = {
+      kind: "sequence",
+      id: "seq-two",
+      name: "seq-two",
+      length: 1000,
+      markers: [],
+      blocks: [
+        { id: "b-hero", clipId: moveA.id, start: 0, length: 1000 },
+        {
+          id: "b-sym",
+          clipId: symMove.id,
+          start: 0,
+          length: 1000,
+          place: { kind: "reel", column: 0, row: 0 },
+        },
+        { id: "b-fx", clipId: particlesClip.id, start: 0, length: 1000 },
+      ],
+    };
+    const { player, symParent, symRest, front, posOf } = setupEasePlayer(
+      [symMove, seq],
+      [
+        {
+          target: { kind: "symbol", id: "a" },
+          variant: { ...variant, id: "sym-1" },
+          bones: [{ id: "root", name: "root", joint: { x: 50, y: 50 } }],
+          parts: [
+            {
+              id: "body",
+              pictureId: "sym-1",
+              region: { x: 0, y: 0, width: 100, height: 100 },
+              mesh: {
+                vertices: [
+                  [0, 0, [["root", 1]]],
+                  [100, 0, [["root", 1]]],
+                  [100, 100, [["root", 1]]],
+                  [0, 100, [["root", 1]]],
+                ],
+                indices: [0, 1, 2, 0, 2, 3],
+              },
+            },
+          ],
+        },
+      ],
+    );
+    const id = player.play("seq-two", 0)!;
+    player.draw(200);
+    expect(front.children.some((c) => c.visible)).toBe(true);
+    expect(symRest.renderable).toBe(false);
+
+    player.stop(id, 400);
+    player.draw(460);
+    expect(posOf()![0]).toBeCloseTo(50, 2);
+    expect(posOf(symParent)![1]).toBeCloseTo(30, 2);
+    expect(symRest.renderable).toBe(false);
+    expect(front.children.every((c) => !c.visible)).toBe(true);
+
+    player.draw(520);
+    expect(posOf()![0]).toBeCloseTo(0, 4);
+    expect(symRest.renderable).toBe(true);
+    player.destroy();
+  });
+
+  it("keeps a stopped play across forget during easing and drops it after, and preserves it across update", () => {
+    const { doc, player, posOf } = setupEasePlayer();
+    const id = player.play("a", 0, {
+      target: { kind: "element", id: "hero" },
+    })!;
+    player.stop(id, 400);
+    player.forget(460);
+    player.draw(460);
+    expect(posOf()![0]).toBeCloseTo(50, 2);
+
+    player.update(doc);
+    player.draw(490);
+    expect(posOf()![0]).toBeCloseTo(25, 2);
+
+    player.forget(520);
+    player.draw(460);
+    expect(posOf()![0]).toBeCloseTo(0, 4);
+    player.destroy();
+  });
+
+  it("switches a part picture back to resting picture at the stop while easing", () => {
+    const picMove: Movement = {
+      kind: "movement",
+      id: "pic-move",
+      name: "pic-move",
+      target: { kind: "element", id: "hero" },
+      length: 1000,
+      hold: 0,
+      strength: 1,
+      easing: "even",
+      whole: [
+        { at: 0, pose: [100, 0, 0, 1, 1] },
+        { at: 1, pose: [100, 0, 0, 1, 1] },
+      ],
+      bones: [],
+      pictures: [
+        {
+          partId: "body",
+          keys: [
+            { at: 0, picture: "closed" },
+            { at: 1, picture: "closed" },
+          ],
+        },
+      ],
+    };
+    const texRest = new Texture({ label: "hero-1" });
+    const texClosed = new Texture({ label: "head-closed" });
+    const rigParent = new Container();
+    const doc: MotionDocument = {
+      schemaVersion: 1,
+      rigs: [
+        {
+          target: { kind: "element", id: "hero" },
+          variant,
+          bones: [{ id: "root", name: "root", joint: { x: 50, y: 50 } }],
+          parts: [
+            {
+              id: "body",
+              pictureId: "hero-1",
+              pictures: { closed: { pictureId: "head-closed" } },
+              region: { x: 0, y: 0, width: 100, height: 100 },
+              mesh: {
+                vertices: [
+                  [0, 0, [["root", 1]]],
+                  [100, 0, [["root", 1]]],
+                  [100, 100, [["root", 1]]],
+                  [0, 100, [["root", 1]]],
+                ],
+                indices: [0, 1, 2, 0, 2, 3],
+              },
+            },
+          ],
+        },
+      ],
+      clips: [picMove],
+    };
+    const player = playMotion(
+      {
+        layout: scene,
+        pictures: new Map([
+          ["hero-1", texRest],
+          ["head-closed", texClosed],
+        ]),
+        front: () => new Container(),
+        artwork: () => new Container(),
+        rig: () => ({
+          parent: rigParent,
+          rest: new Container(),
+          layers: [
+            {
+              kind: "artwork",
+              transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+              tint: "#ffffff",
+              opacity: 1,
+            },
+          ],
+        }),
+      },
+      doc,
+    );
+    const meshOf = () => {
+      const search = (node: Container): Mesh | undefined => {
+        if (node instanceof Mesh) return node;
+        for (const c of node.children) {
+          const found = search(c);
+          if (found) return found;
+        }
+        return undefined;
+      };
+      return search(rigParent)!;
+    };
+    const id = player.play("pic-move", 0, {
+      target: { kind: "element", id: "hero" },
+    })!;
+    player.draw(300);
+    expect(meshOf().texture).toBe(texClosed);
+    player.stop(id, 400);
+    player.draw(400);
+    expect(meshOf().texture).toBe(texRest);
+    player.draw(460);
+    expect(meshOf().texture).toBe(texRest);
+    expect(meshOf().geometry.positions[0]).toBeCloseTo(50, 2);
+    player.destroy();
+  });
+
+  it("rebinds a symbol rig when its parent container changes", () => {
+    const symMove: Movement = {
+      kind: "movement",
+      id: "sym-rebind",
+      name: "sym-rebind",
+      target: { kind: "symbol", id: "a" },
+      length: 1000,
+      hold: 0,
+      strength: 1,
+      easing: "even",
+      whole: [
+        { at: 0, pose: [40, 0, 0, 1, 1] },
+        { at: 1, pose: [40, 0, 0, 1, 1] },
+      ],
+      bones: [],
+    };
+    const parent1 = new Container();
+    const parent2 = new Container();
+    let currentParent = parent1;
+    const tex = new Texture({ label: "sym-1" });
+    const player = playMotion(
+      {
+        layout: scene,
+        pictures: new Map([["sym-1", tex]]),
+        front: () => new Container(),
+        artwork: () => new Container(),
+        rig: () => ({
+          parent: currentParent,
+          rest: new Container(),
+          layers: [
+            {
+              kind: "artwork",
+              transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+              tint: "#ffffff",
+              opacity: 1,
+            },
+          ],
+        }),
+      },
+      {
+        schemaVersion: 1,
+        rigs: [
+          {
+            target: { kind: "symbol", id: "a" },
+            variant: { ...variant, id: "sym-1" },
+            bones: [{ id: "root", name: "root", joint: { x: 50, y: 50 } }],
+            parts: [
+              {
+                id: "body",
+                pictureId: "sym-1",
+                region: { x: 0, y: 0, width: 100, height: 100 },
+                mesh: {
+                  vertices: [
+                    [0, 0, [["root", 1]]],
+                    [100, 0, [["root", 1]]],
+                    [100, 100, [["root", 1]]],
+                    [0, 100, [["root", 1]]],
+                  ],
+                  indices: [0, 1, 2, 0, 2, 3],
+                },
+              },
+            ],
+          },
+        ],
+        clips: [symMove],
+      },
+    );
+    player.play("sym-rebind", 0, {
+      target: { kind: "symbol", id: "a" },
+      position: { column: 0, row: 0 },
+    });
+    player.draw(100);
+    expect(parent1.children.length).toBeGreaterThan(0);
+    expect(parent2.children.length).toBe(0);
+
+    currentParent = parent2;
+    player.draw(200);
+    expect(parent1.children.length).toBe(0);
+    expect(parent2.children.length).toBeGreaterThan(0);
     player.destroy();
   });
 });
