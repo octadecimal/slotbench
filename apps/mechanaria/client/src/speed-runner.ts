@@ -1,0 +1,171 @@
+import type { ModelReader } from "mechanaria-engine-core/contract";
+import type { MeterSnapshot } from "mechanaria-engine-core/systems/clock";
+import type { PageStage } from "mechanaria-engine-frontend/systems/stage";
+
+export interface CanvasInfo {
+  readonly width: number;
+  readonly height: number;
+  readonly cssWidth: number;
+  readonly cssHeight: number;
+  readonly renderer: string;
+}
+
+/** Measures the browser's actual `requestAnimationFrame` rate over `durationMs`. */
+export function measureScreenRate(durationMs = 1000): Promise<number> {
+  return new Promise<number>((resolve) => {
+    let frames = 0;
+    const start = performance.now();
+    const tick = (now: number) => {
+      frames++;
+      if (now - start >= durationMs) {
+        resolve((frames * 1000) / Math.max(1, now - start));
+      } else {
+        requestAnimationFrame(tick);
+      }
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+/** Resolves once the engine's `lifecycle` field is `"idle"`. */
+export function waitForIdle(
+  model: ModelReader,
+  timeoutMs = 15_000,
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (model.read("lifecycle") === "idle") {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      unsub();
+      reject(new Error(`Timed out waiting for idle after ${timeoutMs} ms.`));
+    }, timeoutMs);
+    const unsub = model.subscribe(["lifecycle"], () => {
+      if (model.read("lifecycle") === "idle") {
+        clearTimeout(timer);
+        unsub();
+        resolve();
+      }
+    });
+  });
+}
+
+/** Resolves once no continuous movement is active on the stage meter. */
+export function waitForStill(
+  stage: PageStage,
+  timeoutMs = 5_000,
+): Promise<void> {
+  if (!stage.meter.isMoving()) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      unsub();
+      resolve();
+    }, timeoutMs);
+    const unsub = stage.meter.subscribeMoving((moving) => {
+      if (!moving) {
+        clearTimeout(timer);
+        unsub();
+        resolve();
+      }
+    });
+  });
+}
+
+/** Dispatches Space to start a spin and waits for `lifecycle` to return to `"idle"`. */
+export function runOneRound(
+  win: Window & typeof globalThis,
+  model: ModelReader,
+  timeoutMs = 20_000,
+): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (model.read("lifecycle") !== "idle") {
+      reject(
+        new Error(
+          `Cannot start round while lifecycle is "${model.read("lifecycle") as string}".`,
+        ),
+      );
+      return;
+    }
+    let started = false;
+    const timer = setTimeout(() => {
+      unsub();
+      reject(
+        new Error(
+          started
+            ? `Round started but did not return to idle within ${timeoutMs} ms.`
+            : `Round did not leave idle within ${timeoutMs} ms after Space.`,
+        ),
+      );
+    }, timeoutMs);
+    const unsub = model.subscribe(["lifecycle"], () => {
+      const state = model.read("lifecycle");
+      if (state !== "idle") {
+        started = true;
+      } else if (started) {
+        clearTimeout(timer);
+        unsub();
+        resolve();
+      }
+    });
+    win.dispatchEvent(
+      new win.KeyboardEvent("keydown", {
+        key: " ",
+        code: "Space",
+        bubbles: true,
+      }),
+    );
+  });
+}
+
+/**
+ * Plays one moment and atomically drains the meter snapshot so zero frames between
+ * adjacent moments are dropped. When `waitForStillAfter` is true (every moment except
+ * one immediately followed by `next-spin`), waits until movement stops (e.g. box fade-out).
+ */
+export async function playMoment({
+  win,
+  model,
+  stage,
+  timeoutMs = 20_000,
+  waitForStillAfter = true,
+  resetBefore = false,
+  movingAtRest = false,
+}: {
+  readonly win: Window & typeof globalThis;
+  readonly model: ModelReader;
+  readonly stage: PageStage;
+  readonly timeoutMs?: number;
+  readonly waitForStillAfter?: boolean;
+  readonly resetBefore?: boolean;
+  readonly movingAtRest?: boolean;
+}): Promise<MeterSnapshot> {
+  await waitForIdle(model, timeoutMs);
+  if (resetBefore) stage.meter.reset();
+  await runOneRound(win, model, timeoutMs);
+  if (waitForStillAfter && !movingAtRest) {
+    await waitForStill(stage, Math.min(5_000, timeoutMs));
+  }
+  return stage.meter.take();
+}
+
+export function readCanvasInfo(page: Document): CanvasInfo {
+  const canvas = page.querySelector("canvas");
+  let renderer = "";
+  if (canvas) {
+    const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+    if (gl) {
+      const ext = gl.getExtension("WEBGL_debug_renderer_info");
+      renderer = ext
+        ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL))
+        : String(gl.getParameter(gl.RENDERER));
+    }
+  }
+  return {
+    width: canvas?.width ?? 0,
+    height: canvas?.height ?? 0,
+    cssWidth: canvas?.clientWidth ?? 0,
+    cssHeight: canvas?.clientHeight ?? 0,
+    renderer,
+  };
+}

@@ -6,25 +6,19 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium, type BrowserContext } from "@playwright/test";
 import {
+  measureMovement,
+  slidingMinInWindow,
+  type MeterSnapshot,
+  type YardstickResult,
+} from "mechanaria-engine-core/systems/clock";
+import {
   checkGameFingerprint,
   type CheckPlan,
 } from "mechanaria-engine-core/wire";
 import {
-  slidingMinInWindow,
-  type MeterSnapshot,
-} from "mechanaria-engine-core/systems/clock";
-
-interface YardstickResult {
-  readonly frames: number;
-  readonly elapsedMs: number;
-  readonly fps: number;
-  readonly width: number;
-  readonly height: number;
-  readonly renderer: string;
-}
-import {
   analyzePart1,
   analyzePart2Rounds,
+  isRoundWithinDrift,
   verifyBrowserEnvironment,
   type CheckStatus,
   type MomentStretches,
@@ -134,14 +128,16 @@ async function startStack(gameFolder: string, dataDir: string) {
 }
 
 async function fetchCheckPlan(baseUrl: string): Promise<CheckPlan> {
-  const res = await fetch(new URL("./api/game", baseUrl));
+  const res = await fetch(new URL("./api/check/plan", baseUrl));
   if (!res.ok) {
-    throw new Error(`GET /api/game returned HTTP ${res.status}.`);
+    throw new Error(
+      `GET /api/check/plan returned HTTP ${res.status} (start server with --check).`,
+    );
   }
   const checked = checkGameFingerprint(await res.json());
   if (!checked.ok || !checked.value.check) {
     throw new Error(
-      "The answering server did not advertise recorded check rounds on GET /api/game (start server with --check).",
+      "The answering server did not advertise recorded check rounds on GET /api/check/plan (start server with --check).",
     );
   }
   return checked.value.check;
@@ -192,7 +188,7 @@ async function runPart1(url: string, plan: CheckPlan): Promise<CheckStatus> {
     },
   ];
 
-  const probeUrl = withParam(url, "speed-probe");
+  const probeUrl = withParam(url, "speed-probe=check");
 
   try {
     for (const scr of screens) {
@@ -233,22 +229,64 @@ async function runPart1(url: string, plan: CheckPlan): Promise<CheckStatus> {
         throw new Error(`Part 1 refused [${scr.label}]: ${verified.reason}`);
       }
 
+      const maxFrameRate = await page.evaluate<number | undefined>(
+        `window.__mechanariaSpeedProbe.maxFrameRate()`,
+      );
+      const targetFps =
+        maxFrameRate !== undefined ? Math.min(60, maxFrameRate) : 60;
+
       const startSharpness = await page.evaluate<number>(
         `window.__mechanariaSpeedProbe.sharpness()`,
       );
 
-      // 5s at rest
+      // 5s at rest (movement comes from the meter).
       const restSnap = await page.evaluate<MeterSnapshot>(
         `window.__mechanariaSpeedProbe.measureRest(5000)`,
       );
+      const movingAtRest = restSnap.stretches.length > 0;
 
-      // Play every moment in the server's check plan
+      // Play every moment in the server's check plan. Retry disturbed/hidden moments up to twice.
       const moments: MomentStretches[] = [];
-      for (const { name } of plan.moments) {
-        const snap = await page.evaluate<MeterSnapshot>(
-          `window.__mechanariaSpeedProbe.playRound(20000)`,
-        );
-        moments.push({ moment: name, stretches: snap.stretches });
+      for (let i = 0; i < plan.moments.length; i++) {
+        const { name } = plan.moments[i]!;
+        const waitForStillAfter = plan.moments[i + 1]?.name !== "next-spin";
+        let snap: MeterSnapshot = {
+          stretches: [],
+          restDraws: 0,
+          totalDraws: 0,
+          hiddenDuring: false,
+        };
+        let attempts = 0;
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          attempts = attempt;
+          if (attempt > 1) {
+            await page.evaluate(
+              `window.__mechanariaSpeedProbe.setCheckMomentRetry(${i})`,
+            );
+            await page.evaluate(`window.__mechanariaSpeedProbe.resetMeter()`);
+          }
+          snap = await page.evaluate<MeterSnapshot>(
+            `window.__mechanariaSpeedProbe.playRound(20000, ${JSON.stringify({
+              waitForStillAfter,
+              resetBefore: i === 0 && attempt === 1,
+              movingAtRest,
+            })})`,
+          );
+          if (attempt > 1) {
+            await page.evaluate(
+              `window.__mechanariaSpeedProbe.setCheckMomentRetry(undefined)`,
+            );
+          }
+          const probeSummary = measureMovement(snap.stretches, {
+            windowMs: 1000,
+            targetFps,
+            dueFps: targetFps,
+            browserFps: rafFps,
+            allowedMissed: 1,
+          });
+          if (!probeSummary.disturbed && !snap.hiddenDuring) break;
+        }
+        moments.push({ moment: name, stretches: snap.stretches, attempts });
       }
 
       const endSharpness = await page.evaluate<number>(
@@ -257,9 +295,8 @@ async function runPart1(url: string, plan: CheckPlan): Promise<CheckStatus> {
 
       const report = analyzePart1({
         browserFps: rafFps,
-        targetFps: 60,
-        restDraws: restSnap.restDraws,
-        hasIdleClip: false,
+        targetFps,
+        rest: restSnap,
         startSharpness,
         endSharpness,
         moments,
@@ -268,11 +305,11 @@ async function runPart1(url: string, plan: CheckPlan): Promise<CheckStatus> {
 
       const badge = report.status.toUpperCase();
       console.log(
-        `[${scr.label}] ${badge} | GPU: ${startCanvas.renderer} | rAF: ${rafFps.toFixed(1)} Hz | canvas: ${startCanvas.width}x${startCanvas.height} | sharpness: ${startSharpness.toFixed(2)} -> ${endSharpness.toFixed(2)} | p99 work: ${report.p99WorkMs.toFixed(2)} ms (max ${report.maxWorkMs.toFixed(2)} ms, n=${report.totalSamples}) | rest: ${restSnap.restDraws}`,
+        `[${scr.label}] ${badge} | GPU: ${startCanvas.renderer} | rAF: ${rafFps.toFixed(1)} Hz (target ${targetFps} fps) | canvas: ${startCanvas.width}x${startCanvas.height} | sharpness: ${startSharpness.toFixed(2)} -> ${endSharpness.toFixed(2)} | p99 work: ${report.p99WorkMs.toFixed(2)} ms (max ${report.maxWorkMs.toFixed(2)} ms, n=${report.totalSamples}) | rest: ${restSnap.restDraws} draws, ${restSnap.stretches.length} stretches`,
       );
       for (const m of report.momentReports) {
         console.log(
-          `    ${m.moment}: ${Math.round(m.durationMs)} ms, drawn ${m.drawnCount}/${m.expectedCount}, missed ${m.missedCount}, slowest 1s: ${Math.round(m.worstWindowFps)} fps${m.disturbed ? " [DISTURBED]" : ""}`,
+          `    ${m.moment}: ${Math.round(m.durationMs)} ms, drawn ${m.drawnCount}/${m.expectedCount}, missed ${m.missedCount}, slowest 1s: ${Math.round(m.worstWindowFps)} fps${m.attempts > 1 ? ` (attempt ${m.attempts}/3)` : ""}${m.disturbed ? " [DISTURBED]" : ""}`,
         );
       }
       for (const r of report.reasons) console.log(`  reason: ${r}`);
@@ -308,7 +345,10 @@ async function measureEngineYardstick(
 
 async function runPart2(url: string, plan: CheckPlan): Promise<CheckStatus> {
   console.log(
-    "\n--- Part 2: the pixels (SwiftShader uncapped + PixiJS engine yardstick, 3 rounds) ---",
+    "\n--- Part 2: the pixels (SwiftShader uncapped + 1.75M-point phone yardstick; up to 8 rounds for 3 clean) ---",
+  );
+  console.log(
+    "  Yardstick uses the phone 1.75M-point ceiling (or full density if less), independent of the game's maxSharpness; a game capped lower intentionally gains from drawing fewer points.",
   );
   const browser = await chromium.launch({
     headless: true,
@@ -319,7 +359,7 @@ async function runPart2(url: string, plan: CheckPlan): Promise<CheckStatus> {
     { label: "412x892@3.5 (phone)", width: 412, height: 892, dpr: 3.5 },
     { label: "892x412@3.5 (phone)", width: 892, height: 412, dpr: 3.5 },
   ];
-  const probeUrl = withParam(url, "speed-probe");
+  const probeUrl = withParam(url, "speed-probe=check");
   const expensiveMoments = new Set(["big-win", "largest-win", "special-win"]);
 
   try {
@@ -331,12 +371,14 @@ async function runPart2(url: string, plan: CheckPlan): Promise<CheckStatus> {
         isMobile: true,
       });
 
-      const roundSamples: Part2RoundSample[] = [];
-      let canvasLabel = "";
+      const allSamples: Part2RoundSample[] = [];
+      let goodCount = 0;
+      let restCanvasLabel = "";
+      let peakCanvasLabel = "";
       let swRenderer = "";
       let yardstickCanvasLabel = "";
 
-      for (let roundIdx = 0; roundIdx < 3; roundIdx++) {
+      for (let roundIdx = 0; roundIdx < 8 && goodCount < 3; roundIdx++) {
         const before4 = await measureEngineYardstick(ctx, url, 4, 2500);
         if (!/swiftshader|llvmpipe|software/i.test(before4.renderer)) {
           throw new Error(
@@ -359,21 +401,25 @@ async function runPart2(url: string, plan: CheckPlan): Promise<CheckStatus> {
           await page.evaluate(
             `window.__mechanariaSpeedProbe.waitForIdle(20000)`,
           );
+          // Keep sharpness fixed at its starting value throughout Part 2.
+          await page.evaluate(
+            `window.__mechanariaSpeedProbe.setSharpnessLocked(true)`,
+          );
 
           const info = await page.evaluate<{
-            readonly width: number;
-            readonly height: number;
             readonly renderer: string;
           }>(`window.__mechanariaSpeedProbe.canvasInfo()`);
-          canvasLabel = `${info.width}x${info.height}`;
           swRenderer = info.renderer;
 
           const rest = await page.evaluate<{
             readonly frames: number;
             readonly elapsedMs: number;
             readonly fps: number;
+            readonly width: number;
+            readonly height: number;
           }>(`window.__mechanariaSpeedProbe.measureContinuousRest(2000)`);
           restFps = rest.fps;
+          restCanvasLabel = `${rest.width}x${rest.height}`;
 
           for (const { name } of plan.moments) {
             if (expensiveMoments.has(name)) {
@@ -381,7 +427,10 @@ async function runPart2(url: string, plan: CheckPlan): Promise<CheckStatus> {
                 readonly drawTimes: readonly number[];
                 readonly startMs: number;
                 readonly endMs: number;
+                readonly width: number;
+                readonly height: number;
               }>(`window.__mechanariaSpeedProbe.playContinuousRound(45000)`);
+              peakCanvasLabel = `${continuous.width}x${continuous.height}`;
               const worst = slidingMinInWindow(
                 continuous.drawTimes,
                 continuous.startMs,
@@ -403,26 +452,37 @@ async function runPart2(url: string, plan: CheckPlan): Promise<CheckStatus> {
         } finally {
           await page.close();
         }
-        if (peakFps === Number.POSITIVE_INFINITY) peakFps = restFps;
+        if (peakFps === Number.POSITIVE_INFINITY) {
+          peakFps = restFps;
+          peakCanvasLabel = restCanvasLabel;
+        }
 
         const after4 = await measureEngineYardstick(ctx, url, 4, 2500);
         const after6 = await measureEngineYardstick(ctx, url, 6, 2500);
 
-        roundSamples.push({
+        const sample: Part2RoundSample = {
           before4Fps: before4.fps,
           after4Fps: after4.fps,
           restFps,
           before6Fps: before6.fps,
           after6Fps: after6.fps,
           peakFps,
-        });
+        };
+        allSamples.push(sample);
+        if (isRoundWithinDrift(sample)) {
+          goodCount++;
+        } else {
+          console.log(
+            `  [${scr.label}] round ${roundIdx + 1} drifted > 5% (4-layer ${before4.fps.toFixed(1)}->${after4.fps.toFixed(1)}, 6-layer ${before6.fps.toFixed(1)}->${after6.fps.toFixed(1)}); discarded`,
+          );
+        }
       }
 
-      const report = analyzePart2Rounds(roundSamples);
+      const report = analyzePart2Rounds(allSamples);
       overall = combineStatus(overall, report.status);
 
       console.log(
-        `[${scr.label}] ${report.status.toUpperCase()} | SW: ${swRenderer} | game: ${canvasLabel} vs yardstick: ${yardstickCanvasLabel}`,
+        `[${scr.label}] ${report.status.toUpperCase()} (${report.goodRounds} clean / ${allSamples.length} rounds) | SW: ${swRenderer} | game canvas: rest ${restCanvasLabel}, peak ${peakCanvasLabel} vs yardstick: ${yardstickCanvasLabel}`,
       );
       console.log(
         `    rest: ${report.restGame.median.toFixed(1)} fps [${report.restGame.min.toFixed(1)}..${report.restGame.max.toFixed(1)}] vs 4-layer ${report.restYardstick.median.toFixed(1)} fps [${report.restYardstick.min.toFixed(1)}..${report.restYardstick.max.toFixed(1)}] (${(report.restRatio * 100).toFixed(1)}%)`,

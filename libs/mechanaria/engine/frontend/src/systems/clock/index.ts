@@ -45,6 +45,7 @@ export function createClock(options?: ClockOptions): PageClock {
   let moving = false;
   let asked: number | undefined;
   let afterAsked: number | undefined;
+  let finishAsked: number | undefined;
 
   const setMoving = (next: boolean) => {
     if (next === moving) return;
@@ -56,20 +57,34 @@ export function createClock(options?: ClockOptions): PageClock {
   const cancelFrame = () => {
     if (asked !== undefined) cancelAnimationFrame(asked);
     if (afterAsked !== undefined) cancelAnimationFrame(afterAsked);
+    if (finishAsked !== undefined) cancelAnimationFrame(finishAsked);
     asked = undefined;
     afterAsked = undefined;
+    finishAsked = undefined;
   };
   // Ask for two callbacks in a row: the browser runs both in the same animation frame in
   // order and drains microtasks between them, before painting. So whatever `eachFrame`
   // listeners or their microtasks change is drawn once in the same frame, at the same time.
+  // When someone observes frame timing, ask for a third callback in the same animation
+  // frame so post-draw microtask work is included in the measured frame duration.
   const ask = () => {
-    if (stopped || asked !== undefined || afterAsked !== undefined) return;
+    if (
+      stopped ||
+      asked !== undefined ||
+      afterAsked !== undefined ||
+      finishAsked !== undefined
+    ) {
+      return;
+    }
     if (listeners.size === 0) {
       due = 0;
       return;
     }
     asked = requestAnimationFrame(frame);
     afterAsked = requestAnimationFrame(after);
+    if (frameObservers.size > 0) {
+      finishAsked = requestAnimationFrame(finish);
+    }
   };
   const frame = (rafTime?: number) => {
     asked = undefined;
@@ -88,21 +103,7 @@ export function createClock(options?: ClockOptions): PageClock {
     frameMoving = listeners.size > 0;
     for (const run of [...listeners]) if (listeners.has(run)) run(frameTime);
   };
-  const after = () => {
-    afterAsked = undefined;
-    if (skipped) {
-      skipped = false;
-      ask();
-      return;
-    }
-    inFrame = false;
-    const time = frameTime;
-    const pending = [...afters];
-    afters.clear();
-    for (const run of pending) {
-      if (stopped) break;
-      run(time);
-    }
+  const completeFrame = () => {
     if (!stopped && frameObservers.size > 0) {
       const endMs = now();
       const info: ClockFrame = {
@@ -114,6 +115,36 @@ export function createClock(options?: ClockOptions): PageClock {
     }
     if (listeners.size === 0) setMoving(false);
     ask();
+  };
+  const finish = () => {
+    finishAsked = undefined;
+    completeFrame();
+  };
+  const after = () => {
+    afterAsked = undefined;
+    if (skipped) {
+      skipped = false;
+      if (finishAsked !== undefined) {
+        cancelAnimationFrame(finishAsked);
+        finishAsked = undefined;
+      }
+      ask();
+      return;
+    }
+    inFrame = false;
+    const time = frameTime;
+    const pending = [...afters];
+    afters.clear();
+    for (const run of pending) {
+      if (stopped) break;
+      run(time);
+    }
+    if (finishAsked !== undefined) {
+      // Wait for the third rAF callback in this same animation frame so any
+      // microtasks queued during `after` finish before `endMs` is sampled.
+      return;
+    }
+    completeFrame();
   };
   return {
     contract: clock,
@@ -147,7 +178,13 @@ export function createClock(options?: ClockOptions): PageClock {
           listeners.delete(listener);
           if (listeners.size === 0) {
             if (asked !== undefined) cancelFrame();
-            if (!inFrame && afterAsked === undefined) setMoving(false);
+            if (
+              !inFrame &&
+              afterAsked === undefined &&
+              finishAsked === undefined
+            ) {
+              setMoving(false);
+            }
           }
         };
       },

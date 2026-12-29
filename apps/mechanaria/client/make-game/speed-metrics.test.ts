@@ -59,13 +59,19 @@ describe("verifyBrowserEnvironment", () => {
   });
 });
 
+const cleanRest = {
+  stretches: [],
+  restDraws: 0,
+  totalDraws: 0,
+  hiddenDuring: false,
+} as const;
+
 describe("analyzePart1", () => {
   it("passes when 60 fps, <=1% over 16.6ms, 0 rest draws, and sharpness held", () => {
     const report = analyzePart1({
       browserFps: 60,
       targetFps: 60,
-      restDraws: 0,
-      hasIdleClip: false,
+      rest: cleanRest,
       startSharpness: 1.5,
       endSharpness: 1.5,
       moments: [
@@ -82,8 +88,7 @@ describe("analyzePart1", () => {
     const report = analyzePart1({
       browserFps: 60,
       targetFps: 60,
-      restDraws: 0,
-      hasIdleClip: false,
+      rest: cleanRest,
       startSharpness: 1.5,
       endSharpness: 1.5,
       moments: [{ moment: "spin", stretches: [makeStretch(0, 2000, 120, 2)] }],
@@ -97,8 +102,7 @@ describe("analyzePart1", () => {
     const report = analyzePart1({
       browserFps: 60,
       targetFps: 60,
-      restDraws: 0,
-      hasIdleClip: false,
+      rest: cleanRest,
       startSharpness: 1.5,
       endSharpness: 1.5,
       moments: [
@@ -113,8 +117,7 @@ describe("analyzePart1", () => {
     const report = analyzePart1({
       browserFps: 60,
       targetFps: 60,
-      restDraws: 0,
-      hasIdleClip: false,
+      rest: cleanRest,
       startSharpness: 1.5,
       endSharpness: 1.5,
       moments: [
@@ -132,8 +135,7 @@ describe("analyzePart1", () => {
     const report = analyzePart1({
       browserFps: 60,
       targetFps: 60,
-      restDraws: 0,
-      hasIdleClip: false,
+      rest: cleanRest,
       startSharpness: 1.5,
       endSharpness: 1.5,
       moments: [
@@ -148,6 +150,239 @@ describe("analyzePart1", () => {
     expect(report.status).toBe("no-judgement");
     expect(report.disturbed).toBe(true);
     expect(report.pass).toBe(false);
+  });
+  it("A1: fails when a slow short stretch appears alongside a smooth long stretch", () => {
+    const report = analyzePart1({
+      browserFps: 60,
+      targetFps: 60,
+      rest: { stretches: [], restDraws: 0, totalDraws: 0, hiddenDuring: false },
+      startSharpness: 1.5,
+      endSharpness: 1.5,
+      moments: [
+        {
+          moment: "big-win",
+          stretches: [
+            makeStretch(0, 400, 60, 4, 2), // 12 missed in 400 ms
+            makeStretch(1000, 2000, 60, 4, 1), // smooth 2 s
+          ],
+        },
+      ],
+    });
+    expect(report.status).toBe("fail");
+    expect(report.slowestFps).toBeLessThanOrEqual(48);
+  });
+
+  it("A6: fails (not no-judgement) when 200 ms work per picture causes >150 ms frame spacing", () => {
+    const frames = Array.from({ length: 10 }, (_, i) => ({
+      startMs: i * 205,
+      endMs: i * 205 + 200,
+      workMs: 200,
+      drawn: true,
+    }));
+    const report = analyzePart1({
+      browserFps: 60,
+      targetFps: 60,
+      rest: { stretches: [], restDraws: 0, totalDraws: 0, hiddenDuring: false },
+      startSharpness: 1.5,
+      endSharpness: 1.5,
+      moments: [
+        {
+          moment: "big-win",
+          stretches: [{ startMs: 0, endMs: 2050, frames }],
+        },
+      ],
+    });
+    expect(report.status).toBe("fail");
+    expect(report.disturbed).toBe(false);
+  });
+
+  it("A6: fails and says why when a moment is disturbed on all 3 attempts", () => {
+    const s1 = makeStretch(0, 1000, 60);
+    const s2 = makeStretch(1300, 1000, 60);
+    const report = analyzePart1({
+      browserFps: 60,
+      targetFps: 60,
+      rest: { stretches: [], restDraws: 0, totalDraws: 0, hiddenDuring: false },
+      startSharpness: 1.5,
+      endSharpness: 1.5,
+      moments: [
+        {
+          moment: "big-win",
+          attempts: 3,
+          stretches: [
+            { startMs: 0, endMs: 2300, frames: [...s1.frames, ...s2.frames] },
+          ],
+        },
+      ],
+    });
+    expect(report.status).toBe("fail");
+    expect(report.reasons.join(" ")).toMatch(/all 3 attempts/i);
+  });
+
+  it("B1 + F6: fails on rest draws with nothing moving, allows smooth idle movement at rest, fails on sharpness drop", () => {
+    const restFail = analyzePart1({
+      browserFps: 60,
+      targetFps: 60,
+      rest: { stretches: [], restDraws: 2, totalDraws: 2, hiddenDuring: false },
+      startSharpness: 1.5,
+      endSharpness: 1.5,
+      moments: [{ moment: "spin", stretches: [makeStretch(0, 2000, 60, 4)] }],
+    });
+    expect(restFail.status).toBe("fail");
+    expect(restFail.reasons.join(" ")).toMatch(/at rest/i);
+
+    const idleOk = analyzePart1({
+      browserFps: 60,
+      targetFps: 60,
+      rest: {
+        stretches: [makeStretch(0, 5000, 60, 4)],
+        restDraws: 0,
+        totalDraws: 300,
+        hiddenDuring: false,
+      },
+      startSharpness: 1.5,
+      endSharpness: 1.5,
+      moments: [{ moment: "spin", stretches: [makeStretch(0, 2000, 60, 4)] }],
+    });
+    expect(idleOk.status).toBe("pass");
+
+    const sharpFail = analyzePart1({
+      browserFps: 60,
+      targetFps: 60,
+      rest: { stretches: [], restDraws: 0, totalDraws: 0, hiddenDuring: false },
+      startSharpness: 1.5,
+      endSharpness: 1.2,
+      moments: [{ moment: "spin", stretches: [makeStretch(0, 2000, 60, 4)] }],
+    });
+    expect(sharpFail.status).toBe("fail");
+    expect(sharpFail.reasons.join(" ")).toMatch(/Sharpness dropped/);
+  });
+
+  it("A7 + F6: checks drift per round (not medians), rejects 6-layer drift and 6-layer budget misses", () => {
+    // 20->10, 20->30, 20->20 has median 20->20, but rounds 1 and 2 drifted > 5%!
+    const oppositeDrift = analyzePart2Rounds([
+      {
+        before4Fps: 20,
+        after4Fps: 10,
+        restFps: 20,
+        before6Fps: 15,
+        after6Fps: 15,
+        peakFps: 15,
+      },
+      {
+        before4Fps: 20,
+        after4Fps: 30,
+        restFps: 20,
+        before6Fps: 15,
+        after6Fps: 15,
+        peakFps: 15,
+      },
+      {
+        before4Fps: 20,
+        after4Fps: 20,
+        restFps: 20,
+        before6Fps: 15,
+        after6Fps: 15,
+        peakFps: 15,
+      },
+    ]);
+    expect(oppositeDrift.status).toBe("no-judgement");
+
+    // 6-layer drift alone (> 5%) discards the round -> fewer than 3 good rounds -> no-judgement
+    const sixDrift = analyzePart2Rounds([
+      {
+        before4Fps: 40,
+        after4Fps: 40,
+        restFps: 40,
+        before6Fps: 30,
+        after6Fps: 24,
+        peakFps: 30,
+      },
+      {
+        before4Fps: 40,
+        after4Fps: 40,
+        restFps: 40,
+        before6Fps: 30,
+        after6Fps: 30,
+        peakFps: 30,
+      },
+      {
+        before4Fps: 40,
+        after4Fps: 40,
+        restFps: 40,
+        before6Fps: 30,
+        after6Fps: 30,
+        peakFps: 30,
+      },
+    ]);
+    expect(sixDrift.status).toBe("no-judgement");
+
+    // 3 good rounds + 1 drifted round: discards drifted round and decides on the 3 good ones
+    const recovered = analyzePart2Rounds([
+      {
+        before4Fps: 20,
+        after4Fps: 10,
+        restFps: 15,
+        before6Fps: 15,
+        after6Fps: 15,
+        peakFps: 10,
+      },
+      {
+        before4Fps: 40,
+        after4Fps: 40,
+        restFps: 39,
+        before6Fps: 30,
+        after6Fps: 30,
+        peakFps: 29,
+      },
+      {
+        before4Fps: 40,
+        after4Fps: 41,
+        restFps: 39,
+        before6Fps: 30,
+        after6Fps: 30,
+        peakFps: 29,
+      },
+      {
+        before4Fps: 40,
+        after4Fps: 39,
+        restFps: 39,
+        before6Fps: 30,
+        after6Fps: 30,
+        peakFps: 29,
+      },
+    ]);
+    expect(recovered.status).toBe("pass");
+
+    // 6-layer budget failure when 4-layer passes
+    const sixBudgetFail = analyzePart2Rounds([
+      {
+        before4Fps: 40,
+        after4Fps: 40,
+        restFps: 40,
+        before6Fps: 30,
+        after6Fps: 30,
+        peakFps: 26,
+      },
+      {
+        before4Fps: 40,
+        after4Fps: 40,
+        restFps: 40,
+        before6Fps: 30,
+        after6Fps: 30,
+        peakFps: 26,
+      },
+      {
+        before4Fps: 40,
+        after4Fps: 40,
+        restFps: 40,
+        before6Fps: 30,
+        after6Fps: 30,
+        peakFps: 26,
+      },
+    ]);
+    expect(sixBudgetFail.status).toBe("fail");
+    expect(sixBudgetFail.reasons.join(" ")).toMatch(/6-layer yardstick/);
   });
 });
 

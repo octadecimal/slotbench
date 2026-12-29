@@ -181,6 +181,51 @@ it("gives afterFrame the exact time sampled for that frame even if time advances
   expect(drawTime).toBe(frameTime);
 });
 
+it("A5: includes microtask work queued after afterFrame when observed, and skips 3rd rAF without observers", async () => {
+  const queue: ((t: number) => void)[] = [];
+  let fakeNow = 1000;
+  vi.stubGlobal("requestAnimationFrame", (run: (t: number) => void) => {
+    queue.push(run);
+    return queue.length;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+    queue[id - 1] = () => {};
+  });
+  vi.spyOn(performance, "now").mockImplementation(() => fakeNow);
+
+  const { system, stop } = createClock();
+  // Without observers: only 2 rAF callbacks queued.
+  const stopListen = system.eachFrame(() => {});
+  expect(queue).toHaveLength(2);
+  stopListen();
+  queue.length = 0;
+
+  // With a frame observer: 3rd rAF callback runs after microtasks of afterFrame.
+  const observed: { startMs: number; endMs: number }[] = [];
+  const stopObserve = system.observeFrames?.((f) =>
+    observed.push({ startMs: f.startMs, endMs: f.endMs }),
+  );
+  system.eachFrame(() => {
+    system.afterFrame?.(() => {
+      fakeNow += 2; // drawing took 2 ms
+      void Promise.resolve().then(() => {
+        fakeNow += 20; // post-draw microtask took 20 ms
+      });
+    });
+  });
+  expect(queue).toHaveLength(3);
+
+  const batch = queue.splice(0);
+  for (const run of batch) {
+    run(fakeNow);
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+  }
+  expect(observed).toHaveLength(1);
+  expect(observed[0]!.endMs - observed[0]!.startMs).toBe(22);
+  stopObserve?.();
+  stop();
+});
+
 it("limits frame listeners and afterFrame to maxFrameRate on a 144 Hz screen", () => {
   const screenStep = 1000 / 144;
   let screenTick = 0;

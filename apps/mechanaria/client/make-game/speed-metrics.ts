@@ -1,5 +1,6 @@
 import {
   measureMovement,
+  type MeterSnapshot,
   type MovementStretch,
 } from "mechanaria-engine-core/systems/clock";
 
@@ -8,6 +9,8 @@ export type CheckStatus = "pass" | "fail" | "no-judgement" | "invalid";
 export interface MomentStretches {
   readonly moment: string;
   readonly stretches: readonly MovementStretch[];
+  /** Number of attempts taken for this moment (1..3 when retried after disturbance/hide). */
+  readonly attempts?: number;
 }
 
 export interface MomentReport {
@@ -19,14 +22,17 @@ export interface MomentReport {
   readonly worstWindowDraws: number;
   readonly worstWindowFps: number;
   readonly hasFullWindow: boolean;
+  readonly passed: boolean;
   readonly disturbed: boolean;
+  readonly attempts: number;
 }
 
 export interface Part1Input {
   readonly browserFps: number;
+  /** Target pictures per second: 60 or the game's `maxFrameRate`, whichever is lower. */
   readonly targetFps: number;
-  readonly restDraws: number;
-  readonly hasIdleClip: boolean;
+  /** Snapshot recorded during the 5 s rest window. Movement comes from the meter. */
+  readonly rest: MeterSnapshot;
   readonly startSharpness: number;
   readonly endSharpness: number;
   readonly moments: readonly MomentStretches[];
@@ -80,8 +86,7 @@ export function verifyBrowserEnvironment({
 export function analyzePart1({
   browserFps,
   targetFps,
-  restDraws,
-  hasIdleClip,
+  rest,
   startSharpness,
   endSharpness,
   moments,
@@ -91,20 +96,43 @@ export function analyzePart1({
   let slowestFps = Number.POSITIVE_INFINITY;
   let slowestMoment = "none";
   const allWork: number[] = [];
-  let disturbed = false;
+  let disturbedUnresolved = false;
   let impossible = false;
 
-  if (!hasIdleClip && restDraws > 0) {
+  if (rest.restDraws > 0) {
     reasons.push(
-      `Drew ${restDraws} pictures while at rest without an idle clip.`,
+      `Drew ${rest.restDraws} pictures while at rest with nothing moving.`,
     );
   }
+  if (rest.stretches.length > 0) {
+    const restSummary = measureMovement(rest.stretches, {
+      windowMs: 1000,
+      targetFps,
+      dueFps: targetFps,
+      browserFps,
+      allowedMissed: 1,
+    });
+    if (restSummary.impossibleRate) {
+      impossible = true;
+      reasons.push(
+        `Invalid measurement at rest: ${restSummary.worstWindowFps.toFixed(1)} fps exceeds browser rate ${browserFps.toFixed(1)} Hz.`,
+      );
+    }
+    if (!restSummary.passed) {
+      reasons.push(
+        `Idle movement at rest fell to ${restSummary.worstWindowDraws} pictures/s (required >= ${targetFps - 1}).`,
+      );
+    }
+    for (const w of restSummary.workMs) allWork.push(w);
+  }
 
-  for (const { moment, stretches } of moments) {
+  for (const { moment, stretches, attempts = 1 } of moments) {
     const summary = measureMovement(stretches, {
       windowMs: 1000,
       targetFps,
+      dueFps: targetFps,
       browserFps,
+      allowedMissed: 1,
     });
     momentReports.push({
       moment,
@@ -115,7 +143,9 @@ export function analyzePart1({
       worstWindowDraws: summary.worstWindowDraws,
       worstWindowFps: summary.worstWindowFps,
       hasFullWindow: summary.hasFullWindow,
+      passed: summary.passed,
       disturbed: summary.disturbed,
+      attempts,
     });
 
     if (summary.impossibleRate) {
@@ -125,10 +155,16 @@ export function analyzePart1({
       );
     }
     if (summary.disturbed) {
-      disturbed = true;
-      reasons.push(
-        `External disturbance (>150 ms stall) detected during ${moment}; run again.`,
-      );
+      if (attempts >= 3) {
+        reasons.push(
+          `Moment "${moment}" was disturbed (>150 ms unexplained stall) on all 3 attempts.`,
+        );
+      } else {
+        disturbedUnresolved = true;
+        reasons.push(
+          `External disturbance (>150 ms unexplained stall) detected during ${moment}; run again.`,
+        );
+      }
     }
     if (summary.durationMs === 0) {
       reasons.push(`No movement recorded during ${moment}.`);
@@ -137,13 +173,9 @@ export function analyzePart1({
       slowestMoment = moment;
     }
 
-    if (summary.hasFullWindow && summary.worstWindowDraws < targetFps - 1) {
+    if (summary.durationMs > 0 && !summary.passed && !summary.impossibleRate) {
       reasons.push(
-        `Slowest second in ${moment} drew ${summary.worstWindowDraws} pictures (required >= ${targetFps - 1}).`,
-      );
-    } else if (!summary.hasFullWindow && summary.missedCount > 1) {
-      reasons.push(
-        `Short stretch in ${moment} (${Math.round(summary.durationMs)} ms) missed ${summary.missedCount} pictures (required <= 1).`,
+        `Slowest stretch in ${moment} drew ${summary.worstWindowDraws} equivalent pictures/s (required >= ${targetFps - 1}, missed ${summary.missedCount}).`,
       );
     }
 
@@ -178,7 +210,7 @@ export function analyzePart1({
 
   const status: CheckStatus = impossible
     ? "invalid"
-    : disturbed
+    : disturbedUnresolved
       ? "no-judgement"
       : reasons.length === 0
         ? "pass"
@@ -197,7 +229,8 @@ export function analyzePart1({
     p99WorkMs,
     startSharpness,
     endSharpness,
-    disturbed,
+    disturbed:
+      disturbedUnresolved || momentReports.some((report) => report.disturbed),
   };
 }
 
@@ -220,6 +253,8 @@ export interface Part2Report {
   readonly status: CheckStatus;
   readonly pass: boolean;
   readonly reasons: readonly string[];
+  readonly goodRounds: number;
+  readonly discardedRounds: number;
   readonly restGame: Spread;
   readonly restYardstick: Spread;
   readonly peakGame: Spread;
@@ -244,49 +279,62 @@ function driftRatio(before: number, after: number): number {
   return hi > 0 ? Math.abs(after - before) / hi : 0;
 }
 
+/** True when both 4-layer and 6-layer yardsticks stayed within `maxDrift` (5%) for this round. */
+export function isRoundWithinDrift(
+  round: Part2RoundSample,
+  maxDrift = 0.05,
+): boolean {
+  return (
+    driftRatio(round.before4Fps, round.after4Fps) <= maxDrift &&
+    driftRatio(round.before6Fps, round.after6Fps) <= maxDrift
+  );
+}
+
 /**
- * Analyzes 3 rounds of Part 2 (`yardstick -> game -> yardstick`).
- * Marks `"no-judgement"` if any round's before/after yardstick drifts by >5%.
+ * Analyzes Part 2 rounds (`yardstick -> game -> yardstick`).
+ * Checks before/after drift (5%) per round for both 4-layer and 6-layer yardsticks,
+ * discarding drifted rounds. Three good rounds decide; fewer yields `"no-judgement"`.
  */
 export function analyzePart2Rounds(
   rounds: readonly Part2RoundSample[],
 ): Part2Report {
   const reasons: string[] = [];
-  let drifted = false;
+  const good = rounds.filter((r) => isRoundWithinDrift(r));
+  const discardedRounds = rounds.length - good.length;
 
-  const before4Med = summarizeSpread(rounds.map((r) => r.before4Fps)).median;
-  const after4Med = summarizeSpread(rounds.map((r) => r.after4Fps)).median;
-  const before6Med = summarizeSpread(rounds.map((r) => r.before6Fps)).median;
-  const after6Med = summarizeSpread(rounds.map((r) => r.after6Fps)).median;
-
-  const d4 = driftRatio(before4Med, after4Med);
-  const d6 = driftRatio(before6Med, after6Med);
-  if (d4 > 0.05) {
-    drifted = true;
-    reasons.push(
-      `4-layer yardstick drifted ${(d4 * 100).toFixed(1)}% (${before4Med.toFixed(1)} -> ${after4Med.toFixed(1)} fps); no judgement.`,
-    );
-  }
-  if (d6 > 0.05) {
-    drifted = true;
-    reasons.push(
-      `6-layer yardstick drifted ${(d6 * 100).toFixed(1)}% (${before6Med.toFixed(1)} -> ${after6Med.toFixed(1)} fps); no judgement.`,
-    );
-  }
-
-  const restGame = summarizeSpread(rounds.map((r) => r.restFps));
+  const judged = good.length > 0 ? good.slice(0, 3) : rounds;
+  const restGame = summarizeSpread(judged.map((r) => r.restFps));
   const restYardstick = summarizeSpread(
-    rounds.map((r) => (r.before4Fps + r.after4Fps) / 2),
+    judged.map((r) => (r.before4Fps + r.after4Fps) / 2),
   );
-  const peakGame = summarizeSpread(rounds.map((r) => r.peakFps));
+  const peakGame = summarizeSpread(judged.map((r) => r.peakFps));
   const peakYardstick = summarizeSpread(
-    rounds.map((r) => (r.before6Fps + r.after6Fps) / 2),
+    judged.map((r) => (r.before6Fps + r.after6Fps) / 2),
   );
 
   const restRatio =
     restYardstick.median > 0 ? restGame.median / restYardstick.median : 0;
   const peakRatio =
     peakYardstick.median > 0 ? peakGame.median / peakYardstick.median : 0;
+
+  if (good.length < 3) {
+    reasons.push(
+      `Only ${good.length} of ${rounds.length} Part 2 rounds stayed within 5% yardstick drift (${discardedRounds} drifted > 5% and discarded); need 3 good rounds for a judgement.`,
+    );
+    return {
+      status: "no-judgement",
+      pass: false,
+      reasons,
+      goodRounds: good.length,
+      discardedRounds,
+      restGame,
+      restYardstick,
+      peakGame,
+      peakYardstick,
+      restRatio,
+      peakRatio,
+    };
+  }
 
   if (restRatio < 0.95) {
     reasons.push(
@@ -299,16 +347,14 @@ export function analyzePart2Rounds(
     );
   }
 
-  const status: CheckStatus = drifted
-    ? "no-judgement"
-    : reasons.length === 0
-      ? "pass"
-      : "fail";
+  const status: CheckStatus = reasons.length === 0 ? "pass" : "fail";
 
   return {
     status,
     pass: status === "pass",
     reasons,
+    goodRounds: good.length,
+    discardedRounds,
     restGame,
     restYardstick,
     peakGame,

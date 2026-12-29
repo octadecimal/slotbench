@@ -1,14 +1,8 @@
 import type { ReferenceTarget } from "mechanaria-engine-core/contract";
 import {
   createFrameMeter,
-  measureMovement,
-  slidingMinInWindow,
   type Clock,
   type FrameMeter,
-  type FrameSample,
-  type MeterSnapshot,
-  type MovementStretch,
-  type MovementSummary,
 } from "mechanaria-engine-core/systems/clock";
 import type { Assets } from "mechanaria-engine-core/systems/frontend/assets";
 import {
@@ -28,31 +22,8 @@ import {
   type MaxSharpness,
 } from "./sharpness.ts";
 import { loadTextures } from "./textures.ts";
-import {
-  createYardstick,
-  type Yardstick,
-  type YardstickOptions,
-  type YardstickResult,
-} from "./yardstick.ts";
 
-export {
-  createFrameMeter,
-  createYardstick,
-  measureMovement,
-  slidingMinInWindow,
-};
-export type {
-  CanvasCorners,
-  FrameMeter,
-  FrameSample,
-  MaxSharpness,
-  MeterSnapshot,
-  MovementStretch,
-  MovementSummary,
-  Yardstick,
-  YardstickOptions,
-  YardstickResult,
-};
+export type { CanvasCorners, MaxSharpness };
 
 export interface StageOptions {
   /** The stage fills it, at the size that the page gives it. */
@@ -97,6 +68,10 @@ export interface PageStage extends StageRun {
   readonly draw: () => void;
   /** Current canvas pixels per scene pixel. */
   readonly sharpness: () => number;
+  /** Optional frame rate limit configured for this stage. */
+  readonly maxFrameRate: number | undefined;
+  /** Locks or unlocks adaptive sharpness stepping (used by Part 2 measurements). */
+  readonly setSharpnessLocked: (locked: boolean) => void;
   /** Shared movement and draw meter for `?fps`, `?check`, and speed checks. */
   readonly meter: FrameMeter;
   /**
@@ -178,6 +153,7 @@ async function openStage(
   let lastDpr = -1;
   let currentFitScale = 1;
   let currentResolution = devicePixelRatio;
+  let sharpnessLocked = false;
   // Read once at stage creation; a tablet gaining a mouse mid-session is left as-is.
   const coarsePointer =
     typeof window !== "undefined" &&
@@ -186,7 +162,12 @@ async function openStage(
   const sharpnessController = createSharpnessController(
     maxFrameRate !== undefined ? { maxFrameRate } : undefined,
   );
+  const isHidden = () =>
+    typeof document !== "undefined" && document.hidden === true;
   const meter = createFrameMeter(() => clock.now());
+  if (isHidden()) {
+    meter.onHiddenChange(true, clock.now());
+  }
   if (clock.observeMoving) {
     taken.push(
       clock.observeMoving((isMoving, atMs) => {
@@ -202,9 +183,37 @@ async function openStage(
       }),
     );
   }
+  const applyResolutionForStep = () => {
+    if (stopped || lastWidth <= 0 || lastHeight <= 0) return;
+    currentResolution = computeResolution({
+      width: lastWidth,
+      height: lastHeight,
+      dpr: lastDpr,
+      fitScale: currentFitScale,
+      coarsePointer,
+      maxSharpness,
+      step: sharpnessLocked ? 0 : sharpnessController.step(),
+    });
+    // `renderer.resize` clears the WebGL canvas; draw immediately in the same
+    // frame so the player never sees a blank frame after a sharpness step.
+    renderer.resize(
+      Math.max(1, lastWidth),
+      Math.max(1, lastHeight),
+      currentResolution,
+    );
+    renderer.render(root);
+  };
   taken.push(
     meter.subscribeFrame((sample) => {
-      if (stopped || isHidden() || lastWidth <= 0 || lastHeight <= 0) return;
+      if (
+        stopped ||
+        sharpnessLocked ||
+        isHidden() ||
+        lastWidth <= 0 ||
+        lastHeight <= 0
+      ) {
+        return;
+      }
       if (
         sharpnessController.onMoveFrame(
           sample,
@@ -212,28 +221,10 @@ async function openStage(
           Math.min(1, lastDpr > 0 ? lastDpr : devicePixelRatio),
         )
       ) {
-        currentResolution = computeResolution({
-          width: lastWidth,
-          height: lastHeight,
-          dpr: lastDpr,
-          fitScale: currentFitScale,
-          coarsePointer,
-          maxSharpness,
-          step: sharpnessController.step(),
-        });
-        // `renderer.resize` clears the WebGL canvas; draw immediately in the same
-        // frame so the player never sees a blank frame after a sharpness step.
-        renderer.resize(
-          Math.max(1, lastWidth),
-          Math.max(1, lastHeight),
-          currentResolution,
-        );
-        renderer.render(root);
+        applyResolutionForStep();
       }
     }),
   );
-  const isHidden = () =>
-    typeof document !== "undefined" && document.hidden === true;
   const sizeChanged = () =>
     canvas.clientWidth !== lastWidth ||
     canvas.clientHeight !== lastHeight ||
@@ -304,7 +295,11 @@ async function openStage(
 
   if (typeof document !== "undefined") {
     const onVisibilityChange = () => {
-      if (!document.hidden && !stopped && dirtyWhileHidden) {
+      const hidden = isHidden();
+      meter.onHiddenChange(hidden, clock.now());
+      if (hidden) {
+        sharpnessController.onMoveEnd();
+      } else if (!stopped && dirtyWhileHidden) {
         draw();
       }
     };
@@ -527,6 +522,14 @@ async function openStage(
       }
     },
     sharpness: () => currentResolution * currentFitScale,
+    maxFrameRate,
+    setSharpnessLocked(locked) {
+      sharpnessLocked = locked;
+      if (locked && sharpnessController.step() !== 0) {
+        sharpnessController.reset(clock.now());
+        applyResolutionForStep();
+      }
+    },
     meter,
     corners(reference) {
       if (stopped || !("element" in reference)) return undefined;

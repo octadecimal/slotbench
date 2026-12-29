@@ -1,20 +1,14 @@
+import type { YardstickResult } from "mechanaria-engine-core/systems/clock";
 import { Container, Sprite, Texture, WebGLRenderer } from "pixi.js";
-import { computeResolution, type MaxSharpness } from "./sharpness.ts";
+
+export type { YardstickResult };
+
+/** Maximum backing points a phone gets in Part 2's yardstick. */
+export const PHONE_YARDSTICK_POINTS = 1_750_000;
 
 export interface YardstickOptions {
   readonly canvas: HTMLCanvasElement;
   readonly layers: number;
-  readonly fitScale?: number | undefined;
-  readonly maxSharpness?: MaxSharpness | undefined;
-}
-
-export interface YardstickResult {
-  readonly frames: number;
-  readonly elapsedMs: number;
-  readonly fps: number;
-  readonly width: number;
-  readonly height: number;
-  readonly renderer: string;
 }
 
 export interface Yardstick {
@@ -24,33 +18,21 @@ export interface Yardstick {
 
 /**
  * Engine yardstick for Part 2: uses the same PixiJS WebGLRenderer settings (`antialias: true`,
- * `backgroundAlpha: 0`), the same phone point and sharpness limits, and full-screen real-size
- * RGBA textures drawn `layers` times per frame.
+ * `backgroundAlpha: 0`), always sized to the phone point ceiling (1.75 million points, or the
+ * screen's full density when that gives fewer points) regardless of a game's own `maxSharpness`,
+ * and draws full-screen real-size RGBA textures `layers` times per frame.
  */
 export async function createYardstick({
   canvas,
   layers,
-  fitScale,
-  maxSharpness,
 }: YardstickOptions): Promise<Yardstick> {
   const width = Math.max(1, canvas.clientWidth);
   const height = Math.max(1, canvas.clientHeight);
   const dpr = devicePixelRatio;
-  // Match phone point & sharpness limits (coarse pointer read once at creation).
-  const coarsePointer =
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(pointer: coarse)").matches;
-  const effectiveFitScale = fitScale ?? Math.min(width / 1600, height / 900);
-  const resolution = computeResolution({
-    width,
-    height,
+  const resolution = Math.min(
     dpr,
-    fitScale: effectiveFitScale,
-    coarsePointer,
-    maxSharpness,
-    step: 0,
-  });
+    Math.sqrt(PHONE_YARDSTICK_POINTS / (width * height)),
+  );
 
   const renderer = new WebGLRenderer();
   await renderer.init({
