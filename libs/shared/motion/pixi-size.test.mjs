@@ -67,7 +67,7 @@ test("the compiled Pixi player adds at most 13,700 bytes gzip", async (t) => {
     `${bytes} bytes gzip above PixiJS and scene reading (${player} vs ${base}). Document reading adds ${reader - player} bytes gzip.`,
   );
   // Since Slice 12 the player loads only when a scene has animation.
-  // Raised from 12,500 to 13,700 B (Dec 29, 2026; measured 13,498 B without the coin):
+  // Raised from 12,500 to 13,700 B (Dec 29, 2026; measured 13,481 B without the coin):
   // the glow that shines around its picture without a filter, and about 200 bytes for Studio 10's live coin.
   assert.ok(
     bytes > 0 && bytes <= 13700,

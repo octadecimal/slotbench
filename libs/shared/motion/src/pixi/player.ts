@@ -540,9 +540,8 @@ export function playMotion(
       if (moment && place) animated.set(place, { view, moment });
     }
     for (const visual of shown) {
-      if (visual.kind === "outline" || visual.kind === "glow")
-        visual.view.hide();
-      else visual.view.view.visible = false;
+      if (visual.kind === "outline") visual.view.hide();
+      else if (!visual.view.view.destroyed) visual.view.view.visible = false;
     }
     shown.clear();
 
@@ -628,7 +627,7 @@ export function playMotion(
           moment.recipe.radius,
         );
         if (!glowEntry) continue;
-        if (visual?.kind !== "glow")
+        if (visual?.kind !== "glow" || visual.view.view.destroyed)
           visual = { kind: "glow", view: glowDrawing() };
         const { width: fw, height: fh } = restSprite.texture.frame;
         const base = rigArt

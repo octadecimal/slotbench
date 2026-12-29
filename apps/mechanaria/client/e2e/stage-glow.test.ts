@@ -22,6 +22,24 @@ async function serveSceneJson(page: Page) {
       body,
     });
   });
+  await page.route("**/e2e/game-assets/**", async (route) => {
+    const url = new URL(route.request().url());
+    const rel = url.pathname.replace(/^\/e2e\/game-assets\//, "");
+    const slash = rel.indexOf("/");
+    const game = rel.slice(0, slash);
+    const assetRel = rel.slice(slash + 1);
+    const body = readFileSync(resolve(gamesDir, game, "assets", assetRel));
+    const ext = assetRel.split(".").at(-1)?.toLowerCase();
+    const contentType =
+      ext === "json"
+        ? "application/json"
+        : ext === "webp"
+          ? "image/webp"
+          : ext === "avif"
+            ? "image/avif"
+            : "image/png";
+    await route.fulfill({ status: 200, contentType, body });
+  });
 }
 
 test("A.1: Sample Six without symbol clips lights reel cells with glow and sheen in landscape and portrait", async ({
@@ -433,3 +451,247 @@ test("A.5 & C: portrait pictures of Pocket Lines table and Sample Six balance pl
   );
   expect(errors).toEqual([]);
 });
+
+test("R2.1: replacing a lit cell or switching look/layout during a glowing sequence survives in both games", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await serveSceneJson(page);
+
+  for (const [modeName, sceneId, lookId] of [
+    ["real-pocket-lines", "pocket-lines", "bonus"],
+    ["real-sample-six", "sample-six", "second"],
+  ] as const) {
+    await page.setViewportSize({ width: 960, height: 540 });
+    await page.goto(`/e2e/pages/stage-glow.html?mode=${modeName}`);
+    await expect
+      .poll(async () => {
+        if (errors.length) throw new Error(errors.join("\n"));
+        return page.title();
+      })
+      .toBe("Ready");
+
+    const afterReplace = await page.evaluate(
+      async ({ sceneId, lookId }) => {
+        const {
+          stage,
+          advance,
+          removeCell,
+          attachCell,
+          cellCenterCss,
+          pixelsAt,
+        } = window.stageGlowProof;
+        const c1 = cellCenterCss(sceneId, "reel-cells", 1, 0);
+        const pts: [number, number][] = [];
+        for (let dy = -0.45; dy <= 0.45; dy += 0.15) {
+          for (let dx = -0.45; dx <= 0.45; dx += 0.15) {
+            pts.push([c1.x + c1.w * dx, c1.y + c1.h * dy]);
+          }
+        }
+        const rest = pixelsAt(pts);
+        const seq = stage.running.call("playSceneClip", {
+          scene: sceneId,
+          clip: "seq-col1-glow",
+        });
+        advance(100);
+        // Remove the lit cell, advance 10 ms while missing, attach replacement, advance 50 ms.
+        removeCell(1, 0);
+        advance(10);
+        attachCell(sceneId, "reel-cells", 1, 0);
+        advance(50);
+        const litAfterReplace = pixelsAt(pts);
+        const maxDiff = Math.max(
+          ...litAfterReplace.map(
+            (lit, i) =>
+              Math.abs(lit[0] - rest[i]![0]) +
+              Math.abs(lit[1] - rest[i]![1]) +
+              Math.abs(lit[2] - rest[i]![2]),
+          ),
+        );
+        // Switch look and back while still lit.
+        await stage.running.call("setLook", { scene: sceneId, look: lookId });
+        advance(20);
+        await stage.running.call("setLook", { scene: sceneId });
+        advance(20);
+        advance(700);
+        await seq;
+        return maxDiff;
+      },
+      { sceneId, lookId },
+    );
+    expect(
+      afterReplace,
+      `${sceneId} glows again after cell replace`,
+    ).toBeGreaterThan(20);
+
+    // Also turn to portrait mid-sequence and back.
+    await page.evaluate(
+      ({ sceneId }) => {
+        const { stage, advance } = window.stageGlowProof;
+        void stage.running.call("playSceneClip", {
+          scene: sceneId,
+          clip: "seq-col1-glow",
+        });
+        advance(100);
+      },
+      { sceneId },
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            window.stageGlowProof.canvas.width <
+            window.stageGlowProof.canvas.height,
+        ),
+      )
+      .toBe(true);
+    await page.evaluate(() => {
+      window.stageGlowProof.advance(100);
+      window.stageGlowProof.advance(700);
+    });
+  }
+
+  expect(errors).toEqual([]);
+});
+
+for (const vp of [
+  { width: 960, height: 540, dpr: 1 },
+  { width: 390, height: 844, dpr: 3 },
+]) {
+  test(`R2.2 (${vp.width}x${vp.height}@${vp.dpr}x): first reel glow with real artwork creates and uploads nothing before and after context loss`, async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({
+      viewport: { width: vp.width, height: vp.height },
+      deviceScaleFactor: vp.dpr,
+    });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await serveSceneJson(page);
+
+    for (const [modeName, sceneId, lookId] of [
+      ["real-sample-six", "sample-six", "second"],
+      ["real-pocket-lines", "pocket-lines", "bonus"],
+    ] as const) {
+      await page.goto(`/e2e/pages/stage-glow.html?mode=${modeName}`);
+      await expect
+        .poll(async () => {
+          if (errors.length) throw new Error(errors.join("\n"));
+          return page.title();
+        })
+        .toBe("Ready");
+
+      // Render one steady rest frame, then measure the first reel glow on edge cell (0, 0),
+      // both unlifted and with the edge symbol lifted, in default and alternate looks.
+      const firstGlow = await page.evaluate(
+        async ({ sceneId, lookId }) => {
+          const {
+            stage,
+            cell,
+            advance,
+            draw,
+            pixelsAt,
+            cellCenterCss,
+            resetCounters,
+            counters,
+          } = window.stageGlowProof;
+          const measureGlow = async (lifted: boolean) => {
+            draw();
+            const c0 = cellCenterCss(sceneId, "reel-cells", 0, 0);
+            const pts: [number, number][] = [];
+            for (let dy = -0.45; dy <= 0.45; dy += 0.15) {
+              for (let dx = -0.45; dx <= 0.45; dx += 0.15) {
+                pts.push([c0.x + c0.w * dx, c0.y + c0.h * dy]);
+              }
+            }
+            const restEdges = pixelsAt(pts);
+            resetCounters();
+            const p = stage.running.call("playSceneClip", {
+              scene: sceneId,
+              clip: "seq-col0-glow",
+            });
+            const pLift = lifted
+              ? cell(0, 0)!.playClip("hold-lift", { blend: 0 })
+              : undefined;
+            advance(100);
+            const litEdges = pixelsAt(pts);
+            const during = counters();
+            const maxEdgeDiff = Math.max(
+              ...litEdges.map(
+                (lit, i) =>
+                  Math.abs(lit[0] - restEdges[i]![0]) +
+                  Math.abs(lit[1] - restEdges[i]![1]) +
+                  Math.abs(lit[2] - restEdges[i]![2]),
+              ),
+            );
+            advance(800);
+            await Promise.all(pLift ? [p, pLift] : [p]);
+            return { during, maxEdgeDiff };
+          };
+
+          const base = await measureGlow(false);
+          const lifted = await measureGlow(true);
+          await stage.running.call("setLook", { scene: sceneId, look: lookId });
+          const altLook = await measureGlow(false);
+          await stage.running.call("setLook", { scene: sceneId });
+          return { base, lifted, altLook };
+        },
+        { sceneId, lookId },
+      );
+
+      for (const [label, res] of [
+        ["base", firstGlow.base],
+        ["lifted", firstGlow.lifted],
+        ["altLook", firstGlow.altLook],
+      ] as const) {
+        expect(
+          res.during,
+          `${sceneId} ${label} at ${vp.width}x${vp.height}@${vp.dpr}x before loss`,
+        ).toEqual({
+          canvases: 0,
+          texCreates: 0,
+          texUploads: 0,
+          uploads: [],
+        });
+        expect(
+          res.maxEdgeDiff,
+          `${sceneId} ${label} edge glow visible at ${vp.width}x${vp.height}@${vp.dpr}x`,
+        ).toBeGreaterThan(20);
+      }
+
+      // Lose and restore context through stage's own hooks, draw rest frame, then measure first glow again.
+      await page.evaluate(() => window.stageGlowProof.loseAndRestoreContext());
+      const afterLoss = await page.evaluate(async (sceneId) => {
+        const { stage, advance, draw, resetCounters, counters } =
+          window.stageGlowProof;
+        draw();
+        resetCounters();
+        const p = stage.running.call("playSceneClip", {
+          scene: sceneId,
+          clip: "seq-col0-glow",
+        });
+        advance(100);
+        const during = counters();
+        advance(800);
+        await p;
+        return during;
+      }, sceneId);
+
+      expect(
+        afterLoss,
+        `${sceneId} at ${vp.width}x${vp.height}@${vp.dpr}x after loss`,
+      ).toEqual({
+        canvases: 0,
+        texCreates: 0,
+        texUploads: 0,
+        uploads: [],
+      });
+    }
+
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+}

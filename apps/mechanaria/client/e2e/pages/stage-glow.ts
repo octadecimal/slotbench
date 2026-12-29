@@ -19,18 +19,53 @@ async function fetchSceneJson(name: "pocket-lines" | "sample-six") {
   return BuiltScene.parse(await res.json());
 }
 
+async function loadRealGameAssets(name: "pocket-lines" | "sample-six") {
+  const manifestRes = await fetch(`/e2e/game-assets/${name}/manifest.json`);
+  if (!manifestRes.ok) throw new Error(`Failed to load ${name} manifest.`);
+  const manifest = (await manifestRes.json()) as {
+    images: Record<string, { levels: { file: string }[] }>;
+  };
+  await Promise.all(
+    Object.entries(manifest.images).map(async ([id, entry]) => {
+      const file = entry.levels[0]?.file;
+      if (!file) return;
+      const res = await fetch(`/e2e/game-assets/${name}/${file}`);
+      if (!res.ok) throw new Error(`Failed to load ${name} asset ${file}`);
+      pngs.set(id, new Uint8Array(await res.arrayBuffer()));
+    }),
+  );
+}
+
 declare global {
   interface Window {
     stageGlowProof: {
       readonly stage: PageStage;
       readonly canvas: HTMLCanvasElement;
       readonly cell: (col: number, row: number) => SymbolNode | undefined;
+      readonly replaceCell: (
+        sceneId: string,
+        elementId: string,
+        col: number,
+        row: number,
+        symbolId?: string,
+      ) => void;
+      readonly removeCell: (col: number, row: number) => void;
+      readonly attachCell: (
+        sceneId: string,
+        elementId: string,
+        col: number,
+        row: number,
+        symbolId?: string,
+      ) => void;
       readonly advance: (ms: number) => void;
       readonly draw: () => void;
       readonly pixelAt: (
         x: number,
         y: number,
       ) => readonly [number, number, number];
+      readonly pixelsAt: (
+        points: readonly (readonly [number, number])[],
+      ) => readonly (readonly [number, number, number])[];
       readonly cellCenterCss: (
         sceneId: string,
         elementId: string,
@@ -56,6 +91,7 @@ declare global {
         readonly canvases: number;
         readonly texCreates: number;
         readonly texUploads: number;
+        readonly uploads: readonly string[];
       };
       readonly loseAndRestoreContext: () => Promise<void>;
     };
@@ -621,6 +657,113 @@ if (mode === "sample-six-reels") {
     sampleMotion,
   );
   onStage = ["sample-six"];
+} else if (mode === "real-sample-six" || mode === "real-pocket-lines") {
+  const gameName = mode === "real-sample-six" ? "sample-six" : "pocket-lines";
+  const base = await fetchSceneJson(gameName);
+  await loadRealGameAssets(gameName);
+  const firstSymId = base.grid.symbols[0]!;
+  const firstSym = (base.symbols ?? []).find((s) => s.id === firstSymId)!;
+  const firstVariant = base.variants.find((v) => v.id === firstSym.variantId)!;
+  const { width: vw, height: vh } = firstVariant.crop.output;
+  const motionDoc: MotionDocument = {
+    schemaVersion: 1,
+    rigs: [
+      {
+        target: { kind: "symbol", id: firstSymId },
+        variant: firstVariant,
+        bones: [{ id: "root", name: "root", joint: { x: vw / 2, y: vh / 2 } }],
+        parts: [
+          {
+            id: "body",
+            pictureId: firstVariant.id,
+            region: { x: 0, y: 0, width: vw, height: vh },
+            mesh: {
+              vertices: [
+                [0, 0, [["root", 1]]],
+                [vw, 0, [["root", 1]]],
+                [vw, vh, [["root", 1]]],
+                [0, vh, [["root", 1]]],
+              ],
+              indices: [0, 1, 2, 0, 2, 3],
+            },
+          },
+        ],
+      },
+    ],
+    clips: [
+      {
+        kind: "movement",
+        id: "hold-lift",
+        name: "hold-lift",
+        target: { kind: "symbol", id: firstSymId },
+        length: 800,
+        strength: 1,
+        hold: 0,
+        easing: "even",
+        whole: [
+          { at: 0, pose: [0, 0, 0, 1.25, 1.25] },
+          { at: 1, pose: [0, 0, 0, 1.25, 1.25] },
+        ],
+        bones: [],
+      },
+      {
+        kind: "effect",
+        id: "reel-glow-leaf",
+        name: "reel-glow",
+        length: 800,
+        place: { kind: "game" },
+        recipe: { kind: "glow", color: 0xffb52e, opacity: 0.9, radius: 60 },
+      },
+      {
+        kind: "sequence",
+        id: "seq-col1-glow",
+        name: "seq-col1-glow",
+        length: 800,
+        blocks: [
+          {
+            id: "b-col1",
+            clipId: "reel-glow-leaf",
+            start: 0,
+            length: 800,
+            place: { kind: "reel", column: 1, row: 0 },
+          },
+        ],
+        markers: [],
+      },
+      {
+        kind: "sequence",
+        id: "seq-col0-glow",
+        name: "seq-col0-glow",
+        length: 800,
+        blocks: [
+          {
+            id: "b-col0",
+            clipId: "reel-glow-leaf",
+            start: 0,
+            length: 800,
+            place: { kind: "reel", column: 0, row: 0 },
+          },
+        ],
+        markers: [],
+      },
+    ],
+  };
+  const sha = await motionChecksum(motionDoc);
+  const patched = BuiltScene.parse({
+    ...base,
+    animation: {
+      motion: sha,
+      pictures: [],
+      fitted: [
+        {
+          target: { kind: "symbol", id: firstSymId },
+          variant: firstVariant.id,
+        },
+      ],
+    },
+  });
+  scenes[gameName] = await loadSceneMotion(readScene(patched), motionDoc);
+  onStage = [gameName];
 }
 
 const assets: Assets = {
@@ -678,6 +821,26 @@ if (mode === "sample-six-reels") {
           row,
         );
       node.show("cherry");
+      cells.set(`${col}:${row}`, node);
+    }
+  }
+} else if (mode === "real-sample-six" || mode === "real-pocket-lines") {
+  const sceneId = mode === "real-sample-six" ? "sample-six" : "pocket-lines";
+  const area = stage.system.element({
+    scene: sceneId,
+    element: "reel-cells",
+  });
+  for (let col = 0; col < area.grid.columns; col += 1) {
+    for (let row = 0; row < area.grid.rows; row += 1) {
+      const box = area.grid.cells[col]![row]!;
+      const sym = area.grid.rest[col]?.[row] ?? [...area.grid.symbols][0]!;
+      const node = area
+        .reel(col)
+        .attachSymbol(
+          { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+          row,
+        );
+      node.show(sym);
       cells.set(`${col}:${row}`, node);
     }
   }
@@ -747,6 +910,29 @@ window.stageGlowProof = {
   stage,
   canvas,
   cell: (col, row) => cells.get(`${col}:${row}`),
+  removeCell(col, row) {
+    const key = `${col}:${row}`;
+    cells.get(key)?.remove();
+    cells.delete(key);
+  },
+  attachCell(sceneId, elementId, col, row, symbolId) {
+    const area = stage.system.element({ scene: sceneId, element: elementId });
+    const box = area.grid.cells[col]![row]!;
+    const sym =
+      symbolId ?? area.grid.rest[col]?.[row] ?? [...area.grid.symbols][0]!;
+    const node = area
+      .reel(col)
+      .attachSymbol(
+        { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+        row,
+      );
+    node.show(sym);
+    cells.set(`${col}:${row}`, node);
+  },
+  replaceCell(sceneId, elementId, col, row, symbolId) {
+    window.stageGlowProof.removeCell(col, row);
+    window.stageGlowProof.attachCell(sceneId, elementId, col, row, symbolId);
+  },
   advance(ms) {
     clock.advance(ms);
     stage.draw();
@@ -757,6 +943,10 @@ window.stageGlowProof = {
   pixelAt(x, y) {
     stage.draw();
     return readCanvasPixel(x, y);
+  },
+  pixelsAt(points) {
+    stage.draw();
+    return points.map(([x, y]) => readCanvasPixel(x, y));
   },
   cellCenterCss(sceneId, elementId, col, row) {
     const corners = stage.corners({ scene: sceneId, element: elementId });

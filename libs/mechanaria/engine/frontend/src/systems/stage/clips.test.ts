@@ -4012,7 +4012,7 @@ describe("symbol clips on real Pixi stage", () => {
       },
     };
 
-    const { clock, stage, dispose } = openRealStage(scene, textures);
+    const { clock, stage, built, dispose } = openRealStage(scene, textures);
     try {
       const area = stage.system.element({ scene: scene.id, element: "reels" });
       const c0 = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
@@ -4112,6 +4112,26 @@ describe("symbol clips on real Pixi stage", () => {
       await Promise.all([pElem, pScene, pSeq]);
       expect(seqEndedCount).toBe(1);
       expect(seqEndedReason).toBe("finished");
+
+      // 5. Removing and replacing a lit cell during a running sequence leaves no destroyed sprites in reelGlowLayer.
+      const pSeqReplace = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "seq-reel-glow",
+      });
+      clock.advance(100);
+      c0.remove();
+      clock.advance(10);
+      const c0Next = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      c0Next.show("cherry");
+      clock.advance(50);
+      expect(
+        built.reelGlowLayer?.renderLayerChildren.every((c) => !c.destroyed),
+      ).toBe(true);
+      clock.advance(600);
+      await pSeqReplace;
+      expect(
+        built.reelGlowLayer?.renderLayerChildren.every((c) => !c.destroyed),
+      ).toBe(true);
     } finally {
       dispose();
     }
