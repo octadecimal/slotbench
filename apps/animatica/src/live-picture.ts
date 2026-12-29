@@ -37,6 +37,7 @@ import {
   Sprite,
   Texture,
 } from "pixi.js";
+import { sceneForDrawing } from "./scene-model.ts";
 
 export type LayoutName = "landscape" | "portrait";
 
@@ -268,7 +269,8 @@ export async function createLivePicture(
   };
 
   // Determine smoothness from `drawScene`.
-  const initialDrawn = drawScene(scene, 0, {
+  const drawableScene = sceneForDrawing(scene);
+  const initialDrawn = drawScene(drawableScene, 0, {
     layout: currentLayout,
     ...(currentLook !== undefined ? { look: currentLook } : {}),
   });
@@ -495,7 +497,7 @@ export async function createLivePicture(
     sceneRoot = new Container();
     app.stage.addChild(sceneRoot);
 
-    const drawn = drawScene(scene, 0, {
+    const drawn = drawScene(drawableScene, 0, {
       layout,
       ...(currentLook !== undefined ? { look: currentLook } : {}),
     });
@@ -716,7 +718,7 @@ export async function createLivePicture(
     return {
       layout: scene,
       pictures: textures,
-      shownPictures: scenePictures(scene, layout, currentLook),
+      shownPictures: scenePictures(drawableScene, layout, currentLook),
       view: {
         layout,
         ...(currentLook !== undefined ? { look: currentLook } : {}),
@@ -1043,7 +1045,7 @@ export async function createLivePicture(
   if (scene.layouts.portrait) {
     const otherLayout: LayoutName =
       currentLayout === "portrait" ? "landscape" : "portrait";
-    const otherDrawn = drawScene(scene, 0, {
+    const otherDrawn = drawScene(drawableScene, 0, {
       layout: otherLayout,
       ...(currentLook !== undefined ? { look: currentLook } : {}),
     });

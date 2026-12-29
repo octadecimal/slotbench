@@ -988,7 +988,13 @@ body {
   }
 
   .selection-crumb {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .scene-toolbar:has(.layout-switch) .selection-crumb,
+  .scene-toolbar:has(.layout-switch) .selection-clear {
+    display: none;
   }
 
   .rail-filter.ui-segmented {

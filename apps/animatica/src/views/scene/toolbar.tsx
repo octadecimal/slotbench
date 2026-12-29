@@ -73,6 +73,7 @@ export function SceneToolbar() {
           <IconButton
             type="button"
             size="small"
+            className="selection-clear"
             label="Clear selection"
             title="Clear selection (Esc)"
             onClick={() => {

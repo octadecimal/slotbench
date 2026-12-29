@@ -21,6 +21,18 @@ import {
 
 export type LayoutName = "landscape" | "portrait";
 
+/**
+ * Returns a `BuiltScene` safe to pass to `drawScene` / `scenePictures`.
+ * Unsaved `AnimaticaDocument` drafts set `scene.animation.motion` to `"not-known"`,
+ * which fails `BuiltScene.parse` inside `drawScene` even though rest drawing never reads `animation`.
+ */
+export function sceneForDrawing(scene: BuiltScene): BuiltScene {
+  if (scene.animation?.motion !== "not-known") return scene;
+  const copy: BuiltScene = { ...scene };
+  delete copy.animation;
+  return copy;
+}
+
 export type SelectionTarget =
   | { readonly kind: "scene" }
   | { readonly kind: "element"; readonly id: string }
@@ -795,13 +807,14 @@ export function analyzeScene(
     problems.find((p) => p.code === "unreadable-motion") ??
     problems.find((p) => p.code === "wrong-checksum") ??
     problems.find((p) => p.code === "missing-document");
-  const shownPictures = scenePictures(scene, layout);
+  const drawableScene = sceneForDrawing(scene);
+  const shownPictures = scenePictures(drawableScene, layout);
   const clipProblemsMap =
     motion && !motionUnusable
       ? collectClipProblems(scene, motion, problems, shownPictures)
       : new Map<string, DocumentProblem[]>();
 
-  const drawn = drawScene(scene, 0, { layout, lighting: false });
+  const drawn = drawScene(drawableScene, 0, { layout, lighting: false });
 
   // Build map of elementId -> primary visible sprite (for hit boxes & visibility).
   const elementsById = new Map(scene.hierarchy.elements.map((e) => [e.id, e]));
@@ -1011,7 +1024,7 @@ export function analyzeScene(
     return false;
   };
 
-  const landscapePictures = scenePictures(scene, "landscape");
+  const landscapePictures = scenePictures(drawableScene, "landscape");
 
   // Walk Scenaria hierarchy front-to-back.
   let emittedElementsHeader = false;

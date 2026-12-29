@@ -1521,3 +1521,78 @@ test("symbol idle clips animate inside their reel cells and DPR=2 canvas renders
   }
   await ctx.close();
 });
+
+test("at 390px with a selection nothing in the toolbar is cut off, hiding crumb and clear only when layout switch is present", async ({
+  page,
+}) => {
+  const assertBarFits = async () => {
+    const metrics = await page.evaluate(() => {
+      const bar = document.querySelector(".scene-toolbar");
+      if (!bar) return null;
+      const barRect = bar.getBoundingClientRect();
+      const overflowing: string[] = [];
+      for (const child of bar.children) {
+        if (!(child instanceof HTMLElement)) continue;
+        const style = getComputedStyle(child);
+        if (style.display === "none" || style.visibility === "hidden") continue;
+        const r = child.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        if (r.left < barRect.left - 0.5 || r.right > barRect.right + 0.5) {
+          overflowing.push(
+            `${child.className || child.tagName} (${r.left.toFixed(1)}..${r.right.toFixed(1)} vs ${barRect.left.toFixed(1)}..${barRect.right.toFixed(1)})`,
+          );
+        }
+      }
+      return {
+        scrollWidth: bar.scrollWidth,
+        clientWidth: bar.clientWidth,
+        overflowing,
+      };
+    });
+    expect(metrics).not.toBeNull();
+    if (!metrics) return;
+    expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
+    expect(metrics.overflowing).toEqual([]);
+  };
+
+  // 1. With portrait layout switch: selection crumb and clear button are hidden on phone,
+  // nothing in the bar is cut off, and the panel back arrow clears selection.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mountMockStore(page, {
+    ...loadSampleBundle(),
+    title: "Starlight Meadow",
+  });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await page.getByRole("radio", { name: "Landscape" }).click();
+  await page.locator('.hit[data-target="element:guardian"] .tag').click();
+  await expect(page.locator(".details .panel-head h2")).toHaveText(
+    "Pip the fox",
+  );
+  await expect(page.locator(".scene-toolbar .layout-switch")).toBeVisible();
+  await expect(page.locator(".scene-toolbar .selection-crumb")).toBeHidden();
+  await expect(page.locator(".scene-toolbar .selection-clear")).toBeHidden();
+  await assertBarFits();
+
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(page.locator(".details .panel-head h2")).toHaveText(
+    "Starlight Meadow",
+  );
+
+  // 2. Without portrait layout switch: selection crumb and clear button stay in the bar and fit cleanly.
+  const noPortrait = loadSampleBundle();
+  delete noPortrait.scene.layouts.portrait;
+  await page.unroute("**/scene-store");
+  await page.unroute("**/scene-store/pictures/*");
+  await mountMockStore(page, { ...noPortrait, title: "Starlight Meadow" });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await page.locator('.hit[data-target="element:guardian"] .tag').click();
+  await expect(page.locator(".scene-toolbar .layout-switch")).toHaveCount(0);
+  await expect(page.locator(".scene-toolbar .selection-crumb")).toBeVisible();
+  await expect(page.locator(".scene-toolbar .selection-crumb")).toHaveText(
+    "Pip the fox",
+  );
+  await expect(page.locator(".scene-toolbar .selection-clear")).toBeVisible();
+  await assertBarFits();
+});
