@@ -153,7 +153,14 @@ export function belong(scenariaCard: string) {
   <p>Players may never say why a game looks cheap. They just feel it.</p>
   <p><a href="/scenaria">Scenaria</a> is our tool for making slot game art. It’s early in development, and this is us teaching it to feel it too.</p>
 
-  <h2>First, we made toys</h2>
+  <h2>Meet the neighbors</h2>
+  <p>We had a lot to teach. Here’s a scene from Scenaria a few days ago:</p>
+  <div class="shots s1">
+    <figure>${image("early", "A painted forest behind a gray plastic-looking frame, with blocky pixel suns, moons and stars, a dark armored figure and a glowing tree on a wooden stand", 1152, 672, 640, wide)}<figcaption>A painted forest, pixel stars, a phone case, a soldier from the future, and a tree balancing the sun.</figcaption></figure>
+  </div>
+  <p>It’s a party where nobody knows anybody.</p>
+
+  <h2>Some of them were toys</h2>
   <p>These were for a game about fireworks.</p>
   <div class="shots s1">
     <figure>${row("toys", "A red rocket, a yellow wheel, a blue cone, a green fountain, orange goggles and a purple jar, all like molded plastic")}<figcaption>A rocket, a wheel, some goggles. Ages three and up.</figcaption></figure>
@@ -223,7 +230,11 @@ export function belong(scenariaCard: string) {
   </figure>
   <p>The helmets go muddy underwater. The seashells light up like fridge magnets in the forge. Then everybody goes home, and both games look finished again.</p>
   <blockquote class="say"><p>“Huge improvement from where we were 2-3 days ago!”</p></blockquote>
-  <p>That was the judge again. We’re framing it.</p>
+  <p>That was the judge again. See for yourself:</p>
+  <div class="shots s2">
+    <figure>${image("early", "The painted forest with the gray frame and the pixel stars", 1152, 672, 640)}<figcaption>A few days ago</figcaption></figure>
+    <figure>${image("forge-home", "The dragon’s forge with helmets, shields, coins, hammers and dragon eggs on its reels", 1152, 672, 640)}<figcaption>Now</figcaption></figure>
+  </div>
 
   <h2>What still isn’t done</h2>
   <p>Scenaria drew both scenes and every symbol in them. It doesn’t put the symbols on the reels yet, so we set these boards by hand.</p>
