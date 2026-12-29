@@ -164,6 +164,15 @@ function runGraph(
     };
     syncMotion();
     listening.add(model.reader.subscribe(["lifecycle"], syncMotion));
+    if (own(model.fields, "round.events")) {
+      listening.add(
+        model.reader.subscribe(["round.events"], () => {
+          if (model.reader.read("lifecycle") === "presenting") {
+            stageRun.holdReducedMotion(true);
+          }
+        }),
+      );
+    }
     listening.add(() => stageRun.holdReducedMotion(false));
   }
 

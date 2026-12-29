@@ -617,7 +617,6 @@ async function assertWinLengthAndSheet(
     await page.clock.runFor(stepMs);
     t += stepMs;
     const frame = await grabRaw(page);
-    if (t <= 112) boxFrames.push(frame);
     lastRaw = frame;
     const nextBg = pixelAt(frame, bgPoint.x, bgPoint.y);
     if (expectedSheet === 0) {
@@ -1997,8 +1996,11 @@ stage.running.call = (action, data) => {
     // Yellow/orange `win-sparkle` stars (#FFF6D0..#FF9900, R/G <= 1.67) over dark teal can never
     // produce deep crimson cherry pixels (R > 130, R > 2.2 * G, B < 80), isolating symbol `win` from stars.
     let winSymbolNewRed = 0;
+    let winStarNewOrange = 0;
     const isCherryRed = (r: number, g: number, b: number) =>
       r > 130 && r > g * 2.2 && b < 80;
+    const isStarOrange = (r: number, g: number, b: number) =>
+      r > 230 && g >= 140 && g <= 220 && b < 110;
     for (
       let i = 0;
       i < normal.reelsA.data.length;
@@ -2015,6 +2017,17 @@ stage.running.call = (action, data) => {
         normal.reelsA.data[i + 2]!,
       );
       if (!wasRed && nowRed) winSymbolNewRed++;
+      const wasStar = isStarOrange(
+        reduced.reelsA.data[i]!,
+        reduced.reelsA.data[i + 1]!,
+        reduced.reelsA.data[i + 2]!,
+      );
+      const nowStar = isStarOrange(
+        normal.reelsA.data[i]!,
+        normal.reelsA.data[i + 1]!,
+        normal.reelsA.data[i + 2]!,
+      );
+      if (!wasStar && nowStar) winStarNewOrange++;
     }
     expect(
       normal.landDiff,
@@ -2024,6 +2037,10 @@ stage.running.call = (action, data) => {
       winSymbolNewRed,
       "Pocket Lines winning symbols swell without reduced motion (independent of stars)",
     ).toBeGreaterThan(50);
+    expect(
+      winStarNewOrange,
+      "Pocket Lines win-sparkle stars appear without reduced motion",
+    ).toBeGreaterThan(15);
     expect(
       normal.reelsDiff,
       "Pocket Lines winning symbols and stars animate without reduced motion",

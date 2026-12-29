@@ -248,7 +248,9 @@ describe("one reducedMotion value per round across clips, boxes, and amount", ()
     );
     return first && "shapes" in first
       ? first.shapes.filter(
-          (s) => s.shape === "rectangle" && s.fill !== "#000000",
+          (s) =>
+            s.shape === "stamp" ||
+            (s.shape === "rectangle" && s.fill !== "#000000"),
         )
       : [];
   };
@@ -301,7 +303,7 @@ describe("one reducedMotion value per round across clips, boxes, and amount", ()
             relevant.every((c) => c.strength === 0),
             "every clip started during the round keeps strength 0",
           ).toBe(true);
-          expect(firstBoxOpacity).toBe(1);
+          expect(firstBoxOpacity).toBeLessThan(0.5);
           expect(maxScale).toBe(1);
         } else {
           expect(
@@ -356,7 +358,7 @@ describe("one reducedMotion value per round across clips, boxes, and amount", ()
       );
       if (startReduced) {
         expect(afterJump.every((c) => c.strength === 0)).toBe(true);
-        expect(jumpFirstBox).toBe(1);
+        expect(jumpFirstBox).toBeLessThan(0.5);
         expect(jumpMaxScale).toBe(1);
       } else {
         expect(afterJump.every((c) => c.strength !== 0)).toBe(true);
@@ -395,12 +397,120 @@ describe("one reducedMotion value per round across clips, boxes, and amount", ()
       );
       if (!startReduced) {
         expect(afterReplay.every((c) => c.strength === 0)).toBe(true);
-        expect(replayFirstBox).toBe(1);
+        expect(replayFirstBox).toBeLessThan(0.5);
         expect(replayMaxScale).toBe(1);
       } else {
         expect(afterReplay.every((c) => c.strength !== 0)).toBe(true);
         expect(replayFirstBox).toBeLessThan(1);
         expect(replayMaxScale).toBeGreaterThan(1.05);
+      }
+      expect(failures).toEqual([]);
+    }
+  });
+
+  it("re-reads reducedMotion when a presented round is replaced by another round via present or resumeAt", async () => {
+    const r39 = rounds[39]!;
+    const r52 = rounds[52]!;
+    for (const method of ["present", "resumeAt"] as const) {
+      for (const startReduced of [true, false]) {
+        const { spin, clock, stage, engine, read, until, failures } =
+          await open(r39);
+        stage.setReducedMotion(startReduced);
+        await spin();
+        // Advance to step 8 while lifecycle is presenting.
+        for (let t = 0; t < 1600; t += 16) {
+          await settle();
+          if ((read("round.cursor") as number) >= 8) break;
+          clock.advance(16);
+        }
+        expect(read("lifecycle")).toBe("presenting");
+        expect(read("round.cursor") as number).toBeGreaterThanOrEqual(8);
+
+        stage.setReducedMotion(!startReduced);
+        const countBeforeReplace = stage.playedClips.length;
+        const answer52 = {
+          outcome: "settled" as const,
+          requestId: `replace-${method}-${startReduced}`,
+          bet: "100",
+          balance: session.balance,
+          round: r52,
+        };
+        if (method === "present") engine.present(answer52);
+        else {
+          engine.resumeAt(answer52, 0);
+          await settle();
+          engine.walkOn();
+        }
+
+        for (let t = 0; t < 6000; t += 16) {
+          await settle();
+          if (read("lifecycle") === "idle") break;
+          clock.advance(16);
+        }
+        await until(() => read("lifecycle") === "idle");
+
+        const afterReplace = stage.playedClips
+          .slice(countBeforeReplace)
+          .filter((c) =>
+            ["land", "win", "win-sparkle", "win-flourish"].includes(c.clip),
+          );
+        expect(afterReplace.length).toBeGreaterThan(0);
+        if (startReduced) {
+          expect(afterReplace.every((c) => c.strength !== 0)).toBe(true);
+        } else {
+          expect(afterReplace.every((c) => c.strength === 0)).toBe(true);
+        }
+        expect(failures).toEqual([]);
+      }
+    }
+  });
+
+  it("keeps reducedMotion from the start of the spin when toggled between waiting and presenting", async () => {
+    for (const startReduced of [true, false]) {
+      let resolvePlay: ((value: unknown) => void) | undefined;
+      const opened = openHeadless((path, message) => {
+        if (path === "/api/session") return Promise.resolve(session);
+        const { requestId, bet } = message as Record<string, string>;
+        return new Promise((resolve) => {
+          resolvePlay = () =>
+            resolve({
+              outcome: "settled",
+              requestId,
+              bet,
+              balance: session.balance,
+              round: multi2,
+            });
+        });
+      });
+      const { network, engine, read, until, input, stage, clock, failures } =
+        opened;
+      network.start(engine);
+      await until(() => read("lifecycle") === "idle");
+
+      stage.setReducedMotion(startReduced);
+      input.press(spinButton);
+      await until(() => read("lifecycle") === "waiting");
+
+      // Toggle while waiting (before the answer arrives and presentation begins).
+      stage.setReducedMotion(!startReduced);
+      resolvePlay?.(undefined);
+      await until(() => read("lifecycle") === "presenting");
+
+      for (let t = 0; t < 5000; t += 16) {
+        await settle();
+        if (read("lifecycle") === "idle") break;
+        clock.advance(16);
+      }
+      await until(() => read("lifecycle") === "idle");
+
+      const relevant = stage.playedClips.filter((c) =>
+        ["land", "win", "win-sparkle", "win-flourish"].includes(c.clip),
+      );
+      expect(relevant.length).toBeGreaterThan(0);
+      if (startReduced) {
+        expect(relevant.every((c) => c.strength === 0)).toBe(true);
+      } else {
+        expect(relevant.every((c) => c.strength !== 0)).toBe(true);
       }
       expect(failures).toEqual([]);
     }
