@@ -80,9 +80,13 @@ function open({
     return first && "shapes" in first ? first.shapes : [];
   };
   const sheet = () =>
-    shapes().find((shape) => shape.shape === "rectangle" && shape.fill === "#000000");
+    shapes().find(
+      (shape) => shape.shape === "rectangle" && shape.fill === "#000000",
+    );
   const outlines = () =>
-    shapes().filter((shape) => shape.shape === "rectangle" && shape.fill !== "#000000");
+    shapes().filter(
+      (shape) => shape.shape === "rectangle" && shape.fill !== "#000000",
+    );
   return {
     clock,
     model,

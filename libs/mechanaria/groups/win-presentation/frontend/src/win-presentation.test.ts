@@ -352,11 +352,7 @@ describe("a round", () => {
     const amounts = seen.amount.slice(1).map((text) => Number(text.slice(1)));
     expect(amounts).toEqual([...amounts].sort((a, b) => a - b));
     expect(amounts.at(-1)).toBe(6);
-    expect(started()).toEqual([
-      "line-win",
-      "line-win",
-      "count-up-tick",
-    ]);
+    expect(started()).toEqual(["line-win", "line-win", "count-up-tick"]);
     expect(read("shown.win")).toBe(read("settled.win"));
     expect(read("settled.win")).toBe("600");
     await pass(720);

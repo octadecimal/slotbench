@@ -103,6 +103,8 @@ export interface TextLook {
 export interface TextNode {
   write(text: string): void;
   scale(factor: number): void;
+  /** Largest scale factor that keeps `words` inside its box. */
+  maxScale(words: string): number;
   remove(): void;
 }
 

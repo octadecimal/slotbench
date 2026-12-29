@@ -187,6 +187,25 @@ export class DrawnPart implements StagePart {
         factor = next;
         fit();
       },
+      maxScale: (words) => {
+        if (text.destroyed) throw removed("text");
+        const { width, height } =
+          typeof within === "function"
+            ? within(this.rest)
+            : (within ?? this.rest);
+        const saved = text.text;
+        const savedVisible = text.visible;
+        text.text = words;
+        text.scale.set(1);
+        const w = Math.max(1, text.width);
+        const h = Math.max(1, text.height);
+        const fitScale = Math.min(1, width / w, height / h);
+        const room = Math.min(width / w, height / h);
+        text.text = saved;
+        text.visible = savedVisible;
+        fit();
+        return fitScale > 0 ? Math.max(1, room / fitScale) : 1;
+      },
       remove() {
         leave?.();
         remove();

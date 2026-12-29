@@ -95,21 +95,39 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
     return 1 + extra * roundStrength;
   };
 
-  const show = (next: bigint) => {
-    shown = next;
+  const formatAmount = (value: bigint) => {
     const session = {
       currency: model.read("session.currency") as string,
       language: model.read("session.language") as string,
     };
-    text?.write(next === 0n ? "" : formatMoney(String(next), session));
+    return value === 0n ? "" : formatMoney(String(value), session);
+  };
+
+  const show = (next: bigint) => {
+    shown = next;
+    text?.write(formatAmount(next));
   };
   const showModel = () => show(BigInt(model.read(amount) as string));
+
+  const scaleLimitsFor = (finalValue: bigint) => {
+    const maxFactor = text ? text.maxScale(formatAmount(finalValue)) : 1;
+    const rawTarget = targetScaleForRound();
+    const rawBeat = beatAmplitude * roundStrength;
+    const targetScale = Math.min(rawTarget, maxFactor);
+    const maxBeat =
+      targetScale > 0 ? Math.max(0, maxFactor / targetScale - 1) : 0;
+    return { targetScale, beatCap: Math.min(rawBeat, maxBeat) };
+  };
 
   const count = (from: bigint, to: bigint, duration: number) =>
     new Promise<void>((resolve) => {
       const start = timer.now();
       const riseMs = duration * riseShare;
-      const targetScale = targetScaleForRound();
+      let { targetScale, beatCap } = scaleLimitsFor(to);
+      const leaveLayout = value?.onLayout(() => {
+        ({ targetScale, beatCap } = scaleLimitsFor(to));
+        text?.scale(targetScale);
+      });
       const R = BigInt(Math.max(1, Math.round(riseMs * 1000)));
       const R3 = R * R * R;
       let ticking = true;
@@ -120,6 +138,7 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
         tick?.stop();
       };
       const stop = () => {
+        leaveLayout?.();
         stopFrames();
         stopTick();
         counting = undefined;
@@ -137,7 +156,11 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
           return;
         }
         const growShare =
-          roundStrength === 0 ? 1 : easeOut(Math.min(1, passed / Math.min(growMs, Math.max(1, riseMs))));
+          roundStrength === 0
+            ? 1
+            : easeOut(
+                Math.min(1, passed / Math.min(growMs, Math.max(1, riseMs))),
+              );
         const baseScale = 1 + (targetScale - 1) * growShare;
 
         if (passed >= riseMs) {
@@ -156,8 +179,7 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
         const beatFade = Math.min(1, (riseMs - passed) / Math.min(100, riseMs));
         const beat =
           1 +
-          beatAmplitude *
-            roundStrength *
+          beatCap *
             beatFade *
             Math.max(0, Math.sin((passed / beatPeriodMs) * Math.PI * 2));
         text?.scale(baseScale * beat);
@@ -182,7 +204,7 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
           if (duration > 0 && to > shown) await count(shown, to, duration);
           else {
             show(to);
-            if (to > 0n) text?.scale(targetScaleForRound());
+            if (to > 0n) text?.scale(scaleLimitsFor(to).targetScale);
           }
           return { amount: amount as string };
         },
@@ -209,7 +231,14 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
       },
       apply(trigger) {
         if (trigger === "countTo") {
-          text?.scale(targetScaleForRound());
+          const settled = BigInt(
+            (readField("settled.win") as string | undefined) ?? "0",
+          );
+          text?.scale(
+            settled > 0n
+              ? scaleLimitsFor(settled).targetScale
+              : targetScaleForRound(),
+          );
         } else if (trigger === "reset") {
           text?.scale(1);
         }

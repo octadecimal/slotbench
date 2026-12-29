@@ -970,12 +970,7 @@ async function writeGame(
     with: { scene: { value: sceneId }, ...(look && { look: { value: look } }) },
   });
   const secondLook = scene.looks?.[0]?.id;
-  const fade = (
-    element: string,
-    to: number,
-    ms?: number,
-    wait = true,
-  ) => ({
+  const fade = (element: string, to: number, ms?: number, wait = true) => ({
     block: "call",
     target: "stage",
     trigger: "fade",
@@ -991,12 +986,12 @@ async function writeGame(
         poseOnWin: {
           title: "Show the winning pose",
           on: { round: "award-applied" },
-          phase: "before",
+          phase: "main",
           do: [
             fade("win-pose", 0),
             call("show", "win-pose"),
-            fade("win-pose", 1, 150, false),
-            fade("piece-" + pose.insteadOf, 0, 150, false),
+            fade("win-pose", 1, 150),
+            call("hide", "piece-" + pose.insteadOf),
           ],
         },
         restorePose: {
@@ -1004,8 +999,9 @@ async function writeGame(
           on: { round: "round-completed" },
           phase: "after",
           do: [
+            fade("piece-" + pose.insteadOf, 1),
+            call("show", "piece-" + pose.insteadOf),
             fade("win-pose", 0, 150, false),
-            fade("piece-" + pose.insteadOf, 1, 150, false),
           ],
         },
       }

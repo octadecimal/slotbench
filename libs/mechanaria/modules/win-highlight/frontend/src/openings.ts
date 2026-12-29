@@ -1,4 +1,7 @@
-import type { Box, ShapeOpening } from "mechanaria-engine-core/systems/frontend/stage";
+import type {
+  Box,
+  ShapeOpening,
+} from "mechanaria-engine-core/systems/frontend/stage";
 
 type Position = readonly [reel: number, row: number];
 type Point = { readonly x: number; readonly y: number };
@@ -100,10 +103,14 @@ function traceLoops(
   for (let r = minReel; r <= maxReel; r++) {
     for (let c = minRow; c <= maxRow; c++) {
       if (!has(r, c)) continue;
-      if (!has(r, c - 1)) edges.push({ from: [r, c], to: [r + 1, c], used: false });
-      if (!has(r + 1, c)) edges.push({ from: [r + 1, c], to: [r + 1, c + 1], used: false });
-      if (!has(r, c + 1)) edges.push({ from: [r + 1, c + 1], to: [r, c + 1], used: false });
-      if (!has(r - 1, c)) edges.push({ from: [r, c + 1], to: [r, c], used: false });
+      if (!has(r, c - 1))
+        edges.push({ from: [r, c], to: [r + 1, c], used: false });
+      if (!has(r + 1, c))
+        edges.push({ from: [r + 1, c], to: [r + 1, c + 1], used: false });
+      if (!has(r, c + 1))
+        edges.push({ from: [r + 1, c + 1], to: [r, c + 1], used: false });
+      if (!has(r - 1, c))
+        edges.push({ from: [r, c + 1], to: [r, c], used: false });
     }
   }
 

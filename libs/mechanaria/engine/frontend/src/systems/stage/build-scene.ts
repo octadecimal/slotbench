@@ -213,7 +213,13 @@ export function buildScene(
     elements.set(id, part);
 
     const prepare = (measured: typeof landscape, current: SceneElement) => {
-      const { own, scene: sceneBox, grid, node, mask: matrix } = measured.place(id);
+      const {
+        own,
+        scene: sceneBox,
+        grid,
+        node,
+        mask: matrix,
+      } = measured.place(id);
       const above =
         parent === undefined ? undefined : measured.place(parent).node;
       const local = relative(above?.world ?? identity, node.world);

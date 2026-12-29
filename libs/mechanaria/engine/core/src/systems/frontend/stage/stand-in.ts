@@ -209,6 +209,21 @@ class RecordedPart implements StagePart {
         factor = next;
         update();
       },
+      maxScale: (words) => {
+        const box =
+          typeof look.within === "function"
+            ? look.within(this.rest)
+            : (look.within ?? this.rest);
+        const estWidth = Math.max(1, words.length * look.size * 0.6);
+        const estHeight = Math.max(1, look.size);
+        const fitScale = Math.min(
+          1,
+          box.width / estWidth,
+          box.height / estHeight,
+        );
+        const room = Math.min(box.width / estWidth, box.height / estHeight);
+        return fitScale > 0 ? Math.max(1, room / fitScale) : 1;
+      },
       remove,
     };
   }

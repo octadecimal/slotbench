@@ -331,9 +331,11 @@ describe("win sizes, easing, and scale", () => {
     const bigMid = scale();
     expect(bigMid).toBeGreaterThan(1.1);
     turn(true);
-    expect(scale()).toBe(bigMid);
+    // Portrait readout is 30 px tall (< 34 px font), so scale is capped at 1.
+    expect(scale()).toBe(1);
+    turn(false);
     clock.advance(612);
-    // Standing at 3/4: still at the big size, no longer beating.
+    // Standing at 3/4 in landscape: still at the big size, no longer beating.
     const standing = scale();
     expect(standing).toBeGreaterThan(1.1);
     clock.advance(88);
@@ -347,6 +349,21 @@ describe("win sizes, easing, and scale", () => {
     model.write("lifecycle", "waiting");
     model.write("lifecycle", "presenting");
     count("2000");
+    clock.advance(300);
+    expect(scale()).toBe(1);
+    await running.call("reset");
+  });
+
+  it("limits scale by the final amount's width so a long amount stays inside its box", async () => {
+    const { model, clock, count, scale, turn, running } = open({
+      countUpTime: 400,
+      mediumTime: 800,
+      bigTime: 1200,
+    });
+    // Portrait readout is only 80x30 (within 56x30), so "$1,250.00" cannot scale up past 1.
+    turn(true);
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    count("125000");
     clock.advance(300);
     expect(scale()).toBe(1);
     await running.call("reset");

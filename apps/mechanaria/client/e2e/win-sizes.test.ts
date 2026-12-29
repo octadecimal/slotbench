@@ -71,7 +71,10 @@ async function prepareSampleSixRounds(folder: string) {
   const rounds = verified.archive.rounds.map((r) =>
     mustPass("round", checkRecordedRound(r)),
   );
-  const find = (pred: (r: (typeof rounds)[number]) => boolean, label: string) => {
+  const find = (
+    pred: (r: (typeof rounds)[number]) => boolean,
+    label: string,
+  ) => {
     const found = rounds.find(pred);
     if (!found) throw new Error(`Missing ${label} round in sample-six.tar`);
     return found;
@@ -79,7 +82,8 @@ async function prepareSampleSixRounds(folder: string) {
   const acceptedCount = (r: (typeof rounds)[number]) => {
     const ev = r.events.find((e) => e.payload.kind === "win-rules-evaluated");
     if (ev?.payload.kind !== "win-rules-evaluated") return 0;
-    return ev.payload.candidates.filter((c) => c.disposition === "accepted").length;
+    return ev.payload.candidates.filter((c) => c.disposition === "accepted")
+      .length;
   };
 
   await writeFile(
@@ -110,8 +114,7 @@ async function prepareSampleSixRounds(folder: string) {
     join(folder, "math/rounds/big.json"),
     JSON.stringify(
       find(
-        (r) =>
-          Number(r.total) / Number(r.wager) >= 8 && acceptedCount(r) === 1,
+        (r) => Number(r.total) / Number(r.wager) >= 8 && acceptedCount(r) === 1,
         "big",
       ),
     ),
@@ -119,6 +122,13 @@ async function prepareSampleSixRounds(folder: string) {
   await writeFile(
     join(folder, "math/rounds/multi2.json"),
     JSON.stringify(find((r) => acceptedCount(r) === 2, "multi2")),
+  );
+  const highest = rounds.reduce((best, cur) =>
+    BigInt(cur.total) > BigInt(best.total) ? cur : best,
+  );
+  await writeFile(
+    join(folder, "math/rounds/highest.json"),
+    JSON.stringify(highest),
   );
 }
 
@@ -154,13 +164,18 @@ test.describe("wins in three sizes", () => {
         await page.clock.runFor(spinEndMs);
         await expect(up).toBeDisabled();
 
-        // Step through the first 400 ms of arrival in 16 ms frames and verify no abrupt jump.
+        // Step through the first 400 ms of arrival in 16 ms frames and verify no abrupt jump in the sheet.
         let prev = await page.locator("canvas").screenshot();
         for (let t = 0; t < 400; t += 16) {
           await page.clock.runFor(16);
           const next = await page.locator("canvas").screenshot();
-          const diff = await compare(page, next, prev, nothing);
-          expect(diff.different).toBeLessThan(120_000);
+          const diff = await compare(page, next, prev, {
+            x: 220,
+            y: 0,
+            width: 980,
+            height: 675,
+          });
+          expect(diff.largest).toBeLessThan(35);
           prev = next;
         }
 
@@ -259,6 +274,140 @@ test.describe("wins in three sizes", () => {
     }
   });
 
+  test("figure change never goes see-through in either direction, and skip restores resting figure", async ({
+    page,
+  }) => {
+    const folder = await copyGame(temp, "sample-six");
+    await prepareSampleSixRounds(folder);
+    const dev = await client(folder);
+    try {
+      await server.start({ game: folder, rounds: "small" });
+      await page.setViewportSize({ width: 1200, height: 675 });
+      await page.clock.install();
+      const ready = session(page);
+      await page.goto(dev.resolvedUrls!.local[0]!);
+      await ready;
+      const up = page.getByRole("button", { name: "Raise the bet" });
+      await expect(up).toBeEnabled();
+
+      // Sample a pixel in the middle of the figure's orange shirt (scene ~ 964, 370).
+      const shirtColor = async () => {
+        const buf = await page.locator("canvas").screenshot();
+        const { data, info } = await sharp(buf)
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        const x = Math.round((964 / 1200) * info.width);
+        const y = Math.round((370 / 675) * info.height);
+        const i = (y * info.width + x) * info.channels;
+        return [data[i]!, data[i + 1]!, data[i + 2]!] as const;
+      };
+      const restShirt = await shirtColor();
+
+      await holdTime(page);
+      await startRound(page);
+      await page.clock.runFor(spinEndMs + 600);
+      // Forward change (0..180 ms in 16 ms steps): shirt remains solid orange (never background teal).
+      for (let t = 0; t <= 180; t += 16) {
+        const [r, g, b] = await shirtColor();
+        expect(r).toBeGreaterThan(200);
+        expect(b).toBeLessThan(110);
+        expect(Math.abs(g - restShirt[1])).toBeLessThan(30);
+        await page.clock.runFor(16);
+      }
+
+      // Advance past round end (700 ms count) and step through restorePose (0..180 ms).
+      await page.clock.runFor(520);
+      for (let t = 0; t <= 180; t += 16) {
+        const [r, g, b] = await shirtColor();
+        expect(r).toBeGreaterThan(200);
+        expect(b).toBeLessThan(110);
+        expect(Math.abs(g - restShirt[1])).toBeLessThan(30);
+        await page.clock.runFor(16);
+      }
+
+      // Skip during pose change restores resting figure at full strength.
+      await startRound(page);
+      await page.clock.runFor(spinEndMs + 650);
+      await page.keyboard.press("Space");
+      await page.clock.runFor(32);
+      await expect(up).toBeEnabled();
+      expect(await shirtColor()).toEqual(restShirt);
+    } finally {
+      await dev.close();
+    }
+  });
+
+  test("amount stays inside its readout at 844x390 and 390x844 for all sizes and a long amount", async ({
+    page,
+  }) => {
+    const folder = await copyGame(temp, "sample-six");
+    await prepareSampleSixRounds(folder);
+
+    for (const viewport of [
+      { width: 844, height: 390 },
+      { width: 390, height: 844 },
+    ] as const) {
+      for (const [roundName, raiseBet] of [
+        ["small", 0],
+        ["medium", 0],
+        ["big", 0],
+        ["highest", 3],
+      ] as const) {
+        await server.end();
+        server = createServer(serverPort);
+        await server.start({ game: folder, rounds: roundName });
+        const dev = await client(folder);
+        try {
+          await page.setViewportSize(viewport);
+          await page.clock.install();
+          const ready = session(page);
+          await page.goto(dev.resolvedUrls!.local[0]!);
+          await ready;
+          const up = page.getByRole("button", { name: "Raise the bet" });
+          await expect(up).toBeEnabled();
+          for (let i = 0; i < raiseBet; i++) await up.click({ force: true });
+          await holdTime(page);
+          const upBox = await up.boundingBox();
+          const spinBox = await page
+            .getByRole("button", { name: "Spin", exact: true })
+            .boundingBox();
+          if (!upBox || !spinBox) throw new Error("Missing button box");
+          const isLandscape = viewport.width > viewport.height;
+
+          await startRound(page);
+          await page.clock.runFor(spinEndMs + 900);
+          const buf = await page.locator("canvas").screenshot();
+          const { data, info } = await sharp(buf)
+            .raw()
+            .toBuffer({ resolveWithObject: true });
+          const scaleX = info.width / viewport.width;
+          const scaleY = info.height / viewport.height;
+          const leftBound = Math.round((upBox.x + upBox.width + 2) * scaleX);
+          const rightBound = Math.round(
+            (isLandscape ? spinBox.x - 2 : viewport.width - 2) * scaleX,
+          );
+          const yRange = [
+            Math.round(upBox.y * scaleY),
+            Math.round((upBox.y + upBox.height) * scaleY),
+          ] as const;
+          for (const x of [leftBound, rightBound]) {
+            for (let y = yRange[0]; y <= yRange[1]; y++) {
+              const i = (y * info.width + x) * info.channels;
+              const brightWhite =
+                data[i]! > 220 && data[i + 1]! > 220 && data[i + 2]! > 220;
+              expect(
+                brightWhite,
+                `${roundName} at ${viewport.width}x${viewport.height} overflowed [${leftBound}, ${rightBound}] at x=${x}, y=${y}`,
+              ).toBe(false);
+            }
+          }
+        } finally {
+          await dev.close();
+        }
+      }
+    }
+  });
+
   test("captures three sizes and 16ms frame strip when CAPTURES_OUT is set", async ({
     page,
   }) => {
@@ -321,11 +470,9 @@ test.describe("wins in three sizes", () => {
             await holdTime(page);
             await startRound(page);
             await page.clock.runFor(spinEndMs + 900);
-            await page
-              .locator("canvas")
-              .screenshot({
-                path: join(out!, `${gameName}-${sizeName}-${layout}.png`),
-              });
+            await page.locator("canvas").screenshot({
+              path: join(out!, `${gameName}-${sizeName}-${layout}.png`),
+            });
             if (
               gameName === "sample-six" &&
               sizeName === "big" &&
@@ -350,7 +497,11 @@ test.describe("wins in three sizes", () => {
                 },
               })
                 .composite(
-                  resized.map((input, idx) => ({ input, left: idx * w, top: 0 })),
+                  resized.map((input, idx) => ({
+                    input,
+                    left: idx * w,
+                    top: 0,
+                  })),
                 )
                 .png()
                 .toFile(join(out!, "strip-big-landscape.png"));

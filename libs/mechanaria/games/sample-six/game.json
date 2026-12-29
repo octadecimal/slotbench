@@ -176,7 +176,7 @@
       "poseOnWin": {
         "title": "Show the winning pose",
         "on": { "round": "award-applied" },
-        "phase": "before",
+        "phase": "main",
         "do": [
           {
             "block": "call",
@@ -203,7 +203,6 @@
             "block": "call",
             "target": "stage",
             "trigger": "fade",
-            "wait": false,
             "with": {
               "element": {
                 "value": { "scene": "pocket-table", "element": "win-pose" }
@@ -215,17 +214,14 @@
           {
             "block": "call",
             "target": "stage",
-            "trigger": "fade",
-            "wait": false,
+            "trigger": "hide",
             "with": {
               "element": {
                 "value": {
                   "scene": "pocket-table",
                   "element": "piece-gardener"
                 }
-              },
-              "to": { "value": 0 },
-              "ms": { "value": 150 }
+              }
             }
           }
         ]
@@ -239,13 +235,27 @@
             "block": "call",
             "target": "stage",
             "trigger": "fade",
-            "wait": false,
             "with": {
               "element": {
-                "value": { "scene": "pocket-table", "element": "win-pose" }
+                "value": {
+                  "scene": "pocket-table",
+                  "element": "piece-gardener"
+                }
               },
-              "to": { "value": 0 },
-              "ms": { "value": 150 }
+              "to": { "value": 1 }
+            }
+          },
+          {
+            "block": "call",
+            "target": "stage",
+            "trigger": "show",
+            "with": {
+              "element": {
+                "value": {
+                  "scene": "pocket-table",
+                  "element": "piece-gardener"
+                }
+              }
             }
           },
           {
@@ -255,12 +265,9 @@
             "wait": false,
             "with": {
               "element": {
-                "value": {
-                  "scene": "pocket-table",
-                  "element": "piece-gardener"
-                }
+                "value": { "scene": "pocket-table", "element": "win-pose" }
               },
-              "to": { "value": 1 },
+              "to": { "value": 0 },
               "ms": { "value": 150 }
             }
           }

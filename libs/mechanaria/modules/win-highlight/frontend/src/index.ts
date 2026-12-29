@@ -93,7 +93,12 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     const cursor = Number(readField("round.cursor") ?? 0);
     for (let i = Math.max(0, cursor); i < events.length; i++) {
       const entry = events[i] as
-        | { payload?: { kind?: string; candidates?: { disposition?: string }[] } }
+        | {
+            payload?: {
+              kind?: string;
+              candidates?: { disposition?: string }[];
+            };
+          }
         | undefined;
       if (entry?.payload?.kind === "win-rules-evaluated") {
         const count = (entry.payload.candidates ?? []).filter(
@@ -198,8 +203,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       );
       return;
     }
-    const drawNow = () =>
-      drawState([], 0, 1, currentSheetOpacity(timer.now()));
+    const drawNow = () => drawState([], 0, 1, currentSheetOpacity(timer.now()));
     drawNow();
     leaveLayout = cells?.onLayout(drawNow);
     startSheetFade();
@@ -234,9 +238,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         if (share >= 1) end();
         else {
           activeOpacity =
-            roundStrength === 0
-              ? 1
-              : easeOut(Math.min(1, share / fadeShare));
+            roundStrength === 0 ? 1 : easeOut(Math.min(1, share / fadeShare));
           drawNow(at);
         }
       });
