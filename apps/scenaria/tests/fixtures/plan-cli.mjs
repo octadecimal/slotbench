@@ -11,7 +11,7 @@ const owned = '11111111-1111-4111-8111-111111111111';
 const unrelated = '22222222-2222-4222-8222-222222222222';
 
 if (args[0] === '--version') {
-  console.log('1.6.4');
+  console.log(existsSync(join(directory, 'version')) ? (await readFile(join(directory, 'version'), 'utf8')).trim() : '1.6.4');
 } else if (args[0] === 'usage') {
   if (existsSync(join(directory, 'slow-probe'))) {
     const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });

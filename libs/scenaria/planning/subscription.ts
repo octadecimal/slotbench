@@ -13,6 +13,7 @@ import { rulesFor } from './idea.ts';
 import { PlanningError, type PlanSources } from './service.ts';
 
 const exec = promisify(execFile);
+const supportedCliVersions = new Set(['1.6.4', '1.6.5']);
 const windows = process.platform === 'win32';
 const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
   /^(HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|SYSTEMROOT|WINDIR|TEMP|TMP|LANG|XDG_CONFIG_HOME)$/i.test(name)));
@@ -233,7 +234,7 @@ export function subscriptionPlanSource(options: {
 
   async function checkAllowance(folder: string, signal: AbortSignal) {
     const version = await call('version', ['--version'], folder, signal);
-    if (version.trim() !== '1.6.4') throw new PlanningError('disabled');
+    if (!supportedCliVersions.has(version.trim())) throw new PlanningError('disabled');
     const usage = await call('allowance', ['usage', '--json'], folder, signal);
     let json: unknown;
     try { json = JSON.parse(usage); } catch { throw new PlanningError('failed'); }

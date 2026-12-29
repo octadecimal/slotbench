@@ -688,3 +688,44 @@ void test('Slice 13b: agent rules include shape, autofill is enabled by default,
   }
   assert.notEqual(hashes[0], hashes[1]);
 });
+
+void test('subscription accepts exact 1.6.4 and 1.6.5 and rejects unverified versions before allowance or plan', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'scenaria-version-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const fixture = fileURLToPath(new URL('./fixtures/plan-cli.mjs', import.meta.url));
+  const data = ideaData(IdeaRequest.parse(initial));
+  await writeFile(join(directory, 'reply'), JSON.stringify(proposal));
+
+  for (const version of ['1.6.4', '1.6.5']) {
+    const phases: string[] = [];
+    await writeFile(join(directory, 'version'), version);
+    const source = subscriptionPlanSource({
+      command: process.execPath,
+      commandArgs: [fixture, directory],
+      enabled: true,
+      model: 'gemini-test',
+      journal: join(directory, 'notes'),
+      account: directory,
+      report: entry => { phases.push(entry.phase); },
+    });
+    const reply = z.object({ title: z.string() }).parse(JSON.parse(await source.ask(data, signal)));
+    assert.equal(reply.title, 'Ocean');
+    assert.deepEqual(phases, ['version', 'allowance', 'answer', 'cleanup']);
+  }
+
+  for (const badVersion of ['1.6.3', '1.6.6', '1.6.50', '1.6.5-rc1', '2.0.0']) {
+    const phases: string[] = [];
+    await writeFile(join(directory, 'version'), badVersion);
+    const source = subscriptionPlanSource({
+      command: process.execPath,
+      commandArgs: [fixture, directory],
+      enabled: true,
+      model: 'gemini-test',
+      journal: join(directory, 'notes'),
+      account: directory,
+      report: entry => { phases.push(entry.phase); },
+    });
+    await assert.rejects(source.ask(data, signal), { message: 'disabled' });
+    assert.deepEqual(phases, ['version']);
+  }
+});
