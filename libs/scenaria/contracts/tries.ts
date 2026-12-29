@@ -99,7 +99,7 @@ export const StepJob = z.strictObject({
         ? withinBounds && width % 16 === 0 && height % 16 === 0
         : withinBounds;
     }
-    return true;
+    return count === 3;
   }, 'Invalid workflow, count, dimensions, or plan binding for step operation');
 export type StepJob = z.infer<typeof StepJob>;
 

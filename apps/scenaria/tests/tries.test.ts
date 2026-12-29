@@ -263,6 +263,35 @@ void test('all specified record shapes validate and reject invalid inputs', () =
   assert.throws(() => StepJob.parse({ ...conceptStepInput(), count: 1 }));
   assert.throws(() => StepJob.parse({ ...conceptStepInput(), count: 2 }));
   assert.throws(() => StepJob.parse({
+    ...conceptStepInput(),
+    step: 'inpaint',
+    workflow: { id: 'flux-empty', version: 'v1' },
+    operation: {
+      kind: 'inpaint',
+      sourceId: 'art-1',
+      dimensions: { width: 64, height: 64 },
+      regions: [{ x: 8, y: 8, width: 16, height: 16 }],
+      prompt: 'empty',
+    },
+    count: 1,
+  }));
+  assert.equal(
+    StepJob.parse({
+      ...conceptStepInput(),
+      step: 'inpaint',
+      workflow: { id: 'flux-empty', version: 'v1' },
+      operation: {
+        kind: 'inpaint',
+        sourceId: 'art-1',
+        dimensions: { width: 64, height: 64 },
+        regions: [{ x: 8, y: 8, width: 16, height: 16 }],
+        prompt: 'empty',
+      },
+      count: 3,
+    }).count,
+    3,
+  );
+  assert.throws(() => StepJob.parse({
     kind: 'step',
     step: 'empty-bg',
     workflow: { id: 'flux-empty', version: 'v1' },

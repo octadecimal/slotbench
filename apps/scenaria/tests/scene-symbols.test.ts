@@ -2093,4 +2093,65 @@ void test('eighth-review regressions: 8 MiB concept cap in resolver/prepare/stor
     prompt: 'concept', provider: 'comfyui', model: 'test', workflow: localConceptWorkflowDefault,
     settings: {}, references: [], derivatives: [],
   }, [{ id: oversizedSourceId, bytes: Buffer.from(oversizedPng) }]), /8 MiB|exceeds|limit/i);
+
+  // Gap 1c: direct regression for historical oversized (> 8 MiB) stored concept source reaching stepResolver
+  const { createHash } = await import('node:crypto');
+  const { writeFileSync } = await import('node:fs');
+  const { stepResolver } = await import('../worker/tries.ts');
+  const histId = randomUUID();
+  await store.publish(projectId, {
+    variant: {
+      id: histId, assetId: histId, sourceId: histId,
+      pivot: { x: 576, y: 336 },
+      crop: { source: { width: 1152, height: 672 }, output: { width: 1152, height: 672 }, region: { x: 0, y: 0, width: 1152, height: 672 } },
+    },
+    prompt: 'concept', provider: 'comfyui', model: 'test', workflow: localConceptWorkflowDefault,
+    settings: {}, references: [], derivatives: [],
+  }, [{ id: histId, bytes: okConceptPng }]);
+  const fileRow = db.read(tx => tx.get(
+    'SELECT batch, slot FROM artwork_files WHERE project = ? AND id = ?',
+    projectId, histId,
+  ))!;
+  const oversizedBuf = Buffer.from(oversizedPng);
+  const digest = createHash('sha256').update(oversizedBuf).digest('hex');
+  writeFileSync(join(artRoot, String(fileRow.batch), String(fileRow.slot)), oversizedBuf);
+  db.write(tx => tx.run(
+    'UPDATE artwork_files SET sha256 = ? WHERE project = ? AND id = ?',
+    digest, projectId, histId,
+  ));
+  const sheetFromHist = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
+    kind: 'step',
+    step: 'sheet-hist-over',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: histId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      prompt: buildSymbolSheetPrompt({
+        symbolNames: samplePlan.symbols.map(s => s.name),
+        look: sampleLook,
+        boardState: 'empty_reels',
+        hasFigure: true,
+      }),
+      look: sampleLook,
+      symbolNames: samplePlan.symbols.map(s => s.name),
+      boardState: 'empty_reels',
+      hasFigure: true,
+    },
+    count: 3,
+    plan: samplePlan,
+  }), null, undefined, { wholeGame: true }));
+  const resolver = stepResolver(db, artRoot, true);
+  const histDbJob = db.read(tx => getJob(tx, projectId, sheetFromHist.id))!;
+  const parsedHist = StepJob.parse(histDbJob.payload);
+  assert.equal(parsedHist.operation.kind, 'symbolSheet');
+  if (parsedHist.operation.kind !== 'symbolSheet') {
+    throw new Error('expected symbolSheet operation');
+  }
+  const histOperation = parsedHist.operation;
+  await assert.rejects(
+    () => resolver(histDbJob, histOperation, new AbortController().signal),
+    /8 MiB/,
+  );
 });
