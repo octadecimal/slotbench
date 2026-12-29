@@ -731,16 +731,34 @@ it("regenerates Sample Six from its carved frame, including both looks", async (
       .parse(JSON.parse(await readFile(join(target, "game.json"), "utf8")));
     expect(game.frontend.orchestrations["poseOnWin"]).toMatchObject({
       on: { round: "award-applied" },
+      phase: "main",
       do: [
         {
           block: "call",
-          trigger: "hide",
-          with: { element: { value: { element: "piece-gardener" } } },
+          trigger: "fade",
+          with: {
+            element: { value: { element: "win-pose" } },
+            to: { value: 0 },
+          },
         },
         {
           block: "call",
           trigger: "show",
           with: { element: { value: { element: "win-pose" } } },
+        },
+        {
+          block: "call",
+          trigger: "fade",
+          with: {
+            element: { value: { element: "win-pose" } },
+            to: { value: 1 },
+            ms: { value: 150 },
+          },
+        },
+        {
+          block: "call",
+          trigger: "hide",
+          with: { element: { value: { element: "piece-gardener" } } },
         },
       ],
     });
@@ -748,8 +766,28 @@ it("regenerates Sample Six from its carved frame, including both looks", async (
       on: { round: "round-completed" },
       phase: "after",
       do: [
-        { block: "call", trigger: "hide" },
-        { block: "call", trigger: "show" },
+        {
+          block: "call",
+          trigger: "fade",
+          with: {
+            element: { value: { element: "piece-gardener" } },
+            to: { value: 1 },
+          },
+        },
+        {
+          block: "call",
+          trigger: "show",
+          with: { element: { value: { element: "piece-gardener" } } },
+        },
+        {
+          block: "call",
+          trigger: "fade",
+          with: {
+            element: { value: { element: "win-pose" } },
+            to: { value: 0 },
+            ms: { value: 150 },
+          },
+        },
       ],
     });
     const assets = await filesIn(pictures);
