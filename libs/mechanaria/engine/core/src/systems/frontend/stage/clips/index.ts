@@ -34,8 +34,9 @@ export interface StageMotionPlay {
 export interface StageMotionHooks {
   /** Starts a clip in the player (including background idle clips). */
   play(scene: string, play: number, options: StageMotionPlay): void;
-  /** Stops a clip in the player. Omit `time` on snap/sceneOff/dispose for an immediate cut. */
-  stop(scene: string, play: number, time?: number): void;
+  /** Stops a clip in the player. Omit `time` on snap/sceneOff/dispose for an immediate cut.
+   * Returns the time until which any movement still eases to rest, or undefined. */
+  stop(scene: string, play: number, time?: number): number | undefined;
   /** Cuts any lingering symbol ease-out pose on a grid cell or reel columns without emitting an event. */
   cutSymbolEase?(
     scene: string,
@@ -188,7 +189,6 @@ export function createStageClips(
   let nextPlay = 0;
   let motionEpoch = 0;
   const easeUntilByScene = new Map<string, number>();
-  const EASE_OUT_MS = 120;
   let stopMotionTicker: (() => void) | undefined;
   const activePlays = new Map<number, ActivePlay>();
   const idlesByScene = new Map<string, Map<string, ActiveIdle>>();
@@ -257,8 +257,8 @@ export function createStageClips(
       | { readonly kind: "finished" }
       | { readonly kind: "stopped" | "sceneOff"; readonly time?: number }
       | { readonly kind: "silent" },
-  ) => {
-    if (active.done) return;
+  ): number | undefined => {
+    if (active.done) return undefined;
     active.done = true;
     activePlays.delete(active.play);
     if (active.clip.subject.kind === "symbol" && active.position) {
@@ -272,16 +272,23 @@ export function createStageClips(
       };
       active.resolve(result);
       if (active.announceEnd) announce("clipEnded", { ...result });
+      return undefined;
     } else if (outcome.kind === "silent") {
       config.motion?.stop(active.scene, active.play);
+      return undefined;
     } else {
-      config.motion?.stop(active.scene, active.play, outcome.time);
+      const easeUntil = config.motion?.stop(
+        active.scene,
+        active.play,
+        outcome.time,
+      );
       const result: SymbolClipResult = {
         ...active.payload,
         reason: outcome.kind,
       };
       active.resolve(result);
       if (active.announceEnd) announce("clipEnded", { ...result });
+      return easeUntil;
     }
   };
 
@@ -884,13 +891,13 @@ export function createStageClips(
       }
       const epoch = motionEpoch;
       for (const active of matched) {
-        terminatePlay(
+        const easeUntil = terminatePlay(
           active,
           cut ? { kind: "stopped" } : { kind: "stopped", time: now },
         );
-      }
-      if (!cut && epoch === motionEpoch) {
-        recordEaseUntil(scene, now + EASE_OUT_MS);
+        if (easeUntil !== undefined && epoch === motionEpoch) {
+          recordEaseUntil(scene, easeUntil);
+        }
       }
       config.motion?.step(now);
       syncTicker();
@@ -928,9 +935,12 @@ export function createStageClips(
           };
         }
         const epoch = motionEpoch;
-        terminatePlay(active, { kind: "stopped", time: now });
-        if (active.clip.subject.kind !== "scene" && epoch === motionEpoch) {
-          recordEaseUntil(active.scene, now + EASE_OUT_MS);
+        const easeUntil = terminatePlay(active, {
+          kind: "stopped",
+          time: now,
+        });
+        if (easeUntil !== undefined && epoch === motionEpoch) {
+          recordEaseUntil(active.scene, easeUntil);
         }
         config.motion?.step(now);
         syncTicker();
@@ -997,9 +1007,12 @@ export function createStageClips(
       }
       const epoch = motionEpoch;
       for (const active of matched) {
-        terminatePlay(active, { kind: "stopped", time: now });
-        if (active.clip.subject.kind !== "scene" && epoch === motionEpoch) {
-          recordEaseUntil(active.scene, now + EASE_OUT_MS);
+        const easeUntil = terminatePlay(active, {
+          kind: "stopped",
+          time: now,
+        });
+        if (easeUntil !== undefined && epoch === motionEpoch) {
+          recordEaseUntil(active.scene, easeUntil);
         }
       }
       config.motion?.step(now);

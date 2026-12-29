@@ -3033,4 +3033,250 @@ describe("symbol clips on real Pixi stage", () => {
       stageMotion.destroy();
     }
   });
+
+  it("eases a stopped scene sequence with an element movement to rest over 120 ms without idle and stops ticking frames", async () => {
+    const { scene, textures } = await buildJumpFixture();
+    const rawClock = createStandInClock();
+    let activeFrameListeners = 0;
+    let totalFrameTicks = 0;
+    const countedClock = {
+      now: () => rawClock.system.now(),
+      after: (ms: number, run: () => void) => rawClock.system.after(ms, run),
+      eachFrame(listener: (now: number) => void) {
+        activeFrameListeners += 1;
+        let removed = false;
+        const off = rawClock.system.eachFrame((now) => {
+          totalFrameTicks += 1;
+          listener(now);
+        });
+        return () => {
+          if (removed) return;
+          removed = true;
+          activeFrameListeners -= 1;
+          off();
+        };
+      },
+    };
+    const changed = () => {};
+    const built = buildScene(
+      scene,
+      textures,
+      changed,
+      undefined,
+      false,
+      scene.id,
+    );
+    const draw = () => {
+      stageMotion.drawNow();
+    };
+    const stageMotion = createStageMotion(
+      { [scene.id]: scene },
+      new Map([[scene.id, { built }]]),
+      textures,
+      () => draw(),
+      () => countedClock.now(),
+    );
+    const stage = runStage({
+      element: elementFinder(new Map([[scene.id, built.elements]])),
+      clock: countedClock,
+      scenes: [scene.id],
+      onStage: [scene.id],
+      createClips: stageMotion.createClips(
+        new Map([[scene.id, { "hero-a": null, "hero-b": null }]]),
+      ),
+      arrange() {},
+    });
+    const heroMesh = () => {
+      const container = built.elements.get("hero-a")!.container;
+      for (const child of container.children) {
+        const search = (n: typeof child): Mesh | undefined => {
+          if (n instanceof Mesh) return n;
+          for (const c of n.children) {
+            const f = search(c);
+            if (f) return f;
+          }
+          return undefined;
+        };
+        const m = search(child);
+        if (m) return m;
+      }
+      return undefined;
+    };
+    try {
+      const restY = heroMesh()!.geometry.positions[1]!;
+      const done = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "jump-seq",
+        blend: 0,
+      });
+      rawClock.advance(200);
+      draw();
+      const peakY = heroMesh()!.geometry.positions[1]!;
+      expect(peakY).toBeGreaterThan(restY + 5);
+
+      await stage.running.call("stopClip", {
+        scene: scene.id,
+        clip: "jump-seq",
+      });
+      await done;
+
+      expect(activeFrameListeners).toBe(1);
+      rawClock.advance(40);
+      draw();
+      const midEaseY = heroMesh()!.geometry.positions[1]!;
+      expect(midEaseY).toBeLessThan(peakY);
+      expect(midEaseY).toBeGreaterThan(restY);
+
+      rawClock.advance(80);
+      draw();
+      expect(heroMesh()!.geometry.positions[1]!).toBeCloseTo(restY, 3);
+      expect(activeFrameListeners).toBe(0);
+      const ticksAfter = totalFrameTicks;
+      rawClock.advance(160);
+      expect(totalFrameTicks).toBe(ticksAfter);
+    } finally {
+      stage.dispose?.();
+      stageMotion.destroy();
+    }
+  });
+
+  it("eases a stopped scene sequence with a symbol movement and lets a spin cut one column only", async () => {
+    const { scene: baseScene, textures } = await buildSymbolFixture();
+    const symSeq: Clip = {
+      kind: "sequence",
+      id: "seq-sym-0",
+      name: "seq-sym-0",
+      length: 1000,
+      markers: [],
+      blocks: [
+        {
+          id: "b0",
+          clipId: "cherry-win",
+          start: 0,
+          length: 900,
+          place: { kind: "reel", column: 0, row: 0 },
+        },
+      ],
+    };
+    const motionDoc: MotionDocument = {
+      ...baseScene.motion!.document,
+      clips: [...baseScene.motion!.document.clips, symSeq],
+    };
+    const scene: Scene = {
+      ...baseScene,
+      motion: {
+        ...baseScene.motion!,
+        document: motionDoc,
+        clips: [
+          ...baseScene.motion!.clips,
+          {
+            name: "seq-sym-0",
+            subject: { kind: "scene" },
+            length: 1000,
+            repeating: false,
+          },
+        ],
+      },
+    };
+    const rawClock = createStandInClock();
+    let activeFrameListeners = 0;
+    const countedClock = {
+      now: () => rawClock.system.now(),
+      after: (ms: number, run: () => void) => rawClock.system.after(ms, run),
+      eachFrame(listener: (now: number) => void) {
+        activeFrameListeners += 1;
+        let removed = false;
+        const off = rawClock.system.eachFrame((now) => listener(now));
+        return () => {
+          if (removed) return;
+          removed = true;
+          activeFrameListeners -= 1;
+          off();
+        };
+      },
+    };
+    let symbolHost: SymbolClipHost | undefined;
+    const built = buildScene(
+      scene,
+      textures,
+      () => {},
+      undefined,
+      false,
+      scene.id,
+      () => symbolHost,
+    );
+    const draw = () => {
+      stageMotion.drawNow();
+    };
+    const stageMotion = createStageMotion(
+      { [scene.id]: scene },
+      new Map([[scene.id, { built }]]),
+      textures,
+      () => draw(),
+      () => countedClock.now(),
+    );
+    const stage = runStage({
+      element: elementFinder(new Map([[scene.id, built.elements]])),
+      clock: countedClock,
+      scenes: [scene.id],
+      onStage: [scene.id],
+      createClips: stageMotion.createClips(),
+      bindSymbolClips(host) {
+        symbolHost = host;
+      },
+      setSymbolLifted(id, position, lifted) {
+        stageMotion.setSymbolLifted(id, position, lifted);
+      },
+      arrange() {},
+    });
+    try {
+      const area = stage.system.element({ scene: scene.id, element: "reels" });
+      const c0 = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      const c1 = area.reel(1).attachSymbol({ x: 220, y: 80 }, 0);
+      c0.show("cherry");
+      c1.show("cherry");
+
+      const doneSeq = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "seq-sym-0",
+        blend: 0,
+      });
+      const doneCol1 = c1.playClip("win", { blend: 0 });
+      rawClock.advance(360);
+      draw();
+      const mesh0 = symbolMesh(built, 0, 0);
+      const mesh1 = symbolMesh(built, 1, 0);
+      expect((mesh0!.geometry as MeshGeometry).positions[1]!).toBeLessThan(-40);
+      expect((mesh1!.geometry as MeshGeometry).positions[1]!).toBeLessThan(-40);
+
+      await stage.running.call("stopClip", {
+        scene: scene.id,
+        clip: "seq-sym-0",
+      });
+      await doneSeq;
+      c0.stopClips(); // nothing active on c0 directly; c1 is still active
+      await stage.running.call("stopClip", {
+        scene: scene.id,
+        clip: "win",
+        position: [1, 0],
+      });
+      await doneCol1;
+      expect(activeFrameListeners).toBe(1);
+
+      // Cut column 0 only (spin starts on column 0): column 0 cuts to rest immediately,
+      // while column 1 keeps easing!
+      area.stopSymbolClips({ columns: [0], cut: true });
+      draw();
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(true);
+      expect(built.symbolSlot(1, 0)!.cell.children[0]!.renderable).toBe(false);
+
+      rawClock.advance(120);
+      draw();
+      expect(built.symbolSlot(1, 0)!.cell.children[0]!.renderable).toBe(true);
+      expect(activeFrameListeners).toBe(0);
+    } finally {
+      stage.dispose?.();
+      stageMotion.destroy();
+    }
+  });
 });
