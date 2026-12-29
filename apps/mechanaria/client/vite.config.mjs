@@ -41,6 +41,47 @@ export async function clientConfig({ folder, output, preview = false } = {}) {
         input: ["index.html", "workbench.html"].map((file) =>
           resolve(import.meta.dirname, file),
         ),
+        treeshake: {
+          moduleSideEffects(id) {
+            return !/[\\/]libs[\\/]mechanaria[\\/]engine[\\/]core[\\/]/.test(
+              id,
+            );
+          },
+        },
+        output: {
+          codeSplitting: {
+            includeDependenciesRecursively: false,
+            groups: [
+              {
+                name: "engine",
+                test(id) {
+                  if (
+                    /[\\/]libs[\\/](shared[\\/]motion|mechanaria[\\/]engine[\\/](frontend[\\/]src[\\/](motion[\\/]|systems[\\/]stage[\\/]motion)|core[\\/]src[\\/]systems[\\/]frontend[\\/]stage[\\/]clips[\\/]))/.test(
+                      id,
+                    )
+                  ) {
+                    return false;
+                  }
+                  if (
+                    /[\\/]pixi\.js[\\/]lib[\\/](scene[\\/]mesh[\\/]shared[\\/](Mesh|MeshGeometry)\.mjs|filters[\\/]defaults[\\/]alpha[\\/])/.test(
+                      id,
+                    )
+                  ) {
+                    return false;
+                  }
+                  return (
+                    id.includes("vite/preload-helper") ||
+                    (/[\\/]node_modules[\\/]/.test(id) &&
+                      !/browserAll|webworkerAll/.test(id)) ||
+                    (/[\\/]libs[\\/]mechanaria[\\/]/.test(id) &&
+                      !/game-check/.test(id)) ||
+                    /[\\/]libs[\\/]shared[\\/]scene[\\/]/.test(id)
+                  );
+                },
+              },
+            ],
+          },
+        },
       },
       // Pixi alone is larger than the size that Vite warns about.
       chunkSizeWarningLimit: 1000,

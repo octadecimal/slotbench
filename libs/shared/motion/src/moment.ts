@@ -24,6 +24,10 @@ export type MomentOptions = {
   /** Boundaries in milliseconds relative to this clip. */
   earlier?: readonly Playing[];
   position?: ReelPosition;
+  /** Blend duration in milliseconds at the clip's start. Defaults to 120; 0 shows at once. */
+  blend?: number | undefined;
+  /** Strength multiplier from 0 to 1, multiplied with the clip's own strength. Defaults to 1. */
+  strength?: number | undefined;
   /** Optional map from subject key to the shown variant id (from `scenePictures(...)`).
    * Without it, a subject with one rig plays it and one with several rests. */
   pictures?: ReadonlyMap<string, string> | undefined;
@@ -34,13 +38,20 @@ export type Playing = {
   start: number;
   end?: number;
   position?: ReelPosition | undefined;
+  blend?: number | undefined;
+  strength?: number | undefined;
 };
 
 export type MovementMoment = {
   kind: "movement";
   target: RigTarget;
   whole: Matrix;
-  parts: { id: string; points: [x: number, y: number][] }[];
+  parts: {
+    id: string;
+    points: [x: number, y: number][];
+    /** Named alternate picture from `part.pictures`, omitted for the part's own picture. */
+    picture?: string;
+  }[];
 };
 
 export type LeafMoment = MovementMoment | EffectMoment | FramesMoment;
@@ -76,11 +87,28 @@ export function compose(parent: Matrix, local: Matrix): Matrix {
 }
 
 export const blendMs = 120;
+
+export function checkBlend(value: number | undefined): number {
+  const duration = value ?? blendMs;
+  if (!Number.isFinite(duration) || duration < 0)
+    throw new RangeError("Invalid motion blend");
+  return duration;
+}
+
+export function checkStrength(value: number | undefined): number {
+  const scale = value ?? 1;
+  if (!Number.isFinite(scale) || scale < 0 || scale > 1)
+    throw new RangeError("Invalid motion strength");
+  return scale;
+}
 function validTracks(clip: Movement, boneIds?: ReadonlySet<string>): boolean {
   const tracks = new Set(clip.bones.map(({ boneId }) => boneId));
   return (
     tracks.size === clip.bones.length &&
-    (!boneIds || clip.bones.every(({ boneId }) => boneIds.has(boneId)))
+    (!boneIds || clip.bones.every(({ boneId }) => boneIds.has(boneId))) &&
+    (!clip.pictures ||
+      new Set(clip.pictures.map(({ partId }) => partId)).size ===
+        clip.pictures.length)
   );
 }
 
@@ -109,6 +137,7 @@ function blend(from: Sample, to: Sample, fraction: number): Sample {
         mixPose(from.bones.get(id) ?? rest, to.bones.get(id) ?? rest, fraction),
       ]),
     ),
+    pictures: to.pictures,
   };
 }
 
@@ -117,6 +146,8 @@ type MovementStart = {
   start: number;
   end: number;
   position: ReelPosition | undefined;
+  blend: number;
+  strength: number;
 };
 
 function movementStart(
@@ -124,12 +155,16 @@ function movementStart(
   start: number,
   end: number,
   position?: ReelPosition,
+  blend = blendMs,
+  strength = 1,
 ): MovementStart {
   return {
     clip,
     start,
     end,
     position: clip.target.kind === "symbol" ? position : undefined,
+    blend,
+    strength,
   };
 }
 
@@ -148,8 +183,8 @@ export function rigKey(target: RigTarget, position?: ReelPosition) {
 }
 
 function blendedPose(starts: readonly MovementStart[], time: number) {
-  const sample = ({ clip, start }: MovementStart) =>
-    sampleMovement(clip, time - start);
+  const sample = ({ clip, start, strength }: MovementStart) =>
+    sampleMovement(clip, time - start, strength);
   const ordered = [...starts].sort((a, b) => a.start - b.start);
   function winner(time: number, before = false) {
     for (let index = ordered.length - 1; index >= 0; index--) {
@@ -167,17 +202,19 @@ function blendedPose(starts: readonly MovementStart[], time: number) {
     const entry = ordered[index]!;
     const to = sample(entry);
     let change = entry.start;
+    let duration = entry.blend;
     for (const other of ordered.slice(index + 1)) {
       if (other.end <= boundary && other.end > change) {
         change = other.end;
+        duration = blendMs;
       }
     }
-    if (time - change >= blendMs) return to;
+    if (duration <= 0 || time - change >= duration) return to;
     const previous = winner(change, true);
     if (previous < 0 || (included.size === 4 && !included.has(previous)))
       return to;
     included.add(previous);
-    return blend(at(previous, change), to, (time - change) / blendMs);
+    return blend(at(previous, change), to, (time - change) / duration);
   }
 
   return at(current, time);
@@ -193,6 +230,8 @@ export function clipIndex(motion: MotionDocument) {
 function blockMovement(
   entry: NonNullable<ReturnType<typeof sequenceEntries>>[number],
   position?: ReelPosition,
+  blend = blendMs,
+  strength = 1,
 ) {
   const place = placedAt(entry.place, position);
   return entry.clip.kind === "movement"
@@ -201,6 +240,8 @@ function blockMovement(
         entry.start,
         entry.end,
         place?.kind === "reel" ? place : undefined,
+        blend,
+        strength,
       )
     : undefined;
 }
@@ -215,14 +256,18 @@ export function movementStarts(
     start,
     end = start + clipEnd(clip),
     position,
+    blend: playBlend,
+    strength: playStrength,
   } of playings) {
     if (end <= start) continue;
+    const blend = checkBlend(playBlend);
+    const strength = checkStrength(playStrength);
     if (clip.kind === "movement")
-      starts.push(movementStart(clip, start, end, position));
+      starts.push(movementStart(clip, start, end, position, blend, strength));
     if (clip.kind === "sequence") {
       for (const block of sequenceEntries(clips, clip, start, position, end) ??
         []) {
-        const movement = blockMovement(block, position);
+        const movement = blockMovement(block, position, blend, strength);
         if (movement) starts.push(movement);
       }
     }
@@ -236,6 +281,8 @@ export function leafAt(
   place: Place,
   options: MomentOptions,
 ) {
+  const strength = checkStrength(options.strength);
+  if (strength <= 0) return undefined;
   const at = placedAt(place, options.position);
   if (!at) return undefined;
   return clip.kind === "effect"
@@ -243,6 +290,7 @@ export function leafAt(
         { ...clip, place: at },
         time,
         options.seed ?? defaultSeed(clip.id, place, options.position),
+        strength,
       )
     : framesAt({ ...clip, place: at }, time);
 }
@@ -252,7 +300,9 @@ const missingPosition: MissingPosition = {
   reason: "missing-position",
 };
 
-/** Calculate a moment at milliseconds relative to the clip's start. */
+/** Calculate a moment at milliseconds relative to the clip's start.
+ * Asked alone, a finished movement holds its final pose and picture after its end;
+ * the player ends finished clips on its own. */
 export function momentAt(
   motion: MotionDocument,
   clip: Movement,
@@ -295,6 +345,8 @@ export function momentAt(
   const { seed = 0 } = options;
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)
     throw new RangeError("Motion seed must be an unsigned 32-bit integer");
+  const playBlend = checkBlend(options.blend);
+  const playStrength = checkStrength(options.strength);
   if (clip.kind === "effect" || clip.kind === "frames") {
     if (clip.place.kind === "game" && !options.position) return missingPosition;
     return leafAt(clip, time, clip.place, options);
@@ -316,6 +368,8 @@ export function momentAt(
       Math.min(0, time),
       Infinity,
       options.position,
+      playBlend,
+      playStrength,
     );
     const rig = findRig(motion, current, options.pictures);
     return (
@@ -335,7 +389,12 @@ export function momentAt(
   const movements = new Map<string, MovementStart>();
   const active = new Map<string, MovementStart>();
   for (const entry of entries) {
-    const start = blockMovement(entry, options.position);
+    const start = blockMovement(
+      entry,
+      options.position,
+      playBlend,
+      playStrength,
+    );
     if (!start) continue;
     if (!validTracks(start.clip, subjectBoneIds(motion, start.clip.target))) {
       continue;
@@ -490,7 +549,7 @@ export function drawMovement(
   }
 
   const parts: MovementMoment["parts"] = [];
-  for (const { id, mesh } of rig.parts) {
+  for (const { id, mesh, pictures } of rig.parts) {
     if (mesh.indices.some((index) => index >= mesh.vertices.length))
       return undefined;
     const points: MovementMoment["parts"][number]["points"] = [];
@@ -511,7 +570,10 @@ export function drawMovement(
       }
       points.push([x + dx, y + dy]);
     }
-    parts.push({ id, points });
+    const req = pose?.pictures?.get(id);
+    const picture =
+      req && pictures && Object.hasOwn(pictures, req) ? req : undefined;
+    parts.push(picture ? { id, points, picture } : { id, points });
   }
   return { kind: "movement", target: rig.target, whole, parts };
 }

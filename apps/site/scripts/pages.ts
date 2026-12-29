@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
+import { belong, belongEntry, belongMetadata } from "./belong.ts";
 import { breed, breedEntry, breedMetadata } from "./breed.ts";
+import { calmOrWild, calmOrWildEntry, calmOrWildMetadata } from "./calm-or-wild.ts";
 import { onePicture, onePictureEntry, onePictureMetadata } from "./one-picture.ts";
 
 type PostMetadata = {
@@ -243,6 +245,8 @@ function blog() {
   <div class="posts wrap">
     <h1>Notes from the bench</h1>
     <p class="lede">${blogDescription}</p>
+    ${belongEntry()}
+    ${calmOrWildEntry()}
     ${onePictureEntry()}
     ${breedEntry()}
   </div>
@@ -327,6 +331,8 @@ const pages: [string, string][] = [
   ["index", page(home())],
   ...products.map((product, index): [string, string] => [product.id, page(productPage(product, index), { product })]),
   ["blog", page(blog(), { blogIndex: true })],
+  [calmOrWildMetadata.path, page(calmOrWild(card(emotiona)), { post: calmOrWildMetadata })],
+  [belongMetadata.path, page(belong(card(scenaria)), { post: belongMetadata })],
   [onePictureMetadata.path, page(onePicture(card(scenaria)), { post: onePictureMetadata })],
   [breedMetadata.path, page(breed(card(emotiona)), { post: breedMetadata })],
 ];

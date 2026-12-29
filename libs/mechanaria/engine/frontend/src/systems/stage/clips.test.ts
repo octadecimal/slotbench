@@ -1,0 +1,1833 @@
+import {
+  motionChecksum,
+  type Clip,
+  type MotionDocument,
+  type Rig,
+} from "@slotbench/motion";
+import { BuiltScene } from "@slotbench/scene";
+import { mustPass, type Data } from "mechanaria-engine-core/contract";
+import { engineFields } from "mechanaria-engine-core/engine";
+import { buildGraph } from "mechanaria-engine-core/graph";
+import { createStandInClock } from "mechanaria-engine-core/systems/clock";
+import {
+  createStandInStage,
+  elementFinder,
+  runStage,
+  type StageRun,
+} from "mechanaria-engine-core/systems/frontend/stage";
+import { Container, Mesh, MeshGeometry, Texture } from "pixi.js";
+import { describe, expect, it } from "vitest";
+import { loadSceneMotion } from "../../motion/index.ts";
+import { readScene, type Scene } from "../../scene/index.ts";
+import { buildScene, type BuiltStageScene } from "./build-scene.ts";
+import { createStageMotion, type StageMotion } from "./motion.ts";
+
+const settle = async () => {
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
+};
+
+const place = (x: number, y: number, more: object = {}) => ({
+  position: { x, y },
+  scaleX: 1,
+  scaleY: 1,
+  rotation: 0,
+  visible: true,
+  opacity: 1,
+  ...more,
+});
+
+const makeVariant = (
+  id: string,
+  width: number,
+  height: number,
+  more: object = {},
+) => ({
+  id,
+  assetId: id,
+  sourceId: `${id}-src`,
+  crop: {
+    source: { width, height },
+    region: { x: 0, y: 0, width, height },
+    output: { width, height },
+  },
+  pivot: { x: width / 2, y: height },
+  ...more,
+});
+
+/** Single-picture mesh with root + upper body bones for crouch/push-off/fly/land/settle. */
+function figureRig(
+  elementId: string,
+  variant: BuiltScene["variants"][number],
+): Rig {
+  const { width: w, height: h } = variant.crop.output;
+  return {
+    target: { kind: "element", id: elementId },
+    variant,
+    bones: [
+      { id: "root", name: "root", joint: { x: w / 2, y: h } },
+      {
+        id: "torso",
+        name: "torso",
+        parentId: "root",
+        joint: { x: w / 2, y: h * 0.5 },
+      },
+    ],
+    parts: [
+      {
+        id: "body",
+        pictureId: variant.id,
+        region: { x: 0, y: 0, width: w, height: h },
+        mesh: {
+          vertices: [
+            [0, 0, [["torso", 1]]],
+            [w, 0, [["torso", 1]]],
+            [w, h, [["root", 1]]],
+            [0, h, [["root", 1]]],
+          ],
+          indices: [0, 1, 2, 0, 2, 3],
+        },
+      },
+    ],
+  };
+}
+
+/**
+ * Jump fixture: two standing figures (hero-a with own-picture ground shadow, hero-b with
+ * its own picture), plus a hidden second pose element `hero-air` for pose-swap tests,
+ * portrait layout, and bonus look.
+ */
+async function buildJumpFixture(options?: {
+  replacePropPicture?: boolean;
+  swapLayers?: boolean;
+  portraitNoRigForHeroA?: boolean;
+  bonusNoRigForHeroA?: boolean;
+  heroBShadowLook?: boolean;
+}) {
+  const heroALand = makeVariant("hero-a-land", 80, 120, { assetId: "hero-a" });
+  const heroAPort = makeVariant("hero-a-port", 80, 120, { assetId: "hero-a" });
+  const heroABonus = makeVariant("hero-a-bonus", 80, 120, {
+    assetId: "hero-a",
+  });
+  const heroANew = makeVariant("hero-a-new", 80, 120, { assetId: "hero-a" });
+  const heroAir = makeVariant("hero-air-1", 80, 120, { assetId: "hero-air" });
+  const heroB = makeVariant("hero-b-1", 80, 120, { assetId: "hero-b" });
+  const groundShadow = makeVariant("ground-shadow-1", 70, 20, {
+    assetId: "ground-shadow",
+    pivot: { x: 35, y: 10 },
+  });
+  const heroBShadowNormal = makeVariant("hero-b-shadow-normal", 70, 20, {
+    assetId: "hero-b-shadow",
+    pivot: { x: 35, y: 10 },
+  });
+  const heroBShadowBonus = makeVariant("hero-b-shadow-bonus", 70, 20, {
+    assetId: "hero-b-shadow",
+    pivot: { x: 5, y: 2 },
+  });
+  const bg1 = makeVariant("bg-1", 640, 360, {
+    assetId: "bg",
+    pivot: { x: 0, y: 0 },
+  });
+  const bg2 = makeVariant("bg-2", 640, 360, {
+    assetId: "bg",
+    pivot: { x: 0, y: 0 },
+  });
+  const frame1 = makeVariant("frame-1", 300, 200, {
+    assetId: "frame",
+    pivot: { x: 150, y: 100 },
+  });
+  const frame2 = makeVariant("frame-2", 300, 200, {
+    assetId: "frame",
+    pivot: { x: 150, y: 100 },
+  });
+  const fg1 = makeVariant("fg-1", 640, 360, {
+    assetId: "fg",
+    pivot: { x: 0, y: 0 },
+    maskId: "fg-mask-1",
+  });
+  const fg2 = makeVariant("fg-2", 640, 360, {
+    assetId: "fg",
+    pivot: { x: 0, y: 0 },
+    maskId: "fg-mask-2",
+  });
+
+  const rigs: Rig[] = [
+    figureRig("hero-a", heroALand),
+    ...(options?.portraitNoRigForHeroA ? [] : [figureRig("hero-a", heroAPort)]),
+    ...(options?.bonusNoRigForHeroA ? [] : [figureRig("hero-a", heroABonus)]),
+    figureRig("hero-air", heroAir),
+    figureRig("hero-b", heroB),
+    figureRig("bg", bg1),
+    figureRig("frame", frame1),
+    figureRig("fg", fg1),
+  ];
+
+  // Crouch -> push off -> fly -> land -> settle, 1200 ms.
+  const jumpMoveA: Clip = {
+    kind: "movement",
+    id: "hero-a-jump-move",
+    name: "jump",
+    target: { kind: "element", id: "hero-a" },
+    length: 1200,
+    hold: 0,
+    strength: 1,
+    easing: "even",
+    whole: [
+      { at: 0, pose: [0, 0, 0, 1, 1] },
+      { at: 0.2, pose: [0, 8, 0, 1.06, 0.9] },
+      { at: 0.55, pose: [0, -72, 0, 0.96, 1.08] },
+      { at: 0.82, pose: [0, 6, 0, 1.05, 0.92] },
+      { at: 1, pose: [0, 0, 0, 1, 1] },
+    ],
+    bones: [
+      {
+        boneId: "torso",
+        keys: [
+          { at: 0, pose: [0, 0, 0, 1, 1] },
+          { at: 0.2, pose: [0, 10, -0.15, 1, 1] },
+          { at: 0.55, pose: [0, -6, 0.1, 1, 1] },
+          { at: 0.82, pose: [0, 8, -0.1, 1, 1] },
+          { at: 1, pose: [0, 0, 0, 1, 1] },
+        ],
+      },
+    ],
+  };
+
+  // Bone-only idle sway (whole stays identity so own-picture ground shadow stays still!).
+  const idleMoveA: Clip = {
+    kind: "movement",
+    id: "hero-a-idle",
+    name: "idle",
+    target: { kind: "element", id: "hero-a" },
+    length: 800,
+    hold: 0,
+    strength: 1,
+    easing: "even",
+    loop: { start: 0, end: 800 },
+    bones: [
+      {
+        boneId: "torso",
+        keys: [
+          { at: 0, pose: [0, 0, 0.12, 1, 1] },
+          { at: 0.5, pose: [0, 0, -0.12, 1, 1] },
+          { at: 1, pose: [0, 0, 0.12, 1, 1] },
+        ],
+      },
+    ],
+  };
+
+  const breatheMoveA: Clip = {
+    ...idleMoveA,
+    id: "hero-a-breathe",
+    name: "breathe",
+  };
+
+  const loopMoveA: Clip = {
+    ...idleMoveA,
+    id: "hero-a-spin-loop",
+    name: "spin-loop",
+  };
+
+  const airMove: Clip = {
+    kind: "movement",
+    id: "hero-air-fly",
+    name: "fly",
+    target: { kind: "element", id: "hero-air" },
+    length: 1200,
+    hold: 0,
+    strength: 1,
+    easing: "even",
+    whole: [
+      { at: 0, pose: [0, 0, 0, 1, 1] },
+      { at: 0.5, pose: [0, -90, 0.2, 1, 1] },
+      { at: 1, pose: [0, 0, 0, 1, 1] },
+    ],
+    bones: [],
+  };
+
+  const jumpMoveB: Clip = {
+    ...jumpMoveA,
+    id: "hero-b-jump-move",
+    name: "jump",
+    target: { kind: "element", id: "hero-b" },
+    length: 700,
+  };
+
+  const idleMoveB: Clip = {
+    ...idleMoveA,
+    id: "hero-b-idle",
+    name: "idle",
+    target: { kind: "element", id: "hero-b" },
+  };
+
+  const layerSway = (id: string): Clip => ({
+    kind: "movement",
+    id: `${id}-sway`,
+    name: "sway",
+    target: { kind: "element", id },
+    length: 600,
+    hold: 0,
+    strength: 1,
+    easing: "even",
+    whole: [
+      { at: 0, pose: [10, 0, 0, 1, 1] },
+      { at: 1, pose: [10, 0, 0, 1, 1] },
+    ],
+    bones: [],
+  });
+
+  const sparkleEffect: Clip = {
+    kind: "effect",
+    id: "sparkle-effect",
+    name: "sparkle",
+    place: { kind: "game" },
+    length: 400,
+    recipe: {
+      kind: "particles",
+      emission: { kind: "burst", count: 6 },
+      life: [400, 400],
+      speed: [10, 20],
+      angle: [-Math.PI, 0],
+      drag: 0,
+      gravity: 0,
+      spin: [0, 1],
+      spread: [4, 4],
+      size: [[0, 6]],
+      opacity: [
+        [0, 1],
+        [1, 0],
+      ],
+      color: [[0, 0xffd779]],
+      sprite: { kind: "picture", pictureId: "hero-a-land" },
+    },
+  };
+
+  const elementBurst: Clip = {
+    ...sparkleEffect,
+    id: "hero-burst",
+    name: "hero-burst",
+    place: { kind: "element", id: "hero-a" },
+  };
+
+  const screenBurst: Clip = {
+    ...sparkleEffect,
+    id: "screen-burst",
+    name: "screen-burst",
+    place: { kind: "screen" },
+  };
+
+  const jumpSequence: Clip = {
+    kind: "sequence",
+    id: "jump-seq",
+    name: "jump-seq",
+    length: 1200,
+    markers: [
+      { name: "takeoff", at: 260 },
+      { name: "landing", at: 920 },
+    ],
+    blocks: [
+      { id: "b-hero", clipId: "hero-a-jump-move", start: 0, length: 1200 },
+    ],
+  };
+
+  // How the first game uses it: win-small / win-medium / win-big sequence with a
+  // movement block for each of two elements (hero-a and hidden hero-air), both starting
+  // at t=0, with marker `takeoff` to swap visibility.
+  const winBigSequence: Clip = {
+    kind: "sequence",
+    id: "win-big",
+    name: "win-big",
+    length: 1200,
+    markers: [
+      { name: "takeoff", at: 240 },
+      { name: "landing", at: 900 },
+    ],
+    blocks: [
+      { id: "b-ground", clipId: "hero-a-jump-move", start: 0, length: 1200 },
+      { id: "b-air", clipId: "hero-air-fly", start: 0, length: 1200 },
+    ],
+  };
+
+  const motionDoc: MotionDocument = {
+    schemaVersion: 1,
+    rigs,
+    clips: [
+      idleMoveA,
+      breatheMoveA,
+      loopMoveA,
+      jumpMoveA,
+      airMove,
+      idleMoveB,
+      jumpMoveB,
+      layerSway("bg"),
+      layerSway("frame"),
+      layerSway("fg"),
+      sparkleEffect,
+      elementBurst,
+      screenBurst,
+      jumpSequence,
+      winBigSequence,
+    ],
+  };
+  const checksum = await motionChecksum(motionDoc);
+
+  const rawScene = BuiltScene.parse({
+    projectId: "test",
+    sceneId: "arena",
+    state: "built",
+    schemaVersion: 1,
+    revisionId: "1",
+    hierarchy: {
+      roots: [
+        "fg",
+        "frame",
+        "hero-b",
+        ...(options?.heroBShadowLook ? ["hero-b-shadow"] : []),
+        "hero-air",
+        "hero-a",
+        "ground-shadow",
+        "reels",
+        "bg",
+      ],
+      elements: [
+        {
+          id: "fg",
+          name: "fg",
+          kind: "foreground",
+          assetId: "fg",
+          variantId: options?.swapLayers ? "fg-2" : "fg-1",
+        },
+        {
+          id: "frame",
+          name: "frame",
+          kind: "frame",
+          assetId: "frame",
+          variantId: options?.swapLayers ? "frame-2" : "frame-1",
+        },
+        {
+          id: "hero-b",
+          name: "hero b",
+          kind: "prop",
+          assetId: "hero-b",
+          variantId: "hero-b-1",
+          children: ["hero-b-art"],
+        },
+        { id: "hero-b-art", name: "artwork", kind: "artwork" },
+        ...(options?.heroBShadowLook
+          ? [
+              {
+                id: "hero-b-shadow",
+                name: "hero b shadow",
+                kind: "shadow" as const,
+                tint: "#000000",
+                assetId: "hero-b-shadow",
+                variantId: "hero-b-shadow-normal",
+                castBy: "hero-b",
+              },
+            ]
+          : []),
+        {
+          id: "hero-air",
+          name: "hero air",
+          kind: "prop",
+          assetId: "hero-air",
+          variantId: "hero-air-1",
+          children: ["hero-air-art"],
+        },
+        { id: "hero-air-art", name: "artwork", kind: "artwork" },
+        {
+          id: "hero-a",
+          name: "hero a",
+          kind: "prop",
+          assetId: "hero-a",
+          variantId: options?.replacePropPicture ? "hero-a-new" : "hero-a-land",
+          children: ["hero-a-art"],
+        },
+        { id: "hero-a-art", name: "artwork", kind: "artwork" },
+        {
+          id: "ground-shadow",
+          name: "ground shadow",
+          kind: "shadow",
+          tint: "#000000",
+          assetId: "ground-shadow",
+          variantId: "ground-shadow-1",
+          castBy: "hero-a",
+        },
+        { id: "reels", name: "cells", kind: "reels" },
+        {
+          id: "bg",
+          name: "bg",
+          kind: "background",
+          assetId: "bg",
+          variantId: options?.swapLayers ? "bg-2" : "bg-1",
+        },
+      ],
+    },
+    layouts: {
+      landscape: {
+        size: { width: 640, height: 360 },
+        safeArea: { x: 0, y: 0, width: 640, height: 360 },
+        placements: {
+          fg: place(0, 0),
+          frame: place(320, 180),
+          "hero-b": place(520, 300),
+          "hero-b-art": place(0, 0),
+          ...(options?.heroBShadowLook && {
+            "hero-b-shadow": place(520, 300, { opacity: 0.5 }),
+          }),
+          "hero-air": place(120, 300, { visible: false }),
+          "hero-air-art": place(0, 0),
+          "hero-a": place(120, 300),
+          "hero-a-art": place(0, 0),
+          "ground-shadow": place(120, 300, { opacity: 0.5 }),
+          reels: place(0, 0),
+          bg: place(0, 0),
+        },
+      },
+      portrait: {
+        size: { width: 360, height: 640 },
+        safeArea: { x: 0, y: 0, width: 360, height: 640 },
+        pictures: { "hero-a": "hero-a-port" },
+        placements: {
+          fg: place(0, 0),
+          frame: place(180, 320),
+          "hero-b": place(280, 520),
+          "hero-b-art": place(0, 0),
+          ...(options?.heroBShadowLook && {
+            "hero-b-shadow": place(280, 520, { opacity: 0.5 }),
+          }),
+          "hero-air": place(80, 520, { visible: false }),
+          "hero-air-art": place(0, 0),
+          "hero-a": place(80, 520),
+          "hero-a-art": place(0, 0),
+          "ground-shadow": place(80, 520, { opacity: 0.5 }),
+          reels: place(0, 0),
+          bg: place(0, 0),
+        },
+      },
+    },
+    grid: {
+      opening: { x: 170, y: 80, width: 300, height: 200 },
+      columns: 3,
+      rows: 2,
+      symbols: ["sun", "moon", "star", "sun", "moon", "star"],
+    },
+    looks: [
+      {
+        id: "bonus",
+        name: "Bonus",
+        pictures: {
+          "hero-a": "hero-a-bonus",
+          ...(options?.heroBShadowLook && {
+            "hero-b-shadow": "hero-b-shadow-bonus",
+          }),
+        },
+      },
+    ],
+    variants: [
+      ...(options?.replacePropPicture ? [heroANew] : [heroALand]),
+      heroAPort,
+      heroABonus,
+      heroAir,
+      heroB,
+      groundShadow,
+      ...(options?.heroBShadowLook
+        ? [heroBShadowNormal, heroBShadowBonus]
+        : []),
+      ...(options?.swapLayers ? [bg2, frame2, fg2] : [bg1, frame1, fg1]),
+    ],
+    animation: {
+      motion: checksum,
+      pictures: options?.replacePropPicture ? ["hero-a-land"] : [],
+      fitted: [
+        {
+          target: { kind: "element", id: "hero-a" },
+          variant: "hero-a-land",
+          ...(options?.replacePropPicture && { kept: "hero-a-new" }),
+        },
+        ...(options?.portraitNoRigForHeroA
+          ? []
+          : [
+              {
+                target: { kind: "element" as const, id: "hero-a" },
+                layout: "portrait" as const,
+                variant: "hero-a-port",
+              },
+            ]),
+        ...(options?.bonusNoRigForHeroA
+          ? []
+          : [
+              {
+                target: { kind: "element" as const, id: "hero-a" },
+                look: "bonus",
+                variant: "hero-a-bonus",
+              },
+            ]),
+        { target: { kind: "element", id: "bg" }, variant: "bg-1" },
+        { target: { kind: "element", id: "frame" }, variant: "frame-1" },
+        { target: { kind: "element", id: "fg" }, variant: "fg-1" },
+      ],
+    },
+  });
+
+  const scene = await loadSceneMotion(readScene(rawScene), motionDoc);
+  const textures = new Map<string, Texture>();
+  for (const id of [
+    "hero-a-land",
+    "hero-a-port",
+    "hero-a-bonus",
+    "hero-a-new",
+    "hero-air-1",
+    "hero-b-1",
+    "ground-shadow-1",
+    "hero-b-shadow-normal",
+    "hero-b-shadow-bonus",
+    "bg-1",
+    "bg-2",
+    "frame-1",
+    "frame-2",
+    "fg-1",
+    "fg-2",
+  ]) {
+    textures.set(id, new Texture({ label: id }));
+  }
+  return { scene, textures, motionDoc };
+}
+
+function openRealStage(
+  scene: Scene,
+  textures: ReadonlyMap<string, Texture>,
+  options?: {
+    idle?: Readonly<Record<string, string | null>>;
+    useMicrotaskDraw?: boolean;
+    onDraw?: () => void;
+  },
+) {
+  const clock = createStandInClock();
+  let draws = 0;
+  let waiting = false;
+  let afterDrawTask: (() => void) | undefined;
+  const draw = () => {
+    waiting = false;
+    afterDrawTask = undefined;
+    stageMotion.drawNow();
+    draws += 1;
+    options?.onDraw?.();
+  };
+  const changed = () => {
+    if (waiting) return;
+    waiting = true;
+    if (options?.useMicrotaskDraw) {
+      queueMicrotask(() => {
+        if (waiting) draw();
+      });
+    } else {
+      afterDrawTask = () => {
+        if (waiting) draw();
+      };
+    }
+  };
+  /** Advances the clock, drains all microtasks, then runs the end-of-frame draw slot. */
+  const stepFrame = async (ms: number) => {
+    clock.advance(ms);
+    await settle();
+    afterDrawTask?.();
+  };
+  const built = buildScene(scene, textures, changed);
+  const builtMap = new Map([[scene.id, { built }]]);
+  const stageMotion: StageMotion = createStageMotion(
+    { [scene.id]: scene },
+    builtMap,
+    textures,
+    changed,
+    () => clock.system.now(),
+  );
+  const stage = runStage({
+    element: elementFinder(new Map([[scene.id, built.elements]])),
+    clock: clock.system,
+    scenes: [scene.id],
+    onStage: [scene.id],
+    looks: new Map([[scene.id, new Set(scene.looks?.keys())]]),
+    createClips: stageMotion.createClips(
+      options?.idle ? new Map([[scene.id, options.idle]]) : undefined,
+    ),
+    arrange() {},
+    showLook(id, look) {
+      stageMotion.changeLook(id, look, () => built.setLook(look));
+    },
+  });
+  const turn = (tall: boolean) => {
+    stageMotion?.beforeViewChange(scene.id);
+    if (built.turn(tall)) {
+      stageMotion?.afterViewChange(scene.id);
+      built.layoutChanged();
+    }
+  };
+  const dispose = () => {
+    stage.dispose?.();
+    stageMotion?.destroy();
+    afterDrawTask = undefined;
+  };
+  return {
+    clock,
+    stage,
+    built,
+    turn,
+    draw,
+    stepFrame,
+    draws: () => draws,
+    dispose,
+  };
+}
+
+function meshOf(built: BuiltStageScene, elementId: string): Mesh | undefined {
+  const container = built.elements.get(elementId)?.container;
+  if (!container) return undefined;
+  const search = (node: Container): Mesh | undefined => {
+    if (node instanceof Mesh) return node;
+    for (const child of node.children) {
+      const found = search(child);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  return search(container);
+}
+
+function firstVertexY(built: BuiltStageScene, elementId: string) {
+  const mesh = meshOf(built, elementId);
+  if (!mesh || !(mesh.geometry instanceof MeshGeometry)) return undefined;
+  return mesh.geometry.positions[1];
+}
+
+function firstVertexX(built: BuiltStageScene, elementId: string) {
+  const mesh = meshOf(built, elementId);
+  if (!mesh || !(mesh.geometry instanceof MeshGeometry)) return undefined;
+  return mesh.geometry.positions[0];
+}
+
+describe.each(["stand-in", "real"] as const)(
+  "shared stage clip contract (%s)",
+  (kind) => {
+    async function setup(idle?: Readonly<Record<string, string | null>>) {
+      const { scene, textures } = await buildJumpFixture();
+      if (kind === "real") {
+        const opened = openRealStage(scene, textures, idle ? { idle } : {});
+        const heard: [string, Data][] = [];
+        opened.stage.running.listen((event, data) => heard.push([event, data]));
+        return {
+          clock: opened.clock,
+          stage: opened.stage,
+          heard,
+          turn: opened.turn,
+          dispose: opened.dispose,
+        };
+      }
+      const clock = createStandInClock();
+      const stage = createStandInStage(
+        clock.system,
+        {
+          arena: {
+            looks: ["bonus"],
+            elements: {
+              "hero-a": { x: 120, y: 300, width: 80, height: 120 },
+              "hero-air": {
+                x: 120,
+                y: 300,
+                width: 80,
+                height: 120,
+                visible: false,
+              },
+              "hero-b": { x: 520, y: 300, width: 80, height: 120 },
+              reels: { x: 0, y: 0, width: 300, height: 200 },
+            },
+            portrait: {
+              elements: {
+                "hero-a": { x: 80, y: 520, width: 80, height: 120 },
+                "hero-air": {
+                  x: 80,
+                  y: 520,
+                  width: 80,
+                  height: 120,
+                  visible: false,
+                },
+                "hero-b": { x: 280, y: 520, width: 80, height: 120 },
+                reels: { x: 0, y: 0, width: 300, height: 200 },
+              },
+            },
+            reels: {
+              element: "reels",
+              opening: { x: 170, y: 80, width: 300, height: 200 },
+              columns: 3,
+              rows: 2,
+            },
+            clips: scene.motion!.clips,
+            ...(idle && { idle }),
+          },
+        },
+        ["arena"],
+      );
+      const heard: [string, Data][] = [];
+      stage.running.listen((event, data) => heard.push([event, data]));
+      return {
+        clock,
+        stage: stage as StageRun,
+        heard,
+        turn: (tall: boolean) => stage.turn(tall),
+        dispose: () => stage.dispose?.(),
+      };
+    }
+
+    it("plays a clip on an element, fires markers, ends once, and restarts idle on snap", async () => {
+      const { clock, stage, heard, dispose } = await setup();
+      try {
+        expect(stage.running.read("idle")).toEqual([
+          { scene: "arena", element: "hero-a", clip: "idle" },
+          { scene: "arena", element: "hero-b", clip: "idle" },
+        ]);
+        const done = stage.running.call("playSceneClip", {
+          scene: "arena",
+          clip: "jump-seq",
+        });
+        clock.advance(300);
+        await settle();
+        expect(
+          heard.filter(([e]) => e === "clipMarker").map(([, d]) => d["marker"]),
+        ).toEqual(["takeoff"]);
+        clock.advance(700);
+        await settle();
+        expect(
+          heard.filter(([e]) => e === "clipMarker").map(([, d]) => d["marker"]),
+        ).toEqual(["takeoff", "landing"]);
+        clock.advance(300);
+        await expect(done).resolves.toMatchObject({
+          clip: "jump-seq",
+          reason: "finished",
+        });
+        expect(heard.filter(([e]) => e === "clipEnded")).toHaveLength(1);
+
+        // Missing clip finishes at once.
+        const missing = await stage.running.call("playClip", {
+          element: { scene: "arena", element: "hero-a" },
+          clip: "no-such-clip",
+        });
+        expect(missing).toMatchObject({
+          clip: "no-such-clip",
+          reason: "missing",
+        });
+
+        // Snap cancels a running clip and keeps idle running.
+        void stage.running.call("playClip", {
+          element: { scene: "arena", element: "hero-a" },
+          clip: "spin-loop",
+        });
+        clock.advance(64);
+        stage.running.snap();
+        expect(stage.running.read("playing")).toEqual([]);
+        expect(stage.running.read("idle")).toHaveLength(2);
+      } finally {
+        dispose();
+      }
+    });
+
+    it("stops two copies of one clip apart and keeps clips running across turn and look switch", async () => {
+      const { clock, stage, turn, dispose } = await setup();
+      try {
+        const a = stage.running.call("playSceneClip", {
+          scene: "arena",
+          clip: "sparkle",
+          position: { column: 0, row: 0 },
+        });
+        const b = stage.running.call("playSceneClip", {
+          scene: "arena",
+          clip: "sparkle",
+          position: { column: 1, row: 1 },
+        });
+        const playing = stage.running.read("playing") as readonly Data[];
+        expect(playing).toHaveLength(2);
+        await stage.running.call("stopClip", {
+          play: playing[0]!["play"] as number,
+        });
+        await expect(a).resolves.toMatchObject({
+          position: { column: 0, row: 0 },
+          reason: "stopped",
+        });
+        clock.advance(100);
+        turn(true);
+        await stage.running.call("setLook", { scene: "arena", look: "bonus" });
+        expect(stage.running.read("playing")).toHaveLength(1);
+        clock.advance(350);
+        await expect(b).resolves.toMatchObject({
+          position: { column: 1, row: 1 },
+          reason: "finished",
+        });
+      } finally {
+        dispose();
+      }
+    });
+  },
+);
+
+describe("real Pixi stage motion behavior", () => {
+  it("plays the 1.2s jump over idle, moves ground shadow only on whole movement, blends back to idle, and ends two figures apart", async () => {
+    const { scene, textures } = await buildJumpFixture();
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      const shadowSprite = built.art.get("ground-shadow")!;
+      draw();
+      const shadowRestY = shadowSprite.position.y;
+      // Idle is bone-only: hero-a moves (torso rotates) while ground shadow stays still!
+      const idleStartX = firstVertexX(built, "hero-a")!;
+      clock.advance(200);
+      draw();
+      expect(firstVertexX(built, "hero-a")).not.toBeCloseTo(idleStartX, 1);
+      expect(shadowSprite.position.y).toBeCloseTo(shadowRestY, 4);
+
+      // Start jump sequence on hero-a and shorter jump on hero-b simultaneously.
+      const markers: string[] = [];
+      stage.running.listen((event, data) => {
+        if (event === "clipMarker") markers.push(data["marker"] as string);
+      });
+      const seq = stage.running.call("playSceneClip", {
+        scene: "arena",
+        clip: "jump-seq",
+      });
+      const jumpB = stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-b" },
+        clip: "jump",
+      });
+
+      // Mid-air (t = 660 ms from jump start): hero-a lifted upward AND ground shadow followed whole!
+      clock.advance(660);
+      draw();
+      expect(markers).toEqual(["takeoff"]);
+      expect(firstVertexY(built, "hero-a")!).toBeLessThan(-30);
+      expect(shadowSprite.position.y).toBeLessThan(shadowRestY - 30);
+
+      // hero-b finishes at 700 ms while hero-a is still in flight.
+      clock.advance(60);
+      await expect(jumpB).resolves.toMatchObject({
+        clip: "jump",
+        subject: { kind: "element", scene: "arena", element: "hero-b" },
+        reason: "finished",
+      });
+      expect(stage.running.read("playing")).toHaveLength(1);
+
+      // Landing marker at 920 ms and finish at 1200 ms.
+      clock.advance(500);
+      await expect(seq).resolves.toMatchObject({
+        clip: "jump-seq",
+        reason: "finished",
+      });
+      expect(markers).toEqual(["takeoff", "landing"]);
+      draw();
+      // Shadow returns to rest when whole returns to identity.
+      expect(shadowSprite.position.y).toBeCloseTo(shadowRestY, 2);
+
+      // Blend back to idle: idle keeps moving hero-a afterwards.
+      clock.advance(160);
+      draw();
+      const postA = firstVertexX(built, "hero-a")!;
+      clock.advance(200);
+      draw();
+      expect(firstVertexX(built, "hero-a")).not.toBeCloseTo(postA, 1);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("holds drawing back across a marker-driven hide then show so every drawn frame shows exactly one of the two elements (including 50 ms frames)", async () => {
+    const { scene, textures } = await buildJumpFixture();
+    // Run the exact win-big sequence (both hero-a and hidden hero-air start at t=0;
+    // at takeoff marker, orchestration calls stage.hide(hero-a) then stage.show(hero-air)).
+    for (const stepMs of [16, 50]) {
+      const seenVisibility: [boolean, boolean][] = [];
+      const opened = openRealStage(scene, textures, {
+        onDraw() {
+          const a = opened.built.elements.get("hero-a")!.container.visible;
+          const air = opened.built.elements.get("hero-air")!.container.visible;
+          seenVisibility.push([a, air]);
+        },
+      });
+      try {
+        const graph = mustPass(
+          "graph",
+          buildGraph({
+            game: {
+              schemaVersion: 1,
+              title: "Pose swap",
+              math: { identity: "0".repeat(64) },
+              scenes: { arena: { revision: "1", plays: [] } },
+              stage: ["arena"],
+              sounds: {},
+              text: {},
+              frontend: {
+                locked: false,
+                children: {},
+                fields: {},
+                triggers: {},
+                exposes: {
+                  settings: {},
+                  triggers: {},
+                  events: {},
+                  children: {},
+                },
+                orchestrations: {
+                  swapAtTakeoff: {
+                    title: "Swap figure at takeoff",
+                    on: { target: "stage", event: "clipMarker" },
+                    phase: "main",
+                    do: [
+                      {
+                        block: "if",
+                        condition: {
+                          left: { from: "event.marker" },
+                          is: "equal",
+                          right: { value: "takeoff" },
+                        },
+                        then: [
+                          {
+                            block: "call",
+                            target: "stage",
+                            trigger: "hide",
+                            wait: true,
+                            with: {
+                              element: {
+                                value: { scene: "arena", element: "hero-a" },
+                              },
+                            },
+                          },
+                          {
+                            block: "call",
+                            target: "stage",
+                            trigger: "show",
+                            wait: true,
+                            with: {
+                              element: {
+                                value: { scene: "arena", element: "hero-air" },
+                              },
+                            },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              },
+              backend: {
+                locked: false,
+                children: {},
+                fields: {},
+                triggers: {},
+                exposes: {
+                  settings: {},
+                  triggers: {},
+                  events: {},
+                  children: {},
+                },
+                orchestrations: {},
+              },
+            },
+            side: "frontend",
+            libraries: [],
+            systems: [opened.clock, opened.stage],
+            engineFields,
+            scenes: { arena: scene },
+            report(err) {
+              throw err;
+            },
+          }),
+        );
+        const done = opened.stage.running.call("playSceneClip", {
+          scene: "arena",
+          clip: "win-big",
+        });
+        await opened.stepFrame(0);
+        for (let elapsed = 0; elapsed < 600; elapsed += stepMs) {
+          await opened.stepFrame(stepMs);
+        }
+        // By t=600 ms, hero-air is visible AND already at its mid-air height (was animated while hidden!).
+        expect(opened.built.elements.get("hero-a")!.container.visible).toBe(
+          false,
+        );
+        expect(opened.built.elements.get("hero-air")!.container.visible).toBe(
+          true,
+        );
+        expect(firstVertexY(opened.built, "hero-air")!).toBeLessThan(-60);
+        // Every single drawn frame had EXACTLY one of [hero-a, hero-air] visible!
+        expect(seenVisibility.length).toBeGreaterThan(2);
+        for (const [a, air] of seenVisibility) {
+          expect(a !== air, `step=${stepMs} saw [${a}, ${air}]`).toBe(true);
+        }
+        expect(seenVisibility).toContainEqual([true, false]);
+        expect(seenVisibility).toContainEqual([false, true]);
+        opened.clock.advance(700);
+        await expect(done).resolves.toMatchObject({
+          clip: "win-big",
+          reason: "finished",
+        });
+        graph.stop();
+      } finally {
+        opened.dispose();
+      }
+    }
+  });
+
+  it("proves queueMicrotask drawing would have drawn a broken both-hidden frame between hide and show", async () => {
+    const { scene, textures } = await buildJumpFixture();
+    const seenVisibility: [boolean, boolean][] = [];
+    const opened = openRealStage(scene, textures, {
+      useMicrotaskDraw: true,
+      onDraw() {
+        const a = opened.built.elements.get("hero-a")!.container.visible;
+        const air = opened.built.elements.get("hero-air")!.container.visible;
+        seenVisibility.push([a, air]);
+      },
+    });
+    try {
+      opened.stage.running.listen((event, data) => {
+        if (event === "clipMarker" && data["marker"] === "takeoff") {
+          void (async () => {
+            await opened.stage.running.call("hide", {
+              element: { scene: "arena", element: "hero-a" },
+            });
+            await opened.stage.running.call("show", {
+              element: { scene: "arena", element: "hero-air" },
+            });
+          })();
+        }
+      });
+      void opened.stage.running.call("playSceneClip", {
+        scene: "arena",
+        clip: "win-big",
+      });
+      await settle();
+      opened.clock.advance(300);
+      await settle();
+      expect(seenVisibility).toContainEqual([false, false]);
+    } finally {
+      opened.dispose();
+    }
+  });
+
+  it("keeps a prop's older fitted picture and moves it while swapped layers show new pictures and rest", async () => {
+    const { scene, textures } = await buildJumpFixture({
+      replacePropPicture: true,
+      swapLayers: true,
+    });
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      draw();
+      // Prop hero-a has a bound rig using its OLD fitted picture (hero-a-land), not hero-a-new!
+      const propMesh = meshOf(built, "hero-a");
+      expect(propMesh).toBeDefined();
+      expect(propMesh?.texture.label).toBe("hero-a-land");
+      expect(built.art.get("hero-a-art")?.renderable).toBe(false);
+
+      // The three swapped layers (bg, frame, fg) have NO active rig and show their NEW pictures!
+      for (const [id, expected] of [
+        ["bg", "bg-2"],
+        ["frame", "frame-2"],
+        ["fg", "fg-2"],
+      ] as const) {
+        expect(meshOf(built, id)).toBeUndefined();
+        expect(built.art.get(id)?.texture.label).toBe(expected);
+        expect(built.art.get(id)?.renderable).toBe(true);
+      }
+
+      // Playing clips: prop moves, swapped layers rest.
+      void stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "jump",
+      });
+      void stage.running.call("playClip", {
+        element: { scene: "arena", element: "bg" },
+        clip: "sway",
+      });
+      clock.advance(660);
+      draw();
+      expect(firstVertexY(built, "hero-a")!).toBeLessThan(-30);
+      expect(meshOf(built, "bg")).toBeUndefined();
+      expect(built.art.get("bg")?.renderable).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("continues a clip across a turn and look switch even when the new picture has no rig and rests", async () => {
+    const { scene, textures } = await buildJumpFixture({
+      portraitNoRigForHeroA: true,
+      bonusNoRigForHeroA: true,
+    });
+    const { clock, stage, built, turn, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      const done = stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "jump",
+      });
+      clock.advance(300);
+      draw();
+      expect(meshOf(built, "hero-a")?.texture.label).toBe("hero-a-land");
+
+      // Turn to portrait (no rig for hero-a-port): rests with portrait picture, clip keeps time!
+      turn(true);
+      draw();
+      expect(meshOf(built, "hero-a")).toBeUndefined();
+      expect(built.art.get("hero-a-art")?.texture.label).toBe("hero-a-port");
+      expect(built.art.get("hero-a-art")?.renderable).toBe(true);
+
+      // Advance 360 ms while resting in portrait, then turn back to landscape: at t=660 ms (mid-air)!
+      clock.advance(360);
+      turn(false);
+      draw();
+      expect(meshOf(built, "hero-a")?.texture.label).toBe("hero-a-land");
+      expect(firstVertexY(built, "hero-a")!).toBeLessThan(-30);
+
+      // Switch to bonus look (no rig for hero-a-bonus): rests with bonus picture, reusing mesh.
+      await stage.running.call("setLook", { scene: "arena", look: "bonus" });
+      draw();
+      expect(meshOf(built, "hero-a")?.parent?.parent?.parent?.visible).toBe(
+        false,
+      );
+      expect(built.art.get("hero-a-art")?.texture.label).toBe("hero-a-bonus");
+      expect(built.art.get("hero-a-art")?.renderable).toBe(true);
+
+      clock.advance(600);
+      await expect(done).resolves.toMatchObject({
+        clip: "jump",
+        reason: "finished",
+      });
+    } finally {
+      dispose();
+    }
+  });
+
+  it("places element effects directly in front of the element (behind foreground) and screen effects in front of everything, while element pose holds for bent rigs", async () => {
+    const { scene, textures } = await buildJumpFixture();
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      // Moving/fading/hiding the element applies to its bent drawing too.
+      const hero = built.elements.get("hero-a")!;
+      hero.move(25, -15);
+      hero.fade(0.4);
+      draw();
+      const heroMesh = meshOf(built, "hero-a")!;
+      expect(hero.container.position.x).toBe(145);
+      expect(hero.container.position.y).toBe(285);
+      expect(hero.container.alpha).toBeCloseTo(0.4);
+      // Mesh sits inside hero's container so it inherits move/fade/hide.
+      let cur: Container | null = heroMesh;
+      let underHero = false;
+      while (cur) {
+        if (cur === hero.container) {
+          underHero = true;
+          break;
+        }
+        cur = cur.parent;
+      }
+      expect(underHero).toBe(true);
+
+      // Element effect sits inside hero-a (behind fg in scene.container), screen effect is last in scene.container.
+      void stage.running.call("playSceneClip", {
+        scene: "arena",
+        clip: "hero-burst",
+      });
+      void stage.running.call("playSceneClip", {
+        scene: "arena",
+        clip: "screen-burst",
+      });
+      clock.advance(100);
+      draw();
+      const elementFront = built.frontContainer("hero-a")!;
+      const screenFront = built.frontContainer()!;
+      expect(elementFront.parent).toBe(hero.container);
+      expect(elementFront.mask).toBeFalsy();
+      expect(elementFront.children.length).toBeGreaterThan(0);
+      expect(screenFront.parent).toBe(built.container);
+      expect(built.container.children.at(-1)).toBe(screenFront);
+      expect(screenFront.children.length).toBeGreaterThan(0);
+      const heroIndex = built.container.children.indexOf(hero.container);
+      const fgIndex = built.container.children.indexOf(
+        built.elements.get("fg")!.container,
+      );
+      expect(heroIndex).toBeLessThan(fgIndex);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("forwards blend and strength from play triggers through the real stage player", async () => {
+    const { scene, textures } = await buildJumpFixture();
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+      { idle: { "hero-a": null, "hero-b": null } },
+    );
+    try {
+      // Strength 0 holds the rest pose for movements while keeping clip end time.
+      const zeroDone = stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "jump",
+        strength: 0,
+      });
+      clock.advance(660);
+      draw();
+      expect(firstVertexY(built, "hero-a")!).toBeCloseTo(0);
+      clock.advance(600);
+      await expect(zeroDone).resolves.toMatchObject({
+        clip: "jump",
+        reason: "finished",
+      });
+
+      // Half strength halves the movement displacement compared to full strength.
+      const halfDone = stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "jump",
+        strength: 0.5,
+        blend: 0,
+      });
+      clock.advance(660);
+      draw();
+      const halfY = firstVertexY(built, "hero-a")!;
+      expect(halfY).toBeLessThan(-15);
+      clock.advance(600);
+      await expect(halfDone).resolves.toMatchObject({ reason: "finished" });
+
+      const fullDone = stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "jump",
+        strength: 1,
+        blend: 0,
+      });
+      clock.advance(660);
+      draw();
+      const fullY = firstVertexY(built, "hero-a")!;
+      // Scale and rotation compose slightly non-linearly, so full is ~2x half within 1 px.
+      expect(fullY).toBeLessThan(halfY - 30);
+      expect(Math.abs(fullY - halfY * 2)).toBeLessThan(1);
+      clock.advance(600);
+      await expect(fullDone).resolves.toMatchObject({ reason: "finished" });
+
+      // Overlapping blend comparison: mid-blend at +200 ms with blend: 400 differs from default 120 ms,
+      // and blend: 0 snaps immediately at +0 ms instead of holding the previous pose.
+      void stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "jump",
+        blend: 0,
+      });
+      clock.advance(600);
+      draw();
+      const midAirY = firstVertexY(built, "hero-a")!;
+      expect(midAirY).toBeLessThan(-40);
+
+      // Start `idle` (near rest, y ~ 0) over `jump` with blend: 400 and sample at +200 ms (past default 120 ms).
+      const slowIdle = stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "idle",
+        blend: 400,
+      });
+      clock.advance(200);
+      draw();
+      const midBlendY = firstVertexY(built, "hero-a")!;
+      // Halfway between mid-air jump and idle: clearly still elevated (default 120 ms would already be at idle ~0).
+      expect(midBlendY).toBeLessThan(-10);
+      await stage.running.call("stopClip", {
+        element: { scene: "arena", element: "hero-a" },
+      });
+      await slowIdle;
+
+      // Now compare blend: 0 at +0 ms over `jump`: jumps immediately to idle (~0) instead of staying in mid-air.
+      void stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "jump",
+        blend: 0,
+      });
+      clock.advance(600);
+      draw();
+      expect(firstVertexY(built, "hero-a")!).toBeLessThan(-40);
+      const instantIdle = stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "idle",
+        blend: 0,
+      });
+      draw();
+      expect(firstVertexY(built, "hero-a")!).toBeGreaterThan(-10);
+      await stage.running.call("stopClip", {
+        element: { scene: "arena", element: "hero-a" },
+      });
+      await instantIdle;
+
+      // Strength 0 draws no particles for effects while keeping clip end time.
+      const zeroEffect = stage.running.call("playSceneClip", {
+        scene: "arena",
+        clip: "hero-burst",
+        strength: 0,
+      });
+      clock.advance(100);
+      draw();
+      expect(built.frontContainer("hero-a")!.children).toHaveLength(0);
+      clock.advance(350);
+      await expect(zeroEffect).resolves.toMatchObject({
+        clip: "hero-burst",
+        reason: "finished",
+      });
+    } finally {
+      dispose();
+    }
+  });
+
+  it("lets a clipStarted listener stop, takeOff, or snap the play on the real stage without hanging", async () => {
+    const { scene, textures } = await buildJumpFixture();
+    const { stage, draw, dispose } = openRealStage(scene, textures);
+    try {
+      let stopDone: Promise<Record<string, unknown>> | undefined;
+      const unlisten = stage.running.listen((event, data) => {
+        if (event === "clipStarted" && data["clip"] === "idle") {
+          stopDone = stage.running.call("stopClip", {
+            play: data["play"] as number,
+          });
+        }
+      });
+      const playDone = stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "idle",
+      });
+      expect((await stopDone)?.["problem"]).toBeUndefined();
+      await expect(playDone).resolves.toMatchObject({
+        clip: "idle",
+        reason: "stopped",
+      });
+      expect(stage.running.read("playing")).toEqual([]);
+      draw();
+      unlisten();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("reflects hide, fade, and move of a child artwork on the rig's band and reuses the same mesh across look changes", async () => {
+    const { scene, textures } = await buildJumpFixture({
+      bonusNoRigForHeroA: true,
+    });
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      void stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "jump",
+        blend: 0,
+      });
+      clock.advance(400);
+      draw();
+      const meshBefore = meshOf(built, "hero-a")!;
+      expect(meshBefore).toBeDefined();
+      const artBand = meshBefore.parent!;
+
+      // Hiding, fading, and moving the child artwork element must apply to the rig band.
+      const heroArt = { scene: "arena", element: "hero-a-art" };
+      await stage.running.call("hide", { element: heroArt });
+      draw();
+      expect(artBand.visible).toBe(false);
+
+      await stage.running.call("show", { element: heroArt });
+      await stage.running.call("fade", { element: heroArt, to: 0 });
+      draw();
+      expect(artBand.visible).toBe(true);
+      expect(artBand.alpha).toBe(0);
+
+      await stage.running.call("fade", { element: heroArt, to: 1 });
+      await stage.running.call("move", { element: heroArt, x: 110, y: -20 });
+      draw();
+      expect(artBand.alpha).toBe(1);
+      expect(artBand.position.x).toBe(110);
+      expect(artBand.position.y).toBe(-20);
+
+      // Switching to bonus look (no rig -> rests) and back reuses the exact same Mesh node.
+      const countNodes = (node: Container): number =>
+        1 + node.children.reduce((sum, child) => sum + countNodes(child), 0);
+      const nodesBefore = countNodes(built.container);
+
+      await stage.running.call("setLook", { scene: "arena", look: "bonus" });
+      draw();
+      expect(built.art.get("hero-a-art")?.renderable).toBe(true);
+      expect(built.art.get("hero-a-art")?.texture.label).toBe("hero-a-bonus");
+      expect(meshBefore.destroyed).toBe(false);
+      // Mesh must not be visible while resting in bonus look.
+      let visibleInChain = true;
+      for (let cur: Container | null = meshBefore; cur; cur = cur.parent) {
+        if (!cur.visible) {
+          visibleInChain = false;
+          break;
+        }
+      }
+      expect(visibleInChain).toBe(false);
+      expect(countNodes(built.container)).toBe(nodesBefore);
+
+      await stage.running.call("setLook", { scene: "arena" });
+      draw();
+      expect(meshOf(built, "hero-a")).toBe(meshBefore);
+      expect(meshBefore.destroyed).toBe(false);
+      expect(countNodes(built.container)).toBe(nodesBefore);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("plays a replacement clip with the same name on the same element without changing the trigger call", async () => {
+    const first = await buildJumpFixture();
+    // Replace the `jump` clip on `hero-a` with a new clip id and opposite displacement (downward +40 px).
+    const replacedDoc: MotionDocument = {
+      ...first.motionDoc,
+      clips: first.motionDoc.clips.map((clip) =>
+        clip.kind === "movement" &&
+        clip.target.kind === "element" &&
+        clip.target.id === "hero-a" &&
+        clip.name === "jump"
+          ? {
+              ...clip,
+              id: "hero-a-jump-v2",
+              whole: [
+                { at: 0, pose: [0, 0, 0, 1, 1] },
+                { at: 0.5, pose: [0, 40, 0, 1, 1] },
+                { at: 1, pose: [0, 0, 0, 1, 1] },
+              ],
+              bones: [],
+            }
+          : clip,
+      ),
+    };
+    const checksum = await motionChecksum(replacedDoc);
+    const secondScene = await loadSceneMotion(
+      readScene({
+        ...first.scene.document,
+        animation: { ...first.scene.document.animation!, motion: checksum },
+      }),
+      replacedDoc,
+    );
+
+    const call = {
+      element: { scene: "arena", element: "hero-a" },
+      clip: "jump",
+      blend: 0,
+    };
+    const stage1 = openRealStage(first.scene, first.textures, {
+      idle: { "hero-a": null, "hero-b": null },
+    });
+    const stage2 = openRealStage(secondScene, first.textures, {
+      idle: { "hero-a": null, "hero-b": null },
+    });
+    try {
+      void stage1.stage.running.call("playClip", call);
+      void stage2.stage.running.call("playClip", call);
+      stage1.clock.advance(600);
+      stage2.clock.advance(600);
+      stage1.draw();
+      stage2.draw();
+      // Original jump rises (y < -40); replacement clip with the same name drops (y > +30).
+      expect(firstVertexY(stage1.built, "hero-a")!).toBeLessThan(-40);
+      expect(firstVertexY(stage2.built, "hero-a")!).toBeGreaterThan(30);
+    } finally {
+      stage1.dispose();
+      stage2.dispose();
+    }
+  });
+
+  it("clears retained stopped poses on snap so the first drawing matches a clean snap", async () => {
+    const { scene, textures } = await buildJumpFixture();
+    const dirty = openRealStage(scene, textures);
+    const clean = openRealStage(scene, textures);
+    try {
+      void dirty.stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "jump",
+        blend: 0,
+      });
+      dirty.clock.advance(608);
+      clean.clock.advance(608);
+      dirty.draw();
+      await dirty.stage.running.call("stopClip", {
+        element: { scene: "arena", element: "hero-a" },
+      });
+
+      // Immediate snap on both stages; the first drawing and subsequent frames must match cleanly.
+      dirty.stage.running.snap();
+      clean.stage.running.snap();
+      for (let frame = 0; frame < 4; frame += 1) {
+        if (frame > 0) {
+          dirty.clock.advance(16);
+          clean.clock.advance(16);
+        }
+        dirty.draw();
+        clean.draw();
+        expect(firstVertexY(dirty.built, "hero-a")!).toBeCloseTo(
+          firstVertexY(clean.built, "hero-a")!,
+          4,
+        );
+      }
+    } finally {
+      dirty.dispose();
+      clean.dispose();
+    }
+  });
+
+  it("keeps unchanged hero-b mesh, play, and place when switching to a rigged bonus look for hero-a", async () => {
+    const { scene, textures } = await buildJumpFixture();
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      void stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "jump",
+        blend: 0,
+      });
+      clock.advance(608);
+      draw();
+      const heroBMeshBefore = meshOf(built, "hero-b")!;
+      const heroBYBefore = firstVertexY(built, "hero-b")!;
+      expect(heroBMeshBefore).toBeDefined();
+
+      // Switch to bonus look where hero-a has a different rigged picture and hero-b is unchanged.
+      await stage.running.call("setLook", { scene: "arena", look: "bonus" });
+      draw();
+      expect(meshOf(built, "hero-b")).toBe(heroBMeshBefore);
+      expect(heroBMeshBefore.destroyed).toBe(false);
+      expect(firstVertexY(built, "hero-b")!).toBeCloseTo(heroBYBefore, 4);
+      // Neither element shows its rest sprite while its rig is active.
+      expect(built.art.get("hero-a-art")?.renderable).toBe(false);
+      expect(built.art.get("hero-b-art")?.renderable).toBe(false);
+
+      // Return to normal look: hero-b still keeps the exact same mesh.
+      await stage.running.call("setLook", { scene: "arena" });
+      draw();
+      expect(meshOf(built, "hero-b")).toBe(heroBMeshBefore);
+      expect(heroBMeshBefore.destroyed).toBe(false);
+      expect(built.art.get("hero-a-art")?.renderable).toBe(false);
+      expect(built.art.get("hero-b-art")?.renderable).toBe(false);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("refreshes a kept element's own-picture shadow rest position when a look changes it at rest or mid-movement", async () => {
+    // 1. Switch look at rest, then play a whole-element movement on hero-b.
+    {
+      const { scene, textures } = await buildJumpFixture({
+        heroBShadowLook: true,
+      });
+      const { clock, stage, built, draw, dispose } = openRealStage(
+        scene,
+        textures,
+      );
+      try {
+        draw();
+        const meshBefore = meshOf(built, "hero-b")!;
+        const shadow = built.art.get("hero-b-shadow")!;
+        expect(shadow.position.x).toBeCloseTo(-35);
+        expect(shadow.position.y).toBeCloseTo(-10);
+
+        await stage.running.call("setLook", { scene: "arena", look: "bonus" });
+        draw();
+        expect(meshOf(built, "hero-b")).toBe(meshBefore);
+        expect(shadow.position.x).toBeCloseTo(-5);
+        expect(shadow.position.y).toBeCloseTo(-2);
+
+        const done = stage.running.call("playClip", {
+          element: { scene: "arena", element: "hero-b" },
+          clip: "jump",
+          blend: 0,
+        });
+        clock.advance(385);
+        draw();
+        // Mid-movement: shadow moved upward from (-5, -2) with whole element.
+        expect(shadow.position.y).toBeLessThan(-30);
+
+        clock.advance(450);
+        draw();
+        await done;
+        // After movement ends: shadow rests at bonus pivot (-5, -2), NOT old (-35, -10).
+        expect(shadow.position.x).toBeCloseTo(-5);
+        expect(shadow.position.y).toBeCloseTo(-2);
+        expect(meshOf(built, "hero-b")).toBe(meshBefore);
+      } finally {
+        dispose();
+      }
+    }
+
+    // 2. Switch look in the middle of hero-b's whole-element movement.
+    {
+      const { scene, textures } = await buildJumpFixture({
+        heroBShadowLook: true,
+      });
+      const { clock, stage, built, draw, dispose } = openRealStage(
+        scene,
+        textures,
+      );
+      try {
+        const done = stage.running.call("playClip", {
+          element: { scene: "arena", element: "hero-b" },
+          clip: "jump",
+          blend: 0,
+        });
+        clock.advance(385);
+        draw();
+        const meshBefore = meshOf(built, "hero-b")!;
+        const heroBYBefore = firstVertexY(built, "hero-b")!;
+        const shadow = built.art.get("hero-b-shadow")!;
+        expect(shadow.position.y).toBeLessThan(-30);
+
+        // Switch to bonus look mid-movement: hero-b keeps its mesh, play, and place.
+        await stage.running.call("setLook", { scene: "arena", look: "bonus" });
+        draw();
+        expect(meshOf(built, "hero-b")).toBe(meshBefore);
+        expect(firstVertexY(built, "hero-b")!).toBeCloseTo(heroBYBefore, 4);
+
+        // Finish movement: shadow must settle at bonus rest (-5, -2), NOT (-35, -10) or a moved pose.
+        clock.advance(450);
+        draw();
+        await done;
+        expect(shadow.position.x).toBeCloseTo(-5);
+        expect(shadow.position.y).toBeCloseTo(-2);
+        expect(meshOf(built, "hero-b")).toBe(meshBefore);
+      } finally {
+        dispose();
+      }
+    }
+  });
+
+  it("plays a named-picture clip on the stage, switches faces across a look change, and includes portrait named pictures in required animation pictures", async () => {
+    const { scene, textures, motionDoc } = await buildJumpFixture();
+    const withNamed: MotionDocument = {
+      ...motionDoc,
+      rigs: motionDoc.rigs.map((rig) => {
+        if (rig.target.kind !== "element" || rig.target.id !== "hero-a") {
+          return rig;
+        }
+        return {
+          ...rig,
+          parts: rig.parts.map((part) => ({
+            ...part,
+            pictures: { closed: { pictureId: `${rig.variant.id}-closed` } },
+          })),
+        };
+      }),
+      clips: [
+        ...motionDoc.clips,
+        {
+          kind: "movement",
+          id: "hero-a-blink",
+          name: "blink",
+          target: { kind: "element", id: "hero-a" },
+          length: 1000,
+          hold: 0,
+          strength: 1,
+          easing: "even",
+          bones: [],
+          pictures: [
+            {
+              partId: "body",
+              keys: [
+                { at: 0.2, picture: "closed" },
+                { at: 0.6, picture: null },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const nextHash = await motionChecksum(withNamed);
+    const updatedDoc = {
+      ...scene.document,
+      animation: {
+        ...scene.document.animation!,
+        motion: nextHash,
+      },
+    };
+    const namedScene = await loadSceneMotion(readScene(updatedDoc), withNamed);
+    // Portrait named picture is collected by loadSceneMotion so missing portrait pictures disable animation cleanly with a warning.
+    expect(namedScene.motion?.pictures).toContain("hero-a-port-closed");
+
+    const texLandClosed = new Texture({ label: "hero-a-land-closed" });
+    const texPortClosed = new Texture({ label: "hero-a-port-closed" });
+    const texBonusClosed = new Texture({ label: "hero-a-bonus-closed" });
+    const namedTextures = new Map(textures);
+    namedTextures.set("hero-a-land-closed", texLandClosed);
+    namedTextures.set("hero-a-port-closed", texPortClosed);
+    namedTextures.set("hero-a-bonus-closed", texBonusClosed);
+
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      namedScene,
+      namedTextures,
+    );
+    try {
+      const done = stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "blink",
+        blend: 0,
+      });
+      clock.advance(100);
+      draw();
+      expect(meshOf(built, "hero-a")?.texture).toBe(
+        namedTextures.get("hero-a-land"),
+      );
+
+      clock.advance(200); // t = 300 ms: closed eyes in base look
+      draw();
+      expect(meshOf(built, "hero-a")?.texture).toBe(texLandClosed);
+
+      // Switch to bonus look mid-blink: stage updates and shows the bonus look's closed face,
+      // while hero-b (whose picture stays) keeps the exact same Mesh node with no new nodes created.
+      const heroBMeshBefore = meshOf(built, "hero-b");
+      expect(heroBMeshBefore).toBeDefined();
+      await stage.running.call("setLook", { scene: "arena", look: "bonus" });
+      draw();
+      expect(meshOf(built, "hero-a")?.texture).toBe(texBonusClosed);
+      expect(meshOf(built, "hero-b")).toBe(heroBMeshBefore);
+
+      // Past 600 ms: returns to bonus look's open face.
+      clock.advance(400); // t = 700 ms
+      draw();
+      expect(meshOf(built, "hero-a")?.texture).toBe(
+        namedTextures.get("hero-a-bonus"),
+      );
+
+      clock.advance(400);
+      draw();
+      await done;
+    } finally {
+      dispose();
+    }
+
+    // Missing Portrait named picture causes createStageMotion to fail cleanly so stage/index.ts warns and rests.
+    const withoutPortraitClosed = new Map(namedTextures);
+    withoutPortraitClosed.delete("hero-a-port-closed");
+    const builtMissing = buildScene(
+      namedScene,
+      withoutPortraitClosed,
+      () => {},
+    );
+    expect(() =>
+      createStageMotion(
+        { [namedScene.id]: namedScene },
+        new Map([[namedScene.id, { built: builtMissing }]]),
+        withoutPortraitClosed,
+        () => {},
+        () => 0,
+      ),
+    ).toThrow(/hero-a-port-closed/);
+  });
+});

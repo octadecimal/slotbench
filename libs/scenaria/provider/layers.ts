@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
 import sharp from 'sharp';
-import { OperationInput, OperationResult, Region, contains, isConceptLayerOperation } from '../contracts/index.ts';
+import { OperationInput, OperationResult, Region, contains, isConceptLayerOperation, isSymbolStageOperation } from '../contracts/index.ts';
 import { expandCrop, guidance, lighting, lightingClearance, punch, type PriorMask } from './masks.ts';
 import { lookupLayer, ProviderError, reelAreaPrompt, segmenter, selectLayerWorkflow } from './workflows.ts';
 import { recoverRails } from './rails.ts';
@@ -72,7 +72,8 @@ export async function readLayerSource(operation: Layer, resolve: LayerResolver |
 export async function prepareLayer(raw: unknown, prefix: string, resolve: LayerResolver | undefined, signal: AbortSignal,
   find: typeof lookupLayer = lookupLayer) {
   const parsed = OperationInput.safeParse(raw);
-  if (!parsed.success || parsed.data.operation.kind === 'concept' || isConceptLayerOperation(parsed.data.operation)) {
+  if (!parsed.success || parsed.data.operation.kind === 'concept' || isConceptLayerOperation(parsed.data.operation)
+    || isSymbolStageOperation(parsed.data.operation)) {
     reject('Invalid layer request');
   }
   const { workflow, operation, requestId } = parsed.data;

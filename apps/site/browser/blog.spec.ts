@@ -1,9 +1,13 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { paths, watch } from "./support.ts";
 
+const calmOrWild = "/blog/same-96-percent-very-different-night";
 const post = "/blog/one-picture-one-slot-game";
 const breed = "/blog/how-to-breed-a-slot-game";
+const belong = "/blog/the-star-that-didnt-belong";
 const posts = [
+  { path: belong, product: "scenaria" },
+  { path: calmOrWild, product: "emotiona" },
   { path: post, product: "scenaria" },
   { path: breed, product: "emotiona" },
 ];
@@ -26,6 +30,7 @@ for (const { path, product } of posts) {
       const pictures = page.locator("img");
       expect(await page.locator("article img").count()).toBeGreaterThan(0);
       for (const picture of await pictures.all()) {
+        if (await picture.isHidden()) continue;
         await picture.scrollIntoViewIfNeeded();
         await expect(picture).not.toHaveJSProperty("naturalWidth", 0);
       }
@@ -50,7 +55,7 @@ test("the home and blog pages link to the blog in the footer, and product pages 
 });
 
 for (const width of widths) {
-  test(`blog index lists both posts newest first at ${width}px`, async ({ page, baseURL }) => {
+  test(`blog index lists all posts newest first at ${width}px`, async ({ page, baseURL }) => {
     if (!baseURL) throw new Error("Missing local site URL");
     const problems = watch(page, baseURL);
     await page.route((url) => url.origin !== baseURL, (route) => route.abort());
@@ -66,7 +71,12 @@ for (const width of widths) {
     await expect(page.locator('link[rel="expect"]')).toHaveAttribute("href", "#access");
     await expect(page.locator("#access")).toBeAttached();
     const entries = page.locator("a.entry");
-    await expect(entries.locator("h2")).toHaveText(["One picture in, one slot game out", "How to breed a slot game"]);
+    await expect(entries.locator("h2")).toHaveText([
+      "The star that didn’t belong",
+      "Same 96%, very different night",
+      "One picture in, one slot game out",
+      "How to breed a slot game",
+    ]);
     for (const entry of await entries.all()) {
       await expect(entry.locator("img")).not.toHaveJSProperty("naturalWidth", 0);
     }

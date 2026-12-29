@@ -2,6 +2,7 @@ import type {
   SceneSounds,
   SoundBank,
 } from "mechanaria-engine-core/systems/frontend/audio";
+import { animationOnlyImages } from "mechanaria-engine-frontend/scene";
 import { createAssets } from "mechanaria-engine-frontend/systems/assets";
 import { createAudio } from "mechanaria-engine-frontend/systems/audio";
 import { createClock } from "mechanaria-engine-frontend/systems/clock";
@@ -13,8 +14,16 @@ import { scenesOf } from "./game-parts.ts";
 /** What a page needs of a game besides its files. */
 interface Given {
   readonly bank?: SoundBank;
-  /** What each scene plays while it is on stage. */
-  readonly plays?: SceneSounds;
+  /** What each scene plays while it is on stage, and its idle clip overrides. */
+  readonly plays?: Readonly<
+    Record<
+      string,
+      {
+        readonly plays: readonly string[];
+        readonly idle?: Readonly<Record<string, string | null>> | undefined;
+      }
+    >
+  >;
   /** Front first. Every scene, unless it is given. */
   readonly onStage?: readonly string[];
 }
@@ -41,23 +50,33 @@ export async function startSystems(
   const canvas = page.querySelector("canvas");
   const progress = page.querySelector("progress");
   if (!canvas || !progress) throw new Error("The page has no canvas.");
+  for (const warning of scene.warnings ?? []) console.warn(warning.message);
   const clock = createClock();
-  const assets = createAssets(manifest, assetsAt);
+  const assets = createAssets(manifest, assetsAt, {
+    optionalImages: animationOnlyImages(scene),
+  });
   const stopShowing = clock.system.eachFrame(() => {
     progress.value = assets.running.read("progress") as number;
   });
   try {
     await assets.load();
+    const idle = new Map<string, Readonly<Record<string, string | null>>>();
+    for (const [id, entry] of Object.entries(plays)) {
+      if (entry.idle) idle.set(id, entry.idle);
+    }
     const stage = await createStage({
       canvas,
       clock: clock.system,
       assets: assets.system,
+      loadImage: assets.loadImage,
       scenes: scenesOf({ scene }),
       onStage,
+      ...(idle.size > 0 && { idle }),
     });
+    const sceneSounds: SceneSounds = plays;
     const audio = await createAudio({
       bank,
-      scenes: plays,
+      scenes: sceneSounds,
       page,
       assets: assets.system,
       stage,

@@ -10,24 +10,36 @@ import {
 
 export interface LoadedAssets extends RunningSystem<Assets> {
   /**
-   * Loads every file of the manifest. Rejects when an image is missing. The game goes on
-   * without a sound, and `failed` says which one.
+   * Loads every required file of the manifest. Rejects when a required image is missing.
+   * The game goes on without a sound, and `failed` says which one.
    */
   readonly load: () => Promise<void>;
+  /** Loads one image on demand (used for optional animation-only pictures). */
+  readonly loadImage: (id: string) => Promise<Uint8Array<ArrayBuffer>>;
+}
+
+export interface CreateAssetsOptions {
+  /** Image ids used only by animations; omitted from required startup loading. */
+  readonly optionalImages?: ReadonlySet<string>;
 }
 
 /** Loads the files of a manifest. `base` is the address of the folder it is in. */
 export function createAssets(
   manifest: AssetManifest,
   base: string,
+  options?: CreateAssetsOptions,
 ): LoadedAssets {
   const files = new Map<string, Uint8Array<ArrayBuffer>>();
-  const filesOf = (records: AssetManifest["images"]) =>
-    Object.values(records).flatMap(({ levels }) =>
-      levels.map(({ file }) => file),
-    );
-  const needed = new Set(filesOf(manifest.images));
-  const wanted = new Set([...needed, ...filesOf(manifest.sounds)]);
+  const optional = options?.optionalImages;
+  const needed = new Set(
+    Object.entries(manifest.images)
+      .filter(([id]) => !optional?.has(id))
+      .flatMap(([, { levels }]) => levels.map(({ file }) => file)),
+  );
+  const sounds = Object.values(manifest.sounds).flatMap(({ levels }) =>
+    levels.map(({ file }) => file),
+  );
+  const wanted = new Set([...needed, ...sounds]);
   let done = 0;
   let announce: (event: string, data?: { file: string }) => void;
 
@@ -39,11 +51,16 @@ export function createAssets(
     if (!bytes) throw new Error(`"${id}" is not loaded.`);
     return bytes;
   };
+  const fetchBytes = async (file: string) => {
+    const response = await fetch(new URL(file, base));
+    if (!response.ok) throw new Error(`The server says ${response.status}.`);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    files.set(file, bytes);
+    return bytes;
+  };
   const loadFile = async (file: string) => {
     try {
-      const response = await fetch(new URL(file, base));
-      if (!response.ok) throw new Error(`The server says ${response.status}.`);
-      files.set(file, new Uint8Array(await response.arrayBuffer()));
+      await fetchBytes(file);
     } catch (cause) {
       announce("failed", { file });
       if (needed.has(file)) {
@@ -71,6 +88,21 @@ export function createAssets(
     async load() {
       await Promise.all([...wanted].map(loadFile));
       announce("loaded");
+    },
+    async loadImage(id) {
+      const file = Object.hasOwn(manifest.images, id)
+        ? manifest.images[id]?.levels[0]?.file
+        : undefined;
+      if (file === undefined) {
+        throw new Error(`No file for animation picture "${id}".`);
+      }
+      const existing = files.get(file);
+      if (existing) return existing;
+      try {
+        return await fetchBytes(file);
+      } catch (cause) {
+        throw new Error(`Could not load ${file}.`, { cause });
+      }
     },
   };
 }

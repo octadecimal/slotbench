@@ -63,6 +63,7 @@ function particlesAt(
   recipe: ParticleRecipe,
   time: number,
   seed: number,
+  strength: number,
 ): Particle[] {
   const { emission, life, speed, spin, angle, drag, gravity, sprite } = recipe;
   const rate = emission.kind === "stream" ? emission.rate : 0;
@@ -128,7 +129,7 @@ function particlesAt(
         gravity * fall,
       angle: between(spin, 6) * seconds,
       size: ramp(recipe.size, t),
-      opacity: ramp(recipe.opacity, t),
+      opacity: ramp(recipe.opacity, t) * strength,
       color: ramp(recipe.color, t, mixColor),
       frame: sprite.kind === "frames" ? frameIndex(sprite, age, true) : 0,
     });
@@ -140,16 +141,27 @@ export function effectAt(
   clip: LiveEffect & { place: PlacedAt },
   time: number,
   seed: number,
+  strength = 1,
 ): EffectMoment | undefined {
   const { length, place, recipe } = clip;
-  if (time < 0 || (length !== null && time >= length)) return undefined;
-  if (recipe.kind === "glow") return { kind: "effect", place, recipe };
+  if (time < 0 || (length !== null && time >= length) || strength <= 0)
+    return undefined;
+  if (recipe.kind === "glow")
+    return {
+      kind: "effect",
+      place,
+      recipe: { ...recipe, opacity: recipe.opacity * strength },
+    };
   if (recipe.kind === "sheen") {
     const { period, ...shader } = recipe;
     return {
       kind: "effect",
       place,
-      recipe: { ...shader, progress: (time % period) / period },
+      recipe: {
+        ...shader,
+        opacity: shader.opacity * strength,
+        progress: (time % period) / period,
+      },
     };
   }
   return {
@@ -158,7 +170,7 @@ export function effectAt(
     recipe: {
       kind: "particles",
       sprite: recipe.sprite,
-      particles: particlesAt(recipe, time, seed),
+      particles: particlesAt(recipe, time, seed, strength),
     },
   };
 }

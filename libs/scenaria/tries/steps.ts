@@ -157,6 +157,12 @@ export function pickStepTry(
   if (priorResult && priorResult.kind !== 'tries') {
     throw new InvalidTransition('First job result is not tries');
   }
+  if (priorResult?.pick && parsed.replaces === null) {
+    if (isDeepStrictEqual(priorResult.pick.choice, parsed.choice)) {
+      return readJob(tx, project, firstJob.id);
+    }
+    throw new InvalidTransition('Step already has a conflicting pick');
+  }
   const baseResult: TriesResult = priorResult ?? {
     kind: 'tries',
     step: firstPayload.step,
@@ -196,6 +202,9 @@ export function requestMoreTries(
   if (!options?.wholeGame) throw new WholeGameDisabled('wholeGame is disabled');
   const parsed = MoreTriesInput.parse(input);
   const { firstJob, firstPayload } = resolveStep(tx, project, jobId);
+  if (firstPayload.operation.kind === 'enlargeBoard') {
+    throw new InvalidTransition('Deterministic single-try step cannot request more tries');
+  }
 
   const nextPayload: StepJob = {
     kind: 'step',
@@ -206,6 +215,8 @@ export function requestMoreTries(
     count: 3,
     ...(firstPayload.plan !== undefined && { plan: firstPayload.plan }),
     ...(firstPayload.areas !== undefined && { areas: firstPayload.areas }),
+    ...(firstPayload.look !== undefined && { look: firstPayload.look }),
+    ...(firstPayload.settingsVersion !== undefined && { settingsVersion: firstPayload.settingsVersion }),
   };
 
   const prior = jobByRequest(tx, project, parsed.requestId);

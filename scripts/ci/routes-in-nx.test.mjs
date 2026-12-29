@@ -266,7 +266,7 @@ const cases = {
     changes: { 'libs/shared/scene/src/drawing.ts': edit },
     runs: ['animatica', 'mechanaria', ...scenaria, 'other_projects'],
     checks: {
-      animatica: 'animatica-motion-trial,animatica-parts-trial',
+      animatica: 'animatica,animatica-document,animatica-motion-trial,animatica-parts-trial',
       mechanaria: 'mechanaria-client,mechanaria-engine-frontend,mechanaria-game-folder,mechanaria-server,mechanaria-studio,mechanaria-studio-preview',
       scenaria: 'scenaria,scenaria-libs',
       other_projects: 'shared-motion,shared-pictures,shared-scene',
@@ -275,7 +275,7 @@ const cases = {
   },
   'the shared lint rule': {
     changes: { 'libs/shared/lint/src/product-boundaries.ts': edit }, runs: ['site', 'mechanaria', 'animatica', ...scenaria, ...studio, 'other_projects'],
-    checks: { site: 'site', animatica: 'animatica,animatica-motion-trial,animatica-parts-trial', scenaria: 'scenaria,scenaria-libs', workspace: 'emotiona-studio', other_projects: 'emotiona-consumer,hosted-app,login-pages,shared-image-host,shared-lint,shared-motion,shared-pictures,shared-scene,shared-ui' }, rust: false,
+    checks: { site: 'site', animatica: 'animatica,animatica-document,animatica-motion-trial,animatica-parts-trial', scenaria: 'scenaria,scenaria-libs', workspace: 'emotiona-studio', other_projects: 'emotiona-consumer,hosted-app,login-pages,shared-image-host,shared-lint,shared-motion,shared-pictures,shared-scene,shared-ui' }, rust: false,
   },
   'a crate': {
     changes: { 'libs/emotiona/core/src/lib.rs': edit },
@@ -333,7 +333,7 @@ const cases = {
   'a workspace link in a shared library': {
     changes: lockfileChange((text) => addLink(text, 'libs/shared/scene', '../ui')),
     runs: ['animatica', 'mechanaria', ...scenaria, 'other_projects'],
-    checks: { animatica: 'animatica-motion-trial,animatica-parts-trial', other_projects: 'shared-motion,shared-pictures,shared-scene' },
+    checks: { animatica: 'animatica,animatica-document,animatica-motion-trial,animatica-parts-trial', other_projects: 'shared-motion,shared-pictures,shared-scene' },
   },
   'a removed importer with workspace links and an already resolved dependency': {
     changes: lockfileChange((text) => text.replace(/^  apps\/mechanaria\/studio:\n(?: +[^\n]*\n)+/m, '')), runs: mechanaria,
@@ -492,8 +492,12 @@ const cases = {
   },
   'a push of the shared motion library': {
     event: 'push', changes: { 'libs/shared/motion/src/moment.ts': edit }, version: 'uncounted',
-    runs: ['animatica', 'other_projects'],
-    checks: { animatica: 'animatica,animatica-motion-trial,animatica-parts-trial', other_projects: 'shared-motion,shared-pictures' },
+    runs: ['animatica', 'mechanaria', 'other_projects'],
+    checks: {
+      animatica: 'animatica,animatica-document,animatica-motion-trial,animatica-parts-trial',
+      mechanaria: 'mechanaria-client,mechanaria-engine-frontend,mechanaria-game-folder,mechanaria-server,mechanaria-studio,mechanaria-studio-preview',
+      other_projects: 'shared-motion,shared-pictures',
+    },
     ships: false,
   },
   "a push of the shared scene library's documents": {
@@ -550,10 +554,11 @@ describe('the two parts of the Mechanaria job test each app in a browser once', 
 });
 
 const sorted = (list) => list.split(',').sort().join();
-test('a pull request changing shared motion routes Animatica and leaves unrelated jobs off', async () => {
+test('a pull request changing shared motion routes Animatica and Mechanaria and leaves unrelated jobs off', async () => {
   const { route } = await routeFor({ changes: { 'libs/shared/motion/src/moment.ts': edit } });
-  assert.deepEqual(jobNames.filter((job) => route.jobs[job]).sort(), ['animatica', 'other_projects']);
-  assert.equal(sorted(route.projects.animatica), 'animatica,animatica-motion-trial,animatica-parts-trial');
+  assert.deepEqual(jobNames.filter((job) => route.jobs[job]).sort(), ['animatica', 'mechanaria', 'other_projects']);
+  assert.equal(sorted(route.projects.animatica), 'animatica,animatica-document,animatica-motion-trial,animatica-parts-trial');
+  assert.equal(sorted(route.projects.mechanaria), 'mechanaria-client,mechanaria-engine-frontend,mechanaria-game-folder,mechanaria-server,mechanaria-studio,mechanaria-studio-preview');
   assert.equal(sorted(route.projects.other_projects), 'shared-motion,shared-pictures');
 });
 

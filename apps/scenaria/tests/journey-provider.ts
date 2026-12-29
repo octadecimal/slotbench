@@ -108,7 +108,9 @@ export function journeyProvider(db: ReturnType<typeof openDatabase>, resolve: Jo
         case 'reelArea':
         case 'removeForeground':
         case 'removeFrame':
-        case 'splitImage': throw new Error('No journey processes concept layers yet');
+        case 'splitImage':
+        case 'symbolSheet':
+        case 'enlargeBoard': throw new Error('No journey processes concept layers yet');
         case 'refine': kind = 'marks'; break;
         case 'extract': kind = operation.region.width > operation.dimensions.width / 2 ? 'frame' : 'prop'; break;
         case 'regenerate': {
