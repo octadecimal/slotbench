@@ -314,24 +314,17 @@ async function openStage(
     typeof window !== "undefined" && typeof window.matchMedia === "function"
       ? window.matchMedia("(prefers-reduced-motion: reduce)")
       : undefined;
-  let reduced = media?.matches ?? false;
-  if (media) {
-    const onMotionChange = (event: MediaQueryListEvent) => {
-      reduced = event.matches;
-    };
-    media.addEventListener("change", onMotionChange);
-    taken.push(() => media.removeEventListener("change", onMotionChange));
-  }
+  const reducedMotion = () => media?.matches ?? false;
 
   const stage = runStage({
     element,
     clock,
     scenes: Object.keys(scenes),
     onStage,
-    reducedMotion: () => reduced,
+    reducedMotion,
     ...(initialLooks && { initialLooks }),
     ...(stageMotion && {
-      createClips: stageMotion.createClips(idle, () => reduced),
+      createClips: stageMotion.createClips(idle, reducedMotion),
     }),
     looks: new Map(
       Object.entries(scenes).map(([id, scene]) => [

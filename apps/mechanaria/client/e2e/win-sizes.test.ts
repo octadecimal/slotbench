@@ -989,7 +989,7 @@ test.describe("wins in three sizes", () => {
   test("reload during a big win settles cleanly with resting screen and exact paid amount", async ({
     page,
   }) => {
-    const srv = await startGameServer(s6Folder, "big,big,small");
+    const srv = await startGameServer(s6Folder, "big,big,small,big,big");
     const url = await clientUrl(s6Folder, "s6");
     const up = await openGame(page, url, compact);
     const restRaw = await grabRaw(page);
@@ -997,7 +997,7 @@ test.describe("wins in three sizes", () => {
     const restShirt = pixelAt(restRaw, 641, 245);
     await drawLess(page);
 
-    // Spin 1: reload during big win (€8.00).
+    // Spin 1: reload during big win (€8.00) with normal motion -> settles at big-win scale (1.24).
     await holdTime(page);
     await startVerifiedSpin(page, srv);
     await page.clock.runFor(spinEndMs + 400);
@@ -1013,14 +1013,18 @@ test.describe("wins in three sizes", () => {
       "after reload",
     );
 
-    // Spin 2: play big win naturally at scale 1 (reduced motion) past 700 ms leaving to get reference €8.00 picture at rest.
-    await page.emulateMedia({ reducedMotion: "reduce" });
+    // Spin 2: play big win naturally without reduced motion past 700 ms leaving and wait until still.
     await holdTime(page);
     await startVerifiedSpin(page, srv);
     await page.clock.runFor(spinEndMs + 3200);
     await expect(up).toBeEnabled();
     await page.clock.runFor(800);
     const naturalBigAmount = cropRect(await grabRaw(page), compactWinRect);
+    await page.clock.runFor(100);
+    expect(
+      naturalBigAmount.equals(cropRect(await grabRaw(page), compactWinRect)),
+      "natural big win picture stands still",
+    ).toBe(true);
     expect(
       afterReloadAmount.equals(naturalBigAmount),
       "reload readout matches naturally settled big win amount",
@@ -1038,18 +1042,56 @@ test.describe("wins in three sizes", () => {
       "reloaded big win readout differs from small win amount",
     ).toBe(false);
 
-    const closed = assertAllSettled(srv, 3);
+    // Spins 4 & 5: with reduced motion set before opening the page, reload and natural big win both match at scale 1.0.
+    await page.clock.resume();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const reopened = session(page);
+    await page.goto(url);
+    await reopened;
+    await expect(up).toBeEnabled();
+    await holdTime(page);
+    await startVerifiedSpin(page, srv);
+    await page.clock.runFor(spinEndMs + 400);
+    const reloadedReduced = session(page);
+    await page.clock.resume();
+    await page.reload();
+    await reloadedReduced;
+    await expect(up).toBeEnabled();
+    const afterReloadReduced = await assertCleanSettledCompact(
+      page,
+      restBg,
+      restShirt,
+      "after reload (reduced motion)",
+    );
+    await holdTime(page);
+    await startVerifiedSpin(page, srv);
+    await page.clock.runFor(spinEndMs + 3200);
+    await expect(up).toBeEnabled();
+    await page.clock.runFor(800);
+    const naturalReduced = cropRect(await grabRaw(page), compactWinRect);
+    expect(
+      afterReloadReduced.equals(naturalReduced),
+      "reduced-motion reload readout matches naturally settled reduced-motion big win (scale 1.0)",
+    ).toBe(true);
+    expect(
+      afterReloadReduced.equals(afterReloadAmount),
+      "reduced-motion reload (scale 1.0) differs from normal-motion reload (scale 1.24)",
+    ).toBe(false);
+
+    const closed = assertAllSettled(srv, 5);
     expect(closed.map((r) => r.total)).toEqual([
       "8000000",
       "8000000",
       "1000000",
+      "8000000",
+      "8000000",
     ]);
   });
 
   test("reduced motion keeps sheet and pose steady while only amount changes", async ({
     page,
   }) => {
-    const srv = await startGameServer(s6Folder, "big");
+    const srv = await startGameServer(s6Folder, "big,big,big");
     const url = await clientUrl(s6Folder, "s6");
     const up = await openGame(page, url, compact, { reducedMotion: true });
 
@@ -1070,7 +1112,41 @@ test.describe("wins in three sizes", () => {
     await page.keyboard.press("Space");
     await page.clock.runFor(32);
     await expect(up).toBeEnabled();
-    assertAllSettled(srv, 1);
+    const reducedRaw = await grabRaw(page);
+    const reducedAmount = cropRect(reducedRaw, compactWinRect);
+    const reducedWhite = countWhiteIn(reducedRaw, compactWinRect);
+
+    // Changing prefers-reduced-motion takes effect immediately on the very next spin started at once.
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await startVerifiedSpin(page, srv);
+    await page.clock.runFor(spinEndMs + 400);
+    await page.keyboard.press("Space");
+    await page.clock.runFor(32);
+    await expect(up).toBeEnabled();
+    const normalRaw = await grabRaw(page);
+    const normalAmount = cropRect(normalRaw, compactWinRect);
+    expect(
+      countWhiteIn(normalRaw, compactWinRect),
+      "spin started immediately after leaving reduced motion grows the amount",
+    ).toBeGreaterThan(reducedWhite + 100);
+    expect(
+      normalAmount.equals(reducedAmount),
+      "normal-motion spin differs from reduced-motion amount",
+    ).toBe(false);
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await startVerifiedSpin(page, srv);
+    await page.clock.runFor(spinEndMs + 400);
+    await page.keyboard.press("Space");
+    await page.clock.runFor(32);
+    await expect(up).toBeEnabled();
+    const reducedAgain = cropRect(await grabRaw(page), compactWinRect);
+    expect(
+      reducedAgain.equals(reducedAmount),
+      "spin started immediately after enabling reduced motion stays at scale 1.0",
+    ).toBe(true);
+
+    assertAllSettled(srv, 3);
   });
 
   test("figure stays steady in every 16 ms frame of a loss until 500 ms after the end", async ({
