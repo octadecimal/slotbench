@@ -55,6 +55,7 @@ import {
   type Obstacle,
 } from "./controls.ts";
 import { featurePlate, featureSeconds, featureSound } from "./feature.ts";
+import { winRules } from "./wins.ts";
 
 const games = join(import.meta.dirname, "../../../../libs/mechanaria/games");
 const sample = join(games, "sample-six");
@@ -969,6 +970,22 @@ async function writeGame(
     with: { scene: { value: sceneId }, ...(look && { look: { value: look } }) },
   });
   const secondLook = scene.looks?.[0]?.id;
+  const fade = (
+    element: string,
+    to: number,
+    ms?: number,
+    wait = true,
+  ) => ({
+    block: "call",
+    target: "stage",
+    trigger: "fade",
+    ...(wait ? {} : { wait: false }),
+    with: {
+      element: { value: { scene: sceneId, element } },
+      to: { value: to },
+      ...(ms === undefined ? {} : { ms: { value: ms } }),
+    },
+  });
   const orchestrations = pose
     ? {
         poseOnWin: {
@@ -976,8 +993,10 @@ async function writeGame(
           on: { round: "award-applied" },
           phase: "before",
           do: [
-            call("hide", "piece-" + pose.insteadOf),
+            fade("win-pose", 0),
             call("show", "win-pose"),
+            fade("win-pose", 1, 150, false),
+            fade("piece-" + pose.insteadOf, 0, 150, false),
           ],
         },
         restorePose: {
@@ -985,12 +1004,15 @@ async function writeGame(
           on: { round: "round-completed" },
           phase: "after",
           do: [
-            call("hide", "win-pose"),
-            call("show", "piece-" + pose.insteadOf),
+            fade("win-pose", 0, 150, false),
+            fade("piece-" + pose.insteadOf, 1, 150, false),
           ],
         },
       }
     : {};
+  const mediumLimit = list.wins?.mediumLimit ?? winRules.limits.medium;
+  const bigLimit = list.wins?.bigLimit ?? winRules.limits.big;
+  const strength = list.wins?.strength ?? winRules.strength;
   const hud = pocketGame.frontend.children.hud;
   const hudReferences = { ...hud.references };
   const labels = Object.fromEntries(
@@ -1043,6 +1065,22 @@ async function writeGame(
       fields: { "specialWin.pending": { type: "boolean", start: false } },
       children: {
         ...pocketGame.frontend.children,
+        winPresentation: {
+          ...pocketGame.frontend.children.winPresentation,
+          settings: {
+            timeForEachWin: winRules.boxTime,
+            "highlight.maxTime": winRules.maxBoxesTime,
+            "highlight.mediumLimit": mediumLimit,
+            "highlight.bigLimit": bigLimit,
+            "highlight.strength": strength,
+            "counter.countUpTime": winRules.lengths.small - winRules.boxTime,
+            "counter.mediumTime": winRules.lengths.medium - winRules.boxTime,
+            "counter.bigTime": winRules.lengths.big - winRules.boxTime,
+            "counter.mediumLimit": mediumLimit,
+            "counter.bigLimit": bigLimit,
+            "counter.strength": strength,
+          },
+        },
         hud: { ...hud, references: hudReferences },
         ...labels,
         feature: {

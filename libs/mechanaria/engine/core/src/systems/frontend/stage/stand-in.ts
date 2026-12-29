@@ -21,9 +21,10 @@ export type StandInElement = Box & { readonly visible?: boolean };
 
 export interface StandInScene {
   readonly elements: Readonly<Record<string, StandInElement>>;
+  readonly size?: Box;
   readonly looks?: readonly string[];
   /** Upright places for the same elements. The opening moves and scales with its element. */
-  readonly portrait?: Pick<StandInScene, "elements">;
+  readonly portrait?: Pick<StandInScene, "elements" | "size">;
   readonly reels?: {
     /** The element that is the reel area. */
     readonly element: string;
@@ -38,7 +39,7 @@ export interface StandInScene {
 
 /** A text node, a drawing node, or a symbol node, as it is now. */
 export type Attached =
-  | { readonly look: TextLook; readonly text: string }
+  | { readonly look: TextLook; readonly text: string; readonly scale?: number }
   | { readonly shapes: readonly Shape[] }
   | {
       readonly center: { readonly x: number; readonly y: number };
@@ -48,6 +49,7 @@ export type Attached =
 /** A stage for tests, which draws nothing and remembers everything. */
 export interface StandInStage extends StageRun {
   turn(upright: boolean): void;
+  setReducedMotion(value: boolean): void;
   /** What code has attached to an element or a reel, from back to front. */
   attached(part: StagePart): readonly Attached[];
 }
@@ -59,19 +61,24 @@ export function createStandInStage(
   onStage: readonly string[] = Object.keys(scenes),
 ): StandInStage {
   const built = new Map(
-    Object.entries(scenes).map(([id, { elements, reels }]) => [
-      id,
-      new Map(
-        Object.entries(elements).map(([name, element]) => [
-          name,
-          new RecordedElement(name, element, reels),
-        ]),
-      ),
-    ]),
+    Object.entries(scenes).map(([id, { elements, reels, size }]) => {
+      const bounds = size ?? sceneBounds(elements);
+      return [
+        id,
+        new Map(
+          Object.entries(elements).map(([name, element]) => [
+            name,
+            new RecordedElement(name, element, reels, bounds),
+          ]),
+        ),
+      ];
+    }),
   );
   const turns = Object.entries(scenes).flatMap(
-    ([id, { elements, reels, portrait }]) => {
+    ([id, { elements, reels, portrait, size }]) => {
       if (!portrait) return [];
+      const landBounds = size ?? sceneBounds(elements);
+      const portBounds = portrait.size ?? sceneBounds(portrait.elements);
       const uprightReels = reels && {
         ...reels,
         opening: moveWith(
@@ -83,13 +90,14 @@ export function createStandInStage(
       return [...(built.get(id) ?? [])].map(([name, part]) => {
         const upright = portrait.elements[name];
         if (!upright) throw new Error(`"${name}" has no upright place.`);
-        const landscape = measure(elements[name]!, reels);
-        const next = measure(upright, uprightReels);
+        const landscape = measure(elements[name]!, reels, landBounds);
+        const next = measure(upright, uprightReels, portBounds);
         return { part, landscape, next };
       });
     },
   );
   let upright = false;
+  let reduced = false;
   return {
     ...runStage({
       element: elementFinder(built),
@@ -100,7 +108,11 @@ export function createStandInStage(
       ),
       onStage,
       arrange() {},
+      reducedMotion: () => reduced,
     }),
+    setReducedMotion(next) {
+      reduced = next;
+    },
     turn(next) {
       if (upright === next) return;
       upright = next;
@@ -127,6 +139,7 @@ export function createStandInStage(
 
 class RecordedPart implements StagePart {
   rest: Box;
+  scene: Box;
   readonly attached = new Map<object, Attached>();
   visibleAtRest: boolean;
   #visibility: "trigger" | "module" | undefined;
@@ -138,8 +151,10 @@ class RecordedPart implements StagePart {
     rest: Box,
     visible = true,
     symbols: ReadonlySet<string> = new Set(),
+    scene: Box = rest,
   ) {
     this.rest = rest;
+    this.scene = scene;
     this.visibleAtRest = visible;
     this.#symbols = symbols;
     this.pose = { x: 0, y: 0, opacity: 1, visible };
@@ -169,14 +184,33 @@ class RecordedPart implements StagePart {
     this.#visibility = undefined;
     this.pose = { ...this.pose, visible: this.visibleAtRest };
   }
-  setRest(rest: Box, visible: boolean) {
+  setRest(rest: Box, visible: boolean, scene: Box = rest) {
     this.rest = rest;
+    this.scene = scene;
     this.visibleAtRest = visible;
     if (!this.#visibility) this.pose = { ...this.pose, visible };
   }
   attachText(look: TextLook): TextNode {
-    const { set, remove } = this.#attach("text", { look, text: "" });
-    return { write: (text) => set({ look, text }), remove };
+    let words = "";
+    let factor = 1;
+    const entry = () => ({
+      look,
+      text: words,
+      ...(factor !== 1 && { scale: factor }),
+    });
+    const { set, remove } = this.#attach("text", entry());
+    const update = () => set(entry());
+    return {
+      write: (text) => {
+        words = text;
+        update();
+      },
+      scale: (next) => {
+        factor = next;
+        update();
+      },
+      remove,
+    };
   }
   attachDrawing(): DrawingNode {
     const { set, remove } = this.#attach("drawing", { shapes: [] });
@@ -228,21 +262,22 @@ class RecordedElement extends RecordedPart implements StageElement {
     name: string,
     element: StandInElement,
     reels: StandInScene["reels"],
+    bounds: Box,
   ) {
-    const { rest, grid, visible } = measure(element, reels);
-    super(rest, visible, grid.symbols);
+    const { rest, grid, visible, scene } = measure(element, reels, bounds);
+    super(rest, visible, grid.symbols, scene);
     this.#name = name;
     this.grid = grid;
     this.#reels =
       reels?.element === name
         ? reelBoxes(this.grid).map(
-            (box) => new RecordedReel(box, true, grid.symbols),
+            (box) => new RecordedReel(box, true, grid.symbols, scene),
           )
         : [];
   }
-  place({ rest, grid, visible }: ReturnType<typeof measure>) {
+  place({ rest, grid, visible, scene }: ReturnType<typeof measure>) {
     if (!this.#reels.length) this.grid = grid;
-    this.setRest(this.#reels.length ? this.rest : rest, visible);
+    this.setRest(this.#reels.length ? this.rest : rest, visible, scene);
   }
   override layoutChanged() {
     super.layoutChanged();
@@ -266,9 +301,20 @@ function moveWith(box: Box, from?: Box, to?: Box): Box {
   };
 }
 
+function sceneBounds(elements: Readonly<Record<string, StandInElement>>): Box {
+  const boxes = Object.values(elements);
+  if (boxes.length === 0) return { x: 0, y: 0, width: 0, height: 0 };
+  const left = Math.min(...boxes.map((b) => b.x));
+  const top = Math.min(...boxes.map((b) => b.y));
+  const right = Math.max(...boxes.map((b) => b.x + b.width));
+  const bottom = Math.max(...boxes.map((b) => b.y + b.height));
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
 function measure(
   { x, y, width, height, visible = true }: StandInElement,
   reels: StandInScene["reels"],
+  bounds: Box,
 ) {
   const { opening, columns, rows, symbols, rest } = reels ?? {
     opening: { x: 0, y: 0, width: 0, height: 0 },
@@ -280,6 +326,12 @@ function measure(
   return {
     visible,
     rest: { x: -width / 2, y: -height / 2, width, height },
+    scene: {
+      x: bounds.x - x - width / 2,
+      y: bounds.y - y - height / 2,
+      width: bounds.width,
+      height: bounds.height,
+    },
     grid: {
       ...reelGrid(
         {

@@ -183,11 +183,25 @@ async function openStage(
   taken.push(() => resizes.disconnect());
   resizes.observe(canvas);
 
+  const media =
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-reduced-motion: reduce)")
+      : undefined;
+  let reduced = media?.matches ?? false;
+  if (media) {
+    const onMotionChange = (event: MediaQueryListEvent) => {
+      reduced = event.matches;
+    };
+    media.addEventListener("change", onMotionChange);
+    taken.push(() => media.removeEventListener("change", onMotionChange));
+  }
+
   const stage = runStage({
     element,
     clock,
     scenes: Object.keys(scenes),
     onStage,
+    reducedMotion: () => reduced,
     ...(initialLooks && { initialLooks }),
     looks: new Map(
       Object.entries(scenes).map(([id, scene]) => [

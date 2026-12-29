@@ -218,9 +218,7 @@ test("a page that is loaded again during a round shows its end, with its bet", a
   // While the win is counted.
   await player.spin();
   await player.is("presenting");
-  while ((await player.read("shown.win")) === "0") {
-    await page.clock.runFor(200);
-  }
+  await page.clock.runFor(2500);
   expect(await player.read("lifecycle")).toBe("presenting");
   await player.reload();
   await agree(player, server, 2);

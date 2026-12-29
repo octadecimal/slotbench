@@ -55,6 +55,7 @@ export class DrawnPart implements StagePart {
   readonly #symbolNodes = new Set<() => void>();
   readonly #shadowContainer: Container | undefined;
   #rest: Box;
+  #scene: Box;
   #atRest: Pose = { x: 0, y: 0, opacity: 1, visible: true };
   #visibility: "trigger" | "module" | undefined;
   pose: Pose = this.#atRest;
@@ -67,23 +68,29 @@ export class DrawnPart implements StagePart {
     changed: () => void,
     symbols: () => ReadonlyMap<string, SymbolLook>,
     shadowContainer?: Container,
+    scene: Box = rest,
   ) {
     this.container = container;
     this.#changed = changed;
     this.#symbols = symbols;
     this.#shadowContainer = shadowContainer;
     this.#rest = rest;
+    this.#scene = scene;
     container.addChild(this.#attached);
   }
 
   get rest() {
     return this.#rest;
   }
+  get scene() {
+    return this.#scene;
+  }
   get visibleAtRest() {
     return this.#atRest.visible;
   }
-  setRest(rest: Box, atRest: Pose) {
+  setRest(rest: Box, atRest: Pose, scene: Box = rest) {
     this.#rest = rest;
+    this.#scene = scene;
     this.#atRest = atRest;
     if (!this.#visibility)
       this.pose = { ...this.pose, visible: atRest.visible };
@@ -153,6 +160,7 @@ export class DrawnPart implements StagePart {
         fill: color,
       },
     });
+    let factor = 1;
     const fit = () => {
       const { x, y, width, height } =
         typeof within === "function"
@@ -160,7 +168,9 @@ export class DrawnPart implements StagePart {
           : (within ?? this.rest);
       text.position.set(x + width * side, y + height / 2);
       text.scale.set(1);
-      text.scale.set(Math.min(1, width / text.width, height / text.height));
+      text.scale.set(
+        Math.min(1, width / text.width, height / text.height) * factor,
+      );
       this.#changed();
     };
     const remove = this.#attach(text);
@@ -170,6 +180,11 @@ export class DrawnPart implements StagePart {
         if (text.destroyed) throw removed("text");
         text.text = words;
         text.visible = words !== "";
+        fit();
+      },
+      scale: (next) => {
+        if (text.destroyed) throw removed("text");
+        factor = next;
         fit();
       },
       remove() {
@@ -363,4 +378,20 @@ function drawShape(graphics: Graphics, shape: Shape) {
   }
   if (fill) graphics.fill({ color: fill, alpha: opacity });
   if (line) graphics.stroke({ color: line, width: lineWidth, alpha: opacity });
+  if (shape.shape === "rectangle" && shape.openings) {
+    for (const opening of shape.openings) {
+      if (opening.shape === "rectangle") {
+        graphics.roundRect(
+          opening.x,
+          opening.y,
+          opening.width,
+          opening.height,
+          opening.corner ?? 0,
+        );
+      } else {
+        graphics.poly(opening.points.map(({ x, y }) => ({ x, y })));
+      }
+      graphics.cut();
+    }
+  }
 }

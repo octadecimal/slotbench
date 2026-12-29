@@ -136,7 +136,7 @@ test("turning at each part of a recorded win leaves the round, model, journal an
         calls
           .filter(({ trigger }) => trigger === "countTo")
           .map(({ data }) => data.amount),
-      ).toEqual(["200", "300"]);
+      ).toEqual(["300"]);
       expect(calls.filter(({ trigger }) => trigger === "spin")).toHaveLength(1);
       expect(calls.filter(({ trigger }) => trigger === "stop")).toHaveLength(1);
       expect(await numberOf("reel-stop")).toBe(5);

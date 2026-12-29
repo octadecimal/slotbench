@@ -1,5 +1,6 @@
 import { mustPass, type Json } from "../contract/index.ts";
 import type { Lifecycle } from "../engine/index.ts";
+import { winMultiple } from "../engine/index.ts";
 import { stepsOfAnswers, type Graph } from "../graph/index.ts";
 import type { Run } from "../orchestration/index.ts";
 import type { Clock } from "../systems/clock/index.ts";
@@ -245,6 +246,7 @@ export function createEngine({
       write(`${kind}.win`, "0");
       write(`${kind}.balance`, balance);
     }
+    write("settled.winMultiple", winMultiple("0", "1"));
     beIdle();
   };
 
@@ -275,6 +277,7 @@ export function createEngine({
     };
     write("settled.bet", bet);
     write("settled.win", win);
+    write("settled.winMultiple", winMultiple(win, bet));
     write("settled.balance", balance);
     write("round.events", events);
     write("shown.bet", bet);

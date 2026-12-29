@@ -503,9 +503,10 @@ for (const start of [
             (await figure(await picture("line.png"))).equals(restingFigure),
           ).toBe(false);
           const lineAt = await finishAt(lineStarted);
-          expect(lineAt).toBeGreaterThanOrEqual(2900);
-          expect(lineAt).toBeLessThanOrEqual(3050);
+          expect(lineAt).toBeGreaterThanOrEqual(2400);
+          expect(lineAt).toBeLessThanOrEqual(2550);
           expect(await soundCount("620 ms")).toBe(0);
+          await page.clock.runFor(200);
           expect(await figure(await picture())).toEqual(restingFigure);
           expect(server.closed().map(({ as, total }) => [as, total])).toEqual([
             ["settled", "0"],

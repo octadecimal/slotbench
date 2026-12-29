@@ -26,6 +26,7 @@
       }
     },
     "children": {
+      "highlight": "highlight",
       "counter": "counter"
     }
   },
@@ -79,18 +80,45 @@
     "countUp": {
       "title": "Count the award up",
       "on": {
-        "round": "award-applied"
+        "round": "award-applied",
+        "claims": ["award-applied"]
       },
       "do": [
         {
-          "block": "call",
-          "target": "counter",
-          "trigger": "countTo",
-          "with": {
-            "amount": {
-              "from": "event.runningTotal"
+          "block": "if",
+          "condition": {
+            "left": {
+              "from": "settled.win"
+            },
+            "is": "above",
+            "right": {
+              "value": "0"
             }
-          }
+          },
+          "then": [
+            {
+              "block": "call",
+              "target": "counter",
+              "trigger": "countTo",
+              "with": {
+                "amount": {
+                  "from": "settled.win"
+                }
+              }
+            }
+          ],
+          "else": [
+            {
+              "block": "call",
+              "target": "counter",
+              "trigger": "countTo",
+              "with": {
+                "amount": {
+                  "from": "event.runningTotal"
+                }
+              }
+            }
+          ]
         }
       ]
     },
@@ -132,7 +160,13 @@
         {
           "block": "call",
           "target": "highlight",
-          "trigger": "clear"
+          "trigger": "clear",
+          "wait": false,
+          "with": {
+            "soft": {
+              "value": true
+            }
+          }
         }
       ]
     },

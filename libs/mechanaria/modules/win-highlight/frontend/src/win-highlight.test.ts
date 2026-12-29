@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { Data } from "mechanaria-engine-core/contract";
+import { engineFields } from "mechanaria-engine-core/engine";
 import { createModel } from "mechanaria-engine-core/model";
 import { createStandInClock } from "mechanaria-engine-core/systems/clock";
 import { createStandInAudio } from "mechanaria-engine-core/systems/frontend/audio";
@@ -17,19 +18,31 @@ const chime = { sound: "chime" };
 /** Cells of 100 by 100, on an element whose middle is the middle of the reel area. */
 function open({
   time = 100,
+  maxTime = 1200,
+  mediumLimit = 3,
+  bigLimit = 8,
+  strength = 1,
   references = { cells, sound: chime },
+  withEngineFields = false,
 }: {
   time?: number;
+  maxTime?: number;
+  mediumLimit?: number;
+  bigLimit?: number;
+  strength?: number;
   references?: Record<string, typeof cells | typeof chime>;
+  withEngineFields?: boolean;
 } = {}) {
   const clock = createStandInClock();
   const stage = createStandInStage(clock.system, {
     table: {
+      size: { x: -400, y: -250, width: 800, height: 500 },
       elements: {
         outlines: { x: 0, y: 0, width: 500, height: 300 },
         reels: { x: 0, y: 0, width: 500, height: 300 },
       },
       portrait: {
+        size: { x: -300, y: -400, width: 600, height: 800 },
         elements: {
           outlines: { x: -200, y: 0, width: 500, height: 300 },
           reels: { x: 0, y: 0, width: 500, height: 300 },
@@ -52,10 +65,11 @@ function open({
     audio: audio.system,
     stage: stage.system,
   };
+  const model = createModel(withEngineFields ? engineFields : {});
   const running = winHighlight.create({
-    settings: { time },
+    settings: { time, maxTime, mediumLimit, bigLimit, strength },
     references,
-    model: createModel({}).reader,
+    model: model.reader,
     word: (key) => key,
     system: ({ descriptor: { name } }) => systems[name] as never,
   });
@@ -65,17 +79,25 @@ function open({
     const [first] = stage.attached(element);
     return first && "shapes" in first ? first.shapes : [];
   };
+  const sheet = () =>
+    shapes().find((shape) => shape.shape === "rectangle" && shape.fill === "#000000");
+  const outlines = () =>
+    shapes().filter((shape) => shape.shape === "rectangle" && shape.fill !== "#000000");
   return {
     clock,
+    model,
+    stage,
     running,
     heard,
     shapes,
+    sheet,
+    outlines,
     playing: audio.playing,
     started: audio.started,
     turn: stage.turn.bind(stage),
     /** The reel and the row of each outline, by the middle of it. */
     marked: () =>
-      shapes().map((shape) => {
+      outlines().map((shape) => {
         if (shape.shape !== "rectangle") throw new Error("It is no outline.");
         const { x, y, width, height } = shape;
         return [
@@ -112,7 +134,12 @@ describe("a mark", () => {
     expect(heard).toEqual([]);
     clock.advance(100);
     await settle();
-    expect(marked()).toEqual([]);
+    // Boxes stay once they came (dimmer until hold).
+    expect(marked()).toEqual([
+      [0, 0],
+      [1, 2],
+      [4, 1],
+    ]);
     expect(heard).toEqual([["marked", {}]]);
     // The sound rings out.
     expect(playing()).toEqual(["chime"]);
@@ -131,14 +158,14 @@ describe("a mark", () => {
     expect(started()).toEqual(["chime"]);
   });
 
-  it("stays away on a turn once its time is over", () => {
+  it("stays at held opacity on a turn once its time is over", () => {
     const { mark, marked, turn, clock } = open();
     void mark([1, 1]);
     clock.advance(48);
     expect(marked()).toEqual([[1, 1]]);
     clock.advance(100);
     turn(true);
-    expect(marked()).toEqual([]);
+    expect(marked()).toEqual([[3, 1]]);
   });
 
   it("settles when another overtakes it", async () => {
@@ -149,7 +176,10 @@ describe("a mark", () => {
     await settle();
     expect(heard).toEqual([["marked", {}]]);
     clock.advance(16);
-    expect(marked()).toEqual([[1, 1]]);
+    expect(marked()).toEqual([
+      [0, 0],
+      [1, 1],
+    ]);
     clock.advance(100);
     await settle();
     expect(heard).toHaveLength(2);
@@ -247,7 +277,11 @@ describe("hold and replay", () => {
     void mark([1, 0], [2, 0]);
     clock.advance(112);
     await settle();
-    expect(marked()).toEqual([]);
+    expect(marked()).toEqual([
+      [0, 0],
+      [1, 0],
+      [2, 0],
+    ]);
 
     await running.call("hold");
     expect(marked()).toEqual([
@@ -293,7 +327,10 @@ describe("hold and replay", () => {
         [1, 1],
       ],
     });
-    expect(marked()).toEqual([]);
+    expect(marked()).toEqual([
+      [0, 0],
+      [1, 1],
+    ]);
     running.replay!.apply("hold", {});
     expect(marked()).toEqual([
       [0, 0],
@@ -310,5 +347,123 @@ describe("hold and replay", () => {
     expect(marked()).toEqual([[2, 2]]);
     running.replay!.apply("clear", {});
     expect(marked()).toEqual([]);
+  });
+});
+
+describe("win sizes, dark sheet, and soft leaving", () => {
+  it("draws no sheet for small wins, 22% for medium, and 46% for big within 350 ms", async () => {
+    for (const [win, bet, expected] of [
+      ["299", "100", 0],
+      ["300", "100", 0.22],
+      ["799", "100", 0.22],
+      ["800", "100", 0.46],
+    ] as const) {
+      const { model, mark, sheet, clock, running } = open({
+        time: 600,
+        withEngineFields: true,
+      });
+      model.write("settled.bet", bet);
+      model.write("settled.win", win);
+      model.write("settled.winMultiple", { numerator: win, denominator: bet });
+      void mark([0, 0], [1, 0], [3, 2]);
+      clock.advance(175);
+      if (expected === 0) {
+        expect(sheet()).toBeUndefined();
+      } else {
+        const mid = sheet();
+        expect(mid?.opacity).toBeGreaterThan(0);
+        expect(mid?.opacity).toBeLessThan(expected);
+        clock.advance(200);
+        const full = sheet();
+        expect(full?.opacity).toBeCloseTo(expected, 5);
+        if (full?.shape === "rectangle") {
+          expect(full.openings).toHaveLength(2);
+          expect(full.openings?.[0]?.shape).toBe("polygon");
+          expect(full.openings?.[1]?.shape).toBe("rectangle");
+        }
+      }
+      await running.call("clear");
+    }
+  });
+
+  it("keeps prior boxes dimmer while the active line is brighter", async () => {
+    const { mark, outlines, clock } = open({ time: 200 });
+    void mark([0, 0], [1, 0]);
+    clock.advance(200);
+    await settle();
+    void mark([0, 1]);
+    clock.advance(100);
+    const opacities = outlines().map((s) => s.opacity ?? 0);
+    // [0, 0] and [1, 0] are dimmer, [0, 1] is brighter (1).
+    expect(opacities).toEqual([0.55, 0.55, 1]);
+  });
+
+  it("caps total mark time across multiple lines at maxTime", async () => {
+    const { model, mark, clock, heard } = open({
+      time: 600,
+      maxTime: 1200,
+      withEngineFields: true,
+    });
+    model.write("round.events", [
+      {
+        payload: {
+          kind: "win-rules-evaluated",
+          candidates: Array.from({ length: 5 }, (_, i) => ({
+            disposition: "accepted",
+            positions: [[i, 0]],
+          })),
+        },
+      },
+    ]);
+    void mark([0, 0]);
+    clock.advance(239);
+    expect(heard).toEqual([]);
+    clock.advance(1);
+    await settle();
+    expect(heard).toEqual([["marked", {}]]);
+  });
+
+  it("fades out softly over 700 ms without blocking when soft clear is called", async () => {
+    const { model, mark, marked, sheet, running, clock } = open({
+      time: 600,
+      withEngineFields: true,
+    });
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    void mark([0, 0]);
+    clock.advance(600);
+    await settle();
+    await running.call("hold");
+    await running.call("clear", { soft: true });
+    // Clear finishes immediately, but boxes and sheet fade out over 700 ms.
+    expect(marked()).toEqual([[0, 0]]);
+    expect(sheet()?.opacity).toBeCloseTo(0.46, 5);
+    clock.advance(350);
+    expect(sheet()?.opacity).toBeLessThan(0.46);
+    expect(sheet()?.opacity).toBeGreaterThan(0);
+    clock.advance(366);
+    expect(marked()).toEqual([]);
+    expect(sheet()).toBeUndefined();
+  });
+
+  it("reads reducedMotion when a round starts", async () => {
+    const { model, stage, mark, outlines, clock, running } = open({
+      time: 600,
+      withEngineFields: true,
+    });
+    stage.setReducedMotion(true);
+    model.write("lifecycle", "waiting");
+    model.write("lifecycle", "presenting");
+    void mark([0, 0]);
+    // At reducedMotion (strength 0), box appears immediately at full opacity without fade-in.
+    clock.advance(16);
+    expect(outlines()[0]?.opacity).toBe(1);
+    // Changing reducedMotion mid-round does not affect the current round.
+    stage.setReducedMotion(false);
+    await running.call("clear");
+    model.write("lifecycle", "waiting");
+    model.write("lifecycle", "presenting");
+    void mark([1, 0]);
+    clock.advance(16);
+    expect(outlines()[0]?.opacity).toBeLessThan(1);
   });
 });

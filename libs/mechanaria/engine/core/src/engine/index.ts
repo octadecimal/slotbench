@@ -47,6 +47,12 @@ export const engineFields: Fields = {
     about: "What the whole round pays.",
     start: "0",
   },
+  "settled.winMultiple": {
+    type: "data",
+    about:
+      "What the whole round pays divided by its bet, as an exact fraction.",
+    start: { numerator: "0", denominator: "1" },
+  },
   "shown.bet": { type: "money", start: "0" },
   "shown.balance": { type: "money", start: "0" },
   "shown.win": { type: "money", start: "0" },
@@ -62,3 +68,75 @@ export const engineFields: Fields = {
     start: 0,
   },
 };
+
+/** Exact win-to-bet ratio in whole minor units so comparisons never round across a limit. */
+export type WinMultiple = {
+  readonly numerator: string;
+  readonly denominator: string;
+};
+
+function gcd(a: bigint, b: bigint): bigint {
+  let x = a < 0n ? -a : a;
+  let y = b < 0n ? -b : b;
+  while (y !== 0n) {
+    const next = x % y;
+    x = y;
+    y = next;
+  }
+  return x === 0n ? 1n : x;
+}
+
+/** Exact reduced fraction for `win / bet`. Zero when either is zero. */
+export function winMultiple(win: string, bet: string): WinMultiple {
+  const num = BigInt(win);
+  const den = BigInt(bet);
+  if (num === 0n || den === 0n) return { numerator: "0", denominator: "1" };
+  const divisor = gcd(num, den);
+  return {
+    numerator: String(num / divisor),
+    denominator: String(den / divisor),
+  };
+}
+
+/** Exact comparison `multiple >= limit` without floating-point rounding. */
+export function atLeastMultiple(multiple: unknown, limit: number): boolean {
+  if (
+    !multiple ||
+    typeof multiple !== "object" ||
+    !("numerator" in multiple) ||
+    !("denominator" in multiple) ||
+    typeof multiple.numerator !== "string" ||
+    typeof multiple.denominator !== "string"
+  ) {
+    return false;
+  }
+  if (!Number.isFinite(limit)) return limit <= 0;
+  if (limit <= 0) return true;
+  const { numerator: limitNum, denominator: limitDen } = decimalFraction(limit);
+  return (
+    BigInt(multiple.numerator) * limitDen >=
+    BigInt(multiple.denominator) * limitNum
+  );
+}
+
+function decimalFraction(value: number): {
+  numerator: bigint;
+  denominator: bigint;
+} {
+  const text = String(value);
+  const [mantissa = "0", expPart] = text.split(/[eE]/);
+  const exp = expPart ? Number(expPart) : 0;
+  const [whole = "0", frac = ""] = mantissa.split(".");
+  const digits = `${whole}${frac}`;
+  const scale = frac.length - exp;
+  if (scale <= 0) {
+    return {
+      numerator: BigInt(digits) * 10n ** BigInt(-scale),
+      denominator: 1n,
+    };
+  }
+  return {
+    numerator: BigInt(digits),
+    denominator: 10n ** BigInt(scale),
+  };
+}

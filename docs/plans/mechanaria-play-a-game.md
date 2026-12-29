@@ -192,7 +192,7 @@ Symbols, figures and particles move only as clips of the [motion format](animati
 
 ### Slice 4a: See what won
 
-- **Status:** authorized on Dec 28, 2026
+- **Status:** merged in #875
 - **Merge:** on green
 - **Depends on:** Slice 4, shared-scene-format/8
 - **Touches:** `apps/mechanaria/client/**`, `libs/mechanaria/modules/win-highlight/**`, `libs/mechanaria/groups/win-presentation/**`, `libs/mechanaria/games/sample-six/**`, `libs/mechanaria/engine/core/schemas/samples/valid/frontend/modules/win-highlight.json`, `libs/mechanaria/engine/core/schemas/samples/valid/frontend/groups/win-presentation.json`, `libs/mechanaria/engine/core/src/game-check/game-check.test.ts`, `libs/mechanaria/engine/core/src/walk/pocket-lines.test.ts`, `docs/plans/mechanaria-play-a-game.md`

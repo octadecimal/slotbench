@@ -37,6 +37,11 @@
     "about": "What the whole round pays.",
     "start": "0"
   },
+  "settled.winMultiple": {
+    "type": "data",
+    "about": "What the whole round pays divided by its bet, as an exact fraction.",
+    "start": { "numerator": "0", "denominator": "1" }
+  },
   "shown.bet": { "type": "money", "start": "0" },
   "shown.balance": { "type": "money", "start": "0" },
   "shown.win": { "type": "money", "start": "0" },

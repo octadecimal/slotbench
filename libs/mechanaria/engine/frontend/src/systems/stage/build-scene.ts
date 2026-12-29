@@ -44,6 +44,12 @@ export function buildScene(
   };
   function measure(layout: SceneLayout) {
     const boxes = restBoxes(layout);
+    const full = {
+      x: 0,
+      y: 0,
+      width: layout.size.width,
+      height: layout.size.height,
+    };
     const places = new Map(
       [...boxes].map(([id, box]) => {
         const node = layout.nodes.get(id);
@@ -52,6 +58,7 @@ export function buildScene(
           id,
           {
             ...box,
+            scene: boxThrough(relative(node.world, identity), full),
             node,
             mask:
               layout.reelClip &&
@@ -206,7 +213,7 @@ export function buildScene(
     elements.set(id, part);
 
     const prepare = (measured: typeof landscape, current: SceneElement) => {
-      const { own, grid, node, mask: matrix } = measured.place(id);
+      const { own, scene: sceneBox, grid, node, mask: matrix } = measured.place(id);
       const above =
         parent === undefined ? undefined : measured.place(parent).node;
       const local = relative(above?.world ?? identity, node.world);
@@ -229,7 +236,7 @@ export function buildScene(
         if (mask instanceof Sprite && matrix) mask.setFromMatrix(matrix);
         // The reels and their mask keep their own landscape coordinates.
         part.grid = kind === "reels" ? reelGrid : grid;
-        part.setRest(kind === "reels" ? first.own : own, rest);
+        part.setRest(kind === "reels" ? first.own : own, rest, sceneBox);
       };
     };
     updates.landscape.push(prepare(landscape, element));

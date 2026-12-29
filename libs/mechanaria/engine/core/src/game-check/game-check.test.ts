@@ -310,6 +310,11 @@ describe("the mode map", () => {
         phase: "after",
         at: "frontend/orchestrations/showWins",
       },
+      {
+        title: "Count the award up",
+        phase: "main",
+        at: "frontend/children/winPresentation/orchestrations/countUp",
+      },
     ]);
     expect(map.outside).toEqual([
       {

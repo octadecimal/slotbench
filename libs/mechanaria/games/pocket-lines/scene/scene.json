@@ -5,7 +5,7 @@
   "schemaVersion": 1,
   "revisionId": "2",
   "hierarchy": {
-    "roots": ["win-outlines", "hud", "reel-frame", "reel-area", "table"],
+    "roots": ["hud", "win-outlines", "reel-frame", "reel-area", "table"],
     "elements": [
       {
         "id": "win-outlines",

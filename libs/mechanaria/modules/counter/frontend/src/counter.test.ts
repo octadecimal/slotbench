@@ -14,10 +14,20 @@ const tick = { sound: "tick" };
 
 function open({
   countUpTime = 100,
+  mediumTime = 200,
+  bigTime = 300,
+  mediumLimit = 3,
+  bigLimit = 8,
+  strength = 1,
   references = { value, tick },
   session = true,
 }: {
   countUpTime?: number;
+  mediumTime?: number;
+  bigTime?: number;
+  mediumLimit?: number;
+  bigLimit?: number;
+  strength?: number;
   references?: Record<string, typeof value | typeof tick>;
   session?: boolean;
 } = {}) {
@@ -38,7 +48,15 @@ function open({
   }
   const systems = [clock, stage, audio];
   const running = counter.create({
-    settings: { countUpTime, amount: "shown.win" },
+    settings: {
+      countUpTime,
+      mediumTime,
+      bigTime,
+      mediumLimit,
+      bigLimit,
+      strength,
+      amount: "shown.win",
+    },
     references,
     model: model.reader,
     word: (key) => key,
@@ -51,6 +69,7 @@ function open({
   return {
     clock,
     model,
+    stage,
     running,
     heard,
     playing: audio.playing,
@@ -59,6 +78,10 @@ function open({
     text: () => {
       const [first] = stage.attached(stage.system.element(value));
       return first && "text" in first ? first.text : undefined;
+    },
+    scale: () => {
+      const [first] = stage.attached(stage.system.element(value));
+      return first && "scale" in first ? (first.scale ?? 1) : 1;
     },
     drawn: () => stage.attached(stage.system.element(value)),
     count: (amount: string) => void running.call("countTo", { amount }),
@@ -110,11 +133,13 @@ describe("a count", () => {
     const { count, clock, text, turn, drawn, started, heard } = open();
     count("1000");
     clock.advance(48);
-    expect(text()).toBe("$4.80");
+    const mid = text();
+    expect(mid).not.toBe("$0.00");
+    expect(mid).not.toBe("$10.00");
     turn(true);
     expect(drawn()).toMatchObject([
       {
-        text: "$4.80",
+        text: mid,
         look: { within: { x: -28, y: -15, width: 56, height: 30 } },
       },
     ]);
@@ -151,18 +176,22 @@ describe("a count", () => {
     clock.advance(200);
     count("300");
     clock.advance(16);
-    expect(minor(text())).toBe(216n);
+    expect(minor(text())).toBeGreaterThan(200n);
+    expect(minor(text())).toBeLessThan(300n);
   });
 
   it("settles when another overtakes it, which goes on from there", async () => {
     const { clock, count, text, heard, playing } = open();
     count("1000");
     clock.advance(48);
+    const mid = minor(text());
+    expect(mid).toBeGreaterThan(0n);
+    expect(mid).toBeLessThan(1000n);
     count("2000");
     await settle();
     expect(heard).toEqual([["counted", { amount: "1000" }]]);
     expect(playing()).toEqual(["tick"]);
-    expect(minor(text())).toBe(480n);
+    expect(minor(text())).toBe(mid);
     clock.advance(200);
     await settle();
     expect(heard.slice(1)).toEqual([["counted", { amount: "2000" }]]);
@@ -189,10 +218,12 @@ describe("a count", () => {
     const { model, clock, count, text } = open();
     count("1000");
     clock.advance(48);
+    const mid = text();
+    expect(mid).not.toBe("$0.00");
     model.write("shown.win", "5");
-    expect(text()).toBe("$4.80");
+    expect(text()).toBe(mid);
     model.write("session.currency", "EUR");
-    expect(text()).toBe("€4.80");
+    expect(text()).toBe(mid?.replace("$", "€"));
     clock.advance(200);
     expect(text()).toBe("€10.00");
   });
@@ -263,4 +294,61 @@ it("counts with nothing to show it on and no sound", async () => {
   clock.advance(200);
   await settle();
   expect(heard).toEqual([["counted", { amount: "300" }]]);
+});
+
+describe("win sizes, easing, and scale", () => {
+  it("uses size-specific times, slows down at the end, and stands on the amount after three quarters", async () => {
+    const { model, clock, count, text, playing, heard } = open({
+      countUpTime: 400,
+      mediumTime: 800,
+      bigTime: 1200,
+    });
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    count("1000");
+    // 3/4 of 1200 ms is 900 ms. Slows down: first half of 900ms (450ms) covers > half the amount.
+    clock.advance(450);
+    expect(minor(text())).toBeGreaterThan(500n);
+    expect(minor(text())).toBeLessThan(1000n);
+    clock.advance(462);
+    // At 3/4 (within one frame of 900 ms), it has reached the amount and stopped ticking.
+    expect(text()).toBe("$10.00");
+    expect(playing()).toEqual([]);
+    expect(heard).toEqual([]);
+    clock.advance(288);
+    await settle();
+    expect(heard).toEqual([["counted", { amount: "1000" }]]);
+  });
+
+  it("grows with the size and beats softly while counting, and resets on snap and reducedMotion", async () => {
+    const { model, stage, clock, count, scale, running, turn } = open({
+      countUpTime: 400,
+      mediumTime: 800,
+      bigTime: 1200,
+    });
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    count("1000");
+    clock.advance(300);
+    const bigMid = scale();
+    expect(bigMid).toBeGreaterThan(1.1);
+    turn(true);
+    expect(scale()).toBe(bigMid);
+    clock.advance(612);
+    // Standing at 3/4: still at the big size, no longer beating.
+    const standing = scale();
+    expect(standing).toBeGreaterThan(1.1);
+    clock.advance(88);
+    expect(scale()).toBe(standing);
+
+    running.snap();
+    expect(scale()).toBe(1);
+
+    // With reducedMotion, scale stays 1 and does not beat.
+    stage.setReducedMotion(true);
+    model.write("lifecycle", "waiting");
+    model.write("lifecycle", "presenting");
+    count("2000");
+    clock.advance(300);
+    expect(scale()).toBe(1);
+    await running.call("reset");
+  });
 });

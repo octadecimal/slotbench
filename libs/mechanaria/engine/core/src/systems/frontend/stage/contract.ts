@@ -30,6 +30,8 @@ export interface Pose {
 export interface StagePart {
   /** What it fills at rest, in the current layout. The size to fit things in. */
   readonly rest: Box;
+  /** The rectangle of the whole scene in this part's own coordinates, in the current layout. */
+  readonly scene: Box;
   /** Whether the current layout shows it at rest. */
   readonly visibleAtRest: boolean;
   readonly pose: Pose;
@@ -100,6 +102,7 @@ export interface TextLook {
 /** Once it is removed, writing to it throws, and removing it again does nothing. */
 export interface TextNode {
   write(text: string): void;
+  scale(factor: number): void;
   remove(): void;
 }
 
@@ -116,6 +119,13 @@ export interface SymbolNode {
   remove(): void;
 }
 
+export type ShapeOpening =
+  | ({ readonly shape: "rectangle"; readonly corner?: number } & Box)
+  | {
+      readonly shape: "polygon";
+      readonly points: readonly { readonly x: number; readonly y: number }[];
+    };
+
 export type Shape = {
   /** As in `#ffcc00`. */
   readonly fill?: string;
@@ -123,7 +133,11 @@ export type Shape = {
   readonly lineWidth?: number;
   readonly opacity?: number;
 } & (
-  | ({ readonly shape: "rectangle"; readonly corner?: number } & Box)
+  | ({
+      readonly shape: "rectangle";
+      readonly corner?: number;
+      readonly openings?: readonly ShapeOpening[];
+    } & Box)
   | ({ readonly shape: "ellipse" } & Box)
   | {
       readonly shape: "polygon";
@@ -133,6 +147,7 @@ export type Shape = {
 
 /** The stage as a module sees it. */
 export interface Stage {
+  readonly reducedMotion: boolean;
   /**
    * The element that a reference points to, on stage or not. Undefined when the
    * reference is not set, and the module skips that part.

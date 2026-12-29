@@ -101,8 +101,8 @@ test("the board opens each group of Pocket Lines and keeps its lines attached", 
   await expect(
     page.getByRole("tab", { name: "Board · Win presentation" }),
   ).toBeVisible();
-  // Its own trigger to the orchestration and on to its event, and the whole counter.
-  await expectAttached(page, 3);
+  // Its own trigger to the orchestration and on to its event, and the whole highlight and counter.
+  await expectAttached(page, 4);
   // The whole header of a card selects it, and its line lies on the others.
   const card = board.getByRole("article", { name: "Counter" });
   const head = await card.locator(".ui-group-face-card-head").boundingBox();
@@ -117,7 +117,7 @@ test("the board opens each group of Pocket Lines and keeps its lines attached", 
           lines.map((line) => line.hasAttribute("data-selected")),
         ),
     )
-    .toEqual([false, false, true]);
+    .toEqual([false, false, false, true]);
   await back();
 
   await board.getByRole("button", { name: "Open Reel set" }).click();

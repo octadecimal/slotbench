@@ -34,6 +34,7 @@ export interface StageParts {
   readonly initialLooks?: ReadonlyMap<string, string>;
   showLook?(scene: string, look: string | undefined): void;
   report?(failure: Error): void;
+  readonly reducedMotion?: () => boolean;
 }
 
 export interface StageRun extends RunningSystem<Stage> {
@@ -150,7 +151,12 @@ export function runStage(parts: StageParts): StageRun {
 
   return {
     contract: stage,
-    system: { element: find },
+    system: {
+      element: find,
+      get reducedMotion() {
+        return parts.reducedMotion?.() ?? false;
+      },
+    },
     followScenes(listener) {
       listener(display.onStage);
       following.add(listener);

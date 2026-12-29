@@ -10,6 +10,32 @@
       "default": 600,
       "unit": "ms",
       "min": 0
+    },
+    "maxTime": {
+      "type": "number",
+      "title": "Longest time for all wins",
+      "default": 1200,
+      "unit": "ms",
+      "min": 0
+    },
+    "mediumLimit": {
+      "type": "number",
+      "title": "Medium win limit",
+      "default": 3,
+      "min": 0
+    },
+    "bigLimit": {
+      "type": "number",
+      "title": "Big win limit",
+      "default": 8,
+      "min": 0
+    },
+    "strength": {
+      "type": "number",
+      "title": "Movement strength",
+      "default": 1,
+      "min": 0,
+      "max": 1
     }
   },
   "triggers": {
@@ -29,6 +55,13 @@
     },
     "clear": {
       "about": "Ends any active or held mark.",
+      "with": {
+        "soft": {
+          "type": "boolean",
+          "optional": true,
+          "about": "When true, fades out softly instead of ending at once."
+        }
+      },
       "finishes": "cleared"
     }
   },
