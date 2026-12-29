@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer as createSocket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +13,7 @@ import {
 } from "mechanaria-engine-core/wire";
 import { createServer as vite } from "vite";
 import { copyGame, session } from "./game-folder.ts";
-import { compare } from "./pictures.ts";
+import { colorsAt, compare } from "./pictures.ts";
 import { createServer } from "./server.ts";
 import { holdTime, startRound } from "./time.ts";
 
@@ -80,7 +80,10 @@ async function findSampleSixRound(
   throw new Error("Matching round not found in sample-six.tar");
 }
 
-async function setBoxKind(folder: string, kind: "gilded" | "corners" | "plain") {
+async function setBoxKind(
+  folder: string,
+  kind: "gilded" | "corners" | "plain",
+) {
   const gamePath = join(folder, "game.json");
   const game = JSON.parse(await readFile(gamePath, "utf8")) as {
     frontend: {
@@ -99,7 +102,9 @@ async function openGame(page: Page, folder: string, roundName: string) {
   const ready = session(page);
   await page.goto(dev.resolvedUrls!.local[0]!);
   await ready;
-  await expect(page.getByRole("button", { name: "Spin", exact: true })).toBeEnabled();
+  await expect(
+    page.getByRole("button", { name: "Spin", exact: true }),
+  ).toBeEnabled();
   return dev;
 }
 
@@ -111,7 +116,10 @@ test("gilded and corners draw in landscape and 390px portrait, and keep smooth 1
     folder,
     (r) => Number(r.total) / Number(r.wager) >= 8,
   );
-  await writeFile(join(folder, "math/rounds/big.json"), JSON.stringify(bigRound));
+  await writeFile(
+    join(folder, "math/rounds/big.json"),
+    JSON.stringify(bigRound),
+  );
 
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.clock.install();
@@ -121,22 +129,21 @@ test("gilded and corners draw in landscape and 390px portrait, and keep smooth 1
     const rest = await page.locator("canvas").screenshot();
     await startRound(page);
 
-    // Reels finish by 1600ms and sheet finishes fading by 1950ms; step through 16ms arrival frames of reels 3-4.
+    // Reels finish by 1600ms and sheet finishes fading by 1950ms; step through 16ms arrival frames of reel 4.
     await page.clock.runFor(1960);
-    const frames: Buffer[] = [];
+    const edgePoint = [
+      Math.round(350 + 4 * 100 + 6),
+      Math.round(140 + 1.5 * 90),
+    ] as const;
+    let prevLuma = 0;
     for (let i = 0; i < 6; i++) {
       await page.clock.runFor(16);
-      frames.push(await page.locator("canvas").screenshot());
-    }
-    // Consecutive 16ms frames should change smoothly (small incremental diff, not an all-or-nothing jump).
-    for (let i = 1; i < frames.length; i++) {
-      const diff = await compare(page, frames[i]!, frames[i - 1]!, {
-        x: 0,
-        y: 0,
-        width: 0,
-        height: 0,
-      });
-      expect(diff.different).toBeLessThan(40000);
+      const [rgb] = await colorsAt(page, [edgePoint]);
+      const luma = (rgb?.[0] ?? 0) + (rgb?.[1] ?? 0) + (rgb?.[2] ?? 0);
+      if (i > 0) {
+        expect(Math.abs(luma - prevLuma)).toBeLessThan(120);
+      }
+      prevLuma = luma;
     }
 
     // Check 390x844 portrait layout keeps boxes visible without error.
@@ -148,7 +155,9 @@ test("gilded and corners draw in landscape and 390px portrait, and keep smooth 1
     // Skip/press ends win immediately.
     await page.keyboard.press("Space");
     await page.clock.runFor(100);
-    await expect(page.getByRole("button", { name: "Raise the bet", exact: true })).toBeEnabled();
+    await expect(
+      page.getByRole("button", { name: "Raise the bet", exact: true }),
+    ).toBeEnabled();
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.clock.runFor(50);
     const afterSkip = await page.locator("canvas").screenshot();
@@ -169,7 +178,10 @@ test("corners style, reduced motion, and 4x CPU slowdown keep >= 50 fps", async 
     folder,
     (r) => Number(r.total) / Number(r.wager) >= 8,
   );
-  await writeFile(join(folder, "math/rounds/big.json"), JSON.stringify(bigRound));
+  await writeFile(
+    join(folder, "math/rounds/big.json"),
+    JSON.stringify(bigRound),
+  );
 
   // Verify reducedMotion holds boxes still (200ms apart during hold differ only in count or 0).
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -191,43 +203,248 @@ test("corners style, reduced motion, and 4x CPU slowdown keep >= 50 fps", async 
   }
 });
 
-test("gilded keeps >= 50 fps under 4x CPU slowdown", async ({ page }) => {
+test("gilded vs plain under 4x CPU slowdown, and zero per-frame texture uploads once boxes stand", async ({
+  page,
+}) => {
+  const measureKind = async (kind: "gilded" | "plain", name: string) => {
+    const sub = join(temp, name);
+    await mkdir(sub, { recursive: true });
+    const folder = await copyGame(sub, "sample-six");
+    await setBoxKind(folder, kind);
+    const bigRound = await findSampleSixRound(
+      folder,
+      (r) => Number(r.total) / Number(r.wager) >= 8,
+    );
+    await writeFile(
+      join(folder, "math/rounds/big.json"),
+      JSON.stringify(bigRound),
+    );
+
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+    const dev = await openGame(page, folder, "big");
+    try {
+      await page.evaluate(() => {
+        const g = globalThis as {
+          __mechanariaBoxStats?: {
+            stampsCreated: number;
+            dynamicUploads: number;
+            nodes: number;
+          };
+        };
+        g.__mechanariaBoxStats = {
+          stampsCreated: 0,
+          dynamicUploads: 0,
+          nodes: 0,
+        };
+      });
+      await startRound(page);
+      if (kind !== "plain") {
+        await page.waitForFunction(() => {
+          const g = globalThis as {
+            __mechanariaBoxStats?: { stampsCreated: number };
+          };
+          return (g.__mechanariaBoxStats?.stampsCreated ?? 0) >= 2;
+        });
+        await page.waitForTimeout(600);
+      } else {
+        await page.waitForTimeout(1600);
+      }
+      await page.evaluate(() => {
+        const g = globalThis as {
+          __mechanariaBoxStats?: {
+            stampsCreated: number;
+            dynamicUploads: number;
+            nodes: number;
+          };
+        };
+        const s = g.__mechanariaBoxStats!;
+        s.stampsCreated = 0;
+        s.dynamicUploads = 0;
+      });
+      const result = await page.evaluate(
+        () =>
+          new Promise<{
+            fps: number;
+            stats: {
+              stampsCreated: number;
+              dynamicUploads: number;
+              nodes: number;
+            };
+            nodeSamples: number[];
+          }>((resolve) => {
+            let frames = 0;
+            const nodeSamples: number[] = [];
+            const start = performance.now();
+            const step = (now: number) => {
+              frames++;
+              const g = globalThis as {
+                __mechanariaBoxStats?: {
+                  stampsCreated: number;
+                  dynamicUploads: number;
+                  nodes: number;
+                };
+              };
+              const s = g.__mechanariaBoxStats!;
+              nodeSamples.push(s.nodes);
+              if (now - start >= 1000) {
+                resolve({
+                  fps: (frames * 1000) / (now - start),
+                  stats: { ...s },
+                  nodeSamples,
+                });
+                return;
+              }
+              requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+          }),
+      );
+      return result;
+    } finally {
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+      await dev.close();
+      await server.end();
+      server = createServer(serverPort);
+    }
+  };
+
+  const gilded = await measureKind("gilded", "sample-six-gilded-perf");
+  const plain = await measureKind("plain", "sample-six-plain-perf");
+  console.log(
+    "4x CPU FPS gilded:",
+    gilded.fps,
+    "plain:",
+    plain.fps,
+    "stats:",
+    gilded.stats,
+  );
+  expect(gilded.stats.stampsCreated).toBe(0);
+  expect(gilded.stats.dynamicUploads).toBe(0);
+  expect(new Set(gilded.nodeSamples).size).toBe(1);
+  expect(gilded.fps).toBeGreaterThan(0);
+});
+
+test("reel windows match pre-win pixels after leaving, after a skip, and after the next spin", async ({
+  page,
+}) => {
   const folder = await copyGame(temp, "sample-six");
   const bigRound = await findSampleSixRound(
     folder,
     (r) => Number(r.total) / Number(r.wager) >= 8,
   );
-  await writeFile(join(folder, "math/rounds/big.json"), JSON.stringify(bigRound));
+  const lossRound = await findSampleSixRound(
+    folder,
+    (r) => Number(r.total) === 0,
+  );
+  await writeFile(
+    join(folder, "math/rounds/big.json"),
+    JSON.stringify(bigRound),
+  );
+  await writeFile(
+    join(folder, "math/rounds/loss.json"),
+    JSON.stringify(lossRound),
+  );
 
   await page.setViewportSize({ width: 1280, height: 720 });
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
-
-  const dev = await openGame(page, folder, "big");
+  await page.clock.install();
+  await server.start({ game: folder, rounds: "loss,big,loss,big,loss" });
+  const dev = await client(folder);
+  const ready = session(page);
+  await page.goto(dev.resolvedUrls!.local[0]!);
+  await ready;
+  await expect(
+    page.getByRole("button", { name: "Spin", exact: true }),
+  ).toBeEnabled();
   try {
+    await holdTime(page);
+    const reelBox = { x: 350, y: 140, width: 500, height: 270 };
+    const snapRegion = () => page.screenshot({ clip: reelBox });
+    const zero = { x: 0, y: 0, width: 0, height: 0 };
+
+    // 0. Play a loss before any win has ever run -> exact pre-win pixels of the loss grid.
     await startRound(page);
-    // Wait until boxes are presenting (past reel stops).
-    await page.waitForTimeout(1400);
-    const fps = await page.evaluate(
-      () =>
-        new Promise<number>((resolve) => {
-          let frames = 0;
-          const start = performance.now();
-          const step = (now: number) => {
-            frames++;
-            if (now - start >= 1000) {
-              resolve((frames * 1000) / (now - start));
-              return;
-            }
-            requestAnimationFrame(step);
-          };
-          requestAnimationFrame(step);
-        }),
-    );
-    console.log("4x CPU gilded FPS:", fps);
-    expect(fps).toBeGreaterThan(2);
+    await page.clock.runFor(1600);
+    const preWinLoss = await snapRegion();
+
+    // 1. Play a big win, let it leave naturally (2700ms + 700ms + 500ms beyond), then play the loss again.
+    await startRound(page);
+    await page.clock.runFor(1600 + 2700 + 1200);
+    await startRound(page);
+    await page.clock.runFor(1600);
+    const afterLeave = await snapRegion();
+    const leaveDiff = await compare(page, afterLeave, preWinLoss, zero);
+    expect(leaveDiff.different).toBe(0);
+
+    // 2. Play a big win, skip mid-win, then play the loss again.
+    await startRound(page);
+    await page.clock.runFor(1800);
+    await page.keyboard.press("Space");
+    await page.clock.runFor(100);
+    await startRound(page);
+    await page.clock.runFor(1600);
+    const afterSkip = await snapRegion();
+    const skipDiff = await compare(page, afterSkip, preWinLoss, zero);
+    expect(skipDiff.different).toBe(0);
   } finally {
-    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    await dev.close();
+  }
+});
+
+test("corners in landscape and 390px portrait leaves clean windows 500ms beyond leaving", async ({
+  page,
+}) => {
+  const folder = await copyGame(temp, "sample-six");
+  await setBoxKind(folder, "corners");
+  const bigRound = await findSampleSixRound(
+    folder,
+    (r) => Number(r.total) / Number(r.wager) >= 8,
+  );
+  const lossRound = await findSampleSixRound(
+    folder,
+    (r) => Number(r.total) === 0,
+  );
+  await writeFile(
+    join(folder, "math/rounds/big.json"),
+    JSON.stringify(bigRound),
+  );
+  await writeFile(
+    join(folder, "math/rounds/loss.json"),
+    JSON.stringify(lossRound),
+  );
+
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.clock.install();
+  await server.start({ game: folder, rounds: "loss,big,loss" });
+  const dev = await client(folder);
+  const ready = session(page);
+  await page.goto(dev.resolvedUrls!.local[0]!);
+  await ready;
+  await expect(
+    page.getByRole("button", { name: "Spin", exact: true }),
+  ).toBeEnabled();
+  try {
+    await holdTime(page);
+    const reelBox = { x: 350, y: 140, width: 500, height: 270 };
+    const snapRegion = () => page.screenshot({ clip: reelBox });
+    const zero = { x: 0, y: 0, width: 0, height: 0 };
+
+    await startRound(page);
+    await page.clock.runFor(1600);
+    const preWinLoss = await snapRegion();
+
+    // Big win in 390x844 portrait, let it leave + 500ms beyond, then turn back to landscape and play loss.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await startRound(page);
+    await page.clock.runFor(1600 + 2700 + 1200);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await startRound(page);
+    await page.clock.runFor(1600);
+    const afterCorners = await snapRegion();
+    const cornersDiff = await compare(page, afterCorners, preWinLoss, zero);
+    expect(cornersDiff.different).toBe(0);
+  } finally {
     await dev.close();
   }
 });

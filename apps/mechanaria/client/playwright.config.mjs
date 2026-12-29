@@ -12,7 +12,7 @@ const withServer = [
   "**/round-symbols.test.ts",
 ];
 // Each of these starts a page and a server of its own, on free ports.
-const withOwnPage = "**/folder-play.test.ts";
+const withOwnPage = ["**/folder-play.test.ts", "**/win-boxes.test.ts"];
 const url = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
@@ -33,7 +33,7 @@ export default defineConfig({
     viewport: { width: 1600, height: 900 },
   },
   projects: [
-    { name: "pages", testIgnore: [...withServer, withOwnPage] },
+    { name: "pages", testIgnore: [...withServer, ...withOwnPage] },
     { name: "server", testMatch: withServer, workers: 1 },
     { name: "folder", testMatch: withOwnPage, workers: 2 },
   ],

@@ -105,7 +105,11 @@ export function arrivalProgress(
   return 1 - Math.pow(1 - u, 3);
 }
 
-export function pulseAt(now: number, winStart: number, strength: number): number {
+export function pulseAt(
+  now: number,
+  winStart: number,
+  strength: number,
+): number {
   if (strength === 0) return 0;
   return 0.5 + 0.5 * Math.sin((now - winStart) / boxRules.pulseDivisorMs);
 }
@@ -214,7 +218,12 @@ export function glowShape(
   return {
     shape: "stamp",
     key: `glow:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
-    bounds: { x: -R - pad, y: -R - pad, width: 2 * R + 2 * pad, height: 2 * R + 2 * pad },
+    bounds: {
+      x: -R - pad,
+      y: -R - pad,
+      width: 2 * R + 2 * pad,
+      height: 2 * R + 2 * pad,
+    },
     x: cx,
     y: cy,
     scaleX: state.s,
@@ -443,7 +452,11 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
           y1: by + slope,
           stops: [
             { offset: 0, color: "#ffffff", opacity: 0 },
-            { offset: 0.5, color: "#ffffff", opacity: cfg.sheen.alpha * state.al },
+            {
+              offset: 0.5,
+              color: "#ffffff",
+              opacity: cfg.sheen.alpha * state.al,
+            },
             { offset: 1, color: "#ffffff", opacity: 0 },
           ],
         },

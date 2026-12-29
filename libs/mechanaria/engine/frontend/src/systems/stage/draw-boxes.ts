@@ -60,6 +60,10 @@ export class BoxLayer {
       this.#clipKey = nextClipKey;
       if (!firstClip) {
         this.container.mask = null;
+        if (this.#clipMask) {
+          this.#clipMask.clear();
+          this.#clipMask.visible = false;
+        }
       } else {
         if (!this.#clipMask) {
           this.#clipMask = new Graphics();
@@ -75,9 +79,12 @@ export class BoxLayer {
             firstClip.corner ?? 0,
           )
           .fill("#ffffff");
+        this.#clipMask.visible = true;
         this.container.mask = this.#clipMask;
       }
     }
+
+    const usedStampKeys = new Set<string>();
 
     const dynamicRuns: {
       blend: "normal" | "add";
@@ -99,12 +106,17 @@ export class BoxLayer {
     };
 
     for (const shape of shapes) {
-      if (isSimpleShape(shape) && spriteIndex === 0 && dynamicRuns.length === 0) {
+      if (
+        isSimpleShape(shape) &&
+        spriteIndex === 0 &&
+        dynamicRuns.length === 0
+      ) {
         this.#drawSimple(this.#sheet, shape);
         continue;
       }
       if (shape.shape === "stamp") {
         flushDynamic();
+        usedStampKeys.add(shape.key);
         const sprite = this.#acquireSprite(spriteIndex++);
         const texture = this.#getStampTexture(shape);
         const sx = shape.scaleX ?? 1;
@@ -149,6 +161,24 @@ export class BoxLayer {
     }
     for (let i = dynamicIndex; i < this.#dynamicSprites.length; i++) {
       this.#dynamicSprites[i]!.visible = false;
+    }
+    if (usedStampKeys.size > 0) {
+      for (const [key, texture] of this.#stamps) {
+        if (!usedStampKeys.has(key)) {
+          texture.destroy(true);
+          this.#stamps.delete(key);
+        }
+      }
+    }
+    const stats = globalThis as {
+      __mechanariaBoxStats?: {
+        stampsCreated: number;
+        dynamicUploads: number;
+        nodes: number;
+      };
+    };
+    if (stats.__mechanariaBoxStats) {
+      stats.__mechanariaBoxStats.nodes = this.container.children.length;
     }
   }
 
@@ -201,6 +231,12 @@ export class BoxLayer {
       }),
     });
     this.#stamps.set(stamp.key, texture);
+    const stats = globalThis as {
+      __mechanariaBoxStats?: { stampsCreated: number };
+    };
+    if (stats.__mechanariaBoxStats) {
+      stats.__mechanariaBoxStats.stampsCreated++;
+    }
     return texture;
   }
 
@@ -257,6 +293,12 @@ export class BoxLayer {
     } else {
       sprite.texture.source.update();
     }
+    const stats = globalThis as {
+      __mechanariaBoxStats?: { dynamicUploads: number };
+    };
+    if (stats.__mechanariaBoxStats) {
+      stats.__mechanariaBoxStats.dynamicUploads++;
+    }
     sprite.position.set(bounds.x, bounds.y);
     sprite.scale.set(1 / stampScale, 1 / stampScale);
     sprite.alpha = 1;
@@ -290,11 +332,11 @@ function drawFastDashedRect(
   const per = 2 * (straightW + straightH) + 4 * arcLen;
   if (per <= 0) return;
 
-  const start = (((-dashOffset % per) + per) % per);
+  const start = ((-dashOffset % per) + per) % per;
   const end = start + Math.min(onLen, per);
 
   const traceSubpath = () => {
-    const steps = 16;
+    const steps = 24;
     const stepLen = (end - start) / steps;
     for (let i = 0; i <= steps; i++) {
       const p = pointOnRoundedRect(x, y, w, h, r, (start + i * stepLen) % per);
@@ -305,20 +347,22 @@ function drawFastDashedRect(
 
   if (shape.shadow) {
     const glowAlpha = shape.shadow.opacity ?? alpha;
-    traceSubpath();
-    graphics.stroke({
-      color: shape.shadow.color,
-      width: lineWidth + shape.shadow.blur * 0.9,
-      alpha: glowAlpha * 0.18,
-      cap,
-    });
-    traceSubpath();
-    graphics.stroke({
-      color: shape.shadow.color,
-      width: lineWidth + shape.shadow.blur * 0.4,
-      alpha: glowAlpha * 0.35,
-      cap,
-    });
+    const blur = shape.shadow.blur;
+    for (const [spread, weight] of [
+      [1.4, 0.05],
+      [1.0, 0.09],
+      [0.65, 0.14],
+      [0.35, 0.22],
+    ] as const) {
+      traceSubpath();
+      graphics.stroke({
+        color: shape.shadow.color,
+        width: lineWidth + blur * spread,
+        alpha: glowAlpha * weight,
+        cap,
+        join: "round",
+      });
+    }
   }
   traceSubpath();
   graphics.stroke({
@@ -326,6 +370,7 @@ function drawFastDashedRect(
     width: lineWidth,
     alpha,
     cap,
+    join: "round",
   });
 }
 

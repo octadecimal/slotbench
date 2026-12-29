@@ -6,12 +6,7 @@ import {
   stage,
   type Shape,
 } from "mechanaria-engine-core/systems/frontend/stage";
-import {
-  boxRules,
-  boxShapes,
-  glowShape,
-  type BoxKind,
-} from "./boxes.ts";
+import { boxRules, boxShapes, glowShape, type BoxKind } from "./boxes.ts";
 import descriptor from "./descriptor.json" with { type: "json" };
 import { mergedOpenings } from "./openings.ts";
 
@@ -22,6 +17,9 @@ interface KeptCell {
   readonly reel: number;
   readonly row: number;
   readonly startedAt: number;
+  dimFrom: number;
+  dimTo: number;
+  dimChangedAt: number;
 }
 
 interface Active {
@@ -31,6 +29,7 @@ interface Active {
 
 const fadeShare = 0.15;
 const sheetFadeMs = 350;
+const dimEaseMs = 160;
 const leaveMs = boxRules.leaveMs;
 const dimOpacity = 0.55;
 const mediumSheet = 0.22;
@@ -43,6 +42,31 @@ const easeInOut = (u: number) =>
   u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
 const easeOut = (u: number) => 1 - (1 - u) * (1 - u);
 const smooth = (u: number) => u * u * (3 - 2 * u);
+
+function currentDim(cell: KeptCell, at: number): number {
+  const share = Math.min(1, Math.max(0, (at - cell.dimChangedAt) / dimEaseMs));
+  return cell.dimFrom + (cell.dimTo - cell.dimFrom) * easeInOut(share);
+}
+
+function updateAndReadDim(
+  cell: KeptCell,
+  targetDim: number,
+  at: number,
+  instant: boolean,
+): number {
+  if (instant) {
+    cell.dimFrom = targetDim;
+    cell.dimTo = targetDim;
+    cell.dimChangedAt = at;
+    return targetDim;
+  }
+  if (cell.dimTo !== targetDim) {
+    cell.dimFrom = currentDim(cell, at);
+    cell.dimTo = targetDim;
+    cell.dimChangedAt = at;
+  }
+  return currentDim(cell, at);
+}
 
 export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const { model, references, settings } = context;
@@ -180,7 +204,8 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       });
     }
 
-    for (const { reel, row, startedAt } of kept) {
+    for (const cellEntry of kept) {
+      const { reel, row, startedAt } = cellEntry;
       const cell = grid[reel]?.[row];
       if (!cell) {
         throw new Error(`There is no cell in row ${row} of reel ${reel}.`);
@@ -208,7 +233,13 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         continue;
       }
 
-      const lineDim = held ? 1 : isActive ? 1 : dimOpacity;
+      const targetDim = held ? 1 : isActive ? 1 : dimOpacity;
+      const lineDim = updateAndReadDim(
+        cellEntry,
+        targetDim,
+        at,
+        roundStrength === 0,
+      );
       const input = {
         kind,
         color,
@@ -226,10 +257,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
 
       const glowCell = glowGrid?.cells[reel]?.[row];
       if (glowGrid && glowCell) {
-        const shape = glowShape(
-          { ...input, cell: glowCell },
-          glowGrid.opening,
-        );
+        const shape = glowShape({ ...input, cell: glowCell }, glowGrid.opening);
         if (shape) glowShapes.push(shape);
       }
     }
@@ -248,6 +276,9 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
             kind === "plain" || roundStrength === 0 || now === -Infinity
               ? now
               : now + reel * boxRules.columnStaggerMs,
+          dimFrom: 1,
+          dimTo: 1,
+          dimChangedAt: now,
         });
       }
     }
@@ -367,14 +398,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     const drawFading = (at: number) => {
       const share = Math.min(1, (at - start) / leaveMs);
       const out = kind === "plain" ? 1 - easeOut(share) : 1 - smooth(share);
-      drawState(
-        [],
-        0,
-        startBoxOpacity * out,
-        startSheetAlpha * out,
-        at,
-        out,
-      );
+      drawState([], 0, startBoxOpacity * out, startSheetAlpha * out, at, out);
     };
     leaveLayout = cells?.onLayout(() => drawFading(timer.now()));
     const stopFrames = timer.eachFrame((at) => {
