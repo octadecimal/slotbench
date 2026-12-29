@@ -573,7 +573,7 @@ Mockup: `docs/plans/mockups/animatica-studio/17.html`, revision 5, which **does 
 
 The slice covers:
 
-- Noticing the change from `fitted`, which has an entry for each picture that an animation was made for. So the normal picture, the upright one and the one of a bonus look are each compared and accepted alone. Refitting by itself only within the limit that animatica-foundation Slice 11 set, and saying that it did.
+- Noticing the change from `fitted`, which has an entry for each picture that an animation was made for. So the normal picture, the one of the portrait layout and the one of a bonus look are each compared and accepted alone. Refitting by itself only within the limit that animatica-foundation Slice 11 set, and saying that it did.
 - A flag that says what to do, with the same path from the flag, the row and the picture.
 - Every clip on the previous and the new picture, in step, with those that differ most first.
 - Accepting, or keeping the previous one. Keeping is recorded in `kept`, is shown until it is decided, never changes Scenaria's picture, and asks again when the picture changes once more. Both can be undone.
