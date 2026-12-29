@@ -47,7 +47,7 @@ it("reads the same game in two places and leaves the archive and extra files pri
   expect(opened.scene.id).toBe(Object.keys(opened.game.scenes)[0]);
   expect(opened.fingerprint).toMatch(/^[0-9a-f]{64}$/);
   expect(opened.fingerprint).toBe(original.fingerprint);
-  expect([...opened.rounds.keys()].sort()).toEqual(["loss", "win"]);
+  expect([...opened.rounds.keys()].sort()).toEqual(["big-win", "loss", "win"]);
   expect([...opened.files.keys()]).toEqual(
     expect.arrayContaining([
       "game.json",
@@ -151,7 +151,7 @@ it("accepts the Sample Six folder copied by hand", async () => {
     "low-3",
     "top",
   ]);
-  expect([...opened.rounds.keys()]).toEqual(["feature", "line-win", "loss"]);
+  expect([...opened.rounds.keys()]).toEqual(["big-win", "feature", "line-win", "loss"]);
 });
 
 it("names facts from other math", async () => {
