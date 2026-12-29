@@ -41,5 +41,14 @@ export const scenes: Record<string, CheckedScene> = {
       name: id,
       children: parts,
     })),
+    clips: [
+      {
+        name: "win-flourish",
+        subject: { kind: "scene" },
+        length: 620,
+        repeating: false,
+        markers: [{ name: "chime", at: 180 }],
+      },
+    ],
   },
 };

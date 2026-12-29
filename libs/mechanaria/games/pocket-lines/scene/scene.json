@@ -1879,5 +1879,26 @@
         "variantId": "lemon-shadow-1"
       }
     }
-  ]
+  ],
+  "animation": {
+    "motion": "17c46515b2de45c245fe644e1c6c954dcb86e28f68fd9aae5fa6b0e897e4d427",
+    "pictures": [],
+    "fitted": [
+      {
+        "target": {
+          "kind": "element",
+          "id": "spin-face"
+        },
+        "variant": "spin-1"
+      },
+      {
+        "target": {
+          "kind": "element",
+          "id": "spin-face"
+        },
+        "layout": "portrait",
+        "variant": "spin-1"
+      }
+    ]
+  }
 }

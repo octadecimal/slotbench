@@ -176,6 +176,62 @@
           "round": "round-completed"
         },
         "nothing": true
+      },
+      "winFlourish": {
+        "title": "Play the win flourish",
+        "on": {
+          "round": "award-applied"
+        },
+        "phase": "after",
+        "do": [
+          {
+            "block": "call",
+            "target": "stage",
+            "trigger": "playSceneClip",
+            "wait": true,
+            "with": {
+              "scene": {
+                "value": "pocket-table"
+              },
+              "clip": {
+                "value": "win-flourish"
+              }
+            }
+          }
+        ]
+      },
+      "chimeOnFlourish": {
+        "title": "Play a chime on the flourish marker",
+        "on": {
+          "target": "stage",
+          "event": "clipMarker"
+        },
+        "do": [
+          {
+            "block": "if",
+            "condition": {
+              "left": {
+                "from": "event.marker"
+              },
+              "is": "equal",
+              "right": {
+                "value": "chime"
+              }
+            },
+            "then": [
+              {
+                "block": "call",
+                "target": "audio",
+                "trigger": "play",
+                "with": {
+                  "sound": {
+                    "value": "line-win"
+                  }
+                }
+              }
+            ]
+          }
+        ]
       }
     }
   },

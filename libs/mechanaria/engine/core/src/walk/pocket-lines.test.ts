@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   createRunning,
   defineModule,
@@ -12,6 +12,8 @@ import { demo, scenes, world } from "../game-check/demo.test-support.ts";
 import { buildGraph } from "../graph/index.ts";
 import { settle } from "../graph/stand-ins.test-support.ts";
 import { createStandInClock } from "../systems/clock/index.ts";
+import { createStandInAudio } from "../systems/frontend/audio/index.ts";
+import { createStandInStage } from "../systems/frontend/stage/index.ts";
 import type { RecordedRound } from "../wire/index.ts";
 import { createEngine, type Engine } from "./index.ts";
 import { answer, rounds, session } from "./stage.test-support.ts";
@@ -114,7 +116,9 @@ it("a press in the draft of the demo plays the sample win to its end", async () 
     "Win highlight mark 0,0,1,0,2,0,3,0",
     "Win highlight mark 0,1,1,1,2,1",
     "Counter countTo 400",
+    "stage playSceneClip pocket-table win-flourish",
     "Counter countTo 600",
+    "stage playSceneClip pocket-table win-flourish",
   ]);
   expect(read("shown.win")).toBe("600");
   expect(read("shown.balance")).toBe(read("settled.balance"));
@@ -138,4 +142,165 @@ it("a skip in the middle of it ends at the same place", async () => {
     4: ["lemon", "cherry", "cherry"],
   });
   expect(reported).toEqual([]);
+});
+
+describe("Pocket Lines animations", () => {
+  function openWithStage(round: RecordedRound) {
+    const clock = createStandInClock();
+    const reported: unknown[] = [];
+    const buttons: (() => void)[] = [];
+    const soundsPlayed: string[] = [];
+    const stageEvents: [string, Data][] = [];
+
+    const stage = createStandInStage(
+      clock.system,
+      {
+        "pocket-table": {
+          elements: {
+            "reel-area": { x: 0, y: 0, width: 800, height: 480 },
+            "win-outlines": { x: 0, y: 0, width: 800, height: 480 },
+            "win-readout": { x: 0, y: 0, width: 240, height: 64 },
+            "spin-button": { x: 0, y: 0, width: 160, height: 160 },
+            "spin-face": { x: 0, y: 0, width: 160, height: 160 },
+            "bet-minus": { x: 0, y: 0, width: 72, height: 72 },
+            "bet-plus": { x: 0, y: 0, width: 72, height: 72 },
+            "balance-readout": { x: 0, y: 0, width: 240, height: 64 },
+            "bet-readout": { x: 0, y: 0, width: 240, height: 64 },
+          },
+          clips: scenes["pocket-table"]?.clips ?? [],
+        },
+      },
+      demo.stage,
+    );
+    stage.running.listen((event, data) => stageEvents.push([event, data]));
+
+    const audio = createStandInAudio(clock.system, demo.sounds, {
+      scenes: demo.scenes,
+      stage,
+    });
+    const standIn = (name: string, offer: Offer) =>
+      createRunning(offer, (announce) => {
+        if (name === "Button") {
+          buttons.push(() => announce("pressed", { choice: "200" }));
+        }
+        const trigger = (trigger: string) => async (data: Data) => {
+          if (trigger === "requestRound") engine.wait();
+          await new Promise<void>((resolve) => clock.system.after(5, resolve));
+          if (trigger === "requestRound") engine.present(answer(round));
+          return data;
+        };
+        return {
+          triggers: Object.fromEntries(
+            Object.keys(offer.triggers).map((name) => [name, trigger(name)]),
+          ),
+        };
+      });
+
+    const audioProxy: RunningSystem<unknown> = {
+      ...audio,
+      running: {
+        ...audio.running,
+        call(trigger, data) {
+          if (trigger === "play" && typeof data["sound"] === "string") {
+            soundsPlayed.push(data["sound"]);
+          }
+          return audio.running.call(trigger, data);
+        },
+      },
+    };
+
+    const graph = mustPass(
+      "The graph",
+      buildGraph({
+        game: demo,
+        side: "frontend",
+        libraries: world.libraries.map((library) =>
+          "descriptor" in library
+            ? defineModule(library.descriptor, (_, descriptor) =>
+                standIn(descriptor.title, descriptor),
+              )
+            : library,
+        ),
+        systems: world.systems.map((descriptor): RunningSystem<unknown> => {
+          if (descriptor.name === "clock") return clock;
+          if (descriptor.name === "stage") return stage;
+          if (descriptor.name === "audio") return audioProxy;
+          return {
+            contract: { descriptor },
+            system: {},
+            running: standIn(descriptor.name, descriptor),
+          };
+        }),
+        engineFields,
+        scenes,
+        report: (failure) => reported.push(failure),
+      }),
+    );
+    const engine: Engine = createEngine({
+      graph,
+      clock: clock.system,
+      report: (failure) => reported.push(failure),
+    });
+    engine.start(session);
+    const [spin] = buttons;
+    if (!spin) throw new Error("The demo has no button.");
+    return {
+      engine,
+      stage,
+      stageEvents,
+      soundsPlayed,
+      reported,
+      press: spin,
+      read: (field: string) => graph.model.reader.read(field),
+      advance: async (ms: number) => {
+        for (let passed = 0; passed < ms; passed += 16) {
+          await settle();
+          clock.advance(16);
+        }
+        await settle();
+      },
+    };
+  }
+
+  it("plays win-flourish on a win and starts the chime sound at its marker", async () => {
+    const { press, advance, read, stageEvents, soundsPlayed, reported } =
+      openWithStage(rounds.win);
+    press();
+    await advance(16);
+    expect(read("lifecycle")).toBe("presenting");
+    await advance(2_000);
+    expect(read("lifecycle")).toBe("idle");
+    expect(
+      stageEvents
+        .filter(([event]) => event === "clipStarted")
+        .map(([, data]) => data["clip"]),
+    ).toEqual(["win-flourish", "win-flourish"]);
+    expect(
+      stageEvents
+        .filter(([event]) => event === "clipMarker")
+        .map(([, data]) => data["marker"]),
+    ).toEqual(["chime", "chime"]);
+    expect(soundsPlayed).toEqual(["line-win", "line-win"]);
+    expect(reported).toEqual([]);
+  });
+
+  it("skips a running win-flourish cleanly without firing late markers", async () => {
+    const { engine, press, advance, read, stage, soundsPlayed, reported } =
+      openWithStage(rounds.win);
+    press();
+    // Advance until the first win-flourish has started, before its 180 ms chime marker.
+    for (let step = 0; step < 30; step += 1) {
+      if ((stage.running.read("playing") as readonly unknown[]).length > 0)
+        break;
+      await advance(16);
+    }
+    expect(stage.running.read("playing")).toHaveLength(1);
+    expect(soundsPlayed).toEqual([]);
+    engine.skip();
+    expect(read("lifecycle")).toBe("idle");
+    expect(stage.running.read("playing")).toEqual([]);
+    await advance(1_000);
+    expect(soundsPlayed).toEqual([]);
+    expect(reported).toEqual([]);
+  });
 });
