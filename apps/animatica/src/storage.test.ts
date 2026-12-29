@@ -85,7 +85,7 @@ describe("browser storage over HTTP", () => {
     expect(doc.undo()).toBe(true);
     expect(await doc.save()).toEqual({ status: "saved" });
     const reopened = await sceneStore.open();
-    const clip = reopened.motion?.clips[0];
+    const clip = reopened.motion?.clips.find((c) => c.id === "g1");
     expect(clip?.kind).toBe("effect");
     if (clip?.kind === "effect" && clip.recipe.kind === "glow") {
       expect(clip.recipe.radius).toBe(10);
@@ -142,7 +142,9 @@ describe("browser storage over HTTP", () => {
       status: "not-saved",
       why: "changed-on-disk",
     });
-    expect(doc.read().motion?.clips[0]?.name).toBe("Kept");
+    expect(doc.read().motion?.clips.find((c) => c.id === "g1")?.name).toBe(
+      "Kept",
+    );
   });
 
   it("rejects when a non-JSON server answers", async () => {

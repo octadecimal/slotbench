@@ -260,7 +260,7 @@ describe("review findings tests", () => {
         });
         expect(res).toMatchObject({ ok: false, why: "changed-on-disk" });
         const verified = await verifyFolderConsistency(repository, gameFolder);
-        expect(verified.scene.animation).toBeUndefined();
+        expect(verified.scene.animation).toEqual(opened.scene.animation);
       }
 
       // Moment 3: external manifest change after Step 5 and directly before Step 6 (write-manifest-cleanup).

@@ -406,7 +406,11 @@ describe("Rule B & Rule C: every step, every failure kind (including post-rename
 
       for (const target of operationTargets) {
         for (const fault of failureSpecs) {
-          const { repository, gameFolder } = await makePocketLinesRepo();
+          const { repository, gameFolder } = await makePocketLinesRepo(
+            target.opName === "addPictures" && target.stepLabel === "motion"
+              ? { withoutAnimation: true }
+              : undefined,
+          );
           const store = await openSceneFolder(repository, gameFolder);
           const opened = await store.open();
 
