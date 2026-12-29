@@ -35,9 +35,13 @@ merges.
 
 Scene lighting is optional in the local lighting demo. Add a lamp or sun from
 the Layers panel, then choose which pieces take their shadows from it. A prop
-can carry the lamp. A standalone lamp moves on the canvas, and the sun turns
-with the Direction dial. Select Background to adjust the ground line and
-flatness. Each drag makes one undoable edit.
+can carry the lamp, and the user can tie or untie a lamp and prop at any time
+using **Moves with**, **Untie**, **Tie them together** (when the flame lies
+on a visible prop), or **Tie the lamp to it**. A tied lamp keeps its canvas
+mark and moves together with its prop on pointer drag, touch drag, or arrow
+keys, while a standalone lamp moves on its own and the sun turns with the
+Direction dial. Select Background to adjust the ground line and flatness. Each
+drag or tie/untie makes one undoable edit.
 
 After building Scenaria, run `node --import tsx tests/whole-game-preview.ts 4326 --scene-lighting`
 from `apps/scenaria` to open a temporary demo. See the
