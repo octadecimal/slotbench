@@ -10,9 +10,14 @@ import type { Clock } from "../../../clock/index.ts";
 import {
   matchingElementClips,
   matchingSceneClips,
+  matchingSymbolClips,
+  parseReelPosition,
   type ClipFact,
   type ClipMarkerFact,
   type ClipSubject,
+  type SymbolClipMarkerPayload,
+  type SymbolClipPayload,
+  type SymbolClipResult,
 } from "../contract.ts";
 
 export interface StageMotionPlay {
@@ -31,6 +36,13 @@ export interface StageMotionHooks {
   play(scene: string, play: number, options: StageMotionPlay): void;
   /** Stops a clip in the player. Omit `time` on snap/sceneOff/dispose for an immediate cut. */
   stop(scene: string, play: number, time?: number): void;
+  /** Cuts any lingering symbol ease-out pose on a grid cell or reel columns without emitting an event. */
+  cutSymbolEase?(
+    scene: string,
+    target:
+      | { readonly column: number; readonly row: number }
+      | { readonly columns: readonly number[] },
+  ): void;
   /** Releases tracking for a clip that ended naturally (keeping its blend-out in the player). */
   end?(scene: string, play: number): void;
   /** Clears all playing clips and retained blend history for one scene or all scenes. */
@@ -46,6 +58,26 @@ export interface StageClipDeps {
   readonly find: (target: ReferenceTarget) => unknown;
   readonly announce: (event: string, data?: Data) => void;
   readonly report?: ((failure: Error) => void) | undefined;
+  /** Called when a grid cell's lifted state changes (true while any symbol clip plays there). */
+  readonly setSymbolLifted?:
+    | ((
+        scene: string,
+        position: { readonly column: number; readonly row: number },
+        lifted: boolean,
+      ) => void)
+    | undefined;
+}
+
+export interface StageSymbolClipRequest {
+  readonly scene: string;
+  readonly symbol: string | null;
+  readonly position: { readonly column: number; readonly row: number };
+  readonly clip: string;
+  readonly blend?: number;
+  readonly strength?: number;
+  readonly dedupe?: boolean;
+  readonly onStarted?: (payload: SymbolClipPayload) => void;
+  readonly onMarker?: (payload: SymbolClipMarkerPayload) => void;
 }
 
 export interface StageClipConfig {
@@ -61,6 +93,27 @@ export interface StageClipConfig {
 export interface StageClipRunner {
   playClip(data: Data): Data | Promise<Data>;
   playSceneClip(data: Data): Data | Promise<Data>;
+  playSymbolClip(request: StageSymbolClipRequest): Promise<SymbolClipResult>;
+  stopSymbolClips(
+    scene: string,
+    target?:
+      | { readonly column: number; readonly row: number }
+      | { readonly columns: readonly number[] },
+    clip?: string,
+    cut?: boolean,
+  ): void;
+  cutSymbolEase(
+    scene: string,
+    position: { readonly column: number; readonly row: number },
+  ): void;
+  endSymbolClip(request: {
+    readonly scene: string;
+    readonly clip: string;
+    readonly symbol: string | null;
+    readonly position: Json;
+    readonly reason: "missing" | "refused";
+    readonly problem: string;
+  }): SymbolClipResult;
   stopClip(data: Data): Data;
   playing(): Json;
   idle(): Json;
@@ -74,6 +127,7 @@ interface ActivePlay {
   readonly play: number;
   readonly scene: string;
   readonly clip: ClipFact;
+  readonly position?: { readonly column: number; readonly row: number };
   readonly start: number;
   readonly end: number;
   readonly payload: {
@@ -82,9 +136,11 @@ interface ActivePlay {
     readonly position: Json;
     readonly play: number;
   };
+  readonly announceEnd?: boolean;
+  readonly onMarker?: (payload: SymbolClipMarkerPayload) => void;
   markerCursor: number;
   done: boolean;
-  readonly resolve: (data: Data) => void;
+  readonly resolve: (data: SymbolClipResult) => void;
 }
 
 interface ActiveIdle {
@@ -93,50 +149,6 @@ interface ActiveIdle {
   readonly element: string;
   readonly clip: string;
   readonly end: number;
-}
-
-function parsePosition(value: Json | undefined):
-  | {
-      readonly ok: true;
-      readonly position?: { readonly column: number; readonly row: number };
-    }
-  | { readonly ok: false; readonly problem: string } {
-  if (value === undefined || value === null) return { ok: true };
-  let column: unknown;
-  let row: unknown;
-  if (Array.isArray(value)) {
-    const items: readonly unknown[] = value;
-    if (items.length !== 2) {
-      return {
-        ok: false,
-        problem: "The reel position must be { column, row } or [column, row].",
-      };
-    }
-    column = items[0];
-    row = items[1];
-  } else if (typeof value === "object") {
-    ({ column, row } = value as Record<string, unknown>);
-  } else {
-    return {
-      ok: false,
-      problem: "The reel position must be { column, row } or [column, row].",
-    };
-  }
-  if (
-    typeof column !== "number" ||
-    typeof row !== "number" ||
-    !Number.isInteger(column) ||
-    !Number.isInteger(row) ||
-    column < 0 ||
-    row < 0
-  ) {
-    return {
-      ok: false,
-      problem:
-        "The reel position must have non-negative integer column and row.",
-    };
-  }
-  return { ok: true, position: { column, row } };
 }
 
 function validateBlendAndStrength(
@@ -169,15 +181,66 @@ export function createStageClips(
   config: StageClipConfig,
   deps: StageClipDeps,
 ): StageClipRunner {
-  const { clock, isOnStage, onStage, find, announce, report } = deps;
+  const { clock, isOnStage, onStage, find, announce, report, setSymbolLifted } =
+    deps;
   let nextPlay = 0;
   let motionEpoch = 0;
+  const easeUntilByScene = new Map<string, number>();
+  const SYMBOL_EASE_OUT_MS = 120;
   let stopMotionTicker: (() => void) | undefined;
   const activePlays = new Map<number, ActivePlay>();
   const idlesByScene = new Map<string, Map<string, ActiveIdle>>();
+  const liftedCells = new Set<string>();
+
+  const recordEaseUntil = (scene: string, until: number) => {
+    const prev = easeUntilByScene.get(scene) ?? 0;
+    if (until > prev) easeUntilByScene.set(scene, until);
+  };
+  const pruneEase = (now: number) => {
+    for (const [scene, until] of easeUntilByScene) {
+      if (now >= until) easeUntilByScene.delete(scene);
+    }
+  };
+  const hasActiveEase = (now: number) => {
+    for (const until of easeUntilByScene.values()) {
+      if (now < until) return true;
+    }
+    return false;
+  };
+
+  const cellKey = (
+    scene: string,
+    pos: { readonly column: number; readonly row: number },
+  ) => `${scene}\0${pos.column}\0${pos.row}`;
+
+  const syncLifted = (
+    scene: string,
+    pos: { readonly column: number; readonly row: number },
+  ) => {
+    const hasActive = [...activePlays.values()].some(
+      (active) =>
+        !active.done &&
+        active.scene === scene &&
+        active.clip.subject.kind === "symbol" &&
+        active.position?.column === pos.column &&
+        active.position?.row === pos.row,
+    );
+    const key = cellKey(scene, pos);
+    const wasLifted = liftedCells.has(key);
+    if (hasActive && !wasLifted) {
+      liftedCells.add(key);
+      setSymbolLifted?.(scene, pos, true);
+    } else if (!hasActive && wasLifted) {
+      liftedCells.delete(key);
+      setSymbolLifted?.(scene, pos, false);
+    }
+  };
 
   const syncTicker = () => {
-    const needed = activePlays.size > 0 || idlesByScene.size > 0;
+    const needed =
+      activePlays.size > 0 ||
+      idlesByScene.size > 0 ||
+      hasActiveEase(clock.now());
     if (needed && !stopMotionTicker) {
       stopMotionTicker = clock.eachFrame((now) => tickMotion(now));
     } else if (!needed && stopMotionTicker) {
@@ -196,14 +259,27 @@ export function createStageClips(
     if (active.done) return;
     active.done = true;
     activePlays.delete(active.play);
+    if (active.clip.subject.kind === "symbol" && active.position) {
+      syncLifted(active.scene, active.position);
+    }
     if (outcome.kind === "finished") {
       config.motion?.end?.(active.scene, active.play);
-      active.resolve({ ...active.payload, reason: "finished" });
+      const result: SymbolClipResult = {
+        ...active.payload,
+        reason: "finished",
+      };
+      active.resolve(result);
+      if (active.announceEnd) announce("clipEnded", { ...result });
     } else if (outcome.kind === "silent") {
       config.motion?.stop(active.scene, active.play);
     } else {
       config.motion?.stop(active.scene, active.play, outcome.time);
-      active.resolve({ ...active.payload, reason: outcome.kind });
+      const result: SymbolClipResult = {
+        ...active.payload,
+        reason: outcome.kind,
+      };
+      active.resolve(result);
+      if (active.announceEnd) announce("clipEnded", { ...result });
     }
   };
 
@@ -314,6 +390,7 @@ export function createStageClips(
     }
     if (due.length === 0) {
       config.motion?.step(now);
+      pruneEase(now);
       syncTicker();
       return;
     }
@@ -326,11 +403,15 @@ export function createStageClips(
         const item = due[i]!;
         if (item.play.done) continue;
         if (item.order === 0) {
-          announce("clipMarker", {
+          const markerPayload: SymbolClipMarkerPayload = {
             ...item.play.payload,
             marker: item.marker.name,
             at: item.marker.at,
-          });
+          };
+          announce("clipMarker", { ...markerPayload });
+          if (epoch === motionEpoch && !item.play.done) {
+            item.play.onMarker?.(markerPayload);
+          }
         } else {
           terminatePlay(item.play, { kind: "finished" });
           if (i + 1 < due.length) {
@@ -341,6 +422,7 @@ export function createStageClips(
       }
       if (epoch === motionEpoch) {
         config.motion?.step(now);
+        pruneEase(now);
         syncTicker();
       }
     };
@@ -367,7 +449,13 @@ export function createStageClips(
     play: number,
     blend: number | undefined,
     strength: number | undefined,
-  ): Promise<Data> => {
+    extra?: {
+      readonly announceEnd?: boolean;
+      readonly onStarted?: (payload: SymbolClipPayload) => void;
+      readonly onMarker?: (payload: SymbolClipMarkerPayload) => void;
+    },
+  ): Promise<SymbolClipResult> => {
+    const epoch = motionEpoch;
     const start = clock.now();
     const end = clip.repeating ? Infinity : start + clip.length;
     const payload = {
@@ -376,24 +464,31 @@ export function createStageClips(
       position: position ?? null,
       play,
     };
-    let resolvePlay!: (data: Data) => void;
-    const promise = new Promise<Data>((resolve) => {
+    let resolvePlay!: (data: SymbolClipResult) => void;
+    const promise = new Promise<SymbolClipResult>((resolve) => {
       resolvePlay = resolve;
     });
     const active: ActivePlay = {
       play,
       scene,
       clip,
+      ...(position && { position }),
       start,
       end,
       payload,
+      ...(extra?.announceEnd && { announceEnd: true }),
+      ...(extra?.onMarker && { onMarker: extra.onMarker }),
       markerCursor: 0,
       done: false,
       resolve: resolvePlay,
     };
-    // Register and start the play before announcing `clipStarted` or any marker at 0,
-    // so listeners can immediately stop it, start another, take the scene off, or snap.
+    // Register, lift (if a symbol), and start the play before announcing `clipStarted`
+    // or any marker at 0, so listeners can immediately stop it, start another, take
+    // the scene off, or snap.
     activePlays.set(play, active);
+    if (clip.subject.kind === "symbol" && position) {
+      syncLifted(scene, position);
+    }
     config.motion?.play(scene, play, {
       clip: clip.name,
       subject: clip.subject,
@@ -404,16 +499,21 @@ export function createStageClips(
     });
     syncTicker();
     announce("clipStarted", payload);
+    if (epoch === motionEpoch && !active.done) extra?.onStarted?.(payload);
     if (active.done) return promise;
     if (clip.markers?.length) {
       for (const marker of clip.markers) {
         if (marker.at !== 0) continue;
         if (active.done) return promise;
-        announce("clipMarker", {
+        const markerPayload: SymbolClipMarkerPayload = {
           ...payload,
           marker: marker.name,
           at: marker.at,
-        });
+        };
+        announce("clipMarker", { ...markerPayload });
+        if (epoch === motionEpoch && !active.done) {
+          extra?.onMarker?.(markerPayload);
+        }
       }
       if (active.done) return promise;
     }
@@ -427,6 +527,7 @@ export function createStageClips(
 
   const cancelAll = (restartIdles: boolean) => {
     motionEpoch += 1;
+    easeUntilByScene.clear();
     for (const active of [...activePlays.values()]) {
       terminatePlay(active, { kind: "silent" });
     }
@@ -537,7 +638,7 @@ export function createStageClips(
       const scene = data["scene"] as string;
       const clipName = data["clip"] as string;
       const subject: Json = { kind: "scene", scene };
-      const parsedPos = parsePosition(data["position"]);
+      const parsedPos = parseReelPosition(data["position"]);
       if (!parsedPos.ok) {
         return refuseClip(
           clipName,
@@ -637,6 +738,168 @@ export function createStageClips(
         data["strength"] as number | undefined,
       );
     },
+    playSymbolClip(request) {
+      const {
+        scene,
+        symbol,
+        position,
+        clip: clipName,
+        blend,
+        strength,
+        dedupe,
+        onStarted,
+        onMarker,
+      } = request;
+      const play = ++nextPlay;
+      const subject: Json = { kind: "symbol", scene, symbol };
+      const finishImmediate = (
+        reason: "missing" | "refused",
+        problem: string,
+      ): Promise<SymbolClipResult> => {
+        const result: SymbolClipResult = {
+          clip: clipName,
+          subject,
+          position,
+          play,
+          reason,
+          problem,
+        };
+        announce("clipEnded", { ...result });
+        return Promise.resolve(result);
+      };
+      const optionProblem = validateBlendAndStrength(blend, strength);
+      if (optionProblem) {
+        return finishImmediate("refused", optionProblem);
+      }
+      if (!isOnStage(scene)) {
+        return finishImmediate(
+          "refused",
+          `The scene "${scene}" is not on stage.`,
+        );
+      }
+      const grid = config.grids?.get(scene);
+      if (
+        !Number.isInteger(position.column) ||
+        !Number.isInteger(position.row) ||
+        position.column < 0 ||
+        position.row < 0 ||
+        (grid && (position.column >= grid.columns || position.row >= grid.rows))
+      ) {
+        return finishImmediate(
+          "refused",
+          `Position (${position.column}, ${position.row}) is outside the scene grid.`,
+        );
+      }
+      if (symbol === null) {
+        return finishImmediate(
+          "missing",
+          `Cell (${position.column}, ${position.row}) has no symbol to animate.`,
+        );
+      }
+      if (dedupe) {
+        const alreadyPlaying = [...activePlays.values()].some(
+          (active) =>
+            !active.done &&
+            active.scene === scene &&
+            active.clip.subject.kind === "symbol" &&
+            active.clip.subject.id === symbol &&
+            active.clip.name === clipName &&
+            active.position?.column === position.column &&
+            active.position?.row === position.row,
+        );
+        if (alreadyPlaying) {
+          return finishImmediate(
+            "refused",
+            `Symbol "${symbol}" at (${position.column}, ${position.row}) is already playing "${clipName}".`,
+          );
+        }
+      }
+      const matches = matchingSymbolClips(
+        config.clips.get(scene),
+        symbol,
+        clipName,
+      );
+      if (matches.length === 0) {
+        return finishImmediate(
+          "missing",
+          `Symbol "${symbol}" in scene "${scene}" has no clip "${clipName}".`,
+        );
+      }
+      if (matches.length > 1) {
+        return finishImmediate(
+          "refused",
+          `Multiple clips named "${clipName}" exist on symbol "${symbol}".`,
+        );
+      }
+      return startClip(
+        scene,
+        matches[0]!,
+        subject,
+        position,
+        play,
+        blend,
+        strength,
+        {
+          announceEnd: true,
+          ...(onStarted && { onStarted }),
+          ...(onMarker && { onMarker }),
+        },
+      );
+    },
+    stopSymbolClips(scene, target, clip, cut) {
+      const now = clock.now();
+      if (cut && target) {
+        config.motion?.cutSymbolEase?.(scene, target);
+      }
+      const columnSet =
+        target && "columns" in target ? new Set(target.columns) : undefined;
+      const position = target && !("columns" in target) ? target : undefined;
+      const matched = [...activePlays.values()].filter(
+        (active) =>
+          !active.done &&
+          active.scene === scene &&
+          active.clip.subject.kind === "symbol" &&
+          (target === undefined ||
+            (columnSet !== undefined
+              ? active.position !== undefined &&
+                columnSet.has(active.position.column)
+              : active.position?.column === position?.column &&
+                active.position?.row === position?.row)) &&
+          (clip === undefined || active.clip.name === clip),
+      );
+      if (matched.length === 0) {
+        if (cut && target) config.motion?.step(now);
+        return;
+      }
+      const epoch = motionEpoch;
+      for (const active of matched) {
+        terminatePlay(
+          active,
+          cut ? { kind: "stopped" } : { kind: "stopped", time: now },
+        );
+      }
+      if (!cut && epoch === motionEpoch) {
+        recordEaseUntil(scene, now + SYMBOL_EASE_OUT_MS);
+      }
+      config.motion?.step(now);
+      syncTicker();
+    },
+    cutSymbolEase(scene, position) {
+      config.motion?.cutSymbolEase?.(scene, position);
+    },
+    endSymbolClip({ scene, clip, symbol, position, reason, problem }) {
+      const play = ++nextPlay;
+      const result: SymbolClipResult = {
+        clip,
+        subject: { kind: "symbol", scene, symbol },
+        position,
+        play,
+        reason,
+        problem,
+      };
+      announce("clipEnded", { ...result });
+      return result;
+    },
     stopClip(data) {
       const now = clock.now();
       const playNumber = data["play"] as number | undefined;
@@ -653,7 +916,11 @@ export function createStageClips(
             problem,
           };
         }
+        const epoch = motionEpoch;
         terminatePlay(active, { kind: "stopped", time: now });
+        if (active.clip.subject.kind === "symbol" && epoch === motionEpoch) {
+          recordEaseUntil(active.scene, now + SYMBOL_EASE_OUT_MS);
+        }
         config.motion?.step(now);
         syncTicker();
         return active.payload;
@@ -669,7 +936,11 @@ export function createStageClips(
           : undefined;
       const targetScene = data["scene"] as string | undefined;
       const targetClip = data["clip"] as string | undefined;
-      const targetPos = data["position"];
+      const rawPos = data["position"];
+      const parsedPos =
+        rawPos !== undefined ? parseReelPosition(rawPos) : undefined;
+      const targetPos: Json | undefined =
+        parsedPos?.ok && parsedPos.position ? parsedPos.position : rawPos;
       const matched = [...activePlays.values()].filter((active) => {
         if (targetEl) {
           if (
@@ -713,8 +984,12 @@ export function createStageClips(
           problem,
         };
       }
+      const epoch = motionEpoch;
       for (const active of matched) {
         terminatePlay(active, { kind: "stopped", time: now });
+        if (active.clip.subject.kind === "symbol" && epoch === motionEpoch) {
+          recordEaseUntil(active.scene, now + SYMBOL_EASE_OUT_MS);
+        }
       }
       config.motion?.step(now);
       syncTicker();
@@ -736,6 +1011,7 @@ export function createStageClips(
         (active) => active.scene === scene,
       );
       stopIdleForScene(scene);
+      easeUntilByScene.delete(scene);
       for (const active of onScene) {
         terminatePlay(active, { kind: "sceneOff" });
       }

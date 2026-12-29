@@ -144,6 +144,83 @@ describe("a skip", () => {
       ]);
     }
   });
+
+  it("tells no clipEnded or clipStopped on stage or reelSet on skip or jump at every step and mid-clip moment of a win and a loss", async () => {
+    const winRound = first(({ total }) => total !== "0");
+    const lossRound = first(({ total }) => total === "0");
+
+    // 1. Skip mid-clip at landing and win moments (576, 864, 1120, 2560 ms) on a fresh win.
+    for (const skipAtMs of [576, 864, 1120, 2560]) {
+      const { spin, clock, stage, graph, input, read, until, failures } =
+        await open(winRound);
+      await spin();
+      for (let passed = 0; passed < skipAtMs; passed += 16) {
+        await settle();
+        clock.advance(16);
+      }
+      await settle();
+      const stageEnds: unknown[] = [];
+      const groupEnds: unknown[] = [];
+      const stopStage = stage.running.listen((event, data) => {
+        if (event === "clipEnded" || event === "clipStopped") {
+          stageEnds.push({ event, data });
+        }
+      });
+      const reelSet = graph.scope.targets["reelSet"]!.running;
+      const stopGroup = reelSet.listen((event, data) => {
+        if (event === "clipEnded" || event === "clipStopped") {
+          groupEnds.push({ event, data });
+        }
+      });
+      if (read("lifecycle") === "presenting") input.press(spinButton);
+      await until(() => read("lifecycle") === "idle");
+      stopStage();
+      stopGroup();
+      expect([skipAtMs, stageEnds, groupEnds]).toEqual([skipAtMs, [], []]);
+      expect(stage.running.read("playing")).toEqual([]);
+      expect(failures).toEqual([]);
+    }
+
+    // 2. Skip and jump to every step of both a win and a loss: silent on stage and reelSet.
+    for (const [label, round] of [
+      ["win", winRound],
+      ["loss", lossRound],
+    ] as const) {
+      for (let step = 0; step < round.events.length; step += 1) {
+        const { spin, until, engine, stage, graph, read, failures } =
+          await open(round);
+        await spin();
+        await until(() => (read("round.cursor") as number) >= step);
+        const stageEnds: unknown[] = [];
+        const groupEnds: unknown[] = [];
+        const stopStage = stage.running.listen((event, data) => {
+          if (event === "clipEnded" || event === "clipStopped") {
+            stageEnds.push({ event, data });
+          }
+        });
+        const reelSet = graph.scope.targets["reelSet"]!.running;
+        const stopGroup = reelSet.listen((event, data) => {
+          if (event === "clipEnded" || event === "clipStopped") {
+            groupEnds.push({ event, data });
+          }
+        });
+        engine.jumpTo(step);
+        await settle();
+        engine.skip();
+        await settle();
+        stopStage();
+        stopGroup();
+        expect([label, step, stageEnds, groupEnds]).toEqual([
+          label,
+          step,
+          [],
+          [],
+        ]);
+        expect(stage.running.read("playing")).toEqual([]);
+        expect(failures).toEqual([]);
+      }
+    }
+  });
 });
 
 it("plays every round in one session, and the money adds up", async () => {

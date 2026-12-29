@@ -5,6 +5,7 @@ import {
   elementFinder,
   runStage,
   type StageRun,
+  type SymbolClipHost,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { Container, WebGLRenderer } from "pixi.js";
 import { fitScene, type Scene } from "../../scene/index.ts";
@@ -191,6 +192,8 @@ async function openStage(
 
   const upright =
     canvas.clientWidth > 0 && canvas.clientHeight > canvas.clientWidth;
+  let symbolHost: SymbolClipHost | undefined;
+  const host = () => symbolHost;
   const built = new Map(
     Object.entries(scenes).map(([id, scene]) => {
       const maskId = scene.reelClip?.imageId;
@@ -205,6 +208,8 @@ async function openStage(
             changed,
             maskId === undefined ? undefined : reelMasks.get(maskId),
             upright,
+            id,
+            host,
           ),
         },
       ] as const;
@@ -317,6 +322,14 @@ async function openStage(
     onStage,
     ...(initialLooks && { initialLooks }),
     ...(stageMotion && { createClips: stageMotion.createClips(idle) }),
+    bindSymbolClips(nextHost) {
+      symbolHost = nextHost;
+    },
+    ...(stageMotion && {
+      setSymbolLifted(id, position, lifted) {
+        stageMotion.setSymbolLifted(id, position, lifted);
+      },
+    }),
     looks: new Map(
       Object.entries(scenes).map(([id, scene]) => [
         id,

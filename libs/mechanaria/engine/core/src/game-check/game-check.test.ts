@@ -327,6 +327,13 @@ describe("the mode map", () => {
         target: "network",
         event: "disconnected",
       },
+      {
+        title: "Tell symbols which reels move",
+        phase: "main",
+        at: "frontend/children/reelSet/orchestrations/syncMoving",
+        target: "reels",
+        event: "movingChanged",
+      },
     ]);
   });
 

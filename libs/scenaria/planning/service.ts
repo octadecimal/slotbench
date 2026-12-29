@@ -24,7 +24,11 @@ export interface PlanSources {
   openrouter: PlanProvider & { hasKey(): boolean; estimatedCostUsd: number };
 }
 
-export function ideaPlanner(sources?: PlanSources, stop?: AbortSignal) {
+export function ideaPlanner(
+  sources?: PlanSources,
+  stop?: AbortSignal,
+  options?: { autofillShapes?: boolean },
+) {
   let busy = false;
   return {
     status() {
@@ -51,9 +55,9 @@ export function ideaPlanner(sources?: PlanSources, stop?: AbortSignal) {
         let feedback: string[] | undefined;
         for (let attempt = 0; attempt < 2; attempt++) {
           signal.throwIfAborted();
-          const response = await provider.ask(ideaData(input, feedback), signal);
+          const response = await provider.ask(ideaData(input, feedback, options), signal);
           signal.throwIfAborted();
-          const result = readProposal(input, response);
+          const result = readProposal(input, response, options);
           if (!Array.isArray(result)) return result;
           feedback = result;
         }

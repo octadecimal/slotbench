@@ -56,6 +56,30 @@ export const scenes: Record<string, CheckedScene> = {
         repeating: false,
         markers: [{ name: "chime", at: 180 }],
       },
+      {
+        name: "land",
+        subject: { kind: "symbol", id: "cherry" },
+        length: 300,
+        repeating: false,
+      },
+      {
+        name: "win",
+        subject: { kind: "symbol", id: "cherry" },
+        length: 900,
+        repeating: false,
+      },
+      {
+        name: "land",
+        subject: { kind: "symbol", id: "lemon" },
+        length: 300,
+        repeating: false,
+      },
+      {
+        name: "win",
+        subject: { kind: "symbol", id: "lemon" },
+        length: 900,
+        repeating: false,
+      },
     ],
   },
 };

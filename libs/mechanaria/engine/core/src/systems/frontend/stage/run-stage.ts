@@ -8,18 +8,47 @@ import {
   type RunningSystem,
 } from "../../../contract/index.ts";
 import type { Clock } from "../../clock/index.ts";
-import type { StageClipDeps, StageClipRunner } from "./clips/index.ts";
+import type {
+  StageClipDeps,
+  StageClipRunner,
+  StageSymbolClipRequest,
+} from "./clips/index.ts";
 import {
   stage,
   type Stage,
   type StageElement,
   type StagePart,
+  type SymbolClipResult,
 } from "./contract.ts";
 import type { elementFinder } from "./find.ts";
 
 export interface RestingElement extends StageElement {
   show(visible: boolean, byTrigger?: boolean): void;
   resetVisibility(): void;
+}
+
+export interface SymbolClipHost {
+  playSymbolClip(request: StageSymbolClipRequest): Promise<SymbolClipResult>;
+  stopSymbolClips(
+    scene: string,
+    target?:
+      | { readonly column: number; readonly row: number }
+      | { readonly columns: readonly number[] },
+    clip?: string,
+    cut?: boolean,
+  ): void;
+  cutSymbolEase?(
+    scene: string,
+    position: { readonly column: number; readonly row: number },
+  ): void;
+  endSymbolClip(request: {
+    readonly scene: string;
+    readonly clip: string;
+    readonly symbol: string | null;
+    readonly position: Json;
+    readonly reason: "missing" | "refused";
+    readonly problem: string;
+  }): SymbolClipResult;
 }
 
 /** What differs between the real stage and its stand-in. */
@@ -37,6 +66,14 @@ export interface StageParts {
   showLook?(scene: string, look: string | undefined): void;
   /** Optional clip runner factory, provided only when at least one scene has animations. */
   createClips?(deps: StageClipDeps): StageClipRunner;
+  /** Connects symbol nodes and reel elements to the stage's single clip runner. */
+  bindSymbolClips?(host: SymbolClipHost): void;
+  /** Called when a grid cell's lifted state changes (true while any symbol clip plays there). */
+  setSymbolLifted?(
+    scene: string,
+    position: { readonly column: number; readonly row: number },
+    lifted: boolean,
+  ): void;
   report?(failure: Error): void;
 }
 
@@ -180,7 +217,61 @@ export function runStage(parts: StageParts): StageRun {
       find,
       announce,
       report: parts.report ? (failure) => parts.report?.(failure) : undefined,
+      ...(parts.setSymbolLifted && {
+        setSymbolLifted: (scene, pos, lifted) =>
+          parts.setSymbolLifted?.(scene, pos, lifted),
+      }),
     });
+    const fallbackEndSymbol = (request: {
+      readonly scene: string;
+      readonly clip: string;
+      readonly symbol: string | null;
+      readonly position: Json;
+      readonly reason: "missing" | "refused";
+      readonly problem: string;
+    }): SymbolClipResult => {
+      const result: SymbolClipResult = {
+        clip: request.clip,
+        subject: {
+          kind: "symbol",
+          scene: request.scene,
+          symbol: request.symbol,
+        },
+        position: request.position,
+        play: ++fallbackPlay,
+        reason: request.reason,
+        problem: request.problem,
+      };
+      announce("clipEnded", { ...result });
+      return result;
+    };
+    const symbolHost: SymbolClipHost = {
+      playSymbolClip(request) {
+        if (clips) return clips.playSymbolClip(request);
+        return Promise.resolve(
+          fallbackEndSymbol({
+            ...request,
+            reason: "missing",
+            problem:
+              request.symbol === null
+                ? `Cell (${request.position.column}, ${request.position.row}) has no symbol to animate.`
+                : `Symbol "${request.symbol}" in scene "${request.scene}" has no clip "${request.clip}".`,
+          }),
+        );
+      },
+      stopSymbolClips(scene, position, clip, cut) {
+        clips?.stopSymbolClips(scene, position, clip, cut);
+      },
+      cutSymbolEase(scene, position) {
+        clips?.cutSymbolEase(scene, position);
+      },
+      endSymbolClip(request) {
+        return clips
+          ? clips.endSymbolClip(request)
+          : fallbackEndSymbol(request);
+      },
+    };
+    parts.bindSymbolClips?.(symbolHost);
     return {
       triggers: {
         bringOn({ scene, position }) {
@@ -324,6 +415,9 @@ export function runStage(parts: StageParts): StageRun {
         remember() {
           const before = new Map(display.looks);
           return () => {
+            // Clear active clips silently before `setTo` rewinds model fields (like the grid)
+            // so module subscriptions do not stop plays aloud during a skip or jump.
+            clips?.snap();
             for (const scene of new Set([
               ...display.looks.keys(),
               ...before.keys(),

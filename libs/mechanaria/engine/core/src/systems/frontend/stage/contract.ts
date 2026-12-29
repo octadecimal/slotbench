@@ -1,5 +1,6 @@
 import {
   systemDescriptorSchema,
+  type Json,
   type ReferenceTarget,
   type SystemContract,
 } from "../../../contract/index.ts";
@@ -43,7 +44,10 @@ export interface StagePart {
   /** In front of its art and of what was attached before. */
   attachText(look: TextLook): TextNode;
   attachDrawing(): DrawingNode;
-  attachSymbol(center: { readonly x: number; readonly y: number }): SymbolNode;
+  attachSymbol(
+    center: { readonly x: number; readonly y: number },
+    row?: number,
+  ): SymbolNode;
 }
 
 export interface StageElement extends StagePart {
@@ -55,6 +59,25 @@ export interface StageElement extends StagePart {
    * what is outside, and an element's own attachments are in front of all reels.
    */
   reel(column: number): ReelPart;
+  /**
+   * Ends a symbol clip request that cannot start on a cell (out of bounds, empty,
+   * unpictured, or moving reel) using the stage's shared play counter and clipEnded event.
+   */
+  endSymbolClip(request: {
+    readonly clip: string;
+    readonly symbol: string | null;
+    readonly position: Json;
+    readonly reason: "missing" | "refused";
+    readonly problem: string;
+  }): SymbolClipResult;
+  /**
+   * Stops active symbol clips across the given reel columns in one atomic snapshot,
+   * so plays started from a resulting clipEnded listener are not stopped.
+   */
+  stopSymbolClips(options: {
+    readonly columns: readonly number[];
+    readonly cut?: boolean;
+  }): void;
 }
 
 export interface ReelFrame {
@@ -110,9 +133,89 @@ export interface DrawingNode {
   remove(): void;
 }
 
+export type SymbolClipPayload = {
+  readonly clip: string;
+  readonly subject: Json;
+  readonly position: Json;
+  readonly play: number;
+};
+
+export type SymbolClipMarkerPayload = SymbolClipPayload & {
+  readonly marker: string;
+  readonly at: number;
+};
+
+export type SymbolClipResult = SymbolClipPayload & {
+  readonly reason: "finished" | "stopped" | "sceneOff" | "missing" | "refused";
+  readonly problem?: string;
+};
+
+/** Parses a reel position given as `[column, row]` or `{ column, row }`. */
+export function parseReelPosition(
+  value: Json | undefined,
+  options?: { readonly allowNegative?: boolean },
+):
+  | {
+      readonly ok: true;
+      readonly position?: { readonly column: number; readonly row: number };
+    }
+  | { readonly ok: false; readonly problem: string } {
+  if (value === undefined || value === null) return { ok: true };
+  let column: unknown;
+  let row: unknown;
+  if (Array.isArray(value)) {
+    const items: readonly unknown[] = value;
+    if (items.length !== 2) {
+      return {
+        ok: false,
+        problem: "The reel position must be { column, row } or [column, row].",
+      };
+    }
+    column = items[0];
+    row = items[1];
+  } else if (typeof value === "object") {
+    ({ column, row } = value as Record<string, unknown>);
+  } else {
+    return {
+      ok: false,
+      problem: "The reel position must be { column, row } or [column, row].",
+    };
+  }
+  if (
+    typeof column !== "number" ||
+    typeof row !== "number" ||
+    !Number.isInteger(column) ||
+    !Number.isInteger(row) ||
+    (!options?.allowNegative && (column < 0 || row < 0))
+  ) {
+    return {
+      ok: false,
+      problem:
+        "The reel position must have non-negative integer column and row.",
+    };
+  }
+  return { ok: true, position: { column, row } };
+}
+
+export interface SymbolClipOptions {
+  readonly blend?: number;
+  readonly strength?: number;
+  /** When true, avoids restarting if the same clip name is already playing on this cell. */
+  readonly dedupe?: boolean;
+  readonly onStarted?: (payload: SymbolClipPayload) => void;
+  readonly onMarker?: (payload: SymbolClipMarkerPayload) => void;
+}
+
 /** Once it is removed, showing a symbol throws, and removing it again does nothing. */
 export interface SymbolNode {
   show(id: string | undefined): void;
+  /** Plays a clip by name on the symbol shown in this grid cell. */
+  playClip(
+    clip: string,
+    options?: SymbolClipOptions,
+  ): Promise<SymbolClipResult>;
+  /** Stops active clips on this grid cell (emitting clipEnded with reason "stopped"). */
+  stopClips(clip?: string, options?: { readonly cut?: boolean }): void;
   remove(): void;
 }
 
@@ -177,6 +280,20 @@ export function matchingSceneClips(
 ): ClipFact[] {
   return (clips ?? []).filter(
     (clip) => clip.subject.kind === "scene" && clip.name === name,
+  );
+}
+
+/** Shared lookup for symbol clips by symbol id and name. */
+export function matchingSymbolClips(
+  clips: readonly ClipFact[] | undefined,
+  symbolId: string,
+  name: string,
+): ClipFact[] {
+  return (clips ?? []).filter(
+    (clip) =>
+      clip.subject.kind === "symbol" &&
+      clip.subject.id === symbolId &&
+      clip.name === name,
   );
 }
 

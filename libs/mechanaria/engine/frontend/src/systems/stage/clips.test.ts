@@ -14,6 +14,7 @@ import {
   elementFinder,
   runStage,
   type StageRun,
+  type SymbolClipHost,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { Container, Mesh, MeshGeometry, Texture } from "pixi.js";
 import { describe, expect, it } from "vitest";
@@ -632,7 +633,16 @@ function openRealStage(
     await settle();
     afterDrawTask?.();
   };
-  const built = buildScene(scene, textures, changed);
+  let symbolHost: SymbolClipHost | undefined;
+  const built = buildScene(
+    scene,
+    textures,
+    changed,
+    undefined,
+    false,
+    scene.id,
+    () => symbolHost,
+  );
   const builtMap = new Map([[scene.id, { built }]]);
   const stageMotion: StageMotion = createStageMotion(
     { [scene.id]: scene },
@@ -650,6 +660,12 @@ function openRealStage(
     createClips: stageMotion.createClips(
       options?.idle ? new Map([[scene.id, options.idle]]) : undefined,
     ),
+    bindSymbolClips(host) {
+      symbolHost = host;
+    },
+    setSymbolLifted(id, position, lifted) {
+      stageMotion.setSymbolLifted(id, position, lifted);
+    },
     arrange() {},
     showLook(id, look) {
       stageMotion.changeLook(id, look, () => built.setLook(look));
@@ -1829,5 +1845,1085 @@ describe("real Pixi stage motion behavior", () => {
         () => 0,
       ),
     ).toThrow(/hero-a-port-closed/);
+  });
+});
+
+describe("symbol clips on real Pixi stage", () => {
+  async function buildSymbolFixture() {
+    const cherryV = makeVariant("cherry-1", 100, 100, {
+      assetId: "cherry",
+      pivot: { x: 50, y: 50 },
+    });
+    const cherryBonusV = makeVariant("cherry-bonus", 100, 100, {
+      assetId: "cherry",
+      pivot: { x: 50, y: 50 },
+    });
+    const cherryShadowV = makeVariant("cherry-shadow-1", 100, 100, {
+      assetId: "cherry-shadow",
+      pivot: { x: 50, y: 50 },
+    });
+    const lemonV = makeVariant("lemon-1", 100, 100, {
+      assetId: "lemon",
+      pivot: { x: 50, y: 50 },
+    });
+    const overlayV = makeVariant("overlay-1", 500, 300, {
+      assetId: "overlay",
+      pivot: { x: 0, y: 0 },
+    });
+    const frameV = makeVariant("frame-1", 540, 340, {
+      assetId: "frame",
+      pivot: { x: 270, y: 170 },
+    });
+    const bgV = makeVariant("bg-1", 640, 360, {
+      assetId: "bg",
+      pivot: { x: 0, y: 0 },
+    });
+    const symRig = (
+      id: string,
+      variant: BuiltScene["variants"][number],
+    ): Rig => ({
+      target: { kind: "symbol", id },
+      variant,
+      bones: [{ id: "root", name: "root", joint: { x: 50, y: 50 } }],
+      parts: [
+        {
+          id: "body",
+          pictureId: variant.id,
+          region: { x: 0, y: 0, width: 100, height: 100 },
+          mesh: {
+            vertices: [
+              [0, 0, [["root", 1]]],
+              [100, 0, [["root", 1]]],
+              [100, 100, [["root", 1]]],
+              [0, 100, [["root", 1]]],
+            ],
+            indices: [0, 1, 2, 0, 2, 3],
+          },
+        },
+      ],
+    });
+    const motionDoc: MotionDocument = {
+      schemaVersion: 1,
+      rigs: [symRig("cherry", cherryV), symRig("lemon", lemonV)],
+      clips: [
+        {
+          kind: "movement",
+          id: "cherry-land",
+          name: "land",
+          target: { kind: "symbol", id: "cherry" },
+          length: 300,
+          strength: 1,
+          hold: 0,
+          easing: "even",
+          whole: [
+            { at: 0, pose: [0, 0, 0, 1, 1] },
+            { at: 0.35, pose: [0, 14, 0, 1.24, 0.74] },
+            { at: 1, pose: [0, 0, 0, 1, 1] },
+          ],
+          bones: [],
+        },
+        {
+          kind: "movement",
+          id: "cherry-win",
+          name: "win",
+          target: { kind: "symbol", id: "cherry" },
+          length: 900,
+          strength: 1,
+          hold: 0,
+          easing: "even",
+          whole: [
+            { at: 0, pose: [0, 0, 0, 1, 1] },
+            { at: 0.5, pose: [0, -30, 0, 1.5, 1.5] },
+            { at: 1, pose: [0, 0, 0, 1, 1] },
+          ],
+          bones: [],
+        },
+        {
+          kind: "movement",
+          id: "lemon-win",
+          name: "win",
+          target: { kind: "symbol", id: "lemon" },
+          length: 600,
+          strength: 1,
+          hold: 0,
+          easing: "even",
+          whole: [
+            { at: 0, pose: [0, 0, 0, 1, 1] },
+            { at: 0.5, pose: [0, -20, 0, 1.3, 1.3] },
+            { at: 1, pose: [0, 0, 0, 1, 1] },
+          ],
+          bones: [],
+        },
+      ],
+    };
+    const checksum = await motionChecksum(motionDoc);
+    const raw = BuiltScene.parse({
+      projectId: "sym-arena",
+      sceneId: "sym-arena",
+      state: "built",
+      schemaVersion: 1,
+      revisionId: "1",
+      hierarchy: {
+        roots: ["frame", "reel-area", "bg"],
+        elements: [
+          {
+            id: "frame",
+            name: "frame",
+            kind: "frame",
+            assetId: "frame",
+            variantId: "frame-1",
+          },
+          {
+            id: "reel-area",
+            name: "reel area",
+            kind: "group",
+            children: ["overlay", "reels"],
+          },
+          {
+            id: "overlay",
+            name: "overlay",
+            kind: "overlay",
+            assetId: "overlay",
+            variantId: "overlay-1",
+          },
+          { id: "reels", name: "cells", kind: "reels" },
+          {
+            id: "bg",
+            name: "bg",
+            kind: "background",
+            assetId: "bg",
+            variantId: "bg-1",
+          },
+        ],
+      },
+      layouts: {
+        landscape: {
+          size: { width: 640, height: 360 },
+          safeArea: { x: 0, y: 0, width: 640, height: 360 },
+          placements: {
+            frame: place(320, 180),
+            "reel-area": place(0, 0),
+            overlay: place(70, 30),
+            reels: place(0, 0),
+            bg: place(0, 0),
+          },
+        },
+        portrait: {
+          size: { width: 360, height: 640 },
+          safeArea: { x: 0, y: 0, width: 360, height: 640 },
+          placements: {
+            frame: place(180, 320),
+            "reel-area": place(0, 0),
+            overlay: place(20, 100),
+            reels: place(0, 0),
+            bg: place(0, 0),
+          },
+        },
+      },
+      grid: {
+        opening: { x: 70, y: 30, width: 500, height: 300 },
+        columns: 5,
+        rows: 3,
+        symbols: Array.from({ length: 15 }, (_, i) =>
+          i % 2 === 0 ? "cherry" : "lemon",
+        ),
+      },
+      symbols: [
+        {
+          id: "cherry",
+          name: "Cherry",
+          assetId: "cherry",
+          variantId: "cherry-1",
+          shadow: { assetId: "cherry-shadow", variantId: "cherry-shadow-1" },
+        },
+        {
+          id: "lemon",
+          name: "Lemon",
+          assetId: "lemon",
+          variantId: "lemon-1",
+        },
+      ],
+      looks: [
+        {
+          id: "bonus",
+          name: "Bonus",
+          symbols: [{ id: "cherry", variantId: "cherry-bonus" }],
+        },
+      ],
+      variants: [
+        cherryV,
+        cherryBonusV,
+        cherryShadowV,
+        lemonV,
+        overlayV,
+        frameV,
+        bgV,
+      ],
+      animation: {
+        motion: checksum,
+        pictures: [],
+        fitted: [
+          { target: { kind: "symbol", id: "cherry" }, variant: "cherry-1" },
+          { target: { kind: "symbol", id: "lemon" }, variant: "lemon-1" },
+        ],
+      },
+    });
+    const scene = await loadSceneMotion(readScene(raw), motionDoc);
+    const textures = new Map<string, Texture>([
+      ["cherry-1", new Texture({ source: Texture.WHITE.source })],
+      ["cherry-bonus", new Texture({ source: Texture.WHITE.source })],
+      ["cherry-shadow-1", new Texture({ source: Texture.WHITE.source })],
+      ["lemon-1", new Texture({ source: Texture.WHITE.source })],
+      ["overlay-1", new Texture({ source: Texture.WHITE.source })],
+      ["frame-1", new Texture({ source: Texture.WHITE.source })],
+      ["bg-1", new Texture({ source: Texture.WHITE.source })],
+    ]);
+    return { scene, textures };
+  }
+
+  function symbolMesh(built: BuiltStageScene, col: number, row: number) {
+    const slot = built.symbolSlot(col, row);
+    const root = slot?.rigParent.children[0];
+    const band = root?.children[0];
+    const mesh = band?.children[0];
+    return mesh instanceof Mesh ? mesh : undefined;
+  }
+
+  it("lifts the whole cell out of the mask behind overlay and frame, keeps shadow inside mask, preserves order, and puts it back", async () => {
+    const { scene, textures } = await buildSymbolFixture();
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      const area = stage.system.element({
+        scene: "sym-arena",
+        element: "reels",
+      });
+      const r0 = area.reel(0);
+      const cell0 = r0.attachSymbol({ x: 120, y: 80 }, 0);
+      const cell1 = r0.attachSymbol({ x: 120, y: 180 }, 1);
+      const cell2 = r0.attachSymbol({ x: 120, y: 280 }, 2);
+      cell0.show("cherry");
+      cell1.show("cherry");
+      cell2.show("cherry");
+
+      const reelsContainer = built.elements.get("reels")!.container;
+      const reelAreaContainer = built.elements.get("reel-area")!.container;
+      const overlayContainer = built.elements.get("overlay")!.container;
+      const frameContainer = built.elements.get("frame")!.container;
+      const liftedLayer = built.liftedLayer!;
+      const strips = reelsContainer.children[0]!;
+      const shadowLayer = strips.children[1]!;
+
+      // Lifted layer is unmasked, after strips inside reels, behind overlay and frame.
+      expect(strips.mask).toBeTruthy();
+      expect(liftedLayer.mask).toBeFalsy();
+      expect(reelsContainer.getChildIndex(liftedLayer)).toBeGreaterThan(
+        reelsContainer.getChildIndex(strips),
+      );
+      expect(reelAreaContainer.getChildIndex(overlayContainer)).toBeGreaterThan(
+        reelAreaContainer.getChildIndex(reelsContainer),
+      );
+      expect(built.container.getChildIndex(frameContainer)).toBeGreaterThan(
+        built.container.getChildIndex(reelAreaContainer),
+      );
+
+      const homeSlot0 = built.symbolSlot(0, 0)!.cell.parent!;
+      const homeSlot2 = built.symbolSlot(0, 2)!.cell.parent!;
+      const reel0Attached = homeSlot0.parent!;
+      const initialOrder = [...reel0Attached.children];
+
+      // Lift row 2 first, then row 0: lower row (2) must stay in front of row 0!
+      const p2 = cell2.playClip("win");
+      const p0 = cell0.playClip("win");
+      draw();
+
+      expect(built.symbolSlot(0, 0)!.cell.parent).toBe(liftedLayer);
+      expect(built.symbolSlot(0, 2)!.cell.parent).toBe(liftedLayer);
+      expect(
+        liftedLayer.getChildIndex(built.symbolSlot(0, 2)!.cell),
+      ).toBeGreaterThan(
+        liftedLayer.getChildIndex(built.symbolSlot(0, 0)!.cell),
+      );
+      // Shadow stays inside shadowLayer (inside the mask)!
+      expect(shadowLayer.parent).toBe(strips);
+      expect(shadowLayer.children[0]!.children).toHaveLength(3);
+      // Rest sprite is hidden while rig plays so symbol is never drawn twice.
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(false);
+
+      // Hide and fade on reel-area hold for lifted symbols too.
+      await stage.running.call("hide", {
+        element: { scene: "sym-arena", element: "reel-area" },
+      });
+      expect(reelAreaContainer.visible).toBe(false);
+      await stage.running.call("show", {
+        element: { scene: "sym-arena", element: "reel-area" },
+      });
+      await stage.running.call("fade", {
+        element: { scene: "sym-arena", element: "reel-area" },
+        to: 0.4,
+      });
+      expect(reelAreaContainer.alpha).toBeCloseTo(0.4);
+
+      // Finish clips: cells return to their exact original homeSlots and order!
+      clock.advance(950);
+      draw();
+      await Promise.all([p0, p2]);
+      expect(built.symbolSlot(0, 0)!.cell.parent).toBe(homeSlot0);
+      expect(built.symbolSlot(0, 2)!.cell.parent).toBe(homeSlot2);
+      expect(liftedLayer.children).toHaveLength(0);
+      expect(reel0Attached.children).toEqual(initialOrder);
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("shares textures across five cells of one symbol while each copy has its own time, and never double-draws across symbol swaps", async () => {
+    const { scene, textures } = await buildSymbolFixture();
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      const area = stage.system.element({
+        scene: "sym-arena",
+        element: "reels",
+      });
+      const nodes = [0, 1, 2, 3, 4].map((col) => {
+        const node = area
+          .reel(col)
+          .attachSymbol({ x: 120 + col * 100, y: 80 }, 0);
+        node.show("cherry");
+        return node;
+      });
+      const plays = nodes.map((node, col) => {
+        if (col > 0) clock.advance(100);
+        return node.playClip("win", { blend: 0 });
+      });
+      // Advance 50 ms so t = 450 ms: col 0 is at peak (450 ms, scale 1.5), col 4 is at 50 ms!
+      clock.advance(50);
+      draw();
+
+      const meshes = [0, 1, 2, 3, 4].map((col) => symbolMesh(built, col, 0)!);
+      expect(meshes.every((m) => m !== undefined)).toBe(true);
+      // All five copies share the exact same Texture instance.
+      const cherryTex = textures.get("cherry-1");
+      expect(meshes.every((m) => m.texture === cherryTex)).toBe(true);
+      // Each copy has its own deformed vertex positions (different times -> different Y)!
+      const ys = meshes.map((m) => (m.geometry as MeshGeometry).positions[1]!);
+      expect(new Set(ys.map((y) => y.toFixed(2))).size).toBe(5);
+      expect(ys[0]!).toBeLessThan(ys[4]!);
+
+      clock.advance(1000);
+      draw();
+      await Promise.all(plays);
+
+      // Swap cell (0, 0): cherry -> lemon -> cherry; rest sprite must never re-enable while cherry plays!
+      nodes[0]!.show("lemon");
+      const lemonPlay = nodes[0]!.playClip("win", { blend: 0 });
+      clock.advance(300);
+      draw();
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(false);
+      clock.advance(400);
+      draw();
+      await lemonPlay;
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(true);
+
+      nodes[0]!.show("cherry");
+      const cherryAgain = nodes[0]!.playClip("win", { blend: 0 });
+      clock.advance(300);
+      draw();
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(false);
+      clock.advance(700);
+      draw();
+      await cherryAgain;
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("rests when a look switches to a symbol variant without a rig and resumes when switched back", async () => {
+    const { scene, textures } = await buildSymbolFixture();
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      const area = stage.system.element({
+        scene: "sym-arena",
+        element: "reels",
+      });
+      const cell = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      cell.show("cherry");
+      const play = cell.playClip("win", { blend: 0 });
+      clock.advance(300);
+      draw();
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(false);
+
+      // Bonus look gives cherry "cherry-bonus" (no rig) -> rests while play keeps ticking!
+      await stage.running.call("setLook", {
+        scene: "sym-arena",
+        look: "bonus",
+      });
+      draw();
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(true);
+      expect(stage.running.read("playing")).toHaveLength(1);
+
+      // Back to normal look at t=450 -> resumes moving at peak with no jump in time!
+      clock.advance(150);
+      await stage.running.call("setLook", { scene: "sym-arena" });
+      draw();
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(false);
+      const mesh = symbolMesh(built, 0, 0)!;
+      expect((mesh.geometry as MeshGeometry).positions[1]!).toBeLessThan(-40);
+
+      clock.advance(500);
+      draw();
+      await play;
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("eases an interrupted land or win clip smoothly back to rest inside the mask over 120 ms at 16 ms and 50 ms frames, cuts on snap, and never bends another symbol", async () => {
+    const { scene, textures } = await buildSymbolFixture();
+    const speed = 28 / 1000; // default 28 cells/s
+    const speedUpMs = 250;
+    const cellHeight = 100;
+    const travelCells = (ms: number) =>
+      ms < speedUpMs
+        ? (speed * ms * ms) / (2 * speedUpMs)
+        : speed * (ms - speedUpMs / 2);
+
+    for (const scenario of [
+      { clip: "land", interruptAt: 105, restHeight: 100, peakDelta: 26 },
+      { clip: "win", interruptAt: 450, restHeight: 100, peakDelta: 50 },
+    ] as const) {
+      for (const frameMs of [16, 50] as const) {
+        const { clock, stage, built, draw, dispose } = openRealStage(
+          scene,
+          textures,
+        );
+        try {
+          const area = stage.system.element({
+            scene: "sym-arena",
+            element: "reels",
+          });
+          const reel0 = area.reel(0);
+          const cell0 = reel0.attachSymbol({ x: 120, y: 80 }, 0);
+          const cell1 = reel0.attachSymbol({ x: 120, y: 180 }, 1);
+          cell0.show("cherry");
+          cell1.show("lemon");
+          const slot0 = built.symbolSlot(0, 0)!;
+          const slot1 = built.symbolSlot(0, 1)!;
+          const homeSlot0 = slot0.cell.parent!;
+          const sprite0 = slot0.cell.children[0]!;
+          const sprite1 = slot1.cell.children[0]!;
+
+          const play = cell0.playClip(scenario.clip, { blend: 0 });
+          clock.advance(scenario.interruptAt);
+          draw();
+          expect(slot0.cell.parent).toBe(built.liftedLayer);
+
+          const measureCell0 = () => {
+            const mesh = symbolMesh(built, 0, 0);
+            let meshVisible = mesh !== undefined;
+            for (
+              let cur = mesh as
+                { visible: boolean; parent?: unknown } | undefined;
+              cur && cur !== slot0.rigParent;
+              cur = cur.parent as typeof cur
+            ) {
+              if (!cur.visible) {
+                meshVisible = false;
+                break;
+              }
+            }
+            // Never both drawn and never neither drawn.
+            expect(sprite0.renderable !== meshVisible).toBe(true);
+            // Sibling symbol on the same strip stays unbent at rest.
+            expect(sprite1.renderable).toBe(true);
+            expect(symbolMesh(built, 0, 1)).toBeUndefined();
+            if (!meshVisible || !mesh) {
+              return { height: scenario.restHeight, centerY: 80 };
+            }
+            const pos = (mesh.geometry as MeshGeometry).positions;
+            const ys = [pos[1]!, pos[3]!, pos[5]!, pos[7]!];
+            const minY = Math.min(...ys);
+            const maxY = Math.max(...ys);
+            return {
+              height: maxY - minY,
+              centerY: (minY + maxY) / 2,
+            };
+          };
+
+          const beforeStop = measureCell0();
+          expect(
+            Math.abs(beforeStop.height - scenario.restHeight),
+          ).toBeGreaterThan(20);
+
+          // Spin starts: clip ends immediately, playing is empty, cell returns inside mask.
+          cell0.stopClips();
+          const result = await play;
+          expect(result.reason).toBe("stopped");
+          expect(stage.running.read("playing")).toEqual([]);
+          expect(slot0.cell.parent).toBe(homeSlot0);
+          draw();
+
+          // Frame 0 (same frame as spin start): pose has not jumped!
+          const atStop = measureCell0();
+          expect(Math.abs(atStop.height - beforeStop.height)).toBeLessThan(1);
+          expect(Math.abs(atStop.centerY - beforeStop.centerY)).toBeLessThan(1);
+
+          // Step frame by frame while the strip travels down during the 120 ms ease-out.
+          let prev = atStop;
+          let elapsed = 0;
+          const maxStep = scenario.peakDelta * (frameMs / 120) * 1.45 + 2;
+          while (elapsed < 120) {
+            clock.advance(frameMs);
+            elapsed += frameMs;
+            const cellsMoved = travelCells(elapsed);
+            if (elapsed < 120) {
+              // At default 28 cells/s the strip has not moved a full cell before 120 ms.
+              expect(cellsMoved).toBeLessThan(1);
+            }
+            reel0.move(0, cellsMoved * cellHeight);
+            draw();
+            const cur = measureCell0();
+            const deltaH = Math.abs(cur.height - prev.height);
+            expect(deltaH).toBeLessThanOrEqual(maxStep);
+            if (elapsed < 120) {
+              // Still easing toward rest, not yet snapped to rest!
+              expect(
+                Math.abs(cur.height - scenario.restHeight),
+              ).toBeGreaterThan(0.5);
+              expect(sprite0.renderable).toBe(false);
+            }
+            prev = cur;
+          }
+          // First frame >= 120 ms: completely back at rest sprite.
+          expect(sprite0.renderable).toBe(true);
+          expect(prev.height).toBe(scenario.restHeight);
+        } finally {
+          dispose();
+        }
+      }
+    }
+
+    // Snap during the 120 ms ease-out cuts immediately and silently to rest,
+    // and an explicit cut (used when a fast strip shifts by a full cell) clears immediately.
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      const area = stage.system.element({
+        scene: "sym-arena",
+        element: "reels",
+      });
+      const cell0 = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      cell0.show("cherry");
+      const sprite0 = built.symbolSlot(0, 0)!.cell.children[0]!;
+
+      const p1 = cell0.playClip("win", { blend: 0 });
+      clock.advance(450);
+      draw();
+      cell0.stopClips();
+      await p1;
+      clock.advance(40);
+      draw();
+      expect(sprite0.renderable).toBe(false);
+      stage.running.snap();
+      draw();
+      expect(sprite0.renderable).toBe(true);
+
+      const p2 = cell0.playClip("win", { blend: 0 });
+      clock.advance(450);
+      draw();
+      cell0.stopClips();
+      await p2;
+      clock.advance(40);
+      draw();
+      expect(sprite0.renderable).toBe(false);
+      cell0.stopClips(undefined, { cut: true });
+      draw();
+      expect(sprite0.renderable).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("adds zero extra containers when a scene has no symbol clips and still ends symbol clips as missing", async () => {
+    const cherryV = makeVariant("cherry-1", 100, 100, {
+      assetId: "cherry",
+      pivot: { x: 50, y: 50 },
+    });
+    const bgV = makeVariant("bg-1", 640, 360, {
+      assetId: "bg",
+      pivot: { x: 0, y: 0 },
+    });
+    const raw = BuiltScene.parse({
+      projectId: "no-sym-clips",
+      sceneId: "no-sym-clips",
+      state: "built",
+      schemaVersion: 1,
+      revisionId: "1",
+      hierarchy: {
+        roots: ["reels", "bg"],
+        elements: [
+          { id: "reels", name: "cells", kind: "reels" },
+          {
+            id: "bg",
+            name: "bg",
+            kind: "background",
+            assetId: "bg",
+            variantId: "bg-1",
+          },
+        ],
+      },
+      layouts: {
+        landscape: {
+          size: { width: 640, height: 360 },
+          safeArea: { x: 0, y: 0, width: 640, height: 360 },
+          placements: { reels: place(0, 0), bg: place(0, 0) },
+        },
+      },
+      grid: {
+        opening: { x: 0, y: 0, width: 500, height: 300 },
+        columns: 5,
+        rows: 3,
+        symbols: Array.from({ length: 15 }, () => "cherry"),
+      },
+      symbols: [
+        {
+          id: "cherry",
+          name: "Cherry",
+          assetId: "cherry",
+          variantId: "cherry-1",
+        },
+      ],
+      variants: [bgV, cherryV],
+    });
+    const scene = readScene(raw);
+    const textures = new Map<string, Texture>([
+      ["bg-1", Texture.EMPTY],
+      ["cherry-1", Texture.EMPTY],
+    ]);
+    const { stage, built, dispose } = openRealStage(scene, textures);
+    try {
+      const area = stage.system.element({
+        scene: "no-sym-clips",
+        element: "reels",
+      });
+      const countNodes = (node: Container): number =>
+        1 + node.children.reduce((sum, child) => sum + countNodes(child), 0);
+      const beforeAttach = countNodes(built.container);
+      // Attach 5x3 grid cells: on main each cell adds only 2 sprites (symbol + shadow), 0 wrapper containers!
+      const nodes = area.grid.cells.map((col, c) =>
+        col.map((box, r) => {
+          const n = area
+            .reel(c)
+            .attachSymbol(
+              { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+              r,
+            );
+          n.show("cherry");
+          return n;
+        }),
+      );
+      expect(built.liftedLayer).toBeUndefined();
+      // Exactly 2 nodes (symbolSprite + shadowSprite) per attached cell, 0 extra wrapper containers!
+      expect(countNodes(built.container) - beforeAttach).toBe(15 * 2);
+      const res = await nodes[0]![0]!.playClip("win");
+      expect(res).toMatchObject({ clip: "win", reason: "missing" });
+    } finally {
+      dispose();
+    }
+  });
+
+  it("rebinds cleanly when a symbol node is removed and a new node is attached at the same cell", async () => {
+    const { scene, textures } = await buildSymbolFixture();
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      const area = stage.system.element({
+        scene: "sym-arena",
+        element: "reels",
+      });
+      const first = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      first.show("cherry");
+      const p1 = first.playClip("win", { blend: 0 });
+      clock.advance(200);
+      draw();
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(false);
+      first.remove();
+      await p1;
+
+      // Attach a brand-new symbol node at the exact same cell (0, 0) and play again!
+      const second = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      second.show("cherry");
+      const p2 = second.playClip("win", { blend: 0 });
+      clock.advance(450);
+      draw();
+      expect(stage.running.read("playing")).toHaveLength(1);
+      // Must hide the new node's rest sprite and draw the rig mesh on the new node!
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(false);
+      const mesh = symbolMesh(built, 0, 0);
+      expect(mesh).toBeDefined();
+      expect((mesh!.geometry as MeshGeometry).positions[1]!).toBeLessThan(-40);
+      clock.advance(500);
+      draw();
+      await p2;
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("keeps an active symbol ease-out running when another scene is taken off and requests no frames after easing finishes", async () => {
+    const { scene: symScene, textures: symTextures } =
+      await buildSymbolFixture();
+    const lowerRaw = BuiltScene.parse({
+      projectId: "lower",
+      sceneId: "lower",
+      state: "built",
+      schemaVersion: 1,
+      revisionId: "1",
+      hierarchy: {
+        roots: ["reels", "bg"],
+        elements: [
+          { id: "reels", name: "cells", kind: "reels" },
+          {
+            id: "bg",
+            name: "bg",
+            kind: "background",
+            assetId: "bg",
+            variantId: "bg-1",
+          },
+        ],
+      },
+      layouts: {
+        landscape: {
+          size: { width: 640, height: 360 },
+          safeArea: { x: 0, y: 0, width: 640, height: 360 },
+          placements: { reels: place(0, 0), bg: place(0, 0) },
+        },
+      },
+      grid: {
+        opening: { x: 0, y: 0, width: 100, height: 100 },
+        columns: 1,
+        rows: 1,
+        symbols: ["cherry"],
+      },
+      symbols: [
+        {
+          id: "cherry",
+          name: "Cherry",
+          assetId: "cherry",
+          variantId: "cherry-1",
+        },
+      ],
+      variants: [
+        makeVariant("bg-1", 640, 360, { assetId: "bg", pivot: { x: 0, y: 0 } }),
+        makeVariant("cherry-1", 100, 100, {
+          assetId: "cherry",
+          pivot: { x: 50, y: 50 },
+        }),
+      ],
+    });
+    const lowerScene = readScene(lowerRaw);
+    const upperScene: Scene = { ...symScene, id: "upper" };
+
+    const rawClock = createStandInClock();
+    let activeFrameListeners = 0;
+    let totalFrameTicks = 0;
+    const countedClock = {
+      now: () => rawClock.system.now(),
+      after: (ms: number, run: () => void) => rawClock.system.after(ms, run),
+      eachFrame(listener: (now: number) => void) {
+        activeFrameListeners += 1;
+        let removed = false;
+        const off = rawClock.system.eachFrame((now) => {
+          totalFrameTicks += 1;
+          listener(now);
+        });
+        return () => {
+          if (removed) return;
+          removed = true;
+          activeFrameListeners -= 1;
+          off();
+        };
+      },
+    };
+
+    let symbolHost: SymbolClipHost | undefined;
+    let dirty = false;
+    const changed = () => {
+      dirty = true;
+    };
+    const upperBuilt = buildScene(
+      upperScene,
+      symTextures,
+      changed,
+      undefined,
+      false,
+      "upper",
+      () => symbolHost,
+    );
+    const lowerBuilt = buildScene(
+      lowerScene,
+      symTextures,
+      changed,
+      undefined,
+      false,
+      "lower",
+      () => symbolHost,
+    );
+    const stageMotion = createStageMotion(
+      { upper: upperScene, lower: lowerScene },
+      new Map([
+        ["upper", { built: upperBuilt }],
+        ["lower", { built: lowerBuilt }],
+      ]),
+      symTextures,
+      changed,
+      () => countedClock.now(),
+    );
+    const draw = () => {
+      if (dirty) {
+        dirty = false;
+        stageMotion.drawNow();
+      }
+    };
+    const stage = runStage({
+      element: elementFinder(
+        new Map([
+          ["upper", upperBuilt.elements],
+          ["lower", lowerBuilt.elements],
+        ]),
+      ),
+      clock: countedClock,
+      scenes: ["upper", "lower"],
+      onStage: ["upper", "lower"],
+      createClips: stageMotion.createClips(),
+      bindSymbolClips(host) {
+        symbolHost = host;
+      },
+      setSymbolLifted(id, position, lifted) {
+        stageMotion.setSymbolLifted(id, position, lifted);
+      },
+      arrange() {},
+    });
+
+    try {
+      const area = stage.system.element({ scene: "upper", element: "reels" });
+      const cell0 = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      cell0.show("cherry");
+
+      const playDone = cell0.playClip("win", { blend: 0 });
+      rawClock.advance(360);
+      draw();
+      const mesh = symbolMesh(upperBuilt, 0, 0);
+      expect(mesh).toBeDefined();
+      const bentY = (mesh!.geometry as MeshGeometry).positions[1]!;
+      expect(bentY).toBeLessThan(-40);
+
+      // Stop win at 360 ms (starts 120 ms ease-out until 480 ms).
+      await stage.running.call("stopClip", {
+        scene: "upper",
+        clip: "win",
+        position: [0, 0],
+      });
+      await playDone;
+      rawClock.advance(40);
+      draw();
+      const midEaseY = (mesh!.geometry as MeshGeometry).positions[1]!;
+      expect(midEaseY).toBeGreaterThan(bentY);
+
+      // Take the unrelated lower scene off 40 ms into upper's ease-out.
+      await stage.running.call("takeOff", { scene: "lower" });
+
+      // Advance past 480 ms (16 ms frames): upper must finish easing back to rest!
+      for (let t = 0; t < 8; t += 1) {
+        rawClock.advance(16);
+        draw();
+      }
+      expect(upperBuilt.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(
+        true,
+      );
+
+      // Once easing has finished, no frame listener remains active and no frames are requested.
+      expect(activeFrameListeners).toBe(0);
+      const ticksAfterEase = totalFrameTicks;
+      rawClock.advance(160);
+      expect(totalFrameTicks).toBe(ticksAfterEase);
+    } finally {
+      stage.dispose?.();
+      stageMotion.destroy();
+    }
+  });
+
+  it("stops only pre-existing symbol plays in a multi-column sweep on the real stage, letting plays started from clipEnded finish", async () => {
+    const { scene, textures } = await buildSymbolFixture();
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      const area = stage.system.element({
+        scene: "sym-arena",
+        element: "reels",
+      });
+      const c00 = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      const c10 = area.reel(1).attachSymbol({ x: 220, y: 80 }, 0);
+      const c01 = area.reel(0).attachSymbol({ x: 120, y: 180 }, 1);
+      c00.show("cherry");
+      c10.show("cherry");
+      c01.show("cherry");
+
+      const ended: Data[] = [];
+      let retriggered = false;
+      stage.running.listen((event, data) => {
+        if (event !== "clipEnded") return;
+        ended.push(data);
+        if (
+          !retriggered &&
+          data["clip"] === "win" &&
+          data["reason"] === "stopped"
+        ) {
+          retriggered = true;
+          void c00.playClip("land");
+          void c10.playClip("land");
+          void c01.playClip("land");
+        }
+      });
+
+      const winDone = c00.playClip("win", { blend: 0 });
+      clock.advance(200);
+      draw();
+
+      // Atomic sweep across columns 0 and 1 stops only the pre-existing win on (0,0),
+      // NOT the new land clips started synchronously on (0,0), (1,0), and (0,1).
+      area.stopSymbolClips({ columns: [0, 1], cut: true });
+      await winDone;
+      draw();
+
+      const active = stage.running.read("playing") as readonly Data[];
+      expect(active).toHaveLength(3);
+      expect(active.map((p) => p["position"])).toEqual([
+        { column: 0, row: 0 },
+        { column: 1, row: 0 },
+        { column: 0, row: 1 },
+      ]);
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(false);
+      expect(built.symbolSlot(1, 0)!.cell.children[0]!.renderable).toBe(false);
+      expect(built.symbolSlot(0, 1)!.cell.children[0]!.renderable).toBe(false);
+
+      clock.advance(320);
+      draw();
+      await settle();
+      const landEnds = ended.filter((e) => e["clip"] === "land");
+      expect(landEnds).toHaveLength(3);
+      for (const end of landEnds) {
+        expect(end["reason"]).toBe("finished");
+      }
+      expect(built.symbolSlot(0, 0)!.cell.children[0]!.renderable).toBe(true);
+      expect(built.symbolSlot(1, 0)!.cell.children[0]!.renderable).toBe(true);
+      expect(built.symbolSlot(0, 1)!.cell.children[0]!.renderable).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("requests no frames after a snap triggered inside clipEnded from stopSymbolClips", async () => {
+    const { scene, textures } = await buildSymbolFixture();
+    const rawClock = createStandInClock();
+    let activeFrameListeners = 0;
+    let totalFrameTicks = 0;
+    const countedClock = {
+      now: () => rawClock.system.now(),
+      after: (ms: number, run: () => void) => rawClock.system.after(ms, run),
+      eachFrame(listener: (now: number) => void) {
+        activeFrameListeners += 1;
+        let removed = false;
+        const off = rawClock.system.eachFrame((now) => {
+          totalFrameTicks += 1;
+          listener(now);
+        });
+        return () => {
+          if (removed) return;
+          removed = true;
+          activeFrameListeners -= 1;
+          off();
+        };
+      },
+    };
+    let symbolHost: SymbolClipHost | undefined;
+    const changed = () => {};
+    const built = buildScene(
+      scene,
+      textures,
+      changed,
+      undefined,
+      false,
+      scene.id,
+      () => symbolHost,
+    );
+    const stageMotion = createStageMotion(
+      { [scene.id]: scene },
+      new Map([[scene.id, { built }]]),
+      textures,
+      changed,
+      () => countedClock.now(),
+    );
+    const stage = runStage({
+      element: elementFinder(new Map([[scene.id, built.elements]])),
+      clock: countedClock,
+      scenes: [scene.id],
+      onStage: [scene.id],
+      createClips: stageMotion.createClips(),
+      bindSymbolClips(host) {
+        symbolHost = host;
+      },
+      setSymbolLifted(id, position, lifted) {
+        stageMotion.setSymbolLifted(id, position, lifted);
+      },
+      arrange() {},
+    });
+    try {
+      const area = stage.system.element({ scene: scene.id, element: "reels" });
+      const cell0 = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      cell0.show("cherry");
+
+      let snapped = false;
+      stage.running.listen((event, data) => {
+        if (!snapped && event === "clipEnded" && data["reason"] === "stopped") {
+          snapped = true;
+          stage.running.snap();
+        }
+      });
+
+      const winDone = cell0.playClip("win", { blend: 0 });
+      rawClock.advance(200);
+      stageMotion.drawNow();
+
+      area.stopSymbolClips({ columns: [0] });
+      await winDone;
+
+      expect(snapped).toBe(true);
+      expect(activeFrameListeners).toBe(0);
+      const ticksAfterSnap = totalFrameTicks;
+      rawClock.advance(200);
+      expect(totalFrameTicks).toBe(ticksAfterSnap);
+    } finally {
+      stage.dispose?.();
+      stageMotion.destroy();
+    }
   });
 });
