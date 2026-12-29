@@ -955,13 +955,13 @@ test("Pocket Lines disambiguates duplicate names consistently across list, stage
   await page.goto("/");
   await page.waitForSelector(".stage-canvas canvas");
 
-  // Pocket Lines has Spin button, face (1 non-idle clip) + The scene (2 non-idle clips), no idle clip.
+  // Pocket Lines has Spin button, face (1 non-idle clip), Cherry (2), Lemon (2), and The scene (2), no idle clip.
   await expect(
     page.getByRole("button", { name: "Play everything" }),
   ).toBeDisabled();
-  await expect(page.locator(".details .panel-count")).toHaveText("1 of 14");
+  await expect(page.locator(".details .panel-count")).toHaveText("3 of 14");
   await expect(page.getByRole("radio", { name: "All 14" })).toBeVisible();
-  await expect(page.getByRole("radio", { name: "Still 13" })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Still 11" })).toBeVisible();
   await expect(page.locator(".details .warnbox")).toHaveCount(0);
   await expect(page.locator(".stage-hits .hit .tag")).toHaveCount(1);
   await expect(
