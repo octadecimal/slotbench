@@ -582,18 +582,14 @@ function drawOpenings(
   // Cut all openings belonging to `parentIndex` from the current fill in one `cut()` call
   // (calling `cut()` twice on a Pixi fill leaks into the preceding fill instruction), then fill child islands.
   const drawCutsFor = (parentIndex: number) => {
-    const cuts = nodes.filter(
-      (n) => n.parent === parentIndex && !n.isIsland,
-    );
+    const cuts = nodes.filter((n) => n.parent === parentIndex && !n.isIsland);
     if (cuts.length > 0) {
       for (const cut of cuts) traceOpening(graphics, cut.opening);
       graphics.cut();
     }
     if (!fill) return;
     for (const cut of cuts) {
-      const islands = nodes.filter(
-        (n) => n.parent === cut.index && n.isIsland,
-      );
+      const islands = nodes.filter((n) => n.parent === cut.index && n.isIsland);
       for (const island of islands) {
         traceOpening(graphics, island.opening);
         graphics.fill({ color: fill, alpha: opacity });

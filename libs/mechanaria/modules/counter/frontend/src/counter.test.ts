@@ -497,7 +497,14 @@ describe("win sizes, easing, and scale", () => {
       attachSymbol: () => {
         throw new Error("unused");
       },
-      grid: { opening: { x: 0, y: 0, width: 0, height: 0 }, columns: 0, rows: 0, cells: [], symbols: new Set<string>(), rest: [] },
+      grid: {
+        opening: { x: 0, y: 0, width: 0, height: 0 },
+        columns: 0,
+        rows: 0,
+        cells: [],
+        symbols: new Set<string>(),
+        rest: [],
+      },
       reel: () => {
         throw new Error("unused");
       },
@@ -506,20 +513,48 @@ describe("win sizes, easing, and scale", () => {
     const valuePart = {
       ...rootPart,
       rest: { x: -120, y: -32, width: 240, height: 64 },
-      scene: { x: -720 / 1.8, y: -1192 / 1.8, width: 1080 / 1.8, height: 1920 / 1.8 },
-      attachText: (look: { size: number; within?: (r: { x: number; y: number; width: number; height: number }) => { x: number; y: number; width: number; height: number } }) => {
-        const box = look.within ? look.within({ x: -120, y: -32, width: 240, height: 64 }) : { x: -120, y: -32, width: 240, height: 64 };
+      scene: {
+        x: -720 / 1.8,
+        y: -1192 / 1.8,
+        width: 1080 / 1.8,
+        height: 1920 / 1.8,
+      },
+      attachText: (look: {
+        size: number;
+        within?: (r: {
+          x: number;
+          y: number;
+          width: number;
+          height: number;
+        }) => { x: number; y: number; width: number; height: number };
+      }) => {
+        const box = look.within
+          ? look.within({ x: -120, y: -32, width: 240, height: 64 })
+          : { x: -120, y: -32, width: 240, height: 64 };
         return {
           write: () => {},
           scale: (next: number) => {
             appliedScale = next;
           },
-          maxScale: (words: string, room?: number | { width?: number; above?: number; below?: number }) => {
+          maxScale: (
+            words: string,
+            room?: number | { width?: number; above?: number; below?: number },
+          ) => {
             const estW = Math.max(1, words.length * look.size * 0.6);
             const estH = Math.max(1, look.size);
             const fit = Math.min(1, box.width / estW, box.height / estH);
-            const availW = typeof room === "object" && room?.width !== undefined ? Math.min(box.width, room.width) : box.width;
-            const availH = typeof room === "number" ? room : typeof room === "object" && room?.above !== undefined && room?.below !== undefined ? Math.min(room.above, room.below) * 2 : box.height;
+            const availW =
+              typeof room === "object" && room?.width !== undefined
+                ? Math.min(box.width, room.width)
+                : box.width;
+            const availH =
+              typeof room === "number"
+                ? room
+                : typeof room === "object" &&
+                    room?.above !== undefined &&
+                    room?.below !== undefined
+                  ? Math.min(room.above, room.below) * 2
+                  : box.height;
             const allowed = Math.min(availW / estW, availH / estH);
             return fit > 0 ? Math.max(1, allowed / fit) : 1;
           },
@@ -539,7 +574,11 @@ describe("win sizes, easing, and scale", () => {
       system: {
         reducedMotion: false,
         element: (ref?: { element?: string }) =>
-          ref?.element === "root" ? rootPart : ref?.element === "value" ? valuePart : undefined,
+          ref?.element === "root"
+            ? rootPart
+            : ref?.element === "value"
+              ? valuePart
+              : undefined,
       },
     };
     const systems = [clock, fakeStage, audio];

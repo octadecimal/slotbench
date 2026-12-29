@@ -225,39 +225,79 @@ test.describe("wins in three sizes", () => {
       await expect(up).toBeEnabled();
       await up.dispatchEvent("click");
       await expect(down).toBeEnabled();
-      await holdTime(page);
-      for (const [roundName, expectedMs] of [
-        ["small", 1300],
-        ["medium", 2200],
-        ["big", 2700],
-        ["multi2", 2800],
-      ] as const) {
-        const atRest = await page.screenshot({
-          clip: { x: 240, y: 80, width: 700, height: 420 },
+      const samplePixel = async (x: number, y: number) => {
+        const buf = await page.screenshot({
+          clip: { x, y, width: 4, height: 4 },
         });
-        await startRound(page);
+        const { data } = await sharp(buf)
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        return [data[0]!, data[1]!, data[2]!] as const;
+      };
+      const goldBoxPixels = async () => {
+        const buf = await page.screenshot({
+          clip: { x: 240, y: 120, width: 700, height: 360 },
+        });
+        const { data, info } = await sharp(buf)
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        let count = 0;
+        for (let i = 0; i < data.length; i += info.channels) {
+          if (data[i]! > 220 && data[i + 1]! > 180 && data[i + 2]! < 100) {
+            count++;
+          }
+        }
+        return count;
+      };
+
+      const restBg = await samplePixel(40, 120);
+      await holdTime(page);
+      for (const [roundName, expectedMs, expectedSheet] of [
+        ["small", 1300, 0],
+        ["medium", 2200, 0.22],
+        ["big", 2700, 0.46],
+        ["multi2", 2800, 0.22],
+      ] as const) {
+        await startVerifiedSpin(page, server);
         await page.clock.runFor(spinEndMs);
         await expect(up).toBeDisabled();
 
-        // Sample the reel area at 360 ms to confirm sheet/boxes are visible.
-        await page.clock.runFor(360);
-        const atSettled = await page.screenshot({
-          clip: { x: 240, y: 80, width: 700, height: 420 },
-        });
-        const diff = await compare(page, atRest, atSettled, {
-          x: 0,
-          y: 0,
-          width: 0,
-          height: 0,
-        });
-        expect(diff.different, roundName).toBeGreaterThan(0);
+        // Step 16 ms frames after reels rest: measure only the background sheet (no symbols)
+        // so every frame delta reflects the sheet curve alone.
+        let prevBg = await samplePixel(40, 120);
+        for (let t = 0; t < 368; t += 16) {
+          await page.clock.runFor(16);
+          const nextBg = await samplePixel(40, 120);
+          const maxJump = Math.max(
+            Math.abs(nextBg[0] - prevBg[0]),
+            Math.abs(nextBg[1] - prevBg[1]),
+            Math.abs(nextBg[2] - prevBg[2]),
+          );
+          expect(
+            maxJump,
+            `${roundName} sheet jump at ${t + 16} ms`,
+          ).toBeLessThanOrEqual(12);
+          prevBg = nextBg;
+        }
+        // Check final sheet darkness on the background pixel and presence of gold win boxes.
+        const expectedBlue = Math.round(restBg[2] * (1 - expectedSheet));
+        expect(
+          Math.abs(prevBg[2] - expectedBlue),
+          `${roundName} sheet blue ${prevBg[2]} vs ${expectedBlue}`,
+        ).toBeLessThanOrEqual(6);
+        expect(
+          await goldBoxPixels(),
+          `${roundName} gold boxes`,
+        ).toBeGreaterThan(100);
 
         // Within 1-2 frames of expectedMs: still presenting before, idle after.
-        await page.clock.runFor(expectedMs - 360 - 16);
+        await page.clock.runFor(expectedMs - 368 - 16);
         await expect(up).toBeDisabled();
         await page.clock.runFor(64);
         await expect(up).toBeEnabled();
       }
+      const closed = assertAllSettled(server, 4);
+      expect(BigInt(closed[0]!.bet)).toBeGreaterThan(100n);
     } finally {
       await dev.close();
     }
@@ -278,18 +318,79 @@ test.describe("wins in three sizes", () => {
       await ready;
       const up = page.getByRole("button", { name: "Raise the bet" });
       await expect(up).toBeEnabled();
+
+      const samplePixel = async (x: number, y: number) => {
+        const buf = await page.screenshot({
+          clip: { x, y, width: 4, height: 4 },
+        });
+        const { data } = await sharp(buf)
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        return [data[0]!, data[1]!, data[2]!] as const;
+      };
+      const assertCleanSettledScreen = async (label: string) => {
+        // No dark sheet on background, resting figure restored, no gold boxes, paid amount shown.
+        const bg = await samplePixel(40, 120);
+        expect(
+          Math.abs(bg[2] - restBg[2]),
+          `${label}: sheet cleared`,
+        ).toBeLessThanOrEqual(3);
+        const shirt = await samplePixel(962, 368);
+        expect(
+          Math.abs(shirt[0] - restShirt[0]),
+          `${label}: resting figure`,
+        ).toBeLessThanOrEqual(4);
+        const reelsBuf = await page.screenshot({
+          clip: { x: 240, y: 120, width: 700, height: 360 },
+        });
+        const reelsRaw = await sharp(reelsBuf)
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        let gold = 0;
+        for (let i = 0; i < reelsRaw.data.length; i += reelsRaw.info.channels) {
+          if (
+            reelsRaw.data[i]! > 220 &&
+            reelsRaw.data[i + 1]! > 180 &&
+            reelsRaw.data[i + 2]! < 100
+          ) {
+            gold++;
+          }
+        }
+        expect(gold, `${label}: no gold boxes left`).toBe(0);
+        const winBuf = await page.screenshot({
+          clip: { x: 720, y: 608, width: 150, height: 42 },
+        });
+        const winRaw = await sharp(winBuf)
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        let white = 0;
+        for (let i = 0; i < winRaw.data.length; i += winRaw.info.channels) {
+          if (
+            winRaw.data[i]! > 180 &&
+            winRaw.data[i + 1]! > 180 &&
+            winRaw.data[i + 2]! > 180
+          ) {
+            white++;
+          }
+        }
+        expect(white, `${label}: paid amount shown`).toBeGreaterThan(20);
+      };
+
+      const restBg = await samplePixel(40, 120);
+      const restShirt = await samplePixel(962, 368);
       await drawLess(page);
 
       // Skip during big win.
       await holdTime(page);
-      await startRound(page);
+      await startVerifiedSpin(page, server);
       await page.clock.runFor(spinEndMs + 400);
       await page.keyboard.press("Space");
       await page.clock.runFor(100);
       await expect(up).toBeEnabled();
+      await assertCleanSettledScreen("after skip");
 
       // Turn during big win.
-      await startRound(page);
+      await startVerifiedSpin(page, server);
       await page.clock.runFor(spinEndMs + 400);
       await page.setViewportSize({ width: 480, height: 800 });
       await page.clock.runFor(2600);
@@ -297,17 +398,20 @@ test.describe("wins in three sizes", () => {
 
       // Round 188.
       await page.setViewportSize({ width: 1200, height: 675 });
-      await startRound(page);
+      await startVerifiedSpin(page, server);
       await page.clock.runFor(spinEndMs + 3000);
       await expect(up).toBeEnabled();
 
       // Reload during big win.
-      await startRound(page);
+      await startVerifiedSpin(page, server);
       await page.clock.runFor(spinEndMs + 400);
       const reloaded = session(page);
+      await page.clock.resume();
       await page.reload();
       await reloaded;
       await expect(up).toBeEnabled();
+      await assertCleanSettledScreen("after reload");
+      assertAllSettled(server, 4);
     } finally {
       await dev.close();
     }
@@ -331,7 +435,7 @@ test.describe("wins in three sizes", () => {
       await expect(up).toBeEnabled();
 
       await holdTime(page);
-      await startRound(page);
+      await startVerifiedSpin(page, server);
       await page.clock.runFor(spinEndMs + 1100);
       const a = await page.locator("canvas").screenshot();
       await page.clock.runFor(200);
@@ -344,6 +448,9 @@ test.describe("wins in three sizes", () => {
         height: 125,
       });
       expect(diff.different).toBe(0);
+      await page.clock.runFor(2000);
+      await expect(up).toBeEnabled();
+      assertAllSettled(server, 1);
     } finally {
       await dev.close();
     }
@@ -386,10 +493,7 @@ test.describe("wins in three sizes", () => {
       for (let t = 0; t <= spinEndMs + 500; t += 16) {
         if (t >= spinEndMs - 32 || t % 160 === 0) {
           const [r, g, b] = await shirtColor();
-          expect(
-            [r, g, b],
-            `loss frame at ${t} ms flashed`,
-          ).toEqual(restShirt);
+          expect([r, g, b], `loss frame at ${t} ms flashed`).toEqual(restShirt);
         }
         await page.clock.runFor(16);
       }
@@ -801,47 +905,69 @@ test.describe("wins in three sizes", () => {
   });
 
   if (process.env["CAPTURES_OUT"]) {
-    test("captures three sizes and 16ms frame strip when CAPTURES_OUT is set", async ({
+    test("captures three sizes and 16ms frame strips when CAPTURES_OUT is set", async ({
       page,
     }) => {
       const out = process.env["CAPTURES_OUT"]!;
       await mkdir(out, { recursive: true });
 
+      const makeStrip = async (
+        frames: readonly Buffer[],
+        file: string,
+        w = 300,
+        h = 169,
+      ) => {
+        const resized = await Promise.all(
+          frames.map((buf) => sharp(buf).resize(w, h).toBuffer()),
+        );
+        await sharp({
+          create: {
+            width: w * resized.length,
+            height: h,
+            channels: 4,
+            background: { r: 0, g: 0, b: 0, alpha: 1 },
+          },
+        })
+          .composite(
+            resized.map((input, idx) => ({
+              input,
+              left: idx * w,
+              top: 0,
+            })),
+          )
+          .png()
+          .toFile(join(out, file));
+      };
+
       const s6 = await copyGame(temp, "sample-six");
       await prepareSampleSixRounds(s6);
+      const pl = await copyGame(temp, "pocket-lines");
+      await preparePocketLinesRounds(pl);
+      const plBig = await copyGame(temp, "pocket-lines");
+      await preparePocketLinesRounds(plBig);
+      const plBigGamePath = join(plBig, "game.json");
+      const plBigGame = JSON.parse(await readFile(plBigGamePath, "utf8")) as {
+        frontend: {
+          children: { winPresentation: { settings?: Record<string, number> } };
+        };
+      };
+      plBigGame.frontend.children.winPresentation.settings = {
+        ...plBigGame.frontend.children.winPresentation.settings,
+        "highlight.mediumLimit": 1,
+        "highlight.bigLimit": 2,
+        "counter.mediumLimit": 1,
+        "counter.bigLimit": 2,
+      };
+      await writeFile(plBigGamePath, JSON.stringify(plBigGame));
+
       for (const [gameName, folder, sizes] of [
         ["sample-six", s6, ["small", "medium", "big"] as const],
-        [
-          "pocket-lines",
-          await copyGame(temp, "pocket-lines"),
-          ["small", "medium"] as const,
-        ],
+        ["pocket-lines", pl, ["small", "medium"] as const],
+        ["pocket-lines-lowered-limits", plBig, ["medium"] as const],
       ] as const) {
-        if (gameName === "pocket-lines") {
-          const bytes = await readFile(join(folder, "math/pocket-lines.tar"));
-          const verified = verifyArchive(bytes);
-          if (!verified.ok) throw new Error("Bad pocket-lines archive");
-          const rounds = verified.archive.rounds.map((r) =>
-            mustPass("round", checkRecordedRound(r)),
-          );
-          const small = rounds.find(
-            (r) => Number(r.total) > 0 && Number(r.total) / Number(r.wager) < 3,
-          );
-          const medium = rounds.find(
-            (r) => Number(r.total) / Number(r.wager) >= 3,
-          );
-          if (small)
-            await writeFile(
-              join(folder, "math/rounds/small.json"),
-              JSON.stringify(small),
-            );
-          if (medium)
-            await writeFile(
-              join(folder, "math/rounds/medium.json"),
-              JSON.stringify(medium),
-            );
-        }
         for (const sizeName of sizes) {
+          const outSize =
+            gameName === "pocket-lines-lowered-limits" ? "big" : sizeName;
           for (const [layout, viewport] of [
             ["landscape", { width: 1200, height: 675 }],
             ["portrait", { width: 480, height: 800 }],
@@ -861,42 +987,68 @@ test.describe("wins in three sizes", () => {
               ).toBeEnabled();
               await holdTime(page);
               await startRound(page);
-              await page.clock.runFor(spinEndMs + 900);
-              await page.locator("canvas").screenshot({
-                path: join(out, `${gameName}-${sizeName}-${layout}.png`),
-              });
+
               if (
                 gameName === "sample-six" &&
                 sizeName === "big" &&
                 layout === "landscape"
               ) {
-                const frames: Buffer[] = [];
+                await page.clock.runFor(spinEndMs);
+                const arrival: Buffer[] = [];
                 for (let i = 0; i < 8; i++) {
-                  await page.clock.runFor(16);
-                  frames.push(await page.locator("canvas").screenshot());
+                  await page.clock.runFor(48);
+                  arrival.push(await page.locator("canvas").screenshot());
                 }
-                const w = 300;
-                const h = 169;
-                const resized = await Promise.all(
-                  frames.map((buf) => sharp(buf).resize(w, h).toBuffer()),
+                await makeStrip(arrival, "strip-arrival-big-landscape.png");
+
+                // Advance to 600 ms (poseOnWin starts): capture 0..320 ms figure-in strip.
+                await page.clock.runFor(600 - 8 * 48);
+                const figIn: Buffer[] = [];
+                for (let i = 0; i < 8; i++) {
+                  figIn.push(
+                    await page.screenshot({
+                      clip: { x: 860, y: 210, width: 220, height: 280 },
+                    }),
+                  );
+                  await page.clock.runFor(48);
+                }
+                await makeStrip(
+                  figIn,
+                  "strip-figure-in-landscape.png",
+                  165,
+                  210,
                 );
-                await sharp({
-                  create: {
-                    width: w * resized.length,
-                    height: h,
-                    channels: 4,
-                    background: { r: 0, g: 0, b: 0, alpha: 1 },
-                  },
-                })
-                  .composite(
-                    resized.map((input, idx) => ({
-                      input,
-                      left: idx * w,
-                      top: 0,
-                    })),
-                  )
-                  .png()
-                  .toFile(join(out, "strip-big-landscape.png"));
+
+                // Still at count running (~984 ms): take main big capture.
+                await page.locator("canvas").screenshot({
+                  path: join(out, `${gameName}-${outSize}-${layout}.png`),
+                });
+
+                // Advance to round end (2700 ms): capture leaving + figure-out strips.
+                await page.clock.runFor(2700 - 600 - 8 * 48);
+                const leaving: Buffer[] = [];
+                const figOut: Buffer[] = [];
+                for (let i = 0; i < 8; i++) {
+                  leaving.push(await page.locator("canvas").screenshot());
+                  figOut.push(
+                    await page.screenshot({
+                      clip: { x: 860, y: 210, width: 220, height: 280 },
+                    }),
+                  );
+                  await page.clock.runFor(64);
+                }
+                await makeStrip(leaving, "strip-leaving-big-landscape.png");
+                await makeStrip(
+                  figOut,
+                  "strip-figure-out-landscape.png",
+                  165,
+                  210,
+                );
+              } else {
+                await page.clock.runFor(spinEndMs + 950);
+                await page.locator("canvas").screenshot({
+                  path: join(out, `${gameName}-${outSize}-${layout}.png`),
+                });
               }
             } finally {
               await dev.close();
