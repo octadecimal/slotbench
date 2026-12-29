@@ -1616,7 +1616,7 @@ export function useSymbolsFlow({
     if (!wholeGame) return null;
     if (appliedState) {
       return (
-        <section className="conversation-card open">
+        <section className="conversation-card open wg-chat-card">
           <div className="wg-card">
             <b>New symbols are in the scene</b>
             <p>{appliedState.summary}</p>
@@ -1632,7 +1632,7 @@ export function useSymbolsFlow({
     }
     if (mode === 'wait' && sets.length > 0) {
       return (
-        <section className="conversation-card open">
+        <section className="conversation-card open wg-chat-card">
           <div className="wg-card">
             <b>Painting symbols</b>
             <ol>
@@ -1657,7 +1657,7 @@ export function useSymbolsFlow({
     }
     if ((mode === 'look' || mode === 'check') && sets.some(s => s.status === 'ready')) {
       return (
-        <section className="conversation-card open">
+        <section className="conversation-card open wg-chat-card">
           <div className="wg-card">
             <b>Three sets of symbols are ready</b>
             <p>Look at them on your reels and pick one. The scene stays as it is until you do.</p>
