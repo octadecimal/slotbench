@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { z } from "zod";
 import {
@@ -255,6 +256,38 @@ export type LlamaJointsRequestBody = {
     },
   ];
 };
+
+export function computeLlamaJointsRequestHash(params: {
+  characterName: string;
+  characterKind: string;
+  bones: readonly Slice10BoneSpec[];
+  seed: number;
+  nativeSize: { width: number; height: number };
+  model?: string;
+}): string {
+  const model = params.model ?? DEFAULT_JOINTS_MODEL;
+  const prompt = buildSlice10JointsPrompt({
+    name: params.characterName,
+    kind: params.characterKind,
+    markedJoints: params.bones,
+  });
+  const expectedNames = params.bones.map((b) => b.name);
+  const schema = buildSlice10JointsSchema(expectedNames);
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        backend: "llama",
+        kind: "slice10-joints",
+        model,
+        seed: params.seed,
+        nativeSize: params.nativeSize,
+        settings: SLICE10_JOINTS_SETTINGS,
+        prompt,
+        schema,
+      }),
+    )
+    .digest("hex");
+}
 
 export async function prepareLlamaJointsRequest(params: {
   imageBytes: Buffer;

@@ -211,6 +211,7 @@ function createSealedMarksForCharacter(params: {
   mode: "full" | "joints-only";
   size: number;
   markedAt?: string;
+  orderIndex?: number;
 }): HandMarksFile {
   const { outDir, ch, imageRelPath, mode, size } = params;
   const imgSha = sha256File(join(outDir, imageRelPath));
@@ -249,9 +250,10 @@ function createSealedMarksForCharacter(params: {
     imageSha256: imgSha,
     width: size,
     height: size,
-    orderIndex: 0,
-    markedAt: params.markedAt ?? "2026-12-28T23:00:00Z",
+    orderIndex: params.orderIndex ?? 0,
+    markedAt: params.markedAt ?? new Date().toISOString(),
     correctedOnce: true,
+    ...(mode === "full" && ch.hasProp ? { carryingArm: leftId } : {}),
     ...(parts ? { parts } : {}),
     joints,
   });
@@ -1646,8 +1648,9 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
       expect(chgOut.exitCode).toBe(0);
       expect(parseRunnerOutcome(chgOut.output).completed).toHaveLength(48);
 
-      // 3. Seal marks for all 12 finished + 24 cutting + 24 changed = 60 poses
-      const futureMarkIso = new Date(Date.now() + 60_000).toISOString();
+      // 3. Seal marks for all 12 finished + 24 cutting + 24 changed = 60 poses (unique orderIndex, non-future timestamp)
+      const markIso = new Date().toISOString();
+      let markOrder = 0;
       for (const ch of TWELVE_CHARACTERS) {
         writeFileSync(
           join(outDir, `stage-a/${ch.id}/marks.json`),
@@ -1658,7 +1661,8 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
               imageRelPath: `stage-a/${ch.id}/finished.png`,
               mode: "joints-only",
               size: N,
-              markedAt: futureMarkIso,
+              markedAt: markIso,
+              orderIndex: markOrder++,
             }),
           ),
         );
@@ -1672,7 +1676,8 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
                 imageRelPath: `stage-b/${ch.id}/cut-${cutIdx}/pose-1.png`,
                 mode: "full",
                 size: N,
-                markedAt: futureMarkIso,
+                markedAt: markIso,
+                orderIndex: markOrder++,
               }),
             ),
           );
@@ -1687,7 +1692,8 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
                 imageRelPath: `stage-b/${ch.id}/redraw-${redrawIdx}/changed.png`,
                 mode: "joints-only",
                 size: N,
-                markedAt: futureMarkIso,
+                markedAt: markIso,
+                orderIndex: markOrder++,
               }),
             ),
           );
@@ -1736,7 +1742,7 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
             imageRelPath: poseRel,
             mode: "full",
             size: N,
-            markedAt: futureMarkIso,
+            markedAt: markIso,
           }),
         ),
       );

@@ -11,9 +11,14 @@ import {
   type CharacterKind,
   type Point2D,
 } from "./kinds.js";
-import { checkSoftJointGaps, type GapCheckResult } from "./gaps.js";
+import {
+  checkSoftJointGaps,
+  type GapCheckResult,
+  type RegionPlace,
+} from "./gaps.js";
 import {
   chamferDistance,
+  connectedComponents,
   type IntentionalOverlapMasks,
   type RigBuildResult,
 } from "./rigbuild.js";
@@ -89,6 +94,25 @@ export type JointErrorMeasurement = {
   reason?: string;
 };
 
+export type LimbStumpMeasurement = {
+  limbId: string;
+  area: number;
+  maxReachPx: number;
+  place: RegionPlace | null;
+  passed: boolean;
+  reason?: string;
+};
+
+export type BodyStumpResult = {
+  passed: boolean;
+  worstLimbId: string | null;
+  area: number;
+  maxReachPx: number;
+  place: RegionPlace | null;
+  perLimb: LimbStumpMeasurement[];
+  reason?: string;
+};
+
 export type TableRowResult = {
   id:
     | "rest-difference"
@@ -96,6 +120,7 @@ export type TableRowResult = {
     | "parts-missed"
     | "left-right-swapped"
     | "wrong-part-share"
+    | "body-stump"
     | "parts-look"
     | "gaps"
     | "in-place"
@@ -105,6 +130,8 @@ export type TableRowResult = {
   value: number | string | boolean | null;
   limit: string;
   passed: boolean;
+  /** True when no eligible pixel exists to measure this row (Point 8). */
+  cantBeMeasured?: boolean;
   reason?: string;
 };
 
@@ -116,6 +143,7 @@ export type WholePictureEvaluation = {
   partsMissed: string[];
   leftRightSwapped: boolean;
   wrongPartShares: WrongPartMeasurement[];
+  bodyStump: BodyStumpResult;
   tailWrongPart: WrongPartMeasurement | null;
   gaps: GapCheckResult | null;
   inPlace: { diff: number | null; passed: boolean; reason?: string };
@@ -679,6 +707,178 @@ export function evaluateInPlaceDiff(
 }
 
 /**
+ * Point 13: Measure any stump of an arm, wing, or front leg that stayed in the front
+ * `body` picture after the cut (not `body-back`):
+ * - Solid pixels (`alpha > 128`) in `bodyRgba` that lie inside the marked limb and
+ *   strictly more than `bandPx` (12 px) away from the marked body.
+ * - The largest 4-connected piece is the stump (area, max reach from marked body, place).
+ * - `>= 50` solid pixels is a fault (`passed: false`).
+ */
+export function measureBodyStumps(params: {
+  bodyRgba: Uint8Array | undefined;
+  markedBodyMask: Uint8Array | undefined;
+  markedLimbMasks: Readonly<Record<string, Uint8Array | undefined>>;
+  size: number;
+  kind?: CharacterKind;
+  bandPx?: number;
+  maxAllowedStumpPixels?: number;
+}): BodyStumpResult {
+  const kind = params.kind ?? "upright";
+  const bandPx = params.bandPx ?? SEAM_BAND_PX;
+  const maxAllowed =
+    params.maxAllowedStumpPixels ?? MIN_VALID_PART_SOLID_PIXELS;
+  const [leftLimb, rightLimb] = LIMB_PAIR_BY_KIND[kind];
+  const limbIds = [leftLimb, rightLimb] as const;
+
+  if (!params.bodyRgba || !params.markedBodyMask) {
+    return {
+      passed: true,
+      worstLimbId: null,
+      area: 0,
+      maxReachPx: 0,
+      place: null,
+      perLimb: limbIds.map((limbId) => ({
+        limbId,
+        area: 0,
+        maxReachPx: 0,
+        place: null,
+        passed: true,
+      })),
+    };
+  }
+
+  const n = params.size * params.size;
+  const bodyInv = Uint8Array.from(params.markedBodyMask, (v) => (v ? 0 : 1));
+  const distToBody = chamferDistance(bodyInv, params.size);
+
+  const perLimb: LimbStumpMeasurement[] = [];
+  for (const limbId of limbIds) {
+    const limbMask = params.markedLimbMasks[limbId];
+    if (!limbMask) {
+      perLimb.push({
+        limbId,
+        area: 0,
+        maxReachPx: 0,
+        place: null,
+        passed: true,
+      });
+      continue;
+    }
+
+    const stumpMask = new Uint8Array(n);
+    let any = false;
+    for (let i = 0; i < n; i++) {
+      if (
+        limbMask[i] &&
+        (params.bodyRgba[i * 4 + 3] ?? 0) > 128 &&
+        (distToBody[i] ?? 0) > bandPx
+      ) {
+        stumpMask[i] = 1;
+        any = true;
+      }
+    }
+
+    if (!any) {
+      perLimb.push({
+        limbId,
+        area: 0,
+        maxReachPx: 0,
+        place: null,
+        passed: true,
+      });
+      continue;
+    }
+
+    const { out } = connectedComponents(stumpMask, params.size);
+    let best = out[0] ?? null;
+    for (const c of out) {
+      if (best === null || c.area > best.area) best = c;
+    }
+    if (!best || best.pixels.length === 0) {
+      perLimb.push({
+        limbId,
+        area: 0,
+        maxReachPx: 0,
+        place: null,
+        passed: true,
+      });
+      continue;
+    }
+
+    let maxReach = 0;
+    let minX = params.size;
+    let minY = params.size;
+    let maxX = 0;
+    let maxY = 0;
+    let sx = 0;
+    let sy = 0;
+    for (const p of best.pixels) {
+      const x = p % params.size;
+      const y = (p / params.size) | 0;
+      sx += x;
+      sy += y;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      const d = distToBody[p] ?? 0;
+      if (d > maxReach) maxReach = d;
+    }
+    const area = best.pixels.length;
+    const place: RegionPlace = {
+      cx: Math.round(sx / area),
+      cy: Math.round(sy / area),
+      minX,
+      minY,
+      maxX,
+      maxY,
+      pixels: area,
+    };
+    const passed = area < maxAllowed;
+    perLimb.push({
+      limbId,
+      area,
+      maxReachPx: maxReach,
+      place,
+      passed,
+      ...(!passed
+        ? {
+            reason: `${limbId} stump on body: ${String(area)} solid px (>= ${String(maxAllowed)}), reach ${maxReach.toFixed(1)} px at (${String(place.cx)}, ${String(place.cy)})`,
+          }
+        : {}),
+    });
+  }
+
+  let worst: LimbStumpMeasurement | null = null;
+  for (const m of perLimb) {
+    if (
+      worst === null ||
+      m.area > worst.area ||
+      (m.area === worst.area && m.maxReachPx > worst.maxReachPx)
+    ) {
+      worst = m;
+    }
+  }
+  const failedLimbs = perLimb.filter((m) => !m.passed);
+  const passed = failedLimbs.length === 0;
+  return {
+    passed,
+    worstLimbId: worst && worst.area > 0 ? worst.limbId : null,
+    area: worst?.area ?? 0,
+    maxReachPx: worst?.maxReachPx ?? 0,
+    place: worst?.place ?? null,
+    perLimb,
+    ...(!passed
+      ? {
+          reason: failedLimbs
+            .map((m) => m.reason ?? `${m.limbId} stump ${String(m.area)} px`)
+            .join("; "),
+        }
+      : {}),
+  };
+}
+
+/**
  * Evaluate a character picture as a whole against every row of the Slice 11 plan table.
  * - Uses retained rig parts and intentional overlap masks from `rigBuild`.
  * - Maps parts by `kind` (upright / bird / four-legs) and merges `prop` into `carryingArm`.
@@ -800,10 +1000,28 @@ export function evaluateWholePicture(params: {
   const seamErrors = wrongPartShares.filter(
     (w) => w.seamOverlapDepthPx > (params.seamBandPx ?? SEAM_BAND_PX),
   );
-  const wrongPartPassed = wrongPartShares.length > 0 && seamErrors.length === 0;
+  const noEligibleParts = wrongPartShares.filter((w) => w.noEligiblePixels);
+  const wrongPartCantBeMeasured =
+    seamErrors.length === 0 && noEligibleParts.length > 0;
+  const wrongPartPassed =
+    wrongPartShares.length > 0 &&
+    seamErrors.length === 0 &&
+    !wrongPartCantBeMeasured;
   const wrongPartFlags = wrongPartShares
     .filter((w) => w.noEligiblePixels || w.flaggedForLook)
     .map((w) => `${w.partId}: ${w.reason ?? "inspect"}`);
+
+  const bodyStump = measureBodyStumps({
+    bodyRgba: producedParts["body"],
+    markedBodyMask: requiredMarkedMasks["body"],
+    markedLimbMasks: {
+      [leftName]: requiredMarkedMasks[leftName],
+      [rightName]: requiredMarkedMasks[rightName],
+    },
+    size: params.size,
+    kind,
+    bandPx: params.seamBandPx ?? SEAM_BAND_PX,
+  });
 
   const tailWrongPart = tailMask
     ? (measureWrongPartShare(
@@ -885,7 +1103,7 @@ export function evaluateWholePicture(params: {
     {
       id: "rest-difference",
       label: "The parts, put together, look like the picture",
-      value: Number(restDifference.share.toFixed(4)),
+      value: restDifference.share,
       limit: "< 2%",
       passed: restDifference.passed,
       ...(restDifference.reason ? { reason: restDifference.reason } : {}),
@@ -893,7 +1111,7 @@ export function evaluateWholePicture(params: {
     {
       id: "unclaimed-pixels",
       label: "Every pixel belongs to a part",
-      value: Number(unclaimed.share.toFixed(4)),
+      value: unclaimed.share,
       limit: "< 2%",
       passed: unclaimed.passed,
       ...(unclaimed.reason ? { reason: unclaimed.reason } : {}),
@@ -923,16 +1141,29 @@ export function evaluateWholePicture(params: {
     {
       id: "wrong-part-share",
       label: "Pixels on the wrong part (3% triggers look)",
-      value: Number(
-        wrongPartShares.reduce((m, w) => Math.max(m, w.share), 0).toFixed(4),
-      ),
+      value: wrongPartCantBeMeasured
+        ? null
+        : wrongPartShares.reduce((m, w) => Math.max(m, w.share), 0),
       limit: "inspect > 3%",
       passed: wrongPartPassed,
-      ...(wrongPartFlags.length > 0
-        ? { reason: wrongPartFlags.join("; ") }
-        : !wrongPartPassed
-          ? { reason: "no marked parts" }
-          : {}),
+      ...(wrongPartCantBeMeasured ? { cantBeMeasured: true } : {}),
+      ...(wrongPartCantBeMeasured
+        ? {
+            reason: `can't be measured: ${noEligibleParts.map((w) => `${w.partId}: ${w.reason ?? "no eligible pixels"}`).join("; ")}`,
+          }
+        : wrongPartFlags.length > 0
+          ? { reason: wrongPartFlags.join("; ") }
+          : !wrongPartPassed
+            ? { reason: "no marked parts" }
+            : {}),
+    },
+    {
+      id: "body-stump",
+      label: "Arm/wing/front-leg stump on body",
+      value: bodyStump.area,
+      limit: "< 50 solid px",
+      passed: bodyStump.passed,
+      ...(bodyStump.reason ? { reason: bodyStump.reason } : {}),
     },
     {
       id: "parts-look",
@@ -961,7 +1192,7 @@ export function evaluateWholePicture(params: {
     {
       id: "in-place",
       label: "No-head edit stayed in place",
-      value: inPlace.diff !== null ? Number(inPlace.diff.toFixed(2)) : null,
+      value: inPlace.diff,
       limit: "< 5.0",
       passed: inPlace.passed,
       ...(inPlace.reason ? { reason: inPlace.reason } : {}),
@@ -969,16 +1200,10 @@ export function evaluateWholePicture(params: {
     {
       id: "joint-errors",
       label: "Joint distance from hand marks (recorded)",
-      value: Number(
-        decisionJointErrors
-          .reduce(
-            (m, j) =>
-              Number.isFinite(j.errorShare)
-                ? Math.max(m, j.errorShare)
-                : Infinity,
-            0,
-          )
-          .toFixed(4),
+      value: decisionJointErrors.reduce(
+        (m, j) =>
+          Number.isFinite(j.errorShare) ? Math.max(m, j.errorShare) : Infinity,
+        0,
       ),
       limit: "recorded",
       passed: jointsMeasurable,
@@ -1009,6 +1234,7 @@ export function evaluateWholePicture(params: {
     partsMissed,
     leftRightSwapped,
     wrongPartShares,
+    bodyStump,
     tailWrongPart,
     gaps,
     inPlace,

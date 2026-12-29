@@ -11,6 +11,7 @@ import {
   MAX_ALLOWED_HOLE_PIXELS,
   measureContiguousPartWidthAtJoint,
   type GapCheckResult,
+  type RegionPlace,
   type RgbaPicture,
 } from "./gaps.js";
 import {
@@ -59,14 +60,20 @@ export type RefitNumberResult = {
 
 export type RefitJointGapComparison = {
   placed: number;
+  placedPlace: RegionPlace | null;
+  placedAngleDeg: number | null;
   marked: number;
+  markedPlace: RegionPlace | null;
+  markedAngleDeg: number | null;
   bad: boolean;
 };
 
 export type RefitGapComparison = {
   passed: boolean;
   maxPlacedGapPixels: number;
+  maxPlacedGapPlace: RegionPlace | null;
   maxMarkedGapPixels: number;
+  maxMarkedGapPlace: RegionPlace | null;
   perJoint: Record<string, RefitJointGapComparison>;
   badJoints: string[];
   reason?: string;
@@ -345,7 +352,9 @@ export function compareRefitGapsAgainstMarked(
     return {
       passed: false,
       maxPlacedGapPixels: placedGap.maxNewGapPixels,
+      maxPlacedGapPlace: placedGap.worstStep?.newGapPlace ?? null,
       maxMarkedGapPixels: markedGap.maxNewGapPixels,
+      maxMarkedGapPlace: markedGap.worstStep?.newGapPlace ?? null,
       perJoint: {},
       badJoints: [],
       reason:
@@ -368,7 +377,15 @@ export function compareRefitGapsAgainstMarked(
     const placed = placedGap.maxNewGapByBone[jointId] ?? 0;
     const marked = markedGap.maxNewGapByBone[jointId] ?? 0;
     const bad = placed > maxHolePixels && marked <= maxHolePixels;
-    perJoint[jointId] = { placed, marked, bad };
+    perJoint[jointId] = {
+      placed,
+      placedPlace: placedGap.maxNewGapPlaceByBone[jointId] ?? null,
+      placedAngleDeg: placedGap.maxNewGapAngleByBone[jointId] ?? null,
+      marked,
+      markedPlace: markedGap.maxNewGapPlaceByBone[jointId] ?? null,
+      markedAngleDeg: markedGap.maxNewGapAngleByBone[jointId] ?? null,
+      bad,
+    };
     if (bad) badJoints.push(jointId);
   }
 
@@ -376,7 +393,9 @@ export function compareRefitGapsAgainstMarked(
   return {
     passed,
     maxPlacedGapPixels: placedGap.maxNewGapPixels,
+    maxPlacedGapPlace: placedGap.worstStep?.newGapPlace ?? null,
     maxMarkedGapPixels: markedGap.maxNewGapPixels,
+    maxMarkedGapPlace: markedGap.worstStep?.newGapPlace ?? null,
     perJoint,
     badJoints,
     ...(!passed
@@ -738,6 +757,8 @@ export function evaluateRefitPair(params: {
       maxNewGapPixels: 0,
       maxNewGapWidthPx: 0,
       maxNewGapByBone: {},
+      maxNewGapPlaceByBone: {},
+      maxNewGapAngleByBone: {},
       poseSpacePixels: 0,
       openNotchPixels: 0,
       stepsChecked: 0,

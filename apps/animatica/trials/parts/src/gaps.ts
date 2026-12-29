@@ -43,6 +43,8 @@ export type GapCheckResult = {
   maxNewGapPixels: number;
   maxNewGapWidthPx: number;
   maxNewGapByBone: Record<string, number>;
+  maxNewGapPlaceByBone: Record<string, RegionPlace | null>;
+  maxNewGapAngleByBone: Record<string, number | null>;
   poseSpacePixels: number;
   openNotchPixels: number;
   stepsChecked: number;
@@ -549,6 +551,8 @@ export function checkSoftJointGaps(params: {
     maxNewGapPixels: 0,
     maxNewGapWidthPx: 0,
     maxNewGapByBone: {},
+    maxNewGapPlaceByBone: {},
+    maxNewGapAngleByBone: {},
     poseSpacePixels: 0,
     openNotchPixels: 0,
     stepsChecked: 0,
@@ -649,12 +653,15 @@ export function checkSoftJointGaps(params: {
   let globalMaxPoseSpace = 0;
   let globalMaxNotch = 0;
   const maxNewGapByBone: Record<string, number> = {};
+  const maxNewGapPlaceByBone: Record<string, RegionPlace | null> = {};
+  const maxNewGapAngleByBone: Record<string, number | null> = {};
 
   for (const sweep of boneSweeps) {
-    maxNewGapByBone[sweep.canonicalId] = Math.max(
-      maxNewGapByBone[sweep.canonicalId] ?? 0,
-      0,
-    );
+    if (!Object.hasOwn(maxNewGapByBone, sweep.canonicalId)) {
+      maxNewGapByBone[sweep.canonicalId] = 0;
+      maxNewGapPlaceByBone[sweep.canonicalId] = null;
+      maxNewGapAngleByBone[sweep.canonicalId] = null;
+    }
     const bone = softRig.bones.find((b) => b.id === sweep.boneId);
     const partPic = params.partPictures[sweep.boneId];
     const notchRadius =
@@ -706,10 +713,17 @@ export function checkSoftJointGaps(params: {
         passed: classified.maxNewGapPixels <= maxHolePixels,
       };
       steps.push(stepRes);
-      maxNewGapByBone[sweep.canonicalId] = Math.max(
-        maxNewGapByBone[sweep.canonicalId] ?? 0,
-        classified.maxNewGapPixels,
-      );
+      const prevBoneMax = maxNewGapByBone[sweep.canonicalId] ?? 0;
+      if (
+        classified.maxNewGapPixels > prevBoneMax ||
+        (classified.maxNewGapPixels === prevBoneMax &&
+          maxNewGapPlaceByBone[sweep.canonicalId] === null &&
+          classified.newGapPlace !== null)
+      ) {
+        maxNewGapByBone[sweep.canonicalId] = classified.maxNewGapPixels;
+        maxNewGapPlaceByBone[sweep.canonicalId] = classified.newGapPlace;
+        maxNewGapAngleByBone[sweep.canonicalId] = angleDeg;
+      }
 
       globalMaxPoseSpace = Math.max(
         globalMaxPoseSpace,
@@ -744,6 +758,8 @@ export function checkSoftJointGaps(params: {
     maxNewGapPixels: globalMaxNewGap,
     maxNewGapWidthPx: globalMaxNewGapWidth,
     maxNewGapByBone,
+    maxNewGapPlaceByBone,
+    maxNewGapAngleByBone,
     poseSpacePixels: globalMaxPoseSpace,
     openNotchPixels: globalMaxNotch,
     stepsChecked: steps.length,

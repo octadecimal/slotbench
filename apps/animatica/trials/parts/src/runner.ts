@@ -45,10 +45,10 @@ import {
   type StageBJointsJobSpec,
 } from "./fixed-set.js";
 import {
+  computeLlamaJointsRequestHash,
   DEFAULT_JOINTS_MODEL,
   DEFAULT_LLAMA_URL,
   prepareLlamaJointsRequest,
-  SLICE10_JOINTS_SETTINGS,
   type LlamaJointsRequestBody,
 } from "./joints.js";
 import { readAndVerifyMarksFile } from "./marks.js";
@@ -213,18 +213,14 @@ async function prepareLlamaJob(
     backend: "llama",
     nativeSize,
     inputChecksums,
-    requestHash: sha256Buffer(
-      JSON.stringify({
-        backend: "llama",
-        kind: job.kind,
-        model: llamaModel,
-        seed: job.seed,
-        nativeSize,
-        settings: SLICE10_JOINTS_SETTINGS,
-        prompt: prepared.prompt,
-        schema: prepared.schema,
-      }),
-    ),
+    requestHash: computeLlamaJointsRequestHash({
+      characterName: job.character.name,
+      characterKind: job.character.kind,
+      bones: job.bones,
+      seed: job.seed,
+      nativeSize,
+      model: llamaModel,
+    }),
     llamaBody: prepared.body,
     expectedBoneNames: prepared.expectedNames,
     model: llamaModel,

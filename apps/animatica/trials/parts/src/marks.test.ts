@@ -6,10 +6,12 @@ import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import {
   checkHandMarks,
+  findDuplicateJsonKeys,
   readAndVerifyMarksFile,
   renderGridPicture,
   renderMarksOverlay,
   sealHandMarks,
+  validateMarksOrderBatch,
   type HandMarksPayload,
 } from "./marks.js";
 
@@ -376,6 +378,185 @@ describe("unified marks reader, overlap depth, kind checks, and overlays", () =>
         overlayPath,
       );
       expect((await sharp(overlayBuf).metadata()).height).toBe(256);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("enforces blind timestamp windows, non-future markedAt, duplicate JSON keys, alias collisions, unique orderIndex, and prop carryingArm (C2 points 9 & 11)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "parts-marks-c2-"));
+    try {
+      const basePath = join(dir, "base.png");
+      await sharp({
+        create: {
+          width: 256,
+          height: 256,
+          channels: 4,
+          background: { r: 40, g: 45, b: 55, alpha: 255 },
+        },
+      })
+        .png()
+        .toFile(basePath);
+      const imageSha256 = createHash("sha256")
+        .update(readFileSync(basePath))
+        .digest("hex");
+
+      const basePayload: HandMarksPayload = {
+        characterId: "01-fox-wizard",
+        mode: "full",
+        imageRelPath: "base.png",
+        imageSha256,
+        width: 256,
+        height: 256,
+        orderIndex: 2,
+        markedAt: "2026-12-28T22:00:00Z",
+        correctedOnce: true,
+        carryingArm: "left-arm",
+        parts: {
+          head: makePolygonPoints(128, 40, 20, 20, 12),
+          body: makePolygonPoints(128, 140, 25, 45, 14),
+          "left-arm": makePolygonPoints(70, 120, 18, 10, 12),
+          "right-arm": makePolygonPoints(186, 120, 18, 10, 12),
+          prop: makePolygonPoints(30, 120, 12, 12, 12),
+        },
+        joints: {
+          neck: [128, 65],
+          "left-shoulder": [95, 115],
+          "right-shoulder": [161, 115],
+        },
+      };
+
+      const fixedNow = Date.parse("2026-12-28T22:10:00Z");
+
+      // Valid blind window + valid carryingArm passes
+      const okSealed = sealHandMarks(basePayload);
+      const okRes = await checkHandMarks(okSealed, {
+        baseDir: dir,
+        kind: "upright",
+        requireProp: true,
+        expectedNotBeforeIso: "2026-12-28T21:55:00Z",
+        expectedNotAfterIso: "2026-12-28T22:05:00Z",
+        nowMs: fixedNow,
+      });
+      expect(okRes.valid).toBe(true);
+
+      // Point 9: Future markedAt rejected
+      const futureSealed = sealHandMarks({
+        ...basePayload,
+        markedAt: "2035-01-01T00:00:00Z",
+      });
+      const futureRes = await checkHandMarks(futureSealed, {
+        baseDir: dir,
+        kind: "upright",
+        requireProp: true,
+        nowMs: fixedNow,
+      });
+      expect(futureRes.valid).toBe(false);
+      expect(futureRes.errors.join(" ")).toContain("in the future");
+
+      // Point 9: markedAt AFTER method run time rejected
+      const afterMethodRes = await checkHandMarks(okSealed, {
+        baseDir: dir,
+        kind: "upright",
+        requireProp: true,
+        expectedNotBeforeIso: "2026-12-28T21:55:00Z",
+        expectedNotAfterIso: "2026-12-28T21:59:00Z",
+        nowMs: fixedNow,
+      });
+      expect(afterMethodRes.valid).toBe(false);
+      expect(afterMethodRes.errors.join(" ")).toContain(
+        "after method completion time",
+      );
+
+      // Point 9: Duplicate joint alias (Head + neck) rejected
+      const aliasDup = sealHandMarks({
+        ...basePayload,
+        joints: {
+          ...basePayload.joints,
+          Head: [128, 66],
+        },
+      });
+      const aliasRes = await checkHandMarks(aliasDup, {
+        baseDir: dir,
+        kind: "upright",
+        requireProp: true,
+        nowMs: fixedNow,
+      });
+      expect(aliasRes.valid).toBe(false);
+      expect(aliasRes.errors.join(" ")).toContain("duplicate joint");
+
+      // Point 9: Raw duplicate JSON key rejected before JSON.parse silently drops the first
+      const rawDupText = JSON.stringify(okSealed).replace(
+        '"neck":[128,65]',
+        '"neck":[128,65],"neck":[120,60]',
+      );
+      expect(findDuplicateJsonKeys(rawDupText)).toContain("neck");
+      writeFileSync(join(dir, "dup-key.json"), rawDupText);
+      const dupKeyRes = await readAndVerifyMarksFile({
+        baseDir: dir,
+        marksRelPath: "dup-key.json",
+        expectedCharacterId: "01-fox-wizard",
+        expectedKind: "upright",
+        expectedMode: "full",
+        expectedImageRelPath: "base.png",
+        requireTail: false,
+        requireProp: true,
+        nowMs: fixedNow,
+      });
+      expect(dupKeyRes.valid).toBe(false);
+      expect(dupKeyRes.errors.join(" ")).toContain("duplicate JSON keys");
+
+      // Point 9: Unique & in-range orderIndex batch validation
+      const batchErrs = validateMarksOrderBatch(
+        [
+          { path: "a/marks.json", orderIndex: 3 },
+          { path: "b/marks.json", orderIndex: 3 },
+          { path: "c/marks.json", orderIndex: 999 },
+        ],
+        60,
+      );
+      expect(batchErrs.get("a/marks.json")?.join(" ")).toContain(
+        "duplicate orderIndex",
+      );
+      expect(batchErrs.get("b/marks.json")?.join(" ")).toContain(
+        "duplicate orderIndex",
+      );
+      expect(batchErrs.get("c/marks.json")?.join(" ")).toContain(
+        "out of range",
+      );
+      expect(
+        validateMarksOrderBatch(
+          [
+            { path: "a/marks.json", orderIndex: 0 },
+            { path: "b/marks.json", orderIndex: 1 },
+          ],
+          60,
+        ).size,
+      ).toBe(0);
+
+      // Point 11: Missing carryingArm on prop character refused; invalid carryingArm refused; sealed under marksSha256
+      const withoutCarrying: HandMarksPayload = { ...basePayload };
+      delete withoutCarrying.carryingArm;
+      const missingCarryingRes = await checkHandMarks(
+        sealHandMarks(withoutCarrying),
+        { baseDir: dir, kind: "upright", requireProp: true, nowMs: fixedNow },
+      );
+      expect(missingCarryingRes.valid).toBe(false);
+      expect(missingCarryingRes.errors.join(" ")).toContain("carryingArm");
+
+      const badCarryingRes = await checkHandMarks(
+        sealHandMarks({ ...basePayload, carryingArm: "head" }),
+        { baseDir: dir, kind: "upright", requireProp: true, nowMs: fixedNow },
+      );
+      expect(badCarryingRes.valid).toBe(false);
+      expect(badCarryingRes.errors.join(" ")).toContain("carryingArm");
+
+      // Tampering carryingArm without re-sealing invalidates marksSha256
+      const tamperedCarrying = await checkHandMarks(
+        { ...okSealed, carryingArm: "right-arm" },
+        { baseDir: dir, kind: "upright", requireProp: true, nowMs: fixedNow },
+      );
+      expect(tamperedCarrying.valid).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

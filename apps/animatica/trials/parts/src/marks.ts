@@ -4,6 +4,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import sharp from "sharp";
 import { z } from "zod";
 import {
+  CHARACTER_KINDS,
   getRequiredHandMarkJoints,
   getRequiredHandMarkParts,
   normalizeJointId,
@@ -32,6 +33,7 @@ export const HandMarksPayloadSchema = z.object({
   orderIndex: z.number().int().nonnegative(),
   markedAt: z.string().min(1),
   correctedOnce: z.boolean(),
+  carryingArm: z.string().min(1).optional(),
   parts: z.record(z.string().min(1), OutlinePointsSchema).optional(),
   joints: z.record(z.string().min(1), PointTupleSchema),
 });
@@ -67,6 +69,7 @@ export type HandMarksCheckOptions = {
   expectedImageRelPath?: string;
   expectedNotBeforeIso?: string;
   expectedNotAfterIso?: string;
+  nowMs?: number;
 };
 
 export type HandMarksCheckResult = {
@@ -219,9 +222,15 @@ export async function checkHandMarks(
   const kind = options.kind ?? "upright";
 
   const markedAtMs = Date.parse(data.markedAt);
+  const nowMs = options.nowMs ?? Date.now();
   if (!ISO_TIMESTAMP_RE.test(data.markedAt) || Number.isNaN(markedAtMs)) {
     errors.push(`invalid markedAt timestamp: "${data.markedAt}"`);
   } else {
+    if (markedAtMs > nowMs) {
+      errors.push(
+        `markedAt "${data.markedAt}" is in the future (now: "${new Date(nowMs).toISOString()}")`,
+      );
+    }
     if (options.expectedNotBeforeIso) {
       const notBeforeMs = Date.parse(options.expectedNotBeforeIso);
       if (!Number.isNaN(notBeforeMs) && markedAtMs < notBeforeMs) {
@@ -307,13 +316,38 @@ export async function checkHandMarks(
   }
 
   const normalizedJointIds = new Set<string>();
+  const seenJointAlias = new Map<string, string>();
   for (const [jId, [x, y]] of Object.entries(data.joints)) {
-    normalizedJointIds.add(normalizeJointId(jId));
+    const canonJoint = normalizeJointId(jId);
+    const prevKey = seenJointAlias.get(canonJoint);
+    if (prevKey !== undefined) {
+      errors.push(
+        `duplicate joint alias: "${prevKey}" and "${jId}" both map to "${canonJoint}"`,
+      );
+    } else {
+      seenJointAlias.set(canonJoint, jId);
+    }
+    normalizedJointIds.add(canonJoint);
     if (x < 0 || x >= data.width || y < 0 || y >= data.height) {
       errors.push(
         `joint "${jId}" [${String(x)}, ${String(y)}] out of bounds ${String(data.width)}x${String(data.height)}`,
       );
     }
+  }
+
+  // Point 11: Carrying arm for props MUST be explicitly recorded in marks.json (never guessed).
+  const [leftLimb, rightLimb] = CHARACTER_KINDS[kind].limbPair;
+  if (data.carryingArm !== undefined) {
+    const canonCarry = normalizePartId(data.carryingArm, kind);
+    if (canonCarry !== leftLimb && canonCarry !== rightLimb) {
+      errors.push(
+        `invalid carryingArm "${data.carryingArm}" for kind "${kind}": expected "${leftLimb}" or "${rightLimb}"`,
+      );
+    }
+  } else if (data.mode === "full" && options.requireProp) {
+    errors.push(
+      `missing required carryingArm for character with prop (expected "${leftLimb}" or "${rightLimb}")`,
+    );
   }
 
   const reqJoints = getRequiredHandMarkJoints(kind, {
@@ -423,9 +457,117 @@ export async function checkHandMarks(
 }
 
 /**
+ * Detect duplicate keys inside any JSON object literal in raw JSON text
+ * (catches repeated identical joint keys like `{"neck":[1,2],"neck":[3,4]}`
+ * before `JSON.parse` silently keeps only the last key).
+ */
+export function findDuplicateJsonKeys(jsonText: string): string[] {
+  const duplicates: string[] = [];
+  const keyStack: Set<string>[] = [];
+  let i = 0;
+  const n = jsonText.length;
+
+  const skipWs = () => {
+    while (i < n && /\s/.test(jsonText[i]!)) i++;
+  };
+  const readString = (): string | null => {
+    if (jsonText[i] !== '"') return null;
+    i++;
+    let out = "";
+    while (i < n) {
+      const ch = jsonText[i]!;
+      if (ch === "\\") {
+        if (i + 1 >= n) return null;
+        const esc = jsonText[i + 1]!;
+        if (esc === "u" && i + 5 < n) {
+          const hex = jsonText.slice(i + 2, i + 6);
+          const code = Number.parseInt(hex, 16);
+          out += Number.isNaN(code) ? esc : String.fromCharCode(code);
+          i += 6;
+        } else {
+          out += esc;
+          i += 2;
+        }
+      } else if (ch === '"') {
+        i++;
+        return out;
+      } else {
+        out += ch;
+        i++;
+      }
+    }
+    return null;
+  };
+
+  while (i < n) {
+    skipWs();
+    if (i >= n) break;
+    const ch = jsonText[i]!;
+    if (ch === "{") {
+      keyStack.push(new Set());
+      i++;
+    } else if (ch === "}") {
+      keyStack.pop();
+      i++;
+    } else if (ch === '"') {
+      const s = readString();
+      if (s === null) break;
+      skipWs();
+      if (jsonText[i] === ":" && keyStack.length > 0) {
+        const top = keyStack[keyStack.length - 1]!;
+        if (top.has(s)) duplicates.push(s);
+        else top.add(s);
+      }
+    } else {
+      i++;
+    }
+  }
+  return duplicates;
+}
+
+/**
+ * Verify that `orderIndex` values across a batch of marks files are unique
+ * (and within `0 .. expectedCount - 1` when `expectedCount` is given).
+ */
+export function validateMarksOrderBatch(
+  entries: ReadonlyArray<{ path: string; orderIndex: number }>,
+  expectedCount?: number,
+): Map<string, string[]> {
+  const errorsByPath = new Map<string, string[]>();
+  const addErr = (path: string, msg: string) => {
+    const list = errorsByPath.get(path) ?? [];
+    list.push(msg);
+    errorsByPath.set(path, list);
+  };
+  const byOrder = new Map<number, string[]>();
+  for (const e of entries) {
+    const list = byOrder.get(e.orderIndex) ?? [];
+    list.push(e.path);
+    byOrder.set(e.orderIndex, list);
+    if (expectedCount !== undefined && e.orderIndex >= expectedCount) {
+      addErr(
+        e.path,
+        `orderIndex ${String(e.orderIndex)} out of range 0..${String(expectedCount - 1)}`,
+      );
+    }
+  }
+  for (const [orderIdx, paths] of byOrder.entries()) {
+    if (paths.length > 1) {
+      for (const p of paths) {
+        addErr(
+          p,
+          `duplicate orderIndex ${String(orderIdx)} shared across ${paths.join(", ")}`,
+        );
+      }
+    }
+  }
+  return errorsByPath;
+}
+
+/**
  * The single reader for hand-marks files across the entire trial.
- * Checks existence, JSON syntax, schema, seal, kind, required parts/joints,
- * referenced pose path/checksum/dimensions, timestamp, and seam overlap depth.
+ * Checks existence, JSON syntax, duplicate keys, schema, seal, kind, required parts/joints,
+ * carryingArm for props, referenced pose path/checksum/dimensions, timestamp window, and seam overlap depth.
  */
 export async function readAndVerifyMarksFile(params: {
   baseDir: string;
@@ -438,6 +580,7 @@ export async function readAndVerifyMarksFile(params: {
   requireProp: boolean;
   expectedNotBeforeIso?: string;
   expectedNotAfterIso?: string;
+  nowMs?: number;
   maxSeamOverlapPx?: number;
 }): Promise<VerifiedMarksReadResult> {
   const fullPath = join(params.baseDir, params.marksRelPath);
@@ -456,9 +599,21 @@ export async function readAndVerifyMarksFile(params: {
     };
   }
 
+  const rawText = readFileSync(fullPath, "utf8");
+  const dupKeys = findDuplicateJsonKeys(rawText);
+  if (dupKeys.length > 0) {
+    return {
+      valid: false,
+      path: params.marksRelPath,
+      errors: [
+        `duplicate JSON keys in ${params.marksRelPath}: ${[...new Set(dupKeys)].join(", ")}`,
+      ],
+    };
+  }
+
   let raw: unknown;
   try {
-    raw = JSON.parse(readFileSync(fullPath, "utf8"));
+    raw = JSON.parse(rawText);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return {
@@ -482,6 +637,7 @@ export async function readAndVerifyMarksFile(params: {
     ...(params.expectedNotAfterIso
       ? { expectedNotAfterIso: params.expectedNotAfterIso }
       : {}),
+    ...(params.nowMs !== undefined ? { nowMs: params.nowMs } : {}),
     ...(params.maxSeamOverlapPx !== undefined
       ? { maxSeamOverlapPx: params.maxSeamOverlapPx }
       : {}),

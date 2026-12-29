@@ -3,6 +3,10 @@ import { buildRig } from "@slotbench/motion/build";
 import type { VariantRef } from "@slotbench/scene";
 import { describe, expect, it } from "vitest";
 import {
+  chooseBetterMethodForKind,
+  evaluateKindDecisions,
+} from "./evaluate.js";
+import {
   checkSoftJointGaps,
   classifyTransparentSpaces,
   rasterizeRigAtMoment,
@@ -12,6 +16,7 @@ import {
   evaluateInPlaceDiff,
   evaluateWholePicture,
   isBodyBackEmpty,
+  measureBodyStumps,
   measureJointErrors,
   measureLeftRightSwapped,
   measurePartsMissed,
@@ -1144,5 +1149,690 @@ describe("Slice 11 measurements, gaps, and refits (Findings 6-17, 19, 20)", () =
     expect(wrongShoulderRefit.bad).toBe(true);
     expect(wrongShoulderRefit.badReasons).toHaveLength(1);
     expect(wrongShoulderRefit.badReasons[0]).toContain("left-arm");
+    // Point 12: refit-hole comparison reports both largest holes AND their places
+    expect(sameRefit.gapComparison.maxPlacedGapPlace).not.toBeNull();
+    expect(sameRefit.gapComparison.maxMarkedGapPlace).not.toBeNull();
+    expect(
+      wrongShoulderRefit.gapComparison.perJoint["left-arm"]?.placedPlace
+        ?.pixels,
+    ).toBeGreaterThan(4);
+  });
+
+  it("enforces per-kind decisions (11/12/16 upright, count-only bird/four-legs), full precision, and better-way winner (C2 points 6 & 7)", () => {
+    // Upright 11 of 16 fails
+    const d11 = evaluateKindDecisions({
+      upright: { passedCount: 11, totalCount: 16 },
+      bird: { passedCount: 0, totalCount: 4 },
+      "four-legs": { passedCount: 0, totalCount: 4 },
+    });
+    expect(d11.upright.status).toBe("fail");
+    expect(d11.upright.autoCutApproved).toBe(false);
+    expect(d11.bird.status).toBe("pass");
+    expect(d11.bird.autoCutApproved).toBeNull();
+    expect(d11["four-legs"].status).toBe("pass");
+    expect(d11["four-legs"].autoCutApproved).toBeNull();
+
+    // Upright 12 of 16 passes
+    const d12 = evaluateKindDecisions({
+      upright: { passedCount: 12, totalCount: 16 },
+      bird: { passedCount: 2, totalCount: 4 },
+      "four-legs": { passedCount: 3, totalCount: 4 },
+    });
+    expect(d12.upright.status).toBe("pass");
+    expect(d12.upright.autoCutApproved).toBe(true);
+
+    // Upright 16 of 16 passes
+    const d16 = evaluateKindDecisions({
+      upright: { passedCount: 16, totalCount: 16 },
+      bird: { passedCount: 4, totalCount: 4 },
+      "four-legs": { passedCount: 4, totalCount: 4 },
+    });
+    expect(d16.upright.status).toBe("pass");
+    expect(d16.upright.autoCutApproved).toBe(true);
+
+    // Full precision refit midpoint (not rounded to 4 decimals)
+    const precise = deriveRefitLimit(
+      make36Pairs({
+        0: { refitNumber: 0.000001, bad: false },
+        1: { refitNumber: 0.0000023334, bad: true, badReasons: ["hole"] },
+      }),
+    );
+    expect(precise.status).toBe("limit-found");
+    if (precise.status === "limit-found") {
+      expect(precise.limit).toBeCloseTo(0.0000016667, 10);
+      expect(precise.limit).not.toBe(0);
+    }
+
+    // Point 7: better-way winner (more passing -> fewer corrections -> trial)
+    const morePassing = chooseBetterMethodForKind({
+      kind: "upright",
+      trial: { passingPictures: 12, totalPictures: 16, totalCorrections: 0 },
+      slice9Names: {
+        passingPictures: 10,
+        totalPictures: 16,
+        totalCorrections: 0,
+      },
+      slice9Points: {
+        passingPictures: 14,
+        totalPictures: 16,
+        totalCorrections: 5,
+      },
+    });
+    expect(morePassing.winner).toBe("slice9-points");
+
+    const fewerCorr = chooseBetterMethodForKind({
+      kind: "bird",
+      trial: { passingPictures: 3, totalPictures: 4, totalCorrections: 3 },
+      slice9Names: {
+        passingPictures: 3,
+        totalPictures: 4,
+        totalCorrections: 1,
+      },
+      slice9Points: {
+        passingPictures: 3,
+        totalPictures: 4,
+        totalCorrections: 2,
+      },
+    });
+    expect(fewerCorr.winner).toBe("slice9-names");
+
+    const tieTrial = chooseBetterMethodForKind({
+      kind: "four-legs",
+      trial: { passingPictures: 4, totalPictures: 4, totalCorrections: 1 },
+      slice9Names: {
+        passingPictures: 4,
+        totalPictures: 4,
+        totalCorrections: 1,
+      },
+      slice9Points: {
+        passingPictures: 4,
+        totalPictures: 4,
+        totalCorrections: 1,
+      },
+    });
+    expect(tieTrial.winner).toBe("trial");
+  });
+
+  it("marks wrong-part-share as can't be measured when no pixel lies outside the 12 px seam band (C2 point 8)", () => {
+    const N = 64;
+    const { rig, partPictures, restPicture } = makeMovingTestRig(N);
+    const partsBuf: Record<string, Buffer> = {
+      head: Buffer.from(partPictures["head"]!.data),
+      body: Buffer.from(partPictures["body"]!.data),
+      "left-arm": Buffer.from(partPictures["left-arm"]!.data),
+      "right-arm": Buffer.from(partPictures["right-arm"]!.data),
+    };
+    const rigBuild: RigBuildResult = {
+      ok: true,
+      outputs: {
+        original: Buffer.from(restPicture.data),
+        parts: partsBuf,
+        retainedParts: partsBuf,
+        headSwaps: {},
+        rig: {
+          size: [N, N],
+          parts: rig.parts.map((p) => ({
+            id: p.id,
+            file: `parts/${p.id}.png`,
+            bones: [p.id],
+          })),
+          bones: rig.bones.map((b) => ({
+            id: b.id,
+            name: b.name,
+            joint: [b.joint.x, b.joint.y],
+            tip: [b.tip?.x ?? 0, b.tip?.y ?? 0],
+            ...(b.parentId ? { parentId: b.parentId } : {}),
+          })),
+          swaps: [],
+          made: [],
+        },
+        stats: {
+          figure: 1000,
+          inscribed: 10,
+          r: 6,
+          shift: { e: 0, dx: 0, dy: 0, sampledPixels: 200 },
+          limbs: [],
+          neck: [32, 24],
+          neckInfo: {},
+          closedInPlace: null,
+          feet: [32, 54],
+          top: 8,
+          bottom: 56,
+          residue: [],
+          besideFixed: 0,
+          backEmpty: true,
+        },
+        intentionalOverlap: {
+          neckUnderMask: new Uint8Array(N * N),
+          armCapMasks: {},
+        },
+      },
+    };
+    const rectMask = (x0: number, y0: number, x1: number, y1: number) => {
+      const m = new Uint8Array(N * N);
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) m[y * N + x] = 1;
+      }
+      return m;
+    };
+    const evalRes = evaluateWholePicture({
+      rigBuild,
+      kind: "upright",
+      markedMasks: {
+        head: rectMask(24, 8, 40, 24),
+        body: rectMask(22, 24, 42, 56),
+        // Tiny 8-pixel-wide left-arm right next to body -> 0 pixels outside 12 px seam band!
+        "left-arm": rectMask(14, 28, 22, 38),
+        "right-arm": rectMask(42, 28, 58, 38),
+      },
+      markedJoints: {
+        neck: [32, 24],
+        "left-shoulder": [22, 33],
+        "right-shoulder": [42, 33],
+      },
+      actualJoints: {
+        neck: [32, 24],
+        "left-shoulder": [22, 33],
+        "right-shoulder": [42, 33],
+      },
+      correctionCount: 0,
+      size: N,
+      imageSha256: "a".repeat(64),
+      visualVerdict: {
+        imageSha256: "a".repeat(64),
+        passed: true,
+        reviewer: "owner",
+        lookedAt: "2026-12-28T22:00:00Z",
+        sentence: "Clean test figure.",
+      },
+      gapInput: {
+        rig,
+        partPictures,
+        restPicture,
+        size: N,
+        kind: "upright",
+        stepDeg: 30,
+        bandScale: N / 1024,
+        requireAllMovableBones: true,
+      },
+    });
+    const wpRow = evalRes.rows.find((r) => r.id === "wrong-part-share");
+    expect(wpRow?.cantBeMeasured).toBe(true);
+    expect(wpRow?.passed).toBe(false);
+    expect(wpRow?.value).toBeNull();
+    expect(evalRes.overallPassed).toBe(false);
+  });
+
+  it("opens an enclosed > 4 px hole ONLY when turned at stepDeg 5 and fails final whole-picture verdict (C2 point 10)", () => {
+    const N = 64;
+    // Body + thin frame around pocket x in [12..25], y in [22..35]; left-arm fills the pocket flush at rest (0°).
+    const bodyData = makeRgba(
+      N,
+      (x, y) =>
+        (x >= 26 && x <= 42 && y >= 16 && y <= 52) ||
+        (x >= 10 && x <= 26 && y >= 20 && y < 22) ||
+        (x >= 10 && x <= 26 && y > 35 && y <= 37) ||
+        (x >= 10 && x < 12 && y >= 20 && y <= 37),
+      [180, 90, 60, 255],
+    );
+    const headData = makeRgba(
+      N,
+      (x, y) => x >= 28 && x <= 40 && y >= 4 && y <= 16,
+      [90, 180, 90, 255],
+    );
+    const leftData = makeRgba(
+      N,
+      (x, y) => x >= 12 && x <= 25 && y >= 22 && y <= 35,
+      [90, 90, 200, 255],
+    );
+    const rightData = makeRgba(
+      N,
+      (x, y) => x >= 42 && x <= 56 && y >= 24 && y <= 34,
+      [90, 90, 200, 255],
+    );
+    const restData = compositePartsOver(
+      [headData, bodyData, leftData, rightData],
+      N * N,
+    );
+
+    // At rest (0°), zero new enclosed holes exist!
+    const restSpaces = classifyTransparentSpaces(restData, restData, N);
+    expect(restSpaces.maxNewGapPixels).toBe(0);
+
+    const built = buildRig({
+      target: { kind: "element", id: "turn-gap-fig" },
+      variant: makeTestVariant(N),
+      picture: { width: N, height: N, data: restData },
+      bones: [
+        {
+          id: "body",
+          name: "Body",
+          joint: { x: 34, y: 50 },
+          tip: { x: 34, y: 16 },
+        },
+        {
+          id: "head",
+          name: "Head",
+          joint: { x: 34, y: 16 },
+          tip: { x: 34, y: 6 },
+          parentId: "body",
+        },
+        {
+          id: "left-arm",
+          name: "Left arm",
+          joint: { x: 26, y: 29 },
+          tip: { x: 14, y: 29 },
+          parentId: "body",
+        },
+        {
+          id: "right-arm",
+          name: "Right arm",
+          joint: { x: 42, y: 29 },
+          tip: { x: 54, y: 29 },
+          parentId: "body",
+        },
+      ],
+      cuts: {
+        pictureId: "packed",
+        parts: [
+          {
+            id: "head",
+            region: { x: 0, y: 0, width: N, height: N },
+            picture: { width: N, height: N, data: headData },
+            boneIds: ["head"],
+          },
+          {
+            id: "body",
+            region: { x: 0, y: 0, width: N, height: N },
+            picture: { width: N, height: N, data: bodyData },
+            boneIds: ["body"],
+          },
+          {
+            id: "left-arm",
+            region: { x: 0, y: 0, width: N, height: N },
+            picture: { width: N, height: N, data: leftData },
+            boneIds: ["left-arm"],
+          },
+          {
+            id: "right-arm",
+            region: { x: 0, y: 0, width: N, height: N },
+            picture: { width: N, height: N, data: rightData },
+            boneIds: ["right-arm"],
+          },
+        ],
+      },
+    });
+
+    const partsBuf: Record<string, Buffer> = {
+      head: Buffer.from(headData),
+      body: Buffer.from(bodyData),
+      "left-arm": Buffer.from(leftData),
+      "right-arm": Buffer.from(rightData),
+    };
+    const rigBuild: RigBuildResult = {
+      ok: true,
+      outputs: {
+        original: Buffer.from(restData),
+        parts: partsBuf,
+        retainedParts: partsBuf,
+        headSwaps: {},
+        rig: {
+          size: [N, N],
+          parts: built.rig.parts.map((p) => ({
+            id: p.id,
+            file: `parts/${p.id}.png`,
+            bones: [p.id],
+          })),
+          bones: built.rig.bones.map((b) => ({
+            id: b.id,
+            name: b.name,
+            joint: [b.joint.x, b.joint.y],
+            tip: [b.tip?.x ?? 0, b.tip?.y ?? 0],
+            ...(b.parentId ? { parentId: b.parentId } : {}),
+          })),
+          swaps: [],
+          made: [],
+        },
+        stats: {
+          figure: 1000,
+          inscribed: 10,
+          r: 6,
+          shift: { e: 0, dx: 0, dy: 0, sampledPixels: 200 },
+          limbs: [],
+          neck: [34, 16],
+          neckInfo: {},
+          closedInPlace: null,
+          feet: [34, 50],
+          top: 4,
+          bottom: 52,
+          residue: [],
+          besideFixed: 0,
+          backEmpty: true,
+        },
+        intentionalOverlap: {
+          neckUnderMask: new Uint8Array(N * N),
+          armCapMasks: {},
+        },
+      },
+    };
+
+    const evalRes = evaluateWholePicture({
+      rigBuild,
+      kind: "upright",
+      markedMasks: {
+        head: Uint8Array.from({ length: N * N }, (_, i) =>
+          (headData[i * 4 + 3] ?? 0) > 24 ? 1 : 0,
+        ),
+        body: Uint8Array.from({ length: N * N }, (_, i) =>
+          (bodyData[i * 4 + 3] ?? 0) > 24 ? 1 : 0,
+        ),
+        "left-arm": Uint8Array.from({ length: N * N }, (_, i) =>
+          (leftData[i * 4 + 3] ?? 0) > 24 ? 1 : 0,
+        ),
+        "right-arm": Uint8Array.from({ length: N * N }, (_, i) =>
+          (rightData[i * 4 + 3] ?? 0) > 24 ? 1 : 0,
+        ),
+      },
+      markedJoints: {
+        neck: [34, 16],
+        "left-shoulder": [26, 29],
+        "right-shoulder": [42, 29],
+      },
+      actualJoints: {
+        neck: [34, 16],
+        "left-shoulder": [26, 29],
+        "right-shoulder": [42, 29],
+      },
+      correctionCount: 0,
+      size: N,
+      imageSha256: "a".repeat(64),
+      visualVerdict: {
+        imageSha256: "a".repeat(64),
+        passed: true,
+        reviewer: "owner",
+        lookedAt: "2026-12-28T22:00:00Z",
+        sentence: "Clean at rest.",
+      },
+      gapInput: {
+        rig: built.rig,
+        partPictures: {
+          head: { width: N, height: N, data: headData },
+          body: { width: N, height: N, data: bodyData },
+          "left-arm": { width: N, height: N, data: leftData },
+          "right-arm": { width: N, height: N, data: rightData },
+        },
+        restPicture: { width: N, height: N, data: restData },
+        size: N,
+        kind: "upright",
+        stepDeg: 5,
+        bandScale: N / 1024,
+        requireAllMovableBones: true,
+      },
+    });
+
+    expect(evalRes.gaps?.maxNewGapPixels).toBeGreaterThan(4);
+    expect(evalRes.gaps?.passed).toBe(false);
+    expect(evalRes.rows.find((r) => r.id === "gaps")?.passed).toBe(false);
+    expect(evalRes.overallPassed).toBe(false);
+  });
+
+  it("detects arm stump on front body (>= 50 solid px > 12 px from marked body) and allows clean cuts and 12 px sleeves (C2 point 13)", () => {
+    const N = 128;
+    const rectMask = (x0: number, y0: number, x1: number, y1: number) => {
+      const m = new Uint8Array(N * N);
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) m[y * N + x] = 1;
+      }
+      return m;
+    };
+
+    const markedBody = rectMask(44, 44, 84, 112);
+    const markedLeftArm = rectMask(10, 48, 44, 64);
+    const markedRightArm = rectMask(84, 48, 118, 64);
+
+    // 1. Clean cut (no stump on body): area = 0, passes
+    const cleanBody = makeRgba(
+      N,
+      (x, y) => x >= 44 && x < 84 && y >= 44 && y < 112,
+    );
+    const cleanRes = measureBodyStumps({
+      bodyRgba: cleanBody,
+      markedBodyMask: markedBody,
+      markedLimbMasks: {
+        "left-arm": markedLeftArm,
+        "right-arm": markedRightArm,
+      },
+      size: N,
+      kind: "upright",
+    });
+    expect(cleanRes.passed).toBe(true);
+    expect(cleanRes.area).toBe(0);
+    expect(cleanRes.maxReachPx).toBe(0);
+    expect(cleanRes.place).toBeNull();
+
+    // 2. Sleeve overlapping by exactly 12 pixels outside marked body (x in [32, 44), distance 1..12 px): passes!
+    const sleeve12Body = makeRgba(
+      N,
+      (x, y) =>
+        (x >= 44 && x < 84 && y >= 44 && y < 112) ||
+        (x >= 32 && x < 44 && y >= 48 && y < 64),
+    );
+    const sleeve12Res = measureBodyStumps({
+      bodyRgba: sleeve12Body,
+      markedBodyMask: markedBody,
+      markedLimbMasks: {
+        "left-arm": markedLeftArm,
+        "right-arm": markedRightArm,
+      },
+      size: N,
+      kind: "upright",
+    });
+    expect(sleeve12Res.passed).toBe(true);
+    expect(sleeve12Res.area).toBe(0);
+
+    // 3. Stump extending past 12 px into marked left-arm (x in [18, 32), y in [50, 60) -> 14x10 = 140 solid px, reach 26 px): fails!
+    const stumpBody = makeRgba(
+      N,
+      (x, y) =>
+        (x >= 44 && x < 84 && y >= 44 && y < 112) ||
+        (x >= 18 && x < 44 && y >= 50 && y < 60),
+    );
+    const stumpRes = measureBodyStumps({
+      bodyRgba: stumpBody,
+      markedBodyMask: markedBody,
+      markedLimbMasks: {
+        "left-arm": markedLeftArm,
+        "right-arm": markedRightArm,
+      },
+      size: N,
+      kind: "upright",
+    });
+    expect(stumpRes.passed).toBe(false);
+    expect(stumpRes.worstLimbId).toBe("left-arm");
+    expect(stumpRes.area).toBe(140);
+    expect(stumpRes.maxReachPx).toBe(26);
+    expect(stumpRes.place?.pixels).toBe(140);
+    expect(stumpRes.place?.cx).toBeGreaterThanOrEqual(18);
+    expect(stumpRes.place?.cx).toBeLessThanOrEqual(31);
+
+    // Also verify evaluateWholePicture marks body-stump failed and overallPassed = false when body has a stump
+    const headData = makeRgba(
+      N,
+      (x, y) => x >= 52 && x < 76 && y >= 16 && y < 44,
+    );
+    const leftData = makeRgba(
+      N,
+      (x, y) => x >= 10 && x < 44 && y >= 48 && y < 64,
+    );
+    const rightData = makeRgba(
+      N,
+      (x, y) => x >= 84 && x < 118 && y >= 48 && y < 64,
+    );
+    const restData = compositePartsOver(
+      [headData, stumpBody, leftData, rightData],
+      N * N,
+    );
+    const built = buildRig({
+      target: { kind: "element", id: "stump-fig" },
+      variant: makeTestVariant(N),
+      picture: { width: N, height: N, data: restData },
+      bones: [
+        {
+          id: "body",
+          name: "Body",
+          joint: { x: 64, y: 110 },
+          tip: { x: 64, y: 44 },
+        },
+        {
+          id: "head",
+          name: "Head",
+          joint: { x: 64, y: 44 },
+          tip: { x: 64, y: 20 },
+          parentId: "body",
+        },
+        {
+          id: "left-arm",
+          name: "Left arm",
+          joint: { x: 44, y: 56 },
+          tip: { x: 14, y: 56 },
+          parentId: "body",
+        },
+        {
+          id: "right-arm",
+          name: "Right arm",
+          joint: { x: 84, y: 56 },
+          tip: { x: 114, y: 56 },
+          parentId: "body",
+        },
+      ],
+      cuts: {
+        pictureId: "packed",
+        parts: [
+          {
+            id: "head",
+            region: { x: 0, y: 0, width: N, height: N },
+            picture: { width: N, height: N, data: headData },
+            boneIds: ["head"],
+          },
+          {
+            id: "body",
+            region: { x: 0, y: 0, width: N, height: N },
+            picture: { width: N, height: N, data: stumpBody },
+            boneIds: ["body"],
+          },
+          {
+            id: "left-arm",
+            region: { x: 0, y: 0, width: N, height: N },
+            picture: { width: N, height: N, data: leftData },
+            boneIds: ["left-arm"],
+          },
+          {
+            id: "right-arm",
+            region: { x: 0, y: 0, width: N, height: N },
+            picture: { width: N, height: N, data: rightData },
+            boneIds: ["right-arm"],
+          },
+        ],
+      },
+    });
+    const stumpPartsBuf: Record<string, Buffer> = {
+      head: Buffer.from(headData),
+      body: Buffer.from(stumpBody),
+      "left-arm": Buffer.from(leftData),
+      "right-arm": Buffer.from(rightData),
+    };
+    const whole = evaluateWholePicture({
+      rigBuild: {
+        ok: true,
+        outputs: {
+          original: Buffer.from(restData),
+          parts: stumpPartsBuf,
+          retainedParts: stumpPartsBuf,
+          headSwaps: {},
+          rig: {
+            size: [N, N],
+            parts: built.rig.parts.map((p) => ({
+              id: p.id,
+              file: `parts/${p.id}.png`,
+              bones: [p.id],
+            })),
+            bones: built.rig.bones.map((b) => ({
+              id: b.id,
+              name: b.name,
+              joint: [b.joint.x, b.joint.y],
+              tip: [b.tip?.x ?? 0, b.tip?.y ?? 0],
+              ...(b.parentId ? { parentId: b.parentId } : {}),
+            })),
+            swaps: [],
+            made: [],
+          },
+          stats: {
+            figure: 2000,
+            inscribed: 12,
+            r: 8,
+            shift: { e: 0, dx: 0, dy: 0, sampledPixels: 500 },
+            limbs: [],
+            neck: [64, 44],
+            neckInfo: {},
+            closedInPlace: null,
+            feet: [64, 110],
+            top: 16,
+            bottom: 112,
+            residue: [],
+            besideFixed: 0,
+            backEmpty: true,
+          },
+          intentionalOverlap: {
+            neckUnderMask: new Uint8Array(N * N),
+            armCapMasks: {},
+          },
+        },
+      },
+      kind: "upright",
+      markedMasks: {
+        head: rectMask(52, 16, 76, 44),
+        body: markedBody,
+        "left-arm": markedLeftArm,
+        "right-arm": markedRightArm,
+      },
+      markedJoints: {
+        neck: [64, 44],
+        "left-shoulder": [44, 56],
+        "right-shoulder": [84, 56],
+      },
+      actualJoints: {
+        neck: [64, 44],
+        "left-shoulder": [44, 56],
+        "right-shoulder": [84, 56],
+      },
+      correctionCount: 0,
+      size: N,
+      imageSha256: "a".repeat(64),
+      visualVerdict: {
+        imageSha256: "a".repeat(64),
+        passed: true,
+        reviewer: "owner",
+        lookedAt: "2026-12-28T22:00:00Z",
+        sentence: "Looks ok except body stump.",
+      },
+      gapInput: {
+        rig: built.rig,
+        partPictures: {
+          head: { width: N, height: N, data: headData },
+          body: { width: N, height: N, data: stumpBody },
+          "left-arm": { width: N, height: N, data: leftData },
+          "right-arm": { width: N, height: N, data: rightData },
+        },
+        restPicture: { width: N, height: N, data: restData },
+        size: N,
+        kind: "upright",
+        stepDeg: 30,
+        bandScale: N / 1024,
+        requireAllMovableBones: true,
+      },
+    });
+    expect(whole.bodyStump.passed).toBe(false);
+    expect(whole.rows.find((r) => r.id === "body-stump")?.passed).toBe(false);
+    expect(whole.overallPassed).toBe(false);
   });
 });

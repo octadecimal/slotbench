@@ -9,7 +9,7 @@ import {
   TWELVE_CHARACTERS,
 } from "./fixed-set.js";
 import { DEFAULT_LLAMA_URL } from "./joints.js";
-import { readAndVerifyMarksFile } from "./marks.js";
+import { readAndVerifyMarksFile, validateMarksOrderBatch } from "./marks.js";
 import {
   copyFirstThreeFinishedPictures,
   DEFAULT_CARD_STOP_PATH,
@@ -373,6 +373,7 @@ export async function runCli(
       errors: string[];
     }> = [];
 
+    const verifiedOrders: Array<{ path: string; orderIndex: number }> = [];
     for (const target of targets) {
       const poseEntry = target.poseJobId
         ? manifest.entries[target.poseJobId]
@@ -389,7 +390,14 @@ export async function runCli(
         ...(poseEntry?.status === "completed"
           ? { expectedNotBeforeIso: poseEntry.completedAt }
           : {}),
+        ...(overrides.nowMs ? { nowMs: overrides.nowMs() } : {}),
       });
+      if (res.valid) {
+        verifiedOrders.push({
+          path: res.path,
+          orderIndex: res.marks.orderIndex,
+        });
+      }
       report.push({
         path: res.path,
         characterId: target.expectedCharacterId,
@@ -397,6 +405,18 @@ export async function runCli(
         valid: res.valid,
         errors: [...res.errors],
       });
+    }
+
+    const orderErrors = validateMarksOrderBatch(
+      verifiedOrders,
+      !parsed.characterId && scope === "all" ? targets.length : undefined,
+    );
+    for (const item of report) {
+      const extra = orderErrors.get(item.path);
+      if (extra && extra.length > 0) {
+        item.valid = false;
+        item.errors.push(...extra);
+      }
     }
 
     log(report);

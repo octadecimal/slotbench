@@ -357,10 +357,14 @@ export type StageBComfyJobKind =
   | "find-parts-names"
   | "find-parts-points";
 
+export type CuttingWay = "arms-out";
+export const DEFAULT_CUTTING_WAY: CuttingWay = "arms-out";
+
 export type StageBComfyJobSpec = {
   jobId: string;
   backend: "comfy";
   stage: "B";
+  cuttingWay?: CuttingWay;
   kind: StageBComfyJobKind;
   character: CharacterDef;
   seed: number;
@@ -530,6 +534,7 @@ export function buildCuttingPicturesJobs(
         jobId: `stage-b-${ch.id}-cut-${cutIdx}-pose`,
         backend: "comfy",
         stage: "B",
+        cuttingWay: DEFAULT_CUTTING_WAY,
         kind: "cutting-pose",
         character: ch,
         seed: ch.baseSeed + cutIdx * 1000,
