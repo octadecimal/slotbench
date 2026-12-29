@@ -315,11 +315,11 @@
             "block": "if",
             "condition": {
               "left": {
-                "from": "settled.celebrates"
+                "from": "event.marker"
               },
               "is": "equal",
               "right": {
-                "value": true
+                "value": "chime"
               }
             },
             "then": [
@@ -327,37 +327,23 @@
                 "block": "if",
                 "condition": {
                   "left": {
-                    "from": "event.marker"
+                    "from": "lifecycle"
                   },
                   "is": "equal",
                   "right": {
-                    "value": "chime"
+                    "value": "idle"
                   }
                 },
                 "then": [
                   {
-                    "block": "if",
-                    "condition": {
-                      "left": {
-                        "from": "lifecycle"
-                      },
-                      "is": "equal",
-                      "right": {
-                        "value": "idle"
+                    "block": "call",
+                    "target": "audio",
+                    "trigger": "play",
+                    "with": {
+                      "sound": {
+                        "value": "button-click"
                       }
-                    },
-                    "then": [
-                      {
-                        "block": "call",
-                        "target": "audio",
-                        "trigger": "play",
-                        "with": {
-                          "sound": {
-                            "value": "button-click"
-                          }
-                        }
-                      }
-                    ]
+                    }
                   }
                 ]
               }

@@ -1707,35 +1707,37 @@ test.describe("quiet rounds in the browser", () => {
         const single = {
           ...winJson,
           total: target,
-          events: winJson.events.flatMap((e) => {
-            if (e.payload["kind"] === "win-rules-evaluated") {
-              const candidates = (
-                e.payload["candidates"] as Record<string, unknown>[]
-              ).slice(0, 1);
-              candidates[0] = {
-                ...candidates[0],
-                amount: target,
-                base: target,
-                disposition: "accepted",
-              };
-              return [{ ...e, payload: { ...e.payload, candidates } }];
-            }
-            if (e.payload["kind"] === "award-applied") {
-              if (e.payload["id"] !== "win-0") return [];
-              return [
-                {
-                  ...e,
-                  delta: target,
-                  runningTotal: target,
-                  payload: { ...e.payload, requested: target },
-                },
-              ];
-            }
-            if (e.payload["kind"] === "round-completed") {
-              return [{ ...e, runningTotal: target }];
-            }
-            return [e];
-          }).map((e, i) => ({ ...e, sequence: i })),
+          events: winJson.events
+            .flatMap((e) => {
+              if (e.payload["kind"] === "win-rules-evaluated") {
+                const candidates = (
+                  e.payload["candidates"] as Record<string, unknown>[]
+                ).slice(0, 1);
+                candidates[0] = {
+                  ...candidates[0],
+                  amount: target,
+                  base: target,
+                  disposition: "accepted",
+                };
+                return [{ ...e, payload: { ...e.payload, candidates } }];
+              }
+              if (e.payload["kind"] === "award-applied") {
+                if (e.payload["id"] !== "win-0") return [];
+                return [
+                  {
+                    ...e,
+                    delta: target,
+                    runningTotal: target,
+                    payload: { ...e.payload, requested: target },
+                  },
+                ];
+              }
+              if (e.payload["kind"] === "round-completed") {
+                return [{ ...e, runningTotal: target }];
+              }
+              return [e];
+            })
+            .map((e, i) => ({ ...e, sequence: i })),
         };
         await writeFile(
           join(folder, "math/rounds/quiet-win.json"),

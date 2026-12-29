@@ -84,7 +84,6 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
   };
 
   const targetScaleForRound = (strength: number): number => {
-    if (!celebrates()) return 1;
     const size = sizeForRound();
     const extra = size === "big" ? 0.24 : size === "medium" ? 0.14 : 0;
     return 1 + extra * strength;

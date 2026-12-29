@@ -96,6 +96,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   let winStart: number | undefined;
   let pausedAt: number | undefined;
   let sheetTarget = 0;
+  let quietMarkIndex = 0;
   type SheetOpening = {
     readonly previous: readonly Position[];
     readonly start: number;
@@ -581,7 +582,11 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     if (animate && !immediate) startSheetFade();
   };
 
-  const mark = (positions: readonly Position[], duration: number) =>
+  const mark = (
+    positions: readonly Position[],
+    duration: number,
+    quietIndex?: number,
+  ) =>
     new Promise<void>((resolve) => {
       stopHoldTimer();
       const start = timer.now();
@@ -609,8 +614,11 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         resolve();
       };
       const stopFrames = timer.eachFrame((at) => {
-        const share = (at - start) / duration;
-        if (share >= 1) end();
+        const done =
+          quietIndex !== undefined && winStart !== undefined
+            ? at >= winStart + quietIndex * duration
+            : (at - start) / duration >= 1;
+        if (done) end();
         else drawNow(at);
       });
       marking = { stop, end };
@@ -643,6 +651,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     sheetTarget = 0;
     sheetStart = undefined;
     winStart = undefined;
+    quietMarkIndex = 0;
     sheetOpening = undefined;
     cellFades.clear();
     if (leavingCells.length === 0 && startSheetAlpha <= 0) {
@@ -697,6 +706,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     sheetTarget = 0;
     sheetStart = undefined;
     winStart = undefined;
+    quietMarkIndex = 0;
     sheetOpening = undefined;
     cellFades.clear();
     drawing?.draw([]);
@@ -756,8 +766,14 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
                   duration: Math.min(cellFadeMs, duration),
                 }
               : undefined;
-          if (duration > 0) await mark(list, duration);
-          else {
+          quietMarkIndex += 1;
+          if (duration > 0) {
+            await mark(
+              list,
+              duration,
+              celebrates() ? undefined : quietMarkIndex,
+            );
+          } else {
             snapCellTargets(dimOpacity);
             drawFrom(kept, currentSheetOpacity(timer.now()), timer.now());
           }
@@ -817,6 +833,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         const previousSheet = sheetTarget;
         const previousSheetStart = sheetStart;
         const previousWinStart = winStart;
+        const previousQuietMarks = quietMarkIndex;
         const previousCellFades = new Map(
           [...cellFades].map(([k, v]) => [k, { ...v }] as const),
         );
@@ -832,6 +849,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           sheetTarget = previousSheet;
           sheetStart = previousSheetStart;
           winStart = previousWinStart;
+          quietMarkIndex = previousQuietMarks;
           sheetOpening = undefined;
           cellFades.clear();
           for (const [k, v] of previousCellFades) {
@@ -850,6 +868,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           sheetTarget = 0;
           sheetStart = undefined;
           winStart = undefined;
+          quietMarkIndex = 0;
           cellFades.clear();
           showHeld(true, false);
         } else if (trigger === "mark") {
@@ -859,6 +878,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           const at = winStart ?? timer.now();
           winStart = at;
           pausedAt = at;
+          quietMarkIndex += 1;
           addKept(data["positions"] as readonly Position[], -Infinity);
           showHeld(true, false);
         } else if (trigger === "hold") {

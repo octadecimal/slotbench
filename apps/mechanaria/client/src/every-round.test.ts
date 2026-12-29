@@ -9,6 +9,7 @@ import {
 } from "mechanaria-engine-core/wire";
 import { describe, expect, it } from "vitest";
 import { game, openHeadless, session, settle } from "./game.test-support.ts";
+import { scaleRound } from "./scale-round.ts";
 
 const verified = verifyArchive(
   readFileSync(
@@ -526,69 +527,6 @@ describe("celebrating only what is won", () => {
   )!;
   const twoLineWin = rounds[52]!;
 
-  function withTotal(
-    base: RecordedRound,
-    targetTotal: bigint,
-    bet: bigint,
-  ): RecordedRound {
-    const oldTotal = BigInt(base.total);
-    const wager = BigInt(base.wager);
-    const unit = wager % bet === 0n ? wager / bet : 1n;
-    const quantize = (v: bigint) => (v / unit) * unit;
-    const events = base.events.map((e) => {
-      if (e.payload.kind === "win-rules-evaluated") {
-        const candidates = e.payload.candidates.map((c) => ({ ...c }));
-        const accepted = candidates.filter((c) => c.disposition === "accepted");
-        let allocated = 0n;
-        accepted.forEach((c, idx) => {
-          const share =
-            idx === accepted.length - 1
-              ? targetTotal - allocated
-              : quantize((BigInt(c.amount) * targetTotal) / oldTotal);
-          allocated += share;
-          c.amount = String(share);
-          c.base = String(share);
-        });
-        return { ...e, payload: { ...e.payload, candidates } };
-      }
-      return e;
-    });
-    const awardIndices = events
-      .map((e, i) => (e.payload.kind === "award-applied" ? i : -1))
-      .filter((i) => i >= 0);
-    let running = 0n;
-    const updated = events.map((e, i) => {
-      if (e.payload.kind === "award-applied") {
-        const isLast = i === awardIndices[awardIndices.length - 1];
-        const delta = isLast
-          ? targetTotal - running
-          : quantize((BigInt(e.delta) * targetTotal) / oldTotal);
-        running += delta;
-        return {
-          ...e,
-          delta: String(delta),
-          runningTotal: String(running),
-          payload: { ...e.payload, requested: String(delta) },
-        };
-      }
-      if (
-        awardIndices.length > 0 &&
-        i > awardIndices[awardIndices.length - 1]!
-      ) {
-        return { ...e, runningTotal: String(targetTotal) };
-      }
-      return e;
-    });
-    return mustPass(
-      "Scaled",
-      checkRecordedRound({
-        ...base,
-        total: String(targetTotal),
-        events: updated,
-      }),
-    );
-  }
-
   it("celebrates only when paid > bet across exact boundaries, including multiple lines", async () => {
     const bet = 100n;
     const wager = BigInt(singleLineWin.wager);
@@ -596,32 +534,32 @@ describe("celebrating only what is won", () => {
     const cases = [
       {
         label: "half",
-        round: withTotal(singleLineWin, wager / 2n, bet),
+        round: scaleRound(singleLineWin, wager / 2n, bet),
         celebrates: false,
       },
       {
         label: "below-by-1",
-        round: withTotal(singleLineWin, wager - unit, bet),
+        round: scaleRound(singleLineWin, wager - unit, bet),
         celebrates: false,
       },
       {
         label: "exact-bet",
-        round: withTotal(singleLineWin, wager, bet),
+        round: scaleRound(singleLineWin, wager, bet),
         celebrates: false,
       },
       {
         label: "above-by-1",
-        round: withTotal(singleLineWin, wager + unit, bet),
+        round: scaleRound(singleLineWin, wager + unit, bet),
         celebrates: true,
       },
       {
         label: "two-lines-exact-bet",
-        round: withTotal(twoLineWin, wager, bet),
+        round: scaleRound(twoLineWin, wager, bet),
         celebrates: false,
       },
       {
         label: "two-lines-above-bet",
-        round: withTotal(twoLineWin, wager + unit, bet),
+        round: scaleRound(twoLineWin, wager + unit, bet),
         celebrates: true,
       },
     ];
@@ -655,8 +593,8 @@ describe("celebrating only what is won", () => {
   it("leaves nothing behind after skipping a celebrated win at several moments, followed by a quiet round and a loss", async () => {
     const bet = 100n;
     const wager = BigInt(twoLineWin.wager);
-    const bigWin = withTotal(twoLineWin, wager * 8n, bet);
-    const quietRound = withTotal(singleLineWin, wager, bet);
+    const bigWin = scaleRound(twoLineWin, wager * 8n, bet);
+    const quietRound = scaleRound(singleLineWin, wager, bet);
 
     for (const skipAfterMs of [120, 640, 1200]) {
       const { spin, untilIdle, read, stage, audio, clock, input, failures } =

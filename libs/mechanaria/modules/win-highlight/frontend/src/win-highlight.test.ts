@@ -1719,4 +1719,134 @@ describe("gilded and corners boxes", () => {
     expect(resumedReveal).toEqual(pausedReveal);
     void markDone;
   });
+
+  it("finishes five quiet lines within one 60 Hz frame of 1,200 ms while keeping celebrated timing", async () => {
+    const make60HzClock = () => {
+      let now = 0;
+      const frame = 1000 / 60;
+      const listeners = new Set<(at: number) => void>();
+      return {
+        system: {
+          now: () => now,
+          after: (ms: number, run: () => void) => {
+            const target = now + ms;
+            const cb = (at: number) => {
+              if (at >= target) {
+                listeners.delete(cb);
+                run();
+              }
+            };
+            listeners.add(cb);
+            return () => void listeners.delete(cb);
+          },
+          eachFrame: (run: (at: number) => void) => {
+            listeners.add(run);
+            return () => void listeners.delete(run);
+          },
+        },
+        stepFrame: () => {
+          now += frame;
+          for (const cb of [...listeners]) cb(now);
+        },
+      };
+    };
+
+    const runFiveLines = async (celebrate: boolean) => {
+      const clock = make60HzClock();
+      const stage = createStandInStage(clock.system, {
+        table: {
+          size: { x: -400, y: -250, width: 800, height: 500 },
+          elements: {
+            outlines: { x: 0, y: 0, width: 500, height: 300 },
+            reels: { x: 0, y: 0, width: 500, height: 300 },
+          },
+          reels: {
+            element: "reels",
+            opening: { x: 0, y: 0, width: 500, height: 300 },
+            columns: 5,
+            rows: 3,
+          },
+        },
+      });
+      const audio = createStandInAudio(clock.system, {
+        chime: { kind: "effect", loops: false, volume: 1 },
+      });
+      const model = createModel(engineFields);
+      model.write("settled.winMultiple", {
+        numerator: celebrate ? "2" : "1",
+        denominator: "1",
+      });
+      model.write("settled.celebrates", celebrate);
+      model.write("round.events", [
+        {
+          payload: {
+            kind: "win-rules-evaluated",
+            candidates: Array.from({ length: 5 }, (_, i) => ({
+              disposition: "accepted",
+              positions: [[i, 0]],
+            })),
+          },
+        },
+      ]);
+      model.write("round.cursor", 0);
+      const systems: Record<string, unknown> = {
+        clock: clock.system,
+        audio: audio.system,
+        stage: stage.system,
+      };
+      const running = winHighlight.create({
+        settings: {
+          time: 600,
+          maxTime: 1200,
+          mediumLimit: 3,
+          bigLimit: 8,
+          strength: 1,
+          kind: "gilded",
+          color: "#ffe9b0",
+        },
+        references: { cells, sound: chime },
+        model: model.reader,
+        word: (k) => k,
+        system: ({ descriptor: { name } }) => systems[name] as never,
+      });
+
+      let finishedAt: number | undefined;
+      const done = (async () => {
+        for (let i = 0; i < 5; i++) {
+          await running.call("mark", { positions: [[i, 0]] });
+        }
+        finishedAt = clock.system.now();
+      })();
+      for (let f = 0; f < 100 && finishedAt === undefined; f++) {
+        clock.stepFrame();
+        for (let m = 0; m < 10; m++) await Promise.resolve();
+      }
+      await done;
+      return finishedAt!;
+    };
+
+    const quietMs = await runFiveLines(false);
+    const celebratedMs = await runFiveLines(true);
+    expect(quietMs).toBeGreaterThanOrEqual(1200);
+    expect(quietMs).toBeLessThanOrEqual(1200 + 1000 / 60 + 0.01);
+    expect(celebratedMs).toBeGreaterThan(1240);
+  });
+
+  it("draws no dark sheet when settled.celebrates is false even if mediumLimit is below 1", async () => {
+    const { model, running, clock, shapes } = open({
+      time: 600,
+      maxTime: 1200,
+      mediumLimit: 0.5,
+      bigLimit: 8,
+      kind: "gilded",
+    });
+    model.write("settled.winMultiple", { numerator: "1", denominator: "1" });
+    model.write("settled.celebrates", false);
+    const done = running.call("mark", { positions: [[0, 0]] });
+    clock.advance(608);
+    await done;
+    expect(
+      shapes().some((s) => s.shape === "rectangle" && s.fill === "#000000"),
+    ).toBe(false);
+  });
 });
