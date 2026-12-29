@@ -10,6 +10,8 @@ const url = `http://127.0.0.1:${port.toString()}`;
 export default defineConfig({
   testDir: "./e2e",
   forbidOnly: Boolean(process.env.CI),
+  // CI divides the tests among several runners, one by one instead of file by file.
+  fullyParallel: Boolean(process.env.CI),
   timeout: 60_000,
   expect: { timeout: 15_000 },
   use: { baseURL: url, browserName: "chromium", trace: "retain-on-failure" },
