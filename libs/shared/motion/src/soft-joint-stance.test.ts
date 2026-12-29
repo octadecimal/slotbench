@@ -959,20 +959,17 @@ describe("soft joints (animatica-foundation/11b)", () => {
   });
 
   it("preserves non-soft parent mesh and weights when sibling arm enables softJoint", () => {
-    // Opaque 96x96 two-bone torso fills the shared 220-vertex budget alongside a sibling arm,
-    // so restoring a shared mesh budget steals vertices from the torso.
+    // Opaque 96x96 two-bone torso (156 vertices) + opaque 96x96 arm:
+    // restoring a shared mesh budget drops the torso from 156 to 147 vertices.
     const size = { width: 96, height: 96 };
     const torsoPic: PixelPicture = {
       ...size,
       data: new Uint8Array(96 * 96 * 4).fill(255),
     };
-    const armData = new Uint8Array(96 * 96 * 4);
-    for (let y = 24; y < 44; y++) {
-      for (let x = 56; x < 92; x++) {
-        armData.set([200, 100, 50, 255], (y * 96 + x) * 4);
-      }
-    }
-    const armPic: PixelPicture = { ...size, data: armData };
+    const armPic: PixelPicture = {
+      ...size,
+      data: new Uint8Array(96 * 96 * 4).fill(255),
+    };
     const variant = {
       id: "v",
       assetId: "a",
@@ -984,22 +981,22 @@ describe("soft joints (animatica-foundation/11b)", () => {
       {
         id: "body",
         name: "Body",
-        joint: { x: 48, y: 48 },
-        tip: { x: 48, y: 12 },
+        joint: { x: 12, y: 12 },
+        tip: { x: 12, y: 85 },
       },
       {
         id: "leg",
         name: "Leg",
         parentId: "body",
-        joint: { x: 48, y: 54 },
-        tip: { x: 48, y: 90 },
+        joint: { x: 20, y: 48 },
+        tip: { x: 90, y: 70 },
       },
       {
         id: "arm",
         name: "Arm",
         parentId: "body",
-        joint: { x: 60, y: 34 },
-        tip: { x: 90, y: 34 },
+        joint: { x: 35, y: 35 },
+        tip: { x: 94, y: 35 },
       },
     ];
     const build = (soft: boolean) =>
@@ -1030,7 +1027,7 @@ describe("soft joints (animatica-foundation/11b)", () => {
 
     const rigid = build(false);
     const soft = build(true);
-    expect(rigid.parts[0]!.mesh.vertices.length).toBe(181);
+    expect(rigid.parts[0]!.mesh.vertices.length).toBe(156);
     expect(soft.parts[0]!.mesh).toEqual(rigid.parts[0]!.mesh);
 
     // Also verify raccoon-soft2 body mesh stays identical when arms/head enable softJoint.

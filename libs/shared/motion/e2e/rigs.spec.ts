@@ -124,9 +124,14 @@ test("the demo opens and its slider redraws both rigs", async ({ page }) => {
 test("player rest drawing of a stance rig agrees with renderRigRest within the two-drawings limit", async ({
   page,
 }) => {
-  const { frog60, raccoon60, frogLarge } = await page.evaluate(() =>
-    window.motionProbe.restDrawingAgreement(),
+  const { frog60, raccoon60, frogLarge, raccoon60Pixel65_63Compared } =
+    await page.evaluate(() => window.motionProbe.restDrawingAgreement());
+  const maskCheck = await page.evaluate(() =>
+    window.motionProbe.comparisonMaskCheck(),
   );
+  expect(maskCheck.sameWindingSharedEdgeCompared).toBe(true);
+  expect(maskCheck.oppositeWindingSharedEdgeExcluded).toBe(true);
+  expect(raccoon60Pixel65_63Compared).toBe(true);
   for (const [label, res] of [
     ["frog60", frog60],
     ["raccoon60", raccoon60],

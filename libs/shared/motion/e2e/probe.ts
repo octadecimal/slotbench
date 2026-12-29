@@ -326,6 +326,83 @@ const ProbeFixtureSpec = z.object({
   ),
 });
 
+type EdgeSegment = { a: [number, number]; b: [number, number] };
+
+function excludedEdgeSegments(
+  rig: ReturnType<typeof buildRig>["rig"],
+  partPoints: readonly (readonly [number, number][])[],
+): EdgeSegment[] {
+  const edgeSegments: EdgeSegment[] = [];
+  rig.parts.forEach((part, pi) => {
+    const pts = partPoints[pi]!;
+    const ix = part.mesh.indices;
+    const counts = new Map<
+      string,
+      { a: number; b: number; count: number; hasPos: boolean; hasNeg: boolean }
+    >();
+    for (let k = 0; k < ix.length; k += 3) {
+      const i0 = ix[k]!;
+      const i1 = ix[k + 1]!;
+      const i2 = ix[k + 2]!;
+      const p0 = pts[i0]!;
+      const p1 = pts[i1]!;
+      const p2 = pts[i2]!;
+      const area =
+        (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0]);
+      if (Math.abs(area) < 1e-9) continue;
+      for (const [u, v] of [
+        [i0, i1],
+        [i1, i2],
+        [i2, i0],
+      ] as const) {
+        const key = `${Math.min(u, v)}-${Math.max(u, v)}`;
+        const entry = counts.get(key) ?? {
+          a: u,
+          b: v,
+          count: 0,
+          hasPos: false,
+          hasNeg: false,
+        };
+        entry.count++;
+        if (area > 0) entry.hasPos = true;
+        else entry.hasNeg = true;
+        counts.set(key, entry);
+      }
+    }
+    for (const { a, b, count, hasPos, hasNeg } of counts.values()) {
+      if (count === 1 || (hasPos && hasNeg)) {
+        edgeSegments.push({ a: pts[a]!, b: pts[b]! });
+      }
+    }
+  });
+  return edgeSegments;
+}
+
+function isExcludedByMask(
+  edgeSegments: readonly EdgeSegment[],
+  x: number,
+  y: number,
+): boolean {
+  const px = x + 0.5;
+  const py = y + 0.5;
+  for (const { a, b } of edgeSegments) {
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const lenSq = dx * dx + dy * dy;
+    const t =
+      lenSq > 0
+        ? Math.max(
+            0,
+            Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / lenSq),
+          )
+        : 0;
+    if (Math.hypot(px - a[0] - t * dx, py - a[1] - t * dy) <= 1 / 16) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function compareStanceRest(
   rig: ReturnType<typeof buildRig>["rig"],
   atlasPic: NonNullable<ReturnType<typeof buildRig>["packed"]>["picture"],
@@ -399,67 +476,10 @@ export async function compareStanceRest(
     idle,
     0,
   )!;
-  const edgeSegments: { a: [number, number]; b: [number, number] }[] = [];
-  rig.parts.forEach((part, pi) => {
-    const pts = moment.parts[pi]!.points;
-    const ix = part.mesh.indices;
-    const counts = new Map<
-      string,
-      { a: number; b: number; count: number; hasPos: boolean; hasNeg: boolean }
-    >();
-    for (let k = 0; k < ix.length; k += 3) {
-      const i0 = ix[k]!;
-      const i1 = ix[k + 1]!;
-      const i2 = ix[k + 2]!;
-      const p0 = pts[i0]!;
-      const p1 = pts[i1]!;
-      const p2 = pts[i2]!;
-      const area =
-        (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0]);
-      if (Math.abs(area) < 1e-9) continue;
-      for (const [u, v] of [
-        [i0, i1],
-        [i1, i2],
-        [i2, i0],
-      ] as const) {
-        const key = `${Math.min(u, v)}-${Math.max(u, v)}`;
-        const entry = counts.get(key) ?? {
-          a: u,
-          b: v,
-          count: 0,
-          hasPos: false,
-          hasNeg: false,
-        };
-        entry.count++;
-        if (area > 0) entry.hasPos = true;
-        else entry.hasNeg = true;
-        counts.set(key, entry);
-      }
-    }
-    for (const { a, b, count, hasPos, hasNeg } of counts.values()) {
-      if (count === 1 || (hasPos && hasNeg)) {
-        edgeSegments.push({ a: pts[a]!, b: pts[b]! });
-      }
-    }
-  });
-  const segDist = (
-    px: number,
-    py: number,
-    a: [number, number],
-    b: [number, number],
-  ) => {
-    const dx = b[0] - a[0];
-    const dy = b[1] - a[1];
-    const lenSq = dx * dx + dy * dy;
-    const t =
-      lenSq > 0
-        ? Math.max(
-            0,
-            Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / lenSq),
-          )
-        : 0;
-    return Math.hypot(px - a[0] - t * dx, py - a[1] - t * dy);
-  };
+  const edgeSegments = excludedEdgeSegments(
+    rig,
+    moment.parts.map((p) => p.points),
+  );
 
   const { width, height, data: restData } = restPixels;
   let maxInterior = 0;
@@ -473,18 +493,8 @@ export async function compareStanceRest(
       const i = (y * width + x) * 4;
       const isVisible = restData[i + 3]! > 0 || pixiData[i + 3]! > 0;
       if (isVisible) visiblePixels++;
-      let nearEdge = false;
-      if (isVisible) {
-        const px = x + 0.5;
-        const py = y + 0.5;
-        for (const { a, b } of edgeSegments) {
-          if (segDist(px, py, a, b) <= 1 / 16) {
-            nearEdge = true;
-            break;
-          }
-        }
-        if (nearEdge) excludedPixels++;
-      }
+      const nearEdge = isVisible && isExcludedByMask(edgeSegments, x, y);
+      if (nearEdge) excludedPixels++;
       const pA = pixiData[i + 3]! / 255;
       const rA = restData[i + 3]! / 255;
       for (let c = 0; c < 4; c++) {
@@ -516,6 +526,7 @@ export async function compareStanceRest(
     maxAt,
     pixiData: Array.from(pixiData),
     restData: Array.from(restData),
+    edgeSegments,
   };
 }
 
@@ -586,28 +597,123 @@ export async function restDrawingAgreement() {
       visiblePixels: res.visiblePixels,
       excludedPixels: res.excludedPixels,
       maxAt: res.maxAt,
+      comparedAt: (x: number, y: number) => {
+        const i = (y * elemSize.width + x) * 4;
+        const visible = res.restData[i + 3]! > 0 || res.pixiData[i + 3]! > 0;
+        return visible && !isExcludedByMask(res.edgeSegments, x, y);
+      },
     };
   };
 
-  const frog60 = await runChar(
+  const frog60Res = await runChar(
     "frog-soft2",
     0.6,
     { width: 140, height: 160 },
     { x: -7, y: 4 },
   );
-  const raccoon60 = await runChar(
+  const raccoon60Res = await runChar(
     "raccoon-soft2",
     0.6,
     { width: 140, height: 160 },
     { x: -7, y: 4 },
   );
-  const frogLarge = await runChar(
+  const frogLargeRes = await runChar(
     "frog-soft2",
     1.15,
     { width: 280, height: 320 },
     { x: -7, y: 12 },
   );
-  return { frog60, raccoon60, frogLarge };
+  const strip = ({
+    maxInterior,
+    meanAll,
+    visiblePixels,
+    excludedPixels,
+    maxAt,
+  }: typeof frog60Res) => ({
+    maxInterior,
+    meanAll,
+    visiblePixels,
+    excludedPixels,
+    maxAt,
+  });
+  return {
+    frog60: strip(frog60Res),
+    raccoon60: strip(raccoon60Res),
+    frogLarge: strip(frogLargeRes),
+    raccoon60Pixel65_63Compared: raccoon60Res.comparedAt(65, 63),
+  };
+}
+
+export function comparisonMaskCheck() {
+  const size = { width: 12, height: 12 };
+  const makeRig = (indices: number[]): ReturnType<typeof buildRig>["rig"] => ({
+    target: { kind: "element", id: "mask-test" },
+    variant: {
+      id: "m-v",
+      assetId: "m-a",
+      sourceId: "m-s",
+      crop: { source: size, region: { x: 0, y: 0, ...size }, output: size },
+      pivot: { x: 6, y: 6 },
+    },
+    bones: [
+      { id: "body", name: "Body", joint: { x: 2, y: 6 } },
+      { id: "arm", name: "Arm", parentId: "body", joint: { x: 6, y: 6 } },
+    ],
+    stance: { size, offset: { x: 0, y: 0 }, scale: 1, turns: { arm: 0.5 } },
+    parts: [
+      {
+        id: "arm",
+        pictureId: "atlas",
+        region: { x: 0, y: 0, ...size },
+        packed: { size, region: { x: 0, y: 0, ...size } },
+        softJoint: "arm",
+        mesh: {
+          vertices: [
+            [0, 0, [["body", 1]]],
+            [
+              5.5,
+              0,
+              [
+                ["body", 0.5],
+                ["arm", 0.5],
+              ],
+            ],
+            [
+              5.5,
+              10,
+              [
+                ["body", 0.5],
+                ["arm", 0.5],
+              ],
+            ],
+            [10, 5, [["arm", 1]]],
+          ],
+          indices,
+        },
+      },
+    ],
+  });
+  // Shared edge (5.5, 0)-(5.5, 10) passes through pixel (5, 5)'s center (5.5, 5.5).
+  const sameWindingRig = makeRig([0, 1, 2, 1, 3, 2]);
+  const samePts: [number, number][] = [
+    [0, 0],
+    [5.5, 0],
+    [5.5, 10],
+    [10, 5],
+  ];
+  const sameSegs = excludedEdgeSegments(sameWindingRig, [samePts]);
+  // Opposite winding: second triangle folds back to x = 1 (negative signed area).
+  const oppositePts: [number, number][] = [
+    [0, 0],
+    [5.5, 0],
+    [5.5, 10],
+    [1, 5],
+  ];
+  const oppositeSegs = excludedEdgeSegments(sameWindingRig, [oppositePts]);
+  return {
+    sameWindingSharedEdgeCompared: !isExcludedByMask(sameSegs, 5, 5),
+    oppositeWindingSharedEdgeExcluded: isExcludedByMask(oppositeSegs, 5, 5),
+  };
 }
 
 export async function packedNeighborLeakage() {
@@ -791,6 +897,7 @@ const motionProbe = {
   updateSubjectBones,
   translucentGlow,
   restDrawingAgreement,
+  comparisonMaskCheck,
   packedNeighborLeakage,
   foldedTwoColorHandBuiltAtlas,
   stanceShadowAndGlow,
