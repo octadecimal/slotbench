@@ -360,21 +360,22 @@ void test('a killed allowance probe reports a timeout and safe process diagnosti
   const trace: SubscriptionTrace[] = [];
   const settings = {
     command: process.execPath, commandArgs, enabled: true, model: 'gemini-test',
-    account: directory, journal: join(directory, 'notes'), commandTimeoutMs: 750,
+    account: directory, journal: join(directory, 'notes'),
     report: (entry: SubscriptionTrace) => { trace.push(entry); },
   };
+  const slowSource = subscriptionPlanSource({ ...settings, commandTimeoutMs: 750 });
   const source = subscriptionPlanSource(settings);
   const data = ideaData(IdeaRequest.parse(initial));
   await writeFile(join(directory, 'reply'), JSON.stringify(proposal));
-  for (const [marker, message, phase, ended, exitCode] of [
-    ['slow-probe', 'timeout', 'allowance', 'killed', null],
-    ['signed-out', 'signed_out', 'allowance', 'exited', 1],
-    ['exit-before-init', 'failed', 'answer', 'exited', 7],
-    ['cleanup-fails', 'cleanup', 'cleanup', 'exited', 9],
+  for (const [marker, message, phase, ended, exitCode, target] of [
+    ['slow-probe', 'timeout', 'allowance', 'killed', null, slowSource],
+    ['signed-out', 'signed_out', 'allowance', 'exited', 1, source],
+    ['exit-before-init', 'failed', 'answer', 'exited', 7, source],
+    ['cleanup-fails', 'cleanup', 'cleanup', 'exited', 9, source],
   ] as const) {
     const path = join(directory, marker);
     await writeFile(path, '');
-    await assert.rejects(source.ask(data, signal), { message });
+    await assert.rejects(target.ask(data, signal), { message });
     await rm(path);
     const last = trace.at(-1);
     assert.ok(last?.error);
