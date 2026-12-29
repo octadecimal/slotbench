@@ -6,8 +6,8 @@ import type { VariantRef } from "@slotbench/scene";
 import sharp from "sharp";
 import { z } from "zod";
 import {
-  loadAcceptedFinished,
   loadManifest,
+  resolveAcceptedFinished,
   sha256File,
   writeBytesAtomic,
 } from "./card-turn.js";
@@ -410,7 +410,10 @@ export async function evaluateTrialDirectory(
 
   let accepted: Record<string, string>;
   try {
-    accepted = loadAcceptedFinished(outputDir);
+    accepted = resolveAcceptedFinished(
+      outputDir,
+      options.characterId ? [options.characterId] : undefined,
+    );
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     for (const r of rows) {

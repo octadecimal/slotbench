@@ -12,14 +12,19 @@ import {
   archiveSupersededOutput,
   computeInputChecksums,
   DEFAULT_CARD_STOP_PATH,
+  DEFAULT_GPU_TURN_DIR,
   DEFAULT_PIECE_MINUTES,
+  isGpuTurnOwnedBy,
   loadManifest,
   releaseGpuTurn,
   releaseOutputLock,
   sameStringRecord,
   saveManifest,
+  saveRecoveredAside,
   sha256Buffer,
   sha256File,
+  summarizeManifestDurations,
+  writeBytesAtomic,
   type NativeSize,
   type RunnerManifestEntry,
 } from "./card-turn.js";
@@ -48,24 +53,36 @@ import {
 } from "./joints.js";
 import { readAndVerifyMarksFile } from "./marks.js";
 import {
+  loadPendingComfyReply,
   parseAndWriteComfyResult,
-  parseAndWriteLlamaJointsResult,
+  parseLlamaJointsReply,
+  removePendingRawArtifact,
+  savePendingComfyReply,
+  savePendingLlamaReply,
   verifyOutputOnDisk,
 } from "./result-io.js";
 
 export {
+  AcceptedEntrySchema,
+  AcceptedFileSchema,
   acquireGpuTurn,
   copyFirstThreeFinishedPictures,
   DEFAULT_CARD_STOP_PATH,
   DEFAULT_EVIDENCE_ROOT,
   DEFAULT_GPU_TURN_DIR,
   DEFAULT_PIECE_MINUTES,
-  loadAcceptedFinished,
+  isGpuTurnOwnedBy,
   loadManifest,
+  releaseGpuTurn,
+  resolveAcceptedFinished,
   saveManifest,
   sha256Buffer,
   sha256File,
+  stageAAuthorizedTarget,
+  summarizeManifestDurations,
+  type AcceptedEntry,
   type CopiedPictureRecord,
+  type ManifestDurationSummary,
   type NativeSize,
   type RunnerManifest,
   type RunnerManifestEntry,
@@ -104,6 +121,8 @@ export type RunnerResult = {
   stoppedByActiveLock?: { pid: number; lockPath: string } | undefined;
   stoppedByGpuTurnBusy?: { path: string; owner: string } | undefined;
   stoppedByUnclearPending?: string | undefined;
+  stoppedByPendingInputChanged?:
+    { jobId: string; reason: string; archivedPath?: string } | undefined;
   stoppedByInvalidMarks?:
     { jobId: string; path: string; errors: string[] } | undefined;
   stoppedByChecksumMismatch?:
@@ -115,6 +134,8 @@ export type RunnerResult = {
   stoppedByConsecutiveFailures: boolean;
   stoppedByHostUnavailable: boolean;
   elapsedSeconds: number;
+  knownDurationSeconds: number;
+  unknownDurationCount: number;
 };
 
 export type RunCardJobsOptions = {
@@ -135,6 +156,10 @@ export type RunCardJobsOptions = {
   fetchFn?: typeof fetch;
   hostOptions?: ImageHostOptions;
   onSignalExit?: (code: number) => void;
+  /** Optional test seam to simulate a post-reply write failure for llama outputs. */
+  writeLlamaFile?: (destPath: string, content: string) => void;
+  /** Optional test seam to simulate a post-reply write failure for ComfyUI outputs. */
+  writeComfyResult?: typeof parseAndWriteComfyResult;
 };
 
 export type RunJobsOptions = RunCardJobsOptions;
@@ -225,6 +250,7 @@ export async function runCardJobs(
   const llamaModel = options.llamaModel ?? DEFAULT_JOINTS_MODEL;
   const llamaTimeoutMs = options.llamaTimeoutMs ?? DEFAULT_LLAMA_TIMEOUT_MS;
   const cardStopPath = options.cardStopPath ?? DEFAULT_CARD_STOP_PATH;
+  const gpuTurnDir = options.gpuTurnDir ?? DEFAULT_GPU_TURN_DIR;
   const manifestPath =
     options.manifestPath ?? join(options.outputDir, "manifest.json");
   const cappedMinutes = Math.min(
@@ -235,6 +261,8 @@ export async function runCardJobs(
   const queueTimeoutMs = options.queueTimeoutMs ?? DEFAULT_QUEUE_TIMEOUT_MS;
   const nowMs = options.nowMs ?? (() => Date.now());
   const fetchFn = options.fetchFn ?? fetch;
+  const writeLlamaFile = options.writeLlamaFile ?? writeBytesAtomic;
+  const writeComfyResult = options.writeComfyResult ?? parseAndWriteComfyResult;
   const host = createImageHost(comfyUrl, options.hostOptions);
 
   const lock = acquireOutputLock(options.outputDir);
@@ -256,20 +284,22 @@ export async function runCardJobs(
       stoppedByConsecutiveFailures: false,
       stoppedByHostUnavailable: false,
       elapsedSeconds: 0,
+      knownDurationSeconds: 0,
+      unknownDurationCount: 0,
     };
   }
 
-  let gpuTurnAcquired = false;
-  const gpuTurnDir = options.gpuTurnDir;
+  let gpuTurnToken: string | undefined;
 
-  // Clean up only our own GPU turn folder and output lock on SIGINT/SIGTERM.
+  // Clean up only our own GPU turn folder (verified by ownerToken) and our own output lock on SIGINT/SIGTERM.
   // Note: a hard kill (SIGKILL / TerminateProcess) cannot run signal handlers.
   const cleanupOwnedLocks = () => {
-    if (gpuTurnAcquired && gpuTurnDir) {
-      gpuTurnAcquired = false;
-      releaseGpuTurn(gpuTurnDir);
+    if (gpuTurnToken) {
+      const tok = gpuTurnToken;
+      gpuTurnToken = undefined;
+      releaseGpuTurn(gpuTurnDir, tok);
     }
-    releaseOutputLock(lock.lockPath);
+    releaseOutputLock(lock.lockPath, lock.ownerToken);
   };
   const onSignalExit =
     options.onSignalExit ??
@@ -314,24 +344,29 @@ export async function runCardJobs(
     const makeStopResult = (
       idx: number,
       overrides: Partial<RunnerResult>,
-    ): RunnerResult => ({
-      completed,
-      reconciled,
-      remade,
-      skippedExisting,
-      skippedFailed,
-      skippedNotPossible,
-      failed,
-      notPossible,
-      remainingJobIds: jobs.slice(idx).map((j) => j.jobId),
-      stoppedByCardStop: false,
-      stoppedByBusyQueue: false,
-      stoppedByTimeBudget: false,
-      stoppedByConsecutiveFailures: false,
-      stoppedByHostUnavailable: false,
-      elapsedSeconds: (nowMs() - pieceStartMs) / 1000,
-      ...overrides,
-    });
+    ): RunnerResult => {
+      const dur = summarizeManifestDurations(manifest);
+      return {
+        completed,
+        reconciled,
+        remade,
+        skippedExisting,
+        skippedFailed,
+        skippedNotPossible,
+        failed,
+        notPossible,
+        remainingJobIds: jobs.slice(idx).map((j) => j.jobId),
+        stoppedByCardStop: false,
+        stoppedByBusyQueue: false,
+        stoppedByTimeBudget: false,
+        stoppedByConsecutiveFailures: false,
+        stoppedByHostUnavailable: false,
+        elapsedSeconds: (nowMs() - pieceStartMs) / 1000,
+        knownDurationSeconds: dur.knownDurationSeconds,
+        unknownDurationCount: dur.unknownDurationCount,
+        ...overrides,
+      };
+    };
 
     const isOverBudget = (expectedSeconds: number): boolean => {
       const elapsed = (nowMs() - pieceStartMs) / 1000;
@@ -340,6 +375,35 @@ export async function runCardJobs(
     const remainingMsForRequest = (): number =>
       Math.max(1, (maxSeconds - (nowMs() - pieceStartMs) / 1000) * 1000);
 
+    const ensureGpuTurnOwned = (idx: number): RunnerResult | null => {
+      if (!gpuTurnToken) {
+        const turn = acquireGpuTurn(
+          gpuTurnDir,
+          cappedMinutes,
+          new Date(nowMs()).toISOString(),
+          undefined,
+          (tok) => {
+            gpuTurnToken = tok;
+          },
+        );
+        if (!turn.acquired) {
+          return makeStopResult(idx, {
+            stoppedByGpuTurnBusy: { path: gpuTurnDir, owner: turn.owner },
+          });
+        }
+        return null;
+      }
+      const check = isGpuTurnOwnedBy(gpuTurnDir, gpuTurnToken);
+      if (!check.owned) {
+        // Someone else owns the lock now — clear our token so cleanup leaves it untouched.
+        gpuTurnToken = undefined;
+        return makeStopResult(idx, {
+          stoppedByGpuTurnBusy: { path: gpuTurnDir, owner: check.actualOwner },
+        });
+      }
+      return null;
+    };
+
     // Three single-purpose record writers for done, failed, and not-possible.
     const recordDone = (params: {
       job: CardJobSpec;
@@ -347,7 +411,7 @@ export async function runCardJobs(
       nativeSize: NativeSize;
       inputChecksums: Record<string, string>;
       requestHash: string;
-      durationSeconds: number;
+      durationSeconds: number | null;
       mode: "completed" | "reconciled";
       existing?: RunnerManifestEntry;
       pendingPrefix?: string;
@@ -356,7 +420,7 @@ export async function runCardJobs(
     }) => {
       consecutiveFailures = 0;
       manifest.consecutiveFailures = 0;
-      manifest.entries[params.job.jobId] = {
+      const entry: RunnerManifestEntry = {
         ...(params.existing ?? {}),
         jobId: params.job.jobId,
         backend: params.job.backend,
@@ -375,6 +439,10 @@ export async function runCardJobs(
         ...(params.retryReason ? { retryReason: params.retryReason } : {}),
         completedAt: new Date(nowMs()).toISOString(),
       };
+      delete entry.pendingRawPath;
+      delete entry.expectedBoneNames;
+      delete entry.llamaModel;
+      manifest.entries[params.job.jobId] = entry;
       saveManifest(manifestPath, manifest);
       if (params.mode === "reconciled") reconciled.push(params.job.jobId);
       else completed.push(params.job.jobId);
@@ -383,7 +451,7 @@ export async function runCardJobs(
     const recordFailed = (
       job: CardJobSpec,
       reason: string,
-      durationSeconds: number,
+      durationSeconds: number | null,
       extra?: {
         nativeSize?: NativeSize;
         inputChecksums?: Record<string, string>;
@@ -425,7 +493,7 @@ export async function runCardJobs(
         status: "not-possible",
         outputPath: job.outputRelPath,
         seed: job.seed,
-        durationSeconds: 0,
+        durationSeconds: null,
         reason,
         ...(retryReason ? { retryReason } : {}),
         completedAt: new Date(nowMs()).toISOString(),
@@ -446,6 +514,377 @@ export async function runCardJobs(
       const existing = manifest.entries[job.jobId];
       const retryReason = job.stage === "A" ? job.retryReason : undefined;
 
+      // 1. ALWAYS settle pending work FIRST, before looking at inputs, marks, or --retry-failed.
+      // A pending record is never replaced by anything except its own result or an explicit
+      // server error; if inputs or request changed, recovered output is saved aside and NOT counted.
+      if (existing?.status === "pending") {
+        const expectedSize: NativeSize = existing.nativeSize ?? {
+          width: 1024,
+          height: 1024,
+        };
+        const missingNow = job.requiredInputs.find(
+          (rel) => !existsSync(join(options.outputDir, rel)),
+        );
+        let preparedNow: PreparedComfyJob | PreparedLlamaJob | undefined;
+        let driftReason: string | undefined;
+        if (missingNow) {
+          driftReason = `input missing during recovery: ${missingNow}`;
+        } else {
+          try {
+            preparedNow =
+              job.backend === "comfy"
+                ? await prepareComfyJob({
+                    job,
+                    outputDir: options.outputDir,
+                    attemptPrefix: existing.pendingPrefix ?? "recover-",
+                    ...(options.editOutputSize !== undefined
+                      ? { editOutputSize: options.editOutputSize }
+                      : {}),
+                  })
+                : await prepareLlamaJob(job, options.outputDir, llamaModel);
+            const inputsMatch = sameStringRecord(
+              existing.inputChecksums,
+              preparedNow.inputChecksums,
+            );
+            if (!inputsMatch.equal) {
+              driftReason = inputsMatch.diffKey
+                ? `input checksum changed during recovery: ${inputsMatch.diffKey}`
+                : "input checksums changed during recovery";
+            } else if (
+              existing.requestHash &&
+              existing.requestHash !== preparedNow.requestHash
+            ) {
+              driftReason = "request changed during recovery";
+            }
+          } catch (err) {
+            driftReason = `inputs could not be prepared during recovery: ${err instanceof Error ? err.message : String(err)}`;
+          }
+        }
+
+        const rawAbsPath = existing.pendingRawPath
+          ? join(options.outputDir, existing.pendingRawPath)
+          : undefined;
+
+        // 1a. Llama pending recovery from saved raw reply on disk (zero second request)
+        if (job.backend === "llama" && rawAbsPath && existsSync(rawAbsPath)) {
+          const rawText = readFileSync(rawAbsPath, "utf8");
+          if (driftReason) {
+            const archived = saveRecoveredAside({
+              outputDir: options.outputDir,
+              destPath,
+              previous: existing,
+              reason: driftReason,
+              archivedAtIso: new Date(nowMs()).toISOString(),
+              payloadBytes: rawText,
+            });
+            manifest.superseded = [...(manifest.superseded ?? []), archived];
+            removePendingRawArtifact(rawAbsPath);
+            delete manifest.entries[job.jobId];
+            saveManifest(manifestPath, manifest);
+            return makeStopResult(idx, {
+              stoppedByPendingInputChanged: {
+                jobId: job.jobId,
+                reason: driftReason,
+                ...(archived.archivedPath
+                  ? { archivedPath: archived.archivedPath }
+                  : {}),
+              },
+            });
+          }
+
+          let payload: ReturnType<typeof parseLlamaJointsReply>;
+          try {
+            const expectedNames =
+              existing.expectedBoneNames ?? job.bones.map((b) => b.name);
+            payload = parseLlamaJointsReply({
+              responseBody: JSON.parse(rawText),
+              nativeSize: expectedSize,
+              expectedNames,
+              model: existing.llamaModel ?? llamaModel,
+              seed: job.seed,
+            });
+          } catch (err) {
+            removePendingRawArtifact(rawAbsPath);
+            const reason = err instanceof Error ? err.message : String(err);
+            if (
+              recordFailed(job, reason, existing.durationSeconds, {
+                nativeSize: expectedSize,
+                ...(existing.inputChecksums
+                  ? { inputChecksums: existing.inputChecksums }
+                  : {}),
+                ...(existing.requestHash
+                  ? { requestHash: existing.requestHash }
+                  : {}),
+              })
+            ) {
+              return makeStopResult(idx + 1, {
+                stoppedByConsecutiveFailures: true,
+              });
+            }
+            continue;
+          }
+
+          try {
+            writeLlamaFile(destPath, JSON.stringify(payload, null, 2));
+          } catch {
+            // Keep pending + raw reply intact so a later run can settle without re-requesting.
+            return makeStopResult(idx, { stoppedByUnclearPending: job.jobId });
+          }
+
+          removePendingRawArtifact(rawAbsPath);
+          recordDone({
+            job,
+            destPath,
+            nativeSize: expectedSize,
+            inputChecksums:
+              preparedNow?.inputChecksums ?? existing.inputChecksums ?? {},
+            requestHash: preparedNow?.requestHash ?? existing.requestHash ?? "",
+            durationSeconds: existing.durationSeconds,
+            mode: "reconciled",
+            existing,
+          });
+          continue;
+        }
+
+        // 1b. ComfyUI pending recovery from saved raw reply on disk (zero second request)
+        if (job.backend === "comfy" && rawAbsPath && existsSync(rawAbsPath)) {
+          const loadedRaw = await loadPendingComfyReply(rawAbsPath);
+          if (loadedRaw) {
+            if (driftReason) {
+              const archived = saveRecoveredAside({
+                outputDir: options.outputDir,
+                destPath,
+                previous: existing,
+                reason: driftReason,
+                archivedAtIso: new Date(nowMs()).toISOString(),
+                ...(loadedRaw.pictures.length === 1 && loadedRaw.pictures[0]
+                  ? { payloadBytes: loadedRaw.pictures[0].bytes }
+                  : {
+                      extraFiles: loadedRaw.pictures.map((p, i) => ({
+                        suffix: `pic-${String(i)}.png`,
+                        bytes: p.bytes,
+                      })),
+                    }),
+              });
+              manifest.superseded = [...(manifest.superseded ?? []), archived];
+              removePendingRawArtifact(rawAbsPath);
+              delete manifest.entries[job.jobId];
+              saveManifest(manifestPath, manifest);
+              return makeStopResult(idx, {
+                stoppedByPendingInputChanged: {
+                  jobId: job.jobId,
+                  reason: driftReason,
+                  ...(archived.archivedPath
+                    ? { archivedPath: archived.archivedPath }
+                    : {}),
+                },
+              });
+            }
+            try {
+              const written = await writeComfyResult({
+                job,
+                result: loadedRaw,
+                outputDir: options.outputDir,
+                destPath,
+                nativeSize: expectedSize,
+                ...(preparedNow?.backend === "comfy" &&
+                preparedNow.findPartsInput
+                  ? { findPartsInput: preparedNow.findPartsInput }
+                  : {}),
+              });
+              removePendingRawArtifact(rawAbsPath);
+              recordDone({
+                job,
+                destPath,
+                nativeSize: expectedSize,
+                inputChecksums:
+                  preparedNow?.inputChecksums ?? existing.inputChecksums ?? {},
+                requestHash:
+                  preparedNow?.requestHash ?? existing.requestHash ?? "",
+                durationSeconds: existing.durationSeconds,
+                mode: "reconciled",
+                existing,
+                ...(written.outputFiles
+                  ? { outputFiles: written.outputFiles }
+                  : {}),
+                ...(existing.retryReason
+                  ? { retryReason: existing.retryReason }
+                  : {}),
+              });
+              continue;
+            } catch {
+              return makeStopResult(idx, {
+                stoppedByUnclearPending: job.jobId,
+              });
+            }
+          }
+        }
+
+        // 1c. Output already present on disk from the interrupted run
+        if (existsSync(destPath)) {
+          const diskCheck = await verifyOutputOnDisk({
+            job,
+            outputDir: options.outputDir,
+            destPath,
+            nativeSize: expectedSize,
+          });
+          if (diskCheck.valid) {
+            if (driftReason) {
+              const archived = archiveSupersededOutput({
+                outputDir: options.outputDir,
+                destPath,
+                previous: existing,
+                reason: driftReason,
+                archivedAtIso: new Date(nowMs()).toISOString(),
+              });
+              manifest.superseded = [...(manifest.superseded ?? []), archived];
+              delete manifest.entries[job.jobId];
+              saveManifest(manifestPath, manifest);
+              return makeStopResult(idx, {
+                stoppedByPendingInputChanged: {
+                  jobId: job.jobId,
+                  reason: driftReason,
+                  ...(archived.archivedPath
+                    ? { archivedPath: archived.archivedPath }
+                    : {}),
+                },
+              });
+            }
+            recordDone({
+              job,
+              destPath,
+              nativeSize: expectedSize,
+              inputChecksums:
+                preparedNow?.inputChecksums ?? existing.inputChecksums ?? {},
+              requestHash:
+                preparedNow?.requestHash ?? existing.requestHash ?? "",
+              durationSeconds: existing.durationSeconds,
+              mode: "reconciled",
+              existing,
+              ...(diskCheck.outputFiles
+                ? { outputFiles: diskCheck.outputFiles }
+                : {}),
+              ...(existing.retryReason
+                ? { retryReason: existing.retryReason }
+                : {}),
+            });
+            continue;
+          }
+          unlinkSync(destPath);
+        }
+
+        // 1d. ComfyUI history recovery (does not require current inputs to exist)
+        if (job.backend === "comfy") {
+          const rec = await reconcilePendingComfyJob({
+            job,
+            existing,
+            expectedSize,
+            comfyUrl,
+            fetchFn,
+            timeoutMs: queueTimeoutMs,
+          });
+          if (rec.status === "recovered-raw") {
+            if (driftReason) {
+              const archived = saveRecoveredAside({
+                outputDir: options.outputDir,
+                destPath,
+                previous: existing,
+                reason: driftReason,
+                archivedAtIso: new Date(nowMs()).toISOString(),
+                ...(rec.hostResult.pictures.length === 1 &&
+                rec.hostResult.pictures[0]
+                  ? { payloadBytes: rec.hostResult.pictures[0].bytes }
+                  : {
+                      extraFiles: rec.hostResult.pictures.map((p, i) => ({
+                        suffix: `pic-${String(i)}.png`,
+                        bytes: p.bytes,
+                      })),
+                    }),
+              });
+              manifest.superseded = [...(manifest.superseded ?? []), archived];
+              delete manifest.entries[job.jobId];
+              saveManifest(manifestPath, manifest);
+              return makeStopResult(idx, {
+                stoppedByPendingInputChanged: {
+                  jobId: job.jobId,
+                  reason: driftReason,
+                  ...(archived.archivedPath
+                    ? { archivedPath: archived.archivedPath }
+                    : {}),
+                },
+              });
+            }
+
+            // Persist recovered raw reply before writing final output; timing from history is unknown (null).
+            const pendingRawRel = `${job.outputRelPath}.pending-raw`;
+            const pendingRawAbs = join(options.outputDir, pendingRawRel);
+            savePendingComfyReply(pendingRawAbs, rec.hostResult);
+            manifest.entries[job.jobId] = {
+              ...existing,
+              pendingRawPath: pendingRawRel,
+              durationSeconds: null,
+            };
+            saveManifest(manifestPath, manifest);
+
+            try {
+              const written = await writeComfyResult({
+                job,
+                result: rec.hostResult,
+                outputDir: options.outputDir,
+                destPath,
+                nativeSize: expectedSize,
+                ...(preparedNow?.backend === "comfy" &&
+                preparedNow.findPartsInput
+                  ? { findPartsInput: preparedNow.findPartsInput }
+                  : {}),
+              });
+              removePendingRawArtifact(pendingRawAbs);
+              recordDone({
+                job,
+                destPath,
+                nativeSize: expectedSize,
+                inputChecksums:
+                  preparedNow?.inputChecksums ?? existing.inputChecksums ?? {},
+                requestHash:
+                  preparedNow?.requestHash ?? existing.requestHash ?? "",
+                durationSeconds: null,
+                mode: "reconciled",
+                existing,
+                ...(written.outputFiles
+                  ? { outputFiles: written.outputFiles }
+                  : {}),
+                ...(existing.retryReason
+                  ? { retryReason: existing.retryReason }
+                  : {}),
+              });
+              continue;
+            } catch {
+              return makeStopResult(idx, {
+                stoppedByUnclearPending: job.jobId,
+              });
+            }
+          }
+          if (rec.status === "failed-host") {
+            if (
+              recordFailed(job, rec.reason, null, {
+                ...(existing.retryReason
+                  ? { retryReason: existing.retryReason }
+                  : {}),
+              })
+            ) {
+              return makeStopResult(idx + 1, {
+                stoppedByConsecutiveFailures: true,
+              });
+            }
+            continue;
+          }
+        }
+
+        // Still pending and cannot be settled — leave pending record untouched and stop.
+        return makeStopResult(idx, { stoppedByUnclearPending: job.jobId });
+      }
+
+      // 2. Skip or remake failed / not-possible jobs (--retry-failed never touches pending).
       let remakeReason: string | undefined;
       if (
         existing?.status === "failed" ||
@@ -542,87 +981,7 @@ export async function runCardJobs(
         continue;
       }
 
-      // Pending reconciliation (never re-submits on unclear outcome)
-      if (existing?.status === "pending") {
-        const expectedSize = existing.nativeSize ?? prepared.nativeSize;
-        if (existsSync(destPath)) {
-          const diskCheck = await verifyOutputOnDisk({
-            job,
-            outputDir: options.outputDir,
-            destPath,
-            nativeSize: expectedSize,
-          });
-          if (diskCheck.valid) {
-            recordDone({
-              job,
-              destPath,
-              nativeSize: expectedSize,
-              inputChecksums:
-                existing.inputChecksums ?? prepared.inputChecksums,
-              requestHash: existing.requestHash ?? prepared.requestHash,
-              durationSeconds: existing.durationSeconds,
-              mode: "reconciled",
-              existing,
-              ...(diskCheck.outputFiles
-                ? { outputFiles: diskCheck.outputFiles }
-                : {}),
-              ...(existing.retryReason
-                ? { retryReason: existing.retryReason }
-                : {}),
-            });
-            continue;
-          }
-          unlinkSync(destPath);
-        }
-
-        if (job.backend === "comfy" && prepared.backend === "comfy") {
-          const rec = await reconcilePendingComfyJob({
-            job,
-            existing,
-            prepared,
-            outputDir: options.outputDir,
-            destPath,
-            comfyUrl,
-            fetchFn,
-            timeoutMs: queueTimeoutMs,
-          });
-          if (rec.status === "recovered-host") {
-            recordDone({
-              job,
-              destPath,
-              nativeSize: expectedSize,
-              inputChecksums:
-                existing.inputChecksums ?? prepared.inputChecksums,
-              requestHash: existing.requestHash ?? prepared.requestHash,
-              durationSeconds: existing.durationSeconds,
-              mode: "reconciled",
-              existing,
-              ...(rec.outputFiles ? { outputFiles: rec.outputFiles } : {}),
-              ...(existing.retryReason
-                ? { retryReason: existing.retryReason }
-                : {}),
-            });
-            continue;
-          }
-          if (rec.status === "failed-host") {
-            if (
-              recordFailed(job, rec.reason, 0, {
-                ...(existing.retryReason
-                  ? { retryReason: existing.retryReason }
-                  : {}),
-              })
-            ) {
-              return makeStopResult(idx + 1, {
-                stoppedByConsecutiveFailures: true,
-              });
-            }
-            continue;
-          }
-        }
-        return makeStopResult(idx, { stoppedByUnclearPending: job.jobId });
-      }
-
-      // Resume verification: inputs, request, native size, and output file(s) must all match
+      // 3. Resume verification for completed entries
       if (existing?.status === "completed") {
         const expectedSize = existing.nativeSize ?? prepared.nativeSize;
         const outputCheck = await verifyOutputOnDisk({
@@ -681,22 +1040,9 @@ export async function runCardJobs(
         remakeReason = reasons.join("; ");
       }
 
-      if (gpuTurnDir && !gpuTurnAcquired) {
-        const turn = acquireGpuTurn(
-          gpuTurnDir,
-          cappedMinutes,
-          new Date(nowMs()).toISOString(),
-          undefined,
-          () => {
-            gpuTurnAcquired = true;
-          },
-        );
-        if (!turn.acquired) {
-          return makeStopResult(idx, {
-            stoppedByGpuTurnBusy: { path: gpuTurnDir, owner: turn.owner },
-          });
-        }
-      }
+      // 4. Shared GPU turn check (acquire or verify ownership token)
+      const turnStop = ensureGpuTurnOwned(idx);
+      if (turnStop) return turnStop;
 
       if (existsSync(cardStopPath)) {
         return makeStopResult(idx, { stoppedByCardStop: true });
@@ -724,6 +1070,8 @@ export async function runCardJobs(
 
         let uploadFailed = false;
         for (const upload of prepared.uploads) {
+          const uploadTurnStop = ensureGpuTurnOwned(idx);
+          if (uploadTurnStop) return uploadTurnStop;
           if (existsSync(cardStopPath)) {
             return makeStopResult(idx, { stoppedByCardStop: true });
           }
@@ -757,7 +1105,9 @@ export async function runCardJobs(
       }
 
       // Immediately before submission (both ComfyUI and llama-server share one card):
-      // recheck stop file, time left, and ComfyUI /queue empty.
+      // recheck GPU turn ownership, stop file, time left, and ComfyUI /queue empty.
+      const preQueueTurnStop = ensureGpuTurnOwned(idx);
+      if (preQueueTurnStop) return preQueueTurnStop;
       if (existsSync(cardStopPath)) {
         return makeStopResult(idx, { stoppedByCardStop: true });
       }
@@ -779,6 +1129,8 @@ export async function runCardJobs(
             : { stoppedByHostUnavailable: true },
         );
       }
+      const postQueueTurnStop = ensureGpuTurnOwned(idx);
+      if (postQueueTurnStop) return postQueueTurnStop;
       if (existsSync(cardStopPath)) {
         return makeStopResult(idx, { stoppedByCardStop: true });
       }
@@ -807,7 +1159,7 @@ export async function runCardJobs(
         });
       }
 
-      manifest.entries[job.jobId] = {
+      const pendingEntry: RunnerManifestEntry = {
         jobId: job.jobId,
         backend: job.backend,
         status: "pending",
@@ -816,17 +1168,30 @@ export async function runCardJobs(
         inputChecksums: prepared.inputChecksums,
         requestHash: prepared.requestHash,
         ...(job.backend === "comfy" ? { pendingPrefix: attemptPrefix } : {}),
+        ...(prepared.backend === "llama"
+          ? {
+              expectedBoneNames: [...prepared.expectedBoneNames],
+              llamaModel: prepared.model,
+            }
+          : {}),
         seed: job.seed,
-        durationSeconds: 0,
+        durationSeconds: null,
         ...(retryReason ? { retryReason } : {}),
         completedAt: new Date(nowMs()).toISOString(),
       };
+      manifest.entries[job.jobId] = pendingEntry;
       saveManifest(manifestPath, manifest);
 
-      if (existsSync(cardStopPath) || isOverBudget(job.expectedSeconds)) {
+      const finalTurnStop = ensureGpuTurnOwned(idx);
+      if (
+        finalTurnStop ||
+        existsSync(cardStopPath) ||
+        isOverBudget(job.expectedSeconds)
+      ) {
         const byStop = existsSync(cardStopPath);
         delete manifest.entries[job.jobId];
         saveManifest(manifestPath, manifest);
+        if (finalTurnStop) return finalTurnStop;
         return makeStopResult(
           idx,
           byStop ? { stoppedByCardStop: true } : { stoppedByTimeBudget: true },
@@ -836,38 +1201,9 @@ export async function runCardJobs(
       const jobStartMs = nowMs();
 
       if (job.backend === "comfy" && prepared.backend === "comfy") {
+        let res: Awaited<ReturnType<typeof host.run>>;
         try {
-          const res = await host.run(
-            prepared.hostJob,
-            new AbortController().signal,
-          );
-          const durationSeconds = Number(
-            ((nowMs() - jobStartMs) / 1000).toFixed(2),
-          );
-          const written = await parseAndWriteComfyResult({
-            job,
-            result: res,
-            outputDir: options.outputDir,
-            destPath,
-            nativeSize: prepared.nativeSize,
-            ...(prepared.findPartsInput
-              ? { findPartsInput: prepared.findPartsInput }
-              : {}),
-          });
-          recordDone({
-            job,
-            destPath,
-            nativeSize: prepared.nativeSize,
-            inputChecksums: prepared.inputChecksums,
-            requestHash: prepared.requestHash,
-            durationSeconds,
-            mode: "completed",
-            pendingPrefix: attemptPrefix,
-            ...(written.outputFiles
-              ? { outputFiles: written.outputFiles }
-              : {}),
-            ...(retryReason ? { retryReason } : {}),
-          });
+          res = await host.run(prepared.hostJob, new AbortController().signal);
         } catch (err) {
           const durationSeconds = Number(
             ((nowMs() - jobStartMs) / 1000).toFixed(2),
@@ -896,6 +1232,67 @@ export async function runCardJobs(
             continue;
           }
           throw err;
+        }
+
+        // Save raw reply to disk BEFORE parsing/writing final outputs (Point 4).
+        const durationSeconds = Number(
+          ((nowMs() - jobStartMs) / 1000).toFixed(2),
+        );
+        const pendingRawRel = `${job.outputRelPath}.pending-raw`;
+        const pendingRawAbs = join(options.outputDir, pendingRawRel);
+        savePendingComfyReply(pendingRawAbs, res);
+        manifest.entries[job.jobId] = {
+          ...pendingEntry,
+          pendingRawPath: pendingRawRel,
+          durationSeconds,
+        };
+        saveManifest(manifestPath, manifest);
+
+        try {
+          const written = await writeComfyResult({
+            job,
+            result: res,
+            outputDir: options.outputDir,
+            destPath,
+            nativeSize: prepared.nativeSize,
+            ...(prepared.findPartsInput
+              ? { findPartsInput: prepared.findPartsInput }
+              : {}),
+          });
+          removePendingRawArtifact(pendingRawAbs);
+          recordDone({
+            job,
+            destPath,
+            nativeSize: prepared.nativeSize,
+            inputChecksums: prepared.inputChecksums,
+            requestHash: prepared.requestHash,
+            durationSeconds,
+            mode: "completed",
+            pendingPrefix: attemptPrefix,
+            ...(written.outputFiles
+              ? { outputFiles: written.outputFiles }
+              : {}),
+            ...(retryReason ? { retryReason } : {}),
+          });
+        } catch (err) {
+          if (err instanceof ImageHostError && err.kind === "failed") {
+            removePendingRawArtifact(pendingRawAbs);
+            if (
+              recordFailed(job, err.message, durationSeconds, {
+                nativeSize: prepared.nativeSize,
+                inputChecksums: prepared.inputChecksums,
+                requestHash: prepared.requestHash,
+                ...(retryReason ? { retryReason } : {}),
+              })
+            ) {
+              return makeStopResult(idx + 1, {
+                stoppedByConsecutiveFailures: true,
+              });
+            }
+            continue;
+          }
+          // Post-reply write failure: leave pending + raw reply on disk to settle without re-requesting.
+          return makeStopResult(idx, { stoppedByUnclearPending: job.jobId });
         }
       } else if (job.backend === "llama" && prepared.backend === "llama") {
         let response: Response;
@@ -943,25 +1340,35 @@ export async function runCardJobs(
           continue;
         }
 
+        // Save raw reply text to disk BEFORE parsing or writing final output (Point 4).
+        let rawText: string;
         try {
-          parseAndWriteLlamaJointsResult({
-            responseBody: await response.json(),
-            destPath,
+          rawText = await response.text();
+        } catch {
+          return makeStopResult(idx, { stoppedByUnclearPending: job.jobId });
+        }
+        const pendingRawRel = `${job.outputRelPath}.pending-reply.json`;
+        const pendingRawAbs = join(options.outputDir, pendingRawRel);
+        savePendingLlamaReply(pendingRawAbs, rawText);
+        manifest.entries[job.jobId] = {
+          ...pendingEntry,
+          pendingRawPath: pendingRawRel,
+          durationSeconds,
+        };
+        saveManifest(manifestPath, manifest);
+
+        // Parse & validate model response first (bad model content -> recordFailed).
+        let payload: ReturnType<typeof parseLlamaJointsReply>;
+        try {
+          payload = parseLlamaJointsReply({
+            responseBody: JSON.parse(rawText),
             nativeSize: prepared.nativeSize,
             expectedNames: prepared.expectedBoneNames,
             model: prepared.model,
             seed: job.seed,
           });
-          recordDone({
-            job,
-            destPath,
-            nativeSize: prepared.nativeSize,
-            inputChecksums: prepared.inputChecksums,
-            requestHash: prepared.requestHash,
-            durationSeconds,
-            mode: "completed",
-          });
         } catch (err) {
+          removePendingRawArtifact(pendingRawAbs);
           const reason = err instanceof Error ? err.message : String(err);
           if (
             recordFailed(job, reason, durationSeconds, {
@@ -976,6 +1383,24 @@ export async function runCardJobs(
           }
           continue;
         }
+
+        // Write final file; if writing fails, keep pending + raw reply intact (never re-request!).
+        try {
+          writeLlamaFile(destPath, JSON.stringify(payload, null, 2));
+        } catch {
+          return makeStopResult(idx, { stoppedByUnclearPending: job.jobId });
+        }
+
+        removePendingRawArtifact(pendingRawAbs);
+        recordDone({
+          job,
+          destPath,
+          nativeSize: prepared.nativeSize,
+          inputChecksums: prepared.inputChecksums,
+          requestHash: prepared.requestHash,
+          durationSeconds,
+          mode: "completed",
+        });
       }
     }
 

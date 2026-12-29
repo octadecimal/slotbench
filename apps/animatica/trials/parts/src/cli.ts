@@ -18,8 +18,8 @@ import {
   DEFAULT_GPU_TURN_DIR,
   DEFAULT_PIECE_MINUTES,
   getDefaultStageAJobs,
-  loadAcceptedFinished,
   loadManifest,
+  resolveAcceptedFinished,
   runCardJobs,
   type RunCardJobsOptions,
   type RunnerResult,
@@ -34,7 +34,7 @@ export type CliOverrides = {
   comfyUrl?: string;
   llamaUrl?: string;
   cardStopPath?: string;
-  gpuTurnDir?: string | undefined;
+  gpuTurnDir?: string;
   maxMinutes?: number;
   editOutputSize?: number;
   stepDeg?: number;
@@ -58,7 +58,6 @@ type ParsedCli = {
   llamaUrl?: string;
   cardStopPath?: string;
   gpuTurnDir?: string;
-  noGpuTurn: boolean;
   maxMinutes?: number;
   characterId?: string;
   marksScope?: "all" | "cutting" | "changed" | "finished";
@@ -74,12 +73,11 @@ function parseCliFlags(
   let llamaUrl: string | undefined;
   let cardStopPath: string | undefined;
   let gpuTurnDir: string | undefined;
-  let noGpuTurn = false;
   let maxMinutes: number | undefined;
   let characterId: string | undefined;
   let marksScope: "all" | "cutting" | "changed" | "finished" | undefined;
 
-  const takeValue = (flag: string, nextIdx: number): string | null => {
+  const takeValue = (nextIdx: number): string | null => {
     const v = args[nextIdx];
     if (v === undefined || v.startsWith("--")) return null;
     return v;
@@ -91,36 +89,39 @@ function parseCliFlags(
       resetConsecutiveFailures = true;
     } else if (a === "--retry-failed") {
       retryFailed = true;
-    } else if (a === "--no-gpu-turn") {
-      noGpuTurn = true;
     } else if (a === "--comfy-url") {
-      const v = takeValue(a, i + 1);
-      if (v === null)
+      const v = takeValue(i + 1);
+      if (v === null) {
         return { ok: false, error: `Option ${a} requires a value` };
+      }
       comfyUrl = v;
       i++;
     } else if (a === "--llama-url") {
-      const v = takeValue(a, i + 1);
-      if (v === null)
+      const v = takeValue(i + 1);
+      if (v === null) {
         return { ok: false, error: `Option ${a} requires a value` };
+      }
       llamaUrl = v;
       i++;
     } else if (a === "--card-stop") {
-      const v = takeValue(a, i + 1);
-      if (v === null)
+      const v = takeValue(i + 1);
+      if (v === null) {
         return { ok: false, error: `Option ${a} requires a value` };
+      }
       cardStopPath = v;
       i++;
     } else if (a === "--gpu-turn-dir") {
-      const v = takeValue(a, i + 1);
-      if (v === null)
+      const v = takeValue(i + 1);
+      if (v === null) {
         return { ok: false, error: `Option ${a} requires a value` };
+      }
       gpuTurnDir = v;
       i++;
     } else if (a === "--max-minutes") {
-      const v = takeValue(a, i + 1);
-      if (v === null)
+      const v = takeValue(i + 1);
+      if (v === null) {
         return { ok: false, error: `Option ${a} requires a value` };
+      }
       const num = Number(v);
       if (!Number.isFinite(num) || num <= 0) {
         return {
@@ -131,18 +132,20 @@ function parseCliFlags(
       maxMinutes = num;
       i++;
     } else if (a === "--character") {
-      const v = takeValue(a, i + 1);
-      if (v === null)
+      const v = takeValue(i + 1);
+      if (v === null) {
         return { ok: false, error: `Option ${a} requires a value` };
+      }
       if (!KNOWN_CHARACTER_IDS.has(v)) {
         return { ok: false, error: `Unknown --character "${v}"` };
       }
       characterId = v;
       i++;
     } else if (a === "--scope") {
-      const v = takeValue(a, i + 1);
-      if (v === null)
+      const v = takeValue(i + 1);
+      if (v === null) {
         return { ok: false, error: `Option ${a} requires a value` };
+      }
       if (!VALID_SCOPES.has(v)) {
         return {
           ok: false,
@@ -175,7 +178,6 @@ function parseCliFlags(
       ...(llamaUrl ? { llamaUrl } : {}),
       ...(cardStopPath ? { cardStopPath } : {}),
       ...(gpuTurnDir ? { gpuTurnDir } : {}),
-      noGpuTurn,
       ...(maxMinutes !== undefined ? { maxMinutes } : {}),
       ...(characterId ? { characterId } : {}),
       ...(marksScope ? { marksScope } : {}),
@@ -195,6 +197,7 @@ export function runnerResultExitCode(res: RunnerResult): number {
     Boolean(res.stoppedByMissingDependency) ||
     Boolean(res.stoppedByChecksumMismatch) ||
     Boolean(res.stoppedByUnclearPending) ||
+    Boolean(res.stoppedByPendingInputChanged) ||
     res.stoppedByConsecutiveFailures ||
     res.stoppedByHostUnavailable ||
     Boolean(res.stoppedByActiveLock) ||
@@ -221,12 +224,14 @@ export async function runCli(
       console.log(JSON.stringify(value, null, 2));
     }
   };
+  const failEarly = (error: string): CliRunOutcome => {
+    if (!overrides.silent) console.error(error);
+    return { exitCode: 1, output: { error } };
+  };
 
   const flagRes = parseCliFlags(args);
   if (!flagRes.ok) {
-    const out = { error: flagRes.error };
-    if (!overrides.silent) console.error(flagRes.error);
-    return { exitCode: 1, output: out };
+    return failEarly(flagRes.error);
   }
   const parsed = flagRes.value;
   const cmd = parsed.positional[0];
@@ -235,34 +240,28 @@ export async function runCli(
   const resolvedMaxMinutes =
     overrides.maxMinutes ?? parsed.maxMinutes ?? DEFAULT_PIECE_MINUTES;
   if (!Number.isFinite(resolvedMaxMinutes) || resolvedMaxMinutes <= 0) {
-    const error = `Invalid maxMinutes (${String(resolvedMaxMinutes)}): expected a finite number > 0`;
-    if (!overrides.silent) console.error(error);
-    return { exitCode: 1, output: { error } };
+    return failEarly(
+      `Invalid maxMinutes (${String(resolvedMaxMinutes)}): expected a finite number > 0`,
+    );
   }
 
-  const makeCardOptions = (): RunCardJobsOptions => {
-    const resolvedGpuTurn = parsed.noGpuTurn
-      ? undefined
-      : "gpuTurnDir" in overrides
-        ? overrides.gpuTurnDir
-        : (parsed.gpuTurnDir ?? DEFAULT_GPU_TURN_DIR);
-    return {
-      outputDir: outDir,
-      comfyUrl: overrides.comfyUrl ?? parsed.comfyUrl ?? DEFAULT_COMFY_URL,
-      llamaUrl: overrides.llamaUrl ?? parsed.llamaUrl ?? DEFAULT_LLAMA_URL,
-      cardStopPath:
-        overrides.cardStopPath ?? parsed.cardStopPath ?? DEFAULT_CARD_STOP_PATH,
-      ...(resolvedGpuTurn ? { gpuTurnDir: resolvedGpuTurn } : {}),
-      maxMinutes: resolvedMaxMinutes,
-      resetConsecutiveFailures: parsed.resetConsecutiveFailures,
-      retryFailed: parsed.retryFailed,
-      ...(overrides.editOutputSize !== undefined
-        ? { editOutputSize: overrides.editOutputSize }
-        : {}),
-      ...(overrides.nowMs ? { nowMs: overrides.nowMs } : {}),
-      ...(overrides.fetchFn ? { fetchFn: overrides.fetchFn } : {}),
-    };
-  };
+  const makeCardOptions = (): RunCardJobsOptions => ({
+    outputDir: outDir,
+    comfyUrl: overrides.comfyUrl ?? parsed.comfyUrl ?? DEFAULT_COMFY_URL,
+    llamaUrl: overrides.llamaUrl ?? parsed.llamaUrl ?? DEFAULT_LLAMA_URL,
+    cardStopPath:
+      overrides.cardStopPath ?? parsed.cardStopPath ?? DEFAULT_CARD_STOP_PATH,
+    gpuTurnDir:
+      overrides.gpuTurnDir ?? parsed.gpuTurnDir ?? DEFAULT_GPU_TURN_DIR,
+    maxMinutes: resolvedMaxMinutes,
+    resetConsecutiveFailures: parsed.resetConsecutiveFailures,
+    retryFailed: parsed.retryFailed,
+    ...(overrides.editOutputSize !== undefined
+      ? { editOutputSize: overrides.editOutputSize }
+      : {}),
+    ...(overrides.nowMs ? { nowMs: overrides.nowMs } : {}),
+    ...(overrides.fetchFn ? { fetchFn: overrides.fetchFn } : {}),
+  });
 
   if (cmd === "verify-frozen") {
     const res = await verifyFrozenCharacters(parsed.positional[1]);
@@ -283,17 +282,15 @@ export async function runCli(
   if (cmd === "run-stage-a") {
     const characterId = parsed.characterId ?? parsed.positional[2];
     if (characterId && !KNOWN_CHARACTER_IDS.has(characterId)) {
-      const error = `Unknown characterId "${characterId}"`;
-      if (!overrides.silent) console.error(error);
-      return { exitCode: 1, output: { error } };
+      return failEarly(`Unknown characterId "${characterId}"`);
     }
     let retryIndex = 0;
     if (parsed.positional[3] !== undefined) {
       retryIndex = Number(parsed.positional[3]);
       if (!Number.isInteger(retryIndex) || retryIndex < 0 || retryIndex > 1) {
-        const error = `Invalid retryIndex "${parsed.positional[3]}": expected 0 or 1`;
-        if (!overrides.silent) console.error(error);
-        return { exitCode: 1, output: { error } };
+        return failEarly(
+          `Invalid retryIndex "${parsed.positional[3]}": expected 0 or 1`,
+        );
       }
     }
     const retryReason =
@@ -313,35 +310,52 @@ export async function runCli(
   }
 
   if (cmd === "cutting-pictures") {
-    const accepted = loadAcceptedFinished(outDir);
-    const allJobs = buildCuttingPicturesJobs(accepted);
-    const jobs = parsed.characterId
-      ? allJobs.filter((j) => j.character.id === parsed.characterId)
-      : allJobs;
+    let accepted: Record<string, string>;
+    try {
+      accepted = resolveAcceptedFinished(
+        outDir,
+        parsed.characterId ? [parsed.characterId] : undefined,
+      );
+    } catch (err) {
+      return failEarly(err instanceof Error ? err.message : String(err));
+    }
+    const jobs = buildCuttingPicturesJobs(accepted, parsed.characterId);
     const res = await runCardJobs(jobs, makeCardOptions());
     log(res);
     return { exitCode: runnerResultExitCode(res), output: res };
   }
 
   if (cmd === "changed-pictures") {
-    const accepted = loadAcceptedFinished(outDir);
-    const allJobs = buildChangedPicturesJobs(accepted);
-    const jobs = parsed.characterId
-      ? allJobs.filter((j) => j.character.id === parsed.characterId)
-      : allJobs;
+    let accepted: Record<string, string>;
+    try {
+      accepted = resolveAcceptedFinished(
+        outDir,
+        parsed.characterId ? [parsed.characterId] : undefined,
+      );
+    } catch (err) {
+      return failEarly(err instanceof Error ? err.message : String(err));
+    }
+    const jobs = buildChangedPicturesJobs(accepted, parsed.characterId);
     const res = await runCardJobs(jobs, makeCardOptions());
     log(res);
     return { exitCode: runnerResultExitCode(res), output: res };
   }
 
   if (cmd === "check-marks") {
-    const accepted = loadAcceptedFinished(outDir);
-    const manifest = loadManifest(join(outDir, "manifest.json"));
     const scope = parsed.marksScope ?? "all";
-    const allTargets = buildAllMarksTargets(accepted, scope);
-    const targets = parsed.characterId
-      ? allTargets.filter((t) => t.expectedCharacterId === parsed.characterId)
-      : allTargets;
+    let accepted: Record<string, string> = {};
+    if (scope === "all" || scope === "finished") {
+      try {
+        accepted = resolveAcceptedFinished(
+          outDir,
+          parsed.characterId ? [parsed.characterId] : undefined,
+        );
+      } catch (err) {
+        return failEarly(err instanceof Error ? err.message : String(err));
+      }
+    }
+    const manifest = loadManifest(join(outDir, "manifest.json"));
+    const targets = buildAllMarksTargets(accepted, scope, parsed.characterId);
 
     const report: Array<{
       path: string;

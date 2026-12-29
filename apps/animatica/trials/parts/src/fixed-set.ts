@@ -471,17 +471,42 @@ export function buildStageAJobs(options?: {
   return jobs;
 }
 
+function resolveAuthorizedFinishedRelPath(
+  ch: CharacterDef,
+  acceptedFinished: Readonly<Record<string, string>>,
+): string {
+  const rel = acceptedFinished[ch.id];
+  if (!rel) {
+    throw new Error(
+      `Missing accepted finished picture path for "${ch.id}"; refusing to fall back to a default`,
+    );
+  }
+  const allowed = new Set<string>([`stage-a/${ch.id}/finished.png`]);
+  if (!ch.existingFinished) {
+    allowed.add(`stage-a/${ch.id}/finished-retry-1.png`);
+  }
+  if (!allowed.has(rel)) {
+    throw new Error(
+      `Unauthorized finished picture path "${rel}" for "${ch.id}" (allowed: ${[...allowed].join(", ")})`,
+    );
+  }
+  return rel;
+}
+
 /**
  * Step 1 of Stage B: 12 finished outlines + 24 cutting poses (from accepted finished pictures)
  * and their 24 outlines. Stops before any head detection or part cutting so marks are made blind.
  */
 export function buildCuttingPicturesJobs(
-  acceptedFinished?: Readonly<Record<string, string>>,
+  acceptedFinished: Readonly<Record<string, string>>,
+  characterId?: string,
 ): StageBComfyJobSpec[] {
+  const characters = characterId
+    ? TWELVE_CHARACTERS.filter((c) => c.id === characterId)
+    : TWELVE_CHARACTERS;
   const jobs: StageBComfyJobSpec[] = [];
-  for (const ch of TWELVE_CHARACTERS) {
-    const finishedPath =
-      acceptedFinished?.[ch.id] ?? `stage-a/${ch.id}/finished.png`;
+  for (const ch of characters) {
+    const finishedPath = resolveAuthorizedFinishedRelPath(ch, acceptedFinished);
 
     jobs.push({
       jobId: `stage-b-${ch.id}-finished-outline`,
@@ -537,12 +562,15 @@ export function buildCuttingPicturesJobs(
  * Step 2 of Stage B: 24 changed pictures (from accepted finished pictures) and their outlines.
  */
 export function buildChangedPicturesJobs(
-  acceptedFinished?: Readonly<Record<string, string>>,
+  acceptedFinished: Readonly<Record<string, string>>,
+  characterId?: string,
 ): StageBComfyJobSpec[] {
+  const characters = characterId
+    ? TWELVE_CHARACTERS.filter((c) => c.id === characterId)
+    : TWELVE_CHARACTERS;
   const jobs: StageBComfyJobSpec[] = [];
-  for (const ch of TWELVE_CHARACTERS) {
-    const finishedPath =
-      acceptedFinished?.[ch.id] ?? `stage-a/${ch.id}/finished.png`;
+  for (const ch of characters) {
+    const finishedPath = resolveAuthorizedFinishedRelPath(ch, acceptedFinished);
 
     for (const redrawIdx of [1, 2] as const) {
       const redrawDir = `stage-b/${ch.id}/redraw-${redrawIdx}`;
@@ -806,14 +834,20 @@ export function buildPartsExtractionJobs(): StageBComfyJobSpec[] {
  * 24 cutting poses (full), 24 changed pictures (joints-only), and optionally 12 finished pictures (joints-only).
  */
 export function buildAllMarksTargets(
-  acceptedFinished?: Readonly<Record<string, string>>,
+  acceptedFinished: Readonly<Record<string, string>>,
   scope: "all" | "cutting" | "changed" | "finished" = "all",
+  characterId?: string,
 ): MarksRequirement[] {
+  const characters = characterId
+    ? TWELVE_CHARACTERS.filter((c) => c.id === characterId)
+    : TWELVE_CHARACTERS;
   const targets: MarksRequirement[] = [];
-  for (const ch of TWELVE_CHARACTERS) {
+  for (const ch of characters) {
     if (scope === "all" || scope === "finished") {
-      const finishedPath =
-        acceptedFinished?.[ch.id] ?? `stage-a/${ch.id}/finished.png`;
+      const finishedPath = resolveAuthorizedFinishedRelPath(
+        ch,
+        acceptedFinished,
+      );
       targets.push({
         marksRelPath: `stage-a/${ch.id}/marks.json`,
         expectedCharacterId: ch.id,
@@ -859,12 +893,15 @@ export function buildAllMarksTargets(
 }
 
 export function buildStageBJobs(
-  acceptedFinished?: Readonly<Record<string, string>>,
+  acceptedFinished: Readonly<Record<string, string>>,
+  characterId?: string,
 ): StageBJobSpec[] {
+  const filterByChar = <T extends { character: CharacterDef }>(list: T[]) =>
+    characterId ? list.filter((j) => j.character.id === characterId) : list;
   return [
-    ...buildCuttingPicturesJobs(acceptedFinished),
-    ...buildChangedPicturesJobs(acceptedFinished),
-    ...buildJointsJobs(),
-    ...buildPartsExtractionJobs(),
+    ...buildCuttingPicturesJobs(acceptedFinished, characterId),
+    ...buildChangedPicturesJobs(acceptedFinished, characterId),
+    ...filterByChar(buildJointsJobs()),
+    ...filterByChar(buildPartsExtractionJobs()),
   ];
 }

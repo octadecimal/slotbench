@@ -53,7 +53,7 @@ Reproducible TypeScript implementation for `animatica-foundation/11` ("Prove par
 
    If stopped via `C:\code\animatica-briefs\card-stop.txt` or the 15-minute piece limit, re-run the same command to resume from `C:\code\animatica-parts-trial\manifest.json`.
 
-5. **Run Stage B (after Stage A is approved):**
+5. **Run Stage B (after Stage A is approved and `accepted.json` is written with `{ "<character>": { "try": 1 | 2, "sha256": "<hex>" } }` for each character):**
 
    - **Cutting pictures** (12 finished outlines + 24 cutting poses + 24 cutting outlines; stops before any part extraction so marks are made blind):
      ```powershell

@@ -4,11 +4,16 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
-import { ImageHostError, type ImageHostResult } from "@slotbench/image-host";
+import {
+  ImageHostError,
+  type ImageHostPicture,
+  type ImageHostResult,
+} from "@slotbench/image-host";
 import {
   parseFindPartsResult,
   type FindPartsInput,
@@ -260,11 +265,119 @@ function toMutablePoints(
 }
 
 /**
- * Single parser + atomic writer for llama-server joint replies.
+ * Save a raw ComfyUI reply (prompt metadata + PNG buffers) to disk BEFORE parsing/writing final outputs.
  */
-export function parseAndWriteLlamaJointsResult(params: {
+export function savePendingComfyReply(
+  rawDirAbs: string,
+  result: ImageHostResult,
+): void {
+  mkdirSync(rawDirAbs, { recursive: true });
+  const files: Array<{
+    filename: string;
+    format: "png";
+    file: string;
+    width: number;
+    height: number;
+  }> = [];
+  for (let i = 0; i < result.pictures.length; i++) {
+    const pic = result.pictures[i]!;
+    const file = `pic-${String(i)}.png`;
+    writeBytesAtomic(join(rawDirAbs, file), pic.bytes);
+    files.push({
+      filename: pic.filename,
+      format: "png",
+      file,
+      width: pic.size.width,
+      height: pic.size.height,
+    });
+  }
+  writeBytesAtomic(
+    join(rawDirAbs, "meta.json"),
+    JSON.stringify(
+      {
+        promptId: result.promptId,
+        clientId: result.clientId,
+        files,
+      },
+      null,
+      2,
+    ),
+  );
+}
+
+const PendingComfyMetaSchema = z.object({
+  promptId: z.string(),
+  clientId: z.string(),
+  files: z.array(
+    z.object({
+      filename: z.string(),
+      format: z.literal("png"),
+      file: z.string(),
+      width: z.number().int().positive(),
+      height: z.number().int().positive(),
+    }),
+  ),
+});
+
+export async function loadPendingComfyReply(
+  rawDirAbs: string,
+): Promise<ImageHostResult | null> {
+  const metaPath = join(rawDirAbs, "meta.json");
+  if (!existsSync(metaPath)) return null;
+  try {
+    const meta = PendingComfyMetaSchema.parse(
+      JSON.parse(readFileSync(metaPath, "utf8")),
+    );
+    const pictures: ImageHostPicture[] = [];
+    for (const f of meta.files) {
+      const p = join(rawDirAbs, f.file);
+      if (!existsSync(p)) return null;
+      const bytes = readFileSync(p);
+      const decoded = await sharp(bytes)
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      pictures.push({
+        filename: f.filename,
+        format: "png",
+        bytes,
+        rgba: new Uint8Array(
+          decoded.data.buffer,
+          decoded.data.byteOffset,
+          decoded.data.byteLength,
+        ),
+        size: { width: decoded.info.width, height: decoded.info.height },
+      });
+    }
+    return {
+      promptId: meta.promptId,
+      clientId: meta.clientId,
+      pictures,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function savePendingLlamaReply(
+  rawAbsPath: string,
+  rawText: string,
+): void {
+  writeBytesAtomic(rawAbsPath, rawText);
+}
+
+export function removePendingRawArtifact(absPath: string): void {
+  if (existsSync(absPath)) {
+    rmSync(absPath, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Pure parse + validation for a llama-server joint reply (separated from disk write
+ * so write errors never discard a valid saved reply).
+ */
+export function parseLlamaJointsReply(params: {
   responseBody: unknown;
-  destPath: string;
   nativeSize: NativeSize;
   expectedNames: readonly string[];
   model: string;
@@ -276,7 +389,7 @@ export function parseAndWriteLlamaJointsResult(params: {
     outputHeight: params.nativeSize.height,
     expectedNames: params.expectedNames,
   });
-  const payload: SavedSlice10JointsFile = {
+  return {
     model: params.model,
     seed: params.seed,
     width: params.nativeSize.width,
@@ -287,7 +400,23 @@ export function parseAndWriteLlamaJointsResult(params: {
       ? { tips: toMutablePoints(parsed.tips) }
       : {}),
   };
-  writeBytesAtomic(params.destPath, JSON.stringify(payload, null, 2));
+}
+
+/**
+ * Single parser + atomic writer for llama-server joint replies.
+ */
+export function parseAndWriteLlamaJointsResult(params: {
+  responseBody: unknown;
+  destPath: string;
+  nativeSize: NativeSize;
+  expectedNames: readonly string[];
+  model: string;
+  seed: number;
+  writeFile?: (destPath: string, content: string) => void;
+}): SavedSlice10JointsFile {
+  const payload = parseLlamaJointsReply(params);
+  const writer = params.writeFile ?? writeBytesAtomic;
+  writer(params.destPath, JSON.stringify(payload, null, 2));
   return payload;
 }
 

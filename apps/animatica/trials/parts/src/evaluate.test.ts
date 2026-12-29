@@ -18,7 +18,7 @@ import { runCli } from "./cli.js";
 import { TWELVE_CHARACTERS, type CharacterDef } from "./fixed-set.js";
 import { CHARACTER_KINDS } from "./kinds.js";
 import { sealHandMarks } from "./marks.js";
-import { sha256File } from "./runner.js";
+import { loadManifest, saveManifest, sha256File } from "./runner.js";
 
 const N = 128;
 
@@ -474,18 +474,39 @@ describe("Finding 20 & evaluate: full 12-character Stage B CLI run and single-fa
     const servers = await createSyntheticStageBServers();
 
     try {
-      // Seed all 12 finished pictures
+      // Seed all 12 finished pictures + Stage A manifest entries + accepted.json
+      const manifestPath = join(outDir, "manifest.json");
+      const manifest = loadManifest(manifestPath);
+      const accepted: Record<string, { try: 1; sha256: string }> = {};
       for (const ch of TWELVE_CHARACTERS) {
-        const fin = join(outDir, `stage-a/${ch.id}/finished.png`);
+        const rel = `stage-a/${ch.id}/finished.png`;
+        const fin = join(outDir, rel);
         mkdirSync(dirname(fin), { recursive: true });
         writeFileSync(fin, servers.pngPose);
+        const sha = sha256File(fin);
+        manifest.entries[`stage-a-${ch.id}`] = {
+          jobId: `stage-a-${ch.id}`,
+          backend: "comfy",
+          status: "completed",
+          outputPath: rel,
+          sha256: sha,
+          seed: ch.baseSeed,
+          durationSeconds: 1,
+          completedAt: "2026-12-28T22:00:00Z",
+        };
+        accepted[ch.id] = { try: 1, sha256: sha };
       }
+      saveManifest(manifestPath, manifest);
+      writeFileSync(
+        join(outDir, "accepted.json"),
+        JSON.stringify(accepted, null, 2),
+      );
 
       const cliOpts = {
         comfyUrl: servers.comfyUrl,
         llamaUrl: servers.llamaUrl,
         cardStopPath,
-        gpuTurnDir: undefined,
+        gpuTurnDir: join(outDir, "gpu-turn"),
         editOutputSize: N,
         stepDeg: 60,
         silent: true,

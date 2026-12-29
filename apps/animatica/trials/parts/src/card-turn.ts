@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { basename, dirname, extname, join, relative } from "node:path";
 import { z } from "zod";
-import { TWELVE_CHARACTERS } from "./fixed-set.js";
+import { TWELVE_CHARACTERS, type CharacterDef } from "./fixed-set.js";
 
 export const DEFAULT_CARD_STOP_PATH =
   "C:\\code\\animatica-briefs\\card-stop.txt";
@@ -52,8 +52,12 @@ export type RunnerManifestEntry = {
   inputChecksums?: Record<string, string> | undefined;
   requestHash?: string | undefined;
   pendingPrefix?: string | undefined;
+  pendingRawPath?: string | undefined;
+  expectedBoneNames?: string[] | undefined;
+  llamaModel?: string | undefined;
   seed: number;
-  durationSeconds: number;
+  /** Elapsed request duration in seconds, or `null` when recovered without a known timing. */
+  durationSeconds: number | null;
   reason?: string | undefined;
   retryReason?: string | undefined;
   completedAt: string;
@@ -65,6 +69,23 @@ export type RunnerManifest = {
   superseded?: SupersededRecord[] | undefined;
   entries: Record<string, RunnerManifestEntry>;
 };
+
+export type ManifestDurationSummary = {
+  knownDurationSeconds: number;
+  knownCount: number;
+  unknownDurationCount: number;
+};
+
+export const AcceptedEntrySchema = z
+  .object({
+    try: z.union([z.literal(1), z.literal(2)]),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  })
+  .strict();
+
+export const AcceptedFileSchema = z.record(z.string(), AcceptedEntrySchema);
+
+export type AcceptedEntry = z.infer<typeof AcceptedEntrySchema>;
 
 export function sha256Buffer(buf: Uint8Array | string): string {
   return createHash("sha256").update(buf).digest("hex");
@@ -90,12 +111,16 @@ export function writeBytesAtomic(
 
 /**
  * Copy the first three finished pictures of the fixed set from `evidenceRoot`
- * into `outputDir/stage-a/<id>/finished.png` and verify each SHA-256 checksum.
+ * into `outputDir/stage-a/<id>/finished.png`, verify each SHA-256 checksum,
+ * and record their completed entries in `manifest.json`.
  */
 export function copyFirstThreeFinishedPictures(
   outputDir: string,
   evidenceRoot = DEFAULT_EVIDENCE_ROOT,
 ): CopiedPictureRecord[] {
+  const manifestPath = join(outputDir, "manifest.json");
+  const manifest = loadManifest(manifestPath);
+  const nowIso = new Date().toISOString();
   const records: CopiedPictureRecord[] = [];
   for (const ch of TWELVE_CHARACTERS) {
     if (!ch.existingFinished) continue;
@@ -109,7 +134,8 @@ export function copyFirstThreeFinishedPictures(
         `Checksum mismatch for ${sourcePath}: got ${sourceHash}, expected ${ch.existingFinished.sha256}`,
       );
     }
-    const destPath = join(outputDir, "stage-a", ch.id, "finished.png");
+    const relPath = `stage-a/${ch.id}/finished.png`;
+    const destPath = join(outputDir, relPath);
     mkdirSync(dirname(destPath), { recursive: true });
     copyFileSync(sourcePath, destPath);
     const destHash = sha256File(destPath);
@@ -118,6 +144,20 @@ export function copyFirstThreeFinishedPictures(
         `Copied checksum mismatch for ${destPath}: got ${destHash}, expected ${ch.existingFinished.sha256}`,
       );
     }
+    manifest.entries[`stage-a-${ch.id}`] = {
+      jobId: `stage-a-${ch.id}`,
+      backend: "comfy",
+      status: "completed",
+      outputPath: relPath,
+      sha256: destHash,
+      nativeSize: {
+        width: ch.existingFinished.width,
+        height: ch.existingFinished.height,
+      },
+      seed: 0,
+      durationSeconds: 0,
+      completedAt: nowIso,
+    };
     records.push({
       characterId: ch.id,
       sourcePath,
@@ -125,6 +165,7 @@ export function copyFirstThreeFinishedPictures(
       sha256: destHash,
     });
   }
+  saveManifest(manifestPath, manifest);
   return records;
 }
 
@@ -163,8 +204,11 @@ const ManifestSchema = z.object({
       inputChecksums: z.record(z.string(), z.string()).optional(),
       requestHash: z.string().optional(),
       pendingPrefix: z.string().optional(),
+      pendingRawPath: z.string().optional(),
+      expectedBoneNames: z.array(z.string()).optional(),
+      llamaModel: z.string().optional(),
       seed: z.number(),
-      durationSeconds: z.number().default(0),
+      durationSeconds: z.number().nullable().default(null),
       reason: z.string().optional(),
       retryReason: z.string().optional(),
       completedAt: z.string(),
@@ -184,18 +228,146 @@ export function saveManifest(
   writeBytesAtomic(manifestPath, JSON.stringify(manifest, null, 2));
 }
 
-export function loadAcceptedFinished(
+/**
+ * Sum only known (`!== null`) request durations across completed manifest entries
+ * and report the count of entries whose duration is unknown (`null`).
+ */
+export function summarizeManifestDurations(
+  manifest: RunnerManifest,
+): ManifestDurationSummary {
+  let knownDurationSeconds = 0;
+  let knownCount = 0;
+  let unknownDurationCount = 0;
+  for (const entry of Object.values(manifest.entries)) {
+    if (entry.status !== "completed") continue;
+    if (
+      typeof entry.durationSeconds === "number" &&
+      Number.isFinite(entry.durationSeconds)
+    ) {
+      knownDurationSeconds += entry.durationSeconds;
+      knownCount++;
+    } else {
+      unknownDurationCount++;
+    }
+  }
+  return {
+    knownDurationSeconds: Number(knownDurationSeconds.toFixed(2)),
+    knownCount,
+    unknownDurationCount,
+  };
+}
+
+/**
+ * Derive the only authorized Stage A finished picture path and manifest job ID
+ * for a character and accepted attempt number (`try: 1 | 2`).
+ */
+export function stageAAuthorizedTarget(
+  ch: CharacterDef,
+  attempt: 1 | 2,
+): { relPath: string; jobId: string } {
+  if (attempt === 1) {
+    return {
+      relPath: `stage-a/${ch.id}/finished.png`,
+      jobId: `stage-a-${ch.id}`,
+    };
+  }
+  if (ch.existingFinished) {
+    throw new Error(
+      `accepted.json for "${ch.id}" specifies try 2, but existing finished character only allows try 1`,
+    );
+  }
+  return {
+    relPath: `stage-a/${ch.id}/finished-retry-1.png`,
+    jobId: `stage-a-${ch.id}-retry-1`,
+  };
+}
+
+/**
+ * Require and validate `accepted.json` (Point 3):
+ * - Format: `{ "<characterId>": { "try": 1 | 2, "sha256": "<64-hex>" } }` (no path fields, no defaults).
+ * - Path follows strictly from `(characterId, try)`.
+ * - File on disk and `manifest.json` entry must both exist and match `sha256`.
+ */
+export function resolveAcceptedFinished(
   outputDir: string,
+  characterIds?: readonly string[],
 ): Record<string, string> {
   const acceptedPath = join(outputDir, "accepted.json");
-  if (!existsSync(acceptedPath)) return {};
-  return z
-    .record(z.string(), z.string())
-    .parse(JSON.parse(readFileSync(acceptedPath, "utf8")));
+  if (!existsSync(acceptedPath)) {
+    throw new Error(
+      `Missing required accepted.json at ${acceptedPath}; refusing to pick a default finished picture`,
+    );
+  }
+  const parsed = AcceptedFileSchema.parse(
+    JSON.parse(readFileSync(acceptedPath, "utf8")),
+  );
+
+  const byId = new Map(TWELVE_CHARACTERS.map((c) => [c.id, c]));
+  for (const key of Object.keys(parsed)) {
+    if (!byId.has(key)) {
+      throw new Error(`Unknown character "${key}" in accepted.json`);
+    }
+  }
+
+  const manifestPath = join(outputDir, "manifest.json");
+  if (!existsSync(manifestPath)) {
+    throw new Error(
+      `Missing required manifest.json at ${manifestPath}; cannot verify accepted.json checksums`,
+    );
+  }
+  const manifest = loadManifest(manifestPath);
+
+  const targets = characterIds
+    ? characterIds.map((id) => {
+        const ch = byId.get(id);
+        if (!ch) throw new Error(`Unknown characterId "${id}"`);
+        return ch;
+      })
+    : [...TWELVE_CHARACTERS];
+
+  const resolved: Record<string, string> = {};
+  for (const ch of targets) {
+    const entry = parsed[ch.id];
+    if (!entry) {
+      throw new Error(`Missing required entry for "${ch.id}" in accepted.json`);
+    }
+    const { relPath, jobId } = stageAAuthorizedTarget(ch, entry.try);
+    const absPath = join(outputDir, relPath);
+    if (!existsSync(absPath)) {
+      throw new Error(
+        `Accepted finished picture for "${ch.id}" (try ${String(entry.try)}) does not exist at ${relPath}`,
+      );
+    }
+    const diskHash = sha256File(absPath);
+    if (diskHash !== entry.sha256) {
+      throw new Error(
+        `Accepted picture checksum mismatch on disk for "${ch.id}" (${relPath}): file=${diskHash}, accepted=${entry.sha256}`,
+      );
+    }
+    const manifestEntry = manifest.entries[jobId];
+    if (manifestEntry?.status !== "completed") {
+      throw new Error(
+        `Accepted picture for "${ch.id}" (${jobId}) is not recorded as completed in manifest.json`,
+      );
+    }
+    if (manifestEntry.outputPath !== relPath) {
+      throw new Error(
+        `Manifest outputPath mismatch for "${jobId}": got "${manifestEntry.outputPath}", expected "${relPath}"`,
+      );
+    }
+    if (manifestEntry.sha256 !== entry.sha256) {
+      throw new Error(
+        `Accepted picture checksum mismatch in manifest for "${ch.id}" (${jobId}): manifest=${manifestEntry.sha256 ?? "none"}, accepted=${entry.sha256}`,
+      );
+    }
+    resolved[ch.id] = relPath;
+  }
+  return resolved;
 }
 
 const LockSchema = z.object({
   pid: z.number().int().positive(),
+  token: z.string().min(1).optional(),
   startedAt: z.string(),
 });
 
@@ -216,17 +388,19 @@ function isProcessAlive(pid: number): boolean {
 export function acquireOutputLock(
   outputDir: string,
 ):
-  | { acquired: true; lockPath: string }
+  | { acquired: true; lockPath: string; ownerToken: string }
   | { acquired: false; pid: number; lockPath: string } {
   mkdirSync(outputDir, { recursive: true });
   const lockPath = join(outputDir, "runner.lock");
+  const ownerToken = randomUUID();
   const payload = JSON.stringify({
     pid: process.pid,
+    token: ownerToken,
     startedAt: new Date().toISOString(),
   });
   try {
     writeFileSync(lockPath, payload, { flag: "wx" });
-    return { acquired: true, lockPath };
+    return { acquired: true, lockPath, ownerToken };
   } catch (err) {
     if (
       typeof err !== "object" ||
@@ -254,18 +428,37 @@ export function acquireOutputLock(
     return { acquired: false, pid: existingPid, lockPath };
   }
   writeBytesAtomic(lockPath, payload);
-  return { acquired: true, lockPath };
+  return { acquired: true, lockPath, ownerToken };
 }
 
-export function releaseOutputLock(lockPath: string): void {
+export function releaseOutputLock(lockPath: string, ownerToken?: string): void {
   if (!existsSync(lockPath)) return;
   try {
     const parsed = LockSchema.safeParse(
       JSON.parse(readFileSync(lockPath, "utf8")),
     );
-    if (parsed.success && parsed.data.pid === process.pid) unlinkSync(lockPath);
+    if (!parsed.success || parsed.data.pid !== process.pid) return;
+    if (ownerToken && parsed.data.token !== ownerToken) return;
+    unlinkSync(lockPath);
   } catch {
     // Ignore unreadable lock on cleanup
+  }
+}
+
+export function isGpuTurnOwnedBy(
+  gpuTurnDir: string,
+  ownerToken: string,
+): { owned: boolean; actualOwner: string } {
+  const ownerFile = join(gpuTurnDir, "owner.txt");
+  if (!existsSync(ownerFile)) {
+    return { owned: false, actualOwner: "missing owner.txt" };
+  }
+  try {
+    const content = readFileSync(ownerFile, "utf8").trim();
+    const owned = content.includes(`token=${ownerToken}`);
+    return { owned, actualOwner: content || "empty owner.txt" };
+  } catch {
+    return { owned: false, actualOwner: "unreadable owner.txt" };
   }
 }
 
@@ -274,21 +467,29 @@ export function acquireGpuTurn(
   maxMinutes: number,
   startedAtIso: string,
   writeOwnerFile: (path: string, content: string) => void = writeFileSync,
-  onCreated?: () => void,
-): { acquired: true } | { acquired: false; owner: string } {
+  onCreated?: (ownerToken: string) => void,
+): { acquired: true; ownerToken: string } | { acquired: false; owner: string } {
   let createdDir = false;
+  const ownerToken = randomUUID();
   try {
     mkdirSync(gpuTurnDir, { recursive: false });
     createdDir = true;
-    onCreated?.();
+    onCreated?.(ownerToken);
     writeOwnerFile(
       join(gpuTurnDir, "owner.txt"),
-      `animatica-foundation-11 pid=${String(process.pid)} maxMinutes=${String(maxMinutes)} startedAt=${startedAtIso}\n`,
+      `animatica-foundation-11 pid=${String(process.pid)} token=${ownerToken} maxMinutes=${String(maxMinutes)} startedAt=${startedAtIso}\n`,
     );
-    return { acquired: true };
+    return { acquired: true, ownerToken };
   } catch (err) {
     if (createdDir) {
-      releaseGpuTurn(gpuTurnDir);
+      const ownerFile = join(gpuTurnDir, "owner.txt");
+      if (
+        !existsSync(ownerFile) ||
+        isGpuTurnOwnedBy(gpuTurnDir, ownerToken).owned
+      ) {
+        if (existsSync(ownerFile)) unlinkSync(ownerFile);
+        if (existsSync(gpuTurnDir)) rmdirSync(gpuTurnDir);
+      }
       throw err;
     }
     if (
@@ -307,10 +508,22 @@ export function acquireGpuTurn(
   }
 }
 
-export function releaseGpuTurn(gpuTurnDir: string): void {
+/**
+ * Remove `gpuTurnDir` ONLY when `owner.txt` still carries our `ownerToken`.
+ * If another process took over the lock, leaves `owner.txt` and `gpuTurnDir` untouched.
+ */
+export function releaseGpuTurn(
+  gpuTurnDir: string,
+  ownerToken: string,
+): boolean {
+  if (!existsSync(gpuTurnDir)) return false;
+  if (!isGpuTurnOwnedBy(gpuTurnDir, ownerToken).owned) {
+    return false;
+  }
   const ownerFile = join(gpuTurnDir, "owner.txt");
   if (existsSync(ownerFile)) unlinkSync(ownerFile);
   if (existsSync(gpuTurnDir)) rmdirSync(gpuTurnDir);
+  return true;
 }
 
 export function computeInputChecksums(
@@ -343,6 +556,17 @@ export function sameStringRecord(
   return { equal: true };
 }
 
+function nextPrevTag(dir: string, stem: string, ext: string): string {
+  let idx = 1;
+  while (
+    existsSync(join(dir, `${stem}.prev-${String(idx)}${ext}`)) ||
+    existsSync(join(dir, `${stem}.prev-${String(idx)}.reason.json`))
+  ) {
+    idx++;
+  }
+  return `prev-${String(idx)}`;
+}
+
 export function archiveSupersededOutput(params: {
   outputDir: string;
   destPath: string;
@@ -353,9 +577,7 @@ export function archiveSupersededOutput(params: {
   const ext = extname(params.destPath);
   const dir = dirname(params.destPath);
   const stem = basename(params.destPath, ext);
-  let idx = 1;
-  while (existsSync(join(dir, `${stem}.prev-${String(idx)}${ext}`))) idx++;
-  const tag = `prev-${String(idx)}`;
+  const tag = nextPrevTag(dir, stem, ext);
 
   let archivedRelPath: string | undefined;
   if (existsSync(params.destPath)) {
@@ -398,5 +620,70 @@ export function archiveSupersededOutput(params: {
     ...(params.previous.sha256
       ? { previousSha256: params.previous.sha256 }
       : {}),
+  };
+}
+
+/**
+ * Save recovered bytes from a stale pending job aside (`<stem>.prev-N.<ext>` + `.reason.json`)
+ * without touching `destPath` or counting the recovered work as completed/reconciled.
+ */
+export function saveRecoveredAside(params: {
+  outputDir: string;
+  destPath: string;
+  previous: RunnerManifestEntry;
+  reason: string;
+  archivedAtIso: string;
+  payloadBytes?: Uint8Array | string;
+  extraFiles?: ReadonlyArray<{ suffix: string; bytes: Uint8Array }>;
+}): SupersededRecord {
+  const ext = extname(params.destPath);
+  const dir = dirname(params.destPath);
+  const stem = basename(params.destPath, ext);
+  const tag = nextPrevTag(dir, stem, ext);
+  mkdirSync(dir, { recursive: true });
+
+  let archivedRelPath: string | undefined;
+  let savedSha: string | undefined;
+  if (params.payloadBytes !== undefined) {
+    const archivedAbs = join(dir, `${stem}.${tag}${ext}`);
+    writeBytesAtomic(archivedAbs, params.payloadBytes);
+    archivedRelPath = toPosixRel(params.outputDir, archivedAbs);
+    savedSha = sha256File(archivedAbs);
+  }
+  const savedExtraPaths: string[] = [];
+  if (params.extraFiles) {
+    for (const f of params.extraFiles) {
+      const p = join(dir, `${stem}.${tag}.${f.suffix}`);
+      writeBytesAtomic(p, f.bytes);
+      savedExtraPaths.push(toPosixRel(params.outputDir, p));
+    }
+  }
+  const reasonAbs = join(dir, `${stem}.${tag}.reason.json`);
+  writeBytesAtomic(
+    reasonAbs,
+    JSON.stringify(
+      {
+        jobId: params.previous.jobId,
+        archivedAt: params.archivedAtIso,
+        reason: params.reason,
+        archivedPath: archivedRelPath,
+        ...(savedExtraPaths.length > 0 ? { extraPaths: savedExtraPaths } : {}),
+        previousEntry: params.previous,
+      },
+      null,
+      2,
+    ),
+  );
+  return {
+    jobId: params.previous.jobId,
+    archivedAt: params.archivedAtIso,
+    reason: params.reason,
+    ...(archivedRelPath
+      ? { archivedPath: archivedRelPath }
+      : savedExtraPaths[0]
+        ? { archivedPath: savedExtraPaths[0] }
+        : {}),
+    reasonFilePath: toPosixRel(params.outputDir, reasonAbs),
+    ...(savedSha ? { previousSha256: savedSha } : {}),
   };
 }

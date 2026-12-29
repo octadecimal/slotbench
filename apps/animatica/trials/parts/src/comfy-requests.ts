@@ -24,7 +24,6 @@ import {
 } from "./card-turn.js";
 import type { StageAJobSpec, StageBComfyJobSpec } from "./fixed-set.js";
 import { buildFindPartsQueriesForKind, type Point2D } from "./kinds.js";
-import { parseAndWriteComfyResult } from "./result-io.js";
 
 export const DEFAULT_COMFY_URL = "http://127.0.0.1:8188";
 export const DEFAULT_QUEUE_TIMEOUT_MS = 5000;
@@ -693,19 +692,25 @@ const HistoryEntrySchema = z.object({
 export async function reconcilePendingComfyJob(params: {
   job: StageAJobSpec | StageBComfyJobSpec;
   existing: RunnerManifestEntry;
-  prepared: PreparedComfyJob;
-  outputDir: string;
-  destPath: string;
+  expectedSize: NativeSize;
   comfyUrl: string;
   fetchFn: typeof fetch;
   timeoutMs: number;
 }): Promise<
-  | { status: "recovered-host"; outputFiles?: Record<string, string> }
+  | { status: "recovered-raw"; hostResult: ImageHostResult }
   | { status: "failed-host"; reason: string }
   | { status: "unclear" }
 > {
   if (!params.existing.pendingPrefix) return { status: "unclear" };
-  const expectedSize = params.existing.nativeSize ?? params.prepared.nativeSize;
+  const expectedSize = params.existing.nativeSize ?? params.expectedSize;
+  const isFindParts =
+    params.job.kind === "find-parts-names" ||
+    params.job.kind === "find-parts-points";
+  const expectedPicCount = isFindParts
+    ? params.job.character.hasTail
+      ? 5
+      : 4
+    : 1;
   try {
     const res = await params.fetchFn(`${params.comfyUrl}/history`, {
       signal: AbortSignal.timeout(Math.max(1, params.timeoutMs)),
@@ -737,12 +742,11 @@ export async function reconcilePendingComfyJob(params: {
         return { status: "unclear" };
       }
       const images = entry.outputs[matchedSaveNodeId]?.images;
-      const { minPictures, maxPictures } = params.prepared.hostJob.output;
       if (!images || images.length === 0) return { status: "unclear" };
-      if (images.length < minPictures || images.length > maxPictures) {
+      if (images.length !== expectedPicCount) {
         return {
           status: "failed-host",
-          reason: `Reconciled picture count ${String(images.length)} outside expected ${String(minPictures)}..${String(maxPictures)}`,
+          reason: `Reconciled picture count ${String(images.length)} != expected ${String(expectedPicCount)}`,
         };
       }
 
@@ -791,20 +795,7 @@ export async function reconcilePendingComfyJob(params: {
         clientId: entry.prompt[3].client_id ?? "recovered",
         pictures,
       };
-      const written = await parseAndWriteComfyResult({
-        job: params.job,
-        result: hostResult,
-        outputDir: params.outputDir,
-        destPath: params.destPath,
-        nativeSize: expectedSize,
-        ...(params.prepared.findPartsInput
-          ? { findPartsInput: params.prepared.findPartsInput }
-          : {}),
-      });
-      return {
-        status: "recovered-host",
-        ...(written.outputFiles ? { outputFiles: written.outputFiles } : {}),
-      };
+      return { status: "recovered-raw", hostResult };
     }
     return { status: "unclear" };
   } catch {

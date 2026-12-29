@@ -48,8 +48,8 @@ import {
   buildSamDetectGraph,
   buildStageAComfyGraph,
   copyFirstThreeFinishedPictures,
-  loadAcceptedFinished,
   loadManifest,
+  resolveAcceptedFinished,
   runCardJobs,
   saveManifest,
   sha256File,
@@ -252,6 +252,54 @@ function createSealedMarksForCharacter(params: {
     ...(parts ? { parts } : {}),
     joints,
   });
+}
+
+function seedAcceptedFinished(
+  outDir: string,
+  characters: readonly CharacterDef[],
+  png: Buffer,
+  attempt: 1 | 2 = 1,
+): Record<string, string> {
+  const manifestPath = join(outDir, "manifest.json");
+  const manifest = loadManifest(manifestPath);
+  const accepted: Record<string, { try: 1 | 2; sha256: string }> = {};
+  const map: Record<string, string> = {};
+  for (const ch of characters) {
+    const rel =
+      attempt === 2
+        ? `stage-a/${ch.id}/finished-retry-1.png`
+        : `stage-a/${ch.id}/finished.png`;
+    const jobId =
+      attempt === 2 ? `stage-a-${ch.id}-retry-1` : `stage-a-${ch.id}`;
+    const abs = join(outDir, rel);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, png);
+    const sha = sha256File(abs);
+    manifest.entries[jobId] = {
+      jobId,
+      backend: "comfy",
+      status: "completed",
+      outputPath: rel,
+      sha256: sha,
+      seed: ch.baseSeed,
+      durationSeconds: 1,
+      completedAt: "2026-12-28T22:00:00Z",
+    };
+    accepted[ch.id] = { try: attempt, sha256: sha };
+    map[ch.id] = rel;
+  }
+  saveManifest(manifestPath, manifest);
+  writeFileSync(
+    join(outDir, "accepted.json"),
+    JSON.stringify(accepted, null, 2),
+  );
+  return map;
+}
+
+function defaultFinishedMap(): Record<string, string> {
+  return Object.fromEntries(
+    TWELVE_CHARACTERS.map((c) => [c.id, `stage-a/${c.id}/finished.png`]),
+  );
 }
 
 async function createMockComfyServer(options?: {
@@ -1013,15 +1061,17 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
       mkdirSync(dirname(join(outDir, finishedRel)), { recursive: true });
       writeFileSync(join(outDir, finishedRel), await makeSolidPng(768, 768));
 
-      const jobs = buildCuttingPicturesJobs().filter(
+      const jobs = buildCuttingPicturesJobs(defaultFinishedMap(), ch.id).filter(
         (j) => j.jobId === `stage-b-${ch.id}-finished-outline`,
       );
+      const gpuTurnDir = join(outDir, "gpu-turn");
 
       // Stop file created during upload -> ZERO /prompt submissions
       const res1 = await runCardJobs(jobs, {
         outputDir: outDir,
         comfyUrl: mock.comfyUrl,
         cardStopPath,
+        gpuTurnDir,
         nowMs: () => fakeNowMs,
       });
       expect(res1.stoppedByCardStop).toBe(true);
@@ -1035,6 +1085,7 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
         outputDir: outDir,
         comfyUrl: mock.comfyUrl,
         cardStopPath,
+        gpuTurnDir,
         nowMs: () => fakeNowMs,
       });
       expect(res2.stoppedByTimeBudget).toBe(true);
@@ -1057,11 +1108,13 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
       writeFileSync(join(cutDir, "outline.png"), await makeSolidPng(128, 128));
       writeFileSync(join(cutDir, "marks.json"), "not json");
 
+      const gpuTurnDir = join(outDir, "gpu-turn");
       const partsOutcome = await runCli(
-        ["parts", outDir, "--character", ch.id, "--no-gpu-turn"],
+        ["parts", outDir, "--character", ch.id],
         {
           comfyUrl: mock.comfyUrl,
           cardStopPath: join(outDir, "card-stop.txt"),
+          gpuTurnDir,
           silent: true,
         },
       );
@@ -1072,10 +1125,12 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
       expect(mock.getSubmitted()).toBe(0);
 
       const jointsOutcome = await runCli(
-        ["joints", outDir, "--character", ch.id, "--no-gpu-turn"],
+        ["joints", outDir, "--character", ch.id],
         {
+          comfyUrl: mock.comfyUrl,
           llamaUrl: llama.llamaUrl,
           cardStopPath: join(outDir, "card-stop.txt"),
+          gpuTurnDir,
           silent: true,
         },
       );
@@ -1169,10 +1224,12 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
       expect(fpJobs).toHaveLength(2);
 
       // Run 1: submission 1 (find-parts-names) drops ack -> stops unclear pending
+      const gpuTurnDir = join(outDir, "gpu-turn");
       const run1 = await runCardJobs(fpJobs, {
         outputDir: outDir,
         comfyUrl: mock.comfyUrl,
         cardStopPath: join(outDir, "card-stop.txt"),
+        gpuTurnDir,
       });
       expect(run1.stoppedByUnclearPending).toBe(fpJobs[0]!.jobId);
       expect(mock.getSubmitted()).toBe(1);
@@ -1182,6 +1239,7 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
         outputDir: outDir,
         comfyUrl: mock.comfyUrl,
         cardStopPath: join(outDir, "card-stop.txt"),
+        gpuTurnDir,
       });
       expect(run2.reconciled).toEqual([fpJobs[0]!.jobId]);
       expect(run2.completed).toEqual([fpJobs[1]!.jobId]);
@@ -1261,6 +1319,7 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
         outputDir: outDir,
         comfyUrl: mock.comfyUrl,
         cardStopPath: join(outDir, "card-stop.txt"),
+        gpuTurnDir,
       });
       expect(run3.skippedExisting).toEqual(fpJobs.map((j) => j.jobId));
       expect(mock.getSubmitted()).toBe(2);
@@ -1277,6 +1336,7 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
         outputDir: outDir,
         comfyUrl: mock.comfyUrl,
         cardStopPath: join(outDir, "card-stop.txt"),
+        gpuTurnDir,
       });
       expect(missingPtRes.failed).toHaveLength(1);
       expect(missingPtRes.failed[0]?.reason).toContain(
@@ -1302,26 +1362,35 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
         await makeSolidPng(768, 768, { r: 50, g: 60, b: 70, alpha: 255 }),
       );
 
-      const jobs = buildCuttingPicturesJobs().filter(
+      const jobs = buildCuttingPicturesJobs(defaultFinishedMap(), ch.id).filter(
         (j) => j.jobId === `stage-b-${ch.id}-finished-outline`,
       );
+      const gpuTurnDir = join(outDir, "gpu-turn");
 
       // Run 1: 768x768 outline drops ack
       const run1 = await runCardJobs(jobs, {
         outputDir: outDir,
         comfyUrl: mock.comfyUrl,
         cardStopPath: join(outDir, "card-stop.txt"),
+        gpuTurnDir,
       });
       expect(run1.stoppedByUnclearPending).toBe(jobs[0]!.jobId);
       expect(mock.getSubmitted()).toBe(1);
 
-      // Run 2: recovers 768x768 PNG (does NOT demand 1024x1024!)
+      // Run 2: recovers 768x768 PNG (does NOT demand 1024x1024!) with unknown durationSeconds: null
       const run2 = await runCardJobs(jobs, {
         outputDir: outDir,
         comfyUrl: mock.comfyUrl,
         cardStopPath: join(outDir, "card-stop.txt"),
+        gpuTurnDir,
       });
       expect(run2.reconciled).toEqual([jobs[0]!.jobId]);
+      expect(run2.unknownDurationCount).toBe(1);
+      expect(run2.knownDurationSeconds).toBe(0);
+      expect(
+        loadManifest(join(outDir, "manifest.json")).entries[jobs[0]!.jobId]
+          ?.durationSeconds,
+      ).toBeNull();
       expect(mock.getSubmitted()).toBe(1);
       const outPath = join(outDir, jobs[0]!.outputRelPath);
       const meta = await sharp(outPath).metadata();
@@ -1333,6 +1402,7 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
         outputDir: outDir,
         comfyUrl: mock.comfyUrl,
         cardStopPath: join(outDir, "card-stop.txt"),
+        gpuTurnDir,
       });
       expect(run3.skippedExisting).toEqual([jobs[0]!.jobId]);
       expect(run3.stoppedByChecksumMismatch).toBeUndefined();
@@ -1347,6 +1417,7 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
         outputDir: outDir,
         comfyUrl: mock.comfyUrl,
         cardStopPath: join(outDir, "card-stop.txt"),
+        gpuTurnDir,
       });
       expect(run4.completed).toEqual([jobs[0]!.jobId]);
       expect(run4.remade).toHaveLength(1);
@@ -1383,7 +1454,7 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
     ).toThrow(/at least 3 words/);
 
     // 0b.3 changed-picture preservation sentence
-    const changed = buildChangedPicturesJobs().filter(
+    const changed = buildChangedPicturesJobs(defaultFinishedMap()).filter(
       (j) => j.kind === "changed-color" || j.kind === "changed-pose",
     );
     expect(changed).toHaveLength(24);
@@ -1394,6 +1465,7 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
     }
 
     const dir = mkdtempSync(join(tmpdir(), "parts-stage-a-guards-"));
+    const gpuTurnDir = join(dir, "gpu-turn");
     const mockMissing = await createMockComfyServer({
       missingCheckpoint: true,
     });
@@ -1403,16 +1475,19 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
     const mockOk = await createMockComfyServer();
 
     try {
-      // accepted.json flows into Stage B
+      // accepted.json (try 2) resolves authorized retry path strictly from (character, try) + manifest + disk checksums
       const acceptedDir = join(dir, "acc");
-      mkdirSync(acceptedDir, { recursive: true });
-      writeFileSync(
-        join(acceptedDir, "accepted.json"),
-        JSON.stringify({
-          "04-rabbit-cook": "stage-a/04-rabbit-cook/finished-retry-1.png",
-        }),
+      const rabbit = TWELVE_CHARACTERS.find((c) => c.id === "04-rabbit-cook")!;
+      seedAcceptedFinished(
+        acceptedDir,
+        [rabbit],
+        await makeSolidPng(64, 64),
+        2,
       );
-      const stageB = buildStageBJobs(loadAcceptedFinished(acceptedDir));
+      const stageB = buildStageBJobs(
+        resolveAcceptedFinished(acceptedDir, [rabbit.id]),
+        rabbit.id,
+      );
       expect(
         stageB.find((j) => j.jobId === "stage-b-04-rabbit-cook-cut-1-pose")
           ?.inputRelPath,
@@ -1436,6 +1511,7 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
         outputDir: join(dir, "dep"),
         comfyUrl: mockMissing.comfyUrl,
         cardStopPath: join(dir, "card-stop.txt"),
+        gpuTurnDir,
       });
       expect(depRes.stoppedByMissingDependency?.missingFiles).toContain(
         "flux1-dev-fp8.safetensors",
@@ -1448,6 +1524,7 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
         outputDir: failDir,
         comfyUrl: mockFail3.comfyUrl,
         cardStopPath: join(dir, "card-stop.txt"),
+        gpuTurnDir,
       });
       expect(failRes.stoppedByConsecutiveFailures).toBe(true);
       expect(failRes.remainingJobIds).toEqual([jobs[3]!.jobId]);
@@ -1457,6 +1534,7 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
         outputDir: failDir,
         comfyUrl: mockFail3.comfyUrl,
         cardStopPath: join(dir, "card-stop.txt"),
+        gpuTurnDir,
         resetConsecutiveFailures: true,
       });
       expect(resetRes.skippedFailed).toHaveLength(3);
@@ -1468,6 +1546,7 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
         outputDir: tamperDir,
         comfyUrl: mockOk.comfyUrl,
         cardStopPath: join(dir, "card-stop.txt"),
+        gpuTurnDir,
       });
       const expectedHash = createHash("sha256")
         .update(readFileSync(join(tamperDir, jobs[0]!.outputRelPath)))
@@ -1480,6 +1559,7 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
         outputDir: tamperDir,
         comfyUrl: mockOk.comfyUrl,
         cardStopPath: join(dir, "card-stop.txt"),
+        gpuTurnDir,
       });
       expect(tamperRes.stoppedByChecksumMismatch?.expected).toBe(expectedHash);
       expect(mockOk.getSubmitted()).toBe(1);
@@ -1497,6 +1577,7 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
           outputDir: lockDir,
           comfyUrl: mockOk.comfyUrl,
           cardStopPath: join(dir, "card-stop.txt"),
+          gpuTurnDir,
         });
         expect(locked.stoppedByActiveLock?.pid).toBe(livePid);
       }
@@ -1508,6 +1589,7 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
         outputDir: lockDir,
         comfyUrl: mockOk.comfyUrl,
         cardStopPath: join(dir, "card-stop.txt"),
+        gpuTurnDir,
       });
       expect(staleTaken.completed).toHaveLength(1);
     } finally {
@@ -1527,17 +1609,13 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
     try {
       const N = 64;
       const solid = await makeSolidPng(N, N);
-      for (const ch of TWELVE_CHARACTERS) {
-        const fin = join(outDir, `stage-a/${ch.id}/finished.png`);
-        mkdirSync(dirname(fin), { recursive: true });
-        writeFileSync(fin, solid);
-      }
+      seedAcceptedFinished(outDir, TWELVE_CHARACTERS, solid);
 
       const cliOpts = {
         comfyUrl: mock.comfyUrl,
         llamaUrl: llama.llamaUrl,
         cardStopPath,
-        gpuTurnDir: undefined,
+        gpuTurnDir: join(outDir, "gpu-turn"),
         editOutputSize: N,
         silent: true,
       };
@@ -1651,6 +1729,7 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
         comfyUrl: mock.comfyUrl,
         llamaUrl: llamaExtra.llamaUrl,
         cardStopPath,
+        gpuTurnDir: join(outDir, "gpu-turn"),
       });
       expect(extraRes.failed).toHaveLength(1);
       expect(extraRes.failed[0]?.reason).toContain("Unexpected extra joints");
@@ -1688,6 +1767,10 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
           match: /Unknown option/,
         },
         {
+          args: ["cutting-pictures", outDir, "--no-gpu-turn"],
+          match: /Unknown option/,
+        },
+        {
           args: ["check-marks", outDir, "--scope", "nonsense"],
           match: /Invalid --scope/,
         },
@@ -1721,6 +1804,7 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
   it("uses exit codes 0 (all done), 2 (time limit with jobs left), and 1 (failed/not-possible/skipped), and remakes failed & not-possible with --retry-failed (Delivery A review items 2 & 3)", async () => {
     const outDir = mkdtempSync(join(tmpdir(), "parts-exit-retry-"));
     const cardStopPath = join(outDir, "card-stop.txt");
+    const gpuTurnDir = join(outDir, "gpu-turn");
     const ch = TWELVE_CHARACTERS[0]!;
     const mockFailOnce = await createMockComfyServer({
       failOnSubmissions: new Set([1]),
@@ -1729,26 +1813,23 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
     try {
       const solid = await makeSolidPng(64, 64);
 
-      // 1. Missing input -> not-possible -> exit code 1
-      const npRun = await runCli(
-        ["cutting-pictures", outDir, "--character", ch.id, "--no-gpu-turn"],
-        { comfyUrl: mockOk.comfyUrl, cardStopPath, silent: true },
-      );
-      expect(npRun.exitCode).toBe(1);
-      const npOut = z
-        .object({
-          notPossible: z.array(z.object({ jobId: z.string() })),
-        })
-        .parse(npRun.output);
-      expect(npOut.notPossible.length).toBeGreaterThan(0);
+      // 1. Missing input -> not-possible -> exit code 1 (using direct runCardJobs so accepted.json is separate)
+      const cutJobs = buildCuttingPicturesJobs(defaultFinishedMap(), ch.id);
+      const npRes = await runCardJobs(cutJobs, {
+        outputDir: outDir,
+        comfyUrl: mockOk.comfyUrl,
+        cardStopPath,
+        gpuTurnDir,
+      });
+      expect(npRes.notPossible.length).toBeGreaterThan(0);
+
+      // Seed valid accepted.json + Stage A finished picture now
+      seedAcceptedFinished(outDir, [ch], solid);
 
       // 2. Without --retry-failed, not-possible stays skipped & named -> exit code 1
-      const finAbs = join(outDir, `stage-a/${ch.id}/finished.png`);
-      mkdirSync(dirname(finAbs), { recursive: true });
-      writeFileSync(finAbs, solid);
       const skipNp = await runCli(
-        ["cutting-pictures", outDir, "--character", ch.id, "--no-gpu-turn"],
-        { comfyUrl: mockOk.comfyUrl, cardStopPath, silent: true },
+        ["cutting-pictures", outDir, "--character", ch.id],
+        { comfyUrl: mockOk.comfyUrl, cardStopPath, gpuTurnDir, silent: true },
       );
       expect(skipNp.exitCode).toBe(1);
       expect(
@@ -1759,17 +1840,11 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
 
       // 3. With --retry-failed, first job fails on mockFailOnce -> exit code 1, old not-possible kept in superseded
       const failRun = await runCli(
-        [
-          "cutting-pictures",
-          outDir,
-          "--character",
-          ch.id,
-          "--retry-failed",
-          "--no-gpu-turn",
-        ],
+        ["cutting-pictures", outDir, "--character", ch.id, "--retry-failed"],
         {
           comfyUrl: mockFailOnce.comfyUrl,
           cardStopPath,
+          gpuTurnDir,
           editOutputSize: 64,
           silent: true,
         },
@@ -1781,10 +1856,11 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
 
       // 4. Without --retry-failed, failed job stays skipped and named -> exit code 1
       const skipFail = await runCli(
-        ["cutting-pictures", outDir, "--character", ch.id, "--no-gpu-turn"],
+        ["cutting-pictures", outDir, "--character", ch.id],
         {
           comfyUrl: mockOk.comfyUrl,
           cardStopPath,
+          gpuTurnDir,
           editOutputSize: 64,
           silent: true,
         },
@@ -1797,17 +1873,11 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
 
       // 5. With --retry-failed against mockOk -> remakes failed job, archives old record in superseded -> exit code 0
       const retryOk = await runCli(
-        [
-          "cutting-pictures",
-          outDir,
-          "--character",
-          ch.id,
-          "--retry-failed",
-          "--no-gpu-turn",
-        ],
+        ["cutting-pictures", outDir, "--character", ch.id, "--retry-failed"],
         {
           comfyUrl: mockOk.comfyUrl,
           cardStopPath,
+          gpuTurnDir,
           editOutputSize: 64,
           silent: true,
         },
@@ -1825,9 +1895,7 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
       // 6. Time-limit stop ONLY with jobs remaining -> exit code 2
       const timeDir = join(outDir, "time-limit");
       const ch2 = TWELVE_CHARACTERS[1]!;
-      const fin2 = join(timeDir, `stage-a/${ch2.id}/finished.png`);
-      mkdirSync(dirname(fin2), { recursive: true });
-      writeFileSync(fin2, solid);
+      seedAcceptedFinished(timeDir, [ch2], solid);
       let clockMs = 1_000_000;
       const mockTick = await createMockComfyServer({
         onUpload: () => {
@@ -1836,10 +1904,11 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
       });
       try {
         const timeStop = await runCli(
-          ["cutting-pictures", timeDir, "--character", ch2.id, "--no-gpu-turn"],
+          ["cutting-pictures", timeDir, "--character", ch2.id],
           {
             comfyUrl: mockTick.comfyUrl,
             cardStopPath,
+            gpuTurnDir,
             nowMs: () => clockMs,
             silent: true,
           },
@@ -1884,7 +1953,7 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
       const fin = join(outDir, `stage-a/${ch.id}/finished.png`);
       mkdirSync(dirname(fin), { recursive: true });
       writeFileSync(fin, await makeSolidPng(64, 64));
-      const job = buildCuttingPicturesJobs().find(
+      const job = buildCuttingPicturesJobs(defaultFinishedMap(), ch.id).find(
         (j) => j.jobId === `stage-b-${ch.id}-finished-outline`,
       )!;
 
@@ -1956,6 +2025,345 @@ describe("Delivery A: single table of kinds, marks gate, and unified card runner
       expect(foreignRes.stoppedByGpuTurnBusy?.owner).toBe("foreign-owner");
       expect(existsSync(foreignTurnDir)).toBe(true);
     } finally {
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("settles pending work before inputs, preserves changed-input recoveries aside, and never lets --retry-failed touch pending (C1 point 1)", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-c1-pending-"));
+    const gpuTurnDir = join(outDir, "gpu-turn");
+    const cardStopPath = join(outDir, "card-stop.txt");
+    const ch = TWELVE_CHARACTERS[0]!;
+    const mock = await createMockComfyServer({ dropAckOnSubmission: 1 });
+    const llama = await createMockLlamaServer({ dropAckOnRequest: 1 });
+    try {
+      const finRel = `stage-a/${ch.id}/finished.png`;
+      const finAbs = join(outDir, finRel);
+      mkdirSync(dirname(finAbs), { recursive: true });
+      writeFileSync(
+        finAbs,
+        await makeSolidPng(64, 64, { r: 10, g: 20, b: 30, alpha: 255 }),
+      );
+      const job = buildCuttingPicturesJobs(defaultFinishedMap(), ch.id).find(
+        (j) => j.jobId === `stage-b-${ch.id}-finished-outline`,
+      )!;
+
+      // 1. Drop ack -> pending recorded
+      const run1 = await runCardJobs([job], {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath,
+        gpuTurnDir,
+      });
+      expect(run1.stoppedByUnclearPending).toBe(job.jobId);
+      expect(mock.getSubmitted()).toBe(1);
+
+      // 2. Temporarily REMOVE input & resume -> pending settled FIRST (NOT replaced by not-possible!),
+      //    recovered output kept aside in superseded, NOT counted, stops with stoppedByPendingInputChanged.
+      rmSync(finAbs);
+      const run2 = await runCardJobs([job], {
+        outputDir: outDir,
+        comfyUrl: mock.comfyUrl,
+        cardStopPath,
+        gpuTurnDir,
+        retryFailed: true,
+      });
+      expect(run2.stoppedByPendingInputChanged?.jobId).toBe(job.jobId);
+      expect(run2.notPossible).toHaveLength(0);
+      expect(run2.reconciled).toHaveLength(0);
+      expect(run2.completed).toHaveLength(0);
+      expect(existsSync(join(outDir, job.outputRelPath))).toBe(false);
+      expect(mock.getSubmitted()).toBe(1);
+      const mAfterMissing = loadManifest(join(outDir, "manifest.json"));
+      expect(mAfterMissing.superseded?.some((s) => s.jobId === job.jobId)).toBe(
+        true,
+      );
+
+      // 3. Change input while pending -> recovered output kept aside, NOT accepted as reconciled
+      const outDir2 = join(outDir, "changed-input");
+      const mock2 = await createMockComfyServer({ dropAckOnSubmission: 1 });
+      try {
+        const fin2Abs = join(outDir2, finRel);
+        mkdirSync(dirname(fin2Abs), { recursive: true });
+        writeFileSync(
+          fin2Abs,
+          await makeSolidPng(64, 64, { r: 10, g: 20, b: 30, alpha: 255 }),
+        );
+        const r1 = await runCardJobs([job], {
+          outputDir: outDir2,
+          comfyUrl: mock2.comfyUrl,
+          cardStopPath,
+          gpuTurnDir,
+        });
+        expect(r1.stoppedByUnclearPending).toBe(job.jobId);
+        writeFileSync(
+          fin2Abs,
+          await makeSolidPng(64, 64, { r: 220, g: 180, b: 40, alpha: 255 }),
+        );
+        const r2 = await runCardJobs([job], {
+          outputDir: outDir2,
+          comfyUrl: mock2.comfyUrl,
+          cardStopPath,
+          gpuTurnDir,
+        });
+        expect(r2.stoppedByPendingInputChanged?.jobId).toBe(job.jobId);
+        expect(r2.stoppedByPendingInputChanged?.reason).toContain(
+          "input checksum changed",
+        );
+        expect(r2.reconciled).toHaveLength(0);
+        expect(existsSync(join(outDir2, job.outputRelPath))).toBe(false);
+        expect(mock2.getSubmitted()).toBe(1);
+      } finally {
+        mock2.close();
+      }
+
+      // 4. --retry-failed NEVER touches a pending llama job (even if input is missing!)
+      const llamaDir = join(outDir, "llama-pending");
+      const cutPoseRel = `stage-b/${ch.id}/cut-1/pose-1.png`;
+      mkdirSync(dirname(join(llamaDir, cutPoseRel)), { recursive: true });
+      writeFileSync(join(llamaDir, cutPoseRel), await makeSolidPng(64, 64));
+      writeFileSync(
+        join(llamaDir, `stage-b/${ch.id}/cut-1/marks.json`),
+        JSON.stringify(
+          createSealedMarksForCharacter({
+            outDir: llamaDir,
+            ch,
+            imageRelPath: cutPoseRel,
+            mode: "full",
+            size: 64,
+          }),
+        ),
+      );
+      const jJob = buildJointsJobs().find(
+        (j) => j.jobId === `stage-b-${ch.id}-cut-1-joints`,
+      )!;
+      const lr1 = await runCardJobs([jJob], {
+        outputDir: llamaDir,
+        comfyUrl: mock.comfyUrl,
+        llamaUrl: llama.llamaUrl,
+        cardStopPath,
+        gpuTurnDir,
+      });
+      expect(lr1.stoppedByUnclearPending).toBe(jJob.jobId);
+      expect(llama.getRequests()).toBe(1);
+
+      rmSync(join(llamaDir, cutPoseRel));
+      const lr2 = await runCardJobs([jJob], {
+        outputDir: llamaDir,
+        comfyUrl: mock.comfyUrl,
+        llamaUrl: llama.llamaUrl,
+        cardStopPath,
+        gpuTurnDir,
+        retryFailed: true,
+      });
+      expect(lr2.stoppedByUnclearPending).toBe(jJob.jobId);
+      expect(lr2.notPossible).toHaveLength(0);
+      expect(
+        loadManifest(join(llamaDir, "manifest.json")).entries[jJob.jobId]
+          ?.status,
+      ).toBe("pending");
+      expect(llama.getRequests()).toBe(1);
+    } finally {
+      mock.close();
+      llama.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("verifies gpu-turn ownership token before dispatch and leaves a foreign replacement lock untouched (C1 point 2)", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-c1-lock-token-"));
+    const gpuTurnDir = join(outDir, "gpu-turn");
+    const cardStopPath = join(outDir, "card-stop.txt");
+    const ch = TWELVE_CHARACTERS[0]!;
+    let hijacked = false;
+    const mock = await createMockComfyServer({
+      onQueue: () => {
+        // Simulate another worker replacing our lock mid-run during /queue check
+        if (!hijacked && existsSync(join(gpuTurnDir, "owner.txt"))) {
+          hijacked = true;
+          writeFileSync(
+            join(gpuTurnDir, "owner.txt"),
+            "other-worker pid=99999 token=foreign-token\n",
+          );
+        }
+      },
+    });
+    try {
+      seedAcceptedFinished(outDir, [ch], await makeSolidPng(64, 64));
+      const res = await runCli(
+        ["cutting-pictures", outDir, "--character", ch.id],
+        {
+          comfyUrl: mock.comfyUrl,
+          cardStopPath,
+          gpuTurnDir,
+          editOutputSize: 64,
+          silent: true,
+        },
+      );
+      expect(res.exitCode).toBe(1);
+      expect(mock.getSubmitted()).toBe(0);
+      expect(
+        parseRunnerOutcome(res.output).stoppedByGpuTurnBusy?.owner,
+      ).toContain("foreign-token");
+      // Foreign lock folder and owner.txt MUST remain completely untouched
+      expect(existsSync(join(gpuTurnDir, "owner.txt"))).toBe(true);
+      expect(readFileSync(join(gpuTurnDir, "owner.txt"), "utf8")).toContain(
+        "foreign-token",
+      );
+    } finally {
+      mock.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("requires accepted.json with { try, sha256 } matching disk and manifest with no default or path override (C1 point 3)", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-c1-accepted-"));
+    const gpuTurnDir = join(outDir, "gpu-turn");
+    const cardStopPath = join(outDir, "card-stop.txt");
+    const ch = TWELVE_CHARACTERS.find((c) => c.id === "04-rabbit-cook")!;
+    const mock = await createMockComfyServer();
+    try {
+      const solid = await makeSolidPng(64, 64);
+
+      // 1. Missing accepted.json -> refuses with exit 1, 0 submissions
+      const missingRes = await runCli(
+        ["cutting-pictures", outDir, "--character", ch.id],
+        { comfyUrl: mock.comfyUrl, cardStopPath, gpuTurnDir, silent: true },
+      );
+      expect(missingRes.exitCode).toBe(1);
+      expect(mock.getSubmitted()).toBe(0);
+
+      // 2. Path-string or extra path property in accepted.json -> refused
+      seedAcceptedFinished(outDir, [ch], solid);
+      writeFileSync(
+        join(outDir, "accepted.json"),
+        JSON.stringify({ [ch.id]: "stage-b/01-fox-wizard/cut-1/pose-1.png" }),
+      );
+      expect(
+        (
+          await runCli(["cutting-pictures", outDir, "--character", ch.id], {
+            comfyUrl: mock.comfyUrl,
+            cardStopPath,
+            gpuTurnDir,
+            silent: true,
+          })
+        ).exitCode,
+      ).toBe(1);
+
+      // 3. Checksum mismatch against disk -> refused
+      writeFileSync(
+        join(outDir, "accepted.json"),
+        JSON.stringify({ [ch.id]: { try: 1, sha256: "a".repeat(64) } }),
+      );
+      expect(
+        (
+          await runCli(["cutting-pictures", outDir, "--character", ch.id], {
+            comfyUrl: mock.comfyUrl,
+            cardStopPath,
+            gpuTurnDir,
+            silent: true,
+          })
+        ).exitCode,
+      ).toBe(1);
+
+      // 4. Checksum mismatch against manifest -> refused
+      const goodSha = sha256File(join(outDir, `stage-a/${ch.id}/finished.png`));
+      writeFileSync(
+        join(outDir, "accepted.json"),
+        JSON.stringify({ [ch.id]: { try: 1, sha256: goodSha } }),
+      );
+      const man = loadManifest(join(outDir, "manifest.json"));
+      man.entries[`stage-a-${ch.id}`]!.sha256 = "b".repeat(64);
+      saveManifest(join(outDir, "manifest.json"), man);
+      expect(
+        (
+          await runCli(["cutting-pictures", outDir, "--character", ch.id], {
+            comfyUrl: mock.comfyUrl,
+            cardStopPath,
+            gpuTurnDir,
+            silent: true,
+          })
+        ).exitCode,
+      ).toBe(1);
+      expect(mock.getSubmitted()).toBe(0);
+    } finally {
+      mock.close();
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("saves raw llama reply to disk before writing final output so a write error settles with zero second request (C1 point 4)", async () => {
+    const outDir = mkdtempSync(join(tmpdir(), "parts-c1-raw-reply-"));
+    const gpuTurnDir = join(outDir, "gpu-turn");
+    const cardStopPath = join(outDir, "card-stop.txt");
+    const ch = TWELVE_CHARACTERS[0]!;
+    const comfy = await createMockComfyServer();
+    const llama = await createMockLlamaServer();
+    try {
+      const poseRel = `stage-b/${ch.id}/cut-1/pose-1.png`;
+      mkdirSync(dirname(join(outDir, poseRel)), { recursive: true });
+      writeFileSync(join(outDir, poseRel), await makeSolidPng(64, 64));
+      writeFileSync(
+        join(outDir, `stage-b/${ch.id}/cut-1/marks.json`),
+        JSON.stringify(
+          createSealedMarksForCharacter({
+            outDir,
+            ch,
+            imageRelPath: poseRel,
+            mode: "full",
+            size: 64,
+          }),
+        ),
+      );
+      const job = buildJointsJobs().find(
+        (j) => j.jobId === `stage-b-${ch.id}-cut-1-joints`,
+      )!;
+
+      // Run 1: llama replies OK, raw reply saved, then final file write throws
+      let fakeNow = 10_000;
+      const run1 = await runCardJobs([job], {
+        outputDir: outDir,
+        comfyUrl: comfy.comfyUrl,
+        llamaUrl: llama.llamaUrl,
+        cardStopPath,
+        gpuTurnDir,
+        nowMs: () => {
+          fakeNow += 500;
+          return fakeNow;
+        },
+        writeLlamaFile: () => {
+          throw new Error("simulated disk full on final write");
+        },
+      });
+      expect(run1.stoppedByUnclearPending).toBe(job.jobId);
+      expect(run1.failed).toHaveLength(0);
+      expect(llama.getRequests()).toBe(1);
+      const manAfter1 = loadManifest(join(outDir, "manifest.json"));
+      expect(manAfter1.entries[job.jobId]?.status).toBe("pending");
+      expect(manAfter1.entries[job.jobId]?.pendingRawPath).toBeDefined();
+      expect(
+        existsSync(join(outDir, manAfter1.entries[job.jobId]!.pendingRawPath!)),
+      ).toBe(true);
+
+      // Run 2: settles directly from saved raw reply file with ZERO second HTTP request
+      const run2 = await runCardJobs([job], {
+        outputDir: outDir,
+        comfyUrl: comfy.comfyUrl,
+        llamaUrl: llama.llamaUrl,
+        cardStopPath,
+        gpuTurnDir,
+      });
+      expect(run2.reconciled).toEqual([job.jobId]);
+      expect(llama.getRequests()).toBe(1);
+      expect(existsSync(join(outDir, job.outputRelPath))).toBe(true);
+      expect(
+        existsSync(join(outDir, manAfter1.entries[job.jobId]!.pendingRawPath!)),
+      ).toBe(false);
+      expect(run2.knownDurationSeconds).toBeGreaterThan(0);
+      expect(run2.unknownDurationCount).toBe(0);
+    } finally {
+      comfy.close();
+      llama.close();
       rmSync(outDir, { recursive: true, force: true });
     }
   }, 30_000);
