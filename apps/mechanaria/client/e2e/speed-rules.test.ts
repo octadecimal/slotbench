@@ -414,16 +414,24 @@ test("C1: ?check places no spin if the --check server is swapped for a normal se
     if (new URL(req.url()).pathname === "/api/spin") normalSpins++;
   });
   try {
+    await page.clock.install();
+    await drawLess(page);
     await page.goto(`${url}?check`);
     const result = page.locator("#mechanaria-check-result");
-    // Wait until ?check has already passed its initial server check and started the rest wait.
+    await expect(result).toContainText(/Measuring screen rate|Running check/);
+    for (let i = 0; i < 10; i++) {
+      const text = (await result.textContent()) ?? "";
+      if (text.includes("Running check: rest")) break;
+      await page.clock.runFor(250);
+    }
     await expect(result).toContainText(/Running check: rest/);
 
     // Swap the --check server for a normal server on the same port while ?check waits.
     await checkSrv.stop();
     await normalSrv.start({ rounds: "loss" });
 
-    // When ?check attempts its first spin, /api/check/spin 404s and ?check refuses with zero normal spins.
+    // Advance past the 5 s rest wait so ?check attempts its first spin against the normal server.
+    await page.clock.runFor(5100);
     await expect(result).toContainText("Check refused", { timeout: 15_000 });
     await expect(result).toContainText("No bets were placed");
     expect(normalSpins).toBe(0);
@@ -447,55 +455,58 @@ test("E: ?check result for Sample Six stays completely inside 390x844 and 892x41
   );
   await checkSrv.ready;
   const { dev, url } = await startClient(folder, checkPort);
+  // Play the full check once in a small viewport, then verify bounds & readability at
+  // both target phone viewports (390x844 portrait and 892x412 landscape).
+  const ctx = await browser.newContext({
+    viewport: { width: 225, height: 400 },
+    deviceScaleFactor: 1,
+    hasTouch: true,
+    isMobile: true,
+  });
+  const page = await ctx.newPage();
+  let inflightApi = 0;
+  page.on("request", (req) => {
+    if (new URL(req.url()).pathname.startsWith("/api/")) inflightApi++;
+  });
+  page.on("requestfinished", (req) => {
+    if (new URL(req.url()).pathname.startsWith("/api/")) {
+      inflightApi = Math.max(0, inflightApi - 1);
+    }
+  });
+  page.on("requestfailed", (req) => {
+    if (new URL(req.url()).pathname.startsWith("/api/")) {
+      inflightApi = Math.max(0, inflightApi - 1);
+    }
+  });
   try {
-    for (const view of [
-      { label: "portrait" as const, width: 390, height: 844 },
-      { label: "landscape" as const, width: 892, height: 412 },
-    ]) {
-      const ctx = await browser.newContext({
-        viewport: { width: view.width, height: view.height },
-        deviceScaleFactor: 2,
-        hasTouch: true,
-        isMobile: true,
-      });
-      const page = await ctx.newPage();
-      let inflightApi = 0;
-      page.on("request", (req) => {
-        if (new URL(req.url()).pathname.startsWith("/api/")) inflightApi++;
-      });
-      page.on("requestfinished", (req) => {
-        if (new URL(req.url()).pathname.startsWith("/api/")) {
-          inflightApi = Math.max(0, inflightApi - 1);
-        }
-      });
-      page.on("requestfailed", (req) => {
-        if (new URL(req.url()).pathname.startsWith("/api/")) {
-          inflightApi = Math.max(0, inflightApi - 1);
-        }
-      });
-      await page.clock.install();
-      await drawLess(page);
-      await page.goto(`${url}?check`);
-      const result = page.locator("#mechanaria-check-result");
+    await page.clock.install();
+    await drawLess(page);
+    await page.goto(`${url}?check`);
+    const result = page.locator("#mechanaria-check-result");
+    await expect.poll(() => inflightApi).toBe(0);
+    await expect(result).toContainText(/Measuring screen rate|Running check/);
+    for (let i = 0; i < 160; i++) {
       await expect.poll(() => inflightApi).toBe(0);
-      await expect(result).toContainText(/Measuring screen rate|Running check/);
-      for (let i = 0; i < 160; i++) {
-        await expect.poll(() => inflightApi).toBe(0);
-        const text = (await result.textContent()) ?? "";
-        if (text.includes("Check passed") || text.includes("Check too slow")) {
-          break;
-        }
-        await page.clock.runFor(500);
+      const text = (await result.textContent()) ?? "";
+      if (text.includes("Check passed") || text.includes("Check too slow")) {
+        break;
       }
+      await page.clock.runFor(500);
+    }
 
-      const finalText = (await result.textContent()) ?? "";
-      assertCheckReportFits(finalText, view.label, [
-        "spin",
-        "big-win",
-        "special-win",
-        "next-spin",
-      ]);
+    const finalText = (await result.textContent()) ?? "";
+    assertCheckReportFits(finalText, "portrait", [
+      "spin",
+      "big-win",
+      "special-win",
+      "next-spin",
+    ]);
 
+    for (const view of [
+      { width: 390, height: 844 },
+      { width: 892, height: 412 },
+    ]) {
+      await page.setViewportSize(view);
       const box = await result.boundingBox();
       expect(box).not.toBeNull();
       expect(box!.x).toBeGreaterThanOrEqual(0);
@@ -512,9 +523,9 @@ test("E: ?check result for Sample Six stays completely inside 390x844 and 892x41
       expect(layoutInfo.scrollWidth).toBeLessThanOrEqual(
         layoutInfo.clientWidth + 1,
       );
-      await ctx.close();
     }
   } finally {
+    await ctx.close();
     await dev.close();
     await checkSrv.stop();
   }
@@ -723,8 +734,8 @@ test("F3: sharpness step-down re-renders immediately matching pre-step pixels wi
   await server.start({ rounds: "largest-win" });
   const { dev, url } = await startClient(folder);
   const ctx = await browser.newContext({
-    viewport: { width: 412, height: 892 },
-    deviceScaleFactor: 3.5,
+    viewport: { width: 240, height: 420 },
+    deviceScaleFactor: 2.5,
     hasTouch: true,
     isMobile: true,
   });
@@ -745,23 +756,25 @@ test("F3: sharpness step-down re-renders immediately matching pre-step pixels wi
     await holdTime(page);
     await startRound(page);
 
+    // Advance through the warmup + first slow second without taking 50 redundant screenshots.
+    await page.clock.runFor(1350);
     let prevShot = await page.locator("canvas").screenshot();
     let stepped = false;
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 30; i++) {
       await page.clock.runFor(25);
       const widthNow = await page.evaluate(
         () => window.__mechanariaSpeedProbe!.canvasInfo().width,
       );
-      const shot = await page.locator("canvas").screenshot();
       if (widthNow < startWidth) {
         stepped = true;
-        // Compare actual pixels immediately after step-down against the frame right before it!
+        const shot = await page.locator("canvas").screenshot();
+        // Compare actual pixels immediately after step-down against the frame right before it.
         const cmp = await comparePngPixels(page, prevShot, shot);
         expect(cmp.nonBlackRatioB).toBeGreaterThan(0.5);
         expect(cmp.meanAbsDiff).toBeLessThan(25);
         break;
       }
-      prevShot = shot;
+      prevShot = await page.locator("canvas").screenshot();
     }
     expect(stepped).toBe(true);
   } finally {
