@@ -110,6 +110,10 @@ export const referenceSchema = z
         .describe(
           "The part under the root that an empty reference takes. Only `root` has none.",
         ),
+      optional: z
+        .boolean()
+        .optional()
+        .describe("Whether the module can do without this element."),
     }),
     z.strictObject({ kind: z.literal("sound"), title, about }),
   ])

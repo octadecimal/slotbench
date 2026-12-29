@@ -1,4 +1,5 @@
 import type { Fields } from "../contract/index.ts";
+import { toMinorUnits } from "../wire/money.ts";
 
 /** Where the client is, as the `lifecycle` field holds it. */
 export const lifecycles = ["loading", "idle", "waiting", "presenting"] as const;
@@ -95,6 +96,28 @@ export function winMultiple(win: string, bet: string): WinMultiple {
   return {
     numerator: String(num / divisor),
     denominator: String(den / divisor),
+  };
+}
+
+export type SettledValues = {
+  readonly "settled.bet": string;
+  readonly "settled.win": string;
+  readonly "settled.winMultiple": WinMultiple;
+};
+
+/** Exact settled bet, win, and winMultiple of a recorded round for `bet`. */
+export function settledOfRound(
+  round: { readonly total: string; readonly wager: string },
+  bet: string,
+): SettledValues {
+  const win = toMinorUnits(round.total, bet, round.wager);
+  if (win === undefined) {
+    throw new Error(`A bet of ${bet} leaves a fraction of ${round.total}.`);
+  }
+  return {
+    "settled.bet": bet,
+    "settled.win": win,
+    "settled.winMultiple": winMultiple(win, bet),
   };
 }
 

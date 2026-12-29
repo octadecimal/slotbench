@@ -5,4 +5,6 @@ export const winRules = {
   limits: { medium: 3, big: 8 },
   lengths: { small: 1300, medium: 2200, big: 2700 },
   strength: 1,
+  boxKind: "gilded",
+  boxColor: "#ffe9b0",
 } as const;

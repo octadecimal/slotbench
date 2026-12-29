@@ -9,6 +9,7 @@ import { checkGame } from "../document/index.ts";
 import { sampleWorld, samplesIn } from "../document/samples.test-support.ts";
 import { engineFields } from "../engine/index.ts";
 import { createStandInClock } from "../systems/clock/index.ts";
+import { createStandInStage } from "../systems/frontend/stage/index.ts";
 import { buildGraph } from "./index.ts";
 import {
   call,
@@ -480,6 +481,49 @@ it("ends every run before a snap can be heard by one", () => {
   graph.stop();
   expect(lamp("loud").snaps()).toBeGreaterThan(0);
   expect(graph.model.reader.read("heard")).toBeNull();
+});
+
+it("notifies stage walk listeners only on graph.start, not on events outside the round (A4)", () => {
+  const clock = createStandInClock();
+  const door = createDoor();
+  const stage = createStandInStage(clock.system, {
+    table: {
+      size: { x: 0, y: 0, width: 100, height: 100 },
+      elements: {},
+    },
+  });
+  let walkCalls = 0;
+  stage.system.onWalk?.(() => {
+    walkCalls += 1;
+  });
+
+  const built = buildGraph({
+    game: gameOf({
+      fields: { outside: { type: "boolean", start: false } },
+      orchestrations: {
+        outsideEvent: onEvent("door", "opened", set("outside", true)),
+        roundEvent: onRound("drawn", [set("outside", false)]),
+      },
+    }),
+    side: "frontend",
+    libraries: [],
+    systems: [clock, door, stage],
+    engineFields,
+    scenes: { table: { elements: [] } },
+    report: () => {},
+  });
+  if (!built.ok) throw new Error("Graph did not build.");
+  const { value: graph } = built;
+
+  // Firing an event outside the round must NOT trigger stage walk listeners.
+  door.announce("opened", { by: "wind" });
+  expect(graph.model.reader.read("outside")).toBe(true);
+  expect(walkCalls).toBe(0);
+
+  // Starting a round walk step DOES notify stage walk listeners.
+  graph.start(graph.answersTo(event("drawn")).phases);
+  expect(walkCalls).toBe(1);
+  graph.stop();
 });
 
 describe.each(["frontend", "backend"] as const)("the draft %s", (side) => {

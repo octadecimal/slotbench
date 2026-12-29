@@ -5,6 +5,18 @@ import {
   type SystemContract,
 } from "../../../contract/index.ts";
 
+export function roundedRectPerimeter(
+  width: number,
+  height: number,
+  corner = 0,
+): number {
+  if (width <= 0 || height <= 0) return 0;
+  const r = Math.min(Math.max(0, corner), width / 2, height / 2);
+  const straightW = Math.max(0, width - 2 * r);
+  const straightH = Math.max(0, height - 2 * r);
+  return 2 * (straightW + straightH) + 2 * Math.PI * r;
+}
+
 /** A rectangle, in scene pixels. */
 export interface Box {
   readonly x: number;
@@ -232,6 +244,42 @@ export interface SymbolNode {
   remove(): void;
 }
 
+export interface ColorStop {
+  readonly offset: number;
+  readonly color: string;
+  readonly opacity?: number;
+}
+
+export interface LinearGradient {
+  readonly kind: "linear";
+  readonly x0: number;
+  readonly y0: number;
+  readonly x1: number;
+  readonly y1: number;
+  readonly stops: readonly ColorStop[];
+}
+
+export interface RadialGradient {
+  readonly kind: "radial";
+  readonly x0: number;
+  readonly y0: number;
+  readonly r0: number;
+  readonly x1: number;
+  readonly y1: number;
+  readonly r1: number;
+  readonly stops: readonly ColorStop[];
+}
+
+export type Paint = string | LinearGradient | RadialGradient;
+
+export interface ShapeShadow {
+  readonly color: string;
+  readonly opacity?: number;
+  readonly blur: number;
+  readonly offsetX?: number;
+  readonly offsetY?: number;
+}
+
 export type ShapeOpening =
   | ({ readonly shape: "rectangle"; readonly corner?: number } & Box)
   | {
@@ -240,11 +288,19 @@ export type ShapeOpening =
     };
 
 export type Shape = {
-  /** As in `#ffcc00`. */
-  readonly fill?: string;
-  readonly line?: string;
+  /** As in `#ffcc00`, or a gradient. */
+  readonly fill?: Paint;
+  readonly line?: Paint;
   readonly lineWidth?: number;
   readonly opacity?: number;
+  /** When `"add"`, additive shapes draw in front of normal shapes at the same layer. */
+  readonly blend?: "normal" | "add";
+  readonly lineCap?: "butt" | "round";
+  readonly lineJoin?: "miter" | "round";
+  readonly dash?: readonly number[];
+  readonly dashOffset?: number;
+  readonly shadow?: ShapeShadow;
+  readonly clip?: Box;
 } & (
   | ({
       readonly shape: "rectangle";
@@ -255,6 +311,40 @@ export type Shape = {
   | {
       readonly shape: "polygon";
       readonly points: readonly { readonly x: number; readonly y: number }[];
+    }
+  | ({
+      readonly shape: "corners";
+      readonly corner: number;
+      readonly arm: number;
+    } & Box)
+  | {
+      readonly shape: "stamp";
+      readonly key: string;
+      readonly bounds: Box;
+      readonly shapes: readonly Shape[];
+      readonly x: number;
+      readonly y: number;
+      readonly scaleX?: number;
+      readonly scaleY?: number;
+      /** Reveals the stamp progressively during arrival (around a perimeter or growing corner arms). */
+      readonly reveal?:
+        | {
+            readonly kind?: "perimeter";
+            readonly width: number;
+            readonly height: number;
+            readonly corner: number;
+            readonly inset: number;
+            readonly progress: number;
+          }
+        | {
+            readonly kind: "corner";
+            readonly corner: "tl" | "tr" | "bl" | "br";
+            readonly originX: number;
+            readonly originY: number;
+            readonly radius: number;
+            readonly arm: number;
+            readonly fullArm: number;
+          };
     }
 );
 
@@ -324,6 +414,8 @@ export function matchingSymbolClips(
 /** The stage as a module sees it. */
 export interface Stage {
   readonly reducedMotion: boolean;
+  /** Fires when the engine begins or resumes walking steps after a snap/jump. */
+  readonly onWalk?: (listener: () => void) => () => void;
   /**
    * The element that a reference points to, on stage or not. Undefined when the
    * reference is not set, and the module skips that part.
