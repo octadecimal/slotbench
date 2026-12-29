@@ -4,6 +4,7 @@ export type {
   StageClipRunner,
   StageMotionHooks,
   StageMotionPlay,
+  StageSymbolClipRequest,
 } from "./clips/index.ts";
 export * from "./contract.ts";
 export * from "./find.ts";

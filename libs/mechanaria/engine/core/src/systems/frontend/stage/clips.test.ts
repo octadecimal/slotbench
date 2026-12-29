@@ -1398,4 +1398,385 @@ describe("stage clip contract on stand-in", () => {
     await afterOff;
     runner.dispose();
   });
+
+  it("passes strength 0 to motion.play for symbol land and win clips under reducedMotion and finishes at the same time", async () => {
+    const clock = createStandInClock();
+    let reduced = false;
+    const played: StageMotionPlay[] = [];
+    const symbolClips: readonly ClipFact[] = [
+      {
+        name: "land",
+        subject: { kind: "symbol", id: "cherry" },
+        length: 300,
+        repeating: false,
+      },
+      {
+        name: "win",
+        subject: { kind: "symbol", id: "cherry" },
+        length: 900,
+        repeating: false,
+      },
+    ];
+    const runner = createStageClips(
+      {
+        clips: new Map([["table", symbolClips]]),
+        grids: new Map([["table", { columns: 5, rows: 3 }]]),
+        reducedMotion: () => reduced,
+        motion: {
+          play: (_scene, _play, options) => played.push(options),
+          stop: () => {},
+          step: () => {},
+        },
+      },
+      {
+        clock: clock.system,
+        isOnStage: (scene) => scene === "table",
+        onStage: () => ["table"],
+        find: () => ({}),
+        announce: () => {},
+      },
+    );
+
+    const runPair = async () => {
+      played.length = 0;
+      const start = clock.system.now();
+      let landEnd = -1;
+      let winEnd = -1;
+      const land = runner
+        .playSymbolClip({
+          scene: "table",
+          symbol: "cherry",
+          position: { column: 0, row: 1 },
+          clip: "land",
+        })
+        .then((res) => {
+          landEnd = clock.system.now() - start;
+          return res;
+        });
+      const win = runner
+        .playSymbolClip({
+          scene: "table",
+          symbol: "cherry",
+          position: { column: 1, row: 1 },
+          clip: "win",
+          strength: 0.75,
+        })
+        .then((res) => {
+          winEnd = clock.system.now() - start;
+          return res;
+        });
+      const strengths = played.map((p) => [p.clip, p.strength]);
+      clock.advance(288);
+      await settle();
+      expect(landEnd).toBe(-1);
+      clock.advance(16);
+      expect((await land).reason).toBe("finished");
+      expect(landEnd).toBe(304);
+
+      clock.advance(576);
+      await settle();
+      expect(winEnd).toBe(-1);
+      clock.advance(32);
+      expect((await win).reason).toBe("finished");
+      expect(winEnd).toBe(912);
+      return { strengths, landEnd, winEnd };
+    };
+
+    const normal = await runPair();
+    expect(normal.strengths).toEqual([
+      ["land", undefined],
+      ["win", 0.75],
+    ]);
+
+    reduced = true;
+    const withReduced = await runPair();
+    expect(withReduced.strengths).toEqual([
+      ["land", 0],
+      ["win", 0],
+    ]);
+    expect(withReduced.landEnd).toBe(normal.landEnd);
+    expect(withReduced.winEnd).toBe(normal.winEnd);
+
+    runner.dispose();
+  });
+});
+
+describe("symbol clips on stand-in stage", () => {
+  const openSymbolStage = () => {
+    const clock = createStandInClock();
+    const stage = createStandInStage(clock.system, {
+      table: {
+        elements: {
+          cells: { x: 0, y: 0, width: 500, height: 300 },
+        },
+        reels: {
+          element: "cells",
+          opening: { x: 0, y: 0, width: 500, height: 300 },
+          columns: 5,
+          rows: 3,
+          symbols: ["cherry", "lemon"],
+        },
+        clips: [
+          {
+            name: "land",
+            subject: { kind: "symbol", id: "cherry" },
+            length: 300,
+            repeating: false,
+          },
+          {
+            name: "win",
+            subject: { kind: "symbol", id: "cherry" },
+            length: 900,
+            repeating: false,
+          },
+          {
+            name: "land",
+            subject: { kind: "symbol", id: "lemon" },
+            length: 250,
+            repeating: false,
+          },
+        ],
+      },
+    });
+    const heard: [string, Data][] = [];
+    stage.running.listen((event, data) => heard.push([event, data]));
+    const area = stage.system.element({ scene: "table", element: "cells" });
+    return { clock, stage, area, heard };
+  };
+
+  it("plays five staggered copies of one symbol, lifts in reels' order, and restores cleanly", async () => {
+    const { clock, stage, area, heard } = openSymbolStage();
+    const nodes = [0, 1, 2, 3, 4].map((col) => {
+      const node = area.reel(col).attachSymbol({ x: col * 100 + 50, y: 50 }, 0);
+      node.show("cherry");
+      return node;
+    });
+    // Start in reverse order, 100 ms apart.
+    const plays = [4, 2, 0, 3, 1].map((col, idx) => {
+      if (idx > 0) clock.advance(100);
+      return nodes[col]!.playClip("win");
+    });
+    // Lifted order preserves reels' own order (col 0..4), regardless of start order.
+    expect(stage.lifted("table")).toEqual([
+      { column: 0, row: 0 },
+      { column: 1, row: 0 },
+      { column: 2, row: 0 },
+      { column: 3, row: 0 },
+      { column: 4, row: 0 },
+    ]);
+    expect(stage.running.read("playing")).toHaveLength(5);
+
+    // At t=400 + 512 = 912 ms (frame 57): only col 4 (started at t=0, ends at 900) has finished!
+    clock.advance(512);
+    await settle();
+    expect(stage.running.read("playing")).toHaveLength(4);
+    expect(stage.lifted("table")).toEqual([
+      { column: 0, row: 0 },
+      { column: 1, row: 0 },
+      { column: 2, row: 0 },
+      { column: 3, row: 0 },
+    ]);
+
+    clock.advance(500);
+    const results = await Promise.all(plays);
+    expect(results.every((r) => r.reason === "finished")).toBe(true);
+    expect(stage.running.read("playing")).toEqual([]);
+    expect(stage.lifted("table")).toEqual([]);
+    expect(heard.filter(([e]) => e === "clipEnded")).toHaveLength(5);
+    stage.dispose?.();
+  });
+
+  it("refuses upper-row strip symbols without a grid row and stops via stage.stopClip", async () => {
+    const { clock, stage, area } = openSymbolStage();
+    const upper = area.reel(0).attachSymbol({ x: 50, y: -50 });
+    upper.show("cherry");
+    const upperRes = await upper.playClip("win");
+    expect(upperRes.reason).toBe("refused");
+    expect(stage.lifted("table")).toEqual([]);
+
+    const cell = area.reel(0).attachSymbol({ x: 50, y: 50 }, 0);
+    cell.show("cherry");
+    const done = cell.playClip("win");
+    expect(stage.lifted("table")).toEqual([{ column: 0, row: 0 }]);
+    await stage.running.call("stopClip", { position: [0, 0] });
+    await expect(done).resolves.toMatchObject({
+      clip: "win",
+      position: { column: 0, row: 0 },
+      reason: "stopped",
+    });
+    expect(stage.running.read("playing")).toEqual([]);
+    expect(stage.lifted("table")).toEqual([]);
+
+    // Listener stopping inside clipStarted sees complete state (registered & lifted).
+    let sawLiftedInStart = false;
+    const unlisten = stage.running.listen((event, data) => {
+      if (event === "clipStarted") {
+        sawLiftedInStart = stage.lifted("table").length === 1;
+        void stage.running.call("stopClip", { play: data["play"] as number });
+      }
+    });
+    const stoppedFromStart = await cell.playClip("win");
+    unlisten();
+    expect(sawLiftedInStart).toBe(true);
+    expect(stoppedFromStart.reason).toBe("stopped");
+    expect(stage.lifted("table")).toEqual([]);
+    clock.advance(1000);
+    stage.dispose?.();
+  });
+
+  it("handles silent snap cleanly during a symbol clip", async () => {
+    const { clock, stage, area, heard } = openSymbolStage();
+    const cell = area.reel(1).attachSymbol({ x: 150, y: 50 }, 0);
+    cell.show("cherry");
+    let settled = false;
+    void cell.playClip("win").then(() => {
+      settled = true;
+    });
+    heard.length = 0;
+    stage.running.snap();
+    expect(stage.running.read("playing")).toEqual([]);
+    expect(stage.lifted("table")).toEqual([]);
+    clock.advance(2000);
+    await settle();
+    expect(heard).toEqual([]);
+    expect(settled).toBe(false);
+    stage.dispose?.();
+  });
+
+  it("preserves clip event ordering: an 8 ms clip's end precedes a 12 ms marker on another clip in one 16 ms tick", async () => {
+    const clock = createStandInClock();
+    const stage = createStandInStage(
+      clock.system,
+      {
+        table: {
+          elements: { box: { x: 0, y: 0, width: 100, height: 100 } },
+          clips: [
+            {
+              name: "short-a",
+              subject: { kind: "scene" },
+              length: 8,
+              repeating: false,
+            },
+            {
+              name: "marked-b",
+              subject: { kind: "scene" },
+              length: 80,
+              repeating: false,
+              markers: [{ name: "ping", at: 12 }],
+            },
+          ],
+        },
+      },
+      ["table"],
+    );
+    const order: string[] = [];
+    stage.running.listen((event, data) => {
+      if (event === "clipEnded" && data["clip"] === "short-a") {
+        order.push("end:short-a");
+      } else if (event === "clipMarker" && data["clip"] === "marked-b") {
+        order.push(`marker:${data["marker"] as string}`);
+      }
+    });
+    const pA = stage.running.call("playSceneClip", {
+      scene: "table",
+      clip: "short-a",
+    });
+    const pB = stage.running.call("playSceneClip", {
+      scene: "table",
+      clip: "marked-b",
+    });
+    clock.advance(16);
+    await pA;
+    expect(order).toEqual(["end:short-a", "marker:ping"]);
+    clock.advance(80);
+    await pB;
+    stage.dispose?.();
+  });
+
+  it("does not call onStarted or onMarker when a stage listener stops the play first", async () => {
+    const clock = createStandInClock();
+    const stage = createStandInStage(
+      clock.system,
+      {
+        table: {
+          elements: {
+            reels: { x: 0, y: 0, width: 400, height: 200 },
+          },
+          reels: {
+            element: "reels",
+            opening: { x: 0, y: 0, width: 400, height: 200 },
+            columns: 2,
+            rows: 2,
+            symbols: ["cherry"],
+          },
+          clips: [
+            {
+              name: "win",
+              subject: { kind: "symbol", id: "cherry" },
+              length: 500,
+              repeating: false,
+              markers: [
+                { name: "start-hit", at: 0 },
+                { name: "mid-hit", at: 100 },
+              ],
+            },
+          ],
+        },
+      },
+      ["table"],
+    );
+    const area = stage.system.element({ scene: "table", element: "reels" });
+    const cell = area.reel(0).attachSymbol({ x: 50, y: 50 }, 0);
+    cell.show("cherry");
+
+    // 1. Stage clipStarted listener stops the play -> onStarted must NOT fire!
+    let calledOnStarted = false;
+    const stop1 = stage.running.listen((event, data) => {
+      if (event === "clipStarted") {
+        void stage.running.call("stopClip", { play: data["play"] as number });
+      }
+    });
+    const res1 = await cell.playClip("win", {
+      onStarted: () => {
+        calledOnStarted = true;
+      },
+    });
+    stop1();
+    expect(res1.reason).toBe("stopped");
+    expect(calledOnStarted).toBe(false);
+
+    // 2. Stage clipMarker listener (at 0 and at 100) stops the play -> onMarker must NOT fire!
+    const markersSeen: string[] = [];
+    const stop2 = stage.running.listen((event, data) => {
+      if (event === "clipMarker" && data["marker"] === "mid-hit") {
+        void stage.running.call("stopClip", { play: data["play"] as number });
+      }
+    });
+    const p2 = cell.playClip("win", {
+      onMarker: (m) => markersSeen.push(m.marker),
+    });
+    clock.advance(112);
+    const res2 = await p2;
+    stop2();
+    expect(res2.reason).toBe("stopped");
+    expect(markersSeen).toEqual(["start-hit"]);
+    stage.dispose?.();
+  });
+
+  it("removing an old symbol handle a second time does not stop a newly attached handle at the same cell", async () => {
+    const { clock, stage, area } = openSymbolStage();
+    const oldCell = area.reel(0).attachSymbol({ x: 50, y: 50 }, 0);
+    oldCell.show("cherry");
+    oldCell.remove();
+
+    const newCell = area.reel(0).attachSymbol({ x: 50, y: 50 }, 0);
+    newCell.show("cherry");
+    const done = newCell.playClip("win");
+    // Removing oldCell a second time must be a no-op!
+    oldCell.remove();
+    expect(stage.running.read("playing")).toHaveLength(1);
+    clock.advance(912);
+    await expect(done).resolves.toMatchObject({ reason: "finished" });
+    stage.dispose?.();
+  });
 });

@@ -1414,4 +1414,151 @@ describe("saving concurrency, conflicts, and picture undo", () => {
       message: storeMessage,
     });
   });
+
+  it("counts, keeps across save/undo/redo/clip-removal, and flags missing named part pictures", async () => {
+    const scene = loadCleanScene();
+    const bigSym = scene.symbols?.find((s) => s.id === "sym-big");
+    expect(bigSym).toBeDefined();
+    if (!bigSym) return;
+    const bigVariant = scene.variants.find((v) => v.id === bigSym.variantId);
+    expect(bigVariant).toBeDefined();
+    if (!bigVariant) return;
+
+    const closedId = "sym-big-closed";
+    const closedBytes = new Uint8Array(777);
+    const rigWithClosed: Rig = {
+      target: { kind: "symbol", id: bigSym.id },
+      variant: bigVariant,
+      bones: [{ id: "root", name: "root", joint: { x: 100, y: 100 } }],
+      parts: [
+        {
+          id: "body",
+          pictureId: bigVariant.id,
+          region: {
+            x: 0,
+            y: 0,
+            width: bigVariant.crop.output.width,
+            height: bigVariant.crop.output.height,
+          },
+          pictures: { closed: { pictureId: closedId } },
+          mesh: {
+            vertices: [
+              [0, 0, [["root", 1]]],
+              [100, 0, [["root", 1]]],
+              [50, 100, [["root", 1]]],
+            ],
+            indices: [0, 1, 2],
+          },
+        },
+      ],
+    };
+    const blinkClip: Clip = {
+      kind: "movement",
+      id: "blink-1",
+      name: "Blink",
+      target: { kind: "symbol", id: bigSym.id },
+      length: 500,
+      hold: 0,
+      strength: 1,
+      easing: "even",
+      bones: [],
+      pictures: [
+        {
+          partId: "body",
+          keys: [
+            { at: 0.2, picture: "closed" },
+            { at: 0.6, picture: null },
+          ],
+        },
+      ],
+    };
+
+    const mem = createMemoryStore(scene, {
+      pictureFiles: {
+        [closedId]: {
+          file: `images/${closedId}.png`,
+          bytes: closedBytes.byteLength,
+        },
+      },
+      pictureBytes: { [closedId]: closedBytes },
+    });
+    const doc = await openDocument(mem.store);
+
+    // 1) Set rig with closed-eyes picture that nothing else names -> counted ONCE in size.
+    expect(doc.run({ kind: "set-rig", rig: rigWithClosed })).toEqual({
+      ok: true,
+      changed: true,
+    });
+    expect(doc.read().sizes.animationPictureBytes).toBe(closedBytes.byteLength);
+    expect(doc.read().sizes.missingPictures).toEqual([]);
+
+    // 2) Add blink clip, save -> keeps closed-eyes picture.
+    expect(doc.run({ kind: "add-clip", clip: blinkClip })).toEqual({
+      ok: true,
+      changed: true,
+    });
+    expect(await doc.save()).toEqual({ status: "saved" });
+    expect(
+      doc.read().motion?.rigs[0]?.parts[0]?.pictures?.closed?.pictureId,
+    ).toBe(closedId);
+    expect(doc.read().sizes.animationPictureBytes).toBe(closedBytes.byteLength);
+
+    // 3) Remove blink clip and save -> rig still references closed-eyes picture, size still includes it!
+    expect(doc.run({ kind: "remove-clip", clipId: blinkClip.id })).toEqual({
+      ok: true,
+      changed: true,
+    });
+    expect(await doc.save()).toEqual({ status: "saved" });
+    expect(doc.read().sizes.animationPictureBytes).toBe(closedBytes.byteLength);
+
+    // 4) Undo and redo keep the closed-eyes picture and its size.
+    expect(doc.undo()).toBe(true); // restores blink clip
+    expect(
+      doc.read().motion?.rigs[0]?.parts[0]?.pictures?.closed?.pictureId,
+    ).toBe(closedId);
+    expect(doc.read().sizes.animationPictureBytes).toBe(closedBytes.byteLength);
+    expect(doc.redo()).toBe(true); // removes blink clip again
+    expect(
+      doc.read().motion?.rigs[0]?.parts[0]?.pictures?.closed?.pictureId,
+    ).toBe(closedId);
+    expect(doc.read().sizes.animationPictureBytes).toBe(closedBytes.byteLength);
+
+    // 5) Missing file for closed-eyes picture: set-rig refuses it, and an opened doc reports it as missing.
+    const missingMem = createMemoryStore(scene);
+    const missingDoc = await openDocument(missingMem.store);
+    expect(missingDoc.run({ kind: "set-rig", rig: rigWithClosed })).toEqual({
+      ok: false,
+      message: `Picture "${closedId}" does not exist.`,
+    });
+
+    const missingMotion: MotionDocument = {
+      schemaVersion: 1,
+      rigs: [rigWithClosed],
+      clips: [blinkClip],
+    };
+    const missingSha = await motionChecksum(missingMotion);
+    const openedMissingMem = createMemoryStore(
+      {
+        ...scene,
+        animation: {
+          motion: missingSha,
+          pictures: [],
+          fitted: [{ target: rigWithClosed.target, variant: bigVariant.id }],
+        },
+      },
+      { motion: missingMotion, motionChecksum: missingSha },
+    );
+    const openedMissingDoc = await openDocument(openedMissingMem.store);
+    expect(openedMissingDoc.read().sizes.missingPictures).toContain(closedId);
+    expect(openedMissingDoc.read().sizes.animationPictureBytes).toBe(
+      "not-known",
+    );
+    expect(
+      openedMissingDoc
+        .read()
+        .problems.some(
+          (p) => p.code === "missing-picture" && p.message.includes(closedId),
+        ),
+    ).toBe(true);
+  });
 });

@@ -461,23 +461,27 @@ describe("win sizes, dark sheet, and soft leaving", () => {
     expect(sheet()).toBeUndefined();
   });
 
-  it("reads reducedMotion when a round starts", async () => {
-    const { model, stage, mark, outlines, clock, running } = open({
+  it("follows stage.reducedMotion held for the round", async () => {
+    const { stage, mark, outlines, clock, running } = open({
       time: 600,
       withEngineFields: true,
     });
     stage.setReducedMotion(true);
-    model.write("lifecycle", "waiting");
-    model.write("lifecycle", "presenting");
+    stage.holdReducedMotion(true);
     void mark([0, 0]);
     // At reducedMotion (strength 0), box appears immediately at full opacity without fade-in.
     clock.advance(16);
     expect(outlines()[0]?.opacity).toBe(1);
-    // Changing reducedMotion mid-round does not affect the current round.
+    // Changing live reducedMotion while held does not affect the current round.
     stage.setReducedMotion(false);
     await running.call("clear");
-    model.write("lifecycle", "waiting");
-    model.write("lifecycle", "presenting");
+    void mark([1, 0]);
+    clock.advance(16);
+    expect(outlines()[0]?.opacity).toBe(1);
+    // Releasing the round hold lets the next round read the new live setting.
+    await running.call("clear");
+    stage.holdReducedMotion(false);
+    stage.holdReducedMotion(true);
     void mark([1, 0]);
     clock.advance(16);
     expect(outlines()[0]?.opacity).toBeLessThan(1);
@@ -1242,5 +1246,78 @@ describe("gilded and corners boxes", () => {
       expect(glowShapes().length).toBeGreaterThan(0);
       await running.call("clear");
     }
+  });
+
+  it("keeps strength fixed during soft leaving when reducedMotion toggles mid-leave", async () => {
+    const glowRef = { scene: "table", element: "reels" };
+    // Case 1: leaving starts with reducedMotion=false (strength 1), then toggles true mid-leave.
+    const a = open({
+      kind: "gilded",
+      strength: 1,
+      time: 600,
+      references: { cells, glow: glowRef, sound: chime },
+      withEngineFields: true,
+    });
+    const glowElA = a.stage.system.element(glowRef);
+    const glowA = () => {
+      const [first] = a.stage.attached(glowElA);
+      return first && "shapes" in first ? first.shapes : [];
+    };
+    a.model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    const mA = a.mark([0, 0]);
+    a.clock.advance(640);
+    await mA;
+    await a.running.call("hold");
+    await a.running.call("clear", { soft: true });
+    a.clock.advance(320);
+    const beforeToggleScale =
+      a.shapes().find((s) => s.shape === "stamp")?.scaleX ?? 0;
+    const beforeToggleGlow = glowA().length;
+    expect(beforeToggleScale).toBeGreaterThan(1);
+    expect(beforeToggleGlow).toBeGreaterThan(0);
+    // Toggle reducedMotion on mid-leave: box keeps widening and light/glow stay active (no jump to 1.0 or 0 light).
+    a.stage.setReducedMotion(true);
+    a.clock.advance(16);
+    const afterToggleScale =
+      a.shapes().find((s) => s.shape === "stamp")?.scaleX ?? 0;
+    expect(afterToggleScale).toBeGreaterThanOrEqual(beforeToggleScale);
+    expect(glowA().length).toBe(beforeToggleGlow);
+    expect(
+      a.shapes().some((s) => s.shape === "rectangle" && s.blend === "add"),
+    ).toBe(true);
+
+    // Case 2: leaving starts with reducedMotion=true (strength 0), then toggles false mid-leave.
+    const b = open({
+      kind: "gilded",
+      strength: 1,
+      time: 600,
+      references: { cells, glow: glowRef, sound: chime },
+      withEngineFields: true,
+    });
+    const glowElB = b.stage.system.element(glowRef);
+    const glowB = () => {
+      const [first] = b.stage.attached(glowElB);
+      return first && "shapes" in first ? first.shapes : [];
+    };
+    b.stage.setReducedMotion(true);
+    b.model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    const mB = b.mark([0, 0]);
+    b.clock.advance(640);
+    await mB;
+    await b.running.call("hold");
+    await b.running.call("clear", { soft: true });
+    b.clock.advance(320);
+    const beforeGlowB = glowB();
+    expect(beforeGlowB).toHaveLength(1);
+    // Toggle reducedMotion off mid-leave: box stays still at scale 1, glow keeps fading without pulsing, no running light.
+    b.stage.setReducedMotion(false);
+    b.clock.advance(16);
+    const stampB = b.shapes().find((s) => s.shape === "stamp");
+    expect(stampB?.shape === "stamp" ? stampB.scaleX : 0).toBe(1);
+    expect(glowB()).toHaveLength(1);
+    expect(glowB()[0]?.opacity ?? 1).toBeLessThan(beforeGlowB[0]?.opacity ?? 0);
+    expect(
+      b.shapes().some((s) => s.shape === "rectangle" && s.blend === "add"),
+    ).toBe(false);
   });
 });

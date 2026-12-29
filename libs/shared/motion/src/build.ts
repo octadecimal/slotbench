@@ -32,6 +32,8 @@ export type CutPart = {
   boneIds?: readonly string[];
   /** Blend weights smoothly from parent bone to own bone across the joint. */
   softJoint?: boolean;
+  /** Optional named alternate pictures sharing this part's region, packed into the same atlas. */
+  pictures?: Readonly<Record<string, PixelPicture>>;
 };
 
 export type RigStanceInput = {
@@ -51,6 +53,10 @@ export type RigPictureInput = {
   /** Element output pixels, or cutting-picture pixels when `stance` is set. */
   picture: PixelPicture;
   effects?: Effects<PixelPicture>;
+  /** Optional named alternate pictures for an uncut rig (separate picture IDs). */
+  pictures?: Readonly<
+    Record<string, { pictureId: string; picture: PixelPicture }>
+  >;
   stance?: RigStanceInput;
   cuts?: {
     /** Picture IDs assigned by the caller when it stores the returned pixels. */
@@ -94,6 +100,31 @@ function verifySize(picture: PixelPicture, size: Dimensions) {
     throw new RangeError("Picture dimensions do not match its output region");
 }
 
+function hasVisiblePixels(picture: PixelPicture): boolean {
+  for (let i = 3; i < picture.data.length; i += 4) {
+    if (picture.data[i]! > 0) return true;
+  }
+  return false;
+}
+
+function partSilhouette(
+  picture: PixelPicture,
+  region: Region,
+  extraPics: readonly PixelPicture[],
+): Silhouette {
+  if (hasVisiblePixels(picture) || extraPics.length === 0) {
+    return new Silhouette(picture, region);
+  }
+  const visible = extraPics.find(hasVisiblePixels);
+  if (!visible) return new Silhouette(picture, region);
+  const minimum = extraPics.some((pic) =>
+    pic.data.some((alpha, i) => i % 4 === 3 && alpha >= 8),
+  )
+    ? 8
+    : 1;
+  return new Silhouette(visible, region, minimum, extraPics);
+}
+
 function createParts(input: RigPictureInput, output: Dimensions): DrawPart[] {
   verifySize(input.picture, output);
   if (input.effects) {
@@ -102,20 +133,47 @@ function createParts(input: RigPictureInput, output: Dimensions): DrawPart[] {
     verifySize(input.effects.shadow, output);
     verifySize(input.effects.glow, output);
   }
-  if (!input.cuts)
+  if (!input.cuts) {
+    const extraPics: PixelPicture[] = [];
+    if (input.pictures) {
+      const usedNames = new Map<string, string>();
+      for (const [name, entry] of Object.entries(input.pictures)) {
+        Id.parse(name);
+        Id.parse(entry.pictureId);
+        const collision =
+          entry.pictureId === input.variant.id
+            ? "own picture"
+            : entry.pictureId === input.variant.effects?.shadow
+              ? "shadow"
+              : entry.pictureId === input.variant.effects?.glow
+                ? "glow"
+                : usedNames.has(entry.pictureId)
+                  ? `named picture "${usedNames.get(entry.pictureId)}"`
+                  : undefined;
+        if (collision) {
+          throw new Error(
+            `Picture ID "${entry.pictureId}" is already used for ${collision} and cannot also be used for named picture "${name}"`,
+          );
+        }
+        usedNames.set(entry.pictureId, name);
+        verifySize(entry.picture, output);
+        extraPics.push(entry.picture);
+      }
+    }
     return [
       {
         id: "body",
         region: boundsOf(output),
-        silhouette: new Silhouette(input.picture),
-        coverage: new Silhouette(
-          input.picture,
-          boundsOf(output),
-          1,
-          input.effects ? [input.effects.shadow, input.effects.glow] : [],
-        ),
+        silhouette: partSilhouette(input.picture, boundsOf(output), extraPics),
+        coverage: new Silhouette(input.picture, boundsOf(output), 1, [
+          ...(input.effects ? [input.effects.shadow, input.effects.glow] : []),
+          ...extraPics,
+        ]),
       },
     ];
+  }
+  if (input.pictures)
+    throw new Error("Pass named pictures on each CutPart for a cut rig");
   const { parts, pictureId, effects } = input.cuts;
   Id.parse(pictureId);
   if (effects) {
@@ -133,6 +191,7 @@ function createParts(input: RigPictureInput, output: Dimensions): DrawPart[] {
       effects: pixels,
       boneIds,
       softJoint,
+      pictures,
     }) => {
       const region = Region.parse(inputRegion);
       if (!contains(output, region))
@@ -143,16 +202,22 @@ function createParts(input: RigPictureInput, output: Dimensions): DrawPart[] {
         verifySize(pixels.shadow, region);
         verifySize(pixels.glow, region);
       }
+      const extraPics: PixelPicture[] = [];
+      if (pictures) {
+        for (const [name, alt] of Object.entries(pictures)) {
+          Id.parse(name);
+          verifySize(alt, region);
+          extraPics.push(alt);
+        }
+      }
       return {
         id: Id.parse(id),
         region,
-        silhouette: new Silhouette(picture, region),
-        coverage: new Silhouette(
-          picture,
-          region,
-          1,
-          pixels ? [pixels.shadow, pixels.glow] : [],
-        ),
+        silhouette: partSilhouette(picture, region, extraPics),
+        coverage: new Silhouette(picture, region, 1, [
+          ...(pixels ? [pixels.shadow, pixels.glow] : []),
+          ...extraPics,
+        ]),
         ...(boneIds && { bones: boneIds }),
         ...(softJoint && { softJoint: true as const }),
       };
@@ -213,35 +278,58 @@ function pack(
   powerOfTwo = false,
 ) {
   const step = margin * 2;
+  const items: {
+    partIndex: number;
+    name?: string;
+    width: number;
+    height: number;
+    picture: PixelPicture;
+    effects?: Effects<PixelPicture>;
+  }[] = cuts.parts.map((part, partIndex) => ({
+    partIndex,
+    width: part.region.width,
+    height: part.region.height,
+    picture: part.picture,
+    ...(part.effects && { effects: part.effects }),
+  }));
+  cuts.parts.forEach((part, partIndex) => {
+    if (!part.pictures) return;
+    for (const name of Object.keys(part.pictures).sort()) {
+      items.push({
+        partIndex,
+        name,
+        width: part.region.width,
+        height: part.region.height,
+        picture: part.pictures[name]!,
+      });
+    }
+  });
   let width = 0;
   let height = 0;
-  const area = cuts.parts.reduce(
-    (sum, { region: { width, height } }) =>
-      sum + (width + step) * (height + step),
+  const area = items.reduce(
+    (sum, { width: w, height: h }) => sum + (w + step) * (h + step),
     0,
   );
   const rowWidth = Math.max(
     Math.ceil(Math.sqrt(area)),
-    ...cuts.parts.map(({ region }) => region.width + step),
+    ...items.map(({ width: w }) => w + step),
   );
   let x = 0,
     y = 0,
     rowHeight = 0;
-  const regions = cuts.parts.map(
-    ({ region: { width: w, height: h } }): Region => {
-      if (x + w + step > rowWidth) {
-        x = 0;
-        y += rowHeight;
-        rowHeight = 0;
-      }
-      const region = { x: x + margin, y: y + margin, width: w, height: h };
-      rowHeight = Math.max(rowHeight, h + step);
-      x += w + step;
-      width = Math.max(width, x);
-      height = y + rowHeight;
-      return region;
-    },
-  );
+  const placed = items.map(({ width: w, height: h }): Region => {
+    if (x + w + step > rowWidth) {
+      x = 0;
+      y += rowHeight;
+      rowHeight = 0;
+    }
+    const region = { x: x + margin, y: y + margin, width: w, height: h };
+    rowHeight = Math.max(rowHeight, h + step);
+    x += w + step;
+    width = Math.max(width, x);
+    height = y + rowHeight;
+    return region;
+  });
   if (powerOfTwo) {
     width = 2 ** Math.ceil(Math.log2(width));
     height = 2 ** Math.ceil(Math.log2(height));
@@ -253,13 +341,13 @@ function pack(
   }
   const size = { width, height };
   const atlas = (
-    source: (part: CutPart) => PixelPicture | undefined,
+    source: (item: (typeof items)[number]) => PixelPicture | undefined,
   ): PixelPicture => {
     const data = new Uint8Array(width * height * 4);
-    cuts.parts.forEach((part, i) => {
-      const pixels = source(part);
+    items.forEach((item, i) => {
+      const pixels = source(item);
       if (!pixels) return;
-      const region = regions[i]!;
+      const region = placed[i]!;
       for (let row = 0; row < region.height; row++) {
         const stride = region.width * 4;
         data.set(
@@ -270,12 +358,37 @@ function pack(
     });
     return { ...size, data };
   };
-  const picture = atlas((part) => part.picture);
+  const picture = atlas((item) => item.picture);
   const effects = cuts.effects && {
-    shadow: atlas((part) => part.effects?.shadow),
-    glow: atlas((part) => part.effects?.glow),
+    shadow: atlas((item) => item.effects?.shadow),
+    glow: atlas((item) => item.effects?.glow),
   };
-  return { size, regions, pixels: { picture, ...(effects && { effects }) } };
+  const regions = placed.slice(0, cuts.parts.length);
+  const alternates: (Record<string, Region> | undefined)[] = Array.from(
+    { length: cuts.parts.length },
+    () => undefined,
+  );
+  for (let i = cuts.parts.length; i < items.length; i++) {
+    const { partIndex, name } = items[i]!;
+    const map = alternates[partIndex] ?? {};
+    map[name!] = placed[i]!;
+    alternates[partIndex] = map;
+  }
+  return {
+    size,
+    regions,
+    alternates,
+    pixels: { picture, ...(effects && { effects }) },
+  };
+}
+
+function packMargin(
+  stanceScale: number | undefined,
+  hasNamedPictures: boolean,
+): number {
+  if (stanceScale === undefined && !hasNamedPictures) return 1;
+  const scale = (stanceScale ?? 1) * (hasNamedPictures ? 0.25 : 1);
+  return scale < 1 ? Math.max(2, Math.ceil(4 / scale)) : 2;
 }
 
 /** Build a fitted rig without decoding images or changing the input buffers. */
@@ -358,11 +471,12 @@ export function buildRig(input: RigBuildInput): RigBuild {
     return tip ? { ...bone, tip } : bone;
   });
   const fittedById = new Map(fitted.map((bone) => [bone.id, bone]));
-  const margin = input.stance
-    ? input.stance.scale < 1
-      ? Math.max(2, Math.ceil(4 / input.stance.scale))
-      : 2
-    : 1;
+  const hasNamedPictures = Boolean(
+    input.cuts?.parts.some(
+      (part) => part.pictures && Object.keys(part.pictures).length > 0,
+    ),
+  );
+  const margin = packMargin(input.stance?.scale, hasNamedPictures);
   const packed = input.cuts && pack(input.cuts, margin, Boolean(input.stance));
   const rigidMeshes = parts.map(({ region, silhouette, coverage }, index) => {
     const eligible = eligibility[index]!.map(({ id }) => fittedById.get(id)!);
@@ -418,6 +532,25 @@ export function buildRig(input: RigBuildInput): RigBuild {
       x: x + region.x,
       y: y + region.y,
     }));
+    const altRegions = packed?.alternates[index];
+    const partPictures = altRegions
+      ? Object.fromEntries(
+          Object.entries(altRegions).map(([name, altRegion]) => [
+            name,
+            {
+              pictureId: input.cuts!.pictureId,
+              packed: { size: packed.size, region: altRegion },
+            },
+          ]),
+        )
+      : !input.cuts && input.pictures && Object.keys(input.pictures).length > 0
+        ? Object.fromEntries(
+            Object.entries(input.pictures).map(([name, { pictureId }]) => [
+              name,
+              { pictureId },
+            ]),
+          )
+        : undefined;
     return {
       id,
       region,
@@ -427,6 +560,7 @@ export function buildRig(input: RigBuildInput): RigBuild {
       }),
       ...(input.cuts?.effects && { effects: input.cuts.effects }),
       ...(softJoint && { softJoint: eligibility[index]![0]!.id }),
+      ...(partPictures && { pictures: partPictures }),
       mesh: {
         indices,
         vertices: placed.map((point) => [point.x, point.y, weights(point)]),

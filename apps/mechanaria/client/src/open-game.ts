@@ -102,6 +102,7 @@ export async function openGame(
   network.start(engine);
   return {
     model,
+    stage: stage.running,
     corners: (ref: Parameters<typeof stage.corners>[0]) => stage.corners(ref),
     /** Closes the game. Another one needs a new canvas. */
     stop() {

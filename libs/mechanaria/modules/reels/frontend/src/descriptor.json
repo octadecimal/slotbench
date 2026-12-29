@@ -53,17 +53,34 @@
       "with": {
         "reel": {
           "type": "number"
+        },
+        "positions": {
+          "type": "data",
+          "about": "The cells of this reel, from top to bottom."
         }
       }
     },
     "stopped": {
       "about": "Every reel is at rest."
+    },
+    "movingChanged": {
+      "about": "Whether each reel is moving changed, from the start of a spin until each reel stops.",
+      "with": {
+        "reels": {
+          "type": "data",
+          "about": "A boolean for each reel, true while it moves."
+        }
+      }
     }
   },
   "reads": {
     "isSpinning": {
       "about": "Whether any reel is not at rest.",
       "gives": "boolean"
+    },
+    "movingReels": {
+      "about": "Whether each reel is moving, from the spin trigger until that reel stops.",
+      "gives": "data"
     }
   },
   "references": {

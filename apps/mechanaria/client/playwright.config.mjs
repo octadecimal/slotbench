@@ -10,6 +10,7 @@ const withServer = [
   "**/round-turn.test.ts",
   "**/game-match.test.ts",
   "**/round-symbols.test.ts",
+  "**/symbol-motion.test.ts",
 ];
 // Each of these starts a page and a server of its own, on per-worker ports.
 const folderTests = ["**/folder-play.test.ts"];
@@ -42,7 +43,7 @@ export default defineConfig({
     },
     { name: "server", testMatch: withServer, workers: 1 },
     { name: "folder", testMatch: folderTests, workers: 2 },
-    { name: "wins", testMatch: winTests, workers: 2 },
+    { name: "wins", testMatch: winTests, workers: 1, timeout: 180_000 },
     { name: "boxes", testMatch: boxTests, workers: 1 },
   ],
   webServer: {

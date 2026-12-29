@@ -3,14 +3,28 @@ import { isDeepStrictEqual as equal } from 'node:util';
 import sharp from 'sharp';
 import { z } from 'zod';
 import { Artwork, artworkStore, DamagedFile, findArtwork, UnknownFile } from '../../../libs/scenaria/artwork/index.ts';
-import { StepJob, type Dimensions, type OperationResult, type Region } from '../../../libs/scenaria/contracts/index.ts';
-import { publishResult } from '../../../libs/scenaria/jobs/index.ts';
+import {
+  CONCEPT_MAX_FILE_BYTES, isSymbolStageOperation, StepJob, type Dimensions, type OperationResult, type PlaceDiagnostic, type Region,
+} from '../../../libs/scenaria/contracts/index.ts';
+import { appendChat, publishResult } from '../../../libs/scenaria/jobs/index.ts';
 import type { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { ProviderError } from '../../../libs/scenaria/provider/index.ts';
 import { InvalidLayerArtwork } from '../../../libs/scenaria/provider/layers.ts';
 import { isDesignProcessing } from '../../../libs/scenaria/provider/design.ts';
 import { lookupConceptLayerStage, lookupLayer } from '../../../libs/scenaria/provider/workflows.ts';
 import { currentClaim, type Job } from '../../../libs/scenaria/queue/index.ts';
+import {
+  applySymbolFinish,
+  computeMatchedFinish,
+  createSymbolShadow,
+  defaultSymbolSettings,
+  extractBoardPlaces,
+  fitSymbolToCell,
+  measureScene,
+  measureSymbolSet,
+  separateSheetSymbols,
+  SYMBOL_SETTINGS_VERSION,
+} from '../../../libs/scenaria/symbols/index.ts';
 import { firstStepJobId, measureTry, parseTriesCheckpoint, trySeed } from '../../../libs/scenaria/tries/index.ts';
 import { readImage } from './build-art.ts';
 import { advance, publishStep, type BuildStep } from './build-step.ts';
@@ -20,8 +34,9 @@ import type { Handler } from './runner.ts';
 type Database = ReturnType<typeof openDatabase>;
 
 async function stripMetadata(result: OperationResult): Promise<Buffer> {
-  if (result.png) {
-    return sharp(result.png, { ignoreIcc: true }).png().toBuffer();
+  const pngBytes = result.png ?? result.layer?.original;
+  if (pngBytes) {
+    return sharp(pngBytes, { ignoreIcc: true }).png().toBuffer();
   }
   return sharp(result.rgba, {
     raw: { width: result.dimensions.width, height: result.dimensions.height, channels: 4 },
@@ -103,7 +118,22 @@ export function stepResolver(db: Database, root: string, wholeGame: boolean): Jo
           throw new InvalidLayerArtwork();
         }
       }
+      if (isSymbolStageOperation(operation)) {
+        const srcArt = db.read(tx => findArtwork(tx, job.projectId, sourceFileId));
+        if (!srcArt || srcArt.workflow.id !== 'flux-concept'
+          || operation.dimensions.width > 2048 || operation.dimensions.height > 2048
+          || operation.dimensions.width * operation.dimensions.height > 1_572_864) {
+          throw new ProviderError('failed', 'Source artwork is not an eligible concept');
+        }
+        const stored = await store.read(job.projectId, sourceFileId);
+        if (stored.bytes.byteLength > CONCEPT_MAX_FILE_BYTES) {
+          throw new ProviderError('failed', 'Concept source exceeds 8 MiB limit');
+        }
+      }
       const image = await readImage(store, job.projectId, sourceFileId);
+      if (!equal(image.dimensions, operation.dimensions)) {
+        throw new ProviderError('failed', 'Source image dimensions do not match operation dimensions');
+      }
       signal.throwIfAborted();
       return { source: image.rgba, ...(prior && { prior }) };
     } catch (error) {
@@ -128,16 +158,33 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
     return db.read(tx => isAuthorized(tx, job));
   }
 
-  function recordFailure(job: Job, reason: string): BuildStep | undefined {
+  function recordFailure(
+    job: Job,
+    reason: string,
+    places?: readonly PlaceDiagnostic[],
+    variantId?: string,
+    register?: (tx: Parameters<typeof publishResult>[0]) => void,
+  ): BuildStep | undefined {
     const payload = StepJob.parse(job.payload);
     const checkpoint = parseTriesCheckpoint(job.checkpoint);
     const tryIndex = checkpoint.tries.length + 1;
     if (tryIndex > payload.count) return undefined;
     const seed = trySeed(job.id, tryIndex);
-    const nextTries = [...checkpoint.tries, { index: tryIndex, status: 'failed' as const, seed, reason }];
+    const nextTries = [
+      ...checkpoint.tries,
+      {
+        index: tryIndex,
+        status: 'failed' as const,
+        seed,
+        reason,
+        ...(variantId !== undefined && { variantId }),
+        ...(places && { places: [...places] }),
+      },
+    ];
     const progress = nextTries.length / payload.count;
     const firstJobId = firstStepJobId(job, payload);
     return advance(z.json().parse({ tries: nextTries }), progress, (tx, { projectId, id }) => {
+      register?.(tx);
       publishResult(tx, projectId, id, {
         kind: 'tries',
         step: payload.step,
@@ -192,12 +239,23 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
           || (result.layer?.additionalPictures?.length ?? 0) !== (stage ? stage.pictures - 1 : 3)) {
           return { kind: 'reject' };
         }
+      } else if (operation.kind === 'symbolSheet' || operation.kind === 'enlargeBoard') {
+        if (!equal(result.dimensions, operation.outputDimensions)) return { kind: 'reject' };
       } else if (!equal(result.dimensions, operation.dimensions)) {
         return { kind: 'reject' };
       }
 
       const seed = trySeed(job.id, tryIndex);
+      if (operation.kind === 'concept') {
+        const rawBytes = result.png ?? result.layer?.original;
+        if (rawBytes && rawBytes.byteLength > CONCEPT_MAX_FILE_BYTES) {
+          return { kind: 'reject' };
+        }
+      }
       const strippedPng = await stripMetadata(result);
+      if (operation.kind === 'concept' && strippedPng.byteLength > CONCEPT_MAX_FILE_BYTES) {
+        return { kind: 'reject' };
+      }
       const sourceFileId = 'sourceId' in operation
         ? (() => {
           if (operation.kind !== 'regenerate') return operation.sourceId;
@@ -206,6 +264,12 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
             ? art.variant.sourceId : operation.sourceId;
         })()
         : undefined;
+      if (sourceFileId && isSymbolStageOperation(operation)) {
+        const storedSource = await store.read(job.projectId, sourceFileId);
+        if (storedSource.bytes.byteLength > CONCEPT_MAX_FILE_BYTES) {
+          return { kind: 'reject' };
+        }
+      }
       const rawSource = sourceFileId ? await readImage(store, job.projectId, sourceFileId) : undefined;
       const cropMeta = result.layer?.variant?.crop;
       const sourceRgba = rawSource && cropMeta
@@ -218,13 +282,207 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
         ? [{ x: 0, y: 0, ...cropMeta.output }]
         : 'region' in payload.operation ? [payload.operation.region]
         : 'regions' in payload.operation ? payload.operation.regions : undefined;
-      const measures = measureTry({
+      const baseMeasures = measureTry({
         dimensions: result.dimensions,
         rgba: result.rgba,
         ...(sourceRgba && { sourceRgba }),
         ...(regions && { regions }),
         ...(payload.areas && { areas: payload.areas }),
       });
+
+      let extraSettings: Record<string, z.JSONType> = {};
+      let measures = baseMeasures;
+      const symbolFiles: { id: string; bytes: Buffer }[] = [];
+      let symbolReferences: string[] = 'references' in payload.operation ? [...payload.operation.references] : [];
+
+      if (operation.kind === 'concept') {
+        let hasOpaque = false;
+        for (let i = 3; i < result.rgba.length; i += 4) {
+          if (result.rgba[i]! >= 128) {
+            hasOpaque = true;
+            break;
+          }
+        }
+        if (!hasOpaque) {
+          return recordFailure(job, 'Concept image is empty or transparent.') ?? { kind: 'blocked' };
+        }
+      }
+
+      if (operation.kind === 'concept' && (payload.look !== undefined || payload.settingsVersion !== undefined)) {
+        extraSettings = {
+          ...(payload.settingsVersion !== undefined && { settingsVersion: payload.settingsVersion }),
+          ...(payload.look !== undefined && { look: payload.look }),
+        };
+      }
+
+      if (operation.kind === 'symbolSheet' || operation.kind === 'enlargeBoard') {
+        symbolReferences = [operation.sourceId];
+        if (result.layer?.unmasked) {
+          const unmaskedId = randomUUID();
+          const unmaskedBytes = await sharp(result.layer.unmasked, { ignoreIcc: true }).png().toBuffer();
+          symbolFiles.push({ id: unmaskedId, bytes: unmaskedBytes });
+          extraSettings.unmaskedId = unmaskedId;
+        }
+
+        const grid = operation.kind === 'enlargeBoard'
+          ? operation.grid
+          : (payload.plan?.grid ?? { columns: 5, rows: 3 });
+        const opening = operation.kind === 'enlargeBoard'
+          ? operation.region
+          : (operation.boardOpening ?? defaultSymbolSettings.defaultBoardOpening);
+        const cellSize = {
+          width: Math.max(32, Math.floor((opening.width * 2) / grid.columns)),
+          height: Math.max(32, Math.floor((opening.height * 2) / grid.rows)),
+        };
+
+        const rawPieces: {
+          index: number;
+          rgba: Uint8Array;
+          dimensions: Dimensions;
+          region: Region;
+          touchesEdge?: boolean;
+          row?: number;
+          column?: number;
+        }[] = [];
+
+        let failedLift: { reason: string; places: PlaceDiagnostic[] } | undefined;
+
+        if (operation.kind === 'symbolSheet') {
+          const separation = separateSheetSymbols(result.rgba, result.dimensions);
+          if (separation.pieces.length === 0) {
+            return recordFailure(job, 'Symbol sheet returned no usable pieces.') ?? { kind: 'blocked' };
+          }
+          for (const piece of separation.pieces) {
+            rawPieces.push({
+              index: piece.index,
+              rgba: piece.rgba,
+              dimensions: piece.dimensions,
+              region: piece.region,
+              touchesEdge: piece.touchesEdge,
+            });
+          }
+          measures = {
+            ...baseMeasures,
+            symbolCount: separation.pieces.length,
+            settingsVersion: SYMBOL_SETTINGS_VERSION,
+          };
+          extraSettings = {
+            ...extraSettings,
+            settingsVersion: SYMBOL_SETTINGS_VERSION,
+            look: operation.look,
+            boardState: operation.boardState,
+            symbolNames: operation.symbolNames,
+            symbolCount: separation.pieces.length,
+            countStatus: separation.countStatus,
+            ...(separation.warning && { warning: separation.warning }),
+          };
+        } else {
+          const extraction = extractBoardPlaces(result.rgba, result.dimensions, operation.grid);
+          const placeDiagnostics: PlaceDiagnostic[] = extraction.places.map(p => ({
+            index: p.index,
+            row: p.row,
+            column: p.column,
+            status: p.status,
+          }));
+          if (!extraction.canLift) {
+            failedLift = {
+              reason: extraction.reason ?? 'Board has fewer than 6 usable places and cannot be lifted.',
+              places: placeDiagnostics,
+            };
+          }
+          for (const place of extraction.places) {
+            if (!place.piece) continue;
+            rawPieces.push({
+              index: place.index,
+              rgba: place.piece.rgba,
+              dimensions: place.piece.dimensions,
+              region: place.piece.region,
+              row: place.row,
+              column: place.column,
+            });
+          }
+          measures = {
+            ...baseMeasures,
+            usablePlaces: extraction.usableCount,
+            settingsVersion: SYMBOL_SETTINGS_VERSION,
+            places: placeDiagnostics,
+          };
+          extraSettings = {
+            ...extraSettings,
+            settingsVersion: SYMBOL_SETTINGS_VERSION,
+            grid: operation.grid,
+            usableCount: extraction.usableCount,
+            places: placeDiagnostics,
+          };
+        }
+
+        if (rawSource && rawPieces.length > 0) {
+          const useNone = operation.kind === 'enlargeBoard' && operation.finishMode === 'none';
+          const sceneStats = measureScene(rawSource.rgba, rawSource.dimensions, opening);
+          const setStats = measureSymbolSet(rawPieces);
+          const finishPlan = useNone
+            ? { settingsVersion: SYMBOL_SETTINGS_VERSION, mode: 'none' as const }
+            : computeMatchedFinish(sceneStats, setStats);
+          measures = {
+            ...measures,
+            ...('limitsReached' in finishPlan && { limitsReached: [...finishPlan.limitsReached] }),
+          };
+          extraSettings.finishPlan = z.json().parse(finishPlan);
+
+          const pieceRecords: z.JSONType[] = [];
+          for (const piece of rawPieces) {
+            const rawId = randomUUID();
+            const finishedId = randomUUID();
+            const shadowId = randomUUID();
+            const rawBytes = await sharp(piece.rgba, { raw: { ...piece.dimensions, channels: 4 } }).png().toBuffer();
+            const finishedRgba = applySymbolFinish(piece.rgba, piece.dimensions, finishPlan);
+            const fitted = await fitSymbolToCell(finishedRgba, piece.dimensions, cellSize);
+            const shadowRgba = createSymbolShadow(fitted.rgba, fitted.dimensions);
+            const finishedBytes = await sharp(fitted.rgba, { raw: { ...fitted.dimensions, channels: 4 } }).png().toBuffer();
+            const shadowBytes = await sharp(shadowRgba, { raw: { ...fitted.dimensions, channels: 4 } }).png().toBuffer();
+            symbolFiles.push(
+              { id: rawId, bytes: rawBytes },
+              { id: finishedId, bytes: finishedBytes },
+              { id: shadowId, bytes: shadowBytes },
+            );
+            pieceRecords.push({
+              index: piece.index,
+              rawId,
+              finishedId,
+              shadowId,
+              region: piece.region,
+              ...(piece.touchesEdge !== undefined && { touchesEdge: piece.touchesEdge }),
+              ...(piece.row !== undefined && { row: piece.row }),
+              ...(piece.column !== undefined && { column: piece.column }),
+            });
+          }
+          extraSettings.pieces = pieceRecords;
+        }
+
+        if (failedLift) {
+          const failedVariantId = randomUUID();
+          const { dimensions, provider, model, workflow, requestId } = result;
+          const crop = result.layer?.variant?.crop
+            ?? { source: dimensions, output: dimensions, region: { x: 0, y: 0, ...dimensions } };
+          const registerFailed = await store.stagePublication(job.projectId, {
+            variant: {
+              id: failedVariantId,
+              assetId: failedVariantId,
+              sourceId: failedVariantId,
+              pivot: { x: dimensions.width / 2, y: dimensions.height / 2 },
+              crop,
+            },
+            prompt: payload.step,
+            provider,
+            model,
+            workflow,
+            references: symbolReferences,
+            derivatives: symbolFiles.map(f => f.id),
+            settings: { step: payload.step, tryIndex, seed, requestId, ...extraSettings },
+          }, [{ id: failedVariantId, bytes: strippedPng }, ...symbolFiles]);
+          return recordFailure(job, failedLift.reason, failedLift.places, failedVariantId, registerFailed) ?? { kind: 'blocked' };
+        }
+      }
 
       const variantId = randomUUID();
       const { dimensions, provider, model, workflow, requestId } = result;
@@ -249,10 +507,10 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
         provider,
         model,
         workflow,
-        references: 'references' in payload.operation ? payload.operation.references : [],
-        derivatives: extraLayers.map(l => l.id),
-        settings: { step: payload.step, tryIndex, seed, requestId },
-      }, [{ id: variantId, bytes: strippedPng }, ...extraLayers]);
+        references: symbolReferences,
+        derivatives: [...extraLayers.map(l => l.id), ...symbolFiles.map(f => f.id)],
+        settings: { step: payload.step, tryIndex, seed, requestId, ...extraSettings },
+      }, [{ id: variantId, bytes: strippedPng }, ...extraLayers, ...symbolFiles]);
 
       const nextTries = [
         ...checkpoint.tries,
@@ -285,7 +543,10 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
 
     publish: publishStep,
 
-    stopped() {
+    stopped(tx, job, _now, reason, message) {
+      if (wholeGame && reason && message) {
+        appendChat(tx, job.projectId, job.id, { kind: 'summary', text: message });
+      }
       return 'blocked';
     },
   };

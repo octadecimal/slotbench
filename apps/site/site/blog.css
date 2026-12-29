@@ -237,6 +237,9 @@ html:not(.js) #wait .pause[hidden] { display: none; }
 .say { width: min(680px, 100%); margin: 26px auto 30px; padding: 2px 0 2px 22px; border-left: 3px solid var(--orange); }
 .say p { margin: 0; font-size: clamp(20px, 2.4vw, 25px); line-height: 1.4; color: var(--cream); text-wrap: pretty; }
 
+.post > .punch { margin-block: clamp(36px, 5vw, 56px); font-size: clamp(38px, 6.4vw, 64px); font-weight: 600; line-height: 1.08; letter-spacing: -.025em; color: var(--cream); text-wrap: balance; }
+.punch em { font-style: normal; color: var(--orange); }
+
 .visitor { max-width: 1024px; margin: 30px auto 36px; }
 #visitor .view { position: relative; overflow: hidden; border-radius: 18px; background: var(--ink-2); }
 #visitor .view > img:first-child { display: block; width: 100%; height: auto; }

@@ -41,6 +41,12 @@ const KNOWN_MODELS: readonly ModelLicense[] = [
     note: 'Some training images are non-commercial; the author permits commercial use of the model, though some dispute that.',
   },
   {
+    model: '4x-UltraSharp.pth',
+    family: '4x-UltraSharp',
+    license: 'Non-Commercial (4x-UltraSharp)',
+    commercialUse: 'no',
+  },
+  {
     model: 'mask-composite',
     family: 'ComfyUI mask composite',
     license: 'Local operation (no model)',

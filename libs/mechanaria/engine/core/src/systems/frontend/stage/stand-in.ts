@@ -1,5 +1,6 @@
+import type { Json } from "../../../contract/index.ts";
 import type { Clock } from "../../clock/index.ts";
-import { createStageClips } from "./clips/index.ts";
+import { createStageClips, type StageMotionPlay } from "./clips/index.ts";
 import type {
   Box,
   ClipFact,
@@ -10,13 +11,14 @@ import type {
   Shape,
   StageElement,
   StagePart,
+  SymbolClipResult,
   SymbolNode,
   TextLook,
   TextNode,
 } from "./contract.ts";
 import { reelBoxes, reelGrid, reelTravel } from "./grid.ts";
 import { elementFinder, reelOf, removed } from "./find.ts";
-import { runStage, type StageRun } from "./run-stage.ts";
+import { runStage, type StageRun, type SymbolClipHost } from "./run-stage.ts";
 
 /** An element as a box in its scene. The middle of the box is its own 0, 0. */
 export type StandInElement = Box & { readonly visible?: boolean };
@@ -56,6 +58,12 @@ export interface StandInStage extends StageRun {
   setReducedMotion(value: boolean): void;
   /** What code has attached to an element or a reel, from back to front. */
   attached(part: StagePart): readonly Attached[];
+  /** Currently lifted symbol grid cells for a scene, in reels' order. */
+  lifted(
+    scene: string,
+  ): readonly { readonly column: number; readonly row: number }[];
+  /** Every clip play sent to the motion player, in order. */
+  readonly playedClips: readonly StageMotionPlay[];
 }
 
 /** Every scene is on stage from the start, unless `onStage` says which. */
@@ -64,6 +72,12 @@ export function createStandInStage(
   scenes: Readonly<Record<string, StandInScene>>,
   onStage: readonly string[] = Object.keys(scenes),
 ): StandInStage {
+  let symbolHost: SymbolClipHost | undefined;
+  const host = () => symbolHost;
+  const liftedByScene = new Map<
+    string,
+    Map<string, { readonly column: number; readonly row: number }>
+  >();
   const built = new Map(
     Object.entries(scenes).map(([id, { elements, reels, size }]) => {
       const bounds = size ?? sceneBounds(elements);
@@ -72,7 +86,7 @@ export function createStandInStage(
         new Map(
           Object.entries(elements).map(([name, element]) => [
             name,
-            new RecordedElement(name, element, reels, bounds),
+            new RecordedElement(id, name, element, reels, bounds, host),
           ]),
         ),
       ];
@@ -102,6 +116,7 @@ export function createStandInStage(
   );
   let isPortrait = false;
   let reduced = false;
+  const playedClips: StageMotionPlay[] = [];
   const clips = new Map<string, readonly ClipFact[]>();
   const idle = new Map<string, Readonly<Record<string, string | null>>>();
   const grids = new Map<
@@ -133,17 +148,42 @@ export function createStandInStage(
               clips,
               ...(idle.size > 0 && { idle }),
               ...(grids.size > 0 && { grids }),
-              reducedMotion: () => reduced,
+              motion: {
+                play: (_scene, _play, options) => {
+                  playedClips.push(options);
+                },
+                stop: () => {},
+                step: () => {},
+              },
             },
             deps,
           ),
       }),
+      bindSymbolClips(nextHost) {
+        symbolHost = nextHost;
+      },
+      setSymbolLifted(scene, position, isLifted) {
+        let cells = liftedByScene.get(scene);
+        if (!cells) {
+          cells = new Map();
+          liftedByScene.set(scene, cells);
+        }
+        const key = `${position.column}:${position.row}`;
+        if (isLifted) cells.set(key, { ...position });
+        else cells.delete(key);
+      },
       onStage,
       arrange() {},
       reducedMotion: () => reduced,
     }),
     setReducedMotion(next) {
       reduced = next;
+    },
+    playedClips,
+    lifted(scene) {
+      return [...(liftedByScene.get(scene)?.values() ?? [])].sort(
+        (a, b) => a.column - b.column || a.row - b.row,
+      );
     },
     turn(next) {
       if (isPortrait === next) return;
@@ -177,6 +217,9 @@ class RecordedPart implements StagePart {
   #visibility: "trigger" | "module" | undefined;
   readonly #listeners = new Set<() => void>();
   readonly #symbols: ReadonlySet<string>;
+  readonly #sceneId: string;
+  readonly #column: number | undefined;
+  readonly #symbolHost: () => SymbolClipHost | undefined;
   pose: Pose;
 
   constructor(
@@ -184,11 +227,17 @@ class RecordedPart implements StagePart {
     visible = true,
     symbols: ReadonlySet<string> = new Set(),
     scene: Box = rest,
+    sceneId = "",
+    column?: number,
+    symbolHost: () => SymbolClipHost | undefined = () => undefined,
   ) {
     this.rest = rest;
     this.scene = scene;
     this.visibleAtRest = visible;
     this.#symbols = symbols;
+    this.#sceneId = sceneId;
+    this.#column = column;
+    this.#symbolHost = symbolHost;
     this.pose = { x: 0, y: 0, opacity: 1, visible };
   }
   move(x: number, y: number) {
@@ -281,25 +330,116 @@ class RecordedPart implements StagePart {
     const { set, remove } = this.#attach("drawing", { shapes: [] });
     return { draw: (shapes) => set({ shapes }), remove };
   }
-  attachSymbol(center: { readonly x: number; readonly y: number }): SymbolNode {
-    const { set, remove } = this.#attach("symbol", {
+  attachSymbol(
+    center: { readonly x: number; readonly y: number },
+    row?: number,
+  ): SymbolNode {
+    const { set, remove, isAlive } = this.#attach("symbol", {
       center,
       symbol: undefined,
     });
+    let shown: string | undefined;
+    const position =
+      this.#column !== undefined &&
+      row !== undefined &&
+      Number.isInteger(row) &&
+      row >= 0
+        ? { column: this.#column, row }
+        : undefined;
     return {
       show: (symbol) => {
         if (symbol !== undefined && !this.#symbols.has(symbol)) {
           throw new Error(`The scene has no picture for symbol "${symbol}".`);
         }
+        shown = symbol;
         set({ center, symbol });
       },
-      remove,
+      playClip: (clip, options) => {
+        if (!isAlive()) throw removed("symbol");
+        const host = this.#symbolHost();
+        if (!position) {
+          const problem = "Only symbols in the shown grid can play clips.";
+          if (host) {
+            return Promise.resolve(
+              host.endSymbolClip({
+                scene: this.#sceneId,
+                clip,
+                symbol: shown ?? null,
+                position: null,
+                reason: "refused",
+                problem,
+              }),
+            );
+          }
+          return Promise.resolve({
+            clip,
+            subject: {
+              kind: "symbol",
+              scene: this.#sceneId,
+              symbol: shown ?? null,
+            },
+            position: null,
+            play: 0,
+            reason: "refused",
+            problem,
+          });
+        }
+        if (!host) {
+          return Promise.resolve({
+            clip,
+            subject: {
+              kind: "symbol",
+              scene: this.#sceneId,
+              symbol: shown ?? null,
+            },
+            position,
+            play: 0,
+            reason: "missing",
+            problem: "Stage clip runner is not connected.",
+          });
+        }
+        return host.playSymbolClip({
+          scene: this.#sceneId,
+          symbol: shown ?? null,
+          position,
+          clip,
+          ...(options?.blend !== undefined && { blend: options.blend }),
+          ...(options?.strength !== undefined && {
+            strength: options.strength,
+          }),
+          ...(options?.dedupe && { dedupe: true }),
+          ...(options?.onStarted && { onStarted: options.onStarted }),
+          ...(options?.onMarker && { onMarker: options.onMarker }),
+        });
+      },
+      stopClips: (clip, options) => {
+        if (!isAlive() || !position) return;
+        this.#symbolHost()?.stopSymbolClips(
+          this.#sceneId,
+          position,
+          clip,
+          options?.cut,
+        );
+      },
+      remove: () => {
+        if (!isAlive()) return;
+        if (position) {
+          this.#symbolHost()?.stopSymbolClips(
+            this.#sceneId,
+            position,
+            undefined,
+            true,
+          );
+        }
+        remove();
+      },
     };
   }
   #attach(what: "text" | "drawing" | "symbol", start: Attached) {
     const node = {};
     this.attached.set(node, start);
     return {
+      isAlive: () => this.attached.has(node),
       set: (now: Attached) => {
         if (!this.attached.has(node)) throw removed(what);
         this.attached.set(node, now);
@@ -320,25 +460,73 @@ class RecordedReel extends RecordedPart implements ReelPart {
 
 class RecordedElement extends RecordedPart implements StageElement {
   grid: ReelGrid;
+  readonly #sceneId: string;
   readonly #name: string;
   readonly #reels: readonly RecordedReel[];
+  readonly #symbolHost: () => SymbolClipHost | undefined;
 
   constructor(
+    sceneId: string,
     name: string,
     element: StandInElement,
     reels: StandInScene["reels"],
     bounds: Box,
+    symbolHost: () => SymbolClipHost | undefined,
   ) {
     const { rest, grid, visible, scene } = measure(element, reels, bounds);
-    super(rest, visible, grid.symbols, scene);
+    super(rest, visible, grid.symbols, scene, sceneId, undefined, symbolHost);
+    this.#sceneId = sceneId;
     this.#name = name;
+    this.#symbolHost = symbolHost;
     this.grid = grid;
     this.#reels =
       reels?.element === name
         ? reelBoxes(this.grid).map(
-            (box) => new RecordedReel(box, true, grid.symbols, scene),
+            (box, column) =>
+              new RecordedReel(
+                box,
+                true,
+                grid.symbols,
+                scene,
+                sceneId,
+                column,
+                symbolHost,
+              ),
           )
         : [];
+  }
+  endSymbolClip(request: {
+    readonly clip: string;
+    readonly symbol: string | null;
+    readonly position: Json;
+    readonly reason: "missing" | "refused";
+    readonly problem: string;
+  }): SymbolClipResult {
+    const host = this.#symbolHost();
+    if (host) return host.endSymbolClip({ scene: this.#sceneId, ...request });
+    return {
+      clip: request.clip,
+      subject: {
+        kind: "symbol",
+        scene: this.#sceneId,
+        symbol: request.symbol,
+      },
+      position: request.position,
+      play: 0,
+      reason: request.reason,
+      problem: request.problem,
+    };
+  }
+  stopSymbolClips(options: {
+    readonly columns: readonly number[];
+    readonly cut?: boolean;
+  }) {
+    this.#symbolHost()?.stopSymbolClips(
+      this.#sceneId,
+      { columns: options.columns },
+      undefined,
+      options.cut,
+    );
   }
   place({ rest, grid, visible, scene }: ReturnType<typeof measure>) {
     if (!this.#reels.length) this.grid = grid;

@@ -49,6 +49,16 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
   return createRunning(descriptor, (announce) => {
     let spin: Spin | undefined;
     let snaps = 0;
+    const moving = parts.map(() => false);
+    const positionsOf = (reel: number) =>
+      Array.from({ length: strip.length }, (_, row) => [reel, row]);
+    const publishMoving = () =>
+      announce("movingChanged", { reels: [...moving] });
+    const setAllMoving = (value: boolean) => {
+      if (moving.every((item) => item === value)) return;
+      moving.fill(value);
+      publishMoving();
+    };
 
     /** Asks for no more frames. Returns the spin that was going on. */
     const end = () => {
@@ -107,7 +117,12 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
         } else part.place(offset);
         if (!part.isAtRest()) continue;
         stopSound?.play();
-        announce("reelStopped", { reel });
+        if (moving[reel]) {
+          moving[reel] = false;
+          publishMoving();
+          if (spin !== mine) return;
+        }
+        announce("reelStopped", { reel, positions: positionsOf(reel) });
         // Whoever heard it may have ended this spin.
         if (spin !== mine) return;
       }
@@ -124,13 +139,18 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
       const before = snaps;
       const ended = end();
       stopSound?.stop();
-      const moving = [...parts.entries()].filter(
+      const movingParts = [...parts.entries()].filter(
         ([, part]) => !part.isAtRest(),
       );
-      for (const [, part] of moving) part.stop();
+      for (const [, part] of movingParts) part.stop();
       try {
-        for (const [reel] of moving) {
-          announce("reelStopped", { reel });
+        if (moving.some(Boolean)) {
+          moving.fill(false);
+          publishMoving();
+          if (snaps !== before) return false;
+        }
+        for (const [reel] of movingParts) {
+          announce("reelStopped", { reel, positions: positionsOf(reel) });
           if (snaps !== before) return false;
         }
         return true;
@@ -149,16 +169,24 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
       triggers: {
         spin() {
           if (spin && spin.stops.length > 0 && !putAtRest()) return;
+          const before = snaps;
           spinLoop?.play();
+          const started = !spin;
           // The first frame moves them. Until then they are at rest, as is seen.
-          spin ??= {
-            since: clock.now(),
-            isFull: false,
-            spins: [],
-            stops: [],
-            callOffFrames: clock.eachFrame(onFrame),
-          };
-          const { isFull, spins } = spin;
+          const mine =
+            spin ??
+            (spin = {
+              since: clock.now(),
+              isFull: false,
+              spins: [],
+              stops: [],
+              callOffFrames: clock.eachFrame(onFrame),
+            });
+          if (started && parts.length > 0) {
+            setAllMoving(true);
+            if (snaps !== before || spin !== mine) return;
+          }
+          const { isFull, spins } = mine;
           if (isFull) return;
           return new Promise<void>((resolve) => void spins.push(resolve));
         },
@@ -171,11 +199,15 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
           putAtRest();
         },
       },
-      reads: { isSpinning: () => parts.some((part) => !part.isAtRest()) },
+      reads: {
+        isSpinning: () => parts.some((part) => !part.isAtRest()),
+        movingReels: () => [...moving],
+      },
       snap() {
         snaps += 1;
         end();
         stopSound?.stop();
+        moving.fill(false);
         for (const part of parts) part.place(undefined);
       },
     };

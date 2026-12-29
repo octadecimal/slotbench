@@ -5,6 +5,7 @@ import {
   elementFinder,
   runStage,
   type StageRun,
+  type SymbolClipHost,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { Container, WebGLRenderer } from "pixi.js";
 import { fitScene, type Scene } from "../../scene/index.ts";
@@ -191,6 +192,8 @@ async function openStage(
 
   const portrait =
     canvas.clientWidth > 0 && canvas.clientHeight > canvas.clientWidth;
+  let symbolHost: SymbolClipHost | undefined;
+  const host = () => symbolHost;
   const built = new Map(
     Object.entries(scenes).map(([id, scene]) => {
       const maskId = scene.reelClip?.imageId;
@@ -205,6 +208,8 @@ async function openStage(
             changed,
             maskId === undefined ? undefined : reelMasks.get(maskId),
             portrait,
+            id,
+            host,
           ),
         },
       ] as const;
@@ -314,24 +319,25 @@ async function openStage(
     typeof window !== "undefined" && typeof window.matchMedia === "function"
       ? window.matchMedia("(prefers-reduced-motion: reduce)")
       : undefined;
-  let reduced = media?.matches ?? false;
-  if (media) {
-    const onMotionChange = (event: MediaQueryListEvent) => {
-      reduced = event.matches;
-    };
-    media.addEventListener("change", onMotionChange);
-    taken.push(() => media.removeEventListener("change", onMotionChange));
-  }
+  const reducedMotion = () => media?.matches ?? false;
 
   const stage = runStage({
     element,
     clock,
     scenes: Object.keys(scenes),
     onStage,
-    reducedMotion: () => reduced,
+    reducedMotion,
     ...(initialLooks && { initialLooks }),
     ...(stageMotion && {
-      createClips: stageMotion.createClips(idle, () => reduced),
+      createClips: stageMotion.createClips(idle),
+    }),
+    bindSymbolClips(nextHost) {
+      symbolHost = nextHost;
+    },
+    ...(stageMotion && {
+      setSymbolLifted(id, position, lifted) {
+        stageMotion.setSymbolLifted(id, position, lifted);
+      },
     }),
     looks: new Map(
       Object.entries(scenes).map(([id, scene]) => [

@@ -30,4 +30,5 @@ Run these from the repository root.
 
 - **Share only `dev`.** Never share `edit`'s port, and stop `edit` when finished.
 - `ANIMATICA_GAME_FOLDER` names another game folder, resolved from the repository root (defaults to `libs/mechanaria/games/pocket-lines`).
+- To open the animated sample scene (`Starlight Meadow`, with clips of all four kinds and a portrait layout), run `ANIMATICA_GAME_FOLDER=apps/animatica/sample corepack pnpm exec nx run animatica:dev --output-style=stream` (in PowerShell: `$env:ANIMATICA_GAME_FOLDER = "apps/animatica/sample"; corepack pnpm exec nx run animatica:dev --output-style=stream`). Regenerate its made-up art with `node apps/animatica/sample/generate.mjs`.
 - `ANIMATICA_PORT` moves `dev`, `ANIMATICA_EDIT_PORT` moves `edit`, and `ANIMATICA_E2E_PORT` moves the browser test port. `dev` and `edit` may not share a port, and Vite's own `--port` is refused.

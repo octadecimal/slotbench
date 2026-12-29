@@ -1,6 +1,9 @@
 import type { ComponentType } from "react";
+import { DetailsPanel } from "./views/scene/details-panel.tsx";
+import { MomentsBar } from "./views/scene/moments-bar.tsx";
 import { SceneRail } from "./views/scene/rail.tsx";
-import { DemoDownloadMeter } from "./views/top/download-meter.tsx";
+import { SceneStage } from "./views/scene/stage.tsx";
+import { SceneToolbar } from "./views/scene/toolbar.tsx";
 
 export type ViewRegion =
   "top" | "toolbar" | "rail" | "scene" | "details" | "time" | "moments";
@@ -11,6 +14,9 @@ export type ViewRegistry = Readonly<
 
 // A rail view's scrolling list carries the .rail-list class.
 export const views: ViewRegistry = {
-  top: [DemoDownloadMeter],
   rail: [SceneRail],
+  toolbar: [SceneToolbar],
+  scene: [SceneStage],
+  moments: [MomentsBar],
+  details: [DetailsPanel],
 };

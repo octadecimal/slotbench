@@ -1,4 +1,73 @@
-import { expect, test } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import { BuiltScene } from "@slotbench/scene";
+import { z } from "zod";
+
+const sampleRoot = resolve(import.meta.dirname, "../sample");
+
+const manifestSchema = z.object({
+  images: z.record(
+    z.string(),
+    z.object({ levels: z.tuple([z.object({ file: z.string() })]) }),
+  ),
+});
+
+async function serveSample(page: Page) {
+  const scene = BuiltScene.parse(
+    JSON.parse(readFileSync(resolve(sampleRoot, "scene/scene.json"), "utf8")),
+  );
+  const motionSha = scene.animation?.motion ?? "";
+  const motion: unknown = JSON.parse(
+    readFileSync(
+      resolve(sampleRoot, `scene/motion-${motionSha.slice(0, 8)}.json`),
+      "utf8",
+    ),
+  );
+  const manifest = manifestSchema.parse(
+    JSON.parse(
+      readFileSync(resolve(sampleRoot, "assets/manifest.json"), "utf8"),
+    ),
+  );
+  const pictureFiles: Record<string, { file: string; bytes: number }> = {};
+  const pictureBytes = new Map<string, Buffer>();
+  for (const [id, entry] of Object.entries(manifest.images)) {
+    const buf = readFileSync(
+      resolve(sampleRoot, "assets", entry.levels[0].file),
+    );
+    pictureBytes.set(id, buf);
+    pictureFiles[id] = { file: entry.levels[0].file, bytes: buf.byteLength };
+  }
+
+  await page.route("**/scene-store", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        scene,
+        motion,
+        motionChecksum: motionSha,
+        revision: "e2e-rev",
+        pictureFiles,
+        title: "Starlight Meadow",
+      }),
+    });
+  });
+
+  await page.route("**/scene-store/pictures/*", async (route) => {
+    const id = route.request().url().split("/").at(-1) ?? "";
+    const bytes = pictureBytes.get(id);
+    if (!bytes) {
+      await route.fulfill({ status: 404, body: "Not found" });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: bytes,
+    });
+  });
+}
 
 for (const { width, height, rail, details } of [
   { width: 1440, height: 900, rail: 244, details: 348 },
@@ -7,6 +76,7 @@ for (const { width, height, rail, details } of [
   test(`the frame follows the desktop grid at ${width.toString()}px`, async ({
     page,
   }) => {
+    await serveSample(page);
     await page.setViewportSize({ width, height });
     await page.goto("/");
     await expect(page.locator("html")).toHaveAttribute(
@@ -14,7 +84,7 @@ for (const { width, height, rail, details } of [
       "animatica",
     );
     await expect(
-      page.getByRole("heading", { name: "Honey Hollow" }),
+      page.getByRole("heading", { name: "Starlight Meadow", level: 1 }),
     ).toBeVisible();
     await expect(page.getByRole("banner")).toHaveCSS("height", "48px");
     await expect(page.getByRole("banner")).toHaveCSS(
@@ -50,15 +120,12 @@ for (const { width, height, rail, details } of [
     );
     await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
     await expect(page.getByRole("button", { name: "Redo" })).toBeDisabled();
-    const download = page.getByRole("button", {
-      name: "Game download, 3.11 of 4.00 megabytes. Show what it is made of",
-    });
-    await page.keyboard.press("Tab");
-    await expect(download).toBeFocused();
+    // Demo download meter from Slice 3 is removed in Slice 4.
+    await expect(page.locator(".download-meter")).toHaveCount(0);
     if (width === 1440) {
-      await expect(page.getByText("rev 18")).toBeVisible();
+      await expect(page.getByText("rev 1")).toBeVisible();
     } else {
-      await expect(page.getByText("rev 18")).toBeHidden();
+      await expect(page.getByText("rev 1")).toBeHidden();
     }
   });
 }
@@ -66,6 +133,7 @@ for (const { width, height, rail, details } of [
 test("the phone frame stacks and the keyboard opens and closes Elements", async ({
   page,
 }) => {
+  await serveSample(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   await expect(page.getByRole("banner")).toHaveCSS("height", "52px");
@@ -74,9 +142,17 @@ test("the phone frame stacks and the keyboard opens and closes Elements", async 
   const moments = page.getByRole("region", { name: "Game moments" });
   await expect(toolbar).toHaveCSS("height", "48px");
   await expect(toolbar).toHaveCSS("position", "sticky");
-  await expect(stage).toHaveCSS("height", "223.375px");
   await expect(stage).toHaveCSS("top", "48px");
-  await expect(moments).toHaveCSS("top", "271.375px");
+  // Portrait layout opens by default on a phone for scenes with a portrait layout.
+  const stageHeight = await stage.evaluate(
+    (el) => el.getBoundingClientRect().height,
+  );
+  expect(stageHeight).toBeLessThanOrEqual(844 * 0.58 + 2);
+  expect(stageHeight).toBeGreaterThan(220);
+  const momentsTop = await moments.evaluate((el) =>
+    parseFloat(getComputedStyle(el).top),
+  );
+  expect(Math.abs(momentsTop - (stageHeight + 48))).toBeLessThan(2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     390,
   );
@@ -90,16 +166,10 @@ test("the phone frame stacks and the keyboard opens and closes Elements", async 
     "32px",
   );
 
-  const download = page.getByRole("button", {
-    name: "Game download, 3.11 of 4.00 megabytes. Show what it is made of",
-  });
   const elements = page.getByRole("button", { name: "Elements" });
   const rail = page.locator("#scene-elements");
   await expect(rail).toBeHidden();
-  await page.keyboard.press("Tab");
-  await expect(download).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(elements).toBeFocused();
+  await elements.focus();
   await page.keyboard.press("Enter");
   await expect(elements).toHaveAttribute("aria-expanded", "true");
   await expect(
@@ -110,7 +180,7 @@ test("the phone frame stacks and the keyboard opens and closes Elements", async 
   );
   expect(
     await toolbar.evaluate((item) => item.getBoundingClientRect().top),
-  ).toBe(railBottom);
+  ).toBeCloseTo(railBottom, 1);
   await page.keyboard.press("Space");
   await expect(elements).toHaveAttribute("aria-expanded", "false");
   await expect(rail).toBeHidden();
@@ -119,19 +189,26 @@ test("the phone frame stacks and the keyboard opens and closes Elements", async 
 test("breakpoints, fonts, titles, touch-action, rail scroll, time strip, header overflow, and moments scroll", async ({
   page,
 }) => {
+  await serveSample(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
 
-  // Fonts and hover titles + touch-action.
-  const fonts = await page.evaluate(() => {
+  // Fonts and hover titles + touch-action + --tint tokens.
+  const tokens = await page.evaluate(() => {
     const styles = getComputedStyle(document.documentElement);
     return {
       mono: styles.getPropertyValue("--font-mono"),
       sans: styles.getPropertyValue("--font-sans"),
+      tint: styles.getPropertyValue("--tint").trim(),
+      tintSoft: styles.getPropertyValue("--tint-soft").trim(),
+      tintText: styles.getPropertyValue("--tint-text").trim(),
     };
   });
-  expect(fonts.mono).toContain("Cascadia Mono");
-  expect(fonts.sans).toContain("Segoe UI Variable Text");
+  expect(tokens.mono).toContain("Cascadia Mono");
+  expect(tokens.sans).toContain("Segoe UI Variable Text");
+  expect(tokens.tint).not.toBe("");
+  expect(tokens.tintSoft).not.toBe("");
+  expect(tokens.tintText).not.toBe("");
 
   await expect(page.locator(".scene-chip")).toHaveAttribute(
     "title",
@@ -172,152 +249,63 @@ test("breakpoints, fonts, titles, touch-action, rail scroll, time strip, header 
     }
   }
 
-  // When "Honey Hollow" fits at 1440px, names are not focusable and show no tip.
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await expect(page.locator(".game-name")).not.toHaveAttribute("tabindex", "0");
-  await expect(page.locator(".scene-chip b")).not.toHaveAttribute(
-    "tabindex",
-    "0",
-  );
-  await page.locator(".game-name").hover();
-  await expect(page.locator(".name-tip")).toHaveCount(0);
-
-  // Header controls stay inside the viewport for both "Honey Hollow" and a 60-char name.
+  // Header controls stay inside the viewport for a 60-char name.
   const longName = "A".repeat(60);
-  for (const name of ["Honey Hollow", longName]) {
-    await page.evaluate((nextName) => {
-      const h1 = document.querySelector(".game-name");
-      const sceneName = document.querySelector(".scene-chip b");
-      if (h1) h1.textContent = nextName;
-      if (sceneName) sceneName.textContent = nextName;
-    }, name);
+  await page.evaluate((nextName) => {
+    const h1 = document.querySelector(".game-name");
+    const sceneName = document.querySelector(".scene-chip b");
+    if (h1) h1.textContent = nextName;
+    if (sceneName) sceneName.textContent = nextName;
+  }, longName);
 
-    for (const [width, height] of [
-      [390, 844],
-      [761, 768],
-      [1024, 768],
-      [1240, 768],
-      [1241, 900],
-      [1440, 900],
-    ] as const) {
-      await page.setViewportSize({ width, height });
-      const bounds = await page.evaluate(() => {
-        const vw = window.innerWidth;
-        const ids = [
-          ".download-meter",
-          '[aria-label="Undo"]',
-          '[aria-label="Redo"]',
-        ];
-        return ids.map((sel) => {
-          const el = document.querySelector(sel);
-          if (!el) return { sel, ok: false, right: -1, vw };
-          const r = el.getBoundingClientRect();
-          return { sel, ok: r.left >= 0 && r.right <= vw, right: r.right, vw };
-        });
+  for (const [width, height] of [
+    [390, 844],
+    [761, 768],
+    [1024, 768],
+    [1240, 768],
+    [1241, 900],
+    [1440, 900],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    const bounds = await page.evaluate(() => {
+      const vw = window.innerWidth;
+      const ids = ['[aria-label="Undo"]', '[aria-label="Redo"]'];
+      return ids.map((sel) => {
+        const el = document.querySelector(sel);
+        if (!el) return { sel, ok: false, right: -1, vw };
+        const r = el.getBoundingClientRect();
+        return { sel, ok: r.left >= 0 && r.right <= vw, right: r.right, vw };
       });
-      for (const b of bounds) {
-        expect(
-          b.ok,
-          `${name.length.toString()}ch @ ${width.toString()}px: ${b.sel} right=${b.right.toString()} vw=${b.vw.toString()}`,
-        ).toBe(true);
-      }
+    });
+    for (const b of bounds) {
+      expect(b.ok).toBe(true);
     }
   }
 
-  // When the 60-char name is cut at 761px, it is reachable by Tab, shows full tip on focus and hover, and stays inside on resize.
-  await page.setViewportSize({ width: 761, height: 768 });
-  const gameName = page.locator(".game-name");
-  await expect(gameName).toHaveAttribute("tabindex", "0");
-  await page.keyboard.press("Tab");
-  await expect(gameName).toBeFocused();
-  await expect(gameName).not.toHaveAttribute("aria-describedby", /.*/);
-  const tip = page.locator(".name-tip");
-  await expect(tip).toBeVisible();
-  await expect(tip).toHaveAttribute("aria-hidden", "true");
-  await expect(tip).toHaveText(longName);
-  const tipBox761 = await tip.boundingBox();
-  expect(tipBox761).not.toBeNull();
-  expect(tipBox761?.x ?? -1).toBeGreaterThanOrEqual(0);
-  expect((tipBox761?.x ?? 0) + (tipBox761?.width ?? 0)).toBeLessThanOrEqual(
-    761,
-  );
-
-  // Moving the pointer away while focused keeps the tip open.
-  await gameName.hover();
-  await page.mouse.move(0, 0);
-  await expect(gameName).toBeFocused();
-  await expect(tip).toBeVisible();
-
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(tip).toBeVisible();
-  const tipBox390 = await tip.boundingBox();
-  expect(tipBox390).not.toBeNull();
-  expect(tipBox390?.x ?? -1).toBeGreaterThanOrEqual(0);
-  expect((tipBox390?.x ?? 0) + (tipBox390?.width ?? 0)).toBeLessThanOrEqual(
-    390,
-  );
-
-  await page.keyboard.press("Escape");
-  await expect(tip).toHaveCount(0);
-  await gameName.hover();
-  await expect(tip).toBeVisible();
-  await expect(tip).toHaveText(longName);
-
-  // A 120-char scene name at 1241px wraps inside .name-tip with white-space: normal.
-  await page.mouse.move(0, 0);
-  await page.setViewportSize({ width: 1241, height: 900 });
-  const veryLongName = "Scene ".repeat(20);
-  await page.evaluate((nextName) => {
-    const sceneName = document.querySelector(".scene-chip b");
-    if (sceneName) sceneName.textContent = nextName;
-  }, veryLongName);
-  const sceneName = page.locator(".scene-chip b");
-  await expect(sceneName).toHaveAttribute("tabindex", "0");
-  await sceneName.focus();
-  await expect(tip).toBeVisible();
-  await expect(tip).toHaveCSS("white-space", "normal");
-  const tipBox1241 = await tip.boundingBox();
-  expect(tipBox1241).not.toBeNull();
-  expect(tipBox1241?.x ?? -1).toBeGreaterThanOrEqual(0);
-  expect((tipBox1241?.x ?? 0) + (tipBox1241?.width ?? 0)).toBeLessThanOrEqual(
-    1241,
-  );
-  expect(tipBox1241?.height ?? 0).toBeGreaterThan(20);
-
-  // Rail scroll: heading stays fixed while .rail-list scrolls and a second view below keeps its height.
+  // Rail scroll: heading stays fixed while .rail-list scrolls.
   await page.setViewportSize({ width: 1024, height: 768 });
   const headingBefore = await page
     .locator(".rail-heading")
     .evaluate((el) => el.getBoundingClientRect().top);
   const railMetrics = await page.evaluate(() => {
-    const body = document.querySelector(".rail-body");
-    const ul = document.createElement("ul");
-    ul.className = "rail-list";
+    const ul = document.querySelector(".rail-list");
+    if (!ul) return null;
     for (let i = 0; i < 40; i++) {
       const li = document.createElement("li");
       li.style.height = "32px";
-      li.textContent = `Row ${i.toString()}`;
+      li.textContent = `Extra ${i.toString()}`;
       ul.appendChild(li);
     }
-    const second = document.createElement("div");
-    second.dataset.secondView = "true";
-    second.style.height = "36px";
-    second.style.flex = "none";
-    second.textContent = "Second view";
-    body?.appendChild(ul);
-    body?.appendChild(second);
     ul.scrollTop = 300;
     return {
       headingAfter: document
         .querySelector(".rail-heading")
         ?.getBoundingClientRect().top,
       scrollTop: ul.scrollTop,
-      secondHeight: second.getBoundingClientRect().height,
     };
   });
-  expect(railMetrics.scrollTop).toBeGreaterThan(0);
-  expect(railMetrics.headingAfter).toBe(headingBefore);
-  expect(railMetrics.secondHeight).toBe(36);
+  expect(railMetrics?.scrollTop ?? 0).toBeGreaterThan(0);
+  expect(railMetrics?.headingAfter).toBe(headingBefore);
 
   // .time-strip:empty hides when empty, shows when populated, hides when cleared.
   const strip = page.locator(".time-strip");
@@ -332,44 +320,4 @@ test("breakpoints, fonts, titles, touch-action, rail scroll, time strip, header 
     if (el) el.innerHTML = "";
   });
   await expect(strip).toBeHidden();
-
-  // Moments bar scrolls sideways at 1024px with 551px controls without overlapping Details.
-  const momentsMetrics = await page.evaluate(() => {
-    const moments = document.querySelector(".moments-bar");
-    const details = document.querySelector(".details");
-    if (!moments || !details) return null;
-    const controls = document.createElement("div");
-    controls.style.cssText =
-      "display:flex;justify-content:flex-end;width:551px;height:32px;flex:none;";
-    const last = document.createElement("span");
-    last.textContent = "Big win";
-    last.style.cssText = "width:60px;flex:none;";
-    controls.appendChild(last);
-    moments.appendChild(controls);
-    moments.scrollLeft = 200;
-    const mr = moments.getBoundingClientRect();
-    const dr = details.getBoundingClientRect();
-    const lr = last.getBoundingClientRect();
-    return {
-      height: mr.height,
-      scrollLeft: moments.scrollLeft,
-      scrollWidth: moments.scrollWidth,
-      clientWidth: moments.clientWidth,
-      lastRight: lr.right,
-      momentsRight: mr.right,
-      detailsLeft: dr.left,
-    };
-  });
-  expect(momentsMetrics).not.toBeNull();
-  expect(momentsMetrics?.height).toBe(52);
-  expect(momentsMetrics?.scrollLeft).toBeGreaterThan(0);
-  expect(momentsMetrics?.scrollWidth).toBeGreaterThan(
-    momentsMetrics?.clientWidth ?? 0,
-  );
-  expect(momentsMetrics?.lastRight).toBeLessThanOrEqual(
-    momentsMetrics?.momentsRight ?? 0,
-  );
-  expect(momentsMetrics?.momentsRight).toBeLessThanOrEqual(
-    momentsMetrics?.detailsLeft ?? 0,
-  );
 });

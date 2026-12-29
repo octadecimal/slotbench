@@ -448,15 +448,16 @@ describe("win sizes, easing, and scale", () => {
     expect(scale).toBeGreaterThan(1.1);
   });
 
-  it("does not re-read reducedMotion during a jump mid-round", () => {
+  it("keeps held reducedMotion across a jump mid-round and through skip snap", () => {
     const { model, stage, running, scale } = open();
     stage.setReducedMotion(false);
-    model.write("lifecycle", "waiting");
-    model.write("lifecycle", "presenting");
+    stage.holdReducedMotion(true);
     model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
-    // Toggle reducedMotion mid-round, then jump via replay.apply + snap.
+    // Toggle live reducedMotion mid-round, then jump via replay.apply + snap.
     stage.setReducedMotion(true);
     running.replay!.apply("countTo", { amount: "800" });
+    // Even if the round ends (releasing the hold) before snap() finishes, snap keeps the applied strength.
+    stage.holdReducedMotion(false);
     running.snap();
     expect(scale()).toBeGreaterThan(1.1);
   });

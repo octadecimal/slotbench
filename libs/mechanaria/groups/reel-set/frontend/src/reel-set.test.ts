@@ -10,6 +10,7 @@ import { createStandInAudio } from "mechanaria-engine-core/systems/frontend/audi
 import {
   createStandInStage,
   type Box,
+  type ClipFact,
   type ReelGrid,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { createEngine } from "mechanaria-engine-core/walk";
@@ -106,6 +107,7 @@ function play(
   upright = false,
   stopAtOnce = false,
   stripPadding?: ReelGrid["stripPadding"],
+  clips?: readonly ClipFact[],
 ) {
   const clock = createStandInClock();
   const stage = createStandInStage(clock.system, {
@@ -122,6 +124,7 @@ function play(
         symbols: ids,
         stripPadding,
       },
+      ...(clips && { clips }),
     },
   });
   const reported: unknown[] = [];
@@ -219,6 +222,7 @@ function play(
   };
   return {
     graph,
+    stage,
     clock,
     reported,
     report,
@@ -740,3 +744,181 @@ it.each([0, 1, 2, 6, 12])(
     ]);
   },
 );
+
+describe("symbol clips in reel-set", () => {
+  const symbolClips: readonly ClipFact[] = [
+    {
+      name: "land",
+      subject: { kind: "symbol", id: "cherry" },
+      length: 300,
+      repeating: false,
+    },
+    {
+      name: "win",
+      subject: { kind: "symbol", id: "cherry" },
+      length: 900,
+      repeating: false,
+    },
+    {
+      name: "land",
+      subject: { kind: "symbol", id: "lemon" },
+      length: 300,
+      repeating: false,
+    },
+    {
+      name: "win",
+      subject: { kind: "symbol", id: "lemon" },
+      length: 900,
+      repeating: false,
+    },
+  ];
+
+  it("plays the first reel's landing clip while the last reel still spins, refuses clips on moving reels, and keeps stop times identical", async () => {
+    const { graph, stage, running, frame, heard, reported } = play(
+      ["cherry", "lemon"],
+      false,
+      false,
+      undefined,
+      symbolClips,
+    );
+    const clipStarted: {
+      clip: string;
+      column: number;
+      row: number;
+      at: number;
+    }[] = [];
+    let now = 0;
+    const stopTimes: number[] = [];
+    let playedWhileLastSpinning = false;
+    running.listen((event, data) => {
+      if (event === "reelStopped") {
+        stopTimes.push(now);
+        void running.call("playClip", {
+          clip: "land",
+          positions: data["positions"] as [number, number][],
+        });
+      } else if (event === "clipStarted") {
+        const pos = data["position"] as { column: number; row: number };
+        clipStarted.push({
+          clip: data["clip"] as string,
+          column: pos.column,
+          row: pos.row,
+          at: now,
+        });
+        if (pos.column === 0 && !heard.includes("stopped")) {
+          playedWhileLastSpinning = true;
+        }
+      }
+    });
+
+    graph.model.write("shown.grid", gridOf("win"));
+    void running.call("spin");
+    // Before the first frame: all reels are moving, so a clip request is refused immediately.
+    const refusedEvents: Record<string, unknown>[] = [];
+    const unlisten = running.listen((event, data) => {
+      if (event === "clipEnded" && data["reason"] === "refused") {
+        refusedEvents.push(data);
+      }
+    });
+    await running.call("playClip", { clip: "win", positions: [[0, 0]] });
+    expect(refusedEvents).toHaveLength(1);
+
+    for (let i = 0; i < 8; i += 1) {
+      now += 16;
+      await frame();
+    }
+    void running.call("stop");
+    while (!heard.includes("stopped") && now < 2000) {
+      now += 16;
+      await frame();
+      // Right after reel 0 stops, reel 4 is still moving: asking on reel 4 is refused!
+      if (stopTimes.length === 1) {
+        const before = refusedEvents.length;
+        await running.call("playClip", { clip: "win", positions: [[4, 0]] });
+        expect(refusedEvents.length).toBe(before + 1);
+      }
+    }
+    unlisten();
+    expect(playedWhileLastSpinning).toBe(true);
+    // Reel 0's landing clip started at 544 ms while reel 4 did not stop until 1024 ms.
+    expect(stopTimes).toEqual([544, 672, 784, 912, 1024]);
+    expect(clipStarted.filter((c) => c.column === 0).map((c) => c.at)).toEqual([
+      544, 544, 544,
+    ]);
+    expect(clipStarted.filter((c) => c.column === 4).map((c) => c.at)).toEqual([
+      1024, 1024, 1024,
+    ]);
+    expect(reported).toEqual([]);
+    // Let all landing clips finish cleanly.
+    for (let i = 0; i < 25; i += 1) await frame();
+    expect(stage.running.read("playing")).toEqual([]);
+    expect(stage.lifted("table")).toEqual([]);
+  });
+
+  it("stops active win clips immediately when a second spin starts, and handles stopAtOnce mid-landing", async () => {
+    const { graph, stage, running, frame, heard, reported } = play(
+      ["cherry", "lemon"],
+      false,
+      true,
+      undefined,
+      symbolClips,
+    );
+    graph.model.write("shown.grid", gridOf("win"));
+    const endedReasons: [number, string][] = [];
+    running.listen((event, data) => {
+      if (event === "clipEnded") {
+        const pos = data["position"] as { column: number; row: number };
+        endedReasons.push([pos.column, data["reason"] as string]);
+      }
+    });
+
+    // Start a win clip across 5 cells of cherry/lemon, then immediately spin again.
+    const winCall = running.call("playClip", {
+      clip: "win",
+      positions: [
+        [0, 0],
+        [1, 0],
+        [2, 0],
+        [3, 0],
+        [4, 0],
+      ],
+    });
+    expect(stage.running.read("playing")).toHaveLength(5);
+    expect(stage.lifted("table")).toHaveLength(5);
+
+    void running.call("spin");
+    await winCall;
+    expect(stage.running.read("playing")).toEqual([]);
+    expect(stage.lifted("table")).toEqual([]);
+    expect(endedReasons).toEqual([
+      [0, "stopped"],
+      [1, "stopped"],
+      [2, "stopped"],
+      [3, "stopped"],
+      [4, "stopped"],
+    ]);
+
+    // Stop reels, wait for reel 0 to land and start its land clip, then stopAtOnce!
+    void running.call("stop");
+    let reel0Landed = false;
+    const stopListener = running.listen((event, data) => {
+      if (event === "reelStopped") {
+        if (data["reel"] === 0) reel0Landed = true;
+        void running.call("playClip", {
+          clip: "land",
+          positions: data["positions"] as [number, number][],
+        });
+      }
+    });
+    while (!reel0Landed) await frame();
+    expect(stage.running.read("playing")).toHaveLength(3);
+    await running.call("stopAtOnce");
+    stopListener();
+    // Reel 0's 3 clips kept going + reels 1..4 started 12 more = 15 active land clips.
+    expect(stage.running.read("playing")).toHaveLength(15);
+    for (let i = 0; i < 25; i += 1) await frame();
+    expect(stage.running.read("playing")).toEqual([]);
+    expect(heard.includes("stopped")).toBe(true);
+    expect(reported).toEqual([]);
+  });
+});

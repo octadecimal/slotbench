@@ -54,24 +54,14 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
 
   let shown = 0n;
   let counting: Count | undefined;
-  let roundStrength = stageSystem.reducedMotion ? 0 : configuredStrength;
-  let replayedAmount: bigint | undefined;
+  let replayed:
+    { readonly amount: bigint; readonly strength: number } | undefined;
   let activeAmount: bigint | undefined;
+  let activeStrength = 0;
   let scaledLayout: (() => void) | undefined;
 
-  let lastLifecycle = model.read("lifecycle");
-  model.subscribe(["lifecycle"], () => {
-    const next = model.read("lifecycle");
-    // Read reducedMotion at each new start (including a replay from rest), and keep it fixed within a running round.
-    if (
-      next !== lastLifecycle &&
-      (next === "waiting" ||
-        (next === "presenting" && lastLifecycle !== "waiting"))
-    ) {
-      roundStrength = stageSystem.reducedMotion ? 0 : configuredStrength;
-    }
-    lastLifecycle = next;
-  });
+  const strengthForRound = () =>
+    stageSystem.reducedMotion ? 0 : configuredStrength;
 
   const sizeForRound = (): "small" | "medium" | "big" => {
     const multiple = model.read("settled.winMultiple");
@@ -87,10 +77,10 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
     return smallTime;
   };
 
-  const targetScaleForRound = (): number => {
+  const targetScaleForRound = (strength: number): number => {
     const size = sizeForRound();
     const extra = size === "big" ? 0.24 : size === "medium" ? 0.14 : 0;
-    return 1 + extra * roundStrength;
+    return 1 + extra * strength;
   };
 
   const formatAmount = (value: bigint) => {
@@ -158,29 +148,30 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
     return { width, above, below };
   };
 
-  const scaleLimitsFor = (finalValue: bigint) => {
+  const scaleLimitsFor = (finalValue: bigint, strength: number) => {
     const maxFactor = text
       ? text.maxScale(formatAmount(finalValue), roomFor())
       : 1;
-    const rawTarget = targetScaleForRound();
-    const rawBeat = beatAmplitude * roundStrength;
+    const rawTarget = targetScaleForRound(strength);
+    const rawBeat = beatAmplitude * strength;
     const targetScale = Math.min(rawTarget, maxFactor);
     const maxBeat =
       targetScale > 0 ? Math.max(0, maxFactor / targetScale - 1) : 0;
     return { targetScale, beatCap: Math.min(rawBeat, maxBeat) };
   };
 
-  const keepScaled = (to: bigint) => {
+  const keepScaled = (to: bigint, strength = strengthForRound()) => {
     scaledLayout?.();
     scaledLayout = undefined;
     activeAmount = to > 0n ? to : undefined;
+    activeStrength = strength;
     if (activeAmount === undefined) {
       text?.scale(1);
       return;
     }
     const refit = () => {
       if (activeAmount !== undefined && !counting) {
-        text?.scale(scaleLimitsFor(activeAmount).targetScale);
+        text?.scale(scaleLimitsFor(activeAmount, activeStrength).targetScale);
       }
     };
     refit();
@@ -191,9 +182,10 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
     new Promise<void>((resolve) => {
       const start = timer.now();
       const riseMs = duration * riseShare;
-      let { targetScale, beatCap } = scaleLimitsFor(to);
+      const strength = strengthForRound();
+      let { targetScale, beatCap } = scaleLimitsFor(to, strength);
       const leaveLayout = value?.onLayout(() => {
-        ({ targetScale, beatCap } = scaleLimitsFor(to));
+        ({ targetScale, beatCap } = scaleLimitsFor(to, strength));
         text?.scale(targetScale);
       });
       const R = BigInt(Math.max(1, Math.round(riseMs * 1000)));
@@ -224,7 +216,7 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
           return;
         }
         const growShare =
-          roundStrength === 0
+          strength === 0
             ? 1
             : easeOut(
                 Math.min(1, passed / Math.min(growMs, Math.max(1, riseMs))),
@@ -266,17 +258,18 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
     ...createRunning(descriptor, () => ({
       triggers: {
         async countTo({ amount }) {
-          replayedAmount = undefined;
+          replayed = undefined;
           counting?.end();
           const to = BigInt(amount as string);
           const duration = durationForRound();
+          const strength = strengthForRound();
           if (duration > 0 && to > shown) await count(shown, to, duration);
           else show(to);
-          keepScaled(to);
+          keepScaled(to, strength);
           return { amount: amount as string };
         },
         reset() {
-          replayedAmount = undefined;
+          replayed = undefined;
           counting?.end();
           keepScaled(0n);
           show(0n);
@@ -285,10 +278,10 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
       reads: { isCounting: () => counting !== undefined },
       snap() {
         counting?.stop();
-        if (replayedAmount !== undefined) {
-          const to = replayedAmount;
-          replayedAmount = undefined;
-          keepScaled(to);
+        if (replayed !== undefined) {
+          const { amount: to, strength } = replayed;
+          replayed = undefined;
+          keepScaled(to, strength);
         } else {
           keepScaled(0n);
         }
@@ -298,7 +291,7 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
     replay: {
       remember() {
         return () => {
-          replayedAmount = undefined;
+          replayed = undefined;
           counting?.stop();
           keepScaled(0n);
           showModel();
@@ -307,10 +300,11 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
       apply(trigger, data) {
         if (trigger === "countTo") {
           const to = BigInt((data["amount"] as string | undefined) ?? "0");
-          replayedAmount = to;
-          keepScaled(to);
+          const strength = strengthForRound();
+          replayed = { amount: to, strength };
+          keepScaled(to, strength);
         } else if (trigger === "reset") {
-          replayedAmount = 0n;
+          replayed = { amount: 0n, strength: 0 };
           keepScaled(0n);
         }
       },

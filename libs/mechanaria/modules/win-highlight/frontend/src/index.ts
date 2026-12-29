@@ -90,7 +90,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   let replayed = false;
   let leaveLayout: (() => void) | undefined;
 
-  let roundStrength = stageSystem.reducedMotion ? 0 : configuredStrength;
+  const strength = () => (stageSystem.reducedMotion ? 0 : configuredStrength);
   let sheetStart: number | undefined;
   let winStart: number | undefined;
   let sheetTarget = 0;
@@ -122,7 +122,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const cellOpacityAt = (key: string, at: number): number => {
     const fade = cellFades.get(key);
     if (!fade) return 0;
-    if (fade.duration <= 0 || roundStrength === 0) return fade.to;
+    if (fade.duration <= 0 || strength() === 0) return fade.to;
     const share = Math.min(1, Math.max(0, (at - fade.start) / fade.duration));
     return fade.from + (fade.to - fade.from) * easeOut(share);
   };
@@ -144,7 +144,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       if (existing && existing.to === to) continue;
       // Only a brand-new box uses the arrival time; an existing box always eases over cellFadeMs.
       const duration =
-        roundStrength === 0
+        strength() === 0
           ? 0
           : isActive
             ? existing
@@ -173,26 +173,15 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
 
   const anyCellFading = (at: number): boolean => {
     if (openingStateAt(at) !== undefined) return true;
-    if (roundStrength === 0) return false;
+    if (strength() === 0) return false;
     for (const fade of cellFades.values()) {
       if (fade.duration > 0 && at - fade.start < fade.duration) return true;
     }
     return false;
   };
 
-  let lastLifecycle = model.read("lifecycle");
-  model.subscribe(["lifecycle"], () => {
-    const next = model.read("lifecycle");
-    // Read reducedMotion at each new start (including a replay from rest), and keep it fixed within a running round.
-    if (
-      next !== lastLifecycle &&
-      (next === "waiting" ||
-        (next === "presenting" && lastLifecycle !== "waiting"))
-    ) {
-      roundStrength = stageSystem.reducedMotion ? 0 : configuredStrength;
-    }
-    lastLifecycle = next;
-  });
+  // Validate required engine fields at creation time.
+  model.read("settled.winMultiple");
 
   const isZeroMultiple = () => {
     const parsed = parseMultiple(model.read("settled.winMultiple"));
@@ -214,7 +203,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       !marking &&
       !leaving &&
       effectiveKind() !== "plain" &&
-      roundStrength > 0
+      strength() > 0
     ) {
       winStart ??= timer.now();
       showHeld(true, true);
@@ -276,6 +265,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     opacityFor = (key: string) => cellOpacityAt(key, at),
     openingState = openingStateAt(at),
     activeKind: BoxKind = effectiveKind(),
+    activeStrength = strength(),
   ) => {
     const grid = cells?.grid.cells;
     if (!grid) return;
@@ -313,7 +303,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
               now: at,
               startedAt,
               winStart: roundWinStart,
-              strength: roundStrength,
+              strength: activeStrength,
               sizeFactor,
               out: opacity,
               lineDim: 1,
@@ -332,7 +322,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         now: at,
         startedAt,
         winStart: roundWinStart,
-        strength: roundStrength,
+        strength: activeStrength,
         sizeFactor,
         out,
         lineDim,
@@ -360,7 +350,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           startedAt:
             now === -Infinity || activeKind === "plain"
               ? now
-              : roundStrength === 0
+              : strength() === 0
                 ? (winStart ?? now)
                 : now + reel * boxRules.columnStaggerMs,
         });
@@ -418,14 +408,14 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       drawNow();
       const stillFadingIn = (at: number) =>
         activeKind !== "plain" &&
-        roundStrength === 0 &&
+        strength() === 0 &&
         sheetStart !== undefined &&
         at - sheetStart < sheetFadeMs;
       if (
         animate &&
         (anyCellFading(drawAt) ||
           stillFadingIn(drawAt) ||
-          (activeKind !== "plain" && roundStrength > 0))
+          (activeKind !== "plain" && strength() > 0))
       ) {
         holdTimer = timer.eachFrame((at) => {
           if (marking || leaving) return;
@@ -433,7 +423,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           if (
             !anyCellFading(at) &&
             !stillFadingIn(at) &&
-            (activeKind === "plain" || roundStrength === 0)
+            (activeKind === "plain" || strength() === 0)
           ) {
             stopHoldTimer();
           }
@@ -451,14 +441,14 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     drawNow();
     const stillFadingIn = (at: number) =>
       activeKind !== "plain" &&
-      roundStrength === 0 &&
+      strength() === 0 &&
       sheetStart !== undefined &&
       at - sheetStart < sheetFadeMs;
     if (
       animate &&
       (anyCellFading(now) ||
         stillFadingIn(now) ||
-        (activeKind !== "plain" && roundStrength > 0))
+        (activeKind !== "plain" && strength() > 0))
     ) {
       holdTimer = timer.eachFrame((at) => {
         if (marking || leaving) return;
@@ -466,7 +456,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         if (
           !anyCellFading(at) &&
           !stillFadingIn(at) &&
-          (activeKind === "plain" || roundStrength === 0)
+          (activeKind === "plain" || strength() === 0)
         ) {
           stopHoldTimer();
         }
@@ -523,6 +513,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     const leavingWinStart = winStart ?? start;
     const leavingSizeFactor = sizeFactorForRound();
     const leavingKind = effectiveKind();
+    const leavingStrength = strength();
     const startSheetAlpha = currentSheetOpacity(start);
     const leavingOpening = openingStateAt(start);
     const startOpacities = new Map(
@@ -557,6 +548,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         (key) => startOpacities.get(key) ?? 0,
         leavingOpening,
         leavingKind,
+        leavingStrength,
       );
     };
     leaveLayout = cells?.onLayout(() => drawFading(timer.now()));

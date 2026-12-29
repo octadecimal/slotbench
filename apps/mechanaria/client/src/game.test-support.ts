@@ -83,7 +83,13 @@ export function openHeadless(post: Post, kept = new Map<string, string>()) {
             elements: Object.fromEntries(
               boxes.map(([name, { own }]) => [name, own]),
             ),
-            reels: { element: "reel-cells", opening, columns, rows },
+            reels: {
+              element: "reel-cells",
+              opening,
+              columns,
+              rows,
+              symbols: [...scene.symbols.keys()],
+            },
             ...(scene.clips && { clips: scene.clips }),
           },
         ];
@@ -127,6 +133,9 @@ export function openHeadless(post: Post, kept = new Map<string, string>()) {
     network,
     input,
     audio,
+    stage,
+    graph,
+    clock,
     failures,
     model: graph.model.reader,
     read,
