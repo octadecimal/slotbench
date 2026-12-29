@@ -2593,8 +2593,7 @@ export async function createLivePicture(
       }
       if (activeMomentState) {
         activeMomentState.startClockMs = 0;
-        const dur = activeMomentState.plan.durationMs;
-        activeMomentState.done = dur !== undefined && timeMs >= dur;
+        activeMomentState.done = false;
       }
       const hadOpenEase =
         openEaseUntil !== undefined || easingOccupiedCells.size > 0;

@@ -721,6 +721,7 @@ export function StudioProvider({
     (row: MomentPlayRow) => {
       setActiveMoment(null);
       setMomentDone(false);
+      liveRef.current?.setMoment(null);
       if (row.clip.kind === "sequence") {
         openSequenceView(row.clip.id);
         return;
