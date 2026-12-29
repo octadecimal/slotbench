@@ -1708,4 +1708,126 @@ describe("real Pixi stage motion behavior", () => {
       }
     }
   });
+
+  it("plays a named-picture clip on the stage, switches faces across a look change, and includes portrait named pictures in required animation pictures", async () => {
+    const { scene, textures, motionDoc } = await buildJumpFixture();
+    const withNamed: MotionDocument = {
+      ...motionDoc,
+      rigs: motionDoc.rigs.map((rig) => {
+        if (rig.target.kind !== "element" || rig.target.id !== "hero-a") {
+          return rig;
+        }
+        return {
+          ...rig,
+          parts: rig.parts.map((part) => ({
+            ...part,
+            pictures: { closed: { pictureId: `${rig.variant.id}-closed` } },
+          })),
+        };
+      }),
+      clips: [
+        ...motionDoc.clips,
+        {
+          kind: "movement",
+          id: "hero-a-blink",
+          name: "blink",
+          target: { kind: "element", id: "hero-a" },
+          length: 1000,
+          hold: 0,
+          strength: 1,
+          easing: "even",
+          bones: [],
+          pictures: [
+            {
+              partId: "body",
+              keys: [
+                { at: 0.2, picture: "closed" },
+                { at: 0.6, picture: null },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const nextHash = await motionChecksum(withNamed);
+    const updatedDoc = {
+      ...scene.document,
+      animation: {
+        ...scene.document.animation!,
+        motion: nextHash,
+      },
+    };
+    const namedScene = await loadSceneMotion(readScene(updatedDoc), withNamed);
+    // Portrait named picture is collected by loadSceneMotion so missing portrait pictures disable animation cleanly with a warning.
+    expect(namedScene.motion?.pictures).toContain("hero-a-port-closed");
+
+    const texLandClosed = new Texture({ label: "hero-a-land-closed" });
+    const texPortClosed = new Texture({ label: "hero-a-port-closed" });
+    const texBonusClosed = new Texture({ label: "hero-a-bonus-closed" });
+    const namedTextures = new Map(textures);
+    namedTextures.set("hero-a-land-closed", texLandClosed);
+    namedTextures.set("hero-a-port-closed", texPortClosed);
+    namedTextures.set("hero-a-bonus-closed", texBonusClosed);
+
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      namedScene,
+      namedTextures,
+    );
+    try {
+      const done = stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "blink",
+        blend: 0,
+      });
+      clock.advance(100);
+      draw();
+      expect(meshOf(built, "hero-a")?.texture).toBe(
+        namedTextures.get("hero-a-land"),
+      );
+
+      clock.advance(200); // t = 300 ms: closed eyes in base look
+      draw();
+      expect(meshOf(built, "hero-a")?.texture).toBe(texLandClosed);
+
+      // Switch to bonus look mid-blink: stage updates and shows the bonus look's closed face,
+      // while hero-b (whose picture stays) keeps the exact same Mesh node with no new nodes created.
+      const heroBMeshBefore = meshOf(built, "hero-b");
+      expect(heroBMeshBefore).toBeDefined();
+      await stage.running.call("setLook", { scene: "arena", look: "bonus" });
+      draw();
+      expect(meshOf(built, "hero-a")?.texture).toBe(texBonusClosed);
+      expect(meshOf(built, "hero-b")).toBe(heroBMeshBefore);
+
+      // Past 600 ms: returns to bonus look's open face.
+      clock.advance(400); // t = 700 ms
+      draw();
+      expect(meshOf(built, "hero-a")?.texture).toBe(
+        namedTextures.get("hero-a-bonus"),
+      );
+
+      clock.advance(400);
+      draw();
+      await done;
+    } finally {
+      dispose();
+    }
+
+    // Missing Portrait named picture causes createStageMotion to fail cleanly so stage/index.ts warns and rests.
+    const withoutPortraitClosed = new Map(namedTextures);
+    withoutPortraitClosed.delete("hero-a-port-closed");
+    const builtMissing = buildScene(
+      namedScene,
+      withoutPortraitClosed,
+      () => {},
+    );
+    expect(() =>
+      createStageMotion(
+        { [namedScene.id]: namedScene },
+        new Map([[namedScene.id, { built: builtMissing }]]),
+        withoutPortraitClosed,
+        () => {},
+        () => 0,
+      ),
+    ).toThrow(/hero-a-port-closed/);
+  });
 });

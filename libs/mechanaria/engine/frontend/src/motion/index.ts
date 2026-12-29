@@ -59,6 +59,11 @@ export function collectMotionPictures(
     }
     for (const part of rig.parts) {
       ids.add(part.pictureId);
+      if (part.pictures) {
+        for (const alt of Object.values(part.pictures)) {
+          ids.add(alt.pictureId);
+        }
+      }
       if (part.effects) {
         ids.add(part.effects.shadow);
         ids.add(part.effects.glow);
@@ -206,7 +211,13 @@ function rigPicturesAvailable(
   rig: Rig,
   available: ReadonlySet<string>,
 ): boolean {
-  return rig.parts.every((part) => available.has(part.pictureId));
+  return rig.parts.every(
+    (part) =>
+      available.has(part.pictureId) &&
+      Object.values(part.pictures ?? {}).every((alt) =>
+        available.has(alt.pictureId),
+      ),
+  );
 }
 
 /**

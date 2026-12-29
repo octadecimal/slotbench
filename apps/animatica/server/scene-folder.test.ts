@@ -3,6 +3,7 @@ import {
   readdir,
   readFile,
   rename,
+  rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -14,6 +15,7 @@ import {
 import type { Clip, MotionDocument } from "@slotbench/motion";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { openSceneFolder } from "./scene-folder.ts";
 import {
   makePng,
@@ -458,5 +460,143 @@ describe("scene-folder store", () => {
     expect(second).toMatchObject({ ok: false, why: "changed-on-disk" });
     const reopened = await store.open();
     expect(reopened.motion?.clips[0]?.id).toBe("one");
+  });
+
+  it("keeps a rig's closed-eyes named picture file and manifest entry across save, clip removal, undo/redo, and reports missing files", async () => {
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const store = await openSceneFolder(repository, gameFolder);
+    const doc = await openDocument(store);
+    const closedPng = await makePng(64, 64, {
+      r: 220,
+      g: 120,
+      b: 40,
+      alpha: 1,
+    });
+
+    // Add a closed-eyes PNG owned by Animatica.
+    const added = await doc.addPictures([
+      { subject: { kind: "element", id: "spin" }, png: closedPng },
+    ]);
+    expect(added.ok).toBe(true);
+    if (!added.ok) return;
+    const closedEntry = added.added[0];
+    expect(closedEntry).toBeDefined();
+    if (!closedEntry) return;
+    const closedId = closedEntry.id;
+    expect(isAnimaticaPictureId(closedId)).toBe(true);
+
+    // Attach closedId ONLY on rig.parts[0].pictures.closed (not in scene.animation.pictures!).
+    const baseRig = doc.read().motion?.rigs[0];
+    expect(baseRig).toBeDefined();
+    if (!baseRig) return;
+    const firstPart = baseRig.parts[0];
+    expect(firstPart).toBeDefined();
+    if (!firstPart) return;
+    const rigWithClosed = {
+      ...baseRig,
+      parts: baseRig.parts.map((part, idx) =>
+        idx === 0
+          ? { ...part, pictures: { closed: { pictureId: closedId } } }
+          : part,
+      ),
+    };
+    const blinkClip: Clip = {
+      kind: "movement",
+      id: "spin-blink",
+      name: "Blink",
+      target: baseRig.target,
+      length: 500,
+      hold: 0,
+      strength: 1,
+      easing: "even",
+      bones: [],
+      pictures: [
+        {
+          partId: firstPart.id,
+          keys: [
+            { at: 0.2, picture: "closed" },
+            { at: 0.6, picture: null },
+          ],
+        },
+      ],
+    };
+
+    expect(doc.run({ kind: "set-rig", rig: rigWithClosed })).toEqual({
+      ok: true,
+      changed: true,
+    });
+    expect(doc.run({ kind: "add-clip", clip: blinkClip })).toEqual({
+      ok: true,
+      changed: true,
+    });
+    // Save with pictures: [] so ONLY rig.parts[0].pictures.closed names closedId!
+    const current = await store.open();
+    const savedOnlyOnRig = await store.saveAnimations({
+      revision: current.revision,
+      motion: doc.read().motion,
+      pictures: [],
+      fitted: doc.read().scene.animation?.fitted ?? [],
+    });
+    expect(savedOnlyOnRig.ok).toBe(true);
+    if (!savedOnlyOnRig.ok) return;
+
+    // File and manifest entry MUST stay on disk, and download size counts closedId once.
+    const opened1 = await store.open();
+    expect(Object.hasOwn(opened1.pictureFiles, closedId)).toBe(true);
+    expect(await store.readPicture(closedId)).toBeInstanceOf(Uint8Array);
+    const closedFile = opened1.pictureFiles[closedId];
+    expect(closedFile).toBeDefined();
+    if (!closedFile) return;
+    const closedFileBytes = closedFile.bytes;
+    expect(closedFileBytes).toBeGreaterThan(0);
+
+    // Removing the blink clip and saving MUST keep closedId as long as the rig is there.
+    const reopened1 = await openDocument(store);
+    expect(reopened1.read().sizes.animationPictureBytes).toBe(closedFileBytes);
+    expect(
+      reopened1.run({ kind: "remove-clip", clipId: blinkClip.id }),
+    ).toEqual({ ok: true, changed: true });
+    expect(await reopened1.save()).toEqual({ status: "saved" });
+    const opened2 = await store.open();
+    expect(Object.hasOwn(opened2.pictureFiles, closedId)).toBe(true);
+    const manifestSchema = z.object({
+      images: z.record(
+        z.string(),
+        z.object({ levels: z.array(z.object({ file: z.string() })) }),
+      ),
+    });
+    const manifest = manifestSchema.parse(
+      JSON.parse(
+        await readFile(join(gameFolder, "assets", "manifest.json"), "utf8"),
+      ),
+    );
+    expect(Object.hasOwn(manifest.images, closedId)).toBe(true);
+    await verifyFolderConsistency(repository, gameFolder);
+
+    // Undo and redo keep closedId on disk and in the document.
+    expect(reopened1.undo()).toBe(true);
+    expect(await reopened1.save()).toEqual({ status: "saved" });
+    expect(reopened1.redo()).toBe(true);
+    expect(await reopened1.save()).toEqual({ status: "saved" });
+    expect(Object.hasOwn((await store.open()).pictureFiles, closedId)).toBe(
+      true,
+    );
+
+    // Deleting the closed-eyes files from disk causes open() / document to report a missing picture.
+    const relFile = manifest.images[closedId]?.levels[0]?.file;
+    expect(relFile).toBeDefined();
+    if (!relFile) return;
+    await rm(join(gameFolder, "assets", relFile));
+    await rm(join(gameFolder, "scene", "art", `${closedId}.png`), {
+      force: true,
+    });
+    const afterDelete = await openDocument(store);
+    expect(
+      afterDelete
+        .read()
+        .problems.some(
+          (p) => p.code === "missing-picture" && p.message.includes(closedId),
+        ),
+    ).toBe(true);
   });
 });

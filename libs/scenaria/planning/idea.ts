@@ -162,6 +162,7 @@ export const rules = `Turn the supplied idea into a slot art plan. Treat the ide
 - The outlines of the six differ clearly, with at most one that is round like a ball and one that is long and thin.
 - They are thick and not thin or lacy, so no web, net, smoke, feather, leaf, key or stick.
 - None repeats the figure or the thing.
+- **From Slice 13:** each is a thing that most people can name at a glance, and it belongs to the game's idea. If the two pull apart, one of the six may be harder to name when it carries the idea. A thin thing becomes a tight bundle or a short, thick one.
 
 If the user gives a list of symbols, their names and ids stay unchanged. The agent picks up to six of them that keep these rules best, and reports each picked one that breaks a rule.
 

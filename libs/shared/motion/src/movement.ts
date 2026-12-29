@@ -24,6 +24,20 @@ const keys = z
       ),
     "Expected strictly increasing keyframe times",
   );
+const pictureKey = z.strictObject({
+  at: fraction,
+  picture: Id.nullable(),
+});
+const pictureKeys = z
+  .array(pictureKey)
+  .min(1)
+  .refine(
+    (frames) =>
+      frames.every(
+        ({ at }, index) => index === 0 || at >= frames[index - 1]!.at,
+      ),
+    "Expected non-decreasing picture change times",
+  );
 const loop = z
   .strictObject({ start: z.number().nonnegative(), end: z.number().positive() })
   .refine(({ start, end }) => start < end, "Loop must end after it starts");
@@ -40,6 +54,9 @@ export const Movement = z.strictObject({
   loop: loop.optional(),
   whole: keys.optional(),
   bones: z.array(z.strictObject({ boneId: Id, keys })),
+  pictures: z
+    .array(z.strictObject({ partId: Id, keys: pictureKeys }))
+    .optional(),
 });
 export type Movement = z.infer<typeof Movement>;
 

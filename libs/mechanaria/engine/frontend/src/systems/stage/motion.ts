@@ -272,7 +272,15 @@ export function createStageMotion(
             layers: existing.rigLayers,
           };
         }
-        if (!rig.parts.every((part) => textures.has(part.pictureId))) {
+        if (
+          !rig.parts.every(
+            (part) =>
+              textures.has(part.pictureId) &&
+              Object.values(part.pictures ?? {}).every((alt) =>
+                textures.has(alt.pictureId),
+              ),
+          )
+        ) {
           return undefined;
         }
         const layoutName = built.layoutName;
