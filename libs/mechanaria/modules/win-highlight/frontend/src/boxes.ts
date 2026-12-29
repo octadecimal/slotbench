@@ -205,6 +205,18 @@ function boxState(input: BoxRenderInput) {
   return { a, s, k0, al, on };
 }
 
+const stampDefsCache = new Map<string, readonly Shape[]>();
+
+function cachedDefs(key: string, build: () => Shape[]): readonly Shape[] {
+  let defs = stampDefsCache.get(key);
+  if (!defs) {
+    if (stampDefsCache.size >= 32) stampDefsCache.clear();
+    defs = build();
+    stampDefsCache.set(key, defs);
+  }
+  return defs;
+}
+
 export function glowShape(
   input: BoxRenderInput,
   opening: Box,
@@ -224,14 +236,20 @@ export function glowShape(
   const R = boxRules.glowBehind.radiusPerMaxSide * Math.max(w0, h0);
   const base = parseHex(input.color);
   const pad = 2;
+  const left = Math.max(-R - pad, opening.x - cx);
+  const top = Math.max(-R - pad, opening.y - cy);
+  const right = Math.min(R + pad, opening.x + opening.width - cx);
+  const bottom = Math.min(R + pad, opening.y + opening.height - cy);
+  if (right <= left || bottom <= top) return undefined;
+  const keyBounds = `:${Math.round(left)},${Math.round(top)},${Math.round(right)},${Math.round(bottom)}`;
   return {
     shape: "stamp",
-    key: `glow:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
+    key: `glow:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}${keyBounds}`,
     bounds: {
-      x: -R - pad,
-      y: -R - pad,
-      width: 2 * R + 2 * pad,
-      height: 2 * R + 2 * pad,
+      x: left,
+      y: top,
+      width: right - left,
+      height: bottom - top,
     },
     x: cx,
     y: cy,
@@ -239,8 +257,7 @@ export function glowShape(
     scaleY: state.s,
     opacity: g,
     blend: "add",
-    clip: opening,
-    shapes: [
+    shapes: cachedDefs(`glow:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`, () => [
       {
         shape: "ellipse",
         x: -R,
@@ -262,7 +279,7 @@ export function glowShape(
           ],
         },
       },
-    ],
+    ]),
   };
 }
 
@@ -295,46 +312,98 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
   if (input.kind === "gilded") {
     const cfg = boxRules.gilded;
     if (state.on >= 1) {
-      const pad = Math.ceil(16 * scale);
-      shapes.push({
-        shape: "stamp",
-        key: `gilded:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
-        bounds: {
-          x: -w0 / 2 - pad,
-          y: -h0 / 2 - pad,
-          width: w0 + 2 * pad,
-          height: h0 + 2 * pad,
+      const pad = Math.ceil(11 * scale);
+      const band = Math.ceil(
+        pad + cfg.innerInset * scale + cfg.innerWidth * scale,
+      );
+      const frameDefs = cachedDefs(
+        `gilded:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
+        () => gildedFrameShapes(-w0 / 2, -h0 / 2, w0, h0, r0, scale, base),
+      );
+      const fullW = w0 + 2 * pad;
+      const sideH = Math.max(1, h0 + 2 * pad - 2 * band);
+      for (const region of [
+        {
+          tag: "t",
+          bounds: { x: -w0 / 2 - pad, y: -h0 / 2 - pad, width: fullW, height: band },
         },
-        x: cx,
-        y: cy,
-        scaleX: state.s,
-        scaleY: state.s,
-        opacity: state.al,
-        shapes: gildedFrameShapes(-w0 / 2, -h0 / 2, w0, h0, r0, scale, base),
-      });
+        {
+          tag: "b",
+          bounds: { x: -w0 / 2 - pad, y: h0 / 2 + pad - band, width: fullW, height: band },
+        },
+        {
+          tag: "l",
+          bounds: { x: -w0 / 2 - pad, y: -h0 / 2 - pad + band, width: band, height: sideH },
+        },
+        {
+          tag: "r",
+          bounds: { x: w0 / 2 + pad - band, y: -h0 / 2 - pad + band, width: band, height: sideH },
+        },
+      ] as const) {
+        shapes.push({
+          shape: "stamp",
+          key: `gilded-${region.tag}:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
+          bounds: region.bounds,
+          x: cx,
+          y: cy,
+          scaleX: state.s,
+          scaleY: state.s,
+          opacity: state.al,
+          shapes: frameDefs,
+        });
+      }
     } else {
       const bw = w0 * state.s;
       const bh = h0 * state.s;
       const br = r0 * state.s;
       const bx = cx - bw / 2;
       const by = cy - bh / 2;
+      const sc = scale * state.s;
       const per = roundedRectPerimeter(bw, bh, br);
       const dash = [per * state.on, per * 2];
-      for (const s of gildedFrameShapes(
-        bx,
-        by,
-        bw,
-        bh,
-        br,
-        scale * state.s,
-        base,
-      )) {
-        shapes.push({
-          ...s,
+      const innerInset = cfg.innerInset * sc;
+      const outerOutset = cfg.outerOutset * sc;
+      shapes.push(
+        {
+          shape: "rectangle",
+          x: bx - outerOutset,
+          y: by - outerOutset,
+          width: bw + 2 * outerOutset,
+          height: bh + 2 * outerOutset,
+          corner: br + outerOutset,
+          line: cfg.outerColor,
+          lineWidth: cfg.outerWidth * sc,
+          opacity: cfg.outerAlpha * state.al,
           dash,
-          opacity: (s.opacity ?? 1) * state.al,
-        });
-      }
+          lineCap: "round",
+        },
+        {
+          shape: "rectangle",
+          x: bx,
+          y: by,
+          width: bw,
+          height: bh,
+          corner: br,
+          line: input.color,
+          lineWidth: cfg.mainWidth * sc,
+          opacity: state.al,
+          dash,
+          lineCap: "round",
+        },
+        {
+          shape: "rectangle",
+          x: bx + innerInset,
+          y: by + innerInset,
+          width: bw - 2 * innerInset,
+          height: bh - 2 * innerInset,
+          corner: Math.max(0, br - innerInset),
+          line: "#fffae4",
+          lineWidth: cfg.innerWidth * sc,
+          opacity: state.al,
+          dash,
+          lineCap: "round",
+        },
+      );
     }
 
     if (state.on >= 1 && input.strength > cfg.runningLight.minStrength) {
@@ -398,32 +467,72 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
     cfg.armPerShortSide * Math.min(w0, h0),
   );
   if (state.on >= 1) {
-    const pad = Math.ceil(16 * scale);
-    shapes.push({
-      shape: "stamp",
-      key: `corners:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
-      bounds: {
-        x: -w0 / 2 - pad,
-        y: -h0 / 2 - pad,
-        width: w0 + 2 * pad,
-        height: h0 + 2 * pad,
+    const pad = Math.ceil(11 * scale);
+    const cornerExtent = Math.ceil(pad + fullArm + cfg.mainWidth * scale);
+    const cornerDefs = cachedDefs(
+      `corners:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
+      () =>
+        cornersFrameShapes(
+          -w0 / 2,
+          -h0 / 2,
+          w0,
+          h0,
+          r0,
+          fullArm,
+          scale,
+          base,
+        ),
+    );
+    for (const region of [
+      {
+        tag: "tl",
+        bounds: {
+          x: -w0 / 2 - pad,
+          y: -h0 / 2 - pad,
+          width: cornerExtent,
+          height: cornerExtent,
+        },
       },
-      x: cx,
-      y: cy,
-      scaleX: state.s,
-      scaleY: state.s,
-      opacity: state.al,
-      shapes: cornersFrameShapes(
-        -w0 / 2,
-        -h0 / 2,
-        w0,
-        h0,
-        r0,
-        fullArm,
-        scale,
-        base,
-      ),
-    });
+      {
+        tag: "tr",
+        bounds: {
+          x: w0 / 2 + pad - cornerExtent,
+          y: -h0 / 2 - pad,
+          width: cornerExtent,
+          height: cornerExtent,
+        },
+      },
+      {
+        tag: "bl",
+        bounds: {
+          x: -w0 / 2 - pad,
+          y: h0 / 2 + pad - cornerExtent,
+          width: cornerExtent,
+          height: cornerExtent,
+        },
+      },
+      {
+        tag: "br",
+        bounds: {
+          x: w0 / 2 + pad - cornerExtent,
+          y: h0 / 2 + pad - cornerExtent,
+          width: cornerExtent,
+          height: cornerExtent,
+        },
+      },
+    ] as const) {
+      shapes.push({
+        shape: "stamp",
+        key: `corners-${region.tag}:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
+        bounds: region.bounds,
+        x: cx,
+        y: cy,
+        scaleX: state.s,
+        scaleY: state.s,
+        opacity: state.al,
+        shapes: cornerDefs,
+      });
+    }
   } else {
     const bw = w0 * state.s;
     const bh = h0 * state.s;
@@ -435,8 +544,80 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
       br + 1 * sc,
       cfg.armPerShortSide * Math.min(bw, bh) * state.on,
     );
-    for (const s of cornersFrameShapes(bx, by, bw, bh, br, arm, sc, base)) {
-      shapes.push({ ...s, opacity: (s.opacity ?? 1) * state.al });
+    const rivetR = cfg.rivet.radius * sc;
+    const rivetInset = cfg.rivet.insetPerCorner * br + cfg.rivet.insetAdd * sc;
+    const highlightR = rivetR * 0.45;
+    const highlightOff = cfg.rivet.lightOffset * sc;
+    shapes.push(
+      {
+        shape: "corners",
+        x: bx,
+        y: by + cfg.shadowOffsetY * sc,
+        width: bw,
+        height: bh,
+        corner: br,
+        arm,
+        line: "#000000",
+        lineWidth: (cfg.mainWidth + 2.5) * sc,
+        lineCap: "round",
+        lineJoin: "round",
+        opacity: cfg.shadowAlpha * 0.4 * state.al,
+      },
+      {
+        shape: "corners",
+        x: bx,
+        y: by,
+        width: bw,
+        height: bh,
+        corner: br,
+        arm,
+        line: input.color,
+        lineWidth: cfg.mainWidth * sc,
+        lineCap: "round",
+        lineJoin: "round",
+        opacity: state.al,
+      },
+      {
+        shape: "corners",
+        x: bx,
+        y: by,
+        width: bw,
+        height: bh,
+        corner: br,
+        arm,
+        line: cfg.innerColor,
+        lineWidth: cfg.innerWidth * sc,
+        lineCap: "round",
+        lineJoin: "round",
+        opacity: cfg.innerAlpha * state.al,
+      },
+    );
+    for (const [rx, ry] of [
+      [bx + rivetInset, by + rivetInset],
+      [bx + bw - rivetInset, by + rivetInset],
+      [bx + bw - rivetInset, by + bh - rivetInset],
+      [bx + rivetInset, by + bh - rivetInset],
+    ] as const) {
+      shapes.push(
+        {
+          shape: "ellipse",
+          x: rx - rivetR,
+          y: ry - rivetR,
+          width: 2 * rivetR,
+          height: 2 * rivetR,
+          fill: input.color,
+          opacity: state.al,
+        },
+        {
+          shape: "ellipse",
+          x: rx - highlightOff - highlightR,
+          y: ry - highlightOff - highlightR,
+          width: 2 * highlightR,
+          height: 2 * highlightR,
+          fill: "#fffff5",
+          opacity: state.al,
+        },
+      );
     }
   }
 
@@ -450,66 +631,121 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
       const u = phase / cfg.sheen.durationMs;
       const bw = w0 * state.s;
       const bh = h0 * state.s;
-      const br = r0 * state.s;
       const bx = cx - bw / 2;
       const by = cy - bh / 2;
       const clipInset = cfg.sheen.clipInset * scale * state.s;
-      const bandW0 = cfg.sheen.bandWidthPerBox * w0;
-      const slope0 = cfg.sheen.slopePerBoxHeight * h0;
-      const minX0 = -(h0 * slope0) / bandW0 - 2;
-      const maxX0 = bandW0 + (slope0 * slope0) / bandW0 + 2;
+      const clipX = bx + clipInset;
+      const clipY = by + clipInset;
+      const clipW = Math.max(0, bw - 2 * clipInset);
+      const clipH = Math.max(0, bh - 2 * clipInset);
+      const bandW = cfg.sheen.bandWidthPerBox * w0 * state.s;
+      const slope = cfg.sheen.slopePerBoxHeight * h0 * state.s;
       const left =
         bx +
         (cfg.sheen.travelStart +
           (cfg.sheen.travelEnd - cfg.sheen.travelStart) * u) *
           bw;
-      shapes.push({
-        shape: "stamp",
-        key: `sheen:${w0.toFixed(2)}x${h0.toFixed(2)}`,
-        bounds: {
-          x: minX0,
-          y: -2,
-          width: maxX0 - minX0,
-          height: h0 + 4,
-        },
-        x: left,
-        y: by,
-        scaleX: state.s,
-        scaleY: state.s,
-        opacity: cfg.sheen.alpha * state.al,
-        blend: "add",
-        clip: {
-          x: bx + clipInset,
-          y: by + clipInset,
-          width: Math.max(0, bw - 2 * clipInset),
-          height: Math.max(0, bh - 2 * clipInset),
-          corner: Math.max(0, br - clipInset),
-        },
-        shapes: [
-          {
-            shape: "rectangle",
-            x: minX0,
-            y: 0,
-            width: maxX0 - minX0,
-            height: h0,
-            fill: {
-              kind: "linear",
-              x0: 0,
-              y0: 0,
-              x1: bandW0,
-              y1: slope0,
-              stops: [
-                { offset: 0, color: "#ffffff", opacity: 0 },
-                { offset: 0.5, color: "#ffffff", opacity: 1 },
-                { offset: 1, color: "#ffffff", opacity: 0 },
-              ],
-            },
-          },
-        ],
-      });
+      // Gradient normal direction is (bandW, slope); d=0 is x = left - (slope/bandW)*y, d=1 is shifted by +bandW + slope^2/bandW.
+      const k = slope / bandW;
+      const span = bandW + (slope * slope) / bandW;
+      for (const [d0, d1, weight] of [
+        [0.08, 0.92, 0.28],
+        [0.24, 0.76, 0.42],
+        [0.38, 0.62, 0.3],
+      ] as const) {
+        const xTop0 = left + d0 * span;
+        const xTop1 = left + d1 * span;
+        const poly = clipBandToRect(
+          [
+            [xTop0, by],
+            [xTop1, by],
+            [xTop1 - k * bh, by + bh],
+            [xTop0 - k * bh, by + bh],
+          ],
+          clipX,
+          clipY,
+          clipX + clipW,
+          clipY + clipH,
+        );
+        if (poly.length >= 3) {
+          shapes.push({
+            shape: "polygon",
+            points: poly,
+            fill: "#ffffff",
+            opacity: cfg.sheen.alpha * state.al * weight,
+            blend: "add",
+          });
+        }
+      }
     }
   }
   return shapes;
+}
+
+function clipBandToRect(
+  points: readonly (readonly [number, number])[],
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+): [number, number][] {
+  const clipEdge = (
+    pts: readonly (readonly [number, number])[],
+    inside: (p: readonly [number, number]) => boolean,
+    intersect: (
+      a: readonly [number, number],
+      b: readonly [number, number],
+    ) => [number, number],
+  ): [number, number][] => {
+    const out: [number, number][] = [];
+    for (let i = 0; i < pts.length; i++) {
+      const cur = pts[i]!;
+      const prev = pts[(i + pts.length - 1) % pts.length]!;
+      const curIn = inside(cur);
+      const prevIn = inside(prev);
+      if (curIn) {
+        if (!prevIn) out.push(intersect(prev, cur));
+        out.push([cur[0], cur[1]]);
+      } else if (prevIn) {
+        out.push(intersect(prev, cur));
+      }
+    }
+    return out;
+  };
+  let result: [number, number][] = points.map(([x, y]) => [x, y]);
+  result = clipEdge(
+    result,
+    (p) => p[0] >= minX,
+    (a, b) => {
+      const t = (minX - a[0]) / (b[0] - a[0]);
+      return [minX, a[1] + t * (b[1] - a[1])];
+    },
+  );
+  result = clipEdge(
+    result,
+    (p) => p[0] <= maxX,
+    (a, b) => {
+      const t = (maxX - a[0]) / (b[0] - a[0]);
+      return [maxX, a[1] + t * (b[1] - a[1])];
+    },
+  );
+  result = clipEdge(
+    result,
+    (p) => p[1] >= minY,
+    (a, b) => {
+      const t = (minY - a[1]) / (b[1] - a[1]);
+      return [a[0] + t * (b[0] - a[0]), minY];
+    },
+  );
+  result = clipEdge(
+    result,
+    (p) => p[1] <= maxY,
+    (a, b) => {
+      const t = (maxY - a[1]) / (b[1] - a[1]);
+      return [a[0] + t * (b[0] - a[0]), maxY];
+    },
+  );
+  return result;
 }
 
 function gildedFrameShapes(

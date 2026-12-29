@@ -7,6 +7,11 @@ import {
 import { Container, Graphics, ImageSource, Sprite, Texture } from "pixi.js";
 
 const stampScale = 2;
+const glowStampScale = 0.25;
+
+function stampScaleFor(stamp: Extract<Shape, { shape: "stamp" }>): number {
+  return stamp.key.startsWith("glow:") ? glowStampScale : stampScale;
+}
 
 export function isSimpleShape(shape: Shape): boolean {
   return (
@@ -42,6 +47,8 @@ export class BoxLayer {
   readonly #dynamicSprites: Sprite[] = [];
   readonly #dynamicCanvases: HTMLCanvasElement[] = [];
   readonly #drawSimple: (graphics: Graphics, shape: Shape) => void;
+  #hasSheet = false;
+  #hasAddGraphics = false;
   #destroyed = false;
 
   constructor(drawSimple: (graphics: Graphics, shape: Shape) => void) {
@@ -52,11 +59,19 @@ export class BoxLayer {
 
   draw(shapes: readonly Shape[]): void {
     if (this.#destroyed) return;
-    this.#sheet.clear();
-    this.#addGraphics.clear();
+    if (this.#hasSheet) {
+      this.#sheet.clear();
+      this.#hasSheet = false;
+    }
+    if (this.#hasAddGraphics) {
+      this.#addGraphics.clear();
+      this.#hasAddGraphics = false;
+    }
     let spriteIndex = 0;
     let dynamicIndex = 0;
+    let hasSheet = false;
     let hasAddGraphics = false;
+    const prevStampCount = this.#stamps.size;
 
     const firstClip = shapes[0]?.shape === "stamp" ? shapes[0].clip : undefined;
     const firstClipKey = firstClip
@@ -102,6 +117,18 @@ export class BoxLayer {
 
     const usedStampKeys = new Set<string>();
 
+    const normalDashShapes: Extract<Shape, { shape: "rectangle" }>[] = [];
+    const addDashShapes: Extract<Shape, { shape: "rectangle" }>[] = [];
+    const cornerShapes: Extract<Shape, { shape: "corners" }>[] = [];
+    const flushDashes = (
+      graphics: Graphics,
+      list: Extract<Shape, { shape: "rectangle" }>[],
+    ) => {
+      if (list.length === 0) return;
+      drawBatchedDashedRects(graphics, list);
+      list.length = 0;
+    };
+
     const dynamicRuns: {
       blend: "normal" | "add";
       shapes: Shape[];
@@ -122,12 +149,9 @@ export class BoxLayer {
     };
 
     for (const shape of shapes) {
-      if (
-        isSimpleShape(shape) &&
-        spriteIndex === 0 &&
-        dynamicRuns.length === 0
-      ) {
+      if (isSimpleShape(shape) && dynamicRuns.length === 0) {
         this.#drawSimple(this.#sheet, shape);
+        hasSheet = true;
         continue;
       }
       if (shape.shape === "stamp") {
@@ -136,6 +160,7 @@ export class BoxLayer {
         const sIdx = spriteIndex++;
         const sprite = this.#acquireSprite(sIdx);
         const texture = this.#getStampTexture(shape);
+        const res = stampScaleFor(shape);
         const sx = shape.scaleX ?? 1;
         const sy = shape.scaleY ?? 1;
         sprite.texture = texture;
@@ -143,7 +168,7 @@ export class BoxLayer {
           shape.x + shape.bounds.x * sx,
           shape.y + shape.bounds.y * sy,
         );
-        sprite.scale.set(sx / stampScale, sy / stampScale);
+        sprite.scale.set(sx / res, sy / res);
         sprite.alpha = shape.opacity ?? 1;
         sprite.blendMode = shape.blend === "add" ? "add" : "normal";
         sprite.visible = true;
@@ -179,16 +204,48 @@ export class BoxLayer {
             this.#spriteMaskKeys[sIdx] = "";
           }
         }
-        this.container.addChild(sprite);
+        if (sprite.parent !== this.container) {
+          this.container.addChild(sprite);
+        }
         continue;
       }
       if (
-        shape.blend === "add" &&
+        shape.shape === "corners" &&
+        typeof shape.line === "string" &&
+        !shape.shadow &&
+        !shape.clip
+      ) {
+        cornerShapes.push(shape);
+        hasSheet = true;
+        continue;
+      }
+      if (
         shape.shape === "rectangle" &&
         shape.dash &&
         typeof shape.line === "string"
       ) {
-        drawFastDashedRect(this.#addGraphics, shape);
+        if (shape.blend === "add") {
+          addDashShapes.push(shape);
+          hasAddGraphics = true;
+        } else {
+          normalDashShapes.push(shape);
+          hasSheet = true;
+        }
+        continue;
+      }
+      if (
+        shape.blend === "add" &&
+        shape.shape === "polygon" &&
+        typeof shape.fill === "string" &&
+        !shape.clip
+      ) {
+        this.#addGraphics.poly(
+          shape.points.map(([px, py]) => ({ x: px, y: py })),
+        );
+        this.#addGraphics.fill({
+          color: shape.fill,
+          alpha: shape.opacity ?? 1,
+        });
         hasAddGraphics = true;
         continue;
       }
@@ -201,7 +258,12 @@ export class BoxLayer {
       }
     }
     flushDynamic();
-    if (hasAddGraphics) {
+    drawBatchedCorners(this.#sheet, cornerShapes);
+    flushDashes(this.#sheet, normalDashShapes);
+    flushDashes(this.#addGraphics, addDashShapes);
+    this.#hasSheet = hasSheet;
+    this.#hasAddGraphics = hasAddGraphics;
+    if (hasAddGraphics && this.#addGraphics.parent !== this.container) {
       this.container.addChild(this.#addGraphics);
     }
 
@@ -219,10 +281,11 @@ export class BoxLayer {
     for (let i = dynamicIndex; i < this.#dynamicSprites.length; i++) {
       this.#dynamicSprites[i]!.visible = false;
     }
-    if (usedStampKeys.size > 0) {
-      const usedSizes = new Set(
-        [...usedStampKeys].map((k) => k.split(":")[1] ?? k),
-      );
+    if (this.#stamps.size > prevStampCount && usedStampKeys.size > 0) {
+      const usedSizes = new Set<string>();
+      for (const k of usedStampKeys) {
+        usedSizes.add(k.split(":")[1] ?? k);
+      }
       for (const [key, texture] of this.#stamps) {
         if (!usedSizes.has(key.split(":")[1] ?? key)) {
           texture.destroy(true);
@@ -269,15 +332,16 @@ export class BoxLayer {
     const existing = this.#stamps.get(stamp.key);
     if (existing) return existing;
 
-    const width = Math.max(1, Math.ceil(stamp.bounds.width * stampScale));
-    const height = Math.max(1, Math.ceil(stamp.bounds.height * stampScale));
+    const res = stampScaleFor(stamp);
+    const width = Math.max(1, Math.ceil(stamp.bounds.width * res));
+    const height = Math.max(1, Math.ceil(stamp.bounds.height * res));
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext("2d");
     if (ctx) {
       ctx.save();
-      ctx.scale(stampScale, stampScale);
+      ctx.scale(res, res);
       ctx.translate(-stamp.bounds.x, -stamp.bounds.y);
       for (const child of stamp.shapes) {
         drawCanvasShape(ctx, child);
@@ -302,8 +366,8 @@ export class BoxLayer {
     const bounds = measureShapes(shapes);
     if (!bounds || bounds.width <= 0 || bounds.height <= 0) return undefined;
 
-    const width = Math.max(1, Math.ceil(bounds.width * stampScale));
-    const height = Math.max(1, Math.ceil(bounds.height * stampScale));
+    const width = Math.max(1, Math.ceil(bounds.width));
+    const height = Math.max(1, Math.ceil(bounds.height));
     let canvas = this.#dynamicCanvases[index];
     let sprite = this.#dynamicSprites[index];
     if (!canvas) {
@@ -327,7 +391,6 @@ export class BoxLayer {
     if (ctx) {
       ctx.clearRect(0, 0, width, height);
       ctx.save();
-      ctx.scale(stampScale, stampScale);
       ctx.translate(-bounds.x, -bounds.y);
       for (const shape of shapes) {
         drawCanvasShape(ctx, shape);
@@ -348,7 +411,7 @@ export class BoxLayer {
       sprite.texture.source.update();
     }
     sprite.position.set(bounds.x, bounds.y);
-    sprite.scale.set(1 / stampScale, 1 / stampScale);
+    sprite.scale.set(1, 1);
     sprite.alpha = 1;
     sprite.blendMode = blend;
     sprite.visible = true;
@@ -357,106 +420,224 @@ export class BoxLayer {
 }
 
 /**
- * Traces a dashed rounded-rect segment directly into Pixi Graphics on the GPU
- * (with layered glow strokes when a shadow is requested) so per-frame running
- * lights do not allocate or upload 2D canvases.
+ * Traces dashed rounded-rect segments directly into Pixi Graphics on the GPU,
+ * grouping strokes by style so all boxes' running lights build in 1-2 meshes.
  */
-function drawFastDashedRect(
+function drawBatchedDashedRects(
   graphics: Graphics,
-  shape: Extract<Shape, { shape: "rectangle" }>,
+  shapes: readonly Extract<Shape, { shape: "rectangle" }>[],
 ): void {
-  const { x, y, width: w, height: h, corner = 0, dash, dashOffset = 0 } = shape;
-  const lineColor = typeof shape.line === "string" ? shape.line : "#ffffff";
-  const lineWidth = shape.lineWidth ?? 1;
-  const alpha = shape.opacity ?? 1;
-  const cap = shape.lineCap ?? "round";
-  const onLen = dash?.[0] ?? 0;
-  if (onLen <= 0 || w <= 0 || h <= 0) return;
+  const steps = 6;
+  const first = shapes[0];
+  if (!first) return;
 
-  const r = Math.min(corner, w / 2, h / 2);
-  const per = roundedRectPerimeter(w, h, r);
-  if (per <= 0) return;
-
-  const start = ((-dashOffset % per) + per) % per;
-  const end = start + Math.min(onLen, per);
-
-  const traceSubpath = () => {
-    const steps = 24;
-    const stepLen = (end - start) / steps;
-    for (let i = 0; i <= steps; i++) {
-      const p = pointOnRoundedRect(x, y, w, h, r, (start + i * stepLen) % per);
-      if (i === 0) graphics.moveTo(p.x, p.y);
-      else graphics.lineTo(p.x, p.y);
+  // Fast path: check if all shapes share style (true for all 15 lights in a held line).
+  const firstColor = typeof first.line === "string" ? first.line : "#ffffff";
+  const firstW = first.lineWidth ?? 1;
+  const firstA = first.opacity ?? 1;
+  const firstCap = first.lineCap ?? "round";
+  const firstShadow = first.shadow;
+  let uniform = true;
+  for (let i = 1; i < shapes.length; i++) {
+    const s = shapes[i]!;
+    if (
+      (typeof s.line === "string" ? s.line : "#ffffff") !== firstColor ||
+      (s.lineWidth ?? 1) !== firstW ||
+      (s.opacity ?? 1) !== firstA ||
+      (s.lineCap ?? "round") !== firstCap ||
+      (s.shadow !== undefined) !== (firstShadow !== undefined) ||
+      (s.shadow &&
+        firstShadow &&
+        (s.shadow.color !== firstShadow.color ||
+          s.shadow.blur !== firstShadow.blur ||
+          (s.shadow.opacity ?? s.opacity ?? 1) !==
+            (firstShadow.opacity ?? firstA)))
+    ) {
+      uniform = false;
+      break;
     }
-  };
+  }
 
-  if (shape.shadow) {
-    const glowAlpha = shape.shadow.opacity ?? alpha;
-    const blur = shape.shadow.blur;
-    for (const [spread, weight] of [
-      [2.0, 0.012],
-      [1.45, 0.022],
-      [1.0, 0.036],
-      [0.6, 0.055],
-      [0.3, 0.08],
-    ] as const) {
-      traceSubpath();
+  if (uniform) {
+    if (firstShadow) {
+      for (const s of shapes) traceDashRect(graphics, s, steps);
       graphics.stroke({
-        color: shape.shadow.color,
-        width: lineWidth + blur * spread,
-        alpha: glowAlpha * weight,
-        cap,
+        color: firstShadow.color,
+        width: firstW + firstShadow.blur * 1.35,
+        alpha: (firstShadow.opacity ?? firstA) * 0.09,
+        cap: firstCap,
         join: "round",
       });
     }
+    for (const s of shapes) traceDashRect(graphics, s, steps);
+    graphics.stroke({
+      color: firstColor,
+      width: firstW,
+      alpha: firstA,
+      cap: firstCap,
+      join: "round",
+    });
+    return;
   }
-  traceSubpath();
-  graphics.stroke({
-    color: lineColor,
-    width: lineWidth,
-    alpha,
-    cap,
-    join: "round",
-  });
+
+  const groups = new Map<
+    string,
+    {
+      color: string;
+      width: number;
+      alpha: number;
+      cap: "butt" | "round" | "square";
+      items: Extract<Shape, { shape: "rectangle" }>[];
+      shadowColor?: string;
+      shadowWidth?: number;
+      shadowAlpha?: number;
+    }
+  >();
+  for (const s of shapes) {
+    const color = typeof s.line === "string" ? s.line : "#ffffff";
+    const width = s.lineWidth ?? 1;
+    const alpha = s.opacity ?? 1;
+    const cap = s.lineCap ?? "round";
+    const key = `${color}:${width.toFixed(1)}:${alpha.toFixed(2)}:${cap}:${s.shadow ? s.shadow.color : ""}`;
+    let g = groups.get(key);
+    if (!g) {
+      g = {
+        color,
+        width,
+        alpha,
+        cap,
+        items: [],
+        ...(s.shadow
+          ? {
+              shadowColor: s.shadow.color,
+              shadowWidth: width + s.shadow.blur * 1.35,
+              shadowAlpha: (s.shadow.opacity ?? alpha) * 0.09,
+            }
+          : {}),
+      };
+      groups.set(key, g);
+    }
+    g.items.push(s);
+  }
+  for (const g of groups.values()) {
+    if (g.shadowColor !== undefined) {
+      for (const s of g.items) traceDashRect(graphics, s, steps);
+      graphics.stroke({
+        color: g.shadowColor,
+        width: g.shadowWidth!,
+        alpha: g.shadowAlpha!,
+        cap: g.cap,
+        join: "round",
+      });
+    }
+    for (const s of g.items) traceDashRect(graphics, s, steps);
+    graphics.stroke({
+      color: g.color,
+      width: g.width,
+      alpha: g.alpha,
+      cap: g.cap,
+      join: "round",
+    });
+  }
 }
 
-function pointOnRoundedRect(
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-  dist: number,
-): { readonly x: number; readonly y: number } {
+function drawBatchedCorners(
+  graphics: Graphics,
+  shapes: readonly Extract<Shape, { shape: "corners" }>[],
+): void {
+  if (shapes.length === 0) return;
+  const groups = new Map<
+    string,
+    {
+      color: string;
+      width: number;
+      alpha: number;
+      cap: "butt" | "round" | "square";
+      join: "miter" | "round" | "bevel";
+      items: Extract<Shape, { shape: "corners" }>[];
+    }
+  >();
+  for (const s of shapes) {
+    const color = typeof s.line === "string" ? s.line : "#ffffff";
+    const width = s.lineWidth ?? 1;
+    const alpha = s.opacity ?? 1;
+    const cap = s.lineCap ?? "round";
+    const join = s.lineJoin ?? "round";
+    const key = `${color}:${width.toFixed(1)}:${alpha.toFixed(2)}:${cap}:${join}`;
+    let g = groups.get(key);
+    if (!g) {
+      g = { color, width, alpha, cap, join, items: [] };
+      groups.set(key, g);
+    }
+    g.items.push(s);
+  }
+  for (const g of groups.values()) {
+    for (const s of g.items) {
+      traceCornersPath(graphics, s.x, s.y, s.width, s.height, s.corner, s.arm);
+    }
+    graphics.stroke({
+      color: g.color,
+      width: g.width,
+      alpha: g.alpha,
+      cap: g.cap,
+      join: g.join,
+    });
+  }
+}
+
+function traceDashRect(
+  graphics: Graphics,
+  shape: Extract<Shape, { shape: "rectangle" }>,
+  steps: number,
+): void {
+  const { x, y, width: w, height: h, corner = 0, dash, dashOffset = 0 } = shape;
+  const onLen = dash?.[0] ?? 0;
+  if (onLen <= 0 || w <= 0 || h <= 0) return;
+  const r = Math.min(corner, w / 2, h / 2);
+  const per = roundedRectPerimeter(w, h, r);
+  if (per <= 0) return;
+  const start = ((-dashOffset % per) + per) % per;
+  const stepLen = Math.min(onLen, per) / steps;
   const sw = Math.max(0, w - 2 * r);
   const sh = Math.max(0, h - 2 * r);
   const arc = (Math.PI / 2) * r;
-  let d = dist;
-  if (d < sw) return { x: x + r + d, y };
-  d -= sw;
-  if (d < arc) {
-    const a = -Math.PI / 2 + (d / arc) * (Math.PI / 2);
-    return { x: x + w - r + Math.cos(a) * r, y: y + r + Math.sin(a) * r };
+  for (let i = 0; i <= steps; i++) {
+    let d = (start + i * stepLen) % per;
+    let px = x;
+    let py = y;
+    if (d < sw) {
+      px = x + r + d;
+      py = y;
+    } else if ((d -= sw) < arc) {
+      const a = -Math.PI / 2 + (d / arc) * (Math.PI / 2);
+      px = x + w - r + Math.cos(a) * r;
+      py = y + r + Math.sin(a) * r;
+    } else if ((d -= arc) < sh) {
+      px = x + w;
+      py = y + r + d;
+    } else if ((d -= sh) < arc) {
+      const a = (d / arc) * (Math.PI / 2);
+      px = x + w - r + Math.cos(a) * r;
+      py = y + h - r + Math.sin(a) * r;
+    } else if ((d -= arc) < sw) {
+      px = x + w - r - d;
+      py = y + h;
+    } else if ((d -= sw) < arc) {
+      const a = Math.PI / 2 + (d / arc) * (Math.PI / 2);
+      px = x + r + Math.cos(a) * r;
+      py = y + h - r + Math.sin(a) * r;
+    } else if ((d -= arc) < sh) {
+      px = x;
+      py = y + h - r - d;
+    } else {
+      d -= sh;
+      const a = Math.PI + (arc > 0 ? (d / arc) * (Math.PI / 2) : 0);
+      px = x + r + Math.cos(a) * r;
+      py = y + r + Math.sin(a) * r;
+    }
+    if (i === 0) graphics.moveTo(px, py);
+    else graphics.lineTo(px, py);
   }
-  d -= arc;
-  if (d < sh) return { x: x + w, y: y + r + d };
-  d -= sh;
-  if (d < arc) {
-    const a = (d / arc) * (Math.PI / 2);
-    return { x: x + w - r + Math.cos(a) * r, y: y + h - r + Math.sin(a) * r };
-  }
-  d -= arc;
-  if (d < sw) return { x: x + w - r - d, y: y + h };
-  d -= sw;
-  if (d < arc) {
-    const a = Math.PI / 2 + (d / arc) * (Math.PI / 2);
-    return { x: x + r + Math.cos(a) * r, y: y + h - r + Math.sin(a) * r };
-  }
-  d -= arc;
-  if (d < sh) return { x, y: y + h - r - d };
-  d -= sh;
-  const a = Math.PI + (arc > 0 ? (d / arc) * (Math.PI / 2) : 0);
-  return { x: x + r + Math.cos(a) * r, y: y + r + Math.sin(a) * r };
 }
 
 function measureShapes(shapes: readonly Shape[]): Box | undefined {
@@ -666,4 +847,36 @@ function colorWithOpacity(color: string, opacity: number): string {
     return `rgba(${r},${g},${b},${opacity})`;
   }
   return color;
+}
+
+function traceCornersPath(
+  graphics: Graphics,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  corner: number,
+  arm: number,
+): void {
+  const r = Math.min(corner, w / 2, h / 2);
+  const L = Math.max(r + 0.5, arm);
+  graphics.moveTo(x, y + L);
+  graphics.lineTo(x, y + r);
+  graphics.quadraticCurveTo(x, y, x + r, y);
+  graphics.lineTo(x + L, y);
+
+  graphics.moveTo(x + w - L, y);
+  graphics.lineTo(x + w - r, y);
+  graphics.quadraticCurveTo(x + w, y, x + w, y + r);
+  graphics.lineTo(x + w, y + L);
+
+  graphics.moveTo(x + w, y + h - L);
+  graphics.lineTo(x + w, y + h - r);
+  graphics.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  graphics.lineTo(x + w - L, y + h);
+
+  graphics.moveTo(x + L, y + h);
+  graphics.lineTo(x + r, y + h);
+  graphics.quadraticCurveTo(x, y + h, x, y + h - r);
+  graphics.lineTo(x, y + h - L);
 }
