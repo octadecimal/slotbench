@@ -1,4 +1,4 @@
-import { Container, Matrix, Sprite, Texture } from "pixi.js";
+import { Container, Matrix, Sprite, Texture, type RenderLayer } from "pixi.js";
 import type { MovementMoment } from "../moment.js";
 import type { Rig } from "../rig.js";
 
@@ -7,9 +7,6 @@ export type GlowEntry = {
   scale: number;
 };
 
-export const glowKey = (source: Texture, radius: number) =>
-  `${source.uid}:${radius}`;
-
 const mkCanvas = (w: number, h: number) => {
   const c = document.createElement("canvas");
   c.width = w;
@@ -17,40 +14,41 @@ const mkCanvas = (w: number, h: number) => {
   return [c, c.getContext("2d")!] as const;
 };
 
+const isDrawable = (v: unknown): v is CanvasImageSource =>
+  typeof v === "object" && v !== null && "width" in v;
+
+/**
+ * Builds a soft white glow texture capped at about 128 px on its longer side.
+ * Drawn behind the artwork with additive blending so opaque pixels keep their
+ * color while half-transparent pixels may brighten (never darken) as light shines through.
+ */
 export function buildGlowTexture(
   source: Texture,
   radius: number,
 ): GlowEntry | undefined {
   const { x: fx, y: fy, width: w, height: h } = source.frame;
-  if (w <= 0 || h <= 0 || radius <= 0 || typeof document === "undefined")
-    return undefined;
-  const fullMax = Math.max(w + 2 * radius, h + 2 * radius);
-  const s = Math.min(1, 128 / fullMax);
-  const sw = Math.max(1, Math.floor(w * s));
-  const sh = Math.max(1, Math.floor(h * s));
-  const pad = Math.max(1, Math.floor(radius * s));
-  const gw = sw + 2 * pad;
-  const gh = sh + 2 * pad;
-  const res = source.source.resolution;
   const resource: unknown = source.source.resource;
-  if (!(
-    (typeof HTMLCanvasElement !== "undefined" &&
-      resource instanceof HTMLCanvasElement) ||
-    (typeof HTMLImageElement !== "undefined" &&
-      resource instanceof HTMLImageElement) ||
-    (typeof ImageBitmap !== "undefined" && resource instanceof ImageBitmap) ||
-    (typeof OffscreenCanvas !== "undefined" &&
-      resource instanceof OffscreenCanvas)
-  )) {
+  if (
+    w <= 0 ||
+    h <= 0 ||
+    radius <= 0 ||
+    typeof document > "t" ||
+    !isDrawable(resource)
+  )
     return undefined;
-  }
+  const s = Math.min(1, 128 / Math.max(w + 2 * radius, h + 2 * radius));
+  const px = (v: number) => Math.max(1, Math.floor(v * s));
+  const sw = px(w),
+    sh = px(h),
+    pad = px(radius);
+  const res = source.source.resolution;
   const [sil, sCtx] = mkCanvas(sw, sh);
   sCtx.drawImage(resource, fx * res, fy * res, w * res, h * res, 0, 0, sw, sh);
   sCtx.globalCompositeOperation = "source-in";
   sCtx.fillStyle = "#fff";
   sCtx.fillRect(0, 0, sw, sh);
 
-  const [glowCanvas, ctx] = mkCanvas(gw, gh);
+  const [glowCanvas, ctx] = mkCanvas(sw + 2 * pad, sh + 2 * pad);
   ctx.shadowColor = "#fff";
   ctx.shadowBlur = Math.max(0.5, radius * s * 0.55);
   ctx.drawImage(sil, pad, pad);
@@ -80,11 +78,14 @@ export function glowDrawing() {
       b: Matrix,
       cx: number,
       cy: number,
+      layer?: RenderLayer,
     ) {
       const idx = parent.getChildIndex(before);
       const cur = sprite.parent === parent ? parent.getChildIndex(sprite) : -1;
       if (sprite.parent !== parent || cur !== idx - 1)
         parent.addChildAt(sprite, cur >= 0 && cur < idx ? idx - 1 : idx);
+      if (layer) layer.attach(sprite);
+      else sprite.parentRenderLayer?.detach(sprite);
       sprite.texture = entry.texture;
       sprite.tint = color;
       sprite.alpha = opacity;
@@ -110,7 +111,7 @@ export function glowDrawing() {
 export function fitRigTransform(
   rig: Rig,
   moment: MovementMoment,
-  out = new Matrix(),
+  out: Matrix,
 ): Matrix {
   let n = 0,
     sx0 = 0,
@@ -144,9 +145,9 @@ export function fitRigTransform(
     cy0 = sy0 / n,
     cx1 = sx1 / n,
     cy1 = sy1 / n;
-  const rr = r2 - n * (cx0 * cx0 + cy0 * cy0);
-  const a = rr > 1e-6 ? (dot - n * (cx0 * cx1 + cy0 * cy1)) / rr : 1;
-  const b = rr > 1e-6 ? (cross - n * (cx0 * cy1 - cy0 * cx1)) / rr : 0;
+  const rr = r2 - (sx0 * cx0 + sy0 * cy0);
+  const a = rr > 1e-6 ? (dot - (sx0 * cx1 + sy0 * cy1)) / rr : 1;
+  const b = rr > 1e-6 ? (cross - (sx0 * cy1 - sy0 * cx1)) / rr : 0;
   return out.set(
     a,
     b,

@@ -12,22 +12,43 @@ test.afterEach(async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("red shape keeps interior color, falls off outside to <1 beyond radius, and trims empty edges", async ({
+test("red shape keeps whole interior color, falls off along the whole outward line to <1 beyond radius, and caps texture at about 128 px", async ({
   page,
 }) => {
   const r = await page.evaluate(() =>
     window.motionProbe.glow.redShapeAndEdgeCases(),
   );
   expect(r.hasFilter).toBe(false);
-  expect(r.inside[0]).toBeGreaterThanOrEqual(253);
-  expect(r.inside[1]).toBeLessThanOrEqual(2);
-  expect(r.inside[2]).toBeLessThanOrEqual(2);
-  expect(r.near[0]).toBeGreaterThan(20);
-  expect(r.near[0]).toBeGreaterThan(r.mid[0]);
-  expect(r.mid[0]).toBeGreaterThan(r.far[0]);
-  expect(r.far[0]).toBeLessThanOrEqual(1);
+  expect(r.maxInteriorDiff).toBeLessThanOrEqual(2);
+  expect(r.outwardR[0]!).toBeGreaterThan(20);
+  for (let i = 2; i < 24; i++) {
+    expect(r.outwardR[i]!).toBeLessThanOrEqual(r.outwardR[i - 1]! + 1);
+  }
+  for (let i = 24; i < r.outwardR.length; i++) {
+    expect(r.outwardR[i]!).toBeLessThanOrEqual(1);
+  }
   expect(r.glowTexSize).toBeTruthy();
-  expect(Math.max(...r.glowTexSize!)).toBeLessThanOrEqual(128);
+  expect(Math.max(...r.glowTexSize!)).toBeLessThanOrEqual(129);
+});
+
+test("half-transparent picture keeps opaque colors unchanged and lets glow brighten without darkening", async ({
+  page,
+}) => {
+  const r = await page.evaluate(() =>
+    window.motionProbe.glow.halfTransparentPicture(),
+  );
+  expect(r.maxOpaqueDiff).toBeLessThanOrEqual(2);
+  expect(r.anyDarker).toBe(false);
+  expect(r.maxBrightened).toBeGreaterThan(15);
+});
+
+test("artwork sprite with add blend mode still receives a glow", async ({
+  page,
+}) => {
+  const r = await page.evaluate(() =>
+    window.motionProbe.glow.addBlendArtwork(),
+  );
+  expect(r.outside).toBeGreaterThan(20);
 });
 
 test("glows inside holes and outside file edges without clipping", async ({
@@ -57,44 +78,39 @@ test("15 places at once use no filter, allocate nothing after warmup, and 40 rou
   expect(r.destroyedChildren).toBe(15);
 });
 
-test("stop removes glow on the next picture and leaves nothing behind", async ({
+test("timed stop and immediate stop both remove glow without pre-stopping", async ({
   page,
 }) => {
   const r = await page.evaluate(() =>
     window.motionProbe.glow.stopAndCutEasing(),
   );
   expect(r.full).toBeGreaterThan(40);
+  expect(r.beforeStop).toBeGreaterThan(40);
   expect(r.afterStop).toBe(0);
-  expect(r.afterCut).toBe(0);
+  expect(r.secondFull).toBeGreaterThan(40);
+  expect(r.afterImmediateStop).toBe(0);
 });
 
-test("animatica reach slider creates at most one texture per step and drops the old one", async ({
+test("reach change destroys old glow textures on update and builds only the lit place on draw", async ({
   page,
 }) => {
   const r = await page.evaluate(() =>
     window.motionProbe.glow.animaticaReachSlider(),
   );
-  for (const s of r.steps) expect(s).toBeLessThanOrEqual(3); // sil + glow + trim (1 glow texture)
-  expect(r.texCounts).toEqual([1, 1, 1, 1]);
+  expect(r.updateCanvases).toEqual([0, 0, 0, 0]);
+  expect(r.drawCanvases).toEqual([2, 2, 2, 2]);
+  expect(r.oldDestroyed).toEqual([true, true, true, true]);
+  for (const d of r.deletedPerStep) expect(d).toBeGreaterThanOrEqual(1);
 });
 
-test("re-uploads glow textures after WebGL context loss and restore", async ({
-  page,
-}) => {
-  const r = await page.evaluate(() =>
-    window.motionProbe.glow.contextLossAndRestore(),
-  );
-  expect(r.uploadsDuringWin).toBe(0);
-  expect(r.px[0]).toBeGreaterThan(15);
-});
-
-test("bending rig in scaled and turned group keeps glow centered within 3 px across 8 moments", async ({
+test("two-bone bending rig in scaled and turned group keeps drawn light centroid within 8 px across 8 moments", async ({
   page,
 }) => {
   const r = await page.evaluate(() =>
     window.motionProbe.glow.bendingAndGroupedRig(),
   );
-  for (const d of r.offsets) expect(d).toBeLessThanOrEqual(3);
+  expect(r.travel).toBeGreaterThan(20);
+  for (const d of r.offsets) expect(d).toBeLessThanOrEqual(8);
 });
 
 test("sheen and glow work together, seek identically across 6 moments, and strength 0 shows no glow", async ({

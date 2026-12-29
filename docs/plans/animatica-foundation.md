@@ -10,7 +10,7 @@ On Dec 27, 2026, everything that a scene itself holds moved to [the shared scene
 
 [Planning index](../plans.md) · [Decisions](#decisions) · [Design](#design) · [Not proven yet](#not-proven-yet) · [For the owner to settle](#for-the-owner-to-settle) · [What can start together](#what-can-start-together) · [Slices](#slices) · [Later](#later) · [Set aside](#considered-and-set-aside) · [Risks](#risks) · [Evidence](#evidence)
 
-**If something referenced here cannot be opened, stop.** This is the owner's standing rule: *"The thread should halt if it can't find referenced materials in all cases, now and forever"* (Dec 26, 2026). It covers every mockup, evidence file, record, linked plan and path that this plan or a brief for it names, on either machine, for planners, coordinators, builders and reviewers. A file whose checksum does not match counts as not found. Report the exact path, the machine and what it was needed for, then wait. Never continue from memory, from a slice's text alone, from a similar file or from an older revision. [Referenced material](../../AGENTS.md#referenced-material) has the rule for the whole repository. The [list with checksums](#evidence) is at the end.
+**If something referenced here cannot be opened, stop.** This is the owner's standing rule: _"The thread should halt if it can't find referenced materials in all cases, now and forever"_ (Dec 26, 2026). It covers every mockup, evidence file, record, linked plan and path that this plan or a brief for it names, on either machine, for planners, coordinators, builders and reviewers. A file whose checksum does not match counts as not found. Report the exact path, the machine and what it was needed for, then wait. Never continue from memory, from a slice's text alone, from a similar file or from an older revision. [Referenced material](../../AGENTS.md#referenced-material) has the rule for the whole repository. The [list with checksums](#evidence) is at the end.
 
 **Goal** A Slotbench scene can hold its own animations, and a Mechanaria game plays them live with a small shared player. Pictures bend and move, effects are simulated as they play, and the whole of it adds very little to the download. The parts that nobody has proven yet, above all making a motion from words, are measured before the editor depends on them.
 
@@ -27,16 +27,16 @@ A trial on Dec 26, 2026 answered most of the technical questions. Its [record](e
 - **Particles need no recording.** Each particle's place is a formula of the recipe, a seed and the time. Jumping backward and forward gave identical pictures ([one seed, four coin sheets](evidence/animatica-foundation/particles-same-seed.webp)).
 - **A small player of our own is enough.** It matched Spine's runtime to within 0.6 pixels ([side by side](evidence/animatica-foundation/own-player-beside-spine.webp)).
 
-| What it adds to the download, gzip | Size |
-| --- | --- |
-| Our player and particle code, on top of PixiJS | 3,302 B |
-| Spine's runtime, on top of PixiJS | 49,781 B |
-| A character's mesh, bones and two clips, with 178 points | 2,594 B |
-| The same character's cut parts as one half-size AVIF | 14,668 B |
-| The same parts as a full-size PNG | 585,402 B |
-| A coin shower's recipe | 228 B |
-| A coin's 12 turning frames at 64 px, WebP | 16,207 B |
-| A 16-frame explosion at 128 px, WebP | about 131,000 B |
+| What it adds to the download, gzip                       | Size            |
+| -------------------------------------------------------- | --------------- |
+| Our player and particle code, on top of PixiJS           | 3,302 B         |
+| Spine's runtime, on top of PixiJS                        | 49,781 B        |
+| A character's mesh, bones and two clips, with 178 points | 2,594 B         |
+| The same character's cut parts as one half-size AVIF     | 14,668 B        |
+| The same parts as a full-size PNG                        | 585,402 B       |
+| A coin shower's recipe                                   | 228 B           |
+| A coin's 12 turning frames at 64 px, WebP                | 16,207 B        |
+| A 16-frame explosion at 128 px, WebP                     | about 131,000 B |
 
 Only the first two rows compare like with like. The Spine character in the trial used a denser mesh.
 
@@ -44,25 +44,25 @@ Only the first two rows compare like with like. The Spine character in the trial
 
 All but the last were made by the owner on Dec 26, 2026. The editor's plan calls them "foundation Decision 7" and so on.
 
-1. Animatica makes animations itself, and its own document is the source of truth. Importing from Spine is only a possible later path. *"I still anticipate Animatica being the source of truth, so if spine compatiblity ends up itnroducing too much complexity, I'd rather throw it out."* *"I don't want to shape my workflow around spine. I want us to shape our workflow around what makes most sense for us."*
-2. Four kinds of subject are first-class: reel symbols, characters and props, celebrations and effects, and background life. *"All of the above. All are equally important, and I want to shape our workflow, foundation, and tooling around those."*
-3. Direct and adjust, with chat. The user describes or picks a motion, reviews generated versions, then adjusts one with a few controls (timing, strength, easing, loop points) or by chat. Both change the same stored keyframes. The first version has no timeline of bones and keyframes. *"1 but with chat/prompt support"*
+1. Animatica makes animations itself, and its own document is the source of truth. Importing from Spine is only a possible later path. _"I still anticipate Animatica being the source of truth, so if spine compatiblity ends up itnroducing too much complexity, I'd rather throw it out."_ _"I don't want to shape my workflow around spine. I want us to shape our workflow around what makes most sense for us."_
+2. Four kinds of subject are first-class: reel symbols, characters and props, celebrations and effects, and background life. _"All of the above. All are equally important, and I want to shape our workflow, foundation, and tooling around those."_
+3. Direct and adjust, with chat. The user describes or picks a motion, reviews generated versions, then adjusts one with a few controls (timing, strength, easing, loop points) or by chat. Both change the same stored keyframes. The first version has no timeline of bones and keyframes. _"1 but with chat/prompt support"_
 4. Animations are named clips on scene elements, in the shared scene format. Mechanaria decides when they play. Animatica previews simulated moments and binds nothing to game events.
 5. Bend first, and cut when needed. An element is one picture on a mesh with a few bones. A part is cut out only when a motion needs it to cross another.
-6. Scenaria may change to suit Animatica. *"Scenaria is also in early development, so we can make adjustments to it if it makes our workflow easier in Animatica. Both are flexible and fluid, we want the best overall workflow"*
-7. File size is a top priority, and everything plays live. *"Filesize is very important (loading times)."* *"we'd want animatica and mechanaria to do a realtime simple simulation for particles, NOT a image sequence of individual sprite sheets"* *"The same concept applies to spine animations. We'd be playing them at runtime, not baking image sequences"*
-8. Short frame sequences are still a building block, usually as an ingredient of something live. *"there are cases where we will want to generate image sequence (a spinning coin for a coin shower particular, an explosion, a sheen, etc)"*
-9. The editor is organized around the scene. It opens on the whole scene playing live, and isolating one element is a mode. *"1 sounds good. I can see, similar to Scenaria, we might want to isolate something too"*
-10. Details are in a panel on the right, and time strips are under the scene. *"1, on the side."*
-11. The theme is "rose calm": the brand's rose, used sparingly, on neutral charcoal. Lime was *"a bit rough"*.
+6. Scenaria may change to suit Animatica. _"Scenaria is also in early development, so we can make adjustments to it if it makes our workflow easier in Animatica. Both are flexible and fluid, we want the best overall workflow"_
+7. File size is a top priority, and everything plays live. _"Filesize is very important (loading times)."_ _"we'd want animatica and mechanaria to do a realtime simple simulation for particles, NOT a image sequence of individual sprite sheets"_ _"The same concept applies to spine animations. We'd be playing them at runtime, not baking image sequences"_
+8. Short frame sequences are still a building block, usually as an ingredient of something live. _"there are cases where we will want to generate image sequence (a spinning coin for a coin shower particular, an explosion, a sheen, etc)"_
+9. The editor is organized around the scene. It opens on the whole scene playing live, and isolating one element is a mode. _"1 sounds good. I can see, similar to Scenaria, we might want to isolate something too"_
+10. Details are in a panel on the right, and time strips are under the scene. _"1, on the side."_
+11. The theme is "rose calm": the brand's rose, used sparingly, on neutral charcoal. Lime was _"a bit rough"_.
 12. An animation with no artwork of its own lives on the scene itself and names the place where it appears.
-13. The scene owns all pictures, including a redrawn neutral pose and its cut parts. Animatica asks for them. Making pictures becomes one capability that Scenaria and Animatica share. *"1. Going to trust your recommendation"*
-14. When artwork changes, its animations refit by themselves. What needs a look is flagged, and the previous version is kept until the new one is accepted. A clip moves named bones, not pixels. *"I trust your judgment and recommendation for that"* Since [Slice 11](#slice-11-prove-parts-and-joints) a person looks at every changed picture before its refit counts. Nothing is accepted on its own.
-15. Mechanaria plays rigs, effects and sequences with one small player of our own, on Mechanaria's clock. Animatica uses the same player. Spine is an optional export. This knowingly reverses the first request, which put heavy emphasis on Spine's PixiJS plugin. *"And let's go with 1"*
-16. Two flows must be easy to find without being told: correcting parts, and reaching the comparison of before and after. *"Carry it into the plan. Both cases, I wasn't at all sure how to do that."*
+13. The scene owns all pictures, including a redrawn neutral pose and its cut parts. Animatica asks for them. Making pictures becomes one capability that Scenaria and Animatica share. _"1. Going to trust your recommendation"_
+14. When artwork changes, its animations refit by themselves. What needs a look is flagged, and the previous version is kept until the new one is accepted. A clip moves named bones, not pixels. _"I trust your judgment and recommendation for that"_ Since [Slice 11](#slice-11-prove-parts-and-joints) a person looks at every changed picture before its refit counts. Nothing is accepted on its own.
+15. Mechanaria plays rigs, effects and sequences with one small player of our own, on Mechanaria's clock. Animatica uses the same player. Spine is an optional export. This knowingly reverses the first request, which put heavy emphasis on Spine's PixiJS plugin. _"And let's go with 1"_
+16. Two flows must be easy to find without being told: correcting parts, and reaching the comparison of before and after. _"Carry it into the plan. Both cases, I wasn't at all sure how to do that."_
 17. The owner has a Spine license, accepted Meta's terms for SAM 3.1, and approved the model files that the trial downloaded to Desktop's image host. They stay there.
 
-The owner then approved the mockup study's fourth revision and the open recommendations together: *"All are approved. Make sure the planner thread has access to all our decisions, mockups, etc"*. That covers these:
+The owner then approved the mockup study's fourth revision and the open recommendations together: _"All are approved. Make sure the planner thread has access to all our decisions, mockups, etc"_. That covers these:
 
 18. Revision 4 of the study `animatica-main-screen` is the visual specification, including what it added. The [editor's plan](animatica-studio.md#the-approved-mockup) says how it is followed.
 19. "Keep previous" after an artwork change is a real, temporary state. Both products show it, and it never silently undoes an edit made in Scenaria.
@@ -72,13 +72,13 @@ The owner then approved the mockup study's fourth revision and the open recommen
 
 The owner added this at the end of the discussion:
 
-23. The local video model and the part finder are part of the app, and their files stay on Desktop. *"I assume we'll continue to use the video model and part finder as part of the app, so of course keep those."*
+23. The local video model and the part finder are part of the app, and their files stay on Desktop. _"I assume we'll continue to use the video model and part finder as part of the app, so of course keep those."_
 
 The owner added this on Dec 28, 2026:
 
-24. Characters are taken apart, and what was hidden is painted in behind. *"Do you think it's time to start exploring more complex symbol and character animation? Especially for the latter, extracting body parts and painting behind, just like we do with backgrounds. And then start looking at more complex animations?"* This is read as adding to Decision 5 and not replacing it: a symbol or prop still bends as one picture until a motion needs more.
+24. Characters are taken apart, and what was hidden is painted in behind. _"Do you think it's time to start exploring more complex symbol and character animation? Especially for the latter, extracting body parts and painting behind, just like we do with backgrounds. And then start looking at more complex animations?"_ This is read as adding to Decision 5 and not replacing it: a symbol or prop still bends as one picture until a motion needs more.
 
-The answer *"All are approved"* is read here as also covering five more recommendations. This reading is an inference, and the owner can correct it before approving the plan:
+The answer _"All are approved"_ is read here as also covering five more recommendations. This reading is an inference, and the owner can correct it before approving the plan:
 
 - Four kinds of place: the whole screen, an element, a fixed reel position, or a reel position that the game supplies as it plays.
 - A sheen is a live effect, not a picture sequence.
@@ -92,14 +92,14 @@ Everything from here to the slices is proposed. Merging the plan approves it.
 
 ### Where things live
 
-| Folder | Holds | Uses |
-| --- | --- | --- |
-| `libs/shared/scene` | The [scene format](shared-scene-format.md), with a small field for animation | zod only, as today |
-| `libs/shared/motion` | The motion format, its checks, and the calculation of any moment | `libs/shared/scene`, zod |
-| `libs/shared/motion/src/pixi`, imported as `@slotbench/motion/pixi` | Drawing a moment with PixiJS | PixiJS 8.24.0, as a peer dependency |
-| `libs/shared/image-host` | Talking to the image host, and removing a background. Scenaria uses it, so a change to it deploys Scenaria | Node only |
-| `libs/shared/pictures` | The picture jobs that animations need. Scenaria does not use it, so a change to it deploys nothing | `libs/shared/image-host`, Node only |
-| `apps/animatica`, `libs/animatica` | The editor. See its plan | The five above and the shared interface library |
+| Folder                                                              | Holds                                                                                                      | Uses                                            |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `libs/shared/scene`                                                 | The [scene format](shared-scene-format.md), with a small field for animation                               | zod only, as today                              |
+| `libs/shared/motion`                                                | The motion format, its checks, and the calculation of any moment                                           | `libs/shared/scene`, zod                        |
+| `libs/shared/motion/src/pixi`, imported as `@slotbench/motion/pixi` | Drawing a moment with PixiJS                                                                               | PixiJS 8.24.0, as a peer dependency             |
+| `libs/shared/image-host`                                            | Talking to the image host, and removing a background. Scenaria uses it, so a change to it deploys Scenaria | Node only                                       |
+| `libs/shared/pictures`                                              | The picture jobs that animations need. Scenaria does not use it, so a change to it deploys nothing         | `libs/shared/image-host`, Node only             |
+| `apps/animatica`, `libs/animatica`                                  | The editor. See its plan                                                                                   | The five above and the shared interface library |
 
 `libs/shared/scene` never imports `libs/shared/motion`. Scenaria keeps working when the motion format changes, and such a change does not deploy it. In Mechanaria, only `engine/frontend` may import `@slotbench/motion/pixi`, the same rule as for `pixi.js`. In Animatica, one module may import it, and every view shows its live pictures through that module.
 
@@ -121,12 +121,12 @@ A scene has one small optional field, `animation`. It names the motion document,
 - **A rig** belongs to an element or a symbol, and to one picture of it. Rigs of one subject use the same bone ids, so that one clip can move each of them. A bone that a rig does not have is left out. It holds its parts from back to front, its bones, and nothing about when it plays. A part has a picture, a mesh and the weight of up to four bones for each point. A bone has an id, a name such as `right arm`, a parent and a joint. An uncut element is a rig with one part. **The rig keeps its own full record of the picture it was made for:** a copy of the scene's variant with its crop, pivot, shadow and glow, and the file of each cut part with its place in that picture. It does not look the variant up in the scene, because Scenaria drops a variant that no element uses any more. So a game can go on showing the picture that the rig was made for.
 - **A clip** has a stable id, a name that is unique for its subject, a length, and one of four kinds.
 
-| Kind | Holds | Played by |
-| --- | --- | --- |
-| Movement | Keyframes for the whole and for bones by id. Also strength, hold, easing and loop points | Bending the rig |
-| Live effect | A recipe: particles, sheen or glow. Its place | Simulation from the time and a seed |
-| Frames | A sheet of small pictures, a count and a speed. Its place | Choosing a frame from the time |
-| Sequence | Other clips with a start, a length and a place. Named markers | Playing the others |
+| Kind        | Holds                                                                                    | Played by                           |
+| ----------- | ---------------------------------------------------------------------------------------- | ----------------------------------- |
+| Movement    | Keyframes for the whole and for bones by id. Also strength, hold, easing and loop points | Bending the rig                     |
+| Live effect | A recipe: particles, sheen or glow. Its place                                            | Simulation from the time and a seed |
+| Frames      | A sheet of small pictures, a count and a speed. Its place                                | Choosing a frame from the time      |
+| Sequence    | Other clips with a start, a length and a place. Named markers                            | Playing the others                  |
 
 - **Strength, hold and length are stored beside the keyframes, and applied when a moment is calculated.** Setting strength to zero and back loses nothing. The controls and the chat change this one record, so they can never disagree (Decision 3).
 - **A sequence cannot contain a sequence.** That rules out loops and keeps its strip readable.
@@ -143,7 +143,7 @@ A character painted into a layer is therefore not an element of its own. [For th
 
 ### Characters in parts
 
-*Added on Dec 28, 2026.* The owner asked for it (Decision 24), and a second trial that day showed a way that works on two characters of three. Its [frozen record](#evidence) has every step.
+_Added on Dec 28, 2026._ The owner asked for it (Decision 24), and a second trial that day showed a way that works on two characters of three. Its [frozen record](#evidence) has every step.
 
 The older trial cut a finished picture, and asked the part finder for each limb by name. That failed: limbs were missing, doubled or swapped. The new way starts one step earlier:
 
@@ -190,15 +190,15 @@ The image host has no login, and it listens only to its own machine. So the part
 
 Animatica's picture jobs need these files in Desktop's ComfyUI. Every one was there, with this size, on Dec 26, 2026. Checksums and sources for the last four rows are in the [trial's record](evidence/animatica-foundation/results.md#generated-sequence--model-selection-before-download). The library reports a missing file by name and never downloads one.
 
-| Job | Model file, under `models` | Bytes | Limit found in the trial |
-| --- | --- | ---: | --- |
-| Neutral pose | `checkpoints/flux1-dev-fp8.safetensors`, `diffusion_models/flux1-dev-kontext_fp8_scaled.safetensors` | 17,246,524,772 and 11,904,640,136 | The picture drifts, so a person compares it |
-| Painting in behind a cut | `checkpoints/flux1-dev-fp8.safetensors` | as above | Good for narrow strips. It cannot repair a wrong part |
-| Removing a background | `RMBG/BiRefNet/BiRefNet-general.safetensors` | 884,878,856 | Softens thin sparks and smoke |
-| Finding parts | `checkpoints/sam3.1_multiplex_fp16.safetensors` | 1,745,546,848 | **Not reliable enough to run without a person's check** |
-| Making frames | `diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors` | 2,838,303,560 | Used 11,022 of 12,282 MiB of graphics memory. **Its results are the heaviest thing a game can load:** about 131 KB for one 16-frame burst |
-| The same | `text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors` | 6,735,906,897 | |
-| The same | `vae/wan_2.1_vae.safetensors` | 253,815,318 | |
+| Job                      | Model file, under `models`                                                                           |                             Bytes | Limit found in the trial                                                                                                                  |
+| ------------------------ | ---------------------------------------------------------------------------------------------------- | --------------------------------: | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Neutral pose             | `checkpoints/flux1-dev-fp8.safetensors`, `diffusion_models/flux1-dev-kontext_fp8_scaled.safetensors` | 17,246,524,772 and 11,904,640,136 | The picture drifts, so a person compares it                                                                                               |
+| Painting in behind a cut | `checkpoints/flux1-dev-fp8.safetensors`                                                              |                          as above | Good for narrow strips. It cannot repair a wrong part                                                                                     |
+| Removing a background    | `RMBG/BiRefNet/BiRefNet-general.safetensors`                                                         |                       884,878,856 | Softens thin sparks and smoke                                                                                                             |
+| Finding parts            | `checkpoints/sam3.1_multiplex_fp16.safetensors`                                                      |                     1,745,546,848 | **Not reliable enough to run without a person's check**                                                                                   |
+| Making frames            | `diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors`                                                  |                     2,838,303,560 | Used 11,022 of 12,282 MiB of graphics memory. **Its results are the heaviest thing a game can load:** about 131 KB for one 16-frame burst |
+| The same                 | `text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors`                                               |                     6,735,906,897 |                                                                                                                                           |
+| The same                 | `vae/wan_2.1_vae.safetensors`                                                                        |                       253,815,318 |                                                                                                                                           |
 
 Slice 9 keeps this list, with the exact nodes, in the library's README, as Scenaria's provider does for its own.
 
@@ -215,24 +215,24 @@ No trial has done this. Every clip in the trial was written by hand, and its joi
 
 Both write the same stored clip, so the rest of the product does not care which one wins. It is an early slice because the editor's Make and chat slices wait for its result.
 
-**Result, Dec 28, 2026.** [Slice 10](#slice-10-prove-motion-from-words) measured three models. Qwen4-35B-A3B with known moves passed every question. The owner found a version worth keeping for 22 of 24 requests ([results](evidence/animatica-foundation/motion-trial/RESULTS.md)). It is the best choice so far and not a final one. *"Yes, build motion from the ready-made moves. Let's just make sure we don't jump to any conclusions too soon, we're still in experimental phase, we may make some new discoveries along the way!"* Two requests had nothing worth keeping: the scarab's heavy landing on the reel, and the fox wizard's wave. These would make us look again: a better model that runs on the owner's machine, a request that no known move fits, or a finding from the game trials. What is stored is always plain keyframes. So new moves, or a second way to make a motion, never change saved work. Nothing extra is built for that now.
+**Result, Dec 28, 2026.** [Slice 10](#slice-10-prove-motion-from-words) measured three models. Qwen4-35B-A3B with known moves passed every question. The owner found a version worth keeping for 22 of 24 requests ([results](evidence/animatica-foundation/motion-trial/RESULTS.md)). It is the best choice so far and not a final one. _"Yes, build motion from the ready-made moves. Let's just make sure we don't jump to any conclusions too soon, we're still in experimental phase, we may make some new discoveries along the way!"_ Two requests had nothing worth keeping: the scarab's heavy landing on the reel, and the fox wizard's wave. These would make us look again: a better model that runs on the owner's machine, a request that no known move fits, or a finding from the game trials. What is stored is always plain keyframes. So new moves, or a second way to make a motion, never change saved work. Nothing extra is built for that now.
 
 ## Not proven yet
 
 Each has a slice that measures it. None is assumed.
 
-| Open point | Where it is settled |
-| --- | --- |
-| Making a motion from words. Known moves work well enough to build on. Writing keyframes directly failed in this trial | [Slice 10](#slice-10-prove-motion-from-words). [Words to motion](#words-to-motion) says what would make us look again |
-| Saying in words what a redraw changed, which the mockup shows as a list. No model was good enough in [Slice 10](#slice-10-prove-motion-from-words) | The list is left out, and the two pictures stand alone |
-| Finding parts without help | It did not work in [Slice 11](#slice-11-prove-parts-and-joints): none of 24 pictures passed. The editor always asks for a check. Another way of making the picture for cutting has worked for one character so far |
-| Showing the other side of a limb when it twists, such as the palm of a raised hand | [Later](#later), after Slice 13. A trial with one character comes first |
-| The same named joints on two versions of one character | Settled in [Slice 11](#slice-11-prove-parts-and-joints): the editor proposes a refit, and a person looks at every one |
-| Speed on real phones. The trial measured only software drawing on a PC | [Slice 14](#slice-14-measure-on-real-phones) |
-| Blending between clips, which Spine's runtime gave for free | [Slice 1](#slice-1-rigs-and-movements), drawn in Slice 4 |
-| What else Spine's runtime gave: inverse kinematics, constraints, mesh keyframes, events and skins | Left out. Sequence markers replace events. The rest returns only if a real clip needs it |
-| Spine export beyond its runtime: opening in Spine's editor, its binary form, and the license | [Later](#later). Nothing here depends on it |
-| Download size with real art | [Slice 14](#slice-14-measure-on-real-phones), on a whole game |
+| Open point                                                                                                                                         | Where it is settled                                                                                                                                                                                                |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Making a motion from words. Known moves work well enough to build on. Writing keyframes directly failed in this trial                              | [Slice 10](#slice-10-prove-motion-from-words). [Words to motion](#words-to-motion) says what would make us look again                                                                                              |
+| Saying in words what a redraw changed, which the mockup shows as a list. No model was good enough in [Slice 10](#slice-10-prove-motion-from-words) | The list is left out, and the two pictures stand alone                                                                                                                                                             |
+| Finding parts without help                                                                                                                         | It did not work in [Slice 11](#slice-11-prove-parts-and-joints): none of 24 pictures passed. The editor always asks for a check. Another way of making the picture for cutting has worked for one character so far |
+| Showing the other side of a limb when it twists, such as the palm of a raised hand                                                                 | [Later](#later), after Slice 13. A trial with one character comes first                                                                                                                                            |
+| The same named joints on two versions of one character                                                                                             | Settled in [Slice 11](#slice-11-prove-parts-and-joints): the editor proposes a refit, and a person looks at every one                                                                                              |
+| Speed on real phones. The trial measured only software drawing on a PC                                                                             | [Slice 14](#slice-14-measure-on-real-phones)                                                                                                                                                                       |
+| Blending between clips, which Spine's runtime gave for free                                                                                        | [Slice 1](#slice-1-rigs-and-movements), drawn in Slice 4                                                                                                                                                           |
+| What else Spine's runtime gave: inverse kinematics, constraints, mesh keyframes, events and skins                                                  | Left out. Sequence markers replace events. The rest returns only if a real clip needs it                                                                                                                           |
+| Spine export beyond its runtime: opening in Spine's editor, its binary form, and the license                                                       | [Later](#later). Nothing here depends on it                                                                                                                                                                        |
+| Download size with real art                                                                                                                        | [Slice 14](#slice-14-measure-on-real-phones), on a whole game                                                                                                                                                      |
 
 ## For the owner to settle
 
@@ -240,8 +240,8 @@ None blocks merging this plan. The owner answered questions 3 and 4 on Dec 26, 2
 
 1. **Who makes a game's symbol pictures?** Reel symbols are first-class here (Decision 2), but Scenaria's format has no symbol pictures yet. **Answered: Scenaria makes them.** A finished game has one picture for every symbol that the math names, and Scenaria's plan for a whole game from one concept comes next ([Decisions 5 and 6 there](shared-scene-format.md#decisions)). [The shared scene format](shared-scene-format.md) gives the scene a place for them. Pocket Lines gets two drawn by hand.
 2. **What if no local model can write good motion?** Slice 10 then stops and asks. The choices would be a library of ready moves that the user picks from, or the suite's existing chat worker, which uses an outside provider and so needs a new decision.
-3. **How does a character in one of Scenaria's new scenes become something that can be animated alone?** Characters and props are first-class here (Decision 2). But Scenaria now builds a scene as three layers with [no separate props for now](concept-layers.md#decisions), so a character is part of a layer. It can bend a little with its layer. It cannot be cut, redrawn or kept at its previous picture ([Scenes made of layers](#scenes-made-of-layers)). *Proposed: go ahead with this plan, which works fully for symbols, effects and scenes with props such as Pocket Lines. Plan next, in Scenaria, how to lift one character out of a layer into a prop of its own.* **Answered: yes, go ahead.** *"Yes. Scenaria is very much WIP too."* Since Dec 27, 2026, new scenes are planned with each character as a separate piece from the start, so nothing has to be lifted out. A scene of three layers stays as it is.
-4. **Is it fine that the clips are stored in a file of their own?** Decision 4 puts animations in the scene's format, and a loose package beside the scene was set aside because the two could disagree. The review of this plan showed that keeping the whole document inside the scene would make Scenaria slow and its history very large. *Proposed: the scene names the file by its checksum, so they cannot disagree. Merging the plan approves this.* **Answered: yes.**
+3. **How does a character in one of Scenaria's new scenes become something that can be animated alone?** Characters and props are first-class here (Decision 2). But Scenaria now builds a scene as three layers with [no separate props for now](concept-layers.md#decisions), so a character is part of a layer. It can bend a little with its layer. It cannot be cut, redrawn or kept at its previous picture ([Scenes made of layers](#scenes-made-of-layers)). _Proposed: go ahead with this plan, which works fully for symbols, effects and scenes with props such as Pocket Lines. Plan next, in Scenaria, how to lift one character out of a layer into a prop of its own._ **Answered: yes, go ahead.** _"Yes. Scenaria is very much WIP too."_ Since Dec 27, 2026, new scenes are planned with each character as a separate piece from the start, so nothing has to be lifted out. A scene of three layers stays as it is.
+4. **Is it fine that the clips are stored in a file of their own?** Decision 4 puts animations in the scene's format, and a loose package beside the scene was set aside because the two could disagree. The review of this plan showed that keeping the whole document inside the scene would make Scenaria slow and its history very large. _Proposed: the scene names the file by its checksum, so they cannot disagree. Merging the plan approves this._ **Answered: yes.**
 
 ## What can start together
 
@@ -366,7 +366,7 @@ The slice covers:
 - Sequences, with the depth rules in [Playing any moment](#playing-any-moment).
 - `playMotion(scene, motion)`, which gives every element its rig and plays clips by name. Each playing clip has a number of its own, so two copies of one clip can be stopped apart. Both products use it.
 
-**Verify** A browser test shows a big win made of two movements, a coin shower, a sheen and a frames clip. Seeking to six moments in any order gives the same six pictures. The whole player stays at most 13,700 bytes gzip on top of PixiJS (raised from 12,500 B on Dec 29, 2026 for the glow that shines around its picture without a filter and about 200 bytes for Studio 10's live coin).
+**Verify** A browser test shows a big win made of two movements, a coin shower, a sheen and a frames clip. Seeking to six moments in any order gives the same six pictures. The whole player stays at most 13,700 bytes gzip on top of PixiJS (raised from 12,500 B on Dec 29, 2026; measured 13,498 B without the coin, for the glow that shines around its picture without a filter and about 200 bytes for Studio 10's live coin).
 
 ### Slice 6: Scenes that carry animations
 
@@ -470,14 +470,14 @@ The slice covers:
 
 It passes for a way and a model when all of these hold:
 
-| Question | Passes when |
-| --- | --- |
-| Is the answer a valid clip? | At least 95%, after at most one automatic repair |
-| Is one of the four versions worth keeping after a small adjustment? The owner judges | At least 18 of 24 cases |
-| Do the four differ visibly? | At least 18 of 24 cases |
-| Does a change request do what it says, and nothing else? | At least 27 of 30, and none changes another clip |
-| How long do four versions take, with the model loaded? | 60 seconds or less |
-| And straight after an image job, when the model must load first? | 150 seconds or less |
+| Question                                                                             | Passes when                                      |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------ |
+| Is the answer a valid clip?                                                          | At least 95%, after at most one automatic repair |
+| Is one of the four versions worth keeping after a small adjustment? The owner judges | At least 18 of 24 cases                          |
+| Do the four differ visibly?                                                          | At least 18 of 24 cases                          |
+| Does a change request do what it says, and nothing else?                             | At least 27 of 30, and none changes another clip |
+| How long do four versions take, with the model loaded?                               | 60 seconds or less                               |
+| And straight after an image job, when the model must load first?                     | 150 seconds or less                              |
 
 For joints, the best model is chosen if it beats the shapes-only method of Slice 3a. Otherwise that method is used and the user moves the joints. So the editor always has a way to place joints, whatever happens to motion.
 
@@ -520,13 +520,13 @@ The slice covers:
 
 A picture passes when all of these hold with nothing corrected. A pixel is visible when its alpha is above 24 of 255. Two pixels differ when a color multiplied by its alpha, or the alpha, is more than 24 of 255 apart. Shares are of the character's visible pixels, not of the whole picture.
 
-| Question | Passes when |
-| --- | --- |
-| Do the parts, put together, look like the picture? | Less than 2% differ |
-| Does every pixel belong to a part? | Less than 2% belong to none |
-| Are the parts right? | None of the parts that must be found is missing or swapped. No pixel of a neighbor moves with the wrong part, and nothing painted is out of place, where a person can see it |
-| Did the edit that removes the head leave the body in place? | The mean difference on the inside of the body, away from the head and the outline, is less than 5 of 255, after a shift of at most 6 pixels. `rigbuild.mjs` has the rule |
-| Is there a gap at a joint? | No hole that the character surrounds, of more than 4 pixels, in steps of 5 degrees: arms and wings from 75 degrees down to 60 up, counted from the picture made for cutting, and the head up to 20 both ways. Arms hang at 62 to 72 degrees down in the trial. An open notch at the edge is counted apart and judged by eye |
+| Question                                                    | Passes when                                                                                                                                                                                                                                                                                                                 |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Do the parts, put together, look like the picture?          | Less than 2% differ                                                                                                                                                                                                                                                                                                         |
+| Does every pixel belong to a part?                          | Less than 2% belong to none                                                                                                                                                                                                                                                                                                 |
+| Are the parts right?                                        | None of the parts that must be found is missing or swapped. No pixel of a neighbor moves with the wrong part, and nothing painted is out of place, where a person can see it                                                                                                                                                |
+| Did the edit that removes the head leave the body in place? | The mean difference on the inside of the body, away from the head and the outline, is less than 5 of 255, after a shift of at most 6 pixels. `rigbuild.mjs` has the rule                                                                                                                                                    |
+| Is there a gap at a joint?                                  | No hole that the character surrounds, of more than 4 pixels, in steps of 5 degrees: arms and wings from 75 degrees down to 60 up, counted from the picture made for cutting, and the head up to 20 both ways. Arms hang at 62 to 72 degrees down in the trial. An open notch at the edge is counted apart and judged by eye |
 
 The results set three rules:
 
@@ -670,7 +670,7 @@ The slice covers:
 
 None of these is authorized.
 
-- **An arm that twists.** The owner about a character in parts, on Dec 28, 2026: *"The problem is, when raising arms, it's natural to have palms facing the camera, where as at rest palms face away from the camera; the arms twist. Right now, it's always palms facing away from the camera"*. Turning a flat limb never shows its other side. This holds for every character in parts, and comes after [Slice 13](#slice-13-animated-symbols-on-the-reels).
+- **An arm that twists.** The owner about a character in parts, on Dec 28, 2026: _"The problem is, when raising arms, it's natural to have palms facing the camera, where as at rest palms face away from the camera; the arms twist. Right now, it's always palms facing away from the camera"_. Turning a flat limb never shows its other side. This holds for every character in parts, and comes after [Slice 13](#slice-13-animated-symbols-on-the-reels).
   - The motion format has or gets what it needs. A bone can already get narrower for a moment, and [Slice 11c](#slice-11c-show-another-picture-of-a-part) changes a part's picture at a set time.
   - Narrowing is even across the limb at any angle when the limb lies straight in the picture made for cutting and the bone that gets narrower has no turn of its own in the stance. A forearm with a joint at the elbow is such a bone. An arm with only a shoulder joint is not, because the stance turns it.
   - Open are the joint at the elbow, and the second drawing with the palm forward and the arm in the same place. Nobody has made either for a cut character yet.
@@ -716,13 +716,13 @@ None of these is authorized.
 
 These are the materials that this plan refers to. [The stop rule](#animatica-foundation) at the top applies to all of them.
 
-| Material | Where | SHA-256 |
-| --- | --- | --- |
-| The trial's record | [results.md](evidence/animatica-foundation/results.md), and `C:\code\animatica-trial\results.md` on both machines | `1a2699c3890b8a43c85ff2f072e46fc620fec97483ad0896b5e1367c8fe264d6` |
-| The pictures and source cited here | [The evidence folder](evidence/animatica-foundation/README.md) | Kept by Git |
-| Everything else from the trial, 1,163 files with the record | `C:\code\animatica-trial\` on both machines, not in the repository | [How to check a folder](evidence/animatica-foundation/README.md#the-whole-trial) |
+| Material                                                                                                                                                | Where                                                                                                                                                                | SHA-256                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The trial's record                                                                                                                                      | [results.md](evidence/animatica-foundation/results.md), and `C:\code\animatica-trial\results.md` on both machines                                                    | `1a2699c3890b8a43c85ff2f072e46fc620fec97483ad0896b5e1367c8fe264d6`                                                                                      |
+| The pictures and source cited here                                                                                                                      | [The evidence folder](evidence/animatica-foundation/README.md)                                                                                                       | Kept by Git                                                                                                                                             |
+| Everything else from the trial, 1,163 files with the record                                                                                             | `C:\code\animatica-trial\` on both machines, not in the repository                                                                                                   | [How to check a folder](evidence/animatica-foundation/README.md#the-whole-trial)                                                                        |
 | The second trial: characters in parts. The method, its scripts, three characters with every step, and the tool that plays and measures parts. 273 files | `C:\code\animatica-character-parts\` on both machines, not in the repository. Pictures from it are in [the evidence folder](evidence/animatica-foundation/README.md) | `07d8001e6811b4fe84b038d5433fa4bfc78de7c59e082394393069485bf0260a`, for [the whole folder](evidence/animatica-foundation/README.md#characters-in-parts) |
-| The editor's mockup | [Its list](animatica-studio.md#the-approved-mockup) | There |
+| The editor's mockup                                                                                                                                     | [Its list](animatica-studio.md#the-approved-mockup)                                                                                                                  | There                                                                                                                                                   |
 
 - **The machines are the laptop (Strix) and Desktop.** Both held identical files on Dec 26, 2026, and those of the second trial on Dec 28, 2026. Every path above was opened on both.
 - **The copies are a snapshot.** Nothing synchronizes them. A slice that adds evidence commits it here. If some of it is too large, the slice's owner copies it to the same path on the other machine and records its checksum here, in the same pull request.

@@ -120,6 +120,19 @@ export function extractClipFacts(motion: MotionDocument): ClipFact[] {
             .sort((a, b) => a.at - b.at)
             .map(({ name, at }) => ({ name, at }))
         : undefined;
+    const reelPlace =
+      clip.kind === "effect" &&
+      (clip.recipe.kind === "glow" || clip.recipe.kind === "sheen")
+        ? clip.place.kind === "game"
+          ? ({ kind: "game" } as const)
+          : clip.place.kind === "reel"
+            ? ({
+                kind: "reel",
+                column: clip.place.column,
+                row: clip.place.row,
+              } as const)
+            : undefined
+        : undefined;
     return {
       name: clip.name,
       subject,
@@ -127,6 +140,7 @@ export function extractClipFacts(motion: MotionDocument): ClipFact[] {
       repeating: !Number.isFinite(length),
       ...(needsPosition && { needsPosition }),
       ...(markers && markers.length > 0 && { markers }),
+      ...(reelPlace && { reelPlace }),
     };
   });
 }

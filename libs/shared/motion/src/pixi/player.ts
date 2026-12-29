@@ -1,5 +1,11 @@
 import type { BuiltScene } from "@slotbench/scene";
-import { Container, Matrix, Sprite, type Texture } from "pixi.js";
+import {
+  Container,
+  Matrix,
+  Sprite,
+  type RenderLayer,
+  type Texture,
+} from "pixi.js";
 import { clipEnd } from "../clip-end.js";
 import type { Clip } from "../clip.js";
 import { clipSubject } from "../clip-subject.js";
@@ -22,14 +28,13 @@ import {
 import { sequenceEntries } from "../sequence-sample.js";
 import { placeKey } from "../place-sample.js";
 import { resolvePlace } from "../place-layout.js";
-import type { PlacedAt, ReelPosition } from "../place.js";
+import type { Place, PlacedAt, ReelPosition } from "../place.js";
 import { targetKey } from "../rig-sample.js";
 import type { Rig, RigTarget } from "../rig.js";
 import {
   buildGlowTexture,
   fitRigTransform,
   glowDrawing,
-  glowKey,
   type GlowEntry,
 } from "./glow.js";
 import { outlineDrawing } from "./outline.js";
@@ -59,8 +64,11 @@ export type MotionScene = {
   /** In a transformed group, give this slot the inverse of the group's rest
    * world transform so that its local coordinates are scene pixels. */
   front(elementId?: string): Container | undefined;
-  /** Local coordinates are artwork output pixels. A half-size texture uses resolution 0.5. */
+  /** Local coordinates are artwork output pixels. A half-size texture uses resolution 0.5.
+   * Hand over the artwork Sprite directly so glow uses its exact texture and transform. */
   artwork(place: PlacedAt): Container | undefined;
+  /** Optional render layer for glow sprites at this place (e.g. a shared reel glow layer). */
+  glowLayer?(place: PlacedAt): RenderLayer | undefined;
   /** For a symbol without a position, return the slot for its isolated rig. */
   rig(
     rig: Rig,
@@ -96,8 +104,8 @@ export type MotionPlayer = {
   forget(time: number): void;
   /** Keep playing clip IDs and refresh scene bindings and artwork. */
   update(motion: MotionDocument): void;
-  /** Prebuilt soft glow textures currently held by this player. */
-  glowTextures(): readonly Texture[];
+  /** Prebuild every soft glow texture the current document can need and return them. */
+  prepareGlows(): readonly Texture[];
   destroy(): void;
 };
 
@@ -190,26 +198,18 @@ export function playMotion(
   const glows = new Map<string, GlowEntry>();
   const order = new WeakMap<Container, [number, number]>();
   const shown = new Set<Visual>();
+  const tmpMat = new Matrix();
   let nextId = 0;
   let lastTime: number | undefined;
   let recheck = false;
   let destroyed = false;
   let clips = clipIndex(motion);
 
-  function findSprite(container: Container | undefined): Sprite | undefined {
-    if (!container) return undefined;
-    if (container instanceof Sprite) return container;
-    return container.children.find(
-      (child): child is Sprite =>
-        child instanceof Sprite && child.blendMode !== "add",
-    );
-  }
-
   function getOrBuildGlow(
     source: Texture,
     radius: number,
   ): GlowEntry | undefined {
-    const key = glowKey(source, radius);
+    const key = `${source.uid}:${radius}`;
     let entry = glows.get(key);
     if (!entry) {
       entry = buildGlowTexture(source, radius);
@@ -218,42 +218,43 @@ export function playMotion(
     return entry;
   }
 
-  function prewarmGlows(doc: MotionDocument) {
+  function syncGlows(doc: MotionDocument, build: boolean) {
     const needed = new Set<string>();
     const add = (tex: Texture | undefined, radius: number) => {
       if (!tex) return;
-      needed.add(glowKey(tex, radius));
-      getOrBuildGlow(tex, radius);
+      needed.add(`${tex.uid}:${radius}`);
+      if (build) getOrBuildGlow(tex, radius);
     };
-    const { hierarchy, looks, symbols } = scene.layout;
-    for (const clip of doc.clips) {
-      const items =
-        clip.kind === "sequence"
-          ? clip.blocks.flatMap((b) => {
-              const c = clips.get(b.clipId);
-              return c?.kind === "effect" && c.recipe.kind === "glow"
-                ? [{ place: b.place ?? c.place, radius: c.recipe.radius }]
-                : [];
-            })
-          : clip.kind === "effect" && clip.recipe.kind === "glow"
-            ? [{ place: clip.place, radius: clip.recipe.radius }]
-            : [];
-      for (const { place, radius } of items) {
-        if (place.kind !== "game")
-          add(findSprite(scene.artwork(place))?.texture, radius);
-        const ids: (string | undefined)[] = [];
-        if (place.kind === "element") {
-          const el = hierarchy.elements.find((e) => e.id === place.id);
-          if (el && "variantId" in el) ids.push(el.variantId);
-          for (const l of looks ?? [])
-            ids.push(l.pictures?.[place.id], l.portraitPictures?.[place.id]);
-        } else {
-          for (const s of symbols ?? []) ids.push(s.variantId);
-          for (const l of looks ?? [])
-            for (const s of l.symbols ?? []) ids.push(s.variantId);
-        }
-        for (const id of ids) if (id) add(scene.pictures.get(id), radius);
+    const addId = (id: string | undefined, radius: number) => {
+      if (id) add(scene.pictures.get(id), radius);
+    };
+    const { hierarchy, layouts, looks, symbols } = scene.layout;
+    const visit = (c: Clip | undefined, place?: Place) => {
+      if (c?.kind !== "effect" || c.recipe.kind !== "glow") return;
+      const p = place ?? c.place;
+      const r = c.recipe.radius;
+      if (p.kind !== "game") {
+        const art = scene.artwork(p);
+        if (art instanceof Sprite) add(art.texture, r);
       }
+      if (p.kind === "element") {
+        const el = hierarchy.elements.find((e) => e.id === p.id);
+        if (el && "variantId" in el) addId(el.variantId, r);
+        addId(layouts.portrait?.pictures?.[p.id], r);
+        for (const l of looks ?? []) {
+          addId(l.pictures?.[p.id], r);
+          addId(l.portraitPictures?.[p.id], r);
+        }
+      } else {
+        for (const s of symbols ?? []) addId(s.variantId, r);
+        for (const l of looks ?? [])
+          for (const s of l.symbols ?? []) addId(s.variantId, r);
+      }
+    };
+    for (const clip of doc.clips) {
+      if (clip.kind === "sequence") {
+        for (const b of clip.blocks) visit(clips.get(b.clipId), b.place);
+      } else visit(clip);
     }
     for (const [key, entry] of glows) {
       if (!needed.has(key)) {
@@ -584,7 +585,6 @@ export function playMotion(
     }
     const compare = (a: [number, number], b: [number, number]) =>
       a[0] - b[0] || a[1] - b[1];
-    const tmpMat = new Matrix();
     for (const entry of effects.sort((a, b) => compare(a.order, b.order))) {
       const { play, key, moment, order: at } = entry;
       const place = placeKey(moment.place);
@@ -619,35 +619,23 @@ export function playMotion(
       } else if (moment.recipe.kind === "glow") {
         const rigEntry = animated.get(place);
         const rigArt = rigEntry?.view.drawing.artwork;
-        const restSprite = findSprite(scene.artwork(moment.place));
-        const tex = rigArt
-          ? (restSprite?.texture ??
-            scene.pictures.get(rigEntry.view.rig.parts[0]?.pictureId ?? ""))
-          : restSprite?.texture;
-        const glowEntry = tex && getOrBuildGlow(tex, moment.recipe.radius);
+        const art = scene.artwork(moment.place);
+        const restSprite = art instanceof Sprite ? art : undefined;
         const before = rigArt ?? restSprite;
-        if (!glowEntry || !before?.parent || !tex) continue;
+        if (!restSprite || !before?.parent) continue;
+        const glowEntry = getOrBuildGlow(
+          restSprite.texture,
+          moment.recipe.radius,
+        );
+        if (!glowEntry) continue;
         if (visual?.kind !== "glow")
           visual = { kind: "glow", view: glowDrawing() };
-        let base: Matrix;
-        let cx: number;
-        let cy: number;
-        if (rigArt) {
-          base = fitRigTransform(
-            rigEntry.view.rig,
-            rigEntry.moment,
-            tmpMat,
-          ).prepend(rigEntry.view.artTransform);
-          cx = tex.frame.width / 2;
-          cy = tex.frame.height / 2;
-        } else if (restSprite) {
-          restSprite.updateLocalTransform();
-          base = restSprite.localTransform;
-          cx = (0.5 - restSprite.anchor.x) * tex.frame.width;
-          cy = (0.5 - restSprite.anchor.y) * tex.frame.height;
-        } else {
-          continue;
-        }
+        const { width: fw, height: fh } = restSprite.texture.frame;
+        const base = rigArt
+          ? fitRigTransform(rigEntry.view.rig, rigEntry.moment, tmpMat).prepend(
+              rigEntry.view.artTransform,
+            )
+          : (restSprite.updateLocalTransform(), restSprite.localTransform);
         visual.view.draw(
           glowEntry,
           moment.recipe.color,
@@ -655,8 +643,9 @@ export function playMotion(
           before.parent,
           before,
           base,
-          cx,
-          cy,
+          (rigArt ? 0.5 : 0.5 - restSprite.anchor.x) * fw,
+          (rigArt ? 0.5 : 0.5 - restSprite.anchor.y) * fh,
+          scene.glowLayer?.(moment.place),
         );
       } else {
         const rigArt = animated.get(place)?.view.drawing.artwork;
@@ -687,7 +676,6 @@ export function playMotion(
 
   checkAll(motion);
   bindElements();
-  prewarmGlows(motion);
   return {
     play(name, start, options = {}) {
       if (destroyed) return;
@@ -804,7 +792,7 @@ export function playMotion(
         unbind(key, view);
       }
       bindElements();
-      prewarmGlows(next);
+      syncGlows(next, false);
       for (const [id, play] of plays) {
         const clip = clips.get(play.clip.id);
         if (clip) {
@@ -816,7 +804,8 @@ export function playMotion(
         } else plays.delete(id);
       }
     },
-    glowTextures() {
+    prepareGlows() {
+      if (!destroyed) syncGlows(motion, true);
       return [...glows.values()].map((entry) => entry.texture);
     },
     destroy() {

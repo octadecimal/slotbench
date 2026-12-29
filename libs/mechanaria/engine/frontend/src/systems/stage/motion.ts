@@ -196,6 +196,7 @@ interface BoundRig {
   readonly layers: readonly BoundLayer[];
   readonly rigLayers: readonly RigLayer[];
   readonly followers: readonly string[];
+  bands: readonly Container[];
 }
 
 interface ScenePlayer {
@@ -258,7 +259,7 @@ export interface StageMotion {
     applyLook: () => void,
   ): void;
   drawNow(time?: number): void;
-  glowTextures(): readonly Texture[];
+  prepareGlows(): readonly Texture[];
   destroy(): void;
 }
 
@@ -357,9 +358,11 @@ export function createStageMotion(
       shownPictures: shownOf(),
       view: viewOf(),
       front: (elementId) => built.frontContainer(elementId),
+      glowLayer: (place) =>
+        place.kind === "reel" ? built.reelGlowLayer : undefined,
       artwork: (place) => {
         if (place.kind === "reel") {
-          return built.symbolSlot(place.column, place.row)?.cell;
+          return built.symbolSlot(place.column, place.row)?.sprite;
         }
         if (place.kind !== "element") return undefined;
         const el = elementsById.get(place.id);
@@ -489,6 +492,7 @@ export function createStageMotion(
             layers: boundLayers,
             rigLayers: layers,
             followers: followersOf(el.id),
+            bands: [],
           });
           return { parent, rest, layers };
         }
@@ -515,6 +519,7 @@ export function createStageMotion(
           layers: [{ childId: el.id, kind: "artwork", restOpacity: 1 }],
           rigLayers,
           followers: followersOf(el.id),
+          bands: [],
         });
         return {
           parent,
@@ -525,6 +530,10 @@ export function createStageMotion(
     };
 
     const player = playMotion(motionScene, motion);
+    for (const binding of boundRigs.values()) {
+      const root = binding.parent.children[0];
+      binding.bands = root ? [...root.children] : [];
+    }
     const seenSymbols = new Set<string>();
     const symbolTargets: RigTarget[] = [];
     for (const rig of motion.rigs) {
@@ -679,6 +688,14 @@ export function createStageMotion(
     liftSlot(entry, key, slot);
   };
 
+  const captureBoundBands = (entry: ScenePlayer) => {
+    for (const binding of entry.boundRigs.values()) {
+      if (binding.bands.length > 0) continue;
+      const root = binding.parent.children[0];
+      binding.bands = root ? [...root.children] : [];
+    }
+  };
+
   const syncBoundBands = (entry: ScenePlayer) => {
     for (const binding of entry.boundRigs.values()) {
       if (entry.suppressed.has(binding.elementId)) {
@@ -690,11 +707,9 @@ export function createStageMotion(
         continue;
       }
       binding.parent.visible = true;
-      const root = binding.parent.children[0];
-      if (!root) continue;
       for (const [index, layer] of binding.layers.entries()) {
         if (layer.childId === binding.elementId) continue;
-        const band = root.children[index];
+        const band = binding.bands[index];
         const part = entry.built.elements.get(layer.childId);
         if (!band || !part) continue;
         band.visible = part.pose.visible;
@@ -711,8 +726,6 @@ export function createStageMotion(
   };
 
   const updateArtworkTint = (entry: ScenePlayer, binding: BoundRig) => {
-    const root = binding.parent.children[0];
-    if (!root) return;
     const tint = artworkTintFor(
       entry.scene,
       binding.elementId,
@@ -722,7 +735,7 @@ export function createStageMotion(
     );
     for (const [index, layer] of binding.layers.entries()) {
       if (layer.kind !== "artwork") continue;
-      const band = root.children[index];
+      const band = binding.bands[index];
       if (!band) continue;
       for (const child of band.children) {
         if (child instanceof Mesh) child.tint = tint;
@@ -765,6 +778,7 @@ export function createStageMotion(
       ...(entry.built.lookId !== undefined && { look: entry.built.lookId }),
     };
     entry.player.update(entry.motion);
+    captureBoundBands(entry);
     syncBoundBands(entry);
     changed();
   };
@@ -958,6 +972,7 @@ export function createStageMotion(
           ...(entry.built.lookId !== undefined && { look: entry.built.lookId }),
         };
         entry.player.update(entry.motion);
+        captureBoundBands(entry);
         for (const binding of entry.boundRigs.values()) {
           updateArtworkTint(entry, binding);
         }
@@ -1002,9 +1017,9 @@ export function createStageMotion(
         syncBoundBands(entry);
       }
     },
-    glowTextures() {
+    prepareGlows() {
       return [...players.values()].flatMap((entry) =>
-        entry.player.glowTextures(),
+        entry.player.prepareGlows(),
       );
     },
     destroy() {

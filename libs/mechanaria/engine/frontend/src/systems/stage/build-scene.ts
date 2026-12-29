@@ -7,6 +7,7 @@ import {
   Container,
   Graphics,
   Matrix as PixiMatrix,
+  RenderLayer,
   Sprite,
   type Texture,
 } from "pixi.js";
@@ -141,9 +142,35 @@ export function buildScene(
       row: number,
     ) => void
   >();
-  const hasSymbolClips =
-    scene.motion?.clips.some((clip) => clip.subject.kind === "symbol") ?? false;
+  const hasReelClips = (() => {
+    const doc = scene.motion?.document;
+    if (!doc) return false;
+    if (scene.motion?.clips.some((clip) => clip.subject.kind === "symbol"))
+      return true;
+    const byId = new Map(doc.clips.map((c) => [c.id, c]));
+    const hitsReels = (
+      c: (typeof doc.clips)[number] | undefined,
+      place?: { readonly kind: string },
+    ) => {
+      if (!c) return false;
+      if (c.kind === "movement") return c.target.kind === "symbol";
+      if (
+        c.kind === "effect" &&
+        (c.recipe.kind === "glow" || c.recipe.kind === "sheen")
+      ) {
+        const p = place ?? c.place;
+        return p.kind === "reel" || p.kind === "game";
+      }
+      return false;
+    };
+    return doc.clips.some((clip) =>
+      clip.kind === "sequence"
+        ? clip.blocks.some((b) => hitsReels(byId.get(b.clipId), b.place))
+        : hitsReels(clip),
+    );
+  })();
   let liftedLayer: Container | undefined;
+  let reelGlowLayer: RenderLayer | undefined;
   const slotKey = (column: number, row: number) => `${column}:${row}`;
   const updates = {
     landscape: [] as (() => void)[],
@@ -199,11 +226,14 @@ export function buildScene(
     }
 
     const shadowLayer = new Container();
+    const glowLayer =
+      kind === "reels" && hasReelClips ? new RenderLayer() : undefined;
+    if (glowLayer) reelGlowLayer = glowLayer;
     const reelLayer = new Container();
     const liftLayer =
-      kind === "reels" && hasSymbolClips ? new Container() : undefined;
+      kind === "reels" && hasReelClips ? new Container() : undefined;
     if (liftLayer) liftedLayer = liftLayer;
-    const registerCell = hasSymbolClips
+    const registerCell = hasReelClips
       ? (slot: SymbolCellSlot) => {
           const key = slotKey(slot.column, slot.row);
           const previous = symbolSlots.get(key);
@@ -261,7 +291,8 @@ export function buildScene(
       const strips = new Container({ mask });
       if (mask instanceof Sprite) container.addChild(mask);
       else strips.addChild(mask);
-      strips.addChild(shadowLayer, reelLayer);
+      if (glowLayer) strips.addChild(shadowLayer, glowLayer, reelLayer);
+      else strips.addChild(shadowLayer, reelLayer);
       container.addChild(strips);
     }
 
@@ -432,6 +463,9 @@ export function buildScene(
     },
     get liftedLayer(): Container | undefined {
       return liftedLayer;
+    },
+    get reelGlowLayer(): RenderLayer | undefined {
+      return reelGlowLayer;
     },
     /** Lazily creates the effect slot directly in front of an element, or the screen. */
     frontContainer(elementId?: string): Container | undefined {

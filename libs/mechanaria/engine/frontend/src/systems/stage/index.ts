@@ -185,8 +185,9 @@ async function openStage(
   // The browser may take the graphics away for a while, and phones often do. What it
   // gives back is blank. Pixi listens first, so it is ready to draw again by now.
   const onContextRestored = () => {
+    renderer.texture.resetState();
     if (stageMotion) {
-      for (const tex of stageMotion.glowTextures()) {
+      for (const tex of stageMotion.prepareGlows()) {
         renderer.texture.initSource(tex.source);
       }
     }
@@ -260,7 +261,7 @@ async function openStage(
           changed,
           () => clock.now(),
         );
-        for (const tex of stageMotion.glowTextures()) {
+        for (const tex of stageMotion.prepareGlows()) {
           renderer.texture.initSource(tex.source);
         }
         taken.push(() => stageMotion?.destroy());

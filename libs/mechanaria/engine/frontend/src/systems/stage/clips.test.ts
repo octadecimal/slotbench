@@ -3925,4 +3925,195 @@ describe("symbol clips on real Pixi stage", () => {
       dispose();
     }
   });
+
+  it("stops standalone reel and game glow/sheen clips on stopped columns and cells, keeps element/scene lights and sequences running", async () => {
+    const { scene: baseScene, textures } = await buildSymbolFixture();
+    const gameGlow: Clip = {
+      kind: "effect",
+      id: "game-glow",
+      name: "game-glow",
+      length: 800,
+      place: { kind: "game" },
+      recipe: { kind: "glow", color: 0xffb52e, opacity: 0.7, radius: 16 },
+    };
+    const gameSheen: Clip = {
+      kind: "effect",
+      id: "game-sheen",
+      name: "game-sheen",
+      length: 800,
+      place: { kind: "game" },
+      recipe: {
+        kind: "sheen",
+        angle: 0.3,
+        width: 0.25,
+        color: 0xffffff,
+        opacity: 0.8,
+        period: 800,
+      },
+    };
+    const fixedReelGlow: Clip = {
+      kind: "effect",
+      id: "fixed-reel-glow",
+      name: "fixed-reel-glow",
+      length: 800,
+      place: { kind: "reel", column: 0, row: 0 },
+      recipe: { kind: "glow", color: 0xffb52e, opacity: 0.7, radius: 16 },
+    };
+    const elemGlow: Clip = {
+      kind: "effect",
+      id: "elem-glow",
+      name: "elem-glow",
+      length: 800,
+      place: { kind: "element", id: "frame" },
+      recipe: { kind: "glow", color: 0xffb52e, opacity: 0.7, radius: 16 },
+    };
+    const sceneGlow: Clip = {
+      kind: "effect",
+      id: "scene-glow",
+      name: "scene-glow",
+      length: 800,
+      place: { kind: "screen" },
+      recipe: { kind: "glow", color: 0xffb52e, opacity: 0.7, radius: 16 },
+    };
+    const seqWithReelBlock: Clip = {
+      kind: "sequence",
+      id: "seq-reel-glow",
+      name: "seq-reel-glow",
+      length: 600,
+      blocks: [
+        {
+          id: "b-glow",
+          clipId: "game-glow",
+          start: 0,
+          length: 600,
+          place: { kind: "reel", column: 0, row: 0 },
+        },
+      ],
+      markers: [],
+    };
+    const motionDoc: MotionDocument = {
+      ...baseScene.motion!.document,
+      clips: [
+        ...baseScene.motion!.document.clips,
+        gameGlow,
+        gameSheen,
+        fixedReelGlow,
+        elemGlow,
+        sceneGlow,
+        seqWithReelBlock,
+      ],
+    };
+    const scene: Scene = {
+      ...baseScene,
+      motion: {
+        ...baseScene.motion!,
+        document: motionDoc,
+        clips: extractClipFacts(motionDoc),
+      },
+    };
+
+    const { clock, stage, dispose } = openRealStage(scene, textures);
+    try {
+      const area = stage.system.element({ scene: scene.id, element: "reels" });
+      const c0 = area.reel(0).attachSymbol({ x: 120, y: 80 }, 0);
+      const c1 = area.reel(1).attachSymbol({ x: 220, y: 80 }, 0);
+      c0.show("cherry");
+      c1.show("cherry");
+
+      // 1. stopSymbolClips({ columns: [0] }) stops standalone game glow, game sheen, and fixed reel glow on col 0,
+      // while col 1, element glow, scene glow, and sequence with a col 0 block keep running.
+      const pGameGlow0 = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "game-glow",
+        position: { column: 0, row: 0 },
+      });
+      const pGameSheen0 = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "game-sheen",
+        position: { column: 0, row: 0 },
+      });
+      const pFixed0 = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "fixed-reel-glow",
+      });
+      const pGameGlow1 = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "game-glow",
+        position: { column: 1, row: 0 },
+      });
+      const pElem = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "elem-glow",
+      });
+      const pScene = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "scene-glow",
+      });
+      let seqEndedCount = 0;
+      let seqEndedReason: unknown;
+      const pSeq = stage.running
+        .call("playSceneClip", {
+          scene: scene.id,
+          clip: "seq-reel-glow",
+        })
+        .then((res) => {
+          seqEndedCount += 1;
+          seqEndedReason = res["reason"];
+          return res;
+        });
+
+      clock.advance(100);
+      area.stopSymbolClips({ columns: [0] });
+
+      // Col 0 standalone plays must be removed from `playing` immediately.
+      const stillPlaying = (
+        stage.running.read("playing") as readonly { clip: string }[]
+      ).map((p) => p.clip);
+      expect(stillPlaying).not.toContain("fixed-reel-glow");
+      expect(stillPlaying).not.toContain("game-sheen");
+      expect(stillPlaying.filter((c) => c === "game-glow")).toHaveLength(1);
+
+      const [rGlow0, rSheen0, rFixed0] = await Promise.all([
+        pGameGlow0,
+        pGameSheen0,
+        pFixed0,
+      ]);
+      expect(rGlow0).toMatchObject({ reason: "stopped" });
+      expect(rSheen0).toMatchObject({ reason: "stopped" });
+      expect(rFixed0).toMatchObject({ reason: "stopped" });
+
+      // Col 1, element glow, scene glow, and sequence are still playing.
+      expect(stillPlaying).toEqual(
+        expect.arrayContaining([
+          "game-glow",
+          "elem-glow",
+          "scene-glow",
+          "seq-reel-glow",
+        ]),
+      );
+      expect(seqEndedCount).toBe(0);
+
+      // 2. cut: true also stops standalone glow on col 1.
+      area.stopSymbolClips({ columns: [1], cut: true });
+      const rGlow1 = await pGameGlow1;
+      expect(rGlow1).toMatchObject({ reason: "stopped" });
+
+      // 3. cell.stopClips() stops standalone glow at that specific cell.
+      const pCellGlow = stage.running.call("playSceneClip", {
+        scene: scene.id,
+        clip: "game-glow",
+        position: { column: 0, row: 0 },
+      });
+      c0.stopClips();
+      expect(await pCellGlow).toMatchObject({ reason: "stopped" });
+
+      // 4. Known limit: sequence finishes on its own and reports clipEnded once.
+      clock.advance(800);
+      await Promise.all([pElem, pScene, pSeq]);
+      expect(seqEndedCount).toBe(1);
+      expect(seqEndedReason).toBe("finished");
+    } finally {
+      dispose();
+    }
+  });
 });

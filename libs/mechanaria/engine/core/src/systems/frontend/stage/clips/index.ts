@@ -966,19 +966,29 @@ export function createStageClips(
                 entry.position.row === position?.row),
         );
       }
-      const matched = [...activePlays.values()].filter(
-        (active) =>
-          !active.done &&
-          active.scene === scene &&
-          active.clip.subject.kind === "symbol" &&
-          (target === undefined ||
-            (columnSet !== undefined
-              ? active.position !== undefined &&
-                columnSet.has(active.position.column)
-              : active.position?.column === position?.column &&
-                active.position?.row === position?.row)) &&
-          (clip === undefined || active.clip.name === clip),
-      );
+      // Stop symbol plays and standalone reel/game glow or sheen plays on the target
+      // columns/cell; sequences with a block on them run on until they end or are stopped.
+      const matched = [...activePlays.values()].filter((active) => {
+        if (active.done || active.scene !== scene) return false;
+        if (clip !== undefined && active.clip.name !== clip) return false;
+        let pos: { readonly column: number; readonly row: number } | undefined;
+        if (active.clip.subject.kind === "symbol") {
+          pos = active.position;
+        } else if (active.clip.reelPlace !== undefined) {
+          pos =
+            active.clip.reelPlace.kind === "reel"
+              ? active.clip.reelPlace
+              : active.position;
+        } else {
+          return false;
+        }
+        return (
+          target === undefined ||
+          (columnSet !== undefined
+            ? pos !== undefined && columnSet.has(pos.column)
+            : pos?.column === position?.column && pos?.row === position?.row)
+        );
+      });
       if (matched.length === 0) {
         if (cut && target) {
           applyCutResult(
