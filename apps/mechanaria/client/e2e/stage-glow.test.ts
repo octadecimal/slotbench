@@ -452,7 +452,7 @@ test("A.5 & C: portrait pictures of Pocket Lines table and Sample Six balance pl
   expect(errors).toEqual([]);
 });
 
-test("R2.1: replacing a lit cell or switching look/layout during a glowing sequence survives in both games", async ({
+test("R2.1: replacing a lit cell or switching look/layout during a glowing sequence survives and stays lit in both games", async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -460,7 +460,7 @@ test("R2.1: replacing a lit cell or switching look/layout during a glowing seque
   await serveSceneJson(page);
 
   for (const [modeName, sceneId, lookId] of [
-    ["real-pocket-lines", "pocket-lines", "bonus"],
+    ["real-pocket-lines", "pocket-lines", undefined],
     ["real-sample-six", "sample-six", "second"],
   ] as const) {
     await page.setViewportSize({ width: 960, height: 540 });
@@ -472,24 +472,67 @@ test("R2.1: replacing a lit cell or switching look/layout during a glowing seque
       })
       .toBe("Ready");
 
-    const afterReplace = await page.evaluate(
+    const check = await page.evaluate(
       async ({ sceneId, lookId }) => {
         const {
           stage,
           advance,
+          draw,
           removeCell,
           attachCell,
           cellCenterCss,
           pixelsAt,
         } = window.stageGlowProof;
-        const c1 = cellCenterCss(sceneId, "reel-cells", 1, 0);
-        const pts: [number, number][] = [];
-        for (let dy = -0.45; dy <= 0.45; dy += 0.15) {
-          for (let dx = -0.45; dx <= 0.45; dx += 0.15) {
-            pts.push([c1.x + c1.w * dx, c1.y + c1.h * dy]);
+        const sampleCell = () => {
+          const c1 = cellCenterCss(sceneId, "reel-cells", 1, 0);
+          const pts: [number, number][] = [];
+          for (let dy = -0.45; dy <= 0.45; dy += 0.15) {
+            for (let dx = -0.45; dx <= 0.45; dx += 0.15) {
+              pts.push([c1.x + c1.w * dx, c1.y + c1.h * dy]);
+            }
           }
+          return { box: c1, pts };
+        };
+        const maxBrighter = (
+          lit: readonly (readonly [number, number, number])[],
+          rest: readonly (readonly [number, number, number])[],
+        ) =>
+          Math.max(
+            ...lit.map(
+              (p, i) =>
+                p[0] + p[1] + p[2] - (rest[i]![0] + rest[i]![1] + rest[i]![2]),
+            ),
+          );
+        const rgbDiff = (
+          a: readonly [number, number, number],
+          b: readonly [number, number, number],
+        ) =>
+          Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+
+        const bgPts: [number, number][] = [
+          [60, 60],
+          [900, 60],
+          [60, 480],
+          [900, 480],
+        ];
+        const { box: landBox, pts } = sampleCell();
+        const restDefault = pixelsAt(pts);
+        const defaultBg = pixelsAt(bgPts);
+
+        // Capture second-look rest baselines (Sample Six only).
+        let restSecond:
+          readonly (readonly [number, number, number])[] | undefined;
+        let secondBg:
+          readonly (readonly [number, number, number])[] | undefined;
+        if (lookId) {
+          await stage.running.call("setLook", { scene: sceneId, look: lookId });
+          draw();
+          restSecond = pixelsAt(pts);
+          secondBg = pixelsAt(bgPts);
+          await stage.running.call("setLook", { scene: sceneId });
+          draw();
         }
-        const rest = pixelsAt(pts);
+
         const seq = stage.running.call("playSceneClip", {
           scene: sceneId,
           clip: "seq-col1-glow",
@@ -500,39 +543,87 @@ test("R2.1: replacing a lit cell or switching look/layout during a glowing seque
         advance(10);
         attachCell(sceneId, "reel-cells", 1, 0);
         advance(50);
-        const litAfterReplace = pixelsAt(pts);
-        const maxDiff = Math.max(
-          ...litAfterReplace.map(
-            (lit, i) =>
-              Math.abs(lit[0] - rest[i]![0]) +
-              Math.abs(lit[1] - rest[i]![1]) +
-              Math.abs(lit[2] - rest[i]![2]),
-          ),
-        );
-        // Switch look and back while still lit.
-        await stage.running.call("setLook", { scene: sceneId, look: lookId });
-        advance(20);
-        await stage.running.call("setLook", { scene: sceneId });
-        advance(20);
+        const afterReplaceBrighter = maxBrighter(pixelsAt(pts), restDefault);
+
+        // Switch look and back while still lit (only for games that define an alternate look).
+        let lookChangedDelta: number | undefined;
+        let lookMatchedSecondDelta: number | undefined;
+        let afterLookBrighter: number | undefined;
+        let backMatchedDefaultDelta: number | undefined;
+        let afterBackBrighter: number | undefined;
+        if (lookId && restSecond && secondBg) {
+          await stage.running.call("setLook", { scene: sceneId, look: lookId });
+          advance(20);
+          const litSecondBg = pixelsAt(bgPts);
+          lookChangedDelta = Math.max(
+            ...litSecondBg.map((p, i) => rgbDiff(p, defaultBg[i]!)),
+          );
+          lookMatchedSecondDelta = Math.max(
+            ...litSecondBg.map((p, i) => rgbDiff(p, secondBg[i]!)),
+          );
+          afterLookBrighter = maxBrighter(pixelsAt(pts), restSecond);
+
+          await stage.running.call("setLook", { scene: sceneId });
+          advance(20);
+          const litBackBg = pixelsAt(bgPts);
+          backMatchedDefaultDelta = Math.max(
+            ...litBackBg.map((p, i) => rgbDiff(p, defaultBg[i]!)),
+          );
+          afterBackBrighter = maxBrighter(pixelsAt(pts), restDefault);
+        }
+
         advance(700);
         await seq;
-        return maxDiff;
+        return {
+          landBox,
+          afterReplaceBrighter,
+          lookChangedDelta,
+          lookMatchedSecondDelta,
+          afterLookBrighter,
+          backMatchedDefaultDelta,
+          afterBackBrighter,
+        };
       },
       { sceneId, lookId },
     );
-    expect(
-      afterReplace,
-      `${sceneId} glows again after cell replace`,
-    ).toBeGreaterThan(20);
 
-    // Also turn to portrait mid-sequence and back.
+    expect(
+      check.afterReplaceBrighter,
+      `${sceneId} brighter after cell replace`,
+    ).toBeGreaterThan(20);
+    if (lookId) {
+      expect(
+        check.lookChangedDelta,
+        `${sceneId} look "${lookId}" visibly changed the scene`,
+      ).toBeGreaterThan(20);
+      expect(
+        check.lookMatchedSecondDelta,
+        `${sceneId} background matches look "${lookId}" while lit`,
+      ).toBeLessThanOrEqual(4);
+      expect(
+        check.afterLookBrighter,
+        `${sceneId} brighter in look "${lookId}" while lit`,
+      ).toBeGreaterThan(20);
+      expect(
+        check.backMatchedDefaultDelta,
+        `${sceneId} background returned to default look while lit`,
+      ).toBeLessThanOrEqual(4);
+      expect(
+        check.afterBackBrighter,
+        `${sceneId} brighter after returning to default look`,
+      ).toBeGreaterThan(20);
+    }
+
+    // Turn to portrait mid-sequence and confirm layout changed AND cell (1, 0) is brighter than rest.
     await page.evaluate(
       ({ sceneId }) => {
-        const { stage, advance } = window.stageGlowProof;
-        void stage.running.call("playSceneClip", {
-          scene: sceneId,
-          clip: "seq-col1-glow",
-        });
+        const { stage, advance, holdSeq } = window.stageGlowProof;
+        holdSeq(
+          stage.running.call("playSceneClip", {
+            scene: sceneId,
+            clip: "seq-col1-glow",
+          }),
+        );
         advance(100);
       },
       { sceneId },
@@ -547,10 +638,51 @@ test("R2.1: replacing a lit cell or switching look/layout during a glowing seque
         ),
       )
       .toBe(true);
-    await page.evaluate(() => {
-      window.stageGlowProof.advance(100);
-      window.stageGlowProof.advance(700);
-    });
+    const portraitCheck = await page.evaluate(
+      async ({ sceneId }) => {
+        const { advance, cellCenterCss, pixelsAt, canvas, awaitSeq } =
+          window.stageGlowProof;
+        advance(100);
+        const portBox = cellCenterCss(sceneId, "reel-cells", 1, 0);
+        const pts: [number, number][] = [];
+        for (let dy = -0.45; dy <= 0.45; dy += 0.15) {
+          for (let dx = -0.45; dx <= 0.45; dx += 0.15) {
+            pts.push([portBox.x + portBox.w * dx, portBox.y + portBox.h * dy]);
+          }
+        }
+        const lit = pixelsAt(pts);
+        advance(700);
+        await awaitSeq();
+        const rest = pixelsAt(pts);
+        const brighter = Math.max(
+          ...lit.map(
+            (p, i) =>
+              p[0] + p[1] + p[2] - (rest[i]![0] + rest[i]![1] + rest[i]![2]),
+          ),
+        );
+        return {
+          canvasW: canvas.width,
+          canvasH: canvas.height,
+          portBox,
+          brighter,
+        };
+      },
+      { sceneId },
+    );
+    expect(portraitCheck.canvasW, `${sceneId} canvas is portrait`).toBeLessThan(
+      portraitCheck.canvasH,
+    );
+    expect(
+      Math.hypot(
+        portraitCheck.portBox.x - check.landBox.x,
+        portraitCheck.portBox.y - check.landBox.y,
+      ),
+      `${sceneId} cell moved to portrait layout`,
+    ).toBeGreaterThan(20);
+    expect(
+      portraitCheck.brighter,
+      `${sceneId} brighter around symbol after turning to portrait`,
+    ).toBeGreaterThan(20);
   }
 
   expect(errors).toEqual([]);
@@ -574,7 +706,7 @@ for (const vp of [
 
     for (const [modeName, sceneId, lookId] of [
       ["real-sample-six", "sample-six", "second"],
-      ["real-pocket-lines", "pocket-lines", "bonus"],
+      ["real-pocket-lines", "pocket-lines", undefined],
     ] as const) {
       await page.goto(`/e2e/pages/stage-glow.html?mode=${modeName}`);
       await expect
@@ -585,7 +717,7 @@ for (const vp of [
         .toBe("Ready");
 
       // Render one steady rest frame, then measure the first reel glow on edge cell (0, 0),
-      // both unlifted and with the edge symbol lifted, in default and alternate looks.
+      // both unlifted and with the edge symbol lifted, and in the alternate look when present.
       const firstGlow = await page.evaluate(
         async ({ sceneId, lookId }) => {
           const {
@@ -634,9 +766,15 @@ for (const vp of [
 
           const base = await measureGlow(false);
           const lifted = await measureGlow(true);
-          await stage.running.call("setLook", { scene: sceneId, look: lookId });
-          const altLook = await measureGlow(false);
-          await stage.running.call("setLook", { scene: sceneId });
+          let altLook: Awaited<ReturnType<typeof measureGlow>> | undefined;
+          if (lookId) {
+            await stage.running.call("setLook", {
+              scene: sceneId,
+              look: lookId,
+            });
+            altLook = await measureGlow(false);
+            await stage.running.call("setLook", { scene: sceneId });
+          }
           return { base, lifted, altLook };
         },
         { sceneId, lookId },
@@ -645,7 +783,9 @@ for (const vp of [
       for (const [label, res] of [
         ["base", firstGlow.base],
         ["lifted", firstGlow.lifted],
-        ["altLook", firstGlow.altLook],
+        ...(firstGlow.altLook
+          ? ([["altLook", firstGlow.altLook]] as const)
+          : []),
       ] as const) {
         expect(
           res.during,
