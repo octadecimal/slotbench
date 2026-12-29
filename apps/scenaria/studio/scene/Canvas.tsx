@@ -266,7 +266,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   const artboardStyle: CSSProperties & { '--art-ratio': number } = { '--art-ratio': layout.size.width / layout.size.height };
   const splitStyle: CSSProperties & { '--split': string } = { '--split': split + '%' };
   return <>
-    <div className="workbench-scene-status wg-status">
+    <div className={'workbench-scene-status' + (inspection?.statusControls || inspection?.hideReturnButton ? ' wg-status' : '')}>
       <strong className={chipClassName({ className: inspection ? 'preview' : undefined })}><Dot />{inspection?.previewStatus ?? label}</strong>
       {inspection?.statusControls}
       {cancelled ? <FieldError id={id + '-drag'}>Drag cancelled. Try again.</FieldError>

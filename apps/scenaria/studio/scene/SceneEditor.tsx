@@ -18,6 +18,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   production?: {
     chatHeader?: ReactNode; chatTop?: ReactNode; chatFooter?: ((canGenerate: boolean) => ReactNode) | undefined;
     chatRail?: { entries: number; attention: number };
+    preferredChatWidth?: number | undefined;
     selected: string; select: (id: string) => void; flag: (id: string) => ReactNode;
     inspection: Inspection | undefined; pending: boolean; inspector: ReactNode; toolbar: ReactNode;
     canvasOverride?: ReactNode | undefined; wrapCanvas?: ((canvas: ReactNode) => ReactNode) | undefined; inspectorOverride?: ReactNode | undefined;
@@ -202,6 +203,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
         </>}
         chatHeader={production?.chatHeader} chatTop={production?.chatTop} chatFooter={production?.chatFooter?.(controller.ready && !current && !history)}
         chatRail={production?.chatRail}
+        preferredChatWidth={production?.preferredChatWidth}
         chat={production ? chat(selected, controller.ready && !current && !history)
           : <div className="chat-content"><strong>{element?.name ?? 'Whole scene'}</strong>
             {chat(selected, controller.ready && !current && !history)}</div>}

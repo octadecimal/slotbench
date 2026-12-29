@@ -185,6 +185,7 @@ export function useSymbolsFlow({
   draftSymbolsRef.current = draftSymbols;
   const retryStorageKey = `scenaria:pendingRetry:${projectId}`;
   const [pendingSingleRetry, setPendingSingleRetry] = useState<PendingRetry | null>(() => {
+    if (!wholeGame) return null;
     try {
       const raw = sessionStorage.getItem(retryStorageKey);
       if (!raw) return null;
@@ -202,6 +203,7 @@ export function useSymbolsFlow({
   });
   const persistPendingRetry = useCallback((next: PendingRetry | null) => {
     setPendingSingleRetry(next);
+    if (!wholeGame) return;
     try {
       if (!next) {
         sessionStorage.removeItem(retryStorageKey);
@@ -216,7 +218,7 @@ export function useSymbolsFlow({
     } catch {
       // Ignore storage errors in restricted environments.
     }
-  }, [retryStorageKey]);
+  }, [retryStorageKey, wholeGame]);
   const [picksBaseSet, setPicksBaseSet] = useState<number | null>(null);
 
   const [openRouterConsented, setOpenRouterConsented] = useState(false);

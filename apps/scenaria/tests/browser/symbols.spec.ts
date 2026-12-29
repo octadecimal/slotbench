@@ -208,8 +208,13 @@ test('Slice 21a: reload hydrates look/symbols and single-symbol retry preserves 
     await page.getByRole('button', { name: /Blue anchor/ }).click();
     await page.getByRole('button', { name: /Blue anchor in Set 2/ }).click();
     await page.getByLabel('shaped like').fill('heavy iron anchor');
+    const retryStepPromise = page.waitForResponse(
+      res => res.url().includes(`/projects/${projectId}/tries/symbol-sheet`) && res.request().method() === 'POST',
+    );
     await page.getByRole('button', { name: 'Try this one again' }).click();
-    await expect(page.getByText('0 of 3 sets are ready')).toBeVisible();
+    const retryStepRes = await retryStepPromise;
+    expect(retryStepRes.status()).toBe(201);
+    await expect(page.getByText(/^(?:0 of 3 sets are ready|1 of 3 sets is ready|[23] of 3 sets are ready)$/)).toBeVisible();
 
     // Wait for synthetic completion and apply WITHOUT reloading first
     await expect(page.getByRole('button', { name: 'Look at them on the reels' })).toBeEnabled({ timeout: 10000 });

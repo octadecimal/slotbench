@@ -1074,6 +1074,7 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
     sceneLighting={account.sceneLighting}
     artwork={document.artwork} controls={tours ?? status} account={accountControls} production={{
       selected, currentArtwork, keepChatDuringReview: !!redesign && pointerChatPreview.current, stripEdge: splits.stripEdge,
+      preferredChatWidth: symbolsFlow.mode !== 'scene' ? 300 : undefined,
       canvasOverride: symbolsFlow.mode === 'names' ? symbolsFlow.renderNamesPage()
         : symbolsFlow.mode === 'wait' ? symbolsFlow.renderWaitPage()
         : symbolsFlow.mode === 'check' ? symbolsFlow.renderCheckPage()
