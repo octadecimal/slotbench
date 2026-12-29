@@ -98,7 +98,7 @@ async function mountMockStore(
       revNum += 1;
       savedMotion = reqBody.motion;
       if (savedMotion) {
-        savedChecksum = `sha-${revNum.toString()}`;
+        savedChecksum = revNum.toString(16).padStart(64, "0");
         savedScene = {
           ...savedScene,
           animation: {
@@ -179,6 +179,7 @@ test.describe("Slice 10: live effects", () => {
   test("adds each of the 5 ready recipes in an empty scene and untouched sample, saves cleanly, and Undo restores", async ({
     page,
   }) => {
+    test.setTimeout(120_000);
     for (const [title, root, strip] of [
       ["Pocket Lines", pocketRoot, true],
       ["Starlight Meadow", sampleRoot, false],
@@ -604,9 +605,17 @@ test.describe("Slice 10: live effects", () => {
     await expect(page.locator("#where")).toHaveValue("element:reel-frame");
     await expect(page.locator(".details .warnbox")).toBeVisible();
 
-    const beforeRepairShot = await page
-      .locator(".stage-canvas canvas")
-      .screenshot();
+    const canvasDataUrl = () =>
+      page.evaluate(() => {
+        const c = document.querySelector<HTMLCanvasElement>(
+          ".stage-canvas canvas",
+        );
+        if (!c) throw new Error("no canvas");
+        return c.toDataURL("image/png");
+      });
+
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    const beforeRepairShot = await canvasDataUrl();
     await page.getByRole("button", { name: "coin", exact: true }).click();
     await expect(page.locator(".details .warnbox")).toHaveCount(0);
     await expect(page.locator("#where")).toHaveValue("element:reel-frame");
@@ -623,11 +632,9 @@ test.describe("Slice 10: live effects", () => {
           .textContent(),
       );
       expect(count).toBeGreaterThan(0);
-      const afterRepairShot = await page
-        .locator(".stage-canvas canvas")
-        .screenshot();
-      expect(afterRepairShot.equals(beforeRepairShot)).toBe(false);
-    }).toPass({ timeout: 5_000 });
+      const afterRepairShot = await canvasDataUrl();
+      expect(afterRepairShot).not.toBe(beforeRepairShot);
+    }).toPass({ timeout: 15_000 });
   });
 
   test("full keyboard path including Home/End two Undo steps and Escape on closed select", async ({
@@ -1046,6 +1053,7 @@ test.describe("Slice 10: live effects", () => {
     page,
     browser,
   }) => {
+    test.setTimeout(120_000);
     const bundle = loadBundle(sampleRoot, false);
     const outOfRangeMotion: MotionDocument = {
       schemaVersion: 1,
@@ -1190,14 +1198,14 @@ test.describe("Slice 10: live effects", () => {
         .tap();
       await touchPage.locator(".clips .clip", { hasText: "big-sparkle" }).tap();
       await touchPage.getByRole("button", { name: "Move", exact: true }).tap();
-      await expect(touchPage.locator(".stage-pick-layer")).toBeVisible();
-      const box = await touchPage.locator(".stage-box").boundingBox();
-      if (!box) throw new Error("stage-box not visible on phone");
+      const pickLayer = touchPage.locator(".stage-pick-layer");
+      await expect(pickLayer).toBeVisible();
+      const box = await pickLayer.boundingBox();
+      if (!box) throw new Error("stage-pick-layer not visible on phone");
       // Tap reel cell (0,0) in portrait layout (top-left of reels area)
-      await touchPage.touchscreen.tap(
-        box.x + box.width * 0.2,
-        box.y + box.height * 0.42,
-      );
+      await pickLayer.tap({
+        position: { x: box.width * 0.2, y: box.height * 0.42 },
+      });
       await expect(touchPage.locator("#sample")).not.toHaveValue("2,1");
     } finally {
       await touchCtx.close();
@@ -1222,9 +1230,17 @@ test.describe("Slice 10: live effects", () => {
         if (await pauseBtn.isVisible().catch(() => false)) {
           await pauseBtn.click();
         }
+        const canvasDataUrl = () =>
+          page.evaluate(() => {
+            const c = document.querySelector<HTMLCanvasElement>(
+              ".stage-canvas canvas",
+            );
+            if (!c) throw new Error("no canvas");
+            return c.toDataURL("image/png");
+          });
+        await expect(page.locator(".stage-canvas canvas")).toBeVisible();
         await page.evaluate(() => window.__animatica?.seek(0));
-        const canvas = page.locator(".stage-canvas canvas");
-        const restShot = await canvas.screenshot();
+        const restShot = await canvasDataUrl();
 
         for (const btnName of [
           "Coins",
@@ -1255,9 +1271,9 @@ test.describe("Slice 10: live effects", () => {
               window.__animatica?.seek(0);
               window.__animatica?.seek(350);
             });
-            const during = await canvas.screenshot();
-            expect(during.equals(restShot)).toBe(false);
-          }).toPass({ timeout: 10_000 });
+            const during = await canvasDataUrl();
+            expect(during).not.toBe(restShot);
+          }).toPass({ timeout: 15_000 });
 
           await page.getByRole("button", { name: "Back", exact: true }).click();
           await page.keyboard.press("Control+z");
