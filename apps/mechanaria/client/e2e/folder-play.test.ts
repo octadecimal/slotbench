@@ -773,3 +773,84 @@ for (const viewport of [
     }
   });
 }
+
+test.describe("Pocket Lines animations and lazy motion loading", () => {
+  test("a game without animations loads no part of the motion library", async ({
+    page,
+  }) => {
+    const folder = await copy("sample-six");
+    const dev = await client(folder);
+    const requested: string[] = [];
+    page.on("request", (request) => requested.push(request.url()));
+    try {
+      const address = dev.resolvedUrls?.local[0];
+      if (!address) throw new Error("The client did not start.");
+      await server.start({ game: folder, rounds: "loss" });
+      await page.setViewportSize({ width: 640, height: 360 });
+      const ready = session(page);
+      await page.goto(address);
+      await ready;
+      const up = page.getByRole("button", { name: "Raise the bet" });
+      await expect(up).toBeEnabled();
+      const response = page.waitForResponse(
+        (answer) => new URL(answer.url()).pathname === "/api/spin",
+      );
+      await page.keyboard.press("Space");
+      await response;
+      await expect(up).toBeEnabled();
+      const motionRequests = requested.filter((url) =>
+        /shared\/motion|@slotbench\/motion|engine\/frontend\/src\/motion|systems\/stage\/motion|scene\/motion-/i.test(
+          url,
+        ),
+      );
+      expect(motionRequests).toEqual([]);
+    } finally {
+      await dev.close();
+    }
+  });
+
+  test("Pocket Lines plays its win flourish sequence, fires its chime marker sound, and returns to rest", async ({
+    page,
+  }) => {
+    const folder = await copy("pocket-lines");
+    const dev = await client(folder);
+    const requested: string[] = [];
+    page.on("request", (request) => requested.push(request.url()));
+    try {
+      const address = dev.resolvedUrls?.local[0];
+      if (!address) throw new Error("The client did not start.");
+      await listenToSpeakers(page);
+      await page.setViewportSize({ width: 800, height: 450 });
+      await page.clock.install();
+      await server.start({ game: folder, rounds: "win" });
+      const ready = session(page);
+      await page.goto(address);
+      await ready;
+      const up = page.getByRole("button", { name: "Raise the bet" });
+      await expect(up).toBeEnabled();
+      expect(
+        requested.some((url) =>
+          /\/game\/scene\/motion-[0-9a-f]{8}\.json$/.test(url),
+        ),
+      ).toBe(true);
+      await holdTime(page);
+      const response = page.waitForResponse(
+        (answer) => new URL(answer.url()).pathname === "/api/spin",
+      );
+      await page.keyboard.press("Space");
+      await response;
+      await expect(up).toBeDisabled();
+      // Advance through spin, two line highlights (2x line-win), counter, and two win-flourish
+      // sequences whose `chime` markers each start `line-win` (total 4x line-win).
+      for (let i = 0; i < 160 && !(await up.isEnabled()); i += 1) {
+        await page.clock.runFor(100);
+      }
+      await expect(up).toBeEnabled();
+      const sounds = await soundsInOrder(page);
+      expect(sounds.filter((id) => id === "line-win")).toHaveLength(4);
+      expect(server.closed()).toHaveLength(1);
+    } finally {
+      await dev.close();
+    }
+  });
+});

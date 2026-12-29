@@ -313,6 +313,8 @@ export function createStageMotion(
       const playerId = entry.player.play(options.clip, options.start, {
         ...(options.subject.kind === "element" && { target: options.subject }),
         ...(options.position && { position: options.position }),
+        ...(options.blend !== undefined && { blend: options.blend }),
+        ...(options.strength !== undefined && { strength: options.strength }),
       });
       if (playerId !== undefined) {
         entry.playIds.set(playId, playerId);

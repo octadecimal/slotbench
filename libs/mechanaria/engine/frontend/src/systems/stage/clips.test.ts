@@ -1229,4 +1229,75 @@ describe("real Pixi stage motion behavior", () => {
       dispose();
     }
   });
+
+  it("forwards blend and strength from play triggers through the real stage player", async () => {
+    const { scene, textures } = await buildJumpFixture();
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+      { idle: { "hero-a": null, "hero-b": null } },
+    );
+    try {
+      // Strength 0 holds the rest pose for movements while keeping clip end time.
+      const zeroDone = stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "jump",
+        strength: 0,
+      });
+      clock.advance(660);
+      draw();
+      expect(firstVertexY(built, "hero-a")!).toBeCloseTo(0);
+      clock.advance(600);
+      await expect(zeroDone).resolves.toMatchObject({
+        clip: "jump",
+        reason: "finished",
+      });
+
+      // Half strength halves the movement displacement compared to full strength.
+      const halfDone = stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "jump",
+        strength: 0.5,
+        blend: 0,
+      });
+      clock.advance(660);
+      draw();
+      const halfY = firstVertexY(built, "hero-a")!;
+      expect(halfY).toBeLessThan(-15);
+      clock.advance(600);
+      await expect(halfDone).resolves.toMatchObject({ reason: "finished" });
+
+      const fullDone = stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-a" },
+        clip: "jump",
+        strength: 1,
+        blend: 0,
+      });
+      clock.advance(660);
+      draw();
+      const fullY = firstVertexY(built, "hero-a")!;
+      // Scale and rotation compose slightly non-linearly, so full is ~2x half within 1 px.
+      expect(fullY).toBeLessThan(halfY - 30);
+      expect(Math.abs(fullY - halfY * 2)).toBeLessThan(1);
+      clock.advance(600);
+      await expect(fullDone).resolves.toMatchObject({ reason: "finished" });
+
+      // Strength 0 draws no particles for effects while keeping clip end time.
+      const zeroEffect = stage.running.call("playSceneClip", {
+        scene: "arena",
+        clip: "hero-burst",
+        strength: 0,
+      });
+      clock.advance(100);
+      draw();
+      expect(built.frontContainer("hero-a")!.children).toHaveLength(0);
+      clock.advance(350);
+      await expect(zeroEffect).resolves.toMatchObject({
+        clip: "hero-burst",
+        reason: "finished",
+      });
+    } finally {
+      dispose();
+    }
+  });
 });

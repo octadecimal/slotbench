@@ -1,0 +1,94 @@
+{
+  "commit": "6fd493d8ad2f47f1e13cd6978fbabe8b7260c26d",
+  "base": {
+    "raw": 738987,
+    "gzip": 225369,
+    "files": [
+      {
+        "file": "Geometry-BncK8HQf.js",
+        "raw": 140480,
+        "gzip": 42550
+      },
+      {
+        "file": "browserAll-DK0NqXgO.js",
+        "raw": 43660,
+        "gzip": 11155
+      },
+      {
+        "file": "defaultFilter.vert-Bj4g9K4z.js",
+        "raw": 652,
+        "gzip": 290
+      },
+      {
+        "file": "getPo2TextureFromSource-CoetN8Rk.js",
+        "raw": 8070,
+        "gzip": 2767
+      },
+      {
+        "file": "index-dwBtbRg4.js",
+        "raw": 14500,
+        "gzip": 5868
+      },
+      {
+        "file": "init-8pWwzWFX.js",
+        "raw": 14883,
+        "gzip": 4619
+      },
+      {
+        "file": "lib-kllSH8F4.js",
+        "raw": 3766,
+        "gzip": 1819
+      },
+      {
+        "file": "rolldown-runtime-Dl_DZoUm.js",
+        "raw": 590,
+        "gzip": 356
+      },
+      {
+        "file": "src-CNnKMBZM.js",
+        "raw": 120017,
+        "gzip": 35522
+      },
+      {
+        "file": "start-systems-fvrDerZt.js",
+        "raw": 389572,
+        "gzip": 119258
+      },
+      {
+        "file": "start-systems-oUa1607o.css",
+        "raw": 2739,
+        "gzip": 1097
+      },
+      {
+        "file": "webworkerAll-C5tpY3jO.js",
+        "raw": 58,
+        "gzip": 68
+      }
+    ]
+  },
+  "motionPlayer": {
+    "raw": 53491,
+    "gzip": 19085,
+    "files": [
+      {
+        "file": "motion-1x3a1Hxt.js",
+        "raw": 33145,
+        "gzip": 12203
+      },
+      {
+        "file": "motion-BPqqCl_j.js",
+        "raw": 20291,
+        "gzip": 6811
+      },
+      {
+        "file": "motion-BxvMhjdT.js",
+        "raw": 55,
+        "gzip": 71
+      }
+    ]
+  },
+  "total": {
+    "raw": 792478,
+    "gzip": 244454
+  }
+}
