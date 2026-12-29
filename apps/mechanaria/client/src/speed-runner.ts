@@ -2,6 +2,21 @@ import type { ModelReader } from "mechanaria-engine-core/contract";
 import type { MeterSnapshot } from "mechanaria-engine-core/systems/clock";
 import type { PageStage } from "mechanaria-engine-frontend/systems/stage";
 
+export interface SpinWindow {
+  readonly KeyboardEvent: new (
+    type: string,
+    init: {
+      readonly key: string;
+      readonly code: string;
+      readonly bubbles: boolean;
+    },
+  ) => Event;
+  dispatchEvent(event: Event): boolean;
+}
+
+export interface MeterStage {
+  readonly meter: PageStage["meter"];
+}
 export interface CanvasInfo {
   readonly width: number;
   readonly height: number;
@@ -53,7 +68,7 @@ export function waitForIdle(
 
 /** Resolves once no continuous movement is active on the stage meter. */
 export function waitForStill(
-  stage: PageStage,
+  stage: MeterStage,
   timeoutMs = 5_000,
 ): Promise<void> {
   if (!stage.meter.isMoving()) return Promise.resolve();
@@ -74,7 +89,7 @@ export function waitForStill(
 
 /** Dispatches Space to start a spin and waits for `lifecycle` to return to `"idle"`. */
 export function runOneRound(
-  win: Window & typeof globalThis,
+  win: SpinWindow,
   model: ModelReader,
   timeoutMs = 20_000,
 ): Promise<void> {
@@ -132,9 +147,9 @@ export async function playMoment({
   resetBefore = false,
   movingAtRest = false,
 }: {
-  readonly win: Window & typeof globalThis;
+  readonly win: SpinWindow;
   readonly model: ModelReader;
-  readonly stage: PageStage;
+  readonly stage: MeterStage;
   readonly timeoutMs?: number;
   readonly waitForStillAfter?: boolean;
   readonly resetBefore?: boolean;
@@ -149,7 +164,9 @@ export async function playMoment({
   return stage.meter.take();
 }
 
-export function readCanvasInfo(page: Document): CanvasInfo {
+export function readCanvasInfo(page: {
+  querySelector(selector: "canvas"): HTMLCanvasElement | null;
+}): CanvasInfo {
   const canvas = page.querySelector("canvas");
   let renderer = "";
   if (canvas) {

@@ -8,6 +8,7 @@ import {
   runOneRound,
   waitForIdle,
   type CanvasInfo,
+  type SpinWindow,
 } from "./speed-runner.ts";
 
 export interface SpeedProbeApi {
@@ -53,6 +54,20 @@ declare global {
   }
 }
 
+export type ProbeStage = Pick<
+  PageStage,
+  "meter" | "draw" | "sharpness" | "maxFrameRate" | "setSharpnessLocked"
+>;
+
+export interface ProbeDocument {
+  readonly defaultView:
+    | (SpinWindow & {
+        __mechanariaSpeedProbe?: SpeedProbeApi;
+      })
+    | null;
+  querySelector(selector: "canvas"): HTMLCanvasElement | null;
+}
+
 /**
  * Lazy-loaded measurement hook for the `speed-check` command (`?speed-probe`).
  * Never loaded during normal play.
@@ -63,9 +78,9 @@ export function attachSpeedProbe({
   stage,
   setCheckMomentRetry = () => {},
 }: {
-  readonly page: Document;
+  readonly page: ProbeDocument;
   readonly model: ModelReader;
-  readonly stage: PageStage;
+  readonly stage: ProbeStage;
   readonly setCheckMomentRetry?: (momentIndex: number | undefined) => void;
 }): () => void {
   const win = page.defaultView;
