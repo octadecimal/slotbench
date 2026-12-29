@@ -4,7 +4,7 @@ import { SymbolId } from '@slotbench/scene';
 import { validateSymbolShape } from '../contracts/symbol-settings.ts';
 import { GameIdea, GamePlan, type GamePlanSymbol } from '../contracts/tries.ts';
 
-export const AGENT_SHAPE_AUTOFILL_ENABLED = false;
+export const AGENT_SHAPE_AUTOFILL_ENABLED = true;
 
 const description = z.string().min(1).max(240).refine(value => value.trim().length > 0);
 const descriptions = z.strictObject({

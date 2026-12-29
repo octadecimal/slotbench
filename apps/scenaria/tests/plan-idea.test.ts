@@ -426,17 +426,17 @@ void test('a killed allowance probe reports a timeout and safe process diagnosti
   }
 });
 
-void test('Slice 13b: agent rules include shape, autofill stays off by default, and candidate behavior protects userShapes/userFields/suggestAgain', async t => {
-  // 0. Disabled rules preserve existing text without asking for shapes; candidate rules describe symbolShapes, keys, and protection
-  assert.equal(rules.includes('symbolShapes'), false);
-  assert.equal(rules.includes('The shape of a symbol'), false);
-  const candidateRules = rulesFor({ autofillShapes: true });
-  assert.match(candidateRules, /\*\*The shape of a symbol \(`shape`\), from Slice 13b:\*\*/);
-  assert.match(candidateRules, /symbolShapes/);
-  assert.match(candidateRules, /by symbol `id` when `givenSymbols` is present, or by exact generated symbol `name`/);
-  assert.match(candidateRules, /userShapes/);
+void test('Slice 13b: agent rules include shape, autofill is enabled by default, explicit off disables it, and protections hold for both providers', async t => {
+  // 0. Default rules include shape rule, symbolShapes map, keys, and protection; explicit autofillShapes: false omits them
+  assert.match(rules, /\*\*The shape of a symbol \(`shape`\), from Slice 13b:\*\*/);
+  assert.match(rules, /symbolShapes/);
+  assert.match(rules, /by symbol `id` when `givenSymbols` is present, or by exact generated symbol `name`/);
+  assert.match(rules, /userShapes/);
+  const disabledRules = rulesFor({ autofillShapes: false });
+  assert.equal(disabledRules.includes('symbolShapes'), false);
+  assert.equal(disabledRules.includes('The shape of a symbol'), false);
 
-  // 0b. Real OpenRouter and subscription paths receive disabled vs candidate instructions without real calls
+  // 0b. Real OpenRouter and subscription paths receive default (enabled) vs explicit-off instructions without real calls
   const tmpDir = await mkdtemp(join(tmpdir(), 'scenaria-13b-paths-'));
   t.after(async () => { await rm(tmpDir, { recursive: true, force: true }); });
   const keyPath = join(tmpDir, 'or-key');
@@ -453,27 +453,27 @@ void test('Slice 13b: agent rules include shape, autofill stays off by default, 
   }) as typeof fetch;
   await openRouterPlanSource(keyPath, 'openai/gpt-6.1-terra', 0.001, mockFetch).ask(ideaData(IdeaRequest.parse(initial)), signal);
   assert.equal(capturedSystemPrompt, rules);
-  await openRouterPlanSource(keyPath, 'openai/gpt-6.1-terra', 0.001, mockFetch, { autofillShapes: true }).ask(
-    ideaData(IdeaRequest.parse(initial), undefined, { autofillShapes: true }),
+  await openRouterPlanSource(keyPath, 'openai/gpt-6.1-terra', 0.001, mockFetch, { autofillShapes: false }).ask(
+    ideaData(IdeaRequest.parse(initial), undefined, { autofillShapes: false }),
     signal,
   );
-  assert.equal(capturedSystemPrompt, candidateRules);
-  assert.equal(buildAgentInstructions().includes('symbolShapes'), false);
-  assert.match(buildAgentInstructions({ autofillShapes: true }), /symbolShapes/);
+  assert.equal(capturedSystemPrompt, disabledRules);
+  assert.match(buildAgentInstructions(), /symbolShapes/);
+  assert.equal(buildAgentInstructions({ autofillShapes: false }).includes('symbolShapes'), false);
 
-  // 1. Default autofill off: symbolShapes in reply are not applied
+  // 1. Explicit autofillShapes: false ignores symbolShapes in reply
   const offResult = readProposal(IdeaRequest.parse(initial), JSON.stringify({
     ...proposal,
     symbolShapes: { [symbols[0]!]: 'a wide spiral shell' },
-  }));
+  }), { autofillShapes: false });
   assert.ok(!Array.isArray(offResult));
   assert.equal(offResult.plan.symbols[0]?.shape, undefined);
 
-  // 2. Candidate autofill (autofillShapes: true) fills shape by name for agent symbols
+  // 2. Default (autofill enabled) fills shape by name for agent symbols
   const onResult = readProposal(IdeaRequest.parse(initial), JSON.stringify({
     ...proposal,
     symbolShapes: { [symbols[0]!]: 'a wide spiral shell' },
-  }), { autofillShapes: true });
+  }));
   assert.ok(!Array.isArray(onResult));
   assert.equal(onResult.plan.symbols[0]?.shape, 'a wide spiral shell');
   assert.equal(onResult.plan.symbols[1]?.shape, undefined);
@@ -521,7 +521,7 @@ void test('Slice 13b: agent rules include shape, autofill stays off by default, 
       ...proposal,
       symbolShapes: { [symbols[0]!]: 'a wide spiral shell' },
     }));
-  }), undefined, { autofillShapes: true });
+  }), undefined);
   const retried = await candidatePlanner.plan(IdeaRequest.parse(initial), signal);
   assert.equal(attempts, 2);
   assert.ok(capturedFeedback?.some(f => f.includes('nonexistent-thing')));

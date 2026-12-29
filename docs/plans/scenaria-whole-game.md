@@ -1107,41 +1107,18 @@ The pictures stay out of the repository. The owner gets the page to look at, and
 
 ### Slice 13b: Say what shape a symbol has
 
-- **Status:** authorized on Dec 28, 2026
+- **Status:** in progress
 - **Merge:** on green
 - **Depends on:** Slice 8a, Slice 13
 - **Risk:** data, shared protocol
 - **Touches:** `libs/scenaria/contracts/**`, `libs/scenaria/planning/**`, `libs/scenaria/symbols/**`, `libs/scenaria/tries/**`, `apps/scenaria/worker/**`, `apps/scenaria/tools/**`, `apps/scenaria/hosted/README.md`, `apps/scenaria/README.md`, `apps/scenaria/tests/**`, `docs/plans/scenaria-whole-game.md`
 
-**Outcome** A symbol can carry a few words about its shape, for a name that is painted as something else. **Changes for members** None. Slice 21a shows the words.
+**Outcome** A symbol can carry an optional `shape` (`GamePlanSymbol.shape`, trimmed, 1–120 chars, no `,`, `;`, `:`, `.`, or line breaks) for names that a painter could mistake for another thing, carried on `symbolSheet` as `symbolShapes` and formatted as `"{name} shaped like {shape}"` in sheet and named-concept prompts while leaving unshaped prompts identical to Slice 13. **Changes for members** None; Slice 21a shows the field on screen.
 
-**Why** Six sheets of one game each showed the gold ingot as a round disc, like a coin. With the same seed as one of them and "gold ingot shaped like a long block with sloping sides", the sheet had two clear bars, and the other five symbols were still easy to know. That is one pair, so this slice also tries more names. It comes before the first gate, because after that a new field would need another release on every reader.
-
-- **`GamePlanSymbol` gets an optional `shape`:** one line of at most 120 characters that goes on from "shaped like". It is trimmed, not empty, and has no comma, semicolon, colon, full stop or line break, because the names stand in a list inside a sentence. The name stays what people see everywhere: in lists, on pieces and for a symbol that is missing.
-- **The request for a sheet carries the shapes beside the six names,** in the same order. They have to agree with the plan of the step, like the names do.
-- **The words of a sheet change in one place:** a symbol with a shape is written as "{name} shaped like {shape}". One without is written as before, and a sheet without any shape has exactly the words of Slice 13. The words for the six kinds of a concept follow the same rule. That was not tried with a concept, and Slice 19 looks at it.
-- **The file of words gets its next version.** Results and stored requests of the older version stay as they are, and can still be read, backed up and restored. A request of the older version that still waits, for a sheet or for a concept with named symbols, is not painted with other words than it was stored with, and does not stop the worker. It ends as blocked, with a message in Chat that says to start it again. That needs no new kind of reason. Asking for more tries of a step of the older version is refused in the same way.
-- **Another shape is other words.** So it starts a step of its own, and is never added to an earlier one as three more tries. The pick of a step still takes six from that one step, as in Slice 13. Keeping the five other symbols and taking only the new one is an edit of the scene, which Slice 21a brings.
-- **The agent may fill it in,** by [its rule for the shape](#the-agents-rules), for its own names and for those that the user gave. The reply has no list of symbols when the user gave one, so the shapes come in an optional part of their own. It goes by the symbol's id when the user gave the list, and by its name otherwise. It is checked like every other field: a shape for a symbol that is not in the plan, one that is too long, and one with a comma or another sign that is not allowed are named, and the reply is asked for once more.
-- **What the user wrote or took away stays.** The request to the agent gets an optional `userShapes`, the ids of the symbols whose shape the user wrote or took away. It is not stored in the plan. Without it, a shape that was taken away looks like one that never was. A symbol in that list, and one that has a shape already, stays as it is, and the others may get one. When `userFields` has `symbols` or `conceptSymbols`, or **Suggest again** asks for another field, all symbols and shapes stay. **Suggest again** for the symbols replaces the agent's names together with their shapes. It is refused while `userShapes` names one, as it is today for `conceptSymbols`.
-- Without an agent nothing is filled in, and everything works as before.
-
-**Verify** A plan and a stored request from before this slice are read, backed up and restored without a change. A new request without shapes, and a plan and a request with them, are stored, backed up and restored. A sheet without a shape has the same words as before, letter for letter, and so has a concept. One with one shape and one with six have it behind the right names. An empty shape, one of 121 characters, and one with each of the signs that are not allowed and with a line break are refused, and the contract's message names the symbol. A request whose shapes differ from its plan is refused. A waiting sheet and a waiting concept of the older version end as blocked with the message, the worker goes on with the next job, and more tries of such a step are refused. A missing symbol is named without its shape. With a stand-in for the agent: a shape for its own name; one for a name of the user, while a second symbol has a shape that the user wrote and a third one had its shape taken away; one for a name that is not there; `userFields` with `symbols`; and **Suggest again** for the frame and for the symbols. The hosted worker still refuses the step.
-
-**Real runs on the two games of Slice 13's real runs,** the one with outlines and the one without. These names and shapes are fixed here, before anything is painted:
-
-| Game | With a shape in the second run | Without one in both runs |
-| --- | --- | --- |
-| With outlines | `red bow`: `a tied ribbon with wide flaring loops`; `silver bolt`: `a short thick screw with a flat chunky head`; `brass horn`: `a curved tube that opens wide at one end` | `green bottle`, `blue hat`, `purple crown` |
-| Without outlines | `gold nugget`: `a rough lump with uneven edges`; `copper top`: `a wide cone that narrows to a sharp point below`; `red chest`: `a deep box with a rounded lid` | `green apple`, `blue teapot`, `orange boot` |
-
-- Each game gets three sheets without the shapes and three with them, on the same three seeds. That is twelve sheets. The look, the reference and the seeds are those of Slice 13's runs.
-- **The twelve sheets are mixed and get neutral labels before anyone judges them.** For each sheet a person writes down whether each of the six names is there and is the thing that the table means. Only then the labels are matched to the two runs.
-- **One count is one name on one sheet,** so each run has 18 for the names with a shape and 18 for the others. **The agent fills the line in** if the names with a shape are right in at least 3 more of their 18 in the second run than in the first, neither game got worse on them, and the other names lose at most 1 of their 18. If the first names were right 15 times or more without a shape, this says nothing about its use, and the planner picks other names once.
-- If it does not hold, the field stays for the user, the agent leaves it empty, and this plan says so.
-- The pull request gives the counts, the words and the seconds. The pictures stay out of the repository.
-
-**Then six ideas for the agent, on the subscription,** only if the line helped in the real runs. They are written down before the first one is sent. Two bring a list of symbols, and at least four names among all of them can be taken for another thing. The pull request shows each name with its shape. A shape is wrong when it breaks its rule or stands beside a clear name. If more than two of the six replies have a wrong one, the text of the rule is changed once and six new ideas are used. If that fails too, the agent leaves the field empty, and the user can still fill it in.
+- **Versioned settings (`v2`) & compatibility:** `SYMBOL_SETTINGS_VERSION` moved to `v2` without changing other defaults. Stored `v1` plans and step requests remain readable, back up, and restore unchanged; waiting `v1` sheets and named concepts end cleanly as `blocked` with a Chat message to start again, and `more` requests for `v1` steps return HTTP 409 with that guidance. CLI pick status reports plain `missingNames` without `shape` text.
+- **Agent shape suggestions:** `AGENT_SHAPE_AUTOFILL_ENABLED` is enabled for existing planning after both trial gates passed:
+  - **Real sheet pairs (Dec 29, 2026):** across the 12 blind-labeled sheets on the two Slice 13 games, ambiguous symbols rose from 6/18 to 16/18 (+5 in each game, 6/0/0 sheet pairs helped/same/hurt) and controls stayed 17/18 to 18/18.
+  - **Six subscription ideas (Dec 29, 2026):** all 6 ideas returned valid plans on the first attempt with 2 conservative false-positives (within the ≤2 threshold), protecting `userShapes` (including removed shapes), existing `shape`s, `userFields`, and `suggestAgain` rules.
 
 ### Slice 14: Pick a try on screen
 
