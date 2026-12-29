@@ -2433,11 +2433,29 @@ stage.running.call = (action, data) => {
         });
       const clipPage = await clipContext.newPage();
       await openGame(clipPage, s6Url, { width: 1200, height: 675 });
+      const clipRaise = clipPage.getByRole("button", {
+        name: "Raise the bet",
+        exact: true,
+      });
       await startRound(clipPage);
-      await expect(
-        clipPage.getByRole("button", { name: "Raise the bet", exact: true }),
-      ).toBeEnabled({ timeout: 20_000 });
-      await clipPage.waitForTimeout(800);
+      await expect(clipRaise).toBeEnabled({ timeout: 30_000 });
+      // Wait for the 700 ms soft leaving to complete and the canvas to stand completely still
+      // (full amount standing, boxes and dark sheet gone, button enabled), then hold 1+ s more.
+      await clipPage.waitForTimeout(1000);
+      await expect
+        .poll(
+          async () => {
+            const shotA = await clipPage.locator("canvas").screenshot();
+            await clipPage.waitForTimeout(250);
+            const shotB = await clipPage.locator("canvas").screenshot();
+            return shotA.equals(shotB);
+          },
+          { timeout: 15_000, intervals: [250] },
+        )
+        .toBe(true);
+      await expect(clipRaise).toBeEnabled();
+      await clipPage.waitForTimeout(1200);
+      await clipPage.locator("canvas").screenshot();
       const videoPath = await clipPage.video()?.path();
       await clipContext.close();
       if (videoPath) {

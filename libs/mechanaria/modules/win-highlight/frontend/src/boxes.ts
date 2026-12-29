@@ -236,20 +236,14 @@ export function glowShape(
   const R = boxRules.glowBehind.radiusPerMaxSide * Math.max(w0, h0);
   const base = parseHex(input.color);
   const pad = 2;
-  const left = Math.max(-R - pad, opening.x - cx);
-  const top = Math.max(-R - pad, opening.y - cy);
-  const right = Math.min(R + pad, opening.x + opening.width - cx);
-  const bottom = Math.min(R + pad, opening.y + opening.height - cy);
-  if (right <= left || bottom <= top) return undefined;
-  const keyBounds = `:${Math.round(left)},${Math.round(top)},${Math.round(right)},${Math.round(bottom)}`;
   return {
     shape: "stamp",
-    key: `glow:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}${keyBounds}`,
+    key: `glow:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
     bounds: {
-      x: left,
-      y: top,
-      width: right - left,
-      height: bottom - top,
+      x: -R - pad,
+      y: -R - pad,
+      width: 2 * (R + pad),
+      height: 2 * (R + pad),
     },
     x: cx,
     y: cy,
@@ -257,6 +251,7 @@ export function glowShape(
     scaleY: state.s,
     opacity: g,
     blend: "add",
+    clip: opening,
     shapes: cachedDefs(
       `glow:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
       () => [
@@ -407,6 +402,13 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
     r0 + 1 * scale,
     cfg.armPerShortSide * Math.min(w0, h0),
   );
+  const arm =
+    state.on >= 1
+      ? fullArm
+      : Math.max(
+          r0 + 1 * scale,
+          cfg.armPerShortSide * Math.min(w0, h0) * state.on,
+        );
   const pad = Math.ceil(11 * scale);
   const cornerExtent = Math.ceil(
     pad + fullArm + (cfg.mainWidth * 0.5 + cfg.shadowBlur) * scale,
@@ -419,6 +421,8 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
   for (const region of [
     {
       tag: "tl",
+      ox: -w0 / 2,
+      oy: -h0 / 2,
       bounds: {
         x: -w0 / 2 - pad,
         y: -h0 / 2 - pad,
@@ -428,6 +432,8 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
     },
     {
       tag: "tr",
+      ox: w0 / 2,
+      oy: -h0 / 2,
       bounds: {
         x: w0 / 2 + pad - cornerExtent,
         y: -h0 / 2 - pad,
@@ -437,6 +443,8 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
     },
     {
       tag: "bl",
+      ox: -w0 / 2,
+      oy: h0 / 2,
       bounds: {
         x: -w0 / 2 - pad,
         y: h0 / 2 + pad - cornerExtent,
@@ -446,6 +454,8 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
     },
     {
       tag: "br",
+      ox: w0 / 2,
+      oy: h0 / 2,
       bounds: {
         x: w0 / 2 + pad - cornerExtent,
         y: h0 / 2 + pad - cornerExtent,
@@ -464,6 +474,19 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
       scaleY: state.s,
       opacity: state.al,
       shapes: cornerDefs,
+      ...(arm < fullArm
+        ? {
+            reveal: {
+              kind: "corner" as const,
+              corner: region.tag,
+              originX: region.ox,
+              originY: region.oy,
+              radius: r0,
+              arm,
+              fullArm,
+            },
+          }
+        : {}),
     });
   }
 

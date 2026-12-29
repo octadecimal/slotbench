@@ -290,8 +290,353 @@ describe("BoxLayer", () => {
     const revPos = meshes[0]!.geometry.positions;
     expect(Math.min(...revPos)).toBeLessThan(-40);
     expect(Math.max(...revPos)).toBeGreaterThan(40);
-    // Light mesh spans ~13% of the perimeter and uses premultiplied normal blending.
+    // Light mesh spans ~13% of the perimeter (3 vertices across: inner, center, outer) and uses premultiplied normal blending.
     expect(meshes[1]!.blendMode).toBe("normal");
-    expect(meshes[1]!.geometry.positions.length).toBeLessThan(120);
+    expect(meshes[1]!.geometry.positions.length).toBeLessThan(200);
+  });
+
+  it("redraws simple sheet when polygon opening moves without changing point count (A1)", () => {
+    const drawn: unknown[] = [];
+    const layer = new BoxLayer((_g, shape) => drawn.push(shape));
+    const rectWithPoly = (dx: number) => ({
+      shape: "rectangle" as const,
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 300,
+      fill: "#000000",
+      opacity: 0.46,
+      openings: [
+        {
+          shape: "polygon" as const,
+          points: [
+            { x: 10 + dx, y: 10 },
+            { x: 110 + dx, y: 10 },
+            { x: 110 + dx, y: 110 },
+            { x: 10 + dx, y: 110 },
+          ],
+        },
+      ],
+    });
+    const first = rectWithPoly(0);
+    layer.draw([first]);
+    expect(drawn).toHaveLength(1);
+    // Same object reference skips redraw.
+    layer.draw([first]);
+    expect(drawn).toHaveLength(1);
+    // Moved 4-point polygon opening must redraw.
+    layer.draw([rectWithPoly(50)]);
+    expect(drawn).toHaveLength(2);
+  });
+
+  it("paints running-light texture independent of first-frame opacity and avoids self-intersecting corners (A2)", () => {
+    const w = 88;
+    const h = 89;
+    const corner = 12.32;
+    const per = roundedRectPerimeter(w, h, corner);
+    const makeLight = (opacity: number, shadowOpacity: number) => ({
+      shape: "rectangle" as const,
+      x: 0,
+      y: 0,
+      width: w,
+      height: h,
+      corner,
+      line: "#ffffff",
+      lineWidth: 3.2,
+      dash: [per * 0.13, per * 0.87],
+      dashOffset: -per * 0.18,
+      opacity,
+      blend: "add" as const,
+      shadow: { color: "#ffe9b0", opacity: shadowOpacity, blur: 12 },
+    });
+
+    const collectMeshes = (root: BoxLayer["container"]): Mesh[] => {
+      const out: Mesh[] = [];
+      const walk = (node: { children?: readonly unknown[] }) => {
+        if (node instanceof Mesh) out.push(node);
+        for (const c of node.children ?? []) {
+          walk(c as { children?: readonly unknown[] });
+        }
+      };
+      walk(root);
+      return out;
+    };
+
+    const layerPlayed = new BoxLayer(() => {});
+    // First seen at tiny fade-in opacity, then at full strength.
+    layerPlayed.draw([makeLight(0.01, 0.01)]);
+    layerPlayed.draw([makeLight(0.95, 1.0)]);
+
+    const layerDirect = new BoxLayer(() => {});
+    layerDirect.draw([makeLight(0.95, 1.0)]);
+
+    const meshPlayed = collectMeshes(layerPlayed.container)[0]!;
+    const meshDirect = collectMeshes(layerDirect.container)[0]!;
+    const resPlayed = meshPlayed.texture.source.resource as Uint8Array;
+    const resDirect = meshDirect.texture.source.resource as Uint8Array;
+    expect(Array.from(resPlayed)).toEqual(Array.from(resDirect));
+
+    // Around the corner (halfStrip 18.4 > corner 12.32), no triangle may fold over with negative signed area.
+    const pos = meshDirect.geometry.positions;
+    const idx = meshDirect.geometry.indexBuffer.data as Uint32Array;
+    let negCount = 0;
+    let posCount = 0;
+    for (let t = 0; t < idx.length; t += 3) {
+      const i0 = idx[t]! * 2;
+      const i1 = idx[t + 1]! * 2;
+      const i2 = idx[t + 2]! * 2;
+      const area =
+        (pos[i1]! - pos[i0]!) * (pos[i2 + 1]! - pos[i0 + 1]!) -
+        (pos[i1 + 1]! - pos[i0 + 1]!) * (pos[i2]! - pos[i0]!);
+      if (area < -1e-4) negCount++;
+      else if (area > 1e-4) posCount++;
+    }
+    expect(posCount).toBeGreaterThan(0);
+    expect(negCount).toBe(0);
+  });
+
+  it("clips sheen mesh strictly inside rounded corners (B2)", () => {
+    const layer = new BoxLayer(() => {});
+    const x = 10;
+    const y = 20;
+    const w = 100;
+    const h = 100;
+    const r = 20;
+    layer.draw([
+      {
+        shape: "rectangle",
+        x,
+        y,
+        width: w,
+        height: h,
+        corner: r,
+        fill: {
+          kind: "linear",
+          x0: x - 20,
+          y0: y,
+          x1: x + 60,
+          y1: y + 20,
+          stops: [
+            { offset: 0, color: "#ffffff", opacity: 0 },
+            { offset: 0.5, color: "#ffffff", opacity: 0.34 },
+            { offset: 1, color: "#ffffff", opacity: 0 },
+          ],
+        },
+        opacity: 1,
+        blend: "add",
+      },
+    ]);
+
+    const meshes: Mesh[] = [];
+    const walk = (node: { children?: readonly unknown[] }) => {
+      if (node instanceof Mesh) meshes.push(node);
+      for (const c of node.children ?? []) {
+        walk(c as { children?: readonly unknown[] });
+      }
+    };
+    walk(layer.container);
+    expect(meshes).toHaveLength(1);
+    const pos = meshes[0]!.geometry.positions;
+    const cx = x + r;
+    const cy = y + r;
+    for (let i = 0; i < pos.length; i += 2) {
+      const px = pos[i]!;
+      const py = pos[i + 1]!;
+      if (px < cx && py < cy) {
+        expect(Math.hypot(px - cx, py - cy)).toBeLessThanOrEqual(r + 0.05);
+      }
+    }
+  });
+
+  it("destroys mesh geometries and buffers on resize replacement and layer destroy (B5)", () => {
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          save: vi.fn(),
+          restore: vi.fn(),
+          scale: vi.fn(),
+          translate: vi.fn(),
+          beginPath: vi.fn(),
+          roundRect: vi.fn(),
+          moveTo: vi.fn(),
+          lineTo: vi.fn(),
+          closePath: vi.fn(),
+          fill: vi.fn(),
+          stroke: vi.fn(),
+          fillStyle: "",
+          strokeStyle: "",
+          lineWidth: 1,
+          globalAlpha: 1,
+          globalCompositeOperation: "source-over",
+          shadowColor: "",
+          shadowBlur: 0,
+          shadowOffsetX: 0,
+          shadowOffsetY: 0,
+        }),
+      }),
+    });
+
+    const layer = new BoxLayer(() => {});
+    const w = 100;
+    const h = 100;
+    const r = 10;
+    const per = roundedRectPerimeter(w, h, r);
+    const light = (ratio: number) => ({
+      shape: "rectangle" as const,
+      x: 0,
+      y: 0,
+      width: w,
+      height: h,
+      corner: r,
+      line: "#ffffff",
+      lineWidth: 3.2,
+      dash: [per * ratio, per * (1 - ratio)],
+      dashOffset: 0,
+      opacity: 0.95,
+      blend: "add" as const,
+      shadow: { color: "#ffd34d", opacity: 1, blur: 12 },
+    });
+    const collectMeshes = () => {
+      const out: Mesh[] = [];
+      const walk = (node: { children?: readonly unknown[] }) => {
+        if (node instanceof Mesh) out.push(node);
+        for (const c of node.children ?? []) {
+          walk(c as { children?: readonly unknown[] });
+        }
+      };
+      walk(layer.container);
+      return out;
+    };
+
+    layer.draw([
+      {
+        shape: "stamp",
+        key: "rev:100x100:#ffd34d",
+        bounds: { x: -61, y: -61, width: 122, height: 122 },
+        x: 50,
+        y: 50,
+        shapes: [],
+        reveal: { width: w, height: h, corner: r, inset: 7, progress: 0.5 },
+      },
+      light(0.13),
+      {
+        shape: "rectangle",
+        x: 0,
+        y: 0,
+        width: w,
+        height: h,
+        corner: r,
+        fill: {
+          kind: "linear",
+          x0: 0,
+          y0: 0,
+          x1: 50,
+          y1: 20,
+          stops: [
+            { offset: 0, color: "#ffffff", opacity: 0 },
+            { offset: 0.5, color: "#ffffff", opacity: 0.34 },
+            { offset: 1, color: "#ffffff", opacity: 0 },
+          ],
+        },
+        opacity: 1,
+        blend: "add",
+      },
+    ]);
+    const initialMeshes = collectMeshes();
+    expect(initialMeshes).toHaveLength(3);
+    const oldLightGeo = initialMeshes[1]!.geometry;
+    const oldLightBuffers = [
+      ...oldLightGeo.buffers,
+      oldLightGeo.indexBuffer,
+    ];
+
+    // Changing dash ratio replaces light geometry without leaking an extra Mesh child.
+    layer.draw([light(0.25)]);
+    const afterResizeMeshes = collectMeshes();
+    expect(afterResizeMeshes).toHaveLength(3);
+    expect(oldLightBuffers.every((b) => b.destroyed)).toBe(true);
+
+    const finalGeos = afterResizeMeshes.map((m) => m.geometry);
+    const finalBuffers = finalGeos.flatMap((g) => [
+      ...g.buffers,
+      g.indexBuffer,
+    ]);
+    layer.destroy();
+    expect(finalBuffers.every((b) => b.destroyed)).toBe(true);
+  });
+
+  it("draws additive shapes in front of normal shapes even after adding more normal shapes (B6)", () => {
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          save: vi.fn(),
+          restore: vi.fn(),
+          scale: vi.fn(),
+          translate: vi.fn(),
+          beginPath: vi.fn(),
+          roundRect: vi.fn(),
+          moveTo: vi.fn(),
+          lineTo: vi.fn(),
+          closePath: vi.fn(),
+          fill: vi.fn(),
+          stroke: vi.fn(),
+          fillStyle: "",
+          strokeStyle: "",
+          lineWidth: 1,
+          globalAlpha: 1,
+          globalCompositeOperation: "source-over",
+          shadowColor: "",
+          shadowBlur: 0,
+          shadowOffsetX: 0,
+          shadowOffsetY: 0,
+        }),
+      }),
+    });
+
+    const layer = new BoxLayer(() => {});
+    const stamp = (x: number) => ({
+      shape: "stamp" as const,
+      key: "box:100x100:#ffd34d",
+      bounds: { x: -50, y: -50, width: 100, height: 100 },
+      x,
+      y: 50,
+      shapes: [],
+    });
+    const per = roundedRectPerimeter(100, 100, 10);
+    const light = (x: number) => ({
+      shape: "rectangle" as const,
+      x: x - 50,
+      y: 0,
+      width: 100,
+      height: 100,
+      corner: 10,
+      line: "#ffffff",
+      lineWidth: 3.2,
+      dash: [per * 0.13, per * 0.87],
+      dashOffset: 0,
+      opacity: 0.95,
+      blend: "add" as const,
+      shadow: { color: "#ffd34d", opacity: 1, blur: 12 },
+    });
+
+    layer.draw([stamp(50), light(50)]);
+    layer.draw([stamp(50), light(50), stamp(150), light(150)]);
+
+    const order: string[] = [];
+    const walk = (node: { children?: readonly unknown[]; visible?: boolean }) => {
+      if (node.visible === false) return;
+      if (node instanceof Sprite) order.push("sprite");
+      else if (node instanceof Mesh) order.push("mesh");
+      for (const c of node.children ?? []) {
+        walk(c as { children?: readonly unknown[]; visible?: boolean });
+      }
+    };
+    walk(layer.container);
+    // All normal sprites must draw before any additive running-light mesh.
+    expect(order).toEqual(["sprite", "sprite", "mesh", "mesh"]);
   });
 });

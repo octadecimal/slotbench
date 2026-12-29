@@ -1,5 +1,7 @@
 import {
   roundedRectPerimeter,
+  type Box,
+  type ColorStop,
   type Paint,
   type Shape,
 } from "mechanaria-engine-core/systems/frontend/stage";
@@ -17,9 +19,34 @@ import {
 const stampScale = 2;
 const glowStampScale = 0.5;
 const ringSegments = 144;
+const maxSheenVerts = 24;
+const cornerArcSteps = 4;
+
+type ClipBox = Box & { readonly corner?: number };
+
+interface RingSamples {
+  readonly innerX: Float32Array;
+  readonly innerY: Float32Array;
+  readonly centerX: Float32Array;
+  readonly centerY: Float32Array;
+  readonly outerX: Float32Array;
+  readonly outerY: Float32Array;
+}
 
 function stampScaleFor(stamp: Extract<Shape, { shape: "stamp" }>): number {
   return stamp.key.startsWith("glow:") ? glowStampScale : stampScale;
+}
+
+function sameClip(a: ClipBox | undefined, b: ClipBox | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.x === b.x &&
+    a.y === b.y &&
+    a.width === b.width &&
+    a.height === b.height &&
+    (a.corner ?? 0) === (b.corner ?? 0)
+  );
 }
 
 export function isSimpleShape(shape: Shape): boolean {
@@ -39,45 +66,36 @@ export function isSimpleShape(shape: Shape): boolean {
 }
 
 /**
- * Draws plain shapes via Pixi Graphics (cached when unchanged) and enhanced
- * shapes via cached stamps and GPU meshes under normal premultiplied blending.
+ * Draws plain shapes via Pixi Graphics (redrawn only when shape references change)
+ * and enhanced shapes via cached stamps and GPU meshes under normal premultiplied blending.
  */
+// Cache rule: every texture and geometry key must include every input painted or built into it, and nothing that varies per frame.
 export class BoxLayer {
   readonly container = new Container();
   readonly #sheet = new Graphics();
   #clipMask: Graphics | undefined;
-  #clipKey = "";
-  readonly #stamps = new Map<string, Texture>();
+  #lastClip: ClipBox | undefined;
+  readonly #stamps = new Map<
+    string,
+    { readonly texture: Texture; readonly sizeToken: string }
+  >();
   readonly #sprites: Sprite[] = [];
   readonly #revealMeshes: Mesh[] = [];
-  readonly #revealRings = new Map<
-    string,
-    {
-      readonly innerX: Float32Array;
-      readonly innerY: Float32Array;
-      readonly outerX: Float32Array;
-      readonly outerY: Float32Array;
-    }
-  >();
+  readonly #cornerRevealMeshes: Mesh[] = [];
+  readonly #revealRings = new Map<string, RingSamples>();
   readonly #lightMeshes: Mesh[] = [];
-  readonly #lightStripBases = new Map<
-    string,
-    {
-      readonly innerX: Float32Array;
-      readonly innerY: Float32Array;
-      readonly outerX: Float32Array;
-      readonly outerY: Float32Array;
-    }
-  >();
+  readonly #lightStripBases = new Map<string, RingSamples>();
   readonly #lightTextures = new Map<string, Texture>();
   readonly #sheenMeshes: Mesh[] = [];
-  #sheenTexture: Texture | undefined;
+  readonly #sheenTextures = new Map<string, Texture>();
   readonly #drawSimple: (graphics: Graphics, shape: Shape) => void;
-  #sheetKey = "";
+  #lastSimple: readonly Shape[] = [];
   #destroyed = false;
 
   constructor(drawSimple: (graphics: Graphics, shape: Shape) => void) {
     this.#drawSimple = drawSimple;
+    this.container.sortableChildren = true;
+    this.#sheet.zIndex = 0;
     this.container.addChild(this.#sheet);
     this.container.once("destroyed", () => this.destroy());
   }
@@ -86,27 +104,32 @@ export class BoxLayer {
     if (this.#destroyed) return;
     let spriteIndex = 0;
     let revealIndex = 0;
+    let cornerRevealIndex = 0;
     let lightIndex = 0;
     let sheenIndex = 0;
+    let zOrderDirty = false;
     const prevStampCount = this.#stamps.size;
 
     const firstClip = shapes[0]?.shape === "stamp" ? shapes[0].clip : undefined;
-    const firstClipKey = firstClip
-      ? `${firstClip.x},${firstClip.y},${firstClip.width},${firstClip.height},${firstClip.corner ?? 0}`
-      : "";
     const sharedClip =
       firstClip !== undefined &&
       shapes.every(
-        (s) =>
-          s.shape === "stamp" &&
-          s.clip !== undefined &&
-          `${s.clip.x},${s.clip.y},${s.clip.width},${s.clip.height},${s.clip.corner ?? 0}` ===
-            firstClipKey,
+        (s) => s.shape === "stamp" && sameClip(s.clip, firstClip),
       );
-    const nextClipKey = sharedClip ? firstClipKey : "";
-    if (nextClipKey !== this.#clipKey) {
-      this.#clipKey = nextClipKey;
-      if (!sharedClip || !firstClip) {
+    const nextClip: ClipBox | undefined = sharedClip
+      ? {
+          x: firstClip.x,
+          y: firstClip.y,
+          width: firstClip.width,
+          height: firstClip.height,
+          ...(firstClip.corner !== undefined
+            ? { corner: firstClip.corner }
+            : {}),
+        }
+      : undefined;
+    if (!sameClip(nextClip, this.#lastClip)) {
+      this.#lastClip = nextClip;
+      if (!nextClip) {
         this.container.mask = null;
         if (this.#clipMask) {
           this.#clipMask.clear();
@@ -115,16 +138,18 @@ export class BoxLayer {
       } else {
         if (!this.#clipMask) {
           this.#clipMask = new Graphics();
+          this.#clipMask.zIndex = 0;
           this.container.addChild(this.#clipMask);
+          zOrderDirty = true;
         }
         this.#clipMask
           .clear()
           .roundRect(
-            firstClip.x,
-            firstClip.y,
-            firstClip.width,
-            firstClip.height,
-            firstClip.corner ?? 0,
+            nextClip.x,
+            nextClip.y,
+            nextClip.width,
+            nextClip.height,
+            nextClip.corner ?? 0,
           )
           .fill("#ffffff");
         this.#clipMask.visible = true;
@@ -132,7 +157,7 @@ export class BoxLayer {
       }
     }
 
-    const usedStampKeys = new Set<string>();
+    const usedStampSizes = new Set<string>();
     const simpleShapes: Shape[] = [];
 
     for (const shape of shapes) {
@@ -141,16 +166,28 @@ export class BoxLayer {
         continue;
       }
       if (shape.shape === "stamp") {
-        usedStampKeys.add(shape.key);
-        if (shape.reveal && shape.reveal.progress < 1) {
-          this.#drawRevealMesh(revealIndex++, shape);
-          continue;
+        usedStampSizes.add(shape.key.split(":")[1] ?? shape.key);
+        if (shape.reveal) {
+          if (shape.reveal.kind === "corner") {
+            if (this.#drawCornerRevealMesh(cornerRevealIndex++, shape)) {
+              zOrderDirty = true;
+            }
+            continue;
+          }
+          if (shape.reveal.progress < 1) {
+            if (this.#drawRevealMesh(revealIndex++, shape)) {
+              zOrderDirty = true;
+            }
+            continue;
+          }
         }
         const sprite = this.#acquireSprite(spriteIndex++);
         const texture = this.#getStampTexture(shape);
         const res = stampScaleFor(shape);
         const sx = shape.scaleX ?? 1;
         const sy = shape.scaleY ?? 1;
+        const isAdd = shape.blend === "add" || shape.key.startsWith("glow:");
+        const wantedZ = isAdd ? 2 : 1;
         sprite.texture = texture;
         sprite.position.set(
           shape.x + shape.bounds.x * sx,
@@ -163,9 +200,14 @@ export class BoxLayer {
           : shape.blend === "add"
             ? "add"
             : "normal";
+        if (sprite.zIndex !== wantedZ) {
+          sprite.zIndex = wantedZ;
+          zOrderDirty = true;
+        }
         sprite.visible = true;
         if (sprite.parent !== this.container) {
           this.container.addChild(sprite);
+          zOrderDirty = true;
         }
         continue;
       }
@@ -176,7 +218,9 @@ export class BoxLayer {
         shape.shadow &&
         typeof shape.line === "string"
       ) {
-        this.#drawLightMesh(lightIndex++, shape);
+        if (this.#drawLightMesh(lightIndex++, shape)) {
+          zOrderDirty = true;
+        }
         continue;
       }
       if (
@@ -185,13 +229,17 @@ export class BoxLayer {
         typeof shape.fill === "object" &&
         shape.fill.kind === "linear"
       ) {
-        this.#drawSheenMesh(sheenIndex++, shape);
+        if (this.#drawSheenMesh(sheenIndex++, shape)) {
+          zOrderDirty = true;
+        }
       }
     }
 
-    const nextSheetKey = computeSheetKey(simpleShapes);
-    if (nextSheetKey !== this.#sheetKey) {
-      this.#sheetKey = nextSheetKey;
+    const simpleUnchanged =
+      simpleShapes.length === this.#lastSimple.length &&
+      simpleShapes.every((s, i) => s === this.#lastSimple[i]);
+    if (!simpleUnchanged) {
+      this.#lastSimple = simpleShapes;
       this.#sheet.clear();
       for (const s of simpleShapes) this.#drawSimple(this.#sheet, s);
     }
@@ -202,6 +250,9 @@ export class BoxLayer {
     for (let i = revealIndex; i < this.#revealMeshes.length; i++) {
       this.#revealMeshes[i]!.visible = false;
     }
+    for (let i = cornerRevealIndex; i < this.#cornerRevealMeshes.length; i++) {
+      this.#cornerRevealMeshes[i]!.visible = false;
+    }
     for (let i = lightIndex; i < this.#lightMeshes.length; i++) {
       this.#lightMeshes[i]!.visible = false;
     }
@@ -209,14 +260,14 @@ export class BoxLayer {
       this.#sheenMeshes[i]!.visible = false;
     }
 
-    if (this.#stamps.size > prevStampCount && usedStampKeys.size > 0) {
-      const usedSizes = new Set<string>();
-      for (const k of usedStampKeys) {
-        usedSizes.add(k.split(":")[1] ?? k);
-      }
-      for (const [key, texture] of this.#stamps) {
-        if (!usedSizes.has(key.split(":")[1] ?? key)) {
-          texture.destroy(true);
+    if (zOrderDirty) {
+      this.container.sortChildren();
+    }
+
+    if (this.#stamps.size > prevStampCount && usedStampSizes.size > 0) {
+      for (const [key, entry] of this.#stamps) {
+        if (!usedStampSizes.has(entry.sizeToken)) {
+          entry.texture.destroy(true);
           this.#stamps.delete(key);
         }
       }
@@ -227,22 +278,40 @@ export class BoxLayer {
     if (this.#destroyed) return;
     this.#destroyed = true;
     this.container.mask = null;
-    for (const texture of this.#stamps.values()) {
-      texture.destroy(true);
+    this.#lastClip = undefined;
+    this.#lastSimple = [];
+    for (const mesh of this.#revealMeshes) {
+      mesh.geometry.destroy(true);
+    }
+    this.#revealMeshes.length = 0;
+    for (const mesh of this.#cornerRevealMeshes) {
+      mesh.geometry.destroy(true);
+    }
+    this.#cornerRevealMeshes.length = 0;
+    for (const mesh of this.#lightMeshes) {
+      mesh.geometry.destroy(true);
+    }
+    this.#lightMeshes.length = 0;
+    for (const mesh of this.#sheenMeshes) {
+      mesh.geometry.destroy(true);
+    }
+    this.#sheenMeshes.length = 0;
+    for (const entry of this.#stamps.values()) {
+      entry.texture.destroy(true);
     }
     this.#stamps.clear();
     for (const texture of this.#lightTextures.values()) {
       texture.destroy(true);
     }
     this.#lightTextures.clear();
+    for (const texture of this.#sheenTextures.values()) {
+      texture.destroy(true);
+    }
+    this.#sheenTextures.clear();
     this.#lightStripBases.clear();
     this.#revealRings.clear();
-    this.#sheenTexture?.destroy(true);
-    this.#sheenTexture = undefined;
-    this.#revealMeshes.length = 0;
-    this.#lightMeshes.length = 0;
-    this.#sheenMeshes.length = 0;
     this.#sprites.length = 0;
+    this.#clipMask = undefined;
     if (!this.container.destroyed) {
       this.container.destroy({ children: true });
     }
@@ -258,10 +327,11 @@ export class BoxLayer {
   }
 
   #getStampTexture(stamp: Extract<Shape, { shape: "stamp" }>): Texture {
-    const existing = this.#stamps.get(stamp.key);
-    if (existing) return existing;
-
     const res = stampScaleFor(stamp);
+    const cacheKey = `${stamp.key}:${stamp.bounds.x.toFixed(2)},${stamp.bounds.y.toFixed(2)},${stamp.bounds.width.toFixed(2)},${stamp.bounds.height.toFixed(2)}:${res}`;
+    const existing = this.#stamps.get(cacheKey);
+    if (existing) return existing.texture;
+
     const width = Math.max(1, Math.ceil(stamp.bounds.width * res));
     const height = Math.max(1, Math.ceil(stamp.bounds.height * res));
     const canvas = document.createElement("canvas");
@@ -305,19 +375,22 @@ export class BoxLayer {
               autoGenerateMipmaps: false,
             }),
           });
-    this.#stamps.set(stamp.key, texture);
+    this.#stamps.set(cacheKey, {
+      texture,
+      sizeToken: stamp.key.split(":")[1] ?? stamp.key,
+    });
     return texture;
   }
 
   #drawRevealMesh(
     index: number,
     stamp: Extract<Shape, { shape: "stamp" }>,
-  ): void {
+  ): boolean {
     const rev = stamp.reveal;
-    if (!rev || rev.progress <= 0.001) {
+    if (!rev || rev.kind === "corner" || rev.progress <= 0.001) {
       const existing = this.#revealMeshes[index];
       if (existing) existing.visible = false;
-      return;
+      return false;
     }
     const texture = this.#getStampTexture(stamp);
     const outset = Math.max(0, -stamp.bounds.x - rev.width / 2);
@@ -335,28 +408,40 @@ export class BoxLayer {
       this.#revealRings.set(ringKey, ring);
     }
 
+    let added = false;
     let mesh = this.#revealMeshes[index];
     if (!mesh) {
-      const indices = new Uint32Array(ringSegments * 6);
+      const indices = new Uint32Array(ringSegments * 12);
       for (let i = 0; i < ringSegments; i++) {
-        const v = i * 2;
-        const t = i * 6;
-        indices[t] = v;
-        indices[t + 1] = v + 1;
-        indices[t + 2] = v + 2;
-        indices[t + 3] = v + 1;
-        indices[t + 4] = v + 3;
-        indices[t + 5] = v + 2;
+        const v0 = i * 3;
+        const v1 = (i + 1) * 3;
+        const t = i * 12;
+        // Inner band (center -> inner)
+        indices[t] = v0 + 1;
+        indices[t + 1] = v1 + 1;
+        indices[t + 2] = v0;
+        indices[t + 3] = v1 + 1;
+        indices[t + 4] = v1;
+        indices[t + 5] = v0;
+        // Outer band (outer -> center)
+        indices[t + 6] = v0 + 2;
+        indices[t + 7] = v1 + 2;
+        indices[t + 8] = v0 + 1;
+        indices[t + 9] = v1 + 2;
+        indices[t + 10] = v1 + 1;
+        indices[t + 11] = v0 + 1;
       }
       const geo = new MeshGeometry({
-        positions: new Float32Array((ringSegments + 1) * 4),
-        uvs: new Float32Array((ringSegments + 1) * 4),
+        positions: new Float32Array((ringSegments + 1) * 6),
+        uvs: new Float32Array((ringSegments + 1) * 6),
         indices,
       });
       mesh = new Mesh({ geometry: geo, texture });
       mesh.blendMode = "normal";
+      mesh.zIndex = 1;
       this.#revealMeshes[index] = mesh;
       this.container.addChild(mesh);
+      added = true;
     } else if (mesh.texture !== texture) {
       mesh.texture = texture;
     }
@@ -373,56 +458,58 @@ export class BoxLayer {
 
     let lastIx = 0;
     let lastIy = 0;
+    let lastCx = 0;
+    let lastCy = 0;
     let lastOx = 0;
     let lastOy = 0;
+    const writeSample = (
+      k: number,
+      ix: number,
+      iy: number,
+      cx: number,
+      cy: number,
+      ox: number,
+      oy: number,
+    ) => {
+      const pIdx = k * 6;
+      pos[pIdx] = ix;
+      pos[pIdx + 1] = iy;
+      pos[pIdx + 2] = cx;
+      pos[pIdx + 3] = cy;
+      pos[pIdx + 4] = ox;
+      pos[pIdx + 5] = oy;
+      uvs[pIdx] = (ix - bx) / bw;
+      uvs[pIdx + 1] = (iy - by) / bh;
+      uvs[pIdx + 2] = (cx - bx) / bw;
+      uvs[pIdx + 3] = (cy - by) / bh;
+      uvs[pIdx + 4] = (ox - bx) / bw;
+      uvs[pIdx + 5] = (oy - by) / bh;
+    };
+
     for (let k = 0; k <= fullSteps; k++) {
       const rIdx = k % ringSegments;
       lastIx = ring.innerX[rIdx]!;
       lastIy = ring.innerY[rIdx]!;
+      lastCx = ring.centerX[rIdx]!;
+      lastCy = ring.centerY[rIdx]!;
       lastOx = ring.outerX[rIdx]!;
       lastOy = ring.outerY[rIdx]!;
-      const pIdx = k * 4;
-      pos[pIdx] = lastIx;
-      pos[pIdx + 1] = lastIy;
-      pos[pIdx + 2] = lastOx;
-      pos[pIdx + 3] = lastOy;
-      uvs[pIdx] = (lastIx - bx) / bw;
-      uvs[pIdx + 1] = (lastIy - by) / bh;
-      uvs[pIdx + 2] = (lastOx - bx) / bw;
-      uvs[pIdx + 3] = (lastOy - by) / bh;
+      writeSample(k, lastIx, lastIy, lastCx, lastCy, lastOx, lastOy);
     }
     let nextStart = fullSteps + 1;
     if (frac > 0.001 && fullSteps < ringSegments) {
       const nIdx = (fullSteps + 1) % ringSegments;
       lastIx = lastIx + frac * (ring.innerX[nIdx]! - lastIx);
       lastIy = lastIy + frac * (ring.innerY[nIdx]! - lastIy);
+      lastCx = lastCx + frac * (ring.centerX[nIdx]! - lastCx);
+      lastCy = lastCy + frac * (ring.centerY[nIdx]! - lastCy);
       lastOx = lastOx + frac * (ring.outerX[nIdx]! - lastOx);
       lastOy = lastOy + frac * (ring.outerY[nIdx]! - lastOy);
-      const pIdx = nextStart * 4;
-      pos[pIdx] = lastIx;
-      pos[pIdx + 1] = lastIy;
-      pos[pIdx + 2] = lastOx;
-      pos[pIdx + 3] = lastOy;
-      uvs[pIdx] = (lastIx - bx) / bw;
-      uvs[pIdx + 1] = (lastIy - by) / bh;
-      uvs[pIdx + 2] = (lastOx - bx) / bw;
-      uvs[pIdx + 3] = (lastOy - by) / bh;
+      writeSample(nextStart, lastIx, lastIy, lastCx, lastCy, lastOx, lastOy);
       nextStart++;
     }
-    const lastU = (lastIx - bx) / bw;
-    const lastV = (lastIy - by) / bh;
-    const lastOU = (lastOx - bx) / bw;
-    const lastOV = (lastOy - by) / bh;
     for (let k = nextStart; k <= ringSegments; k++) {
-      const pIdx = k * 4;
-      pos[pIdx] = lastIx;
-      pos[pIdx + 1] = lastIy;
-      pos[pIdx + 2] = lastOx;
-      pos[pIdx + 3] = lastOy;
-      uvs[pIdx] = lastU;
-      uvs[pIdx + 1] = lastV;
-      uvs[pIdx + 2] = lastOU;
-      uvs[pIdx + 3] = lastOV;
+      writeSample(k, lastIx, lastIy, lastCx, lastCy, lastOx, lastOy);
     }
     mesh.geometry.getBuffer("aPosition").update();
     mesh.geometry.getBuffer("aUV").update();
@@ -432,22 +519,166 @@ export class BoxLayer {
     mesh.visible = true;
     if (mesh.parent !== this.container) {
       this.container.addChild(mesh);
+      added = true;
     }
+    return added;
+  }
+
+  #drawCornerRevealMesh(
+    index: number,
+    stamp: Extract<Shape, { shape: "stamp" }>,
+  ): boolean {
+    const rev = stamp.reveal;
+    if (!rev || rev.kind !== "corner") {
+      const existing = this.#cornerRevealMeshes[index];
+      if (existing) existing.visible = false;
+      return false;
+    }
+    const texture = this.#getStampTexture(stamp);
+    let added = false;
+    let mesh = this.#cornerRevealMeshes[index];
+    if (!mesh) {
+      // 5 quads (hub, horizontal body, horizontal cap, vertical body, vertical cap) = 20 verts, 10 tris
+      const indices = new Uint32Array(30);
+      for (let q = 0; q < 5; q++) {
+        const v = q * 4;
+        const t = q * 6;
+        indices[t] = v;
+        indices[t + 1] = v + 1;
+        indices[t + 2] = v + 2;
+        indices[t + 3] = v;
+        indices[t + 4] = v + 2;
+        indices[t + 5] = v + 3;
+      }
+      const geo = new MeshGeometry({
+        positions: new Float32Array(40),
+        uvs: new Float32Array(40),
+        indices,
+      });
+      mesh = new Mesh({ geometry: geo, texture });
+      mesh.blendMode = "normal";
+      mesh.zIndex = 1;
+      this.#cornerRevealMeshes[index] = mesh;
+      this.container.addChild(mesh);
+      added = true;
+    } else if (mesh.texture !== texture) {
+      mesh.texture = texture;
+    }
+
+    const bx = stamp.bounds.x;
+    const by = stamp.bounds.y;
+    const bw = stamp.bounds.width;
+    const bh = stamp.bounds.height;
+    const sx = rev.corner === "tl" || rev.corner === "bl" ? 1 : -1;
+    const sy = rev.corner === "tl" || rev.corner === "tr" ? 1 : -1;
+    const ox = rev.originX;
+    const oy = rev.originY;
+    const bx0 = sx > 0 ? bx : bx + bw;
+    const bx1 = sx > 0 ? bx + bw : bx;
+    const by0 = sy > 0 ? by : by + bh;
+    const by1 = sy > 0 ? by + bh : by;
+    const r = Math.min(rev.radius, rev.arm);
+    const arm = Math.min(rev.arm, rev.fullArm);
+    const fullArm = rev.fullArm;
+    const endX = Math.max(0, (bx1 - (ox + sx * fullArm)) * sx);
+    const endY = Math.max(0, (by1 - (oy + sy * fullArm)) * sy);
+    const xAt = (d: number) => ox + sx * d;
+    const yAt = (d: number) => oy + sy * d;
+    const uOf = (px: number) => (px - bx) / bw;
+    const vOf = (py: number) => (py - by) / bh;
+
+    const pos = mesh.geometry.positions;
+    const uvs = mesh.geometry.uvs;
+    const writeQuad = (
+      q: number,
+      p0x: number,
+      p0y: number,
+      u0x: number,
+      u0y: number,
+      p1x: number,
+      p1y: number,
+      u1x: number,
+      u1y: number,
+      p2x: number,
+      p2y: number,
+      u2x: number,
+      u2y: number,
+      p3x: number,
+      p3y: number,
+      u3x: number,
+      u3y: number,
+    ) => {
+      const o = q * 8;
+      pos[o] = p0x;
+      pos[o + 1] = p0y;
+      pos[o + 2] = p1x;
+      pos[o + 3] = p1y;
+      pos[o + 4] = p2x;
+      pos[o + 5] = p2y;
+      pos[o + 6] = p3x;
+      pos[o + 7] = p3y;
+      uvs[o] = uOf(u0x);
+      uvs[o + 1] = vOf(u0y);
+      uvs[o + 2] = uOf(u1x);
+      uvs[o + 3] = vOf(u1y);
+      uvs[o + 4] = uOf(u2x);
+      uvs[o + 5] = vOf(u2y);
+      uvs[o + 6] = uOf(u3x);
+      uvs[o + 7] = vOf(u3y);
+    };
+
+    const xr = xAt(r);
+    const yr = yAt(r);
+    const xa = xAt(arm);
+    const ya = yAt(arm);
+    const xf = xAt(fullArm);
+    const yf = yAt(fullArm);
+    const hCapX = xAt(arm + endX);
+    const hCapY = yAt(Math.min(arm + endX, fullArm + endY));
+    const vCapY = yAt(arm + endY);
+    const vCapX = xAt(Math.min(arm + endY, fullArm + endX));
+
+    // 1. Corner hub + pearl rivet (fixed 1:1)
+    writeQuad(0, bx0, by0, bx0, by0, xr, by0, xr, by0, xr, yr, xr, yr, bx0, yr, bx0, yr);
+    // 2. Horizontal arm body (1:1 up to arm, bounded below by 45-deg diagonal)
+    writeQuad(1, xr, by0, xr, by0, xa, by0, xa, by0, xa, ya, xa, ya, xr, yr, xr, yr);
+    // 3. Horizontal arm rounded end cap + end shadow (slides from fullArm to arm)
+    writeQuad(2, xa, by0, xf, by0, hCapX, by0, bx1, by0, hCapX, hCapY, bx1, hCapY, xa, ya, xf, ya);
+    // 4. Vertical arm body (1:1 up to arm, bounded right by 45-deg diagonal)
+    writeQuad(3, bx0, yr, bx0, yr, xr, yr, xr, yr, xa, ya, xa, ya, bx0, ya, bx0, ya);
+    // 5. Vertical arm rounded end cap + end shadow (slides from fullArm to arm)
+    writeQuad(4, bx0, ya, bx0, yf, xa, ya, xa, yf, vCapX, vCapY, vCapX, by1, bx0, vCapY, bx0, by1);
+
+    mesh.geometry.getBuffer("aPosition").update();
+    mesh.geometry.getBuffer("aUV").update();
+    mesh.position.set(stamp.x, stamp.y);
+    mesh.scale.set(stamp.scaleX ?? 1, stamp.scaleY ?? 1);
+    mesh.alpha = stamp.opacity ?? 1;
+    mesh.visible = true;
+    if (mesh.parent !== this.container) {
+      this.container.addChild(mesh);
+      added = true;
+    }
+    return added;
   }
 
   #drawLightMesh(
     index: number,
     shape: Extract<Shape, { shape: "rectangle" }>,
-  ): void {
+  ): boolean {
     const w = shape.width;
     const h = shape.height;
     const r = Math.min(shape.corner ?? 0, w / 2, h / 2);
     const per = roundedRectPerimeter(w, h, r);
     const onLen = shape.dash?.[0] ?? 0;
-    if (per <= 0 || onLen <= 0 || !shape.shadow) return;
+    if (per <= 0 || onLen <= 0 || !shape.shadow || typeof shape.line !== "string") {
+      const existing = this.#lightMeshes[index];
+      if (existing) existing.visible = false;
+      return false;
+    }
     const coreW = shape.lineWidth ?? 1;
     const blur = shape.shadow.blur;
-    const halfStrip = coreW * 0.5 + blur * 1.4;
+    const halfStrip = Math.max(0.5, coreW * 0.5 + blur * 1.4);
     const stripKey = `${w.toFixed(2)}:${h.toFixed(2)}:${r.toFixed(2)}:${halfStrip.toFixed(2)}`;
     let base = this.#lightStripBases.get(stripKey);
     if (!base) {
@@ -457,7 +688,9 @@ export class BoxLayer {
     }
 
     const lengthRatio = Math.min(1, onLen / per);
-    const texKey = `${shape.shadow.color}:${(coreW / halfStrip).toFixed(3)}:${(blur / halfStrip).toFixed(3)}`;
+    const coreRatio = coreW / halfStrip;
+    const blurRatio = blur / halfStrip;
+    const texKey = `${shape.line}:${shape.shadow.color}:${coreRatio.toFixed(3)}:${blurRatio.toFixed(3)}`;
     let texture = this.#lightTextures.get(texKey);
     if (!texture) {
       if (this.#lightTextures.size >= 8) {
@@ -465,11 +698,10 @@ export class BoxLayer {
         this.#lightTextures.clear();
       }
       texture = buildLightTexture(
+        shape.line,
         shape.shadow.color,
-        shape.shadow.opacity ?? 1,
-        coreW,
-        blur,
-        halfStrip,
+        coreRatio,
+        blurRatio,
       );
       this.#lightTextures.set(texKey, texture);
     }
@@ -478,30 +710,49 @@ export class BoxLayer {
       ringSegments,
       Math.ceil(lengthRatio * ringSegments) + 1,
     );
-    const vertPairs = span + 1;
+    const sampleCount = span + 1;
+    const wantedPosLen = sampleCount * 6;
+    let added = false;
     let mesh = this.#lightMeshes[index];
-    if (!mesh || mesh.geometry.positions.length !== vertPairs * 4) {
-      const indices = new Uint32Array(span * 6);
+    if (!mesh || mesh.geometry.positions.length !== wantedPosLen) {
+      const indices = new Uint32Array(span * 12);
       for (let i = 0; i < span; i++) {
-        const v = i * 2;
-        const t = i * 6;
-        indices[t] = v;
-        indices[t + 1] = v + 1;
-        indices[t + 2] = v + 2;
-        indices[t + 3] = v + 1;
-        indices[t + 4] = v + 3;
-        indices[t + 5] = v + 2;
+        const v0 = i * 3;
+        const v1 = (i + 1) * 3;
+        const t = i * 12;
+        // Inner band: (center0, center1, inner0), (center1, inner1, inner0)
+        indices[t] = v0 + 1;
+        indices[t + 1] = v1 + 1;
+        indices[t + 2] = v0;
+        indices[t + 3] = v1 + 1;
+        indices[t + 4] = v1;
+        indices[t + 5] = v0;
+        // Outer band: (outer0, outer1, center0), (outer1, center1, center0)
+        indices[t + 6] = v0 + 2;
+        indices[t + 7] = v1 + 2;
+        indices[t + 8] = v0 + 1;
+        indices[t + 9] = v1 + 2;
+        indices[t + 10] = v1 + 1;
+        indices[t + 11] = v0 + 1;
       }
       const geo = new MeshGeometry({
-        positions: new Float32Array(vertPairs * 4),
-        uvs: new Float32Array(vertPairs * 4),
+        positions: new Float32Array(wantedPosLen),
+        uvs: new Float32Array(wantedPosLen),
         indices,
       });
-      if (mesh) mesh.geometry.destroy();
-      mesh = new Mesh({ geometry: geo, texture });
-      mesh.blendMode = "normal";
-      this.#lightMeshes[index] = mesh;
-      this.container.addChild(mesh);
+      if (mesh) {
+        const oldGeo = mesh.geometry;
+        mesh.geometry = geo;
+        oldGeo.destroy(true);
+        if (mesh.texture !== texture) mesh.texture = texture;
+      } else {
+        mesh = new Mesh({ geometry: geo, texture });
+        mesh.blendMode = "normal";
+        mesh.zIndex = 2;
+        this.#lightMeshes[index] = mesh;
+        this.container.addChild(mesh);
+        added = true;
+      }
     } else if (mesh.texture !== texture) {
       mesh.texture = texture;
     }
@@ -512,16 +763,20 @@ export class BoxLayer {
     const uvs = mesh.geometry.uvs;
     for (let k = 0; k <= span; k++) {
       const ringIdx = (sample0 + k) % ringSegments;
-      const pIdx = k * 4;
+      const pIdx = k * 6;
       pos[pIdx] = base.innerX[ringIdx]!;
       pos[pIdx + 1] = base.innerY[ringIdx]!;
-      pos[pIdx + 2] = base.outerX[ringIdx]!;
-      pos[pIdx + 3] = base.outerY[ringIdx]!;
+      pos[pIdx + 2] = base.centerX[ringIdx]!;
+      pos[pIdx + 3] = base.centerY[ringIdx]!;
+      pos[pIdx + 4] = base.outerX[ringIdx]!;
+      pos[pIdx + 5] = base.outerY[ringIdx]!;
       const u = ((sample0 + k) / ringSegments - uStart) / lengthRatio;
       uvs[pIdx] = u;
       uvs[pIdx + 1] = 0;
       uvs[pIdx + 2] = u;
-      uvs[pIdx + 3] = 1;
+      uvs[pIdx + 3] = 0.5;
+      uvs[pIdx + 4] = u;
+      uvs[pIdx + 5] = 1;
     }
     mesh.geometry.getBuffer("aPosition").update();
     mesh.geometry.getBuffer("aUV").update();
@@ -530,24 +785,32 @@ export class BoxLayer {
     mesh.visible = true;
     if (mesh.parent !== this.container) {
       this.container.addChild(mesh);
+      added = true;
     }
+    return added;
   }
 
   #drawSheenMesh(
     index: number,
     shape: Extract<Shape, { shape: "rectangle" }>,
-  ): void {
+  ): boolean {
     const fill = shape.fill;
-    if (typeof fill !== "object" || fill.kind !== "linear") return;
-    if (!this.#sheenTexture) {
-      const peakAlpha =
-        fill.stops.reduce((max, s) => Math.max(max, s.opacity ?? 0), 0) || 0.34;
-      this.#sheenTexture = buildSheenTexture(peakAlpha);
+    if (typeof fill !== "object" || fill.kind !== "linear") return false;
+    const peakAlpha = fill.stops.reduce(
+      (max, s) => Math.max(max, s.opacity ?? 1),
+      0,
+    );
+    if (peakAlpha <= 0) {
+      const existing = this.#sheenMeshes[index];
+      if (existing) existing.visible = false;
+      return false;
     }
+
     const x = shape.x;
     const y = shape.y;
     const w = shape.width;
     const h = shape.height;
+    const r = Math.min(shape.corner ?? 0, w / 2, h / 2);
     const dx = fill.x1 - fill.x0;
     const dy = fill.y1 - fill.y0;
     const len2 = dx * dx + dy * dy || 1;
@@ -564,39 +827,62 @@ export class BoxLayer {
     ) {
       const existing = this.#sheenMeshes[index];
       if (existing) existing.visible = false;
-      return;
+      return false;
     }
 
-    const poly = clipBandPoly([
-      [x, y, u0],
-      [x + w, y, u1],
-      [x + w, y + h, u2],
-      [x, y + h, u3],
-    ]);
+    const poly = clipBandPoly(buildRoundedRectPoly(x, y, w, h, r, uAt));
     if (poly.length < 3) {
       const existing = this.#sheenMeshes[index];
       if (existing) existing.visible = false;
-      return;
+      return false;
     }
 
+    const texKey = fill.stops
+      .map(
+        (s) =>
+          `${s.offset.toFixed(3)}:${s.color}:${((s.opacity ?? 1) / peakAlpha).toFixed(3)}`,
+      )
+      .join("|");
+    let texture = this.#sheenTextures.get(texKey);
+    if (!texture) {
+      if (this.#sheenTextures.size >= 8) {
+        for (const t of this.#sheenTextures.values()) t.destroy(true);
+        this.#sheenTextures.clear();
+      }
+      texture = buildSheenTexture(fill.stops, peakAlpha);
+      this.#sheenTextures.set(texKey, texture);
+    }
+
+    let added = false;
     let mesh = this.#sheenMeshes[index];
     if (!mesh) {
+      const indices = new Uint32Array((maxSheenVerts - 2) * 3);
+      for (let i = 0; i < maxSheenVerts - 2; i++) {
+        indices[i * 3] = 0;
+        indices[i * 3 + 1] = i + 1;
+        indices[i * 3 + 2] = i + 2;
+      }
       const geo = new MeshGeometry({
-        positions: new Float32Array(12),
-        uvs: new Float32Array(12),
-        indices: new Uint32Array([0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5]),
+        positions: new Float32Array(maxSheenVerts * 2),
+        uvs: new Float32Array(maxSheenVerts * 2),
+        indices,
       });
-      mesh = new Mesh({ geometry: geo, texture: this.#sheenTexture });
+      mesh = new Mesh({ geometry: geo, texture });
       mesh.blendMode = "normal";
+      mesh.zIndex = 2;
       this.#sheenMeshes[index] = mesh;
       this.container.addChild(mesh);
+      added = true;
+    } else if (mesh.texture !== texture) {
+      mesh.texture = texture;
     }
 
     const pos = mesh.geometry.positions;
     const uvs = mesh.geometry.uvs;
-    const last = poly[poly.length - 1]!;
-    for (let i = 0; i < 6; i++) {
-      const p = poly[i] ?? last;
+    const count = Math.min(poly.length, maxSheenVerts);
+    const last = poly[count - 1]!;
+    for (let i = 0; i < maxSheenVerts; i++) {
+      const p = i < count ? poly[i]! : last;
       pos[i * 2] = p[0];
       pos[i * 2 + 1] = p[1];
       uvs[i * 2] = p[2];
@@ -604,38 +890,14 @@ export class BoxLayer {
     }
     mesh.geometry.getBuffer("aPosition").update();
     mesh.geometry.getBuffer("aUV").update();
-    mesh.alpha = shape.opacity ?? 1;
+    mesh.alpha = peakAlpha * (shape.opacity ?? 1);
     mesh.visible = true;
     if (mesh.parent !== this.container) {
       this.container.addChild(mesh);
+      added = true;
     }
+    return added;
   }
-}
-
-function computeSheetKey(simple: readonly Shape[]): string {
-  if (simple.length === 0) return "";
-  let key = `${simple.length}`;
-  for (const s of simple) {
-    const fill = typeof s.fill === "string" ? s.fill : "";
-    const line = typeof s.line === "string" ? s.line : "";
-    if (s.shape === "rectangle") {
-      key += `;R:${s.x.toFixed(1)},${s.y.toFixed(1)},${s.width.toFixed(1)},${s.height.toFixed(1)},${(s.corner ?? 0).toFixed(1)},${fill},${line},${(s.lineWidth ?? 0).toFixed(2)},${(s.opacity ?? 1).toFixed(4)}`;
-      if (s.openings) {
-        for (const hole of s.openings) {
-          if (hole.shape === "rectangle") {
-            key += `,H:${hole.x.toFixed(1)},${hole.y.toFixed(1)},${hole.width.toFixed(1)},${hole.height.toFixed(1)},${(hole.corner ?? 0).toFixed(1)}`;
-          } else {
-            key += `,HP:${hole.points.length}`;
-          }
-        }
-      }
-    } else if (s.shape === "ellipse") {
-      key += `;E:${s.x.toFixed(1)},${s.y.toFixed(1)},${s.width.toFixed(1)},${s.height.toFixed(1)},${fill},${(s.opacity ?? 1).toFixed(4)}`;
-    } else if (s.shape === "polygon") {
-      key += `;P:${s.points.length},${fill},${(s.opacity ?? 1).toFixed(4)}`;
-    }
-  }
-  return key;
 }
 
 function drawCanvasShape(
@@ -793,26 +1055,30 @@ function colorWithOpacity(color: string, opacity: number): string {
   return color;
 }
 
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
 function buildRingSamples(
   w: number,
   h: number,
   r: number,
   halfIn: number,
   halfOut: number,
-): {
-  readonly innerX: Float32Array;
-  readonly innerY: Float32Array;
-  readonly outerX: Float32Array;
-  readonly outerY: Float32Array;
-} {
+): RingSamples {
   const per = roundedRectPerimeter(w, h, r);
   const innerX = new Float32Array(ringSegments);
   const innerY = new Float32Array(ringSegments);
+  const centerX = new Float32Array(ringSegments);
+  const centerY = new Float32Array(ringSegments);
   const outerX = new Float32Array(ringSegments);
   const outerY = new Float32Array(ringSegments);
   const sw = Math.max(0, w - 2 * r);
   const sh = Math.max(0, h - 2 * r);
   const arc = (Math.PI / 2) * r;
+  // Clamp inner offset to the non-self-intersecting inner rectangle so corners never fold over.
+  const ixMax = Math.max(0, w / 2 - halfIn);
+  const iyMax = Math.max(0, h / 2 - halfIn);
   for (let i = 0; i < ringSegments; i++) {
     const pos = pointNormalOnRoundedRect(
       w,
@@ -823,13 +1089,15 @@ function buildRingSamples(
       arc,
       ((i / ringSegments) * per) % per,
     );
-    innerX[i] = pos.px - pos.nx * halfIn;
-    innerY[i] = pos.py - pos.ny * halfIn;
+    innerX[i] = clamp(pos.px - pos.nx * halfIn, -ixMax, ixMax);
+    innerY[i] = clamp(pos.py - pos.ny * halfIn, -iyMax, iyMax);
+    centerX[i] = pos.px;
+    centerY[i] = pos.py;
     outerX[i] = pos.px + pos.nx * halfOut;
     outerY[i] = pos.py + pos.ny * halfOut;
   }
 
-  return { innerX, innerY, outerX, outerY };
+  return { innerX, innerY, centerX, centerY, outerX, outerY };
 }
 
 function pointNormalOnRoundedRect(
@@ -885,18 +1153,19 @@ function pointNormalOnRoundedRect(
 }
 
 function buildLightTexture(
+  lineColor: string,
   shadowColor: string,
-  shadowOpacity: number,
-  coreW: number,
-  blur: number,
-  halfStrip: number,
+  coreRatio: number,
+  blurRatio: number,
 ): Texture {
   const width = 64;
   const height = 32;
   const data = new Uint8Array(width * height * 4);
+  const [lr, lg, lb] = parseHexRgb(lineColor);
   const [sr, sg, sb] = parseHexRgb(shadowColor);
-  const sigma = Math.max(0.5, blur * 0.65);
-  const coreHalf = coreW * 0.5;
+  const sigmaV = Math.max(0.02, blurRatio * 0.65);
+  const coreHalfV = coreRatio * 0.5;
+  const aaV = 1 / height;
   const edgeU = 0.2;
   const smoothstep01 = (t: number) => {
     const c = Math.max(0, Math.min(1, t));
@@ -905,19 +1174,19 @@ function buildLightTexture(
 
   for (let y = 0; y < height; y++) {
     const v = (y + 0.5) / height;
-    const distPx = Math.abs(v - 0.5) * 2 * halfStrip;
+    const distV = Math.abs(v - 0.5) * 2;
     const haloBase =
-      0.75 * shadowOpacity * Math.exp(-(distPx * distPx) / (2 * sigma * sigma));
-    const coreBase = smoothstep01((coreHalf + 0.9 - distPx) / 1.8);
+      0.75 * Math.exp(-(distV * distV) / (2 * sigmaV * sigmaV));
+    const coreBase = smoothstep01((coreHalfV + aaV - distV) / (2 * aaV));
     for (let x = 0; x < width; x++) {
       const u = x / (width - 1);
       const endTaper = smoothstep01(u / edgeU) * smoothstep01((1 - u) / edgeU);
       const halo = haloBase * endTaper;
       const core = coreBase * endTaper;
       const idx = (y * width + x) * 4;
-      data[idx] = Math.min(255, Math.round(sr * halo + 255 * core));
-      data[idx + 1] = Math.min(255, Math.round(sg * halo + 255 * core));
-      data[idx + 2] = Math.min(255, Math.round(sb * halo + 255 * core));
+      data[idx] = Math.min(255, Math.round(sr * halo + lr * core));
+      data[idx + 1] = Math.min(255, Math.round(sg * halo + lg * core));
+      data[idx + 2] = Math.min(255, Math.round(sb * halo + lb * core));
       data[idx + 3] = 0;
     }
   }
@@ -936,18 +1205,60 @@ function buildLightTexture(
   });
 }
 
-function buildSheenTexture(peakAlpha: number): Texture {
+function buildSheenTexture(
+  stops: readonly ColorStop[],
+  peakAlpha: number,
+): Texture {
   const width = 64;
   const height = 1;
   const data = new Uint8Array(width * height * 4);
+  const sorted = [...stops].sort((a, b) => a.offset - b.offset);
+  const parsed = sorted.map((s) => ({
+    offset: s.offset,
+    rgb: parseHexRgb(s.color),
+    alpha: (s.opacity ?? 1) / peakAlpha,
+  }));
+
   for (let x = 0; x < width; x++) {
     const u = x / (width - 1);
-    const s = Math.sin(Math.PI * u);
-    const v = Math.min(255, Math.round(255 * peakAlpha * s * s));
+    let r = 255;
+    let g = 255;
+    let b = 255;
+    let a = 0;
+    if (parsed.length === 1) {
+      [r, g, b] = parsed[0]!.rgb;
+      a = parsed[0]!.alpha;
+    } else if (parsed.length > 1) {
+      let lo = parsed[0]!;
+      let hi = parsed[parsed.length - 1]!;
+      if (u <= lo.offset) {
+        [r, g, b] = lo.rgb;
+        a = lo.alpha;
+      } else if (u >= hi.offset) {
+        [r, g, b] = hi.rgb;
+        a = hi.alpha;
+      } else {
+        for (let i = 0; i < parsed.length - 1; i++) {
+          const s0 = parsed[i]!;
+          const s1 = parsed[i + 1]!;
+          if (u >= s0.offset && u <= s1.offset) {
+            lo = s0;
+            hi = s1;
+            break;
+          }
+        }
+        const span = hi.offset - lo.offset || 1;
+        const t = (u - lo.offset) / span;
+        r = lo.rgb[0] + t * (hi.rgb[0] - lo.rgb[0]);
+        g = lo.rgb[1] + t * (hi.rgb[1] - lo.rgb[1]);
+        b = lo.rgb[2] + t * (hi.rgb[2] - lo.rgb[2]);
+        a = lo.alpha + t * (hi.alpha - lo.alpha);
+      }
+    }
     const idx = x * 4;
-    data[idx] = v;
-    data[idx + 1] = v;
-    data[idx + 2] = v;
+    data[idx] = Math.min(255, Math.round(r * a));
+    data[idx + 1] = Math.min(255, Math.round(g * a));
+    data[idx + 2] = Math.min(255, Math.round(b * a));
     data[idx + 3] = 0;
   }
   return new Texture({
@@ -973,6 +1284,38 @@ function parseHexRgb(hex: string): readonly [number, number, number] {
     ];
   }
   return [255, 255, 255];
+}
+
+function buildRoundedRectPoly(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  uAt: (px: number, py: number) => number,
+): [number, number, number][] {
+  if (r <= 0.5) {
+    return [
+      [x, y, uAt(x, y)],
+      [x + w, y, uAt(x + w, y)],
+      [x + w, y + h, uAt(x + w, y + h)],
+      [x, y + h, uAt(x, y + h)],
+    ];
+  }
+  const pts: [number, number, number][] = [];
+  const addArc = (cx: number, cy: number, a0: number, a1: number) => {
+    for (let i = 0; i <= cornerArcSteps; i++) {
+      const a = a0 + (i / cornerArcSteps) * (a1 - a0);
+      const px = cx + Math.cos(a) * r;
+      const py = cy + Math.sin(a) * r;
+      pts.push([px, py, uAt(px, py)]);
+    }
+  };
+  addArc(x + w - r, y + r, -Math.PI / 2, 0);
+  addArc(x + w - r, y + h - r, 0, Math.PI / 2);
+  addArc(x + r, y + h - r, Math.PI / 2, Math.PI);
+  addArc(x + r, y + r, Math.PI, (3 * Math.PI) / 2);
+  return pts;
 }
 
 function clipBandPoly(

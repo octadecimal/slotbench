@@ -326,14 +326,25 @@ export type Shape = {
       readonly y: number;
       readonly scaleX?: number;
       readonly scaleY?: number;
-      /** Reveals the stamp progressively clockwise around its outline (`0..1`) during arrival. */
-      readonly reveal?: {
-        readonly width: number;
-        readonly height: number;
-        readonly corner: number;
-        readonly inset: number;
-        readonly progress: number;
-      };
+      /** Reveals the stamp progressively during arrival (around a perimeter or growing corner arms). */
+      readonly reveal?:
+        | {
+            readonly kind?: "perimeter";
+            readonly width: number;
+            readonly height: number;
+            readonly corner: number;
+            readonly inset: number;
+            readonly progress: number;
+          }
+        | {
+            readonly kind: "corner";
+            readonly corner: "tl" | "tr" | "bl" | "br";
+            readonly originX: number;
+            readonly originY: number;
+            readonly radius: number;
+            readonly arm: number;
+            readonly fullArm: number;
+          };
     }
 );
 

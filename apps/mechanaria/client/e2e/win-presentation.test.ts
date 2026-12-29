@@ -179,6 +179,16 @@ test("win-highlight card without recorded rounds draws a box when mark is trigge
       glow: on("table"),
     },
   };
+  await page.route(/\/workbench\.html(?:\?|$)/, async (route) => {
+    const response = await route.fetch();
+    const html = await response.text();
+    const stripped = html.replace(
+      /(<script[^>]*id="recorded-rounds"[^>]*>)[\s\S]*?(<\/script>)/,
+      "$1{}$2",
+    );
+    expect(stripped).not.toBe(html);
+    await route.fulfill({ response, body: stripped });
+  });
   await page.clock.install();
   await page.goto(
     `/workbench.html?only=${highlightLib}&${highlightLib}=${JSON.stringify(choices)}`,

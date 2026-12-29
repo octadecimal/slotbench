@@ -10,7 +10,7 @@ import {
   type Shape,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { describe, expect, it } from "vitest";
-import { arrivalProgress, boxRules, boxShapes } from "./boxes.ts";
+import { arrivalProgress, boxRules, boxShapes, glowShape } from "./boxes.ts";
 import json from "./descriptor.json" with { type: "json" };
 import { winHighlight } from "./index.ts";
 
@@ -1378,6 +1378,144 @@ describe("gilded and corners boxes", () => {
           prev = cur;
         }
       }
+    }
+  });
+
+  it("updates dark sheet bounds on a layout turn even when the first cell position stays unchanged (A1)", async () => {
+    const clock = createStandInClock();
+    const stage = createStandInStage(clock.system, {
+      table: {
+        size: { x: -400, y: -250, width: 800, height: 500 },
+        elements: {
+          outlines: { x: 0, y: 0, width: 500, height: 300 },
+          reels: { x: 0, y: 0, width: 500, height: 300 },
+        },
+        portrait: {
+          size: { x: -300, y: -400, width: 600, height: 800 },
+          elements: {
+            outlines: { x: 0, y: 0, width: 500, height: 300 },
+            reels: { x: 0, y: 0, width: 500, height: 300 },
+          },
+        },
+        reels: {
+          element: "reels",
+          opening: { x: 0, y: 0, width: 500, height: 300 },
+          columns: 5,
+          rows: 3,
+        },
+      },
+    });
+    const audio = createStandInAudio(clock.system, {
+      chime: { kind: "effect", loops: false, volume: 1 },
+    });
+    const model = createModel(engineFields);
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    const systems: Record<string, unknown> = {
+      clock: clock.system,
+      audio: audio.system,
+      stage: stage.system,
+    };
+    const running = winHighlight.create({
+      settings: {
+        time: 600,
+        maxTime: 1200,
+        mediumLimit: 3,
+        bigLimit: 8,
+        strength: 1,
+        kind: "gilded",
+        color: "#ffe9b0",
+      },
+      references: { cells, sound: chime },
+      model: model.reader,
+      word: (k) => k,
+      system: ({ descriptor: { name } }) => systems[name] as never,
+    });
+    const element = stage.system.element(cells);
+    const shapes = (): readonly Shape[] => {
+      const [first] = stage.attached(element);
+      return first && "shapes" in first ? first.shapes : [];
+    };
+
+    const done = running.call("mark", { positions: [[0, 0]] });
+    clock.advance(640);
+    await done;
+    await running.call("hold");
+    const sheetBefore = shapes().find(
+      (s) => s.shape === "rectangle" && s.fill === "#000000",
+    );
+    expect(sheetBefore).toMatchObject(element.scene);
+
+    stage.turn("portrait");
+    const sheetAfter = shapes().find(
+      (s) => s.shape === "rectangle" && s.fill === "#000000",
+    );
+    expect(sheetAfter).toMatchObject(element.scene);
+  });
+
+  it("clips behind-symbol glow to the reel opening after arrival scaling (A3)", () => {
+    const opening = { x: 0, y: 0, width: 500, height: 300 };
+    const topLeftCell = { x: 0, y: 0, width: 100, height: 100 };
+    const shape = glowShape(
+      {
+        kind: "gilded",
+        color: "#ffe9b0",
+        cell: topLeftCell,
+        reel: 0,
+        now: 128,
+        startedAt: 0,
+        winStart: 0,
+        strength: 1,
+        sizeFactor: 1,
+        out: 1,
+        lineDim: 1,
+      },
+      opening,
+    );
+    expect(shape).toBeDefined();
+    expect(shape!.shape).toBe("stamp");
+    expect(shape!.clip).toEqual(opening);
+  });
+
+  it("grows corners arms during arrival instead of starting at full length (B1)", () => {
+    const cell = { x: 0, y: 0, width: 96, height: 97 };
+    const early = boxShapes({
+      kind: "corners",
+      color: "#ffe9b0",
+      cell,
+      reel: 0,
+      now: 100,
+      startedAt: 0,
+      winStart: 0,
+      strength: 1,
+      sizeFactor: 1,
+      out: 1,
+      lineDim: 1,
+    }).filter((s): s is Extract<Shape, { shape: "stamp" }> => s.shape === "stamp");
+    const settled = boxShapes({
+      kind: "corners",
+      color: "#ffe9b0",
+      cell,
+      reel: 0,
+      now: 560,
+      startedAt: 0,
+      winStart: 0,
+      strength: 1,
+      sizeFactor: 1,
+      out: 1,
+      lineDim: 1,
+    }).filter((s): s is Extract<Shape, { shape: "stamp" }> => s.shape === "stamp");
+
+    expect(early).toHaveLength(4);
+    expect(settled).toHaveLength(4);
+    for (const s of early) {
+      expect(s.reveal).toBeDefined();
+      expect(s.reveal && "kind" in s.reveal ? s.reveal.kind : undefined).toBe("corner");
+      if (s.reveal && "kind" in s.reveal && s.reveal.kind === "corner") {
+        expect(s.reveal.arm).toBeLessThan(s.reveal.fullArm);
+      }
+    }
+    for (const s of settled) {
+      expect(s.reveal).toBeUndefined();
     }
   });
 });

@@ -252,8 +252,46 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     return sheetTarget * easeInOut(share);
   };
 
-  let cachedSheetKey = "";
-  let cachedSheet: readonly Shape[] = [];
+  type SheetCache = {
+    readonly scene: Box;
+    readonly grid: readonly (readonly Box[])[];
+    readonly positions: readonly Position[];
+    readonly alpha: number;
+    readonly opening:
+      | {
+          readonly previous: readonly Position[];
+          readonly progress: number;
+        }
+      | undefined;
+    readonly shapes: readonly Shape[];
+  };
+  let cachedSheet: SheetCache | undefined;
+
+  const sameBox = (a: Box, b: Box) =>
+    a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+  const samePositions = (a: readonly Position[], b: readonly Position[]) =>
+    a.length === b.length &&
+    a.every((p, i) => p[0] === b[i]![0] && p[1] === b[i]![1]);
+  const sameGrid = (
+    a: readonly (readonly Box[])[],
+    b: readonly (readonly Box[])[],
+  ) =>
+    a === b ||
+    (a.length === b.length &&
+      a.every(
+        (col, r) =>
+          col.length === b[r]!.length &&
+          col.every((cell, c) => sameBox(cell, b[r]![c]!)),
+      ));
+  const sameOpening = (
+    a: SheetCache["opening"],
+    b: SheetCache["opening"],
+  ): boolean =>
+    a === b ||
+    (a !== undefined &&
+      b !== undefined &&
+      a.progress === b.progress &&
+      samePositions(a.previous, b.previous));
 
   const drawFrom = (
     positions: readonly KeptCell[],
@@ -274,32 +312,53 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     const glowGrid = glow?.grid;
 
     if (sheetAlpha > 0 && cells) {
-      if (openingState === undefined) {
-        let posKey = `${sheetAlpha.toFixed(4)}:${grid[0]?.[0]?.x ?? 0},${grid[0]?.[0]?.y ?? 0},${grid[0]?.[0]?.width ?? 0}`;
-        for (const p of positions) posKey += `|${p.reel},${p.row}`;
-        if (posKey !== cachedSheetKey) {
-          cachedSheetKey = posKey;
-          cachedSheet = sheetShapes(
-            cells.scene,
-            grid,
-            positions.map(({ reel, row }) => [reel, row] as const),
-            sheetAlpha,
-            undefined,
-          );
-        }
-        shapes.push(...cachedSheet);
-      } else {
-        cachedSheetKey = "";
-        shapes.push(
-          ...sheetShapes(
-            cells.scene,
-            grid,
-            positions.map(({ reel, row }) => [reel, row] as const),
+      const scene = cells.scene;
+      const posList: Position[] = positions.map(
+        ({ reel, row }) => [reel, row] as const,
+      );
+      if (
+        !cachedSheet ||
+        cachedSheet.alpha !== sheetAlpha ||
+        !sameBox(cachedSheet.scene, scene) ||
+        !samePositions(cachedSheet.positions, posList) ||
+        !sameOpening(cachedSheet.opening, openingState) ||
+        !sameGrid(cachedSheet.grid, grid)
+      ) {
+        const snapshotScene: Box = {
+          x: scene.x,
+          y: scene.y,
+          width: scene.width,
+          height: scene.height,
+        };
+        const snapshotGrid = grid.map((col) =>
+          col.map((c) => ({
+            x: c.x,
+            y: c.y,
+            width: c.width,
+            height: c.height,
+          })),
+        );
+        cachedSheet = {
+          scene: snapshotScene,
+          grid: snapshotGrid,
+          positions: posList,
+          alpha: sheetAlpha,
+          opening: openingState
+            ? {
+                previous: openingState.previous.map(([r, c]) => [r, c] as const),
+                progress: openingState.progress,
+              }
+            : undefined,
+          shapes: sheetShapes(
+            snapshotScene,
+            snapshotGrid,
+            posList,
             sheetAlpha,
             openingState,
           ),
-        );
+        };
       }
+      shapes.push(...cachedSheet.shapes);
     }
 
     for (const { reel, row, startedAt } of positions) {

@@ -281,16 +281,18 @@ function runGraph(
   };
 
   const { scope, everything } = runInside(top);
+  const runPhases = (phases: Phases) =>
+    runner.startSteps(stepsOfAnswers(phases, model));
   const start = (phases: Phases) => {
     stageRun?.resumeWalk?.();
-    return runner.startSteps(stepsOfAnswers(phases, model));
+    return runPhases(phases);
   };
   for (const [running, answered] of eventsOutsideTheRound(owned)) {
     const stop = running.listen((event, data) => {
       const answering = answered.get(event);
       if (!answering || stopped) return;
       const phases = inPhases(answering, () => ({ event: data }));
-      start(phases).done.catch(report);
+      runPhases(phases).done.catch(report);
     });
     listening.add(stop);
   }

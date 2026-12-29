@@ -395,13 +395,11 @@ async function countTextureUploads(page: Page) {
   });
 }
 
-test("gilded and corners upload zero textures once settled across 5 and 15 cells on held clock", async ({
-  page,
-}) => {
-  const checkUploads = async (
-    kind: "gilded" | "corners",
-    cellsCount: 5 | 15,
-  ) => {
+for (const kind of ["gilded", "corners"] as const) {
+  test(`${kind} uploads zero textures once settled across 5 and 15 cells on held clock`, async ({
+    page,
+  }) => {
+    const checkUploads = async (cellsCount: 5 | 15) => {
     const sub = join(temp, `uploads-${kind}-${cellsCount}`);
     await mkdir(sub, { recursive: true });
     const folder = await copyGame(sub, "sample-six");
@@ -410,6 +408,7 @@ test("gilded and corners upload zero textures once settled across 5 and 15 cells
     const gameDoc = JSON.parse(await readFile(gamePath, "utf8")) as {
       frontend: {
         children: { winPresentation: { settings: Record<string, unknown> } };
+        orchestrations: Record<string, unknown>;
       };
     };
     gameDoc.frontend.children.winPresentation.settings["counter.countUpTime"] =
@@ -417,6 +416,12 @@ test("gilded and corners upload zero textures once settled across 5 and 15 cells
     gameDoc.frontend.children.winPresentation.settings["counter.mediumTime"] =
       50;
     gameDoc.frontend.children.winPresentation.settings["counter.bigTime"] = 50;
+    // Keep award-applied held for 5 s so boxes stay active and moving after the 50 ms counter finishes.
+    gameDoc.frontend.orchestrations["holdFeature"] = {
+      title: "Keep win boxes held during upload count",
+      on: { round: "award-applied" },
+      do: [{ block: "wait-for-time", ms: 5000 }],
+    };
     await writeFile(gamePath, JSON.stringify(gameDoc));
 
     const bigRound = await findSampleSixRound(
@@ -449,9 +454,21 @@ test("gilded and corners upload zero textures once settled across 5 and 15 cells
     const dev = await openGame(page, folder, "big");
     try {
       await holdTime(page);
+      const restSnap = await page.screenshot({ clip: smallReelBox });
       await startRound(page);
       // Spin (1100 ms) + stagger (440 ms) + arrival (560 ms) + counter (50 ms) all settled by 2200 ms.
       await page.clock.runFor(2200);
+      const startSnap0 = await page.screenshot({ clip: smallReelBox });
+      await page.clock.runFor(200);
+      const startSnap1 = await page.screenshot({ clip: smallReelBox });
+      expect(
+        (await compare(page, startSnap0, restSnap, winAmountBox)).different,
+        `${kind} ${cellsCount} cells boxes visible at start of upload count`,
+      ).toBeGreaterThan(500);
+      expect(
+        (await compare(page, startSnap1, startSnap0, winAmountBox)).different,
+        `${kind} ${cellsCount} cells boxes moving at start of upload count`,
+      ).toBeGreaterThan(20);
       await page.evaluate(() => {
         (globalThis as { __texUploads?: number }).__texUploads = 0;
       });
@@ -462,6 +479,17 @@ test("gilded and corners upload zero textures once settled across 5 and 15 cells
       const uploads = await page.evaluate(
         () => (globalThis as { __texUploads?: number }).__texUploads ?? 0,
       );
+      const endSnap0 = await page.screenshot({ clip: smallReelBox });
+      await page.clock.runFor(200);
+      const endSnap1 = await page.screenshot({ clip: smallReelBox });
+      expect(
+        (await compare(page, endSnap0, restSnap, winAmountBox)).different,
+        `${kind} ${cellsCount} cells boxes visible at end of upload count`,
+      ).toBeGreaterThan(500);
+      expect(
+        (await compare(page, endSnap1, endSnap0, winAmountBox)).different,
+        `${kind} ${cellsCount} cells boxes moving at end of upload count`,
+      ).toBeGreaterThan(20);
       expect(uploads, `${kind} ${cellsCount} cells settled uploads`).toBe(0);
     } finally {
       await dev.close();
@@ -471,12 +499,11 @@ test("gilded and corners upload zero textures once settled across 5 and 15 cells
     }
   };
 
-  for (const kind of ["gilded", "corners"] as const) {
     for (const cellsCount of [5, 15] as const) {
-      await checkUploads(kind, cellsCount);
+      await checkUploads(cellsCount);
     }
-  }
-});
+  });
+}
 
 async function setupBigAndLoss(folder: string) {
   const bigRound = await findSampleSixRound(
