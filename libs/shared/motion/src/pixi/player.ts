@@ -71,6 +71,8 @@ export type MotionPlayer = {
   play(name: string, start: number, options?: PlayOptions): number | undefined;
   draw(time: number): void;
   stop(id: number, time?: number): void;
+  /** Release every playing and retained history. */
+  clear(): void;
   /** Release expired playings. Earlier times can no longer be sought. */
   forget(time: number): void;
   /** Keep playing clip IDs and refresh scene bindings and artwork. */
@@ -108,6 +110,9 @@ type RigView = {
   rig: Rig;
   position: ReelPosition | undefined;
   place: string | undefined;
+  parent: Container;
+  layers: string;
+  pictures: readonly [string, Texture | undefined][];
   drawing: ReturnType<typeof createRigDrawing>;
   rest: Container;
   renderable: boolean;
@@ -217,6 +222,18 @@ export function playMotion(
     return result;
   }
 
+  function rigPictures(rig: Rig): [string, Texture | undefined][] {
+    const ids = new Set<string>();
+    for (const p of rig.parts) {
+      ids.add(p.pictureId);
+      if (p.effects) ids.add(p.effects.shadow).add(p.effects.glow);
+    }
+    if (rig.variant.effects) {
+      ids.add(rig.variant.effects.shadow).add(rig.variant.effects.glow);
+    }
+    return [...ids].map((id) => [id, scene.pictures.get(id)]);
+  }
+
   function bind(rig: Rig, position?: ReelPosition) {
     const target = targetKey(rig.target);
     const key = rigKey(rig.target, position);
@@ -232,6 +249,9 @@ export function playMotion(
       rig,
       position,
       place,
+      parent: binding.parent,
+      layers: JSON.stringify(binding.layers),
+      pictures: rigPictures(rig),
       drawing: createRigDrawing(
         binding.parent,
         scene.pictures,
@@ -254,12 +274,13 @@ export function playMotion(
     for (const rig of chosen) checkRigPictures(scene.pictures, rig);
     try {
       for (const rig of chosen) {
-        if (rig.target.kind !== "element") continue;
+        if (rig.target.kind !== "element" || rigs.has(rigKey(rig.target)))
+          continue;
         const view = bind(rig);
         if (view) showRig(view, drawMovement(rig, [], 0));
       }
     } catch (error) {
-      clear();
+      reset();
       throw error;
     }
   }
@@ -330,8 +351,12 @@ export function playMotion(
     play.visuals.clear();
   }
 
-  function clear() {
+  function releasePlays() {
     for (const play of plays.values()) release(play);
+  }
+
+  function reset() {
+    releasePlays();
     for (const view of rigs.values()) {
       showRig(view, undefined);
       view.drawing.destroy();
@@ -340,13 +365,69 @@ export function playMotion(
     boxes.clear();
   }
 
-  function longestBlend() {
-    let longest = blendMs;
-    for (const play of plays.values()) {
-      if (play.blend !== undefined && play.blend > longest)
-        longest = play.blend;
+  function movementSubjects(play: Started): string[] {
+    if (play.clip.kind === "movement") {
+      return [rigKey(play.clip.target, play.position)];
     }
-    return longest;
+    if (play.clip.kind !== "sequence") return [];
+    const keys = new Set<string>();
+    for (const block of sequenceEntries(
+      clips,
+      play.clip,
+      play.start,
+      play.position,
+      play.end,
+    ) ?? []) {
+      if (block.clip.kind !== "movement") continue;
+      const pos =
+        block.place.kind === "reel"
+          ? block.place
+          : block.place.kind === "game"
+            ? play.position
+            : undefined;
+      keys.add(rigKey(block.clip.target, pos));
+    }
+    return [...keys];
+  }
+
+  function keepPlays(time: number): Set<number> {
+    const kept = new Set<number>();
+    const bySubject = new Map<string, [number, Started][]>();
+    for (const [id, play] of plays) {
+      if (play.end > time) kept.add(id);
+      for (const key of movementSubjects(play)) {
+        const list = bySubject.get(key);
+        if (list) list.push([id, play]);
+        else bySubject.set(key, [[id, play]]);
+      }
+    }
+    for (const list of bySubject.values()) {
+      list.sort(
+        (a, b) => b[1].end - a[1].end || b[1].start - a[1].start || b[0] - a[0],
+      );
+      const alive: Started[] = [];
+      let ended = 0;
+      for (const [id, play] of list) {
+        if (play.end > time) {
+          alive.push(play);
+          continue;
+        }
+        if (ended >= 3 || !alive.length) continue;
+        const needed =
+          play.end + blendMs > time ||
+          alive.some(
+            (other) =>
+              other.start <= play.end &&
+              other.start + (other.blend ?? blendMs) > time,
+          );
+        if (needed) {
+          ended += 1;
+          kept.add(id);
+          alive.push(play);
+        }
+      }
+    }
+    return kept;
   }
 
   function draw(time: number) {
@@ -354,12 +435,12 @@ export function playMotion(
     checkTime(time);
     lastTime = time;
 
-    const keepBlend = longestBlend();
+    const kept = keepPlays(time);
     const starts = movementStarts(
       clips,
-      [...plays.values()].filter(
-        ({ start, end }) => start <= time && end + keepBlend > time,
-      ),
+      [...plays]
+        .filter(([id, { start }]) => start <= time && kept.has(id))
+        .map(([, play]) => play),
     );
     for (const { clip, start, end, position } of starts) {
       if (clip.target.kind === "symbol" && start <= time && time < end) {
@@ -529,24 +610,55 @@ export function playMotion(
       }
       if (lastTime !== undefined) draw(lastTime);
     },
+    clear() {
+      releasePlays();
+      plays.clear();
+      if (lastTime !== undefined) draw(lastTime);
+    },
     forget(time) {
       checkTime(time);
-      const keepBlend = longestBlend();
+      const kept = keepPlays(time);
       for (const [id, play] of plays) {
-        const blend =
-          play.clip.kind === "movement" || play.clip.kind === "sequence"
-            ? keepBlend
-            : 0;
-        if (play.end + blend > time) continue;
+        if (kept.has(id)) continue;
         release(play);
         plays.delete(id);
       }
     },
     update(next) {
       if (destroyed) return;
-      clear();
+      releasePlays();
       motion = next;
       clips = clipIndex(next);
+      boxes.clear();
+      for (const [key, view] of rigs) {
+        const chosen =
+          view.rig.target.kind === "element"
+            ? rigForTarget(view.rig.target)
+            : undefined;
+        const binding =
+          chosen === view.rig ? scene.rig(chosen, view.position) : undefined;
+        if (
+          binding &&
+          binding.parent === view.parent &&
+          binding.rest === view.rest &&
+          JSON.stringify(binding.layers) === view.layers &&
+          view.pictures.every(([id, tex]) => scene.pictures.get(id) === tex)
+        ) {
+          for (const follower of view.followers) {
+            if (follower.active) restoreFollower(follower);
+          }
+          view.followers = collectFollowers(
+            view.rig,
+            binding.parent,
+            binding.layers,
+          );
+          view.subjectBones = subjectBoneIds(motion, view.rig.target);
+          continue;
+        }
+        showRig(view, undefined);
+        view.drawing.destroy();
+        rigs.delete(key);
+      }
       bindElements();
       for (const [id, play] of plays) {
         const clip = clips.get(play.clip.id);
@@ -562,7 +674,7 @@ export function playMotion(
     destroy() {
       if (destroyed) return;
       destroyed = true;
-      clear();
+      reset();
       plays.clear();
     },
   };

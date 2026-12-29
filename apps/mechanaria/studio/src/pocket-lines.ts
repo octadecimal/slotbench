@@ -1,4 +1,5 @@
 import pocketTable from "mechanaria-pocket-lines/scene/scene.json" with { type: "json" };
+import pocketMotion from "mechanaria-pocket-lines/scene/motion-6dc580de.json" with { type: "json" };
 import { mustPass } from "mechanaria-engine-core/contract";
 import { checkRoundAnswer } from "mechanaria-engine-core/wire";
 import manifest from "mechanaria-pocket-lines/assets/manifest.json" with { type: "json" };
@@ -9,6 +10,7 @@ import type { SampleRound } from "mechanaria-studio-editing/rounds";
 /** What the game's library brings besides its document. Vite serves the manifest's files. */
 export { manifest };
 export const scenes = { "pocket-table": pocketTable };
+export const motions = { "pocket-table": pocketMotion };
 
 const bet = "100";
 /** Made up, because no server is asked. The bet has left the balance of an answer. */

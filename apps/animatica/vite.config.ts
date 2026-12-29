@@ -1,12 +1,44 @@
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defaultClientConditions, defineConfig } from "vite";
+import { sceneFolderPlugin } from "./server/index.ts";
+import {
+  configuredGameFolder,
+  copies,
+  ports,
+  repository,
+  served,
+} from "./server/settings.ts";
 
-export default defineConfig(({ mode }) => ({
-  plugins: [react()],
-  server: {
-    host: "127.0.0.1",
-    port: mode === "edit" ? 5294 : 5293,
-    strictPort: true,
-  },
-  preview: { host: "127.0.0.1", port: 5296, strictPort: true },
-}));
+// Only the mode "edit" opens the game's own folder, so a plain `vite` always works on a fresh copy.
+// Each command has its own port and setting, so a shared `dev` port can never reach `edit`.
+export default defineConfig(({ mode }) => {
+  const edits = mode === "edit";
+  const listensOn = ports()[edits ? "edit" : "dev"];
+  return {
+    base: "./",
+    resolve: {
+      conditions: ["@slotbench/source", ...defaultClientConditions],
+    },
+    cacheDir: `node_modules/.vite/${mode}`,
+    plugins: [
+      react(),
+      ...(mode === "test"
+        ? []
+        : [
+            sceneFolderPlugin({
+              repository,
+              gameFolder: configuredGameFolder(),
+              copies: edits ? undefined : copies,
+              listensOn,
+            }),
+          ]),
+    ],
+    server: {
+      host: "127.0.0.1",
+      port: listensOn.port,
+      strictPort: true,
+      fs: { allow: served },
+    },
+    preview: { host: "127.0.0.1", port: 5296, strictPort: true },
+  };
+});

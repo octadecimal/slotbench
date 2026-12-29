@@ -162,6 +162,7 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
   const inUse = saved.find(split => split.id === shown?.of);
   const offered = !!load && !!inUse;
   const refined = !!inUse && shown?.shown !== inUse;
+  const stripEdge = refined && repairs.some(({ of, layer }) => of === inUse?.id && layer === 'reels');
   /** The corrected edges of one layer that this scene can use, oldest first. */
   const repairsOf = (layer: RepairLayer) => repairs.filter(repair => repair.of === inUse?.id && repair.layer === layer);
   const again = new Set(entries.flatMap(({ jobId, message }) => message.kind === 'action' && message.action.kind === 'splitAgain' ? [jobId] : []));
@@ -306,7 +307,7 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
   const inspector = <>
     {repair ? <>
       <h3>{name(repair)}</h3>
-      <p>Applying it changes every layer together, because they are cut from one picture.</p>
+      <p>Applying it changes every layer together, because they are cut from one picture.{repair.layer === 'reels' && ' Look at all four sides of both.'}</p>
       {foreign && <p>This corrects another split. Bring that split back first, then apply this.</p>}
     </> : <fieldset className="split-list" disabled={applying}>
       <legend>Finished splits</legend>
@@ -352,7 +353,7 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
     inspection, inspector, controls, compare, saving,
     /** Whether the split that made the shown layers is saved, so that an edge can be corrected. */
     known: !!inUse,
-    candidates: repairsOf, refined, restoring: restoring || applying, restore: () => { void restore(); },
+    candidates: repairsOf, refined, stripEdge, restoring: restoring || applying, restore: () => { void restore(); },
     toolbar: offered && <>
       <Button disabled={!ready || running} title={running ? 'A split is still going. Follow it in Chat.' : 'Split the approved concept into layers again'}
         onClick={() => ask(true)}>Split again</Button>

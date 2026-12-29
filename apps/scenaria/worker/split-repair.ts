@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { z } from 'zod';
 import { Artwork, artworkStore, getArtwork } from '../../../libs/scenaria/artwork/index.ts';
-import { splitLayers, type Layers, type LayersInput } from '../../../libs/scenaria/concept-layers/index.ts';
+import { withoutForeground } from '../../../libs/scenaria/concept-layers/assembly.ts';
+import { scale, splitLayers, type Layers, type LayersInput } from '../../../libs/scenaria/concept-layers/index.ts';
 import { InpaintOperation, RepairSplit, Workflow, type OperationResult } from '../../../libs/scenaria/contracts/index.ts';
 import { appendChat, publishResult, savedSplits } from '../../../libs/scenaria/jobs/index.ts';
 import type { openDatabase, Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
@@ -10,11 +11,12 @@ import { ProviderError } from '../../../libs/scenaria/provider/index.ts';
 import { InvalidLayerArtwork } from '../../../libs/scenaria/provider/layers.ts';
 import { selectFillWorkflow } from '../../../libs/scenaria/provider/workflows.ts';
 import { currentClaim, type Decision, type Job } from '../../../libs/scenaria/queue/index.ts';
+import { findPaintedOpening } from '../../../libs/scenaria/reel-art/index.ts';
 import { checkReels } from '../../../libs/scenaria/scene/index.ts';
 import { isEdgeLayer, isFillLayer, pictureFiles, readSplit, repairLayerText, repairName, saveSplit } from '../../../libs/scenaria/splits/index.ts';
 import { fillLayer, fillRequest } from '../../../libs/scenaria/splits/fill.ts';
-import { repairInput } from '../../../libs/scenaria/splits/repair.ts';
-import { reelAreaFault } from '../../../libs/scenaria/splits/reel-area.ts';
+import { repairInput, tighterReelInput } from '../../../libs/scenaria/splits/repair.ts';
+import { isVerticalStripMask, reelAreaFault } from '../../../libs/scenaria/splits/reel-area.ts';
 import { markedLayers, nothingHidden } from '../../../libs/scenaria/splits/repair-request.ts';
 import { layerSeed } from './build-art.ts';
 import { advance, publishStep, scope } from './build-step.ts';
@@ -54,7 +56,7 @@ export function fillResolver(db: Database, root: string): JobLayerResolver {
     }
     const found = await marked(db, store, job);
     signal.throwIfAborted();
-    const request = found && isFillLayer(found.asked.layer) && fillRequest(found.saved.input, found.asked.layer, found.asked.marks);
+    const request = found && isFillLayer(found.asked.layer) && found.asked.marks && fillRequest(found.saved.input, found.asked.layer, found.asked.marks);
     if (!request) throw new InvalidLayerArtwork();
     return { source: request.source };
   };
@@ -64,32 +66,61 @@ export function fillResolver(db: Database, root: string): JobLayerResolver {
  * Corrects the edge of a finished split's layer from the artist's marks, which needs no image model, or fills a
  * hidden area of it. `allowed` is the worker's split grant for a fill.
  */
-export function repairHandler(db: Database, root: string, allowed: boolean): Handler {
+export function repairHandler(db: Database, root: string, allowed: boolean, localTighterEdge = false): Handler {
   const store = artworkStore(db, root);
 
-  async function repair(job: Job): Promise<Decision> {
-    const { projectId } = job, found = await marked(db, store, job);
-    if (!found) return { kind: 'blocked', reason: 'invalid_artwork' };
-    const { of, shown, scene, saved, asked: { layer, marks } } = found;
-    if (!isEdgeLayer(layer)) return { kind: 'blocked' };
-    const input = repairInput(saved.input, layer, marks);
-    if (!input) return { kind: 'blocked', message: 'The marks don’t change this edge.' };
+  async function validateAndSaveReels(job: Job, found: NonNullable<Awaited<ReturnType<typeof marked>>>, input: LayersInput, allowStrips: boolean, tighter = false): Promise<Decision> {
+    const { projectId } = job, { of, shown, scene, saved } = found;
     const { grid, layouts: { landscape: { size } } } = scene;
-    let fits = true;
-    if (layer === 'reels') {
-      const mask = input.reelMask.pixels;
-      if (!mask.some(value => value >= 128)) return { kind: 'blocked', message: 'The marks leave no reel area.' };
-      // Measured from the split itself, or one correction after another could take the reel area out of the frame.
-      const split = db.read(tx => savedSplits(tx, projectId)).find(({ id }) => id === of)!;
-      const first = shown.id === split.id ? saved : await savedPictures(() => readSplit(store, projectId, split));
-      if (!first) return { kind: 'blocked', reason: 'invalid_artwork' };
-      const fault = reelAreaFault(first.input, input);
-      if (fault) return { kind: 'blocked', message: fault };
-      const rest = checkReels({ grid, size, mask }), middle = checkReels({ grid, size, mask, offset: .5 });
-      if (!rest.passes || !middle.passes) return { kind: 'blocked', message: 'The reel area wouldn’t cut the symbols cleanly there.' };
-      fits = rest.fits;
+    const mask = input.reelMask.pixels;
+    if (!mask.some(value => value >= 128)) {
+      return { kind: 'blocked', message: tighter ? 'The finder left no reel area. Correct the reel area by hand if needed.' : 'The marks leave no reel area.' };
     }
-    return save(job, found, { input, layers: splitLayers(input) }, fits ? '' : ' The grid won’t fit this reel area, so choose Fit grid after you apply it.');
+    // Measured from the split itself, or one correction after another could take the reel area out of the frame.
+    const split = db.read(tx => savedSplits(tx, projectId)).find(({ id }) => id === of)!;
+    const first = shown.id === split.id ? saved : await savedPictures(() => readSplit(store, projectId, split));
+    if (!first) return { kind: 'blocked', reason: 'invalid_artwork' };
+    const fault = reelAreaFault(first.input, input, grid.columns, allowStrips);
+    if (fault) {
+      if (!tighter) return { kind: 'blocked', message: fault };
+      const message = fault.includes('separate parts')
+        ? 'The tighter edge would split the reel area into separate parts. Correct the reel area by hand if needed.'
+        : fault.includes('hole')
+          ? 'The tighter edge would leave a hole in the reel area. Correct the reel area by hand if needed.'
+          : 'The tighter edge would break through the frame. Correct the reel area by hand if needed.';
+      return { kind: 'blocked', message };
+    }
+    const rest = checkReels({ grid, size, mask }), middle = checkReels({ grid, size, mask, offset: .5 });
+    if (!rest.passes || !middle.passes) return { kind: 'blocked', message: 'The reel area wouldn’t cut the symbols cleanly there.' };
+    return save(job, found, { input, layers: splitLayers(input) }, rest.fits ? '' : ' The grid won’t fit this reel area, so choose Fit grid after you apply it.');
+  }
+
+  async function repair(job: Job): Promise<Decision> {
+    const found = await marked(db, store, job);
+    if (!found) return { kind: 'blocked', reason: 'invalid_artwork' };
+    const { saved, asked, scene: { grid, layouts: { landscape: { size } } } } = found;
+    if (!isEdgeLayer(asked.layer) || !asked.marks) return { kind: 'blocked' };
+    const input = repairInput(saved.input, asked.layer, asked.marks);
+    if (!input) return { kind: 'blocked', message: 'The marks don’t change this edge.' };
+    if (asked.layer === 'reels') {
+      const existingStrips = isVerticalStripMask(scale(saved.input.reelMask, size, 1), size, grid.columns);
+      return validateAndSaveReels(job, found, input, existingStrips);
+    }
+    return save(job, found, { input, layers: splitLayers(input) }, '');
+  }
+
+  async function tighterEdge(job: Job): Promise<Decision> {
+    const found = await marked(db, store, job);
+    if (!found) return { kind: 'blocked', reason: 'invalid_artwork' };
+    const { scene: { grid, layouts: { landscape: { size } } }, saved } = found;
+    const bare = withoutForeground(saved.input), given = scale(saved.input.reelMask, size, 1);
+    const opening = findPaintedOpening(bare, given, size, grid.columns);
+    if (opening.uncertain) {
+      return { kind: 'blocked', message: 'Scenaria couldn’t find a tighter edge for this reel area. Correct the reel area by hand if needed.' };
+    }
+    const input = tighterReelInput(saved.input, opening.mask);
+    if (!input) return { kind: 'blocked', message: 'The finder found no tighter edge for this reel area.' };
+    return validateAndSaveReels(job, found, input, true, true);
   }
 
   /** Saves the layers made again as a candidate, with the model's own picture when there is one. */
@@ -116,8 +147,9 @@ export function repairHandler(db: Database, root: string, allowed: boolean): Han
   async function startFill(job: Job): Promise<Decision> {
     const found = await marked(db, store, job);
     if (!found) return { kind: 'blocked', reason: 'invalid_artwork' };
-    const { shown, scene, saved, asked: { layer, marks } } = found;
-    const request = isFillLayer(layer) && fillRequest(saved.input, layer, marks);
+    const { shown, scene, saved, asked } = found;
+    const { layer } = asked;
+    const request = isFillLayer(layer) && asked.marks && fillRequest(saved.input, layer, asked.marks);
     if (!isFillLayer(layer) || !request) return { kind: 'blocked', message: nothingHidden };
     const framed = !!shown.layers.frame, { prompt } = db.read(tx => getArtwork(tx, job.projectId, shown.conceptId));
     const step: z.infer<typeof FillStep> = { workflow: selectFillWorkflow(layer === 'frame'), operation: {
@@ -132,10 +164,11 @@ export function repairHandler(db: Database, root: string, allowed: boolean): Han
     if (!made || !equal(made.operation, operation) || !equal(result.workflow, workflow) || !equal(dimensions, operation.dimensions)) return { kind: 'reject' };
     const found = await marked(db, store, job);
     if (!found) return { kind: 'blocked', reason: 'invalid_artwork' };
-    const { shown, saved, asked: { layer, marks } } = found;
-    if (!isFillLayer(layer)) return { kind: 'blocked' };
+    const { shown, saved, asked } = found;
+    const { layer } = asked;
+    if (!isFillLayer(layer) || !asked.marks) return { kind: 'blocked' };
     const { regions, prompt } = operation, { original, processing, seed, settings = {} } = made, id = randomUUID();
-    const filled = fillLayer(saved.input, layer, marks, rgba);
+    const filled = fillLayer(saved.input, layer, asked.marks, rgba);
     if (!filled || filled.share < unchanged) return { kind: 'blocked', message: 'The image model left the marked area nearly as it was. Try again for another result, or mark a different area.' };
     const insert = await savedPictures(() => store.stagePublication(job.projectId, {
       variant: { id, assetId: 'split-fill', sourceId: id, pivot: { x: dimensions.width / 2, y: dimensions.height / 2 },
@@ -149,7 +182,13 @@ export function repairHandler(db: Database, root: string, allowed: boolean): Han
 
   return {
     input(job) {
-      if (!RepairSplit.parse(job.payload).fill) return { local: () => repair(job) };
+      const asked = RepairSplit.parse(job.payload);
+      if ('tighter' in asked && asked.tighter) {
+        return localTighterEdge
+          ? { local: () => tighterEdge(job) }
+          : { local: () => Promise.resolve({ kind: 'blocked', message: 'Trying a tighter edge isn’t enabled on this worker.' }) };
+      }
+      if (!asked.fill) return { local: () => repair(job) };
       if (!allowed) return { local: () => Promise.resolve({ kind: 'blocked', message: 'Local fill of a split isn’t enabled on this worker.' }) };
       const step = FillStep.safeParse(job.checkpoint);
       return step.success ? { ...step.data, seed: layerSeed(job, 'split-fill') } : { local: () => startFill(job) };

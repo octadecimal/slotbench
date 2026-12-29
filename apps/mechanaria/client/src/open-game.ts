@@ -4,7 +4,7 @@ import { buildGraph } from "mechanaria-engine-core/graph";
 import { createEngine } from "mechanaria-engine-core/walk";
 import { checkGameFingerprint } from "mechanaria-engine-core/wire";
 import { createNetwork } from "mechanaria-engine-frontend/systems/network";
-import { checkFrontend } from "./check-frontend.ts";
+import { checkFrontendErrors } from "./check-frontend.ts";
 import type { PageGame } from "./game-files.ts";
 import { scenesOf } from "./game-parts.ts";
 import { registry } from "./registry.ts";
@@ -15,7 +15,7 @@ const report = (failure: unknown) => console.error(failure);
 
 /** Checks a game document, or says everything that keeps it from running. */
 function mustRun(files: PageGame) {
-  const { errors } = checkFrontend(files);
+  const errors = checkFrontendErrors(files);
   if (errors.length === 0) return;
   const lines = errors.map(({ at, message }) => `${at}: ${message}`);
   throw new Error(lines.join("\n"));

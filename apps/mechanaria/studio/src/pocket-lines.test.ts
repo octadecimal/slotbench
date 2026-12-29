@@ -14,7 +14,7 @@ import facts from "mechanaria-pocket-lines/math/facts.json" with { type: "json" 
 import identity from "mechanaria-pocket-lines/math/identity.json" with { type: "json" };
 import { readScenes } from "mechanaria-studio-preview";
 import { expect, it } from "vitest";
-import { rounds, scenes } from "./pocket-lines.ts";
+import { motions, rounds, scenes } from "./pocket-lines.ts";
 import { registry } from "./registry.ts";
 
 const game = mustPass("The game", checkGame(document));
@@ -32,7 +32,7 @@ it("has a game that runs with the studio's libraries, scene and math", () => {
       engineFields,
     },
     math,
-    scenes: readScenes(scenes).read(),
+    scenes: readScenes(scenes, motions).read(),
   });
   expect(errors).toEqual([]);
   expect(game.math.identity).toBe(identity.mathHash);

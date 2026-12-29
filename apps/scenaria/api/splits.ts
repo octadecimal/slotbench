@@ -13,7 +13,7 @@ import { command, parse } from './jobs.ts';
 
 /** Splits a finished scene's picture again, and lists every finished split. Applying one is an edit of the scene. */
 export function splitController(db: ReturnType<typeof openDatabase>, artworkRoot: string | undefined,
-  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, checkModels?: CheckModels, splits = !!checkModels) {
+  requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, checkModels?: CheckModels, splits = !!checkModels, local = false) {
   const store = artworkRoot && artworkStore(db, artworkRoot);
   function project(tx: Snapshot, req: FastifyRequest, id: string) {
     const ownerId = requireAccount(tx, req).id;
@@ -54,7 +54,10 @@ export function splitController(db: ReturnType<typeof openDatabase>, artworkRoot
       const scope = db.read(tx => project(tx, req, id));
       const input = parse(SubmitRepair, req.body);
       try {
-        if (input.fill) {
+        if ('tighter' in input && input.tighter && !local) {
+          throw new RepairRefused('Trying a tighter edge is only available in the local app.');
+        }
+        if ('fill' in input && input.fill) {
           if (!store || !splits) throw new RepairRefused('This app can’t fill a layer of a split.');
           await checkFill(db, store, scope, input, checkModels);
         }

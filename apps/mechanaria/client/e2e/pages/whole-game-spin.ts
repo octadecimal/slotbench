@@ -16,6 +16,7 @@ declare global {
   interface Window {
     spinProof: {
       readonly stage: PageStage;
+      readonly draws: () => number;
       startSpin(): void;
       stopSpin(): void;
       advance(ms: number): void;
@@ -46,6 +47,7 @@ await assets.load();
 const params = new URLSearchParams(location.search);
 const manual = params.has("manual") ? createStandInClock() : undefined;
 const clock = manual ?? createClock();
+let draws = 0;
 const stage = await createStage({
   canvas,
   clock: clock.system,
@@ -53,6 +55,9 @@ const stage = await createStage({
   scenes: { [scene.id]: scene },
   onStage: [scene.id],
   ...(params.has("bonus") && { initialLooks: new Map([[scene.id, "bonus"]]) }),
+  afterDraw: () => {
+    draws += 1;
+  },
 });
 
 const model = createModel({
@@ -108,6 +113,7 @@ stage.draw();
 
 window.spinProof = {
   stage,
+  draws: () => draws,
   startSpin: () => {
     void runningReels.call("spin", {});
   },

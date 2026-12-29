@@ -51,7 +51,19 @@ export function colorsOf(picture: Picture, size: Dimensions) {
  */
 export function repairInput(input: LayersInput, layer: EdgeLayer, marks: Marks): LayersInput | undefined {
   const size = { width: input.concept.width, height: input.concept.height };
-  const repaired = corrected(input, layer, size, paint(size, marks));
+  return finishRepair(input, corrected(input, layer, size, paint(size, marks)), size);
+}
+
+/** What `splitLayers` is given when the painted-opening finder replaces the reel mask. */
+export function tighterReelInput(input: LayersInput, reel: Uint8Array): LayersInput | undefined {
+  const size = { width: input.concept.width, height: input.concept.height };
+  const before = scale(input.reelMask, size, 1);
+  const none = new Uint8Array(before.length);
+  const tidy = tidyReels(reel, before, { keep: none, remove: none }, size);
+  return finishRepair(input, applyReelMask(input, size, tidy), size);
+}
+
+function finishRepair(input: LayersInput, repaired: LayersInput, size: Dimensions): LayersInput | undefined {
   // Where the marks changed what shows, the layers behind a soft edge take the concept's own color. Over
   // another one, no color of the soft pixel could always match the concept. Behind a Foreground that the
   // marks left alone, the concept shows the Foreground, so the fills stay.
@@ -76,31 +88,18 @@ export function repairInput(input: LayersInput, layer: EdgeLayer, marks: Marks):
   return { ...repaired, background: behind(repaired.background), ...frame && { frame: { ...frame, fill: behind(frame.fill) } } };
 }
 
-function corrected(input: LayersInput, layer: EdgeLayer, size: Dimensions, { keep, remove }: ReturnType<typeof paint>): LayersInput {
-  if (layer === 'frame') scale(input.reelMask, size, 1).forEach((value, i) => { if (value >= 254) keep[i] = remove[i] = 0; });
-  const picture = (pixels: Uint8Array): Picture => ({ ...size, pixels });
-  const mark = (coverage: Uint8Array) => coverage.map((value, i) => Math.min(Math.max(value, keep[i]!), 255 - remove[i]!));
-  const foreground = scale(input.foreground, size, 1);
-  if (layer === 'foreground') return { ...input, foreground: picture(mark(foreground)) };
+function extendedFrame({ fill }: NonNullable<LayersInput['frame']>, size: Dimensions, was: Uint8Array, coverage: Uint8Array, bare: Uint8Array) {
+  const colors = colorsOf(fill, size);
+  coverage.forEach((value, i) => { if (value > was[i]!) colors.set(bare.subarray(i * 4, i * 4 + 3), i * 4); });
+  return { coverage: { ...size, pixels: coverage }, fill: { ...size, pixels: colors } };
+}
 
+function applyReelMask(input: LayersInput, size: Dimensions, reel: Uint8Array): LayersInput {
+  const picture = (pixels: Uint8Array): Picture => ({ ...size, pixels });
+  const before = scale(input.reelMask, size, 1), reelMask = picture(reel);
+  const changed = reel.map((value, i) => value === before[i] ? 0 : 1);
   const { frame, background } = input;
   const own = frame && scale(frame.coverage, size, 1);
-  /** The Frame with more coverage. Its fill never colored those pixels, so what stands behind the Foreground does. */
-  function extended({ fill }: NonNullable<LayersInput['frame']>, was: Uint8Array, coverage: Uint8Array, bare: Uint8Array) {
-    const colors = colorsOf(fill, size);
-    coverage.forEach((value, i) => { if (value > was[i]!) colors.set(bare.subarray(i * 4, i * 4 + 3), i * 4); });
-    return { coverage: picture(coverage), fill: picture(colors) };
-  }
-
-  if (layer === 'frame') {
-    if (!frame || !own) throw new RangeError('Expected a separated frame');
-    const front = picture(foreground.map((value, i) => Math.min(value, 255 - keep[i]!)));
-    return { ...input, foreground: front,
-      frame: extended(frame, own, mark(own), withoutForeground({ concept: input.concept, foreground: front, background, frame })) };
-  }
-
-  const before = scale(input.reelMask, size, 1), reel = tidyReels(mark(before), before, { keep, remove }, size), reelMask = picture(reel);
-  const changed = reel.map((value, i) => value === before[i] ? 0 : 1);
   const bare = withoutForeground({ concept: input.concept, foreground: input.foreground, background, frame });
   let repaired: LayersInput = { ...input, reelMask };
   if (frame && own) {
@@ -111,7 +110,7 @@ function corrected(input: LayersInput, layer: EdgeLayer, size: Dimensions, { kee
     // An edge close to the outside of the rail must not take scenery from past it.
     const enclosed = fillHoles(rail, size), closed = before.every((value, i) => !value || enclosed[i]);
     const given = connectedTo(reel.map((value, i) => value < before[i]! ? 1 : 0), beside, size);
-    repaired = { ...repaired, frame: extended(frame, own,
+    repaired = { ...repaired, frame: extendedFrame(frame, size, own,
       own.map((value, i) => reel[i]! < 255 && (given[i] || (near[i] && edge[i] && beside[i] && (!closed || enclosed[i]))) ? 255 : value), bare) };
   }
   if (input.panel) return { ...repaired, panel: picture(reel.map(value => value ? 255 : 0)) };
@@ -123,4 +122,24 @@ function corrected(input: LayersInput, layer: EdgeLayer, size: Dimensions, { kee
     colors[i * 4 + c] = Math.round((bare[i * 4 + c]! * deep[i]! + scenery[i * 4 + c]! * (255 - deep[i]!)) / 255);
   }
   return { ...repaired, panelFill: picture(colors) };
+}
+
+function corrected(input: LayersInput, layer: EdgeLayer, size: Dimensions, { keep, remove }: ReturnType<typeof paint>): LayersInput {
+  if (layer === 'frame') scale(input.reelMask, size, 1).forEach((value, i) => { if (value >= 254) keep[i] = remove[i] = 0; });
+  const picture = (pixels: Uint8Array): Picture => ({ ...size, pixels });
+  const mark = (coverage: Uint8Array) => coverage.map((value, i) => Math.min(Math.max(value, keep[i]!), 255 - remove[i]!));
+  const foreground = scale(input.foreground, size, 1);
+  if (layer === 'foreground') return { ...input, foreground: picture(mark(foreground)) };
+
+  const { frame, background } = input;
+  const own = frame && scale(frame.coverage, size, 1);
+  if (layer === 'frame') {
+    if (!frame || !own) throw new RangeError('Expected a separated frame');
+    const front = picture(foreground.map((value, i) => Math.min(value, 255 - keep[i]!)));
+    return { ...input, foreground: front,
+      frame: extendedFrame(frame, size, own, mark(own), withoutForeground({ concept: input.concept, foreground: front, background, frame })) };
+  }
+
+  const before = scale(input.reelMask, size, 1), reel = tidyReels(mark(before), before, { keep, remove }, size);
+  return applyReelMask(input, size, reel);
 }
