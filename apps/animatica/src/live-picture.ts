@@ -85,6 +85,8 @@ export interface LivePictureStats {
   readonly clockMs: number;
   readonly playing: boolean;
   readonly activeInstances: number;
+  readonly particleCount: number;
+  readonly particleCountSamples: readonly number[];
   readonly frameIntervalsMs: readonly number[];
   readonly drawDurationsMs: readonly number[];
 }
@@ -162,6 +164,7 @@ interface PickSpriteEntry {
   readonly opacity: number;
   readonly size: { readonly width: number; readonly height: number };
   readonly transform: SceneSprite["transform"];
+  readonly cellBox?: Box | undefined;
   readonly clip?: SceneClip | undefined;
 }
 
@@ -394,6 +397,7 @@ export async function createLivePicture(
   let destroyed = false;
   let contextLost = false;
   let lastReportedParticles = -1;
+  let lastDrawnParticles = 0;
 
   const expectedVariantSize = new Map(
     scene.variants.map((v) => [v.id, v.crop.output] as const),
@@ -695,17 +699,13 @@ export async function createLivePicture(
   let drawnCells: readonly { column: number; row: number; symbol: string }[] =
     [];
   let pickEntries: PickSpriteEntry[] = [];
-  let pickReelCells: readonly {
-    readonly column: number;
-    readonly row: number;
-    readonly box: Box;
-  }[] = [];
   let clockMs = 0;
   let lastFrameAt: number | undefined;
   let rafId: number | undefined;
   let drawCount = 0;
   const frameIntervalsMs: number[] = [];
   const drawDurationsMs: number[] = [];
+  const particleCountSamples: number[] = [];
   let lastMeasuredFrameAt: number | undefined;
 
   const propOwnerOfChild = new Map<string, string>();
@@ -773,11 +773,6 @@ export async function createLivePicture(
     elementBounds = new Map<string, Box>();
     symbolPrimaryBounds = new Map<string, Box>();
     const pickBackToFront: PickSpriteEntry[] = [];
-    const nextPickReelCells: {
-      readonly column: number;
-      readonly row: number;
-      readonly box: Box;
-    }[] = [];
     const layoutSize = activeLayoutSize(scene, layout);
     const drawnWrappers: { order: number; container: Container }[] = [];
     const recordDrawn = (elId: string, container: Container) => {
@@ -946,11 +941,6 @@ export async function createLivePicture(
                 symbolPrimaryBounds.set(matchedCell.symbol, cellBox);
               }
               artworkByKey.set(`reel:${key}`, cellRest);
-              nextPickReelCells.push({
-                column: matchedCell.column,
-                row: matchedCell.row,
-                box: cellBox,
-              });
               pickBackToFront.push({
                 kind: "reel",
                 place: {
@@ -963,6 +953,7 @@ export async function createLivePicture(
                 opacity: item.opacity,
                 size: item.size,
                 transform: item.transform,
+                cellBox,
                 clip: item.clip,
               });
             }
@@ -1128,7 +1119,6 @@ export async function createLivePicture(
     }
 
     pickEntries = pickBackToFront.reverse();
-    pickReelCells = nextPickReelCells;
     sceneRoot.addChild(screenFront);
     applySoloVisibility();
     applyScale();
@@ -1512,6 +1502,19 @@ export async function createLivePicture(
     for (const entry of pickEntries) {
       if (mode === "example" && entry.kind !== "reel") continue;
       if (entry.clip && !isInsideClip(entry.clip, sceneX, sceneY)) continue;
+      if (entry.kind === "reel") {
+        const b = entry.cellBox;
+        if (
+          b &&
+          sceneX >= b.x &&
+          sceneX <= b.x + b.width &&
+          sceneY >= b.y &&
+          sceneY <= b.y + b.height
+        ) {
+          return entry.place;
+        }
+        continue;
+      }
       const local = inverseTransformPoint(entry.transform, sceneX, sceneY);
       if (!local) continue;
       if (
@@ -1540,20 +1543,7 @@ export async function createLivePicture(
         return entry.place;
       }
     }
-    if (mode === "example") {
-      for (const cell of pickReelCells) {
-        if (
-          sceneX >= cell.box.x &&
-          sceneX <= cell.box.x + cell.box.width &&
-          sceneY >= cell.box.y &&
-          sceneY <= cell.box.y + cell.box.height
-        ) {
-          return { kind: "reel", column: cell.column, row: cell.row };
-        }
-      }
-      return null;
-    }
-    return { kind: "screen" };
+    return mode === "example" ? null : { kind: "screen" };
   }
 
   function startSoloClipOnPlayer(
@@ -1682,21 +1672,7 @@ export async function createLivePicture(
     }
   }
 
-  function countDrawnParticles(): number {
-    if (!activeSoloClip || activeSoloClip.clip.kind !== "effect") return 0;
-    if (activeSoloClip.clip.recipe.kind !== "particles") return 0;
-    const place = activeSoloClip.clip.place;
-    let front: Container | undefined;
-    if (place.kind === "screen") {
-      front = screenFrontRef;
-    } else if (place.kind === "element") {
-      front = frontByElementRef.get(place.id);
-    } else {
-      const reelsId = scene.hierarchy.elements.find(
-        (e) => e.kind === "reels",
-      )?.id;
-      front = reelsId ? frontByElementRef.get(reelsId) : screenFrontRef;
-    }
+  function countParticlesInFront(front: Container | undefined): number {
     if (!front) return 0;
     let total = 0;
     for (const child of front.children) {
@@ -1706,6 +1682,34 @@ export async function createLivePicture(
       }
     }
     return total;
+  }
+
+  function countDrawnParticles(): number {
+    if (!activeSoloClip) return 0;
+    if (activeSoloClip.clip.kind === "effect") {
+      if (activeSoloClip.clip.recipe.kind !== "particles") return 0;
+      const place = activeSoloClip.clip.place;
+      let front: Container | undefined;
+      if (place.kind === "screen") {
+        front = screenFrontRef;
+      } else if (place.kind === "element") {
+        front = frontByElementRef.get(place.id);
+      } else {
+        const reelsId = scene.hierarchy.elements.find(
+          (e) => e.kind === "reels",
+        )?.id;
+        front = reelsId ? frontByElementRef.get(reelsId) : screenFrontRef;
+      }
+      return countParticlesInFront(front);
+    }
+    if (activeSoloClip.clip.kind === "sequence") {
+      let total = countParticlesInFront(screenFrontRef);
+      for (const front of frontByElementRef.values()) {
+        total += countParticlesInFront(front);
+      }
+      return total;
+    }
+    return 0;
   }
 
   let drawScheduled = false;
@@ -1731,18 +1735,19 @@ export async function createLivePicture(
       syncIdlesAt(clockMs);
       player.draw(clockMs);
     }
-    if (onParticleCount) {
-      const count = countDrawnParticles();
-      if (count !== lastReportedParticles) {
-        lastReportedParticles = count;
-        onParticleCount(count);
-      }
+    const drawnParticles = countDrawnParticles();
+    lastDrawnParticles = drawnParticles;
+    if (onParticleCount && drawnParticles !== lastReportedParticles) {
+      lastReportedParticles = drawnParticles;
+      onParticleCount(drawnParticles);
     }
     app.render();
     drawCount += 1;
     if (recordDuration) {
       drawDurationsMs.push(performance.now() - t0);
       if (drawDurationsMs.length > 600) drawDurationsMs.shift();
+      particleCountSamples.push(drawnParticles);
+      if (particleCountSamples.length > 600) particleCountSamples.shift();
     }
     if (!shouldRun()) {
       stopLoop();
@@ -2096,6 +2101,8 @@ export async function createLivePicture(
         clockMs,
         playing,
         activeInstances: activeLivePictureInstances,
+        particleCount: lastDrawnParticles,
+        particleCountSamples: [...particleCountSamples],
         frameIntervalsMs: [...frameIntervalsMs],
         drawDurationsMs: [...drawDurationsMs],
       };
@@ -2104,6 +2111,7 @@ export async function createLivePicture(
     resetStats() {
       frameIntervalsMs.length = 0;
       drawDurationsMs.length = 0;
+      particleCountSamples.length = 0;
     },
 
     getCanvas() {

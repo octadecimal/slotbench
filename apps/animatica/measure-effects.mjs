@@ -48,7 +48,12 @@ function stats(arr) {
 
 function makeCoinsWithTargetInAir(targetInAir, id) {
   // With life [2000, 2000] and endless stream, rate = targetInAir / 2 puts targetInAir pieces in the air.
-  const base = createReadyEffect("coins", id, id);
+  const base = createReadyEffect(
+    "coins",
+    id,
+    id,
+    bundle.scene.layouts.landscape.size,
+  );
   if (base.recipe.kind !== "particles") throw new Error("expected particles");
   return {
     ...base,
@@ -112,7 +117,11 @@ await page.route("**/scene-store/pictures/*", async (route) => {
   await route.fulfill({ status: 200, contentType: "image/png", body: bytes });
 });
 
-async function measureClips(label, clips, cpuRates = [4, 6], warmupMs = 2200) {
+async function measureClips(
+  label,
+  clips,
+  { cpuRates = [4, 6], warmupMs = 2200, expectParticles = false } = {},
+) {
   for (const cpuRate of cpuRates) {
     await page.goto(url);
     await page.locator(".meter").waitFor();
@@ -126,6 +135,36 @@ async function measureClips(label, clips, cpuRates = [4, 6], warmupMs = 2200) {
         window.__animatica?.runCommand({ kind: "add-clip", clip });
       }
       if (list.length > 1) {
+        const blocks = [];
+        for (let i = 0; i < list.length; i += 1) {
+          const c = list[i];
+          if (
+            c.kind === "effect" &&
+            c.recipe.kind === "particles" &&
+            c.recipe.emission.kind === "burst" &&
+            c.length !== null
+          ) {
+            // Repeat finite bursts across the full 12 s sequence so they stay active during measurement.
+            const stride = Math.max(c.length, 1000);
+            for (let start = 0; start < 12000; start += stride) {
+              blocks.push({
+                id: `b-${i}-${start}`,
+                clipId: c.id,
+                start,
+                length: Math.min(c.length, 12000 - start),
+                place: c.place,
+              });
+            }
+          } else {
+            blocks.push({
+              id: `b-${i}`,
+              clipId: c.id,
+              start: 0,
+              length: 12000,
+              place: c.place,
+            });
+          }
+        }
         window.__animatica?.runCommand({
           kind: "add-clip",
           clip: {
@@ -134,13 +173,7 @@ async function measureClips(label, clips, cpuRates = [4, 6], warmupMs = 2200) {
             name: "measure-all",
             length: 12000,
             markers: [],
-            blocks: list.map((c, i) => ({
-              id: `b-${i}`,
-              clipId: c.id,
-              start: 0,
-              length: 12000,
-              place: c.place,
-            })),
+            blocks,
           },
         });
       }
@@ -169,28 +202,18 @@ async function measureClips(label, clips, cpuRates = [4, 6], warmupMs = 2200) {
       await page.waitForTimeout(warmupMs);
     }
 
-    const inAirSamples = [];
-    const readInAir = () =>
-      page.evaluate(() => {
-        const kv = Array.from(document.querySelectorAll(".kv")).find((el) =>
-          el.textContent?.includes("In the air right now"),
-        );
-        const text = kv?.querySelector("b")?.textContent?.trim();
-        return text ? Number(text) : null;
-      });
-
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: cpuRate });
     await page.evaluate(() => window.__animatica?.resetLiveStats());
-    for (let s = 0; s < 4; s += 1) {
-      await page.waitForTimeout(1000);
-      const count = await readInAir();
-      if (count !== null && Number.isFinite(count)) inAirSamples.push(count);
-    }
+    await page.waitForTimeout(4000);
     const liveStats = await page.evaluate(() =>
       window.__animatica?.getLiveStats(),
     );
     const durations = liveStats?.drawDurationsMs ?? [];
     const intervals = liveStats?.frameIntervalsMs ?? [];
+    const particleSamples = liveStats?.particleCountSamples ?? [];
+    if (durations.length === 0) {
+      throw new Error(`${label} (${cpuRate}x CPU): zero frames measured`);
+    }
     const { p50, p95 } = stats(durations);
     const fpsArr = intervals.filter((ms) => ms > 0).map((ms) => 1000 / ms);
     const sortedFps = [...fpsArr].sort((a, b) => a - b);
@@ -200,13 +223,19 @@ async function measureClips(label, clips, cpuRates = [4, 6], warmupMs = 2200) {
     const fpsLow = Number(
       (sortedFps[Math.floor(sortedFps.length * 0.05)] ?? 0).toFixed(1),
     );
-    const inAirMax = inAirSamples.length > 0 ? Math.max(...inAirSamples) : 0;
+    const inAirMax =
+      particleSamples.length > 0 ? Math.max(...particleSamples) : 0;
     const inAirAvg =
-      inAirSamples.length > 0
+      particleSamples.length > 0
         ? Math.round(
-            inAirSamples.reduce((a, b) => a + b, 0) / inAirSamples.length,
+            particleSamples.reduce((a, b) => a + b, 0) / particleSamples.length,
           )
         : 0;
+    if (expectParticles && inAirMax <= 0) {
+      throw new Error(
+        `${label} (${cpuRate}x CPU): expected drawn particles > 0, got 0`,
+      );
+    }
     console.log(
       `${label} | ${cpuRate}x CPU | inAir=${inAirAvg} (max ${inAirMax}) | p50=${p50}ms p95=${p95}ms | fps50=${fpsMid} fpsLow5%=${fpsLow} | n=${durations.length} | gpuTimer=${hasGpuTimer}`,
     );
@@ -214,13 +243,36 @@ async function measureClips(label, clips, cpuRates = [4, 6], warmupMs = 2200) {
   }
 }
 
-// 1. Baseline (no added effects)
-await measureClips("baseline-no-fx", [], [4, 6], 500);
+// 1. Baseline (no added effects: loop Pocket Lines' existing non-effect movement clip so every frame draws)
+const baselineSeq = {
+  kind: "sequence",
+  id: "m-seq-baseline",
+  name: "baseline-no-fx",
+  length: 12000,
+  markers: [],
+  blocks: Array.from({ length: 20 }, (_, i) => ({
+    id: `base-${i}`,
+    clipId: "spin-face-nod",
+    start: i * 600,
+    length: 520,
+  })),
+};
+await measureClips("baseline-no-fx", [baselineSeq], {
+  cpuRates: [4, 6],
+  warmupMs: 500,
+});
 
-// 2. All five ready recipes alone at 4x and 6x
-const readyCoinsBase = createReadyEffect("coins", "m-coins", "m-coins");
-const readyCoins = {
+// 2. All five effects alone at 4x and 6x (endless coins labeled explicitly when length: null)
+const readyCoinsBase = createReadyEffect(
+  "coins",
+  "m-coins",
+  "m-coins",
+  bundle.scene.layouts.landscape.size,
+);
+const endlessCoins = {
   ...readyCoinsBase,
+  id: "m-endless-coins",
+  name: "m-endless-coins",
   length: null,
   recipe:
     readyCoinsBase.recipe.kind === "particles"
@@ -230,30 +282,68 @@ const readyCoins = {
         }
       : readyCoinsBase.recipe,
 };
+const readySparkle = {
+  ...createReadyEffect("sparkle", "m-sparkle", "m-sparkle"),
+  place: { kind: "reel", column: 2, row: 1 },
+};
+const readyEmbers = {
+  ...createReadyEffect(
+    "embers",
+    "m-embers",
+    "m-embers",
+    bundle.scene.layouts.landscape.size,
+  ),
+  length: null,
+};
+const readySheen = {
+  ...createReadyEffect("sheen", "m-sheen", "m-sheen"),
+  place: { kind: "reel", column: 2, row: 1 },
+};
+const readyGlow = {
+  ...createReadyEffect("glow", "m-glow", "m-glow"),
+  place: { kind: "reel", column: 2, row: 1 },
+};
+
 const readyPlaced = [
-  readyCoins,
-  {
-    ...createReadyEffect("sparkle", "m-sparkle", "m-sparkle"),
-    place: { kind: "reel", column: 2, row: 1 },
-  },
-  { ...createReadyEffect("embers", "m-embers", "m-embers"), length: null },
-  {
-    ...createReadyEffect("sheen", "m-sheen", "m-sheen"),
-    place: { kind: "reel", column: 2, row: 1 },
-  },
-  {
-    ...createReadyEffect("glow", "m-glow", "m-glow"),
-    place: { kind: "reel", column: 2, row: 1 },
-  },
+  endlessCoins,
+  readySparkle,
+  readyEmbers,
+  readySheen,
+  readyGlow,
 ];
-for (const clip of readyPlaced) {
-  await measureClips(`ready-${clip.name}`, [clip], [4, 6], 2000);
-}
 
-// 3. All five ready recipes together on Pocket Lines at 4x and 6x
-await measureClips("all-five-together", readyPlaced, [4, 6], 2000);
+await measureClips("endless-coins-34", [endlessCoins], {
+  cpuRates: [4, 6],
+  warmupMs: 2000,
+  expectParticles: true,
+});
+await measureClips("ready-sparkle", [readySparkle], {
+  cpuRates: [4, 6],
+  warmupMs: 500,
+  expectParticles: true,
+});
+await measureClips("ready-embers", [readyEmbers], {
+  cpuRates: [4, 6],
+  warmupMs: 2000,
+  expectParticles: true,
+});
+await measureClips("ready-sheen", [readySheen], {
+  cpuRates: [4, 6],
+  warmupMs: 500,
+});
+await measureClips("ready-glow", [readyGlow], {
+  cpuRates: [4, 6],
+  warmupMs: 500,
+});
 
-// 4. Coins at 100, 200, 400, 800 pieces in the air at 4x and 6x
+// 3. All five together on Pocket Lines (with Sparkle bursts repeating throughout the measured window)
+await measureClips("all-five-together-endless-coins", readyPlaced, {
+  cpuRates: [4, 6],
+  warmupMs: 2000,
+  expectParticles: true,
+});
+
+// 4. Endless coins at 100, 200, 400, 800 pieces in the air at 4x and 6x
 for (const target of [100, 200, 400, 800]) {
   const clips =
     target <= 400
@@ -262,7 +352,11 @@ for (const target of [100, 200, 400, 800]) {
           makeCoinsWithTargetInAir(400, `m-coins-${target}-a`),
           makeCoinsWithTargetInAir(target - 400, `m-coins-${target}-b`),
         ];
-  await measureClips(`coins-${target}-in-air`, clips, [4, 6], 2400);
+  await measureClips(`endless-coins-${target}-in-air`, clips, {
+    cpuRates: [4, 6],
+    warmupMs: 2400,
+    expectParticles: true,
+  });
 }
 
 // 5. Glow & sheen on 1, 5, 15 reel places at 1x (GPU-bound comparison)
@@ -279,7 +373,10 @@ for (const kind of ["glow", "sheen"]) {
         place: { kind: "reel", column: col, row },
       });
     }
-    await measureClips(`${kind}-${count}-reels`, clips, [1], 500);
+    await measureClips(`${kind}-${count}-reels`, clips, {
+      cpuRates: [1],
+      warmupMs: 500,
+    });
   }
 }
 

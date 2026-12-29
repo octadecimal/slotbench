@@ -31,6 +31,13 @@ export function SceneStage() {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useRef<LivePictureController | null>(null);
   const tagNodesRef = useRef<Map<string, HTMLSpanElement>>(new Map());
+  const hereLabelRef = useRef<HTMLSpanElement | null>(null);
+  const hereAnchorRef = useRef<{
+    readonly leftPct: number;
+    readonly widthPct: number;
+    readonly isScreen: boolean;
+    readonly isGame: boolean;
+  } | null>(null);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [hoverPick, setHoverPick] = useState<Place | null>(null);
@@ -304,6 +311,23 @@ export function SceneStage() {
     }
   }, [analysis, focusedKey, hoveredKey, selection, showMarks]);
 
+  const layoutHereLabel = useCallback(() => {
+    const stageBox = stageBoxRef.current;
+    const labelEl = hereLabelRef.current;
+    const anchor = hereAnchorRef.current;
+    if (!stageBox || !labelEl || !anchor || anchor.isScreen) return;
+    const stageW = stageBox.clientWidth;
+    if (stageW <= 0) return;
+    const labelW = labelEl.offsetWidth;
+    const margin = 6;
+    const idealLeft = anchor.isGame
+      ? ((anchor.leftPct + anchor.widthPct / 2) / 100) * stageW - labelW / 2
+      : (anchor.leftPct / 100) * stageW + margin;
+    const maxLeft = Math.max(margin, stageW - margin - labelW);
+    const clampedLeft = Math.max(margin, Math.min(maxLeft, idealLeft));
+    labelEl.style.left = `${clampedLeft.toFixed(1)}px`;
+  }, []);
+
   useLayoutEffect(() => {
     layoutVisibleTags();
   }, [layoutVisibleTags]);
@@ -313,18 +337,45 @@ export function SceneStage() {
     if (!stageBox || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       layoutVisibleTags();
+      layoutHereLabel();
     });
     observer.observe(stageBox);
     return () => {
       observer.disconnect();
     };
-  }, [layoutVisibleTags]);
+  }, [layoutVisibleTags, layoutHereLabel]);
 
   useEffect(() => {
     if (studio?.pickingMode === null) {
       setHoverPick(null);
     }
   }, [studio?.pickingMode]);
+
+  const openEffectId = studio?.openEffectId ?? null;
+  const pickingMode = studio?.pickingMode ?? null;
+  const openEffectClip =
+    openEffectId !== null
+      ? (studio?.docState.motion?.clips.find(
+          (c): c is LiveEffect => c.id === openEffectId && c.kind === "effect",
+        ) ?? undefined)
+      : undefined;
+  const examplePos =
+    studio && openEffectClip
+      ? studio.examplePositionFor(openEffectClip.id)
+      : undefined;
+
+  useLayoutEffect(() => {
+    layoutHereLabel();
+  }, [
+    layoutHereLabel,
+    openEffectClip,
+    examplePos?.column,
+    examplePos?.row,
+    pickingMode,
+    hoverPick,
+    layout,
+    soloMode,
+  ]);
 
   if (!studio || !analysis) return null;
 
@@ -337,18 +388,6 @@ export function SceneStage() {
     "--scene-w": width,
     "--scene-h": height,
   };
-
-  const openEffectId = studio.openEffectId;
-  const pickingMode = studio.pickingMode;
-  const openEffectClip =
-    openEffectId !== null
-      ? (studio.docState.motion?.clips.find(
-          (c): c is LiveEffect => c.id === openEffectId && c.kind === "effect",
-        ) ?? undefined)
-      : undefined;
-  const examplePos = openEffectClip
-    ? studio.examplePositionFor(openEffectClip.id)
-    : undefined;
 
   const activeLayout =
     studio.layout === "portrait" && studio.docState.scene.layouts.portrait
@@ -411,20 +450,6 @@ export function SceneStage() {
     if (isScreen) {
       labelStyle = { left: "6px", bottom: "6px" };
     } else {
-      const onRightHalf = leftPct + widthPct / 2 > 50;
-      const horizStyle: CSSProperties = onRightHalf
-        ? {
-            left: "6px",
-            right: "6px",
-            width: "fit-content",
-            marginLeft: "auto",
-          }
-        : {
-            left: "6px",
-            right: "6px",
-            width: "fit-content",
-            marginRight: "auto",
-          };
       const vertStyle: CSSProperties = isGame
         ? bottomPct < 78
           ? {
@@ -444,7 +469,7 @@ export function SceneStage() {
             : {
                 top: `clamp(6px, calc(${bottomPct.toFixed(3)}% + 4px), calc(100% - 26px))`,
               };
-      labelStyle = { ...horizStyle, ...vertStyle };
+      labelStyle = { left: "6px", ...vertStyle };
     }
 
     return {
@@ -470,10 +495,18 @@ export function SceneStage() {
   if (openEffectClip && !studio.solo) {
     if (pickingMode === null) {
       hereOverlay = buildHereOverlay(openEffectClip.place, false);
-    } else if (hoverPick !== null) {
+    } else if (pickingMode === "place" && hoverPick !== null) {
       hereOverlay = buildHereOverlay(hoverPick, true);
     }
   }
+  hereAnchorRef.current = hereOverlay
+    ? {
+        leftPct: hereOverlay.leftPct,
+        widthPct: hereOverlay.widthPct,
+        isScreen: hereOverlay.isScreen,
+        isGame: hereOverlay.isGame,
+      }
+    : null;
 
   const resolvePickFromClient = (
     clientX: number,
@@ -518,7 +551,11 @@ export function SceneStage() {
       ) {
         return;
       }
-      const updated = changeEffectPlace(openEffectClip, nextPlace);
+      const updated = changeEffectPlace(
+        openEffectClip,
+        nextPlace,
+        studio.docState.scene.layouts.landscape.size.width,
+      );
       studio.runCommand({
         kind: "change-clip",
         clipId: openEffectClip.id,
@@ -563,63 +600,127 @@ export function SceneStage() {
           ) : null}
           {hereOverlay ? (
             <>
-              <div
-                className={`here${hereOverlay.isScreen ? " all" : ""}${hereOverlay.isGame ? " game" : ""}${hereOverlay.isPreview ? " pick-preview" : ""}`}
-                style={
-                  hereOverlay.isScreen
-                    ? undefined
-                    : {
-                        left: `${hereOverlay.leftPct.toFixed(3)}%`,
-                        top: `${hereOverlay.topPct.toFixed(3)}%`,
-                        width: `${hereOverlay.widthPct.toFixed(3)}%`,
-                        height: `${hereOverlay.heightPct.toFixed(3)}%`,
-                      }
-                }
-              />
+              {!hereOverlay.isPreview || hereOverlay.isScreen ? (
+                <div
+                  className={`here${hereOverlay.isScreen ? " all" : ""}${hereOverlay.isGame ? " game" : ""}${hereOverlay.isPreview ? " pick-preview" : ""}`}
+                  style={
+                    hereOverlay.isScreen
+                      ? undefined
+                      : {
+                          left: `${hereOverlay.leftPct.toFixed(3)}%`,
+                          top: `${hereOverlay.topPct.toFixed(3)}%`,
+                          width: `${hereOverlay.widthPct.toFixed(3)}%`,
+                          height: `${hereOverlay.heightPct.toFixed(3)}%`,
+                        }
+                  }
+                />
+              ) : null}
               <span
+                ref={hereLabelRef}
                 className={`here-label${hereOverlay.isGame ? " game" : ""}`}
                 style={hereOverlay.labelStyle}
               >
                 <StudioIcon name="pin" className="ic" />
-                {hereOverlay.label}
+                <span className="here-label-text">{hereOverlay.label}</span>
               </span>
             </>
           ) : null}
           {pickingMode !== null && openEffectClip ? (
-            <div
-              className="stage-pick-layer"
-              role="region"
-              aria-label={
-                pickingMode === "example"
-                  ? "Pick an example place on the reels"
-                  : "Pick a place on the scene"
-              }
-              onPointerMove={(event) => {
-                setHoverPick(
-                  resolvePickFromClient(event.clientX, event.clientY),
-                );
-              }}
-              onPointerLeave={() => {
-                setHoverPick(null);
-              }}
-              onPointerDown={(event) => {
-                if (event.pointerType === "mouse" && event.button !== 0) return;
-                setHoverPick(
-                  resolvePickFromClient(event.clientX, event.clientY),
-                );
-              }}
-              onClick={(event) => {
-                event.stopPropagation();
-                event.preventDefault();
-                const picked = resolvePickFromClient(
-                  event.clientX,
-                  event.clientY,
-                );
-                if (picked) {
-                  pickPlace(picked);
+            <>
+              {analysis.hitBoxes.map((hit) => {
+                if (pickingMode === "example") {
+                  if (!hit.isSymbolCell || !hit.cell) return null;
+                  const activeCell =
+                    hoverPick?.kind === "reel" ? hoverPick : examplePos;
+                  const isActive =
+                    activeCell !== undefined &&
+                    activeCell.column === hit.cell.column &&
+                    activeCell.row === hit.cell.row;
+                  return (
+                    <div
+                      key={`pick:${hit.key}`}
+                      className="hit place"
+                      aria-hidden="true"
+                      data-active={isActive ? "true" : undefined}
+                      style={{
+                        left: `${hit.leftPct.toFixed(3)}%`,
+                        top: `${hit.topPct.toFixed(3)}%`,
+                        width: `${hit.widthPct.toFixed(3)}%`,
+                        height: `${hit.heightPct.toFixed(3)}%`,
+                      }}
+                    />
+                  );
                 }
-              }}
-            />
+                const reelCell = hit.isSymbolCell ? hit.cell : undefined;
+                const isPickableElement =
+                  !hit.isSymbolCell &&
+                  hit.item.target.kind === "element" &&
+                  hit.item.elementKind !== "background" &&
+                  hit.item.elementKind !== "reels";
+                if (!reelCell && !isPickableElement) return null;
+                const activePlace = hoverPick ?? openEffectClip.place;
+                const isActive = reelCell
+                  ? activePlace.kind === "reel" &&
+                    activePlace.column === reelCell.column &&
+                    activePlace.row === reelCell.row
+                  : activePlace.kind === "element" &&
+                    hit.item.target.kind === "element" &&
+                    activePlace.id === hit.item.target.id;
+                return (
+                  <div
+                    key={`pick:${hit.key}`}
+                    className="hit place"
+                    aria-hidden="true"
+                    data-active={isActive ? "true" : undefined}
+                    style={{
+                      left: `${hit.leftPct.toFixed(3)}%`,
+                      top: `${hit.topPct.toFixed(3)}%`,
+                      width: `${hit.widthPct.toFixed(3)}%`,
+                      height: `${hit.heightPct.toFixed(3)}%`,
+                    }}
+                  >
+                    {!reelCell ? (
+                      <span className="tag">{hit.item.name}</span>
+                    ) : null}
+                  </div>
+                );
+              })}
+              <div
+                className="stage-pick-layer"
+                role="region"
+                aria-label={
+                  pickingMode === "example"
+                    ? "Pick an example place on the reels"
+                    : "Pick a place on the scene"
+                }
+                onPointerMove={(event) => {
+                  setHoverPick(
+                    resolvePickFromClient(event.clientX, event.clientY),
+                  );
+                }}
+                onPointerLeave={() => {
+                  setHoverPick(null);
+                }}
+                onPointerDown={(event) => {
+                  if (event.pointerType === "mouse" && event.button !== 0)
+                    return;
+                  setHoverPick(
+                    resolvePickFromClient(event.clientX, event.clientY),
+                  );
+                }}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  event.preventDefault();
+                  const picked = resolvePickFromClient(
+                    event.clientX,
+                    event.clientY,
+                  );
+                  if (picked) {
+                    pickPlace(picked);
+                  }
+                }}
+              />
+            </>
           ) : (
             analysis.hitBoxes.map((hit) => {
               const selected = sameSelection(selection, hit.item.target);

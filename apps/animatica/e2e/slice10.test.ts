@@ -176,15 +176,19 @@ async function sceneClientCoords(
 }
 
 test.describe("Slice 10: live effects", () => {
-  test("adds each of the 5 ready recipes in an empty scene and untouched sample, saves cleanly, and Undo restores", async ({
+  test.describe.configure({ mode: "parallel" });
+  test("adds each of the 5 ready recipes in untouched Pocket Lines (7 clips) and Starlight Meadow, saves cleanly, and Undo restores whole document", async ({
     page,
   }) => {
     test.setTimeout(120_000);
     for (const [title, root, strip] of [
-      ["Pocket Lines", pocketRoot, true],
+      ["Pocket Lines", pocketRoot, false],
       ["Starlight Meadow", sampleRoot, false],
     ] as const) {
       const bundle = loadBundle(root, strip);
+      if (title === "Pocket Lines") {
+        expect(bundle.motion?.clips.length).toBe(7);
+      }
       const savedBodies: Array<MotionDocument | undefined> = [];
       await mountMockStore(page, {
         ...bundle,
@@ -227,9 +231,7 @@ test.describe("Slice 10: live effects", () => {
 
         await page.keyboard.press("Escape");
         await page.keyboard.press("Control+z");
-        await expect
-          .poll(() => savedBodies.at(-1)?.clips.length ?? 0)
-          .toBe(initialClipCount);
+        await expect.poll(() => savedBodies.at(-1)).toEqual(bundle.motion);
         savedBodies.length = 0;
       }
     }
@@ -278,8 +280,13 @@ test.describe("Slice 10: live effects", () => {
     await page.mouse.click(skyPt.x, skyPt.y);
     await expect(page.locator("#where")).toHaveValue("screen");
 
-    // 3. Pick a reel place -> Width stays 90% and enabled (never disabled 750%!)
-    await page.locator("#where").selectOption("reel:0,0");
+    // 3. Pick a reel place by a REAL click in the scene -> Width stays 90% and enabled (never disabled 750%!)
+    await page.getByRole("button", { name: "Pick", exact: true }).click();
+    const reelClickPt = await sceneClientCoords(page, 460, 280, 1280, 720);
+    await page.mouse.move(reelClickPt.x, reelClickPt.y);
+    await expect(page.locator(".here-label")).toHaveText(/^Reel \d, row \d$/);
+    await page.mouse.click(reelClickPt.x, reelClickPt.y);
+    await expect(page.locator("#where")).toHaveValue(/^reel:\d,\d$/);
     await expect(page.locator("#fx-width")).toHaveValue("90");
     await expect(page.locator("#fx-width")).toBeEnabled();
 
@@ -393,6 +400,43 @@ test.describe("Slice 10: live effects", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
 
+    // Capture resting pixels of Reel 3 row 2 (center) and Reel 5 row 3 (bottom-right) before adding Sparkle
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    const pauseInitial = page.getByRole("button", { name: "Pause everything" });
+    if (await pauseInitial.isVisible().catch(() => false)) {
+      await pauseInitial.click();
+    }
+    await page.evaluate(() => window.__animatica?.seek(0));
+    const sampleCellPixels = (col: number, row: number) =>
+      page.evaluate(
+        ({ col, row }) => {
+          const c = document.querySelector<HTMLCanvasElement>(
+            ".stage-canvas canvas",
+          );
+          if (!c) throw new Error("no canvas");
+          const out = document.createElement("canvas");
+          out.width = c.width;
+          out.height = c.height;
+          const ctx = out.getContext("2d");
+          if (!ctx) throw new Error("no 2d context");
+          ctx.drawImage(c, 0, 0);
+          // Reels box in Starlight Meadow landscape (1280x720) spans approx x:390..890, y:125..470
+          const cellW = Math.floor((500 / 5 / 1280) * c.width);
+          const cellH = Math.floor((345 / 3 / 720) * c.height);
+          const x = Math.floor(((390 + col * 100) / 1280) * c.width);
+          const y = Math.floor(((125 + row * 115) / 720) * c.height);
+          const data = ctx.getImageData(x, y, cellW, cellH).data;
+          let sum = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            sum += (data[i] ?? 0) + (data[i + 1] ?? 0) + (data[i + 2] ?? 0);
+          }
+          return sum;
+        },
+        { col, row },
+      );
+    const restCenter = await sampleCellPixels(2, 1);
+    const restCorner = await sampleCellPixels(4, 2);
+
     await page
       .getByRole("navigation", { name: "Scene elements" })
       .getByRole("button", { name: /^The scene/ })
@@ -418,7 +462,7 @@ test.describe("Slice 10: live effects", () => {
     const sparkleKey = storageBefore[0]?.[0] ?? "";
     expect(storageBefore[0]?.[1]).toContain('"column":4');
 
-    // Close and reopen: canvas is NOT recreated, list still says Reel 5 row 3, particles render at Reel 5 row 3
+    // Close and reopen: canvas is NOT recreated, list still says Reel 5 row 3, and particles ACTUALLY draw at Reel 5 row 3 (not Reel 3 row 2)
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await page.locator(".clips .clip", { hasText: "sparkle" }).click();
     await expect(page.locator("#sample")).toHaveValue("4,2");
@@ -429,6 +473,22 @@ test.describe("Slice 10: live effects", () => {
           ?.getAttribute("data-e2e-canvas-id") === "orig",
     );
     expect(sameCanvas).toBe(true);
+    const pauseAfterReopen = page.getByRole("button", {
+      name: "Pause everything",
+    });
+    if (await pauseAfterReopen.isVisible().catch(() => false)) {
+      await pauseAfterReopen.click();
+    }
+    await page.evaluate(() => {
+      window.__animatica?.seek(0);
+      window.__animatica?.seek(320);
+    });
+    const activeCorner = await sampleCellPixels(4, 2);
+    const activeCenter = await sampleCellPixels(2, 1);
+    expect(Math.abs(activeCorner - restCorner)).toBeGreaterThan(500);
+    expect(Math.abs(activeCenter - restCenter)).toBeLessThan(
+      Math.abs(activeCorner - restCorner) * 0.2,
+    );
 
     // Back -> Remove -> localStorage entry removed -> Undo -> entry restored!
     await page.getByRole("button", { name: "Back", exact: true }).click();
@@ -712,97 +772,273 @@ test.describe("Slice 10: live effects", () => {
       .getByRole("navigation", { name: "Scene elements" })
       .getByRole("button", { name: /^The scene/ })
       .click();
+    const assertEffectAtWidths = async (
+      widths: readonly number[],
+      requiredSelectors: readonly string[],
+      tag: string,
+    ) => {
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: width >= 761 ? 900 : 844 });
+        const check = await page.evaluate((selectors) => {
+          const stage = document
+            .querySelector(".stage-box")
+            ?.getBoundingClientRect();
+          const details = document
+            .querySelector(".details")
+            ?.getBoundingClientRect();
+          const here = document.querySelector(".here")?.getBoundingClientRect();
+          const hereLabel = document
+            .querySelector(".here-label")
+            ?.getBoundingClientRect();
+          const colorWord = document
+            .querySelector(".fx-panel .color-word")
+            ?.getBoundingClientRect();
+          const missingOrZero = selectors.filter((sel) => {
+            const el = document.querySelector(sel);
+            if (!el) return true;
+            const r = el.getBoundingClientRect();
+            return r.width <= 0 || r.height <= 0;
+          });
+          return {
+            docOverflow:
+              document.documentElement.scrollWidth >
+              document.documentElement.clientWidth,
+            missingOrZero,
+            hereInsideStage:
+              !here ||
+              !stage ||
+              (here.left >= stage.left - 2 &&
+                here.right <= stage.right + 2 &&
+                here.top >= stage.top - 2 &&
+                here.bottom <= stage.bottom + 2),
+            labelInsideStage:
+              !hereLabel ||
+              !stage ||
+              (hereLabel.left >= stage.left - 2 &&
+                hereLabel.right <= stage.right + 2 &&
+                hereLabel.top >= stage.top - 2 &&
+                hereLabel.bottom <= stage.bottom + 2),
+            colorWordInsideDetails:
+              !colorWord ||
+              !details ||
+              (colorWord.right <= details.right + 1 &&
+                colorWord.left >= details.left - 1),
+            controlsOutOfBounds: Array.from(
+              document.querySelectorAll(
+                ".details input, .details select, .details button",
+              ),
+            )
+              .filter((el) => {
+                const r = el.getBoundingClientRect();
+                return (
+                  details &&
+                  r.width > 0 &&
+                  (r.right > details.right + 2 || r.left < details.left - 2)
+                );
+              })
+              .map((el) => el.outerHTML.slice(0, 80)),
+          };
+        }, requiredSelectors);
+        expect(check.docOverflow, `${tag} w=${width.toString()} overflow`).toBe(
+          false,
+        );
+        expect(
+          check.missingOrZero,
+          `${tag} w=${width.toString()} missing/zero controls`,
+        ).toEqual([]);
+        expect(
+          check.hereInsideStage,
+          `${tag} w=${width.toString()} here outside stage`,
+        ).toBe(true);
+        expect(
+          check.labelInsideStage,
+          `${tag} w=${width.toString()} label outside stage`,
+        ).toBe(true);
+        expect(
+          check.colorWordInsideDetails,
+          `${tag} w=${width.toString()} colorWord outside details`,
+        ).toBe(true);
+        expect(
+          check.controlsOutOfBounds,
+          `${tag} w=${width.toString()} controls out of bounds`,
+        ).toEqual([]);
+      }
+    };
+
+    const keyWidths = [360, 390, 768, 1024, 1440];
+    const denseSet = new Set<number>(keyWidths);
+    for (let w = 360; w <= 1440; w += 8) denseSet.add(w);
+    for (const bp of [760, 1240]) {
+      for (let d = -3; d <= 3; d += 1) denseSet.add(bp + d);
+    }
+    const denseWidths = [...denseSet].sort((a, b) => a - b);
+
+    const effectSpecs: Array<{
+      readonly name: "Sparkle" | "Embers" | "Sheen" | "Glow";
+      readonly widths: readonly number[];
+      readonly controls: readonly string[];
+    }> = [
+      {
+        name: "Sparkle",
+        widths: denseWidths,
+        controls: [
+          "#where",
+          "#sample",
+          "#fx-amount",
+          "#fx-width",
+          "#fx-size",
+          "#fx-lasts",
+          ".fx-panel .sws",
+          ".fx-panel .color-word",
+        ],
+      },
+      {
+        name: "Embers",
+        widths: keyWidths,
+        controls: [
+          "#where",
+          "#fx-amount",
+          "#fx-speed",
+          "#fx-width",
+          "#fx-size",
+          ".fx-panel .toggle",
+          ".fx-panel .sws",
+          ".fx-panel .color-word",
+        ],
+      },
+      {
+        name: "Sheen",
+        widths: keyWidths,
+        controls: [
+          "#where",
+          "#fx-angle",
+          "#fx-swidth",
+          "#fx-strength",
+          "#fx-every",
+          ".fx-panel .toggle",
+          ".fx-panel .sws",
+          ".fx-panel .color-word",
+        ],
+      },
+      {
+        name: "Glow",
+        widths: keyWidths,
+        controls: [
+          "#where",
+          "#fx-reach",
+          "#fx-strength",
+          ".fx-panel .toggle",
+          ".fx-panel .sws",
+          ".fx-panel .color-word",
+        ],
+      },
+    ];
+
+    // Pause live WebGL animation during CSS layout sweep so software rendering doesn't redraw on every resize.
+    const pauseSweep = page.getByRole("button", { name: "Pause everything" });
+    if (await pauseSweep.isVisible().catch(() => false)) {
+      await pauseSweep.click();
+    }
+
+    for (const spec of effectSpecs) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.getByRole("button", { name: "New", exact: true }).click();
+      await page
+        .getByRole("dialog", { name: "New clip for the scene" })
+        .getByRole("button", { name: new RegExp(`^${spec.name}`) })
+        .click();
+      const pauseFx = page.getByRole("button", { name: "Pause everything" });
+      if (await pauseFx.isVisible().catch(() => false)) {
+        await pauseFx.click();
+      }
+      if (spec.name === "Sparkle") {
+        await page.locator("#sample").selectOption("4,2");
+        await page.getByRole("radio", { name: "Orange" }).click();
+      }
+      await assertEffectAtWidths(spec.widths, spec.controls, spec.name);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.getByRole("button", { name: "Back", exact: true }).click();
+    }
+  });
+
+  test("layout and overflow check for Coins across breakpoints and every 8th width from 360 to 1440", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot, false);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
     await page.getByRole("button", { name: "New", exact: true }).click();
     await page
       .getByRole("dialog", { name: "New clip for the scene" })
-      .getByRole("button", { name: /^Sparkle/ })
+      .getByRole("button", { name: /^Coins/ })
       .click();
-
-    // Move example to Reel 5, row 3 and pick Orange (Review #9 + Look-1)
-    await page.locator("#sample").selectOption("4,2");
+    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+    if (await pauseBtn.isVisible().catch(() => false)) {
+      await pauseBtn.click();
+    }
     await page.getByRole("radio", { name: "Orange" }).click();
 
-    for (const width of [
-      1440,
-      1024,
-      800,
-      ...Array.from({ length: 31 }, (_, i) => 360 + i),
-    ]) {
-      await page.setViewportSize({ width, height: width >= 800 ? 900 : 844 });
-      const check = await page.evaluate(() => {
-        const stage = document
-          .querySelector(".stage-box")
-          ?.getBoundingClientRect();
+    const denseSet = new Set<number>([360, 390, 768, 1024, 1440]);
+    for (let w = 360; w <= 1440; w += 8) denseSet.add(w);
+    for (const bp of [760, 1240]) {
+      for (let d = -3; d <= 3; d += 1) denseSet.add(bp + d);
+    }
+    const denseWidths = [...denseSet].sort((a, b) => a - b);
+    const controls = [
+      "#where",
+      "#fx-amount",
+      "#fx-speed",
+      "#fx-width",
+      "#fx-spin",
+      "#fx-size",
+      "#fx-lasts",
+      ".fx-panel .picks",
+      ".fx-panel .sws",
+      ".fx-panel .color-word",
+    ];
+    for (const width of denseWidths) {
+      await page.setViewportSize({ width, height: width >= 761 ? 900 : 844 });
+      const check = await page.evaluate((selectors) => {
         const details = document
           .querySelector(".details")
-          ?.getBoundingClientRect();
-        const here = document.querySelector(".here")?.getBoundingClientRect();
-        const hereLabel = document
-          .querySelector(".here-label")
           ?.getBoundingClientRect();
         const colorWord = document
           .querySelector(".fx-panel .color-word")
           ?.getBoundingClientRect();
+        const missingOrZero = selectors.filter((sel) => {
+          const el = document.querySelector(sel);
+          if (!el) return true;
+          const r = el.getBoundingClientRect();
+          return r.width <= 0 || r.height <= 0;
+        });
         return {
           docOverflow:
             document.documentElement.scrollWidth >
             document.documentElement.clientWidth,
-          scrollWidth: document.documentElement.scrollWidth,
-          clientWidth: document.documentElement.clientWidth,
-          hereInsideStage:
-            !here ||
-            !stage ||
-            (here.left >= stage.left - 2 &&
-              here.right <= stage.right + 2 &&
-              here.top >= stage.top - 2 &&
-              here.bottom <= stage.bottom + 2),
-          labelInsideStage:
-            !hereLabel ||
-            !stage ||
-            (hereLabel.left >= stage.left - 2 &&
-              hereLabel.right <= stage.right + 2 &&
-              hereLabel.top >= stage.top - 2 &&
-              hereLabel.bottom <= stage.bottom + 2),
+          missingOrZero,
           colorWordInsideDetails:
             !colorWord ||
             !details ||
             (colorWord.right <= details.right + 1 &&
               colorWord.left >= details.left - 1),
-          controlsOutOfBounds: Array.from(
-            document.querySelectorAll(
-              ".details input, .details select, .details button",
-            ),
-          )
-            .filter((el) => {
-              const r = el.getBoundingClientRect();
-              return (
-                details &&
-                r.width > 0 &&
-                (r.right > details.right + 2 || r.left < details.left - 2)
-              );
-            })
-            .map((el) => el.outerHTML.slice(0, 80)),
         };
-      });
+      }, controls);
+      expect(check.docOverflow, `Coins w=${width.toString()} overflow`).toBe(
+        false,
+      );
       expect(
-        check.docOverflow,
-        `width=${width.toString()} ${JSON.stringify(check)}`,
-      ).toBe(false);
-      expect(
-        check.hereInsideStage,
-        `width=${width.toString()} here outside stage`,
-      ).toBe(true);
-      expect(
-        check.labelInsideStage,
-        `width=${width.toString()} label outside stage`,
-      ).toBe(true);
+        check.missingOrZero,
+        `Coins w=${width.toString()} missing/zero`,
+      ).toEqual([]);
       expect(
         check.colorWordInsideDetails,
-        `width=${width.toString()} Orange outside details`,
+        `Coins w=${width.toString()} Orange outside details`,
       ).toBe(true);
-      expect(check.controlsOutOfBounds, `width=${width.toString()}`).toEqual(
-        [],
-      );
     }
   });
 
@@ -1149,11 +1385,136 @@ test.describe("Slice 10: live effects", () => {
 
     await page.locator(".clips .clip", { hasText: "big-sparkle" }).click();
 
-    // 1. Out-of-range slider (250%) shows stored value and disabled reason
+    // 1. Out-of-range slider (250%) shows stored value and disabled reason + Look-2 CSS/layout checks at 1440
     const sizeSlider = page.locator("#fx-size");
     await expect(sizeSlider).toHaveValue("250");
     await expect(sizeSlider).toBeDisabled();
     await expect(page.locator(".fx-panel .warnn")).toContainText("250%");
+
+    const desktopVisuals = await page.evaluate(() => {
+      const chip = document.querySelector(".fx-panel .gamebox .chip-mec");
+      const note = document.querySelector(".fx-panel .gamebox .note");
+      const warn = document.querySelector(".fx-panel .warnn");
+      const here = document
+        .querySelector(".here.game")
+        ?.getBoundingClientRect();
+      const label = document
+        .querySelector(".here-label.game")
+        ?.getBoundingClientRect();
+      const sel = document.querySelector<HTMLSelectElement>("#where");
+      const selCs = sel ? getComputedStyle(sel) : null;
+      const ctx = document.createElement("canvas").getContext("2d");
+      let textW = 0;
+      if (ctx && sel && selCs) {
+        ctx.font = `${selCs.fontWeight} ${selCs.fontSize} ${selCs.fontFamily}`;
+        textW = ctx.measureText(
+          sel.options[sel.selectedIndex]?.text ?? "",
+        ).width;
+      }
+      const chipCs = chip ? getComputedStyle(chip) : null;
+      const noteCs = note ? getComputedStyle(note) : null;
+      const warnCs = warn ? getComputedStyle(warn) : null;
+      return {
+        chip: chipCs
+          ? {
+              height: chipCs.height,
+              padding: chipCs.padding,
+              borderRadius: chipCs.borderRadius,
+              fontSize: chipCs.fontSize,
+              fontWeight: chipCs.fontWeight,
+              color: chipCs.color,
+            }
+          : null,
+        note: noteCs
+          ? {
+              fontSize: noteCs.fontSize,
+              lineHeight: noteCs.lineHeight,
+              color: noteCs.color,
+            }
+          : null,
+        warn: warnCs
+          ? {
+              fontSize: warnCs.fontSize,
+              lineHeight: warnCs.lineHeight,
+              color: warnCs.color,
+            }
+          : null,
+        labelCenterDelta:
+          here && label
+            ? Math.abs(
+                label.left + label.width / 2 - (here.left + here.width / 2),
+              )
+            : 999,
+        selWidth: sel?.getBoundingClientRect().width ?? 0,
+        textW,
+      };
+    });
+    expect(desktopVisuals.chip).toEqual({
+      height: "20px",
+      padding: "0px 7px",
+      borderRadius: "4px",
+      fontSize: "11px",
+      fontWeight: "550",
+      color: "rgb(201, 190, 255)",
+    });
+    expect(desktopVisuals.note).toEqual({
+      fontSize: "12px",
+      lineHeight: "16px",
+      color: "rgb(173, 172, 165)",
+    });
+    expect(desktopVisuals.warn).toEqual({
+      fontSize: "12px",
+      lineHeight: "16px",
+      color: "rgb(255, 195, 132)",
+    });
+    expect(desktopVisuals.labelCenterDelta).toBeLessThan(6);
+    expect(desktopVisuals.selWidth - 22).toBeGreaterThanOrEqual(
+      desktopVisuals.textW,
+    );
+
+    // Move shows all 15 reel cell outlines with active example cell & single-line picking bar
+    await page.getByRole("button", { name: "Move", exact: true }).click();
+    await expect(page.locator(".stage-hits .hit.place")).toHaveCount(15);
+    await expect(
+      page.locator('.stage-hits .hit.place[data-active="true"]'),
+    ).toHaveCount(1);
+    const pickBar1440 = await page.evaluate(() => {
+      const bar = document.querySelector(".scene-toolbar");
+      const pin = bar
+        ?.querySelector(".pick-prompt .ic")
+        ?.getBoundingClientRect();
+      const bold = bar
+        ?.querySelector(".pick-prompt b")
+        ?.getBoundingClientRect();
+      const sub = bar?.querySelector(".pick-sub")?.getBoundingClientRect();
+      const cancel = bar
+        ?.querySelector("button:not(.elements-toggle)")
+        ?.getBoundingClientRect();
+      return { pin, bold, sub, cancel };
+    });
+    expect(pickBar1440.pin).toBeTruthy();
+    expect(pickBar1440.bold).toBeTruthy();
+    expect(pickBar1440.sub).toBeTruthy();
+    expect(pickBar1440.cancel).toBeTruthy();
+    if (
+      pickBar1440.pin &&
+      pickBar1440.bold &&
+      pickBar1440.sub &&
+      pickBar1440.cancel
+    ) {
+      expect(Math.abs(pickBar1440.pin.top - pickBar1440.bold.top)).toBeLessThan(
+        8,
+      );
+      expect(pickBar1440.bold.height).toBeLessThanOrEqual(24);
+      expect(Math.abs(pickBar1440.sub.top - pickBar1440.bold.top)).toBeLessThan(
+        8,
+      );
+      expect(
+        Math.abs(pickBar1440.cancel.top - pickBar1440.bold.top),
+      ).toBeLessThan(12);
+    }
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".stage-hits .hit.place")).toHaveCount(0);
 
     // 2. Two separate arrow presses = two Undo steps; Ctrl+Z works with focus on slider
     const amountSlider = page.locator("#fx-amount");
@@ -1217,8 +1578,116 @@ test.describe("Slice 10: live effects", () => {
         .getByRole("navigation", { name: "Scene elements" })
         .getByRole("button", { name: /^The scene/ })
         .tap();
+      // Check .addh .muted computed color and font size on phone
+      await touchPage.getByRole("button", { name: "New", exact: true }).tap();
+      const addhMuted = await touchPage.evaluate(() => {
+        const el = document.querySelector(".addh .muted");
+        if (!el) return null;
+        const cs = getComputedStyle(el);
+        return {
+          fontSize: cs.fontSize,
+          lineHeight: cs.lineHeight,
+          color: cs.color,
+        };
+      });
+      expect(addhMuted).toEqual({
+        fontSize: "12px",
+        lineHeight: "16px",
+        color: "rgb(173, 172, 165)",
+      });
+      await touchPage.getByRole("button", { name: "Close" }).tap();
+
       await touchPage.locator(".clips .clip", { hasText: "big-sparkle" }).tap();
+      // Check phone warnn, chip-mec, and gamebox note computed styles
+      const phoneStyles = await touchPage.evaluate(() => {
+        const warn = document.querySelector(".fx-panel .warnn");
+        const chip = document.querySelector(".fx-panel .gamebox .chip-mec");
+        const note = document.querySelector(".fx-panel .gamebox .note");
+        const wCs = warn ? getComputedStyle(warn) : null;
+        const cCs = chip ? getComputedStyle(chip) : null;
+        const nCs = note ? getComputedStyle(note) : null;
+        return {
+          warn: wCs
+            ? {
+                fontSize: wCs.fontSize,
+                lineHeight: wCs.lineHeight,
+                color: wCs.color,
+              }
+            : null,
+          chip: cCs
+            ? {
+                height: cCs.height,
+                padding: cCs.padding,
+                borderRadius: cCs.borderRadius,
+                fontSize: cCs.fontSize,
+                fontWeight: cCs.fontWeight,
+              }
+            : null,
+          note: nCs
+            ? {
+                fontSize: nCs.fontSize,
+                lineHeight: nCs.lineHeight,
+                color: nCs.color,
+              }
+            : null,
+        };
+      });
+      expect(phoneStyles.warn).toEqual({
+        fontSize: "12px",
+        lineHeight: "16px",
+        color: "rgb(255, 195, 132)",
+      });
+      expect(phoneStyles.chip).toEqual({
+        height: "20px",
+        padding: "0px 7px",
+        borderRadius: "4px",
+        fontSize: "11px",
+        fontWeight: "550",
+      });
+      expect(phoneStyles.note).toEqual({
+        fontSize: "12px",
+        lineHeight: "16px",
+        color: "rgb(173, 172, 165)",
+      });
+
       await touchPage.getByRole("button", { name: "Move", exact: true }).tap();
+      await expect(touchPage.locator(".stage-hits .hit.place")).toHaveCount(15);
+      await expect(
+        touchPage.locator('.stage-hits .hit.place[data-active="true"]'),
+      ).toHaveCount(1);
+      const phonePickBar = await touchPage.evaluate(() => {
+        const bar = document.querySelector(".scene-toolbar");
+        const pin = bar
+          ?.querySelector(".pick-prompt .ic")
+          ?.getBoundingClientRect();
+        const bold = bar
+          ?.querySelector(".pick-prompt b")
+          ?.getBoundingClientRect();
+        const sub = bar?.querySelector(".pick-sub");
+        const elToggle = bar?.querySelector(".elements-toggle");
+        const cancel = bar
+          ?.querySelector("button:not(.elements-toggle)")
+          ?.getBoundingClientRect();
+        return {
+          pin,
+          bold,
+          cancel,
+          subDisplay: sub ? getComputedStyle(sub).display : null,
+          elToggleDisplay: elToggle ? getComputedStyle(elToggle).display : null,
+        };
+      });
+      expect(phonePickBar.subDisplay).toBe("none");
+      expect(phonePickBar.elToggleDisplay).toBe("none");
+      if (phonePickBar.pin && phonePickBar.bold && phonePickBar.cancel) {
+        expect(
+          Math.abs(phonePickBar.pin.top - phonePickBar.bold.top),
+        ).toBeLessThan(8);
+        expect(phonePickBar.bold.height).toBeLessThanOrEqual(24);
+        expect(
+          Math.abs(phonePickBar.cancel.top - phonePickBar.bold.top),
+        ).toBeLessThan(12);
+      }
+
       const pickLayer = touchPage.locator(".stage-pick-layer");
       await expect(pickLayer).toBeVisible();
       const box = await pickLayer.boundingBox();
@@ -1233,16 +1702,242 @@ test.describe("Slice 10: live effects", () => {
     }
   });
 
+  test("review-2 point 2: Pick and Move agree on all 15 reel cells (center and near corner) while front artwork wins by pixels", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot, false);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "New clip for the scene" })
+      .getByRole("button", { name: /^Sparkle/ })
+      .click();
+
+    // Verify (460, 280) and (640, 360) specifically pick reel cells (NOT reel-panel) in Pick mode,
+    // and match Move mode at the center and near a corner of all 15 cells!
+    await page.getByRole("button", { name: "Pick", exact: true }).click();
+    for (const [sx, sy] of [
+      [460, 280],
+      [640, 360],
+    ] as const) {
+      const pt = await sceneClientCoords(page, sx, sy, 1280, 720);
+      await page.mouse.move(pt.x, pt.y);
+      const label = await page.locator(".here-label").textContent();
+      expect(
+        label,
+        `Pick hover at (${sx.toString()},${sy.toString()})`,
+      ).toMatch(/^Reel \d, row \d$/);
+    }
+
+    // Collect all 15 cell rectangles from the Move outlines and sort in true row-major order (row 0..2, col 0..4)
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Move", exact: true }).click();
+    const cellRects = (
+      await page.evaluate(() =>
+        Array.from(document.querySelectorAll(".stage-hits .hit.place")).map(
+          (el) => {
+            const r = el.getBoundingClientRect();
+            return { x: r.left, y: r.top, w: r.width, h: r.height };
+          },
+        ),
+      )
+    ).sort((a, b) => Math.round(a.y / 20) - Math.round(b.y / 20) || a.x - b.x);
+    expect(cellRects.length).toBe(15);
+    await page.keyboard.press("Escape");
+
+    // Compare Pick vs Move at center and a transparent-symbol corner (outside Reel glass glare) of all 15 cells
+    const cellPoints = cellRects.map((r, idx) => {
+      const row = Math.floor(idx / 5);
+      // Row 0 has Reel glass glare (alpha 34) at top-left; use bottom-right corner for row 0, top-left for rows 1-2.
+      const corner: readonly [number, number] =
+        row === 0 ? [0.88, 0.88] : [0.12, 0.12];
+      return { r, corner };
+    });
+
+    const pickResults: string[] = [];
+    await page.getByRole("button", { name: "Pick", exact: true }).click();
+    for (const { r, corner } of cellPoints) {
+      for (const [ox, oy] of [[0.5, 0.5] as const, corner]) {
+        await page.mouse.move(r.x + r.w * ox, r.y + r.h * oy);
+        const label = (await page.locator(".here-label").textContent()) ?? "";
+        expect(label).toMatch(/^Reel \d, row \d$/);
+        pickResults.push(label);
+      }
+    }
+    // Where Reel glass artwork lies in front of Reel 1 row 1 (top-left glare, alpha 34 >= 16), Pick chooses Reel glass
+    const firstCell = cellRects[0];
+    if (!firstCell) throw new Error("missing first cell");
+    await page.mouse.move(
+      firstCell.x + firstCell.w * 0.12,
+      firstCell.y + firstCell.h * 0.12,
+    );
+    await expect(page.locator(".here-label")).toContainText("Reel glass");
+    await page.keyboard.press("Escape");
+
+    const moveResults: string[] = [];
+    await page.getByRole("button", { name: "Move", exact: true }).click();
+    for (const { r, corner } of cellPoints) {
+      for (const [ox, oy] of [[0.5, 0.5] as const, corner]) {
+        await page.mouse.move(r.x + r.w * ox, r.y + r.h * oy);
+        const activeIndex = await page.evaluate(() => {
+          const all = Array.from(
+            document.querySelectorAll(".stage-hits .hit.place"),
+          );
+          return all.findIndex(
+            (el) => el.getAttribute("data-active") === "true",
+          );
+        });
+        expect(activeIndex).toBeGreaterThanOrEqual(0);
+        moveResults.push(activeIndex.toString());
+      }
+    }
+    // Move at the Reel glass glare point still skips non-reel artwork and picks Reel 1 row 1 (matching firstCell)
+    await page.mouse.move(
+      firstCell.x + firstCell.w * 0.12,
+      firstCell.y + firstCell.h * 0.12,
+    );
+    const moveOverGlare = await page.evaluate(() => {
+      const active = document.querySelector(
+        '.stage-hits .hit.place[data-active="true"]',
+      );
+      if (!active) return null;
+      const r = active.getBoundingClientRect();
+      return { x: r.left, y: r.top };
+    });
+    expect(moveOverGlare).not.toBeNull();
+    if (moveOverGlare) {
+      expect(Math.abs(moveOverGlare.x - firstCell.x)).toBeLessThan(2);
+      expect(Math.abs(moveOverGlare.y - firstCell.y)).toBeLessThan(2);
+    }
+    // Every cell's center and corner must hit the same cell index in both Pick and Move
+    for (let i = 0; i < 15; i += 1) {
+      expect(pickResults[i * 2]).toBe(pickResults[i * 2 + 1]);
+      expect(moveResults[i * 2]).toBe(moveResults[i * 2 + 1]);
+    }
+    await page.keyboard.press("Escape");
+
+    // Front artwork (Pip the fox, prop in front of background) still wins by its pixels in Pick mode
+    await page.getByRole("button", { name: "Pick", exact: true }).click();
+    const foxPt = await sceneClientCoords(page, 1080, 480, 1280, 720);
+    await page.mouse.move(foxPt.x, foxPt.y);
+    await expect(page.locator(".here-label")).toContainText("Pip the fox");
+    await page.keyboard.press("Escape");
+  });
+
+  test("review-2 point 3: Lasts keeps 0.1s tenths grid and every slider reaches min, default, and max by keys", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot, false);
+    const savedMotions: Array<MotionDocument | undefined> = [];
+    await mountMockStore(page, {
+      ...bundle,
+      title: "Starlight Meadow",
+      onPut(body) {
+        savedMotions.push(body.motion);
+      },
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "New clip for the scene" })
+      .getByRole("button", { name: /^Coins/ })
+      .click();
+
+    // New coins: shown 3.6 s, slider holds 3.6, stored 3600 ms
+    const lasts = page.locator("#fx-lasts");
+    const lastsOut = page.locator('output[for="fx-lasts"]');
+    await expect(lasts).toHaveValue("3.6");
+    await expect(lastsOut).toHaveText("3.6 s");
+
+    // ArrowLeft from 3.6 -> 3.5 (3500 ms), End -> 8.0 (8000 ms), Home -> 2.1 (2100 ms)
+    await lasts.focus();
+    await page.keyboard.press("ArrowLeft");
+    await expect(lasts).toHaveValue("3.5");
+    await expect(lastsOut).toHaveText("3.5 s");
+    expect(
+      savedMotions.at(-1)?.clips.find((c) => c.name === "coins")?.length,
+    ).toBe(3500);
+
+    await page.keyboard.press("End");
+    await expect(lasts).toHaveValue("8");
+    await expect(lastsOut).toHaveText("8.0 s");
+    expect(
+      savedMotions.at(-1)?.clips.find((c) => c.name === "coins")?.length,
+    ).toBe(8000);
+
+    await page.keyboard.press("Home");
+    await expect(lasts).toHaveValue("2.1");
+    await expect(lastsOut).toHaveText("2.1 s");
+    expect(
+      savedMotions.at(-1)?.clips.find((c) => c.name === "coins")?.length,
+    ).toBe(2100);
+
+    // After changing Fall speed to 45% (min life[1]=4444.4ms -> minLasts=4.6s): shown, held, stored all 4.6 / 4600
+    const speed = page.locator("#fx-speed");
+    await speed.focus();
+    await page.keyboard.press("Home");
+    await page.keyboard.press("ArrowRight"); // 45%
+    await expect(speed).toHaveValue("45");
+    await expect(lasts).toHaveValue("4.6");
+    await expect(lastsOut).toHaveText("4.6 s");
+    expect(
+      savedMotions.at(-1)?.clips.find((c) => c.name === "coins")?.length,
+    ).toBe(4600);
+    await lasts.focus();
+    await page.keyboard.press("End");
+    await expect(lasts).toHaveValue("8");
+    await expect(lastsOut).toHaveText("8.0 s");
+
+    // Check Glow Reach default 12 px is held exactly and reaches min 5 & max 200 by keys
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "New clip for the scene" })
+      .getByRole("button", { name: /^Glow/ })
+      .click();
+    const reach = page.locator("#fx-reach");
+    await expect(reach).toHaveValue("12");
+    await reach.focus();
+    await page.keyboard.press("Home");
+    await expect(reach).toHaveValue("5");
+    await page.keyboard.press("End");
+    await expect(reach).toHaveValue("200");
+  });
+
   test("every ready effect visibly changes the scene right after being added in both Sample and Pocket Lines across both layouts", async ({
     page,
   }) => {
     test.setTimeout(120_000);
     for (const [title, root, strip] of [
       ["Starlight Meadow", sampleRoot, true],
-      ["Pocket Lines", pocketRoot, true],
+      ["Pocket Lines", pocketRoot, false],
     ] as const) {
       const bundle = loadBundle(root, strip);
-      await mountMockStore(page, { ...bundle, title });
+      if (title === "Pocket Lines") {
+        expect(bundle.motion?.clips.length).toBe(7);
+      }
+      const savedMotions: Array<MotionDocument | undefined> = [];
+      await mountMockStore(page, {
+        ...bundle,
+        title,
+        onPut(body) {
+          savedMotions.push(body.motion);
+        },
+      });
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto("/");
       await expect(page.locator(".stage-canvas canvas")).toBeVisible();
@@ -1299,6 +1994,7 @@ test.describe("Slice 10: live effects", () => {
 
           await page.getByRole("button", { name: "Back", exact: true }).click();
           await page.keyboard.press("Control+z");
+          await expect.poll(() => savedMotions.at(-1)).toEqual(bundle.motion);
           await page.evaluate(() => window.__animatica?.seek(0));
         }
       }

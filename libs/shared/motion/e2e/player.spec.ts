@@ -294,3 +294,19 @@ test("leaves own-picture shadow and glow untouched at stance rest and moves them
   expect(r.atEndShadow).toEqual(r.initShadow);
   expect(r.atEndGlow).toEqual(r.initGlow);
 });
+
+test("shares the three shape textures across simultaneous and sequential players without breaking after destroy", async ({
+  page,
+}) => {
+  const result = await page.evaluate(() =>
+    window.motionProbe.sharedShapePictures(),
+  );
+  for (const shape of ["circle", "star", "coin"] as const) {
+    expect(result[shape], shape).toEqual({
+      sharedSimultaneous: true,
+      intactAfterFirstDestroy: true,
+      secondStillDraws: true,
+      sharedSequential: true,
+    });
+  }
+});

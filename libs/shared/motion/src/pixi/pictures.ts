@@ -55,6 +55,7 @@ export function frameDrawing(source: Texture, sheet: Sheet) {
   };
 }
 
+// Shared for the life of the page: at most three small shape textures, reused across players with zero per-round work.
 const shapeTextures = new Map<"circle" | "star" | "coin", Texture>();
 
 function shapeTexture(shape: "circle" | "star" | "coin") {

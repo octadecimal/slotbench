@@ -21,7 +21,7 @@ import { Button, IconButton } from "@slotbench/ui/button";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { StudioIcon } from "../../icons.tsx";
 import { useStudio } from "../../studio-context.tsx";
-import { formatClipRowKb, formatSeconds } from "./format-sizes.ts";
+import { formatClipRowKb } from "./format-sizes.ts";
 
 function placeToValue(place: Place): string {
   switch (place.kind) {
@@ -204,15 +204,18 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
     rememberedLengthRef.current = clip.length;
   }
 
+  const landscapeWidth =
+    studio?.docState.scene.layouts.landscape.size.width ?? 1280;
   const clipJson = useMemo(() => JSON.stringify(clip), [clip]);
   if (
     baseSessionRef.current === null ||
     baseSessionRef.current.clipId !== clip.id ||
+    baseSessionRef.current.base.screenWidth !== landscapeWidth ||
     baseSessionRef.current.lastEmittedJson !== clipJson
   ) {
     baseSessionRef.current = {
       clipId: clip.id,
-      base: createEffectBase(clip),
+      base: createEffectBase(clip, landscapeWidth),
       values: {},
       lastEmittedJson: clipJson,
     };
@@ -231,7 +234,10 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
     });
   }, [studio, clip.id]);
 
-  const controls = useMemo(() => readEffectControls(clip), [clip]);
+  const controls = useMemo(
+    () => readEffectControls(clip, landscapeWidth),
+    [clip, landscapeWidth],
+  );
 
   if (!studio) return null;
 
@@ -278,7 +284,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
 
   const changePlace = (nextPlace: Place) => {
     setPickingMode(null);
-    const nextClip = changeEffectPlace(clip, nextPlace);
+    const nextClip = changeEffectPlace(clip, nextPlace, landscapeWidth);
     runCommand({
       kind: "change-clip",
       clipId: clip.id,
@@ -752,7 +758,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 value={controls.reachPx}
                 min={5}
                 max={200}
-                step={5}
+                step={1}
                 unit=" px"
                 disabledReason={controls.disabled.reach}
                 onChange={(v) => {
@@ -823,19 +829,9 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
               value={controls.lastsSec}
               min={controls.minLastsSec}
               max={Math.max(8, controls.minLastsSec)}
-              step={
-                controls.kind === "particles" &&
-                !controls.rising &&
-                controls.emissionKind === "stream"
-                  ? 0.2
-                  : 0.1
-              }
+              step={0.1}
               unit=" s"
-              display={
-                clip.length !== null
-                  ? formatSeconds(clip.length).replace(" s", "")
-                  : controls.lastsSec.toFixed(1)
-              }
+              display={controls.lastsSec.toFixed(1)}
               stretchRange={false}
               disabledReason={controls.disabled.lasts}
               onChange={(v) => {

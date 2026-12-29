@@ -37,16 +37,20 @@ export function SceneToolbar() {
   if (pickingMode !== null && openEffectClip) {
     return (
       <>
-        <b>
-          <StudioIcon name="pin" className="ic" />{" "}
-          {pickingMode === "example"
-            ? "Click a place for the example"
-            : `Click where ${openEffectClip.name} appears`}
-        </b>
+        <span className="pick-prompt">
+          <StudioIcon name="pin" className="ic" />
+          <b>
+            {pickingMode === "example"
+              ? "Click a place for the example"
+              : `Click where ${openEffectClip.name} appears`}
+          </b>
+        </span>
         {pickingMode === "example" ? (
-          <span className="muted long">The game still picks the real one</span>
+          <span className="pick-sub muted long">
+            The game still picks the real one
+          </span>
         ) : null}
-        <span className="spacer" />
+        <span className="pick-spacer" />
         <Button
           type="button"
           size="small"

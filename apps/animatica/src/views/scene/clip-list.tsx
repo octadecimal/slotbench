@@ -471,7 +471,12 @@ export function ClipList({
     const existingNames = selectedItem.clips.map((c) => c.clip.name);
     const name = freeEffectName(existingNames, baseName);
     const id = `fx-${kind}-${Date.now().toString(36)}`;
-    let clip = createReadyEffect(kind, id, name);
+    let clip = createReadyEffect(
+      kind,
+      id,
+      name,
+      studio?.docState.scene.layouts.landscape.size,
+    );
     if (kind === "glow" || kind === "sheen") {
       if (selectedItem.target.kind === "element") {
         clip = {

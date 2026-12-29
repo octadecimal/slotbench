@@ -475,14 +475,14 @@ describe("effect-rules", () => {
       expect(buildEffectFromBase(base, { speedPct: 100 })).toEqual(coins);
     }
 
-    // Rule 5: Width scales spread (and angle cone on non-screen) accurately between ends
+    // Rule 5: Width scales horizontal spread on screen (keeping height) and both axes + cone on non-screen
     {
       const base = createEffectBase(coins);
       const narrow = buildEffectFromBase(base, { widthPct: 45 });
       const r0 = asParticles(coins);
       const r1 = asParticles(narrow);
       expect(r1.spread?.[0]).toBeCloseTo((r0.spread?.[0] ?? 0) * 0.5, 4);
-      expect(r1.spread?.[1]).toBeCloseTo((r0.spread?.[1] ?? 0) * 0.5, 4);
+      expect(r1.spread?.[1]).toBeCloseTo(r0.spread?.[1] ?? 0, 4);
       const c1 = readEffectControls(narrow);
       if (c1.kind === "particles") {
         expect(c1.widthPct).toBe(45);
@@ -492,6 +492,14 @@ describe("effect-rules", () => {
         expect(c1.sizePct).toBe(100);
       }
       expect(buildEffectFromBase(base, { widthPct: 90 })).toEqual(coins);
+
+      const spBase = createEffectBase(sparkle);
+      const spWide = buildEffectFromBase(spBase, { widthPct: 120 });
+      const sp0 = asParticles(sparkle);
+      const sp1 = asParticles(spWide);
+      expect(sp1.spread?.[0]).toBeCloseTo((sp0.spread?.[0] ?? 0) * 2, 4);
+      expect(sp1.spread?.[1]).toBeCloseTo((sp0.spread?.[1] ?? 0) * 2, 4);
+      expect(buildEffectFromBase(spBase, { widthPct: 60 })).toEqual(sparkle);
     }
 
     // Rule 6: Burst amount updates emission.count cleanly between ends
@@ -605,68 +613,245 @@ describe("effect-rules", () => {
     }
   });
 
-  it("round-trips every enabled control on all 5 ready recipes, sample effects, and Pocket Lines effects cleanly from base", () => {
+  it("round-trips every enabled control to both ends on all 5 ready recipes, sample effects, and Pocket Lines effects without disturbing other controls", () => {
     for (const clip of allEffects) {
       const base = createEffectBase(clip);
       const ctl = base.controls;
-      const tests: Array<[string, EffectControlValues, EffectControlValues]> =
-        [];
+      const tests: Array<{
+        readonly label: string;
+        readonly end: EffectControlValues;
+        readonly back: EffectControlValues;
+        readonly changedKeys: readonly string[];
+      }> = [];
       if (ctl.kind === "particles") {
         if (!ctl.disabled.amount) {
-          tests.push(["amount", { amount: 17 }, { amount: ctl.amount }]);
+          const maxAmt = ctl.emissionKind === "stream" ? ctl.amountMax : 60;
+          tests.push(
+            {
+              label: "amount-min",
+              end: { amount: 5 },
+              back: { amount: ctl.amount },
+              changedKeys: ["amount", "atLimit"],
+            },
+            {
+              label: "amount-max",
+              end: { amount: maxAmt },
+              back: { amount: ctl.amount },
+              changedKeys: ["amount", "atLimit"],
+            },
+          );
         }
         if (!ctl.disabled.speed && ctl.emissionKind === "stream") {
-          tests.push(["speed", { speedPct: 65 }, { speedPct: ctl.speedPct }]);
-          tests.push([
-            "speed-hi",
-            { speedPct: 155 },
-            { speedPct: ctl.speedPct },
-          ]);
+          tests.push(
+            {
+              label: "speed-min",
+              end: { speedPct: 40 },
+              back: { speedPct: ctl.speedPct },
+              changedKeys: [
+                "speedPct",
+                "amount",
+                "amountMax",
+                "atLimit",
+                "lastsSec",
+                "minLastsSec",
+              ],
+            },
+            {
+              label: "speed-max",
+              end: { speedPct: 200 },
+              back: { speedPct: ctl.speedPct },
+              changedKeys: ctl.keepsGoing
+                ? [
+                    "speedPct",
+                    "amountMax",
+                    "atLimit",
+                    "minLastsSec",
+                    "lastsSec",
+                  ]
+                : ["speedPct", "amountMax", "atLimit", "minLastsSec"],
+            },
+          );
         }
         if (!ctl.disabled.width) {
-          tests.push(["width", { widthPct: 55 }, { widthPct: ctl.widthPct }]);
+          tests.push(
+            {
+              label: "width-min",
+              end: { widthPct: 10 },
+              back: { widthPct: ctl.widthPct },
+              changedKeys: ["widthPct"],
+            },
+            {
+              label: "width-max",
+              end: { widthPct: 120 },
+              back: { widthPct: ctl.widthPct },
+              changedKeys: ["widthPct"],
+            },
+          );
         }
         if (
           !ctl.disabled.spin &&
           ctl.emissionKind === "stream" &&
           !ctl.rising
         ) {
-          tests.push(["spin", { spinPct: 0 }, { spinPct: ctl.spinPct }]);
+          tests.push(
+            {
+              label: "spin-min",
+              end: { spinPct: 0 },
+              back: { spinPct: ctl.spinPct },
+              changedKeys: ["spinPct"],
+            },
+            {
+              label: "spin-max",
+              end: { spinPct: 200 },
+              back: { spinPct: ctl.spinPct },
+              changedKeys: ["spinPct"],
+            },
+          );
         }
         if (!ctl.disabled.size) {
-          tests.push(["size", { sizePct: 135 }, { sizePct: ctl.sizePct }]);
+          tests.push(
+            {
+              label: "size-min",
+              end: { sizePct: 40 },
+              back: { sizePct: ctl.sizePct },
+              changedKeys: ["sizePct"],
+            },
+            {
+              label: "size-max",
+              end: { sizePct: 200 },
+              back: { sizePct: ctl.sizePct },
+              changedKeys: ["sizePct"],
+            },
+          );
         }
-        tests.push(["color", { color: 0x56c2ff }, { color: ctl.color }]);
+        tests.push({
+          label: "color",
+          end: { color: 0x56c2ff },
+          back: { color: ctl.color },
+          changedKeys: ["color"],
+        });
       } else if (ctl.kind === "sheen") {
-        if (!ctl.disabled.angle)
-          tests.push(["angle", { angleDeg: -15 }, { angleDeg: ctl.angleDeg }]);
-        if (!ctl.disabled.width)
-          tests.push([
-            "width",
-            { sheenWidthPct: 24 },
-            { sheenWidthPct: ctl.widthPct },
-          ]);
-        tests.push([
-          "strength",
-          { strengthPct: 35 },
-          { strengthPct: ctl.strengthPct },
-        ]);
-        if (!ctl.disabled.every)
-          tests.push(["every", { everySec: 2.3 }, { everySec: ctl.everySec }]);
-        tests.push(["color", { color: 0xff6f9f }, { color: ctl.color }]);
+        if (!ctl.disabled.angle) {
+          tests.push(
+            {
+              label: "angle-min",
+              end: { angleDeg: -60 },
+              back: { angleDeg: ctl.angleDeg },
+              changedKeys: ["angleDeg"],
+            },
+            {
+              label: "angle-max",
+              end: { angleDeg: 60 },
+              back: { angleDeg: ctl.angleDeg },
+              changedKeys: ["angleDeg"],
+            },
+          );
+        }
+        if (!ctl.disabled.width) {
+          tests.push(
+            {
+              label: "width-min",
+              end: { sheenWidthPct: 2 },
+              back: { sheenWidthPct: ctl.widthPct },
+              changedKeys: ["widthPct"],
+            },
+            {
+              label: "width-max",
+              end: { sheenWidthPct: 50 },
+              back: { sheenWidthPct: ctl.widthPct },
+              changedKeys: ["widthPct"],
+            },
+          );
+        }
+        tests.push(
+          {
+            label: "strength-min",
+            end: { strengthPct: 0 },
+            back: { strengthPct: ctl.strengthPct },
+            changedKeys: ["strengthPct"],
+          },
+          {
+            label: "strength-max",
+            end: { strengthPct: 100 },
+            back: { strengthPct: ctl.strengthPct },
+            changedKeys: ["strengthPct"],
+          },
+        );
+        if (!ctl.disabled.every) {
+          tests.push(
+            {
+              label: "every-min",
+              end: { everySec: 0.5 },
+              back: { everySec: ctl.everySec },
+              changedKeys: ["everySec"],
+            },
+            {
+              label: "every-max",
+              end: { everySec: 8 },
+              back: { everySec: ctl.everySec },
+              changedKeys: ["everySec"],
+            },
+          );
+        }
+        tests.push({
+          label: "color",
+          end: { color: 0xff6f9f },
+          back: { color: ctl.color },
+          changedKeys: ["color"],
+        });
       } else {
-        if (!ctl.disabled.reach)
-          tests.push(["reach", { reachPx: 65 }, { reachPx: ctl.reachPx }]);
-        tests.push([
-          "strength",
-          { strengthPct: 45 },
-          { strengthPct: ctl.strengthPct },
-        ]);
-        tests.push(["color", { color: 0x73e29a }, { color: ctl.color }]);
+        if (!ctl.disabled.reach) {
+          tests.push(
+            {
+              label: "reach-min",
+              end: { reachPx: 5 },
+              back: { reachPx: ctl.reachPx },
+              changedKeys: ["reachPx"],
+            },
+            {
+              label: "reach-max",
+              end: { reachPx: 200 },
+              back: { reachPx: ctl.reachPx },
+              changedKeys: ["reachPx"],
+            },
+          );
+        }
+        tests.push(
+          {
+            label: "strength-min",
+            end: { strengthPct: 0 },
+            back: { strengthPct: ctl.strengthPct },
+            changedKeys: ["strengthPct"],
+          },
+          {
+            label: "strength-max",
+            end: { strengthPct: 100 },
+            back: { strengthPct: ctl.strengthPct },
+            changedKeys: ["strengthPct"],
+          },
+          {
+            label: "color",
+            end: { color: 0x73e29a },
+            back: { color: ctl.color },
+            changedKeys: ["color"],
+          },
+        );
       }
-      for (const [label, mid, back] of tests) {
-        const edited = buildEffectFromBase(base, mid);
+      for (const { label, end, back, changedKeys } of tests) {
+        const edited = buildEffectFromBase(base, end);
         expect(edited.id, `${clip.name}:${label}`).toBe(clip.id);
+        const editedCtl = readEffectControls(edited);
+        const allowed = new Set([...changedKeys, "disabled"]);
+        const editedEntries = new Map<string, unknown>(
+          Object.entries(editedCtl),
+        );
+        for (const [key, expectedVal] of Object.entries(ctl)) {
+          if (allowed.has(key)) continue;
+          expect(
+            editedEntries.get(key),
+            `${clip.name}:${label} kept ${key}`,
+          ).toEqual(expectedVal);
+        }
         const restored = buildEffectFromBase(base, back);
         expect(restored, `${clip.name}:${label} restore`).toEqual(clip);
       }
@@ -682,6 +867,16 @@ describe("effect-rules", () => {
       const ctl = base.controls;
       expect(ctl.kind).toBe("particles");
       if (ctl.kind !== "particles") continue;
+
+      // 0. No control changed returns byte-for-byte identical clip; changing Size alone changes ONLY recipe.size
+      expect(buildEffectFromBase(base, {})).toEqual(clip);
+      if (!ctl.disabled.size) {
+        const sized = buildEffectFromBase(base, { sizePct: 130 });
+        expect({
+          ...sized,
+          recipe: { ...asParticles(sized), size: asParticles(clip).size },
+        }).toEqual(clip);
+      }
 
       // 1. Speed never flips rising/falling and reads back accurately when enabled
       if (!ctl.disabled.speed && ctl.emissionKind === "stream") {
@@ -777,6 +972,173 @@ describe("effect-rules", () => {
     if (first && second) {
       expect(lum(first[1])).toBeGreaterThan(lum(second[1]));
     }
+  });
+
+  it("uses landscape output width for screen Width % and full scene height for embers", () => {
+    const wideSize = { width: 1920, height: 1080 };
+    const wideCoins = deepFreeze(
+      createReadyEffect("coins", "c-wide", "coins", wideSize),
+    );
+    expect(asParticles(wideCoins).spread).toEqual([1728, 1080]);
+    const wideCtl = readEffectControls(wideCoins, wideSize.width);
+    expect(wideCtl.kind).toBe("particles");
+    if (wideCtl.kind === "particles") {
+      expect(wideCtl.widthPct).toBe(90);
+    }
+    const onReel = changeEffectPlace(
+      wideCoins,
+      { kind: "reel", column: 1, row: 1 },
+      wideSize.width,
+    );
+    const onReelCtl = readEffectControls(onReel, wideSize.width);
+    if (onReelCtl.kind === "particles") {
+      expect(onReelCtl.widthPct).toBe(90);
+    }
+    const backToScreen = changeEffectPlace(
+      onReel,
+      { kind: "screen" },
+      wideSize.width,
+    );
+    expect(backToScreen.recipe).toEqual(wideCoins.recipe);
+
+    // Embers spawn across the full height and reach ~104 in the air after 4.4 s
+    const embers = createReadyEffect("embers", "e-full", "embers", {
+      width: 1280,
+      height: 720,
+    });
+    expect(asParticles(embers).spread).toEqual([1152, 720]);
+    const doc = MotionDocument.parse({
+      schemaVersion: 1,
+      rigs: [],
+      clips: [embers],
+    });
+    const parsed = doc.clips[0];
+    expect(parsed).toBeDefined();
+    if (parsed) {
+      const m = momentAt(doc, parsed, 4800);
+      expect(m?.kind).toBe("effect");
+      if (m?.kind === "effect" && m.recipe.kind === "particles") {
+        expect(m.recipe.particles.length).toBeGreaterThanOrEqual(95);
+        expect(m.recipe.particles.length).toBeLessThanOrEqual(115);
+        const ys = m.recipe.particles.map((p) => p.y);
+        expect(Math.min(...ys)).toBeLessThan(-100);
+        expect(Math.max(...ys)).toBeGreaterThan(150);
+      }
+    }
+  });
+
+  it("review-2 point 1: cap never rewrites valid recipes, uses player peak formula, and untouched fields stay byte-for-byte identical", () => {
+    // Case 1: Embers with life 8,000, length 9,000, 80/s for 1,000 ms (peak 80 <= 400).
+    // Changing Size alone must NOT rewrite emission.rate (stays 80) or emission.duration (stays 1000).
+    const shortBurstEmbers = deepFreeze<LiveEffect>({
+      ...createReadyEffect("embers", "e-short", "embers"),
+      length: 9000,
+      recipe: {
+        ...asParticles(createReadyEffect("embers", "e-short", "embers")),
+        life: [7000, 8000],
+        emission: { kind: "stream", rate: 80, duration: 1000 },
+      },
+    });
+    const resized = applyEffectControl(shortBurstEmbers, {
+      kind: "size",
+      value: 150,
+    });
+    expect(asParticles(resized).emission).toEqual({
+      kind: "stream",
+      rate: 80,
+      duration: 1000,
+    });
+    expect(resized.length).toBe(9000);
+    expect(buildEffectFromBase(createEffectBase(shortBurstEmbers), {})).toEqual(
+      shortBurstEmbers,
+    );
+
+    // Case 2: Finite length just over life (duration = 10 ms) stays 10 ms when nothing or Size changes.
+    const tinyEmit = deepFreeze<LiveEffect>({
+      ...createReadyEffect("coins", "c-tiny", "coins"),
+      length: 2010,
+      recipe: {
+        ...asParticles(createReadyEffect("coins", "c-tiny", "coins")),
+        life: [1400, 2000],
+        emission: { kind: "stream", rate: 20, duration: 10 },
+      },
+    });
+    expect(buildEffectFromBase(createEffectBase(tinyEmit), {})).toEqual(
+      tinyEmit,
+    );
+    const tinyResized = applyEffectControl(tinyEmit, {
+      kind: "size",
+      value: 120,
+    });
+    expect(asParticles(tinyResized).emission).toEqual({
+      kind: "stream",
+      rate: 20,
+      duration: 10,
+    });
+
+    // Case 3: Long life with small fractional rate (life 500,000, rate 0.5 -> peak 250 <= 400).
+    // Must stay valid (> 0), never rewritten to 0, even when Size changes or speed slows to 50% (peak 500 -> rate capped to 0.4 > 0).
+    const slowLong = deepFreeze<LiveEffect>({
+      ...createReadyEffect("embers", "e-long", "embers"),
+      length: null,
+      recipe: {
+        ...asParticles(createReadyEffect("embers", "e-long", "embers")),
+        life: [500_000, 500_000],
+        emission: { kind: "stream", rate: 0.5 },
+      },
+    });
+    const slowLongResized = applyEffectControl(slowLong, {
+      kind: "size",
+      value: 125,
+    });
+    expect(asParticles(slowLongResized).emission).toEqual({
+      kind: "stream",
+      rate: 0.5,
+    });
+    expect(() =>
+      MotionDocument.parse({
+        schemaVersion: 1,
+        rigs: [],
+        clips: [slowLongResized],
+      }),
+    ).not.toThrow();
+
+    // Case 4: New embers with Keeps going off, 80/s, then 40% speed:
+    // emission.duration is 100 ms so peak = 80 * 0.1 = 8 <= 400 — rate must stay 80, NOT cut to 36!
+    const e0 = createReadyEffect("embers", "e-fin", "embers");
+    const e1 = applyEffectControl(e0, {
+      kind: "keeps-going",
+      value: false,
+      restoreLengthMs: 3000,
+    });
+    const e2 = applyEffectControl(e1, { kind: "amount", value: 80 });
+    const e3 = applyEffectControl(e2, { kind: "speed", value: 40 });
+    const em3 = asParticles(e3).emission;
+    expect(em3.kind).toBe("stream");
+    if (em3.kind === "stream") {
+      expect(em3.rate).toBe(80);
+    }
+    expect(() =>
+      MotionDocument.parse({ schemaVersion: 1, rigs: [], clips: [e3] }),
+    ).not.toThrow();
+
+    // Case 5: Fractional rates and durations stay valid under schema when slowed
+    const fracClip = deepFreeze<LiveEffect>({
+      ...createReadyEffect("embers", "e-frac", "embers"),
+      length: 5500,
+      recipe: {
+        ...asParticles(createReadyEffect("embers", "e-frac", "embers")),
+        life: [3600, 4400],
+        emission: { kind: "stream", rate: 75.5, duration: 1100 },
+      },
+    });
+    expect(buildEffectFromBase(createEffectBase(fracClip), {})).toEqual(
+      fracClip,
+    );
+    const fracSlow = applyEffectControl(fracClip, { kind: "speed", value: 40 });
+    expect(() =>
+      MotionDocument.parse({ schemaVersion: 1, rigs: [], clips: [fracSlow] }),
+    ).not.toThrow();
   });
 
   it("generates free effect names", () => {

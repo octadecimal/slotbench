@@ -37,6 +37,7 @@ import {
   translucentGlow,
   winFrames,
   stanceShadowAndGlow,
+  sharedShapePictures,
 } from "./player-probe.js";
 
 function canvas(width: number, height: number) {
@@ -2378,6 +2379,7 @@ const motionProbe = {
   packedNeighborLeakage,
   foldedTwoColorHandBuiltAtlas,
   stanceShadowAndGlow,
+  sharedShapePictures,
   partPicturesPackedAndSeparate,
   partPicturesMissingUpfront,
   partPicturesFrogBlinkAndRelease,
