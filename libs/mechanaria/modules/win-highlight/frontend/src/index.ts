@@ -317,7 +317,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     });
   };
 
-  const showHeld = () => {
+  const showHeld = (animate = true) => {
     leaveLayout?.();
     leaveLayout = undefined;
     if (!held || !kept.length) {
@@ -326,22 +326,22 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         glowDrawing?.draw([]);
         return;
       }
-      const now = timer.now();
+      const now = animate ? timer.now() : (winStart ?? timer.now());
       const alpha = currentSheetOpacity(now);
       drawState([], 0, dimOpacity, alpha, now);
       leaveLayout = cells?.onLayout(() => {
-        const at = timer.now();
+        const at = animate ? timer.now() : (winStart ?? timer.now());
         drawState([], 0, dimOpacity, currentSheetOpacity(at), at);
       });
       return;
     }
     const drawNow = () => {
-      const at = timer.now();
+      const at = animate ? timer.now() : (winStart ?? timer.now());
       drawState([], 0, 1, currentSheetOpacity(at), at);
     };
     drawNow();
     leaveLayout = cells?.onLayout(drawNow);
-    startHoldAnimation();
+    if (animate) startHoldAnimation();
   };
 
   const mark = (positions: readonly Position[], duration: number) =>
@@ -499,7 +499,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         sound?.stop();
         if (replayed) {
           replayed = false;
-          showHeld();
+          showHeld(false);
           return;
         }
         clearNow();
@@ -521,7 +521,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           sheetTarget = previousSheet;
           sheetStart = undefined;
           winStart = previousWinStart;
-          showHeld();
+          showHeld(false);
         };
       },
       apply(trigger, data) {
@@ -532,20 +532,20 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           sheetStart = undefined;
           winStart ??= timer.now();
           addKept(data["positions"] as readonly Position[], -Infinity);
-          showHeld();
+          showHeld(false);
         } else if (trigger === "hold") {
           held = true;
           sheetTarget = targetSheetForRound();
           sheetStart = undefined;
           winStart ??= timer.now();
-          showHeld();
+          showHeld(false);
         } else if (trigger === "clear") {
           kept = [];
           held = false;
           sheetTarget = 0;
           sheetStart = undefined;
           winStart = undefined;
-          showHeld();
+          showHeld(false);
         }
       },
     },

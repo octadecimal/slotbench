@@ -349,10 +349,8 @@ function drawFastDashedRect(
     const glowAlpha = shape.shadow.opacity ?? alpha;
     const blur = shape.shadow.blur;
     for (const [spread, weight] of [
-      [1.4, 0.05],
-      [1.0, 0.09],
-      [0.65, 0.14],
-      [0.35, 0.22],
+      [0.75, 0.04],
+      [0.35, 0.07],
     ] as const) {
       traceSubpath();
       graphics.stroke({
