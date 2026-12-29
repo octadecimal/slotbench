@@ -54,6 +54,7 @@ interface DraftLook {
 const PendingRetrySchema = z.strictObject({
   symbolId: z.string(),
   previousFirstJobId: z.string().optional(),
+  retryFirstJobId: z.string().optional(),
   preserved: z.array(z.tuple([
     z.string(),
     z.strictObject({
@@ -68,6 +69,13 @@ const PendingRetrySchema = z.strictObject({
     }),
   ])),
 });
+
+interface PendingRetry {
+  symbolId: string;
+  previousFirstJobId: string | undefined;
+  retryFirstJobId: string | undefined;
+  preserved: Map<string, SetSymbolCandidate>;
+}
 
 interface SetTryData {
   setNumber: number;
@@ -163,11 +171,7 @@ export function useSymbolsFlow({
   const draftSymbolsRef = useRef(draftSymbols);
   draftSymbolsRef.current = draftSymbols;
   const retryStorageKey = `scenaria:pendingRetry:${projectId}`;
-  const pendingSingleRetryRef = useRef<{
-    symbolId: string;
-    previousFirstJobId: string | undefined;
-    preserved: Map<string, SetSymbolCandidate>;
-  } | null>((() => {
+  const [pendingSingleRetry, setPendingSingleRetry] = useState<PendingRetry | null>(() => {
     try {
       const raw = sessionStorage.getItem(retryStorageKey);
       if (!raw) return null;
@@ -176,12 +180,30 @@ export function useSymbolsFlow({
       return {
         symbolId: parsed.data.symbolId,
         previousFirstJobId: parsed.data.previousFirstJobId,
+        retryFirstJobId: parsed.data.retryFirstJobId,
         preserved: new Map(parsed.data.preserved),
       };
     } catch {
       return null;
     }
-  })());
+  });
+  const persistPendingRetry = useCallback((next: PendingRetry | null) => {
+    setPendingSingleRetry(next);
+    try {
+      if (!next) {
+        sessionStorage.removeItem(retryStorageKey);
+      } else {
+        sessionStorage.setItem(retryStorageKey, JSON.stringify({
+          symbolId: next.symbolId,
+          ...(next.previousFirstJobId !== undefined && { previousFirstJobId: next.previousFirstJobId }),
+          ...(next.retryFirstJobId !== undefined && { retryFirstJobId: next.retryFirstJobId }),
+          preserved: [...next.preserved.entries()],
+        }));
+      }
+    } catch {
+      // Ignore storage errors in restricted environments.
+    }
+  }, [retryStorageKey]);
   const [picksBaseSet, setPicksBaseSet] = useState<number | null>(null);
 
   const [openRouterConsented, setOpenRouterConsented] = useState(false);
@@ -633,6 +655,7 @@ export function useSymbolsFlow({
       conceptSymbols: planSymbolsList.map(s => s.id),
     });
 
+    let pendingRetryDraft: PendingRetry | null = null;
     if (onlySymbolId) {
       const savedPicks = new Map<string, SetSymbolCandidate>();
       for (const sym of scene.symbols ?? []) {
@@ -649,34 +672,27 @@ export function useSymbolsFlow({
           dimensions: variant.crop.output,
         });
       }
-      const basePicks = picks.size > 0
+      const basePicks = picks.size > 0 && picksBaseSet === activeSet
         ? new Map(picks)
-        : (savedPicks.size > 0 ? savedPicks : candidatesForSet(activeSet || 1));
+        : (savedPicks.size > 0
+          ? savedPicks
+          : (activeSet > 0 ? candidatesForSet(activeSet) : new Map<string, SetSymbolCandidate>()));
       basePicks.delete(onlySymbolId);
-      const pending = {
+      pendingRetryDraft = {
         symbolId: onlySymbolId,
         previousFirstJobId: latestStep?.firstJobId,
+        retryFirstJobId: undefined,
         preserved: basePicks,
       };
-      pendingSingleRetryRef.current = pending;
-      try {
-        sessionStorage.setItem(retryStorageKey, JSON.stringify({
-          symbolId: pending.symbolId,
-          previousFirstJobId: pending.previousFirstJobId,
-          preserved: [...pending.preserved.entries()],
-        }));
-      } catch {
-        // Ignore storage errors in restricted environments.
-      }
+      persistPendingRetry(pendingRetryDraft);
     } else {
-      pendingSingleRetryRef.current = null;
+      persistPendingRetry(null);
       setPicks(new Map());
       setPicksBaseSet(null);
-      try { sessionStorage.removeItem(retryStorageKey); } catch { /* ignore */ }
     }
 
     try {
-      await startSymbolSheetJob(projectId, csrf, {
+      const startedJob = await startSymbolSheetJob(projectId, csrf, {
         requestId: crypto.randomUUID(),
         sourceId: conceptId,
         plan,
@@ -685,16 +701,19 @@ export function useSymbolsFlow({
         hasFigure: scene.hierarchy.elements.some(e => e.kind === 'prop'),
         boardOpening: scene.grid.opening,
       }, signal);
+      if (pendingRetryDraft) {
+        persistPendingRetry({ ...pendingRetryDraft, retryFirstJobId: startedJob.id });
+      }
       await reloadSteps();
       setMode('wait');
     } catch (err) {
-      pendingSingleRetryRef.current = null;
+      persistPendingRetry(null);
       reportErr(err instanceof Error ? err.message : 'Could not start symbol painting.');
     }
   }, [
     draftLook, draftSymbols, conceptId, agentSource, checkNamesWithAgent,
-    conceptPrompt, scene, picks, candidatesForSet, activeSet, latestStep,
-    projectId, csrf, signal, reloadSteps,
+    conceptPrompt, scene, picks, picksBaseSet, candidatesForSet, activeSet, latestStep,
+    projectId, csrf, signal, reloadSteps, persistPendingRetry,
   ]);
 
   const requestMore = useCallback(async () => {
@@ -729,19 +748,38 @@ export function useSymbolsFlow({
     return map;
   }, [scene.symbols, scene.variants, latestStep?.firstJobId]);
 
+  const isSingleRetryActive = useMemo(() => {
+    if (!pendingSingleRetry || !latestStep) return false;
+    return pendingSingleRetry.retryFirstJobId !== undefined
+      ? latestStep.firstJobId === pendingSingleRetry.retryFirstJobId
+      : latestStep.firstJobId !== pendingSingleRetry.previousFirstJobId;
+  }, [pendingSingleRetry, latestStep]);
+
+  const hasTodayEdits = activeSet === 0 && picks.size > 0 && picksBaseSet === 0;
+
   const displayedPicks = useMemo(() => {
     if (activeSet === 0) {
-      return picks.size > 0 && picksBaseSet === 0 ? picks : new Map<string, SetSymbolCandidate>();
+      return hasTodayEdits ? picks : savedScenePicks;
     }
     const setCandidates = candidatesForSet(activeSet);
+    if (isSingleRetryActive && pendingSingleRetry) {
+      const merged = new Map(pendingSingleRetry.preserved);
+      const retried = setCandidates.get(pendingSingleRetry.symbolId);
+      if (retried) merged.set(pendingSingleRetry.symbolId, retried);
+      if (picks.size > 0 && picksBaseSet === activeSet) {
+        for (const [id, c] of picks) merged.set(id, c);
+      }
+      return merged;
+    }
     if (picks.size === 0 || (picksBaseSet !== null && picksBaseSet !== activeSet)) return setCandidates;
     const merged = new Map(setCandidates);
     for (const [id, c] of picks) merged.set(id, c);
     return merged;
-  }, [activeSet, candidatesForSet, picks, picksBaseSet]);
+  }, [activeSet, hasTodayEdits, picks, savedScenePicks, candidatesForSet, isSingleRetryActive, pendingSingleRetry, picksBaseSet]);
 
   const applyPicksToScene = useCallback(async () => {
     if (!latestStep) return;
+    if (activeSet === 0 && !hasTodayEdits) return;
     const effective = displayedPicks;
     if (effective.size === 0) return;
     setActionError('');
@@ -773,6 +811,7 @@ export function useSymbolsFlow({
       }
       const primaryLabel = [...setCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'New symbols';
       setAppliedSummary(`${primaryLabel} applied (${effective.size} of ${orderedSymbolIds.length} symbols). Nothing else in the picture changed.`);
+      persistPendingRetry(null);
       setPicks(new Map());
       setPicksBaseSet(null);
       setMode('scene');
@@ -780,12 +819,12 @@ export function useSymbolsFlow({
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Could not apply symbols. The scene may have changed.');
     }
-  }, [latestStep, displayedPicks, scene, orderedSymbolIds, document, controller, sets, onApplied]);
+  }, [latestStep, activeSet, hasTodayEdits, displayedPicks, scene, orderedSymbolIds, document, controller, sets, persistPendingRetry, onApplied]);
 
   const previewScene = useMemo(() => {
-    if (mode !== 'look' || activeSet === 0) return scene;
+    if (mode !== 'look' || (activeSet === 0 && !hasTodayEdits)) return scene;
     return applyPreviewSymbols(scene, orderedSymbolIds, displayedPicks);
-  }, [mode, activeSet, scene, orderedSymbolIds, displayedPicks]);
+  }, [mode, activeSet, hasTodayEdits, scene, orderedSymbolIds, displayedPicks]);
 
   const inspection = useMemo<Inspection | undefined>(() => {
     if (mode !== 'look') return undefined;
@@ -917,11 +956,11 @@ export function useSymbolsFlow({
                       if (!piece || !set.variantId) return;
                       setPicksBaseSet(activeSet);
                       setPicks(prev => {
-                        const base = prev.size > 0
+                        const base = prev.size > 0 && picksBaseSet === activeSet
                           ? prev
-                          : (savedScenePicks.size > 0
-                            ? savedScenePicks
-                            : (activeSet > 0 ? candidatesForSet(activeSet) : new Map<string, SetSymbolCandidate>()));
+                          : isSingleRetryActive
+                            ? displayedPicks
+                            : (activeSet > 0 ? candidatesForSet(activeSet) : savedScenePicks);
                         const next = new Map(base);
                         next.set(activeSymbolId, {
                           symbolId: activeSymbolId,
@@ -968,7 +1007,11 @@ export function useSymbolsFlow({
       );
     }
 
-    const mixed = picks.size > 0 && new Set([...picks.values()].map(p => p.variantId)).size > 1;
+    const mixed = displayedPicks.size > 0 && (
+      isSingleRetryActive
+      || hasTodayEdits
+      || new Set([...displayedPicks.values()].map(p => p.variantId)).size > 1
+    );
     return (
       <>
         <h3 className="workbench-selected-layer">
@@ -976,7 +1019,7 @@ export function useSymbolsFlow({
           {mixed && <small>changed by you</small>}
         </h3>
         <div className="scene-fields">
-          <p>{activeSet ? 'Click a symbol to see it large, or to take it from another set.' : 'The stand-ins that the scene shows now.'}</p>
+          <p>{activeSet ? 'Click a symbol to see it large, or to take it from another set.' : 'Click a symbol to take just that one from a set, or pick a whole set below.'}</p>
           <ul className="sy-list">
             {orderedSymbolIds.map((id, i) => {
               const name = symbolNameById.get(id) ?? id;
@@ -984,14 +1027,16 @@ export function useSymbolsFlow({
               const setObj = picked ? sets.find(s => s.variantId === picked.variantId) : undefined;
               return (
                 <li key={id}>
-                  <Button tone="quiet" disabled={!activeSet} onClick={() => setActiveSymbolId(id)}>
+                  <Button tone="quiet" onClick={() => setActiveSymbolId(id)}>
                     {picked
                       ? <img src={`/projects/${projectId}/files/${picked.finishedId}`} alt={name} />
                       : STAND_IN_SVGS[i % 3]}
                     <span>
                       <strong>{name}</strong>
-                      <small className={picked ? '' : 'wg-warn'}>
-                        {picked ? (setObj ? `Set ${setObj.setNumber}` : 'Selected') : 'Not in this set. Keeps the stand-in'}
+                      <small className={picked || activeSet === 0 ? '' : 'wg-warn'}>
+                        {picked
+                          ? (setObj ? `Set ${setObj.setNumber}` : 'In scene')
+                          : (activeSet === 0 ? 'Keeps the stand-in' : 'Not in this set. Keeps the stand-in')}
                       </small>
                     </span>
                     <WorkbenchIcon name="right" small />
@@ -1367,10 +1412,26 @@ export function useSymbolsFlow({
 
   const renderLookTilesAndFooter = (canvasNode: React.ReactNode) => {
     const viewed = sets.find(s => s.setNumber === activeSet);
-    const mixed = displayedPicks.size > 0 && new Set([...displayedPicks.values()].map(p => p.variantId)).size > 1;
+    const canApply = activeSet > 0 ? displayedPicks.size > 0 : hasTodayEdits;
+    const mixed = displayedPicks.size > 0 && (
+      isSingleRetryActive
+      || hasTodayEdits
+      || new Set([...displayedPicks.values()].map(p => p.variantId)).size > 1
+    );
     const missingCount = activeSet ? orderedSymbolIds.length - displayedPicks.size : 0;
     const showCheckButton = !!viewed && viewed.status === 'ready' && (viewed.pieces.length !== 6 || missingCount > 0);
     const effectiveCount = displayedPicks.size;
+    const applyLabel = activeSet === 0
+      ? (!hasTodayEdits
+        ? 'Use a set'
+        : effectiveCount === 1
+          ? 'Use this one'
+          : effectiveCount < orderedSymbolIds.length
+            ? `Use these ${effectiveCount}`
+            : 'Use these six')
+      : (mixed
+        ? (effectiveCount < orderedSymbolIds.length ? `Use these ${effectiveCount}` : 'Use these six')
+        : `Use Set ${activeSet}`);
     return (
       <>
         <div className="sy-look">
@@ -1437,10 +1498,10 @@ export function useSymbolsFlow({
             <Button disabled={hasActiveJob} onClick={() => { void requestMore(); }}>Three more sets</Button>
             <Button
               tone="primary"
-              disabled={effectiveCount === 0}
+              disabled={!canApply}
               onClick={() => { void applyPicksToScene(); }}
             >
-              {mixed ? 'Use these six' : activeSet ? `Use Set ${activeSet}` : effectiveCount > 0 ? 'Use these six' : 'Use a set'}
+              {applyLabel}
             </Button>
           </div>
         </footer>
@@ -1502,31 +1563,6 @@ export function useSymbolsFlow({
     }
     return null;
   }, [wholeGame, appliedSummary, controller, sets, browseSet, mode]);
-
-  // If a single-symbol retry finishes on the new step, take ONLY that symbol and preserve the other five.
-  useEffect(() => {
-    const pending = pendingSingleRetryRef.current;
-    if (!pending || !latestStep || latestStep.firstJobId === pending.previousFirstJobId) return;
-    const readySet = sets.find(s => s.status === 'ready' && s.assignments.has(pending.symbolId));
-    if (readySet && readySet.variantId) {
-      const piece = readySet.assignments.get(pending.symbolId)!;
-      const merged = new Map(pending.preserved);
-      merged.set(pending.symbolId, {
-        symbolId: pending.symbolId,
-        name: symbolNameById.get(pending.symbolId) ?? pending.symbolId,
-        jobId: readySet.jobId,
-        variantId: readySet.variantId,
-        pieceIndex: piece.index,
-        finishedId: piece.finishedId,
-        shadowId: piece.shadowId,
-        dimensions: piece.dimensions,
-      });
-      setPicks(merged);
-      setPicksBaseSet(activeSet || 1);
-      pendingSingleRetryRef.current = null;
-      try { sessionStorage.removeItem(retryStorageKey); } catch { /* ignore */ }
-    }
-  }, [latestStep, sets, symbolNameById, activeSet, retryStorageKey]);
 
   return {
     mode,

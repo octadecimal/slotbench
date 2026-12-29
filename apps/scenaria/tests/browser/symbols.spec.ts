@@ -8,7 +8,11 @@ const ProjectListSnapshot = z.array(z.object({ projectId: z.string(), name: z.st
 
 const SceneSnapshot = z.object({
   scene: z.object({
-    symbols: z.array(z.object({ id: z.string(), variantId: z.string() })).optional(),
+    symbols: z.array(z.object({
+      id: z.string(),
+      variantId: z.string(),
+      shadow: z.object({ assetId: z.string(), variantId: z.string() }).optional(),
+    })).optional(),
     grid: z.object({ symbols: z.array(z.string()) }),
     hierarchy: z.object({ roots: z.array(z.string()) }),
   }),
@@ -193,6 +197,14 @@ test('Slice 21a: reload hydrates look/symbols and single-symbol retry preserves 
     // Wait for synthetic completion of the retried job
     await expect(page.getByRole('button', { name: 'Look at them on the reels' })).toBeEnabled({ timeout: 10000 });
     await page.getByRole('button', { name: 'Look at them on the reels' }).click();
+    // Changing sets or reloading before applying must not convert single retry into a full new sheet
+    await page.getByRole('button', { name: /Set 2/ }).click();
+    await expect(page.getByRole('button', { name: 'Use these six' })).toBeVisible();
+    await page.reload();
+    await expect(page.locator('.scene-board canvas')).toBeVisible();
+    await page.getByRole('button', { name: 'Runtime reels', exact: true }).click();
+    await page.getByRole('button', { name: 'Change them' }).click();
+    await expect(page.getByRole('button', { name: 'Use these six' })).toBeVisible();
     await page.getByRole('button', { name: 'Use these six' }).click();
     await expect(page.getByText('New symbols are in the scene')).toBeVisible();
 
@@ -336,5 +348,80 @@ test('Slice 21a: browsing away from mixed picks keeps preview and apply in sync'
     await expect(page.getByRole('button', { name: 'Use Set 3' })).toBeVisible();
     await page.getByRole('button', { name: 'Use Set 3' }).click();
     await expect(page.getByText(/Set 3 applied/)).toBeVisible();
+  });
+});
+
+test('Slice 21a: pick one symbol from Today, reload, then add other five preserving first picture and no job pick write', async ({ page }) => {
+  let jobPickCalls = 0;
+  await page.route('**/tries/*/pick', async route => {
+    jobPickCalls += 1;
+    await route.continue();
+  });
+
+  await withSymbolsPreview(page, false, { width: 1440, height: 900 }, async () => {
+    const projectId = ProjectListSnapshot.parse(JSON.parse(await page.evaluate(async () => {
+      const res = await fetch('/projects');
+      return res.text();
+    }))).find(p => p.name === 'Lantern Cove')?.projectId ?? '';
+    expect(projectId).toBeTruthy();
+
+    await page.getByRole('button', { name: 'Runtime reels', exact: true }).click();
+    await page.getByRole('button', { name: 'Look at the three sets' }).click();
+    await page.getByRole('button', { name: /Today/ }).click();
+    await expect(page.getByText('What the scene shows today')).toBeVisible();
+
+    // Pick just one symbol (Brass lantern) from Set 1 while on Today
+    await page.getByRole('button', { name: /Brass lantern/ }).click();
+    await page.getByRole('button', { name: /Brass lantern in Set 1/ }).click();
+    await page.getByRole('button', { name: /All six/ }).click();
+    await expect(page.getByRole('button', { name: 'Use this one' })).toBeVisible();
+    await page.getByRole('button', { name: 'Use this one' }).click();
+    await expect(page.getByText(/1 of 6 symbols/)).toBeVisible();
+
+    await page.reload();
+    await expect(page.locator('.scene-board canvas')).toBeVisible();
+    const afterOne = SceneSnapshot.parse(JSON.parse(await page.evaluate(async (pid) => {
+      const res = await fetch(`/projects/${pid}/scene`);
+      return res.text();
+    }, projectId))).scene;
+    expect(afterOne.symbols?.length).toBe(1);
+    const firstLantern = afterOne.symbols![0]!;
+    expect(firstLantern.id).toBe('lantern');
+    expect(afterOne.grid.symbols).toEqual([
+      'lantern', 'sun', 'sun', 'sun', 'sun',
+      'sun', 'lantern', 'sun', 'sun', 'sun',
+      'sun', 'sun', 'lantern', 'sun', 'sun',
+    ]);
+
+    // Add the other five from Today without replacing Brass lantern
+    await page.getByRole('button', { name: 'Runtime reels', exact: true }).click();
+    await page.getByRole('button', { name: 'Change them' }).click();
+    await page.getByRole('button', { name: /Today/ }).click();
+    for (const symName of ["Ship's wheel", 'Blue anchor', 'Pink shell', 'Green fish', 'Golden bell']) {
+      await page.getByRole('button', { name: new RegExp(`^${symName}`) }).click();
+      await page.getByRole('button', { name: new RegExp(`${symName} in Set 2`) }).click();
+      await page.getByRole('button', { name: /All six/ }).click();
+    }
+    await expect(page.getByRole('button', { name: 'Use these six' })).toBeVisible();
+    await page.getByRole('button', { name: 'Use these six' }).click();
+    await expect(page.getByText(/6 of 6 symbols/)).toBeVisible();
+
+    await page.reload();
+    await expect(page.locator('.scene-board canvas')).toBeVisible();
+    const afterSix = SceneSnapshot.parse(JSON.parse(await page.evaluate(async (pid) => {
+      const res = await fetch(`/projects/${pid}/scene`);
+      return res.text();
+    }, projectId))).scene;
+    expect(afterSix.symbols?.length).toBe(6);
+    const lanternAfter = afterSix.symbols!.find(s => s.id === 'lantern')!;
+    expect(lanternAfter.variantId).toBe(firstLantern.variantId);
+    expect(lanternAfter.shadow?.variantId).toBe(firstLantern.shadow?.variantId);
+    for (const id of ['lantern', 'wheel', 'anchor', 'shell', 'fish', 'bell']) {
+      expect(afterSix.grid.symbols).toContain(id);
+    }
+    expect(afterSix.grid.symbols[0]).toBe('lantern');
+    expect(afterSix.grid.symbols[6]).toBe('lantern');
+    expect(afterSix.grid.symbols[12]).toBe('lantern');
+    expect(jobPickCalls).toBe(0);
   });
 });
