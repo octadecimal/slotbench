@@ -72,7 +72,7 @@ export type PlayOptions = Pick<
 export type MotionPlayer = {
   play(name: string, start: number, options?: PlayOptions): number | undefined;
   draw(time: number): void;
-  stop(id: number, time?: number): void;
+  stop(id: number, time?: number): number | undefined;
   /** Release every playing and retained history. */
   clear(): void;
   /** Release expired playings. Earlier times can no longer be sought. */
@@ -224,10 +224,11 @@ export function playMotion(
     return result;
   }
 
-  function bind(rig: Rig, position?: ReelPosition) {
+  function bind(rig: Rig, position?: ReelPosition, recheck = false) {
     const target = targetKey(rig.target);
     const key = rigKey(rig.target, position);
     const cached = rigs.get(key);
+    if (cached && !cached.parent.destroyed && !recheck) return cached;
     const binding = scene.rig(rig, position);
     if (cached) {
       if (
@@ -590,6 +591,14 @@ export function playMotion(
       if (options.blend !== undefined) play.blend = blend;
       if (options.strength !== undefined) play.strength = strength;
       if (options.position) play.position = { ...options.position };
+      for (const { clip: move, position: pos } of movementStarts(clips, [
+        play,
+      ])) {
+        if (move.target.kind === "symbol") {
+          const rig = rigForTarget(move.target);
+          if (rig && rigs.has(rigKey(rig.target, pos))) bind(rig, pos, true);
+        }
+      }
       plays.set(id, play);
       return id;
     },
@@ -597,6 +606,7 @@ export function playMotion(
     stop(id, time) {
       const play = plays.get(id);
       if (!play) return;
+      let easeUntil: number | undefined;
       if (time === undefined) {
         release(play);
         plays.delete(id);
@@ -604,8 +614,14 @@ export function playMotion(
         checkTime(time);
         play.stop = Math.min(play.stop ?? Infinity, time);
         play.end = Math.min(play.end, time);
+        for (const s of movementStarts(clips, [play])) {
+          if (s.strength > 0 && s.easeEnd > s.end) {
+            easeUntil = Math.max(easeUntil ?? 0, s.easeEnd);
+          }
+        }
       }
       if (lastTime !== undefined) draw(lastTime);
+      return easeUntil;
     },
     clear() {
       releasePlays();

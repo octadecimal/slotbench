@@ -1665,9 +1665,203 @@ describe("player lifecycle: clear, finite expiry, and selective update", () => {
     expect(parent2.children.length).toBe(0);
 
     currentParent = parent2;
+    player.play("sym-rebind", 150, {
+      target: { kind: "symbol", id: "a" },
+      position: { column: 0, row: 0 },
+    });
     player.draw(200);
     expect(parent1.children.length).toBe(0);
     expect(parent2.children.length).toBeGreaterThan(0);
+    player.destroy();
+  });
+
+  it("returns the ease-until time from stop(id, time) only when a movement eases", () => {
+    const { player } = setupEasePlayer();
+    const idMove = player.play("a", 0, {
+      target: { kind: "element", id: "hero" },
+    })!;
+    expect(player.stop(idMove, 400)).toBe(520);
+    expect(player.stop(idMove)).toBeUndefined();
+
+    const idNatural = player.play("a", 0, {
+      target: { kind: "element", id: "hero" },
+    })!;
+    expect(player.stop(idNatural, 1000)).toBeUndefined();
+
+    const idZero = player.play("a", 0, {
+      target: { kind: "element", id: "hero" },
+      strength: 0,
+    })!;
+    expect(player.stop(idZero, 400)).toBeUndefined();
+
+    const idFx = player.play("spark", 0)!;
+    expect(player.stop(idFx, 200)).toBeUndefined();
+    player.destroy();
+  });
+
+  it("does not bring back a hidden stopped movement when a newer clip ends by itself", () => {
+    // Case 1: A plays, newer B starts over A, A is stopped while B shows, B ends by itself at 550.
+    const shortB: Movement = {
+      ...moveB,
+      id: "short-b",
+      name: "short-b",
+      length: 350,
+    };
+    const { player, posOf } = setupEasePlayer([shortB]);
+    const idA = player.play("a", 0, {
+      target: { kind: "element", id: "hero" },
+    })!;
+    player.play("short-b", 200, {
+      target: { kind: "element", id: "hero" },
+    });
+    player.stop(idA, 500);
+
+    const checkForwardAndBack = (
+      samples: readonly [number, number, number][],
+    ) => {
+      for (const [t, ex, ey] of samples) {
+        player.draw(t);
+        expect(posOf()![0], `forward x at ${t}`).toBeCloseTo(ex, 2);
+        expect(posOf()![1], `forward y at ${t}`).toBeCloseTo(ey, 2);
+      }
+      for (const [t, ex, ey] of [...samples].reverse()) {
+        player.draw(t);
+        expect(posOf()![0], `backward x at ${t}`).toBeCloseTo(ex, 2);
+        expect(posOf()![1], `backward y at ${t}`).toBeCloseTo(ey, 2);
+      }
+    };
+
+    checkForwardAndBack([
+      [499, 0, -80],
+      [500, 0, -80],
+      [549, 0, -80],
+      [550, 0, 0],
+      [551, 0, 0],
+      [600, 0, 0],
+    ]);
+    player.destroy();
+
+    // Case 2: A is stopped at 500, newer B starts at 520 and ends by itself at 550 (< 620).
+    const tinyB: Movement = {
+      ...moveB,
+      id: "tiny-b",
+      name: "tiny-b",
+      length: 30,
+    };
+    const p2 = setupEasePlayer([tinyB]);
+    const idA2 = p2.player.play("a", 0, {
+      target: { kind: "element", id: "hero" },
+    })!;
+    p2.player.stop(idA2, 500);
+    p2.player.play("tiny-b", 520, {
+      target: { kind: "element", id: "hero" },
+      blend: 0,
+    });
+    const samples2: readonly [number, number, number][] = [
+      [499, 100, 0],
+      [500, 100, 0],
+      [519, (100 * 101) / 120, 0],
+      [520, 0, -80],
+      [549, 0, -80],
+      [550, 0, 0],
+      [551, 0, 0],
+      [600, 0, 0],
+    ];
+    for (const [t, ex, ey] of samples2) {
+      p2.player.draw(t);
+      expect(p2.posOf()![0], `case2 forward x at ${t}`).toBeCloseTo(ex, 2);
+      expect(p2.posOf()![1], `case2 forward y at ${t}`).toBeCloseTo(ey, 2);
+    }
+    for (const [t, ex, ey] of [...samples2].reverse()) {
+      p2.player.draw(t);
+      expect(p2.posOf()![0], `case2 backward x at ${t}`).toBeCloseTo(ex, 2);
+      expect(p2.posOf()![1], `case2 backward y at ${t}`).toBeCloseTo(ey, 2);
+    }
+    p2.player.destroy();
+  });
+
+  it("does not call scene.rig on every draw for 15 playing symbols", () => {
+    const symMove: Movement = {
+      kind: "movement",
+      id: "sym15",
+      name: "sym15",
+      target: { kind: "symbol", id: "a" },
+      length: 1000,
+      hold: 0,
+      strength: 1,
+      easing: "even",
+      whole: [
+        { at: 0, pose: [20, 0, 0, 1, 1] },
+        { at: 1, pose: [20, 0, 0, 1, 1] },
+      ],
+      bones: [],
+    };
+    const tex = new Texture({ label: "sym-1" });
+    let rigCalls = 0;
+    const parents = Array.from({ length: 15 }, () => new Container());
+    const player = playMotion(
+      {
+        layout: scene,
+        pictures: new Map([["sym-1", tex]]),
+        front: () => new Container(),
+        artwork: () => new Container(),
+        rig: (_rig, pos) => {
+          rigCalls += 1;
+          const idx = (pos?.column ?? 0) * 3 + (pos?.row ?? 0);
+          return {
+            parent: parents[idx]!,
+            rest: new Container(),
+            layers: [
+              {
+                kind: "artwork",
+                transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+                tint: "#ffffff",
+                opacity: 1,
+              },
+            ],
+          };
+        },
+      },
+      {
+        schemaVersion: 1,
+        rigs: [
+          {
+            target: { kind: "symbol", id: "a" },
+            variant: { ...variant, id: "sym-1" },
+            bones: [{ id: "root", name: "root", joint: { x: 50, y: 50 } }],
+            parts: [
+              {
+                id: "body",
+                pictureId: "sym-1",
+                region: { x: 0, y: 0, width: 100, height: 100 },
+                mesh: {
+                  vertices: [
+                    [0, 0, [["root", 1]]],
+                    [100, 0, [["root", 1]]],
+                    [100, 100, [["root", 1]]],
+                    [0, 100, [["root", 1]]],
+                  ],
+                  indices: [0, 1, 2, 0, 2, 3],
+                },
+              },
+            ],
+          },
+        ],
+        clips: [symMove],
+      },
+    );
+    for (let c = 0; c < 5; c++) {
+      for (let r = 0; r < 3; r++) {
+        player.play("sym15", 0, {
+          target: { kind: "symbol", id: "a" },
+          position: { column: c, row: r },
+        });
+      }
+    }
+    for (let frame = 0; frame < 10; frame++) {
+      player.draw(frame * 16);
+    }
+    expect(rigCalls).toBe(15);
     player.destroy();
   });
 });

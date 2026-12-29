@@ -198,8 +198,20 @@ function blendedPose(starts: readonly MovementStart[], time: number) {
     for (let index = ordered.length - 1; index >= 0; index--) {
       const { start, end, easeEnd } = ordered[index]!;
       const limit = ease ? easeEnd : end;
-      if (before ? start < t && t <= limit : start <= t && t < limit)
-        return index;
+      if (!(before ? start < t && t <= limit : start <= t && t < limit))
+        continue;
+      if (
+        ease &&
+        ordered
+          .slice(index + 1)
+          .some(
+            (other) =>
+              (before ? other.start < t : other.start <= t) && other.end > end,
+          )
+      ) {
+        return -1;
+      }
+      return index;
     }
     return -1;
   }
