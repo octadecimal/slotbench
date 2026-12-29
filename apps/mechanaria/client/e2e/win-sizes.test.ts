@@ -519,8 +519,7 @@ test.beforeAll(async () => {
       children: { winPresentation: { settings: Record<string, unknown> } };
     };
   };
-  s6Game.frontend.children.winPresentation.settings["highlight.kind"] =
-    "plain";
+  s6Game.frontend.children.winPresentation.settings["highlight.kind"] = "plain";
   await writeFile(s6GamePath, JSON.stringify(s6Game));
   await clientUrl(s6Folder, "s6");
 });
