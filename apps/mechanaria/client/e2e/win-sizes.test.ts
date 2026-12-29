@@ -863,10 +863,6 @@ test.describe("wins in three sizes", () => {
       const measurePl = async () => {
         // In Pocket Lines portrait at 390x844, win-value sits around x: 117..273, y: 398..440.
         const clip = { x: 100, y: 390, width: 190, height: 60 };
-        const restBuf = await page.screenshot({ clip });
-        const restRaw = await sharp(restBuf)
-          .raw()
-          .toBuffer({ resolveWithObject: true });
         await startVerifiedSpin(page, server);
         await page.clock.runFor(spinEndMs + 950);
         const buf = await page.screenshot({ clip });
