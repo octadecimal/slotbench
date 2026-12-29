@@ -405,7 +405,9 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
     cfg.armPerShortSide * Math.min(w0, h0),
   );
   const pad = Math.ceil(11 * scale);
-  const cornerExtent = Math.ceil(pad + fullArm + cfg.mainWidth * scale * 0.5);
+  const cornerExtent = Math.ceil(
+    pad + fullArm + (cfg.mainWidth * 0.5 + cfg.shadowBlur) * scale,
+  );
   const cornerDefs = cachedDefs(
     `corners:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
     () =>

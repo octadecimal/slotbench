@@ -55,7 +55,7 @@ it("reports an unsettleable bet on change, clears old settlement, and recovers o
   expect(select).toBeDefined();
   expect(betInput).toBeDefined();
 
-  // Bad bet "1" for wager "3": reports failure and clears old settlement.
+  // Bad bet "1" for wager "7": reports failure and clears old settlement.
   select!.selectedIndex = 0;
   betInput!.value = "1";
   for (const fn of listeners.get("change") ?? []) fn();
