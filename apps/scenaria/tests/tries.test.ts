@@ -1390,3 +1390,212 @@ void test('GamePlan with art fields, reel columns, and verbatim idea backs up an
     fullPlan,
   );
 });
+
+void test('Slice 13b: backup/restore preserves historical v1, unshaped v2, and shaped v2 plans/requests, and HTTP 409 preserves old-version more-tries guidance', async t => {
+  const { dir, db, artRoot, ownerId, projectId } = setupDb(t);
+  const store = artworkStore(db, artRoot);
+  const {
+    formatSymbolSheetPrompt, SYMBOL_SETTINGS_VERSION, SymbolLook,
+  } = await import('../../../libs/scenaria/contracts/index.ts');
+  const { localConceptWorkflowDefault, symbolSheetWorkflow } = await import('../../../libs/scenaria/provider/index.ts');
+
+  const conceptId = randomUUID();
+  const conceptBytes = await sharp({
+    create: { width: 1152, height: 672, channels: 4, background: { r: 100, g: 120, b: 140, alpha: 1 } },
+  }).png().toBuffer();
+  await store.publish(projectId, {
+    variant: {
+      id: conceptId, assetId: conceptId, sourceId: conceptId,
+      pivot: { x: 576, y: 336 },
+      crop: { source: { width: 1152, height: 672 }, output: { width: 1152, height: 672 }, region: { x: 0, y: 0, width: 1152, height: 672 } },
+    },
+    prompt: 'concept', provider: 'comfyui', model: 'test', workflow: localConceptWorkflowDefault,
+    settings: {}, references: [], derivatives: [],
+  }, [{ id: conceptId, bytes: conceptBytes }]);
+
+  const look = SymbolLook.parse({
+    style: 'storybook cartoon style',
+    line: 'thick dark ink outline around every symbol',
+    form: 'rounded shapes with simple shading',
+    material: 'smooth cartoon colors',
+    light: 'clear warm daylight',
+  });
+  const baseSymbols = [
+    { id: 'sym-1', name: 'gold ingot' },
+    { id: 'sym-2', name: 'blue bottle' },
+    { id: 'sym-3', name: 'green hat' },
+    { id: 'sym-4', name: 'purple crown' },
+    { id: 'sym-5', name: 'red crab' },
+    { id: 'sym-6', name: 'copper bell' },
+  ];
+  const unshapedPlan = GamePlan.parse({
+    placeAndMood: 'Open sandy quay, calm sea behind, morning sun',
+    artStyle: 'storybook cartoon',
+    colors: 'gold, navy, coral',
+    title: 'Harbor',
+    host: 'a small plump sailor in a navy coat, standing, facing the viewer',
+    sidePiece: 'a separate wooden barrel',
+    frame: 'carved wood surround',
+    grid: { columns: 5, rows: 3 },
+    windows: 'columns',
+    bonusLook: false,
+    symbols: baseSymbols,
+    conceptSymbols: baseSymbols.map(s => s.id),
+  });
+  const shapedPlan = GamePlan.parse({
+    ...unshapedPlan,
+    symbols: baseSymbols.map((s, idx) => idx === 0 ? { ...s, shape: 'a long block with sloping sides' } : s),
+  });
+
+  // 1. Store historical v1, unshaped v2, and shaped v2 step jobs
+  const v1JobId = randomUUID();
+  const v1Payload = StepJob.parse({
+    kind: 'step',
+    step: 'symbol-sheet',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      promptVersion: 'v1',
+      prompt: formatSymbolSheetPrompt({
+        symbolNames: baseSymbols.map(s => s.name),
+        look,
+        boardState: 'empty_reels',
+        hasFigure: true,
+      }),
+      look,
+      symbolNames: baseSymbols.map(s => s.name),
+      boardState: 'empty_reels',
+      hasFigure: true,
+    },
+    count: 3,
+    plan: unshapedPlan,
+  });
+  db.write(tx => tx.run(
+    `INSERT INTO worker_jobs(job, turn)
+     VALUES (?, (SELECT COALESCE(MAX(turn), 0) + 1 FROM worker_jobs))`,
+    JSON.stringify({
+      id: v1JobId, projectId, requestId: randomUUID(), payload: v1Payload,
+      state: 'completed', progress: 1, checkpoint: null, attempt: 1, claim: null,
+      reservedUntil: 0, pauseRequested: false, retries: 0, stepRetries: 0, probes: 0, readyAt: 0,
+    }),
+  ));
+
+  const v2UnshapedJob = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
+    kind: 'step',
+    step: 'symbol-sheet',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      promptVersion: SYMBOL_SETTINGS_VERSION,
+      prompt: formatSymbolSheetPrompt({
+        symbolNames: baseSymbols.map(s => s.name),
+        look,
+        boardState: 'empty_reels',
+        hasFigure: true,
+      }),
+      look,
+      symbolNames: baseSymbols.map(s => s.name),
+      boardState: 'empty_reels',
+      hasFigure: true,
+    },
+    count: 3,
+    plan: unshapedPlan,
+  }), null, undefined, { wholeGame: true }));
+
+  const v2ShapedJob = db.write(tx => submitJob(tx, projectId, randomUUID(), StepJob.parse({
+    kind: 'step',
+    step: 'symbol-sheet',
+    workflow: symbolSheetWorkflow,
+    operation: {
+      kind: 'symbolSheet',
+      sourceId: conceptId,
+      dimensions: { width: 1152, height: 672 },
+      outputDimensions: { width: 1152, height: 672 },
+      promptVersion: SYMBOL_SETTINGS_VERSION,
+      prompt: formatSymbolSheetPrompt({
+        symbolNames: baseSymbols.map(s => s.name),
+        symbolShapes: ['a long block with sloping sides', null, null, null, null, null],
+        look,
+        boardState: 'empty_reels',
+        hasFigure: true,
+      }),
+      look,
+      symbolNames: baseSymbols.map(s => s.name),
+      symbolShapes: ['a long block with sloping sides', null, null, null, null, null],
+      boardState: 'empty_reels',
+      hasFigure: true,
+    },
+    count: 3,
+    plan: shapedPlan,
+  }), null, undefined, { wholeGame: true }));
+
+  // 2. HTTP 409 integration check on POST /projects/:project/tries/:jobId/more
+  const origin = 'http://127.0.0.1:4200';
+  const username = 'artist';
+  const password = await hash('test');
+  db.write(tx => tx.run('UPDATE accounts SET password_hash = ? WHERE id = ?', password, ownerId));
+  const api = await createApi({ db, origin, key: randomBytes(32), wholeGame: true });
+  t.after(async () => { await api.close(); });
+  const guest = await api.inject('/session');
+  const csrf = z.object({ csrfToken: z.string() }).parse(guest.json()).csrfToken;
+  const login = await api.inject({
+    method: 'POST', url: '/session',
+    cookies: { '__Host-scenaria-guest': guest.cookies[0]!.value },
+    headers: { origin, 'x-csrf-token': csrf },
+    payload: { username, password: 'test' },
+  });
+  assert.equal(login.statusCode, 200);
+  const sessionCookie = login.cookies[0]!.value;
+  const authedCsrf = z.object({ csrfToken: z.string() }).parse(
+    (await api.inject({ url: '/session', cookies: { '__Host-scenaria': sessionCookie } })).json(),
+  ).csrfToken;
+
+  const oldMore = await api.inject({
+    method: 'POST',
+    url: `/projects/${projectId}/tries/${v1JobId}/more`,
+    cookies: { '__Host-scenaria': sessionCookie },
+    headers: { origin, 'x-csrf-token': authedCsrf },
+    payload: { requestId: randomUUID() },
+  });
+  assert.equal(oldMore.statusCode, 409);
+  assert.match(String(z.object({ message: z.string() }).parse(oldMore.json()).message), /older prompt version/i);
+
+  // Generic InvalidTransition on the same endpoint (e.g., active unsettled v2 job) stays opaque 409 without leaking custom error text
+  const genericMore = await api.inject({
+    method: 'POST',
+    url: `/projects/${projectId}/tries/${v2UnshapedJob.id}/more`,
+    cookies: { '__Host-scenaria': sessionCookie },
+    headers: { origin, 'x-csrf-token': authedCsrf },
+    payload: { requestId: randomUUID() },
+  });
+  assert.equal(genericMore.statusCode, 409);
+  assert.equal(z.object({ message: z.string() }).parse(genericMore.json()).message, 'Conflict');
+
+  // 3. Real backupPoint / restorePoint round-trip preserves v1, unshaped v2, and shaped v2 plans & requests unchanged
+  const backup = memoryStore();
+  const pointId = await backupPoint(dir, backup);
+  const restored = mkdtempSync(join(tmpdir(), 'scenaria-13b-restored-'));
+  await restorePoint(pointId, restored, backup);
+  const restoredDb = openDatabase(join(restored, 'scenaria.sqlite'));
+  t.after(() => {
+    restoredDb.close();
+    rmSync(restored, { recursive: true, force: true });
+  });
+
+  const restoredV1 = StepJob.parse(restoredDb.read(tx => getJob(tx, projectId, v1JobId)!).payload);
+  const restoredV2Unshaped = StepJob.parse(restoredDb.read(tx => getJob(tx, projectId, v2UnshapedJob.id)!).payload);
+  const restoredV2Shaped = StepJob.parse(restoredDb.read(tx => getJob(tx, projectId, v2ShapedJob.id)!).payload);
+  assert.deepEqual(restoredV1, v1Payload);
+  assert.deepEqual(restoredV2Unshaped.plan, unshapedPlan);
+  assert.deepEqual(restoredV2Shaped.plan, shapedPlan);
+  assert.deepEqual(
+    restoredV2Shaped.operation.kind === 'symbolSheet' ? restoredV2Shaped.operation.symbolShapes : undefined,
+    ['a long block with sloping sides', null, null, null, null, null],
+  );
+});

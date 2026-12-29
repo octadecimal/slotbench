@@ -12,10 +12,10 @@ import { fileURLToPath } from 'node:url';
 import { hash } from '@node-rs/argon2';
 import { z } from 'zod';
 import { GamePlan } from '../../../libs/scenaria/contracts/tries.ts';
-import { ideaData, IdeaRequest, readProposal, rules } from '../../../libs/scenaria/planning/idea.ts';
+import { ideaData, IdeaRequest, readProposal, rules, rulesFor } from '../../../libs/scenaria/planning/idea.ts';
 import { openRouterPlanSource } from '../../../libs/scenaria/planning/openrouter.ts';
 import { ideaPlanner, type PlanSources } from '../../../libs/scenaria/planning/service.ts';
-import { subscriptionPlanSource, subscriptionProcessEnd, type SubscriptionTrace } from '../../../libs/scenaria/planning/subscription.ts';
+import { buildAgentInstructions, subscriptionPlanSource, subscriptionProcessEnd, type SubscriptionTrace } from '../../../libs/scenaria/planning/subscription.ts';
 import { openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { insertAccount } from '../../../libs/scenaria/projects/index.ts';
 import 'tsx/esm';
@@ -425,8 +425,40 @@ void test('a killed allowance probe reports a timeout and safe process diagnosti
   }
 });
 
-void test('Slice 13b: agent rules include shape, autofill stays off by default, and candidate behavior protects userShapes/userFields/suggestAgain', async () => {
-  assert.match(rules, /\*\*The shape of a symbol \(`shape`\), from Slice 13b:\*\*/);
+void test('Slice 13b: agent rules include shape, autofill stays off by default, and candidate behavior protects userShapes/userFields/suggestAgain', async t => {
+  // 0. Disabled rules preserve existing text without asking for shapes; candidate rules describe symbolShapes, keys, and protection
+  assert.equal(rules.includes('symbolShapes'), false);
+  assert.equal(rules.includes('The shape of a symbol'), false);
+  const candidateRules = rulesFor({ autofillShapes: true });
+  assert.match(candidateRules, /\*\*The shape of a symbol \(`shape`\), from Slice 13b:\*\*/);
+  assert.match(candidateRules, /symbolShapes/);
+  assert.match(candidateRules, /by symbol `id` when `givenSymbols` is present, or by exact generated symbol `name`/);
+  assert.match(candidateRules, /userShapes/);
+
+  // 0b. Real OpenRouter and subscription paths receive disabled vs candidate instructions without real calls
+  const tmpDir = await mkdtemp(join(tmpdir(), 'scenaria-13b-paths-'));
+  t.after(async () => { await rm(tmpDir, { recursive: true, force: true }); });
+  const keyPath = join(tmpDir, 'or-key');
+  await writeFile(keyPath, 'sk-or-v1-' + 'a'.repeat(64));
+  let capturedSystemPrompt = '';
+  const mockFetch = ((_url: string | URL | Request, init?: RequestInit) => {
+    const rawBody = typeof init?.body === 'string' ? init.body : '{}';
+    const body = z.object({ messages: z.array(z.object({ role: z.string(), content: z.string() })) })
+      .parse(JSON.parse(rawBody));
+    capturedSystemPrompt = body.messages[0]?.content ?? '';
+    return Promise.resolve(new Response(JSON.stringify({
+      choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(proposal) } }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } }));
+  }) as typeof fetch;
+  await openRouterPlanSource(keyPath, 'openai/gpt-6.1-terra', 0.001, mockFetch).ask(ideaData(IdeaRequest.parse(initial)), signal);
+  assert.equal(capturedSystemPrompt, rules);
+  await openRouterPlanSource(keyPath, 'openai/gpt-6.1-terra', 0.001, mockFetch, { autofillShapes: true }).ask(
+    ideaData(IdeaRequest.parse(initial), undefined, { autofillShapes: true }),
+    signal,
+  );
+  assert.equal(capturedSystemPrompt, candidateRules);
+  assert.equal(buildAgentInstructions().includes('symbolShapes'), false);
+  assert.match(buildAgentInstructions({ autofillShapes: true }), /symbolShapes/);
 
   // 1. Default autofill off: symbolShapes in reply are not applied
   const offResult = readProposal(IdeaRequest.parse(initial), JSON.stringify({
@@ -552,4 +584,52 @@ void test('Slice 13b: agent rules include shape, autofill stays off by default, 
   assert.equal(suggestSymsRes.plan.symbols[0]?.name, newNames[0]);
   assert.equal(suggestSymsRes.plan.symbols[0]?.shape, undefined);
   assert.equal(suggestSymsRes.plan.symbols[2]?.shape, 'a tall tapered bottle');
+
+  // 7. Ordinary replan with userShapes alone (no suggestAgain, no userFields) preserves plan.symbols, user-edited shapes, and removed shapes
+  const planWithUserRemoved = {
+    ...onResult.plan,
+    symbols: onResult.plan.symbols.map((s, idx) => idx === 1 ? { id: s.id, name: s.name } : s),
+  };
+  const ordinaryReplanReq = IdeaRequest.parse({
+    ...initial,
+    plan: planWithUserRemoved,
+    userShapes: [onResult.plan.symbols[1]!.id],
+  });
+  const ordinaryReplanRes = readProposal(ordinaryReplanReq, JSON.stringify({
+    ...art,
+    symbols: null,
+    conceptSymbols: planWithUserRemoved.symbols.slice(0, 6).map(s => s.id),
+    symbolShapes: {
+      [onResult.plan.symbols[0].id]: 'should not overwrite existing shape',
+      [onResult.plan.symbols[1]!.id]: 'should stay removed via userShapes',
+      [onResult.plan.symbols[2]!.id]: 'a chunky bottle',
+    },
+  }), { autofillShapes: true });
+  assert.ok(!Array.isArray(ordinaryReplanRes));
+  assert.equal(ordinaryReplanRes.plan.symbols[0]?.shape, 'a wide spiral shell');
+  assert.equal(ordinaryReplanRes.plan.symbols[1]?.shape, undefined);
+  assert.equal(ordinaryReplanRes.plan.symbols[2]?.shape, 'a chunky bottle');
+
+  // 8. Conflicting symbols + plan input is refused when plan symbols are protected
+  assert.equal(IdeaRequest.safeParse({
+    ...initial,
+    plan: onResult.plan,
+    symbols: [{ id: 'other-1', name: 'Other symbol' }],
+    userShapes: [onResult.plan.symbols[0].id],
+  }).success, false);
+
+  // 9. Own-key lookup for symbolShapes avoids inherited Object.prototype keys throwing on .trim()
+  const protoKeyReq = IdeaRequest.parse({
+    ...initial,
+    symbols: [{ id: 'toString', name: 'toString' }, { id: 's2', name: 'blue shell' }],
+  });
+  const protoKeyRes = readProposal(protoKeyReq, JSON.stringify({
+    ...art,
+    symbols: null,
+    conceptSymbols: ['toString', 's2'],
+    symbolShapes: { s2: 'a spiral shell' },
+  }), { autofillShapes: true });
+  assert.ok(!Array.isArray(protoKeyRes));
+  assert.equal(protoKeyRes.plan.symbols[0]?.shape, undefined);
+  assert.equal(protoKeyRes.plan.symbols[1]?.shape, 'a spiral shell');
 });

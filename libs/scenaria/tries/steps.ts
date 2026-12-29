@@ -12,6 +12,8 @@ import { firstStepJobId } from './index.ts';
 
 const TERMINAL_STATES = new Set<JobState>(['completed', 'cancelled', 'blocked', 'failed']);
 
+export class OutdatedStepVersionError extends InvalidTransition {}
+
 export interface StepJobSummary {
   id: string;
   requestId: string;
@@ -211,7 +213,7 @@ export function requestMoreTries(
     && (firstPayload.step === 'symbol-concept' || firstPayload.look !== undefined || firstPayload.settingsVersion !== undefined)
     && firstPayload.settingsVersion !== defaultSymbolSettings.version;
   if (isOldSymbolSheet || isOldNamedConcept) {
-    throw new InvalidTransition('This symbol step uses an older prompt version and cannot request more tries. Please start it again.');
+    throw new OutdatedStepVersionError('This symbol step uses an older prompt version and cannot request more tries. Please start it again.');
   }
 
   const nextPayload: StepJob = {

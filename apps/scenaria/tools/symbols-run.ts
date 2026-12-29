@@ -262,6 +262,7 @@ export async function runSymbolsCli(
       const pieces = settings.pieces ?? [];
       const pieceByIndex = new Map(pieces.map(p => [p.index, p]));
 
+      const pickSymbolNameById = new Map(stepSummary.plan?.symbols.map(s => [s.id, s.name]) ?? []);
       const picksPath = join(outDir, 'picks.json');
       const PickRecord = z.strictObject({
         jobId: z.string().min(1),
@@ -381,6 +382,7 @@ export async function runSymbolsCli(
         writeFileSync(join(outDir, 'pick-status.json'), JSON.stringify({
           complete: true,
           missing: [],
+          missingNames: [],
           duplicates: [],
           pickedCount: Object.keys(persistedSymbols).length,
         }, null, 2));
@@ -407,6 +409,7 @@ export async function runSymbolsCli(
         writeFileSync(join(outDir, 'pick-status.json'), JSON.stringify({
           complete: false,
           missing: check.missing,
+          missingNames: check.missing.map(id => pickSymbolNameById.get(id) ?? id),
           duplicates: check.duplicates,
           pickedCount: existingPicks.size,
         }, null, 2));
@@ -440,6 +443,7 @@ export async function runSymbolsCli(
       writeFileSync(join(outDir, 'pick-status.json'), JSON.stringify({
         complete: check.canTakeSet,
         missing: check.missing,
+        missingNames: check.missing.map(id => pickSymbolNameById.get(id) ?? id),
         duplicates: check.duplicates,
         pickedCount: merged.size,
       }, null, 2));
