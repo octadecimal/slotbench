@@ -44,6 +44,7 @@ export const StepSummarySchema = z.strictObject({
   step: z.string(),
   pick: TryPick.nullable(),
   plan: z.unknown().optional(),
+  look: SymbolLook.optional(),
   areas: z.unknown().optional(),
   jobs: z.array(z.strictObject({
     id: z.string(),
@@ -181,7 +182,7 @@ export function buildVariantsForCandidates(
       variants.push({
         id: c.finishedId,
         assetId: c.finishedId,
-        sourceId: c.variantId,
+        sourceId: c.finishedId,
         pivot: { x: c.dimensions.width / 2, y: c.dimensions.height / 2 },
         crop: { source: c.dimensions, output: c.dimensions, region: { x: 0, y: 0, ...c.dimensions } },
       });
@@ -191,7 +192,7 @@ export function buildVariantsForCandidates(
       variants.push({
         id: c.shadowId,
         assetId: c.shadowId,
-        sourceId: c.variantId,
+        sourceId: c.shadowId,
         pivot: { x: c.dimensions.width / 2, y: c.dimensions.height / 2 },
         crop: { source: c.dimensions, output: c.dimensions, region: { x: 0, y: 0, ...c.dimensions } },
       });
@@ -230,9 +231,14 @@ export function buildSceneSymbolsAndGrid(
     }
   }
 
+  const symbolIdSet = new Set(symbols.map(s => s.id));
   const fallbackPool = activeIds.length > 0 ? activeIds : scene.grid.symbols;
   const totalCells = scene.grid.columns * scene.grid.rows;
-  const gridSymbols = Array.from({ length: totalCells }, (_, i) => fallbackPool[i % fallbackPool.length]!);
+  const gridSymbols = Array.from({ length: totalCells }, (_, i) => {
+    const current = scene.grid.symbols[i];
+    if (current && symbolIdSet.has(current)) return current;
+    return fallbackPool[i % fallbackPool.length]!;
+  });
 
   return {
     symbols,
@@ -248,10 +254,19 @@ export function applyPreviewSymbols(
 ): BuiltScene {
   if (picks.size === 0) return scene;
   const { symbols, gridSymbols, variants } = buildSceneSymbolsAndGrid(scene, orderedIds, picks);
-  const existingIds = new Set(scene.variants.map(v => v.id));
+  const oldSymbolAssets = new Set(
+    (scene.symbols ?? []).flatMap(s => [s.assetId, ...(s.shadow ? [s.shadow.assetId] : [])]),
+  );
+  const newSymbolAssets = new Set(
+    symbols.flatMap(s => [s.assetId, ...(s.shadow ? [s.shadow.assetId] : [])]),
+  );
+  const keptVariants = scene.variants.filter(
+    v => !oldSymbolAssets.has(v.assetId) || newSymbolAssets.has(v.assetId),
+  );
+  const keptIds = new Set(keptVariants.map(v => v.id));
   return {
     ...scene,
-    variants: [...scene.variants, ...variants.filter(v => !existingIds.has(v.id))],
+    variants: [...keptVariants, ...variants.filter(v => !keptIds.has(v.id))],
     symbols,
     grid: { ...scene.grid, symbols: gridSymbols },
   };

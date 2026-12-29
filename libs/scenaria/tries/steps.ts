@@ -68,6 +68,7 @@ export interface StepSummary {
   step: string;
   pick: TryPick | null;
   plan?: GamePlan;
+  look?: SymbolLook;
   areas?: StepArea[];
   jobs: StepJobSummary[];
 }
@@ -136,6 +137,7 @@ export function listSteps(
         step: payload.step,
         pick: triesResult?.pick ?? null,
         ...(payload.plan !== undefined && { plan: payload.plan }),
+        ...(payload.look !== undefined && { look: payload.look }),
         ...(payload.areas !== undefined && { areas: payload.areas }),
         jobs: [],
       };
@@ -150,7 +152,13 @@ export function listSteps(
       if (!parsedSettings) continue;
       const pieces: StepTryPiece[] | undefined = parsedSettings.pieces?.map(p => {
         const finishedArt = findArtwork(tx, project, p.finishedId);
-        const dimensions = finishedArt?.variant.crop.output ?? { width: p.region.width, height: p.region.height };
+        const fileRow = finishedArt
+          ? undefined
+          : tx.get('SELECT width, height FROM artwork_files WHERE project = ? AND id = ? LIMIT 1', project, p.finishedId) as { width?: number; height?: number } | undefined;
+        const dimensions = finishedArt?.variant.crop.output
+          ?? (typeof fileRow?.width === 'number' && typeof fileRow?.height === 'number'
+            ? { width: fileRow.width, height: fileRow.height }
+            : { width: p.region.width, height: p.region.height });
         return {
           index: p.index,
           rawId: p.rawId,
@@ -367,6 +375,7 @@ export function startSymbolSheetStep(
       prompt,
       look: parsed.look,
       boardState: parsed.boardState,
+      hasFigure: parsed.hasFigure,
       symbolNames,
       ...(hasAnyShape && { symbolShapes }),
       ...(parsed.boardOpening && { boardOpening: parsed.boardOpening }),

@@ -1,14 +1,28 @@
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { expect, test, type Page } from '@playwright/test';
+import sharp from 'sharp';
+import { z } from 'zod';
+
+const ProjectListSnapshot = z.array(z.object({ projectId: z.string(), name: z.string() }));
+
+const SceneSnapshot = z.object({
+  scene: z.object({
+    symbols: z.array(z.object({ id: z.string(), variantId: z.string() })).optional(),
+    grid: z.object({ symbols: z.array(z.string()) }),
+    hierarchy: z.object({ roots: z.array(z.string()) }),
+  }),
+});
 
 async function withSymbolsPreview(
   page: Page,
   hosted: boolean,
   viewport: { width: number; height: number },
   run: (url: string) => Promise<void>,
+  projectName: RegExp = /Lantern Cove/,
+  extraArgs: string[] = [],
 ) {
-  const args = hosted ? ['--hosted'] : [];
+  const args = [...(hosted ? ['--hosted'] : []), ...extraArgs];
   const server = fork('tests/symbols-preview.ts', args, { execArgv: ['--import', 'tsx'] });
   try {
     const url: unknown = (await Promise.race([
@@ -17,13 +31,18 @@ async function withSymbolsPreview(
     ]))[0];
     if (typeof url !== 'string') throw new Error('Expected preview URL');
     page.on('pageerror', err => console.error('PAGEERROR:', err));
-    page.on('response', res => { if (res.status() >= 400) console.error('HTTP', res.status(), res.url()); });
+    page.on('response', async res => {
+      if (res.status() >= 400) {
+        const body = await res.text().catch(() => '');
+        console.error('HTTP', res.status(), res.url(), body);
+      }
+    });
     await page.setViewportSize(viewport);
     await page.goto(url);
     await page.getByLabel('Username', { exact: true }).fill('test');
     await page.getByLabel('Password', { exact: true }).fill('test');
     await page.getByLabel('Password', { exact: true }).press('Enter');
-    await page.getByRole('button', { name: /Lantern Cove/ }).click();
+    await page.getByRole('button', { name: projectName }).click();
     await expect(page.locator('.scene-board canvas')).toBeVisible();
     await run(url);
   } finally {
@@ -36,24 +55,39 @@ async function withSymbolsPreview(
   }
 }
 
+async function assertCanvasNotUniform(page: Page, selector: string) {
+  const png = await page.locator(selector).first().screenshot();
+  const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const seen = new Set<string>();
+  const step = Math.max(4, Math.floor((info.width * info.height) / 400) * 4);
+  for (let i = 0; i < data.length; i += step) {
+    seen.add(`${data[i]},${data[i + 1]},${data[i + 2]}`);
+    if (seen.size >= 8) break;
+  }
+  expect(seen.size).toBeGreaterThanOrEqual(4);
+}
+
 test('Slice 21a: symbols flow — name six, look at sets, swap, check, apply, and undo at 1440px', async ({ page }) => {
   await withSymbolsPreview(page, false, { width: 1440, height: 900 }, async () => {
     // State 1: Select Runtime reels -> Inspector shows stand-ins, Paint button, and Look at the three sets
     await page.getByRole('button', { name: 'Runtime reels', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Paint symbols for this scene' })).toBeVisible();
 
-    // State 2: Name six & look validation
+    // State 2: Name six & look validation (draftLook is hydrated from the saved step; clearing Material triggers validation)
     await page.getByRole('button', { name: 'Paint symbols for this scene' }).click();
     await expect(page.getByRole('heading', { name: 'Which six symbols should this scene have?' })).toBeVisible();
+    await page.getByLabel('Material').fill('');
     await page.getByRole('button', { name: 'Paint three sets' }).click();
-    await expect(page.getByText(/Fill in Style, Outlines, Shapes, Material, Light/)).toBeVisible();
+    await expect(page.getByText(/Fill in Material/)).toBeVisible();
 
     await page.getByRole('button', { name: 'Back to the scene' }).click();
     await expect(page.locator('.scene-board canvas')).toBeVisible();
 
-    // State 5: Look at the three sets
+    // State 5: Look at the three sets (verify rendered board + thumbnails have visible non-uniform pixels)
     await page.getByRole('button', { name: 'Look at the three sets' }).click();
     await expect(page.getByRole('heading', { name: 'Set 1' })).toBeVisible();
+    await assertCanvasNotUniform(page, '.scene-board canvas');
+    await assertCanvasNotUniform(page, '.sy-tile .wg-pic canvas');
     await page.getByRole('button', { name: 'Close up' }).click();
     await page.getByRole('button', { name: 'Whole scene' }).click();
 
@@ -65,17 +99,35 @@ test('Slice 21a: symbols flow — name six, look at sets, swap, check, apply, an
     await expect(page.getByRole('button', { name: 'Use these six' })).toBeVisible();
 
     // State 7: Which is which on Set 3
-    await page.keyboard.press('3');
+    await page.getByRole('button', { name: /^Set 3 / }).click();
     await expect(page.getByRole('button', { name: 'Say which is which' })).toBeVisible();
     await page.getByRole('button', { name: 'Say which is which' }).click();
     await expect(page.getByRole('heading', { name: /Set 3 has 7 pictures/ })).toBeVisible();
     await page.getByRole('button', { name: 'Show Set 3 on the reels' }).click();
 
-    // Apply Set 1 -> State 8: New symbols in the scene + Undo
-    await page.keyboard.press('1');
-    await page.getByRole('button', { name: 'Use Set 1' }).click();
+    // Apply mixed picks -> State 8: New symbols in the scene + verify persisted scene + Undo + consecutive second pick
+    await page.getByRole('button', { name: /^Set 1 / }).click();
+    await page.getByRole('button', { name: 'Use these six' }).click();
     await expect(page.getByText('New symbols are in the scene')).toBeVisible();
+
+    const projectId = ProjectListSnapshot.parse(JSON.parse(await page.evaluate(async () => {
+      const res = await fetch('/projects');
+      return res.text();
+    }))).find(p => p.name === 'Lantern Cove')?.projectId ?? '';
+    expect(projectId).toBeTruthy();
+    const afterApply = SceneSnapshot.parse(JSON.parse(await page.evaluate(async (pid) => {
+      const res = await fetch(`/projects/${pid}/scene`);
+      return res.text();
+    }, projectId))).scene;
+    expect(afterApply.symbols?.length).toBe(6);
+    expect(afterApply.hierarchy.roots).toEqual(['frame', 'reels', 'bg']);
+
     await page.getByRole('button', { name: 'Undo' }).first().click();
+    await expect(page.getByRole('button', { name: 'Look at the three sets' })).toBeVisible();
+    await page.getByRole('button', { name: 'Look at the three sets' }).click();
+    await page.getByRole('button', { name: /^Set 2 / }).click();
+    await page.getByRole('button', { name: 'Use Set 2' }).click();
+    await expect(page.getByText('New symbols are in the scene')).toBeVisible();
   });
 });
 
@@ -87,6 +139,97 @@ test('Slice 21a: phone 390px layout works without horizontal overflow', async ({
     await page.getByRole('button', { name: 'Look at the three sets' }).click();
     await expect(page.getByRole('button', { name: 'Use Set 1' })).toBeVisible();
   });
+});
+
+test('Slice 21a: mixed picks survive browsing (0/Today) and apply/undo', async ({ page }) => {
+  await withSymbolsPreview(page, false, { width: 1440, height: 900 }, async () => {
+    await page.getByRole('button', { name: 'Runtime reels', exact: true }).click();
+    await page.getByRole('button', { name: 'Look at the three sets' }).click();
+    await page.getByRole('button', { name: /Blue anchor/ }).click();
+    await page.getByRole('button', { name: /Blue anchor in Set 2/ }).click();
+    await page.getByRole('button', { name: /All six/ }).click();
+    // Browsing Today (0) and back to Set 1 (1) must not clear the swapped pick
+    await page.keyboard.press('0');
+    await expect(page.getByRole('heading', { name: 'Today' })).toBeVisible();
+    await page.keyboard.press('1');
+    await expect(page.getByRole('button', { name: 'Use these six' })).toBeVisible();
+    await page.getByRole('button', { name: 'Use these six' }).click();
+    await expect(page.getByText('New symbols are in the scene')).toBeVisible();
+    await page.getByRole('button', { name: 'Undo' }).first().click();
+  });
+});
+
+test('Slice 21a: reload hydrates look/symbols and single-symbol retry preserves other five through completion and reload', async ({ page }) => {
+  await withSymbolsPreview(page, false, { width: 1440, height: 900 }, async () => {
+    const projectId = ProjectListSnapshot.parse(JSON.parse(await page.evaluate(async () => {
+      const res = await fetch('/projects');
+      return res.text();
+    }))).find(p => p.name === 'Lantern Cove')?.projectId ?? '';
+    expect(projectId).toBeTruthy();
+
+    // First apply Set 1 so we have a baseline of 6 symbols persisted in the scene
+    await page.getByRole('button', { name: 'Runtime reels', exact: true }).click();
+    await page.getByRole('button', { name: 'Look at the three sets' }).click();
+    await page.getByRole('button', { name: 'Use Set 1' }).click();
+    await expect(page.getByText('New symbols are in the scene')).toBeVisible();
+
+    const beforeRetry = SceneSnapshot.parse(JSON.parse(await page.evaluate(async (pid) => {
+      const res = await fetch(`/projects/${pid}/scene`);
+      return res.text();
+    }, projectId))).scene;
+    expect(beforeRetry.symbols?.length).toBe(6);
+
+    await page.reload();
+    await expect(page.locator('.scene-board canvas')).toBeVisible();
+    await page.getByRole('button', { name: 'Runtime reels', exact: true }).click();
+    await page.getByRole('button', { name: 'Change them' }).click();
+    await page.getByRole('button', { name: /Blue anchor/ }).click();
+    await page.getByLabel('shaped like').fill('heavy iron anchor');
+    await page.getByRole('button', { name: 'Try this one again' }).click();
+    await expect(page.getByText('0 of 3 sets are ready')).toBeVisible();
+
+    // Wait for synthetic completion of the retried job
+    await expect(page.getByRole('button', { name: 'Look at them on the reels' })).toBeEnabled({ timeout: 10000 });
+    await page.getByRole('button', { name: 'Look at them on the reels' }).click();
+    await page.getByRole('button', { name: 'Use these six' }).click();
+    await expect(page.getByText('New symbols are in the scene')).toBeVisible();
+
+    // Reload and verify only Blue anchor changed while the other 5 symbols kept their Set 1 variantIds
+    await page.reload();
+    await expect(page.locator('.scene-board canvas')).toBeVisible();
+    const afterRetry = SceneSnapshot.parse(JSON.parse(await page.evaluate(async (pid) => {
+      const res = await fetch(`/projects/${pid}/scene`);
+      return res.text();
+    }, projectId))).scene;
+    expect(afterRetry.symbols?.length).toBe(6);
+    const beforeMap = new Map(beforeRetry.symbols!.map(s => [s.id, s.variantId]));
+    const afterMap = new Map(afterRetry.symbols!.map(s => [s.id, s.variantId]));
+    expect(afterMap.get('anchor')).not.toBe(beforeMap.get('anchor'));
+    for (const unchangedId of ['lantern', 'wheel', 'shell', 'fish', 'bell']) {
+      expect(afterMap.get(unchangedId)).toBe(beforeMap.get(unchangedId));
+    }
+  }, /Lantern Cove/, ['--complete-queued']);
+});
+
+test('Slice 21a: painting state shows progress and ready set', async ({ page }) => {
+  await withSymbolsPreview(page, false, { width: 1440, height: 900 }, async () => {
+    await page.getByRole('button', { name: 'Runtime reels', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'View painting progress' })).toBeVisible();
+    await page.getByRole('button', { name: 'View painting progress' }).click();
+    await expect(page.getByText('1 of 3 sets is ready')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Look at them on the reels' })).toBeEnabled();
+  }, /Harbor Painting/);
+});
+
+test('Slice 21a: failed try shows reason and Paint Set again', async ({ page }) => {
+  await withSymbolsPreview(page, false, { width: 1440, height: 900 }, async () => {
+    await page.getByRole('button', { name: 'Runtime reels', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'View painting status' })).toBeVisible();
+    await page.getByRole('button', { name: 'View painting status' }).click();
+    await expect(page.getByText('The image host stopped answering. The other sets are safe.', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Paint Set 2 again' })).toBeVisible();
+  }, /Harbor Failed/);
 });
 
 test('Slice 21a: live site (wholeGame off) hides symbol painting UI', async ({ page }) => {

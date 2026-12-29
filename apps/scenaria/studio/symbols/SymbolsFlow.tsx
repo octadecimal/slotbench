@@ -18,6 +18,7 @@ import {
   fetchPlanStatus,
   fetchSteps,
   FORM_OPTIONS,
+  lookLineToOutlineOption,
   OUTLINE_OPTIONS,
   outlineOptionToLookLine,
   pickStepSymbolTry,
@@ -136,33 +137,90 @@ export function useSymbolsFlow({
   const [checkSetNumber, setCheckSetNumber] = useState<number>(1);
   const [appliedSummary, setAppliedSummary] = useState<string | null>(null);
   const [spin, setSpin] = useState(false);
-  const [swapTargetSymbolId, setSwapTargetSymbolId] = useState<string | null>(null);
   const proposedOnce = useRef(false);
+  const hydratedStepRef = useRef<string | undefined>(undefined);
+  const lookSeqRef = useRef(0);
+  const suggestSeqRef = useRef(0);
+  const checkSeqRef = useRef(0);
+  const checkedNamesKeyRef = useRef('');
+  const pendingSingleRetryRef = useRef<{
+    symbolId: string;
+    previousFirstJobId: string | undefined;
+    preserved: Map<string, SetSymbolCandidate>;
+  } | null>(null);
+
+  const [openRouterConsented, setOpenRouterConsented] = useState(false);
 
   const agentSource = useMemo<'subscription' | 'openrouter' | null>(() => {
     if (!planStatus) return null;
     if (planStatus.subscription.enabled && planStatus.subscription.installed) return 'subscription';
-    if (planStatus.openrouter.hasKey) return 'openrouter';
+    if (planStatus.openrouter.hasKey && openRouterConsented) return 'openrouter';
     return null;
-  }, [planStatus]);
+  }, [planStatus, openRouterConsented]);
 
   const reloadSteps = useCallback(async () => {
     if (!wholeGame) return;
     try {
       const list = await fetchSteps(projectId, signal);
       setSteps(list.filter(s => s.step === 'symbol-sheet'));
-    } catch {
-      // Ignore transient poll errors; next refresh will update.
+    } catch (err) {
+      if (signal.aborted) return;
+      setActionError(err instanceof Error ? err.message : 'Could not load symbol sets.');
     }
   }, [projectId, signal, wholeGame]);
 
   useEffect(() => {
     if (!wholeGame) return;
     void reloadSteps();
-    void fetchPlanStatus(signal).then(setPlanStatus).catch(() => undefined);
+    void fetchPlanStatus(signal)
+      .then(setPlanStatus)
+      .catch(err => {
+        if (!signal.aborted) {
+          setActionError(err instanceof Error ? err.message : 'Could not check planning status.');
+        }
+      });
   }, [wholeGame, reloadSteps, signal]);
 
   const latestStep = steps.at(-1);
+  const latestPlan = useMemo(() => GamePlan.safeParse(latestStep?.plan).data, [latestStep]);
+
+  // Hydrate draftSymbols and draftLook from the saved step after reload.
+  useEffect(() => {
+    if (!latestStep || hydratedStepRef.current === latestStep.firstJobId) return;
+    hydratedStepRef.current = latestStep.firstJobId;
+    if (latestPlan) {
+      const ids = latestPlan.conceptSymbols ?? latestPlan.symbols.slice(0, 6).map(s => s.id);
+      const byId = new Map(latestPlan.symbols.map(s => [s.id, s]));
+      setDraftSymbols(ids.map(id => {
+        const s = byId.get(id);
+        return {
+          id,
+          name: s?.name ?? '',
+          ...(s?.shape !== undefined && { shape: s.shape, userShape: true }),
+        };
+      }));
+    }
+    const savedLook = latestStep.look ?? (() => {
+      for (const job of latestStep.jobs) {
+        if (!job.details) continue;
+        for (const d of Object.values(job.details)) {
+          if (d.look) return d.look;
+        }
+      }
+      return undefined;
+    })();
+    if (savedLook) {
+      const formParsed = z.enum(FORM_OPTIONS).safeParse(savedLook.form).data ?? '';
+      setDraftLook({
+        style: savedLook.style,
+        line: lookLineToOutlineOption(savedLook.line),
+        form: formParsed,
+        material: savedLook.material,
+        light: savedLook.light,
+      });
+      proposedOnce.current = true;
+    }
+  }, [latestStep, latestPlan]);
 
   // Poll while any symbol-sheet job is non-terminal.
   const hasActiveJob = useMemo(() => {
@@ -175,8 +233,6 @@ export function useSymbolsFlow({
     const timer = setInterval(() => { void reloadSteps(); }, 1500);
     return () => clearInterval(timer);
   }, [wholeGame, hasActiveJob, reloadSteps]);
-
-  const latestPlan = useMemo(() => GamePlan.safeParse(latestStep?.plan).data, [latestStep]);
 
   // Flatten tries across jobs of the latest step into Set 1..N.
   const sets = useMemo<SetTryData[]>(() => {
@@ -245,11 +301,19 @@ export function useSymbolsFlow({
     for (const set of sets) {
       if (set.status !== 'ready') continue;
       for (const piece of set.pieces) {
-        void document.image(piece.finishedId, piece.dimensions).catch(() => undefined);
-        void document.image(piece.shadowId, piece.dimensions).catch(() => undefined);
+        void document.image(piece.finishedId, piece.dimensions).catch(err => {
+          if (!signal.aborted) {
+            setActionError(err instanceof Error ? err.message : 'Could not load symbol picture.');
+          }
+        });
+        void document.image(piece.shadowId, piece.dimensions).catch(err => {
+          if (!signal.aborted) {
+            setActionError(err instanceof Error ? err.message : 'Could not load symbol shadow.');
+          }
+        });
       }
     }
-  }, [wholeGame, sets, document]);
+  }, [wholeGame, sets, document, signal]);
 
   const orderedSymbolIds = useMemo(() => {
     if (latestPlan) return latestPlan.conceptSymbols ?? latestPlan.symbols.slice(0, 6).map(s => s.id);
@@ -266,17 +330,10 @@ export function useSymbolsFlow({
     return map;
   }, [latestPlan, draftSymbols]);
 
-  // Initialize default picks when entering look mode for a ready set.
-  const selectWholeSet = useCallback((setNum: number) => {
-    setActiveSet(setNum);
-    setActiveSymbolId(null);
-    if (setNum === 0) {
-      setPicks(new Map());
-      return;
-    }
+  const candidatesForSet = useCallback((setNum: number): Map<string, SetSymbolCandidate> => {
     const target = sets.find(s => s.setNumber === setNum && s.status === 'ready');
-    if (!target || !target.variantId) return;
     const next = new Map<string, SetSymbolCandidate>();
+    if (!target || !target.variantId) return next;
     for (const id of orderedSymbolIds) {
       const piece = target.assignments.get(id);
       if (!piece) continue;
@@ -291,24 +348,30 @@ export function useSymbolsFlow({
         dimensions: piece.dimensions,
       });
     }
-    setPicks(next);
+    return next;
   }, [sets, orderedSymbolIds, symbolNameById]);
 
-  // Keyboard shortcuts 0..3 in look mode
+  // Browsing switches which set is previewed on the reels without overwriting adopted picks.
+  const browseSet = useCallback((setNum: number) => {
+    setActiveSet(setNum);
+    setActiveSymbolId(null);
+  }, []);
+
+  // Keyboard shortcuts 0..9 in look mode
   useEffect(() => {
     if (mode !== 'look') return;
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLElement && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
-      if ('0123'.includes(e.key)) {
+      if (/^[0-9]$/.test(e.key)) {
         const num = Number(e.key);
         if (num === 0 || sets.some(s => s.setNumber === num && s.status === 'ready')) {
-          selectWholeSet(num);
+          browseSet(num);
         }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [mode, sets, selectWholeSet]);
+  }, [mode, sets, browseSet]);
 
   const openNames = useCallback(async () => {
     setFormError('');
@@ -316,6 +379,7 @@ export function useSymbolsFlow({
     setMode('names');
     if (!proposedOnce.current && agentSource && conceptPrompt) {
       proposedOnce.current = true;
+      const seq = ++lookSeqRef.current;
       setAgentBusy(true);
       try {
         const reply = await postSymbolPlan(projectId, csrf, {
@@ -324,6 +388,7 @@ export function useSymbolsFlow({
           ...(conceptId && { conceptId }),
           source: agentSource,
         }, signal);
+        if (lookSeqRef.current !== seq) return;
         if (reply.look) {
           setDraftLook(prev => ({
             style: prev.style || reply.look!.style,
@@ -338,10 +403,14 @@ export function useSymbolsFlow({
               : 'Proposed from the scene text alone; this source cannot read pictures. Put right what is wrong.',
           );
         }
-      } catch {
-        setLookSourceNote('Could not propose the look automatically. Fill in each field below.');
+      } catch (err) {
+        if (lookSeqRef.current === seq && !signal.aborted) {
+          setLookSourceNote(err instanceof Error
+            ? `Could not propose the look (${err.message}). Fill in each field below.`
+            : 'Could not propose the look automatically. Fill in each field below.');
+        }
       } finally {
-        setAgentBusy(false);
+        if (lookSeqRef.current === seq) setAgentBusy(false);
       }
     } else if (!agentSource) {
       setLookSourceNote('No agent is available. Choose outlines and shapes, and write the style, material and light.');
@@ -350,6 +419,7 @@ export function useSymbolsFlow({
 
   const suggestSix = useCallback(async () => {
     if (!agentSource) return;
+    const seq = ++suggestSeqRef.current;
     setAgentBusy(true);
     setFormError('');
     try {
@@ -364,6 +434,7 @@ export function useSymbolsFlow({
         })),
         userShapes: draftSymbols.filter(s => s.userShape).map(s => s.id),
       }, signal);
+      if (suggestSeqRef.current !== seq) return;
       if (reply.symbols) {
         setDraftSymbols(prev => reply.symbols!.map((s, i) => {
           const old = prev[i];
@@ -376,17 +447,23 @@ export function useSymbolsFlow({
             ...(s.shape !== undefined && { shape: s.shape, proposedByAgent: true }),
           };
         }));
+        checkedNamesKeyRef.current = reply.symbols.map(s => s.name.trim()).join('\0');
       }
-    } catch {
-      setFormError('Could not suggest six symbols right now. You can type them yourself.');
+    } catch (err) {
+      if (suggestSeqRef.current === seq && !signal.aborted) {
+        setFormError(err instanceof Error ? err.message : 'Could not suggest six symbols right now. You can type them yourself.');
+      }
     } finally {
-      setAgentBusy(false);
+      if (suggestSeqRef.current === seq) setAgentBusy(false);
     }
   }, [agentSource, projectId, csrf, conceptPrompt, draftSymbols, signal]);
 
-  const checkNamesWithAgent = useCallback(async () => {
-    if (!agentSource) return;
-    if (draftSymbols.some(s => !s.name.trim())) return;
+  const checkNamesWithAgent = useCallback(async (): Promise<DraftSymbol[]> => {
+    if (!agentSource) return draftSymbols;
+    if (draftSymbols.some(s => !s.name.trim())) return draftSymbols;
+    const namesKey = draftSymbols.map(s => s.name.trim()).join('\0');
+    if (checkedNamesKeyRef.current === namesKey) return draftSymbols;
+    const seq = ++checkSeqRef.current;
     setAgentBusy(true);
     try {
       const reply = await postSymbolPlan(projectId, csrf, {
@@ -400,9 +477,11 @@ export function useSymbolsFlow({
         })),
         userShapes: draftSymbols.filter(s => s.userShape).map(s => s.id),
       }, signal);
+      if (checkSeqRef.current !== seq) return draftSymbols;
+      checkedNamesKeyRef.current = namesKey;
       if (reply.notes) {
         const byId = new Map(reply.notes.map(n => [n.id, n]));
-        setDraftSymbols(prev => prev.map(s => {
+        const nextSymbols = draftSymbols.map(s => {
           const note = byId.get(s.id);
           if (!note) return s;
           return {
@@ -414,18 +493,26 @@ export function useSymbolsFlow({
               proposedByAgent: true,
             }),
           };
-        }));
+        });
+        setDraftSymbols(nextSymbols);
+        return nextSymbols;
       }
+      return draftSymbols;
     } catch {
       // Rule check is advisory and never blocks painting.
+      return draftSymbols;
     } finally {
-      setAgentBusy(false);
+      if (checkSeqRef.current === seq) setAgentBusy(false);
     }
   }, [agentSource, projectId, csrf, conceptPrompt, draftSymbols, signal]);
 
   const submitPaint = useCallback(async (onlySymbolId?: string) => {
     setFormError('');
     setActionError('');
+    const reportErr = (msg: string) => {
+      if (onlySymbolId) setActionError(msg);
+      else setFormError(msg);
+    };
 
     const missingLook: string[] = [];
     if (!draftLook.style.trim()) missingLook.push('Style');
@@ -434,34 +521,38 @@ export function useSymbolsFlow({
     if (!draftLook.material.trim()) missingLook.push('Material');
     if (!draftLook.light.trim()) missingLook.push('Light');
     if (missingLook.length > 0) {
-      setFormError(`Fill in ${missingLook.join(', ')} before painting.`);
+      reportErr(`Fill in ${missingLook.join(', ')} before painting.`);
       return;
     }
 
     const emptyNames = draftSymbols.filter(s => !s.name.trim());
     if (emptyNames.length > 0) {
-      setFormError('Enter a name for all six symbols.');
+      reportErr('Enter a name for all six symbols.');
       return;
     }
     const lowerNames = draftSymbols.map(s => s.name.trim().toLowerCase());
     if (new Set(lowerNames).size !== 6) {
-      setFormError('All six symbol names must be distinct.');
+      reportErr('All six symbol names must be distinct.');
       return;
     }
     for (const s of draftSymbols) {
       if (s.shape !== undefined && s.shape.trim() !== '') {
         const checked = validateSymbolShape(s.shape, s.name);
         if (!checked.ok) {
-          setFormError(checked.message);
+          reportErr(checked.message);
           return;
         }
       }
     }
 
     if (!conceptId) {
-      setFormError('This scene has no source concept to match.');
+      reportErr('This scene has no source concept to match.');
       return;
     }
+
+    const checkedSymbols = (!onlySymbolId && agentSource)
+      ? await checkNamesWithAgent()
+      : draftSymbols;
 
     const lookParsed = SymbolLook.safeParse({
       style: draftLook.style.trim(),
@@ -471,11 +562,11 @@ export function useSymbolsFlow({
       light: draftLook.light.trim(),
     });
     if (!lookParsed.success) {
-      setFormError(lookParsed.error.issues[0]?.message ?? 'Check the look fields.');
+      reportErr(lookParsed.error.issues[0]?.message ?? 'Check the look fields.');
       return;
     }
 
-    const planSymbolsList: GamePlanSymbol[] = draftSymbols.map(s => ({
+    const planSymbolsList: GamePlanSymbol[] = checkedSymbols.map(s => ({
       id: s.id,
       name: s.name.trim(),
       ...(s.shape !== undefined && s.shape.trim() !== '' && { shape: s.shape.trim() }),
@@ -490,6 +581,19 @@ export function useSymbolsFlow({
       conceptSymbols: planSymbolsList.map(s => s.id),
     });
 
+    if (onlySymbolId) {
+      const basePicks = picks.size > 0 ? new Map(picks) : candidatesForSet(activeSet || 1);
+      basePicks.delete(onlySymbolId);
+      pendingSingleRetryRef.current = {
+        symbolId: onlySymbolId,
+        previousFirstJobId: latestStep?.firstJobId,
+        preserved: basePicks,
+      };
+    } else {
+      pendingSingleRetryRef.current = null;
+      setPicks(new Map());
+    }
+
     try {
       await startSymbolSheetJob(projectId, csrf, {
         requestId: crypto.randomUUID(),
@@ -500,13 +604,17 @@ export function useSymbolsFlow({
         hasFigure: scene.hierarchy.elements.some(e => e.kind === 'prop'),
         boardOpening: scene.grid.opening,
       }, signal);
-      setSwapTargetSymbolId(onlySymbolId ?? null);
       await reloadSteps();
       setMode('wait');
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Could not start symbol painting.');
+      pendingSingleRetryRef.current = null;
+      reportErr(err instanceof Error ? err.message : 'Could not start symbol painting.');
     }
-  }, [draftLook, draftSymbols, conceptId, conceptPrompt, scene, projectId, csrf, signal, reloadSteps]);
+  }, [
+    draftLook, draftSymbols, conceptId, agentSource, checkNamesWithAgent,
+    conceptPrompt, scene, picks, candidatesForSet, activeSet, latestStep,
+    projectId, csrf, signal, reloadSteps,
+  ]);
 
   const requestMore = useCallback(async () => {
     if (!latestStep) return;
@@ -521,15 +629,26 @@ export function useSymbolsFlow({
     }
   }, [latestStep, projectId, csrf, signal, reloadSteps]);
 
+  const displayedPicks = useMemo(() => {
+    if (activeSet === 0) return new Map<string, SetSymbolCandidate>();
+    const setCandidates = candidatesForSet(activeSet);
+    if (picks.size === 0) return setCandidates;
+    const merged = new Map(setCandidates);
+    for (const [id, c] of picks) merged.set(id, c);
+    return merged;
+  }, [activeSet, candidatesForSet, picks]);
+
   const applyPicksToScene = useCallback(async () => {
-    if (!latestStep || picks.size === 0) return;
+    if (!latestStep) return;
+    const effective = picks.size > 0 ? picks : candidatesForSet(activeSet);
+    if (effective.size === 0) return;
     setActionError('');
     const reels = scene.hierarchy.elements.find(e => e.kind === 'reels');
     if (!reels) return;
 
-    const firstPicked = [...picks.values()][0]!;
+    const firstPicked = [...effective.values()][0]!;
     const pickSymbolsRecord: Record<string, { jobId: string; variantId: string; pieceIndex: number; finishedId: string; shadowId: string }> = {};
-    for (const [id, c] of picks) {
+    for (const [id, c] of effective) {
       pickSymbolsRecord[id] = {
         jobId: c.jobId,
         variantId: c.variantId,
@@ -540,24 +659,9 @@ export function useSymbolsFlow({
     }
 
     try {
-      const priorPick = latestStep.pick;
-      await pickStepSymbolTry(projectId, latestStep.firstJobId, csrf, {
-        requestId: crypto.randomUUID(),
-        choice: {
-          kind: 'try',
-          jobId: firstPicked.jobId,
-          variantId: firstPicked.variantId,
-          symbols: pickSymbolsRecord,
-        },
-        replaces: priorPick?.choice.kind === 'try'
-          ? { kind: 'try', jobId: priorPick.choice.jobId, variantId: priorPick.choice.variantId }
-          : null,
-        ...(priorPick?.requestId && { replacesRequestId: priorPick.requestId }),
-      }, signal);
-
-      const { symbols, gridSymbols, variants } = buildSceneSymbolsAndGrid(scene, orderedSymbolIds, picks);
+      const { symbols, gridSymbols, variants } = buildSceneSymbolsAndGrid(scene, orderedSymbolIds, effective);
       await Promise.all(variants.map(v => document.variant(v)));
-      controller.edit({
+      const reviewPromise = controller.applyReviewed(scene.revisionId, {
         target: reels.id,
         edit: {
           type: 'SetSymbols',
@@ -566,26 +670,51 @@ export function useSymbolsFlow({
           variants,
         },
       });
+      if (!reviewPromise || !(await reviewPromise)) {
+        setActionError('Could not apply symbols. The scene may have changed or is locked.');
+        return;
+      }
+
+      const stepJobIds = new Set(latestStep.jobs.map(j => j.id));
+      const allSixInStep = orderedSymbolIds.length === 6
+        && orderedSymbolIds.every(id => effective.has(id))
+        && [...effective.values()].every(c => stepJobIds.has(c.jobId));
+      if (allSixInStep) {
+        const priorPick = latestStep.pick;
+        await pickStepSymbolTry(projectId, latestStep.firstJobId, csrf, {
+          requestId: crypto.randomUUID(),
+          choice: {
+            kind: 'try',
+            jobId: firstPicked.jobId,
+            variantId: firstPicked.variantId,
+            symbols: pickSymbolsRecord,
+          },
+          replaces: priorPick?.choice.kind === 'try' ? priorPick.choice : null,
+          ...(priorPick?.requestId && { replacesRequestId: priorPick.requestId }),
+        }, signal);
+        await reloadSteps();
+      }
 
       const setCounts = new Map<string, number>();
-      for (const c of picks.values()) {
+      for (const c of effective.values()) {
         const setObj = sets.find(s => s.variantId === c.variantId);
         const label = setObj ? `Set ${setObj.setNumber}` : 'New set';
         setCounts.set(label, (setCounts.get(label) ?? 0) + 1);
       }
       const primaryLabel = [...setCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'New symbols';
-      setAppliedSummary(`${primaryLabel} applied (${picks.size} of ${orderedSymbolIds.length} symbols). Nothing else in the picture changed.`);
+      setAppliedSummary(`${primaryLabel} applied (${effective.size} of ${orderedSymbolIds.length} symbols). Nothing else in the picture changed.`);
+      setPicks(new Map());
       setMode('scene');
       onApplied?.();
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Could not apply symbols. Another tab may have picked already.');
     }
-  }, [latestStep, picks, scene, projectId, csrf, signal, orderedSymbolIds, document, controller, sets, onApplied]);
+  }, [latestStep, picks, candidatesForSet, activeSet, scene, projectId, csrf, signal, orderedSymbolIds, document, controller, sets, onApplied, reloadSteps]);
 
   const previewScene = useMemo(() => {
     if (mode !== 'look' || activeSet === 0) return scene;
-    return applyPreviewSymbols(scene, orderedSymbolIds, picks);
-  }, [mode, activeSet, scene, orderedSymbolIds, picks]);
+    return applyPreviewSymbols(scene, orderedSymbolIds, displayedPicks);
+  }, [mode, activeSet, scene, orderedSymbolIds, displayedPicks]);
 
   const inspection = useMemo<Inspection | undefined>(() => {
     if (mode !== 'look') return undefined;
@@ -610,6 +739,7 @@ export function useSymbolsFlow({
       view: sceneView(previewScene, undefined, 0),
       spinScene: previewScene,
       allowSpin: true,
+      hideReturnButton: true,
       crop,
       statusControls: (
         <>
@@ -642,7 +772,7 @@ export function useSymbolsFlow({
             </ul>
             <div className="scene-row">
               {sets.some(s => s.status === 'ready') && (
-                <Button onClick={() => { selectWholeSet(1); setMode('look'); }}>Change them</Button>
+                <Button onClick={() => { browseSet(1); setMode('look'); }}>Change them</Button>
               )}
               <Button onClick={() => { void openNames(); }}>Paint new ones</Button>
             </div>
@@ -656,8 +786,14 @@ export function useSymbolsFlow({
             </ul>
             <p>These three are stand-ins. They are the same in every scene.</p>
             <Button tone="primary" onClick={() => { void openNames(); }}>Paint symbols for this scene</Button>
-            {sets.some(s => s.status === 'ready') && (
-              <Button onClick={() => { selectWholeSet(1); setMode('look'); }}>Look at the three sets</Button>
+            {hasActiveJob && (
+              <Button onClick={() => setMode('wait')}>View painting progress</Button>
+            )}
+            {!hasActiveJob && sets.some(s => s.status === 'ready') && (
+              <Button onClick={() => { browseSet(1); setMode('look'); }}>Look at the three sets</Button>
+            )}
+            {!hasActiveJob && sets.some(s => s.status === 'failed' || s.status === 'interrupted') && (
+              <Button onClick={() => setMode('wait')}>View painting status</Button>
             )}
           </>
         )}
@@ -668,7 +804,7 @@ export function useSymbolsFlow({
   const renderLookInspector = () => {
     if (activeSymbolId) {
       const name = symbolNameById.get(activeSymbolId) ?? activeSymbolId;
-      const current = picks.get(activeSymbolId);
+      const current = displayedPicks.get(activeSymbolId);
       const draftSym = draftSymbols.find(s => s.id === activeSymbolId);
       const shapeVal = draftSym?.shape ?? '';
       return (
@@ -703,7 +839,7 @@ export function useSymbolsFlow({
                     onClick={() => {
                       if (!piece || !set.variantId) return;
                       setPicks(prev => {
-                        const next = new Map(prev);
+                        const next = prev.size > 0 ? new Map(prev) : candidatesForSet(activeSet || set.setNumber);
                         next.set(activeSymbolId, {
                           symbolId: activeSymbolId,
                           name,
@@ -742,13 +878,14 @@ export function useSymbolsFlow({
                 }}
               />
             </div>
+            {actionError && <FieldError id="swap-shape-error">{actionError}</FieldError>}
             <Button onClick={() => { void submitPaint(activeSymbolId); }}>Try this one again</Button>
           </div>
         </>
       );
     }
 
-    const mixed = new Set([...picks.values()].map(p => p.variantId)).size > 1;
+    const mixed = picks.size > 0 && new Set([...picks.values()].map(p => p.variantId)).size > 1;
     return (
       <>
         <h3 className="workbench-selected-layer">
@@ -760,7 +897,7 @@ export function useSymbolsFlow({
           <ul className="sy-list">
             {orderedSymbolIds.map((id, i) => {
               const name = symbolNameById.get(id) ?? id;
-              const picked = picks.get(id);
+              const picked = displayedPicks.get(id);
               const setObj = picked ? sets.find(s => s.variantId === picked.variantId) : undefined;
               return (
                 <li key={id}>
@@ -885,7 +1022,14 @@ export function useSymbolsFlow({
             {agentSource ? (
               <>
                 <Button disabled={agentBusy} onClick={() => { void suggestSix(); }}>Suggest six for me</Button>
-                <small>{agentSource === 'subscription' ? 'Your own subscription reads the names and suggests new ones. It costs nothing extra.' : 'Uses your configured OpenRouter key.'}</small>
+                <small>{agentSource === 'subscription' ? 'Your own subscription reads the names and suggests new ones. It costs nothing extra.' : `Using OpenRouter (${planStatus?.openrouter.model ?? 'configured model'}).`}</small>
+              </>
+            ) : planStatus?.openrouter.hasKey ? (
+              <>
+                <Button disabled={agentBusy} onClick={() => setOpenRouterConsented(true)}>
+                  Use OpenRouter ({planStatus.openrouter.model}, ~${planStatus.openrouter.estimatedCostUsd.toFixed(4)})
+                </Button>
+                <small>Optional paid suggestions. You can also type all six names manually above.</small>
               </>
             ) : (
               <small>No agent is available. Type six distinct symbol names above.</small>
@@ -985,11 +1129,32 @@ export function useSymbolsFlow({
                     <small className={set.status === 'failed' || set.status === 'interrupted' ? 'wg-warn' : ''}>{note}</small>
                   </span>
                   {set.status === 'busy' && <span className="sy-bar"><i /></span>}
-                  {(set.status === 'failed' || set.status === 'interrupted') && (
+                  {set.status === 'failed' && (
                     <span className="sy-again">
                       <Button size="small" onClick={() => { void requestMore(); }}>Paint Set {set.setNumber} again</Button>
                     </span>
                   )}
+                  {set.status === 'interrupted' && (() => {
+                    const jobObj = latestStep?.jobs.find(j => j.id === set.jobId);
+                    if (!jobObj) return null;
+                    return (
+                      <span className="sy-again">
+                        <Button size="small" onClick={() => {
+                          void request(`/projects/${projectId}/jobs/${set.jobId}/control`, signal, csrf, {
+                            kind: 'retry',
+                            attempt: jobObj.attempt,
+                            acknowledged: true,
+                          }).then(reloadSteps, err => setActionError(err instanceof Error ? err.message : 'Could not retry job.'));
+                        }}>Retry Set {set.setNumber}</Button>
+                        <Button size="small" tone="quiet" onClick={() => {
+                          void request(`/projects/${projectId}/jobs/${set.jobId}/control`, signal, csrf, {
+                            kind: 'dismiss',
+                            attempt: jobObj.attempt,
+                          }).then(reloadSteps, err => setActionError(err instanceof Error ? err.message : 'Could not dismiss job.'));
+                        }}>Dismiss</Button>
+                      </span>
+                    );
+                  })()}
                 </div>
               );
             })}
@@ -1011,7 +1176,7 @@ export function useSymbolsFlow({
               disabled={readyCount === 0}
               onClick={() => {
                 const firstReady = sets.find(s => s.status === 'ready')?.setNumber ?? 1;
-                selectWholeSet(firstReady);
+                browseSet(firstReady);
                 setMode('look');
               }}
             >
@@ -1088,7 +1253,7 @@ export function useSymbolsFlow({
         <footer className="workbench-footer wg-foot">
           <p>{target.assignments.size} of 6 symbols have a picture.</p>
           <div>
-            <Button tone="primary" onClick={() => { selectWholeSet(target.setNumber); setMode('look'); }}>
+            <Button tone="primary" onClick={() => { browseSet(target.setNumber); setMode('look'); }}>
               Show Set {target.setNumber} on the reels
             </Button>
           </div>
@@ -1099,9 +1264,10 @@ export function useSymbolsFlow({
 
   const renderLookTilesAndFooter = (canvasNode: React.ReactNode) => {
     const viewed = sets.find(s => s.setNumber === activeSet);
-    const mixed = new Set([...picks.values()].map(p => p.variantId)).size > 1;
-    const missingCount = activeSet ? orderedSymbolIds.length - picks.size : 0;
+    const mixed = picks.size > 0 && new Set([...picks.values()].map(p => p.variantId)).size > 1;
+    const missingCount = activeSet ? orderedSymbolIds.length - displayedPicks.size : 0;
     const showCheckButton = !!viewed && viewed.status === 'ready' && (viewed.pieces.length !== 6 || missingCount > 0);
+    const effectiveCount = picks.size > 0 ? picks.size : displayedPicks.size;
     return (
       <>
         <div className="sy-look">
@@ -1111,7 +1277,7 @@ export function useSymbolsFlow({
               type="button"
               className="wg-try sy-tile"
               aria-pressed={activeSet === 0}
-              onClick={() => selectWholeSet(0)}
+              onClick={() => browseSet(0)}
             >
               <span className="wg-pic" aria-hidden="true">
                 <SymbolTilePreview scene={scene} artwork={document.artwork} />
@@ -1121,22 +1287,8 @@ export function useSymbolsFlow({
                 <small>{scene.symbols?.length ? `${scene.symbols.length} symbols` : 'Stand-ins'}</small>
               </span>
             </button>
-            {sets.filter(s => s.setNumber <= 3 && s.status === 'ready').map(set => {
-              const setPicks = new Map<string, SetSymbolCandidate>();
-              for (const id of orderedSymbolIds) {
-                const piece = set.assignments.get(id);
-                if (!piece) continue;
-                setPicks.set(id, {
-                  symbolId: id,
-                  name: symbolNameById.get(id) ?? id,
-                  jobId: set.jobId,
-                  variantId: set.variantId!,
-                  pieceIndex: piece.index,
-                  finishedId: piece.finishedId,
-                  shadowId: piece.shadowId,
-                  dimensions: piece.dimensions,
-                });
-              }
+            {sets.filter(s => s.status === 'ready').map(set => {
+              const setPicks = candidatesForSet(set.setNumber);
               const setScene = applyPreviewSymbols(scene, orderedSymbolIds, setPicks);
               const missingInSet = orderedSymbolIds.filter(id => !set.assignments.has(id));
               return (
@@ -1145,7 +1297,7 @@ export function useSymbolsFlow({
                   type="button"
                   className="wg-try sy-tile"
                   aria-pressed={activeSet === set.setNumber}
-                  onClick={() => selectWholeSet(set.setNumber)}
+                  onClick={() => browseSet(set.setNumber)}
                 >
                   <span className="wg-pic" aria-hidden="true">
                     <SymbolTilePreview scene={setScene} artwork={document.artwork} />
@@ -1157,7 +1309,7 @@ export function useSymbolsFlow({
                         ? `No ${symbolNameById.get(missingInSet[0]!) ?? missingInSet[0]}`
                         : 'Six of six'}
                     </small>
-                    <MenuKey>{set.setNumber}</MenuKey>
+                    {set.setNumber <= 9 && <MenuKey>{set.setNumber}</MenuKey>}
                   </span>
                 </button>
               );
@@ -1182,10 +1334,10 @@ export function useSymbolsFlow({
             <Button disabled={hasActiveJob} onClick={() => { void requestMore(); }}>Three more sets</Button>
             <Button
               tone="primary"
-              disabled={!activeSet || picks.size === 0}
+              disabled={(!activeSet && picks.size === 0) || effectiveCount === 0}
               onClick={() => { void applyPicksToScene(); }}
             >
-              {activeSet ? (mixed ? 'Use these six' : `Use Set ${activeSet}`) : 'Use a set'}
+              {mixed ? 'Use these six' : activeSet ? `Use Set ${activeSet}` : picks.size > 0 ? 'Use these six' : 'Use a set'}
             </Button>
           </div>
         </footer>
@@ -1205,7 +1357,7 @@ export function useSymbolsFlow({
           <div className="conversation-card-links">
             <Button size="small" onClick={() => controller.step('undo')}>Undo</Button>
             {sets.some(s => s.status === 'ready') && (
-              <Button size="small" onClick={() => { selectWholeSet(1); setMode('look'); }}>Change them</Button>
+              <Button size="small" onClick={() => { browseSet(1); setMode('look'); }}>Change them</Button>
             )}
           </div>
         </section>
@@ -1246,31 +1398,30 @@ export function useSymbolsFlow({
       );
     }
     return null;
-  }, [wholeGame, appliedSummary, controller, sets, selectWholeSet, mode]);
+  }, [wholeGame, appliedSummary, controller, sets, browseSet, mode]);
 
-  // If a single-symbol retry finishes, automatically select that symbol from the new set.
+  // If a single-symbol retry finishes on the new step, take ONLY that symbol and preserve the other five.
   useEffect(() => {
-    if (!swapTargetSymbolId || mode !== 'wait') return;
-    const readySet = sets.find(s => s.status === 'ready' && s.assignments.has(swapTargetSymbolId));
+    const pending = pendingSingleRetryRef.current;
+    if (!pending || !latestStep || latestStep.firstJobId === pending.previousFirstJobId) return;
+    const readySet = sets.find(s => s.status === 'ready' && s.assignments.has(pending.symbolId));
     if (readySet && readySet.variantId) {
-      const piece = readySet.assignments.get(swapTargetSymbolId)!;
-      setPicks(prev => {
-        const next = new Map(prev);
-        next.set(swapTargetSymbolId, {
-          symbolId: swapTargetSymbolId,
-          name: symbolNameById.get(swapTargetSymbolId) ?? swapTargetSymbolId,
-          jobId: readySet.jobId,
-          variantId: readySet.variantId!,
-          pieceIndex: piece.index,
-          finishedId: piece.finishedId,
-          shadowId: piece.shadowId,
-          dimensions: piece.dimensions,
-        });
-        return next;
+      const piece = readySet.assignments.get(pending.symbolId)!;
+      const merged = new Map(pending.preserved);
+      merged.set(pending.symbolId, {
+        symbolId: pending.symbolId,
+        name: symbolNameById.get(pending.symbolId) ?? pending.symbolId,
+        jobId: readySet.jobId,
+        variantId: readySet.variantId,
+        pieceIndex: piece.index,
+        finishedId: piece.finishedId,
+        shadowId: piece.shadowId,
+        dimensions: piece.dimensions,
       });
-      setSwapTargetSymbolId(null);
+      setPicks(merged);
+      pendingSingleRetryRef.current = null;
     }
-  }, [swapTargetSymbolId, mode, sets, symbolNameById]);
+  }, [latestStep, sets, symbolNameById]);
 
   return {
     mode,

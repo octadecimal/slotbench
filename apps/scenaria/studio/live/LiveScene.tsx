@@ -35,6 +35,7 @@ export type LiveSceneProps = Pick<Access, 'project' | 'signal' | 'expire'> & {
   controller: SceneController; document: DocumentSession; snapshot: JobSnapshot;
   status: ReactNode; tours?: ReactNode; accountControls?: ReactNode | { bar: ReactNode; menu: ReactNode };
   info: (scene?: BuiltScene) => ReactNode; conceptId: string | undefined;
+  conceptPrompt?: string | undefined;
   offline: boolean; refresh: () => Promise<void>;
   /** Asks which ways to split a picture can run now. Undefined when splitting isn't enabled. */
   loadMethods?: Splits['load'] | undefined;
@@ -76,7 +77,7 @@ function cancelStroke(current: Mode | undefined): Mode | undefined {
   return { ...current, drawing: false };
 }
 
-export function LiveScene({ controller, document, project, snapshot, status, tours, accountControls, info, client, conceptId,
+export function LiveScene({ controller, document, project, snapshot, status, tours, accountControls, info, client, conceptId, conceptPrompt,
   signal, account, csrfToken, expire, offline, refresh, loadMethods, localV5, onNewProject }: Props) {
   useSyncExternalStore(controller.subscribe, controller.snapshot);
   const [selected, setSelected] = useState('');
@@ -840,7 +841,7 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
     csrf: csrfToken ?? '',
     scene,
     conceptId: concept,
-    conceptPrompt: project.name,
+    conceptPrompt: conceptPrompt || 'Slot game scene',
     wholeGame: !!account.wholeGame,
     controller,
     document,
@@ -1079,6 +1080,7 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
         : undefined,
       wrapCanvas: symbolsFlow.mode === 'look' ? canvas => symbolsFlow.renderLookTilesAndFooter(canvas) : undefined,
       inspectorOverride: symbolsFlow.mode === 'look' ? symbolsFlow.renderLookInspector() : undefined,
+      disableSceneTools: symbolsFlow.mode === 'names' || symbolsFlow.mode === 'wait' || symbolsFlow.mode === 'check',
       inspection: symbolsFlow.mode === 'look'
         ? symbolsFlow.inspection
         : redesign && inspection && element ? {
@@ -1096,7 +1098,9 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
         // A drag reselects its target even while the mask is suspended.
         if (id !== selected || mode?.kind !== 'mask') select(id);
       },
-      toolbar: <><Button tone="quiet" disabled={!concept} onClick={() => compare('')}>Compare concept</Button>{splits.toolbar}</>,
+      toolbar: symbolsFlow.mode === 'scene'
+        ? <><Button tone="quiet" disabled={!concept} onClick={() => compare('')}>Compare concept</Button>{splits.toolbar}</>
+        : null,
       dialog: splits.dialog,
       flag: id => {
         const issue = issues.findLast(issue => issue.elementId === id);
@@ -1106,7 +1110,8 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
           onClick={() => compareIssue(issue, issue.jobId)}>!</Button>;
       },
       chatHeader: chat.header, chatTop: chat.top, chatRail: chat.rail,
-      chatFooter: chat.latest || (inspection ? redesign || shape.step : !account.generationDisabled) ? canGenerate =>
+      chatFooter: symbolsFlow.mode !== 'scene' ? undefined
+        : chat.latest || (inspection ? redesign || shape.step : !account.generationDisabled) ? canGenerate =>
         <>{chat.latest}{inspection && redesign ? <div className="conversation-composer">
         <p>Reviewing a candidate. Apply it or keep the original to write a new prompt.</p>
       </div> : shape.step ? <div className="conversation-composer">

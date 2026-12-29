@@ -1,6 +1,6 @@
-import { Controller, Get, HttpCode, HttpException, NotFoundException, Param, Post, Req, Res } from '@nestjs/common';
+import { BadRequestException, Controller, Get, HttpCode, HttpException, NotFoundException, Param, Post, Req, Res } from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { artworkStore } from '../../../libs/scenaria/artwork/index.ts';
+import { artworkStore, findArtwork } from '../../../libs/scenaria/artwork/index.ts';
 import { Id } from '../../../libs/scenaria/contracts/index.ts';
 import type { openDatabase, Snapshot } from '../../../libs/scenaria/persistence/src/index.ts';
 import { IdeaRequest } from '../../../libs/scenaria/planning/idea.ts';
@@ -56,25 +56,38 @@ export function planningController(
       @Param('project') project: string,
     ) {
       if (!db || !requireAccount) throw new NotFoundException();
+      const input = parse(SymbolPlanRequest, req.body);
+      let conceptPromptFromArt: string | undefined;
       db.read(tx => {
         const owner = requireAccount(tx, req);
         if (!Id.safeParse(project).success || !ownedProject(tx, owner.id, project)) throw new NotFoundException();
+        if (input.conceptId) {
+          const art = findArtwork(tx, project, input.conceptId);
+          if (!art || art.workflow.id !== 'flux-concept') {
+            throw new BadRequestException('conceptId must refer to a concept artwork in this project.');
+          }
+          if (art.prompt.trim().length > 0 && art.prompt !== 'concept') {
+            conceptPromptFromArt = art.prompt.trim();
+          }
+        }
       });
-      const input = parse(SymbolPlanRequest, req.body);
       let image: PlanImageInput | undefined;
       if (input.conceptId && artworkRoot && input.mode === 'look') {
         try {
           const stored = await artworkStore(db, artworkRoot).read(project, input.conceptId);
           image = { mimeType: 'image/png', bytes: stored.bytes };
         } catch {
-          // Proceed with text alone if concept image cannot be read.
+          throw new HttpException({ code: 'failed' }, status.failed);
         }
       }
+      const effectiveInput = conceptPromptFromArt && input.conceptPrompt === 'Slot game scene'
+        ? { ...input, conceptPrompt: conceptPromptFromArt.slice(0, 240) }
+        : input;
       const disconnect = new AbortController();
       const close = () => disconnect.abort();
       reply.raw.once('close', close);
       try {
-        return await planner.planSymbols(input, image, disconnect.signal);
+        return await planner.planSymbols(effectiveInput, image, disconnect.signal);
       } catch (error) {
         const code = error instanceof PlanningError ? error.code : 'failed';
         throw new HttpException({ code }, status[code]);

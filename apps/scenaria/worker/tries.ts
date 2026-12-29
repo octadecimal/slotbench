@@ -306,7 +306,9 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
 
       let extraSettings: Record<string, z.JSONType> = {};
       let measures = baseMeasures;
+      const sheetVariantId = randomUUID();
       const symbolFiles: { id: string; bytes: Buffer }[] = [];
+      const pieceRegisters: Awaited<ReturnType<typeof store.stagePublication>>[] = [];
       let symbolReferences: string[] = 'references' in payload.operation ? [...payload.operation.references] : [];
 
       if (operation.kind === 'concept') {
@@ -454,10 +456,47 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
             const shadowRgba = createSymbolShadow(fitted.rgba, fitted.dimensions);
             const finishedBytes = await sharp(fitted.rgba, { raw: { ...fitted.dimensions, channels: 4 } }).png().toBuffer();
             const shadowBytes = await sharp(shadowRgba, { raw: { ...fitted.dimensions, channels: 4 } }).png().toBuffer();
-            symbolFiles.push(
-              { id: rawId, bytes: rawBytes },
-              { id: finishedId, bytes: finishedBytes },
-              { id: shadowId, bytes: shadowBytes },
+            symbolFiles.push({ id: rawId, bytes: rawBytes });
+            const pieceDims = { width: fitted.dimensions.width, height: fitted.dimensions.height };
+            const pieceCrop = {
+              source: pieceDims,
+              output: pieceDims,
+              region: { x: 0, y: 0, ...pieceDims },
+            };
+            const piecePivot = { x: pieceDims.width / 2, y: pieceDims.height / 2 };
+            pieceRegisters.push(
+              await store.stagePublication(job.projectId, {
+                variant: {
+                  id: finishedId,
+                  assetId: finishedId,
+                  sourceId: finishedId,
+                  pivot: piecePivot,
+                  crop: pieceCrop,
+                },
+                prompt: payload.step,
+                provider: result.provider,
+                model: result.model,
+                workflow: result.workflow,
+                references: [],
+                derivatives: [],
+                settings: { step: payload.step, tryIndex, pieceIndex: piece.index, role: 'finished' },
+              }, [{ id: finishedId, bytes: finishedBytes }]),
+              await store.stagePublication(job.projectId, {
+                variant: {
+                  id: shadowId,
+                  assetId: shadowId,
+                  sourceId: shadowId,
+                  pivot: piecePivot,
+                  crop: pieceCrop,
+                },
+                prompt: payload.step,
+                provider: result.provider,
+                model: result.model,
+                workflow: result.workflow,
+                references: [],
+                derivatives: [],
+                settings: { step: payload.step, tryIndex, pieceIndex: piece.index, role: 'shadow' },
+              }, [{ id: shadowId, bytes: shadowBytes }]),
             );
             pieceRecords.push({
               index: piece.index,
@@ -474,7 +513,7 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
         }
 
         if (failedLift) {
-          const failedVariantId = randomUUID();
+          const failedVariantId = sheetVariantId;
           const { dimensions, provider, model, workflow, requestId } = result;
           const crop = result.layer?.variant?.crop
             ?? { source: dimensions, output: dimensions, region: { x: 0, y: 0, ...dimensions } };
@@ -494,11 +533,14 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
             derivatives: symbolFiles.map(f => f.id),
             settings: { step: payload.step, tryIndex, seed, requestId, ...extraSettings },
           }, [{ id: failedVariantId, bytes: strippedPng }, ...symbolFiles]);
-          return recordFailure(job, failedLift.reason, failedLift.places, failedVariantId, registerFailed) ?? { kind: 'blocked' };
+          return recordFailure(job, failedLift.reason, failedLift.places, failedVariantId, tx => {
+            registerFailed(tx);
+            for (const reg of pieceRegisters) reg(tx);
+          }) ?? { kind: 'blocked' };
         }
       }
 
-      const variantId = randomUUID();
+      const variantId = sheetVariantId;
       const { dimensions, provider, model, workflow, requestId } = result;
       const crop = result.layer?.variant?.crop
         ?? { source: dimensions, output: dimensions, region: { x: 0, y: 0, ...dimensions } };
@@ -534,6 +576,7 @@ export function triesHandler(db: Database, artworkRoot: string, wholeGame = fals
       const firstJobId = firstStepJobId(job, payload);
       return advance(z.json().parse({ tries: nextTries }), progress, (tx, { projectId, id }) => {
         register(tx);
+        for (const reg of pieceRegisters) reg(tx);
         publishResult(tx, projectId, id, {
           kind: 'tries',
           step: payload.step,

@@ -42,7 +42,7 @@ export function openRouterPlanSource(
     model, estimatedCostUsd,
     supportsImages: true,
     hasKey: () => existsSync(keyPath),
-    async ask(data, signal, image) {
+    async ask(data, signal, image, instructions) {
       const userContent = image
         ? [
             { type: 'text', text: data },
@@ -55,7 +55,7 @@ export function openRouterPlanSource(
         body: JSON.stringify({
           model, max_tokens: 4096, response_format: { type: 'json_object' },
           provider: { allow_fallbacks: false, require_parameters: true },
-          messages: [{ role: 'system', content: systemRules }, { role: 'user', content: userContent }],
+          messages: [{ role: 'system', content: instructions ?? systemRules }, { role: 'user', content: userContent }],
         }),
       });
       if (!response.ok || !response.body) {

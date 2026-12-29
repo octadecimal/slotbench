@@ -1,6 +1,6 @@
 import { ideaData, readProposal, type IdeaReply, type IdeaRequest } from './idea.ts';
 import {
-  buildSymbolPlanData, readSymbolPlanReply, type SymbolPlanReply, type SymbolPlanRequest,
+  buildSymbolPlanData, buildSymbolPlanInstructions, readSymbolPlanReply, type SymbolPlanReply, type SymbolPlanRequest,
 } from './symbols.ts';
 
 export const defaultSubscriptionModel = 'gemini-4-neon-low';
@@ -25,7 +25,7 @@ export interface PlanImageInput {
 export interface PlanProvider {
   model: string;
   supportsImages?: boolean;
-  ask(data: string, signal: AbortSignal, image?: PlanImageInput): Promise<string>;
+  ask(data: string, signal: AbortSignal, image?: PlanImageInput, instructions?: string): Promise<string>;
 }
 
 export interface PlanSources {
@@ -97,6 +97,7 @@ export function ideaPlanner(
             buildSymbolPlanData(input, usedImage, feedback),
             signal,
             usedImage ? image : undefined,
+            buildSymbolPlanInstructions(input.mode),
           );
           signal.throwIfAborted();
           const result = readSymbolPlanReply(input, response, usedImage);

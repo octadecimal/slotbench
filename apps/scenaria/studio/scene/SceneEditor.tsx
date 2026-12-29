@@ -21,6 +21,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
     selected: string; select: (id: string) => void; flag: (id: string) => ReactNode;
     inspection: Inspection | undefined; pending: boolean; inspector: ReactNode; toolbar: ReactNode;
     canvasOverride?: ReactNode | undefined; wrapCanvas?: ((canvas: ReactNode) => ReactNode) | undefined; inspectorOverride?: ReactNode | undefined;
+    disableSceneTools?: boolean | undefined;
     /** Stays outside the toolbar, whose Tools menu hides its content when it closes. */
     dialog?: ReactNode;
     reviewControls?: ReactNode; currentArtwork?: string | undefined; onReviewControlsReady?: () => void;
@@ -186,16 +187,16 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
         }}
         {...(element && { selection: element.name })}
         toolbar={<>
-          <Button tone="quiet" {...tour('undo')} disabled={!controller.canUndo || !editable} onClick={() => controller.step('undo')}>Undo</Button>
-          <Button tone="quiet" {...tour('redo')} disabled={!controller.canRedo || !editable} onClick={() => controller.step('redo')}>Redo</Button>
-          <Button tone="quiet" disabled={!element || !!current || !!conflict || !!inspection} aria-pressed={solo && !!element}
+          <Button tone="quiet" {...tour('undo')} disabled={!controller.canUndo || !editable || !!production?.disableSceneTools} onClick={() => controller.step('undo')}>Undo</Button>
+          <Button tone="quiet" {...tour('redo')} disabled={!controller.canRedo || !editable || !!production?.disableSceneTools} onClick={() => controller.step('redo')}>Redo</Button>
+          <Button tone="quiet" disabled={!element || !!current || !!conflict || !!inspection || !!production?.disableSceneTools} aria-pressed={solo && !!element}
             onClick={() => isolate(!solo)}>Solo</Button>
-          <Button tone="quiet" {...tour(spin ? 'stop' : 'spin')} className={'spin-button' + (spin ? ' spinning' : '')} aria-label={spin ? 'Stop' : 'Spin'} disabled={!canSpin}
+          <Button tone="quiet" {...tour(spin ? 'stop' : 'spin')} className={'spin-button' + (spin ? ' spinning' : '')} aria-label={spin ? 'Stop' : 'Spin'} disabled={!canSpin || !!production?.disableSceneTools}
             title={spin ? 'Stop the reels' : 'Spin the reels to preview them. Nothing is saved.'} onClick={() => turn(!spin)}>
             <WorkbenchIcon name={spin ? 'stop' : 'spin'} small />
             {/* Both words hold their place, so the button keeps its width. */}
             <span className="spin-label"><span>Spin</span><span>Stop</span></span></Button>
-          <Button tone="quiet" {...tour('history')} disabled={!!conflict || !!inspection || production?.pending} aria-pressed={history}
+          <Button tone="quiet" {...tour('history')} disabled={!!conflict || !!inspection || production?.pending || !!production?.disableSceneTools} aria-pressed={history}
             onClick={() => { show(!history); compare(undefined); }}>History</Button>
           {!conflict && !history && production?.toolbar}
         </>}

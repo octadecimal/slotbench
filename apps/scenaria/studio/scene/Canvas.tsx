@@ -98,6 +98,7 @@ export type Inspection = {
   previewStatus?: string;
   previewTone?: 'preview' | undefined;
   statusControls?: React.ReactNode;
+  hideReturnButton?: boolean | undefined;
   spinScene?: BuiltScene | undefined;
   allowSpin?: boolean | undefined;
   candidateFocus?: View;
@@ -269,10 +270,10 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
       <strong className={chipClassName({ className: inspection ? 'preview' : undefined })}><Dot />{inspection?.previewStatus ?? label}</strong>
       {inspection?.statusControls}
       {cancelled ? <FieldError id={id + '-drag'}>Drag cancelled. Try again.</FieldError>
-        : inspection?.previewStatus ? <Button onClick={exitInspection} className="comparison-return">Return to current scene <MenuKey>Esc</MenuKey></Button>
-        : <span>{selection ? selection.name + (!inspection && !before && !isolate && currentArtwork
-          ? ' · ' + currentArtwork + ' in scene' : ' selected') : 'Nothing selected'}</span>}
-      <span className="workbench-dimensions">Landscape · {layout.size.width.toLocaleString('en-US')} × {layout.size.height.toLocaleString('en-US')}</span>
+        : inspection?.previewStatus && !inspection.hideReturnButton ? <Button onClick={exitInspection} className="comparison-return">Return to current scene <MenuKey>Esc</MenuKey></Button>
+        : !inspection?.hideReturnButton ? <span>{selection ? selection.name + (!inspection && !before && !isolate && currentArtwork
+          ? ' · ' + currentArtwork + ' in scene' : ' selected') : 'Nothing selected'}</span> : null}
+      {!inspection?.hideReturnButton && <span className="workbench-dimensions">Landscape · {layout.size.width.toLocaleString('en-US')} × {layout.size.height.toLocaleString('en-US')}</span>}
     </div>
     <div className="workbench-grid">
       <div className="artboard" style={artboardStyle}>
