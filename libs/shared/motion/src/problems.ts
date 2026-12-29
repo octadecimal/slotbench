@@ -1,4 +1,4 @@
-import type { BuiltScene } from "@slotbench/scene";
+import { contains, type BuiltScene } from "@slotbench/scene";
 import type { MotionDocument } from "./document.js";
 import { isGridPosition, type Place } from "./place.js";
 import {
@@ -30,6 +30,15 @@ const messages = {
   "weight-sum": "The weights for the point must add to one.",
   "missing-weight-bone": "A weight refers to a missing bone.",
   "duplicate-weight-bone": "The point already has a weight for this bone.",
+  "missing-stance-bone": "The stance refers to a missing bone.",
+  "stance-uncut-parts": "A rig with a stance requires cut parts.",
+  "stance-picture-alias":
+    "A stance part picture ID must differ from the output variant ID.",
+  "stance-uncut-effects":
+    "A rig with a stance cannot use uncut variant effects.",
+  "stance-region-out-of-bounds":
+    "The part region exceeds the stance cutting picture.",
+  "missing-soft-joint-bone": "The soft joint refers to a missing bone.",
   "duplicate-clip": "Another clip has this ID.",
   "duplicate-clip-name": "The subject already has a clip with this name.",
   "missing-rig": "The movement's subject has no rig.",
@@ -55,6 +64,23 @@ export type MotionProblem = {
   path: (string | number)[];
   message: string;
 };
+
+export type StancePartProblemCode =
+  "stance-uncut-parts" | "stance-picture-alias";
+
+export function stancePartProblem(
+  variantId: string,
+  hasPacked: boolean,
+  pictureId: string,
+): StancePartProblemCode | undefined {
+  if (!hasPacked) return "stance-uncut-parts";
+  if (pictureId === variantId) return "stance-picture-alias";
+  return undefined;
+}
+
+export function problemMessage(code: MotionProblem["code"]): string {
+  return messages[code];
+}
 
 export function problems(motion: MotionDocument): MotionProblem[];
 export function problems(
@@ -233,9 +259,72 @@ export function problems(
         for (const member of chain) placed.add(member);
       }
 
+      if (rig.stance) {
+        for (const boneId of Object.keys(rig.stance.turns)) {
+          if (!ids.has(boneId)) {
+            add(
+              "missing-stance-bone",
+              "motion",
+              "rigs",
+              index,
+              "stance",
+              "turns",
+              boneId,
+            );
+          }
+        }
+        const elementById =
+          scene && new Map(scene.hierarchy.elements.map((el) => [el.id, el]));
+        const rigElement =
+          rig.target.kind === "element"
+            ? elementById?.get(rig.target.id)
+            : undefined;
+        if (rigElement) {
+          const children =
+            rigElement.kind === "prop" ? rigElement.children : [];
+          const hasPlainSceneEffect = scene!.hierarchy.elements.some((el) => {
+            if (el.kind !== "shadow" && el.kind !== "glow") return false;
+            if ("variantId" in el) return false;
+            return (
+              ("castBy" in el && el.castBy === rigElement.id) ||
+              children.includes(el.id)
+            );
+          });
+          if (hasPlainSceneEffect) {
+            add("stance-uncut-effects", "motion", "rigs", index, "stance");
+          }
+        }
+        for (const [i, part] of rig.parts.entries()) {
+          const partIssue = stancePartProblem(
+            rig.variant.id,
+            part.packed !== undefined,
+            part.pictureId,
+          );
+          if (partIssue === "stance-uncut-parts") {
+            add(partIssue, "motion", "rigs", index, "parts", i);
+          } else if (partIssue === "stance-picture-alias") {
+            add(partIssue, "motion", "rigs", index, "parts", i, "pictureId");
+          }
+          if (!contains(rig.stance.size, part.region)) {
+            add(
+              "stance-region-out-of-bounds",
+              "motion",
+              "rigs",
+              index,
+              "parts",
+              i,
+              "region",
+            );
+          }
+        }
+      }
+
       const partIds = new Set<string>();
       for (const [i, part] of rig.parts.entries()) {
         const path = ["rigs", index, "parts", i] as const;
+        if (part.softJoint !== undefined && !ids.has(part.softJoint)) {
+          add("missing-soft-joint-bone", "motion", ...path, "softJoint");
+        }
         if (partIds.has(part.id))
           add("duplicate-part", "motion", ...path, "id");
         partIds.add(part.id);

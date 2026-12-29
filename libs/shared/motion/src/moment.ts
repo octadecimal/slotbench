@@ -438,6 +438,7 @@ export function drawMovement(
   time: number,
   position?: ReelPosition,
   subjectBones?: ReadonlySet<string>,
+  includeInactiveSymbol = false,
 ): MovementMoment | undefined {
   const bones = boneOrder(rig.bones);
   if (
@@ -453,16 +454,39 @@ export function drawMovement(
       movementKey(entry) === key && validTracks(entry.clip, allowedBones),
   );
   const pose = blendedPose(candidates, time);
-  if (!pose && rig.target.kind === "symbol") return;
+  if (!pose && !includeInactiveSymbol && rig.target.kind === "symbol") return;
   const whole = transform(pose?.whole ?? rest, rig.variant.pivot);
+  const root = rig.stance
+    ? compose(whole, {
+        a: rig.stance.scale,
+        b: 0,
+        c: 0,
+        d: rig.stance.scale,
+        tx: rig.stance.offset.x,
+        ty: rig.stance.offset.y,
+      })
+    : whole;
+  const stanceTurns = rig.stance?.turns;
   const matrices = new Map<string, Matrix>();
   for (const bone of bones) {
     const parent =
-      bone.parentId === undefined ? whole : matrices.get(bone.parentId)!;
-    matrices.set(
-      bone.id,
-      compose(parent, transform(pose?.bones.get(bone.id) ?? rest, bone.joint)),
+      bone.parentId === undefined ? root : matrices.get(bone.parentId)!;
+    const stanceTurn =
+      stanceTurns && Object.hasOwn(stanceTurns, bone.id)
+        ? stanceTurns[bone.id]!
+        : 0;
+    const clipTransform = transform(
+      pose?.bones.get(bone.id) ?? rest,
+      bone.joint,
     );
+    const local =
+      stanceTurn !== 0
+        ? compose(
+            clipTransform,
+            transform([0, 0, stanceTurn, 1, 1], bone.joint),
+          )
+        : clipTransform;
+    matrices.set(bone.id, compose(parent, local));
   }
 
   const parts: MovementMoment["parts"] = [];
