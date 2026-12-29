@@ -940,24 +940,24 @@ for (const kind of ["gilded", "corners"] as const) {
 
       // 2. Win of exactly 1x bet: quiet plain box (stands still, no moving light/sheen/pulse).
       await startRound(page);
-      await page.clock.runFor(1800);
+      await page.clock.runFor(1350);
       const even0 = await snapRegion();
-      await page.clock.runFor(400);
+      await page.clock.runFor(300);
       const even400 = await snapRegion();
       expect(
         (await compare(page, even400, even0, winAmountBox)).different,
-        `${kind} 1x bet stays quiet during count`,
+        `${kind} 1x bet stays quiet during plain box`,
       ).toBe(0);
 
       // Jump and reload in the 1x bet round still show the quiet plain box.
-      const countStep = evenRound.events.findIndex(
-        (e) => e.payload.kind === "award-applied",
+      const markStep = evenRound.events.findIndex(
+        (e) => e.payload.kind === "win-rules-evaluated",
       );
       await page.evaluate((step) => {
         const jump = Reflect.get(window, "jumpToStep") as (s: number) => void;
         jump(step);
-      }, countStep);
-      await page.clock.runFor(200);
+      }, markStep);
+      await page.clock.runFor(150);
       const evenJump0 = await snapRegion();
       await page.clock.runFor(200);
       expect(

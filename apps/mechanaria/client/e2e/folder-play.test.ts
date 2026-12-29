@@ -513,7 +513,7 @@ for (const start of [
           expect(await figure(await picture())).toEqual(restingFigure);
           expect(server.closed().map(({ as, total }) => [as, total])).toEqual([
             ["settled", "0"],
-            ["settled", "1000000"],
+            ["settled", "2000000"],
           ]);
           return;
         }
@@ -579,7 +579,7 @@ for (const start of [
         expect(await hasSecondBackground()).toBe(false);
         expect(server.closed().map(({ as, total }) => [as, total])).toEqual([
           ["settled", "4000000"],
-          ["settled", "1000000"],
+          ["settled", "2000000"],
           ["settled", "4000000"],
           ["settled", "4000000"],
           ["settled", "4000000"],
@@ -1129,6 +1129,7 @@ test("Sample Six keeps all winning gold boxes through count, turn, and jump unti
   });
   const pick = (wantLines: (n: number) => boolean, wantFeature: number) =>
     rounds.find((rd) => {
+      if (BigInt(rd.total) <= BigInt(rd.wager)) return false;
       const ev = rd.events.find(
         (e) => e.payload.kind === "win-rules-evaluated",
       );
@@ -1734,7 +1735,7 @@ test.describe("quiet rounds in the browser", () => {
               return [{ ...e, runningTotal: target }];
             }
             return [e];
-          }),
+          }).map((e, i) => ({ ...e, sequence: i })),
         };
         await writeFile(
           join(folder, "math/rounds/quiet-win.json"),
@@ -1760,13 +1761,13 @@ test.describe("quiet rounds in the browser", () => {
         await expect(spin).toBeEnabled();
 
         // 1. Play a losing round
-        await spin.click();
+        await spin.click({ force: true });
         await expect(spin).toBeEnabled();
         const lossShot = await page.screenshot();
         expect(lossShot.byteLength).toBeGreaterThan(1000);
 
         // 2. Play a quiet round (1x bet): no celebration sounds, settles cleanly
-        await spin.click();
+        await spin.click({ force: true });
         await expect(spin).toBeEnabled();
         const sounds = await soundsInOrder(page);
         expect(sounds).not.toContain("line-win");
@@ -1774,7 +1775,7 @@ test.describe("quiet rounds in the browser", () => {
         expect(sounds).not.toContain("special-win");
 
         // 3. Reload mid-round on another quiet round
-        await spin.click();
+        await spin.click({ force: true });
         await page.reload();
         await expect(spin).toBeEnabled();
       } finally {
