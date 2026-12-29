@@ -222,7 +222,7 @@ Before anything writes a scene with the new shared-scene parts (`layouts.portrai
 `shadow`/`glow`, or a `prop` without a plain shadow and glow) or stores any
 whole-game job, try, pick, chat action, or piece initialization record (`step`
 jobs with `GamePlan` (including `artStyle`, `colors`, `conceptSymbols`, optional `idea`
-and the `columns` window kind) and areas, `tries` results with measures and `pick` (including `pick.replacesRequestId`),
+and the `columns` window kind) and areas, `symbolSheet` and `enlargeBoard` operations, `tries` results with measures and `pick` (including `pick.replacesRequestId`),
 `step` and `pickTry` chat actions, and `InitializeFromPieces` receipts), all of
 the following must run the release that includes Slices 1 to 4 of the shared
 scene format and Slices 4 to 8, 8a and 13 of the whole-game plan (or a later one):
