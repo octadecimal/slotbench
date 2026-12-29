@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
+import { belong, belongEntry, belongMetadata } from "./belong.ts";
 import { breed, breedEntry, breedMetadata } from "./breed.ts";
 import { onePicture, onePictureEntry, onePictureMetadata } from "./one-picture.ts";
 
@@ -243,6 +244,7 @@ function blog() {
   <div class="posts wrap">
     <h1>Notes from the bench</h1>
     <p class="lede">${blogDescription}</p>
+    ${belongEntry()}
     ${onePictureEntry()}
     ${breedEntry()}
   </div>
@@ -327,6 +329,7 @@ const pages: [string, string][] = [
   ["index", page(home())],
   ...products.map((product, index): [string, string] => [product.id, page(productPage(product, index), { product })]),
   ["blog", page(blog(), { blogIndex: true })],
+  [belongMetadata.path, page(belong(card(scenaria)), { post: belongMetadata })],
   [onePictureMetadata.path, page(onePicture(card(scenaria)), { post: onePictureMetadata })],
   [breedMetadata.path, page(breed(card(emotiona)), { post: breedMetadata })],
 ];
