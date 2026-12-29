@@ -4,7 +4,11 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { BuiltScene } from "@slotbench/scene";
 import { check, mustPass } from "mechanaria-engine-core/contract";
-import { checkGame, checkPage, type Page } from "mechanaria-engine-core/document";
+import {
+  checkGame,
+  checkPage,
+  type Page,
+} from "mechanaria-engine-core/document";
 import { checkMathFacts } from "mechanaria-engine-core/math";
 import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
 import {
@@ -113,9 +117,11 @@ export async function readGameFolder(folder: string) {
       files.set(pageFile, pageBytes);
     }
   } catch (error) {
-    if (
-      !(error instanceof Error && "code" in error && error.code === "ENOENT")
-    ) {
+    if (!(
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "ENOENT"
+    )) {
       problem(pageFile, reason(error));
     }
   }

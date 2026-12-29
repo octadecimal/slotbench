@@ -149,9 +149,9 @@ export async function openGame(
     });
   }
   if (new URLSearchParams(search).get("measure") === "part2") {
-    (
-      page.defaultView as (Window & { __mechanariaStageDraw?: () => void }) | null
-    )!. __mechanariaStageDraw = () => stage.draw();
+    (page.defaultView as
+      | (Window & { __mechanariaStageDraw?: () => void })
+      | null)!.__mechanariaStageDraw = () => stage.draw();
   }
   return {
     model,

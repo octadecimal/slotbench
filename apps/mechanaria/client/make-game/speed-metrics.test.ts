@@ -5,7 +5,11 @@ import {
   verifyBrowserEnvironment,
 } from "./speed-metrics.ts";
 
-function makeFrames(startMs: number, count: number, stepMs = 1000 / 60): number[] {
+function makeFrames(
+  startMs: number,
+  count: number,
+  stepMs = 1000 / 60,
+): number[] {
   return Array.from({ length: count }, (_, i) => startMs + i * stepMs);
 }
 

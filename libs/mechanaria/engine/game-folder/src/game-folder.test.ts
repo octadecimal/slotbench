@@ -151,7 +151,12 @@ it("accepts the Sample Six folder copied by hand", async () => {
     "low-3",
     "top",
   ]);
-  expect([...opened.rounds.keys()]).toEqual(["big-win", "feature", "line-win", "loss"]);
+  expect([...opened.rounds.keys()]).toEqual([
+    "big-win",
+    "feature",
+    "line-win",
+    "loss",
+  ]);
 });
 
 it("names facts from other math", async () => {
@@ -175,8 +180,13 @@ it("reads optional page.json without changing the fingerprint and refuses invali
   });
   expect(withPage.fingerprint).toBe(baseline.fingerprint);
 
-  await writeFile(join(folder, "page.json"), JSON.stringify({ maxFrameRate: 20 }));
-  await expect(readGameFolder(folder)).rejects.toThrow(/page\.json:.*maxFrameRate/s);
+  await writeFile(
+    join(folder, "page.json"),
+    JSON.stringify({ maxFrameRate: 20 }),
+  );
+  await expect(readGameFolder(folder)).rejects.toThrow(
+    /page\.json:.*maxFrameRate/s,
+  );
 
   await writeFile(
     join(folder, "page.json"),

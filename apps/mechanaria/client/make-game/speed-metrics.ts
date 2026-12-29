@@ -90,7 +90,9 @@ export function analyzePart1({
 }: Part1Input): Part1Report {
   const reasons: string[] = [];
   if (!hasIdleClip && restDraws > 0) {
-    reasons.push(`Drew ${restDraws} pictures while at rest without an idle clip.`);
+    reasons.push(
+      `Drew ${restDraws} pictures while at rest without an idle clip.`,
+    );
   }
 
   let slowestFps = Number.POSITIVE_INFINITY;
@@ -124,7 +126,9 @@ export function analyzePart1({
   const maxWorkMs = sortedWork.at(-1) ?? 0;
   const p99WorkMs =
     sortedWork.length > 0
-      ? sortedWork[Math.min(sortedWork.length - 1, Math.floor(sortedWork.length * 0.99))]!
+      ? sortedWork[
+          Math.min(sortedWork.length - 1, Math.floor(sortedWork.length * 0.99))
+        ]!
       : 0;
 
   if (overBudgetRatio > 0.01) {

@@ -39,8 +39,6 @@ describe("page.json", () => {
   });
 
   it("refuses unknown fields", () => {
-    expect(() =>
-      mustPass("The page", checkPage({ extra: true })),
-    ).toThrow();
+    expect(() => mustPass("The page", checkPage({ extra: true }))).toThrow();
   });
 });

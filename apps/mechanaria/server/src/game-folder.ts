@@ -43,9 +43,7 @@ export function rehearseCheck({
   math,
   rounds,
 }: Awaited<ReturnType<typeof openServerGame>>) {
-  const firstSpin = rounds.has("loss")
-    ? "loss"
-    : [...rounds.keys()][0];
+  const firstSpin = rounds.has("loss") ? "loss" : [...rounds.keys()][0];
   const bigWin = ["big-win", "win", "line-win"].find((name) =>
     rounds.has(name),
   );

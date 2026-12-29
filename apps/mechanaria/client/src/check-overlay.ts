@@ -19,7 +19,8 @@ function slowestHalfSecond(draws: readonly number[]): number | undefined {
   let j = 0;
   const first = draws[0]!;
   const last = draws[draws.length - 1]!;
-  if (last - first < 500) return Math.round((draws.length * 1000) / Math.max(1, last - first));
+  if (last - first < 500)
+    return Math.round((draws.length * 1000) / Math.max(1, last - first));
   for (let i = 0; i < draws.length; i++) {
     const start = draws[i]!;
     if (start + 500 > last) break;
@@ -85,7 +86,11 @@ export function startCheckOverlay({
     const win = page.defaultView;
     if (!win) return;
     win.dispatchEvent(
-      new win.KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true }),
+      new win.KeyboardEvent("keydown", {
+        key: " ",
+        code: "Space",
+        bubbles: true,
+      }),
     );
   };
 
