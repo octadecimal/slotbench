@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -33,12 +33,6 @@ test.afterEach(async () => {
   await server.end();
   await rm(temp, { recursive: true, force: true });
 });
-
-async function copySampleSix(dest: string) {
-  const folder = join(dest, "sample-six");
-  await cp(sampleSixSource, folder, { recursive: true });
-  return folder;
-}
 
 async function startClient(folder: string, portForServer = serverPort) {
   const prevGame = process.env.MECHANARIA_GAME;
@@ -444,7 +438,7 @@ test("C1: ?check places no spin if the --check server is swapped for a normal se
 test("E: ?check result for Sample Six stays completely inside 390x844 and 892x412 and is readable", async ({
   browser,
 }) => {
-  const folder = await copySampleSix(temp);
+  const folder = sampleSixSource;
   const checkPort = await freePort();
   const checkSrv = startCheckServer(
     folder,
@@ -701,10 +695,9 @@ test("F5: same picture at 60, 120, and 144 Hz steps with held clock during spin 
 test("F5: same picture at 60, 120, and 144 Hz steps with held clock during spin and big-win (Sample Six)", async ({
   browser,
 }) => {
-  const sampleSixFolder = await copySampleSix(temp);
   await assertSamePictureAcrossRates(
     browser,
-    sampleSixFolder,
+    sampleSixSource,
     "big-win",
     "sample-six",
   );
