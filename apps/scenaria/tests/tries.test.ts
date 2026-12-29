@@ -232,8 +232,65 @@ void test('all specified record shapes validate and reject invalid inputs', () =
   assert.equal(stepPayload.kind, 'step');
   assert.equal(stepPayload.count, 3);
 
-  // Rejects non-3 count, out-of-bounds operation, and out-of-bounds area.
+  // Accepts count 1 on single-try enlargeBoard steps and rejects count 1/2 on concept steps, out-of-bounds operation, and out-of-bounds area.
+  const sixSymbolPlan: GamePlan = {
+    ...samplePlan,
+    symbols: [
+      { id: 'sym-1', name: 'Red gem' },
+      { id: 'sym-2', name: 'Blue bell' },
+      { id: 'sym-3', name: 'Green leaf' },
+      { id: 'sym-4', name: 'Gold crown' },
+      { id: 'sym-5', name: 'Purple orb' },
+      { id: 'sym-6', name: 'Silver coin' },
+    ],
+  };
+  assert.equal(
+    StepJob.parse({
+      ...conceptStepInput(sixSymbolPlan),
+      operation: {
+        kind: 'enlargeBoard',
+        sourceId: 'art-1',
+        dimensions: { width: 1152, height: 672 },
+        region: { x: 312, y: 166, width: 528, height: 328 },
+        outputDimensions: { width: 2112, height: 1312 },
+        grid: { columns: 5, rows: 3 },
+      },
+      workflow: { id: 'ultrasharp-board', version: 'v1' },
+      count: 1,
+    }).count,
+    1,
+  );
   assert.throws(() => StepJob.parse({ ...conceptStepInput(), count: 1 }));
+  assert.throws(() => StepJob.parse({ ...conceptStepInput(), count: 2 }));
+  assert.throws(() => StepJob.parse({
+    ...conceptStepInput(),
+    step: 'inpaint',
+    workflow: { id: 'flux-empty', version: 'v1' },
+    operation: {
+      kind: 'inpaint',
+      sourceId: 'art-1',
+      dimensions: { width: 64, height: 64 },
+      regions: [{ x: 8, y: 8, width: 16, height: 16 }],
+      prompt: 'empty',
+    },
+    count: 1,
+  }));
+  assert.equal(
+    StepJob.parse({
+      ...conceptStepInput(),
+      step: 'inpaint',
+      workflow: { id: 'flux-empty', version: 'v1' },
+      operation: {
+        kind: 'inpaint',
+        sourceId: 'art-1',
+        dimensions: { width: 64, height: 64 },
+        regions: [{ x: 8, y: 8, width: 16, height: 16 }],
+        prompt: 'empty',
+      },
+      count: 3,
+    }).count,
+    3,
+  );
   assert.throws(() => StepJob.parse({
     kind: 'step',
     step: 'empty-bg',

@@ -1,0 +1,208 @@
+{
+  "images": {
+    "bg-land-1": {
+      "levels": [
+        {
+          "file": "images/bg-land-1.png"
+        }
+      ]
+    },
+    "bg-port-1": {
+      "levels": [
+        {
+          "file": "images/bg-port-1.png"
+        }
+      ]
+    },
+    "reel-panel-1": {
+      "levels": [
+        {
+          "file": "images/reel-panel-1.png"
+        }
+      ]
+    },
+    "reel-panel-mask": {
+      "levels": [
+        {
+          "file": "images/reel-panel-mask.png"
+        }
+      ]
+    },
+    "reel-mask": {
+      "levels": [
+        {
+          "file": "images/reel-mask.png"
+        }
+      ]
+    },
+    "reel-overlay-1": {
+      "levels": [
+        {
+          "file": "images/reel-overlay-1.png"
+        }
+      ]
+    },
+    "reel-frame-1": {
+      "levels": [
+        {
+          "file": "images/reel-frame-1.png"
+        }
+      ]
+    },
+    "guardian-1": {
+      "levels": [
+        {
+          "file": "images/guardian-1.png"
+        }
+      ]
+    },
+    "guardian-1-shadow": {
+      "levels": [
+        {
+          "file": "images/guardian-1-shadow.png"
+        }
+      ]
+    },
+    "guardian-1-glow": {
+      "levels": [
+        {
+          "file": "images/guardian-1-glow.png"
+        }
+      ]
+    },
+    "lantern-1": {
+      "levels": [
+        {
+          "file": "images/lantern-1.png"
+        }
+      ]
+    },
+    "lantern-1-shadow": {
+      "levels": [
+        {
+          "file": "images/lantern-1-shadow.png"
+        }
+      ]
+    },
+    "lantern-1-glow": {
+      "levels": [
+        {
+          "file": "images/lantern-1-glow.png"
+        }
+      ]
+    },
+    "signpost-1": {
+      "levels": [
+        {
+          "file": "images/signpost-1.png"
+        }
+      ]
+    },
+    "signpost-1-shadow": {
+      "levels": [
+        {
+          "file": "images/signpost-1-shadow.png"
+        }
+      ]
+    },
+    "signpost-1-glow": {
+      "levels": [
+        {
+          "file": "images/signpost-1-glow.png"
+        }
+      ]
+    },
+    "fg-flowers-1": {
+      "levels": [
+        {
+          "file": "images/fg-flowers-1.png"
+        }
+      ]
+    },
+    "fg-flowers-mask": {
+      "levels": [
+        {
+          "file": "images/fg-flowers-mask.png"
+        }
+      ]
+    },
+    "sym-crown-1": {
+      "levels": [
+        {
+          "file": "images/sym-crown-1.png"
+        }
+      ]
+    },
+    "sym-crown-sh-1": {
+      "levels": [
+        {
+          "file": "images/sym-crown-sh-1.png"
+        }
+      ]
+    },
+    "sym-jar-1": {
+      "levels": [
+        {
+          "file": "images/sym-jar-1.png"
+        }
+      ]
+    },
+    "sym-jar-sh-1": {
+      "levels": [
+        {
+          "file": "images/sym-jar-sh-1.png"
+        }
+      ]
+    },
+    "sym-crystal-1": {
+      "levels": [
+        {
+          "file": "images/sym-crystal-1.png"
+        }
+      ]
+    },
+    "sym-crystal-sh-1": {
+      "levels": [
+        {
+          "file": "images/sym-crystal-sh-1.png"
+        }
+      ]
+    },
+    "sym-berry-1": {
+      "levels": [
+        {
+          "file": "images/sym-berry-1.png"
+        }
+      ]
+    },
+    "sym-berry-sh-1": {
+      "levels": [
+        {
+          "file": "images/sym-berry-sh-1.png"
+        }
+      ]
+    },
+    "sym-acorn-1": {
+      "levels": [
+        {
+          "file": "images/sym-acorn-1.png"
+        }
+      ]
+    },
+    "sym-acorn-sh-1": {
+      "levels": [
+        {
+          "file": "images/sym-acorn-sh-1.png"
+        }
+      ]
+    },
+    "coin-spin-sheet": {
+      "levels": [
+        {
+          "file": "images/coin-spin-sheet.png"
+        }
+      ]
+    }
+  },
+  "sounds": {}
+}

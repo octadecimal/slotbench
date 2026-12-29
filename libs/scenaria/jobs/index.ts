@@ -7,13 +7,14 @@ import {
   ChatEntry, ChatMessage, ChatPage, JobPayload, JobResult, JobSnapshot, JobView, ProjectEvent,
   type JobControl,
 } from '../contracts/jobs.ts';
-import { WholeGameDisabled, type PickChoice, type TriesResult } from '../contracts/tries.ts';
+import { WholeGameDisabled, type PickChoice, type StepJob, type TriesResult } from '../contracts/tries.ts';
 import {
   appendEvent, latestSequence, type Migration, type Snapshot, type Transaction,
 } from '../persistence/src/index.ts';
 import { isDesignProcessing } from '../provider/design.ts';
-import { lookupLayer } from '../provider/workflows.ts';
+import { localConceptWorkflowDefault, lookupLayer } from '../provider/workflows.ts';
 import { splitFiles, type SavedSplit, type SplitRepair } from '../splits/saved.ts';
+import { defaultSymbolSettings, validExecutableSymbolSheet } from '../contracts/symbol-settings.ts';
 import { trySeed } from '../tries/index.ts';
 import {
   controlJob, enqueue, getJob, InvalidTransition, jobByRequest, projectJobs, retryWarning, type Job,
@@ -106,9 +107,13 @@ function projectRevision(tx: Snapshot, project: string, revision: string) {
 }
 
 function validatePickChoice(
-  tx: Snapshot, project: string, firstJobId: string, choice: PickChoice, currentJobId: string, currentResult: TriesResult,
+  tx: Snapshot, project: string, firstJobId: string, firstPayload: StepJob, choice: PickChoice, currentJobId: string, currentResult: TriesResult,
 ) {
-  if (choice.kind === 'keep') return;
+  const isSixSymbolStep = firstPayload.operation.kind === 'symbolSheet' || firstPayload.operation.kind === 'enlargeBoard';
+  if (choice.kind === 'keep') {
+    if (isSixSymbolStep) throw new InvalidTransition();
+    return;
+  }
   const choiceJob = requireJob(tx, project, choice.jobId);
   const choicePayload = JobPayload.parse(choiceJob.payload);
   if (choicePayload.kind !== 'step' || (choicePayload.firstJobId ?? choiceJob.id) !== firstJobId) {
@@ -125,6 +130,48 @@ function validatePickChoice(
   if (!choiceResult || choiceResult.kind !== 'tries'
     || !choiceResult.tries.some(t => t.status === 'ready' && t.variantId === choice.variantId)) {
     throw new InvalidTransition();
+  }
+  if (isSixSymbolStep || choice.symbols !== undefined) {
+    if (!choice.symbols) throw new InvalidTransition();
+    const entries = Object.entries(choice.symbols);
+    if (entries.length !== 6) throw new InvalidTransition();
+    if (firstPayload.plan) {
+      const expected = firstPayload.plan.conceptSymbols ?? firstPayload.plan.symbols.slice(0, 6).map(s => s.id);
+      if (expected.length !== 6 || new Set(expected).size !== 6) throw new InvalidTransition();
+      const expectedSet = new Set(expected);
+      if (!entries.every(([id]) => expectedSet.has(id))) throw new InvalidTransition();
+    }
+    const usedPieces = new Set<string>();
+    for (const [, sym] of entries) {
+      const key = `${sym.variantId}:${sym.pieceIndex}`;
+      if (usedPieces.has(key)) throw new InvalidTransition();
+      usedPieces.add(key);
+      const symJob = requireJob(tx, project, sym.jobId);
+      const symPayload = JobPayload.parse(symJob.payload);
+      if (symPayload.kind !== 'step' || (symPayload.firstJobId ?? symJob.id) !== firstJobId) {
+        throw new InvalidTransition();
+      }
+      const symResult = symJob.id === currentJobId
+        ? currentResult
+        : (() => {
+          const row = tx.get('SELECT result FROM job_results WHERE project = ? AND job = ?', project, symJob.id);
+          return row ? JobResult.parse(JSON.parse(String(row.result))) : undefined;
+        })();
+      if (!symResult || symResult.kind !== 'tries'
+        || !symResult.tries.some(t => t.status === 'ready' && t.variantId === sym.variantId)) {
+        throw new InvalidTransition();
+      }
+      checkFiles(tx, project, [sym.variantId, sym.finishedId, sym.shadowId]);
+      const symArt = findArtwork(tx, project, sym.variantId);
+      if (!symArt) throw new MissingReference();
+      const pieces = Array.isArray(symArt.settings.pieces) ? symArt.settings.pieces : [];
+      const matched = pieces.find(
+        (p): p is { index: number; finishedId: string; shadowId: string } =>
+          typeof p === 'object' && p !== null && !Array.isArray(p)
+          && p.index === sym.pieceIndex && p.finishedId === sym.finishedId && p.shadowId === sym.shadowId,
+      );
+      if (!matched) throw new InvalidTransition();
+    }
   }
 }
 
@@ -156,10 +203,24 @@ export function validateTriesResult(tx: Snapshot, project: string, jobId: string
       throw new InvalidTransition();
     }
   }
+  const failedWithArt = result.tries.filter((t): t is Extract<typeof t, { status: 'failed' }> & { variantId: string } =>
+    t.status === 'failed' && t.variantId !== undefined);
+  checkFiles(tx, project, failedWithArt.map(t => t.variantId));
+  for (const entry of failedWithArt) {
+    const art = findArtwork(tx, project, entry.variantId);
+    if (!art) throw new MissingReference();
+    if (entry.seed !== trySeed(jobId, entry.index)
+      || !isDeepStrictEqual(art.workflow, ownerPayload.workflow)
+      || art.settings.step !== ownerPayload.step
+      || art.settings.tryIndex !== entry.index
+      || art.settings.seed !== entry.seed) {
+      throw new InvalidTransition();
+    }
+  }
   if (result.pick) {
-    validatePickChoice(tx, project, result.firstJobId, result.pick.choice, jobId, result);
+    validatePickChoice(tx, project, result.firstJobId, firstPayload, result.pick.choice, jobId, result);
     if (result.pick.replaces) {
-      validatePickChoice(tx, project, result.firstJobId, result.pick.replaces, jobId, result);
+      validatePickChoice(tx, project, result.firstJobId, firstPayload, result.pick.replaces, jobId, result);
     }
   }
 }
@@ -357,13 +418,39 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
       if (payload.step === 'concept' && payload.firstJobId === undefined && payload.plan === undefined) {
         throw new InvalidTransition();
       }
+      if (payload.operation.kind === 'concept'
+        && (payload.step === 'symbol-concept' || payload.look !== undefined || payload.settingsVersion !== undefined)) {
+        if (!payload.plan || !payload.look || payload.settingsVersion !== defaultSymbolSettings.version
+          || !isDeepStrictEqual(payload.workflow, localConceptWorkflowDefault)
+          || payload.operation.instructions !== undefined
+          || payload.operation.prompt !== defaultSymbolSettings.conceptInstructions(payload.plan, payload.look)) {
+          throw new InvalidTransition();
+        }
+      }
+      if (payload.operation.kind === 'symbolSheet' && !validExecutableSymbolSheet(payload.operation, defaultSymbolSettings)) {
+        throw new InvalidTransition();
+      }
       if (payload.firstJobId) {
         const first = requireJob(tx, project, payload.firstJobId);
         const firstPayload = JobPayload.parse(first.payload);
         if (firstPayload.kind !== 'step' || firstPayload.step !== payload.step || firstPayload.firstJobId !== undefined
-          || (payload.plan !== undefined && !isDeepStrictEqual(payload.plan, firstPayload.plan))) {
+          || firstPayload.operation.kind === 'enlargeBoard'
+          || payload.operation.kind === 'enlargeBoard'
+          || !isDeepStrictEqual(payload.workflow, firstPayload.workflow)
+          || !isDeepStrictEqual(payload.operation, firstPayload.operation)
+          || (payload.plan !== undefined && !isDeepStrictEqual(payload.plan, firstPayload.plan))
+          || (payload.areas !== undefined && !isDeepStrictEqual(payload.areas, firstPayload.areas))
+          || !isDeepStrictEqual(payload.look, firstPayload.look)
+          || payload.settingsVersion !== firstPayload.settingsVersion) {
           throw new InvalidTransition();
         }
+        const active = tx.get(
+          `SELECT 1 FROM worker_jobs WHERE project = ? AND job ->> '$.payload.kind' = 'step'
+            AND COALESCE(job ->> '$.payload.firstJobId', id) = ?
+            AND state NOT IN ('completed', 'failed', 'blocked', 'cancelled') LIMIT 1`,
+          project, payload.firstJobId,
+        );
+        if (active) throw new InvalidTransition();
       }
       const { operation } = payload;
       const files = [
@@ -372,6 +459,13 @@ export function submitJob(tx: Transaction, project: string, requestId: string, i
         ...('references' in operation ? operation.references : []),
       ];
       checkFiles(tx, project, files);
+      if (operation.kind === 'symbolSheet' || operation.kind === 'enlargeBoard') {
+        const art = findArtwork(tx, project, operation.sourceId);
+        if (!art || art.workflow.id !== 'flux-concept'
+          || !isDeepStrictEqual(art.variant.crop.output, operation.dimensions)) {
+          throw new InvalidTransition();
+        }
+      }
       const layerEntry = lookupLayer(payload.workflow);
       if (operation.kind === 'regenerate' && layerEntry && isDesignProcessing(layerEntry.processing)) {
         if (!findArtwork(tx, project, operation.sourceId)?.variant.maskId) {

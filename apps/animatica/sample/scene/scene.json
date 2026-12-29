@@ -1,0 +1,1204 @@
+{
+  "projectId": "starlight-meadow",
+  "sceneId": "starlight-meadow",
+  "state": "built",
+  "schemaVersion": 1,
+  "revisionId": "1",
+  "hierarchy": {
+    "roots": [
+      "foreground",
+      "guardian",
+      "lantern",
+      "signpost",
+      "reels-group",
+      "meadow-bg"
+    ],
+    "elements": [
+      {
+        "id": "foreground",
+        "name": "Meadow flowers",
+        "kind": "foreground",
+        "assetId": "foreground",
+        "variantId": "fg-flowers-1"
+      },
+      {
+        "id": "guardian",
+        "name": "Pip the fox",
+        "kind": "prop",
+        "assetId": "guardian",
+        "variantId": "guardian-1",
+        "children": ["guardian-art", "guardian-glow", "guardian-shadow"]
+      },
+      {
+        "id": "guardian-art",
+        "name": "artwork",
+        "kind": "artwork"
+      },
+      {
+        "id": "guardian-glow",
+        "name": "glow",
+        "kind": "glow",
+        "tint": "#ffd25e"
+      },
+      {
+        "id": "guardian-shadow",
+        "name": "shadow",
+        "kind": "shadow",
+        "tint": "#080614"
+      },
+      {
+        "id": "lantern",
+        "name": "Hanging lantern",
+        "kind": "prop",
+        "assetId": "lantern",
+        "variantId": "lantern-1",
+        "children": ["lantern-art", "lantern-glow", "lantern-shadow"]
+      },
+      {
+        "id": "lantern-art",
+        "name": "artwork",
+        "kind": "artwork"
+      },
+      {
+        "id": "lantern-glow",
+        "name": "glow",
+        "kind": "glow",
+        "tint": "#ffc857"
+      },
+      {
+        "id": "lantern-shadow",
+        "name": "shadow",
+        "kind": "shadow",
+        "tint": "#090612"
+      },
+      {
+        "id": "signpost",
+        "name": "Stone signpost",
+        "kind": "prop",
+        "assetId": "signpost",
+        "variantId": "signpost-1",
+        "children": ["signpost-art", "signpost-glow", "signpost-shadow"]
+      },
+      {
+        "id": "signpost-art",
+        "name": "artwork",
+        "kind": "artwork"
+      },
+      {
+        "id": "signpost-glow",
+        "name": "glow",
+        "kind": "glow",
+        "tint": "#ffffff"
+      },
+      {
+        "id": "signpost-shadow",
+        "name": "shadow",
+        "kind": "shadow",
+        "tint": "#090612"
+      },
+      {
+        "id": "reels-group",
+        "name": "Reels",
+        "kind": "group",
+        "children": ["reel-frame", "reel-overlay", "reel-cells", "reel-panel"]
+      },
+      {
+        "id": "reel-frame",
+        "name": "Reel frame",
+        "kind": "frame",
+        "assetId": "reel-frame",
+        "variantId": "reel-frame-1"
+      },
+      {
+        "id": "reel-overlay",
+        "name": "Reel glass",
+        "kind": "overlay",
+        "assetId": "reel-overlay",
+        "variantId": "reel-overlay-1"
+      },
+      {
+        "id": "reel-cells",
+        "name": "Cells",
+        "kind": "reels"
+      },
+      {
+        "id": "reel-panel",
+        "name": "Reel panel",
+        "kind": "panel",
+        "assetId": "reel-panel",
+        "variantId": "reel-panel-1"
+      },
+      {
+        "id": "meadow-bg",
+        "name": "Night meadow",
+        "kind": "background",
+        "assetId": "meadow-bg",
+        "variantId": "bg-land-1"
+      }
+    ]
+  },
+  "layouts": {
+    "landscape": {
+      "size": {
+        "width": 1280,
+        "height": 720
+      },
+      "safeArea": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 720
+      },
+      "placements": {
+        "foreground": {
+          "position": {
+            "x": 640,
+            "y": 720
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "guardian": {
+          "position": {
+            "x": 1124,
+            "y": 650
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "guardian-art": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "guardian-glow": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.22
+        },
+        "guardian-shadow": {
+          "position": {
+            "x": 4,
+            "y": 10
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.42
+        },
+        "lantern": {
+          "position": {
+            "x": 142,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "lantern-art": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "lantern-glow": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.42
+        },
+        "lantern-shadow": {
+          "position": {
+            "x": 6,
+            "y": 10
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.25
+        },
+        "signpost": {
+          "position": {
+            "x": 144,
+            "y": 646
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "signpost-art": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "signpost-glow": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 0
+        },
+        "signpost-shadow": {
+          "position": {
+            "x": 4,
+            "y": 8
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.35
+        },
+        "reels-group": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "reel-frame": {
+          "position": {
+            "x": 630,
+            "y": 308
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "reel-overlay": {
+          "position": {
+            "x": 630,
+            "y": 308
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "reel-cells": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "reel-panel": {
+          "position": {
+            "x": 630,
+            "y": 308
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "meadow-bg": {
+          "position": {
+            "x": 640,
+            "y": 360
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        }
+      }
+    },
+    "portrait": {
+      "size": {
+        "width": 720,
+        "height": 1280
+      },
+      "safeArea": {
+        "x": 0,
+        "y": 0,
+        "width": 720,
+        "height": 1280
+      },
+      "pictures": {
+        "meadow-bg": "bg-port-1"
+      },
+      "placements": {
+        "foreground": {
+          "position": {
+            "x": 360,
+            "y": 1280
+          },
+          "scaleX": 0.65,
+          "scaleY": 0.85,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "guardian": {
+          "position": {
+            "x": 526,
+            "y": 1170
+          },
+          "scaleX": 1.08,
+          "scaleY": 1.08,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "guardian-art": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "guardian-glow": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.22
+        },
+        "guardian-shadow": {
+          "position": {
+            "x": 4,
+            "y": 10
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.42
+        },
+        "lantern": {
+          "position": {
+            "x": 150,
+            "y": 0
+          },
+          "scaleX": 1.05,
+          "scaleY": 1.05,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "lantern-art": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "lantern-glow": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.42
+        },
+        "lantern-shadow": {
+          "position": {
+            "x": 6,
+            "y": 10
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 0.25
+        },
+        "signpost": {
+          "position": {
+            "x": 144,
+            "y": 1120
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 1
+        },
+        "signpost-art": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "signpost-glow": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 0
+        },
+        "signpost-shadow": {
+          "position": {
+            "x": 4,
+            "y": 8
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": false,
+          "opacity": 0.35
+        },
+        "reels-group": {
+          "position": {
+            "x": -217.5,
+            "y": 290
+          },
+          "scaleX": 0.916667,
+          "scaleY": 0.916667,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "reel-frame": {
+          "position": {
+            "x": 630,
+            "y": 308
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "reel-overlay": {
+          "position": {
+            "x": 630,
+            "y": 308
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "reel-cells": {
+          "position": {
+            "x": 0,
+            "y": 0
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "reel-panel": {
+          "position": {
+            "x": 630,
+            "y": 308
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        },
+        "meadow-bg": {
+          "position": {
+            "x": 360,
+            "y": 640
+          },
+          "scaleX": 1,
+          "scaleY": 1,
+          "rotation": 0,
+          "visible": true,
+          "opacity": 1
+        }
+      }
+    }
+  },
+  "grid": {
+    "opening": {
+      "x": 290,
+      "y": 104,
+      "width": 680,
+      "height": 408
+    },
+    "columns": 5,
+    "rows": 3,
+    "symbols": [
+      "acorn",
+      "jar",
+      "crown",
+      "crystal",
+      "berry",
+      "crown",
+      "crown",
+      "crown",
+      "jar",
+      "crystal",
+      "berry",
+      "crystal",
+      "acorn",
+      "crown",
+      "jar"
+    ],
+    "maskId": "reel-mask",
+    "symbolScale": 0.86
+  },
+  "variants": [
+    {
+      "id": "bg-land-1",
+      "assetId": "meadow-bg",
+      "sourceId": "bg-land-1",
+      "crop": {
+        "source": {
+          "width": 1280,
+          "height": 720
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 1280,
+          "height": 720
+        },
+        "output": {
+          "width": 1280,
+          "height": 720
+        }
+      },
+      "pivot": {
+        "x": 640,
+        "y": 360
+      }
+    },
+    {
+      "id": "bg-port-1",
+      "assetId": "meadow-bg",
+      "sourceId": "bg-port-1",
+      "crop": {
+        "source": {
+          "width": 720,
+          "height": 1280
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 720,
+          "height": 1280
+        },
+        "output": {
+          "width": 720,
+          "height": 1280
+        }
+      },
+      "pivot": {
+        "x": 360,
+        "y": 640
+      }
+    },
+    {
+      "id": "reel-panel-1",
+      "assetId": "reel-panel",
+      "sourceId": "reel-panel-1",
+      "crop": {
+        "source": {
+          "width": 680,
+          "height": 408
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 680,
+          "height": 408
+        },
+        "output": {
+          "width": 680,
+          "height": 408
+        }
+      },
+      "pivot": {
+        "x": 340,
+        "y": 204
+      },
+      "maskId": "reel-panel-mask"
+    },
+    {
+      "id": "reel-overlay-1",
+      "assetId": "reel-overlay",
+      "sourceId": "reel-overlay-1",
+      "crop": {
+        "source": {
+          "width": 680,
+          "height": 408
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 680,
+          "height": 408
+        },
+        "output": {
+          "width": 680,
+          "height": 408
+        }
+      },
+      "pivot": {
+        "x": 340,
+        "y": 204
+      }
+    },
+    {
+      "id": "reel-frame-1",
+      "assetId": "reel-frame",
+      "sourceId": "reel-frame-1",
+      "crop": {
+        "source": {
+          "width": 724,
+          "height": 452
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 724,
+          "height": 452
+        },
+        "output": {
+          "width": 724,
+          "height": 452
+        }
+      },
+      "pivot": {
+        "x": 362,
+        "y": 226
+      }
+    },
+    {
+      "id": "guardian-1",
+      "assetId": "guardian",
+      "sourceId": "guardian-1",
+      "crop": {
+        "source": {
+          "width": 240,
+          "height": 340
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 240,
+          "height": 340
+        },
+        "output": {
+          "width": 240,
+          "height": 340
+        }
+      },
+      "pivot": {
+        "x": 118,
+        "y": 318
+      },
+      "effects": {
+        "shadow": "guardian-1-shadow",
+        "glow": "guardian-1-glow"
+      }
+    },
+    {
+      "id": "lantern-1",
+      "assetId": "lantern",
+      "sourceId": "lantern-1",
+      "crop": {
+        "source": {
+          "width": 160,
+          "height": 220
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 160,
+          "height": 220
+        },
+        "output": {
+          "width": 160,
+          "height": 220
+        }
+      },
+      "pivot": {
+        "x": 80,
+        "y": 8
+      },
+      "effects": {
+        "shadow": "lantern-1-shadow",
+        "glow": "lantern-1-glow"
+      }
+    },
+    {
+      "id": "signpost-1",
+      "assetId": "signpost",
+      "sourceId": "signpost-1",
+      "crop": {
+        "source": {
+          "width": 170,
+          "height": 190
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 170,
+          "height": 190
+        },
+        "output": {
+          "width": 170,
+          "height": 190
+        }
+      },
+      "pivot": {
+        "x": 85,
+        "y": 178
+      },
+      "effects": {
+        "shadow": "signpost-1-shadow",
+        "glow": "signpost-1-glow"
+      }
+    },
+    {
+      "id": "fg-flowers-1",
+      "assetId": "foreground",
+      "sourceId": "fg-flowers-1",
+      "crop": {
+        "source": {
+          "width": 1280,
+          "height": 120
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 1280,
+          "height": 120
+        },
+        "output": {
+          "width": 1280,
+          "height": 120
+        }
+      },
+      "pivot": {
+        "x": 640,
+        "y": 120
+      },
+      "maskId": "fg-flowers-mask"
+    },
+    {
+      "id": "sym-crown-1",
+      "assetId": "sym-crown",
+      "sourceId": "sym-crown-1",
+      "crop": {
+        "source": {
+          "width": 128,
+          "height": 128
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 128,
+          "height": 128
+        },
+        "output": {
+          "width": 128,
+          "height": 128
+        }
+      },
+      "pivot": {
+        "x": 64,
+        "y": 64
+      }
+    },
+    {
+      "id": "sym-crown-sh-1",
+      "assetId": "sym-crown-sh",
+      "sourceId": "sym-crown-sh-1",
+      "crop": {
+        "source": {
+          "width": 128,
+          "height": 128
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 128,
+          "height": 128
+        },
+        "output": {
+          "width": 128,
+          "height": 128
+        }
+      },
+      "pivot": {
+        "x": 64,
+        "y": 64
+      }
+    },
+    {
+      "id": "sym-jar-1",
+      "assetId": "sym-jar",
+      "sourceId": "sym-jar-1",
+      "crop": {
+        "source": {
+          "width": 128,
+          "height": 128
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 128,
+          "height": 128
+        },
+        "output": {
+          "width": 128,
+          "height": 128
+        }
+      },
+      "pivot": {
+        "x": 64,
+        "y": 64
+      }
+    },
+    {
+      "id": "sym-jar-sh-1",
+      "assetId": "sym-jar-sh",
+      "sourceId": "sym-jar-sh-1",
+      "crop": {
+        "source": {
+          "width": 128,
+          "height": 128
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 128,
+          "height": 128
+        },
+        "output": {
+          "width": 128,
+          "height": 128
+        }
+      },
+      "pivot": {
+        "x": 64,
+        "y": 64
+      }
+    },
+    {
+      "id": "sym-crystal-1",
+      "assetId": "sym-crystal",
+      "sourceId": "sym-crystal-1",
+      "crop": {
+        "source": {
+          "width": 128,
+          "height": 128
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 128,
+          "height": 128
+        },
+        "output": {
+          "width": 128,
+          "height": 128
+        }
+      },
+      "pivot": {
+        "x": 64,
+        "y": 64
+      }
+    },
+    {
+      "id": "sym-crystal-sh-1",
+      "assetId": "sym-crystal-sh",
+      "sourceId": "sym-crystal-sh-1",
+      "crop": {
+        "source": {
+          "width": 128,
+          "height": 128
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 128,
+          "height": 128
+        },
+        "output": {
+          "width": 128,
+          "height": 128
+        }
+      },
+      "pivot": {
+        "x": 64,
+        "y": 64
+      }
+    },
+    {
+      "id": "sym-berry-1",
+      "assetId": "sym-berry",
+      "sourceId": "sym-berry-1",
+      "crop": {
+        "source": {
+          "width": 128,
+          "height": 128
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 128,
+          "height": 128
+        },
+        "output": {
+          "width": 128,
+          "height": 128
+        }
+      },
+      "pivot": {
+        "x": 64,
+        "y": 64
+      }
+    },
+    {
+      "id": "sym-berry-sh-1",
+      "assetId": "sym-berry-sh",
+      "sourceId": "sym-berry-sh-1",
+      "crop": {
+        "source": {
+          "width": 128,
+          "height": 128
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 128,
+          "height": 128
+        },
+        "output": {
+          "width": 128,
+          "height": 128
+        }
+      },
+      "pivot": {
+        "x": 64,
+        "y": 64
+      }
+    },
+    {
+      "id": "sym-acorn-1",
+      "assetId": "sym-acorn",
+      "sourceId": "sym-acorn-1",
+      "crop": {
+        "source": {
+          "width": 128,
+          "height": 128
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 128,
+          "height": 128
+        },
+        "output": {
+          "width": 128,
+          "height": 128
+        }
+      },
+      "pivot": {
+        "x": 64,
+        "y": 64
+      }
+    },
+    {
+      "id": "sym-acorn-sh-1",
+      "assetId": "sym-acorn-sh",
+      "sourceId": "sym-acorn-sh-1",
+      "crop": {
+        "source": {
+          "width": 128,
+          "height": 128
+        },
+        "region": {
+          "x": 0,
+          "y": 0,
+          "width": 128,
+          "height": 128
+        },
+        "output": {
+          "width": 128,
+          "height": 128
+        }
+      },
+      "pivot": {
+        "x": 64,
+        "y": 64
+      }
+    }
+  ],
+  "symbols": [
+    {
+      "id": "crown",
+      "name": "Golden crown",
+      "assetId": "sym-crown",
+      "variantId": "sym-crown-1",
+      "shadow": {
+        "assetId": "sym-crown-sh",
+        "variantId": "sym-crown-sh-1"
+      }
+    },
+    {
+      "id": "jar",
+      "name": "Firefly jar",
+      "assetId": "sym-jar",
+      "variantId": "sym-jar-1",
+      "shadow": {
+        "assetId": "sym-jar-sh",
+        "variantId": "sym-jar-sh-1"
+      }
+    },
+    {
+      "id": "crystal",
+      "name": "Star crystal",
+      "assetId": "sym-crystal",
+      "variantId": "sym-crystal-1",
+      "shadow": {
+        "assetId": "sym-crystal-sh",
+        "variantId": "sym-crystal-sh-1"
+      }
+    },
+    {
+      "id": "berry",
+      "name": "Night berry",
+      "assetId": "sym-berry",
+      "variantId": "sym-berry-1",
+      "shadow": {
+        "assetId": "sym-berry-sh",
+        "variantId": "sym-berry-sh-1"
+      }
+    },
+    {
+      "id": "acorn",
+      "name": "Oak acorn",
+      "assetId": "sym-acorn",
+      "variantId": "sym-acorn-1",
+      "shadow": {
+        "assetId": "sym-acorn-sh",
+        "variantId": "sym-acorn-sh-1"
+      }
+    }
+  ],
+  "animation": {
+    "motion": "33df8d901218a8ab2ece37f32f8a801d57d8699c5a7de511030d1abc3b9898c6",
+    "pictures": ["coin-spin-sheet"],
+    "fitted": [
+      {
+        "target": {
+          "kind": "element",
+          "id": "guardian"
+        },
+        "variant": "guardian-1"
+      },
+      {
+        "target": {
+          "kind": "element",
+          "id": "lantern"
+        },
+        "variant": "lantern-1"
+      },
+      {
+        "target": {
+          "kind": "symbol",
+          "id": "crown"
+        },
+        "variant": "sym-crown-1"
+      },
+      {
+        "target": {
+          "kind": "symbol",
+          "id": "jar"
+        },
+        "variant": "sym-jar-1"
+      },
+      {
+        "target": {
+          "kind": "symbol",
+          "id": "crystal"
+        },
+        "variant": "sym-crystal-1"
+      }
+    ]
+  }
+}

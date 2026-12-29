@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import timers from 'node:timers/promises';
 import sharp from 'sharp';
 import { z } from 'zod';
-import { Dimensions, Id, VariantRef, Workflow } from '../contracts/index.ts';
+import { CONCEPT_MAX_FILE_BYTES, Dimensions, Id, VariantRef, Workflow } from '../contracts/index.ts';
 import type { Migration, Snapshot, Transaction, openDatabase } from '../persistence/src/index.ts';
 
 export const artworkMigrations: readonly Migration[] = [{
@@ -247,10 +247,15 @@ export function artworkStore(db: ReturnType<typeof openDatabase>, directory: str
     const links = bindings(record);
     const ids = new Set(links.map(([id]) => id));
     const pending = new Map<string, Buffer>();
+    const fileLimit = record.workflow.id === 'flux-concept' ? CONCEPT_MAX_FILE_BYTES : maxBytes;
     for (const { id, bytes } of files) {
       if (!ids.has(id) || pending.has(id)) throw new Error('Unexpected or duplicate artwork file');
-      if (!(bytes instanceof Uint8Array) || !bytes.byteLength || bytes.byteLength > maxBytes) {
-        throw new Error('Invalid artwork bytes or size');
+      if (!(bytes instanceof Uint8Array) || !bytes.byteLength || bytes.byteLength > fileLimit) {
+        throw new Error(
+          record.workflow.id === 'flux-concept'
+            ? 'Concept image exceeds 8 MiB limit'
+            : 'Invalid artwork bytes or size',
+        );
       }
       pending.set(id, Buffer.from(bytes));
     }

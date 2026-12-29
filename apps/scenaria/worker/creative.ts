@@ -93,8 +93,8 @@ export function creativeWorker(db: Database, root: string, {
       // `splitConcepts` grants the concept-layer workflows (and works on the hosted tailnet endpoint).
       // The test harnesses' grants don't, and the packaged worker sets neither by default.
       const concept = createComfyProvider(endpoint,
-        { localRedesign: redesignAccess, localConceptLayers: splits, ...(localTrial && { capture: localTrial.capture }) });
-      const layers = layerProvider(db, endpoint, resolve, redesignAccess, splits, localTrial?.capture);
+        { localRedesign: redesignAccess, localConceptLayers: splits, wholeGame, ...(localTrial && { capture: localTrial.capture }) });
+      const layers = layerProvider(db, endpoint, resolve, redesignAccess, splits, localTrial?.capture, wholeGame);
       return {
         available: concept.available,
         probe: concept.probe,
