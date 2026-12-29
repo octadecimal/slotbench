@@ -1,6 +1,6 @@
 import { Graphics, Mesh, Sprite } from "pixi.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { roundedRectPerimeter } from "../../../../core/src/systems/frontend/stage/contract.ts";
+import { roundedRectPerimeter } from "mechanaria-engine-core/systems/frontend/stage";
 import { BoxLayer } from "./draw-boxes.ts";
 
 describe("BoxLayer", () => {

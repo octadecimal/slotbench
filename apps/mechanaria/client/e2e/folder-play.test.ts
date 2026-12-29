@@ -1543,12 +1543,7 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
         await page.route("**/game/assets/images/orphan.png", (route) =>
           route.abort(),
         );
-        await playBrokenCheck(
-          page,
-          address,
-          /orphan\.png/,
-          ++roundsCompleted,
-        );
+        await playBrokenCheck(page, address, /orphan\.png/, ++roundsCompleted);
         await page.unroute("**/game/assets/images/orphan.png");
 
         // 2. Animation-only half a picture served to browser (decode failure).
@@ -1603,10 +1598,7 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
         }) => {
           await page.setViewportSize({ width: 640, height: 360 });
           const spinBytes = await readFile(
-            join(
-              await copy("pocket-lines"),
-              "assets/images/spin.png",
-            ),
+            join(await copy("pocket-lines"), "assets/images/spin.png"),
           );
           const halfBytes = spinBytes.subarray(
             0,

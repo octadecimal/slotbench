@@ -1,6 +1,5 @@
 import {
   roundedRectPerimeter,
-  type Box,
   type Paint,
   type Shape,
 } from "mechanaria-engine-core/systems/frontend/stage";
@@ -617,17 +616,23 @@ function computeSheetKey(simple: readonly Shape[]): string {
   if (simple.length === 0) return "";
   let key = `${simple.length}`;
   for (const s of simple) {
+    const fill = typeof s.fill === "string" ? s.fill : "";
+    const line = typeof s.line === "string" ? s.line : "";
     if (s.shape === "rectangle") {
-      key += `;R:${s.x.toFixed(1)},${s.y.toFixed(1)},${s.width.toFixed(1)},${s.height.toFixed(1)},${(s.corner ?? 0).toFixed(1)},${String(s.fill ?? "")},${String(s.line ?? "")},${(s.lineWidth ?? 0).toFixed(2)},${(s.opacity ?? 1).toFixed(4)}`;
-      if (s.holes) {
-        for (const hole of s.holes) {
-          key += `,H:${hole.x.toFixed(1)},${hole.y.toFixed(1)},${hole.width.toFixed(1)},${hole.height.toFixed(1)},${(hole.corner ?? 0).toFixed(1)}`;
+      key += `;R:${s.x.toFixed(1)},${s.y.toFixed(1)},${s.width.toFixed(1)},${s.height.toFixed(1)},${(s.corner ?? 0).toFixed(1)},${fill},${line},${(s.lineWidth ?? 0).toFixed(2)},${(s.opacity ?? 1).toFixed(4)}`;
+      if (s.openings) {
+        for (const hole of s.openings) {
+          if (hole.shape === "rectangle") {
+            key += `,H:${hole.x.toFixed(1)},${hole.y.toFixed(1)},${hole.width.toFixed(1)},${hole.height.toFixed(1)},${(hole.corner ?? 0).toFixed(1)}`;
+          } else {
+            key += `,HP:${hole.points.length}`;
+          }
         }
       }
     } else if (s.shape === "ellipse") {
-      key += `;E:${s.x.toFixed(1)},${s.y.toFixed(1)},${s.width.toFixed(1)},${s.height.toFixed(1)},${String(s.fill ?? "")},${(s.opacity ?? 1).toFixed(4)}`;
+      key += `;E:${s.x.toFixed(1)},${s.y.toFixed(1)},${s.width.toFixed(1)},${s.height.toFixed(1)},${fill},${(s.opacity ?? 1).toFixed(4)}`;
     } else if (s.shape === "polygon") {
-      key += `;P:${s.points.length},${String(s.fill ?? "")},${(s.opacity ?? 1).toFixed(4)}`;
+      key += `;P:${s.points.length},${fill},${(s.opacity ?? 1).toFixed(4)}`;
     }
   }
   return key;
@@ -808,68 +813,75 @@ function buildRingSamples(
   const sw = Math.max(0, w - 2 * r);
   const sh = Math.max(0, h - 2 * r);
   const arc = (Math.PI / 2) * r;
-  const hw = w / 2;
-  const hh = h / 2;
-
   for (let i = 0; i < ringSegments; i++) {
-    let d = ((i / ringSegments) * per) % per;
-    let px = 0;
-    let py = 0;
-    let nx = 0;
-    let ny = -1;
-    if (d < sw) {
-      px = -hw + r + d;
-      py = -hh;
-      nx = 0;
-      ny = -1;
-    } else if ((d -= sw) < arc) {
-      const a = -Math.PI / 2 + (d / arc) * (Math.PI / 2);
-      nx = Math.cos(a);
-      ny = Math.sin(a);
-      px = hw - r + nx * r;
-      py = -hh + r + ny * r;
-    } else if ((d -= arc) < sh) {
-      px = hw;
-      py = -hh + r + d;
-      nx = 1;
-      ny = 0;
-    } else if ((d -= sh) < arc) {
-      const a = (d / arc) * (Math.PI / 2);
-      nx = Math.cos(a);
-      ny = Math.sin(a);
-      px = hw - r + nx * r;
-      py = hh - r + ny * r;
-    } else if ((d -= arc) < sw) {
-      px = hw - r - d;
-      py = hh;
-      nx = 0;
-      ny = 1;
-    } else if ((d -= sw) < arc) {
-      const a = Math.PI / 2 + (d / arc) * (Math.PI / 2);
-      nx = Math.cos(a);
-      ny = Math.sin(a);
-      px = -hw + r + nx * r;
-      py = hh - r + ny * r;
-    } else if ((d -= arc) < sh) {
-      px = -hw;
-      py = hh - r - d;
-      nx = -1;
-      ny = 0;
-    } else {
-      d -= sh;
-      const a = Math.PI + (arc > 0 ? (d / arc) * (Math.PI / 2) : 0);
-      nx = Math.cos(a);
-      ny = Math.sin(a);
-      px = -hw + r + nx * r;
-      py = -hh + r + ny * r;
-    }
-    innerX[i] = px - nx * halfIn;
-    innerY[i] = py - ny * halfIn;
-    outerX[i] = px + nx * halfOut;
-    outerY[i] = py + ny * halfOut;
+    const pos = pointNormalOnRoundedRect(
+      w,
+      h,
+      r,
+      sw,
+      sh,
+      arc,
+      ((i / ringSegments) * per) % per,
+    );
+    innerX[i] = pos.px - pos.nx * halfIn;
+    innerY[i] = pos.py - pos.ny * halfIn;
+    outerX[i] = pos.px + pos.nx * halfOut;
+    outerY[i] = pos.py + pos.ny * halfOut;
   }
 
   return { innerX, innerY, outerX, outerY };
+}
+
+function pointNormalOnRoundedRect(
+  w: number,
+  h: number,
+  r: number,
+  sw: number,
+  sh: number,
+  arc: number,
+  dist: number,
+): {
+  readonly px: number;
+  readonly py: number;
+  readonly nx: number;
+  readonly ny: number;
+} {
+  const hw = w / 2;
+  const hh = h / 2;
+  let d = dist;
+  if (d < sw) return { px: -hw + r + d, py: -hh, nx: 0, ny: -1 };
+  d -= sw;
+  if (d < arc) {
+    const a = -Math.PI / 2 + (d / arc) * (Math.PI / 2);
+    const nx = Math.cos(a);
+    const ny = Math.sin(a);
+    return { px: hw - r + nx * r, py: -hh + r + ny * r, nx, ny };
+  }
+  d -= arc;
+  if (d < sh) return { px: hw, py: -hh + r + d, nx: 1, ny: 0 };
+  d -= sh;
+  if (d < arc) {
+    const a = (d / arc) * (Math.PI / 2);
+    const nx = Math.cos(a);
+    const ny = Math.sin(a);
+    return { px: hw - r + nx * r, py: hh - r + ny * r, nx, ny };
+  }
+  d -= arc;
+  if (d < sw) return { px: hw - r - d, py: hh, nx: 0, ny: 1 };
+  d -= sw;
+  if (d < arc) {
+    const a = Math.PI / 2 + (d / arc) * (Math.PI / 2);
+    const nx = Math.cos(a);
+    const ny = Math.sin(a);
+    return { px: -hw + r + nx * r, py: hh - r + ny * r, nx, ny };
+  }
+  d -= arc;
+  if (d < sh) return { px: -hw, py: hh - r - d, nx: -1, ny: 0 };
+  d -= sh;
+  const a = Math.PI + (arc > 0 ? (d / arc) * (Math.PI / 2) : 0);
+  const nx = Math.cos(a);
+  const ny = Math.sin(a);
+  return { px: -hw + r + nx * r, py: -hh + r + ny * r, nx, ny };
 }
 
 function buildLightTexture(
@@ -899,8 +911,7 @@ function buildLightTexture(
     const coreBase = smoothstep01((coreHalf + 0.9 - distPx) / 1.8);
     for (let x = 0; x < width; x++) {
       const u = x / (width - 1);
-      const endTaper =
-        smoothstep01(u / edgeU) * smoothstep01((1 - u) / edgeU);
+      const endTaper = smoothstep01(u / edgeU) * smoothstep01((1 - u) / edgeU);
       const halo = haloBase * endTaper;
       const core = coreBase * endTaper;
       const idx = (y * width + x) * 4;

@@ -257,29 +257,32 @@ export function glowShape(
     scaleY: state.s,
     opacity: g,
     blend: "add",
-    shapes: cachedDefs(`glow:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`, () => [
-      {
-        shape: "ellipse",
-        x: -R,
-        y: -R,
-        width: 2 * R,
-        height: 2 * R,
-        fill: {
-          kind: "radial",
-          x0: 0,
-          y0: 0,
-          r0: 0,
-          x1: 0,
-          y1: 0,
-          r1: R,
-          stops: [
-            { offset: 0, color: gcol(base, 1), opacity: 1 },
-            { offset: 0.55, color: gcol(base, 0.9), opacity: 0.45 },
-            { offset: 1, color: gcol(base, 0.8), opacity: 0 },
-          ],
+    shapes: cachedDefs(
+      `glow:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
+      () => [
+        {
+          shape: "ellipse",
+          x: -R,
+          y: -R,
+          width: 2 * R,
+          height: 2 * R,
+          fill: {
+            kind: "radial",
+            x0: 0,
+            y0: 0,
+            r0: 0,
+            x1: 0,
+            y1: 0,
+            r1: R,
+            stops: [
+              { offset: 0, color: gcol(base, 1), opacity: 1 },
+              { offset: 0.55, color: gcol(base, 0.9), opacity: 0.45 },
+              { offset: 1, color: gcol(base, 0.8), opacity: 0 },
+            ],
+          },
         },
-      },
-    ]),
+      ],
+    ),
   };
 }
 
@@ -411,16 +414,7 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
   const cornerDefs = cachedDefs(
     `corners:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
     () =>
-      cornersFrameShapes(
-        -w0 / 2,
-        -h0 / 2,
-        w0,
-        h0,
-        r0,
-        fullArm,
-        scale,
-        base,
-      ),
+      cornersFrameShapes(-w0 / 2, -h0 / 2, w0, h0, r0, fullArm, scale, base),
   );
   for (const region of [
     {

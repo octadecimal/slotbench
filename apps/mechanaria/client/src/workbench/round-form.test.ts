@@ -10,7 +10,8 @@ afterEach(() => {
 it("reports an unsettleable bet on change, clears old settlement, and recovers on a valid bet", () => {
   type Listener = () => void;
   const listeners = new Map<string, Listener[]>();
-  const created: Record<string, { value: string; selectedIndex: number }[]> = {};
+  const created: Record<string, { value: string; selectedIndex: number }[]> =
+    {};
   vi.stubGlobal("document", {
     createElement: (tag: string) => {
       const el = {
@@ -33,7 +34,7 @@ it("reports an unsettleable bet on change, clears old settlement, and recovers o
     createTextNode: (text: string) => ({ textContent: text }),
   });
 
-  const { graph } = openHeadless();
+  const { graph } = openHeadless(() => Promise.resolve({}));
   graph.model.writeMany({
     "settled.bet": "100",
     "settled.win": "500",
@@ -43,10 +44,8 @@ it("reports an unsettleable bet on change, clears old settlement, and recovers o
   const cappedRound = { ...win, wager: "7" };
 
   const notes: string[] = [];
-  const { form } = createRoundForm(
-    graph,
-    { capped: cappedRound },
-    (msg) => notes.push(msg),
+  const { form } = createRoundForm(graph, { capped: cappedRound }, (msg) =>
+    notes.push(msg),
   );
   expect(form).toBeDefined();
 

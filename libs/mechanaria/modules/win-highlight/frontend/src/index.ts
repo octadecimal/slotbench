@@ -427,7 +427,9 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         strength() === 0 &&
         ((sheetStart !== undefined && at - sheetStart < sheetFadeMs) ||
           kept.some(
-            (e) => e.startedAt !== -Infinity && at - e.startedAt < boxRules.stillFadeMs,
+            (e) =>
+              e.startedAt !== -Infinity &&
+              at - e.startedAt < boxRules.stillFadeMs,
           ));
       if (
         animate &&
@@ -462,7 +464,9 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       strength() === 0 &&
       ((sheetStart !== undefined && at - sheetStart < sheetFadeMs) ||
         kept.some(
-          (e) => e.startedAt !== -Infinity && at - e.startedAt < boxRules.stillFadeMs,
+          (e) =>
+            e.startedAt !== -Infinity &&
+            at - e.startedAt < boxRules.stillFadeMs,
         ));
     if (
       animate &&
