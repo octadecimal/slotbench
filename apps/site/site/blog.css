@@ -297,6 +297,9 @@ html:not(.js) #wait .pause[hidden] { display: none; }
 #swap .tag [data-state="lost"]::before { background: var(--o); }
 @media (max-width: 699.98px) { #swap .tag { left: 8px; bottom: 8px; padding: 4px 9px; font-size: 12px; gap: 6px; } }
 @media (prefers-reduced-motion: reduce) { #swap .symbol { transition: none; } }
+html.js #swap:not(.ready):not(.failed) figcaption > span,
+html.js #swap:not(.ready):not(.failed) .again[hidden] { display: inline-flex; visibility: hidden; }
+#swap.failed figcaption :is(.pause, .again, > span) { display: none; }
 
 html:not(.js) :is(#judge, .belong-interactive) { display: none; }
 html:not(.js) #visitor .helmet { display: none; }

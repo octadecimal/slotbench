@@ -71,6 +71,7 @@ function visitorFigure(box) {
     clearAnimations();
     swapped = !swapped;
     box.classList.toggle("swapped", swapped);
+    star.setAttribute("aria-hidden", String(swapped));
     before.hidden = swapped;
     after.hidden = !swapped;
     button.setAttribute(
@@ -162,17 +163,20 @@ function judgeFigure(box) {
   const hintEl = required(box.querySelector(".hint"));
   const scoreEl = required(box.querySelector(".score"));
   const againEl = required(box.querySelector("figcaption .again"));
+  const liveEl = required(box.querySelector(".sr[role='status']"));
   if (
     !rounds.length ||
     !(hintEl instanceof HTMLElement) ||
     !(scoreEl instanceof HTMLElement) ||
-    !(againEl instanceof HTMLButtonElement)
+    !(againEl instanceof HTMLButtonElement) ||
+    !(liveEl instanceof HTMLElement)
   ) {
     throw new Error("Incomplete judge figure");
   }
   const hint = hintEl;
   const score = scoreEl;
   const again = againEl;
+  const live = liveEl;
 
   let current = 0;
   let agreed = 0;
@@ -215,25 +219,26 @@ function judgeFigure(box) {
     }
 
     const verdict = required(round.querySelector(".verdict"));
+    const verdictText = verdict instanceof HTMLElement ? (verdict.textContent ?? "") : "";
     if (verdict instanceof HTMLElement) {
-      const text = verdict.textContent ?? "";
       verdict.hidden = false;
-      verdict.textContent = text;
     }
 
     hint.hidden = true;
     again.hidden = false;
     if (current < rounds.length - 1) {
       again.textContent = "Next game";
+      live.textContent = verdictText;
     } else {
-      score.textContent = `You and our judge agreed on ${agreed} of ${rounds.length} games.`;
+      const scoreText = `You and our judge agreed on ${agreed} of ${rounds.length} games.`;
+      score.textContent = scoreText;
       again.textContent = "Play again";
+      live.textContent = `${verdictText} ${scoreText}`;
     }
+    again.focus({ preventScroll: true });
   }
 
   for (const round of rounds) {
-    const verdict = round.querySelector(".verdict");
-    if (verdict instanceof HTMLElement) verdict.setAttribute("role", "status");
     for (const button of round.querySelectorAll("button[data-set]")) {
       if (button instanceof HTMLButtonElement) {
         button.addEventListener("click", () => pickSet(round, button));
@@ -252,6 +257,7 @@ function judgeFigure(box) {
   }
 
   again.addEventListener("click", () => {
+    live.textContent = "";
     if (current < rounds.length - 1) {
       required(rounds[current]).hidden = true;
       current += 1;
@@ -290,7 +296,15 @@ function swapFigure(box) {
   const view = required(box.querySelector(".view"));
   const scenes = /** @type {HTMLElement[]} */ ([...view.querySelectorAll(".scene")]);
   const again = required(box.querySelector("figcaption .again"));
-  if (!(view instanceof HTMLElement) || scenes.length !== 2 || !(again instanceof HTMLButtonElement)) {
+  const pause = required(box.querySelector("figcaption .pause"));
+  const instruction = required(box.querySelector("figcaption > span"));
+  if (
+    !(view instanceof HTMLElement) ||
+    scenes.length !== 2 ||
+    !(again instanceof HTMLButtonElement) ||
+    !(pause instanceof HTMLButtonElement) ||
+    !(instruction instanceof HTMLElement)
+  ) {
     throw new Error("Incomplete swap figure");
   }
   const sceneA = required(scenes[0]);
@@ -393,13 +407,32 @@ function swapFigure(box) {
   /** @param {Pair} pair */
   function applyRest(pair) {
     if (!pair.away) {
-      pair.a.style.transform = "";
-      pair.b.style.transform = "";
+      pair.a.style.translate = "";
+      pair.b.style.translate = "";
       return;
     }
     const { dx, dy } = delta(pair);
-    pair.a.style.transform = `translate(${dx}px, ${dy}px)`;
-    pair.b.style.transform = `translate(${-dx}px, ${-dy}px)`;
+    pair.a.style.translate = `${dx}px ${dy}px`;
+    pair.b.style.translate = `${-dx}px ${-dy}px`;
+  }
+
+  function settleFlights() {
+    for (const pair of pairs) {
+      if (pair.animA || pair.animB) {
+        const animA = pair.animA;
+        const animB = pair.animB;
+        pair.animA = undefined;
+        pair.animB = undefined;
+        animA?.cancel();
+        animB?.cancel();
+        pair.a.classList.remove("flying");
+        pair.b.classList.remove("flying");
+        pair.landedAway = pair.away;
+      }
+      applyRest(pair);
+    }
+    bulkEndTime = 0;
+    updateTags();
   }
 
   /** @param {Pair} pair @param {boolean} toAway @param {number} delay */
@@ -413,6 +446,8 @@ function swapFigure(box) {
     pair.animB?.cancel();
     pair.animA = undefined;
     pair.animB = undefined;
+    pair.a.style.translate = "";
+    pair.b.style.translate = "";
 
     if (motion.matches) {
       pair.landedAway = toAway;
@@ -533,48 +568,17 @@ function swapFigure(box) {
   });
 
   new ResizeObserver(() => {
-    for (const pair of pairs) {
-      if (!pair.animA) applyRest(pair);
-    }
+    settleFlights();
   }).observe(view);
 
-  again.hidden = false;
+  motion.addEventListener("change", () => {
+    if (motion.matches) settleFlights();
+  });
+
   updateTags();
 
-  const playback = player(
-    box,
-    "swap",
-    (dt) => {
-      if (!ready || !playing) return;
-      if (manual) {
-        if (!hovering && playback.autoplay) {
-          idleTime += dt;
-          if (idleTime >= 8) {
-            manual = false;
-            idleTime = 0;
-            phase = "home";
-            phaseTime = 0;
-            swapAll(false);
-          }
-        }
-        return;
-      }
-      if (hovering || performance.now() < bulkEndTime) return;
-      phaseTime += dt;
-      if (phase === "home" && phaseTime >= 2.6) {
-        phase = "away";
-        phaseTime = 0;
-        swapAll(true);
-      } else if (phase === "away" && phaseTime >= 3.4) {
-        phase = "home";
-        phaseTime = 0;
-        swapAll(false);
-      }
-    },
-    (active) => {
-      playing = active;
-    },
-  );
+  /** @type {ReturnType<typeof player> | undefined} */
+  let playback;
 
   const allSymbols = pairs.flatMap((pair) => [pair.a, pair.b]);
   for (const img of allSymbols) img.loading = "eager";
@@ -586,9 +590,49 @@ function swapFigure(box) {
   ).then(
     () => {
       ready = true;
+      box.classList.add("ready");
+      again.hidden = false;
+      playback = player(
+        box,
+        "swap",
+        (dt) => {
+          if (!ready || !playing) return;
+          if (manual) {
+            if (!hovering && playback?.autoplay) {
+              idleTime += dt;
+              if (idleTime >= 8) {
+                manual = false;
+                idleTime = 0;
+                phase = "home";
+                phaseTime = 0;
+                swapAll(false);
+              }
+            }
+            return;
+          }
+          if (hovering || performance.now() < bulkEndTime) return;
+          phaseTime += dt;
+          if (phase === "home" && phaseTime >= 2.6) {
+            phase = "away";
+            phaseTime = 0;
+            swapAll(true);
+          } else if (phase === "away" && phaseTime >= 3.4) {
+            phase = "home";
+            phaseTime = 0;
+            swapAll(false);
+          }
+        },
+        (active) => {
+          playing = active;
+        },
+      );
     },
     () => {
       ready = false;
+      box.classList.add("failed");
+      pause.hidden = true;
+      again.hidden = true;
+      instruction.hidden = true;
     },
   );
 }

@@ -181,7 +181,8 @@ export function belong(scenariaCard: string) {
   <figure class="toy" id="judge"><div class="view">
       ${rounds.map(round).join("\n      ")}
     </div>
-    <figcaption><span class="hint"><span class="mouse">Click the set that fits its game best.</span><span class="touch">Tap the set that fits its game best.</span></span><span class="score" role="status"></span><button class="again" type="button" hidden>Next game</button></figcaption>
+    <figcaption><span class="hint"><span class="mouse">Click the set that fits its game best.</span><span class="touch">Tap the set that fits its game best.</span></span><span class="score"></span><button class="again" type="button" hidden>Next game</button></figcaption>
+    <p class="sr" role="status"></p>
   </figure>
   <p>The shiniest set never won. Not once in four games.</p>
   <p>We asked a few AI judges as well. They put the shiny set first in two of the games. Taste is still a job for a person.</p>
