@@ -55,7 +55,13 @@ export const reactTypes: readonly LibraryType[] = [
 export const mayImport: Readonly<Record<LibraryType, readonly string[]>> = {
   core: [],
   systems: ["type:core", readsPackages],
-  folder: ["type:core", "type:systems", "type:module", readsPackages],
+  folder: [
+    "type:core",
+    "type:systems",
+    "type:module",
+    "type:group",
+    readsPackages,
+  ],
   module: ["type:core", readsPackages],
   group: ["type:core", "type:module"],
   game: ["type:core"],

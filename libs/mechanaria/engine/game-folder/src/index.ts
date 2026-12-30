@@ -74,7 +74,13 @@ function fingerprint(parts: readonly Buffer[]) {
   return hash.digest("hex");
 }
 
-export { prepareStandaloneData, type OpenedGameFolder } from "./standalone.ts";
+export {
+  backendRegistryFor,
+  prepareStandaloneData,
+  validateBackendGame,
+  type OpenedGameFolder,
+  type ValidatedBackendGame,
+} from "./standalone.ts";
 
 /** Checks a game before anything serves it, and takes a snapshot of its public files. */
 export async function readGameFolder(folder: string) {

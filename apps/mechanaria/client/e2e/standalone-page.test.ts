@@ -307,7 +307,7 @@ test.describe("standalone page without a server", () => {
     await writeFile(join(badGame, "game.json"), JSON.stringify(badDoc));
     await expect(
       runBuild(badGame, join(temp, "bad-out"), true),
-    ).rejects.toThrow(/standalone session settings/i);
+    ).rejects.toThrow(/What the settings make of a session/i);
 
     await writeFile(join(badGame, "math/sample-six.tar"), "damaged-archive");
     await expect(
