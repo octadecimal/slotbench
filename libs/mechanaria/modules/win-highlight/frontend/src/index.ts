@@ -190,6 +190,10 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       }
       if (prepGlows.length > 0) glowDrawing?.prepare?.(prepGlows);
     }
+
+    if (style === "symbols") {
+      reelArea?.prepareSymbolGlows?.();
+    }
   };
   prebuildBoxes();
 

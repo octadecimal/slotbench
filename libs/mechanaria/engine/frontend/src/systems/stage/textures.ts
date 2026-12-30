@@ -10,8 +10,28 @@ export interface CroppedMask {
   readonly fullSize: { readonly width: number; readonly height: number };
 }
 
+/** Maximum core dimension (px) for pre-baked symbol glow textures. */
+export const symbolGlowMaxCore = 64;
+
 /** Fractional padding on each side of a pre-baked symbol glow texture. */
 export const symbolGlowPadRatio = 0.16;
+
+/** Pixel dimensions of a pre-baked symbol glow texture for a symbol of `width` × `height`. */
+export function symbolGlowDimensions(width: number, height: number) {
+  const scale = Math.min(1, symbolGlowMaxCore / Math.max(1, width, height));
+  const coreWidth = Math.max(1, Math.round(width * scale));
+  const coreHeight = Math.max(1, Math.round(height * scale));
+  const padX = Math.max(4, Math.round(coreWidth * symbolGlowPadRatio));
+  const padY = Math.max(4, Math.round(coreHeight * symbolGlowPadRatio));
+  return {
+    coreWidth,
+    coreHeight,
+    padX,
+    padY,
+    width: coreWidth + padX * 2,
+    height: coreHeight + padY * 2,
+  };
+}
 
 export interface SymbolGlow {
   readonly texture: Texture;
@@ -44,11 +64,6 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
       ]),
     ),
   ];
-  const symbolImageIds = new Set<string>(
-    layouts.flatMap(({ symbols }) =>
-      [...symbols.values()].map(({ symbol }) => symbol.id),
-    ),
-  );
   // Several images may be one file. Every opened bitmap has one owner in `owned` from
   // the moment it exists, so timeout, cancellation, concurrency, and close() never leak.
   const decoded = new Map<Uint8Array, { texture: Texture; empty: boolean }>();
@@ -71,7 +86,7 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
   const reelMasks = new Map<string, CroppedMask>();
   const symbolGlows = new Map<string, SymbolGlow>();
   const ownedGlows = new Set<SymbolGlow>();
-  const glowsByBytes = new Map<Uint8Array, SymbolGlow>();
+  const glowsByTexture = new Map<Texture, SymbolGlow>();
   let closed = false;
   const close = () => {
     if (closed) return;
@@ -88,7 +103,7 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
       glow.texture.destroy(true);
     }
     ownedGlows.clear();
-    glowsByBytes.clear();
+    glowsByTexture.clear();
     symbolGlows.clear();
   };
   const textures = new Map<string, Texture>();
@@ -108,21 +123,6 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
         if (entry.empty) emptyImages.add(id);
       }
       checkSize(id, texture, { width, height });
-    }
-    for (const id of symbolImageIds) {
-      const texture = textures.get(id);
-      if (!texture || emptyImages.has(id)) continue;
-      const bytes = assets.image(id);
-      let glow = glowsByBytes.get(bytes);
-      if (!glow) {
-        const built = buildSymbolGlow(texture.source.resource as ImageBitmap);
-        if (built) {
-          ownedGlows.add(built);
-          glowsByBytes.set(bytes, built);
-          glow = built;
-        }
-      }
-      if (glow) symbolGlows.set(id, glow);
     }
     for (const { reelClip } of layouts) {
       const id = reelClip?.imageId;
@@ -233,11 +233,61 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
     }
   };
 
+  /**
+   * Lazily builds pre-baked symbol glow textures for the given symbol image ids (only
+   * called when a game uses `symbols` win presentation). Destroys any newly built glow
+   * textures if a later symbol throws, and leaves `close()` owning every committed glow.
+   */
+  const prepareSymbolGlows = (
+    imageIds: Iterable<string>,
+  ): ReadonlyMap<string, SymbolGlow> => {
+    const result = new Map<string, SymbolGlow>();
+    if (closed) return result;
+    const newlyBuilt = new Map<Texture, SymbolGlow>();
+    const newlyMapped = new Map<string, SymbolGlow>();
+    try {
+      for (const id of imageIds) {
+        const existing = symbolGlows.get(id) ?? newlyMapped.get(id);
+        if (existing) {
+          result.set(id, existing);
+          continue;
+        }
+        const texture = textures.get(id);
+        if (!texture || texture.destroyed || emptyImages.has(id)) continue;
+        let glow = glowsByTexture.get(texture) ?? newlyBuilt.get(texture);
+        if (!glow) {
+          const built = buildSymbolGlow(texture.source.resource as ImageBitmap);
+          if (built) {
+            newlyBuilt.set(texture, built);
+            glow = built;
+          }
+        }
+        if (glow) {
+          newlyMapped.set(id, glow);
+          result.set(id, glow);
+        }
+      }
+    } catch (error) {
+      for (const glow of newlyBuilt.values()) {
+        glow.texture.destroy(true);
+      }
+      throw error;
+    }
+    for (const [texture, glow] of newlyBuilt) {
+      ownedGlows.add(glow);
+      glowsByTexture.set(texture, glow);
+    }
+    for (const [id, glow] of newlyMapped) {
+      symbolGlows.set(id, glow);
+    }
+    return result;
+  };
+
   return {
     textures,
     emptyImages: emptyImages as ReadonlySet<string>,
     reelMasks,
-    symbolGlows: symbolGlows as ReadonlyMap<string, SymbolGlow>,
+    prepareSymbolGlows,
     close,
     decodeExtra,
   };
@@ -256,14 +306,8 @@ function buildSymbolGlow(bitmap: ImageBitmap): SymbolGlow | undefined {
   ) {
     return undefined;
   }
-  const maxCore = 64;
-  const scale = Math.min(1, maxCore / Math.max(1, bitmap.width, bitmap.height));
-  const coreWidth = Math.max(1, Math.round(bitmap.width * scale));
-  const coreHeight = Math.max(1, Math.round(bitmap.height * scale));
-  const padX = Math.max(4, Math.round(coreWidth * symbolGlowPadRatio));
-  const padY = Math.max(4, Math.round(coreHeight * symbolGlowPadRatio));
-  const width = coreWidth + padX * 2;
-  const height = coreHeight + padY * 2;
+  const { coreWidth, coreHeight, padX, padY, width, height } =
+    symbolGlowDimensions(bitmap.width, bitmap.height);
 
   const ctx =
     typeof OffscreenCanvas !== "undefined"

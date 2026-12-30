@@ -26,8 +26,10 @@ import {
   DrawnReel,
   type DrawnPartGpuHooks,
   type SymbolCellSlot,
+  type SymbolImageLook,
   type SymbolLook,
 } from "./drawn-part.ts";
+import { runSyncPreloadStep } from "./preload.ts";
 import type { CroppedMask, SymbolGlow } from "./textures.ts";
 
 const pixiMatrix = ({ a, b, c, d, tx, ty }: Matrix) =>
@@ -143,7 +145,9 @@ export function buildScene(
   symbolHost: () => SymbolClipHost | undefined = () => undefined,
   gpuHooks?: DrawnPartGpuHooks,
   emptyImages?: ReadonlySet<string>,
-  symbolGlows?: ReadonlyMap<string, SymbolGlow>,
+  prepareSymbolGlows?: (
+    imageIds: Iterable<string>,
+  ) => ReadonlyMap<string, SymbolGlow>,
 ) {
   const maskTexture =
     reelMask === undefined
@@ -223,46 +227,46 @@ export function buildScene(
       if (!texture) throw new Error(`"${id}" was not decoded.`);
       return { texture, tint, matrix: pixiMatrix(transform) };
     };
-    const glowOf = ({ id, width, height, transform }: SceneSymbolImage) => {
-      const glow = symbolGlows?.get(id);
-      if (!glow) return undefined;
-      const kx = width / glow.coreWidth;
-      const ky = height / glow.coreHeight;
-      return {
-        texture: glow.texture,
-        tint: "#ffffff",
-        matrix: new PixiMatrix(
-          transform.a * kx,
-          transform.b * kx,
-          transform.c * ky,
-          transform.d * ky,
-          transform.tx -
-            transform.a * glow.padX * kx -
-            transform.c * glow.padY * ky,
-          transform.ty -
-            transform.b * glow.padX * kx -
-            transform.d * glow.padY * ky,
-        ),
-      };
-    };
     return {
       landscape: pictures(wide),
       portrait: pictures(tall ?? wide),
+      symbolSpecs: wide.symbols,
       symbols: new Map<string, SymbolLook>(
-        [...wide.symbols].map(([id, { symbol, shadow }]) => {
-          const glow = glowOf(symbol);
-          return [
-            id,
-            {
-              symbol: image(symbol),
-              ...(shadow && { shadow: image(shadow) }),
-              ...(glow && { glow }),
-            },
-          ];
-        }),
+        [...wide.symbols].map(([id, { symbol, shadow }]) => [
+          id,
+          {
+            symbol: image(symbol),
+            ...(shadow && { shadow: image(shadow) }),
+          },
+        ]),
       ),
     };
   }
+  const glowLookOf = (
+    { id, width, height, transform }: SceneSymbolImage,
+    glows: ReadonlyMap<string, SymbolGlow>,
+  ): SymbolImageLook | undefined => {
+    const glow = glows.get(id);
+    if (!glow) return undefined;
+    const kx = width / glow.coreWidth;
+    const ky = height / glow.coreHeight;
+    return {
+      texture: glow.texture,
+      tint: "#ffffff",
+      matrix: new PixiMatrix(
+        transform.a * kx,
+        transform.b * kx,
+        transform.c * ky,
+        transform.d * ky,
+        transform.tx -
+          transform.a * glow.padX * kx -
+          transform.c * glow.padY * ky,
+        transform.ty -
+          transform.b * glow.padX * kx -
+          transform.d * glow.padY * ky,
+      ),
+    };
+  };
   const normal = prepareLook(scene, scene.portrait);
   const looks = new Map(
     [...(scene.looks ?? [])].map(([id, { landscape, portrait }]) => [
@@ -270,6 +274,42 @@ export function buildScene(
       prepareLook(landscape, portrait),
     ]),
   );
+  const cleanupCallbacks: (() => void)[] = [];
+  let glowsAttempted = false;
+  const ensureSymbolGlows = () => {
+    if (glowsAttempted) return;
+    glowsAttempted = true;
+    if (!prepareSymbolGlows) return;
+    runSyncPreloadStep("Symbol glow preload", () => {
+      const allLooks = [normal, ...looks.values()];
+      const imageIds = new Set<string>();
+      for (const entry of allLooks) {
+        for (const { symbol } of entry.symbolSpecs.values()) {
+          if (!emptyImages?.has(symbol.id)) imageIds.add(symbol.id);
+        }
+      }
+      if (imageIds.size === 0) return;
+      const builtGlows = prepareSymbolGlows(imageIds);
+      if (builtGlows.size === 0) return;
+      for (const entry of allLooks) {
+        for (const [symId, { symbol }] of entry.symbolSpecs) {
+          const glow = glowLookOf(symbol, builtGlows);
+          const existing = entry.symbols.get(symId);
+          if (glow && existing) {
+            entry.symbols.set(symId, { ...existing, glow });
+          }
+        }
+      }
+      const glowTextures = [
+        ...new Set([...builtGlows.values()].map((g) => g.texture)),
+      ];
+      if (glowTextures.length > 0) {
+        const unregister = gpuHooks?.registerTextures?.(() => glowTextures);
+        if (unregister) cleanupCallbacks.push(unregister);
+        gpuHooks?.uploadTextures?.(glowTextures);
+      }
+    });
+  };
   let look = normal;
   type PreparedLook = typeof normal;
   type ArtPicture =
@@ -475,6 +515,7 @@ export function buildScene(
     let symbolWinHooks:
       | {
           readonly setSymbolWin: (state: SymbolWinState | undefined) => void;
+          readonly prepareSymbolGlows: () => void;
           readonly onLookChanged: () => void;
         }
       | undefined;
@@ -698,6 +739,10 @@ export function buildScene(
         setSymbolWin(next) {
           activeSymbolWin = next;
           renderSymbolWin();
+        },
+        prepareSymbolGlows() {
+          ensureSymbolGlows();
+          if (activeSymbolWin) renderSymbolWin();
         },
         onLookChanged() {
           if (activeSymbolWin) renderSymbolWin();
@@ -1211,6 +1256,7 @@ export function buildScene(
     },
     dispose() {
       clearTransition();
+      for (const cleanup of cleanupCallbacks.splice(0)) cleanup();
       for (const sprite of blendArt.values()) {
         if (!sprite.destroyed) sprite.destroy();
       }

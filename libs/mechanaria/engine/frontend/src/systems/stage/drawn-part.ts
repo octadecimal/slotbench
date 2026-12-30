@@ -748,6 +748,7 @@ export class DrawnElement extends DrawnPart implements StageElement {
   readonly #part: ((name: string) => StagePart | undefined) | undefined;
   readonly #setSymbolWin:
     ((state: SymbolWinState | undefined) => void) | undefined;
+  readonly #prepareSymbolGlows: (() => void) | undefined;
   readonly #onLookChanged: (() => void) | undefined;
 
   constructor(
@@ -766,6 +767,7 @@ export class DrawnElement extends DrawnPart implements StageElement {
     gpuHooks?: DrawnPartGpuHooks,
     symbolWinHooks?: {
       readonly setSymbolWin: (state: SymbolWinState | undefined) => void;
+      readonly prepareSymbolGlows?: () => void;
       readonly onLookChanged: () => void;
     },
   ) {
@@ -790,6 +792,7 @@ export class DrawnElement extends DrawnPart implements StageElement {
     this.pickable = pickable;
     this.#part = part;
     this.#setSymbolWin = symbolWinHooks?.setSymbolWin;
+    this.#prepareSymbolGlows = symbolWinHooks?.prepareSymbolGlows;
     this.#onLookChanged = symbolWinHooks?.onLookChanged;
   }
   reel(column: number) {
@@ -800,6 +803,9 @@ export class DrawnElement extends DrawnPart implements StageElement {
   }
   setSymbolWin(state: SymbolWinState | undefined) {
     this.#setSymbolWin?.(state);
+  }
+  prepareSymbolGlows() {
+    this.#prepareSymbolGlows?.();
   }
   endSymbolClip(request: {
     readonly clip: string;

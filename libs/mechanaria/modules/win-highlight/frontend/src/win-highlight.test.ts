@@ -2489,5 +2489,27 @@ describe("gilded and corners boxes", () => {
       running.snap();
       expect(readSymbolWin()).toBeUndefined();
     });
+
+    it("prepares symbol glows on startup only for symbols style, never for boxes", () => {
+      const boxesRun = open({
+        time: 600,
+        style: "boxes",
+        references: { root: rootRef, cells, sound: chime },
+      });
+      expect(
+        boxesRun.stage.snapshot().scenes["table"]?.elements["reels"]
+          ?.symbolGlowsPrepared,
+      ).toBeUndefined();
+
+      const symbolsRun = open({
+        time: 600,
+        style: "symbols",
+        references: { root: rootRef, cells, sound: chime },
+      });
+      expect(
+        symbolsRun.stage.snapshot().scenes["table"]?.elements["reels"]
+          ?.symbolGlowsPrepared,
+      ).toBe(true);
+    });
   });
 });

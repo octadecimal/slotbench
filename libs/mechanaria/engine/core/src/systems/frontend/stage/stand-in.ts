@@ -73,6 +73,7 @@ export interface PartSnapshot {
 export interface ElementSnapshot extends PartSnapshot {
   readonly reels: readonly PartSnapshot[];
   readonly symbolWin?: SymbolWinState;
+  readonly symbolGlowsPrepared?: true;
 }
 
 /** Snapshot of one scene on the stand-in stage. */
@@ -604,6 +605,7 @@ class RecordedElement extends RecordedPart implements StageElement {
   readonly #symbolHost: () => SymbolClipHost | undefined;
   readonly #part: ((name: string) => StagePart | undefined) | undefined;
   #symbolWin: SymbolWinState | undefined;
+  #symbolGlowsPrepared = false;
 
   constructor(
     sceneId: string,
@@ -648,6 +650,9 @@ class RecordedElement extends RecordedPart implements StageElement {
           winners: state.winners.map((w) => ({ ...w })),
         }
       : undefined;
+  }
+  prepareSymbolGlows() {
+    this.#symbolGlowsPrepared = true;
   }
   endSymbolClip(request: {
     readonly clip: string;
@@ -703,6 +708,7 @@ class RecordedElement extends RecordedPart implements StageElement {
           winners: this.#symbolWin.winners.map((w) => ({ ...w })),
         },
       }),
+      ...(this.#symbolGlowsPrepared && { symbolGlowsPrepared: true as const }),
     };
   }
   reel(column: number) {

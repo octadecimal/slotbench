@@ -38,8 +38,13 @@ import {
   createSharpnessController,
   type MaxSharpness,
 } from "./sharpness.ts";
-import { loadTextures } from "./textures.ts";
+import {
+  loadTextures,
+  symbolGlowDimensions,
+  symbolGlowPadRatio,
+} from "./textures.ts";
 
+export { symbolGlowDimensions, symbolGlowPadRatio };
 export type { CanvasCorners, MaxSharpness };
 
 export interface StageOptions {
@@ -145,8 +150,14 @@ async function openStage(
   }: StageOptions,
   taken: (() => void)[],
 ): Promise<Omit<PageStage, "stop">> {
-  const { textures, emptyImages, reelMasks, symbolGlows, close, decodeExtra } =
-    await loadTextures(Object.values(scenes), assets);
+  const {
+    textures,
+    emptyImages,
+    reelMasks,
+    prepareSymbolGlows,
+    close,
+    decodeExtra,
+  } = await loadTextures(Object.values(scenes), assets);
   taken.push(close);
   if (used.has(canvas)) {
     throw new Error(
@@ -428,11 +439,9 @@ async function openStage(
       if (!emptyImages.has(id)) visibleTextures.push(tex);
     }
     const maskTextures = [...reelMasks.values()].map((m) => m.texture);
-    const glowTextures = [...symbolGlows.values()].map((g) => g.texture);
     const allTextures: Texture[] = [
       ...visibleTextures,
       ...maskTextures,
-      ...glowTextures,
       ...(motionPrepared?.textures ?? []),
     ];
     for (const getTextures of textureProviders) {
@@ -496,7 +505,7 @@ async function openStage(
             host,
             gpuHooks,
             emptyImages,
-            symbolGlows,
+            prepareSymbolGlows,
           ),
         },
       ] as const;

@@ -83,6 +83,8 @@ export interface StagePart {
   show(visible: boolean): void;
   /** Sets or clears symbol-win presentation inside a reel area (dark sheet + promoted winners). */
   setSymbolWin?(state: SymbolWinState | undefined): void;
+  /** Prebuilds and uploads symbol glow textures for `symbols` win presentation. */
+  prepareSymbolGlows?(): void;
   /** In front of its art and of what was attached before. */
   attachText(look: TextLook): TextNode;
   attachDrawing(): DrawingNode;
