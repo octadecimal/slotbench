@@ -940,12 +940,32 @@ body {
       gap: 3px;
     }
   }
+
+  @container mbar (max-width: 285px) {
+    .button-icon {
+      width: 26px;
+      min-width: 26px;
+      height: 26px;
+      padding: 0;
+    }
+
+    .moments-seg.ui-segmented.ui-segmented {
+      padding: 1px;
+      gap: 0;
+    }
+
+    .moments-seg.ui-segmented.ui-segmented > button {
+      padding: 4px 3px;
+      font-size: 10px;
+      letter-spacing: -0.02em;
+    }
+  }
 }
 
 @media (min-width: 761px) and (max-width: 900px) {
   .moments-bar {
     padding: 0 4px;
-    gap: 6px;
+    gap: 4px;
   }
 }
 

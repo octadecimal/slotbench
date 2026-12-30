@@ -731,8 +731,8 @@ async function assertTextNodesNotClipped(
 ) {
   const check = await page.evaluate(
     ({ sel }) => {
-      const root = document.querySelector<HTMLElement>(sel);
-      if (!root) {
+      const roots = [...document.querySelectorAll<HTMLElement>(sel)];
+      if (roots.length === 0) {
         return { found: false, text: "", failures: [`Missing ${sel}`] };
       }
       const isHidden = (el: HTMLElement | null): boolean => {
@@ -761,58 +761,60 @@ async function assertTextNodesNotClipped(
         return rects;
       };
 
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       const failures: string[] = [];
       let combined = "";
-      let node: Node | null = walker.nextNode();
-      while (node) {
-        const parent = node.parentElement;
-        const txt = node.textContent ?? "";
-        if (parent && txt.trim().length > 0 && !isHidden(parent)) {
-          combined += txt;
-          const range = document.createRange();
-          range.selectNodeContents(node);
-          const rect = range.getBoundingClientRect();
-          if (rect.width <= 0 || rect.height <= 0) {
-            failures.push(`Zero-size text "${txt.trim()}"`);
-          }
-          if (rect.left < -1 || rect.right > window.innerWidth + 1) {
-            failures.push(
-              `Viewport clip "${txt.trim()}": [${rect.left.toFixed(1)}, ${rect.right.toFixed(1)}] vs ${String(window.innerWidth)}`,
-            );
-          }
-          for (const clip of clipAncestors(parent)) {
+      for (const root of roots) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        let node: Node | null = walker.nextNode();
+        while (node) {
+          const parent = node.parentElement;
+          const txt = node.textContent ?? "";
+          if (parent && txt.trim().length > 0 && !isHidden(parent)) {
+            combined += ` ${txt}`;
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            const rect = range.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) {
+              failures.push(`Zero-size text "${txt.trim()}"`);
+            }
+            if (rect.left < -1 || rect.right > window.innerWidth + 1) {
+              failures.push(
+                `Viewport clip "${txt.trim()}": [${rect.left.toFixed(1)}, ${rect.right.toFixed(1)}] vs ${String(window.innerWidth)}`,
+              );
+            }
+            for (const clip of clipAncestors(parent)) {
+              if (
+                rect.left < clip.left - 1.5 ||
+                rect.right > clip.right + 1.5 ||
+                rect.top < clip.top - 1.5 ||
+                rect.bottom > clip.bottom + 1.5
+              ) {
+                failures.push(
+                  `Clipped "${txt.trim()}": text(${rect.left.toFixed(1)},${rect.top.toFixed(1)},${rect.right.toFixed(1)},${rect.bottom.toFixed(1)}) vs box(${clip.left.toFixed(1)},${clip.top.toFixed(1)},${clip.right.toFixed(1)},${clip.bottom.toFixed(1)})`,
+                );
+              }
+            }
+            // Also ensure no line-clamp or ellipsis cut the parent element's scroll box.
+            const pCs = getComputedStyle(parent);
             if (
-              rect.left < clip.left - 1.5 ||
-              rect.right > clip.right + 1.5 ||
-              rect.top < clip.top - 1.5 ||
-              rect.bottom > clip.bottom + 1.5
+              pCs.overflowX !== "visible" &&
+              parent.scrollWidth > parent.clientWidth + 1
             ) {
               failures.push(
-                `Clipped "${txt.trim()}": text(${rect.left.toFixed(1)},${rect.top.toFixed(1)},${rect.right.toFixed(1)},${rect.bottom.toFixed(1)}) vs box(${clip.left.toFixed(1)},${clip.top.toFixed(1)},${clip.right.toFixed(1)},${clip.bottom.toFixed(1)})`,
+                `Parent X overflow "${txt.trim()}": sw=${String(parent.scrollWidth)} > cw=${String(parent.clientWidth)}`,
+              );
+            }
+            if (
+              pCs.overflowY !== "visible" &&
+              parent.scrollHeight > parent.clientHeight + 1
+            ) {
+              failures.push(
+                `Parent Y overflow "${txt.trim()}": sh=${String(parent.scrollHeight)} > ch=${String(parent.clientHeight)}`,
               );
             }
           }
-          // Also ensure no line-clamp or ellipsis cut the parent element's scroll box.
-          const pCs = getComputedStyle(parent);
-          if (
-            pCs.overflowX !== "visible" &&
-            parent.scrollWidth > parent.clientWidth + 1
-          ) {
-            failures.push(
-              `Parent X overflow "${txt.trim()}": sw=${String(parent.scrollWidth)} > cw=${String(parent.clientWidth)}`,
-            );
-          }
-          if (
-            pCs.overflowY !== "visible" &&
-            parent.scrollHeight > parent.clientHeight + 1
-          ) {
-            failures.push(
-              `Parent Y overflow "${txt.trim()}": sh=${String(parent.scrollHeight)} > ch=${String(parent.clientHeight)}`,
-            );
-          }
+          node = walker.nextNode();
         }
-        node = walker.nextNode();
       }
       return { found: true, text: combined.toLowerCase(), failures };
     },
@@ -829,6 +831,70 @@ async function assertTextNodesNotClipped(
     );
   }
   expect(check.failures, `${contextLabel}: text range clipping`).toEqual([]);
+}
+
+/**
+ * Verifies that the visible Play/Pause button agrees with the live player clock
+ * and that a single click flips both the button label and the clock state.
+ */
+async function assertPlaybackAgreement(
+  page: Page,
+  expectedPlaying: boolean,
+  label: string,
+) {
+  const expectedLabel = expectedPlaying
+    ? "Pause everything"
+    : "Play everything";
+  const flippedLabel = expectedPlaying ? "Play everything" : "Pause everything";
+  const toggleBtn = page.locator(
+    'button[aria-label="Pause everything"], button[aria-label="Play everything"]',
+  );
+  await expect(toggleBtn, `${label}: button label`).toHaveAttribute(
+    "aria-label",
+    expectedLabel,
+  );
+  const s1 = await page.evaluate(() => window.__animatica?.getLiveStats());
+  await page.waitForTimeout(100);
+  const s2 = await page.evaluate(() => window.__animatica?.getLiveStats());
+  expect(s1?.playing, `${label}: stats1.playing`).toBe(expectedPlaying);
+  expect(s2?.playing, `${label}: stats2.playing`).toBe(expectedPlaying);
+  if (expectedPlaying) {
+    expect(
+      (s2?.clockMs ?? 0) > (s1?.clockMs ?? 0),
+      `${label}: clock advances (${String(s1?.clockMs)} -> ${String(s2?.clockMs)})`,
+    ).toBe(true);
+  } else {
+    expect(
+      s2?.clockMs,
+      `${label}: clock stays frozen (${String(s1?.clockMs)} -> ${String(s2?.clockMs)})`,
+    ).toBe(s1?.clockMs);
+  }
+
+  // One click must flip BOTH the button label and the player clock.
+  await toggleBtn.click();
+  await expect(toggleBtn, `${label}: flipped button label`).toHaveAttribute(
+    "aria-label",
+    flippedLabel,
+  );
+  const f1 = await page.evaluate(() => window.__animatica?.getLiveStats());
+  await page.waitForTimeout(100);
+  const f2 = await page.evaluate(() => window.__animatica?.getLiveStats());
+  expect(f1?.playing, `${label}: flipped stats1.playing`).toBe(
+    !expectedPlaying,
+  );
+  expect(f2?.playing, `${label}: flipped stats2.playing`).toBe(
+    !expectedPlaying,
+  );
+  if (!expectedPlaying) {
+    expect(
+      (f2?.clockMs ?? 0) > (f1?.clockMs ?? 0),
+      `${label}: clock advances after 1 click`,
+    ).toBe(true);
+  } else {
+    expect(f2?.clockMs, `${label}: clock freezes after 1 click`).toBe(
+      f1?.clockMs,
+    );
+  }
 }
 
 test.describe("Studio Slice 13: Preview a moment", () => {
@@ -2106,7 +2172,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     ).toBe(0);
   });
 
-  test("Round 3 Point 3: renaming a document effect to __moment_fx_2__ mid-Big win never hides the coin", async ({
+  test("Round 3 Point 3: renaming document effects to __moment_fx_2__, __moment_fx_2___1, and __moment__ mid-Big win never hides the coin", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -2129,17 +2195,31 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     const beforeSample = await sampleCanvasRegions(page, {
       coin: insetRect(c21, 0.1),
     });
+    const beforeCanvasB64 = (
+      await page.locator(".stage-canvas canvas").screenshot()
+    ).toString("base64");
     expect(beforeFront).toBeGreaterThanOrEqual(2);
 
-    const renamed = await page.evaluate(() =>
-      window.__animatica?.runCommand({
+    const renamed = await page.evaluate(() => {
+      const r1 = window.__animatica?.runCommand({
         kind: "rename-clip",
         clipId: "frame-sheen",
         name: "__moment_fx_2__",
-      }),
-    );
+      });
+      const r2 = window.__animatica?.runCommand({
+        kind: "rename-clip",
+        clipId: "coin-spin",
+        name: "__moment_fx_2___1",
+      });
+      const r3 = window.__animatica?.runCommand({
+        kind: "rename-clip",
+        clipId: "scene-fireflies",
+        name: "__moment__",
+      });
+      return Boolean(r1 && r2 && r3);
+    });
     expect(renamed).toBe(true);
-    await expect(page.locator("#when")).toContainText("__moment_fx_2__");
+    await expect(page.locator("#when")).toContainText("__moment_fx_2___1");
     await page.evaluate(() => {
       window.__animatica?.seek(600);
     });
@@ -2149,10 +2229,56 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     const afterSample = await sampleCanvasRegions(page, {
       coin: insetRect(c21, 0.1),
     });
-    expect(afterFront).toBe(beforeFront);
+    const afterCanvasB64 = (
+      await page.locator(".stage-canvas canvas").screenshot()
+    ).toString("base64");
+    const cellDiff = await page.evaluate(
+      async ({ b64, a64, box }) => {
+        const load = (src: string) =>
+          new Promise<HTMLImageElement>((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = reject;
+            img.src = `data:image/png;base64,${src}`;
+          });
+        const [imgB, imgA] = await Promise.all([load(b64), load(a64)]);
+        const cB = document.createElement("canvas");
+        cB.width = imgB.width;
+        cB.height = imgB.height;
+        const ctxB = cB.getContext("2d");
+        const cA = document.createElement("canvas");
+        cA.width = imgA.width;
+        cA.height = imgA.height;
+        const ctxA = cA.getContext("2d");
+        if (!ctxB || !ctxA) return 999999;
+        ctxB.drawImage(imgB, 0, 0);
+        ctxA.drawImage(imgA, 0, 0);
+        const x = Math.max(0, Math.round(box.x));
+        const y = Math.max(0, Math.round(box.y));
+        const w = Math.max(1, Math.round(box.w));
+        const h = Math.max(1, Math.round(box.h));
+        const dB = ctxB.getImageData(x, y, w, h).data;
+        const dA = ctxA.getImageData(x, y, w, h).data;
+        let diffPixels = 0;
+        for (let i = 0; i < dB.length; i += 4) {
+          const dr = Math.abs((dB[i] ?? 0) - (dA[i] ?? 0));
+          const dg = Math.abs((dB[i + 1] ?? 0) - (dA[i + 1] ?? 0));
+          const db = Math.abs((dB[i + 2] ?? 0) - (dA[i + 2] ?? 0));
+          if (Math.max(dr, dg, db) > 8) diffPixels += 1;
+        }
+        return diffPixels;
+      },
+      { b64: beforeCanvasB64, a64: afterCanvasB64, box: c21 },
+    );
+    // scene-fireflies was renamed from "idle" to "__moment__", so only the coin remains in front.
+    expect(afterFront).toBeGreaterThanOrEqual(1);
     expect(
       Math.abs((afterSample.coin?.luma ?? 0) - (beforeSample.coin?.luma ?? 0)),
     ).toBeLessThan(3);
+    expect(
+      cellDiff,
+      "center cell (2,1) coin must stay intact after occupying __moment_fx_2__, __moment_fx_2___1, and __moment__",
+    ).toBeLessThanOrEqual(20);
   });
 
   test("Round 3 Point 5: dashed Example box hides while a moment runs or finishes and returns with the open effect", async ({
@@ -2315,7 +2441,290 @@ test.describe("Studio Slice 13: Preview a moment", () => {
       expect(cell.framed, `Land ${key} unframed`).toBe(false);
       expect(cell.dim, `Land ${key} undimmed`).toBe(false);
     }
+    // Stagger check (160 ms per column): at 200 ms col 0 crown (0,1) has moved, while col 2/3 crowns (2,0), (2,1), (3,2) are still at rest.
+    expect(
+      snap["0,1"]?.moved,
+      `Land early crown (0,1) moves at 200ms (diff=${String(snap["0,1"]?.patchDiff.toFixed(1))})`,
+    ).toBe(true);
+    for (const laterKey of ["2,0", "2,1", "3,2"] as const) {
+      expect(
+        snap[laterKey]?.moved,
+        `Land later crown (${laterKey}) stays at rest at 200ms (diff=${String(snap[laterKey]?.patchDiff.toFixed(1))})`,
+      ).toBe(false);
+    }
+    // At 520 ms col 2 crowns (start 320 ms, 200 ms into movement) have now moved too.
+    await page.evaluate(() => {
+      window.__animatica?.seek(520);
+    });
+    const snap520 = await inspectAll15Cells(page, cells, baseline);
+    expect(
+      snap520["2,1"]?.moved,
+      `Land later crown (2,1) moves at 520ms (diff=${String(snap520["2,1"]?.patchDiff.toFixed(1))})`,
+    ).toBe(true);
     await assertOneSymbolPerCell(page);
+  });
+
+  for (const width of [768, 761] as const) {
+    test(`Round 4 Point 2: all 6 moment bar buttons fit without clipping at ${String(width)}px with an open clip`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await mountSampleStore(page);
+      await page.goto("/");
+      await page.waitForSelector(".stage-canvas canvas");
+
+      await page.locator(".rail-row").filter({ hasText: "The scene" }).click();
+      await page
+        .locator(".crow")
+        .filter({ hasText: "big win" })
+        .first()
+        .click();
+      await expect(page.locator(".seq-strip")).toBeVisible();
+
+      for (const label of ["Idle", "Big win"] as const) {
+        await clickMoment(page, label);
+        if (label !== "Idle") {
+          await pauseIfPlaying(page);
+        }
+        const barOverflow = await page.evaluate(() => {
+          const bar = document.querySelector<HTMLElement>(".moments-bar");
+          return {
+            barSw: bar?.scrollWidth ?? 0,
+            barCw: bar?.clientWidth ?? 0,
+            pageSw: document.documentElement.scrollWidth,
+            pageIw: window.innerWidth,
+          };
+        });
+        expect(
+          barOverflow.pageSw,
+          `page overflow at ${String(width)} ${label}`,
+        ).toBeLessThanOrEqual(barOverflow.pageIw);
+        expect(
+          barOverflow.barSw,
+          `moments-bar horizontal overflow at ${String(width)} ${label}`,
+        ).toBeLessThanOrEqual(barOverflow.barCw + 1);
+        await assertTextNodesNotClipped(
+          page,
+          ".moments-bar .moments-seg button",
+          ["this clip", "idle", "spin", "land", "win", "big win"],
+          `${String(width)} ${label} all 6 moment buttons`,
+        );
+      }
+    });
+  }
+
+  for (const startPaused of [true, false] as const) {
+    const startLabel = startPaused ? "paused" : "playing";
+
+    test(`Round 4 Blocker (select, from ${startLabel}): play/pause agree on selecting Pip with and without mid-moment pause`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await mountSampleStore(page);
+      await page.goto("/");
+      await page.waitForSelector(".stage-canvas canvas");
+
+      for (const [pauseDuring, moment] of [
+        [false, "Idle"],
+        [true, "Spin"],
+      ] as const) {
+        await page
+          .locator(".rail-row")
+          .filter({ hasText: "The scene" })
+          .click();
+        await page
+          .locator(".crow")
+          .filter({ hasText: "big win" })
+          .first()
+          .click();
+        await expect(page.locator(".seq-strip")).toBeVisible();
+        if (startPaused) await pauseIfPlaying(page);
+        await clickMoment(page, moment);
+        if (pauseDuring) await pauseIfPlaying(page);
+        await page.locator(".rail-row").filter({ hasText: "Pip" }).click();
+        await assertPlaybackAgreement(
+          page,
+          !startPaused,
+          `select-Pip startPaused=${String(startPaused)} pauseDuring=${String(pauseDuring)} ${moment}`,
+        );
+      }
+    });
+
+    test(`Round 4 Blocker (Escape, from ${startLabel}): play/pause agree on Escape with and without mid-moment pause`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await mountSampleStore(page);
+      await page.goto("/");
+      await page.waitForSelector(".stage-canvas canvas");
+
+      for (const [pauseDuring, moment] of [
+        [false, "Idle"],
+        [true, "Spin"],
+      ] as const) {
+        await page
+          .locator(".rail-row")
+          .filter({ hasText: "The scene" })
+          .click();
+        await page
+          .locator(".crow")
+          .filter({ hasText: "big win" })
+          .first()
+          .click();
+        await expect(page.locator(".seq-strip")).toBeVisible();
+        if (startPaused) await pauseIfPlaying(page);
+        await clickMoment(page, moment);
+        if (pauseDuring) await pauseIfPlaying(page);
+        await page.keyboard.press("Escape");
+        await assertPlaybackAgreement(
+          page,
+          !startPaused,
+          `Escape startPaused=${String(startPaused)} pauseDuring=${String(pauseDuring)} ${moment}`,
+        );
+      }
+    });
+
+    test(`Round 4 Blocker (This clip, from ${startLabel}): play/pause agree on This clip with and without mid-moment pause`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await mountSampleStore(page);
+      await page.goto("/");
+      await page.waitForSelector(".stage-canvas canvas");
+
+      for (const [pauseDuring, moment] of [
+        [false, "Idle"],
+        [true, "Spin"],
+      ] as const) {
+        await page
+          .locator(".rail-row")
+          .filter({ hasText: "The scene" })
+          .click();
+        await page
+          .locator(".crow")
+          .filter({ hasText: "big win" })
+          .first()
+          .click();
+        await expect(page.locator(".seq-strip")).toBeVisible();
+        if (startPaused) await pauseIfPlaying(page);
+        await clickMoment(page, moment);
+        if (pauseDuring) await pauseIfPlaying(page);
+        await page
+          .getByRole("radiogroup", { name: "Game moments" })
+          .getByRole("radio", { name: "This clip", exact: true })
+          .click();
+        await assertPlaybackAgreement(
+          page,
+          !startPaused,
+          `This-clip startPaused=${String(startPaused)} pauseDuring=${String(pauseDuring)} ${moment}`,
+        );
+      }
+    });
+
+    test(`Round 4 Blocker (open clip, from ${startLabel}): opening a clip from Plays always starts playing with and without mid-moment pause`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await mountSampleStore(page);
+      await page.goto("/");
+      await page.waitForSelector(".stage-canvas canvas");
+
+      for (const pauseDuring of [false, true] as const) {
+        // Clear selection so the Moment panel (with #when Plays rows) is visible.
+        await page.keyboard.press("Escape");
+        if (startPaused) {
+          await pauseIfPlaying(page);
+        } else {
+          const playBtn = page.locator('button[aria-label="Play everything"]');
+          if (await playBtn.isVisible()) await playBtn.click();
+        }
+        await clickMoment(page, "Idle");
+        if (pauseDuring) await pauseIfPlaying(page);
+        await page.locator("#when button").first().click();
+        await expect(page.locator(".pvnote")).toBeHidden();
+        await assertPlaybackAgreement(
+          page,
+          true,
+          `open-clip startPaused=${String(startPaused)} pauseDuring=${String(pauseDuring)}`,
+        );
+      }
+    });
+  }
+
+  test("Round 4 Blocker (end of moment): play/pause agree on moment auto-finish from paused and playing", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mountSampleStore(page);
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+
+    for (const [startPaused, pauseDuring] of [
+      [true, false],
+      [false, true],
+    ] as const) {
+      await page.locator(".rail-row").filter({ hasText: "The scene" }).click();
+      await page
+        .locator(".crow")
+        .filter({ hasText: "big win" })
+        .first()
+        .click();
+      await expect(page.locator(".seq-strip")).toBeVisible();
+      if (startPaused) await pauseIfPlaying(page);
+      await clickMoment(page, "Win");
+      if (pauseDuring) {
+        await pauseIfPlaying(page);
+        await page.getByRole("button", { name: "Play everything" }).click();
+      }
+      const dur = await page.evaluate(
+        () => window.__animatica?.getLiveStats()?.momentDurationMs ?? 1500,
+      );
+      await page.evaluate(
+        (t) => {
+          window.__animatica?.seek(t);
+        },
+        Math.max(0, dur - 25),
+      );
+      await expect(page.locator(".pvnote")).toBeHidden();
+      await assertPlaybackAgreement(
+        page,
+        !startPaused,
+        `end-of-moment startPaused=${String(startPaused)} pauseDuring=${String(pauseDuring)}`,
+      );
+    }
+  });
+
+  test("Round 4 Blocker (disk reload): play/pause agree on reloading a scene from disk across start/pause combinations", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mountSampleStore(page);
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+
+    for (const [startPaused, pauseDuring] of [
+      [true, false],
+      [false, true],
+    ] as const) {
+      await page.locator(".rail-row").filter({ hasText: "The scene" }).click();
+      await page
+        .locator(".crow")
+        .filter({ hasText: "big win" })
+        .first()
+        .click();
+      await expect(page.locator(".seq-strip")).toBeVisible();
+      if (startPaused) await pauseIfPlaying(page);
+      await clickMoment(page, "Idle");
+      if (pauseDuring) await pauseIfPlaying(page);
+      await page.evaluate(() => window.__animatica?.reopen());
+      await page.waitForSelector(".stage-canvas canvas");
+      await expect(page.locator(".pvnote")).toBeHidden();
+      await assertPlaybackAgreement(
+        page,
+        true,
+        `reopen-disk startPaused=${String(startPaused)} pauseDuring=${String(pauseDuring)}`,
+      );
+    }
   });
 
   for (const [width, height] of [
@@ -2388,9 +2797,9 @@ test.describe("Studio Slice 13: Preview a moment", () => {
         );
         await assertTextNodesNotClipped(
           page,
-          ".moments-bar .moments-seg button[aria-checked]",
-          "this clip",
-          `${String(width)} ${label} open-seq This clip`,
+          ".moments-bar .moments-seg button",
+          ["this clip", "idle", "spin", "land", "win", "big win"],
+          `${String(width)} ${label} open-seq moment buttons`,
         );
       }
     });
