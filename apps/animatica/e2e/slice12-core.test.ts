@@ -356,4 +356,249 @@ test.describe("Studio Slice 12 core sequence flow", () => {
     await page.keyboard.press("Control+z");
     await expect(bpl).toHaveValue("game");
   });
+
+  test("Item E: Landscape -> Portrait -> Landscape restores open sequence (paused/playing, after moment, partial/all hidden) and open movement/effect", async ({
+    page,
+  }) => {
+    const payload = loadSampleBundle();
+    const sceneWithHiddenFox = structuredClone(payload.scene);
+    if (sceneWithHiddenFox.layouts.portrait?.placements.guardian) {
+      sceneWithHiddenFox.layouts.portrait.placements.guardian.visible = false;
+    }
+    await page.route("**/scene-store", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          scene: sceneWithHiddenFox,
+          motion: payload.motion,
+          motionChecksum: payload.motionChecksum,
+          revision: "rev-1",
+          pictureFiles: payload.pictureFiles,
+          clientSize: payload.clientSize,
+          title: "Starlight Meadow",
+        }),
+      });
+    });
+    await page.route("**/scene-store/pictures/*", async (route) => {
+      const id = route.request().url().split("/").at(-1) ?? "";
+      const bytes = payload.pictureBytes.get(id);
+      if (!bytes) {
+        await route.fulfill({ status: 404, body: "not found" });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: bytes,
+      });
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+
+    // Create a sequence whose only block targets Portrait-hidden Pip the fox ("cheer")
+    await page.locator(".rail-row", { hasText: "The scene" }).click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "New clip for the scene" })
+      .getByRole("button", { name: /Sequence/i })
+      .click();
+    await expect(page.locator(".seq-strip .ruler")).toBeVisible();
+    await page.getByRole("button", { name: "Add clip" }).click();
+    const addDialog = page.getByRole("dialog", { name: "Add a clip" });
+    await addDialog.getByRole("button", { name: /cheer/i }).click();
+    await expect(addDialog).toBeHidden();
+
+    // 1. Paused at 800 ms -> Portrait -> Landscape restores paused at ~800 ms
+    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    const ruler = page.locator(".seq-strip .ruler");
+    const rulerBox = await ruler.boundingBox();
+    if (!rulerBox) throw new Error("Missing ruler box");
+    await page.mouse.click(
+      rulerBox.x + rulerBox.width * 0.2,
+      rulerBox.y + rulerBox.height / 2,
+    );
+    const seqTimeBefore = await page.evaluate(
+      () => window.__animatica?.getSequenceTimeMs() ?? null,
+    );
+    expect(seqTimeBefore).not.toBeNull();
+
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? null),
+      )
+      .toBeNull();
+
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? null),
+      )
+      .toBe(seqTimeBefore);
+    expect(
+      await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
+    ).toBe(false);
+
+    // 2. Turn happens during a moment -> Landscape -> "This clip" brings sequence back
+    await page.evaluate(async () => {
+      const btn = [
+        ...document.querySelectorAll<HTMLButtonElement>(".moments-seg button"),
+      ].find((el) => el.textContent?.trim() === "Spin");
+      btn?.click();
+      for (let i = 0; i < 2; i += 1) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      document
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Pause everything"]',
+        )
+        ?.click();
+    });
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await page.locator(".moments-seg button", { hasText: "This clip" }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? null),
+      )
+      .toBe(seqTimeBefore);
+
+    // 3. Open movement on Portrait-hidden Pip -> Portrait -> Landscape restores it
+    await page.locator(".panel-back").click();
+    await page.locator(".rail-row", { hasText: "Pip the fox" }).click();
+    await page.locator(".clip", { hasText: "cheer" }).click();
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? null),
+      )
+      .not.toBeNull();
+  });
+
+  test("Item F: initial picture load preserves open sequence scrubbed time and paused moment state", async ({
+    page,
+  }) => {
+    const payload = loadSampleBundle();
+    let releasePictures!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releasePictures = resolve;
+    });
+
+    await page.route("**/scene-store", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          scene: payload.scene,
+          motion: payload.motion,
+          motionChecksum: payload.motionChecksum,
+          revision: "rev-1",
+          pictureFiles: payload.pictureFiles,
+          clientSize: payload.clientSize,
+          title: "Starlight Meadow",
+        }),
+      });
+    });
+    await page.route("**/scene-store/pictures/*", async (route) => {
+      await gate;
+      const id = route.request().url().split("/").at(-1) ?? "";
+      const bytes = payload.pictureBytes.get(id);
+      if (!bytes) {
+        await route.fulfill({ status: 404, body: "not found" });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: bytes,
+      });
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+
+    // Open big win sequence, pause, and scrub BEFORE pictures finish loading
+    await page.locator(".rail-row", { hasText: "The scene" }).click();
+    await page.locator(".clip", { hasText: "big win" }).click();
+    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+    if (await pauseBtn.isVisible()) await pauseBtn.click();
+
+    const slider = page.locator(".seq-strip .seq-time-slider");
+    await slider.fill("1300");
+    await expect(slider).toHaveValue("1300");
+
+    // Now let pictures finish loading
+    releasePictures();
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? null),
+      )
+      .toBe(1300);
+    expect(
+      await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
+    ).toBe(false);
+
+    // Also check a moment started and paused before loading ends
+    await page.unrouteAll();
+    let releasePictures2!: () => void;
+    const gate2 = new Promise<void>((resolve) => {
+      releasePictures2 = resolve;
+    });
+    await page.route("**/scene-store", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          scene: payload.scene,
+          motion: payload.motion,
+          motionChecksum: payload.motionChecksum,
+          revision: "rev-1",
+          pictureFiles: payload.pictureFiles,
+          clientSize: payload.clientSize,
+          title: "Starlight Meadow",
+        }),
+      });
+    });
+    await page.route("**/scene-store/pictures/*", async (route) => {
+      await gate2;
+      const id = route.request().url().split("/").at(-1) ?? "";
+      const bytes = payload.pictureBytes.get(id);
+      if (!bytes) {
+        await route.fulfill({ status: 404, body: "not found" });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: bytes,
+      });
+    });
+    await page.goto("/");
+    await page.evaluate(async () => {
+      const btn = [
+        ...document.querySelectorAll<HTMLButtonElement>(".moments-seg button"),
+      ].find((el) => el.textContent?.trim() === "Spin");
+      btn?.click();
+      for (let i = 0; i < 2; i += 1) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      document
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="Pause everything"]',
+        )
+        ?.click();
+    });
+    releasePictures2();
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
+      )
+      .toBe(false);
+  });
 });
