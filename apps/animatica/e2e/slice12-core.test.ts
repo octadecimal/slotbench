@@ -159,7 +159,11 @@ test.describe("Studio Slice 12 core sequence flow", () => {
       .getByRole("button", { name: /The scene/i })
       .first()
       .click();
-    await page.getByRole("button", { name: "New sequence" }).click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "New clip for the scene" })
+      .getByRole("button", { name: /^Sequence\b/ })
+      .click();
 
     const renameInput = page.locator("#ren");
     await expect(renameInput).toBeFocused();

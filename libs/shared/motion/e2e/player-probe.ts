@@ -1,4 +1,5 @@
 import {
+  Application,
   CanvasSource,
   Container,
   Matrix,
@@ -2025,4 +2026,150 @@ export function stanceShadowAndGlow() {
     atEndShadow,
     atEndGlow,
   };
+}
+
+export async function sharedShapePictures() {
+  const scene = makeRigFixtureScene();
+  const appA = new Application();
+  const appB = new Application();
+  await appA.init({ width: 120, height: 120, backgroundAlpha: 0 });
+  await appB.init({ width: 120, height: 120, backgroundAlpha: 0 });
+
+  const shapes = ["circle", "star", "coin"] as const;
+  const makeMotion = () =>
+    readMotion({
+      schemaVersion: 1,
+      rigs: [],
+      clips: shapes.map((shape) => ({
+        kind: "effect" as const,
+        id: `fx-${shape}`,
+        name: shape,
+        place: { kind: "screen" as const },
+        length: 1000,
+        recipe: {
+          kind: "particles" as const,
+          emission: { kind: "burst" as const, count: 6 },
+          life: [600, 600] as [number, number],
+          speed: [10, 20] as [number, number],
+          angle: [0, 6.28] as [number, number],
+          drag: 0,
+          gravity: 0,
+          spin: [0, 0] as [number, number],
+          spread: [20, 20] as [number, number],
+          size: [
+            [0, 24],
+            [1, 24],
+          ] as [number, number][],
+          opacity: [
+            [0, 1],
+            [1, 1],
+          ] as [number, number][],
+          color: [[0, 0xffc53a]] as [number, number][],
+          sprite: { kind: "shape" as const, shape },
+        },
+      })),
+    });
+
+  const makeBindings = (root: Container): MotionScene => ({
+    layout: scene,
+    pictures: new Map(),
+    shownPictures: scenePictures(scene, "landscape"),
+    front: () => root,
+    artwork: () => undefined,
+    rig: () => undefined,
+  });
+
+  const collectShapeTextures = (root: Container): Texture[] => {
+    const found: Texture[] = [];
+    const walk = (node: Container) => {
+      if (
+        node instanceof Sprite &&
+        node.visible &&
+        node.texture !== Texture.EMPTY
+      ) {
+        found.push(node.texture);
+      }
+      for (const child of node.children) {
+        if (child instanceof Container) walk(child);
+      }
+    };
+    walk(root);
+    return found;
+  };
+
+  const countOpaquePixels = (app: Application): number => {
+    app.render();
+    const out = document.createElement("canvas");
+    out.width = app.canvas.width;
+    out.height = app.canvas.height;
+    const ctx = out.getContext("2d")!;
+    ctx.drawImage(app.canvas, 0, 0);
+    const data = ctx.getImageData(0, 0, out.width, out.height).data;
+    let count = 0;
+    for (let i = 3; i < data.length; i += 4) {
+      if ((data[i] ?? 0) > 10) count += 1;
+    }
+    return count;
+  };
+
+  const results: Record<
+    string,
+    {
+      sharedSimultaneous: boolean;
+      intactAfterFirstDestroy: boolean;
+      secondStillDraws: boolean;
+      sharedSequential: boolean;
+    }
+  > = {};
+
+  for (const shape of shapes) {
+    const rootA = appA.stage.addChild(new Container());
+    const rootB = appB.stage.addChild(new Container());
+    const playerA = playMotion(makeBindings(rootA), makeMotion());
+    const playerB = playMotion(makeBindings(rootB), makeMotion());
+
+    playerA.play(shape, 0);
+    playerB.play(shape, 0);
+    playerA.draw(200);
+    playerB.draw(200);
+
+    const texA = collectShapeTextures(rootA)[0];
+    const texB = collectShapeTextures(rootB)[0];
+    const sharedSimultaneous = Boolean(
+      texA && texB && texA === texB && !texA.destroyed,
+    );
+
+    // Destroy player A while player B keeps drawing
+    playerA.destroy();
+    rootA.destroy({ children: true });
+    playerB.draw(350);
+    const intactAfterFirstDestroy = Boolean(texB && !texB.destroyed);
+    const secondStillDraws = countOpaquePixels(appB) > 20;
+
+    // Sequential third player after A is destroyed must still share the exact same texture
+    const rootC = appA.stage.addChild(new Container());
+    const playerC = playMotion(makeBindings(rootC), makeMotion());
+    playerC.play(shape, 0);
+    playerC.draw(200);
+    const texC = collectShapeTextures(rootC)[0];
+    const sharedSequential = Boolean(
+      texB && texC && texC === texB && !texC.destroyed,
+    );
+
+    playerB.destroy();
+    playerC.destroy();
+    rootB.destroy({ children: true });
+    rootC.destroy({ children: true });
+
+    results[shape] = {
+      sharedSimultaneous,
+      intactAfterFirstDestroy,
+      secondStillDraws,
+      sharedSequential,
+    };
+  }
+
+  appA.destroy();
+  appB.destroy();
+  return results;
 }

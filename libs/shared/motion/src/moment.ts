@@ -539,15 +539,11 @@ export function chooseRig(
   pictures?: ReadonlyMap<string, string>,
 ) {
   const key = targetKey(target);
-  const candidates = rigs.filter((rig) => targetKey(rig.target) === key);
-  let matching: typeof candidates;
-  if (pictures) {
-    const variantId = pictures.get(key);
-    if (variantId === undefined) return undefined;
-    matching = candidates.filter((r) => r.variant.id === variantId);
-  } else {
-    matching = candidates;
-  }
+  const matching = rigs.filter(
+    (rig) =>
+      targetKey(rig.target) === key &&
+      (!pictures || pictures.get(key) === rig.variant.id),
+  );
   return matching.length === 1 ? matching[0] : undefined;
 }
 

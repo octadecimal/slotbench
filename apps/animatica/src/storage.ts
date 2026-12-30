@@ -10,8 +10,94 @@ import type {
   StoreRefused,
 } from "@slotbench/animatica-document";
 import { MotionDocument } from "@slotbench/motion";
+import type { ReelPosition } from "@slotbench/motion";
 import { BuiltScene, VariantRef } from "@slotbench/scene";
 import { z } from "zod";
+
+const examplePosSchema = z.strictObject({
+  column: z.number().int().nonnegative(),
+  row: z.number().int().nonnegative(),
+});
+
+function exampleKey(gameKey: string, clipId: string): string {
+  return `animatica:example:${gameKey}:${clipId}`;
+}
+
+export function defaultExamplePosition(grid: {
+  readonly columns: number;
+  readonly rows: number;
+}): ReelPosition {
+  return {
+    column: Math.floor(grid.columns / 2),
+    row: Math.floor(grid.rows / 2),
+  };
+}
+
+interface LocalStorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+function getLocalStorage(): LocalStorageLike | undefined {
+  const g = globalThis as { readonly localStorage?: LocalStorageLike };
+  return g.localStorage;
+}
+
+export function readStoredExamplePosition(
+  gameKey: string,
+  clipId: string,
+  grid: { readonly columns: number; readonly rows: number },
+): ReelPosition | undefined {
+  try {
+    const store = getLocalStorage();
+    if (!store) return undefined;
+    const raw = store.getItem(exampleKey(gameKey, clipId));
+    if (!raw) return undefined;
+    const parsed = examplePosSchema.safeParse(JSON.parse(raw));
+    if (!parsed.success) return undefined;
+    if (parsed.data.column >= grid.columns || parsed.data.row >= grid.rows) {
+      return undefined;
+    }
+    return parsed.data;
+  } catch {
+    return undefined;
+  }
+}
+
+export function loadExamplePosition(
+  gameKey: string,
+  clipId: string,
+  grid: { readonly columns: number; readonly rows: number },
+): ReelPosition {
+  return (
+    readStoredExamplePosition(gameKey, clipId, grid) ??
+    defaultExamplePosition(grid)
+  );
+}
+
+export function saveExamplePosition(
+  gameKey: string,
+  clipId: string,
+  position: ReelPosition,
+): void {
+  try {
+    getLocalStorage()?.setItem(
+      exampleKey(gameKey, clipId),
+      JSON.stringify({ column: position.column, row: position.row }),
+    );
+  } catch {
+    // Ignore storage quota or private mode failures.
+  }
+}
+
+export function removeExamplePosition(gameKey: string, clipId: string): void {
+  try {
+    getLocalStorage()?.removeItem(exampleKey(gameKey, clipId));
+  } catch {
+    // Ignore storage errors.
+  }
+}
 
 /** Fixed base address where Animatica's development server answers for the open scene. */
 export const sceneStoreAddress = "/scene-store";
