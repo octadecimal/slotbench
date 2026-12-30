@@ -230,9 +230,9 @@ it("validates night, rejects it in frozen schema, and draws front/back multiply 
   const litDrawn = drawScene(lit);
   const litEffects = litDrawn.sprites.filter((s) => s.kind === "lightEffect");
   const multiplies = litEffects.filter((s) => s.blend === "multiply");
-  expect(multiplies).toHaveLength(2);
+  expect(multiplies.length).toBeGreaterThanOrEqual(2);
   expect(litDrawn.sprites.at(-1)?.blend).toBe("screen");
-  expect(litDrawn.sprites.at(-2)).toBe(multiplies[1]);
+  expect(litDrawn.sprites.at(-2)).toBe(multiplies.at(-1));
 
   // Out-of-range preview night options throw RangeError.
   for (const bad of [
@@ -258,12 +258,14 @@ it("validates night, rejects it in frozen schema, and draws front/back multiply 
   )!.id;
   const hiddenBg = structuredClone(zeroTint);
   hiddenBg.layouts.landscape.placements[bgId]!.visible = false;
-  // Hidden background -> no back sheet, only front sheet.
+  // Hidden background -> no back sheet, only front sheet(s).
+  const hiddenBgNight = drawScene(hiddenBg).sprites.filter(
+    (s) => s.kind === "lightEffect" && s.elementId === ":light:night",
+  );
+  expect(hiddenBgNight.length).toBeGreaterThanOrEqual(1);
   expect(
-    drawScene(hiddenBg).sprites.filter(
-      (s) => s.kind === "lightEffect" && s.elementId === ":light:night",
-    ),
-  ).toHaveLength(1);
+    hiddenBgNight.every((s) => s.imageId.includes('"layer":"front"')),
+  ).toBe(true);
 
   const hiddenReels = structuredClone(zeroTint);
   hiddenReels.layouts.landscape.placements[reelsId]!.visible = false;

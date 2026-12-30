@@ -21,7 +21,7 @@ Captured from the isolated synthetic preview harness (`apps/scenaria/tests/whole
 
 ## Measuring Page (`?night` at `390×844`) Per-Frame Timings
 
-Measured in [scene-light.spec.ts](../../../../../apps/scenaria/tests/browser/scene-light.spec.ts) on the synthetic measurement page (`apps/scenaria/tools/scene-light/index.html?night`, `1152×672` synthetic scene, `390×844` viewport, headless Chromium SwiftShader software WebGL):
+Measured in [scene-light.spec.ts](../../../../../apps/scenaria/tests/browser/scene-light.spec.ts) on the synthetic measurement page (`apps/scenaria/tools/scene-light/index.html?night`, `2304×1344` synthetic benchmark scene, `390×844` viewport, headless Chromium SwiftShader software WebGL):
 
 - **Preparation (atlas + mipmap upload):** `278.40 ms`
 - **12-frame batch averages:** `lit 11.76 ms`, `unlit 0.71 ms`, `delta 11.05 ms`
@@ -59,3 +59,9 @@ Measured in [scene-night.spec.ts](../../../../../apps/scenaria/tests/browser/sce
 - **After 176 drag cycles (60s):** `created: 5838, deleted: 5810, live: 28, liveBytes: 1877044, peakBytes: 1888500`
 
 **Caveats:** Measured under headless Chromium SwiftShader (software WebGL) by instrumenting `WebGLRenderingContext` / `WebGL2RenderingContext` `createTexture`, `bindTexture`, `texImage2D`, and `deleteTexture`. Live texture count (`28`) and live texture bytes (`1,877,044`) stayed unchanged across all 176 cycles. (A subsequent standalone `scene-night.spec.ts` run after the final test-only edit recorded `193` cycles with the same `beforeSoft`/`baseline` and `after: created: 6399, deleted: 6371, live: 28, liveBytes: 1877044, peakBytes: 1888500`.)
+
+### Small-Reach Sheet Budget on `2304×1344` Benchmark
+
+Measured in [scene-light.test.ts](../../../../../apps/scenaria/tests/scene-light.test.ts) on `syntheticScene(true)` (`2304×1344`, `reach = 12`, full night):
+- **Total sheet pixel bytes:** `405,360` bytes (`shadowFloor` eighth-scale `288×168` + localized `1px` `nightBack`/`nightFront` lamp patch + outer eighth-scale `nightFront` strips, bounded within the eighth-scale budget).
+- **CPU generation time:** `7.05 ms` sheet pixel generation (`9.44 ms` `drawScene` + sheet generation).

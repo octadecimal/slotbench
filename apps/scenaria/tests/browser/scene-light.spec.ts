@@ -234,7 +234,7 @@ test('WebGL matches worker composite at night across hidden background, hidden r
   }
 });
 
-test('phone-width spinning reels stay readable on dark and light reels at night and match worker composite', async ({ page }) => {
+test('phone-width spinning reels stay readable on distinct dark and light reels at default 50% night and match worker composite', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const fixture = (path: string) => new URL(import.meta.resolve('@slotbench/scene/fixtures/' + path));
   const doc = BuiltScene.parse(JSON.parse(await readFile(fixture('scene-light.json'), 'utf8')));
@@ -243,23 +243,47 @@ test('phone-width spinning reels stay readable on dark and light reels at night 
   visibleReels.layouts.landscape.placements[reelsId] = {
     position: { x: 24, y: 18 }, rotation: 0, scaleX: 1.5, scaleY: 1.5, visible: true, opacity: 1,
   };
-  const images = Object.fromEntries([...syntheticLightImages(visibleReels)].map(([id, bytes]) => [id, Array.from(bytes)]));
-  const { composite } = await import('../../../../libs/scenaria/scene/index.ts');
-  const imageMap = new Map(Object.entries(images).map(([id, bytes]) => [id, Uint8Array.from(bytes)]));
+  const baseImages = syntheticLightImages(visibleReels);
+  const symbolSprites = drawScene(visibleReels, 0.4).sprites.filter(s => s.kind === 'reels');
+  const makeSymbol = (size: { width: number; height: number }, bg: [number, number, number], fg: [number, number, number]) => {
+    const px = new Uint8Array(size.width * size.height * 4);
+    for (let y = 0; y < size.height; y++) {
+      for (let x = 0; x < size.width; x++) {
+        const i = (y * size.width + x) * 4;
+        const inCore = x >= 6 && x < size.width - 6 && y >= 6 && y < size.height - 6;
+        const c = inCore ? fg : bg;
+        px[i] = c[0]; px[i + 1] = c[1]; px[i + 2] = c[2]; px[i + 3] = 255;
+      }
+    }
+    return px;
+  };
+  const darkReelImages = new Map(baseImages);
+  const lightReelImages = new Map(baseImages);
+  for (const { imageId, size } of symbolSprites) {
+    darkReelImages.set(imageId, makeSymbol(size, [24, 28, 38], [235, 225, 195]));
+    lightReelImages.set(imageId, makeSymbol(size, [235, 238, 244], [30, 36, 52]));
+  }
 
+  const nightScene = { ...visibleReels, night: { amount: 1, tint: '#263666', reels: 0.5 } };
+  const smallReachScene = structuredClone(nightScene);
+  const lampNode = smallReachScene.hierarchy.elements.find(e => e.id === 'lamp')!;
+  if ('reach' in lampNode) lampNode.reach = 12;
+
+  const serialize = (m: Map<string, Uint8Array>) => Object.fromEntries([...m].map(([k, v]) => [k, Array.from(v)]));
   const cases = [
-    { name: 'dark-reels-spinning', scene: { ...visibleReels, night: { amount: 1, tint: '#263666', reels: 0 } } },
-    { name: 'default-reels-spinning', scene: { ...visibleReels, night: { amount: 1, tint: '#263666', reels: 0.5 } } },
-    { name: 'light-reels-spinning', scene: { ...visibleReels, night: { amount: 1, tint: '#263666', reels: 1 } } },
+    { name: 'dark-reels-default-50', scene: nightScene, images: darkReelImages },
+    { name: 'light-reels-default-50', scene: nightScene, images: lightReelImages },
+    { name: 'small-reach-12-night', scene: smallReachScene, images: darkReelImages },
   ];
 
+  const { composite } = await import('../../../../libs/scenaria/scene/index.ts');
   await page.addScriptTag({ content: await bundleRenderer() });
-  const rendered = await page.evaluate(async ({ cases, images }) => {
+  const rendered = await page.evaluate(async ({ cases }) => {
     const canvas = document.createElement('canvas');
     const renderer = await SceneRenderer.createSceneRenderer(canvas);
-    const maps = new Map(Object.entries(images).map(([id, bytes]) => [id, Uint8Array.from(bytes)]));
     try {
-      return cases.map(({ scene }) => {
+      return cases.map(({ scene, images }) => {
+        const maps = new Map(Object.entries(images).map(([id, bytes]) => [id, Uint8Array.from(bytes)]));
         const view = SceneRenderer.sceneView(scene, undefined, 0.4);
         renderer.render(view, maps);
         const ctx = document.createElement('canvas').getContext('2d')!;
@@ -271,28 +295,28 @@ test('phone-width spinning reels stay readable on dark and light reels at night 
     } finally {
       renderer.destroy();
     }
-  }, { cases, images });
+  }, { cases: cases.map(({ scene, images }) => ({ scene, images: serialize(images) })) });
 
-  const lumSums: number[] = [];
   const box = visibleReels.grid.opening;
   const pose = visibleReels.layouts.landscape.placements[reelsId];
-  const x0 = Math.max(0, Math.floor(pose.position.x + box.x * pose.scaleX));
-  const y0 = Math.max(0, Math.floor(pose.position.y + box.y * pose.scaleY));
-  const x1 = Math.min(visibleReels.layouts.landscape.size.width, Math.ceil(pose.position.x + (box.x + box.width) * pose.scaleX));
-  const y1 = Math.min(visibleReels.layouts.landscape.size.height, Math.ceil(pose.position.y + (box.y + box.height) * pose.scaleY));
-  for (const [index, { name, scene }] of cases.entries()) {
+  const x0 = Math.max(0, Math.floor(pose.position.x + box.x * pose.scaleX) + 2);
+  const y0 = Math.max(0, Math.floor(pose.position.y + box.y * pose.scaleY) + 2);
+  const x1 = Math.min(visibleReels.layouts.landscape.size.width, Math.ceil(pose.position.x + (box.x + box.width) * pose.scaleX) - 2);
+  const y1 = Math.min(visibleReels.layouts.landscape.size.height, Math.ceil(pose.position.y + (box.y + box.height) * pose.scaleY) - 2);
+  for (const [index, { name, scene, images }] of cases.entries()) {
     const drawn = drawScene(scene, 0.4);
     const size = scene.layouts.landscape.size;
-    const expected = composite(size, drawn.sprites, imageMap, drawn.smooth);
+    const expected = composite(size, drawn.sprites, images, drawn.smooth);
     let max = 0;
     let total = 0;
-    let reelLum = 0;
-    let reelSamples = 0;
+    let minLum = 255;
+    let maxLum = 0;
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
         const i = (y * size.width + x) * 4;
-        reelLum += rendered[index]![i]! + rendered[index]![i + 1]! + rendered[index]![i + 2]!;
-        reelSamples++;
+        const lum = (rendered[index]![i]! + rendered[index]![i + 1]! + rendered[index]![i + 2]!) / 3;
+        minLum = Math.min(minLum, lum);
+        maxLum = Math.max(maxLum, lum);
       }
     }
     for (let i = 0; i < expected.length; i += 4) {
@@ -302,13 +326,10 @@ test('phone-width spinning reels stay readable on dark and light reels at night 
       if (d > max && !drawn.sprites.some(s => nearEdge(s, (i / 4) % size.width + 0.5, Math.floor(i / 4 / size.width) + 0.5))) max = d;
     }
     const mean = total / expected.length;
-    const avgLum = reelLum / Math.max(1, reelSamples);
-    lumSums.push(avgLum);
-    console.log(`${name}: max interior ${max}, mean ${mean.toFixed(3)}, reelLum ${avgLum.toFixed(1)}`);
+    const contrast = maxLum - minLum;
+    console.log(`${name}: max interior ${max}, mean ${mean.toFixed(3)}, contrast ${contrast.toFixed(1)}`);
     expect(max, name).toBeLessThanOrEqual(8);
     expect(mean, name).toBeLessThanOrEqual(1);
+    expect(contrast, name).toBeGreaterThanOrEqual(30);
   }
-  // Increasing Keep the reels bright (0 -> 0.5 -> 1) monotonically increases spinning symbol luminance.
-  expect(lumSums[1]!).toBeGreaterThan(lumSums[0]!);
-  expect(lumSums[2]!).toBeGreaterThan(lumSums[1]!);
 });

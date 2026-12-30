@@ -917,10 +917,10 @@ function drawValidatedScene(
         drawn.push(...effects.nightShadows);
         if (effects.nightShadowFloor) drawn.push(effects.nightShadowFloor);
       }
-      if (effects.nightBack) drawn.push(effects.nightBack);
+      drawn.push(...effects.nightBack);
     }
   }
-  if (effects.nightFront) drawn.push(effects.nightFront);
+  drawn.push(...effects.nightFront);
   if (effects.halo) drawn.push(effects.halo);
   return { nodes, sprites: drawn, cells, smooth };
 }
