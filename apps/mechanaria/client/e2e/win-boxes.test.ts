@@ -2365,35 +2365,61 @@ test("symbols style promotes pictureless winners bright above the dark sheet in 
       ["portrait", { width: 270, height: 480 }],
     ] as const) {
       await page.setViewportSize(viewport);
-      await page.clock.runFor(64);
-      const opening = await page.evaluate(() => {
-        const g = Reflect.get(window, "__picturelessGame") as {
-          corners: (ref: {
-            scene: string;
-            element: string;
-          }) => readonly { x: number; y: number }[] | undefined;
-        };
-        const c = g.corners({ scene: "pocket-table", element: "reel-cells" });
-        if (!c) throw new Error("Missing reel-cells corners");
-        const xs = c.map((p) => p.x);
-        const ys = c.map((p) => p.y);
-        const minX = Math.min(...xs);
-        const maxX = Math.max(...xs);
-        const minY = Math.min(...ys);
-        const maxY = Math.max(...ys);
-        const x = Math.floor(minX);
-        const y = Math.floor(minY);
-        return {
-          x,
-          y,
-          width: Math.ceil(maxX) - x,
-          height: Math.ceil(maxY) - y,
-          minX,
-          maxX,
-          minY,
-          maxY,
-        };
-      });
+      const readOpening = () =>
+        page.evaluate(() => {
+          const g = Reflect.get(window, "__picturelessGame") as {
+            corners: (ref: {
+              scene: string;
+              element: string;
+            }) => readonly { x: number; y: number }[] | undefined;
+          };
+          const c = g.corners({ scene: "pocket-table", element: "reel-cells" });
+          if (!c) return undefined;
+          const xs = c.map((p) => p.x);
+          const ys = c.map((p) => p.y);
+          const minX = Math.min(...xs);
+          const maxX = Math.max(...xs);
+          const minY = Math.min(...ys);
+          const maxY = Math.max(...ys);
+          const x = Math.floor(minX);
+          const y = Math.floor(minY);
+          return {
+            x,
+            y,
+            width: Math.ceil(maxX) - x,
+            height: Math.ceil(maxY) - y,
+            minX,
+            maxX,
+            minY,
+            maxY,
+          };
+        });
+      let opening = await readOpening();
+      for (let i = 0; i < 40; i++) {
+        await page.clock.runFor(32);
+        opening = await readOpening();
+        if (
+          opening &&
+          opening.minX >= 0 &&
+          opening.maxX <= viewport.width &&
+          opening.minY >= 0 &&
+          opening.maxY <= viewport.height &&
+          (layout === "landscape"
+            ? opening.minX > 80
+            : opening.minX < 80 && opening.minY > 80)
+        ) {
+          break;
+        }
+      }
+      if (!opening) throw new Error(`Missing reel-cells corners in ${layout}`);
+      expect(
+        opening.maxX,
+        `${layout} opening must fit viewport width`,
+      ).toBeLessThanOrEqual(viewport.width);
+      expect(
+        opening.maxY,
+        `${layout} opening must fit viewport height`,
+      ).toBeLessThanOrEqual(viewport.height);
       const clip = {
         x: opening.x,
         y: opening.y,
