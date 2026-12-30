@@ -17,7 +17,14 @@ const publicDocs = [
   "math/facts.json",
   "assets/manifest.json",
 ];
-const playerRequests = new Set(["/api/game", "/api/session", "/api/spin"]);
+const playerRequests = new Set([
+  "/api/game",
+  "/api/session",
+  "/api/spin",
+  "/api/check/plan",
+  "/api/check/session",
+  "/api/check/spin",
+]);
 
 export const inventoryFile = ".mechanaria-build.json";
 export const inventorySchema = z.strictObject({

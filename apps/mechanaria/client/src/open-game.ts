@@ -141,17 +141,25 @@ export async function openGame(
     },
   });
   network.start(engine);
-  let stopFps: (() => void) | undefined;
-  let stopCheck: (() => void) | undefined;
-  let stopProbe: (() => void) | undefined;
-  if (wantsFps) {
-    void import("./fps-overlay.ts").then(({ startFpsOverlay }) => {
-      stopFps = startFpsOverlay({ page, stage });
+  let stopped = false;
+  const cleanups: (() => void)[] = [];
+  const startLate = <Module>(
+    load: Promise<Module>,
+    start: (loaded: Module) => () => void,
+  ) => {
+    void load.then((loaded) => {
+      if (stopped) return;
+      cleanups.push(start(loaded));
     });
+  };
+  if (wantsFps) {
+    startLate(import("./fps-overlay.ts"), ({ startFpsOverlay }) =>
+      startFpsOverlay({ page, stage }),
+    );
   }
   if (wantsCheck) {
-    void import("./check-overlay.ts").then(({ startCheckOverlay }) => {
-      stopCheck = startCheckOverlay({
+    startLate(import("./check-overlay.ts"), ({ startCheckOverlay }) =>
+      startCheckOverlay({
         page,
         model,
         stage,
@@ -160,12 +168,12 @@ export async function openGame(
         },
         triggerSpin: input.triggerSpin,
         onCheckUnsupported,
-      });
-    });
+      }),
+    );
   }
   if (wantsProbe) {
-    void import("./speed-probe.ts").then(({ attachSpeedProbe }) => {
-      stopProbe = attachSpeedProbe({
+    startLate(import("./speed-probe.ts"), ({ attachSpeedProbe }) =>
+      attachSpeedProbe({
         page,
         model,
         stage,
@@ -173,8 +181,8 @@ export async function openGame(
           requestedCheckRound = roundName;
         },
         triggerSpin: input.triggerSpin,
-      });
-    });
+      }),
+    );
   }
   return {
     model,
@@ -183,9 +191,21 @@ export async function openGame(
     corners: (ref: Parameters<typeof stage.corners>[0]) => stage.corners(ref),
     /** Closes the game. Another one needs a new canvas. */
     stop() {
-      stopFps?.();
-      stopCheck?.();
-      stopProbe?.();
+      if (stopped) return;
+      stopped = true;
+      let failure: unknown;
+      let failed = false;
+      for (const cleanup of cleanups) {
+        try {
+          cleanup();
+        } catch (error) {
+          if (!failed) {
+            failed = true;
+            failure = error;
+          }
+        }
+      }
+      cleanups.length = 0;
       engine.stop();
       network.stop();
       input.stop();
@@ -193,6 +213,7 @@ export async function openGame(
       stage.stop();
       clock.stop();
       line.textContent = "";
+      if (failed) throw failure;
     },
   };
 }
