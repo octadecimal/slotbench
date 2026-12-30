@@ -1,0 +1,480 @@
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  createRunning,
+  defineModule,
+  type Library,
+} from "mechanaria-engine-core/contract";
+import { clock } from "mechanaria-engine-core/systems/clock";
+import { stage } from "mechanaria-engine-core/systems/frontend/stage";
+import { readGameFolder } from "mechanaria-game-folder";
+import sharp from "sharp";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { checkBudget, type ImagePixelInfo } from "../src/check-budget.ts";
+import { scenesOf } from "../src/game-parts.ts";
+import { readGameImageInfo } from "./budget-images.ts";
+import { makeGame } from "./make-game.ts";
+import { picturesSchema } from "./pictures.ts";
+import { samplePictures } from "./sample-pictures.ts";
+
+vi.setConfig({ testTimeout: 90_000 });
+
+const gamesDir = join(import.meta.dirname, "../../../../libs/mechanaria/games");
+
+function withInjectedModule(
+  baseGame: Awaited<ReturnType<typeof readGameFolder>>["game"],
+  libraryName: string,
+  childName: string,
+  element: string,
+  trigger: string,
+) {
+  return {
+    ...baseGame,
+    frontend: {
+      ...baseGame.frontend,
+      children: {
+        ...baseGame.frontend.children,
+        [childName]: {
+          library: libraryName,
+          version: "0.1.0",
+          settings: {},
+          references: {
+            root: { scene: "pocket-table", element },
+          },
+          orchestrations: {},
+          replaces: {},
+          removes: [],
+          reads: {},
+          writes: {},
+        },
+      },
+      orchestrations: {
+        ...baseGame.frontend.orchestrations,
+        [`fault_${childName}`]: {
+          title: `Fault ${childName}`,
+          on: { round: "award-applied" as const },
+          phase: "main" as const,
+          do: [
+            {
+              block: "call" as const,
+              target: childName,
+              trigger,
+              wait: false,
+              with: {},
+            },
+          ],
+        },
+      },
+    },
+  };
+}
+
+describe("picture cost budget", () => {
+  let tempRoot: string;
+  let madeGameDir: string;
+  let sampleSix: Awaited<ReturnType<typeof readGameFolder>>;
+  let sampleSixInfo: Map<string, ImagePixelInfo>;
+
+  beforeAll(async () => {
+    sampleSix = await readGameFolder(join(gamesDir, "sample-six"));
+    sampleSixInfo = await readGameImageInfo(
+      join(gamesDir, "sample-six"),
+      sampleSix.manifest,
+    );
+
+    tempRoot = await mkdtemp(join(tmpdir(), "mechanaria-budget-"));
+    const input = join(tempRoot, "pictures");
+    await samplePictures(input);
+    // Supply a 4x-oversized logo picture to prove make-game shrinks it within the 2.5x limit.
+    const listPath = join(input, "pictures.json");
+    const list = picturesSchema.parse(
+      JSON.parse(await readFile(listPath, "utf8")),
+    );
+    if (list.landscape.logo) {
+      const logoFile = join(input, list.landscape.logo.picture);
+      await sharp(logoFile)
+        .resize(
+          Math.round(list.landscape.logo.width * 4),
+          Math.round(list.landscape.logo.height * 4),
+          { fit: "fill" },
+        )
+        .png()
+        .toFile(logoFile + ".big.png");
+      list.landscape.logo.picture = list.landscape.logo.picture + ".big.png";
+      if (list.portrait.logo) {
+        list.portrait.logo.picture = list.landscape.logo.picture;
+      }
+      await writeFile(listPath, JSON.stringify(list));
+    }
+    madeGameDir = join(tempRoot, "made-game");
+    await makeGame(input, madeGameDir);
+  });
+
+  afterAll(async () => {
+    if (tempRoot) await rm(tempRoot, { recursive: true, force: true });
+  });
+
+  it("holds for every game folder under libs/mechanaria/games", async () => {
+    const entries = await readdir(gamesDir, { withFileTypes: true });
+    const gameNames = entries
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name)
+      .sort();
+    expect(gameNames.length).toBeGreaterThanOrEqual(2);
+
+    for (const name of gameNames) {
+      const dir = join(gamesDir, name);
+      const opened = await readGameFolder(dir);
+      const imageInfo = await readGameImageInfo(dir, opened.manifest);
+      const scene = scenesOf(opened)["pocket-table"]!;
+      const result = await checkBudget({
+        game: opened.game,
+        scene,
+        rounds: opened.rounds,
+        math: opened.math,
+        imageInfo,
+      });
+      expect(result.problems, `${name} budget problems`).toEqual([]);
+      expect(result.moments.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("holds for a freshly made game folder and shrinks >2.5x input pictures", async () => {
+    const opened = await readGameFolder(madeGameDir);
+    const imageInfo = await readGameImageInfo(madeGameDir, opened.manifest);
+    const scene = scenesOf(opened)["pocket-table"]!;
+    const result = await checkBudget({
+      game: opened.game,
+      scene,
+      rounds: opened.rounds,
+      math: opened.math,
+      imageInfo,
+    });
+    expect(result.problems).toEqual([]);
+    const logoInfo = imageInfo.get("game-logo-1");
+    expect(logoInfo).toBeDefined();
+    // 230px wide logo supplied at 4x (920px) is shrunk to <= 2.5x (575px).
+    expect(logoInfo!.width).toBeLessThanOrEqual(575);
+    expect(logoInfo!.width).toBeLessThan(920);
+  });
+
+  it("rejects a game with a filter over the whole screen and names the layer", async () => {
+    const baseScene = scenesOf(sampleSix)["pocket-table"]!;
+    const brokenScene = {
+      ...baseScene,
+      motion: {
+        checksum: "0".repeat(64),
+        pictures: [],
+        clips: [],
+        document: {
+          schemaVersion: 1 as const,
+          rigs: [],
+          clips: [
+            {
+              id: "full-screen-sheen",
+              name: "full-screen-sheen",
+              kind: "effect" as const,
+              length: 500,
+              place: { kind: "game" as const },
+              recipe: {
+                kind: "sheen" as const,
+                color: 0xffffff,
+                width: 0.3,
+                angle: 0.4,
+                opacity: 0.7,
+                period: 500,
+              },
+            },
+          ],
+        },
+      },
+    };
+    const result = await checkBudget({
+      game: sampleSix.game,
+      scene: brokenScene,
+      rounds: sampleSix.rounds,
+      math: sampleSix.math,
+      imageInfo: sampleSixInfo,
+    });
+    expect(
+      result.problems.some((p) => p.includes("filter:sheen:full-screen-sheen")),
+      result.problems.join("\n"),
+    ).toBe(true);
+  });
+
+  it("rejects a game whose reels are masked over the whole screen and names the mask", async () => {
+    const baseScene = scenesOf(sampleSix)["pocket-table"]!;
+    const brokenInfo = new Map(sampleSixInfo);
+    brokenInfo.set("reel-mask", {
+      width: 1200,
+      height: 675,
+      opaquePixels: 1200 * 675,
+      contentBox: { x: 0, y: 0, width: 1200, height: 675 },
+      maskBox: { x: 0, y: 0, width: 1200, height: 675 },
+    });
+    const result = await checkBudget({
+      game: sampleSix.game,
+      scene: baseScene,
+      rounds: sampleSix.rounds,
+      math: sampleSix.math,
+      imageInfo: brokenInfo,
+    });
+    expect(
+      result.problems.some((p) => p.includes("reel-mask:reel-mask")),
+      result.problems.join("\n"),
+    ).toBe(true);
+  });
+
+  it("rejects a game whose soft shadow runs live in a win and names the layer", async () => {
+    const liveShadowLib: Library = defineModule(
+      {
+        name: "test-live-shadow",
+        version: "0.1.0",
+        title: "Test live shadow",
+        about: "Draws a live soft shadow during a win.",
+        references: { root: { kind: "element", title: "Target" } },
+        settings: {},
+        events: { done: {} },
+        triggers: { run: { finishes: "done" } },
+      },
+      (context, descriptor) => {
+        const drawing = context
+          .system(stage)
+          .element(context.references["root"])
+          ?.attachDrawing();
+        const timer = context.system(clock);
+        return createRunning(descriptor, () => ({
+          triggers: {
+            run() {
+              const stop = timer.eachFrame(() => {
+                drawing?.draw([
+                  {
+                    shape: "rectangle",
+                    x: 10,
+                    y: 10,
+                    width: 100,
+                    height: 100,
+                    fill: "#ffd700",
+                    shadow: { color: "#000000", blur: 14 },
+                  },
+                ]);
+              });
+              timer.after(300, stop);
+            },
+          },
+        }));
+      },
+    );
+    const brokenGame = withInjectedModule(
+      sampleSix.game,
+      "test-live-shadow",
+      "liveShadow",
+      "win-outlines",
+      "run",
+    );
+    const result = await checkBudget({
+      game: brokenGame,
+      scene: scenesOf(sampleSix)["pocket-table"]!,
+      rounds: sampleSix.rounds,
+      math: sampleSix.math,
+      imageInfo: sampleSixInfo,
+      extraLibraries: [liveShadowLib],
+    });
+    expect(
+      result.problems.some(
+        (p) => p.includes("win-outlines") && p.includes("live soft shadow"),
+      ),
+      result.problems.join("\n"),
+    ).toBe(true);
+  });
+
+  it("rejects a game that draws a small piece at four times its size and names the layer", async () => {
+    const brokenInfo = new Map(sampleSixInfo);
+    const gardener = sampleSixInfo.get("piece-gardener-1")!;
+    brokenInfo.set("piece-gardener-1", {
+      ...gardener,
+      width: gardener.width * 4,
+      height: gardener.height * 4,
+    });
+    const result = await checkBudget({
+      game: sampleSix.game,
+      scene: scenesOf(sampleSix)["pocket-table"]!,
+      rounds: sampleSix.rounds,
+      math: sampleSix.math,
+      imageInfo: brokenInfo,
+    });
+    expect(
+      result.problems.some(
+        (p) => p.includes("piece-gardener") && p.includes("overscale"),
+      ),
+      result.problems.join("\n"),
+    ).toBe(true);
+  });
+
+  it("rejects a game that makes a blur anew in a round and names the layer", async () => {
+    const dynamicBlurLib: Library = defineModule(
+      {
+        name: "test-dynamic-blur",
+        version: "0.1.0",
+        title: "Test dynamic blur",
+        about: "Creates a new blur stamp each frame of a win.",
+        references: { root: { kind: "element", title: "Target" } },
+        settings: {},
+        events: { done: {} },
+        triggers: { run: { finishes: "done" } },
+      },
+      (context, descriptor) => {
+        const drawing = context
+          .system(stage)
+          .element(context.references["root"])
+          ?.attachDrawing();
+        const timer = context.system(clock);
+        return createRunning(descriptor, () => ({
+          triggers: {
+            run() {
+              let frame = 0;
+              const stop = timer.eachFrame(() => {
+                frame++;
+                drawing?.draw([
+                  {
+                    shape: "stamp",
+                    key: `blur:frame-${frame}`,
+                    bounds: { x: 0, y: 0, width: 64, height: 64 },
+                    x: 10,
+                    y: 10,
+                    shapes: [
+                      {
+                        shape: "rectangle",
+                        x: 0,
+                        y: 0,
+                        width: 64,
+                        height: 64,
+                        fill: "#ffd700",
+                        shadow: { color: "#ffd700", blur: 10 },
+                      },
+                    ],
+                  },
+                ]);
+              });
+              timer.after(400, stop);
+            },
+          },
+        }));
+      },
+    );
+    const brokenGame = withInjectedModule(
+      sampleSix.game,
+      "test-dynamic-blur",
+      "dynamicBlur",
+      "win-outlines",
+      "run",
+    );
+    const result = await checkBudget({
+      game: brokenGame,
+      scene: scenesOf(sampleSix)["pocket-table"]!,
+      rounds: sampleSix.rounds,
+      math: sampleSix.math,
+      imageInfo: sampleSixInfo,
+      extraLibraries: [dynamicBlurLib],
+    });
+    expect(
+      result.problems.some(
+        (p) => p.includes("win-outlines") && p.includes("stamp/blur"),
+      ),
+      result.problems.join("\n"),
+    ).toBe(true);
+  });
+
+  it("rejects a game that draws a counting amount anew at each step and names the layer", async () => {
+    const redrawAmountLib: Library = defineModule(
+      {
+        name: "test-redraw-amount",
+        version: "0.1.0",
+        title: "Test redraw amount",
+        about: "Redraws a non-digit text amount every frame of a win.",
+        references: { root: { kind: "element", title: "Target" } },
+        settings: {},
+        events: { done: {} },
+        triggers: { run: { finishes: "done" } },
+      },
+      (context, descriptor) => {
+        const text = context
+          .system(stage)
+          .element(context.references["root"])
+          ?.attachText({ size: 34, color: "#ffffff" });
+        const timer = context.system(clock);
+        return createRunning(descriptor, () => ({
+          triggers: {
+            run() {
+              let cents = 100;
+              const stop = timer.eachFrame(() => {
+                cents += 17;
+                text?.write(`€${(cents / 100).toFixed(2)}`);
+              });
+              timer.after(300, stop);
+            },
+          },
+        }));
+      },
+    );
+    const brokenGame = withInjectedModule(
+      sampleSix.game,
+      "test-redraw-amount",
+      "redrawAmount",
+      "win-value",
+      "run",
+    );
+    const result = await checkBudget({
+      game: brokenGame,
+      scene: scenesOf(sampleSix)["pocket-table"]!,
+      rounds: sampleSix.rounds,
+      math: sampleSix.math,
+      imageInfo: sampleSixInfo,
+      extraLibraries: [redrawAmountLib],
+    });
+    expect(
+      result.problems.some(
+        (p) => p.includes("text:win-value") && p.includes("non-digit text"),
+      ),
+      result.problems.join("\n"),
+    ).toBe(true);
+  });
+
+  it("rejects a game with three more sheets over the screen and names the layers", async () => {
+    const baseScene = scenesOf(sampleSix)["pocket-table"]!;
+    const bgEl = baseScene.elements.find((e) => e.id === "game-background")!;
+    const bgSprite = baseScene.elementSprites.get("game-background")!;
+    const bgNode = baseScene.nodes.get("game-background")!;
+    const extraEls = [1, 2, 3].map((n) => ({
+      ...bgEl,
+      id: `extra-sheet-${n}`,
+      name: `extra-sheet-${n}`,
+    }));
+    const extraSprites = new Map(baseScene.elementSprites);
+    const extraNodes = new Map(baseScene.nodes);
+    for (const el of extraEls) {
+      extraSprites.set(el.id, { ...bgSprite, elementId: el.id });
+      extraNodes.set(el.id, bgNode);
+    }
+    const brokenScene = {
+      ...baseScene,
+      elements: [...baseScene.elements, ...extraEls],
+      elementSprites: extraSprites,
+      nodes: extraNodes,
+    };
+    const result = await checkBudget({
+      game: sampleSix.game,
+      scene: brokenScene,
+      rounds: sampleSix.rounds,
+      math: sampleSix.math,
+      imageInfo: sampleSixInfo,
+    });
+    expect(
+      result.problems.some(
+        (p) => p.includes("exceeds") && p.includes("extra-sheet-"),
+      ),
+      result.problems.join("\n"),
+    ).toBe(true);
+  });
+});

@@ -308,6 +308,14 @@ function buildParentMap(
   return map;
 }
 
+interface DrawnSizeTracker {
+  readonly layerName: string;
+  readonly srcW: number;
+  readonly srcH: number;
+  maxW: number;
+  maxH: number;
+}
+
 function measureMomentLayers(args: {
   readonly scene: Scene;
   readonly layoutName: "landscape" | "portrait";
@@ -322,6 +330,7 @@ function measureMomentLayers(args: {
     readonly position?: { readonly column: number; readonly row: number };
   }[];
   readonly problems: Set<string>;
+  readonly drawnSizes?: Map<string, DrawnSizeTracker> | undefined;
 }): MomentBudgetReport {
   const {
     scene,
@@ -334,7 +343,31 @@ function measureMomentLayers(args: {
     moment,
     activeMotionClips = [],
     problems,
+    drawnSizes,
   } = args;
+  const recordDrawnSize = (
+    imageId: string,
+    layerName: string,
+    srcW: number,
+    srcH: number,
+    drawnW: number,
+    drawnH: number,
+  ) => {
+    if (!drawnSizes) return;
+    const prev = drawnSizes.get(imageId);
+    if (!prev) {
+      drawnSizes.set(imageId, {
+        layerName,
+        srcW,
+        srcH,
+        maxW: drawnW,
+        maxH: drawnH,
+      });
+    } else {
+      if (drawnW > prev.maxW) prev.maxW = drawnW;
+      if (drawnH > prev.maxH) prev.maxH = drawnH;
+    }
+  };
   const layout = layoutFor(scene, layoutName, lookId);
   const { width: canvasW, height: canvasH } = layout.size;
   const parentMap = buildParentMap(layout.elements);
@@ -385,19 +418,25 @@ function measureMomentLayers(args: {
           ),
         );
 
-        // Overscale check: source pixels vs displayed scene pixels (skip 1x1 stand-ins).
+        // Track largest drawn size per image across layouts (overscale checked once across all layouts).
         const info = imageInfo?.get(sprite.imageId);
         const srcW = info?.width ?? sprite.size.width;
         const srcH = info?.height ?? sprite.size.height;
-        if (!empty && srcW > 1 && srcH > 1) {
-          const sx = worldBox.width > 0 ? srcW / worldBox.width : 0;
-          const sy = worldBox.height > 0 ? srcH / worldBox.height : 0;
-          const ratio = Math.max(sx, sy);
-          if (ratio > options.maxOverscale) {
-            problems.add(
-              `${layoutName}/${moment}: layer element:${el.id} (${sprite.imageId}) draws ${srcW}x${srcH} into ${worldBox.width.toFixed(0)}x${worldBox.height.toFixed(0)} (${ratio.toFixed(2)}x > ${options.maxOverscale}x limit).`,
-            );
-          }
+        if (
+          !empty &&
+          srcW > 1 &&
+          srcH > 1 &&
+          worldBox.width > 0 &&
+          worldBox.height > 0
+        ) {
+          recordDrawnSize(
+            sprite.imageId,
+            `element:${el.id} (${sprite.imageId})`,
+            srcW,
+            srcH,
+            worldBox.width,
+            worldBox.height,
+          );
         }
 
         // Look-transition overlay when image differs from base look.
@@ -511,12 +550,14 @@ function measureMomentLayers(args: {
         const srcW = info?.width ?? cellSprite.size.width;
         const srcH = info?.height ?? cellSprite.size.height;
         if (srcW > 1 && srcH > 1 && rawBox.width > 0 && rawBox.height > 0) {
-          const ratio = Math.max(srcW / rawBox.width, srcH / rawBox.height);
-          if (ratio > options.maxOverscale) {
-            problems.add(
-              `${layoutName}/${moment}: layer symbol:${cellSprite.imageId} draws ${srcW}x${srcH} into ${rawBox.width.toFixed(0)}x${rawBox.height.toFixed(0)} (${ratio.toFixed(2)}x > ${options.maxOverscale}x limit).`,
-            );
-          }
+          recordDrawnSize(
+            cellSprite.imageId,
+            `symbol:${cellSprite.imageId}`,
+            srcW,
+            srcH,
+            rawBox.width,
+            rawBox.height,
+          );
         }
       }
       // Symbol shadows (drawn in shadowLayer inside the same masked container)
@@ -792,6 +833,35 @@ function measureMomentLayers(args: {
       const clip = motion.clips.find((c) => c.name === active.clipName);
       if (clip) countEffectClip(clip, active.position);
     }
+    // Also check any declared full-screen filter effect (e.g. a sheen/outline placed on the
+    // whole scene or a background element) even if not active at this specific frame.
+    if (moment === "rest") {
+      for (const clip of motion.clips) {
+        if (clip.kind !== "effect" || clip.recipe.kind !== "sheen") continue;
+        if (clip.place.kind === "game") {
+          problems.add(
+            `${layoutName}/rest: layer filter:sheen:${clip.name} applies a filter over 100% of the screen.`,
+          );
+        } else if (clip.place.kind === "element") {
+          const sp = layout.elementSprites.get(clip.place.id);
+          if (sp) {
+            const box = boxThrough(sp.transform, {
+              x: 0,
+              y: 0,
+              width: sp.size.width,
+              height: sp.size.height,
+            });
+            const clamped = clampToCanvas(box, canvasW, canvasH);
+            const cov = (clamped.width * clamped.height) / (canvasW * canvasH);
+            if (cov > 0.75) {
+              problems.add(
+                `${layoutName}/rest: layer filter:sheen:${clip.name} (${clip.place.id}) applies a filter over ${(cov * 100).toFixed(0)}% of the screen.`,
+              );
+            }
+          }
+        }
+      }
+    }
   }
 
   const totalCost = layers.reduce((sum, l) => sum + l.cost, 0);
@@ -925,8 +995,8 @@ export async function checkBudget(
   rawOptions: BudgetCheckOptions = {},
 ): Promise<BudgetCheckResult> {
   const options: ResolvedBudgetOptions = {
-    skipEmptyStandIns: rawOptions.skipEmptyStandIns ?? false,
-    cropReelMask: rawOptions.cropReelMask ?? false,
+    skipEmptyStandIns: rawOptions.skipEmptyStandIns ?? true,
+    cropReelMask: rawOptions.cropReelMask ?? true,
     restLimit: rawOptions.restLimit ?? 4,
     peakLimit: rawOptions.peakLimit ?? 6,
     maxOverscale: rawOptions.maxOverscale ?? 2.5,
@@ -950,6 +1020,7 @@ export async function checkBudget(
 
   const moments: MomentBudgetReport[] = [];
   const problems = new Set<string>();
+  const drawnSizes = new Map<string, DrawnSizeTracker>();
 
   // 1. Static rest & alternate looks (including look transition in & out).
   for (const layoutName of layouts) {
@@ -962,6 +1033,7 @@ export async function checkBudget(
         options,
         moment: "rest",
         problems,
+        drawnSizes,
       }),
     );
     for (const lookId of lookIds) {
@@ -974,6 +1046,7 @@ export async function checkBudget(
           options,
           moment: `look:${lookId}`,
           problems,
+          drawnSizes,
         }),
       );
       moments.push(
@@ -986,6 +1059,7 @@ export async function checkBudget(
           options,
           moment: `look-transition-in:${lookId}`,
           problems,
+          drawnSizes,
         }),
       );
       moments.push(
@@ -998,6 +1072,7 @@ export async function checkBudget(
           options,
           moment: `look-transition-out:${lookId}`,
           problems,
+          drawnSizes,
         }),
       );
     }
@@ -1189,6 +1264,16 @@ export async function checkBudget(
     }
     engine.stop();
     network.stop();
+  }
+
+  // Check overscale against each image's largest displayed size across all layouts and looks.
+  for (const entry of drawnSizes.values()) {
+    const ratio = Math.max(entry.srcW / entry.maxW, entry.srcH / entry.maxH);
+    if (ratio > options.maxOverscale) {
+      problems.add(
+        `overscale: layer ${entry.layerName} draws ${entry.srcW}x${entry.srcH} into at most ${entry.maxW.toFixed(0)}x${entry.maxH.toFixed(0)} (${ratio.toFixed(2)}x > ${options.maxOverscale}x limit).`,
+      );
+    }
   }
 
   return { moments, problems: [...problems] };

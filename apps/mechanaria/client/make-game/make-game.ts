@@ -25,8 +25,11 @@ import { readGameFolder } from "mechanaria-game-folder";
 import pocketGame from "mechanaria-pocket-lines/game.json" with { type: "json" };
 import { format } from "prettier";
 import sharp from "sharp";
+import { checkBudget } from "../src/check-budget.ts";
 import { checkCelebration } from "../src/check-celebration.ts";
 import { checkFrontend } from "../src/check-frontend.ts";
+import { scenesOf } from "../src/game-parts.ts";
+import { readGameImageInfo } from "./budget-images.ts";
 import { checkPicturesFolder } from "./check-pictures.ts";
 import {
   symbolIds,
@@ -1543,6 +1546,15 @@ async function writeGame(
   const celebrationProblems = await checkCelebration(opened);
   if (celebrationProblems.length)
     throw new Error(celebrationProblems.join("\n"));
+  const imageInfo = await readGameImageInfo(folder, opened.manifest);
+  const budget = await checkBudget({
+    game: opened.game,
+    scene: scenesOf(opened)[sceneId]!,
+    rounds: opened.rounds,
+    math: opened.math,
+    imageInfo,
+  });
+  if (budget.problems.length) throw new Error(budget.problems.join("\n"));
   if (inSample) await rm(stagedMath, { recursive: true });
   await writeJson(join(folder, "made.json"), {
     files: [...(await filesIn(folder)), "made.json"].sort(),

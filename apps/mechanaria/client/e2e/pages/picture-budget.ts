@@ -1,0 +1,537 @@
+import { BuiltScene } from "@slotbench/scene";
+import { createStandInClock } from "mechanaria-engine-core/systems/clock";
+import { formatMoney } from "mechanaria-engine-core/money";
+import type { Assets } from "mechanaria-engine-core/systems/frontend/assets";
+import {
+  loadSceneMotion,
+  motionChecksum,
+  type MotionDocument,
+} from "mechanaria-engine-frontend/motion";
+import { readScene } from "mechanaria-engine-frontend/scene";
+import {
+  createStage,
+  type PageStage,
+} from "mechanaria-engine-frontend/systems/stage";
+
+interface DigitCompareRow {
+  readonly label: string;
+  readonly refBox: readonly [number, number, number, number];
+  readonly digBox: readonly [number, number, number, number];
+  readonly diffPx: number;
+  readonly inkCount: number;
+}
+
+declare global {
+  interface Window {
+    pictureBudgetProof: {
+      readonly stage: PageStage;
+      readonly playAllClips: () => Promise<void>;
+      readonly compareDigits: () => readonly DigitCompareRow[];
+      readonly countUpDigits: (steps: number) => void;
+    };
+  }
+}
+
+async function solidPng(
+  width: number,
+  height: number,
+  color: string,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const c = document.createElement("canvas");
+  c.width = width;
+  c.height = height;
+  const ctx = c.getContext("2d")!;
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, width, height);
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    c.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error("toBlob failed"))),
+      "image/png",
+    );
+  });
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+async function sheetPng(
+  cols: number,
+  rows: number,
+  cell: number,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const c = document.createElement("canvas");
+  c.width = cols * cell;
+  c.height = rows * cell;
+  const ctx = c.getContext("2d")!;
+  const colors = ["#ffdd55", "#ffaa22", "#ffe888", "#ffbb33"];
+  for (let r = 0; r < rows; r++) {
+    for (let col = 0; col < cols; col++) {
+      ctx.fillStyle = colors[(r * cols + col) % colors.length]!;
+      ctx.beginPath();
+      ctx.arc(
+        col * cell + cell / 2,
+        r * cell + cell / 2,
+        cell * 0.36,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+    }
+  }
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    c.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error("toBlob failed"))),
+      "image/png",
+    );
+  });
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+async function makeTestSceneDoc(withMotion: boolean) {
+  const bg = { width: 400, height: 240 };
+  const prop = { width: 120, height: 120 };
+  const sha = withMotion ? await motionChecksum(allClipsMotion) : undefined;
+  return BuiltScene.parse({
+    projectId: "picture-budget-proof",
+    sceneId: "proof",
+    state: "built",
+    schemaVersion: 1,
+    revisionId: "1",
+    ...(sha !== undefined && {
+      animation: {
+        motion: sha,
+        pictures: ["fx-sheet", "coin-sheet"],
+        fitted: [],
+      },
+    }),
+    hierarchy: {
+      roots: ["bg", "reels", "hero", "readout"].reverse(),
+      elements: [
+        { id: "reels", name: "cells", kind: "reels" },
+        {
+          id: "bg",
+          name: "bg",
+          kind: "background",
+          assetId: "bg",
+          variantId: "bg",
+        },
+        {
+          id: "hero",
+          name: "hero",
+          kind: "prop",
+          assetId: "hero",
+          variantId: "hero",
+          children: ["hero-art"],
+        },
+        { id: "hero-art", name: "artwork", kind: "artwork" },
+        {
+          id: "readout",
+          name: "readout",
+          kind: "prop",
+          assetId: "readout",
+          variantId: "readout",
+          children: ["readout-art"],
+        },
+        { id: "readout-art", name: "artwork", kind: "artwork" },
+      ],
+    },
+    layouts: {
+      landscape: {
+        size: bg,
+        safeArea: { x: 0, y: 0, ...bg },
+        placements: {
+          reels: {
+            position: { x: 0, y: 0 },
+            scaleX: 1,
+            scaleY: 1,
+            visible: true,
+            opacity: 1,
+            rotation: 0,
+          },
+          bg: {
+            position: { x: 0, y: 0 },
+            scaleX: 1,
+            scaleY: 1,
+            visible: true,
+            opacity: 1,
+            rotation: 0,
+          },
+          hero: {
+            position: { x: 40, y: 60 },
+            scaleX: 1,
+            scaleY: 1,
+            visible: true,
+            opacity: 1,
+            rotation: 0,
+          },
+          "hero-art": {
+            position: { x: 0, y: 0 },
+            scaleX: 1,
+            scaleY: 1,
+            visible: true,
+            opacity: 1,
+            rotation: 0,
+          },
+          readout: {
+            position: { x: 40, y: 60 },
+            scaleX: 1,
+            scaleY: 1,
+            visible: true,
+            opacity: 1,
+            rotation: 0,
+          },
+          "readout-art": {
+            position: { x: 0, y: 0 },
+            scaleX: 1,
+            scaleY: 1,
+            visible: true,
+            opacity: 1,
+            rotation: 0,
+          },
+        },
+      },
+    },
+    grid: {
+      opening: { x: 20, y: 20, width: 100, height: 100 },
+      columns: 1,
+      rows: 1,
+      symbols: ["hero"],
+    },
+    symbols: [
+      {
+        id: "hero",
+        name: "hero",
+        assetId: "hero",
+        variantId: "hero",
+        scale: 1,
+      },
+    ],
+    variants: [
+      {
+        id: "bg",
+        assetId: "bg",
+        sourceId: "bg",
+        crop: { source: bg, region: { x: 0, y: 0, ...bg }, output: bg },
+        pivot: { x: 0, y: 0 },
+      },
+      {
+        id: "hero",
+        assetId: "hero",
+        sourceId: "hero",
+        crop: { source: prop, region: { x: 0, y: 0, ...prop }, output: prop },
+        pivot: { x: 0, y: 0 },
+      },
+      {
+        id: "readout",
+        assetId: "readout",
+        sourceId: "readout",
+        crop: {
+          source: { width: 320, height: 120 },
+          region: { x: 0, y: 0, width: 320, height: 120 },
+          output: { width: 320, height: 120 },
+        },
+        pivot: { x: 0, y: 0 },
+      },
+    ],
+  });
+}
+
+const allClipsMotion: MotionDocument = {
+  schemaVersion: 1,
+  rigs: [],
+  clips: [
+    {
+      id: "sheet-clip",
+      name: "sheet-clip",
+      kind: "frames",
+      length: 300,
+      place: { kind: "element", id: "hero" },
+      sheet: "fx-sheet",
+      columns: 2,
+      count: 4,
+      fps: 12,
+      repeat: false,
+    },
+    {
+      id: "coins-clip",
+      name: "coins-clip",
+      kind: "effect",
+      length: 300,
+      place: { kind: "element", id: "hero" },
+      recipe: {
+        kind: "particles",
+        emission: { kind: "burst", count: 8 },
+        life: [200, 300],
+        speed: [40, 80],
+        angle: [-2, -1],
+        drag: 0,
+        gravity: 120,
+        spin: [-1, 1],
+        size: [
+          [0, 18],
+          [1, 10],
+        ],
+        opacity: [
+          [0, 1],
+          [1, 0],
+        ],
+        color: [
+          [0, 0xffdd55],
+          [1, 0xffffff],
+        ],
+        sprite: {
+          kind: "frames",
+          sheet: "coin-sheet",
+          columns: 2,
+          count: 4,
+          fps: 12,
+        },
+      },
+    },
+    {
+      id: "stars-clip",
+      name: "stars-clip",
+      kind: "effect",
+      length: 300,
+      place: { kind: "element", id: "hero" },
+      recipe: {
+        kind: "particles",
+        emission: { kind: "burst", count: 6 },
+        life: [200, 300],
+        speed: [30, 60],
+        angle: [-2, -1],
+        drag: 0,
+        gravity: 80,
+        spin: [-1, 1],
+        size: [
+          [0, 14],
+          [1, 8],
+        ],
+        opacity: [
+          [0, 1],
+          [1, 0],
+        ],
+        color: [
+          [0, 0xffffff],
+          [1, 0xffd700],
+        ],
+        sprite: { kind: "shape", shape: "star" },
+      },
+    },
+    {
+      id: "outline-clip",
+      name: "outline-clip",
+      kind: "effect",
+      length: 300,
+      place: { kind: "element", id: "hero" },
+      recipe: {
+        kind: "glow",
+        color: 0xffd700,
+        opacity: 0.9,
+        radius: 12,
+      },
+    },
+    {
+      id: "sheen-clip",
+      name: "sheen-clip",
+      kind: "effect",
+      length: 300,
+      place: { kind: "element", id: "hero" },
+      recipe: {
+        kind: "sheen",
+        color: 0xffffff,
+        width: 0.3,
+        angle: 0.4,
+        opacity: 0.7,
+        period: 300,
+      },
+    },
+  ],
+};
+
+async function main() {
+  const mode = new URLSearchParams(location.search).get("mode") ?? "clips";
+  const canvas = document.querySelector("canvas")!;
+  const bgBytes = await solidPng(400, 240, "#101820");
+  const heroBytes = await solidPng(120, 120, "#3366aa");
+  const readoutBytes = await solidPng(320, 120, "#101820");
+  const fxSheetBytes = await sheetPng(2, 2, 32);
+  const coinSheetBytes = await sheetPng(2, 2, 24);
+  const imageMap = new Map<string, Uint8Array<ArrayBuffer>>([
+    ["bg", bgBytes],
+    ["hero", heroBytes],
+    ["readout", readoutBytes],
+    ["fx-sheet", fxSheetBytes],
+    ["coin-sheet", coinSheetBytes],
+  ]);
+
+  const assets: Assets = {
+    image: (id) => {
+      const bytes = imageMap.get(id);
+      if (!bytes) throw new Error(`Missing test image "${id}".`);
+      return bytes;
+    },
+    sound: () => {
+      throw new Error("No sounds in picture-budget proof.");
+    },
+  };
+
+  const doc = await makeTestSceneDoc(mode === "clips");
+  const baseScene = readScene(doc);
+  const scene =
+    mode === "clips"
+      ? await loadSceneMotion(baseScene, allClipsMotion)
+      : baseScene;
+
+  const clock = createStandInClock();
+  const stage = await createStage({
+    canvas,
+    clock: clock.system,
+    assets,
+    scenes: { proof: scene },
+    onStage: ["proof"],
+    loadImage: (id: string) => Promise.resolve(assets.image(id)),
+  });
+  stage.draw();
+
+  const el = stage.system.element({ scene: "proof", element: "readout" });
+  const sampleDigitNode = el.attachText({
+    size: 34,
+    color: "#ffffff",
+    digits: true,
+  });
+  sampleDigitNode.prepare?.(
+    formatMoney("123456789000", { currency: "USD", language: "en" }),
+  );
+  sampleDigitNode.write("");
+  stage.draw();
+
+  const captureBox = () => {
+    stage.draw();
+    const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+    if (!gl) throw new Error("No WebGL context.");
+    const w = canvas.width;
+    const h = canvas.height;
+    const data = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    // Background is #101820 (16, 24, 32); text is #ffffff. Measure bright pixels above background.
+    let minX = w;
+    let maxX = -1;
+    let minY = h;
+    let maxY = -1;
+    let inkCount = 0;
+    const lum = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      // Flip WebGL y
+      const srcY = h - 1 - y;
+      for (let x = 0; x < w; x++) {
+        const o = (srcY * w + x) * 4;
+        const v = Math.max(
+          0,
+          Math.max(data[o]! - 16, data[o + 1]! - 24, data[o + 2]! - 32),
+        );
+        lum[y * w + x] = v;
+        if (v > 40) {
+          inkCount++;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    return { w, h, minX, maxX, minY, maxY, inkCount, lum };
+  };
+
+  window.pictureBudgetProof = {
+    stage,
+    async playAllClips() {
+      const clips = [
+        "sheet-clip",
+        "coins-clip",
+        "stars-clip",
+        "outline-clip",
+        "sheen-clip",
+      ];
+      for (const clip of clips) {
+        const done = stage.running.call("playSceneClip", {
+          scene: "proof",
+          clip,
+        });
+        for (let i = 0; i < 6; i++) {
+          clock.advance(60);
+          stage.draw();
+        }
+        await done;
+      }
+    },
+    compareDigits() {
+      const cases = [
+        { lang: "en", cur: "USD", amount: "123456", maxW: 300 },
+        { lang: "en", cur: "USD", amount: "123456789000", maxW: 160 },
+        { lang: "en", cur: "EUR", amount: "800", maxW: 300 },
+        { lang: "de", cur: "EUR", amount: "123456", maxW: 300 },
+        { lang: "de", cur: "USD", amount: "123456", maxW: 300 },
+        { lang: "en", cur: "JPY", amount: "1234567", maxW: 300 },
+        { lang: "en", cur: "KWD", amount: "1234567", maxW: 300 },
+        { lang: "ar", cur: "AED", amount: "3000000", maxW: 300 },
+      ];
+      const rows: DigitCompareRow[] = [];
+      for (const c of cases) {
+        const words = formatMoney(c.amount, {
+          currency: c.cur,
+          language: c.lang,
+        });
+        const sample = formatMoney("123456789000", {
+          currency: c.cur,
+          language: c.lang,
+        });
+        const within = {
+          x: (320 - c.maxW) / 2,
+          y: 10,
+          width: c.maxW,
+          height: 100,
+        };
+
+        const ref = el.attachText({ size: 34, color: "#ffffff", within });
+        ref.write(words);
+        const refCap = captureBox();
+        ref.remove();
+
+        const dig = el.attachText({
+          size: 34,
+          color: "#ffffff",
+          within,
+          digits: true,
+        });
+        dig.prepare?.(sample);
+        dig.write(words);
+        const digCap = captureBox();
+        dig.remove();
+
+        let diffPx = 0;
+        for (let i = 0; i < refCap.lum.length; i++) {
+          if (Math.abs(refCap.lum[i]! - digCap.lum[i]!) > 36) diffPx++;
+        }
+        rows.push({
+          label: `${c.lang}/${c.cur} ${words}`,
+          refBox: [refCap.minX, refCap.minY, refCap.maxX, refCap.maxY],
+          digBox: [digCap.minX, digCap.minY, digCap.maxX, digCap.maxY],
+          diffPx,
+          inkCount: refCap.inkCount,
+        });
+      }
+      return rows;
+    },
+    countUpDigits(steps: number) {
+      for (let i = 1; i <= steps; i++) {
+        sampleDigitNode.write(
+          formatMoney(String(i * 1337), { currency: "USD", language: "en" }),
+        );
+        stage.draw();
+      }
+    },
+  };
+
+  document.title = "Ready";
+}
+
+void main();

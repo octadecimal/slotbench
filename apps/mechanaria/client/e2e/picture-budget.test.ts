@@ -1,0 +1,491 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test, type Page } from "@playwright/test";
+import { createServer as vite, type ViteDevServer } from "vite";
+import { copyGame } from "./game-folder.ts";
+import type {} from "./pages/picture-budget.ts";
+import { createServer, freePort } from "./server.ts";
+import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
+import { holdTime, startRound } from "./time.ts";
+import { installWebGLMeter, type WebGLMeterSnapshot } from "./webgl-meter.ts";
+
+declare global {
+  interface Window {
+    __gameGl?: WebGLRenderingContext;
+  }
+}
+
+const configFile = fileURLToPath(
+  new URL("../vite.config.mjs", import.meta.url),
+);
+const compactLand = { width: 480, height: 270 } as const;
+const compactPort = { width: 270, height: 480 } as const;
+
+let workerTemp: string;
+let serverPort: string;
+let server: ReturnType<typeof createServer> | undefined;
+let s6Folder: string;
+let plFolder: string;
+const devServers = new Map<string, ViteDevServer>();
+
+async function startClient(folder: string, cacheKey: string) {
+  const previous = process.env.MECHANARIA_GAME;
+  const previousPort = process.env.MECHANARIA_SERVER_PORT;
+  process.env.MECHANARIA_GAME = folder;
+  process.env.MECHANARIA_SERVER_PORT = serverPort;
+  try {
+    const dev = await vite({
+      configFile,
+      clearScreen: false,
+      logLevel: "silent",
+      cacheDir: join(workerTemp, `vite-${cacheKey}`),
+      server: { port: 0, watch: null, hmr: false },
+    });
+    await dev.listen(0);
+    return dev;
+  } finally {
+    if (previous === undefined) delete process.env.MECHANARIA_GAME;
+    else process.env.MECHANARIA_GAME = previous;
+    if (previousPort === undefined) delete process.env.MECHANARIA_SERVER_PORT;
+    else process.env.MECHANARIA_SERVER_PORT = previousPort;
+  }
+}
+
+async function clientUrl(folder: string, cacheKey: string) {
+  let dev = devServers.get(cacheKey);
+  if (!dev) {
+    dev = await startClient(folder, cacheKey);
+    devServers.set(cacheKey, dev);
+  }
+  const url = dev.resolvedUrls?.local[0];
+  if (!url) throw new Error(`Vite server for ${cacheKey} has no local URL.`);
+  return url;
+}
+
+async function startGameServer(game: string, rounds: string) {
+  if (server) await server.end();
+  server = createServer(serverPort);
+  await server.start({ game, rounds });
+  return server;
+}
+
+async function resetMeter(page: Page) {
+  await page.evaluate(() => window.__mechanariaWebGLMeter!.reset());
+}
+
+async function readMeter(page: Page): Promise<WebGLMeterSnapshot> {
+  return page.evaluate(() => window.__mechanariaWebGLMeter!.snapshot());
+}
+
+async function playFastRound(page: Page, skipMs?: number) {
+  const raise = page.getByRole("button", {
+    name: "Raise the bet",
+    exact: true,
+  });
+  await expect(raise).toBeEnabled();
+  await startRound(page);
+  if (skipMs !== undefined) {
+    await page.clock.runFor(skipMs);
+    await page.keyboard.press("Space");
+  }
+  for (let i = 0; i < 60; i++) {
+    await page.clock.runFor(250);
+    if (await raise.isEnabled()) break;
+  }
+  await expect(raise).toBeEnabled();
+}
+
+test.describe("picture budget and preload", () => {
+  test.beforeAll(async (_fixtures, info) => {
+    workerTemp = await mkdtemp(
+      join(tmpdir(), `mechanaria-budget-w${info.workerIndex}-`),
+    );
+    serverPort = String(await freePort());
+    s6Folder = await copyGame(workerTemp, "sample-six");
+    plFolder = await copyGame(workerTemp, "pocket-lines");
+  });
+
+  test.afterEach(async () => {
+    await server?.end();
+    server = undefined;
+  });
+
+  test.afterAll(async () => {
+    await server?.end();
+    for (const dev of devServers.values()) await dev.close();
+    devServers.clear();
+    if (workerTemp) await rm(workerTemp, { recursive: true, force: true });
+  });
+
+  test("20 rounds of Sample Six with every win size, special win, look change, turns, and skip compile no shaders and upload only changing balance labels", async ({
+    page,
+  }) => {
+    const rounds = [
+      "loss",
+      "small-win",
+      "line-win",
+      "big-win",
+      "feature",
+      "loss",
+      "small-win",
+      "big-win",
+      "feature",
+      "line-win",
+      "loss",
+      "small-win",
+      "line-win",
+      "big-win",
+      "feature",
+      "loss",
+      "small-win",
+      "big-win",
+      "feature",
+      "loss",
+    ].join(",");
+    await startGameServer(s6Folder, rounds);
+    const url = await clientUrl(s6Folder, "s6");
+    await page.clock.install();
+    await installWebGLMeter(page);
+    await page.setViewportSize(compactLand);
+    await page.goto(url);
+    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+    await holdTime(page);
+    await resetMeter(page);
+
+    for (let i = 0; i < 20; i++) {
+      if (i === 5) {
+        await page.setViewportSize(compactPort);
+        await page.clock.runFor(64);
+      } else if (i === 12) {
+        await page.setViewportSize(compactLand);
+        await page.clock.runFor(64);
+      }
+      // Skip one big win (round 7) to cover skip handling in the audit too.
+      await playFastRound(page, i === 7 ? 1400 : undefined);
+    }
+
+    const snap = await readMeter(page);
+    expect(
+      snap.shadersCompiled,
+      `shaders: ${JSON.stringify(snap.shaderEvents)}`,
+    ).toBe(0);
+    expect(snap.programsLinked, "programs linked during 20 rounds").toBe(0);
+    // At most 2 pooled Canvas2D created for changing balance/special-win labels (0 for counting digits).
+    expect(
+      snap.canvasesCreated,
+      "canvases created during 20 rounds",
+    ).toBeLessThanOrEqual(2);
+    expect(snap.highSmoothingCalls, "high smoothing during 20 rounds").toEqual(
+      [],
+    );
+    const nonLabelUploads = snap.uploads.filter(
+      (u) => u.sourceKind !== "HTMLCanvas" && u.sourceKind !== "null",
+    );
+    expect(nonLabelUploads, "unexpected non-label GPU uploads").toEqual([]);
+    // At most 2 balance label updates per round (bet deducted + win paid) = <= 40.
+    // Counting amounts upload 0 times (previously ~63 uploads per win!).
+    const canvasUploads = snap.uploads.filter(
+      (u) => u.sourceKind === "HTMLCanvas",
+    );
+    expect(canvasUploads.length).toBeLessThanOrEqual(40);
+  });
+
+  test("20 rounds of Pocket Lines with turns and skip compile no shaders and upload only changing balance labels", async ({
+    page,
+  }) => {
+    const rounds = Array.from({ length: 20 }, (_, i) =>
+      i % 4 === 0 ? "loss" : i % 4 === 1 ? "win" : "largest-win",
+    ).join(",");
+    await startGameServer(plFolder, rounds);
+    const url = await clientUrl(plFolder, "pl");
+    await page.clock.install();
+    await installWebGLMeter(page);
+    await page.setViewportSize(compactPort);
+    await page.goto(url);
+    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+    await holdTime(page);
+    await resetMeter(page);
+
+    for (let i = 0; i < 20; i++) {
+      if (i === 6) {
+        await page.setViewportSize(compactLand);
+        await page.clock.runFor(64);
+      } else if (i === 13) {
+        await page.setViewportSize(compactPort);
+        await page.clock.runFor(64);
+      }
+      await playFastRound(page, i === 9 ? 1300 : undefined);
+    }
+
+    const snap = await readMeter(page);
+    expect(snap.shadersCompiled).toBe(0);
+    expect(snap.programsLinked).toBe(0);
+    expect(snap.canvasesCreated).toBeLessThanOrEqual(1);
+    expect(snap.highSmoothingCalls).toEqual([]);
+    const nonLabelUploads = snap.uploads.filter(
+      (u) => u.sourceKind !== "HTMLCanvas" && u.sourceKind !== "null",
+    );
+    expect(nonLabelUploads).toEqual([]);
+    const canvasUploads = snap.uploads.filter(
+      (u) => u.sourceKind === "HTMLCanvas",
+    );
+    expect(canvasUploads.length).toBeLessThanOrEqual(40);
+  });
+
+  test("context loss and restore rebuilds every texture and program before the first restored win", async ({
+    page,
+  }) => {
+    await startGameServer(s6Folder, "big-win,feature");
+    const url = await clientUrl(s6Folder, "s6");
+    await page.clock.install();
+    await installWebGLMeter(page);
+    // Capture the WebGL context so we can trigger WEBGL_lose_context deterministically.
+    await page.addInitScript(() => {
+      const origDesc = Object.getOwnPropertyDescriptor(
+        HTMLCanvasElement.prototype,
+        "getContext",
+      );
+      const orig: unknown = origDesc?.value;
+      if (typeof orig !== "function") return;
+      const patched = function (
+        this: HTMLCanvasElement,
+        type: string,
+        attrs?: unknown,
+      ): unknown {
+        const ctx: unknown = Reflect.apply(orig, this, [type, attrs]);
+        if (
+          (type === "webgl2" || type === "webgl") &&
+          this.isConnected &&
+          ctx instanceof WebGLRenderingContext
+        ) {
+          window.__gameGl = ctx;
+        } else if (
+          typeof WebGL2RenderingContext !== "undefined" &&
+          (type === "webgl2" || type === "webgl") &&
+          this.isConnected &&
+          ctx instanceof WebGL2RenderingContext
+        ) {
+          window.__gameGl = ctx;
+        }
+        return ctx;
+      };
+      Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
+        configurable: true,
+        writable: true,
+        value: patched,
+      });
+    });
+    await page.setViewportSize(compactLand);
+    await page.goto(url);
+    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+
+    await page.evaluate(async () => {
+      const gl = window.__gameGl;
+      if (!gl) throw new Error("Did not capture WebGL context.");
+      const ext = gl.getExtension("WEBGL_lose_context");
+      if (!ext) throw new Error("WEBGL_lose_context unavailable.");
+      ext.loseContext();
+      await new Promise((r) => setTimeout(r, 80));
+      ext.restoreContext();
+      await new Promise((r) => setTimeout(r, 200));
+    });
+
+    await holdTime(page);
+    await page.clock.runFor(100);
+    await resetMeter(page);
+
+    // First big win and special win right after context restore must compile/upload nothing new.
+    await playFastRound(page);
+    await playFastRound(page);
+
+    const snap = await readMeter(page);
+    expect(snap.shadersCompiled, "shaders after restore").toBe(0);
+    expect(snap.programsLinked, "programs after restore").toBe(0);
+    expect(snap.canvasesCreated, "canvases after restore").toBeLessThanOrEqual(
+      1,
+    );
+    const nonLabelUploads = snap.uploads.filter(
+      (u) => u.sourceKind !== "HTMLCanvas" && u.sourceKind !== "null",
+    );
+    expect(nonLabelUploads, "non-label uploads after restore").toEqual([]);
+  });
+
+  test("unseen warmup shows nothing and plays no sound during slow load with viewport turn, and a failed picture shows error instead of a hole", async ({
+    page,
+  }) => {
+    await startGameServer(s6Folder, "loss");
+    const url = await clientUrl(s6Folder, "s6");
+    await listenToSpeakers(page);
+
+    // Delay one picture so the viewport can turn while loading is still underway.
+    let delayedOnce = false;
+    await page.route("**/assets/images/pictures/frame.png", async (route) => {
+      if (!delayedOnce) {
+        delayedOnce = true;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      await route.continue();
+    });
+
+    await page.setViewportSize(compactPort);
+    const gotoPromise = page.goto(url);
+    await new Promise((r) => setTimeout(r, 100));
+    await page.setViewportSize(compactLand);
+    await gotoPromise;
+    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+
+    // Unseen big-win warmup must never play a sound.
+    expect(await soundsInOrder(page)).toEqual([]);
+
+    // Next, fail a picture request on a fresh load: must show an error and never enable Spin with a hole.
+    await page.unroute("**/assets/images/pictures/frame.png");
+    await page.route("**/assets/images/pictures/frame.png", (route) =>
+      route.fulfill({ status: 500, body: "boom" }),
+    );
+    await page.goto(url);
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Spin" })).toHaveCount(0);
+  });
+
+  test("clips with sheet, coins, outline, and sheen make no textures, uploads, or shaders at any start", async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await installWebGLMeter(page);
+    await page.setViewportSize({ width: 400, height: 240 });
+    await page.goto("/e2e/pages/picture-budget.html?mode=clips");
+    await expect
+      .poll(() => {
+        if (errors.length) throw new Error(errors.join("\n"));
+        return page.title();
+      })
+      .toBe("Ready");
+
+    await resetMeter(page);
+    // 1st start of all 5 clip kinds: zero shaders, zero canvases, zero image/canvas uploads
+    // (only the pooled intermediate render target sized to the filtered piece for sheen).
+    await page.evaluate(() => window.pictureBudgetProof.playAllClips());
+    const first = await readMeter(page);
+    expect(first.shadersCompiled).toBe(0);
+    expect(first.programsLinked).toBe(0);
+    expect(first.canvasesCreated).toBe(0);
+    expect(first.highSmoothingCalls).toEqual([]);
+    expect(first.uploads.filter((u) => u.sourceKind !== "null")).toEqual([]);
+
+    // 2nd start of all 5 clip kinds: zero textures, zero uploads, zero shaders, zero canvases.
+    await resetMeter(page);
+    await page.evaluate(() => window.pictureBudgetProof.playAllClips());
+    const second = await readMeter(page);
+    expect(second.texturesCreated).toBe(0);
+    expect(second.uploads).toEqual([]);
+    expect(second.shadersCompiled).toBe(0);
+    expect(second.programsLinked).toBe(0);
+    expect(second.canvasesCreated).toBe(0);
+    expect(second.highSmoothingCalls).toEqual([]);
+  });
+
+  test("ready digits match Pixi Text across all test languages and currencies and upload nothing during count-up", async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await installWebGLMeter(page);
+    await page.setViewportSize({ width: 400, height: 240 });
+    await page.goto("/e2e/pages/picture-budget.html?mode=digits");
+    await expect
+      .poll(() => {
+        if (errors.length) throw new Error(errors.join("\n"));
+        return page.title();
+      })
+      .toBe("Ready");
+
+    const rows = await page.evaluate(() =>
+      window.pictureBudgetProof.compareDigits(),
+    );
+    expect(rows.length).toBe(8);
+    for (const row of rows) {
+      expect(row.inkCount, `${row.label} has ink`).toBeGreaterThan(100);
+      for (let edge = 0; edge < 4; edge++) {
+        expect(
+          Math.abs(row.refBox[edge]! - row.digBox[edge]!),
+          `${row.label} edge ${edge}: ref=${row.refBox.join(",")} dig=${row.digBox.join(",")}`,
+        ).toBeLessThanOrEqual(2);
+      }
+      // Small AA tolerance only (< 12% of ink pixels differing by > 36/255).
+      expect(
+        row.diffPx / row.inkCount,
+        `${row.label} diffPx=${row.diffPx}/${row.inkCount}`,
+      ).toBeLessThan(0.12);
+    }
+
+    await resetMeter(page);
+    await page.evaluate(() => window.pictureBudgetProof.countUpDigits(25));
+    const snap = await readMeter(page);
+    expect(
+      snap.texturesCreated,
+      `clips snap: ${JSON.stringify({ tex: snap.texturesCreated, uploads: snap.uploads, shaders: snap.shaderEvents, canvases: snap.canvasesCreated })}`,
+    ).toBe(0);
+    expect(snap.uploads).toEqual([]);
+    expect(snap.canvasesCreated).toBe(0);
+  });
+
+  test("detects high imageSmoothingQuality outside stored pictures and loads cleanly with reduced motion and without WebGL extras", async ({
+    page,
+  }) => {
+    await installWebGLMeter(page);
+    // Hide optional WebGL extensions while keeping required core context intact.
+    await page.addInitScript(() => {
+      const wrap = (proto: WebGLRenderingContext | WebGL2RenderingContext) => {
+        const orig: unknown = Object.getOwnPropertyDescriptor(
+          proto,
+          "getExtension",
+        )?.value;
+        if (typeof orig !== "function") return;
+        Object.defineProperty(proto, "getExtension", {
+          configurable: true,
+          writable: true,
+          value(this: WebGLRenderingContext, name: string): unknown {
+            if (
+              name === "EXT_texture_filter_anisotropic" ||
+              name === "WEBKIT_EXT_texture_filter_anisotropic" ||
+              name === "WEBGL_debug_renderer_info"
+            ) {
+              return null;
+            }
+            const ext: unknown = Reflect.apply(orig, this, [name]);
+            return ext;
+          },
+        });
+      };
+      wrap(WebGLRenderingContext.prototype);
+      if (typeof WebGL2RenderingContext !== "undefined") {
+        wrap(WebGL2RenderingContext.prototype);
+      }
+    });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await startGameServer(plFolder, "win");
+    const url = await clientUrl(plFolder, "pl");
+    await page.clock.install();
+    await page.setViewportSize(compactLand);
+    await page.goto(url);
+    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+    await holdTime(page);
+    await resetMeter(page);
+    await playFastRound(page);
+
+    const clean = await readMeter(page);
+    expect(clean.highSmoothingCalls).toEqual([]);
+
+    // Inject the high-smoothing fault and prove the meter catches it immediately.
+    await page.evaluate(() => {
+      const c = document.createElement("canvas");
+      const ctx = c.getContext("2d")!;
+      ctx.imageSmoothingQuality = "high";
+    });
+    const afterFault = await readMeter(page);
+    expect(afterFault.highSmoothingCalls).toHaveLength(1);
+  });
+});

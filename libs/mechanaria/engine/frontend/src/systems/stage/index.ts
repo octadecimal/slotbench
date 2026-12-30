@@ -327,6 +327,8 @@ async function openStage(
     for (const tex of list) {
       if (tex.destroyed || seen.has(tex.source)) continue;
       seen.add(tex.source);
+      // Preloaded game textures stay resident across turns, looks, and long sessions.
+      tex.source.autoGarbageCollect = false;
       renderer.texture.initSource(tex.source);
     }
   };
@@ -689,7 +691,13 @@ function warmWinProgramsOffscreen(
       if (shape.openings?.length) {
         for (const hole of shape.openings) {
           if (hole.shape === "rectangle") {
-            g.roundRect(hole.x, hole.y, hole.width, hole.height, 0);
+            g.roundRect(
+              hole.x,
+              hole.y,
+              hole.width,
+              hole.height,
+              hole.corner ?? 0,
+            );
           }
         }
         g.cut();
@@ -698,12 +706,12 @@ function warmWinProgramsOffscreen(
   });
   const alphaFilter = new AlphaFilter({ alpha: 0.75 });
   const warmText = new Text({
-    text: "0",
-    resolution: 1,
+    text: "€999.00",
+    resolution: 2,
     style: {
       fontFamily: "system-ui, sans-serif",
       fontWeight: "bold",
-      fontSize: 16,
+      fontSize: 34,
       fill: "#ffffff",
     },
   });
@@ -757,7 +765,8 @@ function warmWinProgramsOffscreen(
       scratch.addChild(sp);
     }
 
-    // 5. BoxLayer: dark sheet with hole + perimeter reveal mesh + corner reveal mesh + running-light + sheen
+    // 5. BoxLayer: dark sheet with enough rounded openings to exceed Pixi's batch limit
+    // (warms both batched and unbatched graphics shaders) + reveal/corner/light/sheen meshes.
     boxLayer.draw([
       {
         shape: "rectangle",
@@ -767,7 +776,14 @@ function warmWinProgramsOffscreen(
         height: 64,
         fill: "#000000",
         opacity: 0.4,
-        openings: [{ shape: "rectangle", x: 16, y: 16, width: 32, height: 32 }],
+        openings: Array.from({ length: 6 }, (_, i) => ({
+          shape: "rectangle" as const,
+          x: 4 + (i % 3) * 18,
+          y: 8 + Math.floor(i / 3) * 24,
+          width: 14,
+          height: 18,
+          corner: 3,
+        })),
       },
       {
         shape: "stamp",
@@ -854,6 +870,12 @@ function warmWinProgramsOffscreen(
       },
     ]);
 
+    // Warm unbatched Graphics shader (used by multi-opening dark sheets exceeding Pixi's batch limit).
+    const unbatchedGfx = new Graphics()
+      .rect(0, 0, 16, 16)
+      .fill({ color: "#000000", alpha: 0.4 });
+    unbatchedGfx.context.batchMode = "no-batch";
+
     // Unbind GlMeshAdaptor's shared shader from BoxLayer's temporary textures before BoxLayer is destroyed.
     const unbindGeo = new MeshGeometry({
       positions: new Float32Array([0, 0, 1, 0, 1, 1]),
@@ -872,6 +894,7 @@ function warmWinProgramsOffscreen(
       maskedContainer,
       alphaContainer,
       boxLayer.container,
+      unbatchedGfx,
       unbindMesh,
       warmText,
     );
