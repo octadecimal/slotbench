@@ -12,7 +12,7 @@ import type { PageBorders } from "./page-borders.ts";
 import type { PageChrome } from "./page-chrome.ts";
 import type { PageLoader } from "./page-loading.ts";
 import type { ElementRef, PageRounds } from "./page-rounds.ts";
-import type { StandaloneResponder } from "./standalone-network.ts";
+import type { StandaloneResponder, TabStorage } from "./standalone-network.ts";
 
 const report = (failure: unknown) => console.error(failure);
 
@@ -20,13 +20,59 @@ const CHOSEN_ROUND_NOTE =
   "The round buttons play an ordinary round with a chosen result.";
 const FIRST_DRAW_TIMEOUT_MS = 10_000;
 
-function nextPaint(page: Document): Promise<void> {
+function createGuardedStorage(getRaw: () => TabStorage): TabStorage {
+  const memory = new Map<string, string>();
+  let refused = false;
+  let warned = false;
+  const warnOnce = (error: unknown) => {
+    refused = true;
+    if (warned) return;
+    warned = true;
+    console.warn(
+      "Tab storage refused session persistence; continuing in memory.",
+      error,
+    );
+  };
+  return {
+    getItem(key) {
+      if (refused) return memory.get(key) ?? null;
+      try {
+        const value = getRaw().getItem(key);
+        if (value !== null) memory.set(key, value);
+        return value;
+      } catch (error) {
+        warnOnce(error);
+        return memory.get(key) ?? null;
+      }
+    },
+    setItem(key, value) {
+      memory.set(key, value);
+      if (refused) return;
+      try {
+        getRaw().setItem(key, value);
+      } catch (error) {
+        warnOnce(error);
+      }
+    },
+  };
+}
+
+function nextPaint(page: Document, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
   const win = page.defaultView;
   if (!win || typeof win.requestAnimationFrame !== "function") {
     return Promise.resolve();
   }
   return new Promise<void>((resolve) => {
-    win.requestAnimationFrame(() => resolve());
+    const onAbort = () => {
+      win.cancelAnimationFrame(rafId);
+      resolve();
+    };
+    const rafId = win.requestAnimationFrame(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    });
+    signal.addEventListener("abort", onAbort, { once: true });
   });
 }
 
@@ -87,11 +133,16 @@ export async function openPageGame(
   const line = page.querySelector<HTMLElement>('[role="status"]');
   if (!line) throw new Error("The page has no status line.");
 
+  const hostAbort = new AbortController();
+  const { signal } = hostAbort;
   let loader: PageLoader | undefined;
+  let loaderClosed = false;
+  let openLoaderFactory: (() => PageLoader) | undefined;
   let stopped = false;
   const cleanups: (() => void)[] = [];
 
   const teardownStarted = () => {
+    hostAbort.abort();
     let failure: unknown;
     let failed = false;
     for (const cleanup of cleanups.splice(0).toReversed()) {
@@ -109,14 +160,22 @@ export async function openPageGame(
   };
 
   const failStartup = (error: unknown) => {
+    if (stopped) return;
     stopped = true;
     try {
       teardownStarted();
     } catch (cleanupError) {
       report(cleanupError);
     }
-    if (loader) loader.fail();
-    else showFailure(page, error);
+    if (loader && !loaderClosed) {
+      loader.fail();
+    } else if (openLoaderFactory) {
+      loader = openLoaderFactory();
+      loaderClosed = false;
+      loader.fail();
+    } else {
+      showFailure(page, error);
+    }
   };
 
   try {
@@ -124,7 +183,8 @@ export async function openPageGame(
     if (bootStyle) {
       const poweredBy = bootStyle.getAttribute("data-powered-by") !== "false";
       const { openPageLoader } = await import("./page-loading.ts");
-      loader = openPageLoader({ page, poweredBy });
+      openLoaderFactory = () => openPageLoader({ page, poweredBy });
+      loader = openLoaderFactory();
     }
 
     const loaded = await loading;
@@ -148,7 +208,9 @@ export async function openPageGame(
     const features = pageFeatures(files.page);
     if (features.loading && !loader) {
       const { openPageLoader } = await import("./page-loading.ts");
-      loader = openPageLoader({ page, poweredBy: features.loading.poweredBy });
+      const poweredBy = features.loading.poweredBy;
+      openLoaderFactory = () => openPageLoader({ page, poweredBy });
+      loader = openLoaderFactory();
     }
     loader?.progress(0.1);
 
@@ -202,8 +264,18 @@ export async function openPageGame(
     };
     let stageDrawn = false;
     let resolveFirstDraw: (() => void) | undefined;
+    // Register context-loss listener BEFORE startSystems so losing WebGL at any point
+    // during startup invalidates any earlier drawn frame until a fresh restored draw occurs.
+    canvas?.addEventListener(
+      "webglcontextlost",
+      () => {
+        stageDrawn = false;
+      },
+      { signal },
+    );
+    const isStageReady = (): boolean => stageDrawn && !isGraphicsLost();
     const onAfterDraw = () => {
-      if (!stageDrawn && !isGraphicsLost()) {
+      if (!isGraphicsLost()) {
         stageDrawn = true;
         const done = resolveFirstDraw;
         resolveFirstDraw = undefined;
@@ -214,29 +286,34 @@ export async function openPageGame(
     };
 
     const waitForFirstDraw = (timeoutMs: number): Promise<void> => {
-      if (stageDrawn) return Promise.resolve();
+      if (isStageReady()) return Promise.resolve();
       return new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => {
           resolveFirstDraw = undefined;
           reject(new Error("The stage did not draw a first picture in time."));
         }, timeoutMs);
-        cleanups.push(() => {
+        const onAbort = () => {
           clearTimeout(timer);
           resolveFirstDraw = undefined;
-        });
+          resolve();
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
         resolveFirstDraw = () => {
           clearTimeout(timer);
+          signal.removeEventListener("abort", onAbort);
           resolve();
         };
       });
     };
 
     let requestedCheckRound: string | undefined;
+    const guardedTabStorage = createGuardedStorage(() => sessionStorage);
     const standalonePromise = standaloneHref
       ? import("./standalone-network.ts").then(async (mod) => ({
           mod,
           data: await mod.loadStandaloneData(
             new URL(standaloneHref, page.baseURI).href,
+            signal,
           ),
         }))
       : undefined;
@@ -280,7 +357,7 @@ export async function openPageGame(
       const { mod, data } = standaloneResult.value;
       standaloneResponder = mod.createStandaloneResponder({
         data,
-        storage: () => sessionStorage,
+        storage: () => guardedTabStorage,
         checkRoundName: () => requestedCheckRound,
         takeChosenRound: () => {
           const picked = chosenRound;
@@ -351,7 +428,7 @@ export async function openPageGame(
     const network = createNetwork({
       clock: clock.system,
       storage: () =>
-        wantsCheck || wantsProbe ? ephemeralMemory : sessionStorage,
+        wantsCheck || wantsProbe ? ephemeralMemory : guardedTabStorage,
       report,
       ...(standaloneResponder && {
         get: standaloneResponder.get,
@@ -368,9 +445,7 @@ export async function openPageGame(
         mathIdentity: game.math.identity,
         base: page.baseURI,
         failed(error) {
-          input.stop();
-          line.textContent = "";
-          showFailure(page, error);
+          failStartup(error);
         },
       },
     });
@@ -493,33 +568,44 @@ export async function openPageGame(
 
     if (loader) {
       const activeLoader = loader;
-      void waitForFirstDraw(FIRST_DRAW_TIMEOUT_MS)
-        .then(() => {
-          if (stopped) return;
-          return nextPaint(page);
-        })
-        .then(() => {
-          if (stopped) return;
-          return activeLoader.finish(() => {
-            if (!stopped) {
-              chrome?.show();
-              roundsUi?.show();
+      void (async () => {
+        try {
+          while (!stopped) {
+            await waitForFirstDraw(FIRST_DRAW_TIMEOUT_MS);
+            if (stopped) return;
+            await nextPaint(page, signal);
+            if (stopped) return;
+            if (!isStageReady()) continue;
+            const completed = await activeLoader.finish(() => {
+              if (!stopped) {
+                chrome?.show();
+                roundsUi?.show();
+              }
+            }, isStageReady);
+            if (stopped) return;
+            if (!completed) {
+              // Graphics were lost right before fade started; loop and wait for a live restored draw.
+              continue;
             }
-          });
-        })
-        .then(() => {
-          if (stopped) return;
-          chrome?.show();
-          roundsUi?.show();
-          if (!wantsCheck) {
-            input.setUserInputBlocked(false);
-            roundsUi?.setBlocked(false);
+            if (!isStageReady()) {
+              // Graphics were lost mid-fade; wait for a live restored draw before accepting spins.
+              await waitForFirstDraw(FIRST_DRAW_TIMEOUT_MS);
+              if (stopped) return;
+            }
+            loaderClosed = true;
+            chrome?.show();
+            roundsUi?.show();
+            if (!wantsCheck) {
+              input.setUserInputBlocked(false);
+              roundsUi?.setBlocked(false);
+            }
+            startOverlays();
+            return;
           }
-          startOverlays();
-        })
-        .catch((error: unknown) => {
+        } catch (error: unknown) {
           if (!stopped) failStartup(error);
-        });
+        }
+      })();
     } else {
       roundsUi?.show();
       startOverlays();

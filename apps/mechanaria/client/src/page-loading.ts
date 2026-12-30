@@ -94,7 +94,10 @@ function easeInOut(value: number): number {
 export interface PageLoader {
   readonly element: HTMLDivElement;
   readonly progress: (value: number) => void;
-  readonly finish: (onFadeStart?: () => void) => Promise<void>;
+  readonly finish: (
+    onFadeStart?: () => void,
+    canStartFade?: () => boolean,
+  ) => Promise<boolean>;
   readonly fail: (retry?: () => void) => void;
   readonly close: () => void;
 }
@@ -155,6 +158,7 @@ export function openPageLoader({
     else cancelAnimationFrame(id);
   };
 
+  const listening = new AbortController();
   let target = 0;
   let shown = 0;
   let velocity = 0;
@@ -166,8 +170,9 @@ export function openPageLoader({
   let onReachedFull: (() => void) | undefined;
   let fadeStartAt: number | undefined;
   let fadeDuration = 0;
-  let onFadeDone: (() => void) | undefined;
+  let onFadeDone: ((completed: boolean) => void) | undefined;
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  let onHoldDone: (() => void) | undefined;
 
   const stopLoop = () => {
     if (!alive) return;
@@ -180,6 +185,15 @@ export function openPageLoader({
       cancelFrame(rafId);
       rafId = 0;
     }
+    const resolveFull = onReachedFull;
+    onReachedFull = undefined;
+    resolveFull?.();
+    const resolveHold = onHoldDone;
+    onHoldDone = undefined;
+    resolveHold?.();
+    const resolveFade = onFadeDone;
+    onFadeDone = undefined;
+    resolveFade?.(false);
   };
 
   const tick = (now: number) => {
@@ -230,11 +244,11 @@ export function openPageLoader({
       const opacity = 1 - easeInOut(u);
       root.style.opacity = opacity.toFixed(4);
       if (u >= 1) {
-        stopLoop();
-        root.remove();
         const done = onFadeDone;
         onFadeDone = undefined;
-        done?.();
+        stopLoop();
+        root.remove();
+        done?.(true);
         return;
       }
     }
@@ -250,38 +264,39 @@ export function openPageLoader({
       target = Math.max(target, clamp01(value));
       line.setAttribute("aria-valuenow", String(Math.round(target * 100)));
     },
-    async finish(onFadeStart?: () => void) {
-      if (failed || !alive) return;
+    async finish(onFadeStart?: () => void, canStartFade?: () => boolean) {
+      if (failed || !alive) return false;
       this.progress(1);
       if (reachedFullAt === undefined) {
         await new Promise<void>((resolve) => {
           onReachedFull = resolve;
         });
       }
-      if (failed || !alive) return;
+      if (failed || !alive) return false;
       const holdMs = reducedMotion ? 250 : 480;
       await new Promise<void>((resolve) => {
+        onHoldDone = resolve;
         holdTimer = setTimeout(() => {
           holdTimer = undefined;
+          onHoldDone = undefined;
           resolve();
         }, holdMs);
       });
-      if (failed || !alive) return;
+      if (failed || !alive) return false;
+      if (canStartFade && !canStartFade()) return false;
       onFadeStart?.();
       root.style.pointerEvents = "none";
       fadeDuration = reducedMotion ? 200 : 600;
       fadeStartAt = nowMs();
-      await new Promise<void>((resolve) => {
+      return await new Promise<boolean>((resolve) => {
         onFadeDone = resolve;
       });
     },
     fail(retry?: () => void) {
+      if (failed) return;
       failed = true;
-      if (holdTimer !== undefined) {
-        clearTimeout(holdTimer);
-        holdTimer = undefined;
-      }
       fadeStartAt = undefined;
+      stopLoop();
       root.style.opacity = "1";
       root.style.pointerEvents = "auto";
       root.classList.add("sl-failed");
@@ -290,18 +305,19 @@ export function openPageLoader({
       const button = page.createElement("button");
       button.type = "button";
       button.textContent = "Try again";
-      button.addEventListener("click", () => {
-        if (retry) retry();
-        else win?.location.reload();
-      });
+      button.addEventListener(
+        "click",
+        () => {
+          if (retry) retry();
+          else win?.location.reload();
+        },
+        { signal: listening.signal },
+      );
       oops.replaceChildren(message, button);
     },
     close() {
+      listening.abort();
       stopLoop();
-      onReachedFull?.();
-      onReachedFull = undefined;
-      onFadeDone?.();
-      onFadeDone = undefined;
       root.remove();
     },
   };

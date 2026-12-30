@@ -46,8 +46,11 @@ function makeSessionId(): string {
 }
 
 /** Loads and validates `standalone.json` at the browser boundary. */
-export async function loadStandaloneData(url: string): Promise<StandaloneData> {
-  const response = await fetch(url);
+export async function loadStandaloneData(
+  url: string,
+  signal?: AbortSignal,
+): Promise<StandaloneData> {
+  const response = await fetch(url, signal ? { signal } : undefined);
   if (!response.ok) {
     throw new Error(`standalone.json: The server says ${response.status}.`);
   }

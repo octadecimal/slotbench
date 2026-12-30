@@ -1323,4 +1323,138 @@ test.describe("page around a game", () => {
       )
       .toEqual(["700x400", "700x400"]);
   });
+
+  test("loading stays up and blocks spins if WebGL is lost while borders bake until a restored picture draws", async ({
+    page,
+  }) => {
+    await startBackend(sampleWithPage, "loss");
+    const url = await startClient(sampleWithPage, "s6-page");
+    await page.setViewportSize({ width: 480, height: 270 });
+
+    // Point 4: lose WebGL during the first border toBlob (AFTER stage's first draw!).
+    await page.addInitScript(() => {
+      let loseExt: WEBGL_lose_context | null = null;
+      let lostDuringBorder = false;
+      const getContextDesc = Object.getOwnPropertyDescriptor(
+        HTMLCanvasElement.prototype,
+        "getContext",
+      );
+      const origGetContext =
+        typeof getContextDesc?.value === "function"
+          ? (getContextDesc.value as (
+              this: HTMLCanvasElement,
+              ...args: unknown[]
+            ) => RenderingContext | null)
+          : undefined;
+      HTMLCanvasElement.prototype.getContext = function (
+        this: HTMLCanvasElement,
+        contextId: string,
+        ...args: unknown[]
+      ) {
+        const ctx = origGetContext
+          ? origGetContext.apply(this, [contextId, ...args])
+          : null;
+        if (
+          this.isConnected &&
+          !loseExt &&
+          (ctx instanceof WebGL2RenderingContext ||
+            ctx instanceof WebGLRenderingContext)
+        ) {
+          loseExt = ctx.getExtension("WEBGL_lose_context");
+          if (loseExt) {
+            const ext = loseExt;
+            window.__restoreStartupContext = () => ext.restoreContext();
+          }
+        }
+        return ctx;
+      } as typeof HTMLCanvasElement.prototype.getContext;
+
+      const toBlobDesc = Object.getOwnPropertyDescriptor(
+        HTMLCanvasElement.prototype,
+        "toBlob",
+      );
+      const origToBlob =
+        typeof toBlobDesc?.value === "function"
+          ? (toBlobDesc.value as (
+              this: HTMLCanvasElement,
+              cb: BlobCallback,
+              type?: string,
+              quality?: number,
+            ) => void)
+          : undefined;
+      HTMLCanvasElement.prototype.toBlob = function (
+        this: HTMLCanvasElement,
+        cb: BlobCallback,
+        type?: string,
+        quality?: number,
+      ) {
+        if (!lostDuringBorder && loseExt) {
+          lostDuringBorder = true;
+          loseExt.loseContext();
+        }
+        origToBlob?.call(this, cb, type, quality);
+      };
+    });
+
+    let spinRequests = 0;
+    page.on("request", (req) => {
+      if (new URL(req.url()).pathname === "/api/spin") spinRequests += 1;
+    });
+
+    await page.clock.install();
+    await page.goto(url);
+    await expect(page.locator(".sl")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Spin" })).toBeAttached();
+    await page.clock.runFor(4000);
+    await expect(
+      page.locator(".sl"),
+      "loading screen must stay up when WebGL is lost during border baking",
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Spin" })).toBeDisabled();
+    await page.keyboard.press("Space");
+    await page.clock.runFor(500);
+    expect(
+      spinRequests,
+      "Space must not send a paid spin while graphics are lost during loading",
+    ).toBe(0);
+
+    // Restoring graphics draws a fresh picture, ends loading, and enables Spin.
+    await page.evaluate(() => window.__restoreStartupContext?.());
+    await page.clock.runFor(4000);
+    await expect(page.locator(".sl")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+    await page.keyboard.press("Space");
+    await expect.poll(() => spinRequests).toBe(1);
+  });
+
+  test("wrong server fingerprint during start tears down borders and controls and shows retry prompt", async ({
+    page,
+  }) => {
+    await startBackend(sampleWithPage, "loss");
+    const url = await startClient(sampleWithPage, "s6-page");
+    await page.setViewportSize({ width: 480, height: 270 });
+    await page.route("**/api/game", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ fingerprint: "0".repeat(64) }),
+      });
+    });
+    await page.goto(url);
+    await expect(
+      page.locator(".sl.sl-failed"),
+      "wrong fingerprint during start must fail into loading retry prompt",
+    ).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator(".sl-oops button")).toHaveText("Try again");
+    expect(
+      await page
+        .locator("#ds-bg, #ds-fs, #ds-info-btn, .sb-credit, #ds-rounds")
+        .count(),
+      "wrong fingerprint must tear down borders and corner controls",
+    ).toBe(0);
+    expect(
+      await page.locator(".page-buttons button").count(),
+      "wrong fingerprint must stop game input buttons",
+    ).toBe(0);
+  });
 });

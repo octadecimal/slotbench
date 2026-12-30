@@ -1066,6 +1066,38 @@ test.describe("standalone page without a server", () => {
             "The game didn't load.",
           );
           await expect(page.locator(".sl-oops button")).toHaveText("Try again");
+          if (item.name === "standalone.json") {
+            // Point 6a: after failure, loading animation loop must stop (0 mutations).
+            const mutations = await page.evaluate(
+              () =>
+                new Promise<number>((resolve) => {
+                  const root = document.querySelector(".sl")!;
+                  let count = 0;
+                  const obs = new MutationObserver((records) => {
+                    count += records.length;
+                  });
+                  obs.observe(root, {
+                    attributes: true,
+                    subtree: true,
+                  });
+                  let frames = 0;
+                  const step = () => {
+                    frames += 1;
+                    if (frames >= 12) {
+                      obs.disconnect();
+                      resolve(count);
+                    } else {
+                      requestAnimationFrame(step);
+                    }
+                  };
+                  requestAnimationFrame(step);
+                }),
+            );
+            expect(
+              mutations,
+              "failed loading screen must stop its animation loop (0 DOM changes)",
+            ).toBe(0);
+          }
         }
 
         // Everything started before the failure must be stopped: no chrome/borders/rounds
@@ -1410,6 +1442,67 @@ test.describe("standalone page without a server", () => {
       expect(watcher.problems).toEqual([]);
     } finally {
       watcher.stop();
+      await ctx.close();
+      await staticServer.stop();
+    }
+  });
+
+  test("refusing sessionStorage logs one warning, zero console errors, and keeps playing in memory", async ({
+    browser,
+  }) => {
+    const staticServer = await serveStatic(standaloneOut);
+    const ctx = await browser.newContext({
+      viewport: { width: 480, height: 270 },
+    });
+    const page = await ctx.newPage();
+    const warnings: string[] = [];
+    const errors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "warning") warnings.push(msg.text());
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+    page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+    try {
+      await page.addInitScript(() => {
+        Storage.prototype.setItem = function () {
+          throw new DOMException(
+            "QuotaExceededError",
+            "QuotaExceededError",
+          );
+        };
+      });
+      await page.clock.install();
+      await page.goto(staticServer.url);
+      await page.clock.runFor(4000);
+      await expect(page.locator(".sl")).toHaveCount(0);
+      const raise = page.getByRole("button", {
+        name: "Raise the bet",
+        exact: true,
+      });
+      await expect(raise).toBeEnabled();
+
+      // Play two full spins cleanly in memory with throwing sessionStorage.
+      for (let i = 0; i < 2; i += 1) {
+        await page.keyboard.press("Space");
+        await page.clock.runFor(100);
+        await expect(raise).toBeDisabled();
+        await page.keyboard.press("Space");
+        for (let step = 0; step < 30; step += 1) {
+          if (await raise.isEnabled()) break;
+          await page.clock.runFor(200);
+        }
+        await expect(raise).toBeEnabled();
+      }
+
+      expect(
+        errors,
+        "refusing sessionStorage must produce zero console errors",
+      ).toEqual([]);
+      expect(
+        warnings.length,
+        `refusing sessionStorage must warn exactly once (got: ${warnings.join(" | ")})`,
+      ).toBe(1);
+    } finally {
       await ctx.close();
       await staticServer.stop();
     }
