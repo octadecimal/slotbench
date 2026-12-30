@@ -12,7 +12,7 @@ import {
 import { describe, expect, it } from "vitest";
 import { arrivalProgress, boxRules, boxShapes, glowShape } from "./boxes.ts";
 import json from "./descriptor.json" with { type: "json" };
-import { winHighlight } from "./index.ts";
+import { defaultBoxColor, winHighlight } from "./index.ts";
 
 const cells = { scene: "table", element: "outlines" };
 const chime = { sound: "chime" };
@@ -25,7 +25,7 @@ function open({
   bigLimit = 8,
   strength = 1,
   kind = "plain",
-  color = "#ffe9b0",
+  color = defaultBoxColor,
   references = { cells, sound: chime },
   withEngineFields = true,
 }: {
@@ -1848,5 +1848,49 @@ describe("gilded and corners boxes", () => {
     expect(
       shapes().some((s) => s.shape === "rectangle" && s.fill === "#000000"),
     ).toBe(false);
+  });
+
+  it("defaults box color to #ffc64a and preserves a game-specified color", async () => {
+    expect(json.settings.color.default).toBe("#ffc64a");
+    expect(defaultBoxColor).toBe("#ffc64a");
+
+    const {
+      model: defModel,
+      running: defRun,
+      clock: defClock,
+      shapes: defShapes,
+    } = open({
+      time: 600,
+      kind: "gilded",
+    });
+    defModel.write("settled.winMultiple", { numerator: "2", denominator: "1" });
+    defModel.write("settled.celebrates", true);
+    const defDone = defRun.call("mark", { positions: [[0, 0]] });
+    defClock.advance(200);
+    expect(JSON.stringify(defShapes())).toContain("#ffc64a");
+    defClock.advance(500);
+    await defDone;
+
+    const {
+      model: customModel,
+      running: customRun,
+      clock: customClock,
+      shapes: customShapes,
+    } = open({
+      time: 600,
+      kind: "gilded",
+      color: "#44cc88",
+    });
+    customModel.write("settled.winMultiple", {
+      numerator: "2",
+      denominator: "1",
+    });
+    customModel.write("settled.celebrates", true);
+    const customDone = customRun.call("mark", { positions: [[0, 0]] });
+    customClock.advance(200);
+    expect(JSON.stringify(customShapes())).toContain("#44cc88");
+    expect(JSON.stringify(customShapes())).not.toContain("#ffc64a");
+    customClock.advance(500);
+    await customDone;
   });
 });

@@ -1006,3 +1006,25 @@ it("leaves the RTP split empty until every range has a known return", () => {
   ).toHaveLength(0);
   expect(screen.getByText(/Mix needs balancing/u)).toBeVisible();
 });
+
+it("keeps Avg pay in 1x base multiples when a 100x Buy Bonus is active", () => {
+  const base = decodeLinesDraft(orchardFreeSpins);
+  const buy = {
+    kind: "buy-bonus" as const,
+    id: "buy-free-spins",
+    label: "Buy Free Spins",
+    cost: "100000000",
+    enabled: true,
+    featureModeId: "free-spins",
+    triggerMode: "direct-entry" as const,
+  };
+  const buyDraft: LinesDraft = {
+    ...base,
+    wagerModes: [buy],
+    activeWagerModeId: buy.id,
+  };
+  showMix(buyDraft);
+  const avgPays = screen.getAllByLabelText(/^Average pay /u);
+  expect(avgPays[1]).toHaveTextContent(/0\.[1-9]\d*×/u);
+  expect(avgPays[1]).not.toHaveTextContent(/0\.00\d+×/u);
+});

@@ -88,7 +88,7 @@
           "highlight.bigLimit": 8,
           "highlight.strength": 1,
           "highlight.kind": "gilded",
-          "highlight.color": "#ffe9b0",
+          "highlight.color": "#ffc64a",
           "counter.countUpTime": 700,
           "counter.mediumTime": 1600,
           "counter.bigTime": 2100,
@@ -396,6 +396,30 @@
                         },
                         "then": [
                           {
+                            "block": "set",
+                            "field": "specialWin.pending",
+                            "to": { "value": true }
+                          },
+                          {
+                            "block": "set",
+                            "field": "specialWin.active",
+                            "to": { "value": true }
+                          },
+                          {
+                            "block": "call",
+                            "target": "stage",
+                            "trigger": "fade",
+                            "with": {
+                              "element": {
+                                "value": {
+                                  "scene": "pocket-table",
+                                  "element": "special-win"
+                                }
+                              },
+                              "to": { "value": 0 }
+                            }
+                          },
+                          {
                             "block": "call",
                             "target": "stage",
                             "trigger": "show",
@@ -411,16 +435,18 @@
                           {
                             "block": "call",
                             "target": "stage",
-                            "trigger": "setLook",
+                            "trigger": "fade",
+                            "wait": false,
                             "with": {
-                              "scene": { "value": "pocket-table" },
-                              "look": { "value": "second" }
+                              "element": {
+                                "value": {
+                                  "scene": "pocket-table",
+                                  "element": "special-win"
+                                }
+                              },
+                              "to": { "value": 1 },
+                              "ms": { "value": 300 }
                             }
-                          },
-                          {
-                            "block": "set",
-                            "field": "specialWin.pending",
-                            "to": { "value": true }
                           },
                           {
                             "block": "call",
@@ -428,6 +454,16 @@
                             "trigger": "play",
                             "wait": false,
                             "with": { "sound": { "value": "special-win" } }
+                          },
+                          {
+                            "block": "call",
+                            "target": "stage",
+                            "trigger": "setLook",
+                            "with": {
+                              "scene": { "value": "pocket-table" },
+                              "look": { "value": "second" },
+                              "ms": { "value": 600 }
+                            }
                           }
                         ]
                       }
@@ -467,25 +503,94 @@
         "phase": "after",
         "do": [
           {
-            "block": "call",
-            "target": "stage",
-            "trigger": "hide",
-            "with": {
-              "element": {
+            "block": "if",
+            "condition": {
+              "left": { "from": "specialWin.active" },
+              "is": "equal",
+              "right": { "value": true }
+            },
+            "then": [
+              {
+                "block": "set",
+                "field": "specialWin.active",
+                "to": { "value": false }
+              },
+              {
+                "block": "call",
+                "target": "stage",
+                "trigger": "fade",
+                "wait": false,
+                "with": {
+                  "element": {
+                    "value": {
+                      "scene": "pocket-table",
+                      "element": "special-win"
+                    }
+                  },
+                  "to": { "value": 0 },
+                  "ms": { "value": 300 }
+                }
+              },
+              {
+                "block": "call",
+                "target": "stage",
+                "trigger": "setLook",
+                "wait": false,
+                "with": {
+                  "scene": { "value": "pocket-table" },
+                  "ms": { "value": 600 }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "hideFeature": {
+        "title": "Hide the announcement after it fades out",
+        "on": { "target": "stage", "event": "faded" },
+        "do": [
+          {
+            "block": "if",
+            "condition": {
+              "left": { "from": "event.element" },
+              "is": "equal",
+              "right": {
                 "value": { "scene": "pocket-table", "element": "special-win" }
               }
-            }
-          },
-          {
-            "block": "call",
-            "target": "stage",
-            "trigger": "setLook",
-            "with": { "scene": { "value": "pocket-table" } }
+            },
+            "then": [
+              {
+                "block": "if",
+                "condition": {
+                  "left": { "from": "specialWin.active" },
+                  "is": "equal",
+                  "right": { "value": false }
+                },
+                "then": [
+                  {
+                    "block": "call",
+                    "target": "stage",
+                    "trigger": "hide",
+                    "with": {
+                      "element": {
+                        "value": {
+                          "scene": "pocket-table",
+                          "element": "special-win"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
           }
         ]
       }
     },
-    "fields": { "specialWin.pending": { "type": "boolean", "start": false } }
+    "fields": {
+      "specialWin.pending": { "type": "boolean", "start": false },
+      "specialWin.active": { "type": "boolean", "start": false }
+    }
   },
   "backend": {
     "children": {

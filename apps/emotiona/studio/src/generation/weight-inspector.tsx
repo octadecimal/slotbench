@@ -1,6 +1,7 @@
 import { Button } from "@slotbench/ui/button";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { multiplier } from "../model/live-mix-display";
+import { extractSnapshotWagerMode, wagerModeCost } from "../model/wager-modes";
 import {
   generationMessage,
   generationRecord,
@@ -43,6 +44,7 @@ export interface WeightInspectorSnapshot {
   readonly activePayout?:
     | {
         readonly payout: bigint;
+        readonly wager: bigint;
         readonly numerator: bigint;
         readonly denominator: bigint;
         readonly distinctSeeds: number;
@@ -87,6 +89,8 @@ function readDetails(
   );
   if (Object.keys(fits ?? {}).some((payout) => !known.has(payout)))
     invalidGeneration();
+  const wagerMode = extractSnapshotWagerMode(rawInput);
+  const wager = wagerMode ? wagerModeCost(wagerMode) : 1_000_000n;
   return report.groups.map((group) => ({
     ...group,
     buckets: group.buckets.map((bucket) => {
@@ -109,6 +113,7 @@ function readDetails(
       if (!fit && raw.seedShares !== undefined) invalidGeneration();
       return {
         ...bucket,
+        wager,
         numerator: BigInt(numerator),
         denominator: BigInt(denominator),
         seedMinimum:
@@ -169,7 +174,7 @@ export function PoolImpactContent({
               <b>
                 {exactPercent(
                   active.numerator * active.payout,
-                  active.denominator * 1_000_000n,
+                  active.denominator * active.wager,
                 )}
               </b>
             </div>
@@ -429,6 +434,7 @@ export function WeightInspector({
         dirtyPayout: dirty ? payoutKey : null,
         activePayout: {
           payout: selected.payout,
+          wager: selected.wager,
           numerator: selected.numerator,
           denominator: selected.denominator,
           distinctSeeds: selected.diversity.distinctSeeds,
@@ -844,7 +850,7 @@ function PayoutWeights({
           <b>
             {exactPercent(
               bucket.numerator * bucket.payout,
-              bucket.denominator * 1_000_000n,
+              bucket.denominator * bucket.wager,
             )}
           </b>
         </div>

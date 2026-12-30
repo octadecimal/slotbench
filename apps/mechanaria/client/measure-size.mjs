@@ -9,21 +9,15 @@ const dist = join(root, "dist");
 const assetsDir = join(dist, "assets");
 const outputFile = join(root, "client-size.json");
 
-const html = await readFile(join(dist, "index.html"), "utf8");
 const assetFiles = (await readdir(assetsDir)).sort();
-
-const referencedInIndex = new Set(
-  [...html.matchAll(/\.\/assets\/([^"'\s>]+)/g)].map((match) => match[1]),
-);
 
 const isWorkbenchOnly = (file) => /^workbench-/.test(file);
 const isMotionChunk = (file) => /^motion-.*\.js$/.test(file);
+const isScriptOrStyle = (file) => /\.(?:js|css)$/.test(file);
 
 const baseFiles = assetFiles.filter(
   (file) =>
-    !isWorkbenchOnly(file) &&
-    !isMotionChunk(file) &&
-    (referencedInIndex.has(file) || /\.(?:js|css)$/.test(file)),
+    !isWorkbenchOnly(file) && !isMotionChunk(file) && isScriptOrStyle(file),
 );
 const motionFiles = assetFiles.filter((file) => isMotionChunk(file));
 

@@ -3685,4 +3685,241 @@ describe("LiveMathCabinet variable dimensions and staggered layouts", () => {
     ).toHaveAttribute("data-dropping", "true");
     expect(screen.queryByText(/Spin #1 settled/i)).toBeNull();
   });
+
+  it("does not play win or feature chimes when a round returns no more than its cost", async () => {
+    const audio = await import("./audio");
+    const winSpy = vi.spyOn(audio, "playWinChime").mockImplementation(() => {});
+    const featureSpy = vi
+      .spyOn(audio, "playFeatureEntryChime")
+      .mockImplementation(() => {});
+    const buyFs = defaultBuyBonusMode("free-spins");
+    const wagerDraft = decodeLinesDraft({
+      ...orchardFreeSpins,
+      wagerModes: [buyFs],
+    });
+    const draftWithBuy = createStudioDraft(
+      wagerDraft,
+      decodeLinesDraft,
+      linesMode.id,
+    );
+    updatePreferences({
+      sound: { enabled: true, volume: 0.7, categories: { playtest: true } },
+    });
+    let spinIndex = 0;
+    const fetchSpy = vi
+      .spyOn(playtestClient, "fetchNaturalPlaytest")
+      .mockImplementation((req) => {
+        spinIndex += 1;
+        const isBuy = spinIndex === 1;
+        const payout = isBuy
+          ? 50_000_000n
+          : spinIndex === 2
+            ? 500_000n
+            : 2_000_000n;
+        const cost = isBuy ? 100_000_000n : 1_000_000n;
+        const wm = isBuy
+          ? {
+              kind: "buy-bonus" as const,
+              id: buyFs.id,
+              cost: "100000000",
+              featureModeId: "free-spins",
+            }
+          : undefined;
+        const seed = makeSeedBytes(0x60 + req.startIndex);
+        const seedTag = seed
+          .slice(0, 4)
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join("");
+        const grid = [
+          ["cherry", "lemon", "plum"],
+          ["cherry", "bell", "plum"],
+          ["cherry", "lemon", "star"],
+          ["lemon", "plum", "bell"],
+          ["bell", "cherry", "lemon"],
+        ];
+        const roundEvents = isBuy
+          ? [
+              {
+                sequence: 0,
+                modePath: ["base"],
+                delta: "0",
+                runningTotal: "0",
+                payload: {
+                  kind: "round-started",
+                  dimensions: { reels: 5, rows: 3 },
+                  wagerMode: wm,
+                },
+              },
+              {
+                sequence: 1,
+                modePath: ["base", "free-spins"],
+                delta: "0",
+                runningTotal: "0",
+                payload: { kind: "feature-entered" },
+              },
+              {
+                sequence: 2,
+                modePath: ["base", "free-spins"],
+                delta: "0",
+                runningTotal: "0",
+                payload: { kind: "spin-started" },
+              },
+              {
+                sequence: 3,
+                modePath: ["base", "free-spins"],
+                delta: "0",
+                runningTotal: "0",
+                payload: {
+                  kind: "grid-revealed",
+                  stops: [0, 0, 0, 0, 0],
+                  columns: grid,
+                },
+              },
+              {
+                sequence: 4,
+                modePath: ["base", "free-spins"],
+                delta: payout.toString(),
+                runningTotal: payout.toString(),
+                payload: {
+                  kind: "award-applied",
+                  id: "middle",
+                  requested: payout.toString(),
+                },
+              },
+              {
+                sequence: 5,
+                modePath: ["base", "free-spins"],
+                delta: "0",
+                runningTotal: payout.toString(),
+                payload: { kind: "feature-exited" },
+              },
+              {
+                sequence: 6,
+                modePath: ["base"],
+                delta: "0",
+                runningTotal: payout.toString(),
+                payload: { kind: "round-completed", reason: "finished" },
+              },
+            ]
+          : [
+              {
+                sequence: 0,
+                modePath: ["base"],
+                delta: "0",
+                runningTotal: "0",
+                payload: {
+                  kind: "round-started",
+                  dimensions: { reels: 5, rows: 3 },
+                },
+              },
+              {
+                sequence: 1,
+                modePath: ["base"],
+                delta: "0",
+                runningTotal: "0",
+                payload: { kind: "spin-started" },
+              },
+              {
+                sequence: 2,
+                modePath: ["base"],
+                delta: "0",
+                runningTotal: "0",
+                payload: {
+                  kind: "grid-revealed",
+                  stops: [0, 0, 0, 0, 0],
+                  columns: grid,
+                },
+              },
+              {
+                sequence: 3,
+                modePath: ["base"],
+                delta: payout.toString(),
+                runningTotal: payout.toString(),
+                payload: {
+                  kind: "award-applied",
+                  id: "middle",
+                  requested: payout.toString(),
+                },
+              },
+              {
+                sequence: 4,
+                modePath: ["base"],
+                delta: "0",
+                runningTotal: payout.toString(),
+                payload: { kind: "round-completed", reason: "finished" },
+              },
+            ];
+        const playback = readPlayback({
+          kind: "natural",
+          protocol: "seeded-v1",
+          round: {
+            version: 1,
+            streamVersion: 1,
+            evaluatorVersion: 8,
+            dimensions: { reels: 5, rows: 3 },
+            snapshotId: MOCK_HASH,
+            seed,
+            wager: cost.toString(),
+            rules: { cap: "5000000000", stepLimit: 16384 },
+            total: payout.toString(),
+            events: roundEvents,
+          },
+        });
+        return Promise.resolve({
+          version: 1,
+          source: "natural-draft" as const,
+          snapshotId: MOCK_HASH,
+          sessionSeed: req.sessionSeed,
+          startIndex: req.startIndex,
+          rounds: [
+            {
+              index: req.startIndex,
+              seedTag,
+              payout,
+              wagerMicros: playback.wager,
+              ...(playback.wagerMode ? { wagerMode: playback.wagerMode } : {}),
+              featureEntries: isBuy ? 1 : 0,
+              snapshotId: MOCK_HASH,
+              seed,
+              playback,
+            },
+          ],
+        });
+      });
+
+    try {
+      render(
+        <PlaytestView
+          draft={draftWithBuy}
+          source={orchardSource}
+          returnStage="game"
+          launchOptions={{ fromStage: "game" }}
+          onClose={vi.fn()}
+          openStage={vi.fn()}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Turbo" }));
+      fireEvent.click(screen.getByTestId(`playtest-buy-${buyFs.id}`));
+      await waitFor(() =>
+        expect(screen.getByText(/Spin #1 settled/i)).toBeInTheDocument(),
+      );
+      fireEvent.click(screen.getByRole("button", { name: /Spin · 1×/i }));
+      await waitFor(() =>
+        expect(screen.getByText(/Spin #2 settled/i)).toBeInTheDocument(),
+      );
+      expect(winSpy).not.toHaveBeenCalled();
+      expect(featureSpy).not.toHaveBeenCalled();
+
+      // Net-winning 2× on 1× bet does play the win chime
+      fireEvent.click(screen.getByRole("button", { name: /Spin · 1×/i }));
+      await waitFor(() =>
+        expect(screen.getByText(/Spin #3 settled/i)).toBeInTheDocument(),
+      );
+      expect(winSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
+      winSpy.mockRestore();
+      featureSpy.mockRestore();
+    }
+  });
 });

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
+import { composedMathTag } from "../round-contract/composed";
 import { rangeColor } from "../model/live-mix-display";
 import { Discovery } from "./discovery";
 import { decodeGenerationReport } from "../runs/report";
@@ -306,4 +307,121 @@ it("renders stacked color bar, colored-dot sliders, Balance/Reset, primary Save 
   await user.click(screen.getByRole("button", { name: "Reset to automatic" }));
   expect(saveButton).toBeEnabled();
   expect(snapshotRef.current?.activePayout?.pinnedCount).toBe(0);
+});
+
+it("normalizes RTP contribution by the run wager cost for Buy Bonus runs", async () => {
+  const snapshotHash = "a".repeat(64);
+  const runHash = "b".repeat(64);
+  const run = {
+    id: "2".repeat(32),
+    inputDigest: "c".repeat(64),
+    resultDigest: "d".repeat(64),
+  };
+  const zero = { numerator: "0", denominator: "1" };
+  const diversity = { distinctSeeds: 1, grids: 1, patterns: 1, experiences: 1 };
+  const result = {
+    version: 1,
+    driver: "lines-generation-v1",
+    sourceJob: null,
+    snapshotHash,
+    settings: { seedBudget: 5, maxRetained: 5 },
+    pool: {
+      buckets: [
+        {
+          payout: "100000000",
+          probability: { numerator: "1", denominator: "5" },
+          conditionalShare: null,
+          patternSharePerSeed: {
+            [snapshotHash]: { numerator: "1", denominator: "1" },
+          },
+          diversity,
+          outcomes: [
+            {
+              ordinal: 0,
+              patternHash: snapshotHash,
+              gridHash: snapshotHash,
+              experienceHash: snapshotHash,
+            },
+          ],
+        },
+      ],
+      runHash,
+      searched: 5,
+      seedBudget: 5,
+      missingProbability: zero,
+      assignedRtp: { numerator: "20", denominator: "100" },
+      shortfalls: [],
+    },
+    allocation: {
+      exacts: [
+        {
+          payout: "100000000",
+          minima: {
+            distinctSeeds: 1,
+            grids: 1,
+            patterns: 1,
+            experiences: 1,
+          },
+        },
+      ],
+      ranges: [
+        {
+          target: {
+            lower: "1",
+            upper: "1000000000",
+            rangeMinima: {
+              distinctSeeds: 0,
+              grids: 0,
+              patterns: 0,
+              experiences: 0,
+            },
+          },
+        },
+      ],
+    },
+  };
+  const report = decodeGenerationReport(result);
+  vi.mocked(verifyGenerationArtifacts).mockResolvedValue({
+    job: {
+      id: run.id,
+      state: "succeeded",
+      cursor: 5,
+      seedCount: 5,
+      inputDigest: run.inputDigest,
+      snapshotHash,
+      expiresAt: 1,
+      failure: null,
+    },
+    input: {
+      data: {
+        snapshot: [
+          composedMathTag,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          {
+            kind: "buy-bonus",
+            id: "buy-fs",
+            cost: "100000000",
+            featureModeId: "free-spins",
+          },
+        ],
+      },
+      digest: run.inputDigest,
+    },
+    result: { data: result, digest: run.resultDigest },
+    report,
+  });
+
+  const user = userEvent.setup();
+  render(<WeightInspector run={run} owner="test" onSaved={vi.fn()} />);
+  const payoutBtn = await screen.findByRole("button", { name: "100× payout" });
+  await user.click(payoutBtn);
+  const rtpLabel = screen.getByText("RTP contribution");
+  expect(rtpLabel.parentElement).toHaveTextContent("20%");
+  expect(rtpLabel.parentElement).not.toHaveTextContent("2000%");
 });

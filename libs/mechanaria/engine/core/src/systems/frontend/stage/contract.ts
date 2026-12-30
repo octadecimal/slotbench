@@ -492,8 +492,8 @@ export const stage: SystemContract<Stage> = {
       },
       setLook: {
         about:
-          "Changes the scene's look at once. Omit the look to restore the normal one.",
-        with: { ...scene, look },
+          "Changes the scene's look. Omit the look to restore the normal one.",
+        with: { ...scene, look, ms },
         finishes: "lookSet",
       },
       move: {

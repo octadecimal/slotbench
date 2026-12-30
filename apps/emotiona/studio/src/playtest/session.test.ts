@@ -538,4 +538,49 @@ describe("Playtest display-aware convergence labels", () => {
       "1e-5%",
     );
   });
+
+  it("builds payout bands from the active wager mode's targets on Buy Bonus", () => {
+    const base = orchardLines;
+    const buyBonusDraft = {
+      ...base,
+      wagerModes: [
+        {
+          kind: "buy-bonus" as const,
+          id: "bb",
+          label: "Buy Bonus 100×",
+          cost: "100000000",
+          enabled: true,
+          featureModeId: "free-spins",
+          triggerMode: "direct-entry" as const,
+        },
+      ],
+      activeWagerModeId: "bb",
+      wagerTargets: {
+        bb: {
+          cap: 1_000_000_000n,
+          zero: base.targets.zero,
+          ranges: [
+            { ...base.targets.ranges[0]!, lower: 1n, upper: 50_000_000n },
+            {
+              ...base.targets.ranges[0]!,
+              lower: 50_000_000n,
+              upper: 250_000_000n,
+            },
+            {
+              ...base.targets.ranges[0]!,
+              lower: 250_000_000n,
+              upper: 1_000_000_000n,
+            },
+          ],
+        },
+      },
+    };
+    const bands = buildPayoutBands(buyBonusDraft);
+    expect(bands.map((b) => b.label)).toEqual([
+      "0×",
+      "0–50×",
+      "50–250×",
+      "250×+",
+    ]);
+  });
 });

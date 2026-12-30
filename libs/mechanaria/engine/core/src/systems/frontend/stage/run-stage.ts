@@ -63,7 +63,7 @@ export interface StageParts {
   arrange(onStage: readonly string[]): void;
   readonly looks?: ReadonlyMap<string, ReadonlySet<string>>;
   readonly initialLooks?: ReadonlyMap<string, string>;
-  showLook?(scene: string, look: string | undefined): void;
+  showLook?(scene: string, look: string | undefined, progress?: number): void;
   /** Optional clip runner factory, provided only when at least one scene has animations. */
   createClips?(deps: StageClipDeps): StageClipRunner;
   /** Connects symbol nodes and reel elements to the stage's single clip runner. */
@@ -117,6 +117,7 @@ export function runStage(parts: StageParts): StageRun {
     move: new Map<StagePart, Motion>(),
     fade: new Map<StagePart, Motion>(),
   };
+  const lookMotions = new Map<string, Motion>();
   // What a snap returns to rest. The rest is as a module placed it.
   const changed = {
     move: new Set<RestingElement>(),
@@ -160,7 +161,10 @@ export function runStage(parts: StageParts): StageRun {
     }
   };
 
-  const setLook = (scene: string, look: string | undefined): Data => {
+  const beginLook = (
+    scene: string,
+    look: string | undefined,
+  ): { readonly data: Data; readonly proceed: boolean } => {
     const data = { scene, ...(look === undefined ? {} : { look }) };
     const problem = !parts.scenes.includes(scene)
       ? `There is no scene "${scene}".`
@@ -169,14 +173,50 @@ export function runStage(parts: StageParts): StageRun {
         : undefined;
     if (problem) {
       parts.report?.(new Error(problem));
-      return { ...data, problem };
+      return { data: { ...data, problem }, proceed: false };
     }
-    if (look !== display.looks.get(scene)) {
-      parts.showLook?.(scene, look);
-      if (look === undefined) display.looks.delete(scene);
-      else display.looks.set(scene, look);
+    const active = lookMotions.get(scene);
+    if (look === display.looks.get(scene) && !active) {
+      return { data, proceed: false };
     }
+    active?.end();
+    if (look === undefined) display.looks.delete(scene);
+    else display.looks.set(scene, look);
+    return { data, proceed: true };
+  };
+
+  const applyLookNow = (scene: string, look: string | undefined): Data => {
+    const { data, proceed } = beginLook(scene, look);
+    if (proceed) parts.showLook?.(scene, look);
     return data;
+  };
+
+  const setLook = (
+    scene: string,
+    look: string | undefined,
+    ms?: number,
+  ): Data | Promise<Data> => {
+    if (!(ms !== undefined && ms > 0)) return applyLookNow(scene, look);
+    const { data, proceed } = beginLook(scene, look);
+    if (!proceed) return data;
+    parts.showLook?.(scene, look, 0);
+    return new Promise<Data>((resolve) => {
+      const start = clock.now();
+      const cancelFrame = clock.eachFrame((now) => {
+        const share = Math.min(1, Math.max(0, (now - start) / ms));
+        parts.showLook?.(scene, look, share);
+        if (share === 1) end();
+      });
+      const cancel = () => {
+        cancelFrame();
+        lookMotions.delete(scene);
+      };
+      const end = () => {
+        cancel();
+        resolve(data);
+      };
+      lookMotions.set(scene, { cancel, end });
+    });
   };
 
   /** Calls `step` with 0 to 1 as time passes. A new motion ends the one before it. */
@@ -308,8 +348,12 @@ export function runStage(parts: StageParts): StageRun {
           place(scene as string, position as number);
           return { scene: scene as string };
         },
-        setLook({ scene, look }) {
-          return setLook(scene as string, look as string | undefined);
+        setLook({ scene, look, ms }) {
+          return setLook(
+            scene as string,
+            look as string | undefined,
+            ms as number | undefined,
+          );
         },
         async move(data) {
           const [part, element] = change("move", data);
@@ -395,6 +439,11 @@ export function runStage(parts: StageParts): StageRun {
           for (const { cancel } of running.values()) cancel();
           running.clear();
         }
+        for (const [scene, { cancel }] of [...lookMotions]) {
+          cancel();
+          parts.showLook?.(scene, display.looks.get(scene));
+        }
+        lookMotions.clear();
         for (const part of changed.move) part.move(0, 0);
         for (const part of changed.fade) part.fade(1);
         for (const part of changed.show) part.resetVisibility();
@@ -404,7 +453,8 @@ export function runStage(parts: StageParts): StageRun {
     };
   });
 
-  for (const [scene, look] of parts.initialLooks ?? []) setLook(scene, look);
+  for (const [scene, look] of parts.initialLooks ?? [])
+    applyLookNow(scene, look);
   for (const scene of parts.onStage.toReversed()) place(scene, 0);
 
   return {
@@ -435,6 +485,8 @@ export function runStage(parts: StageParts): StageRun {
         for (const { cancel } of running.values()) cancel();
         running.clear();
       }
+      for (const { cancel } of [...lookMotions.values()]) cancel();
+      lookMotions.clear();
       clips?.dispose();
     },
     running: {
@@ -450,13 +502,13 @@ export function runStage(parts: StageParts): StageRun {
               ...display.looks.keys(),
               ...before.keys(),
             ])) {
-              setLook(scene, before.get(scene));
+              applyLookNow(scene, before.get(scene));
             }
           };
         },
         apply(trigger, { scene, look }) {
           if (trigger === "setLook")
-            setLook(scene as string, look as string | undefined);
+            applyLookNow(scene as string, look as string | undefined);
         },
       },
     },

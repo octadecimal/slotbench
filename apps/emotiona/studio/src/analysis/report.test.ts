@@ -166,4 +166,14 @@ describe("weighted complete rounds", () => {
     expect(summary.ranges[1]?.probability).toEqual(fraction(1n, 4n)); // <1× cost (40×)
     expect(summary.ranges[2]?.probability).toEqual(fraction(1n, 2n)); // 1–5× cost (100×, 244×)
   });
+
+  it("counts payouts at or above the threshold in capFrequency", () => {
+    const summary = summarize(
+      [row(0n, 9n, 10n), row(150_000_000n, 1n, 10n)],
+      100_000_000n,
+      10n,
+      1_000_000n,
+    );
+    expect(summary.capFrequency).toEqual(fraction(1n, 10n));
+  });
 });
