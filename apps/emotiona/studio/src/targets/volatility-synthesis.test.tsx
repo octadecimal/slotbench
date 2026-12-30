@@ -695,3 +695,24 @@ it("does not resurrect cleared alerts, invalid custom RTP text, or invalidated s
     screen.queryByRole("button", { name: "Apply synthesized game" }),
   ).toBeNull();
 });
+
+it("discloses that synthesis calibrates the Base (1x) game when an alternate wager mode is active", () => {
+  const base = decodeLinesDraft(orchardFreeSpins);
+  const buyDraft: LinesDraft = {
+    ...base,
+    wagerModes: [
+      {
+        kind: "buy-bonus",
+        id: "buy-fs",
+        label: "Buy Free Spins",
+        cost: "100000000",
+        enabled: true,
+        featureModeId: "free-spins",
+      },
+    ],
+    activeWagerModeId: "buy-fs",
+  };
+  renderLiveMix(buyDraft);
+  expect(screen.queryByText(/for this target mix before applying/u)).toBeNull();
+  expect(screen.getByText(/Base \(1×\) game/iu)).toBeVisible();
+});

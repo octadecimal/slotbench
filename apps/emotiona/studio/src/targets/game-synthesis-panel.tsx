@@ -1,6 +1,7 @@
 import { Button } from "@slotbench/ui/button";
 import { useId, useMemo, useState } from "react";
 import { useStudioValue } from "../model/draft";
+import { resolveActiveTargets } from "../model/active-targets";
 import type { StudioDraft } from "../model/draft";
 import { fitSession } from "../fit/fit-session";
 import {
@@ -37,6 +38,8 @@ export function GameSynthesisPanel({
   startWithProposal?: boolean;
 }) {
   const revision = useStudioValue(draft.revision);
+  const hasAlternateWager =
+    resolveActiveTargets(revision.value).active !== undefined;
   const history = useStudioValue(draft.history);
   const headingId = useId();
 
@@ -143,8 +146,9 @@ export function GameSynthesisPanel({
         <div>
           <h2 id={headingId}>Math-first game synthesis</h2>
           <p className="studio-synth-subtitle">
-            Preview a calibrated paytable and reel configuration for this target
-            mix before applying.
+            {hasAlternateWager
+              ? "Preview a calibrated paytable and reel configuration for the Base (1×) game before applying."
+              : "Preview a calibrated paytable and reel configuration for this target mix before applying."}
           </p>
         </div>
         <div className="studio-preview-actions studio-synth-actions">
@@ -232,6 +236,12 @@ export function GameSynthesisPanel({
             </span>
           </div>
 
+          {hasAlternateWager && (
+            <p className="studio-synth-disclosure">
+              Calibrates against the Base (1×) game and its base target mix;
+              active Buy Bonus or Ante Bet targets are not synthesized.
+            </p>
+          )}
           {activeProposal.estimateKind === "base-lines-estimate" && (
             <p className="studio-synth-disclosure">
               Base-lines estimate only: single-spin base-line math does not
