@@ -161,7 +161,10 @@ export function runStage(parts: StageParts): StageRun {
     }
   };
 
-  const applyLookNow = (scene: string, look: string | undefined): Data => {
+  const beginLook = (
+    scene: string,
+    look: string | undefined,
+  ): { readonly data: Data; readonly proceed: boolean } => {
     const data = { scene, ...(look === undefined ? {} : { look }) };
     const problem = !parts.scenes.includes(scene)
       ? `There is no scene "${scene}".`
@@ -170,16 +173,21 @@ export function runStage(parts: StageParts): StageRun {
         : undefined;
     if (problem) {
       parts.report?.(new Error(problem));
-      return { ...data, problem };
+      return { data: { ...data, problem }, proceed: false };
     }
     const active = lookMotions.get(scene);
     if (look === display.looks.get(scene) && !active) {
-      return data;
+      return { data, proceed: false };
     }
     active?.end();
     if (look === undefined) display.looks.delete(scene);
     else display.looks.set(scene, look);
-    parts.showLook?.(scene, look);
+    return { data, proceed: true };
+  };
+
+  const applyLookNow = (scene: string, look: string | undefined): Data => {
+    const { data, proceed } = beginLook(scene, look);
+    if (proceed) parts.showLook?.(scene, look);
     return data;
   };
 
@@ -189,23 +197,8 @@ export function runStage(parts: StageParts): StageRun {
     ms?: number,
   ): Data | Promise<Data> => {
     if (!(ms !== undefined && ms > 0)) return applyLookNow(scene, look);
-    const data = { scene, ...(look === undefined ? {} : { look }) };
-    const problem = !parts.scenes.includes(scene)
-      ? `There is no scene "${scene}".`
-      : look !== undefined && !parts.looks?.get(scene)?.has(look)
-        ? `The scene "${scene}" has no look "${look}".`
-        : undefined;
-    if (problem) {
-      parts.report?.(new Error(problem));
-      return { ...data, problem };
-    }
-    const active = lookMotions.get(scene);
-    if (look === display.looks.get(scene) && !active) {
-      return data;
-    }
-    active?.end();
-    if (look === undefined) display.looks.delete(scene);
-    else display.looks.set(scene, look);
+    const { data, proceed } = beginLook(scene, look);
+    if (!proceed) return data;
     parts.showLook?.(scene, look, 0);
     return new Promise<Data>((resolve) => {
       const start = clock.now();

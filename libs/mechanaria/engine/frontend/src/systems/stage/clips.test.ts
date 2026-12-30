@@ -103,6 +103,7 @@ async function buildJumpFixture(options?: {
   portraitNoRigForHeroA?: boolean;
   bonusNoRigForHeroA?: boolean;
   heroBShadowLook?: boolean;
+  staticBannerLook?: boolean;
 }) {
   const heroALand = makeVariant("hero-a-land", 80, 120, { assetId: "hero-a" });
   const heroAPort = makeVariant("hero-a-port", 80, 120, { assetId: "hero-a" });
@@ -130,6 +131,14 @@ async function buildJumpFixture(options?: {
   });
   const bg2 = makeVariant("bg-2", 640, 360, {
     assetId: "bg",
+    pivot: { x: 0, y: 0 },
+  });
+  const banner1 = makeVariant("banner-1", 120, 40, {
+    assetId: "banner",
+    pivot: { x: 0, y: 0 },
+  });
+  const banner2 = makeVariant("banner-2", 120, 40, {
+    assetId: "banner",
     pivot: { x: 0, y: 0 },
   });
   const frame1 = makeVariant("frame-1", 300, 200, {
@@ -383,6 +392,7 @@ async function buildJumpFixture(options?: {
         "frame",
         "hero-b",
         ...(options?.heroBShadowLook ? ["hero-b-shadow"] : []),
+        ...(options?.staticBannerLook ? ["banner"] : []),
         "hero-air",
         "hero-a",
         "ground-shadow",
@@ -424,6 +434,19 @@ async function buildJumpFixture(options?: {
                 variantId: "hero-b-shadow-normal",
                 castBy: "hero-b",
               },
+            ]
+          : []),
+        ...(options?.staticBannerLook
+          ? [
+              {
+                id: "banner",
+                name: "banner",
+                kind: "prop" as const,
+                assetId: "banner",
+                variantId: "banner-1",
+                children: ["banner-art"],
+              },
+              { id: "banner-art", name: "artwork", kind: "artwork" as const },
             ]
           : []),
         {
@@ -475,6 +498,10 @@ async function buildJumpFixture(options?: {
           ...(options?.heroBShadowLook && {
             "hero-b-shadow": place(520, 300, { opacity: 0.5 }),
           }),
+          ...(options?.staticBannerLook && {
+            banner: place(40, 20),
+            "banner-art": place(0, 0),
+          }),
           "hero-air": place(120, 300, { visible: false }),
           "hero-air-art": place(0, 0),
           "hero-a": place(120, 300),
@@ -495,6 +522,10 @@ async function buildJumpFixture(options?: {
           "hero-b-art": place(0, 0),
           ...(options?.heroBShadowLook && {
             "hero-b-shadow": place(280, 520, { opacity: 0.5 }),
+          }),
+          ...(options?.staticBannerLook && {
+            banner: place(20, 20),
+            "banner-art": place(0, 0),
           }),
           "hero-air": place(80, 520, { visible: false }),
           "hero-air-art": place(0, 0),
@@ -521,6 +552,7 @@ async function buildJumpFixture(options?: {
           ...(options?.heroBShadowLook && {
             "hero-b-shadow": "hero-b-shadow-bonus",
           }),
+          ...(options?.staticBannerLook && { banner: "banner-2" }),
         },
       },
     ],
@@ -535,6 +567,7 @@ async function buildJumpFixture(options?: {
         ? [heroBShadowNormal, heroBShadowBonus]
         : []),
       ...(options?.swapLayers ? [bg2, frame2, fg2] : [bg1, frame1, fg1]),
+      ...(options?.staticBannerLook ? [banner1, banner2] : []),
     ],
     animation: {
       motion: checksum,
@@ -588,6 +621,8 @@ async function buildJumpFixture(options?: {
     "frame-2",
     "fg-1",
     "fg-2",
+    "banner-1",
+    "banner-2",
   ]) {
     textures.set(id, new Texture({ label: id }));
   }
@@ -667,8 +702,16 @@ function openRealStage(
       stageMotion.setSymbolLifted(id, position, lifted);
     },
     arrange() {},
-    showLook(id, look) {
-      stageMotion.changeLook(id, look, () => built.setLook(look));
+    showLook(id, look, progress) {
+      if (progress !== undefined && progress > 0) {
+        built.stepLook(progress);
+        return;
+      }
+      const apply =
+        progress === 0
+          ? () => built.startLook(look)
+          : () => built.setLook(look);
+      stageMotion.changeLook(id, look, apply);
     },
   });
   const turn = (tall: boolean) => {
@@ -1721,6 +1764,147 @@ describe("real Pixi stage motion behavior", () => {
         expect(meshOf(built, "hero-b")).toBe(meshBefore);
       } finally {
         dispose();
+      }
+    }
+  });
+
+  it("switches motion-driven elements and their followers at once during timed look transitions while other pieces ease softly", async () => {
+    const restPos = (look: "normal" | "bonus") =>
+      look === "bonus" ? { x: -5, y: -2 } : { x: -35, y: -10 };
+
+    const playJump = (stage: ReturnType<typeof openRealStage>["stage"]) =>
+      stage.running.call("playClip", {
+        element: { scene: "arena", element: "hero-b" },
+        clip: "jump",
+        blend: 0,
+      });
+
+    for (const kind of ["in", "out", "reverse"] as const) {
+      for (const timing of ["before", "during", "after"] as const) {
+        const { scene, textures } = await buildJumpFixture({
+          heroBShadowLook: true,
+          staticBannerLook: true,
+        });
+        const { clock, stage, built, draw, dispose } = openRealStage(
+          scene,
+          textures,
+        );
+        try {
+          draw();
+          const shadow = built.art.get("hero-b-shadow")!;
+          if (kind === "out") {
+            await stage.running.call("setLook", {
+              scene: "arena",
+              look: "bonus",
+            });
+            draw();
+          }
+
+          let firstJump: Promise<unknown> | undefined;
+          if (timing === "before") {
+            firstJump = playJump(stage);
+            clock.advance(200);
+            draw();
+          }
+
+          const expectedFinalLook = kind === "in" ? "bonus" : "normal";
+          const expectedMidLook = kind === "out" ? "normal" : "bonus";
+          const firstLookCall = stage.running.call("setLook", {
+            scene: "arena",
+            ...(expectedMidLook === "bonus" && { look: "bonus" }),
+            ms: 600,
+          });
+          draw();
+
+          // At t = 0 of the timed look change, follower takes new rest immediately (when not mid-jump)
+          // and never gets a blend overlay.
+          if (timing !== "before") {
+            expect(shadow.position.x, `${kind}/${timing} at t=0 x`).toBeCloseTo(
+              restPos(expectedMidLook).x,
+            );
+            expect(shadow.position.y, `${kind}/${timing} at t=0 y`).toBeCloseTo(
+              restPos(expectedMidLook).y,
+            );
+          }
+
+          // Advance to 304 ms (mid-transition).
+          clock.advance(304);
+          draw();
+          const blendsAt304 = built.activeBlendIds();
+          expect(
+            blendsAt304,
+            `${kind}/${timing} static banner eases softly`,
+          ).toContain("banner-art");
+          expect(
+            blendsAt304,
+            `${kind}/${timing} shadow gets no blend sprite`,
+          ).not.toContain("hero-b-shadow");
+          expect(
+            blendsAt304,
+            `${kind}/${timing} hero-b-art gets no blend sprite`,
+          ).not.toContain("hero-b-art");
+
+          if (timing === "during") {
+            firstJump = playJump(stage);
+            clock.advance(16);
+            draw();
+          }
+
+          let finalLookCall: Promise<unknown> = firstLookCall;
+          if (kind === "reverse") {
+            finalLookCall = stage.running.call("setLook", {
+              scene: "arena",
+              ms: 600,
+            });
+            draw();
+            clock.advance(304);
+            draw();
+            expect(built.activeBlendIds()).toContain("banner-art");
+            expect(built.activeBlendIds()).not.toContain("hero-b-shadow");
+          }
+
+          // Finish the timed look transition.
+          clock.advance(640);
+          draw();
+          await finalLookCall;
+          expect(built.activeBlendIds()).toEqual([]);
+
+          // Wait for any active first jump to complete.
+          if (firstJump) {
+            clock.advance(900);
+            draw();
+            await firstJump;
+          }
+
+          const finalRest = restPos(expectedFinalLook);
+          expect(
+            shadow.position.x,
+            `${kind}/${timing} after look+first jump x`,
+          ).toBeCloseTo(finalRest.x);
+          expect(
+            shadow.position.y,
+            `${kind}/${timing} after look+first jump y`,
+          ).toBeCloseTo(finalRest.y);
+
+          // Start a second jump later: moves upward mid-jump and returns to exact finalRest.
+          const secondJump = playJump(stage);
+          clock.advance(385);
+          draw();
+          expect(shadow.position.y).toBeLessThan(finalRest.y - 20);
+          clock.advance(500);
+          draw();
+          await secondJump;
+          expect(
+            shadow.position.x,
+            `${kind}/${timing} after second jump x`,
+          ).toBeCloseTo(finalRest.x);
+          expect(
+            shadow.position.y,
+            `${kind}/${timing} after second jump y`,
+          ).toBeCloseTo(finalRest.y);
+        } finally {
+          dispose();
+        }
       }
     }
   });

@@ -200,14 +200,22 @@ export function buildScene(
   );
   let look = normal;
   type PreparedLook = typeof normal;
+  type ArtPicture =
+    PreparedLook["landscape"] extends Map<string, infer V> ? V : never;
   interface LookTransition {
     readonly base: PreparedLook;
     readonly top: PreparedLook;
     readonly startU: number;
     readonly endU: number;
     u: number;
+    readonly legStart: number;
+    readonly split?: number;
+    readonly nextTarget?: PreparedLook;
+    diffIds: readonly string[];
+    readonly touchedIds: Set<string>;
   }
   let lookTransition: LookTransition | undefined;
+  let instantLookIds: ReadonlySet<string> = new Set();
   const art = new Map<string, Sprite>();
   const blendArt = new Map<string, Sprite>();
   const symbolLooks = () => look.symbols;
@@ -493,6 +501,45 @@ export function buildScene(
     overlay.removeFromParent();
     overlay.texture = Texture.EMPTY;
   };
+  const applySpritePicture = (
+    id: string,
+    sprite: Sprite,
+    picture: ArtPicture | undefined,
+  ) => {
+    detachBlend(id);
+    sprite.visible = picture !== undefined;
+    sprite.alpha = 1;
+    if (!picture) return;
+    sprite.texture = picture.texture;
+    sprite.tint = picture.tint;
+    sprite.setFromMatrix(picture.matrix);
+  };
+  const pictureDiffers = (
+    a: ArtPicture | undefined,
+    b: ArtPicture | undefined,
+  ) => {
+    if (!a && !b) return false;
+    if (!a || !b) return true;
+    return (
+      a.texture !== b.texture ||
+      a.tint !== b.tint ||
+      !sameMatrix(a.matrix, b.matrix)
+    );
+  };
+  const computeDiffIds = (
+    base: PreparedLook,
+    top: PreparedLook,
+    layout: LayoutName,
+  ): string[] => {
+    const ids: string[] = [];
+    for (const id of art.keys()) {
+      if (instantLookIds.has(id)) continue;
+      if (pictureDiffers(base[layout].get(id), top[layout].get(id))) {
+        ids.push(id);
+      }
+    }
+    return ids;
+  };
   const clearTransition = () => {
     if (!lookTransition) return false;
     lookTransition = undefined;
@@ -510,7 +557,9 @@ export function buildScene(
         : 1 - smoothstep((u - lookFadeSplit) / (1 - lookFadeSplit));
     const tintShare = smoothstep(u);
 
-    for (const [id, sprite] of art) {
+    for (const id of active.diffIds) {
+      const sprite = art.get(id);
+      if (!sprite) continue;
       const basePic = active.base[layout].get(id);
       const topPic = active.top[layout].get(id);
       if (!basePic && !topPic) {
@@ -584,18 +633,18 @@ export function buildScene(
     }
   };
   const applyLook = (layout: LayoutName) => {
-    if (lookTransition) {
-      applyTransition(layout);
-      return;
-    }
     for (const [id, sprite] of art) {
-      const picture = look[layout].get(id);
-      sprite.visible = picture !== undefined;
-      sprite.alpha = 1;
-      if (!picture) continue;
-      sprite.texture = picture.texture;
-      sprite.tint = picture.tint;
-      sprite.setFromMatrix(picture.matrix);
+      applySpritePicture(id, sprite, look[layout].get(id));
+    }
+    if (lookTransition) {
+      const nextDiff = computeDiffIds(
+        lookTransition.base,
+        lookTransition.top,
+        layout,
+      );
+      lookTransition.diffIds = nextDiff;
+      for (const id of nextDiff) lookTransition.touchedIds.add(id);
+      applyTransition(layout);
     }
   };
   let current: LayoutName | undefined;
@@ -627,66 +676,173 @@ export function buildScene(
       for (const part of elements.values()) part.lookChanged();
       changed();
     },
+    setInstantLookIds(ids: ReadonlySet<string>) {
+      instantLookIds = ids;
+    },
     startLook(id: string | undefined) {
       const target = id === undefined ? normal : looks.get(id);
       if (!target) return;
+      const layout = current!;
+      const prevLook = look;
+      look = target;
+      lookId = id;
+
+      // Motion-driven pieces and their followers take their new picture, place, and tint at once.
+      for (const artId of instantLookIds) {
+        const sprite = art.get(artId);
+        if (sprite) applySpritePicture(artId, sprite, look[layout].get(artId));
+      }
+
       if (lookTransition) {
-        if (target === lookTransition.base) {
+        const { base, top, u, diffIds, touchedIds } = lookTransition;
+        if (target === base) {
           lookTransition = {
-            base: lookTransition.base,
-            top: lookTransition.top,
-            startU: lookTransition.u,
+            base,
+            top,
+            startU: u,
             endU: 0,
-            u: lookTransition.u,
+            u,
+            legStart: 0,
+            diffIds,
+            touchedIds,
           };
-        } else if (target === lookTransition.top) {
+        } else if (target === top) {
           lookTransition = {
-            base: lookTransition.base,
-            top: lookTransition.top,
-            startU: lookTransition.u,
+            base,
+            top,
+            startU: u,
             endU: 1,
-            u: lookTransition.u,
+            u,
+            legStart: 0,
+            diffIds,
+            touchedIds,
           };
         } else {
-          const from =
-            lookTransition.u >= 0.5 ? lookTransition.top : lookTransition.base;
-          clearTransition();
+          // Third (or fourth) look mid-change: finish to the nearer end first, then ease to target.
+          const nearEndU = u < 0.5 ? 0 : 1;
+          const remaining = nearEndU === 0 ? u : 1 - u;
+          if (remaining <= 0) {
+            const mid = nearEndU === 0 ? base : top;
+            for (const artId of diffIds) {
+              const sprite = art.get(artId);
+              if (sprite)
+                applySpritePicture(artId, sprite, mid[layout].get(artId));
+            }
+            const nextDiff = computeDiffIds(mid, target, layout);
+            for (const artId of nextDiff) touchedIds.add(artId);
+            lookTransition = {
+              base: mid,
+              top: target,
+              startU: 0,
+              endU: 1,
+              u: 0,
+              legStart: 0,
+              diffIds: nextDiff,
+              touchedIds,
+            };
+          } else {
+            const split = remaining / (remaining + 1);
+            lookTransition = {
+              base,
+              top,
+              startU: u,
+              endU: nearEndU,
+              u,
+              legStart: 0,
+              split,
+              nextTarget: target,
+              diffIds,
+              touchedIds,
+            };
+          }
+        }
+      } else if (target !== prevLook) {
+        const diffIds = computeDiffIds(prevLook, target, layout);
+        if (diffIds.length > 0) {
           lookTransition = {
-            base: from,
+            base: prevLook,
             top: target,
             startU: 0,
             endU: 1,
             u: 0,
+            legStart: 0,
+            diffIds,
+            touchedIds: new Set(diffIds),
           };
         }
-      } else {
-        if (target === look) return;
-        lookTransition = {
-          base: look,
-          top: target,
-          startU: 0,
-          endU: 1,
-          u: 0,
-        };
       }
-      look = target;
-      lookId = id;
-      applyTransition(current!);
+      if (lookTransition) applyTransition(layout);
       for (const part of elements.values()) part.lookChanged();
       changed();
     },
     stepLook(progress: number) {
       if (!lookTransition) return;
+      const layout = current!;
       if (progress >= 1) {
+        const touched = lookTransition.touchedIds;
         clearTransition();
-        applyLook(current!);
+        for (const id of touched) {
+          const sprite = art.get(id);
+          if (sprite) applySpritePicture(id, sprite, look[layout].get(id));
+        }
         changed();
         return;
       }
-      lookTransition.u =
-        lookTransition.startU +
-        (lookTransition.endU - lookTransition.startU) * progress;
-      applyTransition(current!);
+      if (
+        lookTransition.split !== undefined &&
+        lookTransition.nextTarget !== undefined
+      ) {
+        if (progress < lookTransition.split) {
+          const legProgress = progress / lookTransition.split;
+          lookTransition.u =
+            lookTransition.startU +
+            (lookTransition.endU - lookTransition.startU) * legProgress;
+        } else {
+          const mid =
+            lookTransition.endU === 0
+              ? lookTransition.base
+              : lookTransition.top;
+          for (const id of lookTransition.diffIds) {
+            const sprite = art.get(id);
+            if (sprite) applySpritePicture(id, sprite, mid[layout].get(id));
+          }
+          const nextDiff = computeDiffIds(
+            mid,
+            lookTransition.nextTarget,
+            layout,
+          );
+          for (const id of nextDiff) lookTransition.touchedIds.add(id);
+          const legStart = lookTransition.split;
+          const leg2Span = 1 - legStart;
+          const leg2Progress =
+            leg2Span > 0
+              ? Math.min(1, Math.max(0, (progress - legStart) / leg2Span))
+              : 1;
+          lookTransition = {
+            base: mid,
+            top: lookTransition.nextTarget,
+            startU: 0,
+            endU: 1,
+            u: leg2Progress,
+            legStart,
+            diffIds: nextDiff,
+            touchedIds: lookTransition.touchedIds,
+          };
+        }
+      } else {
+        const span = 1 - lookTransition.legStart;
+        const legProgress =
+          span > 0
+            ? Math.min(
+                1,
+                Math.max(0, (progress - lookTransition.legStart) / span),
+              )
+            : 1;
+        lookTransition.u =
+          lookTransition.startU +
+          (lookTransition.endU - lookTransition.startU) * legProgress;
+      }
+      applyTransition(layout);
       changed();
     },
     activeBlendIds(): string[] {

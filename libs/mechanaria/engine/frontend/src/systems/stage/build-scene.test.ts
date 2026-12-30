@@ -798,4 +798,90 @@ describe("buildScene", () => {
     table.dispose();
     tintBuilt.dispose();
   });
+
+  it("eases a third and fourth look via the nearer end without jumping and only steps differing elements", () => {
+    const doc = structuredClone(sampleDocument());
+    const withLooks = {
+      ...doc,
+      looks: [
+        { id: "second", name: "Second", tints: { back: "#406080" } },
+        { id: "third", name: "Third", tints: { back: "#c05030" } },
+        { id: "fourth", name: "Fourth", tints: { back: "#30a060" } },
+      ],
+    };
+    const scene = readScene(withLooks);
+    const built = buildScene(
+      scene,
+      makeTextures(["back-1", "frame-1", "button-1", "button-g", "button-s"]),
+      () => {},
+    );
+    const back = built.art.get("back")!;
+    const frame = built.art.get("frame")!;
+
+    // 1. Start normal -> second, advance to u = 0.25 (< 0.5, nearer end is normal, r = 0.25, split = 0.2).
+    built.startLook("second");
+    built.stepLook(0.25);
+    const tintBeforeThird = back.tint;
+    // Start third look: lookId updates at once, tint MUST NOT jump at t = 0.
+    built.startLook("third");
+    expect(built.lookId).toBe("third");
+    expect(back.tint).toBe(tintBeforeThird);
+
+    // At progress = 0.1 (halfway through leg 1 of split 0.2): tint moves back toward normal (#ffffff).
+    built.stepLook(0.1);
+    const tintLeg1 = back.tint;
+    expect(tintLeg1).not.toBe(tintBeforeThird);
+    expect(tintLeg1).toBeGreaterThan(tintBeforeThird);
+
+    // At progress = 0.2 (exact split): leg 1 reaches normal (#ffffff), leg 2 begins toward third (#c05030).
+    built.stepLook(0.2);
+    expect(back.tint).toBe(0xffffff);
+
+    // Track that untouched `frame` is NOT rewritten during stepLook.
+    let frameTintWrites = 0;
+    let proto: object | null = frame;
+    let origFrameDesc: PropertyDescriptor | undefined;
+    while (proto && !origFrameDesc) {
+      origFrameDesc = Object.getOwnPropertyDescriptor(proto, "tint");
+      proto = Object.getPrototypeOf(proto) as object | null;
+    }
+    expect(typeof origFrameDesc?.get).toBe("function");
+    expect(typeof origFrameDesc?.set).toBe("function");
+    Object.defineProperty(frame, "tint", {
+      configurable: true,
+      get: () => origFrameDesc!.get!.call(frame) as number,
+      set: (v: number) => {
+        frameTintWrites += 1;
+        origFrameDesc!.set!.call(frame, v);
+      },
+    });
+    built.stepLook(0.6); // halfway through leg 2
+    expect(back.tint).not.toBe(0xffffff);
+    expect(back.tint).not.toBe(0xc05030);
+    expect(frameTintWrites).toBe(0);
+
+    // 2. Start a fourth look mid-leg-2: zero jump at turnaround, settles in fourth (#30a060).
+    const tintBeforeFourth = back.tint;
+    built.startLook("fourth");
+    expect(built.lookId).toBe("fourth");
+    expect(back.tint).toBe(tintBeforeFourth);
+    built.stepLook(1);
+    expect(back.tint).toBe(0x30a060);
+    expect(built.activeBlendIds()).toEqual([]);
+
+    // 3. u >= 0.5 (e.g. 0.75, nearer end is second, r = 0.25, split = 0.2): goes forward to second first.
+    built.setLook(undefined);
+    built.startLook("second");
+    built.stepLook(0.75);
+    const tintAt75 = back.tint;
+    built.startLook("third");
+    expect(built.lookId).toBe("third");
+    expect(back.tint).toBe(tintAt75);
+    built.stepLook(0.2);
+    expect(back.tint).toBe(0x406080);
+    built.stepLook(1);
+    expect(back.tint).toBe(0xc05030);
+    expect(built.activeBlendIds()).toEqual([]);
+    built.dispose();
+  });
 });

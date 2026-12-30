@@ -150,6 +150,7 @@ const rawScene = (await (await fetch(sceneUrl)).json()) as Record<
 const rawManifest = (await (await fetch(manifestUrl)).json()) as unknown;
 
 const doc = BuiltScene.parse(rawScene);
+const manifest = assetManifestSchema.parse(rawManifest);
 if (mode === "tint-only") {
   doc.looks = [
     {
@@ -178,10 +179,83 @@ if (mode === "tint-only") {
       },
     },
   ];
+} else if (mode === "multi-look") {
+  const makeSolidBgUrl = async (
+    width: number,
+    height: number,
+    fill: string,
+  ) => {
+    const off = new OffscreenCanvas(width, height);
+    const ctx = off.getContext("2d")!;
+    ctx.fillStyle = fill;
+    ctx.fillRect(0, 0, width, height);
+    const blob = await off.convertToBlob({ type: "image/png" });
+    return URL.createObjectURL(blob);
+  };
+  const mainBg = doc.variants.find((v) => v.id === "game-background-1")!;
+  const portBg =
+    doc.variants.find(
+      (v) => v.id === doc.layouts.portrait?.pictures?.["game-background"],
+    ) ?? mainBg;
+  const thirdLandUrl = await makeSolidBgUrl(
+    mainBg.crop.output.width,
+    mainBg.crop.output.height,
+    "#9c5a3c",
+  );
+  const thirdPortUrl = await makeSolidBgUrl(
+    portBg.crop.output.width,
+    portBg.crop.output.height,
+    "#9c5a3c",
+  );
+  manifest.images["game-background-third"] = {
+    levels: [{ file: thirdLandUrl }],
+  };
+  manifest.images["game-background-third-portrait"] = {
+    levels: [{ file: thirdPortUrl }],
+  };
+  doc.variants.push(
+    {
+      ...mainBg,
+      id: "game-background-third",
+    },
+    {
+      ...portBg,
+      id: "game-background-third-portrait",
+    },
+  );
+  const existing = doc.looks?.[0];
+  doc.looks = [
+    ...(existing ? [existing] : []),
+    {
+      id: "third-tint",
+      name: "Third tint",
+      tints: {
+        "game-background": "#4a3c78",
+        "reel-board": "#7c6aa8",
+      },
+    },
+    {
+      id: "third-bg",
+      name: "Third background",
+      pictures: {
+        "game-background": "game-background-third",
+      },
+      portraitPictures: {
+        "game-background": "game-background-third-portrait",
+      },
+    },
+    {
+      id: "fourth",
+      name: "Fourth",
+      tints: {
+        "game-background": "#2c6b5a",
+        "reel-board": "#5d9e8e",
+      },
+    },
+  ];
 }
 
 const scene = readScene(doc);
-const manifest = assetManifestSchema.parse(rawManifest);
 const assets = createAssets(manifest, manifestUrl.href);
 await assets.load();
 

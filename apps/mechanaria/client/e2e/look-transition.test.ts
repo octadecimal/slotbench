@@ -105,6 +105,7 @@ async function measureTransition(
       }
     }
 
+    // Pass 1: uninterrupted row of 16 ms pictures over the whole change plus one picture beyond its end.
     const started = stage.running.call("setLook", {
       scene: sceneId,
       ...(toLook !== undefined && { look: toLook }),
@@ -116,6 +117,56 @@ async function measureTransition(
     const movingAtStart = proof.isMoving();
     const waitingAtStart = proof.waitingListeners();
 
+    let prev = snapCanvas().data;
+    let maxInteriorFrameFrac = 0;
+    let maxInteriorAtMs = 0;
+    let maxEdgeStepPx = 0;
+    let maxEdgeAtMs = 0;
+    const totalFrames = Math.ceil(durationMs / stepMs) + 1;
+    const scale = 16 / stepMs;
+
+    for (let frame = 1; frame <= totalFrames; frame++) {
+      proof.stepFrames(1, stepMs);
+      const elapsed = frame * stepMs;
+      const cur = snapCanvas().data;
+      for (let i = 0; i < w * h; i++) {
+        const o = i * 4;
+        const stepDelta = Math.max(
+          Math.abs(cur[o]! - prev[o]!),
+          Math.abs(cur[o + 1]! - prev[o + 1]!),
+          Math.abs(cur[o + 2]! - prev[o + 2]!),
+        );
+        if (isInterior[i]) {
+          const sp = span[i]!;
+          if (sp >= 24 && stepDelta > 3) {
+            const frac = (stepDelta * scale) / sp;
+            if (frac > maxInteriorFrameFrac) {
+              maxInteriorFrameFrac = frac;
+              maxInteriorAtMs = Math.round(elapsed);
+            }
+          }
+        } else if (stepDelta * scale > maxEdgeStepPx) {
+          maxEdgeStepPx = stepDelta * scale;
+          maxEdgeAtMs = Math.round(elapsed);
+        }
+      }
+      prev = cur;
+    }
+
+    await started;
+    const movingAtEnd = proof.isMoving();
+    const waitingAtEnd = proof.waitingListeners();
+
+    // Pass 2: checkpoints (0, 100, ..., 600 ms) measured separately from the step-limit sweep.
+    await stage.running.call("setLook", {
+      scene: sceneId,
+      ...(toLook === undefined && { look: "second" }),
+    });
+    const cpStarted = stage.running.call("setLook", {
+      scene: sceneId,
+      ...(toLook !== undefined && { look: toLook }),
+      ms: durationMs,
+    });
     const checkpoints = [0, 100, 200, 300, 400, 500, 600];
     const checkpointStats: {
       readonly ms: number;
@@ -124,14 +175,6 @@ async function measureTransition(
       readonly meanDiffFromStart: number;
       readonly meanDiffFromEnd: number;
     }[] = [];
-
-    let prev = snapCanvas().data;
-    let maxInteriorFrameFrac = 0;
-    let maxInteriorAtMs = 0;
-    let maxEdgeStepPx = 0;
-    let maxEdgeAtMs = 0;
-    let elapsed = 0;
-    let nextCpIdx = 1;
 
     const recordCheckpoint = (ms: number, cur: Uint8ClampedArray) => {
       let outOfBoundsInterior = 0;
@@ -166,52 +209,12 @@ async function measureTransition(
       });
     };
 
-    // t = 0
-    recordCheckpoint(0, prev);
-
-    while (elapsed < durationMs - 1e-6) {
-      const nextCp = checkpoints[nextCpIdx] ?? durationMs;
-      const dt = Math.min(stepMs, nextCp - elapsed, durationMs - elapsed);
-      proof.stepFrames(1, dt);
-      elapsed += dt;
-      const cur = snapCanvas().data;
-
-      // Check per-step change only on full 16 ms-sized steps (normalized to 16 ms)
-      if (dt >= 8) {
-        const scale = 16 / dt;
-        for (let i = 0; i < w * h; i++) {
-          const o = i * 4;
-          const stepDelta = Math.max(
-            Math.abs(cur[o]! - prev[o]!),
-            Math.abs(cur[o + 1]! - prev[o + 1]!),
-            Math.abs(cur[o + 2]! - prev[o + 2]!),
-          );
-          if (isInterior[i]) {
-            const sp = span[i]!;
-            if (sp >= 24 && stepDelta > 3) {
-              const frac = (stepDelta * scale) / sp;
-              if (frac > maxInteriorFrameFrac) {
-                maxInteriorFrameFrac = frac;
-                maxInteriorAtMs = Math.round(elapsed);
-              }
-            }
-          } else if (stepDelta * scale > maxEdgeStepPx) {
-            maxEdgeStepPx = stepDelta * scale;
-            maxEdgeAtMs = Math.round(elapsed);
-          }
-        }
-      }
-      prev = cur;
-
-      if (nextCpIdx < checkpoints.length && Math.abs(elapsed - nextCp) < 1e-3) {
-        recordCheckpoint(nextCp, cur);
-        nextCpIdx++;
-      }
+    recordCheckpoint(0, snapCanvas().data);
+    for (let idx = 1; idx < checkpoints.length; idx++) {
+      proof.advance(checkpoints[idx]! - checkpoints[idx - 1]!);
+      recordCheckpoint(checkpoints[idx]!, snapCanvas().data);
     }
-
-    await started;
-    const movingAtEnd = proof.isMoving();
-    const waitingAtEnd = proof.waitingListeners();
+    await cpStarted;
 
     // Verify restored start matched original start
     let restoredMaxDiff = 0;
@@ -483,17 +486,31 @@ test("turn, lost graphics, snap, stop, and 200 rounds leave no second picture or
     const out = stage.running.call("setLook", { scene: sceneId, ms: 600 });
     proof.advance(300);
     const movingBeforeLoss = proof.isMoving();
+    const c = document.querySelector("canvas")!;
+    const once = (event: string) =>
+      new Promise<void>((resolve) =>
+        c.addEventListener(
+          event,
+          () => {
+            const ch = new MessageChannel();
+            ch.port1.onmessage = () => resolve();
+            ch.port2.postMessage(0);
+          },
+          { once: true },
+        ),
+      );
+    const lostEvent = once("webglcontextlost");
+    const restoredEvent = once("webglcontextrestored");
     const lost = proof.loseContext();
     if (lost) {
-      await new Promise((r) => setTimeout(r, 50));
+      await lostEvent;
       proof.restoreContext();
-      await new Promise((r) => setTimeout(r, 50));
+      await restoredEvent;
     }
     proof.advance(320);
     await out;
     const after = proof.canvasPixels().data;
     // Exclude bottom-right spin button area (known Slice 5b fault) from pixel diff.
-    const c = document.querySelector("canvas")!;
     let maxOutsideSpin = 0;
     for (let y = 0; y < c.height; y++) {
       for (let x = 0; x < c.width; x++) {
@@ -597,5 +614,324 @@ test("turn, lost graphics, snap, stop, and 200 rounds leave no second picture or
     movingBeforeStop: true,
     waitingAfterStop: 0,
   });
+  expect(errors).toEqual([]);
+});
+
+for (const [layout, viewport] of [
+  ["landscape", { width: 600, height: 338 }],
+  ["portrait", { width: 300, height: 500 }],
+] as const) {
+  test(`third look mid-transition (tint and background) has no jump at 100, 299 and 450 ms in ${layout}`, async ({
+    page,
+  }) => {
+    const errors = await openProof(page, viewport, "?mode=multi-look");
+    const results = await page.evaluate(async () => {
+      const proof = window.lookProof;
+      const { stage, sceneId } = proof;
+      const snap = () => {
+        stage.draw();
+        const c = document.querySelector("canvas")!;
+        const off = new OffscreenCanvas(c.width, c.height);
+        const ctx = off.getContext("2d")!;
+        ctx.drawImage(c, 0, 0);
+        return ctx.getImageData(0, 0, c.width, c.height);
+      };
+      const maxDiff = (a: Uint8ClampedArray, b: Uint8ClampedArray) => {
+        let max = 0;
+        for (let i = 0; i < a.length; i += 4) {
+          for (let ch = 0; ch < 3; ch++) {
+            const d = Math.abs(a[i + ch]! - b[i + ch]!);
+            if (d > max) max = d;
+          }
+        }
+        return max;
+      };
+
+      const refs = new Map<string, Uint8ClampedArray>();
+      for (const look of ["normal", "second", "third-tint", "third-bg"]) {
+        await stage.running.call("setLook", {
+          scene: sceneId,
+          ...(look !== "normal" && { look }),
+        });
+        refs.set(look, snap().data);
+      }
+
+      const out: {
+        readonly thirdLook: string;
+        readonly switchAt: number;
+        readonly lookAtStart: unknown;
+        readonly turnaroundJump: number;
+        readonly maxStepPx: number;
+        readonly maxStepAtMs: number;
+        readonly endDiff: number;
+        readonly movingAtEnd: boolean;
+        readonly waitingAtEnd: number;
+      }[] = [];
+
+      for (const thirdLook of ["third-tint", "third-bg"] as const) {
+        const endRef = refs.get(thirdLook)!;
+        for (const switchAt of [100, 299, 450] as const) {
+          await stage.running.call("setLook", { scene: sceneId });
+          void stage.running.call("setLook", {
+            scene: sceneId,
+            look: "second",
+            ms: 600,
+          });
+          proof.advance(switchAt);
+          const beforeSwitch = snap().data;
+
+          const thirdDone = stage.running.call("setLook", {
+            scene: sceneId,
+            look: thirdLook,
+            ms: 600,
+          });
+          const lookAtStart = stage.running.read("look", { scene: sceneId });
+          const rightAfterSwitch = snap().data;
+          const turnaroundJump = maxDiff(beforeSwitch, rightAfterSwitch);
+
+          // Step uninterrupted 16 ms frames across the whole 600 ms plus one frame past end.
+          let prev = rightAfterSwitch;
+          let maxStepPx = 0;
+          let maxStepAtMs = 0;
+          for (let frame = 1; frame <= Math.ceil(600 / 16) + 1; frame++) {
+            proof.stepFrames(1, 16);
+            const cur = snap().data;
+            const d = maxDiff(prev, cur);
+            if (d > maxStepPx) {
+              maxStepPx = d;
+              maxStepAtMs = frame * 16;
+            }
+            prev = cur;
+          }
+          await thirdDone;
+          const endDiff = maxDiff(snap().data, endRef);
+          out.push({
+            thirdLook,
+            switchAt,
+            lookAtStart,
+            turnaroundJump,
+            maxStepPx,
+            maxStepAtMs,
+            endDiff,
+            movingAtEnd: proof.isMoving(),
+            waitingAtEnd: proof.waitingListeners(),
+          });
+        }
+      }
+      return out;
+    });
+
+    for (const r of results) {
+      const label = `${layout} ${r.thirdLook} @${r.switchAt}ms`;
+      expect(r.lookAtStart, label).toBe(r.thirdLook);
+      expect(r.turnaroundJump, `${label} turnaround jump`).toBeLessThanOrEqual(
+        2,
+      );
+      expect(
+        r.maxStepPx,
+        `${label} max 16ms step at ${r.maxStepAtMs}ms`,
+      ).toBeLessThanOrEqual(255 / 6);
+      expect(r.endDiff, `${label} end diff`).toBeLessThanOrEqual(2);
+      expect(r.movingAtEnd, label).toBe(false);
+      expect(r.waitingAtEnd, label).toBe(0);
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
+test("fourth look mid-transition plus snap and turn in both legs of a third-look change", async ({
+  page,
+}) => {
+  const errors = await openProof(
+    page,
+    { width: 600, height: 338 },
+    "?mode=multi-look",
+  );
+  // Capture portrait reference for third-bg first.
+  await page.setViewportSize({ width: 300, height: 500 });
+  const portraitThirdBg = await page.evaluate(async () => {
+    const proof = window.lookProof;
+    await proof.stage.running.call("setLook", {
+      scene: proof.sceneId,
+      look: "third-bg",
+    });
+    return proof.canvasPixels().data;
+  });
+
+  await page.setViewportSize({ width: 600, height: 338 });
+  const res = await page.evaluate(async () => {
+    const proof = window.lookProof;
+    const { stage, sceneId } = proof;
+    const snap = () => {
+      stage.draw();
+      const c = document.querySelector("canvas")!;
+      const off = new OffscreenCanvas(c.width, c.height);
+      const ctx = off.getContext("2d")!;
+      ctx.drawImage(c, 0, 0);
+      return ctx.getImageData(0, 0, c.width, c.height).data;
+    };
+    const maxDiff = (a: Uint8ClampedArray, b: Uint8ClampedArray) => {
+      let max = 0;
+      for (let i = 0; i < a.length; i += 4) {
+        for (let ch = 0; ch < 3; ch++) {
+          const d = Math.abs(a[i + ch]! - b[i + ch]!);
+          if (d > max) max = d;
+        }
+      }
+      return max;
+    };
+    await stage.running.call("setLook", { scene: sceneId, look: "third-bg" });
+    const thirdBgRef = snap();
+    await stage.running.call("setLook", { scene: sceneId, look: "fourth" });
+    const fourthRef = snap();
+
+    // 1. Fourth look started in leg 1 (60 ms into third-bg started at 250 ms) and in leg 2 (350 ms).
+    const fourthChecks: {
+      readonly leg: number;
+      readonly jump: number;
+      readonly maxStep: number;
+      readonly endDiff: number;
+      readonly waiting: number;
+    }[] = [];
+    for (const [leg, atMs] of [
+      [1, 60],
+      [2, 350],
+    ] as const) {
+      await stage.running.call("setLook", { scene: sceneId });
+      void stage.running.call("setLook", {
+        scene: sceneId,
+        look: "second",
+        ms: 600,
+      });
+      proof.advance(250);
+      void stage.running.call("setLook", {
+        scene: sceneId,
+        look: "third-bg",
+        ms: 600,
+      });
+      proof.advance(atMs);
+      const before = snap();
+      const fourthDone = stage.running.call("setLook", {
+        scene: sceneId,
+        look: "fourth",
+        ms: 600,
+      });
+      const after = snap();
+      const jump = maxDiff(before, after);
+      let prev = after;
+      let maxStep = 0;
+      for (let f = 1; f <= Math.ceil(600 / 16) + 1; f++) {
+        proof.stepFrames(1, 16);
+        const cur = snap();
+        const d = maxDiff(prev, cur);
+        if (d > maxStep) maxStep = d;
+        prev = cur;
+      }
+      await fourthDone;
+      fourthChecks.push({
+        leg,
+        jump,
+        maxStep,
+        endDiff: maxDiff(snap(), fourthRef),
+        waiting: proof.waitingListeners(),
+      });
+    }
+
+    // 2. Snap in leg 1 (60 ms) and in leg 2 (350 ms) both settle immediately to third-bg.
+    const snapDiffs: {
+      readonly leg: number;
+      readonly diff: number;
+      readonly waiting: number;
+    }[] = [];
+    for (const [leg, atMs] of [
+      [1, 60],
+      [2, 350],
+    ] as const) {
+      await stage.running.call("setLook", { scene: sceneId });
+      void stage.running.call("setLook", {
+        scene: sceneId,
+        look: "second",
+        ms: 600,
+      });
+      proof.advance(250);
+      void stage.running.call("setLook", {
+        scene: sceneId,
+        look: "third-bg",
+        ms: 600,
+      });
+      proof.advance(atMs);
+      stage.running.snap();
+      snapDiffs.push({
+        leg,
+        diff: maxDiff(snap(), thirdBgRef),
+        waiting: proof.waitingListeners(),
+      });
+    }
+
+    return { fourthChecks, snapDiffs };
+  });
+
+  for (const c of res.fourthChecks) {
+    expect(c.jump, `fourth look leg ${c.leg} jump`).toBeLessThanOrEqual(2);
+    expect(c.maxStep, `fourth look leg ${c.leg} maxStep`).toBeLessThanOrEqual(
+      255 / 6,
+    );
+    expect(c.endDiff, `fourth look leg ${c.leg} endDiff`).toBeLessThanOrEqual(
+      2,
+    );
+    expect(c.waiting, `fourth look leg ${c.leg} waiting`).toBe(0);
+  }
+  for (const s of res.snapDiffs) {
+    expect(s.diff, `snap in leg ${s.leg}`).toBeLessThanOrEqual(2);
+    expect(s.waiting, `snap waiting in leg ${s.leg}`).toBe(0);
+  }
+
+  // 3. Turn in leg 1 (60 ms) and in leg 2 (350 ms) both finish cleanly in portrait third-bg.
+  for (const [leg, atMs] of [
+    [1, 60],
+    [2, 350],
+  ] as const) {
+    await page.setViewportSize({ width: 600, height: 338 });
+    await page.evaluate(async (cut) => {
+      const proof = window.lookProof;
+      await proof.stage.running.call("setLook", { scene: proof.sceneId });
+      void proof.stage.running.call("setLook", {
+        scene: proof.sceneId,
+        look: "second",
+        ms: 600,
+      });
+      proof.advance(250);
+      void proof.stage.running.call("setLook", {
+        scene: proof.sceneId,
+        look: "third-bg",
+        ms: 600,
+      });
+      proof.advance(cut);
+    }, atMs);
+    await page.setViewportSize({ width: 300, height: 500 });
+    const turnCheck = await page.evaluate((expected) => {
+      const proof = window.lookProof;
+      const movingRightAfterTurn = proof.isMoving();
+      proof.advance(640);
+      const actual = proof.canvasPixels().data;
+      let max = 0;
+      for (let i = 0; i < actual.length; i += 4) {
+        for (let ch = 0; ch < 3; ch++) {
+          const d = Math.abs(actual[i + ch]! - expected[i + ch]!);
+          if (d > max) max = d;
+        }
+      }
+      return {
+        movingRightAfterTurn,
+        max,
+        waiting: proof.waitingListeners(),
+      };
+    }, portraitThirdBg);
+    expect(turnCheck, `turn in leg ${leg}`).toEqual({
+      movingRightAfterTurn: true,
+      max: 0,
+      waiting: 0,
+    });
+  }
   expect(errors).toEqual([]);
 });

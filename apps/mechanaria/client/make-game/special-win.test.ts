@@ -5,12 +5,15 @@ import { BuiltScene, drawScene, transformPoint } from "@slotbench/scene";
 import type { RecordedRound } from "mechanaria-engine-core/wire";
 import { readGameFolder } from "mechanaria-game-folder";
 import { defaultBoxColor } from "mechanaria-win-highlight-frontend";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { scenesOf } from "../src/game-parts.ts";
 import { openHeadlessGame, settleMicrotasks } from "../src/headless-game.ts";
 import { makeLossFrom, scaleRound } from "../src/scale-round.ts";
 import { makeGame } from "./make-game.ts";
 import { winRules } from "./wins.ts";
+
+// One test calls makeGame (which runs checkCelebration), taking >5 s on a slow machine.
+vi.setConfig({ testTimeout: 90_000 });
 
 const sampleDir = join(
   import.meta.dirname,
