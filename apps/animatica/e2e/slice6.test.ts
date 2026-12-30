@@ -495,10 +495,10 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
           .querySelector(".mov-strip .track")
           ?.getBoundingClientRect();
         const fromSpan = document
-          .querySelector(".mov-strip .hd.a span")
+          .querySelector(".mov-strip .loop-lbl-from")
           ?.getBoundingClientRect();
         const untilSpan = document
-          .querySelector(".mov-strip .hd.b span")
+          .querySelector(".mov-strip .loop-lbl-until")
           ?.getBoundingClientRect();
         if (!track || !fromSpan || !untilSpan) return { ok: false };
         const insideTrack =
@@ -627,6 +627,305 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     );
     if (!process.env.CI) {
       expect(frameTimeMs).toBeLessThan(16.67);
+    }
+  });
+
+  test("breadcrumb, hidden What moves marks, overscroll-behavior-x, and touch swipe", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+
+    // What moves is visible before opening a clip
+    await expect(
+      page.getByRole("button", { name: "What moves" }),
+    ).toBeVisible();
+
+    await openMovementClip(page, "Pip the fox", "idle");
+
+    // 3. Top-right breadcrumb shows element › clip
+    await expect(page.locator(".selection-crumb")).toHaveText(
+      "Pip the fox › idle",
+    );
+
+    // 4. "What moves" button and scene marks are hidden, selection outline kept
+    await expect(
+      page.getByRole("button", { name: "What moves" }),
+    ).toBeHidden();
+    await expect(page.locator(".stage-hits")).toHaveClass(/nomarks/);
+    await expect(page.locator(".stage-hits .hit.sel").first()).toBeVisible();
+
+    // 5. overscroll-behavior-x: none on root and body, and real touch swipe does not navigate
+    const overscroll = await page.evaluate(() => ({
+      html: getComputedStyle(document.documentElement).overscrollBehaviorX,
+      body: getComputedStyle(document.body).overscrollBehaviorX,
+    }));
+    expect(overscroll.html).toBe("none");
+    expect(overscroll.body).toBe("none");
+
+    const startUrl = page.url();
+    const cdp = await page.context().newCDPSession(page);
+    for (const selector of [".mov-strip .track", ".stage", ".mov-panel"]) {
+      const box = await page.locator(selector).first().boundingBox();
+      if (!box) throw new Error(`Missing box for ${selector}`);
+      const y = box.y + Math.min(box.height / 2, 40);
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: 13, y, id: 1 }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: 336, y, id: 1 }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      expect(page.url()).toBe(startUrl);
+      await expect(page.locator(".mov-panel")).toBeVisible();
+    }
+  });
+
+  test("phone touch hit-testing at -16..+16 px on loop handles across edges and middle", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 360, height: 844 });
+    await page.goto("/");
+
+    await openMovementClip(page, "Pip the fox", "idle");
+    const cdp = await page.context().newCDPSession(page);
+    const trackBox = await page.locator(".mov-strip .track").boundingBox();
+    if (!trackBox) throw new Error("Missing .mov-strip .track");
+    const y = trackBox.y + trackBox.height / 2;
+
+    const testTouchOffset = async (
+      target: "a" | "b",
+      startMs: number,
+      endMs: number,
+      offsetPx: number,
+      dragDeltaPx: number,
+    ) => {
+      await page.evaluate(
+        ({ s, e }) => {
+          window.__animatica?.runCommand({
+            kind: "set-movement-loop",
+            clipId: "guardian-idle",
+            loop: { start: s, end: e },
+          });
+        },
+        { s: startMs, e: endMs },
+      );
+
+      const handleA = page.locator(".mov-strip .hd.a");
+      const handleB = page.locator(".mov-strip .hd.b");
+      const beforeA = Number(await handleA.getAttribute("aria-valuenow"));
+      const beforeB = Number(await handleB.getAttribute("aria-valuenow"));
+
+      const lineBox = await (target === "a" ? handleA : handleB).boundingBox();
+      if (!lineBox) throw new Error(`Missing handle ${target}`);
+      const lineX = lineBox.x + lineBox.width / 2;
+      const startX = Math.max(1, Math.min(359, lineX + offsetPx));
+
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: startX, y, id: 1 }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: startX + dragDeltaPx, y, id: 1 }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+
+      const afterA = Number(await handleA.getAttribute("aria-valuenow"));
+      const afterB = Number(await handleB.getAttribute("aria-valuenow"));
+      if (target === "a") {
+        expect(
+          afterA,
+          `a should move at offset ${offsetPx} (${startMs}..${endMs})`,
+        ).not.toBe(beforeA);
+        expect(afterB).toBe(beforeB);
+      } else {
+        expect(
+          afterB,
+          `b should move at offset ${offsetPx} (${startMs}..${endMs})`,
+        ).not.toBe(beforeB);
+        expect(afterA).toBe(beforeA);
+      }
+    };
+
+    for (const offset of [-16, -8, 0, 8, 16]) {
+      // Left edge: a at 0, b at 2800 -> drag a right
+      await testTouchOffset("a", 0, 2800, offset, 28);
+      // Middle: a at 800, b at 1800 -> drag a right, drag b left
+      await testTouchOffset("a", 800, 1800, offset, 28);
+      await testTouchOffset("b", 800, 1800, offset, -28);
+      // Right edge: a at 0, b at 2800 -> drag b left
+      await testTouchOffset("b", 0, 2800, offset, -28);
+    }
+  });
+
+  test("loop labels never touch each other, a line, or the strip edge across 0.1s steps at 1440 and 360", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+
+    for (const width of [1440, 360]) {
+      await page.setViewportSize({ width, height: width <= 760 ? 844 : 900 });
+      await page.goto("/");
+      await openMovementClip(page, "Pip the fox", "idle");
+
+      // Check real DOM rendering for representative edge, middle, and stacked pairs
+      const domPairs: readonly [number, number][] = [
+        [0, 2800],
+        [0, 200],
+        [2600, 2800],
+        [1200, 1400],
+        [100, 2700],
+        [600, 2200],
+      ];
+      for (const [startMs, endMs] of domPairs) {
+        await page.evaluate(
+          ({ s, e }) => {
+            window.__animatica?.runCommand({
+              kind: "set-movement-loop",
+              clipId: "guardian-idle",
+              loop: { start: s, end: e },
+            });
+          },
+          { s: startMs, e: endMs },
+        );
+
+        const check = await page.evaluate(() => {
+          const track = document
+            .querySelector(".mov-strip .track")
+            ?.getBoundingClientRect();
+          const from = document
+            .querySelector(".mov-strip .loop-lbl-from")
+            ?.getBoundingClientRect();
+          const until = document
+            .querySelector(".mov-strip .loop-lbl-until")
+            ?.getBoundingClientRect();
+          const hdA = document
+            .querySelector(".mov-strip .hd.a")
+            ?.getBoundingClientRect();
+          const hdB = document
+            .querySelector(".mov-strip .hd.b")
+            ?.getBoundingClientRect();
+          if (!track || !from || !until || !hdA || !hdB) {
+            return { ok: false, reason: "missing element" };
+          }
+          const aLineX = hdA.left + hdA.width / 2;
+          const bLineX = hdB.left + hdB.width / 2;
+          const insideTrack =
+            from.left >= track.left + 3 &&
+            from.right <= track.right - 3 &&
+            until.left >= track.left + 3 &&
+            until.right <= track.right - 3;
+          const labelsOverlap =
+            from.left < until.right + 1 &&
+            from.right + 1 > until.left &&
+            from.top < until.bottom + 1 &&
+            from.bottom + 1 > until.top;
+          const crossesLine = (r: DOMRect, lineX: number) =>
+            r.left < lineX + 3 && r.right > lineX - 3;
+          const cutsLine =
+            crossesLine(from, aLineX) ||
+            crossesLine(from, bLineX) ||
+            crossesLine(until, aLineX) ||
+            crossesLine(until, bLineX);
+          return {
+            ok: insideTrack && !labelsOverlap && !cutsLine,
+            insideTrack,
+            labelsOverlap,
+            cutsLine,
+          };
+        });
+        expect(
+          check.ok,
+          `DOM loop labels at ${width}px (${startMs}..${endMs}): ${JSON.stringify(check)}`,
+        ).toBe(true);
+      }
+
+      // Sweep every (start, end) pair in 0.1s steps using Chromium's Canvas 2D metrics
+      const sweepFailures = await page.evaluate(() => {
+        const track = document
+          .querySelector(".mov-strip .track")
+          ?.getBoundingClientRect();
+        if (!track) return ["missing track"];
+        const trackW = track.width;
+        const durationMs = 2800;
+        const ctx = document.createElement("canvas").getContext("2d");
+        if (!ctx) return ["missing 2d context"];
+        ctx.font = "550 10px Inter, sans-serif";
+        const fromW = Math.ceil(ctx.measureText("repeat from").width);
+        const untilW = Math.ceil(ctx.measureText("until").width);
+        const lineClear = 8;
+        const labelGap = 6;
+        const edgePad = 4;
+
+        const failures: string[] = [];
+        for (let s = 0; s <= durationMs - 200; s += 100) {
+          for (let e = s + 200; e <= durationMs; e += 100) {
+            const aX = (s / durationMs) * trackW;
+            const bX = (e / durationMs) * trackW;
+            let fL = 0;
+            let fT = 2;
+            let uL = 0;
+            let uT = 2;
+            if (bX - aX >= lineClear + fromW + labelGap + untilW + lineClear) {
+              fL = aX + lineClear;
+              uL = bX - lineClear - untilW;
+            } else {
+              const fOk = aX - lineClear - fromW >= edgePad;
+              const uOk = bX + lineClear + untilW <= trackW - edgePad;
+              if (fOk && uOk) {
+                fL = aX - lineClear - fromW;
+                uL = bX + lineClear;
+              } else if (!fOk) {
+                fL = Math.min(
+                  bX + lineClear,
+                  Math.max(edgePad, trackW - edgePad - fromW),
+                );
+                uL = Math.min(
+                  bX + lineClear,
+                  Math.max(edgePad, trackW - edgePad - untilW),
+                );
+                uT = 18;
+              } else {
+                fL = Math.max(edgePad, aX - lineClear - fromW);
+                uL = Math.max(edgePad, aX - lineClear - untilW);
+                uT = 18;
+              }
+            }
+            const fR = fL + fromW;
+            const uR = uL + untilW;
+            if (fL < 0 || fR > trackW || uL < 0 || uR > trackW) {
+              failures.push(`${s}..${e} out of bounds`);
+            }
+            if (fT === uT && fL < uR + 1 && fR + 1 > uL) {
+              failures.push(`${s}..${e} labels overlap`);
+            }
+            if (
+              (fL < aX + 2 && fR > aX - 2) ||
+              (fL < bX + 2 && fR > bX - 2) ||
+              (uL < aX + 2 && uR > aX - 2) ||
+              (uL < bX + 2 && uR > bX - 2)
+            ) {
+              failures.push(`${s}..${e} label crosses line`);
+            }
+          }
+        }
+        return failures;
+      });
+      expect(sweepFailures, `0.1s sweep at ${width}px`).toEqual([]);
     }
   });
 });
