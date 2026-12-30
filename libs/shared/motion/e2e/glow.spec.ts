@@ -124,3 +124,13 @@ test("sheen and glow work together, seek identically across 6 moments, and stren
   expect(r.outsideWithBoth).toBeGreaterThan(15);
   expect(r.outsideStrength0).toBe(0);
 });
+
+test("stance-rigged element at rest and moving stance-rigged symbol keep light centered on figure", async ({
+  page,
+}) => {
+  const r = await page.evaluate(() =>
+    window.motionProbe.glow.stanceGlowCenter(),
+  );
+  expect(r.restOffset).toBeLessThanOrEqual(4);
+  expect(r.movingSymbolOffset).toBeLessThanOrEqual(4);
+});
