@@ -117,9 +117,10 @@ export function openProject({ account, signal, expire, project, client }: Access
     signal.throwIfAborted();
     return scene;
   }
-  const api = revisions(async (suffix, body) => {
+  const api = revisions(async (suffix, body, cancelSignal) => {
     const response = await fetch(path + '/scene' + suffix, {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]), cache: 'no-store', mode: 'same-origin',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15000), ...(cancelSignal ? [cancelSignal] : [])]),
+      cache: 'no-store', mode: 'same-origin',
       ...(body && { method: 'POST', body: JSON.stringify(body),
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': account.csrfToken } }),
     });
@@ -144,9 +145,9 @@ export function openProject({ account, signal, expire, project, client }: Access
         await prepare(review.target);
         return review;
       },
-      save: async change => {
+      save: async (change, cancelSignal) => {
         try {
-          const saved = await api.save(change);
+          const saved = await api.save(change, cancelSignal);
           if (saved) return prepare(saved);
         } catch (error) {
           if (error instanceof Rejected && error.saved) await prepare(error.saved);

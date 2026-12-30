@@ -386,7 +386,17 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
       stageLight({ target: bgId, edit: { type: 'SetSceneGround', layout: 'portrait', ground: null } });
     }
   }
-  const swap = splitChange(lightBase, target);
+  if (allowLighting && lightBase.grid.maskId !== target.grid.maskId && lightBase.night !== undefined) {
+    stageLight({ target: bgId, edit: { type: 'SetSceneNight', night: null } });
+  }
+  const splitTarget = allowLighting && target.night !== undefined
+    ? (() => {
+        const copy = structuredClone(target);
+        delete copy.night;
+        return copy;
+      })()
+    : target;
+  const swap = splitChange(lightBase, splitTarget);
   const base = swap?.scene ?? lightBase;
   const staged = allowPieceEdits ? stagePieces(base, target) : { scene: base, changes: [] };
   lightBase = staged.scene;
