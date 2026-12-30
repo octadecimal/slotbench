@@ -3730,4 +3730,94 @@ test.describe("Slice 10: live effects", () => {
       }
     }
   }
+
+  test("Item K: cancelling or undoing a shortened Lasts below elapsed + 0.5 s while paused restores the exact picture and time", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    const bundle = loadBundle(sampleRoot, false);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await page.clock.pauseAt(Date.now() + 10_000);
+    await page.clock.runFor(64);
+
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "New clip for the scene" })
+      .getByRole("button", { name: /^Coins/ })
+      .click();
+    await expect(page.locator("#fx-lasts")).toHaveValue("3.6");
+    await pauseIfPlaying(page);
+
+    await page.evaluate(() => {
+      window.__animatica?.seek(0);
+      window.__animatica?.seek(60_200);
+    });
+    const before = await page.evaluate(() => ({
+      startAt: window.__animatica?.getLiveStats()?.activeSoloStartAt ?? null,
+      count: window.__animatica?.getLiveStats()?.particleCount ?? 0,
+    }));
+    expect(before.startAt).toBe(57_400);
+    expect(before.count).toBeGreaterThan(15);
+    const shotBefore = await page.locator(".stage-canvas canvas").screenshot();
+
+    // 1. Shorten Lasts below 2.8 s (to 2.1 s, so 2.1 + 0.5 = 2.6 < 2.8) and cancel with Escape
+    const lasts = page.locator("#fx-lasts");
+    await lasts.dispatchEvent("pointerdown", {
+      pointerId: 1,
+      pointerType: "mouse",
+      button: 0,
+    });
+    await lasts.evaluate((el) => {
+      if (!(el instanceof HTMLInputElement)) return;
+      Reflect.set(HTMLInputElement.prototype, "value", "2.1", el);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await expect(lasts).toHaveValue("2.1");
+    await page.keyboard.press("Escape");
+    await lasts.dispatchEvent("pointerup", {
+      pointerId: 1,
+      pointerType: "mouse",
+      button: 0,
+    });
+    await expect(lasts).toHaveValue("3.6");
+
+    const afterEsc = await page.evaluate(() => ({
+      startAt: window.__animatica?.getLiveStats()?.activeSoloStartAt ?? null,
+      count: window.__animatica?.getLiveStats()?.particleCount ?? 0,
+    }));
+    expect(afterEsc.startAt).toBe(before.startAt);
+    expect(afterEsc.count).toBe(before.count);
+    expect(
+      Buffer.compare(
+        shotBefore,
+        await page.locator(".stage-canvas canvas").screenshot(),
+      ),
+    ).toBe(0);
+
+    // 2. Shorten Lasts to 2.1 s, commit, and Undo with Ctrl+Z
+    await lasts.fill("2.1");
+    await expect(lasts).toHaveValue("2.1");
+    await page.keyboard.press("Control+z");
+    await expect(lasts).toHaveValue("3.6");
+
+    const afterUndo = await page.evaluate(() => ({
+      startAt: window.__animatica?.getLiveStats()?.activeSoloStartAt ?? null,
+      count: window.__animatica?.getLiveStats()?.particleCount ?? 0,
+    }));
+    expect(afterUndo.startAt).toBe(before.startAt);
+    expect(afterUndo.count).toBe(before.count);
+    expect(
+      Buffer.compare(
+        shotBefore,
+        await page.locator(".stage-canvas canvas").screenshot(),
+      ),
+    ).toBe(0);
+  });
 });

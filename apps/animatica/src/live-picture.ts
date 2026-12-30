@@ -3267,7 +3267,8 @@ export async function createLivePicture(
         if (
           activeMomentState === undefined &&
           activeSoloClip &&
-          activeSoloClip.clip.kind === "movement"
+          (activeSoloClip.clip.kind === "movement" ||
+            activeSoloClip.clip.kind === "effect")
         ) {
           pausedSoloAnchor = {
             clipId: activeSoloClip.clip.id,
@@ -3553,7 +3554,7 @@ export async function createLivePicture(
               const activePausedAnchor =
                 activeMomentState === undefined &&
                 !playing &&
-                updated.kind === "movement" &&
+                (updated.kind === "movement" || updated.kind === "effect") &&
                 pausedSoloAnchor !== undefined &&
                 pausedSoloAnchor.clipId === updated.id &&
                 pausedSoloAnchor.clockMs === clockMs
@@ -3562,14 +3563,16 @@ export async function createLivePicture(
               if (
                 activeMomentState === undefined &&
                 activeSoloClip.loop &&
-                oldClip.kind === "movement" &&
-                updated.kind === "movement"
+                oldClip.kind === updated.kind &&
+                (updated.kind === "movement" || updated.kind === "effect")
               ) {
                 const timingChanged =
-                  oldClip.length !== updated.length ||
-                  oldClip.hold !== updated.hold ||
-                  oldClip.loop?.start !== updated.loop?.start ||
-                  oldClip.loop?.end !== updated.loop?.end;
+                  oldClip.kind === "movement" && updated.kind === "movement"
+                    ? oldClip.length !== updated.length ||
+                      oldClip.hold !== updated.hold ||
+                      oldClip.loop?.start !== updated.loop?.start ||
+                      oldClip.loop?.end !== updated.loop?.end
+                    : dur !== oldDur;
                 if (timingChanged) {
                   const baseProgress = activePausedAnchor
                     ? activePausedAnchor.progressMs
@@ -3687,7 +3690,8 @@ export async function createLivePicture(
         activeMomentState === undefined &&
         !playing &&
         activeSoloClip &&
-        activeSoloClip.clip.kind === "movement"
+        (activeSoloClip.clip.kind === "movement" ||
+          activeSoloClip.clip.kind === "effect")
       ) {
         pausedSoloAnchor = {
           clipId: activeSoloClip.clip.id,
