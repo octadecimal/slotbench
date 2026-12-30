@@ -448,31 +448,62 @@ export async function installWebGLMeter(page: Page): Promise<void> {
     // Track text painted onto 2D canvases so we know every changing-word texture by identity.
     if (typeof CanvasRenderingContext2D !== "undefined") {
       const proto2d = CanvasRenderingContext2D.prototype;
-      const origFillText = proto2d.fillText;
-      proto2d.fillText = function (
-        this: CanvasRenderingContext2D,
-        text: string,
-        x: number,
-        y: number,
-        maxWidth?: number,
-      ) {
-        const list = canvasTexts.get(this.canvas) ?? [];
-        list.push(String(text));
-        canvasTexts.set(this.canvas, list);
-        if (maxWidth === undefined) return origFillText.call(this, text, x, y);
-        return origFillText.call(this, text, x, y, maxWidth);
-      };
-      const origClearRect = proto2d.clearRect;
-      proto2d.clearRect = function (
-        this: CanvasRenderingContext2D,
-        x: number,
-        y: number,
-        w: number,
-        h: number,
-      ) {
-        canvasTexts.set(this.canvas, []);
-        return origClearRect.call(this, x, y, w, h);
-      };
+      const origFillText = Reflect.get(proto2d, "fillText") as
+        | ((
+            this: CanvasRenderingContext2D,
+            text: string,
+            x: number,
+            y: number,
+            maxWidth?: number,
+          ) => void)
+        | undefined;
+      if (origFillText) {
+        Reflect.set(
+          proto2d,
+          "fillText",
+          function (
+            this: CanvasRenderingContext2D,
+            text: string,
+            x: number,
+            y: number,
+            maxWidth?: number,
+          ) {
+            const list = canvasTexts.get(this.canvas) ?? [];
+            list.push(String(text));
+            canvasTexts.set(this.canvas, list);
+            if (maxWidth === undefined) {
+              origFillText.call(this, text, x, y);
+            } else {
+              origFillText.call(this, text, x, y, maxWidth);
+            }
+          },
+        );
+      }
+      const origClearRect = Reflect.get(proto2d, "clearRect") as
+        | ((
+            this: CanvasRenderingContext2D,
+            x: number,
+            y: number,
+            w: number,
+            h: number,
+          ) => void)
+        | undefined;
+      if (origClearRect) {
+        Reflect.set(
+          proto2d,
+          "clearRect",
+          function (
+            this: CanvasRenderingContext2D,
+            x: number,
+            y: number,
+            w: number,
+            h: number,
+          ) {
+            canvasTexts.set(this.canvas, []);
+            origClearRect.call(this, x, y, w, h);
+          },
+        );
+      }
     }
 
     // Intercept `imageSmoothingQuality = "high"` on 2D contexts.

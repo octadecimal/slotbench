@@ -681,8 +681,8 @@ async function main() {
         if (args.some((a) => a instanceof HTMLCanvasElement)) {
           staleCanvasUploads++;
         }
-        return Reflect.apply(origTexImageForStale, gl, args);
-      } as typeof gl.texImage2D;
+        Reflect.apply(origTexImageForStale, gl, args);
+      };
       let cap1: ReturnType<typeof captureBox>;
       try {
         staleNode.write("$1,234.56");
@@ -716,8 +716,8 @@ async function main() {
           );
           return;
         }
-        return Reflect.apply(origTexImage, gl, args);
-      } as typeof gl.texImage2D;
+        Reflect.apply(origTexImage, gl, args);
+      };
       const silentFailNode = el.attachText({
         size: 34,
         color: "#ffffff",

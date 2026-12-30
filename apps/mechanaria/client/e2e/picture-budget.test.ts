@@ -12,14 +12,20 @@ import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
 import { drawLess, holdTime, startRound } from "./time.ts";
 import { installWebGLMeter, type WebGLMeterSnapshot } from "./webgl-meter.ts";
 
-interface VisibleFrameCapture {
+interface VisibleFrameDiff {
   readonly index: number;
   readonly reason: string;
   readonly width: number;
   readonly height: number;
-  readonly gridW: number;
-  readonly gridH: number;
-  readonly gridRgba: readonly number[];
+  readonly transparentPx: number;
+  readonly outsideDiffPx: number;
+  readonly firstOutsideDiff?: {
+    readonly x: number;
+    readonly y: number;
+    readonly got: readonly [number, number, number, number];
+    readonly ref: readonly [number, number, number, number];
+  };
+  readonly finalOutsideWinReadoutDiffPx: number;
 }
 
 declare global {
@@ -28,8 +34,33 @@ declare global {
     __loseExt?: WEBGL_lose_context | null;
     __notifyDecodeExtra?: () => Promise<void>;
     __visibleCanvasAudit?: {
-      readonly frames: () => readonly VisibleFrameCapture[];
       readonly flush: () => void;
+      readonly allFramesBase64: () => readonly {
+        readonly width: number;
+        readonly height: number;
+        readonly rgbaBase64: string;
+      }[];
+      readonly compareAgainst: (
+        refs: readonly {
+          readonly width: number;
+          readonly height: number;
+          readonly rgbaBase64: string;
+        }[],
+        allowedPreSessionBoxes: readonly {
+          readonly name: string;
+          readonly x0: number;
+          readonly y0: number;
+          readonly x1: number;
+          readonly y1: number;
+        }[],
+        allowedFinalBoxes: readonly {
+          readonly name: string;
+          readonly x0: number;
+          readonly y0: number;
+          readonly x1: number;
+          readonly y1: number;
+        }[],
+      ) => readonly VisibleFrameDiff[];
     };
   }
 }
@@ -865,18 +896,37 @@ test.describe("picture budget and preload", () => {
     const url = await clientUrl(s6Folder, "s6");
     await listenToSpeakers(page);
 
-    // Inspect EVERY single frame ever drawn onto the visible canvas (default framebuffer === null)
-    // from page start until the first spin, capturing both before any gl.clear() wipes a frame
-    // and on requestAnimationFrame so even a 0.1 ms synchronous warmup draw on the visible canvas
-    // is caught and compared against the clean resting frame.
+    // Inspect EVERY single pixel (full resolution) of EVERY frame ever drawn onto the
+    // visible canvas (default framebuffer === null) from page start until the first spin,
+    // capturing before gl.clear(), before canvas resize, on requestAnimationFrame, and on flush.
     await page.addInitScript(() => {
-      const gridW = 48;
-      const gridH = 27;
-      const frames: VisibleFrameCapture[] = [];
+      interface RawFrame {
+        readonly index: number;
+        readonly reason: string;
+        readonly width: number;
+        readonly height: number;
+        readonly rgba: Uint8Array;
+      }
+      const frames: RawFrame[] = [];
       let visibleGl: WebGLRenderingContext | WebGL2RenderingContext | undefined;
       let currentFb: WebGLFramebuffer | null = null;
       let visibleDirty = false;
       let rafScheduled = false;
+
+      const toBase64 = (bytes: Uint8Array): string => {
+        let bin = "";
+        const chunk = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunk) {
+          bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+        }
+        return btoa(bin);
+      };
+      const fromBase64 = (b64: string): Uint8Array => {
+        const bin = atob(b64);
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out;
+      };
 
       const captureNow = (reason: string) => {
         if (!visibleGl || !visibleDirty || visibleGl.isContextLost()) return;
@@ -901,26 +951,21 @@ test.describe("picture budget and preload", () => {
         if (prevFb !== null) {
           visibleGl.bindFramebuffer(visibleGl.FRAMEBUFFER, prevFb);
         }
-        const gridRgba: number[] = [];
-        for (let gy = 0; gy < gridH; gy++) {
-          const sy = Math.min(
-            h - 1,
-            Math.floor(((gridH - 1 - gy) * h) / gridH),
+        // Flip WebGL bottom-up rows to top-down CSS pixel coordinates.
+        const rgba = new Uint8Array(w * h * 4);
+        const rowBytes = w * 4;
+        for (let y = 0; y < h; y++) {
+          rgba.set(
+            raw.subarray((h - 1 - y) * rowBytes, (h - y) * rowBytes),
+            y * rowBytes,
           );
-          for (let gx = 0; gx < gridW; gx++) {
-            const sx = Math.min(w - 1, Math.floor((gx * w) / gridW));
-            const o = (sy * w + sx) * 4;
-            gridRgba.push(raw[o]!, raw[o + 1]!, raw[o + 2]!, raw[o + 3]!);
-          }
         }
         frames.push({
           index: frames.length,
           reason,
           width: w,
           height: h,
-          gridW,
-          gridH,
-          gridRgba,
+          rgba,
         });
       };
 
@@ -1025,88 +1070,256 @@ test.describe("picture budget and preload", () => {
       }
 
       window.__visibleCanvasAudit = {
-        frames: () => [...frames],
         flush: () => captureNow("flush"),
+        allFramesBase64: () =>
+          frames.map((f) => ({
+            width: f.width,
+            height: f.height,
+            rgbaBase64: toBase64(f.rgba),
+          })),
+        compareAgainst: (refs, allowedPreSessionBoxes, allowedFinalBoxes) => {
+          const decodedRefs = refs.map((r) => ({
+            width: r.width,
+            height: r.height,
+            rgba: fromBase64(r.rgbaBase64),
+          }));
+          const finalRef = decodedRefs.at(-1)!;
+          const inBoxes = (
+            x: number,
+            y: number,
+            boxes: readonly {
+              readonly x0: number;
+              readonly y0: number;
+              readonly x1: number;
+              readonly y1: number;
+            }[],
+          ) =>
+            boxes.some((b) => x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1);
+          const diffFrame = (
+            f: RawFrame,
+            ref: {
+              readonly width: number;
+              readonly height: number;
+              readonly rgba: Uint8Array;
+            },
+            boxes: readonly {
+              readonly x0: number;
+              readonly y0: number;
+              readonly x1: number;
+              readonly y1: number;
+            }[],
+          ) => {
+            if (f.width !== ref.width || f.height !== ref.height) {
+              return { diffPx: f.width * f.height };
+            }
+            let diffPx = 0;
+            let firstDiff: VisibleFrameDiff["firstOutsideDiff"];
+            for (let y = 0; y < f.height; y++) {
+              for (let x = 0; x < f.width; x++) {
+                const o = (y * f.width + x) * 4;
+                const r = f.rgba[o]!;
+                const g = f.rgba[o + 1]!;
+                const b = f.rgba[o + 2]!;
+                const a = f.rgba[o + 3]!;
+                const rr = ref.rgba[o]!;
+                const rg = ref.rgba[o + 1]!;
+                const rb = ref.rgba[o + 2]!;
+                const ra = ref.rgba[o + 3]!;
+                if (
+                  Math.max(
+                    Math.abs(r - rr),
+                    Math.abs(g - rg),
+                    Math.abs(b - rb),
+                    Math.abs(a - ra),
+                  ) > 12 &&
+                  !inBoxes(x, y, boxes)
+                ) {
+                  diffPx++;
+                  if (!firstDiff) {
+                    firstDiff = {
+                      x,
+                      y,
+                      got: [r, g, b, a],
+                      ref: [rr, rg, rb, ra],
+                    };
+                  }
+                }
+              }
+            }
+            return { diffPx, firstDiff };
+          };
+
+          const results: VisibleFrameDiff[] = [];
+          for (let fi = 0; fi < frames.length; fi++) {
+            const f = frames[fi]!;
+            const isFinal = fi === frames.length - 1;
+            let transparentPx = 0;
+            for (let o = 3; o < f.rgba.length; o += 4) {
+              if (f.rgba[o]! < 240) transparentPx++;
+            }
+            let bestOutside = Infinity;
+            let bestFirst: VisibleFrameDiff["firstOutsideDiff"];
+            for (const ref of decodedRefs) {
+              const d = diffFrame(f, ref, allowedPreSessionBoxes);
+              if (d.diffPx < bestOutside) {
+                bestOutside = d.diffPx;
+                bestFirst = d.firstDiff;
+              }
+            }
+            const finalDiff = isFinal
+              ? diffFrame(f, finalRef, allowedFinalBoxes)
+              : { diffPx: 0 };
+            results.push({
+              index: f.index,
+              reason: f.reason,
+              width: f.width,
+              height: f.height,
+              transparentPx,
+              outsideDiffPx: bestOutside,
+              ...(bestFirst && { firstOutsideDiff: bestFirst }),
+              finalOutsideWinReadoutDiffPx: finalDiff.diffPx,
+            });
+          }
+          return results;
+        },
       };
     });
 
-    // Delay one picture so the viewport can turn while loading is still underway.
+    // 1. Capture a clean winless reference frame at rest: the exact same game served with
+    //    `winPresentation` removed from game.json, at the same viewport size and sharpness.
+    await page.route("**/game/game.json", async (route) => {
+      const res = await route.fetch();
+      const doc = (await res.json()) as {
+        frontend?: {
+          children?: Record<string, unknown>;
+          orchestrations?: Record<string, unknown>;
+        };
+      };
+      if (doc.frontend?.children) {
+        delete doc.frontend.children.winPresentation;
+      }
+      if (doc.frontend?.orchestrations) {
+        doc.frontend.orchestrations.winlessRoundStarted = {
+          title: "No win presentation",
+          on: { round: "round-started" },
+          nothing: true,
+        };
+      }
+      await route.fulfill({
+        status: res.status(),
+        headers: res.headers(),
+        contentType: "application/json",
+        body: JSON.stringify(doc),
+      });
+    });
+    await page.setViewportSize(compactLand);
+    await page.goto(url);
+    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    const winlessRefs = await page.evaluate(() => {
+      window.__visibleCanvasAudit?.flush();
+      return window.__visibleCanvasAudit?.allFramesBase64() ?? [];
+    });
+    expect(
+      winlessRefs.length,
+      "winless reference frames must be captured",
+    ).toBeGreaterThanOrEqual(1);
+    const winlessFinal = winlessRefs.at(-1)!;
+    await page.unroute("**/game/game.json");
+
+    // 2. Load the real game with a deterministic slow-picture gate so the viewport turns
+    //    from portrait to landscape while loading is genuinely underway (no fixed timeouts).
+    let notifyFrameRequested!: () => void;
+    const frameRequested = new Promise<void>((resolve) => {
+      notifyFrameRequested = resolve;
+    });
+    let allowFrame!: () => void;
+    const frameAllowed = new Promise<void>((resolve) => {
+      allowFrame = resolve;
+    });
     let delayedOnce = false;
     await page.route("**/assets/images/pictures/frame.png", async (route) => {
       if (!delayedOnce) {
         delayedOnce = true;
-        await new Promise((r) => setTimeout(r, 200));
+        notifyFrameRequested();
+        await frameAllowed;
       }
       await route.continue();
     });
 
     await page.setViewportSize(compactPort);
     const gotoPromise = page.goto(url);
-    await new Promise((r) => setTimeout(r, 100));
+    await frameRequested;
     await page.setViewportSize(compactLand);
+    allowFrame();
     await gotoPromise;
     await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
-    await new Promise((r) => setTimeout(r, 100));
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
 
-    const captured = await page.evaluate(() => {
-      window.__visibleCanvasAudit?.flush();
-      return window.__visibleCanvasAudit?.frames() ?? [];
-    });
+    // Named regions in 480x270 landscape where the real game and winless reference legitimately
+    // differ — strictly in the bottom HUD control bar (y >= 216), never over the reels (y <= 170)
+    // or the gardener figure (y <= 195):
+    // - Before /api/session arrives: bottom controls/readouts are dimmed/empty until session loads.
+    // - At final rest: only the win-readout plate differs because winPresentation draws "€0.00".
+    const allowedPreSessionBoxes = [
+      { name: "bottom-hud-controls", x0: 95, y0: 216, x1: 390, y1: 270 },
+    ] as const;
+    const allowedFinalBoxes = [
+      { name: "win-readout-plate", x0: 280, y0: 220, x1: 355, y1: 268 },
+    ] as const;
+
+    const diffs = await page.evaluate(
+      ({ refs, preBoxes, finalBoxes }) => {
+        window.__visibleCanvasAudit?.flush();
+        return (
+          window.__visibleCanvasAudit?.compareAgainst(
+            refs,
+            preBoxes,
+            finalBoxes,
+          ) ?? []
+        );
+      },
+      {
+        refs: winlessRefs,
+        preBoxes: allowedPreSessionBoxes,
+        finalBoxes: allowedFinalBoxes,
+      },
+    );
+
     expect(
-      captured.length,
+      diffs.length,
       "must capture at least one drawn visible canvas frame before first spin",
     ).toBeGreaterThanOrEqual(1);
 
-    // Every single visible canvas frame drawn before the first spin must be a clean
-    // resting frame (exact resting size, fully opaque scene background, no dark-sheet
-    // dimming, and no leaked warmup scene or celebration overlay — only the expected
-    // disabled->enabled control/readout update when /api/session arrives).
-    const finalRest = captured.at(-1)!;
-    for (const f of captured) {
+    // Every single pixel of every drawn visible canvas frame before first spin must match
+    // the winless reference game with ZERO differing pixels outside the named bottom HUD strip.
+    for (const f of diffs) {
       expect(
         `${f.width}x${f.height}`,
-        `visible frame #${f.index} (${f.reason}) drew onto the visible canvas before rest at size ${f.width}x${f.height} (expected resting ${finalRest.width}x${finalRest.height})`,
-      ).toBe(`${finalRest.width}x${finalRest.height}`);
-      let diffPx = 0;
-      let transparentPx = 0;
-      let darkenedPx = 0;
-      const totalPx = f.gridW * f.gridH;
-      for (let i = 0; i < f.gridRgba.length; i += 4) {
-        const r = f.gridRgba[i]!;
-        const g = f.gridRgba[i + 1]!;
-        const b = f.gridRgba[i + 2]!;
-        const a = f.gridRgba[i + 3]!;
-        if (a < 240) transparentPx++;
-        const rr = finalRest.gridRgba[i]!;
-        const rg = finalRest.gridRgba[i + 1]!;
-        const rb = finalRest.gridRgba[i + 2]!;
-        const ra = finalRest.gridRgba[i + 3]!;
-        if (
-          Math.max(
-            Math.abs(r - rr),
-            Math.abs(g - rg),
-            Math.abs(b - rb),
-            Math.abs(a - ra),
-          ) > 24
-        ) {
-          diffPx++;
-        }
-        const lum = (r + g + b) / 3;
-        const refLum = (rr + rg + rb) / 3;
-        if (refLum - lum > 40) darkenedPx++;
-      }
+        `visible frame #${f.index} (${f.reason}) drew at ${f.width}x${f.height} (expected resting ${winlessFinal.width}x${winlessFinal.height})`,
+      ).toBe(`${winlessFinal.width}x${winlessFinal.height}`);
       expect(
-        transparentPx,
-        `visible frame #${f.index} (${f.reason}, ${f.width}x${f.height}) had ${transparentPx}/${totalPx} transparent grid pixels — warmup drew onto the visible canvas`,
+        f.transparentPx,
+        `visible frame #${f.index} (${f.reason}, ${f.width}x${f.height}) had ${f.transparentPx} transparent pixels — warmup drew onto the visible canvas`,
       ).toBe(0);
       expect(
-        darkenedPx,
-        `visible frame #${f.index} (${f.reason}, ${f.width}x${f.height}) had ${darkenedPx}/${totalPx} darkened grid pixels vs rest — possible dark sheet or dim celebration before a win`,
-      ).toBeLessThanOrEqual(80);
+        f.outsideDiffPx,
+        `visible frame #${f.index} (${f.reason}) had ${f.outsideDiffPx} pixel(s) differing from winless reference outside bottom HUD controls (first diff: ${JSON.stringify(f.firstOutsideDiff)})`,
+      ).toBe(0);
       expect(
-        diffPx,
-        `visible frame #${f.index} (${f.reason}, ${f.width}x${f.height}) differed from clean resting frame by ${diffPx}/${totalPx} grid pixels — something of a win drew onto the visible canvas before rest`,
-      ).toBeLessThanOrEqual(120);
+        f.finalOutsideWinReadoutDiffPx,
+        `final resting frame #${f.index} (${f.reason}) had ${f.finalOutsideWinReadoutDiffPx} pixel(s) differing from winless reference outside win-readout plate`,
+      ).toBe(0);
     }
 
     // Unseen big-win warmup must never play a sound.
