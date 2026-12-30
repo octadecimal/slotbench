@@ -217,6 +217,14 @@ test.describe("page around a game", () => {
     await expect(page.locator(".sl-oops p")).toHaveText(
       "The game didn't load.",
     );
+    const oopsPlacement = await page.evaluate(() => {
+      const word = document.querySelector(".sl-word")!.getBoundingClientRect();
+      const oops = document.querySelector(".sl-oops")!.getBoundingClientRect();
+      return { wordBottom: word.bottom, oopsTop: oops.top };
+    });
+    expect(oopsPlacement.oopsTop).toBeGreaterThanOrEqual(
+      oopsPlacement.wordBottom - 1,
+    );
     const retry = page.locator(".sl-oops button");
     await expect(retry).toHaveText("Try again");
     await retry.click();

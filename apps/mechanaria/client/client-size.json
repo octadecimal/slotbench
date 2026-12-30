@@ -1,8 +1,8 @@
 {
-  "commit": "906eacbb7d719d4e7e2021c1dd8b83afe4b6f528",
+  "commit": "dd975eed07cf3b6c93251692478eccf298392c76",
   "base": {
     "raw": 860079,
-    "gzip": 265308,
+    "gzip": 265310,
     "files": [
       {
         "file": "browserAll-N5YhDpTY.js",
@@ -25,9 +25,9 @@
         "gzip": 1053
       },
       {
-        "file": "index-DstcfryY.js",
+        "file": "index-B_5J7MfU.js",
         "raw": 10544,
-        "gzip": 4476
+        "gzip": 4478
       },
       {
         "file": "rolldown-runtime-BLXQ4ufn.js",
@@ -88,8 +88,8 @@
     ]
   },
   "pageParts": {
-    "raw": 45310,
-    "gzip": 18234,
+    "raw": 45370,
+    "gzip": 18257,
     "files": [
       {
         "file": "page-borders-BX1G0roq.js",
@@ -102,9 +102,9 @@
         "gzip": 3223
       },
       {
-        "file": "page-loading-CAgN_KnP.js",
-        "raw": 17967,
-        "gzip": 7587
+        "file": "page-loading-MEmxL_1O.js",
+        "raw": 18027,
+        "gzip": 7610
       },
       {
         "file": "page-rounds-CB20ljob.js",
@@ -119,7 +119,7 @@
     ]
   },
   "total": {
-    "raw": 980887,
-    "gzip": 309863
+    "raw": 980947,
+    "gzip": 309888
   }
 }

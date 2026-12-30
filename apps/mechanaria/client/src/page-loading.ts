@@ -38,7 +38,7 @@ export const LOADING_CSS = `
 .sl-by .sl-p{width:81px;opacity:.66}
 .sl-by .sl-plates{width:30px;height:30px;flex:none}
 .sl-by .sl-m{width:124px}
-.sl-oops{display:none;margin-top:22px;text-align:center}
+.sl-oops{display:none;position:static;inset:auto;width:auto;height:auto;padding:0;margin:22px 0 0;text-align:center}
 .sl-oops p{margin:0 0 14px;color:rgb(255 244 230/.8)}
 .sl-oops button{min-height:44px;padding:0 22px;border:0;border-radius:999px;background:#fff4e6;color:#17171c;font:600 16px system-ui,sans-serif;cursor:pointer}
 .sl-oops button:focus-visible{outline:3px solid #a594ff;outline-offset:3px}
