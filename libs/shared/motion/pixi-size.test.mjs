@@ -58,7 +58,7 @@ async function pageBytes(withMotion, withReading = false) {
   };
 }
 
-test("the compiled Pixi player adds at most 13,863 bytes gzip", async (t) => {
+test("the compiled Pixi player adds at most 13,877 bytes gzip", async (t) => {
   const { bytes: base } = await pageBytes(false);
   const { bytes: player, schemas } = await pageBytes(true);
   const { bytes: reader } = await pageBytes(true, true);
@@ -73,9 +73,11 @@ test("the compiled Pixi player adds at most 13,863 bytes gzip", async (t) => {
   // particle shapes, and pooled sheen filter prepared while loading.
   // Lowered from 13,900 to 13,863 B (Dec 30, 2026; measured 13,863 B, -35 B from 13,898 B):
   // compact Follower tuple, shared effect push, hoisted reelsId/looks/tau, and hoisted stream check.
+  // Raised from 13,863 to 13,877 B (Dec 30, 2026; measured 13,877 B, +14 B):
+  // restore highp on uInputSize, uOutputFrame, position, and vertex half in pixi/outline.ts.
   assert.ok(
-    bytes > 0 && bytes <= 13863,
-    `Expected 1–13863 bytes, got ${bytes}`,
+    bytes > 0 && bytes <= 13877,
+    `Expected 1–13877 bytes, got ${bytes}`,
   );
   assert.deepEqual(schemas, [], "The player should tree-shake motion schemas");
 });

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { BlurFilter, Container, Matrix, Texture } from "pixi.js";
 import { describe, expect, it, vi } from "vitest";
@@ -881,5 +882,19 @@ describe("fitRigTransform", () => {
         ty: 0,
       });
     }
+  });
+});
+
+describe("sheen shader precision", () => {
+  it("declares highp on shared uniforms, position, and both shader halves", () => {
+    const source = readFileSync(
+      new URL("./pixi/outline.ts", import.meta.url),
+      "utf8",
+    );
+    expect(source).toContain("uniform highp vec4 uInputSize;");
+    expect(source).toContain("uniform highp vec4 uOutputFrame;");
+    expect(source).toMatch(/\bhighp\s+vec2\s+position\s*=/);
+    expect(source).toContain('preferredVertexPrecision: "highp"');
+    expect(source).toContain('preferredFragmentPrecision: "highp"');
   });
 });
