@@ -45,7 +45,12 @@ export interface StandInScene {
 
 /** A text node, a drawing node, or a symbol node, as it is now. */
 export type Attached =
-  | { readonly look: TextLook; readonly text: string; readonly scale?: number }
+  | {
+      readonly look: TextLook;
+      readonly text: string;
+      readonly scale?: number;
+      readonly opacity?: number;
+    }
   | { readonly shapes: readonly Shape[] }
   | {
       readonly center: { readonly x: number; readonly y: number };
@@ -361,10 +366,12 @@ class RecordedPart implements StagePart {
   attachText(look: TextLook): TextNode {
     let words = "";
     let factor = 1;
+    let opacity = 1;
     const entry = () => ({
       look,
       text: words,
       ...(factor !== 1 && { scale: factor }),
+      ...(opacity !== 1 && { opacity }),
     });
     const { set, remove } = this.#attach("text", entry());
     const update = () => set(entry());
@@ -375,6 +382,10 @@ class RecordedPart implements StagePart {
       },
       scale: (next) => {
         factor = next;
+        update();
+      },
+      fade: (next) => {
+        opacity = next;
         update();
       },
       maxScale: (words, room) => {

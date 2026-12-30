@@ -280,6 +280,11 @@ export class DrawnPart implements StagePart {
           factor = next;
           fit();
         },
+        fade: (opacity) => {
+          if (destroyed) throw removed("text");
+          digitLayer.container.alpha = opacity;
+          this.#changed();
+        },
         prepare: (sample, locale) => {
           if (destroyed) throw removed("text");
           runSyncPreloadStep("Digit atlas preload", () =>
@@ -376,6 +381,11 @@ export class DrawnPart implements StagePart {
         if (text.destroyed) throw removed("text");
         factor = next;
         fit();
+      },
+      fade: (opacity) => {
+        if (text.destroyed) throw removed("text");
+        text.alpha = opacity;
+        this.#changed();
       },
       maxScale: (words, room?: number | TextRoom) => {
         if (text.destroyed) throw removed("text");

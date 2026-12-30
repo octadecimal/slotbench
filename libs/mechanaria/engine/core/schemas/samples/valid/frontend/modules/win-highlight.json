@@ -72,6 +72,11 @@
           "type": "boolean",
           "optional": true,
           "about": "When true, fades out softly instead of ending at once."
+        },
+        "maxMs": {
+          "type": "number",
+          "optional": true,
+          "about": "Shortest upper limit in milliseconds when fading softly; shortens an active fade to at most this time."
         }
       },
       "finishes": "cleared"

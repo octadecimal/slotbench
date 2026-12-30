@@ -183,7 +183,12 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   let sheetTimer: (() => void) | undefined;
   let holdTimer: (() => void) | undefined;
   let wakeHold: (() => void) | undefined;
-  let leaving: (() => void) | undefined;
+  let leaving:
+    | {
+        readonly stop: () => void;
+        readonly shorten: (maxMs: number, at: number) => void;
+      }
+    | undefined;
   let kept: KeptCell[] = [];
   let held = false;
   let replayed = false;
@@ -548,7 +553,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   };
 
   const stopLeaving = () => {
-    leaving?.();
+    leaving?.stop();
     leaving = undefined;
   };
 
@@ -747,8 +752,11 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       if (celebrates()) sound?.play();
     });
 
-  const startLeaving = () => {
-    stopLeaving();
+  const startLeaving = (maxMs?: number) => {
+    if (leaving) {
+      if (maxMs !== undefined) leaving.shorten(maxMs, timer.now());
+      return;
+    }
     stopSheetTimer();
     stopHoldTimer();
     leaveLayout?.();
@@ -776,15 +784,33 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     quietMarkIndex = 0;
     sheetOpening = undefined;
     cellFades.clear();
-    if (leavingCells.length === 0 && startSheetAlpha <= 0) {
+    let leaveStart = start;
+    let duration =
+      maxMs !== undefined ? Math.min(leaveMs, Math.max(0, maxMs)) : leaveMs;
+    let fromOut = 1;
+    let shortened = maxMs !== undefined;
+    if ((leavingCells.length === 0 && startSheetAlpha <= 0) || duration <= 0) {
       drawing?.draw([]);
       glowDrawing?.draw([]);
       return;
     }
+    const outAt = (at: number) => {
+      const share = Math.min(1, Math.max(0, (at - leaveStart) / duration));
+      const curve =
+        leavingKind === "plain" || shortened
+          ? 1 - easeOut(share)
+          : 1 - smooth(share);
+      return fromOut * curve;
+    };
+    const finish = () => {
+      stopLeaving();
+      leaveLayout?.();
+      leaveLayout = undefined;
+      drawing?.draw([]);
+      glowDrawing?.draw([]);
+    };
     const drawFading = (at: number) => {
-      const share = Math.min(1, (at - start) / leaveMs);
-      const out =
-        leavingKind === "plain" ? 1 - easeOut(share) : 1 - smooth(share);
+      const out = outAt(at);
       drawFrom(
         leavingCells,
         startSheetAlpha * out,
@@ -800,17 +826,38 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     };
     leaveLayout = cells?.onLayout(() => drawFading(timer.now()));
     const stopFrames = timer.eachFrame((at) => {
-      if (at - start >= leaveMs) {
-        stopLeaving();
-        leaveLayout?.();
-        leaveLayout = undefined;
-        drawing?.draw([]);
-        glowDrawing?.draw([]);
+      if (at - leaveStart >= duration) {
+        finish();
       } else {
         drawFading(at);
       }
     });
-    leaving = stopFrames;
+    leaving = {
+      stop: stopFrames,
+      shorten: (cap, at) => {
+        const remaining = leaveStart + duration - at;
+        if (remaining <= 0) {
+          finish();
+          return;
+        }
+        const limit = Math.max(0, cap);
+        if (remaining <= limit) return;
+        if (limit === 0) {
+          finish();
+          return;
+        }
+        const currentOut = outAt(at);
+        if (currentOut <= 0) {
+          finish();
+          return;
+        }
+        fromOut = currentOut;
+        leaveStart = at;
+        duration = limit;
+        shortened = true;
+        drawFading(at);
+      },
+    };
   };
 
   const clearNow = () => {
@@ -912,12 +959,12 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           shiftPause(timer.now());
           showHeld(false, true);
         },
-        clear({ soft } = {}) {
+        clear({ soft, maxMs } = {}) {
           if (soft) {
             marking?.end();
             sound?.stop();
             replayed = false;
-            startLeaving();
+            startLeaving(typeof maxMs === "number" ? maxMs : undefined);
             return;
           }
           marking?.end();

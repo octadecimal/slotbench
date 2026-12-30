@@ -2128,4 +2128,112 @@ describe("gilded and corners boxes", () => {
       });
     }
   });
+
+  describe("soft clear shortening on early spin", () => {
+    it.each([100, 350, 550])(
+      "shortens an active soft leave at %i ms so sheet, boxes, and glow fade within 300 ms with <= 1/6 step per 16 ms",
+      async (startAtMs) => {
+        const glowRef = { scene: "table", element: "reels" };
+        const { model, running, clock, stage, shapes } = open({
+          time: 600,
+          maxTime: 1200,
+          mediumLimit: 3,
+          bigLimit: 8,
+          kind: "gilded",
+          references: { cells, glow: glowRef, sound: chime },
+        });
+        const glowEl = stage.system.element(glowRef);
+        const glowShapes = () => {
+          const [first] = stage.attached(glowEl);
+          return first && "shapes" in first ? first.shapes : [];
+        };
+        model.write("settled.winMultiple", {
+          numerator: "8",
+          denominator: "1",
+        });
+        model.write("settled.celebrates", true);
+
+        const done = running.call("mark", { positions: [[0, 0]] });
+        clock.advance(608);
+        await done;
+        await running.call("hold");
+        clock.advance(16);
+
+        const readLevels = () => {
+          const list = shapes();
+          const sheet =
+            list.find((s) => s.shape === "rectangle" && s.fill === "#000000")
+              ?.opacity ?? 0;
+          const box = list.find((s) => s.shape === "stamp")?.opacity ?? 0;
+          const glow = glowShapes()[0]?.opacity ?? 0;
+          return { sheet, box, glow };
+        };
+
+        const full = readLevels();
+        // Round completes: normal 700 ms soft leave starts.
+        await running.call("clear", { soft: true });
+        for (let t = 0; t < startAtMs; t += 16) clock.advance(16);
+
+        const before = readLevels();
+        expect(before.sheet).toBeGreaterThan(0);
+        expect(before.box).toBeGreaterThan(0);
+        expect(before.glow).toBeGreaterThan(0);
+
+        // Early spin shortens the leave to at most 300 ms without jumping.
+        await running.call("clear", { soft: true, maxMs: 300 });
+        const rightAfter = readLevels();
+        expect(rightAfter.sheet).toBeCloseTo(before.sheet, 5);
+        expect(rightAfter.box).toBeCloseTo(before.box, 5);
+        expect(rightAfter.glow).toBeCloseTo(before.glow, 5);
+
+        let prev = rightAfter;
+        const maxElapsed = Math.min(300, boxRules.leaveMs - startAtMs) + 32;
+        for (let t = 16; t <= maxElapsed; t += 16) {
+          clock.advance(16);
+          const now = readLevels();
+          expect(now.sheet).toBeLessThanOrEqual(prev.sheet + 1e-6);
+          expect(now.box).toBeLessThanOrEqual(prev.box + 1e-6);
+          expect(now.glow).toBeLessThanOrEqual(prev.glow + 1e-6);
+          expect(prev.sheet - now.sheet).toBeLessThanOrEqual(
+            full.sheet / 6 + 1e-4,
+          );
+          expect(prev.box - now.box).toBeLessThanOrEqual(full.box / 6 + 1e-4);
+          expect(prev.glow - now.glow).toBeLessThanOrEqual(
+            full.glow / 6 + 1e-4,
+          );
+          prev = now;
+        }
+        expect(prev).toEqual({ sheet: 0, box: 0, glow: 0 });
+        expect(shapes()).toEqual([]);
+        expect(glowShapes()).toEqual([]);
+      },
+    );
+
+    it("hard clear and snap still end a leaving win in one frame", async () => {
+      const { model, running, clock, shapes } = open({
+        time: 600,
+        kind: "gilded",
+      });
+      model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+      model.write("settled.celebrates", true);
+      const done = running.call("mark", { positions: [[0, 0]] });
+      clock.advance(608);
+      await done;
+      await running.call("clear", { soft: true });
+      clock.advance(100);
+      expect(shapes().length).toBeGreaterThan(0);
+
+      await running.call("clear");
+      expect(shapes()).toEqual([]);
+
+      const done2 = running.call("mark", { positions: [[0, 0]] });
+      clock.advance(608);
+      await done2;
+      await running.call("clear", { soft: true });
+      clock.advance(100);
+      expect(shapes().length).toBeGreaterThan(0);
+      running.snap();
+      expect(shapes()).toEqual([]);
+    });
+  });
 });

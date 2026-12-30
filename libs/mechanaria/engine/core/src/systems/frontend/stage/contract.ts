@@ -152,6 +152,8 @@ export interface TextRoom {
 export interface TextNode {
   write(text: string): void;
   scale(factor: number): void;
+  /** Fades the text without affecting the rest of its element. 1 is full, 0 is hidden. */
+  fade?(opacity: number): void;
   /** Largest scale factor that keeps `words` inside its box and optional surrounding room. */
   maxScale(words: string, room?: number | TextRoom): number;
   /** Prebuilds and uploads ready digit/affix textures for a formatted sample string. */
