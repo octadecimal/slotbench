@@ -25,7 +25,7 @@ import {
   Mesh,
   type Filter,
   type Sprite,
-  type Texture,
+  Texture,
 } from "pixi.js";
 import { shownPicturesFor } from "../../motion/index.ts";
 import type { Scene } from "../../scene/index.ts";
@@ -405,9 +405,11 @@ export function createStageMotion(
           const artId = el.children.find(
             (childId) => elementsById.get(childId)?.kind === "artwork",
           );
-          return artId !== undefined ? built.art.get(artId) : undefined;
+          const sp = artId !== undefined ? built.art.get(artId) : undefined;
+          return sp && sp.texture !== Texture.EMPTY ? sp : undefined;
         }
-        return built.art.get(place.id);
+        const sp = built.art.get(place.id);
+        return sp && sp.texture !== Texture.EMPTY ? sp : undefined;
       },
       rig(rig, position) {
         if (rig.target.kind === "symbol") {

@@ -951,4 +951,77 @@ describe("buildScene", () => {
     expect(frame.texture).toBe(textures.get("frame-third-p"));
     built.dispose();
   });
+
+  it("clears sprite texture to Texture.EMPTY when switching to an empty look in every order", () => {
+    const doc = sampleDocument();
+    const withEmptyLook = {
+      ...doc,
+      variants: [
+        ...doc.variants,
+        variant("frame-empty", 360, 180, { assetId: "frame" }),
+      ],
+      looks: [
+        {
+          id: "empty-frame",
+          name: "Empty Frame",
+          pictures: { frame: "frame-empty" },
+        },
+      ],
+    };
+    const scene = readScene(withEmptyLook);
+    const textures = makeTextures([
+      "back-1",
+      "frame-1",
+      "frame-empty",
+      "button-1",
+      "button-g",
+      "button-s",
+    ]);
+    const emptyImages = new Set<string>(["frame-empty"]);
+    const built = buildScene(
+      scene,
+      textures,
+      () => {},
+      undefined,
+      false,
+      "",
+      () => undefined,
+      undefined,
+      emptyImages,
+    );
+    const frame = built.art.get("frame")!;
+
+    // Normal look starts with non-empty texture.
+    expect(frame.visible).toBe(true);
+    expect(frame.texture).toBe(textures.get("frame-1"));
+
+    // Instant switch to empty look must clear the texture so glows/outlines never inherit frame-1.
+    built.setLook("empty-frame");
+    expect(frame.visible).toBe(false);
+    expect(frame.texture).toBe(Texture.EMPTY);
+
+    // Switch back to normal, then timed transition to empty look.
+    built.setLook(undefined);
+    expect(frame.visible).toBe(true);
+    expect(frame.texture).toBe(textures.get("frame-1"));
+
+    built.startLook("empty-frame");
+    built.stepLook(0.5);
+    expect(frame.visible).toBe(true);
+    expect(frame.texture).toBe(textures.get("frame-1"));
+    built.stepLook(1);
+    expect(frame.visible).toBe(false);
+    expect(frame.texture).toBe(Texture.EMPTY);
+
+    // Timed transition starting FROM empty look -> normal: at u=0 texture is EMPTY, at u=1 frame-1.
+    built.startLook(undefined);
+    built.stepLook(0);
+    expect(frame.visible).toBe(false);
+    expect(frame.texture).toBe(Texture.EMPTY);
+    built.stepLook(1);
+    expect(frame.visible).toBe(true);
+    expect(frame.texture).toBe(textures.get("frame-1"));
+
+    built.dispose();
+  });
 });

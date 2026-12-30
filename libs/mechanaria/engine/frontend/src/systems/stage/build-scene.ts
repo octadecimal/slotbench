@@ -572,7 +572,10 @@ export function buildScene(
     detachBlend(id);
     sprite.visible = picture !== undefined;
     sprite.alpha = 1;
-    if (!picture) return;
+    if (!picture) {
+      sprite.texture = Texture.EMPTY;
+      return;
+    }
     sprite.texture = picture.texture;
     sprite.tint = picture.tint;
     sprite.setFromMatrix(picture.matrix);
@@ -626,26 +629,35 @@ export function buildScene(
       const basePic = active.base[layout].get(id);
       const topPic = active.top[layout].get(id);
       if (!basePic && !topPic) {
+        sprite.texture = Texture.EMPTY;
         sprite.visible = false;
         sprite.alpha = 1;
         detachBlend(id);
         continue;
       }
       if (basePic && !topPic) {
-        sprite.texture = basePic.texture;
-        sprite.tint = basePic.tint;
-        sprite.setFromMatrix(basePic.matrix);
         sprite.alpha = 1 - tintShare;
         sprite.visible = sprite.alpha > 0;
+        if (sprite.visible) {
+          sprite.texture = basePic.texture;
+          sprite.tint = basePic.tint;
+          sprite.setFromMatrix(basePic.matrix);
+        } else {
+          sprite.texture = Texture.EMPTY;
+        }
         detachBlend(id);
         continue;
       }
       if (!basePic && topPic) {
-        sprite.texture = topPic.texture;
-        sprite.tint = topPic.tint;
-        sprite.setFromMatrix(topPic.matrix);
         sprite.alpha = tintShare;
         sprite.visible = sprite.alpha > 0;
+        if (sprite.visible) {
+          sprite.texture = topPic.texture;
+          sprite.tint = topPic.tint;
+          sprite.setFromMatrix(topPic.matrix);
+        } else {
+          sprite.texture = Texture.EMPTY;
+        }
         detachBlend(id);
         continue;
       }
