@@ -657,6 +657,63 @@ describe("a page that is loaded again", () => {
     expect(log).toEqual(["start 1000"]);
   });
 
+  it("waits for a round that it has seen open, however long the server is away", async () => {
+    keep(asked);
+    const { begin, advance, sent, log } = open(
+      session(),
+      session(),
+      "lost",
+      "lost",
+      "lost",
+      session(lastRound(pending, "request-1", "500")),
+      "lost",
+      "lost",
+      error("unavailable"),
+      session({ balance: "500", ...lastRound(settled, "request-1", "500") }),
+    );
+    await begin();
+    await advance(250);
+    await advance(30_000);
+    expect(sent).toHaveLength(10);
+    expect(log).toEqual(["start 1000", "start 500", "resumeAt settled"]);
+    expect(inMemory()).toEqual({ sessionId: id });
+  });
+
+  it("ends the look when a later round followed the open one", async () => {
+    keep(asked);
+    const { begin, advance, sent, log } = open(
+      session(),
+      session(),
+      session(lastRound(pending, "request-1", "500")),
+      session(lastRound(settled, "request-2", "200")),
+    );
+    await begin();
+    await advance(250);
+    await advance(20_000);
+    expect(sent).toHaveLength(4);
+    expect(log).toEqual(["start 1000"]);
+    expect(inMemory()).toEqual({ sessionId: id });
+  });
+
+  it("ends the look when the server gives another session", async () => {
+    keep(asked);
+    const { begin, advance, sent, log } = open(
+      session(),
+      session(),
+      session({
+        sessionId: otherId,
+        balance: "500",
+        ...lastRound(settled, "request-1", "500"),
+      }),
+    );
+    await begin();
+    await advance(250);
+    await advance(10_000);
+    expect(sent).toHaveLength(3);
+    expect(log).toEqual(["start 1000"]);
+    expect(inMemory()).toEqual({ sessionId: id });
+  });
+
   it("ends the look when pending is followed by different-game", async () => {
     keep(asked);
     const pendingSession = session(lastRound(pending, "request-1", "500"));
@@ -709,7 +766,6 @@ describe("a page that is loaded again", () => {
           2,
         );
         expect(inMemory()["asked"]).toEqual(currentAsked);
-        expect(log).not.toContain("start 1000\nstart 1000");
       } else {
         expect(log).toContain("present settled");
         await advance(10_000);

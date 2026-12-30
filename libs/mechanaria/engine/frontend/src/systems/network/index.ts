@@ -305,7 +305,9 @@ export function createNetwork({
     cancelLook = () => look.abort();
     const signal = AbortSignal.any([over.signal, look.signal]);
     try {
-      for (let tries = 1; tries < pauses.length;) {
+      let isOpen = false;
+      // A round that the server has opened will close, so that one is waited for.
+      for (let tries = 1; isOpen || tries < pauses.length;) {
         await pause(tries, signal);
         signal.throwIfAborted();
         const answer = await askOnce(
@@ -323,19 +325,26 @@ export function createNetwork({
         )
           return;
         if (answer === "unknown-session" || answer === "bad-request") break;
+        if (typeof answer === "object" && answer.sessionId !== sessionId) break;
         if (
           typeof answer !== "object" ||
           answer.lastRound?.requestId !== asked.requestId
         ) {
+          // A copy of this tab has played on.
+          if (isOpen && typeof answer === "object") break;
           tries += 1;
           continue;
         }
-        if (isPending(answer)) continue;
+        if (isPending(answer)) {
+          isOpen = true;
+          continue;
+        }
         memory.write({ sessionId });
         engine?.start(answer);
         // What hears of it may have asked for the next round.
         signal.throwIfAborted();
         engine?.resumeAt(answer.lastRound);
+        signal.throwIfAborted();
         tellEnd(answer.lastRound);
         return;
       }

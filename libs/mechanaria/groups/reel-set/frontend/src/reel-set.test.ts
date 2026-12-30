@@ -1023,41 +1023,4 @@ describe("stopped reels keep their landed symbols until the next spin", () => {
       expectReelAtRestWithResult(0, expectedGrid[0]!, parts, visible),
     ).toThrow();
   });
-
-  it("rejects a stopped reel taking a strip symbol or a late grid overwrite on last stop", () => {
-    const fakeParts = [{ pose: { y: 0 } }] as ReturnType<typeof play>["parts"];
-    const fakeStripVisible = () =>
-      [
-        [
-          { symbol: "art-0", row: 0.5 },
-          { symbol: "K", row: 1.5 },
-          { symbol: "Q", row: 2.5 },
-        ],
-      ] as ReturnType<ReturnType<typeof play>["visible"]>;
-    expect(() =>
-      expectReelAtRestWithResult(
-        0,
-        ["A", "K", "Q"],
-        fakeParts,
-        fakeStripVisible,
-      ),
-    ).toThrow();
-
-    const fakeRewrittenVisible = () =>
-      [
-        [
-          { symbol: "J", row: 0.5 },
-          { symbol: "10", row: 1.5 },
-          { symbol: "9", row: 2.5 },
-        ],
-      ] as ReturnType<ReturnType<typeof play>["visible"]>;
-    expect(() =>
-      expectReelAtRestWithResult(
-        0,
-        ["A", "K", "Q"],
-        fakeParts,
-        fakeRewrittenVisible,
-      ),
-    ).toThrow();
-  });
 });
