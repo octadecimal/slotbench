@@ -1764,4 +1764,85 @@ describe("BoxLayer", () => {
       layer.destroy();
     }
   });
+
+  it("keeps clipped running-light mesh vertices strictly inside its clip box with transparent outer edge and zero extra textures across scaling", () => {
+    const layer = new BoxLayer(() => {});
+    try {
+      const cell = { x: 100, y: 50, width: 96, height: 97 };
+      const cx = cell.x + cell.width / 2;
+      const cy = cell.y + cell.height / 2;
+      const w0 = 84;
+      const h0 = 85;
+      const r0 = 11.76;
+      const pad = 4.5;
+      const clipBox = {
+        x: cx - w0 / 2 - pad,
+        y: cy - h0 / 2 - pad,
+        width: w0 + 2 * pad,
+        height: h0 + 2 * pad,
+      };
+      const makeLight = (s: number, phase: number): Shape => {
+        const bw = w0 * s;
+        const bh = h0 * s;
+        const br = r0 * s;
+        const per = roundedRectPerimeter(bw, bh, br);
+        return {
+          shape: "rectangle",
+          x: cx - bw / 2,
+          y: cy - bh / 2,
+          width: bw,
+          height: bh,
+          corner: br,
+          line: "#ffffff",
+          lineWidth: 3.2 * s,
+          dash: [0.13 * per, 0.87 * per],
+          dashOffset: -per * phase,
+          opacity: 0.95,
+          blend: "add",
+          shadow: { color: "#ffc64a", opacity: 1, blur: 12 * s },
+          clip: {
+            x: cx - (w0 / 2 + pad) * s,
+            y: cy - (h0 / 2 + pad) * s,
+            width: (w0 + 2 * pad) * s,
+            height: (h0 + 2 * pad) * s,
+          },
+        };
+      };
+
+      layer.prepare([makeLight(1, 0)]);
+      const preparedCount = layer.textures().length;
+      expect(preparedCount).toBe(1);
+
+      for (const s of [0.93, 0.96, 0.99, 1]) {
+        for (const phase of [0, 0.17, 0.42, 0.73, 0.95]) {
+          layer.draw([makeLight(s, phase)]);
+          const mesh = layer.container.children.find(
+            (c): c is Mesh => c instanceof Mesh && c.visible,
+          );
+          expect(mesh).toBeDefined();
+          const pos = mesh!.geometry.positions;
+          for (let i = 0; i < pos.length; i += 2) {
+            const wx = mesh!.position.x + pos[i]! * mesh!.scale.x;
+            const wy = mesh!.position.y + pos[i + 1]! * mesh!.scale.y;
+            expect(wx).toBeGreaterThanOrEqual(clipBox.x - 1e-3);
+            expect(wx).toBeLessThanOrEqual(clipBox.x + clipBox.width + 1e-3);
+            expect(wy).toBeGreaterThanOrEqual(clipBox.y - 1e-3);
+            expect(wy).toBeLessThanOrEqual(clipBox.y + clipBox.height + 1e-3);
+          }
+          // Outermost row of light texture (v = 1) must be strictly zero so outer edge never hard-clips.
+          const tex = mesh!.texture;
+          const res = tex.source.resource as Uint8Array;
+          const rowStart =
+            (tex.source.pixelHeight - 1) * tex.source.pixelWidth * 4;
+          for (let i = rowStart; i < res.length; i++) {
+            expect(res[i]).toBe(0);
+          }
+        }
+      }
+      // Uniform arrival scaling must hit the single prebuilt light texture with zero new allocations.
+      expect(layer.textures().length).toBe(preparedCount);
+    } finally {
+      layer.destroy();
+    }
+  });
 });

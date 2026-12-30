@@ -10,7 +10,13 @@ import {
   type Shape,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { describe, expect, it } from "vitest";
-import { arrivalProgress, boxRules, boxShapes, glowShape } from "./boxes.ts";
+import {
+  arrivalProgress,
+  boxMetrics,
+  boxRules,
+  boxShapes,
+  glowShape,
+} from "./boxes.ts";
 import json from "./descriptor.json" with { type: "json" };
 import { defaultBoxColor, winHighlight } from "./index.ts";
 
@@ -710,7 +716,7 @@ describe("win sizes, dark sheet, and soft leaving", () => {
 describe("gilded and corners boxes", () => {
   const glowRef = { scene: "table", element: "reels" };
 
-  it("uses gilded by default, staggers columns by 110 ms, and settles from 7% too large", async () => {
+  it("uses gilded by default, staggers columns by 110 ms, and settles from 93% of its size", async () => {
     const { clock, stage, mark, running, shapes } = open({
       kind: "gilded",
       time: 600,
@@ -742,11 +748,12 @@ describe("gilded and corners boxes", () => {
     await running.call("hold");
     expect(glowShapes()).toHaveLength(3);
     const stampsAt600 = shapes().filter((s) => s.shape === "stamp");
-    // Reels 0 and 1 have on >= 1 (stamps), reel 2 is at 380/560 ms (u=0.678, a=0.967, on=1 -> stamp too, scale > 1).
+    // Reels 0 and 1 have on >= 1 (stamps), reel 2 is at 380/560 ms (u=0.678, a=0.967, on=1 -> stamp too, scale < 1 settling from below).
     expect(stampsAt600.length).toBeGreaterThanOrEqual(2);
     const reel2Stamp = stampsAt600.at(-1);
     if (reel2Stamp?.shape === "stamp") {
-      expect(reel2Stamp.scaleX).toBeGreaterThan(1);
+      expect(reel2Stamp.scaleX).toBeGreaterThan(0.93);
+      expect(reel2Stamp.scaleX).toBeLessThan(1);
     }
 
     // By 800 ms, all reels have settled to scale 1 and running light is active.
@@ -814,7 +821,7 @@ describe("gilded and corners boxes", () => {
     ).toBe(false);
   });
 
-  it("stands still at strength 0 and widens by 5% when leaving at strength 1", async () => {
+  it("stands still at strength 0 and leaves without widening at strength 1", async () => {
     const still = open({
       kind: "gilded",
       strength: 0,
@@ -848,8 +855,9 @@ describe("gilded and corners boxes", () => {
     const leavingStamp = moving.shapes().find((s) => s.shape === "stamp");
     expect(leavingStamp?.shape).toBe("stamp");
     if (leavingStamp?.shape === "stamp") {
-      expect(leavingStamp.scaleX).toBeGreaterThan(1.02);
-      expect(leavingStamp.scaleX).toBeLessThan(1.03);
+      expect(leavingStamp.scaleX).toBeCloseTo(1, 5);
+      expect(leavingStamp.opacity).toBeGreaterThan(0.1);
+      expect(leavingStamp.opacity).toBeLessThan(0.9);
     }
     moving.clock.advance(366);
     expect(moving.shapes()).toEqual([]);
@@ -1021,20 +1029,9 @@ describe("gilded and corners boxes", () => {
       // Over two laps in 16 ms steps: dash[0] + dash[1] matches roundedRectPerimeter,
       // and dashOffset only steps forward evenly.
       let prevOffset = 0;
+      const { w0, h0, r0 } = boxMetrics(cell);
       const expectedStep = -(
-        roundedRectPerimeter(
-          cell.width -
-            boxRules.inset * Math.min(cell.width / 96, cell.height / 97),
-          cell.height -
-            boxRules.inset * Math.min(cell.width / 96, cell.height / 97),
-          Math.min(
-            boxRules.cornerRadiusMax *
-              Math.min(cell.width / 96, cell.height / 97),
-            boxRules.cornerRadiusPerWidth *
-              (cell.width -
-                boxRules.inset * Math.min(cell.width / 96, cell.height / 97)),
-          ),
-        ) *
+        roundedRectPerimeter(w0, h0, r0) *
         (16 / boxRules.gilded.runningLight.lapMs)
       );
       for (
@@ -1287,14 +1284,14 @@ describe("gilded and corners boxes", () => {
     const beforeToggleScale =
       a.shapes().find((s) => s.shape === "stamp")?.scaleX ?? 0;
     const beforeToggleGlow = glowA().length;
-    expect(beforeToggleScale).toBeGreaterThan(1);
+    expect(beforeToggleScale).toBeCloseTo(1, 5);
     expect(beforeToggleGlow).toBeGreaterThan(0);
-    // Toggle reducedMotion on mid-leave: box keeps widening and light/glow stay active (no jump to 1.0 or 0 light).
+    // Toggle reducedMotion on mid-leave: light and glow stay active (no jump to 0 light).
     a.stage.setReducedMotion(true);
     a.clock.advance(16);
     const afterToggleScale =
       a.shapes().find((s) => s.shape === "stamp")?.scaleX ?? 0;
-    expect(afterToggleScale).toBeGreaterThanOrEqual(beforeToggleScale);
+    expect(afterToggleScale).toBeCloseTo(1, 5);
     expect(glowA().length).toBe(beforeToggleGlow);
     expect(
       a.shapes().some((s) => s.shape === "rectangle" && s.blend === "add"),
@@ -1892,5 +1889,243 @@ describe("gilded and corners boxes", () => {
     expect(JSON.stringify(customShapes())).not.toContain("#ffc64a");
     customClock.advance(500);
     await customDone;
+  });
+
+  describe("box containment inside cell", () => {
+    const testCells = [
+      { label: "60px strip", x: 120, y: 60, width: 60, height: 60 },
+      { label: "96px ref", x: 96, y: 97, width: 96, height: 97 },
+      { label: "140px strip", x: 140, y: 140, width: 140, height: 140 },
+      { label: "wider cell", x: 140, y: 80, width: 140, height: 80 },
+      { label: "higher cell", x: 80, y: 140, width: 80, height: 140 },
+    ] as const;
+
+    const assertShapeInside = (
+      shape: Shape,
+      cell: {
+        readonly x: number;
+        readonly y: number;
+        readonly width: number;
+        readonly height: number;
+      },
+      context: string,
+    ) => {
+      const minX = cell.x + cell.width * 0.01 - 1e-4;
+      const maxX = cell.x + cell.width * 0.99 + 1e-4;
+      const minY = cell.y + cell.height * 0.01 - 1e-4;
+      const maxY = cell.y + cell.height * 0.99 + 1e-4;
+
+      if (shape.shape === "stamp") {
+        const sx = shape.scaleX ?? 1;
+        const sy = shape.scaleY ?? 1;
+        expect(sx, `${context}: stamp scaleX <= 1`).toBeLessThanOrEqual(
+          1 + 1e-6,
+        );
+        expect(sy, `${context}: stamp scaleY <= 1`).toBeLessThanOrEqual(
+          1 + 1e-6,
+        );
+        const texW = Math.ceil(shape.bounds.width * 2) / 2;
+        const texH = Math.ceil(shape.bounds.height * 2) / 2;
+        expect(
+          shape.x + shape.bounds.x * sx,
+          `${context}: stamp left`,
+        ).toBeGreaterThanOrEqual(minX);
+        expect(
+          shape.x + (shape.bounds.x + texW) * sx,
+          `${context}: stamp right`,
+        ).toBeLessThanOrEqual(maxX);
+        expect(
+          shape.y + shape.bounds.y * sy,
+          `${context}: stamp top`,
+        ).toBeGreaterThanOrEqual(minY);
+        expect(
+          shape.y + (shape.bounds.y + texH) * sy,
+          `${context}: stamp bottom`,
+        ).toBeLessThanOrEqual(maxY);
+
+        for (const child of shape.shapes) {
+          const halfLw =
+            child.line !== undefined ? (child.lineWidth ?? 1) * 0.5 : 0;
+          if (child.shape === "rectangle" || child.shape === "corners") {
+            expect(
+              shape.x + (child.x - halfLw) * sx,
+              `${context}: child ${child.shape} left`,
+            ).toBeGreaterThanOrEqual(minX);
+            expect(
+              shape.x + (child.x + child.width + halfLw) * sx,
+              `${context}: child ${child.shape} right`,
+            ).toBeLessThanOrEqual(maxX);
+            expect(
+              shape.y + (child.y - halfLw) * sy,
+              `${context}: child ${child.shape} top`,
+            ).toBeGreaterThanOrEqual(minY);
+            expect(
+              shape.y + (child.y + child.height + halfLw) * sy,
+              `${context}: child ${child.shape} bottom`,
+            ).toBeLessThanOrEqual(maxY);
+          } else if (child.shape === "ellipse") {
+            expect(
+              shape.x + child.x * sx,
+              `${context}: child ellipse left`,
+            ).toBeGreaterThanOrEqual(minX);
+            expect(
+              shape.x + (child.x + child.width) * sx,
+              `${context}: child ellipse right`,
+            ).toBeLessThanOrEqual(maxX);
+            expect(
+              shape.y + child.y * sy,
+              `${context}: child ellipse top`,
+            ).toBeGreaterThanOrEqual(minY);
+            expect(
+              shape.y + (child.y + child.height) * sy,
+              `${context}: child ellipse bottom`,
+            ).toBeLessThanOrEqual(maxY);
+          }
+        }
+        if (shape.reveal && shape.reveal.kind !== "corner") {
+          const outset = Math.max(0, -shape.bounds.x - shape.reveal.width / 2);
+          expect(
+            shape.x - (shape.reveal.width / 2 + outset) * sx,
+            `${context}: reveal left`,
+          ).toBeGreaterThanOrEqual(minX);
+          expect(
+            shape.x + (shape.reveal.width / 2 + outset) * sx,
+            `${context}: reveal right`,
+          ).toBeLessThanOrEqual(maxX);
+          expect(
+            shape.y - (shape.reveal.height / 2 + outset) * sy,
+            `${context}: reveal top`,
+          ).toBeGreaterThanOrEqual(minY);
+          expect(
+            shape.y + (shape.reveal.height / 2 + outset) * sy,
+            `${context}: reveal bottom`,
+          ).toBeLessThanOrEqual(maxY);
+        }
+        return;
+      }
+
+      if (shape.shape === "rectangle") {
+        if (shape.blend === "add" && shape.dash && shape.shadow) {
+          const lw = shape.lineWidth ?? 1;
+          const halfStrip = Math.max(0.5, lw * 0.5 + shape.shadow.blur * 1.25);
+          if (shape.clip) {
+            expect(
+              shape.clip.x,
+              `${context}: running light clip left`,
+            ).toBeGreaterThanOrEqual(minX);
+            expect(
+              shape.clip.x + shape.clip.width,
+              `${context}: running light clip right`,
+            ).toBeLessThanOrEqual(maxX);
+            expect(
+              shape.clip.y,
+              `${context}: running light clip top`,
+            ).toBeGreaterThanOrEqual(minY);
+            expect(
+              shape.clip.y + shape.clip.height,
+              `${context}: running light clip bottom`,
+            ).toBeLessThanOrEqual(maxY);
+          } else {
+            expect(
+              shape.x - halfStrip,
+              `${context}: running light outer left`,
+            ).toBeGreaterThanOrEqual(minX);
+            expect(
+              shape.x + shape.width + halfStrip,
+              `${context}: running light outer right`,
+            ).toBeLessThanOrEqual(maxX);
+            expect(
+              shape.y - halfStrip,
+              `${context}: running light outer top`,
+            ).toBeGreaterThanOrEqual(minY);
+            expect(
+              shape.y + shape.height + halfStrip,
+              `${context}: running light outer bottom`,
+            ).toBeLessThanOrEqual(maxY);
+          }
+          expect(
+            shape.x - lw * 0.5,
+            `${context}: running light core left`,
+          ).toBeGreaterThanOrEqual(minX);
+          expect(
+            shape.x + shape.width + lw * 0.5,
+            `${context}: running light core right`,
+          ).toBeLessThanOrEqual(maxX);
+          expect(
+            shape.y - lw * 0.5,
+            `${context}: running light core top`,
+          ).toBeGreaterThanOrEqual(minY);
+          expect(
+            shape.y + shape.height + lw * 0.5,
+            `${context}: running light core bottom`,
+          ).toBeLessThanOrEqual(maxY);
+          return;
+        }
+        const halfLw =
+          shape.line !== undefined ? (shape.lineWidth ?? 1) * 0.5 : 0;
+        expect(
+          shape.x - halfLw,
+          `${context}: rect left`,
+        ).toBeGreaterThanOrEqual(minX);
+        expect(
+          shape.x + shape.width + halfLw,
+          `${context}: rect right`,
+        ).toBeLessThanOrEqual(maxX);
+        expect(shape.y - halfLw, `${context}: rect top`).toBeGreaterThanOrEqual(
+          minY,
+        );
+        expect(
+          shape.y + shape.height + halfLw,
+          `${context}: rect bottom`,
+        ).toBeLessThanOrEqual(maxY);
+      }
+    };
+
+    for (const kind of ["plain", "gilded", "corners"] as const) {
+      it(`${kind} stays inside its cell with >= 1% free on every side at every 16 ms step of arrival, pulse, light, and leaving`, () => {
+        for (const cell of testCells) {
+          // Arrival (0..560 ms) and settled pulse / running light / sheen (560..2160 ms).
+          for (let t = 16; t <= boxRules.arrivalMs + 1600; t += 16) {
+            const shapes = boxShapes({
+              kind,
+              color: defaultBoxColor,
+              cell,
+              reel: 0,
+              now: t,
+              startedAt: 0,
+              winStart: 0,
+              strength: 1,
+              sizeFactor: 1,
+              out: 1,
+              lineDim: 1,
+            });
+            for (const s of shapes) {
+              assertShapeInside(s, cell, `${kind} ${cell.label} t=${t}`);
+            }
+          }
+          // Leaving (700 ms).
+          for (let t = 0; t < boxRules.leaveMs; t += 16) {
+            const u = t / boxRules.leaveMs;
+            const out = 1 - u * u * (3 - 2 * u);
+            const shapes = boxShapes({
+              kind,
+              color: defaultBoxColor,
+              cell,
+              reel: 0,
+              now: boxRules.arrivalMs + t,
+              startedAt: 0,
+              winStart: 0,
+              strength: 1,
+              sizeFactor: 1,
+              out,
+              lineDim: 1,
+            });
+            for (const s of shapes) {
+              assertShapeInside(s, cell, `${kind} ${cell.label} leave=${t}`);
+            }
+          }
+        }
+      });
+    }
   });
 });

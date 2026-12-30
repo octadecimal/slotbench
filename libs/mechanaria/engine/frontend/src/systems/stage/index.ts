@@ -964,6 +964,7 @@ function warmWinProgramsOffscreen(
         dashOffset: 0,
         blend: "add",
         shadow: { color: "#ffd700", blur: 6 },
+        clip: { x: 14, y: 14, width: 36, height: 36 },
       },
       {
         shape: "rectangle",

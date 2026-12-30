@@ -16,10 +16,12 @@ export const boxRules = {
   refWidth: 96,
   refHeight: 97,
   inset: 8,
+  cellMarginShare: 0.012,
+  outerPad: 4.5,
   cornerRadiusMax: 14,
   cornerRadiusPerWidth: 0.14,
-  startScaleExtra: 0.07,
-  leaveScaleExtra: 0.05,
+  startScaleExtra: -0.07,
+  leaveScaleExtra: 0,
   strengthBase: 0.35,
   strengthGain: 0.65,
   pulseDivisorMs: 140,
@@ -28,12 +30,12 @@ export const boxRules = {
     mainWidth: 6,
     innerInset: 3.6,
     innerWidth: 1.6,
-    outerOutset: 3.4,
+    outerOutset: 3.1,
     outerWidth: 1,
     outerColor: "#2d1804",
     outerAlpha: 0.6,
-    shadowBlur: 7,
-    shadowOffsetY: 3,
+    shadowBlur: 4,
+    shadowOffsetY: 1.5,
     shadowAlpha: 0.55,
     runningLight: {
       minStrength: 0.15,
@@ -53,8 +55,8 @@ export const boxRules = {
     innerWidth: 1.4,
     innerColor: "#fffcec",
     innerAlpha: 0.8,
-    shadowBlur: 6,
-    shadowOffsetY: 3,
+    shadowBlur: 3.5,
+    shadowOffsetY: 1.5,
     shadowAlpha: 0.55,
     rivet: {
       radius: 4.2,
@@ -165,19 +167,31 @@ function bevelGradient(
   return { kind: "linear", x0: x, y0: y, x1: x + w, y1: y + h, stops };
 }
 
-function boxMetrics(cell: Box) {
+export function boxMetrics(cell: Box) {
   const scale = Math.min(
     cell.width / boxRules.refWidth,
     cell.height / boxRules.refHeight,
   );
-  const w0 = cell.width - boxRules.inset * scale;
-  const h0 = cell.height - boxRules.inset * scale;
+  const pad = boxRules.outerPad * scale;
+  const maxHalfW =
+    Math.floor(cell.width * (0.5 - boxRules.cellMarginShare) * 2) / 2;
+  const maxHalfH =
+    Math.floor(cell.height * (0.5 - boxRules.cellMarginShare) * 2) / 2;
+  const w0 = Math.max(
+    1,
+    Math.min(cell.width - boxRules.inset * scale, 2 * (maxHalfW - pad)),
+  );
+  const h0 = Math.max(
+    1,
+    Math.min(cell.height - boxRules.inset * scale, 2 * (maxHalfH - pad)),
+  );
   const r0 = Math.min(
     boxRules.cornerRadiusMax * scale,
     boxRules.cornerRadiusPerWidth * w0,
   );
   return {
     scale,
+    pad,
     w0,
     h0,
     r0,
@@ -303,13 +317,12 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
 
   const state = boxState(input);
   if (!state) return [];
-  const { scale, w0, h0, r0, cx, cy } = boxMetrics(input.cell);
+  const { scale, pad, w0, h0, r0, cx, cy } = boxMetrics(input.cell);
   const base = parseHex(input.color);
   const shapes: Shape[] = [];
 
   if (input.kind === "gilded") {
     const cfg = boxRules.gilded;
-    const pad = Math.ceil(11 * scale);
     const frameDefs = cachedDefs(
       `gilded:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,
       () => gildedFrameShapes(-w0 / 2, -h0 / 2, w0, h0, r0, scale, base),
@@ -348,6 +361,7 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
       const br = r0 * state.s;
       const bx = cx - bw / 2;
       const by = cy - bh / 2;
+      const scaledPad = pad * state.s;
       const per = roundedRectPerimeter(bw, bh, br);
       const lapShare =
         ((input.now - input.winStart) / cfg.runningLight.lapMs +
@@ -390,6 +404,12 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
             opacity: state.al * lightIn,
             blur: cfg.runningLight.shadowBlur * scale * state.s,
           },
+          clip: {
+            x: bx - scaledPad,
+            y: by - scaledPad,
+            width: bw + 2 * scaledPad,
+            height: bh + 2 * scaledPad,
+          },
         });
       }
     }
@@ -409,9 +429,10 @@ export function boxShapes(input: BoxRenderInput): Shape[] {
           r0 + 1 * scale,
           cfg.armPerShortSide * Math.min(w0, h0) * state.on,
         );
-  const pad = Math.ceil(11 * scale);
-  const cornerExtent = Math.ceil(
-    pad + fullArm + (cfg.mainWidth * 0.5 + cfg.shadowBlur) * scale,
+  const cornerExtent = Math.min(
+    w0 + 2 * pad,
+    h0 + 2 * pad,
+    Math.ceil(pad + fullArm + (cfg.mainWidth * 0.5 + cfg.shadowBlur) * scale),
   );
   const cornerDefs = cachedDefs(
     `corners:${w0.toFixed(2)}x${h0.toFixed(2)}:${input.color}`,

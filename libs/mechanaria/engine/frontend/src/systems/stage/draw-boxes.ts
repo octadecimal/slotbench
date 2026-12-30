@@ -548,11 +548,14 @@ export class BoxLayer {
             shape.width / 2,
             shape.height / 2,
           );
-          const halfStrip = Math.max(
-            0.5,
-            (shape.lineWidth ?? 1) * 0.5 + shape.shadow.blur * 1.25,
+          const { halfIn, halfOut } = lightHalfStrips(shape);
+          this.#getLightStripBase(
+            shape.width,
+            shape.height,
+            r,
+            halfIn,
+            halfOut,
           );
-          this.#getLightStripBase(shape.width, shape.height, r, halfStrip);
         }
         continue;
       }
@@ -742,6 +745,18 @@ export class BoxLayer {
       : canvas.getContext("2d");
     if (!ctx) return undefined;
     ctx.save();
+    if (
+      !isGlow &&
+      width > 2 &&
+      height > 2 &&
+      typeof ctx.rect === "function" &&
+      typeof ctx.clip === "function"
+    ) {
+      // Keep a 1-canvas-px transparent guard border so shadows never spill outside stamp.bounds.
+      ctx.beginPath();
+      ctx.rect(1, 1, width - 2, height - 2);
+      ctx.clip();
+    }
     ctx.scale(res, res);
     ctx.translate(-stamp.bounds.x, -stamp.bounds.y);
     for (const child of stamp.shapes) {
@@ -804,17 +819,19 @@ export class BoxLayer {
     w: number,
     h: number,
     r: number,
-    halfStrip: number,
+    halfIn: number,
+    halfOut: number,
   ): RingSamples {
     const aspect = h / w;
     const rNorm = r / w;
-    const halfNorm = halfStrip / w;
+    const halfInNorm = halfIn / w;
+    const halfOutNorm = halfOut / w;
     // Normalize by width so uniform box arrival/leave scaling hits the prebuilt ring cache.
-    const stripKey = `${aspect.toFixed(6)}:${rNorm.toFixed(6)}:${halfNorm.toFixed(6)}`;
+    const stripKey = `${aspect.toFixed(6)}:${rNorm.toFixed(6)}:${halfInNorm.toFixed(6)}:${halfOutNorm.toFixed(6)}`;
     let base = this.#lightStripBases.get(stripKey);
     if (!base) {
       if (this.#lightStripBases.size >= 16) this.#lightStripBases.clear();
-      base = buildRingSamples(1, aspect, rNorm, halfNorm, halfNorm);
+      base = buildRingSamples(1, aspect, rNorm, halfInNorm, halfOutNorm);
       this.#lightStripBases.set(stripKey, base);
     }
     return base;
@@ -1304,14 +1321,15 @@ export class BoxLayer {
     }
     const coreW = shape.lineWidth ?? 1;
     const blur = shape.shadow.blur;
-    const halfStrip = Math.max(0.5, coreW * 0.5 + blur * 1.25);
+    const { halfIn, halfOut } = lightHalfStrips(shape);
     const endPad = blur * 0.9;
     const totalLen = Math.min(per, onLen + 2 * endPad);
-    const coreRatio = coreW / halfStrip;
-    const blurRatio = blur / halfStrip;
-    const dashRatio = onLen / halfStrip;
-    const totalRatioOfHalf = totalLen / halfStrip;
-    const texKey = `${shape.line}:${shape.shadow.color}:${coreRatio.toFixed(3)}:${blurRatio.toFixed(3)}:${dashRatio.toFixed(2)}:${totalRatioOfHalf.toFixed(2)}`;
+    const coreRatio = coreW / halfIn;
+    const blurRatio = blur / halfIn;
+    const outRatio = halfOut / halfIn;
+    const dashRatio = onLen / halfIn;
+    const totalRatioOfHalf = totalLen / halfIn;
+    const texKey = `${shape.line}:${shape.shadow.color}:${coreRatio.toFixed(3)}:${blurRatio.toFixed(3)}:${outRatio.toFixed(3)}:${dashRatio.toFixed(2)}:${totalRatioOfHalf.toFixed(2)}`;
     let texture = this.#lightTextures.get(texKey);
     if (!texture) {
       if (this.#lightTextures.size >= 8) {
@@ -1323,6 +1341,7 @@ export class BoxLayer {
         shape.shadow.color,
         coreRatio,
         blurRatio,
+        outRatio,
         dashRatio,
         totalRatioOfHalf,
       );
@@ -1367,14 +1386,13 @@ export class BoxLayer {
     const r = Math.min(shape.corner ?? 0, w / 2, h / 2);
     const per = roundedRectPerimeter(w, h, r);
     const onLen = shape.dash?.[0] ?? 0;
-    const coreW = shape.lineWidth ?? 1;
     const blur = shape.shadow!.blur;
-    const halfStrip = Math.max(0.5, coreW * 0.5 + blur * 1.25);
+    const { halfIn, halfOut } = lightHalfStrips(shape);
     const endPad = blur * 0.9;
     const totalLen = Math.min(per, onLen + 2 * endPad);
     const totalRatio = totalLen / per;
     const padBefore = (totalLen - onLen) * 0.5;
-    const base = this.#getLightStripBase(w, h, r, halfStrip);
+    const base = this.#getLightStripBase(w, h, r, halfIn, halfOut);
 
     const span = Math.min(
       ringSegments,
@@ -1829,11 +1847,30 @@ function erf(x: number): number {
   return sign * y;
 }
 
+function lightHalfStrips(shape: Extract<Shape, { shape: "rectangle" }>): {
+  readonly halfIn: number;
+  readonly halfOut: number;
+} {
+  const coreW = shape.lineWidth ?? 1;
+  const blur = shape.shadow?.blur ?? 0;
+  const halfIn = Math.max(0.5, coreW * 0.5 + blur * 1.25);
+  if (!shape.clip) return { halfIn, halfOut: halfIn };
+  const avail = Math.min(
+    shape.x - shape.clip.x,
+    shape.clip.x + shape.clip.width - (shape.x + shape.width),
+    shape.y - shape.clip.y,
+    shape.clip.y + shape.clip.height - (shape.y + shape.height),
+  );
+  const halfOut = Math.max(coreW * 0.5, Math.min(halfIn, avail));
+  return { halfIn, halfOut };
+}
+
 function buildLightTexture(
   lineColor: string,
   shadowColor: string,
   coreRatio: number,
   blurRatio: number,
+  outRatio: number,
   dashRatio: number,
   totalRatioOfHalf: number,
 ): Texture {
@@ -1855,17 +1892,20 @@ function buildLightTexture(
 
   for (let y = 0; y < height; y++) {
     const v = (y + 0.5) / height;
-    const d = (v - 0.5) * 2;
+    const d = v < 0.5 ? (v - 0.5) * 2 : (v - 0.5) * 2 * outRatio;
+    const outerFade =
+      outRatio < 0.999 ? smoothstep01((height - 1 - y) / (height * 0.22)) : 1;
     const across =
       0.5 *
       (erf((d + coreHalf) * invSqrt2Sigma) -
-        erf((d - coreHalf) * invSqrt2Sigma));
+        erf((d - coreHalf) * invSqrt2Sigma)) *
+      outerFade;
     for (let x = 0; x < width; x++) {
       const u = x / (width - 1);
       const s = u * totalRatioOfHalf - pad;
       const ds = s < 0 ? -s : s > dashRatio ? s - dashRatio : 0;
       const dist = Math.hypot(ds, d);
-      const core = smoothstep01((coreHalf + aa - dist) / (2 * aa));
+      const core = smoothstep01((coreHalf + aa - dist) / (2 * aa)) * outerFade;
       const along =
         0.5 * (erf(s * invSqrt2Sigma) - erf((s - dashRatio) * invSqrt2Sigma));
       const halo = along * across;
