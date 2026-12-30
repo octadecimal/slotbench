@@ -1,4 +1,6 @@
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import sharp from 'sharp';
 import { build, preview } from 'vite';
@@ -89,43 +91,58 @@ test('WebGL matches the worker’s lamp and sun references', async ({ page }) =>
   assertNoGlIssues();
 });
 
-test('the synthetic measurement page reports times at phone width', async ({ page }) => {
+async function startMeasurePreview() {
+  const root = 'tools/scene-light';
+  const dist = await mkdtemp(join(tmpdir(), 'scene-light-e2e-'));
+  await build({ root, logLevel: 'error', build: { outDir: dist } });
+  const server = await preview({ root, logLevel: 'error', build: { outDir: dist }, preview: { host: '127.0.0.1', port: 0 } });
+  return {
+    url: server.resolvedUrls!.local[0]!,
+    async close() {
+      await server.close();
+      await rm(dist, { recursive: true, force: true });
+    },
+  };
+}
+
+async function installMeasureInit(page: Page) {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    let mipmaps = 0;
+    for (const gl of [WebGLRenderingContext, WebGL2RenderingContext]) {
+      const generate: unknown = Reflect.get(gl.prototype, 'generateMipmap');
+      if (typeof generate !== 'function') throw new Error('WebGL mipmap method is missing');
+      gl.prototype.generateMipmap = function (this: WebGLRenderingContext | WebGL2RenderingContext, target: number) {
+        mipmaps++;
+        Reflect.apply(generate, this, [target]);
+      };
+    }
+    Object.defineProperty(window, 'lightMipmaps', { get: () => mipmaps });
+    const series: string[] = [];
+    let prevLast = '';
+    Object.defineProperty(window, 'nightFrameSeries', { value: series, configurable: true });
+    const tick = () => {
+      if (location.search.includes('night')) {
+        const text = document.getElementById('last')?.textContent ?? '';
+        if (text && text !== prevLast) {
+          prevLast = text;
+          series.push(text);
+        }
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+test('the synthetic measurement page reports lamp and sun times at phone width', async ({ page }) => {
   const assertNoGlIssues = trackGlConsole(page);
   // Each mode needs its own warmup and sample batch on software-rendered CI.
   test.setTimeout(150_000);
-  const root = 'tools/scene-light';
-  const dist = '../../dist/scene-light-e2e';
-  await build({ root, logLevel: 'error', build: { outDir: dist } });
-  const server = await preview({ root, logLevel: 'error', build: { outDir: dist }, preview: { host: '127.0.0.1', port: 0 } });
+  const previewServer = await startMeasurePreview();
   try {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.addInitScript(() => {
-      let mipmaps = 0;
-      for (const gl of [WebGLRenderingContext, WebGL2RenderingContext]) {
-        const generate: unknown = Reflect.get(gl.prototype, 'generateMipmap');
-        if (typeof generate !== 'function') throw new Error('WebGL mipmap method is missing');
-        gl.prototype.generateMipmap = function (this: WebGLRenderingContext | WebGL2RenderingContext, target: number) {
-          mipmaps++;
-          Reflect.apply(generate, this, [target]);
-        };
-      }
-      Object.defineProperty(window, 'lightMipmaps', { get: () => mipmaps });
-      const series: string[] = [];
-      let prevLast = '';
-      Object.defineProperty(window, 'nightFrameSeries', { value: series, configurable: true });
-      const tick = () => {
-        if (location.search.includes('night')) {
-          const text = document.getElementById('last')?.textContent ?? '';
-          if (text && text !== prevLast) {
-            prevLast = text;
-            series.push(text);
-          }
-        }
-        requestAnimationFrame(tick);
-      };
-      requestAnimationFrame(tick);
-    });
-    await page.goto(server.resolvedUrls!.local[0]!);
+    await installMeasureInit(page);
+    await page.goto(previewServer.url);
     await expect(page.locator('#preparation')).toHaveText(/^[\d.]+ ms$/);
     const mipmaps = () => page.evaluate(() => {
       const count: unknown = Reflect.get(window, 'lightMipmaps');
@@ -136,7 +153,7 @@ test('the synthetic measurement page reports times at phone width', async ({ pag
     expect(prepared).toBeGreaterThanOrEqual(25);
     for (const id of ['preparation', 'lit', 'unlit', 'delta']) {
       const output = page.locator('#' + id);
-      await expect(output).toHaveText(/^-?[\d.]+ ms$/, { timeout: 40_000 });
+      await expect(output).toHaveText(/^-?[\d.]+ ms$/, { timeout: 60_000 });
       console.log(`scene light ${id} ${await output.textContent()}`);
     }
     expect(await mipmaps()).toBe(prepared);
@@ -149,19 +166,36 @@ test('the synthetic measurement page reports times at phone width', async ({ pag
     expect(sunPrepared).toBeGreaterThan(0);
     for (const id of ['preparation', 'lit', 'unlit', 'delta']) {
       const output = page.locator('#' + id);
-      await expect(output).toHaveText(/^-?[\d.]+ ms$/, { timeout: 40_000 });
+      await expect(output).toHaveText(/^-?[\d.]+ ms$/, { timeout: 60_000 });
       console.log(`scene sun ${id} ${await output.textContent()}`);
     }
     expect(await mipmaps()).toBe(sunPrepared);
     await expect(page.getByRole('alert')).toBeEmpty();
+    assertNoGlIssues();
+  } finally {
+    await previewServer.close();
+  }
+});
 
+test('the synthetic measurement page reports night times at phone width', async ({ page }) => {
+  const assertNoGlIssues = trackGlConsole(page);
+  // Night mode gets its own full budget so software-rendered CI never collides with Lamp+Sun.
+  test.setTimeout(150_000);
+  const previewServer = await startMeasurePreview();
+  try {
+    await installMeasureInit(page);
+    await page.goto(previewServer.url);
     await page.getByRole('link', { name: 'Night' }).click();
     await expect(page.locator('#preparation')).toHaveText(/^[\d.]+ ms$/);
-    const nightPrepared = await mipmaps();
+    const nightPrepared = await page.evaluate(() => {
+      const count: unknown = Reflect.get(window, 'lightMipmaps');
+      if (typeof count !== 'number') throw new Error('WebGL mipmap count is missing');
+      return count;
+    });
     expect(nightPrepared).toBeGreaterThan(0);
     for (const id of ['preparation', 'lit', 'unlit', 'delta']) {
       const output = page.locator('#' + id);
-      await expect(output).toHaveText(/^-?[\d.]+ ms$/, { timeout: 40_000 });
+      await expect(output).toHaveText(/^-?[\d.]+ ms$/, { timeout: 60_000 });
       console.log(`scene night ${id} ${await output.textContent()}`);
     }
     const nightSummary = await page.evaluate(() => ({
@@ -172,7 +206,7 @@ test('the synthetic measurement page reports times at phone width', async ({ pag
     await expect(page.getByRole('alert')).toBeEmpty();
     assertNoGlIssues();
   } finally {
-    await server.close();
+    await previewServer.close();
   }
 });
 
