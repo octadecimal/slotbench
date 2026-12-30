@@ -39,7 +39,7 @@ import { compatibility, comparisonIdentity } from "./comparison";
 import type { Analysis } from "./evidence";
 import { NaturalReason, naturalReason } from "./natural-reason";
 import { readAnalysisRun } from "./read-run";
-import { approximate, ranges } from "./report";
+import { approximate, ranges, rangesForWager, wager } from "./report";
 
 const rangeTitles = [
   "No win",
@@ -487,6 +487,10 @@ function Comparison({
     },
   ];
 
+  const wagerLabels =
+    a.final.wager === wager
+      ? rangeTitles
+      : rangesForWager(a.final.wager).map((item) => item.label);
   const rangeBars = ranges
     .map(({ label }, index) => {
       const leftFrac = a.final.ranges[index]?.rtp ?? {
@@ -501,7 +505,7 @@ function Comparison({
       const rightVal = approximate(rightFrac) * 100;
       return {
         index,
-        label: rangeTitles[index] ?? label,
+        label: wagerLabels[index] ?? label,
         leftFrac,
         rightFrac,
         leftVal,

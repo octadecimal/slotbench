@@ -9,6 +9,7 @@ import {
   SceneDownloadSummary,
 } from "./download-summary.tsx";
 import { EffectPanel } from "./effect-panel.tsx";
+import { MomentPanel } from "./moment-panel.tsx";
 import { SequencePanel } from "./sequence-panel.tsx";
 
 export { clipKindMeta, clipSubtext };
@@ -82,6 +83,10 @@ export function DetailsPanel() {
 
   if (openSequence) {
     return <SequencePanel sequence={openSequence} />;
+  }
+
+  if (!selectedItem && studio.activeMoment !== null && !studio.solo) {
+    return <MomentPanel />;
   }
 
   if (!selectedItem) {

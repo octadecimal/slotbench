@@ -877,6 +877,8 @@ body {
 
 .moments-bar {
   grid-area: moments;
+  container-type: inline-size;
+  container-name: mbar;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -886,6 +888,206 @@ body {
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
+}
+
+.moments-bar .eyebrow {
+  flex: none;
+}
+
+.moments-bar .moments-seg {
+  flex: 0 0 auto;
+}
+
+.moments-bar .moments-seg button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  height: 26px;
+  padding: 4px 12px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.moments-bar .moments-seg .ic {
+  width: 14px;
+  height: 14px;
+}
+
+@container mbar (max-width: 780px) {
+  .mnote {
+    display: none;
+  }
+}
+
+@container mbar (max-width: 620px) {
+  .eyebrow,
+  .moments-seg .ic {
+    display: none;
+  }
+
+  .moments-seg.ui-segmented.ui-segmented > button {
+    padding: 4px 8px;
+  }
+}
+
+@media (min-width: 761px) {
+  @container mbar (max-width: 380px) {
+    .moments-seg.ui-segmented.ui-segmented > button {
+      padding: 4px 4px;
+      font-size: 11px;
+      gap: 3px;
+    }
+  }
+
+  @container mbar (max-width: 285px) {
+    .button-icon {
+      width: 26px;
+      min-width: 26px;
+      height: 26px;
+      padding: 0;
+    }
+
+    .moments-seg.ui-segmented.ui-segmented {
+      padding: 1px;
+      gap: 0;
+    }
+
+    .moments-seg.ui-segmented.ui-segmented > button {
+      padding: 4px 3px;
+      font-size: 10px;
+      letter-spacing: -0.02em;
+    }
+  }
+}
+
+@media (min-width: 761px) and (max-width: 900px) {
+  .moments-bar {
+    padding: 0 4px;
+    gap: 4px;
+  }
+}
+
+.mnote {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--color-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.panel-body .note {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.pvnote {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 7px;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 8px;
+  background: var(--color-mechanaria-soft);
+  border: 1px solid var(--color-mechanaria);
+  color: #ece8ff;
+  font: 550 12px / 16px var(--font-sans);
+  white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pvnote .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: currentColor;
+}
+
+.pvnote .c-mec {
+  color: var(--color-mechanaria);
+}
+
+.pvnote-short {
+  display: none;
+}
+
+.clip.sug {
+  border-style: dashed;
+  border-color: var(--color-line-strong);
+  background: none;
+}
+
+.clip.sug:hover {
+  background: var(--color-raised);
+}
+
+.chip-mec {
+  background: var(--color-mechanaria-soft);
+  color: #c9beff;
+}
+
+.when {
+  display: grid;
+  gap: 0;
+}
+
+.when li {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  min-height: 30px;
+  border-top: 1px solid var(--color-line);
+  font-size: 12px;
+}
+
+.when li:first-child {
+  border-top: 0;
+}
+
+.when time {
+  color: var(--color-muted);
+}
+
+.when li.on {
+  background: var(--tint-soft);
+  box-shadow:
+    -6px 0 0 var(--tint-soft),
+    6px 0 0 var(--tint-soft);
+}
+
+.when button {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: inherit;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.when button:hover {
+  text-decoration: underline;
+}
+
+.allm {
+  justify-self: start;
+}
+
+@media (max-width: 1240px) and (min-width: 761px) {
+  .mnote {
+    display: none;
+  }
 }
 
 /* ---- Details panel ---- */
@@ -1752,6 +1954,83 @@ body {
     gap: 6px;
   }
 
+  .moments-bar .eyebrow,
+  .mnote {
+    display: none;
+  }
+
+  .moments-bar .moments-seg {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .moments-bar .moments-seg button {
+    height: auto;
+    min-height: 36px;
+    padding-inline: 2px;
+    font-size: 12px;
+    flex: 1 1 auto;
+  }
+
+  .chip-mec {
+    font-size: 11px;
+    height: 20px;
+    line-height: 18px;
+    padding: 0 7px;
+  }
+
+  .moments-bar .moments-seg .ic {
+    display: none;
+  }
+
+  .scene-toolbar:has(.pvnote) .elements-toggle .lng {
+    display: none;
+  }
+
+  .scene-toolbar:has(.pvnote) .elements-toggle {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .pvnote-long {
+    display: none;
+  }
+
+  .pvnote-short {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    min-width: 0;
+    overflow: hidden;
+    line-height: 16px;
+    max-height: 32px;
+    white-space: normal;
+  }
+
+  .pvnote-name {
+    white-space: nowrap;
+  }
+
+  .pvnote {
+    min-width: 0;
+    padding: 3px 6px;
+    white-space: normal;
+    line-height: 16px;
+    max-height: 38px;
+  }
+
+  .pvnote .dot {
+    display: none;
+  }
+
+  .panel-head .moment-again {
+    min-height: 36px;
+    height: 36px;
+  }
+
   .moments-bar .button-icon {
     width: 32px;
     min-width: 32px;
@@ -1830,6 +2109,123 @@ body {
 
 /* Container-driven bar compaction: switch points derive from measured control widths + reserve. */
 @media (min-width: 761px) {
+  /* When a selection breadcrumb shares the bar with the preview note, drop the trailing note first so the moment name never clips. */
+  @container sbar (max-width: 840px) {
+    .pvnote:where(:has(~ .selection-crumb)) .pvnote-long .long {
+      display: none;
+    }
+  }
+
+  @container sbar (max-width: 680px) {
+    .pvnote-long .long {
+      display: none;
+    }
+
+    .pvnote:where(:has(~ .selection-crumb)) ~ .layout-switch .layout-icon {
+      display: block;
+    }
+
+    .pvnote:where(:has(~ .selection-crumb)) ~ .layout-switch .layout-word {
+      display: none;
+    }
+
+    .pvnote:where(:has(~ .selection-crumb))
+      ~ .layout-switch.ui-segmented.ui-segmented
+      > button {
+      min-width: 30px;
+      padding: 4px 5px;
+    }
+  }
+
+  @container sbar (max-width: 560px) {
+    .pvnote-long {
+      display: none;
+    }
+
+    .pvnote-short {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      min-width: 0;
+      overflow: hidden;
+      line-height: 15px;
+      max-height: 30px;
+      white-space: normal;
+    }
+
+    .pvnote-name {
+      white-space: nowrap;
+    }
+
+    .pvnote {
+      padding: 3px 6px;
+      white-space: normal;
+      line-height: 15px;
+      max-height: 36px;
+    }
+
+    .pvnote .dot {
+      display: none;
+    }
+
+    .view-switch:where(:has(~ .pvnote)) .lng {
+      display: none;
+    }
+
+    .view-switch:where(:has(~ .pvnote)) .sht {
+      display: inline;
+    }
+
+    .view-switch:where(:has(~ .pvnote)).ui-segmented.ui-segmented > button {
+      padding: 4px 6px;
+      font-size: 12px;
+    }
+
+    .pvnote ~ .layout-switch .layout-icon {
+      display: block;
+    }
+
+    .pvnote ~ .layout-switch .layout-word {
+      display: none;
+    }
+
+    .pvnote ~ .layout-switch.ui-segmented.ui-segmented > button {
+      min-width: 30px;
+      padding: 4px 5px;
+    }
+  }
+
+  @container sbar (max-width: 450px) {
+    .pvnote ~ .spacer,
+    .pvnote ~ .selection-crumb,
+    .pvnote ~ .selection-clear {
+      display: none;
+    }
+
+    .pvnote {
+      flex: 0 1 auto;
+      font-size: 11px;
+      padding: 2px 5px;
+      line-height: 14px;
+      max-height: 34px;
+    }
+
+    .pvnote-short {
+      line-height: 14px;
+      max-height: 28px;
+    }
+
+    .view-switch:where(:has(~ .pvnote)).ui-segmented.ui-segmented > button {
+      padding: 4px 5px;
+      font-size: 11px;
+    }
+
+    .pvnote ~ .layout-switch.ui-segmented.ui-segmented > button {
+      min-width: 26px;
+      padding: 4px 4px;
+    }
+  }
+
   /* With portrait + selection: collapse layout to icons below 595px content width (needs ~572px full). */
   @container sbar (max-width: 595px) {
     .layout-switch:where(:has(~ .selection-crumb)) .layout-icon {
@@ -2181,7 +2577,7 @@ body {
   width: 100%;
 }
 
-.fx-panel .chip-mec {
+.chip-mec {
   background: var(--color-mechanaria-soft);
   color: #c9beff;
 }

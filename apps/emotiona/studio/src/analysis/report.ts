@@ -134,7 +134,7 @@ export function summarize(
     if (payout > effectiveWager) profit += tickets;
     else if (payout === effectiveWager) breakEven += tickets;
     else if (payout > 0n) partialReturn += tickets;
-    if (payout === cap) capFrequency += tickets;
+    if (payout >= cap) capFrequency += tickets;
   }
 
   // With D tickets and raw sums M_k, the variance numerator is D M_2 − M_1².
