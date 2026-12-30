@@ -209,6 +209,69 @@ test.describe("standalone page without a server", () => {
     expect(serverHtml).not.toContain('name="mechanaria-standalone"');
     expect(serverHtml).not.toContain('<meta name="robots" content="noindex">');
 
+    // Read the content of every written file in the server build and check for rounds and weights.
+    const standaloneJson = JSON.parse(
+      await readFile(join(standaloneOut, "game/standalone.json"), "utf8"),
+    ) as {
+      readonly mathIdentity: string;
+      readonly weights: readonly string[];
+      readonly rounds: readonly {
+        readonly total: string;
+        readonly wager: string;
+        readonly events: readonly unknown[];
+      }[];
+      readonly recordedRounds?: Readonly<
+        Record<
+          string,
+          {
+            readonly total: string;
+            readonly wager: string;
+            readonly events: readonly unknown[];
+          }
+        >
+      >;
+    };
+    const weightsPrefix = `"weights":[${standaloneJson.weights
+      .slice(0, 4)
+      .map((w) => JSON.stringify(w))
+      .join(",")}`;
+    const roundSignatures: string[] = [
+      `"snapshotId":"${standaloneJson.mathIdentity}"`,
+      ...Object.values(standaloneJson.recordedRounds ?? {}).map((r) =>
+        JSON.stringify(r.events),
+      ),
+      ...standaloneJson.rounds.slice(0, 5).map((r) => JSON.stringify(r.events)),
+    ];
+    const leakedFiles: string[] = [];
+    for (const file of serverFiles) {
+      const content = (await readFile(join(serverOut, file))).toString("utf8");
+      const hasWeights = content.includes(weightsPrefix);
+      const hasRounds =
+        roundSignatures.some((sig) => content.includes(sig)) ||
+        /"wager":"\d+"[^}]*"events":\[/.test(content);
+      if (hasWeights || hasRounds) {
+        leakedFiles.push(
+          `${file} (${[hasRounds && "rounds", hasWeights && "weights"].filter(Boolean).join("+")})`,
+        );
+      }
+    }
+    // workbench.html is the one documented exception: it holds only the five recorded
+    // workbench rounds (pre-existing before this slice) and no pool weights.
+    expect(leakedFiles).toEqual(["workbench.html (rounds)"]);
+    const workbenchHtml = await readFile(
+      join(serverOut, "workbench.html"),
+      "utf8",
+    );
+    const embeddedMatch = workbenchHtml.match(
+      /<script[^>]*id="recorded-rounds"[^>]*>([\s\S]*?)<\/script>/,
+    );
+    expect(embeddedMatch).not.toBeNull();
+    const embeddedRounds = JSON.parse(embeddedMatch![1]!) as Record<
+      string,
+      unknown
+    >;
+    expect(Object.keys(embeddedRounds)).toHaveLength(5);
+
     // noIndex: false in page.json omits the robots meta tag.
     const idxRoot = join(temp, "idx-src");
     await mkdir(idxRoot, { recursive: true });
