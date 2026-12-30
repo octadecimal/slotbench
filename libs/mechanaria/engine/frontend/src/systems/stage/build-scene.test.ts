@@ -1450,4 +1450,71 @@ describe("buildScene", () => {
     table.dispose();
     expect(slot00.parentRenderLayer).toBeNull();
   });
+
+  it("F10: built.dispose() destroys the scene container, BoxLayer, DigitTextLayer, and unregisters gpuHooks across 20 cycles", () => {
+    const textureProviders = new Set<() => unknown>();
+    const restoreCallbacks = new Set<() => void>();
+    const textProviders = new Set<() => string>();
+    const gpuHooks = {
+      registerTextures: (fn: () => readonly Texture[]) => {
+        textureProviders.add(fn);
+        return () => {
+          textureProviders.delete(fn);
+        };
+      },
+      registerRestore: (fn: () => void) => {
+        restoreCallbacks.add(fn);
+        return () => {
+          restoreCallbacks.delete(fn);
+        };
+      },
+      registerText: (fn: () => string) => {
+        textProviders.add(fn);
+        return () => {
+          textProviders.delete(fn);
+        };
+      },
+    };
+    const scene = readScene(wholeGame);
+    const textures = sceneTextures(scene);
+    for (let i = 0; i < 20; i++) {
+      const built = buildScene(
+        scene,
+        textures,
+        () => {},
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        gpuHooks,
+      );
+      const reelEl = built.elements.get("reels")!;
+      const drawing = reelEl.attachDrawing();
+      drawing.draw([
+        {
+          shape: "rectangle",
+          x: 0,
+          y: 0,
+          width: 40,
+          height: 40,
+          fill: "#ffffff",
+        },
+      ]);
+      const digits = reelEl.attachText({
+        size: 24,
+        color: "#ffffff",
+        digits: true,
+      });
+      void digits;
+      expect(built.container.destroyed).toBe(false);
+      expect(textureProviders.size).toBeGreaterThan(0);
+      expect(textProviders.size).toBeGreaterThan(0);
+
+      built.dispose();
+      expect(built.container.destroyed).toBe(true);
+      expect(textureProviders.size).toBe(0);
+      expect(restoreCallbacks.size).toBe(0);
+      expect(textProviders.size).toBe(0);
+    }
+  });
 });

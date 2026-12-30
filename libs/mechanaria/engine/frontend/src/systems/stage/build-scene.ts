@@ -1310,6 +1310,7 @@ export function buildScene(
         if (!node.destroyed) node.destroy({ children: true });
       }
       detachedDisposables.length = 0;
+      if (!container.destroyed) container.destroy({ children: true });
     },
     /** Restores an artwork sprite's local transform to its current look/layout rest matrix. */
     resetArtTransform(id: string) {

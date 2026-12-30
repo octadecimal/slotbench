@@ -340,6 +340,15 @@ export class DrawnPart implements StagePart {
         }
       });
       const leave = typeof within === "object" ? undefined : this.onLayout(fit);
+      const cleanup = () => {
+        if (destroyed) return;
+        destroyed = true;
+        leave?.();
+        unregisterRestore?.();
+        unregisterText?.();
+        digitLayer.destroy();
+      };
+      digitLayer.container.once("destroyed", cleanup);
       return {
         write: (words) => {
           if (destroyed) throw removed("text");
@@ -401,11 +410,7 @@ export class DrawnPart implements StagePart {
         },
         remove: () => {
           if (destroyed) return;
-          destroyed = true;
-          leave?.();
-          unregisterRestore?.();
-          unregisterText?.();
-          digitLayer.destroy();
+          cleanup();
           this.#changed();
         },
       };
@@ -441,6 +446,10 @@ export class DrawnPart implements StagePart {
       !text.destroyed && text.visible ? text.text : "",
     );
     const leave = typeof within === "object" ? undefined : this.onLayout(fit);
+    text.once("destroyed", () => {
+      leave?.();
+      unregisterText?.();
+    });
     return {
       write: (words) => {
         if (text.destroyed) throw removed("text");
@@ -508,6 +517,13 @@ export class DrawnPart implements StagePart {
     const parent = slot ? this.#fallbackSlot(slot) : this.#attached;
     parent.addChild(layer.container);
     let destroyed = false;
+    const cleanup = () => {
+      if (destroyed) return;
+      destroyed = true;
+      unregister?.();
+      layer.destroy();
+    };
+    layer.container.once("destroyed", cleanup);
     return {
       draw: (shapes) => {
         if (destroyed) throw removed("drawing");
@@ -523,9 +539,7 @@ export class DrawnPart implements StagePart {
       },
       remove: () => {
         if (destroyed) return;
-        destroyed = true;
-        unregister?.();
-        layer.destroy();
+        cleanup();
         this.#changed();
       },
     };
@@ -634,6 +648,16 @@ export class DrawnPart implements StagePart {
       this.#shownByRow.set(row, readShown);
     }
     this.#symbolNodes.add(refresh);
+    const cleanupSymbol = () => {
+      if (isRemoved) return;
+      isRemoved = true;
+      this.#symbolNodes.delete(refresh);
+      if (row !== undefined && this.#shownByRow.get(row) === readShown) {
+        this.#shownByRow.delete(row);
+      }
+      unregisterCell?.();
+    };
+    symbolSprite.once("destroyed", cleanupSymbol);
     return {
       show: (id) => {
         if (isRemoved) throw removed("symbol");
@@ -709,12 +733,7 @@ export class DrawnPart implements StagePart {
       },
       remove: () => {
         if (isRemoved) return;
-        isRemoved = true;
-        this.#symbolNodes.delete(refresh);
-        if (row !== undefined && this.#shownByRow.get(row) === readShown) {
-          this.#shownByRow.delete(row);
-        }
-        unregisterCell?.();
+        cleanupSymbol();
         if (slot) slot.destroy({ children: true });
         else if (homeSlot && cellContainer) {
           if (!cellContainer.destroyed)
