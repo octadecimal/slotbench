@@ -403,6 +403,16 @@ export async function readGameFolder(folder: string) {
     }
     rounds.set(file.slice(0, -5), round);
   }
+  if (page?.recordedRounds) {
+    for (const [index, entry] of page.recordedRounds.entries()) {
+      if (!rounds.has(entry.round)) {
+        problem(
+          pageFile,
+          `recordedRounds/${index}/round: Unknown recorded round "${entry.round}".`,
+        );
+      }
+    }
+  }
 
   if (
     faults.length ||

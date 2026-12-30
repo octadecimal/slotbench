@@ -3,6 +3,7 @@ import { dirname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { check, mustPass } from "mechanaria-engine-core/contract";
+import { checkPage } from "mechanaria-engine-core/document";
 import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
 import { readGameFolder } from "mechanaria-game-folder";
 import { z } from "zod";
@@ -144,7 +145,8 @@ async function builtFiles(out) {
   );
   const paths = new Set(publicDocs);
   try {
-    await read("page.json");
+    const pageBytes = await read("page.json");
+    mustPass("The page", checkPage(JSON.parse(pageBytes.toString("utf8"))));
     paths.add("page.json");
   } catch (error) {
     if (!(error instanceof Error && error.code === "ENOENT")) throw error;
