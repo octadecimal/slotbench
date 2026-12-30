@@ -143,7 +143,10 @@ export function MovementPanel({ clip }: { readonly clip: Movement }) {
           </span>
         </div>
         <p className="panel-sub">
-          {subjectName} · Movement. {movementKindSentence(clip)} Played live.
+          {subjectName} · Movement. {movementKindSentence(clip)}{" "}
+          {clipStatus?.stillInLayout
+            ? (clipStatus.stillReason ?? "Not visible in this layout.")
+            : "Played live."}
         </p>
       </div>
 

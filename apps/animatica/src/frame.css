@@ -2225,6 +2225,10 @@ body {
   touch-action: none;
 }
 
+.mov-panel .f {
+  grid-template-columns: 84px minmax(0, 1fr) 52px;
+}
+
 .mov-panel .seg {
   grid-column: 2 / 4;
   display: inline-flex;
@@ -2237,7 +2241,7 @@ body {
 }
 
 .mov-panel .seg button {
-  flex: 1 1 auto;
+  flex: 1;
   min-height: 26px;
   padding: 4px 5px;
   border: 0;
@@ -2256,7 +2260,7 @@ body {
 .mov-panel .seg button[aria-pressed="true"] {
   background: var(--color-raised);
   color: var(--color-foreground);
-  box-shadow: inset 0 0 0 1px var(--color-line-strong);
+  box-shadow: inset 0 -2px var(--color-action);
 }
 
 .fx-panel .toggle {
@@ -2617,6 +2621,11 @@ body {
 .mov-strip .sh .sh-time,
 .mov-strip .sh .sh-repeat {
   flex-shrink: 0;
+}
+
+.mov-strip .sh .chip-own {
+  background: var(--tint-soft);
+  color: var(--tint-text);
 }
 
 .mov-strip .sh .opt {
@@ -3401,7 +3410,7 @@ body {
     font-size: 10px;
   }
 
-  .fx-panel .f {
+  .mov-panel .f {
     min-height: 44px;
     font-size: 13px;
   }

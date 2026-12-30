@@ -131,7 +131,9 @@ export function movementCapabilities(clip: Movement): {
 export function movementKindSentence(clip: Movement): string {
   const { bends, movesWhole, swapsPictures } = movementCapabilities(clip);
   const parts: string[] = [];
-  if (bends) {
+  if (movesWhole && bends) {
+    parts.push("The picture moves as a whole and bends.");
+  } else if (bends) {
     parts.push("The picture bends.");
   } else if (movesWhole) {
     parts.push("The picture moves as a whole.");
@@ -140,11 +142,7 @@ export function movementKindSentence(clip: Movement): string {
     parts.push("The picture changes.");
   }
   if (parts.length === 0) {
-    parts.push(
-      clip.bones.length > 0
-        ? "The picture bends."
-        : "The picture moves as a whole.",
-    );
+    parts.push("The picture moves as a whole.");
   }
   return parts.join(" ");
 }
