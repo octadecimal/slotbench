@@ -27,6 +27,8 @@ export function SceneToolbar() {
     setSolo,
     showMarks,
     toggleMarks,
+    activeMoment,
+    momentDone,
   } = studio;
 
   const openEffectClip =
@@ -114,7 +116,19 @@ export function SceneToolbar() {
           },
         ]}
       />
-      {!solo && !openEffectClip && !openMovementClip && !openSequence ? (
+      {!solo && activeMoment !== null ? (
+        <div className="pvnote" role="status">
+          <span className="dot c-mec" aria-hidden="true" />
+          <span className="pvnote-long">
+            Preview of “{activeMoment}”{momentDone ? ", finished" : ""}
+            <span className="long"> · timing belongs to Mechanaria</span>
+          </span>
+          <span className="pvnote-short">
+            Preview: <span className="pvnote-name">{activeMoment}</span>
+            {momentDone ? ", finished" : ""}
+          </span>
+        </div>
+      ) : !solo && !openEffectClip && !openMovementClip && !openSequence ? (
         <Button
           type="button"
           size="small"

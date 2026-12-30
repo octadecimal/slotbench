@@ -73,6 +73,27 @@ export {
   type StoreProblem,
 } from "./document.js";
 export {
+  isIdleClipName,
+  MOMENT_TIMING,
+  momentCellState,
+  momentIdleAllowed,
+  momentPlan,
+  momentRowIsLit,
+  normalizeMomentClipName,
+  PREVIEW_MOMENTS,
+  type MomentCellMode,
+  type MomentCellQuery,
+  type MomentCellState,
+  type MomentMissingEntry,
+  type MomentPlan,
+  type MomentPlanOptions,
+  type MomentPlayEntry,
+  type MomentPlayInterval,
+  type MomentPlayRow,
+  type MomentTarget,
+  type PreviewMoment,
+} from "./moment-plan.js";
+export {
   addedClipDifference,
   computeSizes,
   DEFAULT_BUDGET_BYTES,

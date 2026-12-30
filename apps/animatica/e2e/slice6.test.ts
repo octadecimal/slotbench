@@ -2671,4 +2671,350 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
     expect(putCount).toBe(putsMov);
   });
+
+  test("Slice 6 + 13: paused idle in second round -> Spin -> This clip restores exact time, picture, paused state, and play button", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    // Keep only guardian-idle so no unrelated ambient fireflies drift the canvas across Spin's clock.
+    const singleIdleMotion: MotionDocument | undefined = bundle.motion
+      ? {
+          ...bundle.motion,
+          clips: bundle.motion.clips.filter((c) => c.id === "guardian-idle"),
+        }
+      : undefined;
+    await mountMockStore(page, {
+      ...bundle,
+      motion: singleIdleMotion,
+      title: "Starlight Meadow",
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    await openMovementClip(page, "Pip the fox", "idle");
+    await pauseIfPlaying(page);
+    const startAt = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? 0,
+    );
+    // Pause in second round (3500 ms on 2800 ms loop -> 700 ms local time)
+    await page.evaluate((t) => window.__animatica?.seek(t), startAt + 3500);
+    const timeBefore = await page.evaluate(
+      () => window.__animatica?.getMovementTimeMs() ?? -1,
+    );
+    expect(timeBefore).toBeCloseTo(700, 0);
+
+    // Moments bar shows "This clip" selected
+    const thisClipBtn = page
+      .locator(".moments-seg button")
+      .filter({ hasText: "This clip" });
+    await expect(thisClipBtn).toHaveAttribute("aria-checked", "true");
+    const guardianBefore = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.elementMeshX.guardian,
+    );
+    const shotBefore = await page.locator(".stage canvas").screenshot();
+
+    // Start Spin: movement panel stays open, note shows, movement playhead stands still
+    await page
+      .locator(".moments-seg button")
+      .filter({ hasText: "Spin" })
+      .click();
+    await expect(page.locator(".mov-panel")).toBeVisible();
+    await expect(page.locator(".pvnote")).toBeVisible();
+    await page.waitForTimeout(250);
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(700, 0);
+    const shotDuringSpin = await page.locator(".stage canvas").screenshot();
+    expect(Buffer.compare(shotBefore, shotDuringSpin)).not.toBe(0);
+
+    // Back to "This clip": exact same time, exact same canvas picture & mesh X, paused, Play button ready
+    await thisClipBtn.click();
+    await expect(page.locator(".pvnote")).toHaveCount(0);
+    await expect(thisClipBtn).toHaveAttribute("aria-checked", "true");
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(700, 0);
+    await expect(
+      page.getByRole("button", { name: "Play everything" }),
+    ).toBeVisible();
+    const guardianAfter = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.elementMeshX.guardian,
+    );
+    expect(guardianAfter).toEqual(guardianBefore);
+    const shotAfter = await page.locator(".stage canvas").screenshot();
+    expect(Buffer.compare(shotBefore, shotAfter)).toBe(0);
+  });
+
+  test("Slice 6 + 13: playing idle -> Spin -> layout turn -> This clip stays playing at saved time, and auto-finish returns to movement", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    await openMovementClip(page, "Pip the fox", "idle");
+    const startAt = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? 0,
+    );
+    await page.evaluate((t) => window.__animatica?.seek(t), startAt + 3500);
+    await expect(
+      page.getByRole("button", { name: "Pause everything" }),
+    ).toBeVisible();
+
+    const thisClipBtn = page
+      .locator(".moments-seg button")
+      .filter({ hasText: "This clip" });
+    await page
+      .locator(".moments-seg button")
+      .filter({ hasText: "Spin" })
+      .click();
+    await expect(page.locator(".pvnote")).toBeVisible();
+    const frozenTime = await page.evaluate(
+      () => window.__animatica?.getMovementTimeMs() ?? -1,
+    );
+    expect(frozenTime).toBeGreaterThanOrEqual(680);
+
+    // Turn layout while Spin runs
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await expect(page.locator(".mov-panel")).toBeVisible();
+    await expect(page.locator(".pvnote")).toBeVisible();
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(frozenTime, 0);
+
+    // Return via "This clip": still playing, play/pause button says Pause, time resumes from frozenTime
+    await thisClipBtn.click();
+    await expect(page.locator(".pvnote")).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Pause everything" }),
+    ).toBeVisible();
+    const resumedTime = await page.evaluate(
+      () => window.__animatica?.getMovementTimeMs() ?? -1,
+    );
+    expect(resumedTime).toBeGreaterThanOrEqual(frozenTime - 5);
+    await page.waitForTimeout(200);
+    const laterTime = await page.evaluate(
+      () => window.__animatica?.getMovementTimeMs() ?? -1,
+    );
+    expect(laterTime).not.toBeCloseTo(resumedTime, 0);
+
+    // Moment ending by itself returns to the open movement
+    await page
+      .locator(".moments-seg button")
+      .filter({ hasText: /^Win$/ })
+      .click();
+    await expect(page.locator(".pvnote")).toBeVisible();
+    const dur = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.momentDurationMs ?? 3000,
+    );
+    await page.evaluate((d) => window.__animatica?.seek(d + 200), dur);
+    await expect(page.locator(".pvnote")).toHaveCount(0);
+    await expect(thisClipBtn).toHaveAttribute("aria-checked", "true");
+    await expect(page.locator(".mov-panel")).toBeVisible();
+  });
+
+  test("Slice 6 + 13: Strength changed during Win updates moment without restarting, keeps movement time, Undo works during moment, and Escape twice closes", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    let putCount = 0;
+    await mountMockStore(page, {
+      ...bundle,
+      title: "Starlight Meadow",
+      onPut() {
+        putCount += 1;
+      },
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    await openMovementClip(page, "Golden crown", "win");
+    await pauseIfPlaying(page);
+    const startAt = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? 0,
+    );
+    await page.evaluate((t) => window.__animatica?.seek(t), startAt + 450);
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(450, 0);
+
+    // Start Win and pause Win at 300 ms so canvas comparison is deterministic
+    await page
+      .locator(".moments-seg button")
+      .filter({ hasText: /^Win$/ })
+      .click();
+    await expect(page.locator(".pvnote")).toBeVisible();
+    await pauseIfPlaying(page);
+    await page.evaluate(() => window.__animatica?.seek(300));
+    const winBefore = await page.locator(".stage canvas").screenshot();
+
+    // Change Strength via real touch drag during Win: 1 gesture = 1 PUT, Win updates without restarting,
+    // and crown win's own frozen time stays at 450 ms.
+    const cdp = await page.context().newCDPSession(page);
+    const strBox = await page.locator("#s-strength").boundingBox();
+    if (!strBox) throw new Error("Missing #s-strength box");
+    const putsBefore = putCount;
+    const sx = strBox.x + strBox.width / 2;
+    const sy = strBox.y + strBox.height / 2;
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: sx, y: sy, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: strBox.x + strBox.width - 4, y: sy, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    await expect.poll(() => putCount).toBe(putsBefore + 1);
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("180%");
+    await expect(page.locator(".pvnote")).toBeVisible();
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(450, 0);
+    const winAfterStrength = await page.locator(".stage canvas").screenshot();
+    expect(Buffer.compare(winBefore, winAfterStrength)).not.toBe(0);
+
+    // Undo during the moment reverts Strength to 100%, keeps Win running and movement time at 450 ms
+    await page.keyboard.press("Control+z");
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
+    await expect(page.locator(".pvnote")).toBeVisible();
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(450, 0);
+    const winAfterUndo = await page.locator(".stage canvas").screenshot();
+    expect(Buffer.compare(winBefore, winAfterUndo)).toBe(0);
+
+    // Escape #1: ends the moment, keeps movement panel open at 450 ms
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".pvnote")).toHaveCount(0);
+    await expect(page.locator(".mov-panel")).toBeVisible();
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(450, 0);
+
+    // Escape #2: closes movement panel back to Golden crown clip list with focus on win
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".mov-panel")).toBeHidden();
+    await expect(page.locator(".panel-head h2")).toHaveText("Golden crown");
+  });
+
+  test("Slice 6 + 13: top bar at 768 and 390 wide with preview note and long movement name gives note priority and truncates path", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const longName =
+      "very long movement clip name that should yield with ellipsis";
+    const modifiedMotion: MotionDocument | undefined = bundle.motion
+      ? {
+          ...bundle.motion,
+          clips: bundle.motion.clips.map((c) =>
+            c.id === "guardian-idle" ? { ...c, name: longName } : c,
+          ),
+        }
+      : undefined;
+    await mountMockStore(page, {
+      ...bundle,
+      motion: modifiedMotion,
+      title: "Starlight Meadow",
+    });
+
+    for (const width of [768, 390]) {
+      await page.setViewportSize({ width, height: width <= 760 ? 844 : 900 });
+      await page.goto("/");
+      await openMovementClip(page, "Pip the fox", longName);
+      await page
+        .locator(".moments-seg button")
+        .filter({ hasText: "Big win" })
+        .click();
+      await expect(page.locator(".pvnote")).toBeVisible();
+
+      const layoutCheck = await page.evaluate(() => {
+        const docOverflow =
+          document.documentElement.scrollWidth >
+          document.documentElement.clientWidth;
+        const bar = document
+          .querySelector(".scene-toolbar")
+          ?.getBoundingClientRect();
+        const note = document.querySelector(".pvnote");
+        const noteRect = note?.getBoundingClientRect();
+        const crumb = document.querySelector(".selection-crumb");
+        const crumbStyle = crumb ? getComputedStyle(crumb) : null;
+        const crumbRect =
+          crumb && crumbStyle?.display !== "none"
+            ? crumb.getBoundingClientRect()
+            : null;
+        let noteTextClipped = false;
+        if (note && noteRect) {
+          const walker = document.createTreeWalker(note, NodeFilter.SHOW_TEXT);
+          let n: Node | null;
+          while ((n = walker.nextNode())) {
+            if (!n.textContent?.trim()) continue;
+            const parent = n.parentElement;
+            if (!parent || getComputedStyle(parent).display === "none")
+              continue;
+            const range = document.createRange();
+            range.selectNodeContents(n);
+            const r = range.getBoundingClientRect();
+            if (
+              r.width > 0 &&
+              (r.left < noteRect.left - 1 || r.right > noteRect.right + 1)
+            ) {
+              noteTextClipped = true;
+            }
+          }
+        }
+        return {
+          docOverflow,
+          noteVisible: Boolean(noteRect && noteRect.width > 0),
+          noteTextClipped,
+          noteInsideBar: Boolean(
+            bar &&
+            noteRect &&
+            noteRect.left >= bar.left - 1 &&
+            noteRect.right <= bar.right + 1,
+          ),
+          crumbVisible: Boolean(crumbRect && crumbRect.width > 0),
+          crumbEllipsis:
+            crumbStyle?.textOverflow === "ellipsis" &&
+            crumbStyle.overflow === "hidden",
+          crumbAfterNote: Boolean(
+            !crumbRect || (noteRect && crumbRect.left >= noteRect.right - 1),
+          ),
+          crumbInsideBar: Boolean(
+            !crumbRect || (bar && crumbRect.right <= bar.right + 1),
+          ),
+        };
+      });
+      expect(layoutCheck.docOverflow, `overflow at ${width.toString()}`).toBe(
+        false,
+      );
+      expect(
+        layoutCheck.noteVisible,
+        `note visible at ${width.toString()}`,
+      ).toBe(true);
+      expect(
+        layoutCheck.noteTextClipped,
+        `note not clipped at ${width.toString()}`,
+      ).toBe(false);
+      expect(
+        layoutCheck.noteInsideBar,
+        `note inside bar at ${width.toString()}`,
+      ).toBe(true);
+      expect(
+        layoutCheck.crumbAfterNote,
+        `crumb after note at ${width.toString()}`,
+      ).toBe(true);
+      expect(
+        layoutCheck.crumbInsideBar,
+        `crumb inside bar at ${width.toString()}`,
+      ).toBe(true);
+      if (layoutCheck.crumbVisible) {
+        expect(layoutCheck.crumbEllipsis).toBe(true);
+      }
+    }
+  });
 });

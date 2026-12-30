@@ -2,7 +2,11 @@ import type {
   DocumentProblem,
   DocumentState,
 } from "@slotbench/animatica-document";
-import { clipPictureIds, rigPictureIds } from "@slotbench/animatica-document";
+import {
+  clipPictureIds,
+  isIdleClipName,
+  rigPictureIds,
+} from "@slotbench/animatica-document";
 import {
   clipEnd,
   clipSubject,
@@ -642,6 +646,7 @@ export interface StageHitBox {
 export interface SceneAnalysis {
   readonly layout: LayoutName;
   readonly hasPortraitLayout: boolean;
+  readonly hasReels: boolean;
   readonly sceneSize: { readonly width: number; readonly height: number };
   readonly motionUnusable: DocumentProblem | undefined;
   readonly railEntries: readonly RailEntry[];
@@ -660,10 +665,7 @@ export interface SceneAnalysis {
   readonly itemByKey: (key: string) => SceneItem | undefined;
 }
 
-/** Single check for whether a clip name is an idle clip. */
-export function isIdleClipName(name: string): boolean {
-  return name.trim() === "idle";
-}
+export { isIdleClipName };
 
 const RIG_BREAKING_CODES = new Set<DocumentProblem["code"]>([
   "duplicate-rig",
@@ -1495,9 +1497,16 @@ export function analyzeScene(
     }
   }
 
+  const hasReels =
+    reelsVisible &&
+    drawn.cells.length > 0 &&
+    scene.grid.columns > 0 &&
+    scene.grid.rows > 0;
+
   return {
     layout,
     hasPortraitLayout,
+    hasReels,
     sceneSize,
     motionUnusable,
     railEntries,
