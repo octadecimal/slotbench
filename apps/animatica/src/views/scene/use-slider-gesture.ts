@@ -28,6 +28,11 @@ export interface SliderGestureStudio {
   readonly cancelGesture: (owner: string) => void;
 }
 
+interface ResumeAnchor {
+  readonly value: number;
+  readonly clientX: number;
+}
+
 interface ActivePageGesture {
   readonly instanceId: number;
   readonly studio: SliderGestureStudio;
@@ -40,7 +45,8 @@ interface ActivePageGesture {
   readonly key?: string | undefined;
   readonly onPointerMove?:
     ((e: PointerEvent) => DocumentCommand | null) | undefined;
-  resumeViaPointerMove?: boolean | undefined;
+  lastClientX?: number | undefined;
+  resumeAnchor?: ResumeAnchor | undefined;
 }
 
 interface BlockedPointer {
@@ -59,19 +65,19 @@ const pageGesture: {
   active: ActivePageGesture | null;
   readonly controls: Map<string, ControlBinding>;
   readonly blockedPointers: Map<number, BlockedPointer>;
-  readonly cancelledPointers: Set<number>;
-  readonly cancelledControls: Set<string>;
+  /** pointerId -> controlKey for a held pointer whose gesture already ended. */
+  readonly cancelledPointers: Map<number, string>;
+  /** key -> controlKey for a held key whose gesture already ended. */
+  readonly cancelledKeys: Map<string, string>;
   readonly blockedKeys: Set<string>;
-  readonly cancelledKeys: Set<string>;
   listenerCount: number;
 } = {
   active: null,
   controls: new Map(),
   blockedPointers: new Map(),
-  cancelledPointers: new Set(),
-  cancelledControls: new Set(),
+  cancelledPointers: new Map(),
+  cancelledKeys: new Map(),
   blockedKeys: new Set(),
-  cancelledKeys: new Set(),
   listenerCount: 0,
 };
 
@@ -111,23 +117,56 @@ function syncAllControlInputs() {
   }
 }
 
+function isControlCancelled(key: string): boolean {
+  for (const cancelledKey of pageGesture.cancelledPointers.values()) {
+    if (cancelledKey === key) return true;
+  }
+  for (const cancelledKey of pageGesture.cancelledKeys.values()) {
+    if (cancelledKey === key) return true;
+  }
+  return false;
+}
+
+/**
+ * Single retirement path when a gesture ends before its press releases
+ * (Escape, Undo, Redo, layout switch, lost capture, blur, or pointercancel).
+ * The gesture ends immediately, while the held press stays marked dead until
+ * its pointerup/pointercancel/keyup so residual input never fires standalone.
+ */
+function retireActivePageGesture(
+  g: ActivePageGesture,
+  keepPressDeadUntilUp: boolean,
+) {
+  pageGesture.active = null;
+  const key = controlKey(g.instanceId, g.controlId);
+  if (g.mode === "pointer" && g.pointerId !== undefined) {
+    if (keepPressDeadUntilUp) {
+      pageGesture.cancelledPointers.set(g.pointerId, key);
+    } else {
+      pageGesture.cancelledPointers.delete(g.pointerId);
+    }
+  } else if (g.mode === "key" && g.key !== undefined) {
+    if (keepPressDeadUntilUp) {
+      pageGesture.cancelledKeys.set(g.key, key);
+    } else {
+      pageGesture.cancelledKeys.delete(g.key);
+    }
+  }
+  syncAllControlInputs();
+}
+
 /**
  * The document is the single authority for whether a gesture is open.
  * An owner on the page counts only while the document still holds that exact
- * gesture; if it was closed externally (for example by Undo, Redo, or closing
- * the panel), drop the stale page lock before anything checks who holds the page.
+ * gesture; if it was closed externally (Undo, Redo, layout switch, Back),
+ * retire the gesture through the same path as Escape so the still-held press
+ * stays dead until released.
  */
 function livePageGesture(): ActivePageGesture | null {
   const g = pageGesture.active;
   if (!g) return null;
   if (g.studio.activeGestureOwner() !== g.owner) {
-    pageGesture.active = null;
-    pageGesture.blockedPointers.clear();
-    pageGesture.blockedKeys.clear();
-    pageGesture.cancelledPointers.clear();
-    pageGesture.cancelledKeys.clear();
-    pageGesture.cancelledControls.clear();
-    syncAllControlInputs();
+    retireActivePageGesture(g, true);
     return null;
   }
   return g;
@@ -148,21 +187,7 @@ function isControlBlockedByPointer(
 export function cancelActivePageGesture(keepPointerUntilUp: boolean): boolean {
   const g = livePageGesture();
   if (!g) return false;
-  pageGesture.active = null;
-  if (g.mode === "pointer" && g.pointerId !== undefined) {
-    if (keepPointerUntilUp) {
-      pageGesture.cancelledPointers.add(g.pointerId);
-      pageGesture.cancelledControls.add(controlKey(g.instanceId, g.controlId));
-    } else {
-      pageGesture.cancelledPointers.delete(g.pointerId);
-      if (pageGesture.cancelledPointers.size === 0) {
-        pageGesture.cancelledControls.clear();
-      }
-    }
-  } else if (g.mode === "key" && g.key !== undefined) {
-    pageGesture.cancelledKeys.add(g.key);
-    pageGesture.cancelledControls.add(controlKey(g.instanceId, g.controlId));
-  }
+  retireActivePageGesture(g, keepPointerUntilUp);
   g.studio.cancelGesture(g.owner);
   syncAllControlInputs();
   return true;
@@ -172,7 +197,16 @@ function setNativeRangeValue(el: HTMLInputElement, nextStr: string) {
   Reflect.set(HTMLInputElement.prototype, "value", nextStr, el);
 }
 
-function driveRangeInputFromClientX(el: HTMLInputElement, clientX: number) {
+/**
+ * Continue driving a range input from the exact value and horizontal position
+ * finger 1 held when a blocking second contact lifted: no horizontal movement
+ * means zero change, and moving back to anchor.clientX restores anchor.value.
+ */
+function driveRangeInputFromDelta(
+  el: HTMLInputElement,
+  anchor: ResumeAnchor,
+  clientX: number,
+) {
   const rect = el.getBoundingClientRect();
   if (rect.width <= 0) return;
   const min = Number(el.min);
@@ -182,26 +216,46 @@ function driveRangeInputFromClientX(el: HTMLInputElement, clientX: number) {
   const step = Number.isFinite(parsedStep) && parsedStep > 0 ? parsedStep : 1;
   const thumbHalf = 9;
   const usable = Math.max(1, rect.width - thumbHalf * 2);
-  const frac = Math.max(
-    0,
-    Math.min(1, (clientX - (rect.left + thumbHalf)) / usable),
-  );
-  const raw = min + frac * (max - min);
-  const stepped = Math.max(
-    min,
-    Math.min(max, min + Math.round((raw - min) / step) * step),
-  );
-  // Avoid floating-point drift like 0.30000000000000004 for decimal steps.
+  const dx = clientX - anchor.clientX;
+  const deltaValue = (dx / usable) * (max - min);
+  const steppedDelta = Math.round(deltaValue / step) * step;
+  const nextVal = Math.max(min, Math.min(max, anchor.value + steppedDelta));
   const decimals = (el.step.split(".")[1] ?? "").length;
-  const nextStr = decimals > 0 ? stepped.toFixed(decimals) : stepped.toString();
+  const nextStr = decimals > 0 ? nextVal.toFixed(decimals) : nextVal.toString();
   if (el.value === nextStr) return;
   setNativeRangeValue(el, nextStr);
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+function captureResumeAnchorIfUnblocked(instanceId: number, controlId: string) {
+  const g = livePageGesture();
+  if (
+    !g ||
+    g.mode !== "pointer" ||
+    g.onPointerMove ||
+    g.instanceId !== instanceId ||
+    g.controlId !== controlId ||
+    isControlBlockedByPointer(instanceId, controlId)
+  ) {
+    return;
+  }
+  const key = controlKey(instanceId, controlId);
+  const entry = pageGesture.controls.get(key);
+  const value = Number(entry?.value ?? entry?.el?.value);
+  if (Number.isFinite(value) && g.lastClientX !== undefined) {
+    g.resumeAnchor = { value, clientX: g.lastClientX };
+  }
+}
+
 function handleWindowPointerMove(e: PointerEvent) {
+  // If a mouse button was released outside the window so pointerup was missed,
+  // drop any stale cancelled mark for that mouse pointer once buttons === 0.
+  if (e.pointerType === "mouse" && e.buttons === 0) {
+    pageGesture.cancelledPointers.delete(e.pointerId);
+  }
   const g = livePageGesture();
   if (!g || g.mode !== "pointer" || g.pointerId !== e.pointerId) return;
+  g.lastClientX = e.clientX;
   if (g.onPointerMove) {
     const cmd = g.onPointerMove(e);
     if (cmd !== null) {
@@ -209,18 +263,15 @@ function handleWindowPointerMove(e: PointerEvent) {
     }
     return;
   }
-  // When a second contact landed and lifted on the same <input type="range">,
-  // Chromium's native range drag stops firing `input` for the first finger even
-  // though `pointermove` keeps arriving. Drive the range input from finger 1's X.
   if (
-    g.resumeViaPointerMove &&
+    g.resumeAnchor !== undefined &&
     !isControlBlockedByPointer(g.instanceId, g.controlId)
   ) {
     const entry = pageGesture.controls.get(
       controlKey(g.instanceId, g.controlId),
     );
     if (entry?.el && entry.el.isConnected) {
-      driveRangeInputFromClientX(entry.el, e.clientX);
+      driveRangeInputFromDelta(entry.el, g.resumeAnchor, e.clientX);
     }
   }
 }
@@ -229,28 +280,19 @@ function handleWindowPointerUp(e: PointerEvent) {
   const blocked = pageGesture.blockedPointers.get(e.pointerId);
   if (blocked) {
     pageGesture.blockedPointers.delete(e.pointerId);
-    const activeAfterUnblock = livePageGesture();
-    if (
-      activeAfterUnblock &&
-      activeAfterUnblock.mode === "pointer" &&
-      !activeAfterUnblock.onPointerMove &&
-      activeAfterUnblock.instanceId === blocked.instanceId &&
-      activeAfterUnblock.controlId === blocked.controlId
-    ) {
-      activeAfterUnblock.resumeViaPointerMove = true;
-    }
+    captureResumeAnchorIfUnblocked(blocked.instanceId, blocked.controlId);
     syncControlInput(controlKey(blocked.instanceId, blocked.controlId));
   }
+  // Check livePageGesture BEFORE clearing cancelledPointers so a press whose
+  // gesture was ended externally (Undo/Redo/layout) is retired and then
+  // immediately unmarked on this release.
+  const g = livePageGesture();
   if (pageGesture.cancelledPointers.delete(e.pointerId)) {
-    if (pageGesture.cancelledPointers.size === 0) {
-      pageGesture.cancelledControls.clear();
-    }
     syncAllControlInputs();
   }
-  const g = livePageGesture();
   if (!g || g.mode !== "pointer" || g.pointerId !== e.pointerId) return;
   pageGesture.active = null;
-  pageGesture.cancelledControls.delete(controlKey(g.instanceId, g.controlId));
+  pageGesture.cancelledPointers.delete(e.pointerId);
   g.studio.endGesture(g.owner);
   syncControlInput(controlKey(g.instanceId, g.controlId));
 }
@@ -259,25 +301,15 @@ function handleWindowPointerCancel(e: PointerEvent) {
   const blocked = pageGesture.blockedPointers.get(e.pointerId);
   if (blocked) {
     pageGesture.blockedPointers.delete(e.pointerId);
-    const activeAfterUnblock = livePageGesture();
-    if (
-      activeAfterUnblock &&
-      activeAfterUnblock.mode === "pointer" &&
-      !activeAfterUnblock.onPointerMove &&
-      activeAfterUnblock.instanceId === blocked.instanceId &&
-      activeAfterUnblock.controlId === blocked.controlId
-    ) {
-      activeAfterUnblock.resumeViaPointerMove = true;
-    }
+    captureResumeAnchorIfUnblocked(blocked.instanceId, blocked.controlId);
     syncControlInput(controlKey(blocked.instanceId, blocked.controlId));
   }
-  pageGesture.cancelledPointers.delete(e.pointerId);
   const g = livePageGesture();
+  if (pageGesture.cancelledPointers.delete(e.pointerId)) {
+    syncAllControlInputs();
+  }
   if (g && g.mode === "pointer" && g.pointerId === e.pointerId) {
     cancelActivePageGesture(false);
-  } else if (pageGesture.cancelledPointers.size === 0) {
-    pageGesture.cancelledControls.clear();
-    syncAllControlInputs();
   }
 }
 
@@ -298,17 +330,13 @@ function handleWindowKeyDown(e: KeyboardEvent) {
 
 function handleWindowKeyUp(e: KeyboardEvent) {
   pageGesture.blockedKeys.delete(e.key);
+  // Check livePageGesture first so an externally-ended key press (e.g. Undo
+  // removed Repeat from while Right was held) is retired and cleanly released.
+  const g = livePageGesture();
   if (pageGesture.cancelledKeys.delete(e.key)) {
-    if (
-      pageGesture.cancelledKeys.size === 0 &&
-      pageGesture.cancelledPointers.size === 0
-    ) {
-      pageGesture.cancelledControls.clear();
-    }
     syncAllControlInputs();
     return;
   }
-  const g = livePageGesture();
   if (g && g.mode === "key" && g.key === e.key) {
     pageGesture.active = null;
     g.studio.endGesture(g.owner);
@@ -353,6 +381,16 @@ function detachPageListeners(instanceId: number) {
       pageGesture.blockedPointers.delete(ptrId);
     }
   }
+  for (const [ptrId, key] of [...pageGesture.cancelledPointers.entries()]) {
+    if (key.startsWith(prefix)) {
+      pageGesture.cancelledPointers.delete(ptrId);
+    }
+  }
+  for (const [k, key] of [...pageGesture.cancelledKeys.entries()]) {
+    if (key.startsWith(prefix)) {
+      pageGesture.cancelledKeys.delete(k);
+    }
+  }
   pageGesture.listenerCount = Math.max(0, pageGesture.listenerCount - 1);
   if (pageGesture.listenerCount === 0) {
     window.removeEventListener("pointermove", handleWindowPointerMove);
@@ -374,9 +412,8 @@ function detachPageListeners(instanceId: number) {
     pageGesture.controls.clear();
     pageGesture.blockedPointers.clear();
     pageGesture.cancelledPointers.clear();
-    pageGesture.cancelledControls.clear();
-    pageGesture.blockedKeys.clear();
     pageGesture.cancelledKeys.clear();
+    pageGesture.blockedKeys.clear();
   }
 }
 
@@ -403,7 +440,7 @@ export function useSliderGesture(
 
   // Write the real document value into every range input owned by this instance
   // after each render so native thumb position never lags behind React state
-  // after a blocked contact, Escape, Undo, or touchCancel.
+  // after a blocked contact, Escape, Undo, Redo, layout switch, or touchCancel.
   useLayoutEffect(() => {
     const prefix = `${instanceId.toString()}:`;
     for (const key of pageGesture.controls.keys()) {
@@ -419,6 +456,9 @@ export function useSliderGesture(
       onPointerDown: (e: ReactPointerEvent<HTMLInputElement>) => {
         registerControlValue(instanceId, sliderId, realValue, e.currentTarget);
         if (!studio || e.button !== 0) return;
+        // A fresh pointerdown on this pointerId starts a new press, clearing
+        // any leftover cancelled mark from a prior release outside the window.
+        pageGesture.cancelledPointers.delete(e.pointerId);
         if (livePageGesture() !== null || studio.hasActiveGesture()) {
           e.preventDefault();
           pageGesture.blockedPointers.set(e.pointerId, {
@@ -428,8 +468,6 @@ export function useSliderGesture(
           syncControlInput(controlKey(instanceId, sliderId));
           return;
         }
-        pageGesture.cancelledPointers.delete(e.pointerId);
-        pageGesture.cancelledControls.delete(controlKey(instanceId, sliderId));
         const owner = `${scope}:${clipId}:ptr:${sliderId}:${e.pointerId.toString()}`;
         if (studio.beginGesture(owner)) {
           pageGesture.active = {
@@ -440,6 +478,7 @@ export function useSliderGesture(
             mode: "pointer",
             startInputValue: realValue ?? e.currentTarget.value,
             pointerId: e.pointerId,
+            lastClientX: e.clientX,
           };
         }
       },
@@ -448,9 +487,11 @@ export function useSliderGesture(
         const blocked = pageGesture.blockedPointers.get(e.pointerId);
         if (blocked) {
           pageGesture.blockedPointers.delete(e.pointerId);
+          captureResumeAnchorIfUnblocked(blocked.instanceId, blocked.controlId);
           syncControlInput(controlKey(blocked.instanceId, blocked.controlId));
         }
         const g = livePageGesture();
+        pageGesture.cancelledPointers.delete(e.pointerId);
         if (
           studio &&
           g &&
@@ -460,9 +501,6 @@ export function useSliderGesture(
           g.pointerId === e.pointerId
         ) {
           pageGesture.active = null;
-          pageGesture.cancelledControls.delete(
-            controlKey(instanceId, sliderId),
-          );
           studio.endGesture(g.owner);
           syncControlInput(controlKey(instanceId, sliderId));
         }
@@ -490,14 +528,14 @@ export function useSliderGesture(
           g.controlId === sliderId &&
           g.mode === "key" &&
           g.key === e.key;
+        if (
+          pageGesture.cancelledKeys.has(e.key) ||
+          pageGesture.blockedKeys.has(e.key)
+        ) {
+          e.preventDefault();
+          return;
+        }
         if (e.repeat || sameActiveKey) {
-          if (
-            pageGesture.cancelledKeys.has(e.key) ||
-            pageGesture.blockedKeys.has(e.key)
-          ) {
-            e.preventDefault();
-            return;
-          }
           if (!sameActiveKey) {
             e.preventDefault();
           }
@@ -508,8 +546,6 @@ export function useSliderGesture(
           pageGesture.blockedKeys.add(e.key);
           return;
         }
-        pageGesture.cancelledKeys.delete(e.key);
-        pageGesture.cancelledControls.delete(controlKey(instanceId, sliderId));
         const owner = `${scope}:${clipId}:key:${sliderId}:${e.key}`;
         if (studio.beginGesture(owner)) {
           pageGesture.active = {
@@ -525,14 +561,11 @@ export function useSliderGesture(
       },
       onKeyUp: (e: ReactKeyboardEvent<HTMLInputElement>) => {
         pageGesture.blockedKeys.delete(e.key);
+        const g = livePageGesture();
         if (pageGesture.cancelledKeys.delete(e.key)) {
-          pageGesture.cancelledControls.delete(
-            controlKey(instanceId, sliderId),
-          );
           syncControlInput(controlKey(instanceId, sliderId));
           return;
         }
-        const g = livePageGesture();
         if (
           studio &&
           g &&
@@ -593,8 +626,7 @@ export function useSliderGesture(
       return false;
     }
     if (
-      pageGesture.cancelledPointers.size > 0 ||
-      pageGesture.cancelledControls.has(key) ||
+      isControlCancelled(key) ||
       isControlBlockedByPointer(instanceId, sliderId)
     ) {
       syncBack();
@@ -642,6 +674,7 @@ export function useSliderGesture(
     onPointerMove: (moveEvent: PointerEvent) => DocumentCommand | null,
   ): boolean => {
     if (!studio || e.button !== 0) return false;
+    pageGesture.cancelledPointers.delete(e.pointerId);
     if (livePageGesture() !== null || studio.hasActiveGesture()) {
       e.preventDefault();
       pageGesture.blockedPointers.set(e.pointerId, {
@@ -650,8 +683,6 @@ export function useSliderGesture(
       });
       return false;
     }
-    pageGesture.cancelledPointers.delete(e.pointerId);
-    pageGesture.cancelledControls.delete(controlKey(instanceId, controlId));
     const owner = `${scope}:${clipId}:drag:${controlId}:${e.pointerId.toString()}`;
     if (!studio.beginGesture(owner)) return false;
     e.preventDefault();
@@ -673,6 +704,7 @@ export function useSliderGesture(
       pointerId: e.pointerId,
       captureTarget: targetEl,
       onPointerMove,
+      lastClientX: e.clientX,
     };
     return true;
   };
@@ -691,13 +723,13 @@ export function useSliderGesture(
         g.controlId === controlId &&
         g.mode === "key" &&
         g.key === e.key;
+      if (
+        pageGesture.cancelledKeys.has(e.key) ||
+        pageGesture.blockedKeys.has(e.key)
+      ) {
+        return;
+      }
       if (e.repeat || sameActiveKey) {
-        if (
-          pageGesture.cancelledKeys.has(e.key) ||
-          pageGesture.blockedKeys.has(e.key)
-        ) {
-          return;
-        }
         if (!sameActiveKey) {
           return;
         }
@@ -711,8 +743,6 @@ export function useSliderGesture(
         pageGesture.blockedKeys.add(e.key);
         return;
       }
-      pageGesture.cancelledKeys.delete(e.key);
-      pageGesture.cancelledControls.delete(controlKey(instanceId, controlId));
       const owner = `${scope}:${clipId}:key:${controlId}:${e.key}`;
       if (!studio.beginGesture(owner)) return;
       pageGesture.active = {
@@ -730,11 +760,10 @@ export function useSliderGesture(
     },
     onKeyUp: (e: ReactKeyboardEvent<HTMLElement>) => {
       pageGesture.blockedKeys.delete(e.key);
+      const g = livePageGesture();
       if (pageGesture.cancelledKeys.delete(e.key)) {
-        pageGesture.cancelledControls.delete(controlKey(instanceId, controlId));
         return;
       }
-      const g = livePageGesture();
       if (
         studio &&
         g &&

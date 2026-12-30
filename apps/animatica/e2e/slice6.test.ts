@@ -2720,12 +2720,17 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
       .click();
     await expect(page.locator(".mov-panel")).toBeVisible();
     await expect(page.locator(".pvnote")).toBeVisible();
-    await page.waitForTimeout(250);
+    await expect
+      .poll(async () =>
+        Buffer.compare(
+          shotBefore,
+          await page.locator(".stage canvas").screenshot(),
+        ),
+      )
+      .not.toBe(0);
     expect(
       await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
     ).toBeCloseTo(700, 0);
-    const shotDuringSpin = await page.locator(".stage canvas").screenshot();
-    expect(Buffer.compare(shotBefore, shotDuringSpin)).not.toBe(0);
 
     // Back to "This clip": exact same time, exact same canvas picture & mesh X, paused, Play button ready
     await thisClipBtn.click();
@@ -3016,5 +3021,832 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
         expect(layoutCheck.crumbEllipsis).toBe(true);
       }
     }
+  });
+
+  test("Rule 1a (mouse 1440 & held key): Undo and Redo during held press keep press dead until release, then next drag works, and owner check unlocks without keyup", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const savedMotions: (MotionDocument | undefined)[] = [];
+    await mountMockStore(page, {
+      ...bundle,
+      title: "Starlight Meadow",
+      onPut(body) {
+        savedMotions.push(body.motion);
+      },
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    await openMovementClip(page, "Pip the fox", "idle");
+    await pauseIfPlaying(page);
+
+    // Create 0.1 s Hold edit so Ctrl+Z has a step to undo
+    await page.locator("#s-hold").focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.locator('output[for="s-hold"]')).toHaveText("0.1 s");
+    await expect.poll(() => savedMotions.length).toBe(1);
+
+    const strBox = await page.locator("#s-strength").boundingBox();
+    if (!strBox) throw new Error("Missing #s-strength box");
+    const cx = strBox.x + strBox.width / 2;
+    const cy = strBox.y + strBox.height / 2;
+
+    // 1. Mouse drag + Ctrl+Z while still held: further moves stay 100% with 0 writes
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx + 35, cy);
+    await page.keyboard.press("Control+z");
+    await expect(page.locator('output[for="s-hold"]')).toHaveText("0.0 s");
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
+    await expect.poll(() => savedMotions.length).toBe(2);
+    const putsAfterUndo = savedMotions.length;
+
+    await page.mouse.move(cx + 55, cy);
+    await page.mouse.move(cx + 66, cy);
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
+    expect(await page.locator("#s-strength").inputValue()).toBe("100");
+    expect(savedMotions.length).toBe(putsAfterUndo);
+    await page.mouse.up();
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
+    expect(savedMotions.length).toBe(putsAfterUndo);
+
+    // 2. Mouse drag + Redo (Control+y) while still held: further moves stay 100% with 0 writes
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx + 35, cy);
+    await page.keyboard.press("Control+y");
+    await expect(page.locator('output[for="s-hold"]')).toHaveText("0.1 s");
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
+    await expect.poll(() => savedMotions.length).toBe(putsAfterUndo + 1);
+    const putsAfterRedo = savedMotions.length;
+
+    await page.mouse.move(cx + 55, cy);
+    await page.mouse.move(cx + 66, cy);
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
+    expect(await page.locator("#s-strength").inputValue()).toBe("100");
+    expect(savedMotions.length).toBe(putsAfterRedo);
+    await page.mouse.up();
+    expect(savedMotions.length).toBe(putsAfterRedo);
+
+    // 3. Held key + Ctrl+Z while still held: further repeats stay 100% with 0 writes
+    await page.locator("#s-strength").focus();
+    await page.keyboard.down("ArrowRight");
+    await page.keyboard.press("Control+z");
+    await expect(page.locator('output[for="s-hold"]')).toHaveText("0.0 s");
+    await expect.poll(() => savedMotions.length).toBe(putsAfterRedo + 1);
+    const putsAfterKeyUndo = savedMotions.length;
+    await page.keyboard.down("ArrowRight");
+    await page.keyboard.down("ArrowRight");
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
+    expect(savedMotions.length).toBe(putsAfterKeyUndo);
+    await page.keyboard.up("ArrowRight");
+
+    // 4. Normal drag after release makes exactly 1 Undo step
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx + 35, cy);
+    await page.mouse.up();
+    await expect.poll(() => savedMotions.length).toBe(putsAfterKeyUndo + 1);
+    expect(
+      Number(await page.locator("#s-strength").inputValue()),
+    ).toBeGreaterThan(100);
+    await page.keyboard.press("Control+z");
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
+  });
+
+  test("Rule 1c: owner check unlocks disappeared key control before keyup", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // Owner-check path proven WITHOUT keyup: hold Right on Repeat from on cheer ->
+    // Ctrl+Z removes Repeat -> BEFORE releasing Right, mouse-drag Strength immediately works!
+    await openMovementClip(page, "Pip the fox", "cheer");
+    await pauseIfPlaying(page);
+    await page.locator(".mov-panel button[role='switch']").click();
+    const hdA = page.locator(".mov-strip .hd.a");
+    await expect(hdA).toBeVisible();
+    await hdA.focus();
+    await page.keyboard.down("ArrowRight");
+    await page.keyboard.press("Control+z");
+    await expect(hdA).toHaveCount(0);
+    // Deliberately do NOT release ArrowRight yet — drag Strength with mouse!
+    const cheerStrBox = await page.locator("#s-strength").boundingBox();
+    if (!cheerStrBox) throw new Error("Missing cheer #s-strength");
+    await page.mouse.move(
+      cheerStrBox.x + cheerStrBox.width / 2,
+      cheerStrBox.y + cheerStrBox.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      cheerStrBox.x + cheerStrBox.width / 2 + 35,
+      cheerStrBox.y + cheerStrBox.height / 2,
+    );
+    await page.mouse.up();
+    expect(
+      Number(await page.locator("#s-strength").inputValue()),
+    ).toBeGreaterThan(100);
+    await page.keyboard.up("ArrowRight");
+  });
+
+  test("Rule 1b (touch 390): Undo and layout switch during held touch drag keep press dead until release, then next touch drag makes 1 Undo step", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const savedMotions: (MotionDocument | undefined)[] = [];
+    await mountMockStore(page, {
+      ...bundle,
+      title: "Starlight Meadow",
+      onPut(body) {
+        savedMotions.push(body.motion);
+      },
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+
+    await openMovementClip(page, "Pip the fox", "idle");
+    await pauseIfPlaying(page);
+
+    await page.locator("#s-hold").focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.locator('output[for="s-hold"]')).toHaveText("0.1 s");
+    await expect.poll(() => savedMotions.length).toBe(1);
+
+    const cdp = await page.context().newCDPSession(page);
+    const getCenter = async () => {
+      const box = await page.locator("#s-strength").boundingBox();
+      if (!box) throw new Error("Missing #s-strength box");
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+
+    // 1. Touch drag + Ctrl+Z while still touching: further touchMoves stay 100% with 0 writes
+    const c1 = await getCenter();
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: c1.x, y: c1.y, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: c1.x + 35, y: c1.y, id: 1 }],
+    });
+    await page.keyboard.press("Control+z");
+    await expect(page.locator('output[for="s-hold"]')).toHaveText("0.0 s");
+    await expect.poll(() => savedMotions.length).toBe(2);
+    const putsAfterUndo = savedMotions.length;
+
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: c1.x + 55, y: c1.y, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: c1.x + 66, y: c1.y, id: 1 }],
+    });
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
+    expect(await page.locator("#s-strength").inputValue()).toBe("100");
+    expect(savedMotions.length).toBe(putsAfterUndo);
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchCancel",
+      touchPoints: [],
+    });
+    expect(savedMotions.length).toBe(putsAfterUndo);
+
+    // 2. Touch drag + layout switch while still touching: further touchMoves stay 100% with 0 writes
+    const c2 = await getCenter();
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: c2.x, y: c2.y, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: c2.x + 35, y: c2.y, id: 1 }],
+    });
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
+    const c2After = await getCenter();
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: c2After.x + 55, y: c2After.y, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: c2After.x + 66, y: c2After.y, id: 1 }],
+    });
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
+    expect(await page.locator("#s-strength").inputValue()).toBe("100");
+    expect(savedMotions.length).toBe(putsAfterUndo);
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    expect(savedMotions.length).toBe(putsAfterUndo);
+
+    // 3. Normal touch drag after release makes exactly 1 Undo step
+    const c3 = await getCenter();
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: c3.x, y: c3.y, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: c3.x + 40, y: c3.y, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    await expect.poll(() => savedMotions.length).toBe(putsAfterUndo + 1);
+    expect(
+      Number(await page.locator("#s-strength").inputValue()),
+    ).toBeGreaterThan(100);
+    await page.keyboard.press("Control+z");
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
+  });
+
+  test("Rule 2a (with moment): cancelling or undoing a shorter Length during Spin restores 950 ms and exact canvas pixels", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const singleCheer: MotionDocument | undefined = bundle.motion
+      ? {
+          ...bundle.motion,
+          clips: bundle.motion.clips.filter((c) => c.id === "guardian-cheer"),
+        }
+      : undefined;
+    let putCount = 0;
+    await mountMockStore(page, {
+      ...bundle,
+      motion: singleCheer,
+      title: "Starlight Meadow",
+      onPut() {
+        putCount += 1;
+      },
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    await openMovementClip(page, "Pip the fox", "cheer");
+    await pauseIfPlaying(page);
+    const startAt = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? 0,
+    );
+    await page.evaluate((t) => window.__animatica?.seek(t), startAt + 950);
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(950, 0);
+    const shotBefore = await page.locator(".stage canvas").screenshot();
+
+    const thisClipBtn = page
+      .locator(".moments-seg button")
+      .filter({ hasText: "This clip" });
+
+    // 1. Escape during Spin after temporarily shortening Length to 0.3 s
+    await page
+      .locator(".moments-seg button")
+      .filter({ hasText: "Spin" })
+      .click();
+    await pauseIfPlaying(page);
+    const lenBox = await page.locator("#s-len").boundingBox();
+    if (!lenBox) throw new Error("Missing #s-len box");
+    const puts0 = putCount;
+    await page.mouse.move(lenBox.x + 2, lenBox.y + lenBox.height / 2);
+    await page.mouse.down();
+    await expect(page.locator('output[for="s-len"]')).toHaveText("0.3 s");
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect(page.locator('output[for="s-len"]')).toHaveText("1.4 s");
+    expect(putCount).toBe(puts0);
+    await thisClipBtn.click();
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(950, 0);
+    await expect(
+      page.getByRole("button", { name: "Play everything" }),
+    ).toBeVisible();
+    const shotAfterEsc = await page.locator(".stage canvas").screenshot();
+    expect(Buffer.compare(shotBefore, shotAfterEsc)).toBe(0);
+
+    // 2. Commit 0.3 s during Spin then Undo before returning to This clip
+    await page
+      .locator(".moments-seg button")
+      .filter({ hasText: "Spin" })
+      .click();
+    await pauseIfPlaying(page);
+    await page.mouse.move(lenBox.x + 2, lenBox.y + lenBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(page.locator('output[for="s-len"]')).toHaveText("0.3 s");
+    await page.keyboard.press("Control+z");
+    await expect(page.locator('output[for="s-len"]')).toHaveText("1.4 s");
+    await thisClipBtn.click();
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(950, 0);
+    const shotAfterUndo = await page.locator(".stage canvas").screenshot();
+    expect(Buffer.compare(shotBefore, shotAfterUndo)).toBe(0);
+  });
+
+  test("Rule 2b (without moment): cancelling or undoing a shorter Length while paused restores 950 ms and exact canvas pixels", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const singleCheer: MotionDocument | undefined = bundle.motion
+      ? {
+          ...bundle.motion,
+          clips: bundle.motion.clips.filter((c) => c.id === "guardian-cheer"),
+        }
+      : undefined;
+    await mountMockStore(page, {
+      ...bundle,
+      motion: singleCheer,
+      title: "Starlight Meadow",
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    await openMovementClip(page, "Pip the fox", "cheer");
+    await pauseIfPlaying(page);
+    const startAt = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? 0,
+    );
+    await page.evaluate((t) => window.__animatica?.seek(t), startAt + 950);
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(950, 0);
+    const shotBefore = await page.locator(".stage canvas").screenshot();
+
+    const lenBox = await page.locator("#s-len").boundingBox();
+    if (!lenBox) throw new Error("Missing #s-len box");
+
+    // 1. Drag Length to 0.3 s, then Escape
+    await page.mouse.move(lenBox.x + 2, lenBox.y + lenBox.height / 2);
+    await page.mouse.down();
+    await expect(page.locator('output[for="s-len"]')).toHaveText("0.3 s");
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect(page.locator('output[for="s-len"]')).toHaveText("1.4 s");
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(950, 0);
+    const shotAfterEsc = await page.locator(".stage canvas").screenshot();
+    expect(Buffer.compare(shotBefore, shotAfterEsc)).toBe(0);
+
+    // 2. Commit 0.3 s, then Undo while still paused
+    await page.mouse.move(lenBox.x + 2, lenBox.y + lenBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(page.locator('output[for="s-len"]')).toHaveText("0.3 s");
+    await page.keyboard.press("Control+z");
+    await expect(page.locator('output[for="s-len"]')).toHaveText("1.4 s");
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(950, 0);
+    const shotAfterUndo = await page.locator(".stage canvas").screenshot();
+    expect(Buffer.compare(shotBefore, shotAfterUndo)).toBe(0);
+  });
+
+  test("Rule 3a: hidden movement -> Spin -> visible layout -> This clip -> Play runs from 0 (portrait->landscape and landscape->portrait)", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const singleCheer: MotionDocument | undefined = bundle.motion
+      ? {
+          ...bundle.motion,
+          clips: bundle.motion.clips.filter((c) => c.id === "guardian-cheer"),
+        }
+      : undefined;
+
+    // 1. Hidden in Portrait -> Spin -> Landscape -> This clip -> Play runs from 0
+    const hiddenInPortrait = structuredClone(bundle.scene);
+    const pGuardian = hiddenInPortrait.layouts.portrait?.placements.guardian;
+    if (!pGuardian) throw new Error("Missing portrait guardian placement");
+    pGuardian.visible = false;
+
+    await mountMockStore(page, {
+      ...bundle,
+      scene: hiddenInPortrait,
+      motion: singleCheer,
+      title: "Starlight Meadow",
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+
+    await openMovementClip(page, "Pip the fox", "cheer");
+    await pauseIfPlaying(page);
+    await expect(page.locator(".mov-panel .panel-sub")).not.toContainText(
+      "Played live",
+    );
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs()),
+    ).toBeNull();
+
+    await page
+      .locator(".moments-seg button")
+      .filter({ hasText: "Spin" })
+      .click();
+    await pauseIfPlaying(page);
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await page
+      .locator(".moments-seg button")
+      .filter({ hasText: "This clip" })
+      .click();
+    await expect(page.locator(".mov-panel .panel-sub")).toContainText(
+      "Played live",
+    );
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs()),
+    ).toBeCloseTo(0, 0);
+    await page.getByRole("button", { name: "Play everything" }).click();
+    await expect(
+      page.getByRole("button", { name: "Pause everything" }),
+    ).toBeVisible();
+    const afterPlay1 = await page.evaluate(() => ({
+      raf: window.__animatica?.getLiveStats()?.rafScheduled ?? false,
+      startAt: window.__animatica?.getLiveStats()?.activeSoloStartAt ?? 0,
+    }));
+    expect(afterPlay1.raf).toBe(true);
+    await page.evaluate(
+      (s) => window.__animatica?.seek(s + 350),
+      afterPlay1.startAt,
+    );
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeGreaterThanOrEqual(350);
+
+    // 2. Reverse: hidden in Landscape -> Spin -> Portrait -> This clip -> Play runs from 0
+    const hiddenInLandscape = structuredClone(bundle.scene);
+    const lGuardian = hiddenInLandscape.layouts.landscape.placements.guardian;
+    if (!lGuardian) throw new Error("Missing landscape guardian placement");
+    lGuardian.visible = false;
+
+    await mountMockStore(page, {
+      ...bundle,
+      scene: hiddenInLandscape,
+      motion: singleCheer,
+      title: "Starlight Meadow",
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    await openMovementClip(page, "Pip the fox", "cheer");
+    await pauseIfPlaying(page);
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs()),
+    ).toBeNull();
+
+    await page
+      .locator(".moments-seg button")
+      .filter({ hasText: "Spin" })
+      .click();
+    await pauseIfPlaying(page);
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await page
+      .locator(".moments-seg button")
+      .filter({ hasText: "This clip" })
+      .click();
+    await expect(page.locator(".mov-panel .panel-sub")).toContainText(
+      "Played live",
+    );
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs()),
+    ).toBeCloseTo(0, 0);
+    await page.getByRole("button", { name: "Play everything" }).click();
+    await expect(
+      page.getByRole("button", { name: "Pause everything" }),
+    ).toBeVisible();
+    const afterPlay2 = await page.evaluate(() => ({
+      raf: window.__animatica?.getLiveStats()?.rafScheduled ?? false,
+      startAt: window.__animatica?.getLiveStats()?.activeSoloStartAt ?? 0,
+    }));
+    expect(afterPlay2.raf).toBe(true);
+    await page.evaluate(
+      (s) => window.__animatica?.seek(s + 350),
+      afterPlay2.startAt,
+    );
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeGreaterThanOrEqual(350);
+  });
+
+  test("Rule 3b: visible movement -> Spin -> hidden layout -> This clip stops playing and shows hidden notice -> back to visible layout brings it to life", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const singleCheer: MotionDocument | undefined = bundle.motion
+      ? {
+          ...bundle.motion,
+          clips: bundle.motion.clips.filter((c) => c.id === "guardian-cheer"),
+        }
+      : undefined;
+    const hiddenInPortrait = structuredClone(bundle.scene);
+    const pGuardian = hiddenInPortrait.layouts.portrait?.placements.guardian;
+    if (!pGuardian) throw new Error("Missing portrait guardian placement");
+    pGuardian.visible = false;
+
+    await mountMockStore(page, {
+      ...bundle,
+      scene: hiddenInPortrait,
+      motion: singleCheer,
+      title: "Starlight Meadow",
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    await openMovementClip(page, "Pip the fox", "cheer");
+    await expect(page.locator(".mov-panel .panel-sub")).toContainText(
+      "Played live",
+    );
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs()),
+    ).not.toBeNull();
+
+    // Enter Spin, turn to Portrait (where Pip is hidden), return via This clip
+    await page
+      .locator(".moments-seg button")
+      .filter({ hasText: "Spin" })
+      .click();
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await page
+      .locator(".moments-seg button")
+      .filter({ hasText: "This clip" })
+      .click();
+
+    await expect(page.locator(".mov-panel .panel-sub")).not.toContainText(
+      "Played live",
+    );
+    await expect(page.locator(".mov-panel .panel-sub")).toContainText(
+      /layout|visible|shown/i,
+    );
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs()),
+    ).toBeNull();
+
+    // Turn back to Landscape: movement comes back to life
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await expect(page.locator(".mov-panel .panel-sub")).toContainText(
+      "Played live",
+    );
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs()),
+    ).not.toBeNull();
+    const afterReturn = await page.evaluate(() => ({
+      raf: window.__animatica?.getLiveStats()?.rafScheduled ?? false,
+      startAt: window.__animatica?.getLiveStats()?.activeSoloStartAt ?? 0,
+    }));
+    expect(afterReturn.raf).toBe(true);
+    await page.evaluate(
+      (s) => window.__animatica?.seek(s + 350),
+      afterReturn.startAt,
+    );
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeGreaterThanOrEqual(350);
+  });
+
+  test("Rule 4: first finger continues from exact native value across 390, 768, and 1440 with zero change on vertical move and exact return", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const savedMotions: (MotionDocument | undefined)[] = [];
+    await mountMockStore(page, {
+      ...bundle,
+      title: "Starlight Meadow",
+      onPut(body) {
+        savedMotions.push(body.motion);
+      },
+    });
+
+    const cases: readonly {
+      readonly width: number;
+      readonly height: number;
+      readonly dx: number;
+    }[] = [
+      { width: 390, height: 844, dx: 45 },
+      { width: 768, height: 900, dx: 40 },
+      { width: 1440, height: 900, dx: 35 },
+    ];
+
+    for (const c of cases) {
+      await page.setViewportSize({ width: c.width, height: c.height });
+      await page.goto("/");
+      await openMovementClip(page, "Pip the fox", "idle");
+      await pauseIfPlaying(page);
+
+      const cdp = await page.context().newCDPSession(page);
+      const box = await page.locator("#s-strength").boundingBox();
+      if (!box) throw new Error(`Missing #s-strength at ${c.width.toString()}`);
+      const cx = box.x + box.width / 2;
+      const cy = box.y + box.height / 2;
+      const x1 = cx + c.dx;
+
+      // Move finger 1 from center to x1 and record native value
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: cx, y: cy, id: 1 }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: x1, y: cy, id: 1 }],
+      });
+      const nativeVal = Number(await page.locator("#s-strength").inputValue());
+      expect(nativeVal).toBeGreaterThan(100);
+
+      // Add finger 2, move left, and lift finger 2 FIRST
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [
+          { x: x1, y: cy, id: 1 },
+          { x: cx - 24, y: cy, id: 2 },
+        ],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [
+          { x: x1, y: cy, id: 1 },
+          { x: cx - 45, y: cy, id: 2 },
+        ],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [{ x: cx - 45, y: cy, id: 2 }],
+      });
+
+      // Pure vertical 1 px move at exact same x1 must NOT change step
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: x1, y: cy + 1, id: 1 }],
+      });
+      expect(
+        Number(await page.locator("#s-strength").inputValue()),
+        `vertical 1px at ${c.width.toString()}px`,
+      ).toBe(nativeVal);
+
+      // Moving further right changes value, and returning to exact x1 restores nativeVal
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: x1 + 26, y: cy + 1, id: 1 }],
+      });
+      await expect
+        .poll(async () =>
+          Number(await page.locator("#s-strength").inputValue()),
+        )
+        .toBeGreaterThan(nativeVal);
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: x1, y: cy + 1, id: 1 }],
+      });
+      await expect
+        .poll(
+          async () => Number(await page.locator("#s-strength").inputValue()),
+          { message: `return to x1 at ${c.width.toString()}px` },
+        )
+        .toBe(nativeVal);
+
+      const putsBefore = savedMotions.length;
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      await expect.poll(() => savedMotions.length).toBe(putsBefore + 1);
+      const savedClip = savedMotions
+        .at(-1)
+        ?.clips.find(
+          (cl) => cl.id === "guardian-idle" && cl.kind === "movement",
+        );
+      expect(
+        savedClip?.kind === "movement"
+          ? Math.round(savedClip.strength * 100)
+          : 0,
+      ).toBe(nativeVal);
+    }
+  });
+
+  test("Rule 2 & 3 effect/sequence check: paused effect and sequence preserve time on shorten+Undo, and hidden effect plays after Spin+layout+This clip", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const hiddenInPortrait = structuredClone(bundle.scene);
+    const pGuardian = hiddenInPortrait.layouts.portrait?.placements.guardian;
+    if (!pGuardian) throw new Error("Missing portrait guardian placement");
+    pGuardian.visible = false;
+
+    const fxOnGuardian: MotionDocument | undefined = bundle.motion
+      ? {
+          ...bundle.motion,
+          clips: [
+            ...bundle.motion.clips,
+            {
+              kind: "effect",
+              id: "fx-pip-glow",
+              name: "pip glow",
+              place: { kind: "element", id: "guardian" },
+              length: 2000,
+              recipe: {
+                kind: "glow",
+                color: 0xffc53a,
+                opacity: 0.7,
+                radius: 60,
+              },
+            },
+          ],
+        }
+      : undefined;
+
+    await mountMockStore(page, {
+      ...bundle,
+      scene: hiddenInPortrait,
+      motion: fxOnGuardian,
+      title: "Starlight Meadow",
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+
+    // 1. Effect Rule 3: hidden in Portrait -> Spin -> Landscape -> This clip -> Play mounts and runs
+    await page.getByRole("button", { name: "Elements" }).click();
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /The scene/i })
+      .click();
+    await page
+      .locator(".details .clip")
+      .filter({ hasText: /pip glow/i })
+      .first()
+      .click();
+    await expect(page.locator(".fx-panel")).toBeVisible();
+    await pauseIfPlaying(page);
+    expect(
+      await page.evaluate(
+        () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? null,
+      ),
+    ).toBeNull();
+
+    await page
+      .locator(".moments-seg button")
+      .filter({ hasText: "Spin" })
+      .click();
+    await pauseIfPlaying(page);
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await page
+      .locator(".moments-seg button")
+      .filter({ hasText: "This clip" })
+      .click();
+    const fxStartAfterReturn = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? null,
+    );
+    expect(fxStartAfterReturn).not.toBeNull();
+
+    // 2. Effect Rule 2 (with moment): paused at +1400 ms -> Spin -> shorten Lasts to 0.5 s -> Undo -> This clip preserves +1400 ms
+    await page.evaluate(
+      (s) => window.__animatica?.seek(s + 1400),
+      fxStartAfterReturn ?? 0,
+    );
+    await page
+      .locator(".moments-seg button")
+      .filter({ hasText: "Spin" })
+      .click();
+    await pauseIfPlaying(page);
+    const lastsBox = await page.locator("#fx-lasts").boundingBox();
+    if (!lastsBox) throw new Error("Missing #fx-lasts");
+    await page.mouse.move(lastsBox.x + 2, lastsBox.y + lastsBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.keyboard.press("Control+z");
+    await page
+      .locator(".moments-seg button")
+      .filter({ hasText: "This clip" })
+      .click();
+    const fxElapsedAfter = await page.evaluate(() => {
+      const s = window.__animatica?.getLiveStats();
+      if (!s || s.activeSoloStartAt === null) return -1;
+      return s.clockMs - s.activeSoloStartAt;
+    });
+    expect(fxElapsedAfter).toBeCloseTo(1400, 0);
+
+    // 3. Sequence Rule 2 (without moment): paused big win at 1800 ms -> shorten Lasts -> Undo restores 1800 ms
+    await page.locator(".panel-back").click();
+    await page
+      .locator(".details .clip")
+      .filter({ hasText: /big win/i })
+      .first()
+      .click();
+    await expect(page.locator(".seq-strip")).toBeVisible();
+    await pauseIfPlaying(page);
+    await page.evaluate(() => window.__animatica?.seekSequence(1800));
+    expect(
+      await page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? -1),
+    ).toBeCloseTo(1800, 0);
+    const seqLenBox = await page.locator("#s-q-len").boundingBox();
+    if (!seqLenBox) throw new Error("Missing #s-q-len");
+    await page.mouse.move(seqLenBox.x + 2, seqLenBox.y + seqLenBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.keyboard.press("Control+z");
+    expect(
+      await page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? -1),
+    ).toBeCloseTo(1800, 0);
   });
 });

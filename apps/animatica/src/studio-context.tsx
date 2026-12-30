@@ -699,6 +699,7 @@ export function StudioProvider({
       !clipStatus.stillInLayout &&
       analysis.playableClipIds.has(openEffectId);
 
+    if (activeMoment !== null) return;
     if (canPlayOpen) {
       if (live.getActiveSoloClipId() !== openEffectId) {
         const started = live.playClip(openEffectId, {
@@ -706,14 +707,16 @@ export function StudioProvider({
           keepPaused: !playingRef.current,
         });
         if (started) {
+          activeClipIdRef.current = openEffectId;
           setActiveClipId(openEffectId);
         }
       }
     } else if (live.getActiveSoloClipId() !== null) {
       live.stopClip();
+      activeClipIdRef.current = null;
       setActiveClipId(null);
     }
-  }, [analysis, docState, liveVersion, openEffectId]);
+  }, [activeMoment, analysis, docState, liveVersion, openEffectId]);
 
   // Single place syncing what plays from what is open and playable for a movement view.
   useEffect(() => {
@@ -729,6 +732,7 @@ export function StudioProvider({
         openSequenceIdRef.current === null
       ) {
         live.stopClip();
+        activeClipIdRef.current = null;
         setActiveClipId(null);
       }
       return;
@@ -748,7 +752,7 @@ export function StudioProvider({
       !clipStatus.stillInLayout &&
       analysis.playableClipIds.has(openMovementId);
 
-    if (activeMomentRef.current !== null) return;
+    if (activeMoment !== null) return;
     if (canPlayOpen) {
       if (live.getActiveSoloClipId() !== openMovementId) {
         const started = live.playClip(openMovementId, {
@@ -756,14 +760,16 @@ export function StudioProvider({
           keepPaused: !playingRef.current,
         });
         if (started) {
+          activeClipIdRef.current = openMovementId;
           setActiveClipId(openMovementId);
         }
       }
     } else if (live.getActiveSoloClipId() !== null) {
       live.stopClip();
+      activeClipIdRef.current = null;
       setActiveClipId(null);
     }
-  }, [analysis, docState, liveVersion, openMovementId]);
+  }, [activeMoment, analysis, docState, liveVersion, openMovementId]);
 
   // Single leave path for sequence, live-effect, and movement sub-views.
   const leaveOpenViews = useCallback(() => {
@@ -1724,6 +1730,8 @@ export function StudioProvider({
       !next.canPlay &&
       next.drawError === null &&
       activeClipIdRef.current === null &&
+      openEffectIdRef.current === null &&
+      openMovementIdRef.current === null &&
       analysisRef.current &&
       !analysisRef.current.hasAnyPlayableIdle
     ) {
