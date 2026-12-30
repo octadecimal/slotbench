@@ -227,15 +227,17 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
             out vec4 finalColor;
             uniform sampler2D uTexture;
             uniform sampler2D uFloor;
-            uniform vec4 uInputSize;
-            uniform vec4 uOutputFrame;
+            uniform highp vec4 uInputSize;
+            uniform highp vec4 uOutputFrame;
             void main(void) {
               vec4 shadow = texture(uTexture, vTextureCoord);
-              vec2 uv = (vTextureCoord * uInputSize.xy) / uOutputFrame.zw;
+              highp vec2 uv = (vTextureCoord * uInputSize.xy) / uOutputFrame.zw;
               vec4 floorCol = texture(uFloor, uv);
               finalColor = vec4(max(shadow.rgb, floorCol.rgb), 1.0);
             }
           `,
+          preferredVertexPrecision: 'highp',
+          preferredFragmentPrecision: 'highp',
         }),
         resources: { uFloor: floorTex.source },
       });
@@ -246,6 +248,7 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
     clampedContainer.addChild(new Sprite({ texture: shadowTarget }));
     clampedContainer.filters = [floorFilter];
     renderer.render({ container: clampedContainer, target: clampedTarget, clear: true });
+    floorFilter.resources.uFloor = Texture.EMPTY.source;
     clampedContainer.destroy({ children: true });
     return clampedTarget;
   }
@@ -331,6 +334,8 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
   function destroy() {
     if (destroyed) return;
     destroyed = true;
+    floorFilter?.destroy();
+    floorFilter = undefined;
     stage.destroy({ children: true });
     shadowTarget?.destroy(true);
     shadowTarget = undefined;
@@ -338,8 +343,6 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
     floorTarget = undefined;
     for (const target of clampedTargets) target.destroy(true);
     clampedTargets.length = 0;
-    floorFilter?.destroy();
-    floorFilter = undefined;
     for (const texture of nearestTextures.values()) texture.destroy(true);
     for (const texture of smoothTextures.values()) texture.destroy(true);
     nearestTextures.clear();

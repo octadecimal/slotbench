@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import sharp from 'sharp';
 import { build, preview } from 'vite';
 import { BuiltScene, drawScene, transformPoint, type Sprite } from '@slotbench/scene';
@@ -8,6 +8,25 @@ import { syntheticLightImages, withDaylight } from '../../tools/scene-light/synt
 import { bundleRenderer } from './whole-game-page.ts';
 
 declare const SceneRenderer: typeof import('../../../../libs/scenaria/renderer/index.ts');
+
+function trackGlConsole(page: Page) {
+  const issues: string[] = [];
+  const onConsole = (msg: { type: () => string; text: () => string }) => {
+    const text = msg.text();
+    if (/GPU stall due to ReadPixels/i.test(text)) return;
+    if (/pixijs|webgl|shader|useprogram|precision/i.test(text) || msg.type() === 'error') {
+      issues.push(`${msg.type()}: ${text}`);
+    }
+  };
+  const onPageError = (err: Error) => issues.push(`pageerror: ${err.message}`);
+  page.on('console', onConsole);
+  page.on('pageerror', onPageError);
+  return () => {
+    page.off('console', onConsole);
+    page.off('pageerror', onPageError);
+    expect(issues, 'PixiJS/WebGL console diagnostics').toEqual([]);
+  };
+}
 
 function nearEdge(sprite: Sprite, px: number, py: number) {
   const { width, height } = sprite.size;
@@ -23,6 +42,7 @@ function nearEdge(sprite: Sprite, px: number, py: number) {
 }
 
 test('WebGL matches the worker’s lamp and sun references', async ({ page }) => {
+  const assertNoGlIssues = trackGlConsole(page);
   const fixture = (path: string) => new URL(import.meta.resolve('@slotbench/scene/fixtures/' + path));
   const doc = BuiltScene.parse(JSON.parse(await readFile(fixture('scene-light.json'), 'utf8')));
   const images = [doc, withDaylight(doc)].map(scene =>
@@ -66,9 +86,11 @@ test('WebGL matches the worker’s lamp and sun references', async ({ page }) =>
     expect(max, name).toBeLessThanOrEqual(8);
     expect(mean, name).toBeLessThanOrEqual(1);
   }
+  assertNoGlIssues();
 });
 
 test('the synthetic measurement page reports times at phone width', async ({ page }) => {
+  const assertNoGlIssues = trackGlConsole(page);
   // Each mode needs its own warmup and sample batch on software-rendered CI.
   test.setTimeout(150_000);
   const root = 'tools/scene-light';
@@ -148,12 +170,14 @@ test('the synthetic measurement page reports times at phone width', async ({ pag
     }));
     console.log('scene night series:', JSON.stringify(nightSummary));
     await expect(page.getByRole('alert')).toBeEmpty();
+    assertNoGlIssues();
   } finally {
     await server.close();
   }
 });
 
 test('WebGL matches worker composite at night across hidden background, hidden reels, portrait, look, and sun+lamp', async ({ page }) => {
+  const assertNoGlIssues = trackGlConsole(page);
   const fixture = (path: string) => new URL(import.meta.resolve('@slotbench/scene/fixtures/' + path));
   const doc = BuiltScene.parse(JSON.parse(await readFile(fixture('scene-light.json'), 'utf8')));
   const sunLamp = withDaylight(doc, 1, true);
@@ -266,9 +290,11 @@ test('WebGL matches worker composite at night across hidden background, hidden r
     expect(max, name).toBeLessThanOrEqual(8);
     expect(mean, name).toBeLessThanOrEqual(1);
   }
+  assertNoGlIssues();
 });
 
 test('phone-width spinning reels stay readable on distinct dark and light reels at default 50% night and match worker composite', async ({ page }) => {
+  const assertNoGlIssues = trackGlConsole(page);
   await page.setViewportSize({ width: 390, height: 844 });
   const fixture = (path: string) => new URL(import.meta.resolve('@slotbench/scene/fixtures/' + path));
   const doc = BuiltScene.parse(JSON.parse(await readFile(fixture('scene-light.json'), 'utf8')));
@@ -384,4 +410,5 @@ test('phone-width spinning reels stay readable on distinct dark and light reels 
     expect(contrast, name).toBeGreaterThanOrEqual(30);
   }
   expect(Buffer.compare(Buffer.from(rendered[0]!), Buffer.from(rendered[1]!))).not.toBe(0);
+  assertNoGlIssues();
 });

@@ -5,6 +5,17 @@ import { z } from 'zod';
 import { BuiltScene } from '../../../../libs/scenaria/contracts/index.ts';
 
 async function withNightEditor(page: Page, check: (readScene: () => Promise<BuiltScene>) => Promise<void>) {
+  const glIssues: string[] = [];
+  const onConsole = (msg: { type: () => string; text: () => string }) => {
+    const text = msg.text();
+    if (/GPU stall due to ReadPixels/i.test(text)) return;
+    if (/pixijs|webgl|shader|useprogram|precision/i.test(text) || msg.type() === 'error') {
+      glIssues.push(`${msg.type()}: ${text}`);
+    }
+  };
+  const onPageError = (err: Error) => glIssues.push(`pageerror: ${err.message}`);
+  page.on('console', onConsole);
+  page.on('pageerror', onPageError);
   const server = fork('tests/whole-game-preview.ts', ['0', '--scene-lighting'], { execArgv: ['--import', 'tsx'] });
   try {
     const url: unknown = (await Promise.race([
@@ -25,7 +36,10 @@ async function withNightEditor(page: Page, check: (readScene: () => Promise<Buil
       const response = await page.request.get(new URL('/projects/' + project.projectId + '/scene', page.url()).href);
       return z.object({ scene: BuiltScene }).parse(await response.json()).scene;
     });
+    expect(glIssues, 'PixiJS/WebGL console diagnostics').toEqual([]);
   } finally {
+    page.off('console', onConsole);
+    page.off('pageerror', onPageError);
     if (server.connected) {
       const exit = once(server, 'exit');
       server.disconnect();
