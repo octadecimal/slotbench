@@ -1641,25 +1641,6 @@ test.describe("Slice 5: one element and what everything costs", () => {
     await page.evaluate(() => window.__animatica?.seek(2300));
     const idleAt2300 = await snapCanvas();
 
-    const armPauseOnClick = (targetBtn: ReturnType<Page["locator"]>) =>
-      targetBtn.evaluate((el) => {
-        window.__clipPressedOnClick = false;
-        window.addEventListener(
-          "click",
-          () => {
-            window.__clipPressedOnClick =
-              el.getAttribute("aria-pressed") === "true";
-            const pauseBtn = document.querySelector<HTMLButtonElement>(
-              'button[aria-label="Pause everything"]',
-            );
-            if (pauseBtn && !pauseBtn.disabled) {
-              pauseBtn.click();
-            }
-          },
-          { once: true },
-        );
-      });
-
     await page.evaluate(() => window.__animatica?.seek(2000));
     const winBtn = page.locator(".crow .clip", { hasText: "win" });
     await winBtn.click();

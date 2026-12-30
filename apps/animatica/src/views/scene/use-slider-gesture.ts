@@ -70,6 +70,7 @@ export function useSliderGesture(
       if (!g || g.mode !== "pointer" || g.pointerId !== e.pointerId) return;
       gestureRef.current = null;
       cancelledSlidersRef.current.delete(g.sliderId);
+      if (!studio.hasActiveGesture()) return;
       studio.endGesture(g.owner);
     };
 
@@ -211,7 +212,16 @@ export function useSliderGesture(
     if (cancelledSlidersRef.current.has(sliderId)) return;
     const g = gestureRef.current;
     if (g && g.sliderId === sliderId) {
-      if (!studio.hasActiveGesture()) return;
+      if (!studio.hasActiveGesture()) {
+        gestureRef.current = null;
+        cancelledSlidersRef.current.add(sliderId);
+        if (g.mode === "pointer" && g.pointerId !== undefined) {
+          cancelledPointersRef.current.add(g.pointerId);
+        } else if (g.mode === "key" && g.key !== undefined) {
+          cancelledKeyRef.current = g.key;
+        }
+        return;
+      }
       studio.runGestureCommand(command, g.owner);
     } else {
       studio.runCommand(command);
@@ -220,7 +230,9 @@ export function useSliderGesture(
 
   const isAtGestureStart = (sliderId: string, inputValue: string): boolean => {
     const g = gestureRef.current;
-    return Boolean(g && g.sliderId === sliderId && g.startInputValue === inputValue);
+    return Boolean(
+      g && g.sliderId === sliderId && g.startInputValue === inputValue,
+    );
   };
 
   return { sliderHandlers, applySliderCommand, isAtGestureStart };

@@ -95,7 +95,10 @@ export function MovementPanel({ clip }: { readonly clip: Movement }) {
   const strengthPctLabel = Number((clip.strength * 100).toFixed(1)).toString();
   const clampedStrengthPct = Math.max(
     Math.round(MOVEMENT_STRENGTH_MIN * 100),
-    Math.min(Math.round(MOVEMENT_STRENGTH_MAX * 100), Math.round(clip.strength * 100)),
+    Math.min(
+      Math.round(MOVEMENT_STRENGTH_MAX * 100),
+      Math.round(clip.strength * 100),
+    ),
   );
 
   const toggleRepeat = () => {

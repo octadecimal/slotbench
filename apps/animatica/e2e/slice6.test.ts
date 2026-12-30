@@ -665,13 +665,11 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
       }));
       await page.evaluate(() => {
         const stamps: number[] = [];
-        Object.assign(window, { __rafActive: true, __rafStamps: stamps });
+        Reflect.set(window, "__rafActive", true);
+        Reflect.set(window, "__rafStamps", stamps);
         const tick = (t: number) => {
           stamps.push(t);
-          if (
-            "__rafActive" in window &&
-            (window as Window & { __rafActive?: boolean }).__rafActive
-          ) {
+          if (Reflect.get(window, "__rafActive") === true) {
             requestAnimationFrame(tick);
           }
         };
@@ -689,7 +687,12 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
           touchPoints: [{ x, y: startY, id: 1 }],
         });
         await page.evaluate(
-          () => new Promise<void>((r) => requestAnimationFrame(() => r())),
+          () =>
+            new Promise<void>((r) => {
+              requestAnimationFrame(() => {
+                r();
+              });
+            }),
         );
       }
       await cdp.send("Input.dispatchTouchEvent", {
@@ -698,12 +701,11 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
       });
 
       const stats = await page.evaluate(() => {
-        const win = window as Window & {
-          __rafActive?: boolean;
-          __rafStamps?: number[];
-        };
-        win.__rafActive = false;
-        const stamps = win.__rafStamps ?? [];
+        Reflect.set(window, "__rafActive", false);
+        const rawStamps: unknown = Reflect.get(window, "__rafStamps");
+        const stamps = Array.isArray(rawStamps)
+          ? rawStamps.filter((v): v is number => typeof v === "number")
+          : [];
         const intervals: number[] = [];
         for (let i = 1; i < stamps.length; i += 1) {
           const cur = stamps[i];

@@ -417,7 +417,12 @@ export function buildMotionTrace(
       ...swapTimes,
       ...keyTimes,
     ]);
-    const values = sampleChannelSeries(clipProbe, thick, times, pictureHeightPx);
+    const values = sampleChannelSeries(
+      clipProbe,
+      thick,
+      times,
+      pictureHeightPx,
+    );
     const swapSet = new Set(swapTimes);
     const pts: string[] = [];
     let stepOffset = 0;
