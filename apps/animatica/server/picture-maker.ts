@@ -52,7 +52,7 @@ export const DEFAULT_BURST_GEN_SIZE: ImageSize = Object.freeze({
 
 export type HostAvailability = "ready" | "away" | "busy";
 export type RunStatus = "waiting-queue" | "running" | "ready" | "stopped";
-export type StopReason = "user" | "connection-lost" | "restart";
+export type StopReason = "user" | "connection-lost" | "restart" | "deadline";
 export type VersionStatus = "pending" | "working" | "ready" | "failed";
 
 export interface PictureMakerVersionSummary {
@@ -79,6 +79,7 @@ export interface PictureMakerRunSummary {
   readonly forEffectId?: string;
   readonly status: RunStatus;
   readonly stopReason?: StopReason;
+  readonly submittedToHost?: boolean;
   readonly versions: readonly PictureMakerVersionSummary[];
 }
 
@@ -97,6 +98,8 @@ export interface StartPictureMakerRequest {
   readonly forEffectId?: string;
   /** Number of versions to generate (defaults to PICTURE_MAKER_VERSION_COUNT = 4). */
   readonly versionCount?: number;
+  /** Optional absolute epoch-ms deadline enforced across queue checks, model checks, submissions, and waits. */
+  readonly deadlineMs?: number;
 }
 
 export type StartPictureMakerResult =
@@ -105,6 +108,7 @@ export type StartPictureMakerResult =
       readonly ok: false;
       readonly why: "invalid" | "away" | "busy";
       readonly message: string;
+      readonly deadlineExceeded?: boolean;
       readonly run?: PictureMakerRunSummary | null;
     };
 
@@ -168,6 +172,8 @@ interface InternalRun {
   readonly forEffectId?: string | undefined;
   status: RunStatus;
   stopReason?: StopReason | undefined;
+  readonly deadlineMs?: number | undefined;
+  submittedToHost: boolean;
   readonly slots: readonly InternalVersionSlot[];
   abortController: AbortController | null;
   activePromise: Promise<void> | null;
@@ -283,6 +289,7 @@ function summarizeRun(run: InternalRun): PictureMakerRunSummary {
     ...(run.forEffectId !== undefined ? { forEffectId: run.forEffectId } : {}),
     status: run.status,
     ...(run.stopReason !== undefined ? { stopReason: run.stopReason } : {}),
+    submittedToHost: run.submittedToHost,
     versions: run.slots.map((slot): PictureMakerVersionSummary => {
       if (slot.status === "ready" && slot.candidate) {
         return {
@@ -390,24 +397,64 @@ export function createPictureMakerService(
     return signal.aborted || disposed;
   }
 
+  function remainingDeadlineMs(
+    deadlineMs: number | undefined,
+  ): number | undefined {
+    if (deadlineMs === undefined) return undefined;
+    return Math.max(0, deadlineMs - Date.now());
+  }
+
+  function isDeadlineExpired(deadlineMs: number | undefined): boolean {
+    return deadlineMs !== undefined && Date.now() >= deadlineMs;
+  }
+
+  function signalWithDeadline(
+    signal: AbortSignal | undefined,
+    deadlineMs: number | undefined,
+    capMs?: number,
+  ): AbortSignal | undefined {
+    const rem = remainingDeadlineMs(deadlineMs);
+    const effectiveMs =
+      rem !== undefined && capMs !== undefined
+        ? Math.min(rem, capMs)
+        : (rem ?? capMs);
+    const parts: AbortSignal[] = [];
+    if (signal) parts.push(signal);
+    if (effectiveMs !== undefined) {
+      parts.push(
+        effectiveMs <= 0
+          ? AbortSignal.abort(new Error("Deadline exceeded."))
+          : AbortSignal.timeout(effectiveMs),
+      );
+    }
+    if (parts.length === 0) return undefined;
+    return parts.length === 1 ? parts[0] : AbortSignal.any(parts);
+  }
+
   async function probeQueue(
     signal?: AbortSignal,
+    deadlineMs?: number,
   ): Promise<"free" | "busy" | "away"> {
     if (!origin) return "away";
-    const timeout = AbortSignal.timeout(queueCheckTimeoutMs);
-    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    if (isDeadlineExpired(deadlineMs)) return "away";
+    const combined = signalWithDeadline(
+      signal,
+      deadlineMs,
+      queueCheckTimeoutMs,
+    );
     const url = new URL("/queue", origin);
 
     // GET /queue is read-only: retry once on a transient socket error (e.g. closed keep-alive),
-    // never on caller abort, timeout, HTTP error, oversized reply, or invalid JSON.
-    const isAborted = (): boolean => combined.aborted;
+    // never on caller abort, timeout, deadline, HTTP error, oversized reply, or invalid JSON.
+    const isAborted = (): boolean =>
+      combined?.aborted === true || isDeadlineExpired(deadlineMs);
     for (let attempt = 0; attempt < 2; attempt += 1) {
       if (isAborted()) return "away";
       let response: Response;
       try {
         response = await fetch(url, {
           method: "GET",
-          signal: combined,
+          ...(combined !== undefined ? { signal: combined } : {}),
           redirect: "error",
         });
       } catch {
@@ -446,15 +493,24 @@ export function createPictureMakerService(
     run: InternalRun,
     slot: InternalVersionSlot,
     controller: AbortController,
-  ): Promise<"done" | "connection-lost" | "aborted"> {
+  ): Promise<"done" | "connection-lost" | "aborted" | "deadline"> {
     const { signal } = controller;
     const isStillMine = (): boolean =>
       !isCancelled(signal) &&
       currentRun === run &&
       run.abortController === controller;
+    const stepSignal = (): AbortSignal =>
+      signalWithDeadline(signal, run.deadlineMs) ?? signal;
+    const stepTimeoutMs = (): number => {
+      const rem = remainingDeadlineMs(run.deadlineMs);
+      return rem !== undefined
+        ? Math.max(1, Math.min(jobTimeoutMs, rem))
+        : jobTimeoutMs;
+    };
 
     if (!host) return "connection-lost";
     if (!isStillMine()) return "aborted";
+    if (isDeadlineExpired(run.deadlineMs)) return "deadline";
 
     slot.status = "working";
     slot.error = undefined;
@@ -462,25 +518,31 @@ export function createPictureMakerService(
 
     try {
       if (run.kind === "turn") {
+        if (isDeadlineExpired(run.deadlineMs)) return "deadline";
         const depsTurn = await host.checkDependencies(
           makeFramesTurnRequirements,
-          signal,
+          stepSignal(),
         );
         if (!isStillMine()) return "aborted";
+        if (isDeadlineExpired(run.deadlineMs)) return "deadline";
         if (depsTurn.status !== "ready") {
           slot.status = "pending";
           return "connection-lost";
         }
+        if (isDeadlineExpired(run.deadlineMs)) return "deadline";
         const depsBg = await host.checkDependencies(
           backgroundRemovalRequirements,
-          signal,
+          stepSignal(),
         );
         if (!isStillMine()) return "aborted";
+        if (isDeadlineExpired(run.deadlineMs)) return "deadline";
         if (depsBg.status !== "ready") {
           slot.status = "pending";
           return "connection-lost";
         }
 
+        // Check remaining deadline immediately before submitting to host.
+        if (isDeadlineExpired(run.deadlineMs)) return "deadline";
         const defaults = FRAMES_DEFAULTS.turn;
         const job = buildMakeFramesTurnJob({
           prompt: run.prompt,
@@ -490,27 +552,32 @@ export function createPictureMakerService(
           fps: defaults.fps,
           repeat: defaults.repeat,
           seed: slot.seed,
-          timeoutMs: jobTimeoutMs,
+          timeoutMs: stepTimeoutMs(),
         });
-        const generated = await host.run(job, signal);
+        run.submittedToHost = true;
+        const generated = await host.run(job, stepSignal());
         if (!isStillMine()) return "aborted";
+        if (isDeadlineExpired(run.deadlineMs)) return "deadline";
         const pic = generated.pictures[0];
         if (!pic || generated.pictures.length !== 1) {
           slot.status = "failed";
           slot.error = "This version did not come out right.";
           return "done";
         }
+        if (isDeadlineExpired(run.deadlineMs)) return "deadline";
+        run.submittedToHost = true;
         const cutout = await removeBackground(
           host,
           {
             rgba: pic.rgba,
             size: pic.size,
             prefix: "animatica_turn_bg",
-            timeoutMs: jobTimeoutMs,
+            timeoutMs: stepTimeoutMs(),
           },
-          signal,
+          stepSignal(),
         );
         if (!isStillMine()) return "aborted";
+        if (isDeadlineExpired(run.deadlineMs)) return "deadline";
         const cutoutPic: PixelPicture = {
           width: cutout.size.width,
           height: cutout.size.height,
@@ -530,9 +597,10 @@ export function createPictureMakerService(
           count: defaults.count,
           size: defaults.size,
           fps: defaults.fps,
-          signal,
+          signal: stepSignal(),
         });
         if (!isStillMine()) return "aborted";
+        if (isDeadlineExpired(run.deadlineMs)) return "deadline";
         const candidate: ReadyCandidateData = {
           storedPng: built.storedPng,
           deliveryWebp: built.deliveryWebp,
@@ -561,15 +629,18 @@ export function createPictureMakerService(
       }
 
       // Burst
+      if (isDeadlineExpired(run.deadlineMs)) return "deadline";
       const depsBurst = await host.checkDependencies(
         makeFramesBurstRequirements,
-        signal,
+        stepSignal(),
       );
       if (!isStillMine()) return "aborted";
+      if (isDeadlineExpired(run.deadlineMs)) return "deadline";
       if (depsBurst.status !== "ready") {
         slot.status = "pending";
         return "connection-lost";
       }
+      if (isDeadlineExpired(run.deadlineMs)) return "deadline";
       const defaults = FRAMES_DEFAULTS.burst;
       const job = buildMakeFramesBurstJob({
         prompt: run.prompt,
@@ -581,10 +652,12 @@ export function createPictureMakerService(
         fps: defaults.fps,
         repeat: defaults.repeat,
         seed: slot.seed,
-        timeoutMs: jobTimeoutMs,
+        timeoutMs: stepTimeoutMs(),
       });
-      const generated = await host.run(job, signal);
+      run.submittedToHost = true;
+      const generated = await host.run(job, stepSignal());
       if (!isStillMine()) return "aborted";
+      if (isDeadlineExpired(run.deadlineMs)) return "deadline";
       // Drop the first 3 white-flash Wan 2.1 frames and keep all remaining full-size frames.
       const keptRaw: PixelPicture[] = generated.pictures.slice(3).map((p) => ({
         width: p.size.width,
@@ -605,9 +678,10 @@ export function createPictureMakerService(
         count: defaults.count,
         size: defaults.size,
         fps: defaults.fps,
-        signal,
+        signal: stepSignal(),
       });
       if (!isStillMine()) return "aborted";
+      if (isDeadlineExpired(run.deadlineMs)) return "deadline";
       const candidate: ReadyCandidateData = {
         storedPng: built.storedPng,
         deliveryWebp: built.deliveryWebp,
@@ -635,6 +709,11 @@ export function createPictureMakerService(
       return "done";
     } catch (error) {
       if (!isStillMine()) return "aborted";
+      if (isDeadlineExpired(run.deadlineMs)) {
+        slot.status = "pending";
+        slot.error = undefined;
+        return "deadline";
+      }
       const classified = friendlyFailureMessage(error);
       if (classified.connectionLost) {
         slot.status = "pending";
@@ -665,14 +744,29 @@ export function createPictureMakerService(
       try {
         for (const idx of slotIndices) {
           if (!isStillMine()) return;
+          if (isDeadlineExpired(run.deadlineMs)) {
+            run.status = "stopped";
+            run.stopReason = "deadline";
+            return;
+          }
           const slot = run.slots[idx];
           if (!slot) continue;
 
           // Check host queue read-only before EACH version (Finding 8).
           for (;;) {
             if (!isStillMine()) return;
-            const qState = await probeQueue(signal);
+            if (isDeadlineExpired(run.deadlineMs)) {
+              run.status = "stopped";
+              run.stopReason = "deadline";
+              return;
+            }
+            const qState = await probeQueue(signal, run.deadlineMs);
             if (!isStillMine()) return;
+            if (isDeadlineExpired(run.deadlineMs)) {
+              run.status = "stopped";
+              run.stopReason = "deadline";
+              return;
+            }
             if (qState === "away") {
               run.status = "stopped";
               run.stopReason = "connection-lost";
@@ -680,14 +774,27 @@ export function createPictureMakerService(
             }
             if (qState === "free") break;
             run.status = "waiting-queue";
+            const rem = remainingDeadlineMs(run.deadlineMs);
+            if (rem !== undefined && rem <= 0) {
+              run.status = "stopped";
+              run.stopReason = "deadline";
+              return;
+            }
+            const waitMs =
+              rem !== undefined ? Math.min(pollQueueMs, rem) : pollQueueMs;
             try {
-              await delay(pollQueueMs, undefined, { signal });
+              await delay(waitMs, undefined, { signal });
             } catch {
               return;
             }
           }
 
           if (!isStillMine()) return;
+          if (isDeadlineExpired(run.deadlineMs)) {
+            run.status = "stopped";
+            run.stopReason = "deadline";
+            return;
+          }
           run.status = "running";
           const outcome = await generateOneSlot(run, slot, controller);
           if (!isStillMine()) return;
@@ -696,6 +803,15 @@ export function createPictureMakerService(
               slot.status = "pending";
               slot.error = undefined;
             }
+            return;
+          }
+          if (outcome === "deadline") {
+            if (slot.status === "working") {
+              slot.status = "pending";
+              slot.error = undefined;
+            }
+            run.status = "stopped";
+            run.stopReason = "deadline";
             return;
           }
           if (outcome === "connection-lost") {
@@ -756,7 +872,7 @@ export function createPictureMakerService(
           currentRun.status === "waiting-queue" ||
           currentRun.status === "running"
             ? "busy"
-            : (await probeQueue()) === "away"
+            : (await probeQueue(undefined, currentRun.deadlineMs)) === "away"
               ? "away"
               : "ready";
         return {
@@ -805,6 +921,15 @@ export function createPictureMakerService(
           message: "The picture maker doesn't answer.",
         };
       }
+      if (isDeadlineExpired(request.deadlineMs)) {
+        return {
+          ok: false,
+          why: "away",
+          deadlineExceeded: true,
+          message:
+            "Exceeded the card budget before checking the picture maker.",
+        };
+      }
 
       // Reserve the run synchronously BEFORE awaiting /queue so concurrent calls see busy
       // and Stop/discard/dispose work from the very first moment (Finding 2).
@@ -829,6 +954,8 @@ export function createPictureMakerService(
         negativePrompt: builtPrompt.negativePrompt,
         forEffectId: request.forEffectId,
         status: "running",
+        deadlineMs: request.deadlineMs,
+        submittedToHost: false,
         slots: seeds.map((seed, index) => ({
           index,
           seed,
@@ -841,7 +968,7 @@ export function createPictureMakerService(
 
       let q: "free" | "busy" | "away";
       try {
-        q = await probeQueue(controller.signal);
+        q = await probeQueue(controller.signal, run.deadlineMs);
       } catch {
         q = "away";
       }
@@ -857,6 +984,19 @@ export function createPictureMakerService(
           run.abortController = null;
         }
         return { ok: true, run: summarizeRun(run) };
+      }
+
+      if (isDeadlineExpired(run.deadlineMs)) {
+        if (currentRun === run) {
+          currentRun = null;
+        }
+        run.abortController = null;
+        return {
+          ok: false,
+          why: "away",
+          deadlineExceeded: true,
+          message: "Exceeded the card budget while checking the picture maker.",
+        };
       }
 
       if (q === "away") {

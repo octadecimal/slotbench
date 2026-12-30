@@ -128,23 +128,29 @@ async function waitForReadyOrStop(service, runId, kind, deadlineMs) {
     const state = await service.getState(runId);
     const run = state.run;
     if (!run) throw new Error("Picture maker run disappeared.");
-    if (run.status === "ready" || run.status === "stopped") {
+    if (run.status === "ready") {
       return run;
     }
     const remainingMs = deadlineMs - Date.now();
-    if (remainingMs <= 0) {
-      const workingOnHost =
-        run.status === "running" ||
-        run.versions.some((v) => v.status === "working");
+    const hitDeadline =
+      (run.status === "stopped" && run.stopReason === "deadline") ||
+      remainingMs <= 0;
+    if (hitDeadline) {
+      const submittedToHost = run.submittedToHost === true;
       // Stop local wait only; never interrupt or remove jobs on the host.
-      service.stop(runId);
-      const hostNote = workingOnHost
+      if (run.status !== "stopped") {
+        service.stop(runId);
+      }
+      const hostNote = submittedToHost
         ? `An accepted ${kind} job of ours may still be running on the host (left untouched so other queue work is never disturbed).`
-        : "No accepted job of ours was running on the host.";
+        : "No job was sent to the host.";
       throw new CardBudgetError(
         `Exceeded the card budget while waiting for ${kind}. ${hostNote}`,
-        { hostJobMayBeRunning: workingOnHost, kind },
+        { hostJobMayBeRunning: submittedToHost, kind },
       );
+    }
+    if (run.status === "stopped") {
+      return run;
     }
     const sleepMs = Math.min(50, Math.max(1, remainingMs));
     await new Promise((r) => setTimeout(r, sleepMs));
@@ -379,8 +385,15 @@ export async function runCardScript(options) {
       subject: "A gold coin with a honeycomb on it",
       style,
       versionCount: 1,
+      deadlineMs,
     });
     if (!turnStart.ok) {
+      if (turnStart.deadlineExceeded || Date.now() >= deadlineMs) {
+        throw new CardBudgetError(
+          "Exceeded the card budget before submitting turn. No job was sent to the host.",
+          { hostJobMayBeRunning: false, kind: "turn" },
+        );
+      }
       throw new Error(`Could not start turn run: ${turnStart.message}`);
     }
     const turnDone = await waitForReadyOrStop(
@@ -411,8 +424,15 @@ export async function runCardScript(options) {
       subject: "Golden sparks and honey splashing out from the middle",
       style,
       versionCount: 1,
+      deadlineMs,
     });
     if (!burstStart.ok) {
+      if (burstStart.deadlineExceeded || Date.now() >= deadlineMs) {
+        throw new CardBudgetError(
+          "Exceeded the card budget before submitting burst. No job was sent to the host.",
+          { hostJobMayBeRunning: false, kind: "burst" },
+        );
+      }
       throw new Error(`Could not start burst run: ${burstStart.message}`);
     }
     const burstDone = await waitForReadyOrStop(

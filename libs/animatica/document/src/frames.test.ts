@@ -8,6 +8,7 @@ import {
   FRAMES_DEFAULTS,
   framesClipUsers,
   framesColumnsForCount,
+  framesFpsForLength,
   framesLengthMs,
   framesPhoneMemoryBytes,
   framesSizeSliderMax,
@@ -17,6 +18,7 @@ import {
   pickSourceFrameIndices,
   readSceneArtStyle,
   repeatingFramesClips,
+  type BuiltFramesSheetForApply,
   type FramesSheetRecord,
   type PictureFile,
   type SceneStore,
@@ -152,15 +154,18 @@ function makeEffectUsingSheet(
 function makeRecord(
   overrides: Partial<FramesSheetRecord> = {},
 ): FramesSheetRecord {
+  const sheet = overrides.sheet ?? "animatica-scene-12345678";
+  const sourceFile = overrides.source?.file ?? "animatica-source-12345678.png";
+  const zeroSha = "0".repeat(64);
   return {
     schemaVersion: 1,
-    sheet: "animatica-scene-12345678",
+    sheet,
     kind: "turn",
     subject: "A gold coin with a honeycomb on it",
     art: { style: "Soft painting without outlines." },
     seed: 12345,
     source: {
-      file: "animatica-source-12345678.png",
+      file: sourceFile,
       frames: 1,
       columns: 1,
       frameWidth: 512,
@@ -169,6 +174,12 @@ function makeRecord(
     },
     count: 8,
     size: 64,
+    files: {
+      stored: { file: `${sheet}.png`, sha256: zeroSha },
+      delivery: { file: `${sheet}.webp`, sha256: zeroSha },
+      source: { file: sourceFile, sha256: zeroSha },
+    },
+    recordSha256: zeroSha,
     ...overrides,
   };
 }
@@ -226,9 +237,24 @@ describe("frames-rules", () => {
     expect(backFast4.fps).toBeCloseTo((4 * 1000) / 133, 5);
     expect(Math.round(backFast4.fps)).toBe(30);
 
+    // Rule 2 (Fault 8): length is the only stored truth about time -> 8 at 6/s is the exact same triple however one gets there!
+    const speedAt6 = framesTimingForSpeed({ count: 8 }, 6);
+    const viaTwoDrags = framesTimingForCount(
+      framesTimingForCount(speedAt6, 4),
+      8,
+    );
+    let viaKeys = speedAt6;
+    for (const c of [7, 6, 5, 4, 5, 6, 7, 8]) {
+      viaKeys = framesTimingForCount(viaKeys, c);
+    }
+    expect(speedAt6).toEqual(viaTwoDrags);
+    expect(viaKeys).toEqual(speedAt6);
+
     // Speed change keeps count and updates length.
     const faster = framesTimingForSpeed(start, 24);
-    expect(faster).toEqual({ count: 8, fps: 24, length: 333 });
+    expect(faster.count).toBe(8);
+    expect(faster.length).toBe(333);
+    expect(faster.fps).toBe(Number(((8 * 1000) / 333).toFixed(6)));
     const slower = framesTimingForSpeed(faster, 16);
     expect(slower).toEqual({ count: 8, fps: 16, length: 500 });
   });
@@ -665,5 +691,469 @@ describe("frames-rules", () => {
       columns: 3,
       fps: 16,
     });
+  });
+
+  it("Rule 3 (Fault 4 & 5): orders pending sheets and edits by issue stepSeq and defers sheet apply until any active gesture ends or cancels", async () => {
+    const sheetA = "animatica-scene-aaaa1111";
+    const sheetB = "animatica-scene-bbbb2222";
+    const sheetA7 = "animatica-scene-aaaa7777";
+    const sheetB5 = "animatica-scene-bbbb5555";
+
+    const createTwoClipHarness = async (options?: {
+      readonly holdAddPictures?: boolean;
+    }) => {
+      const clipA = makeFramesClip("clip-a", "A", sheetA, {
+        count: 8,
+        columns: 3,
+        fps: 16,
+        length: 500,
+      });
+      const clipB = makeFramesClip("clip-b", "B", sheetB, {
+        count: 6,
+        columns: 3,
+        fps: 12,
+        length: 500,
+      });
+      let storedMotion: MotionDocument | undefined = {
+        schemaVersion: 1,
+        rigs: [],
+        clips: [clipA, clipB],
+      };
+      let rev = 1;
+      const revHex = (n: number): string => n.toString(16).padStart(64, "0");
+      let storedScene: BuiltScene = {
+        ...makeBaseScene(),
+        animation: {
+          motion: revHex(1),
+          pictures: [sheetA, sheetB],
+          fitted: [],
+        },
+      };
+      const pictureFiles: Record<string, PictureFile> = {
+        [sheetA]: {
+          file: `images/${sheetA}.webp`,
+          bytes: 8000,
+          width: 192,
+          height: 192,
+        },
+        [sheetB]: {
+          file: `images/${sheetB}.webp`,
+          bytes: 6000,
+          width: 192,
+          height: 128,
+        },
+      };
+      const framesRecords: Record<string, FramesSheetRecord> = {
+        [sheetA]: makeRecord({ sheet: sheetA, count: 8, size: 64 }),
+        [sheetB]: makeRecord({ sheet: sheetB, count: 6, size: 64 }),
+      };
+
+      let addPicGate: (() => void) | undefined;
+      let addPicEnteredResolve: (() => void) | undefined;
+      const addPicEntered = new Promise<void>((r) => {
+        addPicEnteredResolve = r;
+      });
+      const holdAdd = options?.holdAddPictures === true;
+
+      const store: SceneStore = {
+        open: () =>
+          Promise.resolve({
+            scene: storedScene,
+            motion: storedMotion,
+            motionChecksum: revHex(1),
+            revision: `rev-${rev.toString()}`,
+            pictureFiles: { ...pictureFiles },
+            framesRecords: { ...framesRecords },
+            title: "Test",
+          }),
+        saveAnimations: (req) => {
+          rev += 1;
+          storedMotion = req.motion;
+          storedScene = {
+            ...makeBaseScene(),
+            ...(req.motion !== undefined
+              ? {
+                  animation: {
+                    motion: revHex(rev),
+                    pictures: [...req.pictures],
+                    fitted: [...req.fitted],
+                  },
+                }
+              : {}),
+          };
+          return Promise.resolve({
+            ok: true,
+            revision: `rev-${rev.toString()}`,
+            scene: storedScene,
+            motion: storedMotion,
+            motionChecksum: revHex(rev),
+            pictureFiles: { ...pictureFiles },
+            framesRecords: { ...framesRecords },
+          });
+        },
+        addPictures: async (req) => {
+          if (holdAdd) {
+            addPicEnteredResolve?.();
+            await new Promise<void>((resolve) => {
+              addPicGate = resolve;
+            });
+          }
+          rev += 1;
+          const addedClip = req.motion?.clips.find(
+            (c): c is Frames =>
+              c.kind === "frames" && c.sheet !== sheetA && c.sheet !== sheetB,
+          );
+          const addedId = addedClip?.sheet ?? sheetA7;
+          const addedRec = makeRecord({
+            sheet: addedId,
+            count: req.pictures[0]?.framesRecord?.count ?? 7,
+            size: req.pictures[0]?.framesRecord?.size ?? 64,
+          });
+          pictureFiles[addedId] = {
+            file: `images/${addedId}.webp`,
+            bytes: 7000,
+            width: 192,
+            height: 192,
+          };
+          framesRecords[addedId] = addedRec;
+          storedMotion = req.motion;
+          storedScene = {
+            ...makeBaseScene(),
+            animation: {
+              motion: revHex(rev),
+              pictures: [
+                ...new Set([
+                  ...(storedScene.animation?.pictures ?? []),
+                  addedId,
+                ]),
+              ],
+              fitted: [],
+            },
+          };
+          return {
+            ok: true,
+            revision: `rev-${rev.toString()}`,
+            scene: storedScene,
+            motion: storedMotion,
+            motionChecksum: revHex(rev),
+            added: [
+              {
+                id: addedId,
+                file: `scene/art/${addedId}.png`,
+                bytes: 7000,
+                width: 192,
+                height: 192,
+                deliveryFile: `images/${addedId}.webp`,
+                deliveryBytes: 7000,
+              },
+            ],
+            pictureFiles: { ...pictureFiles },
+            framesRecords: { ...framesRecords },
+          };
+        },
+        replacePicture: () =>
+          Promise.resolve({ ok: false, why: "refused", message: "unused" }),
+        readPicture: () => Promise.resolve(new Uint8Array()),
+      };
+
+      const doc = await openDocument(store, { autoSave: false });
+      const makeBuilt = (
+        newSheet: string,
+        count: number,
+        size = 64,
+      ): BuiltFramesSheetForApply => ({
+        ok: true,
+        sheetId: newSheet,
+        png: new Uint8Array([1, 2, 3]),
+        count,
+        columns: framesColumnsForCount(count),
+        effectiveSize: size,
+        framesRecord: {
+          kind: "turn",
+          subject: "Coin",
+          art: { style: "Flat shapes." },
+          seed: 1,
+          count,
+          size,
+          source: {
+            file: "animatica-source-12345678.png",
+            frames: 1,
+            columns: 1,
+            frameWidth: 512,
+            frameHeight: 512,
+            maxVisibleSide: 320,
+          },
+        },
+      });
+      return {
+        doc,
+        makeBuilt,
+        addPicEntered,
+        releaseAddPic: () => {
+          addPicGate?.();
+        },
+        getClip: (id: string): Frames | undefined =>
+          doc
+            .read()
+            .motion?.clips.find(
+              (c): c is Frames => c.id === id && c.kind === "frames",
+            ),
+      };
+    };
+
+    // Timeline 1 (Review Fault 4): A pending (8->7), B pending (6->5), A finishes first, Undo cancels B (keeps A at 7, no Redo!), then B arrives -> dropped.
+    {
+      const h = await createTwoClipHarness();
+      let releaseA!: () => void;
+      let releaseB!: () => void;
+      const pA = h.doc.requestFramesRebuild({
+        clipId: "clip-a",
+        count: 7,
+        size: 64,
+        makeSheet: () =>
+          new Promise((resolve) => {
+            releaseA = () => {
+              resolve(h.makeBuilt(sheetA7, 7));
+            };
+          }),
+      });
+      const pB = h.doc.requestFramesRebuild({
+        clipId: "clip-b",
+        count: 5,
+        size: 64,
+        makeSheet: () =>
+          new Promise((resolve) => {
+            releaseB = () => {
+              resolve(h.makeBuilt(sheetB5, 5));
+            };
+          }),
+      });
+      releaseA();
+      await pA;
+      expect(h.getClip("clip-a")?.count).toBe(7);
+      expect(h.getClip("clip-b")?.count).toBe(6);
+
+      expect(h.doc.undo()).toBe(true);
+      expect(h.getClip("clip-a")?.count).toBe(7);
+      expect(h.getClip("clip-b")?.count).toBe(6);
+      expect(h.doc.read().canRedo).toBe(false);
+      expect(h.doc.read().pendingRebuilds).toHaveLength(0);
+
+      releaseB();
+      await pB;
+      expect(h.getClip("clip-a")?.count).toBe(7);
+      expect(h.getClip("clip-b")?.count).toBe(6);
+      expect(h.doc.read().canRedo).toBe(false);
+    }
+
+    // Timeline 2: A pending, step on another clip/element (B rename), Undo reverses B's step and keeps A pending!
+    {
+      const h = await createTwoClipHarness();
+      let releaseA!: () => void;
+      const pA = h.doc.requestFramesRebuild({
+        clipId: "clip-a",
+        count: 7,
+        size: 64,
+        makeSheet: () =>
+          new Promise((resolve) => {
+            releaseA = () => {
+              resolve(h.makeBuilt(sheetA7, 7));
+            };
+          }),
+      });
+      h.doc.run({ kind: "rename-clip", clipId: "clip-b", name: "B2" });
+      expect(h.getClip("clip-b")?.name).toBe("B2");
+
+      expect(h.doc.undo()).toBe(true);
+      expect(h.getClip("clip-b")?.name).toBe("B");
+      expect(h.doc.read().pendingRebuilds.map((p) => p.clipId)).toEqual([
+        "clip-a",
+      ]);
+
+      releaseA();
+      await pA;
+      expect(h.getClip("clip-a")?.count).toBe(7);
+      expect(h.getClip("clip-b")?.name).toBe("B");
+    }
+
+    // Timeline 3: A and B pending, B finishes first, Undo reverses B (newer stepSeq!) and keeps A pending!
+    {
+      const h = await createTwoClipHarness();
+      let releaseA!: () => void;
+      let releaseB!: () => void;
+      const pA = h.doc.requestFramesRebuild({
+        clipId: "clip-a",
+        count: 7,
+        size: 64,
+        makeSheet: () =>
+          new Promise((resolve) => {
+            releaseA = () => {
+              resolve(h.makeBuilt(sheetA7, 7));
+            };
+          }),
+      });
+      const pB = h.doc.requestFramesRebuild({
+        clipId: "clip-b",
+        count: 5,
+        size: 64,
+        makeSheet: () =>
+          new Promise((resolve) => {
+            releaseB = () => {
+              resolve(h.makeBuilt(sheetB5, 5));
+            };
+          }),
+      });
+      releaseB();
+      await pB;
+      expect(h.getClip("clip-b")?.count).toBe(5);
+      expect(h.doc.undo()).toBe(true);
+      expect(h.getClip("clip-b")?.count).toBe(6);
+      expect(h.doc.read().pendingRebuilds.map((p) => p.clipId)).toEqual([
+        "clip-a",
+      ]);
+
+      releaseA();
+      await pA;
+      expect(h.getClip("clip-a")?.count).toBe(7);
+      expect(h.getClip("clip-b")?.count).toBe(6);
+    }
+
+    // Timeline 4 (Review Fault 5 drag commit): Speed drag while 7 is pending; sheet finishes while gesture is active -> waits, then applies after endGesture with drag's length!
+    {
+      const h = await createTwoClipHarness();
+      let releaseA!: () => void;
+      const pA = h.doc.requestFramesRebuild({
+        clipId: "clip-a",
+        count: 7,
+        size: 64,
+        makeSheet: () =>
+          new Promise((resolve) => {
+            releaseA = () => {
+              resolve(h.makeBuilt(sheetA7, 7));
+            };
+          }),
+      });
+      expect(h.doc.beginGesture("frames:clip-a:fps")).toBe(true);
+      const dragLen = framesLengthMs(7, 23); // 304 ms
+      h.doc.run(
+        {
+          kind: "update-frames-clip",
+          clipId: "clip-a",
+          length: dragLen,
+          fps: framesFpsForLength(8, dragLen),
+        },
+        { gesture: "frames:clip-a:fps" },
+      );
+
+      releaseA();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(h.doc.hasActiveGesture()).toBe(true);
+      expect(h.getClip("clip-a")?.length).toBe(dragLen);
+
+      h.doc.endGesture("frames:clip-a:fps");
+      await pA;
+      expect(h.getClip("clip-a")).toMatchObject({
+        sheet: sheetA7,
+        count: 7,
+        length: dragLen,
+        fps: framesFpsForLength(7, dragLen),
+      });
+      expect(h.doc.undo()).toBe(true);
+      expect(h.getClip("clip-a")).toMatchObject({
+        sheet: sheetA7,
+        count: 7,
+        length: 500,
+        fps: framesFpsForLength(7, 500),
+      });
+      expect(h.doc.undo()).toBe(true);
+      expect(h.getClip("clip-a")).toMatchObject({
+        sheet: sheetA,
+        count: 8,
+        length: 500,
+        fps: 16,
+      });
+    }
+
+    // Timeline 5: Drag cancelled while a finished sheet is waiting -> sheet applies cleanly right after cancelGesture!
+    {
+      const h = await createTwoClipHarness();
+      let releaseA!: () => void;
+      const pA = h.doc.requestFramesRebuild({
+        clipId: "clip-a",
+        count: 7,
+        size: 64,
+        makeSheet: () =>
+          new Promise((resolve) => {
+            releaseA = () => {
+              resolve(h.makeBuilt(sheetA7, 7));
+            };
+          }),
+      });
+      expect(h.doc.beginGesture("frames:clip-a:fps")).toBe(true);
+      const dragLen = framesLengthMs(7, 23);
+      h.doc.run(
+        {
+          kind: "update-frames-clip",
+          clipId: "clip-a",
+          length: dragLen,
+          fps: framesFpsForLength(8, dragLen),
+        },
+        { gesture: "frames:clip-a:fps" },
+      );
+
+      releaseA();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(h.doc.hasActiveGesture()).toBe(true);
+
+      h.doc.cancelGesture("frames:clip-a:fps");
+      await pA;
+      expect(h.getClip("clip-a")).toMatchObject({
+        sheet: sheetA7,
+        count: 7,
+        length: 500,
+        fps: framesFpsForLength(7, 500),
+      });
+    }
+
+    // Timeline 6: Speed key pressed while the picture is being saved (store.addPictures in flight) -> both preserved in issue order!
+    {
+      const h = await createTwoClipHarness({ holdAddPictures: true });
+      const pA = h.doc.requestFramesRebuild({
+        clipId: "clip-a",
+        count: 7,
+        size: 64,
+        makeSheet: () => Promise.resolve(h.makeBuilt(sheetA7, 7)),
+      });
+      await h.addPicEntered;
+
+      const speedLen = framesLengthMs(7, 15);
+      h.doc.run({
+        kind: "update-frames-clip",
+        clipId: "clip-a",
+        length: speedLen,
+        fps: framesFpsForLength(8, speedLen),
+      });
+
+      h.releaseAddPic();
+      await pA;
+      expect(h.getClip("clip-a")).toMatchObject({
+        sheet: sheetA7,
+        count: 7,
+        length: speedLen,
+        fps: framesFpsForLength(7, speedLen),
+      });
+      expect(h.doc.undo()).toBe(true);
+      expect(h.getClip("clip-a")).toMatchObject({
+        sheet: sheetA7,
+        count: 7,
+        length: 500,
+      });
+      expect(h.doc.undo()).toBe(true);
+      expect(h.getClip("clip-a")).toMatchObject({
+        sheet: sheetA,
+        count: 8,
+        length: 500,
+      });
+    }
   });
 });

@@ -174,13 +174,13 @@ export interface AnimaticaDocument {
 
 interface InternalPendingRebuild {
   readonly id: number;
+  readonly stepSeq: number;
   readonly clipId: string;
   readonly sheetId: string;
   readonly baseCount: number;
   readonly baseSize: number;
   readonly targetCount: number;
   readonly targetSize: number;
-  readonly atUndoLength: number;
   readonly savedRedoStack: readonly HistoryEntry[];
 }
 
@@ -193,6 +193,7 @@ interface Snapshot {
 }
 
 interface HistoryEntry {
+  readonly stepSeq: number;
   readonly before: Snapshot;
   readonly after: Snapshot;
 }
@@ -520,8 +521,26 @@ function createDocumentFromOpened(
       }
     | undefined;
   let disposed = false;
+  let nextStepSeq = 0;
+  const allocateStepSeq = (): number => ++nextStepSeq;
   let nextPendingRebuildId = 0;
   let pendingRebuilds: readonly InternalPendingRebuild[] = [];
+  let gestureEndWaiters: (() => void)[] = [];
+
+  const notifyGestureEnded = (): void => {
+    if (gestureEndWaiters.length === 0) return;
+    const waiters = gestureEndWaiters;
+    gestureEndWaiters = [];
+    for (const resolve of waiters) resolve();
+  };
+
+  const waitForNoActiveGesture = async (): Promise<void> => {
+    while (activeGesture !== undefined && !disposed) {
+      await new Promise<void>((resolve) => {
+        gestureEndWaiters.push(resolve);
+      });
+    }
+  };
 
   const prunePendingRebuildsForCurrent = (): void => {
     if (pendingRebuilds.length === 0) return;
@@ -615,7 +634,10 @@ function createDocumentFromOpened(
     const beforeApply = current;
     const nextSnapshot = buildNext(beforeApply);
     current = nextSnapshot;
-    undoStack = [...undoStack, { before: beforeApply, after: nextSnapshot }];
+    undoStack = [
+      ...undoStack,
+      { stepSeq: allocateStepSeq(), before: beforeApply, after: nextSnapshot },
+    ];
     redoStack = [];
   };
 
@@ -1040,6 +1062,7 @@ function createDocumentFromOpened(
     if (!isSyncedWithDisk() && saveFailure === undefined) {
       triggerAutoSave();
     }
+    notifyGestureEnded();
   };
 
   const endGesture = (owner?: string): void => {
@@ -1053,7 +1076,11 @@ function createDocumentFromOpened(
     if (changed) {
       undoStack = [
         ...undoStack,
-        { before: saved.savedCurrent, after: current },
+        {
+          stepSeq: allocateStepSeq(),
+          before: saved.savedCurrent,
+          after: current,
+        },
       ];
       redoStack = [];
       if (saveFailure?.why !== "changed-on-disk") {
@@ -1064,6 +1091,7 @@ function createDocumentFromOpened(
     } else {
       publish();
     }
+    notifyGestureEnded();
   };
 
   const run = (
@@ -1141,7 +1169,10 @@ function createDocumentFromOpened(
       return { ok: true, changed: true };
     }
 
-    undoStack = [...undoStack, { before: current, after: nextSnapshot }];
+    undoStack = [
+      ...undoStack,
+      { stepSeq: allocateStepSeq(), before: current, after: nextSnapshot },
+    ];
     redoStack = [];
     current = nextSnapshot;
     prunePendingRebuildsForCurrent();
@@ -1157,18 +1188,28 @@ function createDocumentFromOpened(
     if (activeGesture !== undefined) {
       cancelGesture();
     }
-    const newestPending = pendingRebuilds.at(-1);
-    if (newestPending && newestPending.atUndoLength === undoStack.length) {
-      pendingRebuilds = pendingRebuilds.slice(0, -1);
-      redoStack = [];
+    const newestPending = pendingRebuilds.reduce<
+      InternalPendingRebuild | undefined
+    >(
+      (best, item) =>
+        best === undefined || item.stepSeq > best.stepSeq ? item : best,
+      undefined,
+    );
+    const lastHistory = undoStack.at(-1);
+    if (
+      newestPending !== undefined &&
+      (lastHistory === undefined || newestPending.stepSeq > lastHistory.stepSeq)
+    ) {
+      pendingRebuilds = pendingRebuilds.filter(
+        (p) => p.id !== newestPending.id,
+      );
       publish();
       return true;
     }
-    const entry = undoStack.at(-1);
-    if (!entry) return false;
+    if (!lastHistory) return false;
     undoStack = undoStack.slice(0, -1);
-    redoStack = [...redoStack, entry];
-    current = hydrateSnapshotChecksum(cloneSnapshot(entry.before));
+    redoStack = [...redoStack, lastHistory];
+    current = hydrateSnapshotChecksum(cloneSnapshot(lastHistory.before));
     prunePendingRebuildsForCurrent();
     if (saveFailure?.why !== "changed-on-disk") {
       saveFailure = undefined;
@@ -1329,13 +1370,83 @@ function createDocumentFromOpened(
     const baseSize = existing ? existing.baseSize : record.size;
     const savedRedoStack = existing ? existing.savedRedoStack : redoStack;
 
+    const applySheetToSnapshot = (
+      snap: Snapshot,
+      clipId: string,
+      builtSheet: Extract<BuiltFramesSheetForApply, { readonly ok: true }>,
+      resultPictureFiles: Readonly<Record<string, PictureFile>>,
+      resultFramesRecords:
+        Readonly<Record<string, FramesSheetRecord>> | undefined,
+      fallbackChecksum: string | undefined,
+    ): Snapshot => {
+      const curClip = snap.motion?.clips.find(
+        (c) => c.id === clipId && c.kind === "frames",
+      );
+      let nextMotion: MotionDocument | undefined = snap.motion;
+      if (curClip && curClip.kind === "frames") {
+        const curTiming = framesTimingForCount(curClip, builtSheet.count);
+        const applied = applyCommand(
+          snap.motion,
+          {
+            kind: "update-frames-clip",
+            clipId: curClip.id,
+            sheet: builtSheet.sheetId,
+            count: builtSheet.count,
+            columns: builtSheet.columns,
+            fps: curTiming.fps,
+            length: curTiming.length,
+          },
+          {
+            pictureFiles: {
+              ...snap.pictureFiles,
+              ...resultPictureFiles,
+            },
+          },
+        );
+        if (applied.ok) {
+          nextMotion = applied.motion;
+        }
+      }
+      const prunedPictures = pruneAnimationPictures(
+        snap.scene,
+        snap.motion,
+        nextMotion,
+      );
+      const mergedPictures = [
+        ...new Set([...prunedPictures, builtSheet.sheetId]),
+      ];
+      const nextChecksum =
+        checksumForMotion(nextMotion) ?? fallbackChecksum ?? UNKNOWN_CHECKSUM;
+      const nextScene: BuiltScene = {
+        ...snap.scene,
+        animation: {
+          motion: nextChecksum,
+          pictures: mergedPictures,
+          fitted: [...(snap.scene.animation?.fitted ?? [])],
+        },
+      };
+      return {
+        scene: nextScene,
+        motion: cloneMotion(nextMotion),
+        motionChecksum: nextChecksum,
+        pictureFiles: {
+          ...snap.pictureFiles,
+          ...resultPictureFiles,
+        },
+        framesRecords:
+          resultFramesRecords !== undefined
+            ? { ...snap.framesRecords, ...resultFramesRecords }
+            : snap.framesRecords,
+      };
+    };
+
     // Back to the starting value: nothing to do, no step.
     if (params.count === baseCount && params.size === baseSize) {
       if (existing) {
         pendingRebuilds = pendingRebuilds.filter((p) => p.id !== existing.id);
         if (
           pendingRebuilds.length === 0 &&
-          undoStack.length === existing.atUndoLength
+          (undoStack.at(-1)?.stepSeq ?? 0) < existing.stepSeq
         ) {
           redoStack = [...savedRedoStack];
         }
@@ -1346,13 +1457,13 @@ function createDocumentFromOpened(
 
     const entry: InternalPendingRebuild = {
       id: ++nextPendingRebuildId,
+      stepSeq: allocateStepSeq(),
       clipId: params.clipId,
       sheetId: clip.sheet,
       baseCount,
       baseSize,
       targetCount: params.count,
       targetSize: params.size,
-      atUndoLength: undoStack.length,
       savedRedoStack,
     };
     pendingRebuilds = [
@@ -1393,10 +1504,20 @@ function createDocumentFromOpened(
       return { ok: false, message: built.message };
     }
 
+    // Rule 3: wait while any gesture is active, never ending or cancelling it.
+    await waitForNoActiveGesture();
+    if (!isStillWanted()) {
+      return { ok: true };
+    }
+
     inFlightCount += 1;
     publish();
     try {
       return await enqueueStore(async () => {
+        if (!isStillWanted()) {
+          return { ok: true } as const;
+        }
+        await waitForNoActiveGesture();
         if (!isStillWanted()) {
           return { ok: true } as const;
         }
@@ -1475,6 +1596,9 @@ function createDocumentFromOpened(
         diskMotionError = undefined;
         saveFailure = undefined;
 
+        // If a gesture started while addPictures was in flight, wait for it to finish cleanly.
+        await waitForNoActiveGesture();
+
         if (!isStillWanted()) {
           if (!isSyncedWithDisk()) {
             await reconcileDiskToCurrent();
@@ -1483,69 +1607,92 @@ function createDocumentFromOpened(
         }
 
         pendingRebuilds = pendingRebuilds.filter((p) => p.id !== entry.id);
-        applyStoreResult((committedNow) => {
-          const curClip = committedNow.motion?.clips.find(
-            (c) => c.id === entry.clipId && c.kind === "frames",
+
+        // Rule 3: insert at entry.stepSeq and rebase any newer steps so issue order holds.
+        const insertIdx = undoStack.findIndex((h) => h.stepSeq > entry.stepSeq);
+        if (insertIdx === -1) {
+          const beforeApply = current;
+          const afterApply = applySheetToSnapshot(
+            beforeApply,
+            entry.clipId,
+            built,
+            result.pictureFiles,
+            result.framesRecords,
+            result.motionChecksum,
           );
-          let nextMotion: MotionDocument | undefined = result.motion;
-          if (curClip && curClip.kind === "frames") {
-            const curTiming = framesTimingForCount(curClip, built.count);
-            const applied = applyCommand(
-              committedNow.motion,
-              {
-                kind: "update-frames-clip",
-                clipId: curClip.id,
-                sheet: built.sheetId,
-                count: built.count,
-                columns: built.columns,
-                fps: curTiming.fps,
-                length: curTiming.length,
-              },
-              {
-                pictureFiles: {
-                  ...committedNow.pictureFiles,
-                  ...result.pictureFiles,
-                },
-              },
-            );
-            if (applied.ok) {
-              nextMotion = applied.motion;
-            }
-          }
-          const prunedPictures = pruneAnimationPictures(
-            committedNow.scene,
-            committedNow.motion,
-            nextMotion,
-          );
-          const mergedPictures = [
-            ...new Set([...prunedPictures, built.sheetId]),
+          current = afterApply;
+          undoStack = [
+            ...undoStack,
+            { stepSeq: entry.stepSeq, before: beforeApply, after: afterApply },
           ];
-          const nextChecksum =
-            checksumForMotion(nextMotion) ??
-            result.motionChecksum ??
-            UNKNOWN_CHECKSUM;
-          const nextScene: BuiltScene = {
-            ...committedNow.scene,
-            animation: {
-              motion: nextChecksum,
-              pictures: mergedPictures,
-              fitted: [...(committedNow.scene.animation?.fitted ?? [])],
-            },
-          };
-          return {
-            scene: nextScene,
-            motion: cloneMotion(nextMotion),
-            motionChecksum: nextChecksum,
-            pictureFiles: {
-              ...committedNow.pictureFiles,
-              ...result.pictureFiles,
-            },
-            framesRecords:
-              result.framesRecords !== undefined
-                ? { ...committedNow.framesRecords, ...result.framesRecords }
-                : committedNow.framesRecords,
-          };
-        });
+        } else {
+          const newerEntries = undoStack.slice(insertIdx);
+          const baseSnap = newerEntries[0]?.before ?? current;
+          const sheetAfterBase = applySheetToSnapshot(
+            baseSnap,
+            entry.clipId,
+            built,
+            result.pictureFiles,
+            result.framesRecords,
+            result.motionChecksum,
+          );
+          const rebasedTail = newerEntries.map((h) => ({
+            stepSeq: h.stepSeq,
+            before: applySheetToSnapshot(
+              h.before,
+              entry.clipId,
+              built,
+              result.pictureFiles,
+              result.framesRecords,
+              result.motionChecksum,
+            ),
+            after: applySheetToSnapshot(
+              h.after,
+              entry.clipId,
+              built,
+              result.pictureFiles,
+              result.framesRecords,
+              result.motionChecksum,
+            ),
+          }));
+          undoStack = [
+            ...undoStack.slice(0, insertIdx),
+            { stepSeq: entry.stepSeq, before: baseSnap, after: sheetAfterBase },
+            ...rebasedTail,
+          ];
+          current =
+            rebasedTail.at(-1)?.after ??
+            applySheetToSnapshot(
+              current,
+              entry.clipId,
+              built,
+              result.pictureFiles,
+              result.framesRecords,
+              result.motionChecksum,
+            );
+        }
+
+        if (redoStack.length > 0) {
+          redoStack = redoStack.map((h) => ({
+            stepSeq: h.stepSeq,
+            before: applySheetToSnapshot(
+              h.before,
+              entry.clipId,
+              built,
+              result.pictureFiles,
+              result.framesRecords,
+              result.motionChecksum,
+            ),
+            after: applySheetToSnapshot(
+              h.after,
+              entry.clipId,
+              built,
+              result.pictureFiles,
+              result.framesRecords,
+              result.motionChecksum,
+            ),
+          }));
+        }
 
         if (!isSyncedWithDisk()) {
           await reconcileDiskToCurrent();
@@ -1780,6 +1927,9 @@ function createDocumentFromOpened(
   };
 
   const reload = async (): Promise<SaveState> => {
+    if (activeGesture !== undefined) {
+      cancelGesture();
+    }
     inFlightCount += 1;
     publish();
     try {
@@ -1804,6 +1954,7 @@ function createDocumentFromOpened(
         pendingRebuilds = [];
         activeGesture = undefined;
         currentSizesCache = undefined;
+        notifyGestureEnded();
       });
     } catch (error) {
       saveFailure = { why: "error", message: errorMessage(error) };
@@ -1817,6 +1968,7 @@ function createDocumentFromOpened(
   const dispose = (): void => {
     disposed = true;
     pendingRebuilds = [];
+    notifyGestureEnded();
   };
 
   return {

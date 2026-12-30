@@ -70,6 +70,23 @@ export const FramesSourceSchema = z
   });
 export type FramesSourceMeta = z.infer<typeof FramesSourceSchema>;
 
+export const Sha256HexSchema = z.string().regex(/^[0-9a-f]{64}$/);
+
+export const FramesFileRefSchema = z.strictObject({
+  file: z.string().min(1),
+  sha256: Sha256HexSchema,
+});
+export type FramesFileRef = z.infer<typeof FramesFileRefSchema>;
+
+export const FramesSheetRecordFilesSchema = z.strictObject({
+  stored: FramesFileRefSchema,
+  delivery: FramesFileRefSchema,
+  source: FramesFileRefSchema,
+});
+export type FramesSheetRecordFiles = z.infer<
+  typeof FramesSheetRecordFilesSchema
+>;
+
 export const FramesSheetRecordSchema = z.strictObject({
   schemaVersion: z.literal(1),
   sheet: Id,
@@ -82,8 +99,51 @@ export const FramesSheetRecordSchema = z.strictObject({
   source: FramesSourceSchema,
   count: z.number().int().min(FRAMES_COUNT_MIN).max(FRAMES_COUNT_MAX),
   size: z.number().int().min(FRAMES_SIZE_MIN).max(FRAMES_SIZE_MAX),
+  files: FramesSheetRecordFilesSchema,
+  recordSha256: Sha256HexSchema,
 });
 export type FramesSheetRecord = z.infer<typeof FramesSheetRecordSchema>;
+
+export type FramesSheetRecordBody = Omit<FramesSheetRecord, "recordSha256">;
+
+/**
+ * Canonical serialization of every field of a frames record except `recordSha256`.
+ * Hashing this string with SHA-256 binds the sheet ID, metadata, and all three file digests together.
+ */
+export function framesRecordDigestInput(body: FramesSheetRecordBody): string {
+  return JSON.stringify({
+    schemaVersion: body.schemaVersion,
+    sheet: body.sheet,
+    kind: body.kind,
+    subject: body.subject,
+    art: { style: body.art.style },
+    seed: body.seed,
+    source: {
+      file: body.source.file,
+      frames: body.source.frames,
+      columns: body.source.columns,
+      frameWidth: body.source.frameWidth,
+      frameHeight: body.source.frameHeight,
+      maxVisibleSide: body.source.maxVisibleSide,
+    },
+    count: body.count,
+    size: body.size,
+    files: {
+      stored: {
+        file: body.files.stored.file,
+        sha256: body.files.stored.sha256,
+      },
+      delivery: {
+        file: body.files.delivery.file,
+        sha256: body.files.delivery.sha256,
+      },
+      source: {
+        file: body.files.source.file,
+        sha256: body.files.source.sha256,
+      },
+    },
+  });
+}
 
 /** Deterministic filename for a frames source PNG in `scene/art/`. */
 export function makeFramesSourceFileName(
@@ -105,13 +165,19 @@ export function makeFramesSourceFileName(
 }
 
 /**
- * Format invariant for frames clips:
- * `length` (ms) always equals the exact duration of `count` pictures at `fps` frames per second.
- * - Changing Pictures (`count`) NEVER changes `length`: `fps = (count * 1000) / length` exact (even below 6 or above 30).
- * - Changing Speed (`fps`, clamped to the Speed slider's [6, 30]) NEVER changes `count` and updates `length = framesLengthMs(count, fps)`.
+ * Format invariant for frames clips (Rule 2: `length` is the only stored truth about time):
+ * - `fps` is ALWAYS derived from `(count, length)` by `framesFpsForLength(count, length)`.
+ * - Changing Pictures (`count`) NEVER changes `length`: `fps = framesFpsForLength(count, length)`.
+ * - Changing Speed (clamped to the Speed slider's [6, 30]) NEVER changes `count`:
+ *   it sets `length = framesLengthMs(count, chosenSpeed)` and derives `fps = framesFpsForLength(count, length)`.
  */
 export function framesLengthMs(count: number, fps: number): number {
   return Math.round((count / fps) * 1000);
+}
+
+export function framesFpsForLength(count: number, lengthMs: number): number {
+  const safeLength = Math.max(1, Math.round(lengthMs));
+  return Number(((count * 1000) / safeLength).toFixed(6));
 }
 
 export function framesTimingForCount(
@@ -130,10 +196,9 @@ export function framesTimingForCount(
     Number.isFinite(current.length) && current.length > 0
       ? current.length
       : framesLengthMs(current.count, current.fps);
-  const rawFps = (count * 1000) / baseLength;
   return {
     count,
-    fps: Number(rawFps.toFixed(6)),
+    fps: framesFpsForLength(count, baseLength),
     length: baseLength,
   };
 }
@@ -142,14 +207,15 @@ export function framesTimingForSpeed(
   current: { readonly count: number },
   nextFps: number,
 ): { readonly count: number; readonly fps: number; readonly length: number } {
-  const fps = Math.max(
+  const speed = Math.max(
     FRAMES_SPEED_MIN,
     Math.min(FRAMES_SPEED_MAX, Math.round(nextFps)),
   );
+  const length = framesLengthMs(current.count, speed);
   return {
     count: current.count,
-    fps,
-    length: framesLengthMs(current.count, fps),
+    fps: framesFpsForLength(current.count, length),
+    length,
   };
 }
 

@@ -571,7 +571,10 @@ const pmRunSchema = z.strictObject({
   style: z.string(),
   forEffectId: z.string().optional(),
   status: z.enum(["waiting-queue", "running", "ready", "stopped"]),
-  stopReason: z.enum(["user", "connection-lost", "restart"]).optional(),
+  stopReason: z
+    .enum(["user", "connection-lost", "restart", "deadline"])
+    .optional(),
+  submittedToHost: z.boolean().optional(),
   versions: z.array(pmVersionSchema),
 });
 
@@ -591,6 +594,7 @@ const pmActionSchema = z.union([
     ok: z.literal(false),
     why: z.enum(["invalid", "not-found", "away", "busy", "refused"]),
     message: z.string(),
+    deadlineExceeded: z.boolean().optional(),
     run: pmRunSchema.nullable().optional(),
   }),
 ]);

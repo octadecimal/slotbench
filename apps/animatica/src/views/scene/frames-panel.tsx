@@ -7,6 +7,7 @@ import {
   FRAMES_SPEED_MAX,
   FRAMES_SPEED_MIN,
   framesClipUsers,
+  framesFpsForLength,
   framesPhoneMemoryBytes,
   framesSizeSliderMax,
   framesTimingForSpeed,
@@ -105,12 +106,9 @@ export function FramesPanel({ clip }: { readonly clip: Frames }) {
 
   const displayCount = dragCount ?? effectiveCount;
   const displaySize = dragSize ?? effectiveSize;
-  // Finding 10: Speed readout shows the exact rounded real value (even < 6 or > 30);
-  // the 6..30 range limits only the Speed slider thumb, which stands at its end.
-  const exactRealFps =
-    displayCount !== realCount
-      ? (displayCount * 1000) / Math.max(1, clip.length)
-      : clip.fps;
+  // Rule 2: `length` is the only stored truth about time; `fps` is always count * 1000 / length.
+  // The 6..30 range limits only the Speed slider thumb, which stands at its end.
+  const exactRealFps = framesFpsForLength(displayCount, clip.length);
   const displayFpsReadout = Math.max(1, Math.round(exactRealFps));
   const sliderFpsValue = Math.max(
     FRAMES_SPEED_MIN,
@@ -170,14 +168,15 @@ export function FramesPanel({ clip }: { readonly clip: Frames }) {
   };
 
   const handleSpeedChange = (nextVal: number, el: HTMLInputElement) => {
-    const timing = framesTimingForSpeed(clip, nextVal);
+    // Rule 2: Speed sets length from the number of pictures the panel shows (including pending count).
+    const shownTiming = framesTimingForSpeed({ count: displayCount }, nextVal);
     applySliderCommand(
       "fps",
       {
         kind: "update-frames-clip",
         clipId: clip.id,
-        fps: timing.fps,
-        length: timing.length,
+        fps: framesFpsForLength(clip.count, shownTiming.length),
+        length: shownTiming.length,
       },
       el,
       sliderFpsValue.toString(),

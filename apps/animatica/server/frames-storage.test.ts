@@ -1265,4 +1265,278 @@ describe("frames source, record and WebP sheet in SceneFolderStore", () => {
     expect(reopened3.framesRecords?.[idA]).toBeUndefined();
     expect(await store.readFramesSource(idA)).toBeUndefined();
   });
+
+  it("Rule 1 (Fault 1): after restart, side PNG, replaced WebP, or remapped manifest entry leaves the whole set and user art untouched byte for byte", async () => {
+    const sourcePng = await makePng(64, 64, {
+      r: 230,
+      g: 180,
+      b: 30,
+      alpha: 1,
+    });
+    const sheetPng = await makePng(136, 136, {
+      r: 230,
+      g: 180,
+      b: 30,
+      alpha: 1,
+    });
+    const userArtPng = await makePng(64, 64, {
+      r: 12,
+      g: 210,
+      b: 140,
+      alpha: 1,
+    });
+    const replacedWebp = await makePng(64, 64, {
+      r: 200,
+      g: 40,
+      b: 200,
+      alpha: 1,
+    });
+
+    const addOneSheet = async () => {
+      const { repository, gameFolder } = await makePocketLinesRepo({
+        withoutAnimation: true,
+      });
+      const store = await openSceneFolder(repository, gameFolder);
+      const o0 = await store.open();
+      const added = await store.addPictures({
+        revision: o0.revision,
+        pictures: [
+          {
+            subject: { kind: "scene" },
+            png: sheetPng,
+            deliveryFormat: "webp",
+            framesRecord: {
+              kind: "turn",
+              subject: "Coin",
+              art: { style: "Flat shapes." },
+              seed: 7,
+              count: 4,
+              size: 64,
+              sourcePng,
+              source: {
+                frames: 1,
+                columns: 1,
+                frameWidth: 64,
+                frameHeight: 64,
+                maxVisibleSide: 64,
+              },
+            },
+          },
+        ],
+      });
+      expect(added.ok).toBe(true);
+      if (!added.ok) throw new Error(added.message);
+      const id = added.added[0]?.id ?? "";
+      const sourceFile = added.framesRecords?.[id]?.source.file ?? "";
+      return { repository, gameFolder, store, id, sourceFile };
+    };
+
+    const imagesDir = (g: string) => join(g, "assets", "images");
+    const artDir = (g: string) => join(g, "scene", "art");
+
+    // 1a. `side`: user places a PNG beside the delivered WebP, restarts, removes last user -> whole set + user PNG preserved!
+    {
+      const { repository, gameFolder, id, sourceFile } = await addOneSheet();
+      const sidePath = join(imagesDir(gameFolder), `${id}.png`);
+      await writeFile(sidePath, userArtPng);
+      const restarted = await openSceneFolder(repository, gameFolder);
+      const o = await restarted.open();
+      const saved = await restarted.saveAnimations({
+        revision: o.revision,
+        motion: undefined,
+        pictures: [],
+        fitted: [],
+        keepPictures: [],
+      });
+      expect(saved.ok).toBe(true);
+      expect(await readFile(sidePath)).toEqual(userArtPng);
+      expect(await readFile(join(artDir(gameFolder), sourceFile))).toEqual(
+        sourcePng,
+      );
+      expect(await readFile(join(artDir(gameFolder), `${id}.png`))).toEqual(
+        sheetPng,
+      );
+    }
+
+    // 1b. `replace`: user replaces the delivered WebP bytes, restarts, removes last user -> whole set + replaced file preserved!
+    {
+      const { repository, gameFolder, id, sourceFile } = await addOneSheet();
+      const webpPath = join(imagesDir(gameFolder), `${id}.webp`);
+      await writeFile(webpPath, replacedWebp);
+      const restarted = await openSceneFolder(repository, gameFolder);
+      const o = await restarted.open();
+      const saved = await restarted.saveAnimations({
+        revision: o.revision,
+        motion: undefined,
+        pictures: [],
+        fitted: [],
+        keepPictures: [],
+      });
+      expect(saved.ok).toBe(true);
+      expect(await readFile(webpPath)).toEqual(replacedWebp);
+      expect(await readFile(join(artDir(gameFolder), sourceFile))).toEqual(
+        sourcePng,
+      );
+      expect(await readFile(join(artDir(gameFolder), `${id}.png`))).toEqual(
+        sheetPng,
+      );
+    }
+
+    // 1c. `remap`: user edits manifest entry to point at images/handmade.png, restarts, removes last user -> handmade.png + whole set preserved!
+    {
+      const { repository, gameFolder, id, sourceFile } = await addOneSheet();
+      const handmadePath = join(imagesDir(gameFolder), "handmade.png");
+      await writeFile(handmadePath, userArtPng);
+      const manifestPath = join(gameFolder, "assets", "manifest.json");
+      const manifestSchema = z.looseObject({
+        images: z.record(
+          z.string(),
+          z.looseObject({
+            levels: z.array(z.looseObject({ file: z.string() })),
+          }),
+        ),
+      });
+      const manifest = manifestSchema.parse(
+        JSON.parse(await readFile(manifestPath, "utf8")),
+      );
+      const entry = manifest.images[id];
+      if (entry?.levels[0]) entry.levels[0].file = "images/handmade.png";
+      await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+
+      const restarted = await openSceneFolder(repository, gameFolder);
+      const o = await restarted.open();
+      const saved = await restarted.saveAnimations({
+        revision: o.revision,
+        motion: undefined,
+        pictures: [],
+        fitted: [],
+        keepPictures: [],
+      });
+      expect(saved.ok).toBe(true);
+      expect(await readFile(handmadePath)).toEqual(userArtPng);
+      expect(await readFile(join(artDir(gameFolder), sourceFile))).toEqual(
+        sourcePng,
+      );
+      const manifestAfter = manifestSchema.parse(
+        JSON.parse(await readFile(manifestPath, "utf8")),
+      );
+      expect(manifestAfter.images[id]?.levels[0]?.file).toBe(
+        "images/handmade.png",
+      );
+    }
+
+    // 1d. `same`: same-session replacement also preserves replaced delivery file.
+    {
+      const { gameFolder, store, id } = await addOneSheet();
+      const webpPath = join(imagesDir(gameFolder), `${id}.webp`);
+      await writeFile(webpPath, replacedWebp);
+      const o = await store.open();
+      const saved = await store.saveAnimations({
+        revision: o.revision,
+        motion: undefined,
+        pictures: [],
+        fitted: [],
+        keepPictures: [],
+      });
+      expect(saved.ok).toBe(true);
+      expect(await readFile(webpPath)).toEqual(replacedWebp);
+    }
+  });
+
+  it("Rule 1 (Fault 3): changing only record.source.file invalidates the record on open/lock and preserves A's original source on save", async () => {
+    const { repository, gameFolder } = await makePocketLinesRepo({
+      withoutAnimation: true,
+    });
+    const store = await openSceneFolder(repository, gameFolder);
+    const sourceA = await makePng(64, 64, { r: 240, g: 180, b: 20, alpha: 1 });
+    const sourceB = await makePng(64, 64, { r: 30, g: 120, b: 230, alpha: 1 });
+    const sheetA = await makePng(136, 136, { r: 240, g: 180, b: 20, alpha: 1 });
+    const sheetB = await makePng(136, 136, {
+      r: 30,
+      g: 120,
+      b: 230,
+      alpha: 1,
+    });
+
+    const o0 = await store.open();
+    const added = await store.addPictures({
+      revision: o0.revision,
+      pictures: [
+        {
+          subject: { kind: "scene" },
+          png: sheetA,
+          deliveryFormat: "webp",
+          framesRecord: {
+            kind: "turn",
+            subject: "Coin A",
+            art: { style: "Flat shapes." },
+            seed: 1,
+            count: 4,
+            size: 64,
+            sourcePng: sourceA,
+            source: {
+              frames: 1,
+              columns: 1,
+              frameWidth: 64,
+              frameHeight: 64,
+              maxVisibleSide: 64,
+            },
+          },
+        },
+        {
+          subject: { kind: "scene" },
+          png: sheetB,
+          deliveryFormat: "webp",
+          framesRecord: {
+            kind: "turn",
+            subject: "Gem B",
+            art: { style: "Flat shapes." },
+            seed: 2,
+            count: 4,
+            size: 64,
+            sourcePng: sourceB,
+            source: {
+              frames: 1,
+              columns: 1,
+              frameWidth: 64,
+              frameHeight: 64,
+              maxVisibleSide: 64,
+            },
+          },
+        },
+      ],
+    });
+    expect(added.ok).toBe(true);
+    if (!added.ok) return;
+    const idA = added.added[0]?.id ?? "";
+    const idB = added.added[1]?.id ?? "";
+    const fileA = added.framesRecords?.[idA]?.source.file ?? "";
+    const fileB = added.framesRecords?.[idB]?.source.file ?? "";
+    expect(fileA).not.toBe(fileB);
+
+    // Edit ONLY A's record.source.file to point at B's valid source filename!
+    const artDir = join(gameFolder, "scene", "art");
+    const recAPath = join(artDir, `${idA}.json`);
+    const recAObj = z
+      .looseObject({ source: z.looseObject({ file: z.string() }) })
+      .parse(JSON.parse(await readFile(recAPath, "utf8")));
+    recAObj.source.file = fileB;
+    await writeFile(recAPath, `${JSON.stringify(recAObj, null, 2)}\n`);
+
+    const restarted = await openSceneFolder(repository, gameFolder);
+    const reopened = await restarted.open();
+    // Tampered record A must count as missing on open and under lock!
+    expect(reopened.framesRecords?.[idA]).toBeUndefined();
+    expect(await restarted.readFramesSource(idA)).toBeUndefined();
+    // Saving with only A retained must NOT delete A's original source file!
+    const saved = await restarted.saveAnimations({
+      revision: reopened.revision,
+      motion: { schemaVersion: 1, rigs: [], clips: [] },
+      pictures: [idA],
+      fitted: [],
+      keepPictures: [idA],
+    });
+    expect(saved.ok).toBe(true);
+    expect(await readFile(join(artDir, fileA))).toEqual(sourceA);
+  });
 });

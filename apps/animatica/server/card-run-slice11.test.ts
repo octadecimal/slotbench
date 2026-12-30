@@ -1,10 +1,12 @@
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { startFakePictureMaker } from "./fake-picture-maker.ts";
 
 const scriptPath = resolve(
   import.meta.dirname,
@@ -37,7 +39,10 @@ const cardSummarySchema = z.object({
   }),
 });
 
-function runCli(args: readonly string[]): Promise<{
+function runCli(
+  args: readonly string[],
+  extraEnv?: Readonly<Record<string, string>>,
+): Promise<{
   readonly code: number;
   readonly stdout: string;
   readonly stderr: string;
@@ -46,7 +51,10 @@ function runCli(args: readonly string[]): Promise<{
     execFile(
       process.execPath,
       ["--experimental-strip-types", scriptPath, ...args],
-      { timeout: 60_000 },
+      {
+        timeout: 60_000,
+        env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
+      },
       (err, stdout, stderr) => {
         const code =
           err &&
@@ -140,6 +148,174 @@ describe("card-run-slice11 script (Finding 7)", () => {
       expect(resB.code).not.toBe(0);
       expect(resB.stderr).toContain("may still be running on the host");
     } finally {
+      await rm(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("Fault 6: carries deadline into queue probe, model check, and submission; submits nothing past deadline and warns about running job only when submitted", async () => {
+    const startDelayedProxy = async (options: {
+      readonly targetOrigin: string;
+      readonly delayFirstPathPrefix?: string;
+      readonly delayMs?: number;
+    }) => {
+      let delayedOnce = false;
+      let firstMatchedAt: number | undefined;
+      let promptPosts = 0;
+      const server = createServer((req, res) => {
+        void (async () => {
+          const urlPath = req.url ?? "/";
+          if (req.method === "POST" && urlPath === "/prompt") {
+            promptPosts += 1;
+          }
+          if (
+            !delayedOnce &&
+            options.delayFirstPathPrefix !== undefined &&
+            urlPath.startsWith(options.delayFirstPathPrefix) &&
+            (options.delayMs ?? 0) > 0
+          ) {
+            delayedOnce = true;
+            firstMatchedAt = Date.now();
+            await new Promise<void>((r) => {
+              const t = setTimeout(r, options.delayMs);
+              req.on("close", () => {
+                clearTimeout(t);
+                r();
+              });
+            });
+            if (req.destroyed || res.destroyed) return;
+          }
+          const chunks: Uint8Array[] = [];
+          for await (const chunk of req) {
+            if (chunk instanceof Uint8Array) {
+              chunks.push(chunk);
+            } else if (typeof chunk === "string") {
+              chunks.push(Buffer.from(chunk));
+            }
+          }
+          const body = chunks.length > 0 ? Buffer.concat(chunks) : undefined;
+          const headers: Record<string, string> = {};
+          for (const [k, v] of Object.entries(req.headers)) {
+            if (typeof v === "string" && k.toLowerCase() !== "host") {
+              headers[k] = v;
+            }
+          }
+          try {
+            const upstream = await fetch(`${options.targetOrigin}${urlPath}`, {
+              method: req.method ?? "GET",
+              headers,
+              ...(body !== undefined &&
+              req.method !== "GET" &&
+              req.method !== "HEAD"
+                ? { body }
+                : {}),
+            });
+            const buf = Buffer.from(await upstream.arrayBuffer());
+            if (!res.destroyed) {
+              res.writeHead(upstream.status, {
+                "content-type":
+                  upstream.headers.get("content-type") ??
+                  "application/octet-stream",
+              });
+              res.end(buf);
+            }
+          } catch {
+            if (!res.destroyed) res.destroy();
+          }
+        })();
+      });
+      await new Promise<void>((resolveListen) => {
+        server.listen(0, "127.0.0.1", resolveListen);
+      });
+      const addr = server.address();
+      if (!addr || typeof addr === "string") {
+        throw new Error("Expected TCP address");
+      }
+      return {
+        origin: `http://127.0.0.1:${addr.port.toString()}`,
+        getPromptPosts: () => promptPosts,
+        getFirstMatchedAt: () => firstMatchedAt,
+        close: async () => {
+          server.closeAllConnections();
+          await new Promise<void>((r) => {
+            server.close(() => {
+              r();
+            });
+          });
+        },
+      };
+    };
+
+    const outDir = await mkdtemp(join(tmpdir(), "animatica-card-f6-"));
+    const fake = await startFakePictureMaker({ delayMs: 2500 });
+    try {
+      // 6a: First GET /queue delayed by 900 ms against 500 ms budget -> aborts at deadline (~500 ms), 0 submissions, no false "may still be running" note!
+      const proxyQueue = await startDelayedProxy({
+        targetOrigin: fake.origin,
+        delayFirstPathPrefix: "/queue",
+        delayMs: 900,
+      });
+      try {
+        const res = await runCli(
+          ["--out", outDir, "--budget-ms", "500", "--min-turn-ms", "10"],
+          { ANIMATICA_PICTURE_MAKER: proxyQueue.origin },
+        );
+        const fromFirstQueueMs =
+          proxyQueue.getFirstMatchedAt() !== undefined
+            ? Date.now() - (proxyQueue.getFirstMatchedAt() ?? Date.now())
+            : 0;
+        expect(res.code).not.toBe(0);
+        expect(proxyQueue.getPromptPosts()).toBe(0);
+        expect(fake.getStats().totalPromptPosts).toBe(0);
+        expect(fromFirstQueueMs).toBeLessThan(800);
+        expect(res.stderr).not.toContain("may still be running");
+        expect(res.stderr).toContain("No job was sent to the host");
+      } finally {
+        await proxyQueue.close();
+      }
+
+      // 6b: First GET /object_info/ (model check) delayed by 900 ms against 500 ms budget -> aborts at deadline, 0 submissions, no false warning!
+      const proxyModels = await startDelayedProxy({
+        targetOrigin: fake.origin,
+        delayFirstPathPrefix: "/object_info/",
+        delayMs: 900,
+      });
+      try {
+        const res = await runCli(
+          ["--out", outDir, "--budget-ms", "500", "--min-turn-ms", "10"],
+          { ANIMATICA_PICTURE_MAKER: proxyModels.origin },
+        );
+        const fromFirstModelMs =
+          proxyModels.getFirstMatchedAt() !== undefined
+            ? Date.now() - (proxyModels.getFirstMatchedAt() ?? Date.now())
+            : 0;
+        expect(res.code).not.toBe(0);
+        expect(proxyModels.getPromptPosts()).toBe(0);
+        expect(fake.getStats().totalPromptPosts).toBe(0);
+        expect(fromFirstModelMs).toBeLessThan(800);
+        expect(res.stderr).not.toContain("may still be running");
+        expect(res.stderr).toContain("No job was sent to the host");
+      } finally {
+        await proxyModels.close();
+      }
+
+      // 6c: Queue & models fast, job IS submitted and takes 2500 ms against 600 ms budget -> warns plainly and never interrupts host!
+      const proxySlowJob = await startDelayedProxy({
+        targetOrigin: fake.origin,
+      });
+      try {
+        const res = await runCli(
+          ["--out", outDir, "--budget-ms", "600", "--min-turn-ms", "10"],
+          { ANIMATICA_PICTURE_MAKER: proxySlowJob.origin },
+        );
+        expect(res.code).not.toBe(0);
+        expect(proxySlowJob.getPromptPosts()).toBeGreaterThanOrEqual(1);
+        expect(fake.getStats().interruptRequests).toBe(0);
+        expect(res.stderr).toContain("may still be running on the host");
+      } finally {
+        await proxySlowJob.close();
+      }
+    } finally {
+      await fake.close();
       await rm(outDir, { recursive: true, force: true });
     }
   }, 30_000);

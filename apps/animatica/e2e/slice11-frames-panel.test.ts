@@ -27,6 +27,7 @@ const sceneStoreSnapshotSchema = z.looseObject({
           sheet: z.string().optional(),
           count: z.number().optional(),
           fps: z.number().optional(),
+          length: z.number().nullable().optional(),
           recipe: z
             .looseObject({
               kind: z.string(),
@@ -344,7 +345,9 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
       const savedCoin = savedStore.motion?.clips.find(
         (c) => c.id === "coin-spin",
       );
-      expect(savedCoin?.fps).toBe(30);
+      // Rule 2: 8 pictures at Speed 30 -> length 267 ms -> canonical fps = 8000 / 267 = 29.962547.
+      expect(savedCoin?.length).toBe(267);
+      expect(savedCoin?.fps).toBe(29.962547);
 
       guard.assertClean();
     } finally {
@@ -393,7 +396,7 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
             c.recipe.sprite?.kind === "frames",
         )
         .map((c) => c.recipe?.sprite?.fps);
-      expect(fxFps).toEqual([30, 30]);
+      expect(fxFps).toEqual([29.962547, 29.962547]);
 
       guard.assertClean();
     } finally {
@@ -603,6 +606,265 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
         snap2.motion?.clips.find((c) => c.id === "review-turn"),
       ).toBeUndefined();
 
+      guard.assertClean();
+    } finally {
+      await studio.close();
+    }
+  });
+
+  test("Rule 2 (Fault 8): Speed Home to 6/s gives the exact same stored [count, fps, length] across one drag, two drags, and keys", async ({
+    page,
+  }) => {
+    const studio = await startSlice11Studio({
+      game: "sample",
+      withPictureMaker: false,
+      seedFrames: [{ id: "rule2-turn", name: "coin r2", kind: "turn" }],
+    });
+    const guard = attachConsoleGuard(page);
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(studio.url);
+      await openScenePanel(page);
+      await page.locator(".crow .clip", { hasText: "coin r2" }).click();
+      await expect(page.locator(".frames-panel")).toBeVisible();
+
+      const readTriple = async () => {
+        const s = await fetchSceneStore(page);
+        const c = s.motion?.clips.find((clip) => clip.id === "rule2-turn");
+        return [c?.count, c?.fps, c?.length];
+      };
+
+      // Set Speed to 6 with Home -> length = 1333 ms, canonical fps = 6.0015.
+      await page.locator("#s-fps").focus();
+      await page.keyboard.press("Home");
+      await expect(page.locator("#o-fps")).toHaveText("6 a second");
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+      const baseline = await readTriple();
+      expect(baseline).toEqual([8, 6.0015, 1333]);
+
+      const countSlider = page.locator("#s-count");
+      const box = await countSlider.boundingBox();
+      if (!box) throw new Error("Missing Pictures slider box");
+
+      // One drag: 8 -> 4 -> 8 without lifting (slider min=4, max=12).
+      const xForCount = (n: number) =>
+        box.x + 9 + ((n - 4) / (12 - 4)) * (box.width - 18);
+      await page.mouse.move(xForCount(8), box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(xForCount(4), box.y + box.height / 2, { steps: 4 });
+      await expect(page.locator("#o-count")).toHaveText("4");
+      await page.mouse.move(xForCount(8), box.y + box.height / 2, { steps: 4 });
+      await expect(page.locator("#o-count")).toHaveText("8");
+      await page.mouse.up();
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+      expect(await readTriple()).toEqual(baseline);
+
+      // Two drags: 8 -> 4 (lift & save -> shows 3 a second), then 4 -> 8 (lift & save).
+      await page.mouse.move(xForCount(8), box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(xForCount(4), box.y + box.height / 2, { steps: 4 });
+      await page.mouse.up();
+      await expect(page.locator("#o-count")).toHaveText("4");
+      await expect(page.locator("#o-fps")).toHaveText("3 a second");
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+      await expect.poll(async () => (await readTriple())[0]).toBe(4);
+
+      await page.mouse.move(xForCount(4), box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(xForCount(8), box.y + box.height / 2, { steps: 4 });
+      await page.mouse.up();
+      await expect(page.locator("#o-count")).toHaveText("8");
+      await expect(page.locator("#o-fps")).toHaveText("6 a second");
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+      await expect.poll(readTriple).toEqual(baseline);
+
+      // Keys: 8 -> 4 -> 8.
+      await countSlider.focus();
+      for (let i = 0; i < 4; i += 1) await page.keyboard.press("ArrowLeft");
+      await expect(page.locator("#o-count")).toHaveText("4");
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+      await expect.poll(async () => (await readTriple())[0]).toBe(4);
+      for (let i = 0; i < 4; i += 1) await page.keyboard.press("ArrowRight");
+      await expect(page.locator("#o-count")).toHaveText("8");
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+      await expect.poll(readTriple).toEqual(baseline);
+
+      guard.assertClean();
+    } finally {
+      await studio.close();
+    }
+  });
+
+  test("Rule 3 (Faults 4 & 5): overlapping clips Undo newest pending, Speed key uses displayed count, and Speed drag defers finished sheet", async ({
+    page,
+  }) => {
+    const studio = await startSlice11Studio({
+      game: "sample",
+      withPictureMaker: false,
+      seedFrames: [
+        { id: "clip-a", name: "alpha", kind: "turn" },
+        { id: "clip-b", name: "beta", kind: "burst" },
+        { id: "clip-c", name: "gamma", kind: "turn", size: 48 },
+      ],
+    });
+    const guard = attachConsoleGuard(page);
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(studio.url);
+      await openScenePanel(page);
+
+      // Install a queue of independent hold gates for rebuild responses.
+      const heldReleases: (() => void)[] = [];
+      let holdAll = false;
+      const arrivalWaiters: (() => void)[] = [];
+      await page.route("**/scene-store/frames/rebuild", async (route) => {
+        if (!holdAll) {
+          await route.continue();
+          return;
+        }
+        const response = await route.fetch();
+        const body = await response.body();
+        const status = response.status();
+        const headers = response.headers();
+        await new Promise<void>((resolve) => {
+          heldReleases.push(resolve);
+          const next = arrivalWaiters.shift();
+          next?.();
+        });
+        await route.fulfill({ status, headers, body });
+      });
+      const waitForHeldCount = async (target: number) => {
+        while (heldReleases.length < target) {
+          await new Promise<void>((resolve) => {
+            arrivalWaiters.push(resolve);
+          });
+        }
+      };
+
+      // Part 1 (Fault 4): alpha 8->7 pending, beta 8->7 pending; release alpha, Undo cancels beta (keeps alpha=7, Redo disabled!).
+      holdAll = true;
+      await page.locator(".crow .clip", { hasText: "alpha" }).click();
+      await expect(page.locator(".frames-panel")).toBeVisible();
+      await page.locator("#s-count").focus();
+      await page.keyboard.press("ArrowLeft");
+      await waitForHeldCount(1);
+
+      await page.getByRole("button", { name: "Back", exact: true }).click();
+      await page.locator(".crow .clip", { hasText: "beta" }).click();
+      await expect(page.locator(".frames-panel")).toBeVisible();
+      await page.locator("#s-count").focus();
+      await page.keyboard.press("ArrowLeft");
+      await waitForHeldCount(2);
+
+      // Release alpha (index 0) first.
+      heldReleases[0]?.();
+      await expect
+        .poll(async () => {
+          const s = await fetchSceneStore(page);
+          return s.motion?.clips.find((c) => c.id === "clip-a")?.count;
+        })
+        .toBe(7);
+
+      // Undo while beta is still pending -> cancels beta (back to 6), keeps alpha at 7, no Redo!
+      await page.getByRole("button", { name: "Undo", exact: true }).click();
+      await expect(page.locator("#o-count")).toHaveText("6");
+      await expect(
+        page.getByRole("button", { name: "Redo", exact: true }),
+      ).toBeDisabled();
+
+      // Release beta -> dropped!
+      heldReleases[1]?.();
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+      const afterF4 = await fetchSceneStore(page);
+      expect(afterF4.motion?.clips.find((c) => c.id === "clip-a")?.count).toBe(
+        7,
+      );
+      expect(afterF4.motion?.clips.find((c) => c.id === "clip-b")?.count).toBe(
+        6,
+      );
+
+      // Part 2 (Fault 5a): on gamma (count 8, 16/s, 500 ms), hold rebuild for 7 -> panel shows 14/s -> press Right on Speed -> becomes 15/s (not 13/s)!
+      await page.getByRole("button", { name: "Back", exact: true }).click();
+      await page.locator(".crow .clip", { hasText: "gamma" }).click();
+      await expect(page.locator(".frames-panel")).toBeVisible();
+      heldReleases.length = 0;
+      await page.locator("#s-count").focus();
+      await page.keyboard.press("ArrowLeft");
+      await waitForHeldCount(1);
+      await expect(page.locator("#o-count")).toHaveText("7");
+      await expect(page.locator("#o-fps")).toHaveText("14 a second");
+
+      await page.locator("#s-fps").focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(page.locator("#o-fps")).toHaveText("15 a second");
+
+      heldReleases[0]?.();
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+      await expect(page.locator("#o-count")).toHaveText("7");
+      await expect(page.locator("#o-fps")).toHaveText("15 a second");
+      const afterF5a = await fetchSceneStore(page);
+      const gamma5a = afterF5a.motion?.clips.find((c) => c.id === "clip-c");
+      expect(gamma5a?.count).toBe(7);
+      expect(gamma5a?.length).toBe(467);
+
+      // Part 3 (Fault 5b): hold rebuild for 6, start dragging Speed up while 6 is pending, release rebuild MID-DRAG -> drag is never cancelled/reset, lift mouse -> both count=6 and dragged speed survive in issue order!
+      heldReleases.length = 0;
+      await page.locator("#s-count").focus();
+      await page.keyboard.press("ArrowLeft");
+      await waitForHeldCount(1);
+      await expect(page.locator("#o-count")).toHaveText("6");
+
+      const fpsSlider = page.locator("#s-fps");
+      const fpsBox = await fpsSlider.boundingBox();
+      if (!fpsBox) throw new Error("Missing Speed slider box");
+      await page.mouse.move(
+        fpsBox.x + fpsBox.width * 0.4,
+        fpsBox.y + fpsBox.height / 2,
+      );
+      await page.mouse.down();
+      await page.mouse.move(
+        fpsBox.x + fpsBox.width * 0.85,
+        fpsBox.y + fpsBox.height / 2,
+        { steps: 4 },
+      );
+      const draggedText = (await page.locator("#o-fps").textContent())?.trim();
+      const draggedFps = Number(draggedText?.split(" ")[0]);
+      expect(draggedFps).toBeGreaterThanOrEqual(20);
+
+      // Release rebuild while pointer is STILL DOWN -> drag must stay untouched!
+      heldReleases[0]?.();
+      await page.waitForTimeout(150);
+      expect((await page.locator("#o-fps").textContent())?.trim()).toBe(
+        draggedText,
+      );
+
+      // Lift mouse -> both count 6 and dragged speed apply & save!
+      await page.mouse.up();
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+      await expect(page.locator("#o-count")).toHaveText("6");
+      await expect(page.locator("#o-fps")).toHaveText(draggedText ?? "");
+      await expect
+        .poll(async () => {
+          const s = await fetchSceneStore(page);
+          return s.motion?.clips.find((c) => c.id === "clip-c")?.count;
+        })
+        .toBe(6);
+
+      // Undo once -> reverses Speed drag only (keeps count 6, length 467)!
+      await page.getByRole("button", { name: "Undo", exact: true }).click();
+      await expect(page.locator("#o-count")).toHaveText("6");
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+      const afterUndoSpeed = await fetchSceneStore(page);
+      expect(
+        afterUndoSpeed.motion?.clips.find((c) => c.id === "clip-c")?.length,
+      ).toBe(467);
+
+      // Undo again -> reverses count 6 (restores count 7)!
+      await page.getByRole("button", { name: "Undo", exact: true }).click();
+      await expect(page.locator("#o-count")).toHaveText("7");
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+
+      holdAll = false;
       guard.assertClean();
     } finally {
       await studio.close();

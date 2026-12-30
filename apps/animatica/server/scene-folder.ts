@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, open, readdir, realpath, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
+  framesRecordDigestInput,
   FramesSheetRecordSchema,
   isAnimaticaPictureId,
   makeFramesSourceFileName,
@@ -15,6 +16,7 @@ import {
   type AddPicturesResult,
   type ClientSize,
   type FramesSheetRecord,
+  type FramesSheetRecordBody,
   type OpenedScene,
   type PictureFile,
   type PictureSubject,
@@ -543,12 +545,63 @@ function bytesMatchHashPrefix(bytes: Buffer, expectedPrefix: string): boolean {
   return sha256Buffer(bytes).startsWith(expectedPrefix);
 }
 
+function computeFramesRecordSha256(body: FramesSheetRecordBody): string {
+  return sha256Buffer(Buffer.from(framesRecordDigestInput(body), "utf8"));
+}
+
+const SOURCE_FILE_SCAN_PATTERN = /animatica-source-[0-9a-f]{8,64}\.png/g;
+
+function extractMentionedSourceFiles(bytes: Buffer): readonly string[] {
+  const text = bytes.toString("utf8");
+  return text.match(SOURCE_FILE_SCAN_PATTERN) ?? [];
+}
+
+/**
+ * Parses a frames record JSON buffer and verifies that it is whole:
+ * - valid UTF-8 JSON matching `FramesSheetRecordSchema`,
+ * - `record.sheet === expectedSheetId`,
+ * - `record.recordSha256` matches SHA-256 over the canonical record content,
+ * - internal file names match the sheet ID (`${sheetId}.png`, `${sheetId}.webp|png`) and `record.source.file`.
+ */
+function parseWholeFramesRecord(
+  recordBytes: Buffer,
+  expectedSheetId: string,
+): FramesSheetRecord | undefined {
+  let recordText: string;
+  try {
+    recordText = new TextDecoder("utf-8", {
+      fatal: true,
+      ignoreBOM: true,
+    }).decode(recordBytes);
+  } catch {
+    return undefined;
+  }
+  const raw = jsonOf(recordText);
+  if (raw instanceof SyntaxError) return undefined;
+  const parsed = FramesSheetRecordSchema.safeParse(raw);
+  if (!parsed.success) return undefined;
+  const record = parsed.data;
+  if (record.sheet !== expectedSheetId) return undefined;
+  if (record.files.stored.file !== `${expectedSheetId}.png`) return undefined;
+  if (record.files.source.file !== record.source.file) return undefined;
+  if (
+    record.files.delivery.file !== `${expectedSheetId}.webp` &&
+    record.files.delivery.file !== `${expectedSheetId}.png`
+  ) {
+    return undefined;
+  }
+  const expectedDigest = computeFramesRecordSha256(record);
+  if (record.recordSha256 !== expectedDigest) return undefined;
+  return record;
+}
+
 /**
  * Reads and strictly validates `scene/art/<sheetId>.json`, verifying:
- * 1. `sheetId` has an Animatica content hash and `scene/art/<sheetId>.png` matches that hash;
- * 2. the JSON parses as `FramesSheetRecordSchema` and `record.sheet === sheetId`;
- * 3. the referenced source PNG exists as a non-symlink PNG, matches the hash in its filename,
- *    and has the exact expected dimensions.
+ * 1. `sheetId` has an Animatica content hash and `scene/art/<sheetId>.png` matches both
+ *    the hash in its name and `record.files.stored.sha256`;
+ * 2. the JSON is whole (`parseWholeFramesRecord`, including `recordSha256`);
+ * 3. the referenced source PNG exists as a non-symlink PNG, matches both the hash in its filename
+ *    and `record.files.source.sha256`, and has the exact expected dimensions.
  * Any missing, damaged, foreign, or mismatched file returns `undefined` (counts as missing).
  */
 async function readValidatedFramesRecord(
@@ -567,21 +620,7 @@ async function readValidatedFramesRecord(
   if (sheetHash === undefined) return undefined;
   const artDir = join(root, "scene", "art");
 
-  // Verify the stored sheet PNG exists and matches the hash in its name.
-  const sheetPath = join(artDir, `${sheetId}.png`);
-  if (!isInside(artDir, sheetPath)) return undefined;
-  let sheetBytes: Buffer | undefined;
-  try {
-    await expectInPlace(sheetPath);
-    sheetBytes = await readIfThere(sheetPath);
-  } catch {
-    return undefined;
-  }
-  if (!sheetBytes || !bytesMatchHashPrefix(sheetBytes, sheetHash)) {
-    return undefined;
-  }
-
-  // Verify the record JSON exists, parses strictly, and names this exact sheet.
+  // Verify the record JSON exists and is whole (checksum + schema + internal consistency).
   const recordPath = join(artDir, `${sheetId}.json`);
   if (!isInside(artDir, recordPath)) return undefined;
   let recordBytes: Buffer | undefined;
@@ -592,24 +631,28 @@ async function readValidatedFramesRecord(
     return undefined;
   }
   if (!recordBytes) return undefined;
-  let recordText: string;
+  const record = parseWholeFramesRecord(recordBytes, sheetId);
+  if (!record) return undefined;
+
+  // Verify the stored sheet PNG exists and matches both its filename hash and the record's full SHA-256.
+  const sheetPath = join(artDir, record.files.stored.file);
+  if (!isInside(artDir, sheetPath)) return undefined;
+  let sheetBytes: Buffer | undefined;
   try {
-    recordText = new TextDecoder("utf-8", {
-      fatal: true,
-      ignoreBOM: true,
-    }).decode(recordBytes);
+    await expectInPlace(sheetPath);
+    sheetBytes = await readIfThere(sheetPath);
   } catch {
     return undefined;
   }
-  const raw = jsonOf(recordText);
-  if (raw instanceof SyntaxError) return undefined;
-  const parsed = FramesSheetRecordSchema.safeParse(raw);
-  if (!parsed.success) return undefined;
+  if (
+    !sheetBytes ||
+    !bytesMatchHashPrefix(sheetBytes, sheetHash) ||
+    sha256Buffer(sheetBytes) !== record.files.stored.sha256
+  ) {
+    return undefined;
+  }
 
-  const record = parsed.data;
-  if (record.sheet !== sheetId) return undefined;
-
-  // Verify the source PNG exists, matches the hash in its filename, and has exact expected dimensions.
+  // Verify the source PNG exists, matches both its filename hash and the record's full SHA-256, and has exact dimensions.
   const sourceHash = extractSourceFileHash(record.source.file);
   if (sourceHash === undefined) return undefined;
   const sourcePath = join(artDir, record.source.file);
@@ -621,7 +664,11 @@ async function readValidatedFramesRecord(
   } catch {
     return undefined;
   }
-  if (!sourceBytes || !bytesMatchHashPrefix(sourceBytes, sourceHash)) {
+  if (
+    !sourceBytes ||
+    !bytesMatchHashPrefix(sourceBytes, sourceHash) ||
+    sha256Buffer(sourceBytes) !== record.files.source.sha256
+  ) {
     return undefined;
   }
   const expectedWidth = record.source.frameWidth * record.source.columns;
@@ -643,15 +690,16 @@ interface SelfDescribingLeftovers {
 }
 
 /**
- * Self-describing leftover discovery (Finding 4), run ONLY under the folder lock during a
+ * Rule 1 (self-describing cleanup after restart/crash), run ONLY under the folder lock during a
  * normal save (never on open):
- * - A stored sheet is ours and left over when it has a valid record beside it naming that sheet,
- *   its PNG bytes match the hash in its name, and `keep` (scene + motion + undo-hold) does not name it.
- * - An orphaned valid record whose PNG is already absent (crash after Add record or Remove stored PNG)
- *   and is not in `keep` or the manifest is also cleaned up.
- * - A source PNG is ours and left over when its bytes match the hash in its name and no remaining
- *   record names it.
- * - Anything failing a check (including recordless PNGs, damaged JSON, or hash mismatches) is untouched.
+ * - A file is deleted ONLY when its record is whole (`recordSha256` valid) AND the file's name and
+ *   full SHA-256 bytes match what the record itself names.
+ * - A manifest entry is removed ONLY when it points at `images/<record.files.delivery.file>` alone
+ *   and no other manifest entry references that file.
+ * - If anything in a set differs (another file beside it, a replaced file, a remapped manifest entry,
+ *   a symlink, or a non-whole record), the WHOLE set is left alone, source included.
+ * - A source without any remaining record goes ONLY if its bytes match its filename hash and no
+ *   record in the folder (whole or not) names it.
  */
 async function discoverSelfDescribingLeftovers(
   root: string,
@@ -666,22 +714,32 @@ async function discoverSelfDescribingLeftovers(
   } catch {
     artEntries = [];
   }
+  let imageEntries: string[];
+  try {
+    imageEntries = await readdir(imagesDir);
+  } catch {
+    imageEntries = [];
+  }
 
   const manifestIds: string[] = [];
   const deliveryFiles = new Map<string, string>();
   const storedFiles = new Map<string, string>();
   const recordFiles = new Map<string, string>();
   const sourceFiles = new Map<string, string>();
-  const activeSourceFiles = new Set<string>();
+  const protectedSources = new Set<string>();
+
+  const protectFromRaw = (bytes: Buffer | undefined): void => {
+    if (!bytes) return;
+    for (const src of extractMentionedSourceFiles(bytes)) {
+      protectedSources.add(src);
+    }
+  };
 
   for (const fileName of artEntries) {
     if (!fileName.endsWith(".json")) continue;
-    const sheetId = fileName.slice(0, -5);
-    const sheetHash = extractSceneSheetHash(sheetId);
-    if (sheetHash === undefined) continue;
-
     const recordPath = join(artDir, fileName);
     if (!isInside(artDir, recordPath)) continue;
+
     let recordBytes: Buffer | undefined;
     try {
       await expectInPlace(recordPath);
@@ -690,92 +748,148 @@ async function discoverSelfDescribingLeftovers(
       continue;
     }
     if (!recordBytes) continue;
-    let recordText: string;
-    try {
-      recordText = new TextDecoder("utf-8", {
-        fatal: true,
-        ignoreBOM: true,
-      }).decode(recordBytes);
-    } catch {
-      continue;
-    }
-    const raw = jsonOf(recordText);
-    if (raw instanceof SyntaxError) continue;
-    const parsed = FramesSheetRecordSchema.safeParse(raw);
-    if (!parsed.success || parsed.data.sheet !== sheetId) continue;
 
-    const record = parsed.data;
-    if (keep.has(sheetId)) {
-      activeSourceFiles.add(record.source.file);
+    const sheetId = fileName.slice(0, -5);
+    const sheetHash = extractSceneSheetHash(sheetId);
+    if (sheetHash === undefined || keep.has(sheetId)) {
+      protectFromRaw(recordBytes);
       continue;
     }
 
-    const storedPath = join(artDir, `${sheetId}.png`);
-    if (!isInside(artDir, storedPath)) continue;
+    const record = parseWholeFramesRecord(recordBytes, sheetId);
+    if (!record) {
+      // Non-whole record -> leave the whole set alone, source included.
+      protectFromRaw(recordBytes);
+      continue;
+    }
+
+    const sourceFileName = record.files.source.file;
+    const deliveryFileName = record.files.delivery.file;
+    const storedFileName = record.files.stored.file;
+    const expectedManifestFile = `images/${deliveryFileName}`;
+
+    // Check for any other file beside the named delivery file (e.g. a user PNG beside our WebP).
+    const hasSideFile = imageEntries.some((entry) => {
+      if (entry === deliveryFileName) return false;
+      const dot = entry.indexOf(".");
+      const stem = dot === -1 ? entry : entry.slice(0, dot);
+      return stem === sheetId;
+    });
+    if (hasSideFile) {
+      protectedSources.add(sourceFileName);
+      continue;
+    }
+
+    // Check manifest entry: if present, must point solely at our named delivery file.
+    const manifestEntry = Object.hasOwn(manifest.images, sheetId)
+      ? manifest.images[sheetId]
+      : undefined;
+    if (manifestEntry !== undefined) {
+      if (
+        manifestEntry.levels.length !== 1 ||
+        manifestEntry.levels[0]?.file !== expectedManifestFile
+      ) {
+        protectedSources.add(sourceFileName);
+        continue;
+      }
+    }
+    const referencedByOtherManifestEntry = Object.entries(manifest.images).some(
+      ([otherId, entry]) =>
+        otherId !== sheetId &&
+        entry.levels.some((l) => l.file === expectedManifestFile),
+    );
+    if (referencedByOtherManifestEntry) {
+      protectedSources.add(sourceFileName);
+      continue;
+    }
+
+    // Verify stored PNG (if present) matches record.files.stored.sha256 and filename hash.
+    const storedPath = join(artDir, storedFileName);
+    if (!isInside(artDir, storedPath)) {
+      protectedSources.add(sourceFileName);
+      continue;
+    }
     let storedBytes: Buffer | undefined;
     try {
       storedBytes = await readIfThere(storedPath);
-      if (storedBytes !== undefined) {
-        await expectInPlace(storedPath);
-      }
+      if (storedBytes !== undefined) await expectInPlace(storedPath);
     } catch {
-      // Symlink or unreadable -> leave untouched.
-      activeSourceFiles.add(record.source.file);
+      protectedSources.add(sourceFileName);
+      continue;
+    }
+    if (
+      storedBytes !== undefined &&
+      (sha256Buffer(storedBytes) !== record.files.stored.sha256 ||
+        !bytesMatchHashPrefix(storedBytes, sheetHash))
+    ) {
+      protectedSources.add(sourceFileName);
       continue;
     }
 
-    if (storedBytes === undefined) {
-      // PNG already gone (stopped after Add record or Remove stored PNG).
-      // Only remove the orphaned record if the manifest no longer references it.
-      if (!Object.hasOwn(manifest.images, sheetId)) {
-        recordFiles.set(fileName, sha256Buffer(recordBytes));
-      } else {
-        activeSourceFiles.add(record.source.file);
-      }
+    // Verify delivered file (if present) matches record.files.delivery.sha256.
+    const deliveryPath = join(imagesDir, deliveryFileName);
+    if (!isInside(imagesDir, deliveryPath)) {
+      protectedSources.add(sourceFileName);
+      continue;
+    }
+    let deliveryBytes: Buffer | undefined;
+    try {
+      deliveryBytes = await readIfThere(deliveryPath);
+      if (deliveryBytes !== undefined) await expectInPlace(deliveryPath);
+    } catch {
+      protectedSources.add(sourceFileName);
+      continue;
+    }
+    if (
+      deliveryBytes !== undefined &&
+      sha256Buffer(deliveryBytes) !== record.files.delivery.sha256
+    ) {
+      protectedSources.add(sourceFileName);
       continue;
     }
 
-    if (!bytesMatchHashPrefix(storedBytes, sheetHash)) {
-      // Hash mismatch -> leave untouched.
-      activeSourceFiles.add(record.source.file);
+    // Verify source PNG (if present) matches record.files.source.sha256 and filename hash.
+    const sourceHash = extractSourceFileHash(sourceFileName);
+    const sourcePath = join(artDir, sourceFileName);
+    if (sourceHash === undefined || !isInside(artDir, sourcePath)) {
+      protectedSources.add(sourceFileName);
+      continue;
+    }
+    let sourceBytes: Buffer | undefined;
+    try {
+      sourceBytes = await readIfThere(sourcePath);
+      if (sourceBytes !== undefined) await expectInPlace(sourcePath);
+    } catch {
+      protectedSources.add(sourceFileName);
+      continue;
+    }
+    if (
+      sourceBytes !== undefined &&
+      (sha256Buffer(sourceBytes) !== record.files.source.sha256 ||
+        !bytesMatchHashPrefix(sourceBytes, sourceHash))
+    ) {
+      protectedSources.add(sourceFileName);
       continue;
     }
 
-    // Verified leftover sheet: remove manifest entry, delivery file, stored PNG, and record.
-    if (Object.hasOwn(manifest.images, sheetId)) {
+    // Every present piece of the set matches the whole record: mark ONLY those exact named items.
+    if (manifestEntry !== undefined) {
       manifestIds.push(sheetId);
     }
-    const deliveryCandidates = new Set<string>([
-      `${sheetId}.webp`,
-      `${sheetId}.png`,
-    ]);
-    const manifestEntry = manifest.images[sheetId];
-    for (const level of manifestEntry?.levels ?? []) {
-      if (level.file.startsWith("images/")) {
-        deliveryCandidates.add(level.file.slice("images/".length));
-      }
+    if (deliveryBytes !== undefined) {
+      deliveryFiles.set(deliveryFileName, record.files.delivery.sha256);
     }
-    for (const deliveryName of deliveryCandidates) {
-      const deliveryPath = join(imagesDir, deliveryName);
-      if (!isInside(imagesDir, deliveryPath)) continue;
-      try {
-        const deliveryBytes = await readIfThere(deliveryPath);
-        if (deliveryBytes !== undefined) {
-          await expectInPlace(deliveryPath);
-          deliveryFiles.set(deliveryName, sha256Buffer(deliveryBytes));
-        }
-      } catch {
-        // Leave unreadable/symlinked delivery files untouched.
-      }
+    if (storedBytes !== undefined) {
+      storedFiles.set(storedFileName, record.files.stored.sha256);
     }
-    storedFiles.set(`${sheetId}.png`, sha256Buffer(storedBytes));
     recordFiles.set(fileName, sha256Buffer(recordBytes));
   }
 
+  // Sweep orphaned source PNGs ONLY if their bytes match their name AND no remaining record names them.
   for (const fileName of artEntries) {
     const sourceHash = extractSourceFileHash(fileName);
     if (sourceHash === undefined) continue;
-    if (activeSourceFiles.has(fileName)) continue;
+    if (protectedSources.has(fileName)) continue;
     const sourcePath = join(artDir, fileName);
     if (!isInside(artDir, sourcePath)) continue;
     let sourceBytes: Buffer | undefined;
@@ -2397,10 +2511,12 @@ export async function openSceneFolder(
               checked.deliveryBytes,
               checked.deliveryExt,
               staged,
-              framesRec !== undefined && sourceFileName !== undefined
+              framesRec !== undefined &&
+                sourceFileName !== undefined &&
+                sourceBytes !== undefined
                 ? (candidateId) => {
                     const fr = framesRec;
-                    const recordCandidate = FramesSheetRecordSchema.safeParse({
+                    const body: FramesSheetRecordBody = {
                       schemaVersion: 1,
                       sheet: candidateId,
                       kind: fr.kind,
@@ -2417,6 +2533,24 @@ export async function openSceneFolder(
                       },
                       count: fr.count,
                       size: fr.size,
+                      files: {
+                        stored: {
+                          file: `${candidateId}.png`,
+                          sha256: checked.sha256,
+                        },
+                        delivery: {
+                          file: `${candidateId}.${checked.deliveryExt}`,
+                          sha256: sha256Buffer(checked.deliveryBytes),
+                        },
+                        source: {
+                          file: sourceFileName,
+                          sha256: sha256Buffer(sourceBytes),
+                        },
+                      },
+                    };
+                    const recordCandidate = FramesSheetRecordSchema.safeParse({
+                      ...body,
+                      recordSha256: computeFramesRecordSha256(body),
                     });
                     if (!recordCandidate.success) {
                       return {
