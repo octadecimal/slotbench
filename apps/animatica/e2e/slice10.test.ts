@@ -417,6 +417,7 @@ test.describe("Slice 10: live effects", () => {
 
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.goto("/");
+        await expect(page.locator(".stage-canvas canvas")).toBeVisible();
         await expect(page.locator(".rail-list")).toBeVisible();
         await pauseIfPlaying(page);
         const initialClipCount = bundle.motion?.clips.length ?? 0;
@@ -472,6 +473,7 @@ test.describe("Slice 10: live effects", () => {
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await pauseIfPlaying(page);
     await page
       .getByRole("navigation", { name: "Scene elements" })
@@ -552,6 +554,7 @@ test.describe("Slice 10: live effects", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     const canvasDataUrl = () =>
       page.evaluate(() => {
@@ -752,6 +755,7 @@ test.describe("Slice 10: live effects", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     await page
       .getByRole("navigation", { name: "Scene elements" })
@@ -859,6 +863,7 @@ test.describe("Slice 10: live effects", () => {
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await pauseIfPlaying(page);
     await page
       .getByRole("navigation", { name: "Scene elements" })
@@ -919,6 +924,7 @@ test.describe("Slice 10: live effects", () => {
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await pauseIfPlaying(page);
 
     const sceneRow = page
@@ -983,6 +989,7 @@ test.describe("Slice 10: live effects", () => {
       await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto("/");
+      await expect(page.locator(".stage-canvas canvas")).toBeVisible();
       await pauseIfPlaying(page);
       await page
         .getByRole("navigation", { name: "Scene elements" })
@@ -1022,6 +1029,7 @@ test.describe("Slice 10: live effects", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await pauseIfPlaying(page);
     await page
       .getByRole("navigation", { name: "Scene elements" })
@@ -1092,6 +1100,7 @@ test.describe("Slice 10: live effects", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await pauseIfPlaying(page);
     await page
       .getByRole("navigation", { name: "Scene elements" })
@@ -1196,6 +1205,7 @@ test.describe("Slice 10: live effects", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await pauseIfPlaying(page);
     await page
       .getByRole("navigation", { name: "Scene elements" })
@@ -1515,6 +1525,7 @@ test.describe("Slice 10: live effects", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await pauseIfPlaying(page);
 
     await page
@@ -1523,6 +1534,11 @@ test.describe("Slice 10: live effects", () => {
       .click();
 
     // Small item 3: "coin spin" frame strip thumbnail shows frame 0 aligned at left edge (not midpoint sliver)
+    await expect(
+      page
+        .locator(".clips .clip", { hasText: "coin spin" })
+        .locator(".pic.pic-frame img"),
+    ).toBeVisible();
     const coinSpinThumb = await page.evaluate(() => {
       const clips = Array.from(document.querySelectorAll(".clips .clip"));
       const coinClip = clips.find((el) => el.textContent.includes("coin spin"));
@@ -1585,6 +1601,7 @@ test.describe("Slice 10: live effects", () => {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await pauseIfPlaying(page);
 
     await page
@@ -1786,6 +1803,7 @@ test.describe("Slice 10: live effects", () => {
         title: "Starlight Meadow",
       });
       await touchPage.goto("/");
+      await expect(touchPage.locator(".stage-canvas canvas")).toBeVisible();
       await pauseIfPlaying(touchPage);
       await touchPage.getByRole("button", { name: "Elements" }).tap();
       await touchPage
@@ -2110,6 +2128,7 @@ test.describe("Slice 10: live effects", () => {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await pauseIfPlaying(page);
 
     await page

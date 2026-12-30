@@ -749,7 +749,7 @@ test.describe("Slice 5: one element and what everything costs", () => {
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
-    await page.waitForSelector(".scene-toolbar");
+    await page.waitForSelector(".scene-toolbar .view-switch");
 
     for (const width of [390, 360]) {
       await page.setViewportSize({ width, height: 844 });
@@ -2276,7 +2276,7 @@ test.describe("Slice 5: one element and what everything costs", () => {
       });
       await page.setViewportSize({ width: 1440, height: 844 });
       await page.goto("/");
-      await page.waitForSelector(".scene-toolbar");
+      await page.waitForSelector(".scene-toolbar .view-switch");
 
       const d0 = await sweepRange({
         minW: 240,
@@ -2641,7 +2641,7 @@ test.describe("Slice 5: one element and what everything costs", () => {
       });
       await page.setViewportSize({ width: 1440, height: 844 });
       await page.goto("/");
-      await page.waitForSelector(".scene-toolbar");
+      await page.waitForSelector(".scene-toolbar .view-switch");
 
       // Without selection across all 6 widths by resizing.
       for (const width of [1440, 1024, 800, 600, 390, 360]) {
@@ -2675,7 +2675,7 @@ test.describe("Slice 5: one element and what everything costs", () => {
     for (const width of [360, 390, 600, 800, 1024, 1440]) {
       await page.setViewportSize({ width, height: 844 });
       await page.goto("/");
-      await page.waitForSelector(".scene-toolbar");
+      await page.waitForSelector(".scene-toolbar .view-switch");
       const check = await page.evaluate((w) => {
         const bar = document.querySelector<HTMLElement>(".scene-toolbar");
         if (!bar) return { ok: false, reason: "missing bar" };
@@ -2757,7 +2757,7 @@ test.describe("Slice 5: one element and what everything costs", () => {
     for (const width of [360, 390, 600, 800, 1024, 1440]) {
       await page.setViewportSize({ width, height: 844 });
       await page.goto("/");
-      await page.waitForSelector(".scene-toolbar");
+      await page.waitForSelector(".scene-toolbar .view-switch");
       const check = await page.evaluate((w) => {
         const bar = document.querySelector<HTMLElement>(".scene-toolbar");
         if (!bar) return { ok: false, reason: "missing bar" };

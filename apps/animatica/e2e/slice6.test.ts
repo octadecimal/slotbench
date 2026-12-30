@@ -174,6 +174,29 @@ async function pauseIfPlaying(page: Page) {
   }
 }
 
+/** Starts a moment and pauses it inside the page, so that a slow machine can't let it end in between. */
+async function startMomentPaused(page: Page, label: "Spin" | "Win") {
+  const started = await page.evaluate(async (name) => {
+    const button = [
+      ...document.querySelectorAll<HTMLButtonElement>(".moments-seg button"),
+    ].find((el) => el.textContent.trim() === name);
+    if (!button) return false;
+    button.click();
+    for (let i = 0; i < 2; i += 1) {
+      await new Promise((resolve) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = resolve;
+        channel.port2.postMessage(null);
+      });
+    }
+    document
+      .querySelector<HTMLButtonElement>('button[aria-label="Pause everything"]')
+      ?.click();
+    return true;
+  }, label);
+  expect(started, `${label} starts`).toBe(true);
+}
+
 async function setSliderToValue(
   page: Page,
   selector: string,
@@ -211,18 +234,25 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await pauseIfPlaying(page);
 
     const canvas = page.locator(".stage-canvas canvas");
-    await page.evaluate(() => window.__animatica?.seek(700));
+    // Counted from the movement's own start, which depends on how fast the page opened.
+    const seekMovement = (ms: number) =>
+      page.evaluate((t) => {
+        const startAt =
+          window.__animatica?.getLiveStats()?.activeSoloStartAt ?? 0;
+        window.__animatica?.seek(startAt + t);
+      }, ms);
+    await seekMovement(700);
     const shot100 = await canvas.screenshot();
 
     await setSliderToValue(page, "#s-strength", 20);
     await expect(page.locator('output[for="s-strength"]')).toHaveText("20%");
-    await page.evaluate(() => window.__animatica?.seek(700));
+    await seekMovement(700);
     const shot20 = await canvas.screenshot();
     expect(Buffer.compare(shot100, shot20)).not.toBe(0);
 
     await setSliderToValue(page, "#s-strength", 180);
     await expect(page.locator('output[for="s-strength"]')).toHaveText("180%");
-    await page.evaluate(() => window.__animatica?.seek(700));
+    await seekMovement(700);
     const shot180 = await canvas.screenshot();
     expect(Buffer.compare(shot20, shot180)).not.toBe(0);
 
@@ -230,7 +260,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await page.getByRole("button", { name: "Undo" }).click();
     await page.getByRole("button", { name: "Undo" }).click();
     await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
-    await page.evaluate(() => window.__animatica?.seek(700));
+    await seekMovement(700);
     const shotBack = await canvas.screenshot();
     expect(Buffer.compare(shot100, shotBack)).toBe(0);
 
@@ -280,6 +310,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     await openMovementClip(page, "Pip the fox", "idle");
     const trackBox = await page.locator(".mov-strip .track").boundingBox();
@@ -367,6 +398,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     const rail = page.getByRole("navigation", { name: "Scene elements" });
     await rail.getByRole("button", { name: /The scene/i }).click();
@@ -415,6 +447,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     await openMovementClip(page, "Pip the fox", "cheer");
 
@@ -496,6 +529,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
       const height = width <= 760 ? 844 : 900;
       await page.setViewportSize({ width, height });
       await page.goto("/");
+      await expect(page.locator(".stage-canvas canvas")).toBeVisible();
       await openMovementClip(page, "Pip the fox", "super long movement name");
 
       // No page wider than screen
@@ -646,6 +680,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     await openMovementClip(page, "Pip the fox", "cheer");
     await expect(page.locator(".mov-panel .warnbox")).toBeVisible();
@@ -761,6 +796,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await openMovementClip(page, "Pip the fox", "idle");
 
     const cdp = await page.context().newCDPSession(page);
@@ -869,6 +905,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await openMovementClip(page, "Pip the fox", "idle");
 
     const cdp = await page.context().newCDPSession(page);
@@ -961,6 +998,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     // What moves is visible before opening a clip
     await expect(
@@ -1017,6 +1055,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 360, height: 844 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     await openMovementClip(page, "Pip the fox", "idle");
     const cdp = await page.context().newCDPSession(page);
@@ -1097,6 +1136,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 360, height: 844 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     await openMovementClip(page, "Pip the fox", "idle");
     const cdp = await page.context().newCDPSession(page);
@@ -1166,6 +1206,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     for (const width of [1440, 360]) {
       await page.setViewportSize({ width, height: width <= 760 ? 844 : 900 });
       await page.goto("/");
+      await expect(page.locator(".stage-canvas canvas")).toBeVisible();
       await openMovementClip(page, "Pip the fox", "idle");
 
       // Check real DOM rendering for representative edge, middle, and stacked pairs
@@ -1322,6 +1363,8 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
   }) => {
     const consoleIssues: string[] = [];
     page.on("console", (msg) => {
+      // The browser's own graphics driver reports slow reads of the picture, not the app.
+      if (msg.text().includes("GL Driver Message")) return;
       if (msg.type() === "error" || msg.type() === "warning") {
         consoleIssues.push(`console.${msg.type()}: ${msg.text()}`);
       }
@@ -1349,6 +1392,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     // Smaller 3: whole + bones clip reports both
     await openMovementClip(page, "Pip the fox", "cheer");
@@ -1419,6 +1463,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await openMovementClip(page, "Pip the fox", "idle");
 
     const strSlider = page.locator("#s-strength");
@@ -1457,6 +1502,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await openMovementClip(page, "Pip the fox", "idle");
 
     const strSlider = page.locator("#s-strength");
@@ -1502,6 +1548,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await openMovementClip(page, "Pip the fox", "idle");
 
     await pauseIfPlaying(page);
@@ -1548,6 +1595,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await openMovementClip(page, "Pip the fox", "idle");
     const handleA = page.locator(".mov-strip .hd.a");
     const handleB = page.locator(".mov-strip .hd.b");
@@ -1607,6 +1655,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await openMovementClip(page, "Pip the fox", "idle");
     const handleA = page.locator(".mov-strip .hd.a");
 
@@ -1673,6 +1722,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await openMovementClip(page, "Pip the fox", "idle");
     await pauseIfPlaying(page);
 
@@ -1805,6 +1855,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await openMovementClip(page, "Pip the fox", "idle");
     await pauseIfPlaying(page);
 
@@ -1902,6 +1953,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await openMovementClip(page, "Pip the fox", "idle");
     await pauseIfPlaying(page);
 
@@ -2045,6 +2097,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     const cdp = await page.context().newCDPSession(page);
     const centerOf = async (selector: string) => {
@@ -2164,6 +2217,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await openMovementClip(page, "Pip the fox", "idle");
     await pauseIfPlaying(page);
 
@@ -2327,6 +2381,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     await page.getByRole("button", { name: "Elements" }).click();
     await page
@@ -2497,6 +2552,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     const cdp = await page.context().newCDPSession(page);
 
@@ -2597,6 +2653,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     // 1. Effect panel (sheen): hold mouse drag on Angle -> press Cream color button -> 0 PUTs; Escape reverts both
     await page
@@ -2695,6 +2752,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     await openMovementClip(page, "Pip the fox", "idle");
     await pauseIfPlaying(page);
@@ -2762,6 +2820,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     await openMovementClip(page, "Pip the fox", "idle");
     // Spin ends by itself, so the test drives the clock.
@@ -2840,6 +2899,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     await openMovementClip(page, "Golden crown", "win");
     await pauseIfPlaying(page);
@@ -2852,12 +2912,9 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     ).toBeCloseTo(450, 0);
 
     // Start Win and pause Win at 300 ms so canvas comparison is deterministic
-    await page
-      .locator(".moments-seg button")
-      .filter({ hasText: /^Win$/ })
-      .click();
+    // (started and paused inside the page, so that Win can't end in between).
+    await startMomentPaused(page, "Win");
     await expect(page.locator(".pvnote")).toBeVisible();
-    await pauseIfPlaying(page);
     await page.evaluate(() => window.__animatica?.seek(300));
     const winBefore = await page.locator(".stage canvas").screenshot();
 
@@ -2937,6 +2994,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     for (const width of [768, 390]) {
       await page.setViewportSize({ width, height: width <= 760 ? 844 : 900 });
       await page.goto("/");
+      await expect(page.locator(".stage-canvas canvas")).toBeVisible();
       await openMovementClip(page, "Pip the fox", longName);
       await page
         .locator(".moments-seg button")
@@ -3044,6 +3102,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     await openMovementClip(page, "Pip the fox", "idle");
     await pauseIfPlaying(page);
@@ -3129,6 +3188,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     // Owner-check path proven WITHOUT keyup: hold Right on Repeat from on cheer ->
     // Ctrl+Z removes Repeat -> BEFORE releasing Right, mouse-drag Strength immediately works!
@@ -3174,6 +3234,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     await openMovementClip(page, "Pip the fox", "idle");
     await pauseIfPlaying(page);
@@ -3295,6 +3356,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     await openMovementClip(page, "Pip the fox", "cheer");
     await pauseIfPlaying(page);
@@ -3312,11 +3374,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
       .filter({ hasText: "This clip" });
 
     // 1. Escape during Spin after temporarily shortening Length to 0.3 s
-    await page
-      .locator(".moments-seg button")
-      .filter({ hasText: "Spin" })
-      .click();
-    await pauseIfPlaying(page);
+    await startMomentPaused(page, "Spin");
     const lenBox = await page.locator("#s-len").boundingBox();
     if (!lenBox) throw new Error("Missing #s-len box");
     const puts0 = putCount;
@@ -3338,11 +3396,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     expect(Buffer.compare(shotBefore, shotAfterEsc)).toBe(0);
 
     // 2. Commit 0.3 s during Spin then Undo before returning to This clip
-    await page
-      .locator(".moments-seg button")
-      .filter({ hasText: "Spin" })
-      .click();
-    await pauseIfPlaying(page);
+    await startMomentPaused(page, "Spin");
     await page.mouse.move(lenBox.x + 2, lenBox.y + lenBox.height / 2);
     await page.mouse.down();
     await page.mouse.up();
@@ -3374,6 +3428,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     await openMovementClip(page, "Pip the fox", "cheer");
     await pauseIfPlaying(page);
@@ -3441,6 +3496,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     await openMovementClip(page, "Pip the fox", "cheer");
     await pauseIfPlaying(page);
@@ -3451,11 +3507,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
       await page.evaluate(() => window.__animatica?.getMovementTimeMs()),
     ).toBeNull();
 
-    await page
-      .locator(".moments-seg button")
-      .filter({ hasText: "Spin" })
-      .click();
-    await pauseIfPlaying(page);
+    await startMomentPaused(page, "Spin");
     await page.getByRole("radio", { name: "Landscape" }).click();
     await page
       .locator(".moments-seg button")
@@ -3498,6 +3550,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     await openMovementClip(page, "Pip the fox", "cheer");
     await pauseIfPlaying(page);
@@ -3505,11 +3558,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
       await page.evaluate(() => window.__animatica?.getMovementTimeMs()),
     ).toBeNull();
 
-    await page
-      .locator(".moments-seg button")
-      .filter({ hasText: "Spin" })
-      .click();
-    await pauseIfPlaying(page);
+    await startMomentPaused(page, "Spin");
     await page.getByRole("radio", { name: "Portrait" }).click();
     await page
       .locator(".moments-seg button")
@@ -3562,6 +3611,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     await openMovementClip(page, "Pip the fox", "cheer");
     await expect(page.locator(".mov-panel .panel-sub")).toContainText(
@@ -3640,6 +3690,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     for (const c of cases) {
       await page.setViewportSize({ width: c.width, height: c.height });
       await page.goto("/");
+      await expect(page.locator(".stage-canvas canvas")).toBeVisible();
       await openMovementClip(page, "Pip the fox", "idle");
       await pauseIfPlaying(page);
 
@@ -3771,6 +3822,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     // 1. Effect Rule 3: hidden in Portrait -> Spin -> Landscape -> This clip -> Play mounts and runs
     await page.getByRole("button", { name: "Elements" }).click();
@@ -3791,11 +3843,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
       ),
     ).toBeNull();
 
-    await page
-      .locator(".moments-seg button")
-      .filter({ hasText: "Spin" })
-      .click();
-    await pauseIfPlaying(page);
+    await startMomentPaused(page, "Spin");
     await page.getByRole("radio", { name: "Landscape" }).click();
     await page
       .locator(".moments-seg button")
@@ -3811,11 +3859,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
       (s) => window.__animatica?.seek(s + 1400),
       fxStartAfterReturn ?? 0,
     );
-    await page
-      .locator(".moments-seg button")
-      .filter({ hasText: "Spin" })
-      .click();
-    await pauseIfPlaying(page);
+    await startMomentPaused(page, "Spin");
     const lastsBox = await page.locator("#fx-lasts").boundingBox();
     if (!lastsBox) throw new Error("Missing #fx-lasts");
     await page.mouse.move(lastsBox.x + 2, lastsBox.y + lastsBox.height / 2);
@@ -3880,6 +3924,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
       });
       await page.setViewportSize(vp);
       await page.goto("/");
+      await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
       if (vp.width < 600) {
         await page.getByRole("radio", { name: "Landscape" }).click();
@@ -4026,6 +4071,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     await openMovementClip(page, "Pip the fox", "cheer");
     await page.clock.pauseAt(Date.now() + 10_000);
