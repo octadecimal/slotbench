@@ -232,4 +232,82 @@ test.describe("Studio Slice 12 core sequence flow", () => {
     await page.keyboard.press("Control+z");
     await expect(page.locator("output[for='s-b-at']")).toHaveText("0.05 s");
   });
+
+  test("ruler scrub ends on lost pointer capture (right-click) and cancelled touch so block drags stay unlocked", async ({
+    page,
+  }) => {
+    await mountSampleStore(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+
+    await page.locator(".rail-row", { hasText: "The scene" }).click();
+    await page.locator(".clip", { hasText: "big win" }).click();
+    const ruler = page.locator(".seq-strip .ruler");
+    await expect(ruler).toBeVisible();
+
+    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+    if (await pauseBtn.isVisible()) await pauseBtn.click();
+
+    const slider = page.locator(".seq-strip .seq-time-slider");
+    const rulerBox = await ruler.boundingBox();
+    if (!rulerBox) throw new Error("Expected ruler bounds");
+
+    // 1. Left button held on ruler + right-click loses pointer capture
+    const y = rulerBox.y + rulerBox.height / 2;
+    await page.mouse.move(rulerBox.x + rulerBox.width * 0.3, y);
+    await page.mouse.down({ button: "left" });
+    await page.mouse.move(rulerBox.x + rulerBox.width * 0.35, y, { steps: 3 });
+    const timeAfterRightScrub = await slider.inputValue();
+    await page.mouse.down({ button: "right" });
+    await page.mouse.up({ button: "right" });
+    await page.mouse.move(rulerBox.x + rulerBox.width * 0.6, y + 80);
+    await page.mouse.up({ button: "left" });
+    expect(await slider.inputValue()).toBe(timeAfterRightScrub);
+
+    const blk = page.locator(".seq-strip .blk").first();
+    await blk.click();
+    const beforeStart = await page
+      .locator("output[for='s-b-at']")
+      .textContent();
+    const blkBox = await blk.boundingBox();
+    if (!blkBox) throw new Error("Expected block bounds");
+    const bx = blkBox.x + blkBox.width / 2;
+    const by = blkBox.y + blkBox.height / 2;
+    await page.mouse.move(bx, by);
+    await page.mouse.down();
+    await page.mouse.move(bx + 60, by, { steps: 4 });
+    await page.mouse.up();
+    const afterStart = await page.locator("output[for='s-b-at']").textContent();
+    expect(afterStart).not.toBe(beforeStart);
+    await page.keyboard.press("Control+z");
+    await expect(page.locator("output[for='s-b-at']")).toHaveText(
+      beforeStart ?? "",
+    );
+
+    // 2. Real touch on ruler that gets cancelled via CDP
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: rulerBox.x + rulerBox.width * 0.45, y, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: rulerBox.x + rulerBox.width * 0.5, y, id: 1 }],
+    });
+    const timeAfterTouchScrub = await slider.inputValue();
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchCancel",
+      touchPoints: [],
+    });
+    expect(await slider.inputValue()).toBe(timeAfterTouchScrub);
+
+    await page.mouse.move(bx, by);
+    await page.mouse.down();
+    await page.mouse.move(bx + 60, by, { steps: 4 });
+    await page.mouse.up();
+    expect(await page.locator("output[for='s-b-at']").textContent()).not.toBe(
+      beforeStart,
+    );
+  });
 });

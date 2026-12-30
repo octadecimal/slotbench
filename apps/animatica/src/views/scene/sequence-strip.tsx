@@ -953,6 +953,7 @@ export function SequenceStrip() {
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerCancel}
+            onLostPointerCapture={handleLostPointerCapture}
           >
             {rulerTicks.map((s) => (
               <i
