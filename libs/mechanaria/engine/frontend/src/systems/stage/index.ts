@@ -644,7 +644,7 @@ async function createRenderer(canvas: HTMLCanvasElement) {
     await renderer.init({
       canvas,
       backgroundAlpha: 0,
-      antialias: true,
+      antialias: false,
       resolution: devicePixelRatio,
     });
     return renderer;

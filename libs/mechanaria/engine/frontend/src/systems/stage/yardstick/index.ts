@@ -17,7 +17,7 @@ export interface Yardstick {
 }
 
 /**
- * Engine yardstick for Part 2: uses the same PixiJS WebGLRenderer settings (`antialias: true`,
+ * Engine yardstick for Part 2: uses the same PixiJS WebGLRenderer settings (`antialias: false`,
  * `backgroundAlpha: 0`), always sized to the phone point ceiling (1.75 million points, or the
  * screen's full density when that gives fewer points) regardless of a game's own `maxSharpness`,
  * and draws full-screen real-size RGBA textures `layers` times per frame.
@@ -38,7 +38,7 @@ export async function createYardstick({
   await renderer.init({
     canvas,
     backgroundAlpha: 0,
-    antialias: true,
+    antialias: false,
     resolution,
   });
   renderer.resize(width, height, resolution);
