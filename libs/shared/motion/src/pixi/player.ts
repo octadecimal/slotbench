@@ -668,6 +668,36 @@ export function playMotion(
 
   checkAll(motion);
   bindElements();
+  function cacheReelBoxes() {
+    if (
+      !motion.clips.some(
+        (c) =>
+          (c.kind === "effect" || c.kind === "frames") &&
+          c.place.kind === "game",
+      )
+    )
+      return;
+    const { columns, rows } = scene.layout.grid;
+    for (let column = 0; column < columns; column += 1) {
+      for (let row = 0; row < rows; row += 1) {
+        const place: PlacedAt = { kind: "reel", column, row };
+        const key = placeKey(place);
+        if (!boxes.has(key)) {
+          boxes.set(
+            key,
+            resolvePlace(
+              scene.layout,
+              place,
+              undefined,
+              scene.view?.layout,
+              scene.view?.look,
+            ),
+          );
+        }
+      }
+    }
+  }
+
   return {
     play(name, start, options = {}) {
       if (destroyed) return;
@@ -757,6 +787,7 @@ export function playMotion(
       motion = next;
       clips = clipIndex(next);
       boxes.clear();
+      cacheReelBoxes();
       for (const [key, view] of rigs) {
         const chosen =
           view.rig.target.kind === "element"
@@ -794,6 +825,7 @@ export function playMotion(
     },
     prepareGlows(filters?: Filter[]) {
       if (destroyed) return [];
+      cacheReelBoxes();
       const out = { tex: new Set<Texture>(), sheen: false };
       syncGlows(motion, true, out);
       for (const e of glows.values()) out.tex.add(e.texture);
