@@ -2927,4 +2927,147 @@ describe("special-win sign placement", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it("measures transparent border trim across both normal and second backgrounds without squeezing full-bleed secondBackground", async () => {
+    const root = await mkdtemp(join(tmpdir(), "bg-trim-union-"));
+    try {
+      await cp(join(sample, "pictures"), root, { recursive: true });
+      const list = JSON.parse(
+        await readFile(join(root, "pictures.json"), "utf8"),
+      ) as {
+        landscape: {
+          background: string;
+          secondBackground?: string;
+          size: { width: number; height: number };
+        };
+        portrait: {
+          background: string;
+          secondBackground?: string;
+          size: { width: number; height: number };
+        };
+      };
+      // Give both landscape and portrait first backgrounds a transparent border while secondBackground stays full-bleed.
+      const lw = list.landscape.size.width;
+      const lh = list.landscape.size.height;
+      await sharp(
+        Buffer.from(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="${lw}" height="${lh}"><rect x="100" y="50" width="${lw - 200}" height="${lh - 100}" fill="#224466"/></svg>`,
+        ),
+      )
+        .png()
+        .toFile(join(root, list.landscape.background));
+      await sharp(
+        Buffer.from(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="${lw}" height="${lh}"><rect x="0" y="0" width="${lw}" height="${lh}" fill="#442266"/></svg>`,
+        ),
+      )
+        .png()
+        .toFile(join(root, list.landscape.secondBackground!));
+      const pw = list.portrait.size.width;
+      const ph = list.portrait.size.height;
+      await sharp(
+        Buffer.from(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="${pw}" height="${ph}"><rect x="60" y="80" width="${pw - 120}" height="${ph - 160}" fill="#224466"/></svg>`,
+        ),
+      )
+        .png()
+        .toFile(join(root, list.portrait.background));
+      await sharp(
+        Buffer.from(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="${pw}" height="${ph}"><rect x="0" y="0" width="${pw}" height="${ph}" fill="#442266"/></svg>`,
+        ),
+      )
+        .png()
+        .toFile(join(root, list.portrait.secondBackground!));
+
+      const target = join(root, "game");
+      await makeGame(root, target, () => {});
+      const built = JSON.parse(
+        await readFile(join(target, "scene/scene.json"), "utf8"),
+      ) as {
+        layouts: {
+          landscape: {
+            safeArea: { x: number; y: number };
+            placements: Record<
+              string,
+              {
+                position: { x: number; y: number };
+                scaleX: number;
+                scaleY: number;
+              }
+            >;
+          };
+          portrait: {
+            safeArea: { x: number; y: number };
+            placements: Record<
+              string,
+              {
+                position: { x: number; y: number };
+                scaleX: number;
+                scaleY: number;
+              }
+            >;
+          };
+        };
+        variants: {
+          id: string;
+          crop: {
+            source: { width: number; height: number };
+            output: { width: number; height: number };
+          };
+        }[];
+      };
+      const bgPlace = built.layouts.landscape.placements["game-background"]!;
+      const safe = built.layouts.landscape.safeArea;
+      const bgMain = built.variants.find((v) => v.id === "game-background-1")!;
+      const bgSecond = built.variants.find(
+        (v) => v.id === "game-background-second",
+      )!;
+      expect(
+        {
+          drawnW: Math.round(bgMain.crop.output.width * bgPlace.scaleX),
+          drawnH: Math.round(bgMain.crop.output.height * bgPlace.scaleY),
+          x: Math.round(bgPlace.position.x + safe.x),
+          y: Math.round(bgPlace.position.y + safe.y),
+          secondSourceW: bgSecond.crop.source.width,
+          secondSourceH: bgSecond.crop.source.height,
+        },
+        "full-bleed secondBackground must not be squeezed into first background's trimmed box",
+      ).toEqual({
+        drawnW: lw,
+        drawnH: lh,
+        x: 0,
+        y: 0,
+        secondSourceW: lw,
+        secondSourceH: lh,
+      });
+
+      const pPlace = built.layouts.portrait.placements["game-background"]!;
+      const pSafe = built.layouts.portrait.safeArea;
+      const pMain = built.variants.find((v) => v.id === "game-background-2")!;
+      const pSecond = built.variants.find(
+        (v) => v.id === "game-background-second-upright",
+      )!;
+      expect(
+        {
+          drawnW: Math.round(pMain.crop.output.width * pPlace.scaleX),
+          drawnH: Math.round(pMain.crop.output.height * pPlace.scaleY),
+          x: Math.round(pPlace.position.x + pSafe.x),
+          y: Math.round(pPlace.position.y + pSafe.y),
+          secondSourceW: pSecond.crop.source.width,
+          secondSourceH: pSecond.crop.source.height,
+        },
+        "portrait full-bleed secondBackground must not be squeezed into first portrait background's trimmed box",
+      ).toEqual({
+        drawnW: pw,
+        drawnH: ph,
+        x: 0,
+        y: 0,
+        secondSourceW: pw,
+        secondSourceH: ph,
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

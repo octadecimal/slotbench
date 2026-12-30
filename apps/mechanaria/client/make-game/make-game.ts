@@ -126,6 +126,9 @@ function cropBoxFor(
 ): CropBox {
   const first = rasters[0]!;
   const { width, height } = first;
+  if (rasters.some((img) => img.width !== width || img.height !== height)) {
+    return { x: 0, y: 0, width, height, trimmed: false };
+  }
   let minX = width;
   let minY = height;
   let maxX = -1;
@@ -677,6 +680,10 @@ async function writeGame(
     id: string,
     l: PictureWithSecond | undefined,
     p: PictureWithSecond | undefined,
+    extraCropPaths?: {
+      readonly landscape?: readonly string[] | undefined;
+      readonly portrait?: readonly string[] | undefined;
+    },
   ) {
     const defaultBox = l ?? p;
     if (!defaultBox) throw new Error("Missing picture for " + id);
@@ -689,6 +696,12 @@ async function writeGame(
     if (p?.secondPicture && sharedMain) {
       mainPaths.add(p.secondPicture);
     }
+    if (extraCropPaths?.landscape && (sharedMain || l === defaultBox)) {
+      for (const path of extraCropPaths.landscape) mainPaths.add(path);
+    }
+    if (extraCropPaths?.portrait && sharedMain) {
+      for (const path of extraCropPaths.portrait) mainPaths.add(path);
+    }
     const mainRasters = await Promise.all([...mainPaths].map(read));
     const mainSrc = mainRasters[0]!;
     const mainCrop = cropBoxFor(mainRasters);
@@ -699,8 +712,12 @@ async function writeGame(
     if (sharedMain) {
       portraitBox = trimPlacement(p, mainCrop, mainSrc);
     } else if (p) {
-      const pPaths = [p.picture, ...(p.secondPicture ? [p.secondPicture] : [])];
-      const pRasters = await Promise.all(pPaths.map(read));
+      const pPaths = new Set<string>([p.picture]);
+      if (p.secondPicture) pPaths.add(p.secondPicture);
+      if (extraCropPaths?.portrait) {
+        for (const path of extraCropPaths.portrait) pPaths.add(path);
+      }
+      const pRasters = await Promise.all([...pPaths].map(read));
       const portraitSrc = pRasters[0]!;
       portraitCrop = cropBoxFor(pRasters);
       portraitBox = trimPlacement(p, portraitCrop, portraitSrc);
@@ -720,13 +737,13 @@ async function writeGame(
         );
 
     const main = await picture(defaultBox.picture, id + "-1", id, {
-      crop: mainCrop,
+      ...(mainCrop.trimmed && { crop: mainCrop }),
       outSize: mainOut,
     });
     const portraitPic =
       !sharedMain && p
         ? await picture(p.picture, id + "-2", id, {
-            crop: portraitCrop,
+            ...(portraitCrop.trimmed && { crop: portraitCrop }),
             outSize: portraitOut,
           })
         : main;
@@ -734,14 +751,14 @@ async function writeGame(
     const wideSecond =
       l?.secondPicture &&
       (await picture(l.secondPicture, id + "-second", id, {
-        crop: mainCrop,
+        ...(mainCrop.trimmed && { crop: mainCrop }),
         outSize: mainOut,
       }));
     const tallSecond =
       p?.secondPicture &&
       ((p.secondPicture === l?.secondPicture && sharedMain && wideSecond) ||
         (await picture(p.secondPicture, id + "-second-upright", id, {
-          crop: portraitCrop,
+          ...(portraitCrop.trimmed && { crop: portraitCrop }),
           outSize: portraitOut,
         })));
     if (wideSecond) (look.pictures ??= {})[id] = wideSecond.id;
@@ -756,6 +773,8 @@ async function writeGame(
       binding: { assetId: id, variantId: main.id },
       landscapeBox,
       portraitBox,
+      mainCrop,
+      portraitCrop,
     };
   }
   const place = (
@@ -777,8 +796,12 @@ async function writeGame(
   async function flat(
     kind: "background" | "frame" | "overlay",
     id: string,
-    l: PictureBox | undefined,
-    p: PictureBox | undefined,
+    l: PictureWithSecond | undefined,
+    p: PictureWithSecond | undefined,
+    extraCropPaths?: {
+      readonly landscape?: readonly string[] | undefined;
+      readonly portrait?: readonly string[] | undefined;
+    },
   ) {
     const {
       binding,
@@ -786,7 +809,7 @@ async function writeGame(
       portrait: portraitPic,
       landscapeBox,
       portraitBox,
-    } = await bind(id, l, p);
+    } = await bind(id, l, p, extraCropPaths);
     add(
       { id, name: id, kind, ...binding },
       place("landscape", landscapeBox, main),
@@ -861,14 +884,28 @@ async function writeGame(
     y: 0,
     picture,
   });
-  back.push(
-    await flat(
-      "background",
-      "game-background",
-      full("landscape", list.landscape.background),
-      full("portrait", list.portrait.background),
-    ),
+  const bgBound = await bind(
+    "game-background",
+    full("landscape", list.landscape.background),
+    full("portrait", list.portrait.background),
+    list.landscape.secondBackground && list.portrait.secondBackground
+      ? {
+          landscape: [list.landscape.secondBackground],
+          portrait: [list.portrait.secondBackground],
+        }
+      : undefined,
   );
+  add(
+    {
+      id: "game-background",
+      name: "game-background",
+      kind: "background",
+      ...bgBound.binding,
+    },
+    place("landscape", bgBound.landscapeBox, bgBound.main),
+    place("portrait", bgBound.portraitBox, bgBound.portrait),
+  );
+  back.push("game-background");
   for (const [l, p] of combinedPieces(list, "behind"))
     back.push(await prop("piece-" + (l ?? p)!.id, l, p));
   back.push(
@@ -1039,21 +1076,29 @@ async function writeGame(
       main;
     const lSrc = await read(list.landscape.secondBackground);
     const pSrc = await read(list.portrait.secondBackground);
-    const lOut = fitToBudgetSize(lSrc.width, lSrc.height, [
-      list.landscape.size,
-    ]);
-    const pOut = fitToBudgetSize(pSrc.width, pSrc.height, [list.portrait.size]);
+    const lCrop = bgBound.mainCrop;
+    const pCrop = bgBound.portraitCrop;
+    const lOut = fitToBudgetSize(
+      lCrop.trimmed ? lCrop.width : lSrc.width,
+      lCrop.trimmed ? lCrop.height : lSrc.height,
+      [bgBound.landscapeBox ?? list.landscape.size],
+    );
+    const pOut = fitToBudgetSize(
+      pCrop.trimmed ? pCrop.width : pSrc.width,
+      pCrop.trimmed ? pCrop.height : pSrc.height,
+      [bgBound.portraitBox ?? list.portrait.size],
+    );
     const l = await picture(
       list.landscape.secondBackground,
       "game-background-second",
       "game-background",
-      { outSize: lOut },
+      { ...(lCrop.trimmed && { crop: lCrop }), outSize: lOut },
     );
     const p = await picture(
       list.portrait.secondBackground,
       "game-background-second-upright",
       "game-background",
-      { outSize: pOut },
+      { ...(pCrop.trimmed && { crop: pCrop }), outSize: pOut },
     );
     l.crop = { ...main.crop, output: l.crop.output };
     p.crop = { ...portraitBg.crop, output: p.crop.output };
