@@ -73,6 +73,7 @@ export function useDraftSaves({
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+  const [retryAttempt, setRetryAttempt] = useState(0);
   const [conflict, setConflict] = useState(false);
   const [recoveryMode, setRecoveryMode] = useState<
     "archived" | "deleted" | null
@@ -109,6 +110,7 @@ export function useDraftSaves({
     };
   }
   const gameId = saved?.id;
+  const allocatedGameId = useRef<string | undefined>(undefined);
   const saveRetry = useRef<{
     id: string;
     title: string;
@@ -188,25 +190,32 @@ export function useDraftSaves({
   }, [gameId, client, recoveryMode, show]);
 
   const inFlight = useRef<Promise<void> | null>(null);
-  async function doWork(work: () => Promise<void>) {
+  async function doWork(work: () => Promise<void>, isSave = work === save) {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
     setError("");
-    const running = runWork(work);
+    const running = runWork(work, isSave);
     inFlight.current = running;
     await running;
     if (inFlight.current === running) inFlight.current = null;
   }
 
-  async function runWork(work: () => Promise<void>) {
+  async function runWork(work: () => Promise<void>, isSave: boolean) {
     const fail = watchFailure("Your last request");
     try {
       await work();
     } catch (err) {
-      handleCrossTabLifecycleError(err);
+      const lifecycleHandled = handleCrossTabLifecycleError(err);
+      if (
+        isSave &&
+        !lifecycleHandled &&
+        !(err instanceof GamesError && err.code === "game_revision_conflict")
+      ) {
+        setRetryAttempt((n) => n + 1);
+      }
       // The header already says when a save needs another try.
-      if (work === save) setError(message(err));
+      if (isSave) setError(message(err));
       else fail(message(err));
     } finally {
       busyRef.current = false;
@@ -214,24 +223,18 @@ export function useDraftSaves({
     }
   }
 
-  async function save() {
-    draft.finishEdit();
-    const value = draft.revision.get().value;
-    const previous = saveRetry.current;
-    let attempt =
-      previous && previous.value === value
-        ? previous
-        : {
-            id: operationId(),
-            title: saved?.title ?? title.trim(),
-            gameId: previous?.gameId ?? gameId,
-            version: saved?.version ?? 0,
-            value,
-          };
+  async function saveAttempt(attempt: {
+    id: string;
+    title: string;
+    gameId: string | undefined;
+    version: number;
+    value: LinesDraft;
+  }) {
     saveRetry.current = attempt;
     try {
       const id =
         attempt.gameId ?? (await client.create(attempt.title, attempt.id));
+      allocatedGameId.current = id;
       attempt = { ...attempt, gameId: id };
       saveRetry.current = attempt;
       const version = await client.save(
@@ -246,19 +249,66 @@ export function useDraftSaves({
         { id, title: attempt.title, value: attempt.value, version },
         { keepTitle: true },
       );
+      allocatedGameId.current = undefined;
       saveRetry.current = null;
       setRecoveryMode(null);
       setStatus("Draft saved");
+      return { id, version };
     } catch (err) {
       if (handleCrossTabLifecycleError(err)) {
         throw err;
       }
-      if (err instanceof GamesError && err.code === "game_revision_conflict") {
+      if (
+        err instanceof GamesError &&
+        err.status >= 400 &&
+        err.status < 500 &&
+        err.status !== 401 &&
+        err.status !== 408 &&
+        err.status !== 429 &&
+        err.code !== "account_context_changed"
+      ) {
         saveRetry.current = null;
-        setConflict(true);
+        if (err.code === "game_revision_conflict") setConflict(true);
       }
       throw err;
     }
+  }
+
+  async function save({ automatic = false }: { automatic?: boolean } = {}) {
+    draft.finishEdit();
+    let nextGameId = gameId ?? allocatedGameId.current;
+    let nextVersion = saved?.version ?? 0;
+    const previous = saveRetry.current;
+    const targetValue = draft.revision.get().value;
+    if (previous && previous.value !== targetValue) {
+      // Replay the pending operation first so a lost answer resolves
+      // idempotently without a false conflict or marking newer edits saved.
+      const resolved = await saveAttempt(previous);
+      nextGameId = resolved.id;
+      nextVersion = resolved.version;
+      const currentValue = draft.revision.get().value;
+      if (
+        currentValue === previous.value ||
+        (draft.savingHeld.get() && (automatic || currentValue !== targetValue))
+      ) {
+        setRetryAttempt(0);
+        return;
+      }
+    }
+    const value = draft.revision.get().value;
+    const currentPrevious = saveRetry.current;
+    const attempt =
+      currentPrevious && currentPrevious.value === value
+        ? currentPrevious
+        : {
+            id: operationId(),
+            title: saved?.title ?? title.trim(),
+            gameId: currentPrevious?.gameId ?? nextGameId,
+            version: nextVersion,
+            value,
+          };
+    await saveAttempt(attempt);
+    setRetryAttempt(0);
   }
 
   async function saveEditsAsNewGame() {
@@ -328,24 +378,34 @@ export function useDraftSaves({
     );
   }
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onOnline = () => setRetryAttempt(0);
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, []);
+
   const autosave = useEffectEvent(() => {
-    if (!busyRef.current) void doWork(save);
+    if (!busyRef.current) void doWork(() => save({ automatic: true }), true);
   });
   useEffect(() => {
     if (
       !gameId ||
-      !dirty ||
+      (!dirty && !saveRetry.current) ||
       pending ||
       conflict ||
       recoveryMode !== null ||
       archivePrompt !== null ||
       deleteOpen ||
       savingHeld ||
-      saveRetry.current ||
       busy
     )
       return;
-    const timer = window.setTimeout(autosave, 750);
+    const delay =
+      retryAttempt === 0
+        ? 750
+        : Math.min(30_000, 1_500 * 2 ** (retryAttempt - 1));
+    const timer = window.setTimeout(autosave, delay);
     return () => window.clearTimeout(timer);
   }, [
     gameId,
@@ -358,6 +418,7 @@ export function useDraftSaves({
     history,
     busy,
     savingHeld,
+    retryAttempt,
   ]);
 
   function submit(event: FormEvent) {
@@ -408,12 +469,6 @@ export function useDraftSaves({
     try {
       if (saveFirst) {
         draft.finishEdit();
-        if (
-          saveRetry.current &&
-          saveRetry.current.value !== draft.revision.get().value
-        ) {
-          saveRetry.current = null;
-        }
         await save();
         if (draft.dirty.get() || draft.pending.get()) {
           fail(

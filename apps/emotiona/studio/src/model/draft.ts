@@ -109,16 +109,17 @@ export function createStudioDraft<Draft>(
   let nextId = 1;
   let finishEdit: (() => void) | undefined;
   const savingHeld = signal<HoldReason | null>(null);
-  /** The first unsaved replacement of the whole game. */
-  let replacement: Revision<Draft> | undefined;
+  /** Unsaved replacements of the whole game. */
+  const replacements = new Set<Revision<Draft>>();
   /** The saved game is another tab's, wherever this draft's history stands. */
   let conflicted = false;
 
   /** Compares the draft with the saved game. A replacement counts once past. */
   function updateSaving() {
     const unsaved = revision.get().value !== savedValue;
-    const replaced =
-      replacement && revisions.slice(0, position + 1).includes(replacement);
+    const replaced = revisions
+      .slice(0, position + 1)
+      .some((entry) => replacements.has(entry));
     savingHeld.set(
       !unsaved ? null : replaced ? "replaced" : conflicted ? "conflict" : null,
     );
@@ -225,17 +226,20 @@ export function createStudioDraft<Draft>(
      */
     holdSaving(why: HoldReason) {
       if (why === "conflict") conflicted = true;
-      else if (!replacement || !revisions.includes(replacement))
-        replacement = revision.get();
+      else replacements.add(revision.get());
       updateSaving();
     },
     markSaved(value: Draft) {
       savedValue = value;
       conflicted = false;
-      // A save that began before the replacement doesn't cover it.
+      // A save that began before a replacement doesn't cover it.
       const saved = revisions.findIndex((entry) => entry.value === value);
-      if (replacement && saved >= revisions.indexOf(replacement))
-        replacement = undefined;
+      if (saved >= 0) {
+        for (const entry of [...replacements]) {
+          const index = revisions.indexOf(entry);
+          if (index < 0 || saved >= index) replacements.delete(entry);
+        }
+      }
       updateSaving();
     },
     edit(label: string, change: (value: Draft) => unknown) {
