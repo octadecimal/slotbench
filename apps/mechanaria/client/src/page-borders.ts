@@ -13,16 +13,26 @@ body.game.ds-has-borders{background:transparent;position:relative;z-index:0}
 
 const NORMAL_LOOK = "";
 const MAX_BORDER_DPR = 1.5;
-const MAX_CACHED_SIZES = 4;
+const MAX_CACHED_SIZES = 8;
+const ADDRESS_BAR_TOLERANCE_PX = 120;
 
 interface BackgroundSource {
   readonly imageId: string;
   readonly tint: string;
 }
 
+interface CachedBorderSet {
+  readonly layout: "landscape" | "portrait";
+  readonly bw: number;
+  readonly bh: number;
+  readonly urls: ReadonlyMap<string, string>;
+}
+
 export interface PageBorders {
   /** Updates which scene look's pre-baked border layer is shown (crossfades smoothly). */
   readonly setLook: (look: string | null | undefined) => void;
+  /** Marks whether a round is running so uncached resizes defer baking until idle. */
+  readonly setRoundActive: (active: boolean) => void;
   /** Re-bakes borders if viewport size, layout, or DPR changed. */
   readonly resize: () => Promise<void>;
   /** Stops listeners and releases all object URLs and decoded bitmaps. */
@@ -75,6 +85,10 @@ export async function startPageBorders({
   const bakeCanvas = page.createElement("canvas");
   const bakeCtx = bakeCanvas.getContext("2d");
   if (!bakeCtx) throw new Error("Could not create 2D context for borders.");
+  const stepACanvas = page.createElement("canvas");
+  const stepACtx = stepACanvas.getContext("2d");
+  const stepBCanvas = page.createElement("canvas");
+  const stepBCtx = stepBCanvas.getContext("2d", { willReadFrequently: true });
   const tintCanvas = page.createElement("canvas");
   const tintCtx = tintCanvas.getContext("2d");
 
@@ -111,9 +125,14 @@ export async function startPageBorders({
   );
 
   const layers = new Map<string, HTMLImageElement>();
-  const cache = new Map<string, ReadonlyMap<string, string>>();
+  const cache = new Map<string, CachedBorderSet>();
   let activeLook = NORMAL_LOOK;
-  let lastBakeKey = "";
+  let lastAppliedKey = "";
+  let lastAppliedW = 0;
+  let lastAppliedH = 0;
+  let lastAppliedLayout: "landscape" | "portrait" | undefined;
+  let roundActive = false;
+  let pendingBake = false;
   let bakeToken = 0;
   let stopped = false;
 
@@ -135,6 +154,71 @@ export async function startPageBorders({
         URL.revokeObjectURL(url);
       }
     }
+  };
+
+  /**
+   * Separable [1, 2, 1]/4 blur + 1.15x saturation in-place on a tiny RGBA buffer so
+   * borders blur identically on every browser (including Safari without ctx.filter).
+   */
+  const blurAndSaturateSmall = (
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+  ) => {
+    const image = ctx.getImageData(0, 0, w, h);
+    const src = image.data;
+    const tmp = new Uint8ClampedArray(src.length);
+
+    for (let pass = 0; pass < 4; pass += 1) {
+      // Horizontal [1, 2, 1] / 4
+      for (let y = 0; y < h; y += 1) {
+        const row = y * w;
+        for (let x = 0; x < w; x += 1) {
+          const x0 = x > 0 ? x - 1 : 0;
+          const x2 = x + 1 < w ? x + 1 : w - 1;
+          const i0 = (row + x0) * 4;
+          const i1 = (row + x) * 4;
+          const i2 = (row + x2) * 4;
+          tmp[i1] = (src[i0]! + (src[i1]! << 1) + src[i2]! + 2) >> 2;
+          tmp[i1 + 1] =
+            (src[i0 + 1]! + (src[i1 + 1]! << 1) + src[i2 + 1]! + 2) >> 2;
+          tmp[i1 + 2] =
+            (src[i0 + 2]! + (src[i1 + 2]! << 1) + src[i2 + 2]! + 2) >> 2;
+          tmp[i1 + 3] = 255;
+        }
+      }
+      // Vertical [1, 2, 1] / 4
+      for (let y = 0; y < h; y += 1) {
+        const y0 = y > 0 ? y - 1 : 0;
+        const y2 = y + 1 < h ? y + 1 : h - 1;
+        const r0 = y0 * w;
+        const r1 = y * w;
+        const r2 = y2 * w;
+        for (let x = 0; x < w; x += 1) {
+          const i0 = (r0 + x) * 4;
+          const i1 = (r1 + x) * 4;
+          const i2 = (r2 + x) * 4;
+          src[i1] = (tmp[i0]! + (tmp[i1]! << 1) + tmp[i2]! + 2) >> 2;
+          src[i1 + 1] =
+            (tmp[i0 + 1]! + (tmp[i1 + 1]! << 1) + tmp[i2 + 1]! + 2) >> 2;
+          src[i1 + 2] =
+            (tmp[i0 + 2]! + (tmp[i1 + 2]! << 1) + tmp[i2 + 2]! + 2) >> 2;
+          src[i1 + 3] = 255;
+        }
+      }
+    }
+
+    // Match the demo's subtle 1.15x saturation boost before darkening.
+    for (let i = 0; i < src.length; i += 4) {
+      const r = src[i]!;
+      const g = src[i + 1]!;
+      const b = src[i + 2]!;
+      const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      src[i] = Math.round(luma + (r - luma) * 1.15);
+      src[i + 1] = Math.round(luma + (g - luma) * 1.15);
+      src[i + 2] = Math.round(luma + (b - luma) * 1.15);
+    }
+    ctx.putImageData(image, 0, 0);
   };
 
   const bakeOne = async (
@@ -163,19 +247,49 @@ export async function startPageBorders({
 
     bakeCanvas.width = bw;
     bakeCanvas.height = bh;
-    const scale = Math.max(bw / iw, bh / ih) * 1.14;
-    const dw = iw * scale;
-    const dh = ih * scale;
-    const dx = (bw - dw) * 0.5;
-    const dy = (bh - dh) * 0.5;
 
-    bakeCtx.save();
-    bakeCtx.setTransform(1, 0, 0, 1, 0, 0);
-    bakeCtx.fillStyle = "#0b0f14";
+    if (stepACtx && stepBCtx) {
+      // Multi-step downscale -> small separable blur -> multi-step upscale -> plain dark fill.
+      const q1w = Math.max(48, Math.round(bw / 4));
+      const q1h = Math.max(48, Math.round(bh / 4));
+      const sw = Math.max(18, Math.round(bw / 14));
+      const sh = Math.max(18, Math.round(bh / 14));
+
+      const scale = Math.max(q1w / iw, q1h / ih) * 1.14;
+      const dw = iw * scale;
+      const dh = ih * scale;
+      const dx = (q1w - dw) * 0.5;
+      const dy = (q1h - dh) * 0.5;
+
+      stepACanvas.width = q1w;
+      stepACanvas.height = q1h;
+      stepACtx.imageSmoothingEnabled = true;
+      stepACtx.fillStyle = "#0b0f14";
+      stepACtx.fillRect(0, 0, q1w, q1h);
+      stepACtx.drawImage(source, dx, dy, dw, dh);
+
+      stepBCanvas.width = sw;
+      stepBCanvas.height = sh;
+      stepBCtx.imageSmoothingEnabled = true;
+      stepBCtx.drawImage(stepACanvas, 0, 0, sw, sh);
+      blurAndSaturateSmall(stepBCtx, sw, sh);
+
+      // Step back up smoothly in two stages so edges stay soft with zero blockiness.
+      stepACtx.drawImage(stepBCanvas, 0, 0, q1w, q1h);
+      bakeCtx.imageSmoothingEnabled = true;
+      bakeCtx.drawImage(stepACanvas, 0, 0, bw, bh);
+    } else {
+      const scale = Math.max(bw / iw, bh / ih) * 1.14;
+      const dw = iw * scale;
+      const dh = ih * scale;
+      bakeCtx.fillStyle = "#0b0f14";
+      bakeCtx.fillRect(0, 0, bw, bh);
+      bakeCtx.drawImage(source, (bw - dw) * 0.5, (bh - dh) * 0.5, dw, dh);
+    }
+
+    // Plain dark fill matching brightness(0.68) across every browser.
+    bakeCtx.fillStyle = "rgba(0, 0, 0, 0.32)";
     bakeCtx.fillRect(0, 0, bw, bh);
-    bakeCtx.filter = "blur(26px) brightness(0.68) saturate(1.15)";
-    bakeCtx.drawImage(source, dx, dy, dw, dh);
-    bakeCtx.restore();
 
     const blob = await new Promise<Blob | null>((resolve) =>
       bakeCanvas.toBlob(resolve, "image/png"),
@@ -191,39 +305,103 @@ export async function startPageBorders({
     }
   };
 
-  const bakeAllLooks = async () => {
+  const findCached = (
+    bakeKey: string,
+    layoutName: "landscape" | "portrait",
+    bw: number,
+    bh: number,
+    bdpr: number,
+  ): { readonly key: string; readonly entry: CachedBorderSet } | undefined => {
+    const exact = cache.get(bakeKey);
+    if (exact) return { key: bakeKey, entry: exact };
+    const tol = Math.round(ADDRESS_BAR_TOLERANCE_PX * bdpr);
+    for (const [key, entry] of cache) {
+      if (
+        entry.layout === layoutName &&
+        entry.bw === bw &&
+        Math.abs(entry.bh - bh) <= tol
+      ) {
+        return { key, entry };
+      }
+    }
+    return undefined;
+  };
+
+  const cacheUrls = (
+    bakeKey: string,
+    layout: "landscape" | "portrait",
+    bw: number,
+    bh: number,
+    urls: ReadonlyMap<string, string>,
+  ) => {
+    cache.set(bakeKey, { layout, bw, bh, urls });
+    while (cache.size > MAX_CACHED_SIZES) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey === undefined || oldestKey === bakeKey) break;
+      const evicted = cache.get(oldestKey);
+      cache.delete(oldestKey);
+      if (evicted) revokeSet(evicted.urls);
+    }
+  };
+
+  const bakeForDimensions = async (
+    vw: number,
+    vh: number,
+    dpr: number,
+    applyNow: boolean,
+  ) => {
     if (stopped) return;
-    const vw = Math.max(
-      1,
-      win?.innerWidth || page.documentElement.clientWidth || 1,
-    );
-    const vh = Math.max(
-      1,
-      win?.innerHeight || page.documentElement.clientHeight || 1,
-    );
-    const dpr = win?.devicePixelRatio || 1;
     const bdpr = Math.min(dpr, MAX_BORDER_DPR);
     const bw = Math.max(1, Math.round(vw * bdpr));
     const bh = Math.max(1, Math.round(vh * bdpr));
-    const layoutName = vh > vw ? "portrait" : "landscape";
+    const layoutName: "landscape" | "portrait" =
+      vh > vw ? "portrait" : "landscape";
     const bakeKey = `${bw}x${bh}:${layoutName}`;
-    if (bakeKey === lastBakeKey) return;
-    lastBakeKey = bakeKey;
 
-    const cached = cache.get(bakeKey);
-    if (cached) {
-      cache.delete(bakeKey);
-      cache.set(bakeKey, cached);
-      applyUrls(cached);
+    if (applyNow) {
+      // Ignore phone address-bar height changes (same width & orientation, <= 120 px height),
+      // while still advancing bakeToken so any in-flight bake from another size is cancelled.
+      if (
+        lastAppliedLayout === layoutName &&
+        lastAppliedW === vw &&
+        Math.abs(vh - lastAppliedH) <= ADDRESS_BAR_TOLERANCE_PX
+      ) {
+        bakeToken += 1;
+        pendingBake = false;
+        return;
+      }
+
+      const cached = findCached(bakeKey, layoutName, bw, bh, bdpr);
+      if (cached) {
+        // Advance bakeToken even on a cache hit so any older in-flight bake cannot overwrite it.
+        bakeToken += 1;
+        cache.delete(cached.key);
+        cache.set(cached.key, cached.entry);
+        lastAppliedKey = cached.key;
+        lastAppliedW = vw;
+        lastAppliedH = vh;
+        lastAppliedLayout = layoutName;
+        pendingBake = false;
+        applyUrls(cached.entry.urls);
+        return;
+      }
+
+      if (roundActive) {
+        // Defer uncached bakes while a round is running; existing layer stretches smoothly.
+        pendingBake = true;
+        return;
+      }
+      if (bakeKey === lastAppliedKey) return;
+    } else if (cache.has(bakeKey)) {
       return;
     }
 
-    const token = ++bakeToken;
+    const token = applyNow ? ++bakeToken : bakeToken;
     const bakedBySource = new Map<string, string>();
     const urls = new Map<string, string>();
 
     for (const [lookId, pair] of lookLayouts) {
-      if (stopped || token !== bakeToken) {
+      if (stopped || (applyNow && token !== bakeToken)) {
         revokeSet(urls);
         return;
       }
@@ -239,23 +417,40 @@ export async function startPageBorders({
       if (url) urls.set(lookId, url);
     }
 
-    if (stopped || token !== bakeToken) {
+    if (stopped || (applyNow && token !== bakeToken)) {
       revokeSet(urls);
       return;
     }
 
-    cache.set(bakeKey, urls);
-    while (cache.size > MAX_CACHED_SIZES) {
-      const oldestKey = cache.keys().next().value;
-      if (oldestKey === undefined || oldestKey === bakeKey) break;
-      const evicted = cache.get(oldestKey);
-      cache.delete(oldestKey);
-      if (evicted) revokeSet(evicted);
+    cacheUrls(bakeKey, layoutName, bw, bh, urls);
+    if (applyNow) {
+      lastAppliedKey = bakeKey;
+      lastAppliedW = vw;
+      lastAppliedH = vh;
+      lastAppliedLayout = layoutName;
+      pendingBake = false;
+      applyUrls(urls);
     }
-    applyUrls(urls);
   };
 
-  await bakeAllLooks();
+  const currentViewport = () => ({
+    vw: Math.max(1, win?.innerWidth || page.documentElement.clientWidth || 1),
+    vh: Math.max(1, win?.innerHeight || page.documentElement.clientHeight || 1),
+    dpr: win?.devicePixelRatio || 1,
+  });
+
+  const bakeAllLooks = async () => {
+    const { vw, vh, dpr } = currentViewport();
+    await bakeForDimensions(vw, vh, dpr, true);
+  };
+
+  // Pre-bake both the current viewport and its turned orientation while loading so
+  // turning a phone during a round needs zero bakes.
+  const initial = currentViewport();
+  await bakeForDimensions(initial.vw, initial.vh, initial.dpr, true);
+  if (initial.vw !== initial.vh) {
+    await bakeForDimensions(initial.vh, initial.vw, initial.dpr, false);
+  }
 
   const onResize = () => {
     void bakeAllLooks();
@@ -274,6 +469,14 @@ export async function startPageBorders({
         img.classList.toggle("ds-bg-active", lookId === activeLook);
       }
     },
+    setRoundActive(active) {
+      if (stopped) return;
+      roundActive = active;
+      if (!active && pendingBake) {
+        pendingBake = false;
+        void bakeAllLooks();
+      }
+    },
     resize: bakeAllLooks,
     stop() {
       if (stopped) return;
@@ -281,7 +484,7 @@ export async function startPageBorders({
       win?.removeEventListener("resize", onResize);
       win?.removeEventListener("orientationchange", onResize);
       page.removeEventListener("fullscreenchange", onResize);
-      for (const urls of cache.values()) revokeSet(urls);
+      for (const entry of cache.values()) revokeSet(entry.urls);
       cache.clear();
       for (const bitmap of bitmaps.values()) bitmap.close();
       bitmaps.clear();

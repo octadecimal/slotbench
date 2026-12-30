@@ -401,6 +401,13 @@ export async function openGame(
       if (event === "skipPressed") engine.skip();
     });
     const model = graph.model.reader;
+    if (borders) {
+      const activeBorders = borders;
+      const unsubBorders = model.subscribe(["lifecycle"], () => {
+        activeBorders.setRoundActive(model.read("lifecycle") !== "idle");
+      });
+      cleanups.push(unsubBorders);
+    }
     showStatus({
       line,
       network: network.running,

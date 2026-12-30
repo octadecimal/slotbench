@@ -15,6 +15,10 @@ declare global {
     __fadeSamples?: number[];
     __xss?: unknown;
     __restoreStartupContext?: () => void;
+    __borderToBlobCount?: () => number;
+    __resetBorderToBlobCount?: () => void;
+    __delayNextToBlobMs?: number;
+    __delayedToBlobSettled?: boolean;
   }
 }
 
@@ -738,5 +742,196 @@ test.describe("page around a game", () => {
       await countChangedPixels(beforeStatus, afterStatus),
       "status line message must be visibly painted over canvas and borders",
     ).toBeGreaterThan(200);
+  });
+
+  test("borders blur and darken without ctx.filter, keep last size on fast turn-back, never bake during rounds, and ignore address-bar jitter", async ({
+    page,
+  }) => {
+    await startBackend(sampleWithPage, "loss,loss,loss");
+    const url = await startClient(sampleWithPage, "s6-page");
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    // Disable CanvasRenderingContext2D.filter (as in Safari) and count toBlob bakes.
+    await page.addInitScript(() => {
+      Object.defineProperty(CanvasRenderingContext2D.prototype, "filter", {
+        configurable: true,
+        get: () => "none",
+        set: () => {},
+      });
+      let count = 0;
+      const origToBlob = HTMLCanvasElement.prototype.toBlob;
+      HTMLCanvasElement.prototype.toBlob = function (
+        this: HTMLCanvasElement,
+        cb: BlobCallback,
+        type?: string,
+        quality?: number,
+      ) {
+        count += 1;
+        const delay = window.__delayNextToBlobMs ?? 0;
+        if (delay > 0) {
+          window.__delayNextToBlobMs = 0;
+          window.__delayedToBlobSettled = false;
+          origToBlob.call(
+            this,
+            (blob) => {
+              setTimeout(() => {
+                cb(blob);
+                setTimeout(() => {
+                  window.__delayedToBlobSettled = true;
+                }, 0);
+              }, delay);
+            },
+            type,
+            quality,
+          );
+          return;
+        }
+        origToBlob.call(this, cb, type, quality);
+      };
+      window.__borderToBlobCount = () => count;
+      window.__resetBorderToBlobCount = () => {
+        count = 0;
+      };
+    });
+
+    await page.goto(url);
+    await expect(page.locator(".sl")).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+    await exposeGame(page);
+
+    // 1. Measure blur and darkness on the baked border vs the scene's own raw background.
+    const rawBgBytes = await readFile(
+      join(sampleWithPage, "assets/images/pictures/portrait-background.png"),
+    );
+    const borderDataUrl = await page.evaluate(async () => {
+      const img = document.querySelector<HTMLImageElement>(
+        '#ds-bg .ds-bg-layer[data-look="normal"]',
+      )!;
+      const res = await fetch(img.src);
+      const buf = new Uint8Array(await res.arrayBuffer());
+      let bin = "";
+      for (const b of buf) bin += String.fromCharCode(b);
+      return `data:image/png;base64,${btoa(bin)}`;
+    });
+    const borderBytes = Buffer.from(
+      borderDataUrl.slice("data:image/png;base64,".length),
+      "base64",
+    );
+
+    const measureStats = async (png: Buffer) => {
+      const { data, info } = await sharp(png)
+        .resize(390, 844, { fit: "fill" })
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      let lumSum = 0;
+      let edgeSum = 0;
+      let edgeCount = 0;
+      const w = info.width;
+      const h = info.height;
+      const lum = (x: number, y: number) => {
+        const i = (y * w + x) * 4;
+        return 0.299 * data[i]! + 0.587 * data[i + 1]! + 0.114 * data[i + 2]!;
+      };
+      for (let y = 0; y < h; y += 1) {
+        for (let x = 0; x < w; x += 1) {
+          const l = lum(x, y);
+          lumSum += l;
+          if (x + 1 < w && y + 1 < h) {
+            edgeSum += Math.abs(l - lum(x + 1, y)) + Math.abs(l - lum(x, y + 1));
+            edgeCount += 1;
+          }
+        }
+      }
+      return {
+        meanLum: lumSum / (w * h),
+        meanEdge: edgeSum / edgeCount,
+      };
+    };
+    const rawStats = await measureStats(rawBgBytes);
+    const borderStats = await measureStats(borderBytes);
+    expect(
+      borderStats.meanLum,
+      `border (${borderStats.meanLum.toFixed(1)}) must be visibly darker than raw background (${rawStats.meanLum.toFixed(1)}) without ctx.filter`,
+    ).toBeLessThan(rawStats.meanLum * 0.82);
+    expect(
+      borderStats.meanEdge,
+      `border edge energy (${borderStats.meanEdge.toFixed(2)}) must be strongly blurred vs raw background (${rawStats.meanEdge.toFixed(2)}) without ctx.filter`,
+    ).toBeLessThan(rawStats.meanEdge * 0.55);
+
+    // 2. Fast turn to uncached size and back to cached portrait while 700x400 is in-flight:
+    //    last size (portrait) must win once the stale in-flight bake settles.
+    await page.evaluate(() => {
+      window.__delayNextToBlobMs = 120;
+      window.__delayedToBlobSettled = false;
+    });
+    await page.setViewportSize({ width: 700, height: 400 });
+    await page.waitForFunction(
+      () => window.__delayNextToBlobMs === 0,
+      undefined,
+      { timeout: 5_000 },
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForFunction(
+      () => window.__delayedToBlobSettled === true,
+      undefined,
+      { timeout: 5_000 },
+    );
+    const afterRaceDims = await page.evaluate(() => {
+      const img = document.querySelector<HTMLImageElement>(
+        '#ds-bg .ds-bg-layer[data-look="normal"]',
+      )!;
+      return { w: img.naturalWidth, h: img.naturalHeight };
+    });
+    expect(
+      afterRaceDims.h,
+      `portrait border must win after turn-and-turn-back race (got ${afterRaceDims.w}x${afterRaceDims.h})`,
+    ).toBeGreaterThan(afterRaceDims.w);
+
+    // 3. Turn during a round uses pre-baked turned layout with ZERO new bakes;
+    //    uncached size during a round defers baking until the round ends.
+    await page.evaluate(() => window.__resetBorderToBlobCount?.());
+    await page.keyboard.press("Space");
+    await page.waitForFunction(
+      () => window.__pageTestGame?.model.read("lifecycle") !== "idle",
+    );
+    // Turn to the pre-baked landscape size (844x390) mid-round -> 0 bakes!
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.waitForFunction(() => {
+      const img = document.querySelector<HTMLImageElement>(
+        '#ds-bg .ds-bg-layer[data-look="normal"]',
+      )!;
+      return img.naturalWidth > img.naturalHeight;
+    });
+    expect(
+      await page.evaluate(() => window.__borderToBlobCount?.() ?? -1),
+      "turning mid-round must reuse pre-baked turned borders with 0 bakes",
+    ).toBe(0);
+
+    // Resize to a brand-new uncached size mid-round -> still 0 bakes while round runs!
+    await page.setViewportSize({ width: 620, height: 380 });
+    await page.waitForFunction(() => window.innerWidth === 620);
+    expect(
+      await page.evaluate(() => window.__borderToBlobCount?.() ?? -1),
+      "uncached resize mid-round must defer baking until round finishes",
+    ).toBe(0);
+
+    // Skip/finish round -> deferred bake runs once idle!
+    await page.keyboard.press("Space");
+    await page.waitForFunction(
+      () => window.__pageTestGame?.model.read("lifecycle") === "idle",
+    );
+    await expect
+      .poll(() => page.evaluate(() => window.__borderToBlobCount?.() ?? 0))
+      .toBeGreaterThan(0);
+
+    // 4. Phone address-bar height change (same width, <= 120px height delta) starts 0 bakes.
+    await page.evaluate(() => window.__resetBorderToBlobCount?.());
+    await page.setViewportSize({ width: 620, height: 320 });
+    await page.waitForFunction(() => window.innerHeight === 320);
+    expect(
+      await page.evaluate(() => window.__borderToBlobCount?.() ?? -1),
+      "phone address-bar height change must not rebake borders",
+    ).toBe(0);
   });
 });
