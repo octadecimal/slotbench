@@ -2237,7 +2237,9 @@ test.describe("Studio Slice 13: Preview a moment", () => {
         const load = (src: string) =>
           new Promise<HTMLImageElement>((resolve, reject) => {
             const img = new Image();
-            img.onload = () => resolve(img);
+            img.onload = () => {
+              resolve(img);
+            };
             img.onerror = reject;
             img.src = `data:image/png;base64,${src}`;
           });
