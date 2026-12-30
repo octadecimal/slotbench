@@ -1000,11 +1000,14 @@ test('dragging resize handle commits pending Inspector numeric input without can
 
 test('scene editor resize handle expands touch target on phone without changing visible square', async ({ page }) => {
   await button(page, 'Left lantern').click();
+  await expect(button(page, 'Resize selection')).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole('separator', { name: 'Resize Inspector' })).toHaveCount(0);
   const inspToggle = page.locator('[data-pane-toggle="Inspector"]');
   if ((await inspToggle.getAttribute('aria-expanded')) === 'true') {
-    await page.locator('.workspace-inspector .workbench-collapse').click();
+    await inspToggle.click();
   }
+  await expect(inspToggle).toHaveAttribute('aria-expanded', 'false');
   const resize = button(page, 'Resize selection');
   await expect(resize).toBeVisible();
   const box = (await resize.boundingBox())!;
