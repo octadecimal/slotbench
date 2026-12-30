@@ -18,7 +18,7 @@ export class PlanningError extends Error {
 }
 
 export interface PlanImageInput {
-  readonly mimeType: 'image/png';
+  readonly mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
   readonly bytes: Buffer;
 }
 

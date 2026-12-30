@@ -56,27 +56,32 @@ export function planningController(
       @Param('project') project: string,
     ) {
       if (!db || !requireAccount) throw new NotFoundException();
-      const input = parse(SymbolPlanRequest, req.body);
-      let conceptPromptFromArt: string | undefined;
-      db.read(tx => {
+      const check = (tx: Snapshot) => {
         const owner = requireAccount(tx, req);
         if (!Id.safeParse(project).success || !ownedProject(tx, owner.id, project)) throw new NotFoundException();
-        if (input.conceptId) {
-          const art = findArtwork(tx, project, input.conceptId);
+      };
+      db.read(check);
+      const input = parse(SymbolPlanRequest, req.body);
+      let conceptPromptFromArt: string | undefined;
+      if (input.conceptId) {
+        db.read(tx => {
+          check(tx);
+          const art = findArtwork(tx, project, input.conceptId!);
           if (!art || art.workflow.id !== 'flux-concept') {
             throw new BadRequestException('conceptId must refer to a concept artwork in this project.');
           }
           if (art.prompt.trim().length > 0 && art.prompt !== 'concept') {
             conceptPromptFromArt = art.prompt.trim();
           }
-        }
-      });
+        });
+      }
       let image: PlanImageInput | undefined;
       if (input.conceptId && artworkRoot && input.mode === 'look') {
         try {
-          const stored = await artworkStore(db, artworkRoot).read(project, input.conceptId);
-          image = { mimeType: 'image/png', bytes: stored.bytes };
-        } catch {
+          const stored = await artworkStore(db, artworkRoot).read(project, input.conceptId, check);
+          image = { mimeType: `image/${stored.format}`, bytes: stored.bytes };
+        } catch (error) {
+          if (error instanceof HttpException) throw error;
           throw new HttpException({ code: 'failed' }, status.failed);
         }
       }
