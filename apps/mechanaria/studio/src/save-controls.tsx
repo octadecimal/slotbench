@@ -71,9 +71,6 @@ function applyFocusedEdit() {
 
 export function useFileShortcuts(file: StudioDocument | undefined) {
   useEffect(() => {
-    /** What Ctrl+S asked to save while another save ran. A later edit was not asked for. */
-    let askedFor: ReturnType<StudioDocument["read"]>["game"] | undefined;
-    let wasSaving = file?.read().file === "saving";
     const usesShortcut = (event: KeyboardEvent) =>
       event.ctrlKey !== event.metaKey && !event.altKey;
     const save = (event: KeyboardEvent) => {
@@ -86,13 +83,7 @@ export function useFileShortcuts(file: StudioDocument | undefined) {
       event.preventDefault();
       if (file && !event.repeat && !event.isComposing) {
         applyFocusedEdit();
-        const state = file.read();
-        if (!state.reloading && state.file === "saving") {
-          askedFor = state.game;
-        } else {
-          askedFor = undefined;
-          saveFile(file);
-        }
+        saveFile(file);
       }
     };
     const undo = (event: KeyboardEvent) => {
@@ -115,26 +106,15 @@ export function useFileShortcuts(file: StudioDocument | undefined) {
       event.returnValue = true;
     };
     const updateWarning = () => {
-      if (!file) return;
-      const state = file.read();
-      if (state.file === "saved")
+      if (file?.read().file === "saved")
         window.removeEventListener("beforeunload", warn);
       else window.addEventListener("beforeunload", warn);
-      if (wasSaving && state.file !== "saving") {
-        const isAsked = askedFor === state.game;
-        askedFor = undefined;
-        if (isAsked && !state.reloading && state.file === "unsaved") {
-          void file.save();
-        }
-      }
-      wasSaving = state.file === "saving";
     };
     if (file) updateWarning();
     const unsubscribe = file?.subscribe(updateWarning);
     window.addEventListener("keydown", save, true);
     window.addEventListener("keydown", undo);
     return () => {
-      askedFor = undefined;
       unsubscribe?.();
       window.removeEventListener("beforeunload", warn);
       window.removeEventListener("keydown", undo);
