@@ -8,6 +8,8 @@ export interface WebGLUploadEvent {
   readonly sourceKind: string;
   readonly bytes: number;
   readonly texId: number;
+  readonly drawnText: string;
+  readonly texRole: "text" | "other";
 }
 
 export interface WebGLShaderEvent {
@@ -62,6 +64,8 @@ export async function installWebGLMeter(page: Page): Promise<void> {
     let nextTexId = 1;
     const texIds = new WeakMap<object, number>();
     const texBytes = new Map<number, number>();
+    const texRoles = new Map<number, "text" | "other">();
+    const canvasTexts = new WeakMap<object, string[]>();
     const shaderLabels = new WeakMap<object, string>();
     const programShaders = new WeakMap<object, string[]>();
 
@@ -237,34 +241,56 @@ export async function installWebGLMeter(page: Page): Promise<void> {
             let width: number;
             let height: number;
             let sourceKind: string;
+            let rawSource: unknown;
             if (fn === "texStorage2D") {
               width = Number(args[3]) || 0;
               height = Number(args[4]) || 0;
               sourceKind = "storage";
             } else if (fn === "texImage2D") {
               if (args.length === 6) {
-                const desc = describeSource(args[5]);
+                rawSource = args[5];
+                const desc = describeSource(rawSource);
                 width = desc.width;
                 height = desc.height;
                 sourceKind = desc.kind;
               } else {
+                rawSource = args[8];
                 width = Number(args[3]) || 0;
                 height = Number(args[4]) || 0;
-                sourceKind = describeSource(args[8]).kind;
+                sourceKind = describeSource(rawSource).kind;
               }
             } else {
               // texSubImage2D
               if (args.length === 7) {
-                const desc = describeSource(args[6]);
+                rawSource = args[6];
+                const desc = describeSource(rawSource);
                 width = desc.width;
                 height = desc.height;
                 sourceKind = desc.kind;
               } else {
+                rawSource = args[8];
                 width = Number(args[4]) || 0;
                 height = Number(args[5]) || 0;
-                sourceKind = describeSource(args[8]).kind;
+                sourceKind = describeSource(rawSource).kind;
               }
             }
+            const drawnText =
+              rawSource &&
+              typeof HTMLCanvasElement !== "undefined" &&
+              rawSource instanceof HTMLCanvasElement
+                ? (canvasTexts.get(rawSource)?.join("") ?? "").trim()
+                : "";
+            const isTextCanvas =
+              sourceKind === "HTMLCanvas" && drawnText.length > 0;
+            const isEmptyAlloc =
+              sourceKind === "storage" || sourceKind === "null";
+            const prevRole = texId > 0 ? texRoles.get(texId) : undefined;
+            const texRole: "text" | "other" = isEmptyAlloc
+              ? (prevRole ?? "other")
+              : prevRole === "other" || !isTextCanvas
+                ? "other"
+                : "text";
+            if (texId > 0 && !isEmptyAlloc) texRoles.set(texId, texRole);
             const bytes = width * height * 4;
             if (fn !== "texSubImage2D" && texId > 0 && bytes > 0) {
               updateTexBytes(texId, bytes);
@@ -277,6 +303,8 @@ export async function installWebGLMeter(page: Page): Promise<void> {
               sourceKind,
               bytes,
               texId,
+              drawnText,
+              texRole,
             });
             return Reflect.apply(orig, this, args);
           },
@@ -416,6 +444,36 @@ export async function installWebGLMeter(page: Page): Promise<void> {
       if (tag.toLowerCase() === "canvas") canvasesCreated++;
       return origCreateElement(tag, options);
     };
+
+    // Track text painted onto 2D canvases so we know every changing-word texture by identity.
+    if (typeof CanvasRenderingContext2D !== "undefined") {
+      const proto2d = CanvasRenderingContext2D.prototype;
+      const origFillText = proto2d.fillText;
+      proto2d.fillText = function (
+        this: CanvasRenderingContext2D,
+        text: string,
+        x: number,
+        y: number,
+        maxWidth?: number,
+      ) {
+        const list = canvasTexts.get(this.canvas) ?? [];
+        list.push(String(text));
+        canvasTexts.set(this.canvas, list);
+        if (maxWidth === undefined) return origFillText.call(this, text, x, y);
+        return origFillText.call(this, text, x, y, maxWidth);
+      };
+      const origClearRect = proto2d.clearRect;
+      proto2d.clearRect = function (
+        this: CanvasRenderingContext2D,
+        x: number,
+        y: number,
+        w: number,
+        h: number,
+      ) {
+        canvasTexts.set(this.canvas, []);
+        return origClearRect.call(this, x, y, w, h);
+      };
+    }
 
     // Intercept `imageSmoothingQuality = "high"` on 2D contexts.
     for (const Ctor of [

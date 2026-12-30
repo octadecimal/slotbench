@@ -26,6 +26,7 @@ declare global {
   interface Window {
     __gameGl?: WebGLRenderingContext | WebGL2RenderingContext;
     __loseExt?: WEBGL_lose_context | null;
+    __notifyDecodeExtra?: () => Promise<void>;
     __visibleCanvasAudit?: {
       readonly frames: () => readonly VisibleFrameCapture[];
       readonly flush: () => void;
@@ -133,6 +134,8 @@ function assertTwentyRoundBudget(
     readonly maxNullAllocations: number;
     readonly maxCanvasUploads: number;
     readonly maxLabelCanvasHeight: number;
+    readonly maxDistinctTextTexIds: number;
+    readonly allowedWordPattern: RegExp;
     readonly maxCanvasUploadsForRound: (
       round: number,
       phase: RoundAudit["phase"],
@@ -223,21 +226,31 @@ function assertTwentyRoundBudget(
   }
 
   // 4. Changing balance / special-win label updates (HTMLCanvas) only:
-  //    enforce per-round named upload counts and label dimensions so even uploading
-  //    a whole canvas into an already-existing texture in any round fails by name.
+  //    identify every changing-word texture by its texId + text identity so even a small
+  //    foreign 64x64 canvas uploaded into an existing texture in any round fails immediately.
   const canvasUploads = snap.uploads.filter(
     (u) => u.sourceKind === "HTMLCanvas",
   );
   expect(canvasUploads.length).toBeLessThanOrEqual(limits.maxCanvasUploads);
+  const textTexIds = new Set<number>();
   for (const entry of perRound) {
     const roundCanvas = entry.uploads.filter(
       (u) => u.sourceKind === "HTMLCanvas",
     );
     for (const u of roundCanvas) {
       expect(
+        u.texRole,
+        `round ${entry.round} (${entry.phase}) uploaded HTMLCanvas ${u.width}x${u.height} (text="${u.drawnText}") into non-label texture texId=${u.texId}`,
+      ).toBe("text");
+      expect(
+        u.drawnText,
+        `round ${entry.round} (${entry.phase}) uploaded foreign HTMLCanvas ${u.width}x${u.height} into texId=${u.texId} with unexpected text "${u.drawnText}"`,
+      ).toMatch(limits.allowedWordPattern);
+      expect(
         u.height,
         `round ${entry.round} (${entry.phase}) uploaded oversized HTMLCanvas ${u.width}x${u.height} into texId=${u.texId} (max label height ${limits.maxLabelCanvasHeight})`,
       ).toBeLessThanOrEqual(limits.maxLabelCanvasHeight);
+      textTexIds.add(u.texId);
     }
     const maxForRound = limits.maxCanvasUploadsForRound(
       entry.round,
@@ -248,6 +261,10 @@ function assertTwentyRoundBudget(
       `round ${entry.round} (${entry.phase}) made ${roundCanvas.length} HTMLCanvas upload(s), expected <= ${maxForRound}: ${roundCanvas.map((u) => `${u.fn}:${u.width}x${u.height}@tex${u.texId}`).join(", ")}`,
     ).toBeLessThanOrEqual(maxForRound);
   }
+  expect(
+    textTexIds.size,
+    `expected uploads only to the known changing-word texture identities (<= ${limits.maxDistinctTextTexIds}), saw ${textTexIds.size}: [${[...textTexIds].join(", ")}]`,
+  ).toBeLessThanOrEqual(limits.maxDistinctTextTexIds);
 }
 
 test.describe("picture budget and preload", () => {
@@ -354,6 +371,8 @@ test.describe("picture budget and preload", () => {
       maxNullAllocations: 1,
       maxCanvasUploads: 40,
       maxLabelCanvasHeight: 128,
+      maxDistinctTextTexIds: 5,
+      allowedWordPattern: /^(?:€[\d,.]+|[A-Za-z][A-Za-z0-9 !+-]*)$/,
       maxCanvasUploadsForRound: (round, phase) => {
         if (phase !== "round") return 2;
         const kind = roundList[round];
@@ -429,6 +448,8 @@ test.describe("picture budget and preload", () => {
       maxNullAllocations: 0,
       maxCanvasUploads: 40,
       maxLabelCanvasHeight: 128,
+      maxDistinctTextTexIds: 3,
+      allowedWordPattern: /^€[\d,.]+$/,
       maxCanvasUploadsForRound: (round, phase) => {
         if (phase !== "round") return 2;
         return roundList[round] === "loss" ? 1 : 2;
@@ -638,12 +659,7 @@ test.describe("picture budget and preload", () => {
         });
         await page.addInitScript(() => {
           window.__decodeExtraGate = {
-            onHit: () =>
-              (
-                window as unknown as {
-                  __notifyDecodeExtra: () => Promise<void>;
-                }
-              ).__notifyDecodeExtra(),
+            onHit: () => window.__notifyDecodeExtra!(),
           };
         });
 
