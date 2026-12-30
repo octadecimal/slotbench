@@ -4,7 +4,7 @@
 **Area:** Shared
 **Affects:** Animatica, Mechanaria, Scenaria
 
-Proposed on Dec 27, 2026, after a trial on three made-up games and a trial of one game in Mechanaria's engine. Slices 1 to 4 merged on Dec 27, 2026 and are live on www.scenaria.app. Nothing stores a scene in the new form yet. Slices 5, 5a, 6, 7 and 8, with which Mechanaria plays such a scene, were released on Dec 28, 2026 (Decision 13). Slice 10 is proposed until Slices 5 and 7 are merged. Slice 9, a light in the scene, was released on Dec 27, 2026 (Decision 10). Slice 9b, daylight, was released on Dec 28, 2026 (Decision 12). Slice 9a, shading for a piece or a symbol, is proposed. No slice authorizes a server setting, a database migration, a change to a stored scene, or paid inference.
+Proposed on Dec 27, 2026, after a trial on three made-up games and a trial of one game in Mechanaria's engine. Slices 1 to 4 merged on Dec 27, 2026 and are live on www.scenaria.app. Nothing stores a scene in the new form yet. Slices 5, 5a, 6, 7 and 8, with which Mechanaria plays such a scene, were released on Dec 28, 2026 (Decision 13). Slice 10 is proposed until Slices 5 and 7 are merged. Slice 9, a light in the scene, was released on Dec 27, 2026 (Decision 10). Slice 9b, daylight, was released on Dec 28, 2026 (Decision 12). Slice 9a, shading for a piece or a symbol, is proposed. So are Slices 11 and 11a, with which a scene says how it is drawn. No slice authorizes a server setting, a database migration, a change to a stored scene, or paid inference.
 
 [Planning index](../plans.md) · [Decisions](#decisions) · [Decided for the owner](#decided-for-the-owner-can-be-changed) · [Design](#design) · [Compatibility and rollback](#compatibility-and-rollback) · [What the engine trial lacked](#what-the-engine-trial-lacked-and-who-owns-it) · [What can start together](#what-can-start-together) · [Slices](#slices) · [Later](#later) · [Set aside](#considered-and-set-aside) · [Risks](#risks)
 
@@ -257,7 +257,7 @@ type BuiltScene = {
 };
 ```
 
-- **The first five parts are those of Scenaria's symbols,** with the same names and the same limit of 240 characters each. `line` says whether things have an outline and which. `light` also holds the contrast. `colors` is the one of Scenaria's game plan.
+- **The first five parts are those of Scenaria's symbols,** with the same names. `line` says whether things have an outline and which. `light` also holds the contrast. `colors` is the one of Scenaria's game plan. Each of the six is a text of 1 to 240 characters without spaces at its ends.
 - **Only `style` is required,** because an older game may have only one short phrase such as "Soft felt applique". A part that nobody described is left out and never guessed.
 - **Parts and not one text,** because a reader may have to leave one out. A burst whose transparency comes from its brightness cannot have a dark outline.
 - **It is a description and not a rule.** Nothing is drawn from it, so a scene with and without it looks the same. A reader that makes no pictures ignores it.
@@ -291,6 +291,7 @@ type BuiltScene = {
 - **A rollback is free until the first scene with new parts is stored.** After that it must not go past the first release with Slices 1 to 4, which reads, draws and keeps every part. Slice 3 merged last, so that release is commit `979f37798fb9fef458d0a2215a5e005f8d426eb7` (#792). A revert of Slices 1 to 4 on `main` is a rollback too.
 - **Before anything writes a new part,** each of these runs that release or a later one: the hosted app, the hosted worker, which [runs from its own copy](../../apps/scenaria/AGENTS.md#deployment) that no deployment replaces, and each local Scenaria with its worker. The first slice that writes one, in Scenaria's whole-game plan or in Animatica's [Slice 18](animatica-studio.md#slice-18-let-scenaria-save-animations), has this list as its gate. Updating the hosted worker is a server step that needs the owner's word.
 - **A light has the same rule with a later release.** Once a scene with a light, `lit` or `ground` is stored, a rollback must not go past the release that has Slice 9, Slice 9b and [Slice 6a of Scenaria's plan](scenaria-whole-game.md#slice-6a-a-light-that-casts-the-shadows). Slice 6a stores new kinds of edits, and an older release cannot read them in a backup. Everything in the list above needs that release first. A scene with a [night](#night) needs the release with Slice 6d of that plan in the same way, and the edits of Slices 6b and 6c need theirs. No lasting project holds a light or a night before Slice 6e there turns them on.
+- **The words on how a scene is drawn have the same rule.** Once a scene or an edit with `art` is stored, a rollback must not go past the release with [Slice 11](#slice-11-every-app-keeps-how-a-scene-is-drawn). Everything in the list above needs that release first.
 - **Mechanaria stores nothing.** Its scenes are files in Git, so a revert takes the scene and the code back together.
 
 ## What the engine trial lacked, and who owns it
@@ -317,6 +318,7 @@ One game of the first trial was played in Mechanaria's engine by hand, with work
 - **Slices 1 to 4** are merged. Animatica's [Slice 7a](animatica-foundation.md#slice-7a-check-animations-against-their-scene) no longer waits for this plan, and the owner ended its hold on Dec 28, 2026.
 - **Released (Decision 13):** Slices 5, 5a, 6 and 7, one after the other, because each changes Mechanaria's stage. Slice 8 follows Slice 6. **So that the first real game is played soon,** [its plan](mechanaria-play-a-game.md#what-can-start-together) goes in between: its Slice 3 beside or after Slice 5a, its Slices 2, 3a and 4 after Slice 6, and then Slices 7 and 8 here.
 - **Slice 9 is released.** It starts after Slice 6 of Scenaria's whole-game plan, because both change how edits are kept. Slice 9b follows it, then Slice 6a there. Only those and Slices 9a and 10 here wait for it. Slice 10 does not wait for Slice 9a.
+- **Slices 11 and 11a** wait for the full screen work of January, and nothing waits for them.
 - **Scenaria's whole-game plan** can be written now. Its picture making needs only Slice 1. Its first stored scene needs Slices 3 and 4 and the list above.
 - **[Scenaria's shared interface](scenaria-shared-ui.md) Slices 2 to 6** own `apps/scenaria/studio`, `libs/scenaria/ui` and the existing files in `apps/scenaria/tests`. No slice here edits those. New tests are new files. Three things in the studio are left for Scenaria's whole-game plan. The spin preview passes no symbol list to `reelLength`. A redesign is still offered for pieces that Slice 4 protects. And `Canvas.tsx` drops the portrait layout from the scene that it draws during a drag, which would switch smooth drawing off. Until that plan stores a scene with new parts, none of them can show.
 
@@ -581,24 +583,40 @@ The slice covers:
 
 **Verify** The scenes of Slices 9 and 9b match their reference pictures within the [limit](#drawing). A piece and a light move at once, and a snap lands in the same picture as the way there. A turn of the screen and a change of look in the middle of it. In the game itself, the time for each frame on the owner's phone keeps the same limits, with a lamp and with a sun, and also at night if Slice 6d of Scenaria's plan is merged. Then the night's reference pictures count too. The pull request has a short clip.
 
-### Slice 11: A scene says how it is drawn
+### Slice 11: Every app keeps how a scene is drawn
 
 - **Status:** proposed
 - **Merge:** on green
-- **Depends on:** scenaria-whole-game/21a, mechanaria-full-screen-demo/4
-- **Gates:** each reader in [the list](#compatibility-and-rollback) runs a release that reads the new field, before anything writes it
+- **Depends on:** mechanaria-full-screen-demo/4
 - **Risk:** data
 - **Touches:** `libs/shared/scene/**`, `libs/scenaria/**`, `apps/scenaria/**`, `apps/animatica/**`, `docs/plans/shared-scene-format.md`
 
+**Outcome** A scene can hold [the words on how it is drawn](#how-a-scene-is-drawn-in-words), and no app loses or refuses them. **Changes for members** None. Nothing writes them yet.
+
+- **The shared format gets the field,** last in its object. Mechanaria needs no other change.
+- **Scenaria's edit that brings symbols into a scene can carry the words.** Without them in the edit, the scene keeps what it has, so a new size or grid of the symbols changes no words. The edit can also take them away, which undo needs.
+- **Undo, comparing and restoring versions treat them like the symbols they came with.** Backup, recovery, the copy into a game's folder and a new split keep them.
+- Scenaria's hosted guide names this release as the oldest one that a rollback may reach after the first such scene.
+
+**Verify** A scene without the field is stored byte for byte as before, and every product opens it. One with only `style` and one with all parts go through Scenaria, a game's folder, Animatica and Mechanaria without a loss, and the picture of the scene is the same with and without. An empty part, one that is too long and an unknown one are refused by name. Each look that Scenaria allows for symbols is a valid `art`, held by a test. An edit with the words, one without, one that takes them away, undo, redo and an older version restored each leave the right words. A backup with such a scene and such edits is restored.
+
+### Slice 11a: Animatica starts with the scene's own words
+
+- **Status:** proposed
+- **Merge:** on green
+- **Depends on:** Slice 11, scenaria-whole-game/21a, animatica-studio/11
+- **Gates:** each reader in [the list](#compatibility-and-rollback) runs a release with Slice 11
+- **Risk:** data
+- **Touches:** `libs/scenaria/**`, `apps/scenaria/**`, `libs/animatica/**`, `apps/animatica/**`, `docs/plans/shared-scene-format.md`
+
 **Outcome** Small pictures that Animatica makes for a scene start with the way that scene is drawn, without asking the person to describe it. **Changes for members** None on the live site while Scenaria's new symbols are only in the local app.
 
-[How a scene is drawn, in words](#how-a-scene-is-drawn-in-words) says what the field holds. The slice waits for the full screen work of January and disturbs nothing before it. It has two parts, one after the other:
+- **Scenaria writes the words** when a person brings painted symbols into a scene, from the look that those symbols were painted with. The page knows it and sends it with the edit. If the chosen symbols were painted with different looks, the newest of these looks counts. If only symbols of today's scene are kept, its words stay. Undo takes the words back with the symbols. Stored scenes are not changed for it.
+- **A scene that is built from a game plan** gets `style` and `colors` from it. [Slice 17 of Scenaria's plan](scenaria-whole-game.md#slice-17-open-the-scene-made-of-pieces) builds the first one, so whichever of the two slices merges second adds this. A text of the plan that is longer than 240 characters is left out, because a plan allows more. Without a style, the scene gets no words.
+- **Animatica fills its box with the scene's words,** the parts joined into one text. For a burst, `line` is not among them. If the person changes the text, theirs is used from then on for this scene in this browser, and the scene stays as it is.
+- **Pictures that exist are never made again by themselves,** whichever words change. If the scene's words change after the person wrote their own, Animatica says so and keeps the person's. A scene without words asks the person, as before.
 
-- **First everything reads it.** The shared format gets the field, last in its object. Scenaria keeps it through every edit, undo, copy into a game's folder, backup and recovery. Mechanaria needs no change but the shared format.
-- **Then Scenaria writes it,** in the edit that brings symbols into a scene, from the look that those symbols were painted with, and `colors` from the game plan if there is one. Undo takes it back with the symbols. A scene that has only a game plan gets its style and colors when it is next built. Stored scenes are not changed for it.
-- **Animatica uses it as the default.** Its box shows the parts joined into one text. If the person changes that text, theirs is used for the pictures made there, and the scene stays as it is. Pictures that exist keep the words they were made with. If the scene's words change after the person wrote their own, Animatica says so and changes nothing by itself. A scene without the field asks the person, as before.
-
-**Verify** A scene without the field is stored byte for byte as before, and every product opens it. One with only `style` and one with all parts go through Scenaria, a game's folder, Animatica and Mechanaria without a loss, and the picture of the scene is the same with and without. An empty part, one that is too long and an unknown one are refused by name. Each look that Scenaria allows for symbols is a valid `art`, held by a test. Bringing symbols in, bringing others in, undo and redo each leave the right words. A backup with such a scene is restored. In Animatica: the box with the scene's words, with the person's own, and after the scene changed. A burst for a scene with outlines asks for none. One coin and one burst made for two scenes that are drawn in different ways, laid beside them, for the owner to see.
+**Verify** Bringing symbols in, bringing others in, a mix of two looks, only kept ones, a new size alone, undo and redo each leave the right words in the scene. In Animatica: the box with the scene's words, with the person's own, after a reload, and after the scene changed. The box for a burst has no outline in it. One coin and one burst are made on Desktop for two scenes that are drawn in different ways, and laid beside them for the owner to see.
 
 ## Later
 
