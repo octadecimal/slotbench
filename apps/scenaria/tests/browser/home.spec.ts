@@ -1043,6 +1043,7 @@ test('session recovery protects alternate-direction edits across running, failed
   await button(page, 'Concept 1').click();
   await confirmBuild(page);
   await expect.poll(() => row.concepts.current?.job?.state).toBe('queued');
+  await expect(page.getByRole('heading', { name: 'Building scene' })).toBeVisible();
 
   const isUnloadProtected = () => page.evaluate(() => {
     const ev = new Event('beforeunload', { cancelable: true });
@@ -1054,10 +1055,16 @@ test('session recovery protects alternate-direction edits across running, failed
   expect(await isUnloadProtected()).toBe(true);
 
   // Failed, blocked, and cancelled builds still allow Edit plan and protect Concept 2.
+  const headings = {
+    failed: 'Build failed',
+    blocked: 'Build blocked',
+    cancelled: 'Build cancelled',
+  } as const;
   for (const state of ['failed', 'blocked', 'cancelled'] as const) {
     const job = row.concepts.current!.job!;
     job.state = state;
     demo.publish(row, job);
+    await expect(page.getByRole('heading', { name: headings[state] })).toBeVisible();
     await expect(button(page, 'Edit plan')).toBeVisible();
     expect(await isUnloadProtected(), `unload protected when build ${state}`).toBe(true);
   }
@@ -1077,7 +1084,8 @@ test('session recovery protects alternate-direction edits across running, failed
   await expect(page.getByRole('spinbutton', { name: 'X', exact: true })).toHaveValue('64');
   await confirmBuild(page);
   await expect.poll(() => row.concepts.current?.job?.state).toBe('queued');
-  expect(await isUnloadProtected()).toBe(false);
+  await expect(page.getByRole('heading', { name: 'Building scene' })).toBeVisible();
+  await expect.poll(isUnloadProtected).toBe(false);
   await button(page, 'Sign out').click();
   await button(page, 'Sign in').waitFor({ state: 'visible' });
 
@@ -1091,6 +1099,7 @@ test('session recovery protects alternate-direction edits across running, failed
   await button(page, 'Concept 1').click();
   await confirmBuild(page);
   await expect.poll(() => row2.concepts.current?.job?.state).toBe('queued');
+  await expect(page.getByRole('heading', { name: 'Building scene' })).toBeVisible();
   expect(await isUnloadProtected()).toBe(true);
   const job2 = row2.concepts.current!.job!;
   job2.state = 'completed';
