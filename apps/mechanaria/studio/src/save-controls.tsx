@@ -32,7 +32,9 @@ function hasTextDraft(target: EventTarget | null) {
 }
 
 function canSave({ file, reloading }: ReturnType<StudioDocument["read"]>) {
-  return !reloading && (file === "unsaved" || file === "failed");
+  return (
+    !reloading && (file === "unsaved" || file === "failed" || file === "saving")
+  );
 }
 
 function saveFile(file: StudioDocument) {
