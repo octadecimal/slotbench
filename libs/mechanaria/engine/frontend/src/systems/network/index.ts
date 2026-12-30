@@ -145,8 +145,7 @@ export function createNetwork({
       };
       const callOff = clock.after(pauses[tries] ?? pauses[4], () => {
         signal.removeEventListener("abort", end);
-        if (signal.aborted) reject(new Error("The network was stopped."));
-        else resolve();
+        resolve();
       });
       signal.addEventListener("abort", end, { once: true });
     });
@@ -296,101 +295,54 @@ export function createNetwork({
     if (tellAskedEnd) tellEnd(lastRound);
   };
 
-  /** Quietly looks for a kept spin that had not landed when the page opened. */
-  const lookForAsked = (sessionId: string, asked: Asked) => {
-    cancelLook?.();
-    if (over.signal.aborted) return;
-    const lookOver = new AbortController();
-    const onOver = () => lookOver.abort();
-    over.signal.addEventListener("abort", onOver, { once: true });
-    const stopLook = () => {
-      lookOver.abort();
-      over.signal.removeEventListener("abort", onOver);
-    };
-    cancelLook = stopLook;
-    const { signal } = lookOver;
-
-    const finish = () => {
-      if (cancelLook === stopLook) cancelLook = undefined;
-      over.signal.removeEventListener("abort", onOver);
-    };
-    const forgetThisAsked = (nextSessionId: string) => {
-      if (memory.read().asked?.requestId !== asked.requestId) return;
-      try {
-        const key =
-          game?.mathIdentity === undefined
-            ? "mechanaria"
-            : `mechanaria:${game.mathIdentity}`;
-        const raw = storage().getItem(key);
-        if (raw !== null) {
-          const parsed = JSON.parse(raw) as { asked?: { requestId?: string } };
-          if (
-            parsed.asked !== undefined &&
-            parsed.asked.requestId !== asked.requestId
-          ) {
-            return;
-          }
-        }
-      } catch {
-        // Ignore unreadable storage.
-      }
-      memory.write({ sessionId: nextSessionId });
-    };
-
-    void (async () => {
-      try {
-        for (let tries = 1; tries < pauses.length;) {
-          await pause(tries, signal);
-          if (signal.aborted) return;
-          const answer = await askOnce(
-            sessionPath,
-            { sessionId },
-            checkSession,
-            signal,
-          );
-          if (signal.aborted) return;
-          if (
-            answer === "check-unsupported" ||
-            answer === "old-server" ||
-            answer === "different-game"
-          ) {
-            // Keep asked; this page cannot use this server.
-            return;
-          }
-          if (answer === "unknown-session" || answer === "bad-request") {
-            forgetThisAsked(sessionId);
-            return;
-          }
-          if (typeof answer !== "object") {
-            tries += 1;
-            continue;
-          }
-          if (answer.sessionId !== sessionId) {
-            forgetThisAsked(answer.sessionId);
-            return;
-          }
-          if (answer.lastRound?.requestId !== asked.requestId) {
-            tries += 1;
-            continue;
-          }
-          if (isPending(answer)) continue;
-
-          forgetThisAsked(answer.sessionId);
-          finish();
-          engine?.start(answer);
-          if (answer.lastRound) {
-            engine?.resumeAt(answer.lastRound);
-            tellEnd(answer.lastRound);
-          }
+  /**
+   * Quietly looks for a kept spin that had not landed when the page opened. The player
+   * can play meanwhile, so it touches nothing until the round is closed, and leaves the
+   * chosen bet alone. A new spin ends it.
+   */
+  const lookForAsked = async (sessionId: string, asked: Asked) => {
+    const look = new AbortController();
+    cancelLook = () => look.abort();
+    const signal = AbortSignal.any([over.signal, look.signal]);
+    try {
+      for (let tries = 1; tries < pauses.length;) {
+        await pause(tries, signal);
+        signal.throwIfAborted();
+        const answer = await askOnce(
+          sessionPath,
+          { sessionId },
+          checkSession,
+          signal,
+        );
+        signal.throwIfAborted();
+        // This page cannot use this server. Another one may still find the spin.
+        if (
+          answer === "check-unsupported" ||
+          answer === "old-server" ||
+          answer === "different-game"
+        )
           return;
+        if (answer === "unknown-session" || answer === "bad-request") break;
+        if (
+          typeof answer !== "object" ||
+          answer.lastRound?.requestId !== asked.requestId
+        ) {
+          tries += 1;
+          continue;
         }
-        if (!signal.aborted) forgetThisAsked(sessionId);
-      } catch (error) {
-        if (!signal.aborted) report(error);
-      } finally {
-        finish();
+        if (isPending(answer)) continue;
+        memory.write({ sessionId });
+        engine?.start(answer);
+        // What hears of it may have asked for the next round.
+        signal.throwIfAborted();
+        engine?.resumeAt(answer.lastRound);
+        tellEnd(answer.lastRound);
+        return;
       }
-    })();
+      memory.write({ sessionId });
+    } catch (failure) {
+      if (!signal.aborted) report(failure);
+    }
   };
 
   /** Gets a session and shows how its last round ended. Gives what is to be done then. */
@@ -432,7 +384,7 @@ export function createNetwork({
         : { sessionId: session.sessionId },
     );
     return () => {
-      if (stillLooking) lookForAsked(session.sessionId, asked);
+      if (stillLooking) void lookForAsked(session.sessionId, asked);
       showSession(session, isAsked());
     };
   };
@@ -500,7 +452,6 @@ export function createNetwork({
           ifFree(async () => {
             over.signal.throwIfAborted();
             cancelLook?.();
-            cancelLook = undefined;
             const { sessionId } = memory.read();
             if (sessionId === undefined) {
               throw new Error("There is no session.");

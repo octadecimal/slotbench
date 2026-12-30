@@ -109,6 +109,7 @@ function open(
   return {
     ...network,
     clock,
+    engine,
     sent,
     log,
     failures,
@@ -719,23 +720,31 @@ describe("a page that is loaded again", () => {
     },
   );
 
-  it("forgets asked only if memory still holds the same requestId", async () => {
+  it("leaves the late round alone when its balance makes the game spin again", async () => {
     keep(asked);
-    const { begin, advance, sent } = open(
+    const { begin, advance, engine, running, sent, log, failures } = open(
       session(),
       session(),
-      session(),
-      session(),
-      session(),
-      session(),
+      session({ balance: "900", ...lastRound(settled, "request-1", "500") }),
+      { outcome: "settled", balance: "700", round },
     );
     await begin();
     await advance(250);
-    const newer = { requestId: "request-newer", bet: "200" };
-    keep(newer);
-    for (const wait of [500, 1000, 2000, 4000]) await advance(wait);
-    expect(sent).toHaveLength(6);
-    expect(inMemory()).toEqual({ sessionId: id, asked: newer });
+    engine.start = ({ balance }) => {
+      void running.call("requestRound", { bet: "200" });
+      return log.push(`start ${balance}`);
+    };
+    await advance(500);
+    expect(sent.at(-1)?.path).toBe("/api/spin");
+    expect(log).toEqual([
+      "start 1000",
+      "wait",
+      "start 900",
+      "present settled",
+      "roundReceived",
+    ]);
+    expect(inMemory()).toEqual({ sessionId: id });
+    expect(failures).toEqual([]);
   });
 
   it("asks nothing if stop() is called between the clock answer and the next step", async () => {
