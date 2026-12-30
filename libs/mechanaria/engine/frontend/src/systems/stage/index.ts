@@ -498,6 +498,7 @@ async function openStage(
                 extraIds,
                 fetchOptional,
                 () => signal.cancelled || stopped,
+                (cleanup) => signal.onCancel(cleanup),
               );
               return !signal.cancelled && !stopped;
             },

@@ -33,18 +33,32 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
       ]),
     ),
   ];
-  // Several images may be one file.
+  // Several images may be one file. Every opened bitmap has one owner in `owned` from
+  // the moment it exists, so timeout, cancellation, concurrency, and close() never leak.
   const decoded = new Map<Uint8Array, { texture: Texture; empty: boolean }>();
+  const owned = new Set<Texture>();
+  const disposeTexture = (texture: Texture) => {
+    if (!owned.delete(texture)) return;
+    const image = texture.source.resource as ImageBitmap;
+    texture.destroy(true);
+    // Pixi does not close it.
+    image.close();
+  };
+  const decodeOwned = async (bytes: Uint8Array<ArrayBuffer>) => {
+    const entry = await decode(bytes);
+    owned.add(entry.texture);
+    if (closed) {
+      disposeTexture(entry.texture);
+    }
+    return entry;
+  };
   const reelMasks = new Map<string, CroppedMask>();
   let closed = false;
   const close = () => {
     if (closed) return;
     closed = true;
-    for (const { texture } of decoded.values()) {
-      const image = texture.source.resource as ImageBitmap;
-      texture.destroy(true);
-      // Pixi does not close it.
-      image.close();
+    for (const texture of [...owned]) {
+      disposeTexture(texture);
     }
     decoded.clear();
     for (const mask of reelMasks.values()) {
@@ -61,7 +75,7 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
         const bytes = assets.image(id);
         let entry = decoded.get(bytes);
         if (!entry) {
-          entry = await decode(bytes);
+          entry = await decodeOwned(bytes);
           decoded.set(bytes, entry);
         }
         texture = entry.texture;
@@ -92,6 +106,7 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
     ids: Iterable<string>,
     fetchImage: (id: string) => Promise<Uint8Array<ArrayBuffer>>,
     isCancelled: () => boolean = () => false,
+    onCancel?: (cleanup: () => void) => void,
   ) => {
     const addedDecoded = new Map<
       Uint8Array,
@@ -103,13 +118,12 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
     >();
     const disposeAdded = () => {
       for (const { texture } of addedDecoded.values()) {
-        const image = texture.source.resource as ImageBitmap;
-        texture.destroy(true);
-        image.close();
+        disposeTexture(texture);
       }
       addedDecoded.clear();
       addedTextures.clear();
     };
+    onCancel?.(disposeAdded);
     try {
       for (const id of ids) {
         if (closed || isCancelled()) {
@@ -125,14 +139,25 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
         let entry = decoded.get(bytes) ?? addedDecoded.get(bytes);
         if (!entry) {
           try {
-            entry = await decode(bytes);
+            entry = await decodeOwned(bytes);
           } catch (cause) {
             throw new Error(
               `Could not decode animation picture "${id}": ${cause instanceof Error ? cause.message : String(cause)}`,
               { cause },
             );
           }
-          addedDecoded.set(bytes, entry);
+          if (closed || isCancelled()) {
+            disposeTexture(entry.texture);
+            disposeAdded();
+            return;
+          }
+          const existing = decoded.get(bytes);
+          if (existing) {
+            disposeTexture(entry.texture);
+            entry = existing;
+          } else {
+            addedDecoded.set(bytes, entry);
+          }
         }
         addedTextures.set(id, entry);
       }
@@ -140,11 +165,28 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
         disposeAdded();
         return;
       }
-      for (const [bytes, entry] of addedDecoded) decoded.set(bytes, entry);
-      for (const [id, entry] of addedTextures) {
-        textures.set(id, entry.texture);
-        if (entry.empty) emptyImages.add(id);
+      for (const [bytes, entry] of addedDecoded) {
+        const existing = decoded.get(bytes);
+        if (existing) {
+          disposeTexture(entry.texture);
+        } else {
+          decoded.set(bytes, entry);
+        }
       }
+      for (const [id, entry] of addedTextures) {
+        if (!textures.has(id)) {
+          const committed = [...decoded.values()].find(
+            (e) => e === entry || e.texture === entry.texture,
+          );
+          const resolved = committed ?? entry;
+          if (!resolved.texture.destroyed) {
+            textures.set(id, resolved.texture);
+            if (resolved.empty) emptyImages.add(id);
+          }
+        }
+      }
+      addedDecoded.clear();
+      addedTextures.clear();
     } catch (error) {
       disposeAdded();
       throw error;

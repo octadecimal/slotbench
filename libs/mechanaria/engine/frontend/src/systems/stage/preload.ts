@@ -2,6 +2,7 @@ export const defaultPreloadTimeoutMs = 5_000;
 
 export interface PreloadSignal {
   readonly cancelled: boolean;
+  readonly onCancel: (cleanup: () => void) => void;
 }
 
 /**
@@ -22,7 +23,29 @@ export async function runPreloadStep<T>(
   const timeoutMs = options?.timeoutMs ?? defaultPreloadTimeoutMs;
   const warn = options?.warn ?? ((message: string) => console.warn(message));
   const onLate = options?.onLate;
-  const signal = { cancelled: false };
+  const cancelListeners = new Set<() => void>();
+  const signal = {
+    cancelled: false,
+    onCancel(cleanup: () => void) {
+      if (this.cancelled) {
+        cleanup();
+        return;
+      }
+      cancelListeners.add(cleanup);
+    },
+  };
+  const triggerCancel = () => {
+    if (signal.cancelled) return;
+    signal.cancelled = true;
+    for (const cleanup of cancelListeners) {
+      try {
+        cleanup();
+      } catch {
+        // Best-effort cleanup on timeout.
+      }
+    }
+    cancelListeners.clear();
+  };
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const result = step(signal);
@@ -40,10 +63,11 @@ export async function runPreloadStep<T>(
         if (settled) return;
         settled = true;
         if (timer !== undefined) clearTimeout(timer);
+        cancelListeners.clear();
         resolve(value);
       };
       timer = setTimeout(() => {
-        signal.cancelled = true;
+        triggerCancel();
         warn(
           `${label}: timed out after ${timeoutMs} ms; continuing without preloading it.`,
         );
@@ -75,7 +99,7 @@ export async function runPreloadStep<T>(
       );
     });
   } catch (error) {
-    signal.cancelled = true;
+    triggerCancel();
     if (timer !== undefined) clearTimeout(timer);
     warn(`${label}: ${error instanceof Error ? error.message : String(error)}`);
     return undefined;
@@ -97,44 +121,4 @@ export function runSyncPreloadStep<T>(
     warn(`${label}: ${error instanceof Error ? error.message : String(error)}`);
     return undefined;
   }
-}
-
-/**
- * Loads an optional motion module and creates its controller under the preload timeout.
- * If the module arrives after the timeout or after the stage has stopped, `create` is
- * skipped (and any late instance is immediately destroyed) so nothing leaks.
- */
-export async function preloadOptionalResource<
-  M,
-  R extends { readonly destroy: () => void },
->(options: {
-  readonly label: string;
-  readonly load: () => Promise<M>;
-  readonly create: (mod: M) => R;
-  readonly isStopped: () => boolean;
-  readonly timeoutMs?: number | undefined;
-  readonly warn?: (message: string) => void;
-}): Promise<R | undefined> {
-  const { label, load, create, isStopped, timeoutMs, warn } = options;
-  if (isStopped()) return undefined;
-  const resource = await runPreloadStep(
-    label,
-    async (signal) => {
-      const mod = await load();
-      if (signal.cancelled || isStopped()) return undefined;
-      return create(mod);
-    },
-    {
-      timeoutMs,
-      ...(warn && { warn }),
-      onLate(late) {
-        late?.destroy();
-      },
-    },
-  );
-  if (resource && isStopped()) {
-    resource.destroy();
-    return undefined;
-  }
-  return resource;
 }

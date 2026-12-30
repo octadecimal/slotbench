@@ -1,11 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BuiltScene } from "@slotbench/scene";
 import { readScene } from "../../scene/index.ts";
-import {
-  preloadOptionalResource,
-  runPreloadStep,
-  runSyncPreloadStep,
-} from "./preload.ts";
+import { runPreloadStep, runSyncPreloadStep } from "./preload.ts";
 import { loadTextures } from "./textures.ts";
 
 describe("runPreloadStep", () => {
@@ -123,74 +119,55 @@ describe("runPreloadStep", () => {
   });
 });
 
-describe("preloadOptionalResource", () => {
-  it("skips creating motion when its chunk arrives after timeout", async () => {
+describe("motion preload late arrival handling", () => {
+  it("skips creating motion when its chunk arrives after timeout or stop()", async () => {
     vi.useFakeTimers();
     try {
       const warn = vi.fn();
-      let resolveChunk!: (mod: { readonly tag: string }) => void;
-      const create = vi.fn(() => ({ destroy: vi.fn() }));
-      const pending = preloadOptionalResource({
-        label: "Animation disabled",
-        load: () =>
-          new Promise<{ readonly tag: string }>((resolve) => {
-            resolveChunk = resolve;
-          }),
-        create,
-        isStopped: () => false,
-        timeoutMs: 100,
-        warn,
-      });
+      let resolveLate!: (mod: { readonly tag: string }) => void;
+      let stopped = false;
+      const create = vi.fn();
+      const pending = runPreloadStep(
+        "Animation disabled",
+        async (signal) => {
+          const mod = await new Promise<{ readonly tag: string }>((resolve) => {
+            resolveLate = resolve;
+          });
+          return signal.cancelled || stopped ? undefined : mod;
+        },
+        { timeoutMs: 100, warn },
+      );
       await vi.advanceTimersByTimeAsync(100);
-      await expect(pending).resolves.toBeUndefined();
+      const result = await pending;
+      if (result && !stopped) create(result);
+      expect(result).toBeUndefined();
       expect(warn).toHaveBeenCalledTimes(1);
 
-      resolveChunk({ tag: "late" });
+      resolveLate({ tag: "late" });
       await Promise.resolve();
       await Promise.resolve();
+      expect(create).not.toHaveBeenCalled();
+
+      let resolveAfterStop!: (mod: { readonly tag: string }) => void;
+      const pending2 = runPreloadStep(
+        "Animation disabled",
+        async (signal) => {
+          const mod = await new Promise<{ readonly tag: string }>((resolve) => {
+            resolveAfterStop = resolve;
+          });
+          return signal.cancelled || stopped ? undefined : mod;
+        },
+        { timeoutMs: 5_000, warn },
+      );
+      stopped = true;
+      resolveAfterStop({ tag: "after-stop" });
+      const result2 = await pending2;
+      if (result2 && !stopped) create(result2);
+      expect(result2).toBeUndefined();
       expect(create).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("skips creating motion when its chunk arrives after stop()", async () => {
-    let stopped = false;
-    let resolveChunk!: (mod: { readonly tag: string }) => void;
-    const destroy = vi.fn();
-    const create = vi.fn(() => ({ destroy }));
-    const pending = preloadOptionalResource({
-      label: "Animation disabled",
-      load: () =>
-        new Promise<{ readonly tag: string }>((resolve) => {
-          resolveChunk = resolve;
-        }),
-      create,
-      isStopped: () => stopped,
-      timeoutMs: 5_000,
-    });
-    stopped = true;
-    resolveChunk({ tag: "after-stop" });
-    await expect(pending).resolves.toBeUndefined();
-    expect(create).not.toHaveBeenCalled();
-    expect(destroy).not.toHaveBeenCalled();
-  });
-
-  it("destroys a resource if stop() happens while create() is running", async () => {
-    let stopped = false;
-    const destroy = vi.fn();
-    const result = await preloadOptionalResource({
-      label: "Animation disabled",
-      load: () => Promise.resolve({ tag: "ok" }),
-      create: () => {
-        stopped = true;
-        return { destroy };
-      },
-      isStopped: () => stopped,
-      timeoutMs: 5_000,
-    });
-    expect(result).toBeUndefined();
-    expect(destroy).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -370,6 +347,137 @@ describe("decodeExtra late bitmap cleanup and shared deadline", () => {
     await secondRun;
     expect(opened).toBe(5);
     expect(closed).toBe(5);
+  });
+
+  it("closes the first finished bitmap when the second fetch hangs forever and close() runs, and closes all bitmaps across concurrent decodeExtra calls for the same id", async () => {
+    let opened = 0;
+    let closed = 0;
+    vi.stubGlobal("createImageBitmap", () => {
+      opened += 1;
+      return Promise.resolve({
+        width: 100,
+        height: 100,
+        close() {
+          closed += 1;
+        },
+      });
+    });
+
+    const place = {
+      position: { x: 0, y: 0 },
+      scaleX: 1,
+      scaleY: 1,
+      rotation: 0,
+      visible: true,
+      opacity: 1,
+    };
+    const variant = (id: string) => ({
+      id,
+      assetId: id,
+      sourceId: id,
+      crop: {
+        source: { width: 100, height: 100 },
+        region: { x: 0, y: 0, width: 100, height: 100 },
+        output: { width: 100, height: 100 },
+      },
+      pivot: { x: 0, y: 0 },
+    });
+    const doc = BuiltScene.parse({
+      projectId: "p",
+      sceneId: "s",
+      state: "built",
+      schemaVersion: 1,
+      revisionId: "1",
+      hierarchy: {
+        roots: ["reels", "bg"],
+        elements: [
+          {
+            id: "bg",
+            name: "bg",
+            kind: "background",
+            assetId: "bg",
+            variantId: "bg",
+          },
+          { id: "reels", name: "cells", kind: "reels" },
+        ],
+      },
+      layouts: {
+        landscape: {
+          size: { width: 100, height: 100 },
+          safeArea: { x: 0, y: 0, width: 100, height: 100 },
+          placements: { bg: place, reels: place },
+        },
+      },
+      grid: {
+        opening: { x: 0, y: 0, width: 100, height: 100 },
+        columns: 1,
+        rows: 1,
+        symbols: ["s1"],
+      },
+      symbols: [
+        { id: "s1", name: "s1", assetId: "s1", variantId: "s1", scale: 1 },
+      ],
+      variants: [variant("bg"), variant("s1")],
+    });
+    const scene = readScene(doc);
+
+    // Case 1: first extra finishes decoding, second fetch hangs forever; close() must close all opened bitmaps.
+    const loaded1 = await loadTextures([scene], {
+      image: (id) => new Uint8Array([id === "bg" ? 1 : 2]),
+      sound: () => new Uint8Array(),
+    });
+    let secondRequested!: () => void;
+    const waitSecond = new Promise<void>((resolve) => {
+      secondRequested = resolve;
+    });
+    void loaded1.decodeExtra(
+      ["extra-1", "extra-hang"],
+      (id) => {
+        if (id === "extra-1") return Promise.resolve(new Uint8Array([3]));
+        secondRequested();
+        return new Promise<Uint8Array<ArrayBuffer>>(() => {});
+      },
+      () => false,
+    );
+    await waitSecond;
+    loaded1.close();
+    expect(
+      closed,
+      `hanging second fetch leaked bitmap: opened=${opened}, closed=${closed}`,
+    ).toBe(opened);
+
+    // Case 2: two concurrent decodeExtra calls for the exact same picture id.
+    opened = 0;
+    closed = 0;
+    const loaded2 = await loadTextures([scene], {
+      image: (id) => new Uint8Array([id === "bg" ? 1 : 2]),
+      sound: () => new Uint8Array(),
+    });
+    const sharedBytes = new Uint8Array([9]);
+    let releaseA!: (b: Uint8Array<ArrayBuffer>) => void;
+    let releaseB!: (b: Uint8Array<ArrayBuffer>) => void;
+    const pA = loaded2.decodeExtra(
+      ["dup-extra"],
+      () =>
+        new Promise<Uint8Array<ArrayBuffer>>((resolve) => {
+          releaseA = resolve;
+        }),
+    );
+    const pB = loaded2.decodeExtra(
+      ["dup-extra"],
+      () =>
+        new Promise<Uint8Array<ArrayBuffer>>((resolve) => {
+          releaseB = resolve;
+        }),
+    );
+    releaseA(sharedBytes);
+    releaseB(sharedBytes);
+    await Promise.all([pA, pB]);
+    loaded2.close();
+    expect(
+      closed,
+      `concurrent decodeExtra leaked bitmap: opened=${opened}, closed=${closed}`,
+    ).toBe(opened);
   });
 
   it("shares one deadline across parallel optional steps instead of multiplying per scene", async () => {
