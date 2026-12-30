@@ -247,7 +247,7 @@ function sampleChannelSeries(
 function channelKeyTimesMs(clip: Movement, channel: TraceChannel): number[] {
   const keys =
     channel.kind === "whole"
-      ? clip.whole
+      ? (clip.whole ?? [])
       : (clip.bones.find((b) => b.boneId === channel.boneId)?.keys ?? []);
   return keys.map((k) => k.at * clip.length);
 }
