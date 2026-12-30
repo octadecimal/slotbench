@@ -4193,4 +4193,97 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
       await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
     ).toBeCloseTo(0, 0);
   });
+
+  test("Item J: a fresh non-repeating keydown after a missed keyup clears cancelledKeys while repeats stay dead", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+
+    await page.locator(".rail-row", { hasText: "Pip the fox" }).click();
+    await page.locator(".clip", { hasText: "idle" }).click();
+    await pauseIfPlaying(page);
+
+    const hold = page.locator("#s-hold");
+    const strength = page.locator("#s-strength");
+    await hold.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.locator('output[for="s-hold"]')).toHaveText("0.1 s");
+
+    // Hold ArrowRight on Strength via CDP (missed keyup), undo it (marks ArrowRight cancelled), then blur
+    const cdp = await page.context().newCDPSession(page);
+    await strength.focus();
+    await cdp.send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "ArrowRight",
+      code: "ArrowRight",
+      windowsVirtualKeyCode: 39,
+    });
+    await page.keyboard.press("Control+z");
+    await expect(page.locator('output[for="s-hold"]')).toHaveText("0.0 s");
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+
+    // A repeating keydown of that ended press stays dead
+    await hold.focus();
+    await hold.evaluate((el) => {
+      el.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowRight",
+          repeat: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await expect(page.locator('output[for="s-hold"]')).toHaveText("0.0 s");
+
+    // A fresh non-repeating press clears the old mark and works on the first press
+    await page.keyboard.press("ArrowRight");
+    await expect(page.locator('output[for="s-hold"]')).toHaveText("0.1 s");
+  });
+
+  test("Item L: an ended mouse press held on Strength cannot move the slider during a new key press on Strength", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+
+    await page.locator(".rail-row", { hasText: "Pip the fox" }).click();
+    await page.locator(".clip", { hasText: "idle" }).click();
+    await pauseIfPlaying(page);
+
+    await page.locator("#s-hold").focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.locator('output[for="s-hold"]')).toHaveText("0.1 s");
+
+    const str = page.locator("#s-strength");
+    const box = await str.boundingBox();
+    if (!box) throw new Error("Missing #s-strength box");
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx + 35, cy, { steps: 3 });
+    await page.keyboard.press("Control+z");
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
+
+    // Press ArrowRight on Strength -> 105%; then move the still-held ended mouse -> must stay 105%
+    await str.focus();
+    await page.keyboard.down("ArrowRight");
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("105%");
+
+    await page.mouse.move(cx + 66, cy, { steps: 4 });
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("105%");
+
+    await page.keyboard.up("ArrowRight");
+    await page.mouse.up();
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("105%");
+  });
 });

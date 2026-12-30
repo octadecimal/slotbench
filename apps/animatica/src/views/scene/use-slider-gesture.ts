@@ -521,6 +521,10 @@ export function useSliderGesture(
       onKeyDown: (e: ReactKeyboardEvent<HTMLInputElement>) => {
         registerControlValue(instanceId, sliderId, realValue, e.currentTarget);
         if (!studio || !GESTURE_SLIDER_KEYS.has(e.key)) return;
+        if (!e.repeat) {
+          pageGesture.cancelledKeys.delete(e.key);
+          pageGesture.blockedKeys.delete(e.key);
+        }
         const g = livePageGesture();
         const sameActiveKey =
           g !== null &&
