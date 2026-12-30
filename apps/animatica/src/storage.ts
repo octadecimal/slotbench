@@ -1,7 +1,10 @@
 import {
+  FramesKindSchema,
   FramesSheetRecordSchema,
+  type AddedPicture,
   type AddPicturesRequest,
   type AddPicturesResult,
+  type FramesKind,
   type OpenedScene,
   type PictureFile,
   type ReplacePictureRequest,
@@ -101,8 +104,35 @@ export function removeExamplePosition(gameKey: string, clipId: string): void {
   }
 }
 
+function sceneArtStyleKey(gameKey: string): string {
+  return `animatica:art-style:${gameKey}`;
+}
+
+export function readStoredSceneArtStyle(gameKey: string): string | undefined {
+  try {
+    const raw = getLocalStorage()?.getItem(sceneArtStyleKey(gameKey));
+    if (!raw) return undefined;
+    const trimmed = raw.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function saveStoredSceneArtStyle(gameKey: string, style: string): void {
+  try {
+    const trimmed = style.trim();
+    if (trimmed.length === 0) return;
+    getLocalStorage()?.setItem(sceneArtStyleKey(gameKey), trimmed);
+  } catch {
+    // Ignore storage quota or private mode failures.
+  }
+}
+
 /** Fixed base address where Animatica's development server answers for the open scene. */
 export const sceneStoreAddress = "/scene-store";
+/** Fixed base address where Animatica's development server answers for the picture maker. */
+export const pictureMakerAddress = "/picture-maker";
 
 const pictureFileSchema = z.strictObject({
   file: z.string(),
@@ -484,5 +514,234 @@ export async function rebuildFramesClip(
     ...(parsed.framesRecords !== undefined
       ? { framesRecords: parsed.framesRecords }
       : {}),
+  };
+}
+
+const pmVersionSchema = z.strictObject({
+  index: z.number().int().min(0).max(3),
+  seed: z.number().int(),
+  status: z.enum(["pending", "working", "ready", "failed"]),
+  error: z.string().optional(),
+  bytes: z.number().int().nonnegative().optional(),
+  count: z.number().int().positive().optional(),
+  columns: z.number().int().positive().optional(),
+  fps: z.number().int().positive().optional(),
+  size: z.number().int().positive().optional(),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  previewUrl: z.string().optional(),
+});
+
+const pmRunSchema = z.strictObject({
+  runId: z.string(),
+  kind: FramesKindSchema,
+  clipName: z.string(),
+  subject: z.string(),
+  style: z.string(),
+  forEffectId: z.string().optional(),
+  status: z.enum(["waiting-queue", "running", "ready", "stopped"]),
+  stopReason: z.enum(["user", "connection-lost", "restart"]).optional(),
+  versions: z.array(pmVersionSchema),
+});
+
+const pmStateSchema = z.strictObject({
+  configured: z.boolean(),
+  hostState: z.enum(["ready", "away", "busy"]),
+  run: pmRunSchema.nullable(),
+  restarted: z.boolean().optional(),
+});
+
+const pmActionSchema = z.union([
+  z.strictObject({
+    ok: z.literal(true),
+    run: pmRunSchema,
+  }),
+  z.strictObject({
+    ok: z.literal(false),
+    why: z.enum(["invalid", "not-found", "away", "busy", "refused"]),
+    message: z.string(),
+    run: pmRunSchema.nullable().optional(),
+  }),
+]);
+
+const pmKeepResponseSchema = z.union([
+  z.strictObject({
+    ok: z.literal(true),
+    revision: z.string(),
+    added: z.array(addedPictureSchema),
+    scene: BuiltScene,
+    motion: MotionDocument.optional(),
+    motionChecksum: z.string().optional(),
+    pictureFiles: z.record(z.string(), pictureFileSchema),
+    framesRecords: framesRecordsSchema.optional(),
+    clipId: z.string(),
+    sheetId: z.string(),
+  }),
+  z.strictObject({
+    ok: z.literal(false),
+    why: z.enum(["changed-on-disk", "picture-changed", "refused", "not-found"]),
+    message: z.string(),
+    revision: z.string().optional(),
+  }),
+]);
+
+export type PictureMakerVersionView = z.infer<typeof pmVersionSchema>;
+export type PictureMakerRunView = z.infer<typeof pmRunSchema>;
+export type PictureMakerStateView = z.infer<typeof pmStateSchema>;
+export type PictureMakerActionView = z.infer<typeof pmActionSchema>;
+
+export type KeepPictureMakerClientResult =
+  | {
+      readonly ok: true;
+      readonly revision: string;
+      readonly added: readonly AddedPicture[];
+      readonly scene: BuiltScene;
+      readonly motion: MotionDocument | undefined;
+      readonly motionChecksum: string | undefined;
+      readonly pictureFiles: Readonly<Record<string, PictureFile>>;
+      readonly framesRecords?: Readonly<
+        Record<string, z.infer<typeof FramesSheetRecordSchema>>
+      >;
+      readonly clipId: string;
+      readonly sheetId: string;
+    }
+  | {
+      readonly ok: false;
+      readonly why:
+        "changed-on-disk" | "picture-changed" | "refused" | "not-found";
+      readonly message: string;
+      readonly revision?: string;
+    };
+
+export async function fetchPictureMakerState(
+  knownRunId?: string,
+): Promise<PictureMakerStateView> {
+  const qs =
+    knownRunId !== undefined ? `?runId=${encodeURIComponent(knownRunId)}` : "";
+  return parseServerAnswer(
+    pmStateSchema,
+    await askJson(`${pictureMakerAddress}/state${qs}`, { cache: "no-store" }),
+  );
+}
+
+export async function startPictureMaker(params: {
+  readonly kind: FramesKind;
+  readonly clipName: string;
+  readonly subject: string;
+  readonly style: string;
+  readonly forEffectId?: string;
+}): Promise<PictureMakerActionView> {
+  const body = {
+    kind: params.kind,
+    clipName: params.clipName,
+    subject: params.subject,
+    style: params.style,
+    ...(params.forEffectId !== undefined
+      ? { forEffectId: params.forEffectId }
+      : {}),
+  };
+  return parseServerAnswer(
+    pmActionSchema,
+    await askJson(`${pictureMakerAddress}/start`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+export async function stopPictureMaker(
+  runId: string,
+): Promise<PictureMakerActionView> {
+  return parseServerAnswer(
+    pmActionSchema,
+    await askJson(`${pictureMakerAddress}/stop`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ runId }),
+    }),
+  );
+}
+
+export async function resumePictureMaker(
+  runId: string,
+): Promise<PictureMakerActionView> {
+  return parseServerAnswer(
+    pmActionSchema,
+    await askJson(`${pictureMakerAddress}/resume`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ runId }),
+    }),
+  );
+}
+
+export async function retryPictureMakerVersion(
+  runId: string,
+  index: number,
+): Promise<PictureMakerActionView> {
+  return parseServerAnswer(
+    pmActionSchema,
+    await askJson(`${pictureMakerAddress}/retry`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ runId, index }),
+    }),
+  );
+}
+
+export async function discardPictureMakerRun(runId?: string): Promise<void> {
+  await askJson(`${pictureMakerAddress}/discard`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(runId !== undefined ? { runId } : {}),
+  });
+}
+
+export async function keepPictureMakerVersion(params: {
+  readonly runId: string;
+  readonly index: number;
+  readonly revision: string;
+  readonly clipName?: string;
+  readonly keepPictures?: readonly string[];
+}): Promise<KeepPictureMakerClientResult> {
+  const body = {
+    runId: params.runId,
+    index: params.index,
+    revision: params.revision,
+    ...(params.clipName !== undefined ? { clipName: params.clipName } : {}),
+    ...(params.keepPictures !== undefined
+      ? { keepPictures: [...params.keepPictures] }
+      : {}),
+  };
+  const parsed = parseServerAnswer(
+    pmKeepResponseSchema,
+    await askJson(`${pictureMakerAddress}/keep`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
+  if (!parsed.ok) {
+    return {
+      ok: false,
+      why: parsed.why,
+      message: parsed.message,
+      ...(parsed.revision !== undefined ? { revision: parsed.revision } : {}),
+    };
+  }
+  return {
+    ok: true,
+    revision: parsed.revision,
+    added: parsed.added,
+    scene: parsed.scene,
+    motion: parsed.motion,
+    motionChecksum: parsed.motionChecksum,
+    pictureFiles: normalizePictureFiles(parsed.pictureFiles),
+    ...(parsed.framesRecords !== undefined
+      ? { framesRecords: parsed.framesRecords }
+      : {}),
+    clipId: parsed.clipId,
+    sheetId: parsed.sheetId,
   };
 }

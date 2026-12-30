@@ -25,8 +25,14 @@ import { z } from "zod";
 import { sceneStoreAddress } from "../src/storage.ts";
 import { buildSheetFromSource } from "./frames-sheet.ts";
 import { jsonOf, sha256Buffer, Unavailable } from "./json-file.ts";
+import {
+  createPictureMakerService,
+  type PictureMakerService,
+} from "./picture-maker.ts";
 import { sniffPictureMediaType } from "./pictures.ts";
 import type { SceneFolderStore } from "./scene-folder.ts";
+
+export const pictureMakerAddress = "/picture-maker";
 
 function hasFramesSource(
   store: SceneStore,
@@ -153,6 +159,35 @@ const rebuildFramesJsonSchema = z.strictObject({
   keepPictures: z.array(Id).optional(),
 });
 
+const pmStartSchema = z.strictObject({
+  kind: FramesKindSchema,
+  clipName: z.string().max(120),
+  subject: z.string().max(FRAMES_SUBJECT_MAX_CHARS),
+  style: z.string().max(SCENE_ART_FIELD_MAX_CHARS),
+  forEffectId: Id.optional(),
+});
+
+const pmRunIdSchema = z.strictObject({
+  runId: z.uuid(),
+});
+
+const pmRetrySchema = z.strictObject({
+  runId: z.uuid(),
+  index: z.number().int().min(0).max(3),
+});
+
+const pmKeepSchema = z.strictObject({
+  runId: z.uuid(),
+  index: z.number().int().min(0).max(3),
+  revision: z.string().min(1),
+  clipName: z.string().max(120).optional(),
+  keepPictures: z.array(Id).optional(),
+});
+
+const pmPreviewRoute = new RegExp(
+  `^${pictureMakerAddress}/runs/([0-9a-f-]{36})/versions/([0-3])\\.webp$`,
+);
+
 const pictureReadRoute = new RegExp(
   `^${sceneStoreAddress}/pictures/([a-zA-Z0-9][a-zA-Z0-9_-]*)$`,
 );
@@ -195,27 +230,34 @@ function refusalStatus(
   return why === "refused" ? 422 : 409;
 }
 
-/** Serves the scene store to Animatica's own page over fixed local routes. */
+/** Serves the scene store and picture maker to Animatica's own page over fixed local routes. */
 export function endpoint(
   store: SceneStore,
   report: (error: Error) => void,
+  pictureMaker?: PictureMakerService,
 ): (
   request: IncomingMessage,
   response: ServerResponse,
   next: Connect.NextFunction,
 ) => void {
+  const maker =
+    pictureMaker ?? createPictureMakerService({ store, origin: undefined });
   return (request, response, next) => {
     const url = request.url ?? "";
-    if (
-      url !== sceneStoreAddress &&
-      !url.startsWith(`${sceneStoreAddress}/`) &&
-      !url.startsWith(`${sceneStoreAddress}?`)
-    ) {
+    const isSceneStore =
+      url === sceneStoreAddress ||
+      url.startsWith(`${sceneStoreAddress}/`) ||
+      url.startsWith(`${sceneStoreAddress}?`);
+    const isPictureMaker =
+      url === pictureMakerAddress ||
+      url.startsWith(`${pictureMakerAddress}/`) ||
+      url.startsWith(`${pictureMakerAddress}?`);
+    if (!isSceneStore && !isPictureMaker) {
       next();
       return;
     }
 
-    answer(request, store)
+    answer(request, store, maker)
       .catch((reason: unknown) => {
         const error =
           reason instanceof Error ? reason : new Error(String(reason));
@@ -250,6 +292,7 @@ export function endpoint(
 async function answer(
   request: IncomingMessage,
   store: SceneStore,
+  maker: PictureMakerService,
 ): Promise<Answer> {
   // Node keeps the first of two Host headers; reject duplicates.
   if (request.headersDistinct["host"]?.length !== 1) {
@@ -561,10 +604,171 @@ async function answer(
     return { kind: "json", status: refusalStatus(result.why), body: result };
   }
 
+  // Picture maker routes (all under the same Host/Origin/method/size/form checks)
+  if (
+    url === pictureMakerAddress ||
+    url.startsWith(`${pictureMakerAddress}/`) ||
+    url.startsWith(`${pictureMakerAddress}?`)
+  ) {
+    return answerPictureMaker(request, url, maker);
+  }
+
   return refused(
     404,
     "Animatica has one scene folder, and a request cannot name a path.",
   );
+}
+
+async function answerPictureMaker(
+  request: IncomingMessage,
+  url: string,
+  maker: PictureMakerService,
+): Promise<Answer> {
+  const reads = request.method === "GET";
+  const parsedUrl = new URL(url, "http://127.0.0.1");
+  const pathname = parsedUrl.pathname;
+
+  if (pathname === `${pictureMakerAddress}/state`) {
+    if (!reads) return refused(405, "Read picture maker state with GET.");
+    const knownRunId = parsedUrl.searchParams.get("runId") ?? undefined;
+    if (knownRunId !== undefined && !z.uuid().safeParse(knownRunId).success) {
+      return refused(400, "Invalid run id.");
+    }
+    return {
+      kind: "json",
+      status: 200,
+      body: await maker.getState(knownRunId),
+    };
+  }
+
+  const previewMatch = pmPreviewRoute.exec(pathname);
+  if (previewMatch) {
+    if (!reads) return refused(405, "Read candidate pictures with GET.");
+    const runId = previewMatch[1];
+    const idx = Number(previewMatch[2]);
+    if (!runId || !Number.isInteger(idx)) {
+      return refused(404, "Version picture was not found.");
+    }
+    const bytes = maker.readCandidatePreview(runId, idx);
+    if (!bytes) return refused(404, "Version picture was not found.");
+    return {
+      kind: "image",
+      contentType: "image/webp",
+      status: 200,
+      body: bytes,
+    };
+  }
+
+  if (request.method !== "POST") {
+    return refused(405, "Use POST for picture maker actions.");
+  }
+  if (mediaType(request) !== "application/json") {
+    return refused(415, "Send picture maker requests as JSON.");
+  }
+  const received = await bodyBytesOf(request);
+  if (!("bytes" in received)) return received;
+  const rawJson = jsonOf(received.bytes.toString("utf8"));
+
+  if (pathname === `${pictureMakerAddress}/start`) {
+    const parsed = pmStartSchema.safeParse(rawJson);
+    if (!parsed.success) {
+      return refused(
+        400,
+        "Send kind, clipName, subject and style within their limits, and nothing else.",
+      );
+    }
+    const res = await maker.start({
+      kind: parsed.data.kind,
+      clipName: parsed.data.clipName,
+      subject: parsed.data.subject,
+      style: parsed.data.style,
+      ...(parsed.data.forEffectId !== undefined
+        ? { forEffectId: parsed.data.forEffectId }
+        : {}),
+    });
+    if (res.ok) return { kind: "json", status: 200, body: res };
+    const status = res.why === "busy" ? 409 : res.why === "away" ? 503 : 400;
+    return { kind: "json", status, body: res };
+  }
+
+  if (pathname === `${pictureMakerAddress}/stop`) {
+    const parsed = pmRunIdSchema.safeParse(rawJson);
+    if (!parsed.success) return refused(400, "Send the runId.");
+    const res = maker.stop(parsed.data.runId);
+    return { kind: "json", status: res.ok ? 200 : 404, body: res };
+  }
+
+  if (pathname === `${pictureMakerAddress}/resume`) {
+    const parsed = pmRunIdSchema.safeParse(rawJson);
+    if (!parsed.success) return refused(400, "Send the runId.");
+    const res = await maker.resume(parsed.data.runId);
+    if (res.ok) return { kind: "json", status: 200, body: res };
+    const status =
+      res.why === "busy"
+        ? 409
+        : res.why === "away"
+          ? 503
+          : res.why === "not-found"
+            ? 404
+            : 400;
+    return { kind: "json", status, body: res };
+  }
+
+  if (pathname === `${pictureMakerAddress}/retry`) {
+    const parsed = pmRetrySchema.safeParse(rawJson);
+    if (!parsed.success)
+      return refused(400, "Send the runId and version index.");
+    const res = await maker.retry(parsed.data.runId, parsed.data.index);
+    if (res.ok) return { kind: "json", status: 200, body: res };
+    const status =
+      res.why === "busy"
+        ? 409
+        : res.why === "away"
+          ? 503
+          : res.why === "not-found"
+            ? 404
+            : 400;
+    return { kind: "json", status, body: res };
+  }
+
+  if (pathname === `${pictureMakerAddress}/discard`) {
+    const parsed = z
+      .strictObject({ runId: z.uuid().optional() })
+      .safeParse(rawJson);
+    if (!parsed.success) return refused(400, "Send an optional runId.");
+    return {
+      kind: "json",
+      status: 200,
+      body: maker.discard(parsed.data.runId),
+    };
+  }
+
+  if (pathname === `${pictureMakerAddress}/keep`) {
+    const parsed = pmKeepSchema.safeParse(rawJson);
+    if (!parsed.success) {
+      return refused(
+        400,
+        "Send runId, index, revision and optional clipName, and nothing else.",
+      );
+    }
+    const res = await maker.keep({
+      runId: parsed.data.runId,
+      index: parsed.data.index,
+      revision: parsed.data.revision,
+      ...(parsed.data.clipName !== undefined
+        ? { clipName: parsed.data.clipName }
+        : {}),
+      ...(parsed.data.keepPictures !== undefined
+        ? { keepPictures: parsed.data.keepPictures }
+        : {}),
+    });
+    if (res.ok) return { kind: "json", status: 200, body: res };
+    const status =
+      res.why === "not-found" ? 404 : res.why === "refused" ? 422 : 409;
+    return { kind: "json", status, body: res };
+  }
+
+  return refused(404, "Unknown picture maker route.");
 }
 
 async function handleRawAddPicture(

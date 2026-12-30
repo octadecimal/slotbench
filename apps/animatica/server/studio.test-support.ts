@@ -22,6 +22,7 @@ import { createServer, type ViteDevServer } from "vite";
 import { expect, onTestFinished } from "vitest";
 import { z } from "zod";
 import { sceneFolderPlugin } from "./index.ts";
+import type { PictureMakerServiceOptions } from "./picture-maker.ts";
 import { openSceneFolder } from "./scene-folder.ts";
 
 export const pocketLinesDir = fileURLToPath(
@@ -245,6 +246,9 @@ export async function startServer(
     readonly repository: string;
     readonly gameFolder: string;
     readonly copies?: string | undefined;
+    readonly pictureMakerOrigin?: string | undefined;
+    readonly pictureMakerOptions?:
+      Omit<PictureMakerServiceOptions, "store" | "origin"> | undefined;
   },
   host: string | boolean = "127.0.0.1",
   port = 0,
@@ -260,6 +264,12 @@ export async function startServer(
         gameFolder: options.gameFolder,
         copies: options.copies,
         listensOn: { setting: "ANIMATICA_PORT", port },
+        ...(options.pictureMakerOrigin !== undefined
+          ? { pictureMakerOrigin: options.pictureMakerOrigin }
+          : {}),
+        ...(options.pictureMakerOptions !== undefined
+          ? { pictureMakerOptions: options.pictureMakerOptions }
+          : {}),
       }),
     ],
     server: {

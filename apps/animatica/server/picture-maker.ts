@@ -1,0 +1,998 @@
+import { randomInt, randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import {
+  FRAMES_DEFAULTS,
+  freeFramesClipId,
+  freeFramesClipName,
+  framesLengthMs,
+  makePictureId,
+  type AddPicturesResult,
+  type FramesKind,
+  type FramesSourceMeta,
+  type SceneStore,
+} from "@slotbench/animatica-document";
+import {
+  backgroundRemovalRequirements,
+  createImageHost,
+  ImageHostError,
+  removeBackground,
+  type ImageHost,
+  type ImageSize,
+} from "@slotbench/image-host";
+import type { Frames, LiveEffect, MotionDocument } from "@slotbench/motion";
+import {
+  buildMakeFramesBurstJob,
+  buildMakeFramesTurnJob,
+  makeFramesBurstRequirements,
+  makeFramesTurnRequirements,
+  type PixelPicture,
+} from "@slotbench/pictures";
+import { z } from "zod";
+import {
+  buildSheetFromSource,
+  checkBurstSourceQuality,
+  checkTurnSourceQuality,
+  packBurstSource,
+  packTurnSource,
+} from "./frames-sheet.ts";
+import { sha256Buffer } from "./json-file.ts";
+import { buildFramesPrompt } from "./picture-maker-prompt.ts";
+
+export const PICTURE_MAKER_VERSION_COUNT = 4;
+export const MAX_CANDIDATE_MEMORY_BYTES = 32 * 1024 * 1024;
+export const DEFAULT_TURN_GEN_SIZE: ImageSize = Object.freeze({
+  width: 768,
+  height: 768,
+});
+export const DEFAULT_BURST_GEN_SIZE: ImageSize = Object.freeze({
+  width: 320,
+  height: 320,
+});
+
+export type HostAvailability = "ready" | "away" | "busy";
+export type RunStatus = "waiting-queue" | "running" | "ready" | "stopped";
+export type StopReason = "user" | "connection-lost" | "restart";
+export type VersionStatus = "pending" | "working" | "ready" | "failed";
+
+export interface PictureMakerVersionSummary {
+  readonly index: number;
+  readonly seed: number;
+  readonly status: VersionStatus;
+  readonly error?: string;
+  readonly bytes?: number;
+  readonly count?: number;
+  readonly columns?: number;
+  readonly fps?: number;
+  readonly size?: number;
+  readonly width?: number;
+  readonly height?: number;
+  readonly previewUrl?: string;
+}
+
+export interface PictureMakerRunSummary {
+  readonly runId: string;
+  readonly kind: FramesKind;
+  readonly clipName: string;
+  readonly subject: string;
+  readonly style: string;
+  readonly forEffectId?: string;
+  readonly status: RunStatus;
+  readonly stopReason?: StopReason;
+  readonly versions: readonly PictureMakerVersionSummary[];
+}
+
+export interface PictureMakerStateResponse {
+  readonly configured: boolean;
+  readonly hostState: HostAvailability;
+  readonly run: PictureMakerRunSummary | null;
+  readonly restarted?: boolean;
+}
+
+export interface StartPictureMakerRequest {
+  readonly kind: FramesKind;
+  readonly clipName: string;
+  readonly subject: string;
+  readonly style: string;
+  readonly forEffectId?: string;
+}
+
+export type StartPictureMakerResult =
+  | { readonly ok: true; readonly run: PictureMakerRunSummary }
+  | {
+      readonly ok: false;
+      readonly why: "invalid" | "away" | "busy";
+      readonly message: string;
+      readonly run?: PictureMakerRunSummary | null;
+    };
+
+export type ActionPictureMakerResult =
+  | { readonly ok: true; readonly run: PictureMakerRunSummary }
+  | {
+      readonly ok: false;
+      readonly why: "invalid" | "not-found" | "away" | "busy";
+      readonly message: string;
+    };
+
+export interface KeepPictureMakerRequest {
+  readonly runId: string;
+  readonly index: number;
+  readonly revision: string;
+  readonly clipName?: string;
+  readonly keepPictures?: readonly string[];
+}
+
+export type KeepPictureMakerResult =
+  | (Extract<AddPicturesResult, { readonly ok: true }> & {
+      readonly clipId: string;
+      readonly sheetId: string;
+    })
+  | {
+      readonly ok: false;
+      readonly why:
+        "changed-on-disk" | "picture-changed" | "refused" | "not-found";
+      readonly message: string;
+    };
+
+interface ReadyCandidateData {
+  readonly storedPng: Buffer;
+  readonly deliveryWebp: Buffer;
+  readonly sourcePng: Buffer;
+  readonly sourceMeta: Omit<FramesSourceMeta, "file">;
+  readonly count: number;
+  readonly columns: number;
+  readonly fps: number;
+  readonly size: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+interface InternalVersionSlot {
+  readonly index: number;
+  seed: number;
+  status: VersionStatus;
+  error?: string | undefined;
+  candidate?: ReadyCandidateData | undefined;
+}
+
+interface InternalRun {
+  readonly runId: string;
+  readonly kind: FramesKind;
+  readonly clipName: string;
+  readonly subject: string;
+  readonly style: string;
+  readonly prompt: string;
+  readonly negativePrompt?: string | undefined;
+  readonly forEffectId?: string | undefined;
+  status: RunStatus;
+  stopReason?: StopReason | undefined;
+  readonly slots: readonly InternalVersionSlot[];
+  abortController: AbortController | null;
+  activePromise: Promise<void> | null;
+}
+
+export interface PictureMakerServiceOptions {
+  readonly store: SceneStore;
+  readonly origin: string | undefined;
+  readonly pollQueueMs?: number;
+  readonly queueCheckTimeoutMs?: number;
+  readonly jobTimeoutMs?: number;
+  readonly turnGenSize?: ImageSize;
+  readonly burstGenSize?: ImageSize;
+  readonly maxCandidateBytes?: number;
+}
+
+export interface PictureMakerService {
+  getState(knownRunId?: string): Promise<PictureMakerStateResponse>;
+  start(request: StartPictureMakerRequest): Promise<StartPictureMakerResult>;
+  stop(runId: string): ActionPictureMakerResult;
+  resume(runId: string): Promise<ActionPictureMakerResult>;
+  retry(runId: string, index: number): Promise<ActionPictureMakerResult>;
+  discard(runId?: string): { readonly ok: true };
+  keep(request: KeepPictureMakerRequest): Promise<KeepPictureMakerResult>;
+  readCandidatePreview(runId: string, index: number): Buffer | undefined;
+  dispose(): void;
+}
+
+const queueResponseSchema = z.object({
+  queue_running: z.array(z.unknown()),
+  queue_pending: z.array(z.unknown()),
+});
+
+function pickDistinctSeeds(
+  count: number,
+  avoid: ReadonlySet<number> = new Set(),
+): readonly number[] {
+  const seeds: number[] = [];
+  const used = new Set<number>(avoid);
+  while (seeds.length < count) {
+    const candidate = randomInt(100_000, 0x7fffffff);
+    if (!used.has(candidate)) {
+      used.add(candidate);
+      seeds.push(candidate);
+    }
+  }
+  return seeds;
+}
+
+function summarizeRun(run: InternalRun): PictureMakerRunSummary {
+  return {
+    runId: run.runId,
+    kind: run.kind,
+    clipName: run.clipName,
+    subject: run.subject,
+    style: run.style,
+    ...(run.forEffectId !== undefined ? { forEffectId: run.forEffectId } : {}),
+    status: run.status,
+    ...(run.stopReason !== undefined ? { stopReason: run.stopReason } : {}),
+    versions: run.slots.map((slot): PictureMakerVersionSummary => {
+      if (slot.status === "ready" && slot.candidate) {
+        return {
+          index: slot.index,
+          seed: slot.seed,
+          status: "ready",
+          bytes: slot.candidate.deliveryWebp.byteLength,
+          count: slot.candidate.count,
+          columns: slot.candidate.columns,
+          fps: slot.candidate.fps,
+          size: slot.candidate.size,
+          width: slot.candidate.width,
+          height: slot.candidate.height,
+          previewUrl: `/picture-maker/runs/${run.runId}/versions/${slot.index.toString()}.webp`,
+        };
+      }
+      return {
+        index: slot.index,
+        seed: slot.seed,
+        status: slot.status,
+        ...(slot.error !== undefined ? { error: slot.error } : {}),
+      };
+    }),
+  };
+}
+
+function friendlyFailureMessage(error: unknown): {
+  readonly connectionLost: boolean;
+  readonly message: string;
+} {
+  if (error instanceof ImageHostError) {
+    if (
+      error.kind === "interrupted" ||
+      error.kind === "unavailable" ||
+      error.kind === "missing_dependency"
+    ) {
+      return {
+        connectionLost: true,
+        message: "The connection to the picture maker broke off.",
+      };
+    }
+    const lower = error.message.toLowerCase();
+    if (lower.includes("too large")) {
+      return { connectionLost: false, message: "The answer was too large." };
+    }
+    if (lower.includes("dimension") || lower.includes("size")) {
+      return {
+        connectionLost: false,
+        message: "The picture was the wrong size.",
+      };
+    }
+    return {
+      connectionLost: false,
+      message: "This version did not come out right.",
+    };
+  }
+  return {
+    connectionLost: true,
+    message: "The connection to the picture maker broke off.",
+  };
+}
+
+function totalCandidateMemoryBytes(run: InternalRun): number {
+  let total = 0;
+  for (const slot of run.slots) {
+    if (slot.candidate) {
+      total +=
+        slot.candidate.storedPng.byteLength +
+        slot.candidate.deliveryWebp.byteLength +
+        slot.candidate.sourcePng.byteLength;
+    }
+  }
+  return total;
+}
+
+/**
+ * Manages the studio server's single set of generated frames versions:
+ * - One active set at a time per server
+ * - Read-only GET /queue check before starting (never interrupts or touches other jobs)
+ * - At most one submission per version per click; never auto-retries on lost connection
+ * - Holds candidates strictly in bounded server memory until kept
+ */
+export function createPictureMakerService(
+  options: PictureMakerServiceOptions,
+): PictureMakerService {
+  const {
+    store,
+    origin,
+    pollQueueMs = 250,
+    queueCheckTimeoutMs = 3_000,
+    jobTimeoutMs = 120_000,
+    turnGenSize = DEFAULT_TURN_GEN_SIZE,
+    burstGenSize = DEFAULT_BURST_GEN_SIZE,
+    maxCandidateBytes = MAX_CANDIDATE_MEMORY_BYTES,
+  } = options;
+
+  const host: ImageHost | undefined = origin
+    ? createImageHost(origin, { timeoutMs: jobTimeoutMs })
+    : undefined;
+
+  let currentRun: InternalRun | null = null;
+  let disposed = false;
+
+  function isCancelled(signal: AbortSignal): boolean {
+    return signal.aborted || disposed;
+  }
+
+  async function probeQueue(
+    signal?: AbortSignal,
+  ): Promise<"free" | "busy" | "away"> {
+    if (!origin) return "away";
+    const timeout = AbortSignal.timeout(queueCheckTimeoutMs);
+    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    try {
+      const response = await fetch(new URL("/queue", origin), {
+        method: "GET",
+        signal: combined,
+        redirect: "error",
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        return "away";
+      }
+      const raw: unknown = await response.json();
+      const parsed = queueResponseSchema.safeParse(raw);
+      if (!parsed.success) return "away";
+      const busy =
+        parsed.data.queue_running.length > 0 ||
+        parsed.data.queue_pending.length > 0;
+      return busy ? "busy" : "free";
+    } catch {
+      return "away";
+    }
+  }
+
+  function isRunActive(run: InternalRun | null): boolean {
+    return (
+      run !== null &&
+      (run.status === "waiting-queue" || run.status === "running")
+    );
+  }
+
+  async function generateOneSlot(
+    run: InternalRun,
+    slot: InternalVersionSlot,
+    signal: AbortSignal,
+  ): Promise<"done" | "connection-lost" | "aborted"> {
+    if (!host) return "connection-lost";
+    if (isCancelled(signal)) return "aborted";
+
+    slot.status = "working";
+    slot.error = undefined;
+    slot.candidate = undefined;
+
+    try {
+      if (run.kind === "turn") {
+        const depsTurn = await host.checkDependencies(
+          makeFramesTurnRequirements,
+          signal,
+        );
+        if (isCancelled(signal)) return "aborted";
+        if (depsTurn.status !== "ready") {
+          return "connection-lost";
+        }
+        const depsBg = await host.checkDependencies(
+          backgroundRemovalRequirements,
+          signal,
+        );
+        if (isCancelled(signal)) return "aborted";
+        if (depsBg.status !== "ready") {
+          return "connection-lost";
+        }
+
+        const defaults = FRAMES_DEFAULTS.turn;
+        const job = buildMakeFramesTurnJob({
+          prompt: run.prompt,
+          size: turnGenSize,
+          side: defaults.size,
+          count: defaults.count,
+          fps: defaults.fps,
+          repeat: defaults.repeat,
+          seed: slot.seed,
+          timeoutMs: jobTimeoutMs,
+        });
+        const generated = await host.run(job, signal);
+        if (isCancelled(signal)) return "aborted";
+        const pic = generated.pictures[0];
+        if (!pic || generated.pictures.length !== 1) {
+          slot.status = "failed";
+          slot.error = "This version did not come out right.";
+          return "done";
+        }
+        const cutout = await removeBackground(
+          host,
+          {
+            rgba: pic.rgba,
+            size: pic.size,
+            prefix: "animatica_turn_bg",
+            timeoutMs: jobTimeoutMs,
+          },
+          signal,
+        );
+        if (isCancelled(signal)) return "aborted";
+        const cutoutPic: PixelPicture = {
+          width: cutout.size.width,
+          height: cutout.size.height,
+          data: cutout.rgba,
+        };
+        const quality = checkTurnSourceQuality(cutoutPic);
+        if (!quality.ok) {
+          slot.status = "failed";
+          slot.error = quality.reason ?? "This version did not come out right.";
+          return "done";
+        }
+        const { sourcePng, sourceMeta } = await packTurnSource(cutoutPic);
+        const built = await buildSheetFromSource({
+          kind: "turn",
+          sourcePng,
+          sourceMeta,
+          count: defaults.count,
+          size: defaults.size,
+          fps: defaults.fps,
+          signal,
+        });
+        if (isCancelled(signal)) return "aborted";
+        const candidate: ReadyCandidateData = {
+          storedPng: built.storedPng,
+          deliveryWebp: built.deliveryWebp,
+          sourcePng,
+          sourceMeta,
+          count: built.count,
+          columns: built.columns,
+          fps: built.fps,
+          size: built.effectiveSize,
+          width: built.width,
+          height: built.height,
+        };
+        const nextTotal =
+          totalCandidateMemoryBytes(run) +
+          candidate.storedPng.byteLength +
+          candidate.deliveryWebp.byteLength +
+          candidate.sourcePng.byteLength;
+        if (nextTotal > maxCandidateBytes) {
+          slot.status = "failed";
+          slot.error = "The answer was too large.";
+          return "done";
+        }
+        slot.candidate = candidate;
+        slot.status = "ready";
+        return "done";
+      }
+
+      // Burst
+      const depsBurst = await host.checkDependencies(
+        makeFramesBurstRequirements,
+        signal,
+      );
+      if (isCancelled(signal)) return "aborted";
+      if (depsBurst.status !== "ready") {
+        return "connection-lost";
+      }
+      const defaults = FRAMES_DEFAULTS.burst;
+      const job = buildMakeFramesBurstJob({
+        prompt: run.prompt,
+        ...(run.negativePrompt !== undefined
+          ? { negativePrompt: run.negativePrompt }
+          : {}),
+        size: burstGenSize,
+        count: 12,
+        fps: defaults.fps,
+        repeat: defaults.repeat,
+        seed: slot.seed,
+        timeoutMs: jobTimeoutMs,
+      });
+      const generated = await host.run(job, signal);
+      if (isCancelled(signal)) return "aborted";
+      // Drop the first 3 white-flash Wan 2.1 frames and keep all remaining full-size frames.
+      const keptRaw: PixelPicture[] = generated.pictures.slice(3).map((p) => ({
+        width: p.size.width,
+        height: p.size.height,
+        data: p.rgba,
+      }));
+      const quality = checkBurstSourceQuality(keptRaw);
+      if (!quality.ok) {
+        slot.status = "failed";
+        slot.error = quality.reason ?? "This version did not come out right.";
+        return "done";
+      }
+      const { sourcePng, sourceMeta } = await packBurstSource(keptRaw);
+      const built = await buildSheetFromSource({
+        kind: "burst",
+        sourcePng,
+        sourceMeta,
+        count: defaults.count,
+        size: defaults.size,
+        fps: defaults.fps,
+        signal,
+      });
+      if (isCancelled(signal)) return "aborted";
+      const candidate: ReadyCandidateData = {
+        storedPng: built.storedPng,
+        deliveryWebp: built.deliveryWebp,
+        sourcePng,
+        sourceMeta,
+        count: built.count,
+        columns: built.columns,
+        fps: built.fps,
+        size: built.effectiveSize,
+        width: built.width,
+        height: built.height,
+      };
+      const nextTotal =
+        totalCandidateMemoryBytes(run) +
+        candidate.storedPng.byteLength +
+        candidate.deliveryWebp.byteLength +
+        candidate.sourcePng.byteLength;
+      if (nextTotal > maxCandidateBytes) {
+        slot.status = "failed";
+        slot.error = "The answer was too large.";
+        return "done";
+      }
+      slot.candidate = candidate;
+      slot.status = "ready";
+      return "done";
+    } catch (error) {
+      if (isCancelled(signal)) return "aborted";
+      const classified = friendlyFailureMessage(error);
+      if (classified.connectionLost) {
+        slot.status = "pending";
+        slot.error = undefined;
+        return "connection-lost";
+      }
+      slot.status = "failed";
+      slot.error = classified.message;
+      return "done";
+    }
+  }
+
+  function launchWorkLoop(
+    run: InternalRun,
+    slotIndices: readonly number[],
+  ): void {
+    const controller = new AbortController();
+    run.abortController = controller;
+    run.stopReason = undefined;
+
+    let work: Promise<void> | null = null;
+    work = (async () => {
+      const { signal } = controller;
+      try {
+        // Wait for host queue to be empty using read-only GET /queue checks.
+        for (;;) {
+          if (isCancelled(signal)) return;
+          const qState = await probeQueue(signal);
+          if (isCancelled(signal)) return;
+          if (qState === "away") {
+            run.status = "stopped";
+            run.stopReason = "connection-lost";
+            return;
+          }
+          if (qState === "free") break;
+          run.status = "waiting-queue";
+          try {
+            await delay(pollQueueMs, undefined, { signal });
+          } catch {
+            return;
+          }
+        }
+
+        run.status = "running";
+        for (const idx of slotIndices) {
+          if (isCancelled(signal)) return;
+          const slot = run.slots[idx];
+          if (!slot) continue;
+          const outcome = await generateOneSlot(run, slot, signal);
+          if (outcome === "aborted") {
+            if (slot.status === "working") slot.status = "pending";
+            return;
+          }
+          if (outcome === "connection-lost") {
+            run.status = "stopped";
+            run.stopReason = "connection-lost";
+            return;
+          }
+        }
+        if (!isCancelled(signal)) {
+          run.status = "ready";
+        }
+      } finally {
+        if (run.abortController === controller) {
+          run.abortController = null;
+        }
+        if (run.activePromise === work) {
+          run.activePromise = null;
+        }
+      }
+    })();
+
+    run.activePromise = work;
+  }
+
+  return {
+    async getState(knownRunId?: string): Promise<PictureMakerStateResponse> {
+      const configured = origin !== undefined;
+      if (!configured) {
+        return {
+          configured: false,
+          hostState: "away",
+          run: null,
+        };
+      }
+      if (currentRun !== null) {
+        const hostState: HostAvailability =
+          currentRun.status === "waiting-queue" ||
+          currentRun.status === "running"
+            ? "busy"
+            : (await probeQueue()) === "away"
+              ? "away"
+              : "ready";
+        return {
+          configured: true,
+          hostState,
+          run: summarizeRun(currentRun),
+        };
+      }
+      const q = await probeQueue();
+      const restarted =
+        knownRunId !== undefined && knownRunId.length > 0 ? true : undefined;
+      return {
+        configured: true,
+        hostState: q === "free" ? "ready" : q,
+        run: null,
+        ...(restarted !== undefined ? { restarted } : {}),
+      };
+    },
+
+    async start(
+      request: StartPictureMakerRequest,
+    ): Promise<StartPictureMakerResult> {
+      // Always validate text before touching the host (empty style sends 0 requests).
+      const builtPrompt = buildFramesPrompt({
+        kind: request.kind,
+        subject: request.subject,
+        style: request.style,
+      });
+      if (!builtPrompt.ok) {
+        return { ok: false, why: "invalid", message: builtPrompt.message };
+      }
+
+      if (isRunActive(currentRun)) {
+        return {
+          ok: false,
+          why: "busy",
+          message: "Another set of versions is already being made.",
+          run: currentRun ? summarizeRun(currentRun) : null,
+        };
+      }
+
+      if (!origin || !host) {
+        return {
+          ok: false,
+          why: "away",
+          message: "The picture maker doesn't answer.",
+        };
+      }
+
+      const q = await probeQueue();
+      if (q === "away") {
+        return {
+          ok: false,
+          why: "away",
+          message: "The picture maker doesn't answer.",
+        };
+      }
+
+      const seeds = pickDistinctSeeds(PICTURE_MAKER_VERSION_COUNT);
+      const clipName =
+        request.clipName.trim() || FRAMES_DEFAULTS[request.kind].defaultName;
+      const run: InternalRun = {
+        runId: randomUUID(),
+        kind: request.kind,
+        clipName,
+        subject: builtPrompt.subject,
+        style: builtPrompt.style,
+        prompt: builtPrompt.prompt,
+        negativePrompt: builtPrompt.negativePrompt,
+        forEffectId: request.forEffectId,
+        status: q === "busy" ? "waiting-queue" : "running",
+        slots: seeds.map((seed, index) => ({
+          index,
+          seed,
+          status: "pending",
+        })),
+        abortController: null,
+        activePromise: null,
+      };
+      currentRun = run;
+      launchWorkLoop(run, [0, 1, 2, 3]);
+      return { ok: true, run: summarizeRun(run) };
+    },
+
+    stop(runId: string): ActionPictureMakerResult {
+      if (!currentRun || currentRun.runId !== runId) {
+        return {
+          ok: false,
+          why: "not-found",
+          message: "That set was not found.",
+        };
+      }
+      const run = currentRun;
+      if (run.abortController) {
+        run.abortController.abort();
+        run.abortController = null;
+      }
+      for (const slot of run.slots) {
+        if (slot.status === "working") slot.status = "pending";
+      }
+      run.status = "stopped";
+      run.stopReason = "user";
+      return { ok: true, run: summarizeRun(run) };
+    },
+
+    async resume(runId: string): Promise<ActionPictureMakerResult> {
+      if (!currentRun || currentRun.runId !== runId) {
+        return {
+          ok: false,
+          why: "not-found",
+          message: "That set was not found.",
+        };
+      }
+      if (isRunActive(currentRun)) {
+        return {
+          ok: false,
+          why: "busy",
+          message: "Already making these versions.",
+        };
+      }
+      if (!origin || !host) {
+        return {
+          ok: false,
+          why: "away",
+          message: "The picture maker doesn't answer.",
+        };
+      }
+      const pendingIndices = currentRun.slots
+        .filter((s) => s.status === "pending")
+        .map((s) => s.index);
+      if (pendingIndices.length === 0) {
+        currentRun.status = "ready";
+        currentRun.stopReason = undefined;
+        return { ok: true, run: summarizeRun(currentRun) };
+      }
+      const q = await probeQueue();
+      if (q === "away") {
+        return {
+          ok: false,
+          why: "away",
+          message: "The picture maker doesn't answer.",
+        };
+      }
+      currentRun.status = q === "busy" ? "waiting-queue" : "running";
+      currentRun.stopReason = undefined;
+      launchWorkLoop(currentRun, pendingIndices);
+      return { ok: true, run: summarizeRun(currentRun) };
+    },
+
+    async retry(
+      runId: string,
+      index: number,
+    ): Promise<ActionPictureMakerResult> {
+      if (!currentRun || currentRun.runId !== runId) {
+        return {
+          ok: false,
+          why: "not-found",
+          message: "That set was not found.",
+        };
+      }
+      const slot = currentRun.slots[index];
+      if (!slot) {
+        return { ok: false, why: "invalid", message: "Invalid version index." };
+      }
+      if (isRunActive(currentRun)) {
+        return {
+          ok: false,
+          why: "busy",
+          message: "Wait until the current version finishes.",
+        };
+      }
+      if (!origin || !host) {
+        return {
+          ok: false,
+          why: "away",
+          message: "The picture maker doesn't answer.",
+        };
+      }
+      const q = await probeQueue();
+      if (q === "away") {
+        return {
+          ok: false,
+          why: "away",
+          message: "The picture maker doesn't answer.",
+        };
+      }
+      const usedSeeds = new Set(currentRun.slots.map((s) => s.seed));
+      const [nextSeed] = pickDistinctSeeds(1, usedSeeds);
+      if (nextSeed !== undefined) slot.seed = nextSeed;
+      slot.status = "pending";
+      slot.error = undefined;
+      slot.candidate = undefined;
+      currentRun.status = q === "busy" ? "waiting-queue" : "running";
+      currentRun.stopReason = undefined;
+      launchWorkLoop(currentRun, [index]);
+      return { ok: true, run: summarizeRun(currentRun) };
+    },
+
+    discard(runId?: string): { readonly ok: true } {
+      if (currentRun && (runId === undefined || currentRun.runId === runId)) {
+        currentRun.abortController?.abort();
+        currentRun.abortController = null;
+        currentRun = null;
+      }
+      return { ok: true };
+    },
+
+    async keep(
+      request: KeepPictureMakerRequest,
+    ): Promise<KeepPictureMakerResult> {
+      if (!currentRun || currentRun.runId !== request.runId) {
+        return {
+          ok: false,
+          why: "not-found",
+          message: "That set of versions is no longer available.",
+        };
+      }
+      const slot = currentRun.slots[request.index];
+      if (!slot || slot.status !== "ready" || !slot.candidate) {
+        return {
+          ok: false,
+          why: "refused",
+          message: "That version is not ready to use.",
+        };
+      }
+      const run = currentRun;
+      const cand = slot.candidate;
+
+      const opened = await store.open();
+      if (opened.revision !== request.revision) {
+        return {
+          ok: false,
+          why: "changed-on-disk",
+          message:
+            "The scene changed on disk while Animatica was open. Reload to see it.",
+        };
+      }
+
+      const sheetId = makePictureId(
+        { kind: "scene" },
+        sha256Buffer(cand.storedPng),
+      );
+      const desiredName =
+        (request.clipName ?? run.clipName).trim() ||
+        FRAMES_DEFAULTS[run.kind].defaultName;
+      const clipName = freeFramesClipName(opened.motion, desiredName);
+      const clipId = freeFramesClipId(opened.motion, clipName);
+
+      const centerCol = Math.floor(opened.scene.grid.columns / 2);
+      const centerRow = Math.floor(opened.scene.grid.rows / 2);
+      const newFramesClip: Frames = {
+        kind: "frames",
+        id: clipId,
+        name: clipName,
+        place: { kind: "reel", column: centerCol, row: centerRow },
+        length: framesLengthMs(cand.count, cand.fps),
+        sheet: sheetId,
+        count: cand.count,
+        columns: cand.columns,
+        fps: cand.fps,
+        repeat: run.kind === "turn",
+      };
+
+      const baseClips = opened.motion?.clips ?? [];
+      let nextClips = [...baseClips, newFramesClip];
+
+      // When started from an effect ("+ New picture"), put the new turning sheet straight into that effect in the same step!
+      if (run.forEffectId !== undefined && run.kind === "turn") {
+        nextClips = nextClips.map((c) => {
+          if (
+            c.id === run.forEffectId &&
+            c.kind === "effect" &&
+            c.recipe.kind === "particles"
+          ) {
+            const updated: LiveEffect = {
+              ...c,
+              recipe: {
+                ...c.recipe,
+                sprite: {
+                  kind: "frames",
+                  sheet: sheetId,
+                  count: cand.count,
+                  columns: cand.columns,
+                  fps: cand.fps,
+                },
+              },
+            };
+            return updated;
+          }
+          return c;
+        });
+      }
+
+      const nextMotion: MotionDocument = {
+        schemaVersion: 1,
+        rigs: opened.motion?.rigs ?? [],
+        clips: nextClips,
+      };
+
+      const added = await store.addPictures({
+        revision: request.revision,
+        pictures: [
+          {
+            subject: { kind: "scene" },
+            png: cand.storedPng,
+            deliveryFormat: "webp",
+            framesRecord: {
+              kind: run.kind,
+              subject: run.subject,
+              art: { style: run.style },
+              seed: slot.seed,
+              count: cand.count,
+              size: cand.size,
+              sourcePng: cand.sourcePng,
+              source: cand.sourceMeta,
+            },
+          },
+        ],
+        motion: nextMotion,
+        fitted: opened.scene.animation?.fitted ?? [],
+        ...(request.keepPictures !== undefined
+          ? { keepPictures: request.keepPictures }
+          : {}),
+      });
+      if (!added.ok) return added;
+
+      // Stop any remaining background versions and clear candidate memory after keeping.
+      run.abortController?.abort();
+      run.abortController = null;
+      if (currentRun === run) currentRun = null;
+
+      return {
+        ...added,
+        clipId,
+        sheetId: added.added[0]?.id ?? sheetId,
+      };
+    },
+
+    readCandidatePreview(runId: string, index: number): Buffer | undefined {
+      if (!currentRun || currentRun.runId !== runId) return undefined;
+      const slot = currentRun.slots[index];
+      if (!slot || slot.status !== "ready" || !slot.candidate) return undefined;
+      return slot.candidate.deliveryWebp;
+    },
+
+    dispose() {
+      disposed = true;
+      if (currentRun) {
+        currentRun.abortController?.abort();
+        currentRun.abortController = null;
+        currentRun = null;
+      }
+    },
+  };
+}
