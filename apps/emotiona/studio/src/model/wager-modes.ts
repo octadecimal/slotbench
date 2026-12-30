@@ -27,19 +27,41 @@ import { reelHeightFor } from "./grid-dimensions";
  * Enabled in Slice 6 once Targets, Generate, Analyze, Playtest, RoundPlayer,
  * and Export are all wager-aware.
  */
+const legacyBaseMathLengths: Readonly<Record<string, number>> = {
+  "emotiona-lines-math": 10,
+  "emotiona-win-rules-math": 4,
+  "emotiona-free-spins-math": 5,
+  "emotiona-grid-effects-math": 4,
+};
+
 export function extractSnapshotWagerMode(data: unknown): WagerMode | undefined {
   if (typeof data !== "object" || data === null || Array.isArray(data)) {
-    return undefined;
+    throw new Error("Invalid generation snapshot");
   }
   const snapshot = (data as Record<string, unknown>).snapshot;
   let tuple: unknown = snapshot;
   if (Array.isArray(tuple) && tuple[0] === "emotiona-maximum-return-math") {
+    if (tuple.length !== 3) {
+      throw new Error("Invalid maximum return math snapshot");
+    }
     tuple = tuple[1];
   }
-  if (!Array.isArray(tuple) || tuple[0] !== composedMathTag) {
+  if (!Array.isArray(tuple) || typeof tuple[0] !== "string") {
+    throw new Error("Invalid math snapshot");
+  }
+  if (tuple[0] === composedMathTag) {
+    return readCanonicalComposedWagerMode(snapshot);
+  }
+  const expectedLength = legacyBaseMathLengths[tuple[0]];
+  if (expectedLength !== undefined && tuple.length === expectedLength) {
     return undefined;
   }
-  return readCanonicalComposedWagerMode(snapshot);
+  throw new Error(`Unrecognized math snapshot tag: ${tuple[0]}`);
+}
+
+export function readSnapshotWagerCost(data: unknown): bigint {
+  const mode = extractSnapshotWagerMode(data);
+  return mode ? wagerModeCost(mode) : baseWager;
 }
 
 export const WAGER_MODES_UI_ENABLED = true;

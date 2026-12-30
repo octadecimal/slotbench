@@ -223,11 +223,14 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
   test("scene looks different at 20% and 180%, matches after Undo, holds pose, and loops from start", async ({
     page,
   }) => {
+    await page.clock.install();
     const bundle = loadBundle(sampleRoot);
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await page.clock.pauseAt(Date.now() + 10_000);
+    await page.clock.runFor(64);
 
     await openMovementClip(page, "Pip the fox", "cheer");
     await page.getByRole("radio", { name: "Solo" }).click();
@@ -4192,5 +4195,302 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     expect(
       await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
     ).toBeCloseTo(0, 0);
+  });
+
+  test("Item J: a fresh non-repeating keydown after a missed keyup clears cancelledKeys while repeats stay dead", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+
+    await page.locator(".rail-row", { hasText: "Pip the fox" }).click();
+    await page.locator(".clip", { hasText: "idle" }).click();
+    await pauseIfPlaying(page);
+
+    const hold = page.locator("#s-hold");
+    const strength = page.locator("#s-strength");
+    await hold.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.locator('output[for="s-hold"]')).toHaveText("0.1 s");
+
+    // Hold ArrowRight on Strength via CDP (missed keyup), undo it (marks ArrowRight cancelled), then blur
+    const cdp = await page.context().newCDPSession(page);
+    await strength.focus();
+    await cdp.send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "ArrowRight",
+      code: "ArrowRight",
+      windowsVirtualKeyCode: 39,
+    });
+    await page.keyboard.press("Control+z");
+    await expect(page.locator('output[for="s-hold"]')).toHaveText("0.0 s");
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+
+    // A repeating keydown of that ended press stays dead
+    await hold.focus();
+    await hold.evaluate((el) => {
+      el.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ArrowRight",
+          repeat: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await expect(page.locator('output[for="s-hold"]')).toHaveText("0.0 s");
+
+    // A fresh non-repeating press clears the old mark and works on the first press
+    await page.keyboard.press("ArrowRight");
+    await expect(page.locator('output[for="s-hold"]')).toHaveText("0.1 s");
+  });
+
+  test("Item L / Finding 1: ended contact never changes Strength across all 5 input orders (two fingers, mouse->finger, finger->mouse, mouse->key, finger->key)", async ({
+    page,
+  }) => {
+    const puts: MotionDocument[] = [];
+    const bundle = loadBundle(sampleRoot);
+    await mountMockStore(page, {
+      ...bundle,
+      title: "Starlight Meadow",
+      onPut: (body) => {
+        if (body.motion) puts.push(structuredClone(body.motion));
+      },
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+
+    await page.locator(".rail-row", { hasText: "Pip the fox" }).click();
+    await page.locator(".clip", { hasText: "idle" }).click();
+    await pauseIfPlaying(page);
+
+    const cdp = await page.context().newCDPSession(page);
+    const str = page.locator("#s-strength");
+    const strOut = page.locator('output[for="s-strength"]');
+    const box = await str.boundingBox();
+    if (!box) throw new Error("Missing #s-strength box");
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+
+    const readSavedStrength = (
+      doc: MotionDocument | undefined,
+    ): number | null => {
+      const clip = doc?.clips.find(
+        (c) =>
+          c.kind === "movement" &&
+          c.name === "idle" &&
+          c.target.kind === "element" &&
+          c.target.id === "guardian",
+      );
+      return clip && clip.kind === "movement" ? clip.strength : null;
+    };
+
+    const orders = [
+      "two-fingers",
+      "mouse-then-finger",
+      "finger-then-mouse",
+      "mouse-then-key",
+      "finger-then-key",
+    ] as const;
+
+    for (const order of orders) {
+      // Reset Strength to 100% first, then seed an undoable edit on Hold so Ctrl+Z undoes Hold (not Strength).
+      if ((await strOut.textContent()) !== "100%") {
+        const resetPuts = puts.length;
+        await str.fill("100");
+        await expect.poll(() => puts.length).toBe(resetPuts + 1);
+      }
+      await expect(strOut).toHaveText("100%");
+      await page.locator("#s-hold").focus();
+      const holdBefore = puts.length;
+      await page.keyboard.press("ArrowRight");
+      await expect.poll(() => puts.length).toBe(holdBefore + 1);
+
+      const firstIsTouch =
+        order === "two-fingers" ||
+        order === "finger-then-mouse" ||
+        order === "finger-then-key";
+      const secondIsTouch =
+        order === "two-fingers" || order === "mouse-then-finger";
+      const secondIsMouse = order === "finger-then-mouse";
+      const secondIsKey =
+        order === "mouse-then-key" || order === "finger-then-key";
+
+      // 1. First contact drags right from center (+35 px), then Ctrl+Z ends it while still held.
+      if (firstIsTouch) {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchStart",
+          touchPoints: [{ x: cx, y: cy, id: 1 }],
+        });
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x: cx + 35, y: cy, id: 1 }],
+        });
+      } else {
+        await cdp.send("Input.dispatchMouseEvent", {
+          type: "mousePressed",
+          x: cx,
+          y: cy,
+          button: "left",
+          buttons: 1,
+          clickCount: 1,
+        });
+        await cdp.send("Input.dispatchMouseEvent", {
+          type: "mouseMoved",
+          x: cx + 35,
+          y: cy,
+          button: "left",
+          buttons: 1,
+        });
+      }
+      await page.keyboard.press("Control+z");
+      await expect(strOut).toHaveText("100%");
+
+      const putsBeforeSecond = puts.length;
+
+      // 2. Open second press sets a new value (< 100%).
+      if (order === "two-fingers") {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchStart",
+          touchPoints: [
+            { x: cx + 35, y: cy, id: 1 },
+            { x: cx - 25, y: cy, id: 2 },
+          ],
+        });
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [
+            { x: cx + 35, y: cy, id: 1 },
+            { x: cx - 45, y: cy, id: 2 },
+          ],
+        });
+      } else if (order === "mouse-then-finger") {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchStart",
+          touchPoints: [{ x: cx - 25, y: cy, id: 2 }],
+        });
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x: cx - 45, y: cy, id: 2 }],
+        });
+      } else if (secondIsMouse) {
+        await cdp.send("Input.dispatchMouseEvent", {
+          type: "mousePressed",
+          x: cx - 25,
+          y: cy,
+          button: "left",
+          buttons: 1,
+          clickCount: 1,
+        });
+        await cdp.send("Input.dispatchMouseEvent", {
+          type: "mouseMoved",
+          x: cx - 45,
+          y: cy,
+          button: "left",
+          buttons: 1,
+        });
+      } else if (secondIsKey) {
+        await str.focus();
+        await page.keyboard.down("ArrowLeft");
+      }
+
+      const expectedPctText = (await strOut.textContent())?.trim() ?? "";
+      const expectedPct = Number(expectedPctText.replace("%", ""));
+      expect(
+        expectedPct,
+        `${order}: second press must lower Strength`,
+      ).toBeLessThan(100);
+      expect(puts.length, `${order}: no save while open press is held`).toBe(
+        putsBeforeSecond,
+      );
+
+      // 3. Move the still-held ENDED first contact far right (+65 px): must NOT change value or save.
+      if (order === "two-fingers") {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [
+            { x: cx + 65, y: cy, id: 1 },
+            { x: cx - 45, y: cy, id: 2 },
+          ],
+        });
+      } else if (firstIsTouch) {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x: cx + 65, y: cy, id: 1 }],
+        });
+      } else {
+        await cdp.send("Input.dispatchMouseEvent", {
+          type: "mouseMoved",
+          x: cx + 65,
+          y: cy,
+          button: "left",
+          buttons: 1,
+        });
+      }
+      await expect(strOut, `${order}: ended contact move ignored`).toHaveText(
+        expectedPctText,
+      );
+      expect(puts.length, `${order}: ended contact move saves nothing`).toBe(
+        putsBeforeSecond,
+      );
+
+      // 4. Lift the ended first contact: must change NOTHING and save NOTHING.
+      if (order === "two-fingers") {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchEnd",
+          touchPoints: [{ x: cx + 65, y: cy, id: 1 }],
+        });
+      } else if (firstIsTouch) {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchEnd",
+          touchPoints: [{ x: cx + 65, y: cy, id: 1 }],
+        });
+      } else {
+        await cdp.send("Input.dispatchMouseEvent", {
+          type: "mouseReleased",
+          x: cx + 65,
+          y: cy,
+          button: "left",
+          buttons: 0,
+          clickCount: 1,
+        });
+      }
+      await expect(
+        strOut,
+        `${order}: lifting ended contact keeps value`,
+      ).toHaveText(expectedPctText);
+      expect(puts.length, `${order}: lifting ended contact saves nothing`).toBe(
+        putsBeforeSecond,
+      );
+
+      // 5. Release the open second press: produces EXACTLY ONE save with expectedPct / 100.
+      if (secondIsTouch) {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchEnd",
+          touchPoints: [{ x: cx - 45, y: cy, id: 2 }],
+        });
+      } else if (secondIsMouse) {
+        await cdp.send("Input.dispatchMouseEvent", {
+          type: "mouseReleased",
+          x: cx - 45,
+          y: cy,
+          button: "left",
+          buttons: 0,
+          clickCount: 1,
+        });
+      } else if (secondIsKey) {
+        await page.keyboard.up("ArrowLeft");
+      }
+
+      await expect
+        .poll(() => puts.length, { message: `${order}: exactly 1 save` })
+        .toBe(putsBeforeSecond + 1);
+      await expect(strOut).toHaveText(expectedPctText);
+      expect(readSavedStrength(puts.at(-1))).toBeCloseTo(expectedPct / 100, 4);
+    }
   });
 });

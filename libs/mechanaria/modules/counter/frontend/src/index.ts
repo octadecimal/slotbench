@@ -19,6 +19,7 @@ const riseShare = 0.75;
 const growMs = 200;
 const beatAmplitude = 0.04;
 const beatPeriodMs = 280;
+const leaveFadeMs = 300;
 
 interface Count {
   /** Stops it where it is, and never says that it finished. */
@@ -27,6 +28,7 @@ interface Count {
 }
 
 const easeOut = (u: number) => 1 - (1 - u) * (1 - u);
+const smooth = (u: number) => u * u * (3 - 2 * u);
 
 export const counter = defineModule(descriptor, (context, descriptor) => {
   const { model, references, settings } = context;
@@ -55,6 +57,10 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
 
   let shown = 0n;
   let counting: Count | undefined;
+  let countSeq = 0;
+  let fadeOnSoftReset = false;
+  let fading: (() => void) | undefined;
+  let fadingAmount: bigint | undefined;
   let replayed:
     { readonly amount: bigint; readonly strength: number } | undefined;
   let activeAmount: bigint | undefined;
@@ -100,9 +106,40 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
 
   const show = (next: bigint) => {
     shown = next;
+    text?.fade?.(1);
     text?.write(formatAmount(next));
   };
   const showModel = () => show(BigInt(model.read(amount) as string));
+
+  const stopFade = (clear = true) => {
+    if (!fading) return;
+    fading();
+    fading = undefined;
+    fadingAmount = undefined;
+    text?.fade?.(1);
+    if (clear) {
+      keepScaled(0n);
+      text?.write("");
+    }
+  };
+
+  const startFade = (from: bigint) => {
+    stopFade(false);
+    fadingAmount = from;
+    shown = 0n;
+    fadeOnSoftReset = false;
+    const start = timer.now();
+    text?.write(formatAmount(from));
+    text?.fade?.(1);
+    fading = timer.eachFrame((at) => {
+      const share = Math.min(1, Math.max(0, (at - start) / leaveFadeMs));
+      if (share >= 1) {
+        stopFade(true);
+        return;
+      }
+      text?.fade?.(1 - smooth(share));
+    });
+  };
 
   /** Transforms a box from `part`'s local coordinates into `value`'s local coordinates. */
   const intoValue = (part: StagePart, box: Box): Box => {
@@ -278,11 +315,30 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
   prepareDigits();
   showModel();
   model.subscribe([amount], () => {
-    if (!counting) showModel();
+    if (counting) return;
+    const next = BigInt(model.read(amount) as string);
+    if (next === 0n && shown > 0n && fadeOnSoftReset) {
+      startFade(shown);
+      return;
+    }
+    if (next === 0n && fading) return;
+    if (next === shown && !fading) return;
+    stopFade(false);
+    fadeOnSoftReset = false;
+    show(next);
+  });
+  model.subscribe(["lifecycle"], () => {
+    if (fading && model.read("lifecycle") === "idle") {
+      stopFade(true);
+    }
   });
   model.subscribe(["session.currency", "session.language"], () => {
     prepareDigits();
-    show(shown);
+    if (fading && fadingAmount !== undefined) {
+      text?.write(formatAmount(fadingAmount));
+    } else {
+      show(shown);
+    }
   });
 
   return {
@@ -290,17 +346,34 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
       triggers: {
         async countTo({ amount }) {
           replayed = undefined;
+          stopFade(false);
+          fadeOnSoftReset = false;
+          const seq = ++countSeq;
           counting?.end();
           const to = BigInt(amount as string);
           const duration = durationForRound();
           const strength = strengthForRound();
           if (duration > 0 && to > shown) await count(shown, to, duration);
           else show(to);
-          keepScaled(to, strength);
+          if (seq === countSeq) {
+            keepScaled(to, strength);
+            if (to > 0n) fadeOnSoftReset = true;
+          }
           return { amount: amount as string };
         },
-        reset() {
+        reset(data) {
+          const soft = data?.["soft"] === true;
           replayed = undefined;
+          if (soft && !counting) {
+            if (fading) return;
+            if (shown > 0n && fadeOnSoftReset) {
+              startFade(shown);
+              return;
+            }
+          }
+          countSeq += 1;
+          stopFade(false);
+          fadeOnSoftReset = false;
           counting?.end();
           keepScaled(0n);
           show(0n);
@@ -308,6 +381,9 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
       },
       reads: { isCounting: () => counting !== undefined },
       snap() {
+        countSeq += 1;
+        stopFade(false);
+        fadeOnSoftReset = false;
         counting?.stop();
         if (replayed !== undefined) {
           const { amount: to, strength } = replayed;
@@ -322,6 +398,9 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
     replay: {
       remember() {
         return () => {
+          countSeq += 1;
+          stopFade(false);
+          fadeOnSoftReset = false;
           replayed = undefined;
           counting?.stop();
           keepScaled(0n);
@@ -329,6 +408,9 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
         };
       },
       apply(trigger, data) {
+        countSeq += 1;
+        stopFade(false);
+        fadeOnSoftReset = false;
         if (trigger === "countTo") {
           const to = BigInt((data["amount"] as string | undefined) ?? "0");
           const strength = strengthForRound();

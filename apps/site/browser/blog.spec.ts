@@ -6,6 +6,7 @@ const post = "/blog/one-picture-one-slot-game";
 const breed = "/blog/how-to-breed-a-slot-game";
 const belong = "/blog/the-star-that-didnt-belong";
 const posts = [
+  { path: "/blog/we-asked-for-gold", product: "scenaria" },
   { path: belong, product: "scenaria" },
   { path: calmOrWild, product: "emotiona" },
   { path: post, product: "scenaria" },
@@ -72,6 +73,7 @@ for (const width of widths) {
     await expect(page.locator("#access")).toBeAttached();
     const entries = page.locator("a.entry");
     await expect(entries.locator("h2")).toHaveText([
+      "We asked for a gold bar. We got a mint.",
       "The star that didn’t belong",
       "Same 96%, very different night",
       "One picture in, one slot game out",

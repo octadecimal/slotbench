@@ -130,7 +130,28 @@ async function readMeter(page: Page): Promise<WebGLMeterSnapshot> {
   return page.evaluate(() => window.__mechanariaWebGLMeter!.snapshot());
 }
 
-async function playFastRound(page: Page, skipMs?: number) {
+async function drawEvery(page: Page, intervalMs: number) {
+  const slower = (ms: number) => {
+    const cancel = window.cancelAnimationFrame.bind(window);
+    const waiting = new Set<number>();
+    window.requestAnimationFrame = (draw) => {
+      const id = window.setTimeout(() => {
+        waiting.delete(id);
+        draw(performance.now());
+      }, ms);
+      waiting.add(id);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      if (waiting.delete(id)) window.clearTimeout(id);
+      else cancel(id);
+    };
+  };
+  await page.addInitScript(slower, intervalMs);
+  await page.evaluate(slower, intervalMs);
+}
+
+async function playFastRound(page: Page, skipMs?: number, fastRunMs?: number) {
   const raise = page.getByRole("button", {
     name: "Raise the bet",
     exact: true,
@@ -140,10 +161,13 @@ async function playFastRound(page: Page, skipMs?: number) {
   if (skipMs !== undefined) {
     await page.clock.runFor(skipMs);
     await page.keyboard.press("Space");
+    await page.clock.runFor(1000);
+  } else if (fastRunMs !== undefined) {
+    await page.clock.runFor(fastRunMs);
   }
-  for (let i = 0; i < 60; i++) {
-    await page.clock.runFor(250);
+  for (let i = 0; i < 16; i++) {
     if (await raise.isEnabled()) break;
+    await page.clock.runFor(1000);
   }
   await expect(raise).toBeEnabled();
 }
@@ -417,6 +441,125 @@ test.describe("picture budget and preload", () => {
       allowedNullRounds: new Set([0, 5]),
       // Round 0: first balance-width change + one pooled target; round 4: first special-win word;
       // round 5 & 12: first balance update after viewport turn.
+      allowedNewTextureRounds: new Set([0, 4, 5, 12]),
+    });
+  });
+
+  test("20 rounds of Sample Six with symbols win style compile no shaders and upload only changing balance labels", async ({
+    page,
+  }) => {
+    const rounds = [
+      "loss",
+      "small-win",
+      "line-win",
+      "big-win",
+      "feature",
+      "loss",
+      "small-win",
+      "big-win",
+      "feature",
+      "line-win",
+      "loss",
+      "small-win",
+      "line-win",
+      "big-win",
+      "feature",
+      "loss",
+      "small-win",
+      "big-win",
+      "feature",
+      "loss",
+    ].join(",");
+    await startGameServer(s6Folder, rounds);
+    const url = await clientUrl(s6Folder, "s6");
+    let servedSymbolsStyle = false;
+    await page.route("**/game.json", async (route) => {
+      const response = await route.fetch();
+      const doc = (await response.json()) as {
+        frontend: {
+          children: { winPresentation: { settings: Record<string, unknown> } };
+        };
+      };
+      doc.frontend.children.winPresentation.settings["highlight.style"] =
+        "symbols";
+      servedSymbolsStyle = true;
+      await route.fulfill({
+        response,
+        contentType: "application/json",
+        body: JSON.stringify(doc),
+      });
+    });
+    await page.clock.install();
+    await installWebGLMeter(page);
+    await page.setViewportSize(compactLand);
+    await page.goto(url);
+    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+    expect(servedSymbolsStyle).toBe(true);
+    await holdTime(page);
+    await drawEvery(page, 250);
+    await resetMeter(page);
+
+    const roundList = rounds.split(",");
+    const perRound: RoundAudit[] = [];
+    let prev = await readMeter(page);
+    for (let i = 0; i < 20; i++) {
+      if (i === 5) {
+        await page.setViewportSize(compactPort);
+        await page.clock.runFor(250);
+        const after = await readMeter(page);
+        perRound.push({
+          round: i,
+          phase: "turn-new-size",
+          texturesCreated: after.texturesCreated - prev.texturesCreated,
+          uploads: after.uploads.slice(prev.uploads.length),
+        });
+        prev = after;
+      } else if (i === 12) {
+        await page.setViewportSize(compactLand);
+        await page.clock.runFor(250);
+        const after = await readMeter(page);
+        perRound.push({
+          round: i,
+          phase: "turn-seen-size",
+          texturesCreated: after.texturesCreated - prev.texturesCreated,
+          uploads: after.uploads.slice(prev.uploads.length),
+        });
+        prev = after;
+      }
+      const kind = roundList[i];
+      const runMs =
+        kind === "loss"
+          ? 2000
+          : kind === "small-win" || kind === "line-win"
+            ? 4500
+            : 6500;
+      await playFastRound(page, i === 7 ? 1400 : undefined, runMs);
+      const after = await readMeter(page);
+      perRound.push({
+        round: i,
+        phase: "round",
+        texturesCreated: after.texturesCreated - prev.texturesCreated,
+        uploads: after.uploads.slice(prev.uploads.length),
+      });
+      prev = after;
+    }
+
+    assertTwentyRoundBudget(prev, perRound, {
+      maxCanvases: 2,
+      maxTexturesCreated: 4,
+      maxNullAllocations: 1,
+      maxCanvasUploads: 40,
+      maxLabelCanvasHeight: 128,
+      maxDistinctTextTexIds: 5,
+      allowedWordPattern: /^(?:€[\d,.]+|[A-Za-z][A-Za-z0-9 !+-]*)$/,
+      maxCanvasUploadsForRound: (round, phase) => {
+        if (phase !== "round") return 2;
+        const kind = roundList[round];
+        if (kind === "loss") return 1;
+        if (kind === "feature") return 3;
+        return 2;
+      },
+      allowedNullRounds: new Set([0, 5]),
       allowedNewTextureRounds: new Set([0, 4, 5, 12]),
     });
   });

@@ -304,6 +304,7 @@ export function PlaytestView({
   const [runWagerCache, setRunWagerCache] = useState<{
     readonly key: string;
     readonly mode: WagerMode | undefined;
+    readonly known: boolean;
   } | null>(null);
   const [naturalRefCache, setNaturalRefCache] = useState<{
     readonly key: string;
@@ -328,10 +329,9 @@ export function PlaytestView({
   const effectiveAnteActive =
     activeSource === "natural-draft" && anteMode !== undefined && anteEnabled;
 
-  const runWagerKey =
-    selectedRun && activeSource !== "natural-draft"
-      ? `${selectedRun.id}|${selectedRun.inputDigest}`
-      : null;
+  const runWagerKey = selectedRun
+    ? `${selectedRun.id}|${selectedRun.inputDigest}`
+    : null;
 
   useEffect(() => {
     if (!runWagerKey || !selectedRun) return;
@@ -340,45 +340,59 @@ export function PlaytestView({
     void readGenerationInput(selectedRun.id, controller.signal)
       .then((artifact) => {
         if (controller.signal.aborted) return;
-        const mode =
-          artifact.digest === selectedRun.inputDigest
-            ? (() => {
-                try {
-                  return extractSnapshotWagerMode(artifact.data);
-                } catch {
-                  return undefined;
-                }
-              })()
-            : undefined;
-        setRunWagerCache({ key: runWagerKey, mode });
+        if (
+          artifact.digest !== selectedRun.inputDigest ||
+          typeof artifact.data !== "object" ||
+          artifact.data === null ||
+          Array.isArray(artifact.data) ||
+          !("snapshot" in artifact.data)
+        ) {
+          setRunWagerCache({ key: runWagerKey, mode: undefined, known: false });
+          return;
+        }
+        try {
+          const mode = extractSnapshotWagerMode(artifact.data);
+          setRunWagerCache({ key: runWagerKey, mode, known: true });
+        } catch {
+          setRunWagerCache({ key: runWagerKey, mode: undefined, known: false });
+        }
       })
       .catch(() => {
         if (!controller.signal.aborted) {
-          setRunWagerCache({ key: runWagerKey, mode: undefined });
+          setRunWagerCache({ key: runWagerKey, mode: undefined, known: false });
         }
       });
     return () => controller.abort();
   }, [runWagerCache?.key, runWagerKey, selectedRun]);
 
-  const lockedRunWagerMode: WagerMode | undefined =
-    runWagerKey !== null && runWagerCache?.key === runWagerKey
-      ? runWagerCache.mode
-      : history.length > 0
-        ? roundWagerMode(history[history.length - 1]!)
-        : undefined;
+  const runWagerKnown =
+    runWagerKey !== null &&
+    runWagerCache?.key === runWagerKey &&
+    runWagerCache.known;
+  const lockedRunWagerMode: WagerMode | undefined = runWagerKnown
+    ? runWagerCache.mode
+    : activeSource !== "natural-draft" && history.length > 0
+      ? roundWagerMode(history[history.length - 1]!)
+      : undefined;
   const lockedRunWagerMicros = lockedRunWagerMode
     ? wagerModeCost(lockedRunWagerMode)
     : baseWager;
 
+  const activeDraftModeId =
+    effectiveAnteActive && anteMode ? anteMode.id : linesMode.id;
+  const activeDraftWagerMicros =
+    effectiveAnteActive && anteMode ? BigInt(anteMode.cost) : baseWager;
+  const naturalDraftMatchesRun =
+    runWagerKnown &&
+    (lockedRunWagerMode?.id ?? linesMode.id) === activeDraftModeId &&
+    lockedRunWagerMicros === activeDraftWagerMicros;
+
   const naturalRefWagerMicros =
     activeSource === "natural-draft"
-      ? effectiveAnteActive && anteMode
-        ? BigInt(anteMode.cost)
-        : baseWager
+      ? activeDraftWagerMicros
       : lockedRunWagerMicros;
   const naturalRefWagerReady =
-    activeSource === "natural-draft" ||
-    (runWagerKey !== null && runWagerCache?.key === runWagerKey);
+    activeSource === "natural-draft" ? naturalDraftMatchesRun : runWagerKnown;
   const naturalRunKey =
     naturalRefWagerReady &&
     selectedRun &&

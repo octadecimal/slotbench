@@ -497,6 +497,9 @@ export async function exportScene(options: ExportSceneOptions): Promise<ExportSc
       throw new Error(`Scene ${opened.scene.sceneId} is not built`);
     }
     const parsed = BuiltScene.parse(opened.scene);
+    if (parsed.night !== undefined) {
+      throw new Error('Cannot export a scene with Night enabled to Mechanaria. Return the scene to Day before exporting.');
+    }
     const ids = collectUsedImageIds(parsed);
 
     const filesMap = new Map<string, { batch: string; format: string; sha256: string }>();

@@ -32,6 +32,7 @@ export function SceneStage() {
   const controllerRef = useRef<LivePictureController | null>(null);
   const tagNodesRef = useRef<Map<string, HTMLSpanElement>>(new Map());
   const hereLabelRef = useRef<HTMLSpanElement | null>(null);
+  const labelObserverRef = useRef<ResizeObserver | null>(null);
   const hereAnchorRef = useRef<{
     readonly leftPct: number;
     readonly widthPct: number;
@@ -56,6 +57,9 @@ export function SceneStage() {
   const reportMomentDone = studio?.reportMomentDone;
   const reportMomentDoneRef = useRef(reportMomentDone);
   reportMomentDoneRef.current = reportMomentDone;
+  const reportSoloTimeSave = studio?.reportSoloTimeSave;
+  const reportSoloTimeSaveRef = useRef(reportSoloTimeSave);
+  reportSoloTimeSaveRef.current = reportSoloTimeSave;
 
   // Keep latest values in refs for initial mount without tearing down the canvas on layout/play/clip changes.
   const latestRef = useRef({
@@ -125,6 +129,9 @@ export function SceneStage() {
       onActiveClipChange: (clipId) => {
         if (!cancelled) reportActiveClipChangeRef.current?.(clipId);
       },
+      onSoloTimeSave: (clipId, progressMs) => {
+        if (!cancelled) reportSoloTimeSaveRef.current?.(clipId, progressMs);
+      },
       onMomentProgress: (timeMs, done) => {
         if (!cancelled) reportMomentProgressRef.current?.(timeMs, done);
       },
@@ -142,32 +149,18 @@ export function SceneStage() {
         }
         instance = created;
         controllerRef.current = created;
-        registerLivePicture(created);
-        // Apply any layout/playing/motion/solo/clip changes that happened while textures decoded.
+        // Apply any layout/playing/motion/solo changes that happened while textures decoded
+        // before handing the controller to StudioProvider, whose single playback effect starts
+        // any waiting moment, open editor clip/sequence, or selected list clip.
         created.setLayout(latestRef.current.layout);
-        created.setPlaying(latestRef.current.playing);
         created.update(
           latestRef.current.motion,
           latestRef.current.playableClipIds ?? new Set<string>(),
           latestRef.current.playableIdleClipIds ?? new Set<string>(),
         );
         created.setSoloTarget(latestRef.current.soloTarget);
-        if (latestRef.current.activeClipId !== null) {
-          const activeClip = latestRef.current.motion?.clips.find(
-            (c) => c.id === latestRef.current.activeClipId,
-          );
-          const started = created.playClip(latestRef.current.activeClipId, {
-            loop:
-              activeClip?.kind === "effect" || activeClip?.kind === "movement",
-            keepPaused: !latestRef.current.playing,
-          });
-          if (!started) {
-            reportActiveClipChangeRef.current?.(null);
-          }
-        }
-        if (latestRef.current.activeMoment !== null) {
-          created.setMoment(latestRef.current.activeMoment, true);
-        }
+        created.setPlaying(latestRef.current.playing);
+        registerLivePicture(created);
       })
       .catch(() => {
         if (cancelled) return;
@@ -350,22 +343,51 @@ export function SceneStage() {
     labelEl.style.left = `${clampedLeft.toFixed(1)}px`;
   }, []);
 
+  const latestLayoutRef = useRef({
+    tags: layoutVisibleTags,
+    here: layoutHereLabel,
+  });
+  latestLayoutRef.current = { tags: layoutVisibleTags, here: layoutHereLabel };
+
   useLayoutEffect(() => {
     layoutVisibleTags();
   }, [layoutVisibleTags]);
 
+  const hasAnalysis = Boolean(analysis);
   useEffect(() => {
     const stageBox = stageBoxRef.current;
     if (!stageBox || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      layoutVisibleTags();
-      layoutHereLabel();
+    const observer = new ResizeObserver((entries) => {
+      let needTags = false;
+      let needHere = false;
+      for (const entry of entries) {
+        if (entry.target === stageBox) {
+          needTags = true;
+          needHere = true;
+        } else if (entry.target === hereLabelRef.current) {
+          needHere = true;
+        } else {
+          needTags = true;
+        }
+      }
+      if (needTags) latestLayoutRef.current.tags();
+      if (needHere) latestLayoutRef.current.here();
     });
+    labelObserverRef.current = observer;
     observer.observe(stageBox);
+    for (const tagEl of tagNodesRef.current.values()) {
+      observer.observe(tagEl);
+    }
+    if (hereLabelRef.current) {
+      observer.observe(hereLabelRef.current);
+    }
     return () => {
       observer.disconnect();
+      if (labelObserverRef.current === observer) {
+        labelObserverRef.current = null;
+      }
     };
-  }, [layoutVisibleTags, layoutHereLabel]);
+  }, [hasAnalysis]);
 
   useEffect(() => {
     if (studio?.pickingMode === null) {
@@ -649,7 +671,16 @@ export function SceneStage() {
                 />
               ) : null}
               <span
-                ref={hereLabelRef}
+                ref={(node) => {
+                  const prev = hereLabelRef.current;
+                  if (prev && prev !== node) {
+                    labelObserverRef.current?.unobserve(prev);
+                  }
+                  hereLabelRef.current = node;
+                  if (node && node !== prev) {
+                    labelObserverRef.current?.observe(node);
+                  }
+                }}
                 className={`here-label${hereOverlay.isGame ? " game" : ""}`}
                 style={hereOverlay.labelStyle}
               >
@@ -819,8 +850,18 @@ export function SceneStage() {
                       className="tag"
                       aria-hidden="true"
                       ref={(node) => {
-                        if (node) tagNodesRef.current.set(hit.key, node);
-                        else tagNodesRef.current.delete(hit.key);
+                        const prev = tagNodesRef.current.get(hit.key);
+                        if (prev && prev !== node) {
+                          labelObserverRef.current?.unobserve(prev);
+                        }
+                        if (node) {
+                          tagNodesRef.current.set(hit.key, node);
+                          if (node !== prev) {
+                            labelObserverRef.current?.observe(node);
+                          }
+                        } else {
+                          tagNodesRef.current.delete(hit.key);
+                        }
                       }}
                     >
                       <i className={hit.item.moves ? "mark" : "mark off"} />

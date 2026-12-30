@@ -291,9 +291,9 @@ export class SceneController {
         if (taken === undefined || this.candidate) return;
         settle(taken);
       });
-      this.applyCandidate(revision, async () => {
+      this.applyCandidate(revision, async signal => {
         try {
-          const scene = await this.session.api.save({ path: '/commands', body });
+          const scene = await this.session.api.save({ path: '/commands', body }, signal);
           if (!scene) throw new Rejected('The scene could not be read. Check it and apply again.');
           taken = true;
           return { scene, inverse };

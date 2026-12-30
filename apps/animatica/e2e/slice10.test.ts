@@ -3730,4 +3730,378 @@ test.describe("Slice 10: live effects", () => {
       }
     }
   }
+
+  test("Item K: cancelling or undoing a shortened Lasts below elapsed + 0.5 s while paused restores the exact picture and time", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    const bundle = loadBundle(sampleRoot, false);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await page.clock.pauseAt(Date.now() + 10_000);
+    await page.clock.runFor(64);
+
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "New clip for the scene" })
+      .getByRole("button", { name: /^Coins/ })
+      .click();
+    await expect(page.locator("#fx-lasts")).toHaveValue("3.6");
+    await pauseIfPlaying(page);
+
+    await page.evaluate(() => {
+      window.__animatica?.seek(0);
+      window.__animatica?.seek(60_200);
+    });
+    const before = await page.evaluate(() => ({
+      startAt: window.__animatica?.getLiveStats()?.activeSoloStartAt ?? null,
+      count: window.__animatica?.getLiveStats()?.particleCount ?? 0,
+    }));
+    expect(before.startAt).toBe(57_400);
+    expect(before.count).toBeGreaterThan(10);
+    const shotBefore = await page.locator(".stage-canvas canvas").screenshot();
+
+    // 1. Shorten Lasts below 2.8 s (to 2.1 s, so 2.1 + 0.5 = 2.6 < 2.8) and cancel with Escape
+    const lasts = page.locator("#fx-lasts");
+    await lasts.dispatchEvent("pointerdown", {
+      pointerId: 1,
+      pointerType: "mouse",
+      button: 0,
+    });
+    await lasts.evaluate((el) => {
+      if (!(el instanceof HTMLInputElement)) return;
+      Reflect.set(HTMLInputElement.prototype, "value", "2.1", el);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await expect(lasts).toHaveValue("2.1");
+    await page.keyboard.press("Escape");
+    await lasts.dispatchEvent("pointerup", {
+      pointerId: 1,
+      pointerType: "mouse",
+      button: 0,
+    });
+    await expect(lasts).toHaveValue("3.6");
+
+    const afterEsc = await page.evaluate(() => ({
+      startAt: window.__animatica?.getLiveStats()?.activeSoloStartAt ?? null,
+      count: window.__animatica?.getLiveStats()?.particleCount ?? 0,
+    }));
+    expect(afterEsc.startAt).toBe(before.startAt);
+    expect(afterEsc.count).toBe(before.count);
+    expect(
+      Buffer.compare(
+        shotBefore,
+        await page.locator(".stage-canvas canvas").screenshot(),
+      ),
+    ).toBe(0);
+
+    // 2. Shorten Lasts to 2.1 s, commit, and Undo with Ctrl+Z
+    await lasts.fill("2.1");
+    await expect(lasts).toHaveValue("2.1");
+    await page.keyboard.press("Control+z");
+    await expect(lasts).toHaveValue("3.6");
+
+    const afterUndo = await page.evaluate(() => ({
+      startAt: window.__animatica?.getLiveStats()?.activeSoloStartAt ?? null,
+      count: window.__animatica?.getLiveStats()?.particleCount ?? 0,
+    }));
+    expect(afterUndo.startAt).toBe(before.startAt);
+    expect(afterUndo.count).toBe(before.count);
+    expect(
+      Buffer.compare(
+        shotBefore,
+        await page.locator(".stage-canvas canvas").screenshot(),
+      ),
+    ).toBe(0);
+  });
+
+  test("Item K / Finding 4: paused effect keeps exact picture and time after Spin (This clip and auto-finish) when shortening Lasts is cancelled or undone", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    const bundle = loadBundle(sampleRoot, false);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await page.clock.pauseAt(Date.now() + 10_000);
+    await page.clock.runFor(64);
+
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    await page.locator(".crow .clip", { hasText: "sheen" }).click();
+    const lasts = page.locator("#fx-lasts");
+    await expect(lasts).toBeVisible();
+    const originalLasts = await lasts.inputValue();
+    expect(Number(originalLasts)).toBeGreaterThanOrEqual(3);
+    await pauseIfPlaying(page);
+
+    await page.evaluate(() => {
+      window.__animatica?.seek(0);
+      window.__animatica?.seek(2800);
+    });
+    const getElapsed = () =>
+      page.evaluate(() => {
+        const s = window.__animatica?.getLiveStats();
+        if (!s || s.activeSoloStartAt === null) return null;
+        return s.clockMs - s.activeSoloStartAt;
+      });
+    expect(await getElapsed()).toBe(2800);
+
+    const verifyShortenCancelAndUndo = async () => {
+      expect(await getElapsed()).toBe(2800);
+      expect(
+        await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
+      ).toBe(false);
+      const shotBefore = await page
+        .locator(".stage-canvas canvas")
+        .screenshot();
+
+      // Drag Lasts to 1.3 s (< 2.8 - 0.5) and cancel with Escape
+      await lasts.dispatchEvent("pointerdown", {
+        pointerId: 1,
+        pointerType: "mouse",
+        button: 0,
+      });
+      await lasts.evaluate((el) => {
+        if (!(el instanceof HTMLInputElement)) return;
+        Reflect.set(HTMLInputElement.prototype, "value", "1.3", el);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await expect(lasts).toHaveValue("1.3");
+      await page.keyboard.press("Escape");
+      await lasts.dispatchEvent("pointerup", {
+        pointerId: 1,
+        pointerType: "mouse",
+        button: 0,
+      });
+      await expect(lasts).toHaveValue(originalLasts);
+      expect(await getElapsed()).toBe(2800);
+      expect(
+        Buffer.compare(
+          shotBefore,
+          await page.locator(".stage-canvas canvas").screenshot(),
+        ),
+      ).toBe(0);
+
+      // Commit 1.3 s and Undo with Ctrl+Z
+      await lasts.fill("1.3");
+      await expect(lasts).toHaveValue("1.3");
+      await page.keyboard.press("Control+z");
+      await expect(lasts).toHaveValue(originalLasts);
+      expect(await getElapsed()).toBe(2800);
+      expect(
+        Buffer.compare(
+          shotBefore,
+          await page.locator(".stage-canvas canvas").screenshot(),
+        ),
+      ).toBe(0);
+    };
+
+    // 1. Run Spin and return via "This clip"
+    await page.locator(".moments-seg button", { hasText: "Spin" }).click();
+    await page.clock.runFor(200);
+    await page.locator(".moments-seg button", { hasText: "This clip" }).click();
+    await verifyShortenCancelAndUndo();
+
+    // 2. Run Spin and let it auto-finish
+    await page.locator(".moments-seg button", { hasText: "Spin" }).click();
+    const spinDuration = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.momentDurationMs ?? null,
+    );
+    expect(spinDuration).not.toBeNull();
+    if (spinDuration === null) throw new Error("Missing spin duration");
+    await page.clock.runFor(spinDuration + 200);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => window.__animatica?.getLiveStats()?.momentDurationMs ?? null,
+        ),
+      )
+      .toBeNull();
+    await verifyShortenCancelAndUndo();
+  });
+
+  test("Round 3: effect off-stage actions (Pause, Play, nothing) win across Undo, choosing Pip again, and layout return in Portrait and Landscape", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    const bundle = loadBundle(sampleRoot, false);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await page.clock.pauseAt(Date.now() + 10_000);
+    await page.clock.runFor(64);
+
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    await page.locator(".crow .clip", { hasText: "sheen" }).click();
+    const where = page.locator("#where");
+    await expect(where).toBeVisible();
+
+    const getElapsed = () =>
+      page.evaluate(() => {
+        const s = window.__animatica?.getLiveStats();
+        if (!s || s.activeSoloStartAt === null) return null;
+        return s.clockMs - s.activeSoloStartAt;
+      });
+    const setPaused = async (wantPaused: boolean) => {
+      const btn = page.getByRole("button", {
+        name: wantPaused ? "Pause everything" : "Play everything",
+      });
+      if (await btn.isVisible()) await btn.click();
+    };
+
+    const cases: readonly {
+      readonly label: string;
+      readonly mode: "portrait-target" | "layout-turn";
+      readonly startPlaying: boolean;
+      readonly whileOff: "pause" | "play" | "nothing";
+      readonly returnBy: "undo" | "choose-pip" | "landscape";
+      readonly expectPlaying: boolean;
+    }[] = [
+      {
+        label: "Portrait target: Pause while playing -> Undo",
+        mode: "portrait-target",
+        startPlaying: true,
+        whileOff: "pause",
+        returnBy: "undo",
+        expectPlaying: false,
+      },
+      {
+        label: "Portrait target: Pause while playing -> choose Pip",
+        mode: "portrait-target",
+        startPlaying: true,
+        whileOff: "pause",
+        returnBy: "choose-pip",
+        expectPlaying: false,
+      },
+      {
+        label: "Portrait target: Play while paused -> Undo",
+        mode: "portrait-target",
+        startPlaying: false,
+        whileOff: "play",
+        returnBy: "undo",
+        expectPlaying: true,
+      },
+      {
+        label: "Portrait target: nothing (playing) -> Undo",
+        mode: "portrait-target",
+        startPlaying: true,
+        whileOff: "nothing",
+        returnBy: "undo",
+        expectPlaying: true,
+      },
+      {
+        label: "Portrait target: nothing (paused) -> choose Pip",
+        mode: "portrait-target",
+        startPlaying: false,
+        whileOff: "nothing",
+        returnBy: "choose-pip",
+        expectPlaying: false,
+      },
+      {
+        label: "Landscape->Portrait: Pause while playing -> Landscape",
+        mode: "layout-turn",
+        startPlaying: true,
+        whileOff: "pause",
+        returnBy: "landscape",
+        expectPlaying: false,
+      },
+      {
+        label: "Landscape->Portrait: Play while paused -> Landscape",
+        mode: "layout-turn",
+        startPlaying: false,
+        whileOff: "play",
+        returnBy: "landscape",
+        expectPlaying: true,
+      },
+      {
+        label: "Landscape->Portrait: nothing (paused) -> Landscape",
+        mode: "layout-turn",
+        startPlaying: false,
+        whileOff: "nothing",
+        returnBy: "landscape",
+        expectPlaying: false,
+      },
+    ];
+
+    for (const c of cases) {
+      if (c.mode === "portrait-target") {
+        await page.getByRole("radio", { name: "Portrait" }).click();
+        await where.selectOption("element:guardian");
+      } else {
+        await page.getByRole("radio", { name: "Landscape" }).click();
+        await where.selectOption("element:signpost");
+      }
+      await setPaused(true);
+      await page.evaluate(() => {
+        window.__animatica?.seek(0);
+        window.__animatica?.seek(800);
+      });
+      if (c.startPlaying) {
+        await setPaused(false);
+        await page.clock.runFor(64);
+      }
+      const timeBefore = await getElapsed();
+      if (timeBefore === null) throw new Error(`${c.label}: missing time`);
+
+      // Take effect off stage (Stone signpost is hidden in Portrait)
+      if (c.mode === "portrait-target") {
+        await where.selectOption("element:signpost");
+      } else {
+        await page.getByRole("radio", { name: "Portrait" }).click();
+      }
+      await expect.poll(getElapsed).toBeNull();
+
+      // Action while off stage
+      if (c.whileOff === "pause") {
+        await setPaused(true);
+      } else if (c.whileOff === "play") {
+        await setPaused(false);
+      }
+      await page.clock.runFor(240);
+
+      // Bring effect back
+      if (c.returnBy === "undo") {
+        await page.keyboard.press("Control+z");
+      } else if (c.returnBy === "choose-pip") {
+        await where.selectOption("element:guardian");
+      } else {
+        await page.getByRole("radio", { name: "Landscape" }).click();
+      }
+
+      await expect
+        .poll(getElapsed, { message: `${c.label}: restored time` })
+        .toBe(timeBefore);
+      expect(
+        await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
+        `${c.label}: playing state`,
+      ).toBe(c.expectPlaying);
+
+      await page.clock.runFor(160);
+      const afterAdvance = await getElapsed();
+      if (c.expectPlaying) {
+        expect(
+          afterAdvance ?? -1,
+          `${c.label}: advances when playing`,
+        ).toBeGreaterThanOrEqual(timeBefore + 128);
+      } else {
+        expect(afterAdvance, `${c.label}: stands still when paused`).toBe(
+          timeBefore,
+        );
+      }
+    }
+  });
 });

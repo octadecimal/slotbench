@@ -9,6 +9,9 @@ import {
 import { Activity } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GenerationReport } from "../runs/report";
+import { composedMathTag } from "../round-contract/composed";
+import * as generationClient from "../runs/client";
+import * as naturalEvidence from "../runs/natural-evidence";
 import type { SavedGenerationRun } from "../runs/selection";
 import {
   getPreferences,
@@ -3920,6 +3923,106 @@ describe("LiveMathCabinet variable dimensions and staggered layouts", () => {
       fetchSpy.mockRestore();
       winSpy.mockRestore();
       featureSpy.mockRestore();
+    }
+  });
+
+  it("hides natural expected markers on Natural draft when active wager mode does not match the selected run or is unknown", async () => {
+    const ante = defaultAnteBetMode();
+    const draftVal = decodeLinesDraft({
+      ...orchardFreeSpins,
+      freeSpins: undefined,
+      wagerModes: [ante],
+    });
+    const studioDraft = createStudioDraft(
+      draftVal,
+      decodeLinesDraft,
+      linesMode.id,
+    );
+    const run = {
+      id: "22222222-2222-4222-8222-222222222222",
+      inputDigest: "c".repeat(64),
+      resultDigest: "d".repeat(64),
+    };
+    mockSelection.current = run;
+    mockSelection.report = makeReport();
+    const inputSpy = vi
+      .spyOn(generationClient, "readGenerationInput")
+      .mockResolvedValue({
+        digest: run.inputDigest,
+        data: { snapshot: [composedMathTag, 1, 2, 3, 4, 5, 6, 7] },
+      });
+    const naturalSpy = vi
+      .spyOn(naturalEvidence, "readNaturalEvidence")
+      .mockResolvedValue({
+        version: 1,
+        inputDigest: run.inputDigest,
+        resultDigest: run.resultDigest,
+        snapshotHash: MOCK_HASH,
+        distribution: {
+          method: "enumerated",
+          combinations: "2",
+          counts: { "0": 1, "1750000": 1 },
+        },
+      });
+
+    try {
+      const { unmount } = render(
+        <PlaytestView
+          draft={studioDraft}
+          source={orchardSource}
+          returnStage="game"
+          launchOptions={{ fromStage: "game", source: "natural-draft" }}
+          onClose={vi.fn()}
+          openStage={vi.fn()}
+        />,
+      );
+
+      // Base 1x matches Base 1x run
+      await waitFor(() => {
+        expect(screen.getByText("Expected 87.5%")).toBeInTheDocument();
+        expect(screen.getByText("Expected 50.0% hit")).toBeInTheDocument();
+      });
+
+      // Toggle Ante Bet ON -> Base run no longer matches Ante Bet, so expected hides
+      fireEvent.click(screen.getByTestId("playtest-ante-toggle"));
+      await waitFor(() => {
+        expect(screen.queryByText(/^Expected /u)).toBeNull();
+        expect(screen.getByText("Natural expected n/a")).toBeInTheDocument();
+      });
+
+      // Toggle Ante Bet OFF -> Base 1x matches again, expected returns
+      fireEvent.click(screen.getByTestId("playtest-ante-toggle"));
+      await waitFor(() => {
+        expect(screen.getByText("Expected 87.5%")).toBeInTheDocument();
+        expect(screen.getByText("Expected 50.0% hit")).toBeInTheDocument();
+      });
+      unmount();
+
+      // Unknown run mode (malformed snapshot) counts as not matching
+      const malformedPromise = Promise.resolve({
+        digest: run.inputDigest,
+        data: { snapshot: ["unrecognized-tag"] },
+      });
+      inputSpy.mockReturnValueOnce(malformedPromise);
+      render(
+        <PlaytestView
+          draft={studioDraft}
+          source={orchardSource}
+          returnStage="game"
+          launchOptions={{ fromStage: "game", source: "natural-draft" }}
+          onClose={vi.fn()}
+          openStage={vi.fn()}
+        />,
+      );
+      await waitFor(() => expect(inputSpy).toHaveBeenCalledTimes(2));
+      await act(async () => {
+        await malformedPromise;
+      });
+      expect(screen.getByText("Natural expected n/a")).toBeInTheDocument();
+      expect(screen.queryByText(/^Expected /u)).toBeNull();
+    } finally {
+      inputSpy.mockRestore();
+      naturalSpy.mockRestore();
     }
   });
 });

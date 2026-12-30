@@ -2,11 +2,11 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 /**
- * First-load JavaScript of Pocket Lines (gzip, level 9) immediately before Slice 2
- * (`mechanaria-full-screen-demo/2`, commit `4c5fe0f943`). Games without `page.json`
+ * First-load JavaScript of Pocket Lines (gzip, level 9) on `origin/main` after #948
+ * (commit `74aec4581a`, measured with the same Vite build). Games without `page.json`
  * may add at most 300 bytes gzip for the lazy hook into optional page parts.
  */
-const PRE_SLICE_FIRST_JS_GZIP = 255_198;
+const PRE_SLICE_FIRST_JS_GZIP = 259_539;
 const MAX_HOOK_GROWTH_GZIP = 300;
 
 interface SizeFileEntry {

@@ -1497,7 +1497,7 @@ export async function openSceneFolder(
     readPicture: (pictureId) =>
       inTurn(async (): Promise<Uint8Array> => {
         if (!Id.safeParse(pictureId).success) {
-          throw new Unavailable("Invalid picture id.");
+          throw new Unavailable("Invalid picture id.", "not-found");
         }
         await expectInPlace(root);
         const storedPath = join(root, "scene", "art", `${pictureId}.png`);
@@ -1508,7 +1508,7 @@ export async function openSceneFolder(
         const entry = snap.manifest.images[pictureId];
         const level = entry?.levels[0];
         if (!level) {
-          throw new Unavailable(missingPictureMessage(pictureId));
+          throw new Unavailable(missingPictureMessage(pictureId), "not-found");
         }
         const deliveryPath = join(root, "assets", level.file);
         if (!isInside(root, deliveryPath)) {
@@ -1516,7 +1516,7 @@ export async function openSceneFolder(
         }
         const delivery = await readIfThere(deliveryPath);
         if (!delivery) {
-          throw new Unavailable(missingPictureMessage(pictureId));
+          throw new Unavailable(missingPictureMessage(pictureId), "not-found");
         }
         return new Uint8Array(delivery);
       }),

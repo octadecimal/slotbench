@@ -380,9 +380,11 @@ export function SequenceStrip() {
       const slider = timeSliderRef.current;
       if (ph && track) {
         const liveMs = studio.getSequenceTimeMs();
-        const tMs = liveMs !== null ? liveMs : studio.sequenceTimeMsRef.current;
+        const tMs = liveMs !== null ? liveMs : studio.getClipTimeMs();
+        if (liveMs !== null) {
+          studio.recordLiveClipTime(sequence.id, liveMs);
+        }
         if (tMs <= sequence.length) {
-          studio.sequenceTimeMsRef.current = tMs;
           const x = (tMs / sequence.length) * track.clientWidth;
           ph.style.display = "";
           ph.style.transform = `translateX(${x.toFixed(2)}px)`;
@@ -457,7 +459,7 @@ export function SequenceStrip() {
     cancelGesture,
     seekSequence,
     getSequenceTimeMs,
-    sequenceTimeMsRef,
+    getClipTimeMs,
   } = studio;
 
   const clipById = new Map<string, Clip>(
@@ -478,7 +480,7 @@ export function SequenceStrip() {
 
   const currentLineMs = () => {
     const liveMs = getSequenceTimeMs();
-    const t = liveMs !== null ? liveMs : sequenceTimeMsRef.current;
+    const t = liveMs !== null ? liveMs : getClipTimeMs();
     return Math.max(0, Math.min(sequence.length, t));
   };
 
@@ -953,6 +955,7 @@ export function SequenceStrip() {
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerCancel}
+            onLostPointerCapture={handleLostPointerCapture}
           >
             {rulerTicks.map((s) => (
               <i

@@ -2,7 +2,13 @@ import type { SceneStore } from "@slotbench/animatica-document";
 import { Button, IconButton } from "@slotbench/ui/button";
 import { Chip } from "@slotbench/ui/chip";
 import { ToastHost } from "@slotbench/ui/toast";
-import { useCallback, useState, type CSSProperties } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import mark from "./brand/mark-small.svg";
 import { StudioIcon } from "./icons.tsx";
 import { StudioProvider, useStudio } from "./studio-context.tsx";
@@ -109,6 +115,40 @@ export function Frame({
     if (onRailOpenChange) onRailOpenChange(next);
     else setUncontrolledOpen(next);
   };
+  const railRef = useRef<HTMLElement | null>(null);
+  const prevRailOpenRef = useRef(railOpen);
+  const savedScrollYRef = useRef<number | null>(null);
+  const restoreScrollOnCloseRef = useRef(false);
+
+  useLayoutEffect(() => {
+    const prev = prevRailOpenRef.current;
+    prevRailOpenRef.current = railOpen;
+    if (prev === railOpen) return;
+
+    const toggleEl =
+      railRef.current?.parentElement?.querySelector(".elements-toggle") ?? null;
+    const isPhoneRail =
+      toggleEl !== null && getComputedStyle(toggleEl).display !== "none";
+    if (!isPhoneRail) {
+      savedScrollYRef.current = null;
+      restoreScrollOnCloseRef.current = false;
+      return;
+    }
+
+    if (railOpen) {
+      window.scrollTo({ top: 0, behavior: "instant" });
+      return;
+    }
+
+    if (restoreScrollOnCloseRef.current && savedScrollYRef.current !== null) {
+      window.scrollTo({
+        top: savedScrollYRef.current,
+        behavior: "instant",
+      });
+    }
+    savedScrollYRef.current = null;
+    restoreScrollOnCloseRef.current = false;
+  }, [railOpen]);
 
   const studio = useStudio();
   const sceneSize = studio?.analysis.sceneSize;
@@ -135,6 +175,7 @@ export function Frame({
     >
       <TopBar registry={registry} />
       <nav
+        ref={railRef}
         id="scene-elements"
         className="scene-rail"
         aria-label="Scene elements"
@@ -157,6 +198,12 @@ export function Frame({
           aria-controls="scene-elements"
           aria-expanded={railOpen}
           onClick={() => {
+            if (!railOpen) {
+              savedScrollYRef.current = window.scrollY;
+              restoreScrollOnCloseRef.current = false;
+            } else {
+              restoreScrollOnCloseRef.current = true;
+            }
             setRailOpen(!railOpen);
           }}
         >

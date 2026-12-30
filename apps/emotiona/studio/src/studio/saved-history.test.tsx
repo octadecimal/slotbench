@@ -3098,7 +3098,17 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
   });
 
   describe("autosave recovery", () => {
+    const realSetTimeout = globalThis.setTimeout;
     let activeUnmount: (() => void) | undefined;
+
+    async function settleWithFakeTimers(predicate: () => boolean) {
+      for (let i = 0; i < 50; i += 1) {
+        if (predicate()) return;
+        await act(async () => {
+          await new Promise((resolve) => realSetTimeout(resolve, 10));
+        });
+      }
+    }
 
     afterEach(() => {
       activeUnmount?.();
@@ -3265,6 +3275,9 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(800);
       });
+      await settleWithFakeTimers(
+        () => server.games.get(GAME_1)?.draftVersion === 2,
+      );
       expect(server.games.get(GAME_1)?.draftVersion).toBe(2);
       expect(draft.dirty.get()).toBe(true);
 
@@ -3280,8 +3293,12 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
 
       // Retry must replay op1 idempotently, then save Gem Two as v3
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(3_000);
+        await vi.advanceTimersByTimeAsync(1_500);
       });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_500);
+      });
+      await settleWithFakeTimers(() => !draft.dirty.get());
       expect(draft.dirty.get()).toBe(false);
       expect(server.games.get(GAME_1)?.draftVersion).toBe(3);
       expect(server.games.get(GAME_1)?.editor).toContain("Gem Two");
@@ -3324,6 +3341,17 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(800);
       });
+      await settleWithFakeTimers(
+        () =>
+          screen.queryByRole("button", {
+            name: "Compare with latest saved draft",
+          }) !== null,
+      );
+      expect(
+        screen.getByRole("button", {
+          name: "Compare with latest saved draft",
+        }),
+      ).toBeInTheDocument();
       expect(
         server.operations.filter((op) => op.type === "saveVersionedDraft"),
       ).toHaveLength(1);
@@ -3521,7 +3549,135 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
       expect(server.games.get(GAME_1)?.editor).toContain("Valid Gem");
     });
 
+    it("stops autosave on a permanent 4xx refusal, says this version isn't saved, and retries only on next edit or manual save", async () => {
+      vi.useFakeTimers();
+      const server = createMockGamesServer([makeGame(GAME_1, "My Slot")]);
+      server.setIntercept((op) => {
+        if (op.type !== "saveVersionedDraft") return undefined;
+        if (String(op.editor).includes("Invalid Gem")) {
+          return Response.json(
+            {
+              error: {
+                code: "invalid_game_request",
+                message: "Draft payload rejected by server.",
+                path: null,
+              },
+            },
+            { status: 400 },
+          );
+        }
+        return undefined;
+      });
+      const { draft, view } = renderHistory();
+      activeUnmount = view.unmount;
+      act(() => {
+        draft.edit("Bad edit", (value) => ({
+          ...value,
+          symbols: value.symbols.map((s, i) =>
+            i === 0 ? { ...s, name: "Invalid Gem" } : s,
+          ),
+        }));
+      });
+
+      // 1st autosave fails with 400 -> stops retrying, keeps work in editor, shows plain message
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(800);
+      });
+      expect(
+        server.operations.filter((op) => op.type === "saveVersionedDraft"),
+      ).toHaveLength(1);
+      expect(draft.dirty.get()).toBe(true);
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        /Draft payload rejected by server\..*isn’t saved/iu,
+      );
+
+      // Even after long waits and online event, autosave must NOT repeat the refused version
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(35_000);
+        window.dispatchEvent(new Event("online"));
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+      expect(
+        server.operations.filter((op) => op.type === "saveVersionedDraft"),
+      ).toHaveLength(1);
+      expect(draft.dirty.get()).toBe(true);
+    });
+
+    it("clears the refusal on manual save so a subsequent transient 503 still retries", async () => {
+      vi.useFakeTimers();
+      const server = createMockGamesServer([makeGame(GAME_1, "My Slot")]);
+      let phase: "400" | "503" | "200" = "400";
+      server.setIntercept((op) => {
+        if (op.type !== "saveVersionedDraft") return undefined;
+        if (phase === "400") {
+          return Response.json(
+            {
+              error: {
+                code: "invalid_game_request",
+                message: "Draft payload rejected by server.",
+                path: null,
+              },
+            },
+            { status: 400 },
+          );
+        }
+        if (phase === "503") {
+          return Response.json(
+            {
+              error: {
+                code: "internal_error",
+                message: "503 Service Unavailable",
+                path: null,
+              },
+            },
+            { status: 503 },
+          );
+        }
+        return undefined;
+      });
+      const { draft, view } = renderHistory();
+      activeUnmount = view.unmount;
+      act(() => {
+        draft.edit("Bad edit", (value) => ({
+          ...value,
+          symbols: value.symbols.map((s, i) =>
+            i === 0 ? { ...s, name: "Edited Gem" } : s,
+          ),
+        }));
+      });
+
+      // 1st autosave fails with 400
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(800);
+      });
+      expect(
+        server.operations.filter((op) => op.type === "saveVersionedDraft"),
+      ).toHaveLength(1);
+
+      // User presses Save manually -> hits transient 503 -> autosave must resume retrying
+      phase = "503";
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(
+        server.operations.filter((op) => op.type === "saveVersionedDraft"),
+      ).toHaveLength(2);
+
+      // Server recovers -> autosave retries and succeeds
+      phase = "200";
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+      expect(
+        server.operations.filter((op) => op.type === "saveVersionedDraft"),
+      ).toHaveLength(3);
+      expect(draft.dirty.get()).toBe(false);
+    });
+
     it("keeps a second replacement held when replaying an earlier failed replacement", async () => {
+      vi.useFakeTimers();
       const server = createMockGamesServer([makeGame(GAME_1, "My Slot")]);
       const replayGate = deferred<Response>();
       let saveCalls = 0;
@@ -3556,9 +3712,11 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
         }));
         draft.holdSaving("replaced");
       });
-      const user = userEvent.setup();
-      await user.click(screen.getByRole("button", { name: "Save draft" }));
-      await waitFor(() => expect(saveCalls).toBe(1));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(saveCalls).toBe(1);
 
       // Edit again and trigger manual save to replay Replacement 1
       act(() => {
@@ -3569,10 +3727,11 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
           ),
         }));
       });
-      const retryClick = user.click(
-        screen.getByRole("button", { name: "Retry save" }),
-      );
-      await waitFor(() => expect(saveCalls).toBe(2));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Retry save" }));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(saveCalls).toBe(2);
 
       // While Replacement 1 replay is in flight, Replacement 2 arrives
       act(() => {
@@ -3585,13 +3744,17 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
         draft.holdSaving("replaced");
       });
 
-      replayGate.settle(Response.json({ gameId: GAME_1, draftVersion: 2 }));
-      await retryClick;
+      await act(async () => {
+        replayGate.settle(Response.json({ gameId: GAME_1, draftVersion: 2 }));
+        await vi.advanceTimersByTimeAsync(0);
+      });
 
       // Replacement 2 must still be held, dirty, and never auto-saved
       expect(draft.savingHeld.get()).toBe("replaced");
       expect(draft.dirty.get()).toBe(true);
-      await new Promise((resolve) => window.setTimeout(resolve, 900));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(900);
+      });
       expect(saveCalls).toBe(2);
     });
   });

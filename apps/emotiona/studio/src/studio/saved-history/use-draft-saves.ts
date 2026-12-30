@@ -74,6 +74,7 @@ export function useDraftSaves({
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [retryAttempt, setRetryAttempt] = useState(0);
+  const [refusedValue, setRefusedValue] = useState<LinesDraft | null>(null);
   const [conflict, setConflict] = useState(false);
   const [recoveryMode, setRecoveryMode] = useState<
     "archived" | "deleted" | null
@@ -201,6 +202,18 @@ export function useDraftSaves({
     if (inFlight.current === running) inFlight.current = null;
   }
 
+  function isPermanentSaveRefusal(err: unknown): err is GamesError {
+    return (
+      err instanceof GamesError &&
+      err.status >= 400 &&
+      err.status < 500 &&
+      err.status !== 401 &&
+      err.status !== 408 &&
+      err.status !== 429 &&
+      err.code !== "account_context_changed"
+    );
+  }
+
   async function runWork(work: () => Promise<void>, isSave: boolean) {
     const fail = watchFailure("Your last request");
     try {
@@ -209,14 +222,28 @@ export function useDraftSaves({
       const lifecycleHandled = handleCrossTabLifecycleError(err);
       if (
         isSave &&
+        isPermanentSaveRefusal(err) &&
         !lifecycleHandled &&
-        !(err instanceof GamesError && err.code === "game_revision_conflict")
+        err.code !== "game_revision_conflict"
       ) {
-        setRetryAttempt((n) => n + 1);
+        setRetryAttempt(0);
+        const detail = message(err);
+        const suffix = detail.endsWith(".")
+          ? " This version isn’t saved."
+          : ". This version isn’t saved.";
+        setError(`${detail}${suffix}`);
+      } else {
+        if (
+          isSave &&
+          !lifecycleHandled &&
+          !(err instanceof GamesError && err.code === "game_revision_conflict")
+        ) {
+          setRetryAttempt((n) => n + 1);
+        }
+        // The header already says when a save needs another try.
+        if (isSave) setError(message(err));
+        else fail(message(err));
       }
-      // The header already says when a save needs another try.
-      if (isSave) setError(message(err));
-      else fail(message(err));
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -251,6 +278,7 @@ export function useDraftSaves({
       );
       allocatedGameId.current = undefined;
       saveRetry.current = null;
+      setRefusedValue(null);
       setRecoveryMode(null);
       setStatus("Draft saved");
       return { id, version };
@@ -258,23 +286,17 @@ export function useDraftSaves({
       if (handleCrossTabLifecycleError(err)) {
         throw err;
       }
-      if (
-        err instanceof GamesError &&
-        err.status >= 400 &&
-        err.status < 500 &&
-        err.status !== 401 &&
-        err.status !== 408 &&
-        err.status !== 429 &&
-        err.code !== "account_context_changed"
-      ) {
+      if (isPermanentSaveRefusal(err)) {
         saveRetry.current = null;
         if (err.code === "game_revision_conflict") setConflict(true);
+        else setRefusedValue(attempt.value);
       }
       throw err;
     }
   }
 
   async function save({ automatic = false }: { automatic?: boolean } = {}) {
+    if (!automatic) setRefusedValue(null);
     draft.finishEdit();
     let nextGameId = gameId ?? allocatedGameId.current;
     let nextVersion = saved?.version ?? 0;
@@ -398,6 +420,7 @@ export function useDraftSaves({
       archivePrompt !== null ||
       deleteOpen ||
       savingHeld ||
+      (refusedValue !== null && refusedValue === draft.revision.get().value) ||
       busy
     )
       return;
@@ -419,6 +442,8 @@ export function useDraftSaves({
     busy,
     savingHeld,
     retryAttempt,
+    refusedValue,
+    draft,
   ]);
 
   function submit(event: FormEvent) {

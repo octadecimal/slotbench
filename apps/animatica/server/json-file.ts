@@ -4,8 +4,19 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { format, resolveConfig } from "prettier";
 
+export type UnavailableReason = "not-found";
+
 /** Why a folder or file cannot be used, in safe words without any machine path. */
-export class Unavailable extends Error {}
+export class Unavailable extends Error {
+  readonly reason?: UnavailableReason;
+
+  constructor(message: string, reason?: UnavailableReason) {
+    super(message);
+    if (reason !== undefined) {
+      this.reason = reason;
+    }
+  }
+}
 
 export function isInside(folder: string, path: string): boolean {
   const way = relative(folder, path);

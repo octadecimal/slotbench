@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BuiltScene } from "@slotbench/scene";
+import { Container, Sprite, type Texture } from "pixi.js";
 import { readScene } from "../../scene/index.ts";
+import { buildScene } from "./build-scene.ts";
 import { runPreloadStep, runSyncPreloadStep } from "./preload.ts";
 import { loadTextures } from "./textures.ts";
 
@@ -508,6 +510,212 @@ describe("decodeExtra late bitmap cleanup and shared deadline", () => {
       expect(warn).toHaveBeenCalledTimes(3);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("builds symbol glows lazily via prepareSymbolGlows, warns once on getImageData failure while keeping sheet and symbols working, and registers textures for restore", async () => {
+    let getImageDataCalls = 0;
+    let shouldThrow = true;
+    vi.stubGlobal("createImageBitmap", () =>
+      Promise.resolve({
+        width: 100,
+        height: 100,
+        close() {},
+      }),
+    );
+    vi.stubGlobal(
+      "OffscreenCanvas",
+      class {
+        readonly width: number;
+        readonly height: number;
+        constructor(width: number, height: number) {
+          this.width = width;
+          this.height = height;
+        }
+        getContext() {
+          return {
+            clearRect() {},
+            drawImage() {},
+            getImageData: (_x: number, _y: number, w: number, h: number) => {
+              getImageDataCalls += 1;
+              if (shouldThrow) throw new Error("getImageData blocked");
+              const data = new Uint8ClampedArray(w * h * 4);
+              for (let i = 0; i < data.length; i += 4) {
+                data[i] = 255;
+                data[i + 1] = 200;
+                data[i + 2] = 80;
+                data[i + 3] = 255;
+              }
+              return { data };
+            },
+          };
+        }
+      },
+    );
+
+    const place = {
+      position: { x: 0, y: 0 },
+      scaleX: 1,
+      scaleY: 1,
+      rotation: 0,
+      visible: true,
+      opacity: 1,
+    };
+    const variant = (id: string) => ({
+      id,
+      assetId: id,
+      sourceId: id,
+      crop: {
+        source: { width: 100, height: 100 },
+        region: { x: 0, y: 0, width: 100, height: 100 },
+        output: { width: 100, height: 100 },
+      },
+      pivot: { x: 0, y: 0 },
+    });
+    const doc = BuiltScene.parse({
+      projectId: "p",
+      sceneId: "s",
+      state: "built",
+      schemaVersion: 1,
+      revisionId: "1",
+      hierarchy: {
+        roots: ["reels", "bg"],
+        elements: [
+          {
+            id: "bg",
+            name: "bg",
+            kind: "background",
+            assetId: "bg",
+            variantId: "bg",
+          },
+          { id: "reels", name: "cells", kind: "reels" },
+        ],
+      },
+      layouts: {
+        landscape: {
+          size: { width: 100, height: 100 },
+          safeArea: { x: 0, y: 0, width: 100, height: 100 },
+          placements: { bg: place, reels: place },
+        },
+      },
+      grid: {
+        opening: { x: 0, y: 0, width: 100, height: 100 },
+        columns: 1,
+        rows: 1,
+        symbols: ["s1"],
+      },
+      symbols: [
+        { id: "s1", name: "s1", assetId: "s1", variantId: "s1", scale: 1 },
+      ],
+      variants: [variant("bg"), variant("s1")],
+    });
+    const scene = readScene(doc);
+    // > 4096 bytes so isEmptyBitmap skips scanning and only buildSymbolGlow would call getImageData.
+    const bigBytes = new Uint8Array(5000);
+    bigBytes[0] = 1;
+    const loaded = await loadTextures([scene], {
+      image: () => bigBytes,
+      sound: () => new Uint8Array(),
+    });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      // 1. loadTextures (and boxes games) never invoke getImageData or build glows.
+      expect(getImageDataCalls).toBe(0);
+
+      const registeredProviders: (() => readonly Texture[])[] = [];
+      const uploadedBatches: (readonly Texture[])[] = [];
+      const gpuHooks = {
+        registerTextures: (fn: () => readonly Texture[]) => {
+          registeredProviders.push(fn);
+          return () => {
+            const idx = registeredProviders.indexOf(fn);
+            if (idx >= 0) registeredProviders.splice(idx, 1);
+          };
+        },
+        uploadTextures: (batch: readonly Texture[]) => {
+          uploadedBatches.push(batch);
+        },
+      };
+
+      // 2. When getImageData throws, prepareSymbolGlows warns once, does not throw,
+      // and symbols win still shows sheet + promoted symbol without glow.
+      const failingBuilt = buildScene(
+        scene,
+        loaded.textures,
+        () => {},
+        undefined,
+        false,
+        "s",
+        () => undefined,
+        gpuHooks,
+        loaded.emptyImages,
+        loaded.prepareSymbolGlows,
+      );
+      const failingReels = failingBuilt.elements.get("reels")!;
+      const sym = failingReels.reel(0).attachSymbol({ x: 50, y: 50 }, 0);
+      sym.show("s1");
+      failingReels.prepareSymbolGlows();
+      failingReels.prepareSymbolGlows();
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy.mock.calls[0]?.[0]).toContain("Symbol glow preload");
+      expect(failingBuilt.symbolLook("s1")?.glow).toBeUndefined();
+      expect(registeredProviders).toHaveLength(0);
+      expect(uploadedBatches).toHaveLength(0);
+
+      failingReels.setSymbolWin({
+        sheetOpacity: 0.56,
+        nonWinnerScale: 0.95,
+        winners: [{ reel: 0, row: 0, brightness: 1, glowOpacity: 0.9 }],
+      });
+      const strips = failingReels.container.children.find(
+        (c): c is Container => c instanceof Container && c.mask != null,
+      )!;
+      const sheet = strips.children.at(-2)!;
+      const winnerLayer = strips.children.at(-1) as Container;
+      const glowGroup = winnerLayer.children[0] as Container;
+      const symGroup = winnerLayer.children[1] as Container;
+      expect(sheet.visible).toBe(true);
+      expect(winnerLayer.visible).toBe(true);
+      expect(glowGroup.children.filter((c) => c.visible)).toHaveLength(0);
+      expect(
+        symGroup.children.filter(
+          (c): c is Sprite => c instanceof Sprite && c.visible,
+        ),
+      ).toHaveLength(1);
+      failingBuilt.dispose();
+
+      // 3. When getImageData succeeds, prepareSymbolGlows builds glow textures,
+      // uploads them immediately, registers them for context restore, and close() destroys them.
+      shouldThrow = false;
+      const okBuilt = buildScene(
+        scene,
+        loaded.textures,
+        () => {},
+        undefined,
+        false,
+        "s",
+        () => undefined,
+        gpuHooks,
+        loaded.emptyImages,
+        loaded.prepareSymbolGlows,
+      );
+      const okReels = okBuilt.elements.get("reels")!;
+      expect(okBuilt.symbolLook("s1")?.glow).toBeUndefined();
+      okReels.prepareSymbolGlows();
+      const glowTex = okBuilt.symbolLook("s1")?.glow?.texture;
+      expect(glowTex).toBeDefined();
+      expect(uploadedBatches).toHaveLength(1);
+      expect(uploadedBatches[0]).toContain(glowTex);
+      expect(registeredProviders).toHaveLength(1);
+      expect(registeredProviders[0]!()).toContain(glowTex);
+
+      okBuilt.dispose();
+      expect(registeredProviders).toHaveLength(0);
+      loaded.close();
+      expect(glowTex!.destroyed).toBe(true);
+    } finally {
+      warnSpy.mockRestore();
+      loaded.close();
     }
   });
 });

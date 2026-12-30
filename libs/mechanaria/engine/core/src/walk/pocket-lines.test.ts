@@ -109,8 +109,8 @@ it("a press in the draft of the demo plays the sample win to its end", async () 
   expect(read("lifecycle")).toBe("idle");
   expect(calls).toEqual([
     "network requestRound 0",
-    "Counter reset",
-    "Win highlight clear",
+    "Counter reset true",
+    "Win highlight clear true 300",
     "Reels spin",
     "Reels stop",
     "Win highlight mark 0,0,1,0,2,0,3,0",

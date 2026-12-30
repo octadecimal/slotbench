@@ -111,7 +111,10 @@ it("returns to the selected payout on page two of the chosen range and supports 
       expiresAt: 1,
       failure: null,
     },
-    input: { data: {}, digest: run.inputDigest },
+    input: {
+      data: { snapshot: [composedMathTag, 1, 2, 3, 4, 5, 6, 7] },
+      digest: run.inputDigest,
+    },
     result: { data: result, digest: run.resultDigest },
     report: decodeGenerationReport(result),
   });
@@ -242,7 +245,10 @@ it("renders stacked color bar, colored-dot sliders, Balance/Reset, primary Save 
       failure: null,
     },
     input: {
-      data: { weightPins: { "5000000": { [p1]: 6000 } } },
+      data: {
+        snapshot: [composedMathTag, 1, 2, 3, 4, 5, 6, 7],
+        weightPins: { "5000000": { [p1]: 6000 } },
+      },
       digest: run.inputDigest,
     },
     result: { data: result, digest: run.resultDigest },

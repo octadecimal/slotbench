@@ -34,9 +34,9 @@ export class AccessUnavailable extends Error {
 
 // A session-bound client supplies credentials, CSRF and the project scene URL.
 // Transport failures (including an unreadable receipt) are safe to retry.
-export function revisions(request: (path: string, body?: object) => Promise<Response>) {
-  async function send(path: string, body?: object): Promise<unknown> {
-    const response = await request(path, body);
+export function revisions(request: (path: string, body?: object, signal?: AbortSignal) => Promise<Response>) {
+  async function send(path: string, body?: object, signal?: AbortSignal): Promise<unknown> {
+    const response = await request(path, body, signal);
     if (response.ok) return response.json();
     if (response.status === 409) {
       const data = z.object({
@@ -61,8 +61,8 @@ export function revisions(request: (path: string, body?: object) => Promise<Resp
     async open() { return z.object({ scene: BuiltScene }).parse(await send('')).scene; },
     async list() { return entry.array().parse(await send('/history')); },
     async compare(this: void, id: string) { return review.parse(await send('/history/' + Id.parse(id))); },
-    async save(write: Write) {
-      const reply = await send(write.path, write.body);
+    async save(write: Write, signal?: AbortSignal) {
+      const reply = await send(write.path, write.body, signal);
       if (write.path === '/history') {
         entry.parse(reply);
         return;

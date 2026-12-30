@@ -1,7 +1,7 @@
 import { Button } from "@slotbench/ui/button";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { multiplier } from "../model/live-mix-display";
-import { extractSnapshotWagerMode, wagerModeCost } from "../model/wager-modes";
+import { readSnapshotWagerCost } from "../model/wager-modes";
 import {
   generationMessage,
   generationRecord,
@@ -89,8 +89,7 @@ function readDetails(
   );
   if (Object.keys(fits ?? {}).some((payout) => !known.has(payout)))
     invalidGeneration();
-  const wagerMode = extractSnapshotWagerMode(rawInput);
-  const wager = wagerMode ? wagerModeCost(wagerMode) : 1_000_000n;
+  const wager = readSnapshotWagerCost(rawInput);
   return report.groups.map((group) => ({
     ...group,
     buckets: group.buckets.map((bucket) => {
