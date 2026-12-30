@@ -1446,6 +1446,7 @@ test.describe("Slice 10: live effects", () => {
       deviceScaleFactor: 3,
     });
     const page = await context.newPage();
+    await page.clock.install();
     try {
       await page.goto(`http://127.0.0.1:${port.toString()}/`, {
         waitUntil: "domcontentloaded",
@@ -1469,38 +1470,31 @@ test.describe("Slice 10: live effects", () => {
         width: Math.max(10, Math.floor(box.width)),
         height: Math.max(10, Math.floor(box.height * 0.5)),
       };
-      const off0 = await page.screenshot({
-        clip: reelClip,
-        type: "jpeg",
-        quality: 85,
-      });
-      await page.getByRole("button", { name: "Run benchmark" }).click();
-      await page.waitForFunction(
-        () =>
-          (
-            document.querySelector('[data-testid="bench-status"]')
-              ?.textContent ?? ""
-          ).includes("15 places · lit"),
-        { timeout: 30000 },
-      );
-      let lit1 = off0;
-      await expect(async () => {
-        lit1 = await page.screenshot({
-          clip: reelClip,
-          type: "jpeg",
-          quality: 85,
-        });
-        expect(lit1.equals(off0)).toBe(false);
-      }).toPass({ timeout: 25_000 });
+      const shoot = () =>
+        page.screenshot({ clip: reelClip, type: "jpeg", quality: 85 });
+      const status = page.getByTestId("bench-status");
+      const off0 = await shoot();
 
+      // Each case lasts a few seconds and "off" looks like the picture before the
+      // run, so the test drives the clock instead of racing a slow computer.
+      await page.clock.pauseAt(Date.now() + 1000);
+      await page.getByRole("button", { name: "Run benchmark" }).click();
+      await expect(status).toContainText("Measuring screen rate");
       await expect(async () => {
-        const lit2 = await page.screenshot({
-          clip: reelClip,
-          type: "jpeg",
-          quality: 85,
-        });
-        expect(lit2.equals(lit1)).toBe(false);
-      }).toPass({ timeout: 15_000 });
+        await page.clock.runFor(64);
+        await expect(status).toContainText("15 places · lit", { timeout: 1 });
+      }).toPass({ timeout: 25_000, intervals: [1] });
+
+      await page.clock.runFor(48);
+      const lit1 = await shoot();
+      expect(lit1.equals(off0)).toBe(false);
+
+      await page.clock.fastForward(900);
+      await page.clock.runFor(32);
+      const lit2 = await shoot();
+      expect(lit2.equals(lit1)).toBe(false);
+      expect(lit2.equals(off0)).toBe(false);
+      await expect(status).toContainText("15 places · lit");
     } finally {
       await page.close().catch(() => {});
       await context.close().catch(() => {});
