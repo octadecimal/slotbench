@@ -39,7 +39,7 @@ export const CHROME_CSS = [
   ".ds-info-pts li{margin:0 0 5px}",
   ".ds-info-pts li:last-child{margin-bottom:0}",
   ".ds-info-note{margin:10px 0 0;padding-top:10px;border-top:1px solid rgb(255 244 230 / 0.13);font-size:12.5px;color:rgba(255,244,230,0.72)}",
-  ".sb-credit{position:fixed;z-index:20;top:calc(var(--ds-top) + 13px);left:var(--ds-left);display:inline-flex;align-items:flex-start;gap:4px;min-height:36px;padding:4px 6px;color:#fff4e6;opacity:0.6;font:500 7.5px/9px system-ui,sans-serif;letter-spacing:.01em;white-space:nowrap;text-decoration:none;text-shadow:0 1px 2px rgb(0 0 0/.75),0 0 8px rgb(0 0 0/.45);border-radius:8px;transition:opacity 0.35s ease;-webkit-tap-highlight-color:transparent}",
+  ".sb-credit{position:fixed;z-index:20;top:calc(var(--ds-top) + 13px);left:var(--ds-left);display:inline-flex;align-items:flex-start;gap:4px;min-height:36px;padding:4px 6px;color:#fff4e6;opacity:0.6;font:500 7.5px/9px system-ui,sans-serif;letter-spacing:.01em;white-space:nowrap;text-decoration:none;text-shadow:0 1px 2px rgb(0 0 0/.75),0 0 8px rgb(0 0 0/.45);border-radius:8px;transition:opacity 0.2s;-webkit-tap-highlight-color:transparent}",
   ".sb-credit svg{width:7px;height:9px;flex:none;filter:drop-shadow(0 1px 2px rgb(0 0 0/.55))}",
   ".sb-credit:hover,.sb-credit:focus-visible{opacity:1}",
   ".sb-credit:focus-visible{outline:2px solid #a594ff;outline-offset:3px}",

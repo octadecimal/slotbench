@@ -72,6 +72,25 @@ const smoothstep = (value: number) => {
   return clamped * clamped * (3 - 2 * clamped);
 };
 
+/** CSS `ease-in-out` timing function: `cubic-bezier(0.42, 0, 0.58, 1)`. */
+function easeInOut(value: number): number {
+  const x = clamp01(value);
+  if (x === 0 || x === 1) return x;
+  // Solve B_x(t) = x for t in [0, 1] with P1x = 0.42, P2x = 0.58, then evaluate B_y(t) (P1y = 0, P2y = 1).
+  let lo = 0;
+  let hi = 1;
+  let t = x;
+  for (let i = 0; i < 12; i += 1) {
+    const u = 1 - t;
+    const bx = 3 * u * u * t * 0.42 + 3 * u * t * t * 0.58 + t * t * t;
+    if (bx < x) lo = t;
+    else hi = t;
+    t = 0.5 * (lo + hi);
+  }
+  const u = 1 - t;
+  return 3 * u * t * t + t * t * t;
+}
+
 export interface PageLoader {
   readonly element: HTMLDivElement;
   readonly progress: (value: number) => void;
@@ -208,7 +227,7 @@ export function openPageLoader({
     if (fadeStartAt !== undefined) {
       const u =
         fadeDuration > 0 ? clamp01((now - fadeStartAt) / fadeDuration) : 1;
-      const opacity = 1 - smoothstep(u);
+      const opacity = 1 - easeInOut(u);
       root.style.opacity = opacity.toFixed(4);
       if (u >= 1) {
         stopLoop();
