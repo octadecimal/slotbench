@@ -40,11 +40,13 @@ export type Sprite = {
   opacity: number;
   tint: string;
   clip?: Clip;
-  blend?: "screen" | "multiply";
+  blend?: "screen" | "multiply" | "lighten";
   /** A symbol above or below the reel's cells. */
   extra?: true;
   /** A symbol drawn from a stored picture rather than a provisional shape. */
   stored?: true;
+  /** A lamp shadow clamped by a night shadow floor. */
+  nightShadow?: true;
 };
 /** Shows a sprite only inside this area: a whole rectangle, or a gray picture's coverage. */
 export type Clip = { transform: Matrix; size: Dimensions; imageId?: string };
@@ -680,8 +682,7 @@ function drawValidatedScene(
     symbols !== undefined ||
     looks !== undefined ||
     hasLight ||
-    parsed.night !== undefined ||
-    (previewNight !== undefined && previewNight !== false);
+    activeNight !== undefined;
 
   const { placements, safeArea } = layout;
   const portraitPictures =
@@ -893,7 +894,13 @@ function drawValidatedScene(
       : undefined,
   );
   const drawn: Sprite[] = [];
-  if (!hasBackground) drawn.push(...effects.ground);
+  if (!hasBackground) {
+    drawn.push(...effects.ground);
+    if (effects.nightShadows.length) {
+      drawn.push(...effects.nightShadows);
+      if (effects.nightShadowFloor) drawn.push(effects.nightShadowFloor);
+    }
+  }
   for (const sprite of sprites) {
     const owner = shadowOwners.get(sprite);
     if (
@@ -906,6 +913,10 @@ function drawValidatedScene(
     drawn.push(sprite);
     if (sprite.kind === "background") {
       drawn.push(...effects.ground);
+      if (effects.nightShadows.length) {
+        drawn.push(...effects.nightShadows);
+        if (effects.nightShadowFloor) drawn.push(effects.nightShadowFloor);
+      }
       if (effects.nightBack) drawn.push(effects.nightBack);
     }
   }

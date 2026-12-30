@@ -145,16 +145,33 @@ test('WebGL matches worker composite at night across hidden background, hidden r
   const night = { amount: 1, tint: '#263666', reels: 0.5 };
   const hiddenBg = structuredClone(doc);
   hiddenBg.layouts.landscape.placements[bgId]!.visible = false;
-  const hiddenReels = structuredClone(doc);
-  hiddenReels.layouts.landscape.placements[reelsId]!.visible = false;
+  const visibleReels = structuredClone(doc);
+  visibleReels.layouts.landscape.placements[reelsId] = {
+    position: { x: 24, y: 18 },
+    rotation: 0,
+    scaleX: 1.5,
+    scaleY: 1.5,
+    visible: true,
+    opacity: 1,
+  };
+  visibleReels.layouts.portrait!.placements[reelsId] = {
+    position: { x: 12, y: 40 },
+    rotation: 0,
+    scaleX: 1.2,
+    scaleY: 1.2,
+    visible: true,
+    opacity: 1,
+  };
 
   const nightCases = [
-    { name: 'full-night', scene: { ...doc, night }, options: undefined },
-    { name: 'half-night-sun-lamp', scene: { ...sunLamp, night: { amount: 0.5, tint: '#263666', reels: 0.5 } }, options: undefined },
-    { name: 'hidden-bg', scene: { ...hiddenBg, night }, options: undefined },
-    { name: 'hidden-reels', scene: { ...hiddenReels, night }, options: undefined },
-    { name: 'portrait-night', scene: { ...doc, night }, options: { layout: 'portrait' as const } },
-    { name: 'look-night', scene: { ...doc, night }, options: { look: 'evening' } },
+    { name: 'full-night', scene: { ...doc, night }, options: undefined, offset: 0 },
+    { name: 'half-night-sun-lamp', scene: { ...sunLamp, night: { amount: 0.5, tint: '#263666', reels: 0.5 } }, options: undefined, offset: 0 },
+    { name: 'hidden-bg', scene: { ...hiddenBg, night }, options: undefined, offset: 0 },
+    { name: 'visible-reels-landscape', scene: { ...visibleReels, night }, options: undefined, offset: 0 },
+    { name: 'visible-reels-spinning', scene: { ...visibleReels, night }, options: undefined, offset: 0.4 },
+    { name: 'visible-reels-portrait', scene: { ...visibleReels, night }, options: { layout: 'portrait' as const }, offset: 0 },
+    { name: 'portrait-night', scene: { ...doc, night }, options: { layout: 'portrait' as const }, offset: 0 },
+    { name: 'look-night', scene: { ...doc, night }, options: { look: 'evening' }, offset: 0 },
   ];
 
   const { composite } = await import('../../../../libs/scenaria/scene/index.ts');
@@ -165,8 +182,8 @@ test('WebGL matches worker composite at night across hidden background, hidden r
     const renderer = await SceneRenderer.createSceneRenderer(canvas);
     const maps = new Map(Object.entries(images).map(([id, bytes]) => [id, Uint8Array.from(bytes)]));
     try {
-      return cases.map(({ scene, options }) => {
-        const view = SceneRenderer.sceneView(scene, undefined, 0, options);
+      return cases.map(({ scene, options, offset }) => {
+        const view = SceneRenderer.sceneView(scene, undefined, offset, options);
         renderer.render(view, maps);
         const ctx = document.createElement('canvas').getContext('2d')!;
         ctx.canvas.width = canvas.width;
@@ -179,8 +196,8 @@ test('WebGL matches worker composite at night across hidden background, hidden r
     }
   }, { cases: nightCases, images });
 
-  for (const [index, { name, scene, options }] of nightCases.entries()) {
-    const drawn = drawScene(scene, 0, options);
+  for (const [index, { name, scene, options, offset }] of nightCases.entries()) {
+    const drawn = drawScene(scene, offset, options);
     const size = options?.layout === 'portrait' ? scene.layouts.portrait!.size : scene.layouts.landscape.size;
     const expected = composite(size, drawn.sprites, imageMap, drawn.smooth);
     let total = 0;

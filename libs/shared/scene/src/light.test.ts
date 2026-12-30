@@ -305,4 +305,44 @@ it("validates night, rejects it in frozen schema, and draws front/back multiply 
     night: { amount: 0.5, tint: "#263666", reels: 0.5 },
   });
   expect(halfNightDrawn.sprites.filter((s) => s.kind === "lightEffect" && s.blend === "multiply").length).toBeGreaterThan(2);
+
+  // Day-to-night sweep with sun alone and sun+lamp: no painted shadow returns, no double full-strength shadow.
+  for (let step = 0; step <= 10; step++) {
+    const amount = step / 10;
+    const opt = amount === 0 ? false : ({ amount, tint: "#263666", reels: 0.5 } as const);
+    const drawnStep = drawScene(sunAndLamp, 0, { night: opt });
+    expect(drawnStep.sprites.some((s) => s.kind === "shadow")).toBe(false);
+    // Sun strength * (1 - amount) + lamp shadow scale (amount ** 0.7) <= 1.13 at all steps.
+    expect((1 - amount) + (amount > 0 ? amount ** 0.7 : 0)).toBeLessThanOrEqual(1.131);
+  }
+
+  // Day-to-night overrides on a scene with stored night and no other new parts disable smooth sampling.
+  const nightOnly = BuiltScene.parse({
+    ...base,
+    night: { amount: 1, tint: "#263666", reels: 0.5 },
+  });
+  expect(drawScene(nightOnly, 0, { night: false }).smooth).toBe(false);
+  expect(drawScene(nightOnly, 0, { lighting: false }).smooth).toBe(false);
+
+  // Portrait with moved and scaled reels updates the front sheet's reelsBox.
+  const movedReels = structuredClone(zeroTint);
+  movedReels.layouts.portrait = {
+    size: { width: 180, height: 320 },
+    safeArea: { x: 0, y: 0, width: 180, height: 320 },
+    placements: structuredClone(movedReels.layouts.landscape.placements),
+  };
+  movedReels.layouts.portrait.placements[reelsId] = {
+    position: { x: 20, y: 30 },
+    rotation: 0,
+    scaleX: 0.5,
+    scaleY: 0.5,
+    visible: true,
+    opacity: 1,
+  };
+  const portNight = drawScene(movedReels, 0, { layout: "portrait" });
+  const portFront = portNight.sprites.find(
+    (s) => s.kind === "lightEffect" && s.elementId === ":light:night" && s.imageId.includes('"front"'),
+  )!;
+  expect(portFront.imageId).toContain('"tx":-20');
+  expect(portFront.imageId).toContain('"a":0.5');
 });

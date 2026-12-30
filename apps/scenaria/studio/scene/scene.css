@@ -418,6 +418,7 @@
 .wg-slide span { display: flex; justify-content: space-between; }
 .wg-slide output { color: var(--color-foreground); font-variant-numeric: tabular-nums; }
 .wg-slide input { width: 100%; accent-color: var(--color-action); }
+@media (max-width: 757px) { .wg-slide input { height: 32px; } }
 .wg-warn { color: var(--color-warning); }
 .scene-ring-line {
   position: absolute;

@@ -169,7 +169,7 @@ type NightLampSpec = {
 };
 
 type NightSheetSpec = {
-  layer: "front" | "back";
+  layer: "front" | "back" | "shadowFloor";
   columns: number;
   rows: number;
   width: number;
@@ -269,7 +269,11 @@ function renderNightSheet(spec: NightSheetSpec): Uint8Array {
       let r: number;
       let g: number;
       let bl: number;
-      if (layer === "back") {
+      if (layer === "shadowFloor") {
+        r = bg[0] > 0 ? Math.min(1, (amount * b[0]) / bg[0]) : 1;
+        g = bg[1] > 0 ? Math.min(1, (amount * b[1]) / bg[1]) : 1;
+        bl = bg[2] > 0 ? Math.min(1, (amount * b[2]) / bg[2]) : 1;
+      } else if (layer === "back") {
         r = piece[0] > 0 ? Math.min(1, bg[0] / piece[0]) : 1;
         g = piece[1] > 0 ? Math.min(1, bg[1] / piece[1]) : 1;
         bl = piece[2] > 0 ? Math.min(1, bg[2] / piece[2]) : 1;
@@ -313,7 +317,7 @@ function renderNightSheet(spec: NightSheetSpec): Uint8Array {
 }
 
 function nightSheetSprite(spec: NightSheetSpec): Sprite {
-  const { columns, rows, width, height } = spec;
+  const { columns, rows, width, height, layer } = spec;
   return {
     kind: "lightEffect",
     elementId: ":light:night",
@@ -329,7 +333,7 @@ function nightSheetSprite(spec: NightSheetSpec): Sprite {
     },
     opacity: 1,
     tint: "#ffffff",
-    blend: "multiply",
+    blend: layer === "shadowFloor" ? "lighten" : "multiply",
   };
 }
 
@@ -345,6 +349,8 @@ export function drawLight(
   },
 ) {
   const ground: Sprite[] = [];
+  const nightShadows: Sprite[] = [];
+  let nightShadowFloor: Sprite | undefined;
   let halo: Sprite | undefined;
   let nightBack: Sprite | undefined;
   let nightFront: Sprite | undefined;
@@ -579,7 +585,8 @@ export function drawLight(
                     (1 - shadowAlpha * (1 - nightLampT[2])) ** (weight * mix),
                   ])
                 : black;
-            ground.push({
+            const targetList = nightLampT ? nightShadows : ground;
+            targetList.push({
               kind: "lightEffect",
               elementId,
               imageId: frame
@@ -600,13 +607,29 @@ export function drawLight(
               tint: shadowTint,
               opacity: isSunCaster || nightLampT ? 1 : 1 - (1 - shadowAlpha) ** mix,
               ...((isSunCaster || nightLampT) && { blend: "multiply" as const }),
+              ...(nightLampT && { nightShadow: true as const }),
             });
           }
         }
       }
     }
   }
-  return { ground, halo, nightBack, nightFront };
+  if (night && nightLamp && nightShadows.length) {
+    const columns = Math.max(1, Math.round(night.size.width / 8));
+    const rows = Math.max(1, Math.round(night.size.height / 8));
+    nightShadowFloor = nightSheetSprite({
+      layer: "shadowFloor",
+      columns,
+      rows,
+      width: night.size.width,
+      height: night.size.height,
+      amount: night.night.amount,
+      tint: night.night.tint,
+      reels: 0,
+      lamp: nightLamp,
+    });
+  }
+  return { ground, nightShadows, nightShadowFloor, halo, nightBack, nightFront };
 }
 
 function lightPictureId(id: string, step: number, pad: number) {

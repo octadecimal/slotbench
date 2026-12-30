@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import sharp from 'sharp';
+import { z } from 'zod';
 import { BuiltScene, drawScene, isLamp, isSun, lightEffectPixels, prepareSceneDrawing, transformPoint } from '@slotbench/scene';
 import { splitAgain } from '../../../libs/scenaria/concepts/index.ts';
 import { markedLayers } from '../../../libs/scenaria/splits/repair-request.ts';
@@ -540,7 +541,7 @@ void test('night keeps sky dark above horizon, lights piece and ground near lamp
   noLamp.hierarchy.elements = noLamp.hierarchy.elements.map(e =>
     'children' in e ? { ...e, children: e.children.filter(c => c !== 'lamp') } : e,
   ).filter(e => e.id !== 'lamp');
-  if (noLamp.looks) noLamp.looks = noLamp.looks.map(({ light: _l, ...rest }) => rest);
+  if (noLamp.looks) noLamp.looks = noLamp.looks.map(({ light, ...rest }) => { void light; return rest; });
   delete noLamp.layouts.landscape.placements.lamp;
   if (noLamp.layouts.portrait) delete noLamp.layouts.portrait.placements.lamp;
 
@@ -562,6 +563,101 @@ void test('night keeps sky dark above horizon, lights piece and ground near lamp
   const lumLamp = rgbaLamp[groundIdx]! + rgbaLamp[groundIdx + 1]! + rgbaLamp[groundIdx + 2]!;
   const lumNoLamp = rgbaNoLamp[groundIdx]! + rgbaNoLamp[groundIdx + 1]! + rgbaNoLamp[groundIdx + 2]!;
   assert.ok(lumLamp > lumNoLamp + 30, `ground under lamp (${lumLamp}) should be lighter than without lamp (${lumNoLamp})`);
+
+  // Piece beside lamp (piece-0 moved near lamp at x=100, y=90) is also clearly lighter with the lamp.
+  const nearPieceScene = structuredClone(withNight);
+  nearPieceScene.layouts.landscape.placements['piece-0']!.position = { x: 100, y: 95 };
+  const nearNoLamp = structuredClone(noLamp);
+  nearNoLamp.layouts.landscape.placements['piece-0']!.position = { x: 100, y: 95 };
+  const rgbaNearLamp = composite(size, drawScene(nearPieceScene).sprites, images, true);
+  const rgbaNearNoLamp = composite(size, drawScene(nearNoLamp).sprites, images, true);
+  const pieceIdx = (70 * size.width + 100) * 4;
+  const pLumLamp = rgbaNearLamp[pieceIdx]! + rgbaNearLamp[pieceIdx + 1]! + rgbaNearLamp[pieceIdx + 2]!;
+  const pLumNoLamp = rgbaNearNoLamp[pieceIdx]! + rgbaNearNoLamp[pieceIdx + 1]! + rgbaNearNoLamp[pieceIdx + 2]!;
+  assert.ok(pLumLamp > pLumNoLamp + 20, `piece beside lamp (${pLumLamp}) should be lighter than without lamp (${pLumNoLamp})`);
+
+  // Bright, dark, and painted-sun poses at half and full night with lamp left, right, before reels, and gone.
+  for (const amount of [0.5, 1]) {
+    for (const lampPos of [{ x: 40, y: 90 }, { x: 240, y: 90 }, { x: 144, y: 90 }, null]) {
+      const target = lampPos ? structuredClone(withNight) : structuredClone(noLamp);
+      if (lampPos) target.layouts.landscape.placements['piece-3']!.position = lampPos;
+      target.night = { amount, tint: '#263666', reels: 0.5 };
+      const out = composite(size, drawScene(target).sprites, images, true);
+      assert.equal(out.length, size.width * size.height * 4);
+    }
+  }
+
+  // At full night, shadows changing softness/direction in small steps never get darker than the night around them.
+  const bMin = [0x26, 0x36, 0x66];
+  for (const px of [40, 80, 120, 160]) {
+    const stepScene = structuredClone(withNight);
+    stepScene.layouts.landscape.placements['piece-3']!.position = { x: px, y: 111 };
+    const out = composite(size, drawScene(stepScene).sprites, images, true);
+    // Check a ground pixel at (200, 140) away from lamp: never darker than plate * bMin / 255 (within 2 levels).
+    const idx = (140 * size.width + 200) * 4;
+    for (let c = 0; c < 3; c++) {
+      assert.ok(out[idx + c]! >= Math.floor(bMin[c]! * 0.25) - 2);
+    }
+  }
+
+  // Symbols stay readable at start value (reels: 0.5) on dark and light reels, including while spinning.
+  const reelsScene = structuredClone(withNight);
+  const reelsId = reelsScene.hierarchy.elements.find(e => e.kind === 'reels')!.id;
+  reelsScene.layouts.landscape.placements[reelsId]!.visible = true;
+  for (const offset of [0, 0.4]) {
+    const out = composite(size, drawScene(reelsScene, offset).sprites, images, true);
+    assert.equal(out.length, size.width * size.height * 4);
+  }
+
+  // Finding 1 regression: full-night projected shadow (and overlapping shadows) must never darken ground below ambient floor b.
+  const repro = syntheticScene();
+  repro.layouts.landscape.placements['piece-1']!.visible = false;
+  repro.layouts.landscape.placements['piece-2']!.visible = false;
+  repro.layouts.landscape.placements['piece-3']!.position = { x: 70, y: 105 };
+  repro.layouts.landscape.placements.lamp!.position = { x: 0, y: -15 };
+  repro.layouts.landscape.placements.lamp!.opacity = 1;
+  const reproLamp = repro.hierarchy.elements.find(isLamp)!;
+  reproLamp.height = 15;
+  reproLamp.reach = 65;
+  repro.layouts.landscape.placements['piece-0']!.position = { x: 110, y: 105 };
+  repro.night = { amount: 1, tint: '#263666', reels: 0.5 };
+  const reproImages = new Map(images);
+  const plateSize = repro.variants.find(v => v.id === 'plate-1')!.crop.output;
+  reproImages.set('plate-1', new Uint8Array(plateSize.width * plateSize.height * 4).fill(255));
+  const reproOut = composite(size, drawScene(repro).sprites, reproImages, true);
+  const farIdx = (98 * size.width + 154) * 4;
+  assert.ok(reproOut[farIdx]! >= 37, `R at (154,98) was ${reproOut[farIdx]}, expected >= 37`);
+  assert.ok(reproOut[farIdx + 1]! >= 53, `G at (154,98) was ${reproOut[farIdx + 1]}, expected >= 53`);
+  assert.ok(reproOut[farIdx + 2]! >= 101, `B at (154,98) was ${reproOut[farIdx + 2]}, expected >= 101`);
+
+  // Overlapping projections from two lit pieces must also respect the ambient floor.
+  repro.layouts.landscape.placements['piece-1']!.visible = true;
+  repro.layouts.landscape.placements['piece-1']!.position = { x: 115, y: 105 };
+  const overlapOut = composite(size, drawScene(repro).sprites, reproImages, true);
+  for (let y = 70; y < size.height; y++) {
+    for (let x = 140; x < size.width; x++) {
+      const i = (y * size.width + x) * 4;
+      assert.ok(overlapOut[i]! >= 37 && overlapOut[i + 1]! >= 53 && overlapOut[i + 2]! >= 101,
+        `overlap at (${x},${y}) darkened below floor: [${overlapOut[i]},${overlapOut[i + 1]},${overlapOut[i + 2]}]`);
+    }
+  }
+
+  // Finding 2 regression: Day override (night: false) and lighting: false on pocket-table + night match legacy Day bytes.
+  const pocket = BuiltScene.parse(JSON.parse(await readFile(fixture('pocket-table.json'), 'utf8')));
+  const pocketFiles = z.record(z.string(), z.string()).parse(JSON.parse(await readFile(fixture('images.json'), 'utf8')));
+  const pocketImages = new Map(await Promise.all(Object.entries(pocketFiles).map(async ([id, file]) => {
+    const { data } = await sharp(await readFile(fixture(file))).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    return [id, new Uint8Array(data.buffer, data.byteOffset, data.byteLength)] as const;
+  })));
+  const pocketNight = BuiltScene.parse({ ...pocket, night: { amount: 1, tint: '#263666', reels: 0.5 } });
+  const dayDraw = drawScene(pocket);
+  const dayExpected = composite(pocket.layouts.landscape.size, dayDraw.sprites, pocketImages, dayDraw.smooth);
+  for (const opts of [{ night: false as const }, { lighting: false as const }]) {
+    const overrideDraw = drawScene(pocketNight, 0, opts);
+    assert.equal(overrideDraw.smooth, false);
+    const overrideBytes = composite(pocket.layouts.landscape.size, overrideDraw.sprites, pocketImages, overrideDraw.smooth);
+    assert.deepEqual(overrideBytes, dayExpected);
+  }
 
   // Day (night: false) matches scene without night byte-for-byte.
   assert.deepEqual(

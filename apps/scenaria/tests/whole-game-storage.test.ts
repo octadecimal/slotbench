@@ -1364,13 +1364,30 @@ void test('SetSceneNight persists, rebases across concurrent piece move, rejects
     commandId: 'night-no-lighting', expectedRevision: initial.revisionId, target: 'bg', edit: nightEdit,
   }, { actor: 'artist' }, { wholeGame: true, sceneLighting: false })), /wholeGame.*light|lighting/);
 
-  const moved = db.write(tx => editScene(tx, scope, {
-    commandId: 'move-piece', expectedRevision: initial.revisionId, target: 'host',
+  // Finding 5 regression: replaying an enabled SetSceneNight receipt with lighting disabled must still be refused.
+  const enabledNight = db.write(tx => editScene(tx, scope, {
+    commandId: 'night-replay-check', expectedRevision: initial.revisionId, target: 'bg', edit: nightEdit,
+  }, { actor: 'artist' }, { wholeGame: true, sceneLighting: true }));
+  for (const opts of [{ wholeGame: true, sceneLighting: false }, { wholeGame: false, sceneLighting: false }]) {
+    assert.throws(() => db.write(tx => editScene(tx, scope, {
+      commandId: 'night-replay-check', expectedRevision: initial.revisionId, target: 'bg', edit: nightEdit,
+    }, { actor: 'artist' }, opts)), WholeGameDisabled);
+  }
+  // Reset back to initial so the concurrent move/rebase test below starts from initial.
+  db.write(tx => editScene(tx, scope, {
+    ...enabledNight.inverse!, commandId: 'night-replay-undo', expectedRevision: enabledNight.scene.revisionId,
+  }, { actor: 'artist' }, { wholeGame: true, sceneLighting: true }));
+  const afterReset = db.read(tx => openScene(tx, scope)).scene;
+  assert.equal(afterReset.state, 'built');
+  if (afterReset.state !== 'built') throw new Error('expected built');
+
+  db.write(tx => editScene(tx, scope, {
+    commandId: 'move-piece', expectedRevision: afterReset.revisionId, target: 'host',
     edit: { type: 'MoveElement', position: { x: 111, y: 122 } },
   }, { actor: 'artist' }, { wholeGame: true, sceneLighting: true }));
 
   const rebased = db.write(tx => editScene(tx, scope, {
-    commandId: 'night-rebase', expectedRevision: initial.revisionId, target: 'bg', edit: nightEdit,
+    commandId: 'night-rebase', expectedRevision: afterReset.revisionId, target: 'bg', edit: nightEdit,
   }, { actor: 'artist' }, { wholeGame: true, sceneLighting: true }));
   assert.equal(rebased.rebased, true);
   assert.deepEqual(rebased.scene.night, night);

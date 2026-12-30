@@ -509,7 +509,7 @@ export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
   const confirmation = authority.actor === 'artist' ? authority.confirmation : undefined;
   const request = { ...attribution, command, ...(confirmation === undefined ? {} : { confirmation }) };
   const lighting = options?.wholeGame && options.sceneLighting;
-  if (!lighting && (edit.type === 'SetSceneLight' || edit.type === 'SetLightShadows' || edit.type === 'SetSceneGround')) {
+  if (!lighting && (edit.type === 'SetSceneLight' || edit.type === 'SetLightShadows' || edit.type === 'SetSceneGround' || edit.type === 'SetSceneNight')) {
     throw new WholeGameDisabled('Scene lighting requires an isolated wholeGame preview');
   }
   const prior = replay(tx, project, scope, commandId, request);
