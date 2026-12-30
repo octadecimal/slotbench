@@ -18,6 +18,8 @@ export function SceneToolbar() {
     selectedItem,
     openEffectId,
     openMovementId,
+    openFramesId,
+    makeFramesTarget,
     pickingMode,
     setPickingMode,
     openSequence,
@@ -42,6 +44,13 @@ export function SceneToolbar() {
     openMovementId !== null
       ? docState.motion?.clips.find(
           (c) => c.id === openMovementId && c.kind === "movement",
+        )
+      : undefined;
+
+  const openFramesClip =
+    openFramesId !== null
+      ? docState.motion?.clips.find(
+          (c) => c.id === openFramesId && c.kind === "frames",
         )
       : undefined;
 
@@ -128,7 +137,12 @@ export function SceneToolbar() {
             {momentDone ? ", finished" : ""}
           </span>
         </div>
-      ) : !solo && !openEffectClip && !openMovementClip && !openSequence ? (
+      ) : !solo &&
+        !openEffectClip &&
+        !openMovementClip &&
+        !openFramesClip &&
+        !makeFramesTarget &&
+        !openSequence ? (
         <Button
           type="button"
           size="small"
@@ -186,9 +200,13 @@ export function SceneToolbar() {
               ? `${selectedItem.name} › ${openEffectClip.name}`
               : openMovementClip
                 ? `${selectedItem.name} › ${openMovementClip.name}`
-                : openSequence
-                  ? `${selectedItem.name} › ${openSequence.name}`
-                  : selectedItem.name}
+                : openFramesClip
+                  ? `${selectedItem.name} › ${openFramesClip.name}`
+                  : makeFramesTarget
+                    ? `${selectedItem.name} › New clip`
+                    : openSequence
+                      ? `${selectedItem.name} › ${openSequence.name}`
+                      : selectedItem.name}
           </span>
           <IconButton
             type="button"

@@ -29,6 +29,8 @@ export function MomentsBar() {
     activeClipId,
     openEffectId,
     openMovementId,
+    openFramesId,
+    hasCandidatePreview,
     openSequence,
     activeMoment,
     momentDone,
@@ -39,6 +41,8 @@ export function MomentsBar() {
   const inClip =
     openEffectId !== null ||
     openMovementId !== null ||
+    openFramesId !== null ||
+    hasCandidatePreview ||
     openSequence !== undefined ||
     activeClipId !== null;
   const currentValue: BarMomentValue =

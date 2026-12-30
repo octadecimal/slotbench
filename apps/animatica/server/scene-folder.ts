@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, open, realpath, rm, stat } from "node:fs/promises";
+import { mkdir, open, readdir, realpath, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
   ANIMATICA_SOURCE_FILE_PATTERN,
@@ -724,6 +724,13 @@ async function readFolderSnapshot(root: string): Promise<FolderSnapshot> {
   const pictureFiles: Record<string, PictureFile> = {};
   const framesRecords: Record<string, FramesSheetRecord> = {};
   const animPicSet = new Set(scene.animation?.pictures ?? []);
+  let artJsonFiles: Set<string> | undefined;
+  try {
+    const names = await readdir(join(root, "scene", "art"));
+    artJsonFiles = new Set(names.filter((n) => n.endsWith(".json")));
+  } catch {
+    artJsonFiles = new Set();
+  }
   for (const [id, entry] of Object.entries(manifest.images)) {
     const level = entry.levels[0];
     if (!level) continue;
@@ -740,7 +747,7 @@ async function readFolderSnapshot(root: string): Promise<FolderSnapshot> {
           ? { width: dims.width, height: dims.height }
           : {}),
       };
-      if (checkExtra) {
+      if (checkExtra && artJsonFiles.has(`${id}.json`)) {
         const validated = await readValidatedFramesRecord(root, id);
         if (validated !== undefined) {
           framesRecords[id] = validated.record;

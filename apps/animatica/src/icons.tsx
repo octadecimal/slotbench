@@ -26,6 +26,7 @@ const ICON_PATHS = {
     "M4 12L12 4M4 12m-2 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12 4m-2 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
   pin: "M8 1.5a4.2 4.2 0 0 1 4.2 4.2c0 3-4.2 8.8-4.2 8.8S3.8 8.7 3.8 5.7A4.2 4.2 0 0 1 8 1.5zm0 2.5a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 0 0 0-3.4",
   check: "M3 8.5l3.2 3.2L13 4.5",
+  spark: "M8 2l1.6 4.4L14 8l-4.4 1.6L8 14l-1.6-4.4L2 8l4.4-1.6z",
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;

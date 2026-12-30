@@ -45,6 +45,7 @@ interface ActivePageGesture {
   readonly key?: string | undefined;
   readonly onPointerMove?:
     ((e: PointerEvent) => DocumentCommand | null) | undefined;
+  readonly onGestureEnd?: ((committed: boolean) => void) | undefined;
   lastClientX?: number | undefined;
   resumeAnchor?: ResumeAnchor | undefined;
   driveFromPointerPosition?: boolean | undefined;
@@ -160,6 +161,7 @@ function retireActivePageGesture(
     }
   }
   syncAllControlInputs();
+  g.onGestureEnd?.(false);
 }
 
 /**
@@ -335,6 +337,7 @@ function handleWindowPointerUp(e: PointerEvent) {
   pageGesture.active = null;
   pageGesture.cancelledPointers.delete(e.pointerId);
   g.studio.endGesture(g.owner);
+  g.onGestureEnd?.(true);
   syncControlInput(controlKey(g.instanceId, g.controlId));
 }
 
@@ -388,6 +391,7 @@ function handleWindowKeyUp(e: KeyboardEvent) {
   if (g && g.mode === "key" && g.key === e.key) {
     pageGesture.active = null;
     g.studio.endGesture(g.owner);
+    g.onGestureEnd?.(true);
     syncControlInput(controlKey(g.instanceId, g.controlId));
   }
 }
@@ -465,11 +469,18 @@ function detachPageListeners(instanceId: number) {
   }
 }
 
+export interface SliderGestureOptions {
+  readonly onGestureEnd?: (controlId: string, committed: boolean) => void;
+}
+
 export function useSliderGesture(
   scope: string,
   clipId: string,
   studio: SliderGestureStudio | null,
+  options?: SliderGestureOptions,
 ) {
+  const onGestureEndRef = useRef(options?.onGestureEnd);
+  onGestureEndRef.current = options?.onGestureEnd;
   const instanceIdRef = useRef<number>(0);
   if (instanceIdRef.current === 0) {
     instanceIdRef.current = nextInstanceId;
@@ -531,6 +542,9 @@ export function useSliderGesture(
             pointerId: e.pointerId,
             lastClientX: e.clientX,
             driveFromPointerPosition: hasCancelled,
+            onGestureEnd: (committed) => {
+              onGestureEndRef.current?.(sliderId, committed);
+            },
           };
           pageGesture.active = nextActive;
           if (hasCancelled) {
@@ -560,6 +574,7 @@ export function useSliderGesture(
         ) {
           pageGesture.active = null;
           studio.endGesture(g.owner);
+          g.onGestureEnd?.(true);
           syncControlInput(controlKey(instanceId, sliderId));
         }
       },
@@ -621,6 +636,9 @@ export function useSliderGesture(
             startInputValue: realValue ?? e.currentTarget.value,
             key: e.key,
             allowNextInput: true,
+            onGestureEnd: (committed) => {
+              onGestureEndRef.current?.(sliderId, committed);
+            },
           };
         }
       },
@@ -641,6 +659,7 @@ export function useSliderGesture(
         ) {
           pageGesture.active = null;
           studio.endGesture(g.owner);
+          g.onGestureEnd?.(true);
           syncControlInput(controlKey(instanceId, sliderId));
         }
       },
@@ -655,6 +674,7 @@ export function useSliderGesture(
         ) {
           pageGesture.active = null;
           studio.endGesture(g.owner);
+          g.onGestureEnd?.(true);
           syncControlInput(controlKey(instanceId, sliderId));
         }
       },
