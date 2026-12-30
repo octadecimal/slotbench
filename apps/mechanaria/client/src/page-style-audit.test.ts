@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { BORDERS_CSS } from "./page-borders.ts";
 import { CHROME_CSS } from "./page-chrome.ts";
 import { LOADING_CSS } from "./page-loading.ts";
+import { ROUNDS_CSS } from "./page-rounds.ts";
 import { findCssBackdropFilters } from "./page-style-audit.ts";
 
 describe("overlay backdrop-filter audit", () => {
@@ -38,5 +39,6 @@ describe("overlay backdrop-filter audit", () => {
     expect(findCssBackdropFilters(LOADING_CSS)).toEqual([]);
     expect(findCssBackdropFilters(CHROME_CSS)).toEqual([]);
     expect(findCssBackdropFilters(BORDERS_CSS)).toEqual([]);
+    expect(findCssBackdropFilters(ROUNDS_CSS)).toEqual([]);
   });
 });

@@ -239,6 +239,8 @@ test.describe("page around a game", () => {
 
       // Only one <canvas> in the DOM (borders use pre-baked <img> layers).
       expect(await page.locator("canvas").count()).toBe(1);
+      // Recorded-round buttons exist ONLY on standalone pages, never on a server page.
+      await expect(page.locator("#ds-rounds")).toHaveCount(0);
 
       // No element over the canvas may use backdrop-filter.
       const backdropViolations = await page.evaluate(() => {

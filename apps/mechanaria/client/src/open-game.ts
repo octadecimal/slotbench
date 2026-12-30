@@ -12,12 +12,61 @@ import { scenesOf } from "./game-parts.ts";
 import type { PageBorders } from "./page-borders.ts";
 import type { PageChrome } from "./page-chrome.ts";
 import type { PageLoader } from "./page-loading.ts";
+import type { ElementRef, PageRounds } from "./page-rounds.ts";
 import { registry } from "./registry.ts";
 import type { StandaloneResponder } from "./standalone-network.ts";
 import { showFailure, startSystems } from "./start-systems.ts";
 import { showStatus } from "./status-line.ts";
 
 const report = (failure: unknown) => console.error(failure);
+
+const CHOSEN_ROUND_NOTE =
+  "The round buttons play an ordinary round with a chosen result.";
+
+function collectProtectedRefs(files: PageGame): {
+  readonly backgroundRef?: ElementRef;
+  readonly protectedRefs: readonly ElementRef[];
+} {
+  const seen = new Set<string>();
+  const refs: ElementRef[] = [];
+  const add = (scene: string, element: string) => {
+    const key = `${scene}:${element}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    refs.push({ scene, element });
+  };
+  const walk = (children: PageGame["game"]["frontend"]["children"]) => {
+    for (const child of Object.values(children)) {
+      if ("group" in child) {
+        walk(child.group.children);
+        continue;
+      }
+      for (const [key, target] of Object.entries(child.references)) {
+        if (
+          (key === "root" || key.endsWith(".root")) &&
+          "scene" in target &&
+          "element" in target
+        ) {
+          add(target.scene, target.element);
+        }
+      }
+    }
+  };
+  walk(files.game.frontend.children);
+  let backgroundRef: ElementRef | undefined;
+  if (files.scene) {
+    for (const element of files.scene.elements) {
+      if (element.kind === "reels") add(files.scene.id, element.id);
+      if (element.kind === "background" && !backgroundRef) {
+        backgroundRef = { scene: files.scene.id, element: element.id };
+      }
+    }
+  }
+  return {
+    ...(backgroundRef !== undefined && { backgroundRef }),
+    protectedRefs: refs,
+  };
+}
 
 /** Checks a game document, or says everything that keeps it from running. */
 function mustRun(files: PageGame) {
@@ -94,10 +143,17 @@ export async function openGame(
 
   let borders: PageBorders | undefined;
   let chrome: PageChrome | undefined;
+  let roundsUi: PageRounds | undefined;
   let standaloneResponder: StandaloneResponder | undefined;
   const standaloneHref = page.querySelector<HTMLMetaElement>(
     'meta[name="mechanaria-standalone"]',
   )?.content;
+  const standaloneButtons =
+    Boolean(standaloneHref) && !wantsCheck && !wantsProbe
+      ? (features.recordedRounds ?? [])
+      : [];
+  const hasStandaloneRounds = standaloneButtons.length > 0;
+  let chosenRound: string | undefined;
   let stageRef: PageStage | undefined;
   let lastBorderLook: string | null = null;
   const primarySceneId = Array.isArray(game.stage)
@@ -112,6 +168,11 @@ export async function openGame(
       lastBorderLook = look;
       borders.setLook(look);
     }
+  };
+
+  const onAfterDraw = () => {
+    syncBorderLook();
+    roundsUi?.onStageDraw();
   };
 
   let requestedCheckRound: string | undefined;
@@ -131,7 +192,9 @@ export async function openGame(
       plays: game.scenes,
       hasLoader: Boolean(loader),
       ...(loader && { onProgress: (value) => loader.progress(value) }),
-      ...(features.borders && { afterDraw: syncBorderLook }),
+      ...((features.borders || hasStandaloneRounds) && {
+        afterDraw: onAfterDraw,
+      }),
     });
     if (standalonePromise) {
       const { mod, data } = await standalonePromise;
@@ -139,6 +202,11 @@ export async function openGame(
         data,
         storage: () => sessionStorage,
         checkRoundName: () => requestedCheckRound,
+        takeChosenRound: () => {
+          const picked = chosenRound;
+          chosenRound = undefined;
+          return picked;
+        },
       });
     }
     stageRef = systems.stage;
@@ -151,13 +219,25 @@ export async function openGame(
       });
       syncBorderLook();
     }
-    if (features.fullscreen || features.credit || features.info) {
+    if (
+      features.fullscreen ||
+      features.credit ||
+      features.info ||
+      hasStandaloneRounds
+    ) {
       const { startPageChrome } = await import("./page-chrome.ts");
+      const effectiveInfo =
+        features.info ??
+        (hasStandaloneRounds
+          ? { title: game.title, summary: CHOSEN_ROUND_NOTE }
+          : undefined);
       chrome = startPageChrome({
         page,
         fullscreen: features.fullscreen,
         credit: features.credit,
-        ...(features.info !== undefined && { info: features.info }),
+        ...(effectiveInfo !== undefined && { info: effectiveInfo }),
+        ...(features.info !== undefined &&
+          hasStandaloneRounds && { chosenRoundNote: CHOSEN_ROUND_NOTE }),
         initiallyHidden: Boolean(loader),
       });
     }
@@ -260,6 +340,28 @@ export async function openGame(
     cleanups.push(() => loader.close());
   }
 
+  if (hasStandaloneRounds) {
+    const { startPageRounds } = await import("./page-rounds.ts");
+    const { backgroundRef, protectedRefs } = collectProtectedRefs(files);
+    roundsUi = startPageRounds({
+      page,
+      buttons: standaloneButtons,
+      model,
+      stage,
+      ...(backgroundRef !== undefined && { backgroundRef }),
+      protectedRefs,
+      queueRound: (round) => {
+        chosenRound = round;
+      },
+      clearQueuedRound: () => {
+        chosenRound = undefined;
+      },
+      triggerSpin: input.triggerSpin,
+      initiallyHidden: Boolean(loader),
+    });
+    cleanups.push(() => roundsUi?.stop());
+  }
+
   const startLate = <Module>(
     load: Promise<Module>,
     start: (loaded: Module) => () => void,
@@ -314,15 +416,20 @@ export async function openGame(
       .then(() => {
         if (stopped) return;
         return loader.finish(() => {
-          if (!stopped) chrome?.show();
+          if (!stopped) {
+            chrome?.show();
+            roundsUi?.show();
+          }
         });
       })
       .then(() => {
         if (stopped) return;
         chrome?.show();
+        roundsUi?.show();
         startOverlays();
       });
   } else {
+    roundsUi?.show();
     startOverlays();
   }
 

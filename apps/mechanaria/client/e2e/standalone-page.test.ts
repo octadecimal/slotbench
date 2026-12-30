@@ -14,14 +14,13 @@ import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, test, type Page } from "@playwright/test";
-import type { openGame } from "../src/open-game.ts";
+import {
+  fitScene,
+  readScene,
+  type SceneElement,
+  type SceneLayout,
+} from "mechanaria-engine-frontend/scene";
 import { copyGame } from "./game-folder.ts";
-
-declare global {
-  interface Window {
-    __standaloneGame?: Awaited<ReturnType<typeof openGame>>;
-  }
-}
 
 const clientRoot = fileURLToPath(new URL("../", import.meta.url));
 const sampleSixDir = fileURLToPath(
@@ -355,11 +354,22 @@ test.describe("standalone page without a server", () => {
     const page = await ctx.newPage();
     const watcher = watchErrors(page);
     try {
+      await page.clock.install();
       for (let run = 0; run < 2; run += 1) {
         await page.goto(`${staticServer.url}?check`);
         const box = page.locator("#mechanaria-check-result");
-        await expect(box).toBeVisible({ timeout: 15_000 });
-        await expect(box).toContainText("Play the game", { timeout: 45_000 });
+        for (let step = 0; step < 260; step += 1) {
+          await page.clock.runFor(200);
+          const text = (await box.textContent().catch(() => "")) ?? "";
+          if (
+            text.includes("Play the game") ||
+            text.includes("Check refused")
+          ) {
+            break;
+          }
+        }
+        await expect(box).toBeVisible();
+        await expect(box).toContainText("Play the game");
         const text = (await box.textContent()) ?? "";
         expect(text).toContain("spin:");
         expect(text).toContain("big-win:");
@@ -367,6 +377,350 @@ test.describe("standalone page without a server", () => {
         expect(text).toContain("next-spin:");
         expect(text).not.toContain("Check refused");
       }
+      expect(watcher.problems).toEqual([]);
+    } finally {
+      watcher.stop();
+      await ctx.close();
+      await staticServer.stop();
+    }
+  });
+
+  test("recorded-round buttons appear only on standalone pages, fit safe areas without overlaps across all 5 sizes, pay exact records, ignore clicks while running, and respect quiet losses", async ({
+    browser,
+  }) => {
+    const staticServer = await serveStatic(standaloneOut);
+    const ctx = await browser.newContext({
+      viewport: { width: 1280, height: 720 },
+    });
+    const page = await ctx.newPage();
+    const watcher = watchErrors(page);
+    try {
+      await page.goto(staticServer.url);
+      await expect(page.locator(".sl")).toHaveCount(0, { timeout: 10_000 });
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+
+      const roundsBar = page.locator("#ds-rounds");
+      await expect(roundsBar).toBeVisible();
+      const bigWinBtn = roundsBar.getByRole("button", { name: "Big win" });
+      const specialBtn = roundsBar.getByRole("button", { name: "Special win" });
+      await expect(bigWinBtn).toBeEnabled();
+      await expect(specialBtn).toBeEnabled();
+
+      // Info dialog explains that the round buttons play an ordinary round with a chosen result.
+      await page.locator("#ds-info-btn").click();
+      await expect(page.locator("#ds-info-pop")).toContainText(
+        "The round buttons play an ordinary round with a chosen result.",
+      );
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#ds-info-pop")).toBeHidden();
+
+      // No backdrop-filter on #ds-rounds or its buttons.
+      const backdropViolations = await page.evaluate(() => {
+        const bad: string[] = [];
+        for (const el of document.querySelectorAll(
+          "#ds-rounds, #ds-rounds *",
+        )) {
+          const cs = getComputedStyle(el);
+          const bf =
+            cs.getPropertyValue("backdrop-filter") ||
+            cs.getPropertyValue("-webkit-backdrop-filter");
+          if (bf && bf !== "none")
+            bad.push(`${el.tagName}.${el.className}: ${bf}`);
+        }
+        return bad;
+      });
+      expect(backdropViolations).toEqual([]);
+
+      // Read Sample Six's scene to compute exact viewport boxes for reels, buttons, and readouts.
+      const sceneDoc = JSON.parse(
+        await readFile(join(sampleSixDir, "scene/scene.json"), "utf8"),
+      ) as unknown;
+      const sampleScene = readScene(sceneDoc);
+      const findElement = (
+        list: readonly SceneElement[],
+        id: string,
+      ): SceneElement | undefined => {
+        for (const el of list) {
+          if (el.id === id) return el;
+          const child = findElement(el.children, id);
+          if (child) return child;
+        }
+        return undefined;
+      };
+      const collectSpriteIds = (el: SceneElement, out: string[]) => {
+        out.push(el.id);
+        for (const c of el.children) collectSpriteIds(c, out);
+      };
+      const gameBoxesAt = (vw: number, vh: number) => {
+        const layout: SceneLayout =
+          vh > vw && sampleScene.portrait ? sampleScene.portrait : sampleScene;
+        const fit = fitScene({ width: vw, height: vh }, layout.size);
+        const toScreen = (x: number, y: number) => ({
+          x: fit.x + x * fit.scale,
+          y: fit.y + y * fit.scale,
+        });
+        const boxes: {
+          id: string;
+          left: number;
+          top: number;
+          right: number;
+          bottom: number;
+        }[] = [];
+        const g = layout.grid.opening;
+        const gTL = toScreen(g.x, g.y);
+        const gBR = toScreen(g.x + g.width, g.y + g.height);
+        boxes.push({
+          id: "reel-cells",
+          left: gTL.x,
+          top: gTL.y,
+          right: gBR.x,
+          bottom: gBR.y,
+        });
+        for (const id of [
+          "spin-button",
+          "bet-minus",
+          "bet-plus",
+          "balance-readout",
+          "bet-readout",
+          "win-readout",
+        ]) {
+          const el = findElement(layout.elements, id);
+          if (!el) continue;
+          const ids: string[] = [];
+          collectSpriteIds(el, ids);
+          let left = Infinity;
+          let top = Infinity;
+          let right = -Infinity;
+          let bottom = -Infinity;
+          for (const sid of ids) {
+            const sp = layout.elementSprites.get(sid);
+            if (!sp) continue;
+            const { a, b, c, d, tx, ty } = sp.transform;
+            const pts = [
+              [0, 0],
+              [sp.size.width, 0],
+              [sp.size.width, sp.size.height],
+              [0, sp.size.height],
+            ] as const;
+            for (const [px, py] of pts) {
+              const sx = a * px + c * py + tx;
+              const sy = b * px + d * py + ty;
+              const p = toScreen(sx, sy);
+              if (p.x < left) left = p.x;
+              if (p.y < top) top = p.y;
+              if (p.x > right) right = p.x;
+              if (p.y > bottom) bottom = p.y;
+            }
+          }
+          if (Number.isFinite(left)) {
+            boxes.push({ id, left, top, right, bottom });
+          }
+        }
+        return boxes;
+      };
+
+      // Check all 5 Verify viewports plus realistic notch safe-area insets.
+      const viewports = [
+        {
+          width: 360,
+          height: 640,
+          insets: { top: 0, right: 0, bottom: 0, left: 0 },
+        },
+        {
+          width: 390,
+          height: 844,
+          insets: { top: 59, right: 0, bottom: 34, left: 0 },
+        },
+        {
+          width: 892,
+          height: 412,
+          insets: { top: 0, right: 59, bottom: 21, left: 59 },
+        },
+        {
+          width: 1280,
+          height: 720,
+          insets: { top: 0, right: 0, bottom: 0, left: 0 },
+        },
+        {
+          width: 1920,
+          height: 1080,
+          insets: { top: 0, right: 0, bottom: 0, left: 0 },
+        },
+      ] as const;
+
+      for (const vp of viewports) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        await page.evaluate((insets) => {
+          const root = document.documentElement.style;
+          root.setProperty("--ds-safe-top", `${insets.top}px`);
+          root.setProperty("--ds-safe-right", `${insets.right}px`);
+          root.setProperty("--ds-safe-bottom", `${insets.bottom}px`);
+          root.setProperty("--ds-safe-left", `${insets.left}px`);
+        }, vp.insets);
+        await page.waitForTimeout(100);
+
+        const gameBoxes = gameBoxesAt(vp.width, vp.height);
+        const check = await page.evaluate(
+          ({ insets, boxes }) => {
+            const vw = window.innerWidth;
+            const vh = window.innerHeight;
+            const bar = document
+              .querySelector<HTMLElement>("#ds-rounds")!
+              .getBoundingClientRect();
+            const blocked = [...boxes];
+            for (const sel of ["#ds-fs", "#ds-info-btn", ".sb-credit"]) {
+              const el = document.querySelector<HTMLElement>(sel);
+              if (!el) continue;
+              const r = el.getBoundingClientRect();
+              blocked.push({
+                id: sel,
+                left: r.left,
+                top: r.top,
+                right: r.right,
+                bottom: r.bottom,
+              });
+            }
+            const outOfSafe: string[] = [];
+            if (bar.top < insets.top - 1)
+              outOfSafe.push(`top ${bar.top} < ${insets.top}`);
+            if (bar.left < insets.left - 1)
+              outOfSafe.push(`left ${bar.left} < ${insets.left}`);
+            if (bar.right > vw - insets.right + 1)
+              outOfSafe.push(`right ${bar.right} > ${vw - insets.right}`);
+            if (bar.bottom > vh - insets.bottom + 1)
+              outOfSafe.push(`bottom ${bar.bottom} > ${vh - insets.bottom}`);
+
+            const overlaps: string[] = [];
+            for (const g of blocked) {
+              if (
+                bar.left < g.right &&
+                bar.right > g.left &&
+                bar.top < g.bottom &&
+                bar.bottom > g.top
+              ) {
+                overlaps.push(g.id);
+              }
+            }
+            return { outOfSafe, overlaps };
+          },
+          { insets: vp.insets, boxes: gameBoxes },
+        );
+
+        expect(
+          check.outOfSafe,
+          `rounds bar outside safe area at ${vp.width}x${vp.height}`,
+        ).toEqual([]);
+        expect(
+          check.overlaps,
+          `rounds bar overlaps game/chrome at ${vp.width}x${vp.height}`,
+        ).toEqual([]);
+      }
+
+      // Reset to desktop size and test gameplay behavior.
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.evaluate(() => {
+        const root = document.documentElement.style;
+        root.removeProperty("--ds-safe-top");
+        root.removeProperty("--ds-safe-right");
+        root.removeProperty("--ds-safe-bottom");
+        root.removeProperty("--ds-safe-left");
+      });
+
+      const readTabState = () =>
+        page.evaluate(() => {
+          const key = Object.keys(sessionStorage).find((k) =>
+            k.startsWith("mechanaria:standalone:"),
+          );
+          if (!key) return null;
+          return JSON.parse(sessionStorage.getItem(key)!) as {
+            balance: string;
+            lastRound?: {
+              outcome: string;
+              bet: string;
+              balance: string;
+              round?: { total: string };
+            };
+          };
+        });
+
+      // Click "Big win" -> pays exact recorded 8x bet (800 at bet 100 => balance 100700).
+      // While running, buttons are disabled and forced clicks do nothing.
+      await bigWinBtn.click();
+      await expect(bigWinBtn).toBeDisabled();
+      await expect(specialBtn).toBeDisabled();
+      await specialBtn.click({ force: true });
+      await bigWinBtn.click({ force: true });
+      // Blur button before pressing Space so skip runs cleanly, then verify exact payout.
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+      });
+      await page.keyboard.press("Space");
+      await expect(bigWinBtn).toBeEnabled({ timeout: 15_000 });
+      const afterBigWin = await readTabState();
+      expect(afterBigWin?.balance).toBe("100700");
+      expect(afterBigWin?.lastRound?.round?.total).toBe("8000000");
+
+      // Keyboard reaches "Special win" and Enter plays the feature round (second look + exact payout).
+      await specialBtn.focus();
+      await expect(specialBtn).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(specialBtn).toBeDisabled();
+      await expect(
+        page.locator('#ds-bg .ds-bg-layer[data-look="second"]'),
+      ).toHaveClass(/ds-bg-active/, { timeout: 10_000 });
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+      });
+      await page.keyboard.press("Space");
+      await expect(specialBtn).toBeEnabled({ timeout: 15_000 });
+      const afterFeature = await readTabState();
+      expect(BigInt(afterFeature?.balance ?? "0")).toBeGreaterThan(100_700n);
+
+      // A recorded losing round button pays 0 and never triggers celebration/second look (legal rule).
+      const lossRoot = join(temp, "loss-btn-src");
+      await mkdir(lossRoot, { recursive: true });
+      const lossGame = await copyGame(lossRoot, "sample-six");
+      const basePage = JSON.parse(
+        await readFile(join(sampleSixDir, "page.json"), "utf8"),
+      ) as Record<string, unknown>;
+      await writeFile(
+        join(lossGame, "page.json"),
+        JSON.stringify({
+          ...basePage,
+          recordedRounds: [{ round: "loss", label: "Quiet <loss>" }],
+        }),
+      );
+      const lossOut = join(temp, "loss-btn-out");
+      await runBuild(lossGame, lossOut, true);
+      const lossServer = await serveStatic(lossOut);
+      try {
+        await page.goto(lossServer.url);
+        await expect(page.locator(".sl")).toHaveCount(0, { timeout: 10_000 });
+        const quietBtn = page.locator("#ds-rounds .ds-round-btn").first();
+        // Label is plain text, never parsed as markup.
+        await expect(quietBtn).toHaveText("Quiet <loss>");
+        await quietBtn.click();
+        await page.evaluate(() => {
+          if (document.activeElement instanceof HTMLElement) {
+            document.activeElement.blur();
+          }
+        });
+        await page.keyboard.press("Space");
+        await expect(quietBtn).toBeEnabled({ timeout: 15_000 });
+        const afterLoss = await readTabState();
+        expect(afterLoss?.balance).toBe("99900");
+        expect(afterLoss?.lastRound?.round?.total).toBe("0");
+        await expect(
+          page.locator('#ds-bg .ds-bg-layer[data-look="second"].ds-bg-active'),
+        ).toHaveCount(0);
+      } finally {
+        await lossServer.stop();
+      }
+
       expect(watcher.problems).toEqual([]);
     } finally {
       watcher.stop();
