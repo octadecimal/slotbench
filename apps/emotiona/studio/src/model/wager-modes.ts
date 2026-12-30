@@ -1,8 +1,12 @@
 import {
   baseWager,
+  composedMathTag,
   maxWagerCost,
+  readCanonicalComposedWagerMode,
+  wagerModeCost,
   type WagerMode,
 } from "../round-contract/composed";
+export { wagerModeCost };
 import { maxCellWeight } from "../round-contract/independent";
 import { awardUnits } from "../round-contract/resolution-exact";
 import type { LinesDraft } from "./lines-draft";
@@ -23,6 +27,21 @@ import { reelHeightFor } from "./grid-dimensions";
  * Enabled in Slice 6 once Targets, Generate, Analyze, Playtest, RoundPlayer,
  * and Export are all wager-aware.
  */
+export function extractSnapshotWagerMode(data: unknown): WagerMode | undefined {
+  if (typeof data !== "object" || data === null || Array.isArray(data)) {
+    return undefined;
+  }
+  const snapshot = (data as Record<string, unknown>).snapshot;
+  let tuple: unknown = snapshot;
+  if (Array.isArray(tuple) && tuple[0] === "emotiona-maximum-return-math") {
+    tuple = tuple[1];
+  }
+  if (!Array.isArray(tuple) || tuple[0] !== composedMathTag) {
+    return undefined;
+  }
+  return readCanonicalComposedWagerMode(snapshot);
+}
+
 export const WAGER_MODES_UI_ENABLED = true;
 
 export const DEFAULT_ANTE_BET_ID = "ante-bet";

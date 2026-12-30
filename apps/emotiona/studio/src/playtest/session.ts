@@ -1,4 +1,5 @@
 import type { GenerationReport } from "../runs/report";
+import { resolveActiveTargets } from "../model/active-targets";
 import type { LinesDraft } from "../model/lines-draft";
 import type { AllocationFraction } from "../round-contract/allocation-fraction";
 import type { DisplayPreferences } from "../preferences/types";
@@ -194,7 +195,10 @@ export function matchesPlaytestBand(
 }
 
 export function buildPayoutBands(
-  draft: Pick<LinesDraft, "targets">,
+  draft: Pick<
+    LinesDraft,
+    "targets" | "wagerModes" | "activeWagerModeId" | "wagerTargets"
+  >,
 ): readonly PlaytestBandSpec[] {
   const zeroBand: PlaytestBandSpec = {
     id: "0",
@@ -202,7 +206,7 @@ export function buildPayoutBands(
     lowerMicros: 0n,
     upperMicros: 1n,
   };
-  const positiveRanges = draft.targets.ranges;
+  const positiveRanges = resolveActiveTargets(draft).mix.ranges;
   if (positiveRanges.length === 0) {
     return [
       zeroBand,

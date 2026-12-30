@@ -70,7 +70,7 @@ function useMixDisplay() {
     [baseStake, currency, precision, unitMode],
   );
 }
-type Prior = Pick<Bucket, "probability" | "contribution">;
+type Prior = Pick<Bucket, "probability" | "contribution" | "mean">;
 
 function changed(before: Prior | undefined, after: Prior) {
   if (!before) return true;
@@ -98,9 +98,9 @@ function fractionRatioPercent(
   return Math.max(0, Math.min(100, Number(scaled) / 100));
 }
 
-function averagePay({ contribution, probability }: Prior) {
-  return probability.numerator && contribution?.numerator
-    ? `${decimalText(quotient(contribution, probability), 1n, 2)}×`
+function averagePay({ mean, probability }: Prior) {
+  return probability.numerator && mean?.numerator
+    ? `${decimalText(mean, 1n, 2)}×`
     : "—";
 }
 
@@ -169,6 +169,7 @@ function MixBar({
 function MetricValues({
   probability,
   contribution,
+  mean,
   seeds,
   chanceMoved,
   seedsChanged,
@@ -179,6 +180,7 @@ function MetricValues({
 }: {
   probability: AllocationFraction;
   contribution: AllocationFraction | null;
+  mean: AllocationFraction | null;
   seeds: number | undefined;
   chanceMoved: boolean;
   seedsChanged?: boolean;
@@ -189,7 +191,7 @@ function MetricValues({
   proposed?: string | undefined;
 }) {
   const { percent } = useMixDisplay();
-  const average = averagePay({ probability, contribution });
+  const average = averagePay({ probability, contribution, mean });
   return (
     <>
       <span

@@ -13,6 +13,7 @@ import {
 } from "./compare-runs";
 import type { Analysis } from "./evidence";
 import { readAnalysisRun } from "./read-run";
+import { summarize } from "./report";
 
 vi.mock("../runs/selection", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../runs/selection")>()),
@@ -315,4 +316,32 @@ it.each([
   expect(
     screen.getByText("Natural method").nextElementSibling?.textContent,
   ).toBe(row.method);
+});
+
+it("labels wager-scaled payout bars with cost multiples on Buy Bonus runs", async () => {
+  const user = userEvent.setup();
+  const base = evidence(enumerated);
+  const final = summarize(
+    [
+      { payout: 0n, probability: half },
+      { payout: 200_000_000n, probability: half },
+    ],
+    1_000_000_000n,
+    undefined,
+    100_000_000n,
+  );
+  vi.mocked(readAnalysisRun).mockResolvedValue({
+    ...base,
+    analysis: {
+      ...base.analysis,
+      cap: 1_000_000_000n,
+      final: { ...base.analysis.final, ...final },
+    },
+  });
+  const { action } = setup(baseline, [baseline, other]);
+  await user.selectOptions(select(), other.id);
+  act(() => action().primary.onClick());
+  await screen.findByRole("table", { name: "Compared metrics" });
+  expect(screen.getByText("1–5× cost")).toBeVisible();
+  expect(screen.queryByText("1× to <5×")).toBeNull();
 });
