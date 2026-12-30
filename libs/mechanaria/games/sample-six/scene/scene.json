@@ -593,7 +593,7 @@
           "opacity": 1
         },
         "piece-plant": {
-          "position": { "x": 160, "y": 185 },
+          "position": { "x": 169, "y": 188 },
           "scaleX": 1,
           "scaleY": 1,
           "rotation": 0,
@@ -617,7 +617,7 @@
           "opacity": 1
         },
         "reel-overlay": {
-          "position": { "x": 80, "y": 40 },
+          "position": { "x": 294, "y": 102 },
           "scaleX": 1,
           "scaleY": 1,
           "rotation": 0,
@@ -793,7 +793,7 @@
           "opacity": 1
         },
         "reel-frame": {
-          "position": { "x": 80, "y": 40 },
+          "position": { "x": 215, "y": 82 },
           "scaleX": 1,
           "scaleY": 1,
           "rotation": 0,
@@ -809,7 +809,7 @@
           "opacity": 1
         },
         "shadow-piece-gardener": {
-          "position": { "x": 0, "y": 200.10000000000002 },
+          "position": { "x": -8, "y": 183.10000000000002 },
           "scaleX": 1,
           "scaleY": 1,
           "rotation": 0,
@@ -817,7 +817,7 @@
           "opacity": 1
         },
         "piece-gardener": {
-          "position": { "x": 852, "y": 210 },
+          "position": { "x": 865, "y": 231 },
           "scaleX": 1,
           "scaleY": 1,
           "rotation": 0,
@@ -849,7 +849,7 @@
           "opacity": 1
         },
         "shadow-win-pose": {
-          "position": { "x": 0, "y": 200.10000000000002 },
+          "position": { "x": 2, "y": 183.10000000000002 },
           "scaleX": 1,
           "scaleY": 1,
           "rotation": 0,
@@ -857,7 +857,7 @@
           "opacity": 1
         },
         "win-pose": {
-          "position": { "x": 852, "y": 210 },
+          "position": { "x": 855, "y": 231 },
           "scaleX": 1,
           "scaleY": 1,
           "rotation": 0,
@@ -1111,7 +1111,7 @@
           "opacity": 1
         },
         "piece-plant": {
-          "position": { "x": 327, "y": 437 },
+          "position": { "x": 333.1941176470588, "y": 439.06470588235294 },
           "scaleX": 0.6882352941176471,
           "scaleY": 0.6882352941176472,
           "rotation": 0,
@@ -1135,7 +1135,7 @@
           "opacity": 1
         },
         "reel-overlay": {
-          "position": { "x": 80, "y": 40 },
+          "position": { "x": 294, "y": 102 },
           "scaleX": 1,
           "scaleY": 1,
           "rotation": 0,
@@ -1311,7 +1311,7 @@
           "opacity": 1
         },
         "reel-frame": {
-          "position": { "x": -136, "y": 172 },
+          "position": { "x": -34.75, "y": 203.5 },
           "scaleX": 0.75,
           "scaleY": 0.75,
           "rotation": 0,
@@ -1327,15 +1327,15 @@
           "opacity": 1
         },
         "shadow-piece-gardener": {
-          "position": { "x": 0, "y": 200.0999999999999 },
+          "position": { "x": -7.999999999999996, "y": 183.09999999999985 },
           "scaleX": 1,
-          "scaleY": 1.0000000000000002,
+          "scaleY": 1,
           "rotation": 0,
           "visible": true,
           "opacity": 1
         },
         "piece-gardener": {
-          "position": { "x": 17, "y": 472 },
+          "position": { "x": 24.799999999999997, "y": 484.6 },
           "scaleX": 0.6,
           "scaleY": 0.6,
           "rotation": 0,
@@ -1367,15 +1367,15 @@
           "opacity": 1
         },
         "shadow-win-pose": {
-          "position": { "x": 0, "y": 200.0999999999999 },
+          "position": { "x": 2.000000000000005, "y": 183.09999999999985 },
           "scaleX": 1,
-          "scaleY": 1.0000000000000002,
+          "scaleY": 1,
           "rotation": 0,
           "visible": true,
           "opacity": 1
         },
         "win-pose": {
-          "position": { "x": 17, "y": 472 },
+          "position": { "x": 18.799999999999997, "y": 484.6 },
           "scaleX": 0.6,
           "scaleY": 0.6,
           "rotation": 0,
@@ -1522,9 +1522,9 @@
       "assetId": "piece-plant",
       "sourceId": "piece-plant-1",
       "crop": {
-        "source": { "width": 170, "height": 236 },
-        "region": { "width": 170, "height": 236, "x": 0, "y": 0 },
-        "output": { "width": 170, "height": 236 }
+        "source": { "width": 152, "height": 225 },
+        "region": { "width": 152, "height": 225, "x": 0, "y": 0 },
+        "output": { "width": 152, "height": 225 }
       },
       "pivot": { "x": 0, "y": 0 }
     },
@@ -1533,9 +1533,9 @@
       "assetId": "piece-plant",
       "sourceId": "piece-plant-second",
       "crop": {
-        "source": { "width": 170, "height": 236 },
-        "region": { "width": 170, "height": 236, "x": 0, "y": 0 },
-        "output": { "width": 170, "height": 236 }
+        "source": { "width": 152, "height": 225 },
+        "region": { "width": 152, "height": 225, "x": 0, "y": 0 },
+        "output": { "width": 152, "height": 225 }
       },
       "pivot": { "x": 0, "y": 0 }
     },
@@ -1555,9 +1555,9 @@
       "assetId": "reel-overlay",
       "sourceId": "reel-overlay-1",
       "crop": {
-        "source": { "width": 960, "height": 450 },
-        "region": { "width": 960, "height": 450, "x": 0, "y": 0 },
-        "output": { "width": 960, "height": 450 }
+        "source": { "width": 532, "height": 306 },
+        "region": { "width": 532, "height": 306, "x": 0, "y": 0 },
+        "output": { "width": 532, "height": 306 }
       },
       "pivot": { "x": 0, "y": 0 }
     },
@@ -1764,9 +1764,9 @@
       "assetId": "reel-frame",
       "sourceId": "reel-frame-1",
       "crop": {
-        "source": { "width": 960, "height": 450 },
-        "region": { "width": 960, "height": 450, "x": 0, "y": 0 },
-        "output": { "width": 960, "height": 450 }
+        "source": { "width": 690, "height": 346 },
+        "region": { "width": 690, "height": 346, "x": 0, "y": 0 },
+        "output": { "width": 690, "height": 346 }
       },
       "pivot": { "x": 0, "y": 0 }
     },
@@ -1775,9 +1775,9 @@
       "assetId": "reel-frame",
       "sourceId": "reel-frame-second",
       "crop": {
-        "source": { "width": 960, "height": 450 },
-        "region": { "width": 960, "height": 450, "x": 0, "y": 0 },
-        "output": { "width": 960, "height": 450 }
+        "source": { "width": 690, "height": 346 },
+        "region": { "width": 690, "height": 346, "x": 0, "y": 0 },
+        "output": { "width": 690, "height": 346 }
       },
       "pivot": { "x": 0, "y": 0 }
     },
@@ -1786,9 +1786,9 @@
       "assetId": "piece-gardener",
       "sourceId": "piece-gardener-1",
       "crop": {
-        "source": { "width": 150, "height": 230 },
-        "region": { "width": 150, "height": 230, "x": 0, "y": 0 },
-        "output": { "width": 150, "height": 230 }
+        "source": { "width": 128, "height": 195 },
+        "region": { "width": 128, "height": 195, "x": 0, "y": 0 },
+        "output": { "width": 128, "height": 195 }
       },
       "pivot": { "x": 0, "y": 0 }
     },
@@ -1797,9 +1797,9 @@
       "assetId": "shadow-piece-gardener",
       "sourceId": "shadow-piece-gardener-1",
       "crop": {
-        "source": { "width": 150, "height": 36 },
-        "region": { "width": 150, "height": 36, "x": 0, "y": 0 },
-        "output": { "width": 150, "height": 36 }
+        "source": { "width": 140, "height": 28 },
+        "region": { "width": 140, "height": 28, "x": 0, "y": 0 },
+        "output": { "width": 140, "height": 28 }
       },
       "pivot": { "x": 0, "y": 0 }
     },
@@ -1819,9 +1819,9 @@
       "assetId": "win-pose",
       "sourceId": "win-pose-1",
       "crop": {
-        "source": { "width": 150, "height": 230 },
-        "region": { "width": 150, "height": 230, "x": 0, "y": 0 },
-        "output": { "width": 150, "height": 230 }
+        "source": { "width": 147, "height": 195 },
+        "region": { "width": 147, "height": 195, "x": 0, "y": 0 },
+        "output": { "width": 147, "height": 195 }
       },
       "pivot": { "x": 0, "y": 0 }
     },
@@ -1830,9 +1830,9 @@
       "assetId": "shadow-win-pose",
       "sourceId": "shadow-win-pose-1",
       "crop": {
-        "source": { "width": 150, "height": 36 },
-        "region": { "width": 150, "height": 36, "x": 0, "y": 0 },
-        "output": { "width": 150, "height": 36 }
+        "source": { "width": 140, "height": 28 },
+        "region": { "width": 140, "height": 28, "x": 0, "y": 0 },
+        "output": { "width": 140, "height": 28 }
       },
       "pivot": { "x": 0, "y": 0 }
     },
@@ -1874,11 +1874,11 @@
       "assetId": "symbol-shadow-low-1",
       "sourceId": "symbol-shadow-low-1",
       "crop": {
-        "source": { "width": 148, "height": 148 },
-        "region": { "width": 148, "height": 148, "x": 0, "y": 0 },
-        "output": { "width": 148, "height": 148 }
+        "source": { "width": 82, "height": 84 },
+        "region": { "width": 82, "height": 84, "x": 0, "y": 0 },
+        "output": { "width": 82, "height": 84 }
       },
-      "pivot": { "x": 74, "y": 74 }
+      "pivot": { "x": 41, "y": 37 }
     },
     {
       "id": "symbol-low-2",
@@ -1896,11 +1896,11 @@
       "assetId": "symbol-shadow-low-2",
       "sourceId": "symbol-shadow-low-2",
       "crop": {
-        "source": { "width": 148, "height": 148 },
-        "region": { "width": 148, "height": 148, "x": 0, "y": 0 },
-        "output": { "width": 148, "height": 148 }
+        "source": { "width": 86, "height": 86 },
+        "region": { "width": 86, "height": 86, "x": 0, "y": 0 },
+        "output": { "width": 86, "height": 86 }
       },
-      "pivot": { "x": 74, "y": 74 }
+      "pivot": { "x": 43, "y": 38 }
     },
     {
       "id": "symbol-low-3",
@@ -1918,11 +1918,11 @@
       "assetId": "symbol-shadow-low-3",
       "sourceId": "symbol-shadow-low-3",
       "crop": {
-        "source": { "width": 148, "height": 148 },
-        "region": { "width": 148, "height": 148, "x": 0, "y": 0 },
-        "output": { "width": 148, "height": 148 }
+        "source": { "width": 89, "height": 83 },
+        "region": { "width": 89, "height": 83, "x": 0, "y": 0 },
+        "output": { "width": 89, "height": 83 }
       },
-      "pivot": { "x": 74, "y": 74 }
+      "pivot": { "x": 44, "y": 40 }
     },
     {
       "id": "symbol-high-1",
@@ -1940,11 +1940,11 @@
       "assetId": "symbol-shadow-high-1",
       "sourceId": "symbol-shadow-high-1",
       "crop": {
-        "source": { "width": 148, "height": 148 },
-        "region": { "width": 148, "height": 148, "x": 0, "y": 0 },
-        "output": { "width": 148, "height": 148 }
+        "source": { "width": 79, "height": 80 },
+        "region": { "width": 79, "height": 80, "x": 0, "y": 0 },
+        "output": { "width": 79, "height": 80 }
       },
-      "pivot": { "x": 74, "y": 74 }
+      "pivot": { "x": 40, "y": 34 }
     },
     {
       "id": "symbol-high-2",
@@ -1962,11 +1962,11 @@
       "assetId": "symbol-shadow-high-2",
       "sourceId": "symbol-shadow-high-2",
       "crop": {
-        "source": { "width": 148, "height": 148 },
-        "region": { "width": 148, "height": 148, "x": 0, "y": 0 },
-        "output": { "width": 148, "height": 148 }
+        "source": { "width": 94, "height": 90 },
+        "region": { "width": 94, "height": 90, "x": 0, "y": 0 },
+        "output": { "width": 94, "height": 90 }
       },
-      "pivot": { "x": 74, "y": 74 }
+      "pivot": { "x": 47, "y": 40 }
     },
     {
       "id": "symbol-top",
@@ -1984,11 +1984,11 @@
       "assetId": "symbol-shadow-top",
       "sourceId": "symbol-shadow-top",
       "crop": {
-        "source": { "width": 148, "height": 148 },
-        "region": { "width": 148, "height": 148, "x": 0, "y": 0 },
-        "output": { "width": 148, "height": 148 }
+        "source": { "width": 88, "height": 83 },
+        "region": { "width": 88, "height": 83, "x": 0, "y": 0 },
+        "output": { "width": 88, "height": 83 }
       },
-      "pivot": { "x": 74, "y": 74 }
+      "pivot": { "x": 44, "y": 36 }
     },
     {
       "id": "special-win",

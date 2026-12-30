@@ -4,6 +4,12 @@ import { BufferImageSource, ImageSource, Texture } from "pixi.js";
 import type { Scene, SceneElement, SceneImage } from "../../scene/index.ts";
 import { identity } from "../../scene/matrix.ts";
 
+export interface CroppedMask {
+  readonly texture: Texture;
+  readonly offset: { readonly x: number; readonly y: number };
+  readonly fullSize: { readonly width: number; readonly height: number };
+}
+
 /**
  * Decodes every image of the scenes, into a texture for each image id, plus a coverage
  * texture for any scene whose reels carry a mask. `close` lets go of them all. When one
@@ -28,38 +34,44 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
     ),
   ];
   // Several images may be one file.
-  const decoded = new Map<Uint8Array, Texture>();
-  const reelMasks = new Map<string, Texture>();
+  const decoded = new Map<Uint8Array, { texture: Texture; empty: boolean }>();
+  const reelMasks = new Map<string, CroppedMask>();
   const close = () => {
-    for (const texture of decoded.values()) {
+    for (const { texture } of decoded.values()) {
       const image = texture.source.resource as ImageBitmap;
       texture.destroy(true);
       // Pixi does not close it.
       image.close();
     }
-    for (const texture of reelMasks.values()) {
-      texture.destroy(true);
+    for (const mask of reelMasks.values()) {
+      mask.texture.destroy(true);
     }
   };
   const textures = new Map<string, Texture>();
+  const emptyImages = new Set<string>();
   try {
     for (const { id, width, height } of images) {
       let texture = textures.get(id);
       if (!texture) {
         const bytes = assets.image(id);
-        texture = decoded.get(bytes) ?? (await decode(bytes));
-        decoded.set(bytes, texture);
+        let entry = decoded.get(bytes);
+        if (!entry) {
+          entry = await decode(bytes);
+          decoded.set(bytes, entry);
+        }
+        texture = entry.texture;
         textures.set(id, texture);
+        if (entry.empty) emptyImages.add(id);
       }
       checkSize(id, texture, { width, height });
     }
     for (const { reelClip } of layouts) {
       const id = reelClip?.imageId;
       if (!reelClip || id === undefined) continue;
-      const texture =
+      const mask =
         reelMasks.get(id) ?? (await decodeMask(id, reelClip, assets));
-      reelMasks.set(id, texture);
-      checkSize(id, texture, reelClip.size);
+      reelMasks.set(id, mask);
+      checkSize(id, mask.fullSize, reelClip.size);
     }
   } catch (error) {
     close();
@@ -74,30 +86,39 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
     ids: Iterable<string>,
     fetchImage: (id: string) => Promise<Uint8Array<ArrayBuffer>>,
   ) => {
-    const addedDecoded = new Map<Uint8Array, Texture>();
-    const addedTextures = new Map<string, Texture>();
+    const addedDecoded = new Map<
+      Uint8Array,
+      { texture: Texture; empty: boolean }
+    >();
+    const addedTextures = new Map<
+      string,
+      { texture: Texture; empty: boolean }
+    >();
     try {
       for (const id of ids) {
         if (textures.has(id) || addedTextures.has(id)) continue;
         const bytes = await fetchImage(id);
-        let texture = decoded.get(bytes) ?? addedDecoded.get(bytes);
-        if (!texture) {
+        let entry = decoded.get(bytes) ?? addedDecoded.get(bytes);
+        if (!entry) {
           try {
-            texture = await decode(bytes);
+            entry = await decode(bytes);
           } catch (cause) {
             throw new Error(
               `Could not decode animation picture "${id}": ${cause instanceof Error ? cause.message : String(cause)}`,
               { cause },
             );
           }
-          addedDecoded.set(bytes, texture);
+          addedDecoded.set(bytes, entry);
         }
-        addedTextures.set(id, texture);
+        addedTextures.set(id, entry);
       }
-      for (const [bytes, texture] of addedDecoded) decoded.set(bytes, texture);
-      for (const [id, texture] of addedTextures) textures.set(id, texture);
+      for (const [bytes, entry] of addedDecoded) decoded.set(bytes, entry);
+      for (const [id, entry] of addedTextures) {
+        textures.set(id, entry.texture);
+        if (entry.empty) emptyImages.add(id);
+      }
     } catch (error) {
-      for (const texture of addedDecoded.values()) {
+      for (const { texture } of addedDecoded.values()) {
         const image = texture.source.resource as ImageBitmap;
         texture.destroy(true);
         image.close();
@@ -106,7 +127,13 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
     }
   };
 
-  return { textures, reelMasks, close, decodeExtra };
+  return {
+    textures,
+    emptyImages: emptyImages as ReadonlySet<string>,
+    reelMasks,
+    close,
+    decodeExtra,
+  };
 }
 
 function checkSize(
@@ -125,12 +152,29 @@ function imagesIn({ image, children }: SceneElement): SceneImage[] {
   return [...(image ? [image] : []), ...children.flatMap(imagesIn)];
 }
 
+function isEmptyBitmap(bitmap: ImageBitmap, bytes: Uint8Array): boolean {
+  // Completely transparent stand-in PNGs compress well below 4 KB; skip scanning large art.
+  if (bytes.byteLength > 4096 || typeof OffscreenCanvas === "undefined") {
+    return false;
+  }
+  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return false;
+  ctx.drawImage(bitmap, 0, 0);
+  const { data } = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+  for (let i = 3; i < data.length; i += 4) {
+    if (data[i]! > 0) return false;
+  }
+  return true;
+}
+
 async function decode(bytes: Uint8Array<ArrayBuffer>) {
   const resource = await createImageBitmap(new Blob([bytes]), {
     premultiplyAlpha: "premultiply",
     colorSpaceConversion: "none",
   });
-  return new Texture({
+  const empty = isEmptyBitmap(resource, bytes);
+  const texture = new Texture({
     source: new ImageSource({
       resource,
       alphaMode: "premultiplied-alpha",
@@ -138,9 +182,14 @@ async function decode(bytes: Uint8Array<ArrayBuffer>) {
       autoGenerateMipmaps: true,
     }),
   });
+  return { texture, empty };
 }
 
-async function decodeMask(imageId: string, clip: Clip, assets: Assets) {
+async function decodeMask(
+  imageId: string,
+  clip: Clip,
+  assets: Assets,
+): Promise<CroppedMask> {
   const bytes = assets.image(imageId);
   const bitmap = await createImageBitmap(new Blob([bytes]), {
     premultiplyAlpha: "none",
@@ -159,20 +208,67 @@ async function decodeMask(imageId: string, clip: Clip, assets: Assets) {
       data.byteLength,
     );
     // Keep the complete mask in its own local coordinates so moving a scene element
-    // that began outside the scene bounds never loses mask pixels.
+    // that began outside the scene bounds never loses mask pixels, then crop empty margins.
     const coverage = coveragePicture(
       { ...clip, transform: identity },
       clip.size,
       new Map([[imageId, pixels]]),
     );
-    return new Texture({
-      source: new BufferImageSource({
-        ...clip.size,
-        resource: coverage,
-        format: "rgba8unorm",
-        scaleMode: "nearest",
+    let minX = width;
+    let minY = height;
+    let maxX = -1;
+    let maxY = -1;
+    for (let y = 0; y < height; y++) {
+      const row = y * width * 4;
+      for (let x = 0; x < width; x++) {
+        if (coverage[row + x * 4]! > 0) {
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < minX || maxY < minY) {
+      return {
+        texture: new Texture({
+          source: new BufferImageSource({
+            width: 1,
+            height: 1,
+            resource: new Uint8Array(4),
+            format: "rgba8unorm",
+            scaleMode: "nearest",
+          }),
+        }),
+        offset: { x: 0, y: 0 },
+        fullSize: clip.size,
+      };
+    }
+    const cropX = Math.max(0, minX - 1);
+    const cropY = Math.max(0, minY - 1);
+    const cropW = Math.min(width, maxX + 2) - cropX;
+    const cropH = Math.min(height, maxY + 2) - cropY;
+    const cropped = new Uint8Array(cropW * cropH * 4);
+    for (let y = 0; y < cropH; y++) {
+      const srcStart = ((cropY + y) * width + cropX) * 4;
+      cropped.set(
+        coverage.subarray(srcStart, srcStart + cropW * 4),
+        y * cropW * 4,
+      );
+    }
+    return {
+      texture: new Texture({
+        source: new BufferImageSource({
+          width: cropW,
+          height: cropH,
+          resource: cropped,
+          format: "rgba8unorm",
+          scaleMode: "nearest",
+        }),
       }),
-    });
+      offset: { x: cropX, y: cropY },
+      fullSize: clip.size,
+    };
   } finally {
     bitmap.close();
   }

@@ -136,10 +136,8 @@ async function openStage(
   }: StageOptions,
   taken: (() => void)[],
 ): Promise<Omit<PageStage, "stop">> {
-  const { textures, reelMasks, close, decodeExtra } = await loadTextures(
-    Object.values(scenes),
-    assets,
-  );
+  const { textures, emptyImages, reelMasks, close, decodeExtra } =
+    await loadTextures(Object.values(scenes), assets);
   taken.push(close);
   if (used.has(canvas)) {
     throw new Error(
@@ -352,9 +350,14 @@ async function openStage(
   const prepareGpu = () => {
     if (stopped || renderer.context.isLost) return;
     const motionPrepared = stageMotion?.prepare();
+    const visibleTextures: Texture[] = [];
+    for (const [id, tex] of textures) {
+      if (!emptyImages.has(id)) visibleTextures.push(tex);
+    }
+    const maskTextures = [...reelMasks.values()].map((m) => m.texture);
     const allTextures: Texture[] = [
-      ...textures.values(),
-      ...reelMasks.values(),
+      ...visibleTextures,
+      ...maskTextures,
       ...(motionPrepared?.textures ?? []),
     ];
     for (const getTextures of textureProviders) {
@@ -363,8 +366,8 @@ async function openStage(
     uploadTextures(allTextures);
     warmWinProgramsOffscreen(
       renderer,
-      textures,
-      reelMasks,
+      visibleTextures,
+      maskTextures,
       motionPrepared?.filters ?? [],
     );
   };
@@ -403,6 +406,7 @@ async function openStage(
             id,
             host,
             gpuHooks,
+            emptyImages,
           ),
         },
       ] as const;
@@ -664,8 +668,8 @@ async function createRenderer(canvas: HTMLCanvasElement) {
  */
 function warmWinProgramsOffscreen(
   renderer: WebGLRenderer,
-  textures: ReadonlyMap<string, Texture>,
-  reelMasks: ReadonlyMap<string, Texture>,
+  textures: readonly Texture[],
+  reelMasks: readonly Texture[],
   motionFilters: readonly Filter[],
 ) {
   if (renderer.context.isLost) return;
@@ -675,7 +679,7 @@ function warmWinProgramsOffscreen(
     resolution: 1,
   });
   const scratch = new Container();
-  const sampleTexture = textures.values().next().value ?? Texture.WHITE;
+  const sampleTexture = textures[0] ?? Texture.WHITE;
   const boxLayer = new BoxLayer((g, shape) => {
     if (shape.shape === "rectangle") {
       g.roundRect(shape.x, shape.y, shape.width, shape.height, 0);
@@ -717,7 +721,7 @@ function warmWinProgramsOffscreen(
     addSprite.blendMode = "add";
 
     // 2. Masked reels container (AlphaMask if a scene has a reelMask, else Graphics stencil mask)
-    const firstMask = reelMasks.values().next().value;
+    const firstMask = reelMasks[0];
     const maskedContainer = new Container();
     const maskedInner = new Sprite(sampleTexture);
     maskedInner.width = 16;

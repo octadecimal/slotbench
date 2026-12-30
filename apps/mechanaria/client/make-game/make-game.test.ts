@@ -866,11 +866,12 @@ it("keeps the earlier background-only scene and assets byte for byte", async () 
     await writeFile(path, JSON.stringify(list));
     const game = join(root, "game");
     await makeGame(input, game);
-    // These trees were made before Slice 7, with the control and special-win placement from Slices 3a and 4a.
+    // These trees match Slice 1a's trimmed transparent borders and symbol shadows alongside
+    // the control and special-win placement from Slices 3a and 4a.
     for (const [dir, expected] of Object.entries({
-      scene: "607294d8bc303e8898fe8f3241e642fea97b9fdb9510f0f208e8a6973547d1c2",
+      scene: "fc09202a734ba22d543623174f1567cf1a41441754d605257effbea2bf632b11",
       assets:
-        "041129ca60b59df38f4052266413db43c496844671ae0005037ee277f18eadab",
+        "cfb905f2a168264f2fdbe206cbea272360d2c7d3240255ae307e61c77574d1a8",
     })) {
       const hash = createHash("sha256");
       for (const file of (await filesIn(join(game, dir))).sort()) {
@@ -895,22 +896,94 @@ it.each(["landscape", "portrait"] as const)(
         await readFile(join(sample, "pictures/pictures.json"), "utf8"),
       ),
     );
+    const trimmedBoxFor = async (
+      box: {
+        readonly x: number;
+        readonly y: number;
+        readonly width: number;
+        readonly height: number;
+      },
+      picturePaths: readonly string[],
+    ) => {
+      if (picturePaths.length === 0) return box;
+      let width = 0;
+      let height = 0;
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -1;
+      let maxY = -1;
+      for (const rel of picturePaths) {
+        const { data, info } = await sharp(join(sample, "pictures", rel))
+          .ensureAlpha()
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        width = info.width;
+        height = info.height;
+        for (let y = 0; y < height; y++) {
+          const row = y * width * 4;
+          for (let x = 0; x < width; x++) {
+            if (data[row + x * 4 + 3]! > 0) {
+              if (x < minX) minX = x;
+              if (y < minY) minY = y;
+              if (x > maxX) maxX = x;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+      }
+      if (maxX < minX || maxY < minY) return box;
+      const cx = Math.max(0, minX - 1);
+      const cy = Math.max(0, minY - 1);
+      const cw = Math.min(width, maxX + 2) - cx;
+      const ch = Math.min(height, maxY + 2) - cy;
+      if (cw * ch >= width * height * 0.98 || (cw === width && ch === height)) {
+        return box;
+      }
+      return {
+        x: box.x + (cx * box.width) / width,
+        y: box.y + (cy * box.height) / height,
+        width: (cw * box.width) / width,
+        height: (ch * box.height) / height,
+      };
+    };
     const picked = list[layout];
     for (const look of [undefined, "second"]) {
       const { sprites, nodes } = drawScene(document, 0, { layout, look });
       const expected = [
-        ["game-background", { x: 0, y: 0, ...picked.size }],
-        ["art-reel-board", picked.reels.board],
-        ["reel-frame", picked.reels.frame],
-        ["reel-overlay", picked.reels.shadow!],
-        ["art-game-logo", picked.logo!],
+        ["game-background", { x: 0, y: 0, ...picked.size }, []],
+        ["art-reel-board", picked.reels.board, [picked.reels.board.picture]],
+        [
+          "reel-frame",
+          picked.reels.frame,
+          [
+            picked.reels.frame.picture,
+            ...(picked.reels.frame.secondPicture
+              ? [picked.reels.frame.secondPicture]
+              : []),
+          ],
+        ],
+        ["reel-overlay", picked.reels.shadow!, [picked.reels.shadow!.picture]],
+        ["art-game-logo", picked.logo!, [picked.logo!.picture]],
         ...picked.pieces.map(
-          (piece) => [`art-piece-${piece.id}`, piece] as const,
+          (piece) =>
+            [
+              `art-piece-${piece.id}`,
+              piece,
+              [
+                piece.picture,
+                ...(piece.secondPicture ? [piece.secondPicture] : []),
+              ],
+            ] as const,
         ),
-        ["shadow-piece-gardener", picked.pieces[1]!.shadow!],
+        [
+          "shadow-piece-gardener",
+          picked.pieces[1]!.shadow!,
+          [picked.pieces[1]!.shadow!.picture],
+        ],
       ] as const;
       expect(nodes.get("win-pose")?.visible).toBe(false);
-      for (const [id, box] of expected) {
+      for (const [id, rawBox, paths] of expected) {
+        const box = await trimmedBoxFor(rawBox, paths);
         const sprite = sprites.find(({ elementId }) => id === elementId)!;
         const first = transformPoint(sprite.transform, { x: 0, y: 0 });
         const last = transformPoint(sprite.transform, {
@@ -2071,7 +2144,10 @@ function measureScene(
 
   for (const dimensions of [
     { width: 100, height: 90 },
-    { width: largestShadow, height: largestShadow },
+    {
+      width: Math.max(100, largestShadow),
+      height: Math.max(90, largestShadow),
+    },
   ]) {
     const tile = {
       id: tileImage,

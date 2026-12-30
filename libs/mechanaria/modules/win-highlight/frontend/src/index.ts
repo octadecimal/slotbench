@@ -692,21 +692,17 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
               at - e.startedAt < boxRules.stillFadeMs,
           )) ||
         (activeKind !== "plain" && activeStrength > 0);
-      if (stillChanging(start)) {
-        cancelWait = timer.eachFrame((at) => {
-          if (at >= endAt) {
-            end();
-            return;
-          }
-          drawNow(at);
-          if (!stillChanging(at)) {
-            cancelWait?.();
-            cancelWait = timer.after(Math.max(0, endAt - at), end);
-          }
-        });
-      } else {
-        cancelWait = timer.after(Math.max(0, endAt - start), end);
-      }
+      let settled = !stillChanging(start);
+      const stopFrames = timer.eachFrame((at) => {
+        if (at >= endAt) {
+          end();
+          return;
+        }
+        if (settled) return;
+        drawNow(at);
+        if (!stillChanging(at)) settled = true;
+      });
+      cancelWait = stopFrames;
       marking = { stop, end };
       if (celebrates()) sound?.play();
     });
