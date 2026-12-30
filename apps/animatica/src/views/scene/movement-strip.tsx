@@ -1,0 +1,622 @@
+import {
+  MOVEMENT_LOOP_MIN_GAP_MS,
+  MOVEMENT_LOOP_STEP_MS,
+  clampMovementLoopEndMs,
+  clampMovementLoopStartMs,
+  movementLoops,
+} from "@slotbench/animatica-document";
+import type { Movement } from "@slotbench/motion";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+import { useStudio } from "../../studio-context.tsx";
+import { buildMotionTrace } from "./movement-trace.ts";
+
+const HANDLE_HIT_RADIUS_PX = 24;
+const LABEL_FROM_WIDTH_PX = 62;
+const LABEL_UNTIL_WIDTH_PX = 28;
+const LABEL_GAP_PX = 6;
+
+const HANDLE_KEYS = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+
+function formatMovementSec(ms: number): string {
+  const roundedTenths = Math.round(ms / 100) * 100;
+  if (Math.abs(ms - roundedTenths) < 0.5) {
+    return (roundedTenths / 1000).toFixed(1);
+  }
+  return Number((ms / 1000).toFixed(3)).toString();
+}
+
+interface LabelPlacement {
+  readonly fromSide: "right" | "left";
+  readonly untilSide: "left" | "right";
+  readonly stackUntil: boolean;
+}
+
+function computeLoopLabelPlacement(
+  startMs: number,
+  endMs: number,
+  displayDurationMs: number,
+  trackWidthPx: number,
+): LabelPlacement {
+  if (trackWidthPx <= 0 || displayDurationMs <= 0) {
+    return { fromSide: "right", untilSide: "left", stackUntil: false };
+  }
+  const aX = (startMs / displayDurationMs) * trackWidthPx;
+  const bX = (endMs / displayDurationMs) * trackWidthPx;
+
+  const canFromRight = aX + 13 + LABEL_FROM_WIDTH_PX <= trackWidthPx - 4;
+  const canFromLeft = aX - 13 - LABEL_FROM_WIDTH_PX >= 4;
+  const canUntilLeft = bX - 13 - LABEL_UNTIL_WIDTH_PX >= 4;
+  const canUntilRight = bX + 13 + LABEL_UNTIL_WIDTH_PX <= trackWidthPx - 4;
+
+  let fromSide: "right" | "left" = canFromRight ? "right" : "left";
+  let untilSide: "left" | "right" = canUntilLeft ? "left" : "right";
+  let stackUntil = false;
+
+  // Check if default inward labels ("repeat from" to right of a, "until" to left of b) overlap.
+  if (fromSide === "right" && untilSide === "left") {
+    const fromRightEdge = aX + 13 + LABEL_FROM_WIDTH_PX;
+    const untilLeftEdge = bX - 13 - LABEL_UNTIL_WIDTH_PX;
+    if (fromRightEdge + LABEL_GAP_PX > untilLeftEdge) {
+      if (canUntilRight) {
+        untilSide = "right";
+      } else if (canFromLeft) {
+        fromSide = "left";
+      } else {
+        stackUntil = true;
+      }
+    }
+  } else if (fromSide === "left" && untilSide === "left" && !canFromLeft) {
+    fromSide = "right";
+    stackUntil = true;
+  } else if (fromSide === "right" && untilSide === "right" && !canUntilRight) {
+    untilSide = "left";
+    stackUntil = true;
+  }
+
+  return { fromSide, untilSide, stackUntil };
+}
+
+interface ActiveLoopDrag {
+  readonly handle: "a" | "b";
+  readonly pointerId: number;
+  readonly startX: number;
+  readonly startValueMs: number;
+  readonly trackWidth: number;
+  readonly displayDurationMs: number;
+  readonly owner: string;
+}
+
+export function MovementStrip() {
+  const studio = useStudio();
+  const openMovementId = studio?.openMovementId ?? null;
+  const clip =
+    openMovementId !== null
+      ? studio?.docState.motion?.clips.find(
+          (c) => c.id === openMovementId && c.kind === "movement",
+        )
+      : undefined;
+  const movement = clip?.kind === "movement" ? clip : undefined;
+
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const playheadRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<ActiveLoopDrag | null>(null);
+  const keyGestureRef = useRef<{
+    readonly handle: "a" | "b";
+    readonly owner: string;
+    readonly key: string;
+  } | null>(null);
+  const [trackWidthPx, setTrackWidthPx] = useState(0);
+
+  // Track committed snapshots while this clip is open so the dashed line shows
+  // the clip before the last change, until left or undone.
+  const committedHistoryRef = useRef<{
+    clipId: string | null;
+    entries: { readonly clip: Movement; readonly json: string }[];
+  }>({ clipId: null, entries: [] });
+
+  const committedRaw = studio?.docState.committedMotion?.clips.find(
+    (c) => c.id === openMovementId && c.kind === "movement",
+  );
+  const committedClip =
+    committedRaw?.kind === "movement" ? committedRaw : undefined;
+  const committedJson = committedClip ? JSON.stringify(committedClip) : "";
+
+  if (committedHistoryRef.current.clipId !== openMovementId) {
+    committedHistoryRef.current = {
+      clipId: openMovementId,
+      entries:
+        committedClip && committedJson
+          ? [{ clip: committedClip, json: committedJson }]
+          : [],
+    };
+  } else if (committedClip && committedJson) {
+    const entries = committedHistoryRef.current.entries;
+    const existingIdx = entries.findIndex((e) => e.json === committedJson);
+    if (existingIdx >= 0) {
+      entries.length = existingIdx + 1;
+    } else {
+      entries.push({ clip: committedClip, json: committedJson });
+    }
+  }
+
+  const entries = committedHistoryRef.current.entries;
+  const isGestureActive = studio?.hasActiveGesture() ?? false;
+  const prevClip: Movement | undefined =
+    isGestureActive && committedClip && movement && JSON.stringify(movement) !== committedJson
+      ? committedClip
+      : entries.length >= 2
+        ? entries[entries.length - 2]?.clip
+        : undefined;
+
+  const rig = movement
+    ? studio?.docState.motion?.rigs.find(
+        (r) =>
+          r.target.kind === movement.target.kind &&
+          r.target.id === movement.target.id,
+      )
+    : undefined;
+
+  const fullTimeMs = movement ? movement.length + movement.hold : 0;
+  const prevFullTimeMs = prevClip ? prevClip.length + prevClip.hold : 0;
+  const displayDurationMs = Math.max(1, fullTimeMs, prevFullTimeMs);
+
+  // Throttle trace recomputation to at most once per animation frame during a drag.
+  const [renderedClip, setRenderedClip] = useState<Movement | undefined>(
+    movement,
+  );
+  const pendingClipRef = useRef<Movement | undefined>(movement);
+  const rafTraceRef = useRef<number | null>(null);
+  pendingClipRef.current = movement;
+
+  useEffect(() => {
+    if (!isGestureActive) {
+      if (rafTraceRef.current !== null) {
+        cancelAnimationFrame(rafTraceRef.current);
+        rafTraceRef.current = null;
+      }
+      setRenderedClip(movement);
+      return;
+    }
+    if (rafTraceRef.current !== null) return;
+    rafTraceRef.current = requestAnimationFrame(() => {
+      rafTraceRef.current = null;
+      setRenderedClip(pendingClipRef.current);
+    });
+  }, [isGestureActive, movement]);
+
+  useEffect(() => {
+    return () => {
+      if (rafTraceRef.current !== null) {
+        cancelAnimationFrame(rafTraceRef.current);
+        rafTraceRef.current = null;
+      }
+    };
+  }, []);
+
+  const activeTraceClip = renderedClip ?? movement;
+
+  const trace = useMemo(
+    () =>
+      activeTraceClip
+        ? buildMotionTrace(activeTraceClip, rig, displayDurationMs)
+        : null,
+    [activeTraceClip, displayDurationMs, rig],
+  );
+
+  const prevTrace = useMemo(
+    () =>
+      prevClip ? buildMotionTrace(prevClip, rig, displayDurationMs) : null,
+    [displayDurationMs, prevClip, rig],
+  );
+
+  // Measure track width for non-overlapping loop labels and 24px hit-testing.
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    const update = () => {
+      setTrackWidthPx(el.clientWidth);
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+    };
+  }, [movement?.id]);
+
+  // Animate playhead via transform without React work per frame.
+  useEffect(() => {
+    if (!studio || !movement) return;
+    let rafId = 0;
+    const updatePlayhead = () => {
+      const ph = playheadRef.current;
+      const track = trackRef.current;
+      if (ph && track) {
+        const tMs = studio.getMovementTimeMs();
+        if (tMs !== null) {
+          const x = Math.min(
+            track.clientWidth,
+            Math.max(0, (tMs / displayDurationMs) * track.clientWidth),
+          );
+          ph.style.display = "";
+          ph.style.transform = `translateX(${x.toFixed(2)}px)`;
+        } else {
+          ph.style.display = "none";
+        }
+      }
+      rafId = requestAnimationFrame(updatePlayhead);
+    };
+    rafId = requestAnimationFrame(updatePlayhead);
+    return () => {
+      cancelAnimationFrame(rafId);
+    };
+  }, [displayDurationMs, movement, studio]);
+
+  // Global pointer listeners for smooth loop handle dragging outside the track.
+  useEffect(() => {
+    if (!studio || !movement) return;
+    const onPointerMove = (e: PointerEvent) => {
+      const drag = dragRef.current;
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      const deltaMs =
+        drag.trackWidth > 0
+          ? ((e.clientX - drag.startX) / drag.trackWidth) *
+            drag.displayDurationMs
+          : 0;
+      const rawMs = drag.startValueMs + deltaMs;
+      const curLoop = movement.loop;
+      if (!curLoop) return;
+      const curFull = movement.length + movement.hold;
+      const curEnd = Math.min(curLoop.end, curFull);
+      const nextLoop =
+        drag.handle === "a"
+          ? {
+              start: clampMovementLoopStartMs(rawMs, curEnd),
+              end: curEnd,
+            }
+          : {
+              start: curLoop.start,
+              end: clampMovementLoopEndMs(rawMs, curLoop.start, curFull),
+            };
+      studio.runGestureCommand(
+        {
+          kind: "set-movement-loop",
+          clipId: movement.id,
+          loop: nextLoop,
+        },
+        drag.owner,
+      );
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      const drag = dragRef.current;
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      dragRef.current = null;
+      studio.endGesture(drag.owner);
+    };
+    const onPointerCancel = (e: PointerEvent) => {
+      const drag = dragRef.current;
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      dragRef.current = null;
+      studio.cancelGesture(drag.owner);
+    };
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp, true);
+    window.addEventListener("pointercancel", onPointerCancel, true);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp, true);
+      window.removeEventListener("pointercancel", onPointerCancel, true);
+    };
+  }, [movement, studio]);
+
+  if (!studio || !movement || !trace) return null;
+
+  const isLooping = movementLoops(movement);
+  const loopStart = movement.loop?.start ?? 0;
+  const loopEnd = movement.loop
+    ? Math.min(movement.loop.end, fullTimeMs)
+    : fullTimeMs;
+
+  const labelPlacement = isLooping
+    ? computeLoopLabelPlacement(
+        loopStart,
+        loopEnd,
+        displayDurationMs,
+        trackWidthPx,
+      )
+    : null;
+
+  const startHandleDrag = (
+    handle: "a" | "b",
+    e: ReactPointerEvent<HTMLElement>,
+  ) => {
+    const track = trackRef.current;
+    if (!track || !isLooping) return;
+    const owner = `movement-loop:${movement.id}:${handle}:${e.pointerId.toString()}`;
+    if (!studio.beginGesture(owner)) return;
+    e.preventDefault();
+    dragRef.current = {
+      handle,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startValueMs: handle === "a" ? loopStart : loopEnd,
+      trackWidth: track.clientWidth,
+      displayDurationMs,
+      owner,
+    };
+  };
+
+  const handleTrackPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !isLooping) return;
+    const track = trackRef.current;
+    if (!track) return;
+    const rect = track.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const localX = e.clientX - rect.left;
+    const aX = (loopStart / displayDurationMs) * rect.width;
+    const bX = (loopEnd / displayDurationMs) * rect.width;
+    const distA = Math.abs(localX - aX);
+    const distB = Math.abs(localX - bX);
+    if (distA <= HANDLE_HIT_RADIUS_PX || distB <= HANDLE_HIT_RADIUS_PX) {
+      const nearest: "a" | "b" = distA <= distB ? "a" : "b";
+      startHandleDrag(nearest, e);
+    }
+  };
+
+  const handleSliderKeyDown = (
+    handle: "a" | "b",
+    e: ReactKeyboardEvent<HTMLButtonElement>,
+  ) => {
+    if (!HANDLE_KEYS.has(e.key) || !isLooping) return;
+    e.preventDefault();
+    const owner = `movement-loop-key:${movement.id}:${handle}:${e.key}`;
+    if (!e.repeat) {
+      if (studio.beginGesture(owner)) {
+        keyGestureRef.current = { handle, owner, key: e.key };
+      }
+    }
+    const g = keyGestureRef.current;
+    const activeOwner = g && g.handle === handle ? g.owner : owner;
+    const step =
+      e.key === "PageUp" || e.key === "PageDown"
+        ? MOVEMENT_LOOP_STEP_MS * 5
+        : MOVEMENT_LOOP_STEP_MS;
+    const curVal = handle === "a" ? loopStart : loopEnd;
+    let nextVal = curVal;
+    if (e.key === "ArrowLeft" || e.key === "ArrowDown" || e.key === "PageDown") {
+      nextVal = curVal - step;
+    } else if (
+      e.key === "ArrowRight" ||
+      e.key === "ArrowUp" ||
+      e.key === "PageUp"
+    ) {
+      nextVal = curVal + step;
+    } else if (e.key === "Home") {
+      nextVal = 0;
+    } else if (e.key === "End") {
+      nextVal = fullTimeMs;
+    }
+    const nextLoop =
+      handle === "a"
+        ? {
+            start: clampMovementLoopStartMs(nextVal, loopEnd),
+            end: loopEnd,
+          }
+        : {
+            start: loopStart,
+            end: clampMovementLoopEndMs(nextVal, loopStart, fullTimeMs),
+          };
+    studio.runGestureCommand(
+      {
+        kind: "set-movement-loop",
+        clipId: movement.id,
+        loop: nextLoop,
+      },
+      activeOwner,
+    );
+  };
+
+  const handleSliderKeyUp = (
+    handle: "a" | "b",
+    e: ReactKeyboardEvent<HTMLButtonElement>,
+  ) => {
+    const g = keyGestureRef.current;
+    if (g && g.handle === handle && g.key === e.key) {
+      keyGestureRef.current = null;
+      studio.endGesture(g.owner);
+    }
+  };
+
+  const handleSliderBlur = (handle: "a" | "b") => {
+    const g = keyGestureRef.current;
+    if (g && g.handle === handle) {
+      keyGestureRef.current = null;
+      studio.endGesture(g.owner);
+    }
+  };
+
+  const showPrevThin =
+    prevTrace && prevTrace.thinPoints && prevTrace.thinPoints !== trace.thinPoints;
+
+  return (
+    <div className="mov-strip">
+      <div className="sh">
+        <b>{movement.name}</b>
+        <span>{formatMovementSec(fullTimeMs)} s</span>
+        <span className="opt">
+          {trace.legend ? `· ${trace.legend}` : ""}
+          {prevTrace ? " Dashed: before your last change" : ""}
+        </span>
+        <span className="spacer" />
+        {isLooping ? (
+          <span className="chip chip-own">
+            Repeats {formatMovementSec(loopStart)} to{" "}
+            {formatMovementSec(loopEnd)} s
+          </span>
+        ) : (
+          <span className="opt">Plays once</span>
+        )}
+      </div>
+
+      <div
+        ref={trackRef}
+        className="track"
+        onPointerDown={handleTrackPointerDown}
+      >
+        <svg
+          className="tr"
+          viewBox="0 0 1000 78"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          {prevTrace && prevTrace.thickPoints ? (
+            <polyline
+              points={prevTrace.thickPoints}
+              fill="none"
+              style={{ stroke: "var(--color-locked)" }}
+              strokeWidth="1.5"
+              strokeDasharray="5 4"
+              vectorEffect="non-scaling-stroke"
+            />
+          ) : null}
+          {showPrevThin ? (
+            <polyline
+              points={prevTrace.thinPoints}
+              fill="none"
+              style={{ stroke: "var(--color-locked)" }}
+              strokeWidth="1.2"
+              strokeDasharray="3 3"
+              vectorEffect="non-scaling-stroke"
+            />
+          ) : null}
+          {trace.thinPoints ? (
+            <polyline
+              points={trace.thinPoints}
+              fill="none"
+              style={{ stroke: "var(--tint)" }}
+              strokeWidth="1.2"
+              vectorEffect="non-scaling-stroke"
+            />
+          ) : null}
+          {trace.thickPoints ? (
+            <polyline
+              points={trace.thickPoints}
+              fill="none"
+              style={{ stroke: "var(--color-foreground)" }}
+              strokeWidth="2"
+              vectorEffect="non-scaling-stroke"
+            />
+          ) : null}
+        </svg>
+
+        {movement.hold > 0 ? (
+          <div
+            className="holdr"
+            style={{
+              left: `${((movement.length / displayDurationMs) * 100).toString()}%`,
+              width: `${((movement.hold / displayDurationMs) * 100).toString()}%`,
+            }}
+          >
+            held
+          </div>
+        ) : null}
+
+        {isLooping ? (
+          <>
+            <div
+              className="loopr"
+              style={{
+                left: `${((loopStart / displayDurationMs) * 100).toString()}%`,
+                width: `${(((loopEnd - loopStart) / displayDurationMs) * 100).toString()}%`,
+              }}
+            />
+            <button
+              type="button"
+              className={`hd a label-${labelPlacement?.fromSide ?? "right"}`}
+              role="slider"
+              aria-label="Repeat from"
+              aria-valuemin={0}
+              aria-valuemax={
+                Math.max(0, loopEnd - MOVEMENT_LOOP_MIN_GAP_MS) / 1000
+              }
+              aria-valuenow={loopStart / 1000}
+              aria-valuetext={`${formatMovementSec(loopStart)} seconds`}
+              style={{
+                left: `${((loopStart / displayDurationMs) * 100).toString()}%`,
+              }}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                e.stopPropagation();
+                startHandleDrag("a", e);
+              }}
+              onKeyDown={(e) => {
+                handleSliderKeyDown("a", e);
+              }}
+              onKeyUp={(e) => {
+                handleSliderKeyUp("a", e);
+              }}
+              onBlur={() => {
+                handleSliderBlur("a");
+              }}
+            >
+              <span>repeat from</span>
+            </button>
+            <button
+              type="button"
+              className={`hd b label-${labelPlacement?.untilSide ?? "left"}${
+                labelPlacement?.stackUntil ? " label-stack" : ""
+              }`}
+              role="slider"
+              aria-label="Repeat until"
+              aria-valuemin={
+                Math.min(fullTimeMs, loopStart + MOVEMENT_LOOP_MIN_GAP_MS) /
+                1000
+              }
+              aria-valuemax={fullTimeMs / 1000}
+              aria-valuenow={loopEnd / 1000}
+              aria-valuetext={`${formatMovementSec(loopEnd)} seconds`}
+              style={{
+                left: `${((loopEnd / displayDurationMs) * 100).toString()}%`,
+              }}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                e.stopPropagation();
+                startHandleDrag("b", e);
+              }}
+              onKeyDown={(e) => {
+                handleSliderKeyDown("b", e);
+              }}
+              onKeyUp={(e) => {
+                handleSliderKeyUp("b", e);
+              }}
+              onBlur={() => {
+                handleSliderBlur("b");
+              }}
+            >
+              <span>until</span>
+            </button>
+          </>
+        ) : null}
+
+        <div ref={playheadRef} className="play" />
+      </div>
+    </div>
+  );
+}

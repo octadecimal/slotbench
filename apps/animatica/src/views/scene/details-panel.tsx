@@ -9,6 +9,7 @@ import {
   SceneDownloadSummary,
 } from "./download-summary.tsx";
 import { EffectPanel } from "./effect-panel.tsx";
+import { MovementPanel } from "./movement-panel.tsx";
 import { SequencePanel } from "./sequence-panel.tsx";
 
 export { clipKindMeta, clipSubtext };
@@ -52,6 +53,7 @@ export function DetailsPanel() {
     activeClipId,
     openEffectId,
     openEffect,
+    openMovementId,
     playing,
     playOrToggleClip,
     openSequence,
@@ -78,6 +80,17 @@ export function DetailsPanel() {
 
   if (openEffectClip && openEffectClip.kind === "effect") {
     return <EffectPanel clip={openEffectClip} />;
+  }
+
+  const openMovementClip =
+    openMovementId !== null
+      ? docState.motion?.clips.find(
+          (c) => c.id === openMovementId && c.kind === "movement",
+        )
+      : undefined;
+
+  if (openMovementClip && openMovementClip.kind === "movement") {
+    return <MovementPanel clip={openMovementClip} />;
   }
 
   if (openSequence) {

@@ -638,7 +638,7 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
                     <small>
                       <StudioIcon name={blockMeta.icon} className="ic" />
                       <span className="clip-meta-text">
-                        Show the clip itself
+                        Open to adjust the clip itself
                       </span>
                     </small>
                   </span>

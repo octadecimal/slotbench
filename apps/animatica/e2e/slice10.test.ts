@@ -2363,7 +2363,7 @@ test.describe("Slice 10: live effects", () => {
 
     await page.evaluate(() => window.__animatica?.seekSequence(900));
     await page.locator(".seq-strip .blk").first().click();
-    await page.getByRole("button", { name: "Show the clip itself" }).click();
+    await page.getByRole("button", { name: "Open to adjust the clip itself" }).click();
 
     // Opens EffectPanel with "Back to glow celebration"
     await expect(page.locator(".fx-panel")).toBeVisible();
@@ -2387,7 +2387,7 @@ test.describe("Slice 10: live effects", () => {
     // Escape from EffectPanel also returns to the sequence
     await pauseIfPlaying(page);
     await page.evaluate(() => window.__animatica?.seekSequence(900));
-    await page.getByRole("button", { name: "Show the clip itself" }).click();
+    await page.getByRole("button", { name: "Open to adjust the clip itself" }).click();
     await expect(page.locator(".fx-panel")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.locator(".seq-strip")).toBeVisible();
@@ -3475,7 +3475,7 @@ test.describe("Slice 10: live effects", () => {
     await page.evaluate(() => {
       window.scrollTo(0, 240);
     });
-    await page.getByRole("button", { name: "Show the clip itself" }).click();
+    await page.getByRole("button", { name: "Open to adjust the clip itself" }).click();
     await expect(page.locator(".fx-panel")).toBeVisible();
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
     await pauseIfPlaying(page);

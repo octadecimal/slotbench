@@ -2,6 +2,7 @@ import type { ComponentType } from "react";
 import { DetailsPanel } from "./views/scene/details-panel.tsx";
 import { DownloadMeter } from "./views/scene/download-meter.tsx";
 import { MomentsBar } from "./views/scene/moments-bar.tsx";
+import { MovementStrip } from "./views/scene/movement-strip.tsx";
 import { SceneRail } from "./views/scene/rail.tsx";
 import { SceneStage } from "./views/scene/stage.tsx";
 import { SequenceStrip } from "./views/scene/sequence-strip.tsx";
@@ -20,7 +21,7 @@ export const views: ViewRegistry = {
   rail: [SceneRail],
   toolbar: [SceneToolbar],
   scene: [SceneStage],
-  time: [SequenceStrip],
+  time: [SequenceStrip, MovementStrip],
   moments: [MomentsBar],
   details: [DetailsPanel],
 };

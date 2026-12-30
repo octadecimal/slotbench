@@ -704,7 +704,7 @@ test.describe("Studio Slice 12 review findings", () => {
     await expect(page.getByText("Starts on the marker impact.")).toBeVisible();
 
     // Show the clip itself at 1350ms -> Back to long sixty restores block AND time (~1350ms)!
-    await page.getByText("Show the clip itself").click();
+    await page.getByText("Open to adjust the clip itself").click();
     await expect(
       page.getByRole("button", { name: "Back to long sixty" }),
     ).toBeVisible();
@@ -770,7 +770,7 @@ test.describe("Studio Slice 12 review findings", () => {
       .locator(".addb button")
       .first()
       .click();
-    await page.getByText("Show the clip itself").click();
+    await page.getByText("Open to adjust the clip itself").click();
     await expect(page.getByRole("button", { name: /^Back to / })).toBeVisible();
     // Undo add block, then Undo create sequence
     await page.keyboard.press("Control+z");

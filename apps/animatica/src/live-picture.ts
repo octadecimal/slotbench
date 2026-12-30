@@ -154,6 +154,7 @@ export interface LivePictureController {
   seek(timeMs: number): void;
   seekSequence(timeMs: number): void;
   getSequenceTimeMs(): number | null;
+  getMovementTimeMs(): number | null;
   resize(): void;
   getStats(): LivePictureStats;
   resetStats(): void;
@@ -2728,6 +2729,22 @@ export async function createLivePicture(
       const period = activeSoloClip.clip.length + 500;
       const elapsed = Math.max(0, clockMs - activeSoloClip.startAt);
       return elapsed % period;
+    },
+
+    getMovementTimeMs() {
+      if (!activeSoloClip || activeSoloClip.clip.kind !== "movement") {
+        return null;
+      }
+      const mov = activeSoloClip.clip;
+      const elapsed = Math.max(0, clockMs - activeSoloClip.startAt);
+      const fullTime = mov.length + mov.hold;
+      if (mov.loop && mov.loop.start < Math.min(mov.loop.end, fullTime)) {
+        const end = Math.min(mov.loop.end, fullTime);
+        if (elapsed < end) return elapsed;
+        return mov.loop.start + ((elapsed - end) % (end - mov.loop.start));
+      }
+      const period = fullTime + SOLO_LOOP_PAUSE_MS;
+      return Math.min(elapsed % period, fullTime);
     },
 
     resize: resizeToContainer,

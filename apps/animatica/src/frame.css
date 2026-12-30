@@ -2216,6 +2216,41 @@ body {
   height: 20px;
   margin: 0;
   min-width: 0;
+  touch-action: none;
+}
+
+.mov-panel .seg {
+  grid-column: 2 / 4;
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  background: var(--color-input);
+  min-width: 0;
+}
+
+.mov-panel .seg button {
+  flex: 1 1 auto;
+  min-height: 26px;
+  padding: 4px 5px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--color-secondary);
+  font: 550 12px / 1 var(--font-sans);
+  white-space: nowrap;
+}
+
+.mov-panel .seg button:hover {
+  background: var(--color-raised-hover);
+  color: var(--color-foreground);
+}
+
+.mov-panel .seg button[aria-pressed="true"] {
+  background: var(--color-raised);
+  color: var(--color-foreground);
+  box-shadow: inset 0 0 0 1px var(--color-line-strong);
 }
 
 .fx-panel .toggle {
@@ -2551,6 +2586,131 @@ body {
   min-width: 4px;
 }
 
+/* ---- Movement strip (Slice 6) ---- */
+.mov-strip .sh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--color-muted);
+  min-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.mov-strip .sh b {
+  color: var(--color-foreground);
+  font-weight: 550;
+}
+
+.mov-strip .sh .opt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mov-strip .track {
+  position: relative;
+  height: 78px;
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  background: var(--color-input);
+  touch-action: pan-y;
+}
+
+.mov-strip .track svg.tr {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.mov-strip .loopr {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in srgb, var(--tint) 13%, transparent);
+  pointer-events: none;
+}
+
+.mov-strip .hd {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 48px;
+  margin-left: -24px;
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: ew-resize;
+  touch-action: none;
+  z-index: 2;
+}
+
+.mov-strip .hd::before {
+  content: "";
+  position: absolute;
+  left: 22px;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--color-mark);
+}
+
+.mov-strip .hd:focus-visible::before {
+  outline: 2px solid var(--color-foreground);
+  outline-offset: 2px;
+}
+
+.mov-strip .hd span {
+  position: absolute;
+  top: 2px;
+  font: 550 10px / 14px var(--font-sans);
+  color: var(--color-mark);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.mov-strip .hd.label-right span {
+  left: 29px;
+}
+
+.mov-strip .hd.label-left span {
+  right: 29px;
+}
+
+.mov-strip .hd.label-stack span {
+  top: 18px;
+}
+
+.mov-strip .play {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 0;
+  border-left: 1.5px solid #fff;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.mov-strip .holdr {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed var(--color-line-strong);
+  font-size: 11px;
+  color: var(--color-muted);
+  display: flex;
+  align-items: flex-end;
+  padding: 0 4px 3px;
+  overflow: hidden;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 /* ---- Sequences (Slice 12) ---- */
 .seq-strip {
   container-type: inline-size;
@@ -2558,7 +2718,8 @@ body {
 }
 
 @container seqstrip (max-width: 440px) {
-  .seq-strip .sh .opt {
+  .seq-strip .sh .opt,
+  .mov-strip .sh .opt {
     display: none;
   }
 }
@@ -3239,7 +3400,15 @@ body {
 
   .fx-panel .f {
     min-height: 44px;
-    font-size: 12px;
+    font-size: 13px;
+  }
+
+  .fx-panel .f input[type="range"] {
+    height: 32px;
+  }
+
+  .mov-panel .seg button {
+    min-height: 38px;
   }
 
   .fx-panel .f.cols {
@@ -3310,7 +3479,8 @@ body {
     border-bottom: 1px solid var(--color-line);
   }
 
-  .seq-strip .sh .opt {
+  .seq-strip .sh .opt,
+  .mov-strip .sh .opt {
     display: none;
   }
 
