@@ -13,13 +13,19 @@ const assetFiles = (await readdir(assetsDir)).sort();
 
 const isWorkbenchOnly = (file) => /^workbench-/.test(file);
 const isMotionChunk = (file) => /^motion-.*\.js$/.test(file);
+const isPagePartChunk = (file) =>
+  /^(?:page-|standalone-).*\.(?:js|css)$/.test(file);
 const isScriptOrStyle = (file) => /\.(?:js|css)$/.test(file);
 
 const baseFiles = assetFiles.filter(
   (file) =>
-    !isWorkbenchOnly(file) && !isMotionChunk(file) && isScriptOrStyle(file),
+    !isWorkbenchOnly(file) &&
+    !isMotionChunk(file) &&
+    !isPagePartChunk(file) &&
+    isScriptOrStyle(file),
 );
 const motionFiles = assetFiles.filter((file) => isMotionChunk(file));
+const pagePartFiles = assetFiles.filter((file) => isPagePartChunk(file));
 
 async function measure(files) {
   let raw = 0;
@@ -37,6 +43,7 @@ async function measure(files) {
 
 const base = await measure(baseFiles);
 const motion = await measure(motionFiles);
+const pageParts = await measure(pagePartFiles);
 const commit = execFileSync("git", ["rev-parse", "HEAD"], {
   cwd: resolve(root, "../../.."),
   encoding: "utf8",
@@ -54,13 +61,18 @@ const report = {
     gzip: motion.gzip,
     files: motion.files,
   },
+  pageParts: {
+    raw: pageParts.raw,
+    gzip: pageParts.gzip,
+    files: pageParts.files,
+  },
   total: {
-    raw: base.raw + motion.raw,
-    gzip: base.gzip + motion.gzip,
+    raw: base.raw + motion.raw + pageParts.raw,
+    gzip: base.gzip + motion.gzip + pageParts.gzip,
   },
 };
 
 await writeFile(outputFile, JSON.stringify(report, null, 2) + "\n");
 console.log(
-  `Wrote client-size.json (commit ${commit.slice(0, 8)}): base ${base.gzip} B gzip (${base.raw} B raw), motion player +${motion.gzip} B gzip (+${motion.raw} B raw), total ${report.total.gzip} B gzip.`,
+  `Wrote client-size.json (commit ${commit.slice(0, 8)}): base ${base.gzip} B gzip (${base.raw} B raw), motion player +${motion.gzip} B gzip, page parts +${pageParts.gzip} B gzip, total ${report.total.gzip} B gzip.`,
 );

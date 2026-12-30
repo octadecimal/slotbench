@@ -3,7 +3,7 @@ import { dirname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { check, mustPass } from "mechanaria-engine-core/contract";
-import { checkPage } from "mechanaria-engine-core/document";
+import { checkPage, pageFeatures } from "mechanaria-engine-core/document";
 import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
 import { readGameFolder } from "mechanaria-game-folder";
 import { z } from "zod";
@@ -292,6 +292,7 @@ export async function gameFiles({ folder, preview }) {
         injectTo: "head-prepend",
       }));
       if (!path.endsWith("/workbench.html")) {
+        const features = pageFeatures(opened.page);
         return [
           ...preload,
           {
@@ -299,6 +300,20 @@ export async function gameFiles({ folder, preview }) {
             attrs: { name: "mechanaria-game", content: opened.fingerprint },
             injectTo: "head",
           },
+          ...(features.loading
+            ? [
+                {
+                  tag: "style",
+                  attrs: {
+                    id: "mechanaria-page-boot",
+                    "data-powered-by": String(features.loading.poweredBy),
+                  },
+                  children:
+                    "body.game>progress{display:none}body.game{background:#0b0f14}",
+                  injectTo: "head",
+                },
+              ]
+            : []),
         ];
       }
       return [

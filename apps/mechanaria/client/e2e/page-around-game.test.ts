@@ -1,0 +1,559 @@
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test, type Page } from "@playwright/test";
+import { createServer as vite, type ViteDevServer } from "vite";
+import type { openGame } from "../src/open-game.ts";
+import { copyGame } from "./game-folder.ts";
+import { createServer, freePort } from "./server.ts";
+
+declare global {
+  interface Window {
+    __pageTestGame?: Awaited<ReturnType<typeof openGame>>;
+    __fadeSamples?: number[];
+    __xss?: unknown;
+  }
+}
+
+const configFile = fileURLToPath(
+  new URL("../vite.config.mjs", import.meta.url),
+);
+const sampleSixPageJson = fileURLToPath(
+  new URL(
+    "../../../../libs/mechanaria/games/sample-six/page.json",
+    import.meta.url,
+  ),
+);
+
+let workerTemp: string;
+let serverPort: string;
+let server: ReturnType<typeof createServer> | undefined;
+let sampleWithPage: string;
+let pocketWithoutPage: string;
+const devServers = new Map<string, ViteDevServer>();
+
+async function startClient(folder: string, key: string) {
+  let dev = devServers.get(key);
+  if (dev) return dev.resolvedUrls!.local[0]!;
+  const prevGame = process.env.MECHANARIA_GAME;
+  const prevPort = process.env.MECHANARIA_SERVER_PORT;
+  process.env.MECHANARIA_GAME = folder;
+  process.env.MECHANARIA_SERVER_PORT = serverPort;
+  try {
+    dev = await vite({
+      configFile,
+      clearScreen: false,
+      logLevel: "silent",
+      cacheDir: join(workerTemp, `vite-${key}`),
+      server: { port: 0, watch: null, hmr: false },
+    });
+    await dev.listen(0);
+    devServers.set(key, dev);
+    return dev.resolvedUrls!.local[0]!;
+  } finally {
+    if (prevGame === undefined) delete process.env.MECHANARIA_GAME;
+    else process.env.MECHANARIA_GAME = prevGame;
+    if (prevPort === undefined) delete process.env.MECHANARIA_SERVER_PORT;
+    else process.env.MECHANARIA_SERVER_PORT = prevPort;
+  }
+}
+
+async function startBackend(game: string, rounds?: string) {
+  if (server) await server.end();
+  server = createServer(serverPort);
+  await server.start({ game, ...(rounds !== undefined && { rounds }) });
+}
+
+function watchErrors(page: Page) {
+  const problems: string[] = [];
+  const onConsole = (msg: { type: () => string; text: () => string }) => {
+    if (msg.type() === "error") problems.push(`console error: ${msg.text()}`);
+  };
+  const onPageError = (err: Error) =>
+    problems.push(`pageerror: ${err.message}`);
+  const onRequestFailed = (req: {
+    url: () => string;
+    failure: () => { errorText: string } | null;
+  }) => {
+    problems.push(
+      `requestfailed: ${req.url()} (${req.failure()?.errorText ?? "unknown"})`,
+    );
+  };
+  const onResponse = (res: { status: () => number; url: () => string }) => {
+    if (res.status() >= 400)
+      problems.push(`http ${res.status()}: ${res.url()}`);
+  };
+  page.on("console", onConsole);
+  page.on("pageerror", onPageError);
+  page.on("requestfailed", onRequestFailed);
+  page.on("response", onResponse);
+  return {
+    problems,
+    stop() {
+      page.off("console", onConsole);
+      page.off("pageerror", onPageError);
+      page.off("requestfailed", onRequestFailed);
+      page.off("response", onResponse);
+    },
+  };
+}
+
+async function exposeGame(page: Page) {
+  await page.addScriptTag({
+    type: "module",
+    content:
+      'import { game } from "/src/index.ts"; window.__pageTestGame = game;',
+  });
+  await page.waitForFunction(() => window.__pageTestGame !== undefined);
+}
+
+test.describe("page around a game", () => {
+  test.beforeAll(async ({ browserName }, info) => {
+    void browserName;
+    workerTemp = await mkdtemp(
+      join(tmpdir(), `mechanaria-page-w${info.workerIndex}-`),
+    );
+    serverPort = String(await freePort());
+    sampleWithPage = await copyGame(workerTemp, "sample-six");
+    await copyFile(sampleSixPageJson, join(sampleWithPage, "page.json"));
+    pocketWithoutPage = await copyGame(workerTemp, "pocket-lines");
+  });
+
+  test.afterEach(async () => {
+    await server?.end();
+    server = undefined;
+  });
+
+  test.afterAll(async () => {
+    await server?.end();
+    for (const dev of devServers.values()) await dev.close();
+    devServers.clear();
+    if (workerTemp) await rm(workerTemp, { recursive: true, force: true });
+  });
+
+  test("loading screen follows real progress, waits for late images, eases out smoothly, and shows retry on missing image", async ({
+    page,
+  }) => {
+    await startBackend(sampleWithPage, "loss");
+    const url = await startClient(sampleWithPage, "s6-page");
+    await page.setViewportSize({ width: 480, height: 270 });
+
+    // Delay one required image so we can observe the loading screen mid-load.
+    let releaseImage: (() => void) | undefined;
+    let imageRequested = false;
+    await page.route(
+      "**/images/pictures/landscape-background.png",
+      async (route) => {
+        imageRequested = true;
+        await new Promise<void>((resolve) => {
+          releaseImage = resolve;
+        });
+        await route.continue();
+      },
+    );
+
+    await page.goto(url);
+    await expect(page.locator(".sl")).toBeVisible();
+    await expect(page.locator('.sl [role="progressbar"]')).toBeVisible();
+    await expect(page.locator(".sl-by")).toBeVisible();
+    await expect(page.locator(".sl-c")).toHaveAttribute(
+      "href",
+      "https://slotbench.com/",
+    );
+    await page.waitForFunction(() => true);
+    expect(imageRequested).toBe(true);
+    // Loader must stay visible while a required image is still in flight.
+    await page.waitForTimeout(200);
+    await expect(page.locator(".sl")).toBeVisible();
+    const midValue = Number(
+      await page
+        .locator('.sl [role="progressbar"]')
+        .getAttribute("aria-valuenow"),
+    );
+    expect(midValue).toBeLessThan(100);
+
+    // Record opacity samples while the loader fades out smoothly.
+    await page.evaluate(() => {
+      const samples: number[] = [];
+      window.__fadeSamples = samples;
+      const sample = () => {
+        const el = document.querySelector<HTMLElement>(".sl");
+        if (!el) return;
+        const op = Number.parseFloat(getComputedStyle(el).opacity);
+        if (op < 0.99 && op > 0.01) samples.push(op);
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    });
+
+    releaseImage?.();
+    await expect(page.locator(".sl")).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.locator("#ds-info-btn")).toBeVisible();
+    await expect(page.locator(".sb-credit")).toBeVisible();
+
+    const fadeSamples = await page.evaluate(() => window.__fadeSamples ?? []);
+    expect(
+      fadeSamples.length,
+      "loading screen must fade smoothly through intermediate opacities",
+    ).toBeGreaterThanOrEqual(2);
+
+    // Missing required image keeps the loading screen visible with failure words and Try again.
+    await page.unroute("**/images/pictures/landscape-background.png");
+    let failOnce = true;
+    await page.route(
+      "**/images/pictures/landscape-background.png",
+      async (route) => {
+        if (failOnce) {
+          failOnce = false;
+          await route.fulfill({ status: 404, body: "missing" });
+          return;
+        }
+        await route.continue();
+      },
+    );
+    await page.goto(url);
+    await expect(page.locator(".sl.sl-failed")).toBeVisible();
+    await expect(page.locator(".sl-oops p")).toHaveText(
+      "The game didn't load.",
+    );
+    const retry = page.locator(".sl-oops button");
+    await expect(retry).toHaveText("Try again");
+    await retry.click();
+    await expect(page.locator(".sl")).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+  });
+
+  test("corner controls have plain dark grounds, stay clear of game elements across all 5 sizes and notch safe areas, and respond to keyboard and fullscreen", async ({
+    page,
+  }) => {
+    const watcher = watchErrors(page);
+    try {
+      await startBackend(sampleWithPage, "feature,loss");
+      const url = await startClient(sampleWithPage, "s6-page");
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.goto(url);
+      await expect(page.locator(".sl")).toHaveCount(0, { timeout: 10_000 });
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+      await exposeGame(page);
+
+      // Only one <canvas> in the DOM (borders use pre-baked <img> layers).
+      expect(await page.locator("canvas").count()).toBe(1);
+
+      // No element over the canvas may use backdrop-filter.
+      const backdropViolations = await page.evaluate(() => {
+        const bad: string[] = [];
+        for (const el of document.querySelectorAll("*")) {
+          if (el.id === "ds-bg" || el.closest("#ds-bg")) continue;
+          for (const pseudo of [null, "::before", "::after"] as const) {
+            const cs = getComputedStyle(el, pseudo);
+            const bf =
+              cs.getPropertyValue("backdrop-filter") ||
+              cs.getPropertyValue("-webkit-backdrop-filter");
+            if (bf && bf !== "none") {
+              bad.push(
+                `${el.tagName}#${el.id}.${el.className}${pseudo ?? ""}: ${bf}`,
+              );
+            }
+          }
+        }
+        return bad;
+      });
+      expect(backdropViolations).toEqual([]);
+
+      // Check all 5 Verify viewports plus realistic phone notch safe-area insets.
+      const viewports = [
+        {
+          width: 360,
+          height: 640,
+          insets: { top: 0, right: 0, bottom: 0, left: 0 },
+        },
+        {
+          width: 390,
+          height: 844,
+          insets: { top: 59, right: 0, bottom: 34, left: 0 },
+        },
+        {
+          width: 892,
+          height: 412,
+          insets: { top: 0, right: 59, bottom: 21, left: 59 },
+        },
+        {
+          width: 1280,
+          height: 720,
+          insets: { top: 0, right: 0, bottom: 0, left: 0 },
+        },
+        {
+          width: 1920,
+          height: 1080,
+          insets: { top: 0, right: 0, bottom: 0, left: 0 },
+        },
+      ] as const;
+
+      for (const vp of viewports) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        await page.evaluate((insets) => {
+          const root = document.documentElement.style;
+          root.setProperty("--ds-safe-top", `${insets.top}px`);
+          root.setProperty("--ds-safe-right", `${insets.right}px`);
+          root.setProperty("--ds-safe-bottom", `${insets.bottom}px`);
+          root.setProperty("--ds-safe-left", `${insets.left}px`);
+        }, vp.insets);
+        await page.waitForTimeout(80);
+
+        const check = await page.evaluate((insets) => {
+          const vw = window.innerWidth;
+          const vh = window.innerHeight;
+          const canvasRect = document
+            .querySelector("canvas")!
+            .getBoundingClientRect();
+          const bgRect = document
+            .querySelector("#ds-bg")!
+            .getBoundingClientRect();
+          const cornerSelectors = ["#ds-fs", "#ds-info-btn", ".sb-credit"];
+          const gameIds = [
+            "reel-cells",
+            "spin-button",
+            "bet-minus",
+            "bet-plus",
+            "balance-readout",
+            "bet-readout",
+            "win-readout",
+          ];
+          const gameBoxes = gameIds
+            .map((id) => {
+              const corners = window.__pageTestGame?.corners({
+                scene: "pocket-table",
+                element: id,
+              });
+              if (!corners) return undefined;
+              const xs = corners.map((p) => p.x);
+              const ys = corners.map((p) => p.y);
+              return {
+                id,
+                left: Math.min(...xs),
+                top: Math.min(...ys),
+                right: Math.max(...xs),
+                bottom: Math.max(...ys),
+              };
+            })
+            .filter((b): b is NonNullable<typeof b> => b !== undefined);
+
+          const overlaps: string[] = [];
+          const outOfSafe: string[] = [];
+          for (const sel of cornerSelectors) {
+            const el = document.querySelector<HTMLElement>(sel);
+            if (!el) continue;
+            const r = el.getBoundingClientRect();
+            if (r.top < insets.top - 1)
+              outOfSafe.push(`${sel} top ${r.top} < ${insets.top}`);
+            if (r.left < insets.left - 1)
+              outOfSafe.push(`${sel} left ${r.left} < ${insets.left}`);
+            if (r.right > vw - insets.right + 1)
+              outOfSafe.push(`${sel} right ${r.right} > ${vw - insets.right}`);
+            if (r.bottom > vh - insets.bottom + 1)
+              outOfSafe.push(
+                `${sel} bottom ${r.bottom} > ${vh - insets.bottom}`,
+              );
+            for (const g of gameBoxes) {
+              const hit =
+                r.left < g.right &&
+                r.right > g.left &&
+                r.top < g.bottom &&
+                r.bottom > g.top;
+              if (hit) overlaps.push(`${sel} overlaps ${g.id}`);
+            }
+          }
+          return {
+            canvasFullBleed:
+              canvasRect.left === 0 &&
+              canvasRect.top === 0 &&
+              Math.abs(canvasRect.width - vw) <= 1 &&
+              Math.abs(canvasRect.height - vh) <= 1,
+            bgFullBleed:
+              bgRect.left === 0 &&
+              bgRect.top === 0 &&
+              Math.abs(bgRect.width - vw) <= 1 &&
+              Math.abs(bgRect.height - vh) <= 1,
+            overlaps,
+            outOfSafe,
+          };
+        }, vp.insets);
+
+        expect(
+          check.canvasFullBleed,
+          `${vp.width}x${vp.height} canvas full bleed`,
+        ).toBe(true);
+        expect(
+          check.bgFullBleed,
+          `${vp.width}x${vp.height} borders full bleed`,
+        ).toBe(true);
+        expect(
+          check.outOfSafe,
+          `${vp.width}x${vp.height} inside safe area`,
+        ).toEqual([]);
+        expect(check.overlaps, `${vp.width}x${vp.height} no overlap`).toEqual(
+          [],
+        );
+      }
+
+      // Keyboard navigation & Escape focus return without accidentally spinning.
+      await page.setViewportSize({ width: 892, height: 412 });
+      const infoBtn = page.locator("#ds-info-btn");
+      await infoBtn.focus();
+      await page.keyboard.press("Space");
+      await expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
+      await expect(page.locator(".ds-info-close")).toBeFocused();
+      expect(
+        await page.evaluate(() =>
+          window.__pageTestGame?.model.read("lifecycle"),
+        ),
+      ).toBe("idle");
+
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#ds-info-pop")).toBeHidden();
+      await expect(infoBtn).toBeFocused();
+
+      // Credit has fixed Slotbench text and URL.
+      const credit = page.locator(".sb-credit");
+      await expect(credit).toHaveAttribute("href", "https://slotbench.com/");
+      await expect(credit).toContainText(
+        "Built with Slotbench · © 2026 Dylan Heyes",
+      );
+
+      // Full screen on and off, with a turn in each state.
+      const fsBtn = page.locator("#ds-fs");
+      await expect(fsBtn).toHaveAttribute("aria-pressed", "false");
+      await expect(fsBtn).toHaveAttribute("aria-label", "Enter full screen");
+      await fsBtn.click();
+      await expect(fsBtn).toHaveAttribute("aria-pressed", "true");
+      await expect(fsBtn).toHaveAttribute("aria-label", "Exit full screen");
+      const cdp = await page.context().newCDPSession(page);
+      try {
+        await cdp.send("Emulation.setDeviceMetricsOverride", {
+          width: 390,
+          height: 844,
+          deviceScaleFactor: 1,
+          mobile: true,
+        });
+        await page.waitForTimeout(80);
+        await expect(fsBtn).toHaveAttribute("aria-pressed", "true");
+        await expect(page.locator("#ds-bg")).toBeVisible();
+        await fsBtn.click();
+        await expect(fsBtn).toHaveAttribute("aria-pressed", "false");
+        await expect(fsBtn).toHaveAttribute("aria-label", "Enter full screen");
+      } finally {
+        await cdp.send("Emulation.clearDeviceMetricsOverride");
+        await cdp.detach();
+      }
+      await page.setViewportSize({ width: 892, height: 412 });
+      await page.waitForTimeout(80);
+      await expect(fsBtn).toHaveAttribute("aria-pressed", "false");
+
+      // Second look changes the active pre-baked border layer (no new 2D blurs during round).
+      await expect(
+        page.locator('#ds-bg .ds-bg-layer[data-look="normal"].ds-bg-active'),
+      ).toHaveCount(1);
+      await fsBtn.evaluate((el) => el.blur());
+      await page.keyboard.press("Space");
+      await expect(
+        page.locator('#ds-bg .ds-bg-layer[data-look="second"].ds-bg-active'),
+      ).toHaveCount(1, { timeout: 10_000 });
+      await expect(
+        page.locator('#ds-bg .ds-bg-layer[data-look="normal"].ds-bg-active'),
+      ).toHaveCount(1, { timeout: 15_000 });
+
+      expect(watcher.problems).toEqual([]);
+    } finally {
+      watcher.stop();
+    }
+  });
+
+  test("omits fullscreen button when browser has no fullscreen API and renders info text strictly as plain text", async ({
+    page,
+  }) => {
+    const customDir = await mkdtemp(join(workerTemp, "custom-page-"));
+    const customGame = await copyGame(customDir, "sample-six");
+    const rawPage = JSON.parse(
+      await readFile(sampleSixPageJson, "utf8"),
+    ) as Record<string, unknown>;
+    const xssTitle = '<img src=x onerror="window.__xss=1">Sample & Six';
+    const xssSummary = "<script>window.__xss=2</script>Plain summary";
+    await writeFile(
+      join(customGame, "page.json"),
+      JSON.stringify({
+        ...rawPage,
+        loading: false,
+        info: {
+          title: xssTitle,
+          summary: xssSummary,
+          points: ["<b>Not bold</b>"],
+        },
+      }),
+    );
+
+    await startBackend(customGame, "loss");
+    const url = await startClient(customGame, "custom-xss");
+    await page.addInitScript(() => {
+      Object.defineProperty(document, "fullscreenEnabled", {
+        configurable: true,
+        get: () => false,
+      });
+    });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(url);
+    await expect(page.locator("#ds-info-btn")).toBeVisible();
+    await expect(page.locator("#ds-fs")).toHaveCount(0);
+    await expect(page.locator(".sl")).toHaveCount(0);
+    // Info button shifts into slot 0 when fullscreen button is absent.
+    await expect(page.locator("#ds-info-btn")).not.toHaveClass(/ds-slot-1/);
+
+    await page.locator("#ds-info-btn").click();
+    await expect(page.locator("#ds-info-title")).toHaveText(xssTitle);
+    await expect(page.locator(".ds-info-sum")).toHaveText(xssSummary);
+    await expect(page.locator(".ds-info-pts li").first()).toHaveText(
+      "<b>Not bold</b>",
+    );
+    expect(
+      await page.evaluate(() => ({
+        xss: window.__xss,
+        injectedImgs: document.querySelectorAll("#ds-info-pop img").length,
+        injectedBold: document.querySelectorAll("#ds-info-pop b").length,
+      })),
+    ).toEqual({ xss: undefined, injectedImgs: 0, injectedBold: 0 });
+  });
+
+  test("a game without page.json loads no page parts and keeps zero console or HTTP errors", async ({
+    page,
+  }) => {
+    const watcher = watchErrors(page);
+    const requestedUrls: string[] = [];
+    page.on("request", (req) => requestedUrls.push(req.url()));
+    try {
+      await startBackend(pocketWithoutPage, "loss");
+      const url = await startClient(pocketWithoutPage, "pl-no-page");
+      await page.setViewportSize({ width: 640, height: 360 });
+      await page.goto(url);
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+
+      expect(
+        await page
+          .locator(
+            ".sl, #ds-bg, #ds-fs, #ds-info-btn, #ds-info-pop, .sb-credit",
+          )
+          .count(),
+      ).toBe(0);
+      expect(
+        requestedUrls.filter((u) =>
+          /page\.json|page-loading|page-borders|page-chrome|page-rounds|standalone-/.test(
+            u,
+          ),
+        ),
+      ).toEqual([]);
+      expect(watcher.problems).toEqual([]);
+    } finally {
+      watcher.stop();
+    }
+  });
+});

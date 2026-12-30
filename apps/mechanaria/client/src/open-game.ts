@@ -1,12 +1,17 @@
 import { mustPass } from "mechanaria-engine-core/contract";
+import { pageFeatures } from "mechanaria-engine-core/document";
 import { engineFields } from "mechanaria-engine-core/engine";
 import { buildGraph } from "mechanaria-engine-core/graph";
 import { createEngine } from "mechanaria-engine-core/walk";
 import { checkGameFingerprint } from "mechanaria-engine-core/wire";
 import { createNetwork } from "mechanaria-engine-frontend/systems/network";
+import type { PageStage } from "mechanaria-engine-frontend/systems/stage";
 import { checkFrontendErrors } from "./check-frontend.ts";
 import type { PageGame } from "./game-files.ts";
 import { scenesOf } from "./game-parts.ts";
+import type { PageBorders } from "./page-borders.ts";
+import type { PageChrome } from "./page-chrome.ts";
+import type { PageLoader } from "./page-loading.ts";
 import { registry } from "./registry.ts";
 import { showFailure, startSystems } from "./start-systems.ts";
 import { showStatus } from "./status-line.ts";
@@ -21,6 +26,16 @@ function mustRun(files: PageGame) {
   throw new Error(lines.join("\n"));
 }
 
+function nextPaint(page: Document): Promise<void> {
+  const win = page.defaultView;
+  if (!win || typeof win.requestAnimationFrame !== "function") {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    win.requestAnimationFrame(() => resolve());
+  });
+}
+
 /**
  * Runs a game on a page, with the server of that page. The page then needs nothing more:
  * the server says what happens, the engine shows it, and presses come from the player.
@@ -31,6 +46,15 @@ export async function openGame(
 ) {
   const line = page.querySelector<HTMLElement>('[role="status"]');
   if (!line) throw new Error("The page has no status line.");
+
+  let loader: PageLoader | undefined;
+  const bootStyle = page.querySelector<HTMLElement>("#mechanaria-page-boot");
+  if (bootStyle) {
+    const poweredBy = bootStyle.getAttribute("data-powered-by") !== "false";
+    const { openPageLoader } = await import("./page-loading.ts");
+    loader = openPageLoader({ page, poweredBy });
+  }
+
   let files;
   let fingerprint;
   try {
@@ -45,9 +69,18 @@ export async function openGame(
       }),
     ));
   } catch (error) {
-    showFailure(page, error);
+    if (loader) loader.fail();
+    else showFailure(page, error);
     throw error;
   }
+
+  const features = pageFeatures(files.page);
+  if (features.loading && !loader) {
+    const { openPageLoader } = await import("./page-loading.ts");
+    loader = openPageLoader({ page, poweredBy: features.loading.poweredBy });
+  }
+  loader?.progress(0.1);
+
   const { game } = files;
   page.title = game.title;
   page.querySelector("canvas")?.setAttribute("aria-label", game.title);
@@ -57,11 +90,62 @@ export async function openGame(
   const wantsProbe = /[?&]speed-probe\b/.test(search);
   const wantsProbeCheck = /[?&]speed-probe=check\b/.test(search);
   const useCheckEndpoints = wantsCheck || wantsProbeCheck;
-  const systems = await startSystems(page, files, {
-    bank: game.sounds,
-    onStage: game.stage,
-    plays: game.scenes,
-  });
+
+  let borders: PageBorders | undefined;
+  let chrome: PageChrome | undefined;
+  let stageRef: PageStage | undefined;
+  let lastBorderLook: string | null = null;
+  const primarySceneId = Array.isArray(game.stage)
+    ? (game.stage[0] ?? files.scene?.id)
+    : files.scene?.id;
+  const syncBorderLook = () => {
+    if (!borders || !stageRef || !primarySceneId) return;
+    const look = stageRef.running.read("look", {
+      scene: primarySceneId,
+    }) as string | null;
+    if (look !== lastBorderLook) {
+      lastBorderLook = look;
+      borders.setLook(look);
+    }
+  };
+
+  let systems;
+  try {
+    systems = await startSystems(page, files, {
+      bank: game.sounds,
+      onStage: game.stage,
+      plays: game.scenes,
+      hasLoader: Boolean(loader),
+      ...(loader && { onProgress: (value) => loader.progress(value) }),
+      ...(features.borders && { afterDraw: syncBorderLook }),
+    });
+    stageRef = systems.stage;
+    if (features.borders) {
+      const { startPageBorders } = await import("./page-borders.ts");
+      borders = await startPageBorders({
+        page,
+        scene: files.scene,
+        assets: systems.assets.system,
+      });
+      syncBorderLook();
+    }
+    if (features.fullscreen || features.credit || features.info) {
+      const { startPageChrome } = await import("./page-chrome.ts");
+      chrome = startPageChrome({
+        page,
+        fullscreen: features.fullscreen,
+        credit: features.credit,
+        ...(features.info !== undefined && { info: features.info }),
+        initiallyHidden: Boolean(loader),
+      });
+    }
+  } catch (error) {
+    borders?.stop();
+    chrome?.stop();
+    if (loader) loader.fail();
+    throw error;
+  }
+
   const { stage, assets, audio, clock, input } = systems;
   // `?check` and `?speed-probe` use an isolated in-memory store so every run starts a
   // fresh session without mutating or clearing the user's `sessionStorage`.
@@ -141,8 +225,15 @@ export async function openGame(
     },
   });
   network.start(engine);
+
   let stopped = false;
   const cleanups: (() => void)[] = [];
+  if (borders) cleanups.push(() => borders.stop());
+  if (chrome) cleanups.push(() => chrome.stop());
+  if (loader) {
+    cleanups.push(() => loader.close());
+  }
+
   const startLate = <Module>(
     load: Promise<Module>,
     start: (loaded: Module) => () => void,
@@ -152,38 +243,60 @@ export async function openGame(
       cleanups.push(start(loaded));
     });
   };
-  if (wantsFps) {
-    startLate(import("./fps-overlay.ts"), ({ startFpsOverlay }) =>
-      startFpsOverlay({ page, stage }),
-    );
+  const startOverlays = () => {
+    if (stopped) return;
+    if (wantsFps) {
+      startLate(import("./fps-overlay.ts"), ({ startFpsOverlay }) =>
+        startFpsOverlay({ page, stage }),
+      );
+    }
+    if (wantsCheck) {
+      startLate(import("./check-overlay.ts"), ({ startCheckOverlay }) =>
+        startCheckOverlay({
+          page,
+          model,
+          stage,
+          setCheckRound: (roundName) => {
+            requestedCheckRound = roundName;
+          },
+          triggerSpin: input.triggerSpin,
+          onCheckUnsupported,
+        }),
+      );
+    }
+    if (wantsProbe) {
+      startLate(import("./speed-probe.ts"), ({ attachSpeedProbe }) =>
+        attachSpeedProbe({
+          page,
+          model,
+          stage,
+          setCheckRound: (roundName) => {
+            requestedCheckRound = roundName;
+          },
+          triggerSpin: input.triggerSpin,
+        }),
+      );
+    }
+  };
+
+  if (loader) {
+    // Wait until the first visible frame has painted behind the loader before fading it out.
+    void nextPaint(page)
+      .then(() => {
+        if (stopped) return;
+        return loader.finish(() => {
+          if (!stopped) chrome?.show();
+        });
+      })
+      .then(() => {
+        if (stopped) return;
+        chrome?.show();
+        startOverlays();
+      });
+  } else {
+    startOverlays();
   }
-  if (wantsCheck) {
-    startLate(import("./check-overlay.ts"), ({ startCheckOverlay }) =>
-      startCheckOverlay({
-        page,
-        model,
-        stage,
-        setCheckRound: (roundName) => {
-          requestedCheckRound = roundName;
-        },
-        triggerSpin: input.triggerSpin,
-        onCheckUnsupported,
-      }),
-    );
-  }
-  if (wantsProbe) {
-    startLate(import("./speed-probe.ts"), ({ attachSpeedProbe }) =>
-      attachSpeedProbe({
-        page,
-        model,
-        stage,
-        setCheckRound: (roundName) => {
-          requestedCheckRound = roundName;
-        },
-        triggerSpin: input.triggerSpin,
-      }),
-    );
-  }
+
   return {
     model,
     stage: stage.running,

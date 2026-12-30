@@ -134,6 +134,13 @@ export function createInput({
       if (!isSpace && !(area && key === "Enter")) return;
       if (event.defaultPrevented) return;
       if (target instanceof window.Element && target.closest(typedIn)) return;
+      if (
+        !area &&
+        target instanceof window.Element &&
+        target.closest("button, a[href], [role='dialog']")
+      ) {
+        return;
+      }
       // Neither scrolls the page nor presses the control that has the focus. The browser
       // would press it only when Space goes up, when a press may mean something else.
       event.preventDefault();
