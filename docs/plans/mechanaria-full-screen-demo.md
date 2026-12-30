@@ -24,6 +24,7 @@ The move also gives the engine what every game needs around it: a loading screen
 3. After a demo had become slow on their phone: "Something we want to discover now rather than later" (the owner, Dec 29, 2026). So what a picture costs is limited and measured from the start ([What a picture may cost](#what-a-picture-may-cost)).
 4. The demo with the stone figure is rebuilt as a real Mechanaria game, with the loading screen and full screen built into the engine: "Yes!" (the owner, Dec 29, 2026). This releases all slices of this plan.
 5. The symbols are the suggested mix of three carved stones, a lantern, a nugget and a crystal, "for now" (the owner, Dec 29, 2026). They are undecided between it and a flatter set. So the set must be [easy to swap](#slice-4-the-stone-figure-plays-on-mechanaria).
+6. 2D stays the goal. The stone figure is the one exception that may be drawn live in 3D: "I'm open to us continuing to keep 3d in our toolkit, I just want to be very conservative; in cases like this, where it actually reduces memory consumption, that's a win" (the owner, Dec 29, 2026). No slice builds it yet ([A figure drawn live](#a-figure-drawn-live-later)).
 
 ## Decided for the owner, can be changed
 
@@ -145,6 +146,18 @@ A demo made by hand became slow on a phone when it filled the screen. The new pa
 - **One clock for the idle clip.** It counts from the moment when the scene first came on. So after a win, a skip, a jump or a turn the figure breathes on from where it would be.
 - **Less movement asked for, or a strength of 0:** no tremble, squash, dust, coins or shake. The light stays at its rest, and a big win still shows its drawings, in the way that Slice 6 of the play plan brings.
 - **A round that pays its bet or less** changes nothing about the figure ([Slice 5c](mechanaria-play-a-game.md#slice-5c-nothing-is-celebrated-that-is-not-won)).
+
+### A figure drawn live, later
+
+**This changes no slice.** Slice 3 builds the figure from whole drawings, and Slice 4 plays it. It is written here so that nothing built until then closes the way. A test page with this figure inside PixiJS ran as smoothly on the owner's phone as one with a bending 2D picture (Dec 29, 2026). It showed:
+
+- **It is an ordinary mesh of PixiJS** in one container: 13 stones with about 500 corners, and no 3D library. It needs seven draw calls, and the bending picture five.
+- **Other things can be drawn before, behind and between its parts,** such as dust or light.
+- **It needs a depth buffer for itself only,** and has to clear it once when it is drawn into a picture in between or through a filter.
+
+So the figure of a list and of the stage should stay open for one more kind beside the drawings: a live figure that stands for the same piece, with its feet on the same point, and that hears the same moments of a win. One game may use both, a live figure at rest and whole drawings for a pose.
+
+**Not tested yet:** two such figures at once, what it takes from the battery, and WebGPU. It has to pass the speed check like everything else. Its own slice comes when the owner and the coordinator ask for it.
 
 ## Order
 
@@ -281,7 +294,7 @@ They are made outside this repository, where the demo was made, and stay there. 
 ## What stays out
 
 - **The other full screen demos.** They stay made by hand, and lose the line "Powered by Mechanaria" until each has moved. Those whose figures bend or are cut into pieces need more than this plan has.
-- **A figure in pieces, or one that bends.** This figure never bends, and that is part of why it works.
+- **A figure in pieces, or one that bends.** This figure never bends, and that is part of why it works. Drawing it live comes [later](#a-figure-drawn-live-later), if at all.
 - **Sounds of its own.** The page made by hand is silent. The engine's plain sounds play, or none.
 - **Settings of `page.json` in the studio's editor.**
 - **Making such a page in Scenaria and Animatica alone.** This plan shows what they would have to write.
