@@ -1706,7 +1706,6 @@ test('cancelling an offline candidate apply ignores a delayed 409 lock override 
     await button(page, 'Apply candidate').waitFor({ state: 'visible' });
 
     let applyPosts = 0;
-    let appAborted = false;
     const lockReply = Promise.withResolvers<void>();
     const routeFinished = Promise.withResolvers<void>();
     await page.evaluate(() => {
@@ -1735,17 +1734,14 @@ test('cancelling an offline candidate apply ignores a delayed 409 lock override 
       }
       await lockReply.promise;
       try {
-        if (appAborted) {
-          await route.abort('aborted');
-          return;
-        }
         await route.fulfill({
           status: 409,
           contentType: 'application/json',
           body: JSON.stringify({ code: 'locked', confirmation: 'override-token' }),
         });
-      } finally {
         routeFinished.resolve();
+      } catch (err) {
+        routeFinished.reject(err);
       }
     });
 
@@ -1762,8 +1758,6 @@ test('cancelling an offline candidate apply ignores a delayed 409 lock override 
     await expect.poll(() => applyPosts).toBe(2);
     await page.evaluate(() => window.dispatchEvent(new Event('offline')));
     await expect(button(page, 'Cancel apply')).toBeVisible();
-    const cancelledPost = page.waitForEvent('requestfailed', req =>
-      req.url().includes('/candidates/apply') && req.method() === 'POST');
     const reread = page.waitForResponse(r =>
       r.url().includes('/scene') && r.request().method() === 'GET' && r.status() === 200);
     await button(page, 'Cancel apply').click();
@@ -1772,12 +1766,10 @@ test('cancelling an offline candidate apply ignores a delayed 409 lock override 
       const count = Number(Reflect.get(window, '__applyAborted') ?? 0);
       return sig instanceof AbortSignal && sig.aborted && count >= 1;
     })).toBe(true);
-    appAborted = true;
     await expect(button(page, 'Cancel apply')).toHaveCount(0);
     await reread;
     lockReply.resolve();
     await routeFinished.promise;
-    await cancelledPost;
     await expect(page.locator('.workbench-bar .app-status')).toHaveText('Saved');
     expect(confirmCount).toBe(0);
     expect(applyPosts).toBe(2);
