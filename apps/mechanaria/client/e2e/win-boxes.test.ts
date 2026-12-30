@@ -2325,3 +2325,155 @@ test("symbols style dims only the reel opening behind the frame, glows winners, 
     await dev.close();
   }
 });
+
+test("symbols style promotes pictureless winners bright above the dark sheet in both layouts while losers stay dark", async ({
+  page,
+}) => {
+  const sub = join(temp, "symbols-pictureless");
+  await mkdir(sub, { recursive: true });
+  const folder = await copyGame(sub, "sample-six");
+  await setWinStyle(folder, "symbols", 1);
+
+  // Move high-1's picture in scene.json to a name unknown to the math so big-win's five
+  // high-1 winners draw as plain shapes with their name instead of a stored picture.
+  const scenePath = join(folder, "scene/scene.json");
+  const sceneRaw = await readFile(scenePath, "utf8");
+  const renamedScene = sceneRaw.replaceAll('"high-1"', '"unknown-picture-sym"');
+  expect(renamedScene).not.toBe(sceneRaw);
+  await writeFile(scenePath, renamedScene);
+
+  await page.setViewportSize({ width: 480, height: 270 });
+  await page.clock.install();
+  const dev = await openGame(page, folder, "big-win,big-win");
+  const raise = page.getByRole("button", {
+    name: "Raise the bet",
+    exact: true,
+  });
+  try {
+    await page.addScriptTag({
+      type: "module",
+      content:
+        'import { game } from "/src/index.ts"; window.__picturelessGame = game;',
+    });
+    await page.waitForFunction(
+      () => Reflect.get(window, "__picturelessGame") !== undefined,
+    );
+    await holdTime(page);
+
+    for (const [layout, viewport] of [
+      ["landscape", { width: 480, height: 270 }],
+      ["portrait", { width: 270, height: 480 }],
+    ] as const) {
+      await page.setViewportSize(viewport);
+      await page.clock.runFor(64);
+      const opening = await page.evaluate(() => {
+        const g = Reflect.get(window, "__picturelessGame") as {
+          corners: (ref: {
+            scene: string;
+            element: string;
+          }) => readonly { x: number; y: number }[] | undefined;
+        };
+        const c = g.corners({ scene: "pocket-table", element: "reel-cells" });
+        if (!c) throw new Error("Missing reel-cells corners");
+        const xs = c.map((p) => p.x);
+        const ys = c.map((p) => p.y);
+        const minX = Math.min(...xs);
+        const maxX = Math.max(...xs);
+        const minY = Math.min(...ys);
+        const maxY = Math.max(...ys);
+        const x = Math.floor(minX);
+        const y = Math.floor(minY);
+        return {
+          x,
+          y,
+          width: Math.ceil(maxX) - x,
+          height: Math.ceil(maxY) - y,
+          minX,
+          maxX,
+          minY,
+          maxY,
+        };
+      });
+      const clip = {
+        x: opening.x,
+        y: opening.y,
+        width: opening.width,
+        height: opening.height,
+      };
+
+      await startRound(page);
+      await page.clock.runFor(2200);
+      const duringRaw = await sharp(await page.screenshot({ clip }))
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+
+      for (let i = 0; i < 60; i++) {
+        if (await raise.isEnabled()) break;
+        await page.clock.runFor(100);
+      }
+      await expect(raise).toBeEnabled();
+      await page.clock.runFor(800);
+      const afterRaw = await sharp(await page.screenshot({ clip }))
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+
+      const { width: ow, height: oh } = afterRaw.info;
+      const colBounds = [0, 1, 2, 3, 4, 5].map(
+        (c) =>
+          Math.floor(opening.minX + (c * (opening.maxX - opening.minX)) / 5) -
+          opening.x,
+      );
+      const rowBounds = [0, 1, 2, 3].map(
+        (r) =>
+          Math.floor(opening.minY + (r * (opening.maxY - opening.minY)) / 3) -
+          opening.y,
+      );
+
+      for (let col = 0; col < 5; col++) {
+        for (let row = 0; row < 3; row++) {
+          const x0 = Math.max(0, colBounds[col]! + 1);
+          const x1 = Math.min(ow, colBounds[col + 1]! - 1);
+          const y0 = Math.max(0, rowBounds[row]! + 1);
+          const y1 = Math.min(oh, rowBounds[row + 1]! - 1);
+          const cw = x1 - x0;
+          const ch = y1 - y0;
+          const ix0 = x0 + Math.round(cw * 0.22);
+          const ix1 = x1 - Math.round(cw * 0.22);
+          const iy0 = y0 + Math.round(ch * 0.22);
+          const iy1 = y1 - Math.round(ch * 0.22);
+          let cDuring = 0;
+          let cAfter = 0;
+          for (let y = iy0; y < iy1; y++) {
+            for (let x = ix0; x < ix1; x++) {
+              const o = (y * ow + x) * 4;
+              cDuring +=
+                duringRaw.data[o]! * 0.299 +
+                duringRaw.data[o + 1]! * 0.587 +
+                duringRaw.data[o + 2]! * 0.114;
+              cAfter +=
+                afterRaw.data[o]! * 0.299 +
+                afterRaw.data[o + 1]! * 0.587 +
+                afterRaw.data[o + 2]! * 0.114;
+            }
+          }
+          const ratio = cAfter > 0 ? cDuring / cAfter : 0;
+          if (row === 1) {
+            expect(
+              ratio,
+              `${layout}: pictureless winner (reel ${col + 1}, row 2) must stand bright above the dark sheet (got ${(ratio * 100).toFixed(1)}% of rest)`,
+            ).toBeGreaterThan(0.85);
+          } else {
+            expect(
+              ratio,
+              `${layout}: losing cell (reel ${col + 1}, row ${row + 1}) must stay dimmed under the dark sheet (got ${(ratio * 100).toFixed(1)}% of rest)`,
+            ).toBeLessThan(0.65);
+          }
+        }
+      }
+    }
+  } finally {
+    await dev.close();
+  }
+});

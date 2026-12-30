@@ -4,6 +4,7 @@ import {
   reelTravel,
   removed,
   type Box,
+  type CellSlotRef,
   type DrawingNode,
   type Pose,
   type ReelGrid,
@@ -118,6 +119,7 @@ export class DrawnPart implements StagePart {
   readonly #symbols: () => ReadonlyMap<string, SymbolLook>;
   readonly #symbolNodes = new Set<() => void>();
   readonly #shownByRow = new Map<number, () => string | undefined>();
+  readonly #fallbackSlots = new Map<number, Container>();
   #symbolScale = 1;
   #hiddenRows = new Set<number>();
   readonly #liftedSync = new Set<() => void>();
@@ -192,7 +194,33 @@ export class DrawnPart implements StagePart {
   shownAt(row: number): string | undefined {
     return this.#shownByRow.get(row)?.();
   }
-  setSymbolPresentation(scale: number, hiddenRows: ReadonlySet<number>) {
+  fallbackSlotAt(row: number): Container | undefined {
+    return this.#fallbackSlots.get(row);
+  }
+  setSymbolPresentation(
+    scale: number,
+    hiddenRows: ReadonlySet<number>,
+    promotedFallbacks?: ReadonlyMap<
+      number,
+      { readonly scale: number; readonly tint: number }
+    >,
+  ) {
+    let fallbacksChanged = false;
+    for (const [row, container] of this.#fallbackSlots) {
+      if (container.destroyed) continue;
+      const promoted = promotedFallbacks?.get(row);
+      const nextScale = promoted ? promoted.scale : scale;
+      const nextTint = promoted ? promoted.tint : 0xffffff;
+      if (
+        container.scale.x !== nextScale ||
+        container.scale.y !== nextScale ||
+        container.tint !== nextTint
+      ) {
+        container.scale.set(nextScale);
+        container.tint = nextTint;
+        fallbacksChanged = true;
+      }
+    }
     let same =
       this.#symbolScale === scale && this.#hiddenRows.size === hiddenRows.size;
     if (same) {
@@ -203,10 +231,12 @@ export class DrawnPart implements StagePart {
         }
       }
     }
-    if (same) return;
-    this.#symbolScale = scale;
-    this.#hiddenRows = new Set(hiddenRows);
-    this.lookChanged();
+    if (same && !fallbacksChanged) return;
+    if (!same) {
+      this.#symbolScale = scale;
+      this.#hiddenRows = new Set(hiddenRows);
+      this.lookChanged();
+    }
     this.#changed();
   }
 
@@ -246,14 +276,29 @@ export class DrawnPart implements StagePart {
     this.#changed();
   }
 
+  #fallbackSlot(slot: CellSlotRef): Container {
+    let container = this.#fallbackSlots.get(slot.row);
+    if (!container || container.destroyed) {
+      container = new Container();
+      container.position.set(slot.center.x, slot.center.y);
+      container.pivot.set(slot.center.x, slot.center.y);
+      container.scale.set(this.#symbolScale);
+      this.#attached.addChild(container);
+      this.#fallbackSlots.set(slot.row, container);
+    }
+    return container;
+  }
+
   attachText({
     size,
     color,
     align = "center",
     within,
     digits,
+    slot,
   }: TextLook): TextNode {
     const side = { left: 0, center: 0.5, right: 1 }[align];
+    const parent = slot ? this.#fallbackSlot(slot) : this.#attached;
     if (digits && typeof document !== "undefined") {
       const uploadDigits = this.#gpuHooks?.uploadTextures;
       const digitLayer = createDigitText({
@@ -270,7 +315,7 @@ export class DrawnPart implements StagePart {
       const unregisterText = this.#gpuHooks?.registerText?.(() =>
         digitLayer.container.visible ? digitLayer.container.label : "",
       );
-      this.#attached.addChild(digitLayer.container);
+      parent.addChild(digitLayer.container);
       let destroyed = false;
       let factor = 1;
       const fit = () => {
@@ -391,7 +436,7 @@ export class DrawnPart implements StagePart {
       );
       this.#changed();
     };
-    const remove = this.#attach(text);
+    const remove = this.#attach(text, parent);
     const unregisterText = this.#gpuHooks?.registerText?.(() =>
       !text.destroyed && text.visible ? text.text : "",
     );
@@ -455,12 +500,13 @@ export class DrawnPart implements StagePart {
     };
   }
 
-  attachDrawing(): DrawingNode {
+  attachDrawing(slot?: CellSlotRef): DrawingNode {
     const layer = new BoxLayer(drawShape, this.#gpuHooks?.maxTextureSize);
     const unregister = this.#gpuHooks?.registerTextures?.(() =>
       layer.textures(),
     );
-    this.#attached.addChild(layer.container);
+    const parent = slot ? this.#fallbackSlot(slot) : this.#attached;
+    parent.addChild(layer.container);
     let destroyed = false;
     return {
       draw: (shapes) => {
@@ -685,8 +731,8 @@ export class DrawnPart implements StagePart {
   }
 
   /** Returns how to remove it. */
-  #attach(node: Text | Graphics) {
-    this.#attached.addChild(node);
+  #attach(node: Text | Graphics, parent: Container = this.#attached) {
+    parent.addChild(node);
     return () => {
       if (node.destroyed) return;
       node.destroy();

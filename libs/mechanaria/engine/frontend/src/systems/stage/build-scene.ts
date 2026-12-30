@@ -537,13 +537,22 @@ export function buildScene(
       const winWinnerLayer = new Container({ visible: false });
       const winGlowGroup = new Container();
       const winSymbolGroup = new Container();
-      winWinnerLayer.addChild(winGlowGroup, winSymbolGroup);
+      const winFallbackLayer = new RenderLayer();
+      winWinnerLayer.addChild(winGlowGroup, winSymbolGroup, winFallbackLayer);
       detachedDisposables.push(winSheetLayer, winWinnerLayer);
       container.addChild(strips);
 
       const emptyHidden = new Set<number>();
       const glowPool: Sprite[] = [];
       const symbolPool: Sprite[] = [];
+      const attachedFallbacks = new Set<Container>();
+      const detachAllFallbacks = () => {
+        for (const slot of attachedFallbacks) {
+          if (!slot.destroyed) winFallbackLayer.detach(slot);
+        }
+        attachedFallbacks.clear();
+      };
+      cleanupCallbacks.push(detachAllFallbacks);
       const reelLive = reels.map(() => ({
         rolling: false,
         whole: 0,
@@ -564,6 +573,7 @@ export function buildScene(
           winWinnerLayer.visible = false;
           winSheetLayer!.removeFromParent();
           winWinnerLayer.removeFromParent();
+          detachAllFallbacks();
           capturedSymbols.clear();
           stoppedDuringFade.fill(false);
           for (const sp of glowPool) sp.visible = false;
@@ -580,6 +590,14 @@ export function buildScene(
         winSheetLayer!.alpha = state.sheetOpacity;
 
         const hiddenByReel = reels.map(() => new Set<number>());
+        const promotedFallbacksByReel = reels.map(
+          () =>
+            new Map<
+              number,
+              { readonly scale: number; readonly tint: number }
+            >(),
+        );
+        const nextFallbacks = new Set<Container>();
         const opening = first.grid.opening;
         const cellH = opening.height / Math.max(1, first.grid.rows);
         const openingBottom = opening.y + opening.height;
@@ -592,6 +610,16 @@ export function buildScene(
           const live = reelLive[winner.reel];
           if (!cell || !live) continue;
           if (state.trackRoll && stoppedDuringFade[winner.reel]) continue;
+
+          const whole = state.trackRoll ? live.whole : 0;
+          const cx =
+            cell.x + cell.width / 2 + (state.trackRoll ? live.offsetX : 0);
+          const cy =
+            cell.y +
+            cell.height / 2 +
+            whole * cellH +
+            (state.trackRoll ? live.offsetY : 0);
+          if (state.trackRoll && cy - cellH > openingBottom) continue;
 
           const key = `${winner.reel}:${winner.row}`;
           if (
@@ -609,23 +637,25 @@ export function buildScene(
             (!live.rolling
               ? reels[winner.reel]?.shownAt(winner.row)
               : undefined);
-          if (symbolId === undefined) continue;
-          const symLook = looksMap.get(symbolId);
-          if (!symLook) continue;
+          const symLook =
+            symbolId !== undefined ? looksMap.get(symbolId) : undefined;
+          const s = winner.scale ?? 1;
 
-          const whole = state.trackRoll ? live.whole : 0;
-          const cx =
-            cell.x + cell.width / 2 + (state.trackRoll ? live.offsetX : 0);
-          const cy =
-            cell.y +
-            cell.height / 2 +
-            whole * cellH +
-            (state.trackRoll ? live.offsetY : 0);
-          if (state.trackRoll && cy - cellH > openingBottom) continue;
+          if (!symLook) {
+            const slotRow = winner.row + whole;
+            const fallbackSlot = reels[winner.reel]?.fallbackSlotAt(slotRow);
+            if (fallbackSlot && !fallbackSlot.destroyed) {
+              nextFallbacks.add(fallbackSlot);
+              promotedFallbacksByReel[winner.reel]!.set(slotRow, {
+                scale: s,
+                tint: scaleHexTint("#ffffff", winner.brightness),
+              });
+            }
+            continue;
+          }
 
           hiddenByReel[winner.reel]?.add(winner.row + whole);
 
-          const s = winner.scale ?? 1;
           if (symLook.glow && winner.glowOpacity > 0.001) {
             let glowSprite = glowPool[usedGlow];
             if (!glowSprite) {
@@ -675,10 +705,24 @@ export function buildScene(
           usedSym++;
         }
 
+        for (const slot of attachedFallbacks) {
+          if (!nextFallbacks.has(slot)) {
+            if (!slot.destroyed) winFallbackLayer.detach(slot);
+            attachedFallbacks.delete(slot);
+          }
+        }
+        for (const slot of nextFallbacks) {
+          if (!attachedFallbacks.has(slot)) {
+            winFallbackLayer.attach(slot);
+            attachedFallbacks.add(slot);
+          }
+        }
+
         for (let col = 0; col < reels.length; col++) {
           reels[col]!.setSymbolPresentation(
             state.nonWinnerScale,
             hiddenByReel[col]!,
+            promotedFallbacksByReel[col],
           );
         }
 
@@ -688,7 +732,8 @@ export function buildScene(
         for (let i = usedSym; i < symbolPool.length; i++) {
           symbolPool[i]!.visible = false;
         }
-        winWinnerLayer.visible = usedGlow > 0 || usedSym > 0;
+        winWinnerLayer.visible =
+          usedGlow > 0 || usedSym > 0 || attachedFallbacks.size > 0;
         changed();
       };
 

@@ -110,7 +110,7 @@ export interface StagePart {
   prepareSymbolGlows?(): void;
   /** In front of its art and of what was attached before. */
   attachText(look: TextLook): TextNode;
-  attachDrawing(): DrawingNode;
+  attachDrawing(slot?: CellSlotRef): DrawingNode;
   attachSymbol(
     center: { readonly x: number; readonly y: number },
     row?: number,
@@ -183,6 +183,12 @@ export interface ReelGrid {
   readonly stripPadding?: { readonly above: number; readonly below: number };
 }
 
+/** Identifies one strip slot on a reel so fallback drawing and text can scale and lift with their cell. */
+export interface CellSlotRef {
+  readonly row: number;
+  readonly center: { readonly x: number; readonly y: number };
+}
+
 export interface TextLook {
   /** The height of the letters, in scene pixels. Text that does not fit is smaller. */
   readonly size: number;
@@ -193,6 +199,8 @@ export interface TextLook {
   readonly within?: Box | ((rest: Box) => Box);
   /** When true, builds digits and currency affixes once onto an atlas so count-up steps upload nothing. */
   readonly digits?: boolean;
+  /** Optional strip slot on a reel so pictureless symbol labels scale and promote with their cell. */
+  readonly slot?: CellSlotRef;
 }
 
 export interface TextRoom {

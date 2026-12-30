@@ -229,18 +229,21 @@ function symbolsOn(area: StageElement) {
     const slots = boxes.map((cell, index) => {
       const gridRow = index - gridOffset;
       const inShownGrid = gridRow >= 0 && gridRow < rows;
-      const drawing = part.attachDrawing();
+      const center = {
+        x: cell.x + cell.width / 2,
+        y: cell.y + cell.height / 2,
+      };
+      const slot = { row: gridRow, center };
+      const drawing = part.attachDrawing(slot);
       const picture = part.attachSymbol(
-        {
-          x: cell.x + cell.width / 2,
-          y: cell.y + cell.height / 2,
-        },
+        center,
         gridRow >= 0 ? gridRow : undefined,
       );
       const word = part.attachText({
         size: cell.height / 5,
         color: ink,
         within: inside(cell, 0.66),
+        slot,
       });
       if (inShownGrid) {
         columnCells.push({

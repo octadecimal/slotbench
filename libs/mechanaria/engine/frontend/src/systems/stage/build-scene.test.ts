@@ -4,7 +4,7 @@ import {
   elementFinder,
   runStage,
 } from "mechanaria-engine-core/systems/frontend/stage";
-import { Container, Graphics, Sprite, Texture } from "pixi.js";
+import { Container, Graphics, RenderLayer, Sprite, Texture } from "pixi.js";
 import { describe, expect, it } from "vitest";
 import { readScene } from "../../scene/index.ts";
 import { buildScene } from "./build-scene.ts";
@@ -1249,5 +1249,205 @@ describe("buildScene", () => {
     }
 
     table.dispose();
+  });
+
+  it("promotes pictureless winners above the dark sheet without duplicating drawings across mixed wins, rolls, early stops, jumps, turns, looks, and clears", () => {
+    const scene = readScene(wholeGame);
+    const textures = sceneTextures(scene);
+    const table = buildScene(scene, textures, () => {}, new Texture());
+    const reelsEl = table.elements.get("reels")!;
+    const { cells, opening, rows, stripPadding } = reelsEl.grid;
+    const cellH = opening.height / rows;
+    const above = Math.max(rows, stripPadding?.above ?? 1);
+    const below = Math.max(1, stripPadding?.below ?? 0);
+    const symbolIds = [...scene.symbols.keys()];
+    const picturedWinId = symbolIds[0]!;
+    const fillerId = symbolIds[1]!;
+
+    // Mirror symbols/frontend: attach drawing + symbol + text per strip slot.
+    const slotsByCol = cells.map((own, col) => {
+      const part = reelsEl.reel(col);
+      const top = own[0]!;
+      return Array.from({ length: above + rows + below }, (_, i) => {
+        const gridRow = i - above;
+        const box = own[gridRow] ?? { ...top, y: top.y + gridRow * cellH };
+        const center = {
+          x: box.x + box.width / 2,
+          y: box.y + box.height / 2,
+        };
+        const slot = { row: gridRow, center };
+        const drawing = part.attachDrawing(slot);
+        const picture = part.attachSymbol(
+          center,
+          gridRow >= 0 ? gridRow : undefined,
+        );
+        const word = part.attachText({
+          size: box.height / 5,
+          color: "#111827",
+          within: box,
+          slot,
+        });
+        const slotContainer = part.fallbackSlotAt(gridRow)!;
+        if (col === 0 && gridRow === 0) {
+          // Pictureless winner at (0, 0). Both drawing and text attach into slotContainer.
+          picture.show(undefined);
+          drawing.draw([
+            { shape: "rectangle", corner: 6, ...box, fill: "#ffb067" },
+          ]);
+        } else if (col === 1 && gridRow === 1) {
+          // Pictured winner at (1, 1).
+          picture.show(picturedWinId);
+        } else if (gridRow >= 0 && gridRow < rows) {
+          picture.show(fillerId);
+        }
+        return { gridRow, slotContainer, drawing, picture, word };
+      });
+    });
+
+    const strips = reelsEl.container.children.find(
+      (child): child is Container =>
+        child instanceof Container && child.mask != null,
+    )!;
+    const getWinLayers = () => {
+      const winnerLayer = strips.children.at(-1);
+      if (
+        !(winnerLayer instanceof Container) ||
+        !winnerLayer.visible ||
+        !(winnerLayer.children[2] instanceof RenderLayer)
+      ) {
+        return undefined;
+      }
+      const glowGroup = winnerLayer.children[0] as Container;
+      const symGroup = winnerLayer.children[1] as Container;
+      const fallbackLayer = winnerLayer.children[2];
+      return { winnerLayer, glowGroup, symGroup, fallbackLayer };
+    };
+
+    // 1. Pictureless-only win: no glow, no symbol sprite, fallback slot promoted above sheet with scale & tint.
+    reelsEl.setSymbolWin({
+      sheetOpacity: 0.56,
+      nonWinnerScale: 0.95,
+      winners: [
+        { reel: 0, row: 0, brightness: 1, glowOpacity: 0.9, scale: 1.025 },
+      ],
+    });
+    const layersOnly = getWinLayers()!;
+    expect(layersOnly).toBeDefined();
+    expect(layersOnly.fallbackLayer).toBeInstanceOf(RenderLayer);
+    const slot00 = slotsByCol[0]!.find((s) => s.gridRow === 0)!.slotContainer;
+    const slot01 = slotsByCol[0]!.find((s) => s.gridRow === 1)!.slotContainer;
+    expect(slot00.children).toHaveLength(2);
+    expect(layersOnly.fallbackLayer.renderLayerChildren).toEqual([slot00]);
+    expect(slot00.parentRenderLayer).toBe(layersOnly.fallbackLayer);
+    expect(slot00.scale.x).toBeCloseTo(1.025, 5);
+    expect(slot00.scale.y).toBeCloseTo(1.025, 5);
+    expect(slot00.tint).toBe(0xffffff);
+    // Loser slot stays detached under the sheet and scaled to nonWinnerScale.
+    expect(slot01.parentRenderLayer).toBeNull();
+    expect(slot01.scale.x).toBeCloseTo(0.95, 5);
+    // Zero glow and zero symbol sprites drawn for a pictureless-only win.
+    expect(layersOnly.glowGroup.children.filter((c) => c.visible)).toHaveLength(
+      0,
+    );
+    expect(layersOnly.symGroup.children.filter((c) => c.visible)).toHaveLength(
+      0,
+    );
+
+    // 2. Mixed win (pictureless at (0,0) + pictured at (1,1)) with dimmed brightness on pictureless winner.
+    reelsEl.setSymbolWin({
+      sheetOpacity: 0.56,
+      nonWinnerScale: 0.95,
+      winners: [
+        { reel: 0, row: 0, brightness: 0.8, glowOpacity: 0.9, scale: 1.025 },
+        { reel: 1, row: 1, brightness: 1, glowOpacity: 0.9, scale: 1.025 },
+      ],
+    });
+    const layersMixed = getWinLayers()!;
+    expect(layersMixed.fallbackLayer.renderLayerChildren).toEqual([slot00]);
+    expect(slot00.tint).toBe(0xcccccc);
+    expect(layersMixed.symGroup.children.filter((c) => c.visible)).toHaveLength(
+      1,
+    );
+
+    // 3. Early-spin roll tracks whole-cell shifts cleanly (0 -> 0.25 -> 1.2).
+    reelsEl.setSymbolWin({
+      sheetOpacity: 0.4,
+      nonWinnerScale: 0.97,
+      winners: [
+        { reel: 0, row: 0, brightness: 1, glowOpacity: 0.9, scale: 1.025 },
+        { reel: 1, row: 1, brightness: 1, glowOpacity: 0.9, scale: 1.025 },
+      ],
+      trackRoll: true,
+    });
+    reelsEl.reel(0).roll(0.25 * cellH, { distance: 0.25 });
+    expect(layersMixed.fallbackLayer.renderLayerChildren).toEqual([slot00]);
+    reelsEl.reel(0).roll(0.2 * cellH, { distance: 1.2 });
+    expect(layersMixed.fallbackLayer.renderLayerChildren).toEqual([slot01]);
+    expect(slot00.parentRenderLayer).toBeNull();
+    expect(slot00.scale.x).toBeCloseTo(0.97, 5);
+    expect(slot01.parentRenderLayer).toBe(layersMixed.fallbackLayer);
+    expect(slot01.scale.x).toBeCloseTo(1.025, 5);
+
+    // 4. Turn and look change keep the pictureless winner promoted cleanly.
+    expect(table.turn(true)).toBe(true);
+    table.setLook("bonus");
+    expect(layersMixed.fallbackLayer.renderLayerChildren).toEqual([slot01]);
+    expect(table.turn(false)).toBe(true);
+    table.setLook(undefined);
+
+    // 5. Early reel stop detaches reel 0's pictureless winner at once while reel 1 keeps its pictured winner.
+    reelsEl.reel(0).roll(0, { distance: 6, landsAt: 6, settled: true });
+    expect(layersMixed.fallbackLayer.renderLayerChildren).toEqual([]);
+    expect(slot01.parentRenderLayer).toBeNull();
+    expect(slot01.scale.x).toBeCloseTo(0.97, 5);
+    expect(layersMixed.symGroup.children.filter((c) => c.visible)).toHaveLength(
+      1,
+    );
+
+    // 6. Jump (undefined frame) and sheet clear restore every fallback slot to rest.
+    reelsEl.setSymbolWin({
+      sheetOpacity: 0.56,
+      nonWinnerScale: 0.95,
+      winners: [
+        { reel: 0, row: 0, brightness: 1, glowOpacity: 0.9, scale: 1.025 },
+      ],
+    });
+    reelsEl.setSymbolWin({
+      sheetOpacity: 0.56,
+      nonWinnerScale: 0.95,
+      winners: [
+        { reel: 0, row: 0, brightness: 1, glowOpacity: 0.9, scale: 1.025 },
+      ],
+      trackRoll: true,
+    });
+    expect(getWinLayers()!.fallbackLayer.renderLayerChildren).toEqual([slot00]);
+    reelsEl.reel(0).roll(0, undefined);
+    expect(slot00.parentRenderLayer).toBeNull();
+
+    reelsEl.setSymbolWin({
+      sheetOpacity: 0.56,
+      nonWinnerScale: 0.95,
+      winners: [
+        { reel: 0, row: 0, brightness: 0.8, glowOpacity: 0.9, scale: 1.025 },
+      ],
+    });
+    reelsEl.setSymbolWin(undefined);
+    expect(getWinLayers()).toBeUndefined();
+    expect(slot00.parentRenderLayer).toBeNull();
+    expect(slot00.scale.x).toBe(1);
+    expect(slot00.scale.y).toBe(1);
+    expect(slot00.tint).toBe(0xffffff);
+
+    // 7. Dispose while active cleanly detaches before destroying layers.
+    reelsEl.setSymbolWin({
+      sheetOpacity: 0.56,
+      nonWinnerScale: 0.95,
+      winners: [
+        { reel: 0, row: 0, brightness: 1, glowOpacity: 0.9, scale: 1.025 },
+      ],
+    });
+    expect(slot00.parentRenderLayer).not.toBeNull();
+    table.dispose();
+    expect(slot00.parentRenderLayer).toBeNull();
   });
 });
