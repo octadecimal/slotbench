@@ -166,12 +166,9 @@ function matrixToAncestor(
   node: Container | null,
   ancestor: Container | null,
 ): Matrix {
-  const m = new Matrix();
-  for (let cur = node; cur && cur !== ancestor; cur = cur.parent) {
-    cur.updateLocalTransform();
-    m.prepend(cur.localTransform);
-  }
-  return m;
+  if (!node || node === ancestor) return new Matrix();
+  node.updateLocalTransform();
+  return matrixToAncestor(node.parent, ancestor).append(node.localTransform);
 }
 
 function checkTime(time: number) {
