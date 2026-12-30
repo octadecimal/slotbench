@@ -28,40 +28,36 @@ function formatPhoneMemory(bytes: number): string {
 export function FramesPanel({ clip }: { readonly clip: Frames }) {
   const studio = useStudio();
   const headingRef = useRef<HTMLHeadingElement | null>(null);
-  const [pendingCount, setPendingCount] = useState<number | null>(null);
-  const [pendingSize, setPendingSize] = useState<number | null>(null);
+  const [dragCount, setDragCount] = useState<number | null>(null);
+  const [dragSize, setDragSize] = useState<number | null>(null);
   const [rebuildError, setRebuildError] = useState<string | null>(null);
-  const rebuildGenRef = useRef(0);
 
-  const pendingCountRef = useRef<number | null>(null);
-  pendingCountRef.current = pendingCount;
-  const pendingSizeRef = useRef<number | null>(null);
-  pendingSizeRef.current = pendingSize;
+  const dragCountRef = useRef<number | null>(null);
+  dragCountRef.current = dragCount;
+  const dragSizeRef = useRef<number | null>(null);
+  dragSizeRef.current = dragSize;
 
   const record = studio?.docState.framesRecords[clip.sheet];
   const hasRecord = record !== undefined;
   const realCount = clip.count;
   const realSize = record?.size ?? FRAMES_SIZE_MIN;
+  const pending = studio?.docState.pendingRebuilds.find(
+    (p) => p.clipId === clip.id,
+  );
+  const effectiveCount = pending?.targetCount ?? realCount;
+  const effectiveSize = pending?.targetSize ?? realSize;
   const maxSize = record
     ? framesSizeSliderMax(record.source.maxVisibleSide)
     : FRAMES_SIZE_MAX;
 
   const commitRebuild = (nextCount: number, nextSize: number) => {
     if (!studio || !hasRecord) return;
-    if (nextCount === realCount && nextSize === realSize) {
-      setPendingCount(null);
-      setPendingSize(null);
-      return;
-    }
-    rebuildGenRef.current += 1;
-    const myGen = rebuildGenRef.current;
+    setDragCount(null);
+    setDragSize(null);
     setRebuildError(null);
     void studio
       .rebuildFrames(clip.id, { count: nextCount, size: nextSize })
       .then((res) => {
-        if (myGen !== rebuildGenRef.current) return;
-        setPendingCount(null);
-        setPendingSize(null);
         if (!res.ok) {
           setRebuildError(res.message);
         }
@@ -73,20 +69,20 @@ export function FramesPanel({ clip }: { readonly clip: Frames }) {
       onGestureEnd: (controlId, committed) => {
         if (controlId !== "count" && controlId !== "px") return;
         if (!committed) {
-          setPendingCount(null);
-          setPendingSize(null);
+          setDragCount(null);
+          setDragSize(null);
           return;
         }
-        const nextCount = pendingCountRef.current ?? realCount;
-        const nextSize = pendingSizeRef.current ?? realSize;
+        const nextCount = dragCountRef.current ?? effectiveCount;
+        const nextSize = dragSizeRef.current ?? effectiveSize;
         commitRebuild(nextCount, nextSize);
       },
     });
 
   useEffect(() => {
     headingRef.current?.focus({ preventScroll: true });
-    setPendingCount(null);
-    setPendingSize(null);
+    setDragCount(null);
+    setDragSize(null);
     setRebuildError(null);
   }, [clip.id]);
 
@@ -96,6 +92,7 @@ export function FramesPanel({ clip }: { readonly clip: Frames }) {
     docState,
     closeFrames,
     openEffect,
+    openFrames,
     openSequenceView,
     clipReturnTarget,
     returnFromClipToSequence,
@@ -106,11 +103,18 @@ export function FramesPanel({ clip }: { readonly clip: Frames }) {
   const sizeBadge =
     sheetBytes === undefined ? "not known" : formatClipRowKb(sheetBytes).text;
 
-  const displayCount = pendingCount ?? realCount;
-  const displaySize = pendingSize ?? realSize;
-  const displayFps = Math.max(
+  const displayCount = dragCount ?? effectiveCount;
+  const displaySize = dragSize ?? effectiveSize;
+  // Finding 10: Speed readout shows the exact rounded real value (even < 6 or > 30);
+  // the 6..30 range limits only the Speed slider thumb, which stands at its end.
+  const exactRealFps =
+    displayCount !== realCount
+      ? (displayCount * 1000) / Math.max(1, clip.length)
+      : clip.fps;
+  const displayFpsReadout = Math.max(1, Math.round(exactRealFps));
+  const sliderFpsValue = Math.max(
     FRAMES_SPEED_MIN,
-    Math.min(FRAMES_SPEED_MAX, Math.round(clip.fps)),
+    Math.min(FRAMES_SPEED_MAX, displayFpsReadout),
   );
 
   const phoneMemoryText =
@@ -132,10 +136,9 @@ export function FramesPanel({ clip }: { readonly clip: Frames }) {
       "count",
       (owner) => {
         if (owner !== undefined) {
-          setPendingCount(clamped);
+          setDragCount(clamped);
         } else {
-          setPendingCount(clamped);
-          commitRebuild(clamped, realSize);
+          commitRebuild(clamped, effectiveSize);
         }
       },
       el,
@@ -156,10 +159,9 @@ export function FramesPanel({ clip }: { readonly clip: Frames }) {
       "px",
       (owner) => {
         if (owner !== undefined) {
-          setPendingSize(clamped);
+          setDragSize(clamped);
         } else {
-          setPendingSize(clamped);
-          commitRebuild(realCount, clamped);
+          commitRebuild(effectiveCount, clamped);
         }
       },
       el,
@@ -178,7 +180,7 @@ export function FramesPanel({ clip }: { readonly clip: Frames }) {
         length: timing.length,
       },
       el,
-      displayFps.toString(),
+      sliderFpsValue.toString(),
     );
   };
 
@@ -262,17 +264,18 @@ export function FramesPanel({ clip }: { readonly clip: Frames }) {
               min={FRAMES_SPEED_MIN}
               max={FRAMES_SPEED_MAX}
               step={1}
-              value={displayFps}
+              value={sliderFpsValue}
+              aria-valuetext={`${displayFpsReadout.toString()} a second`}
               onChange={(e) => {
                 handleSpeedChange(
                   Number(e.currentTarget.value),
                   e.currentTarget,
                 );
               }}
-              {...sliderHandlers("fps", displayFps.toString())}
+              {...sliderHandlers("fps", sliderFpsValue.toString())}
             />
             <output htmlFor="s-fps" id="o-fps">
-              {displayFps.toString()} a second
+              {displayFpsReadout.toString()} a second
             </output>
           </div>
 
@@ -340,6 +343,8 @@ export function FramesPanel({ clip }: { readonly clip: Frames }) {
                     onClick={() => {
                       if (u.kind === "effect") {
                         openEffect(u.clipId);
+                      } else if (u.kind === "frames") {
+                        openFrames(u.clipId);
                       } else {
                         openSequenceView(u.clipId);
                       }

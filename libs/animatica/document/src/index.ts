@@ -1,5 +1,6 @@
 export {
   applyCommand,
+  pruneAnimationPictures,
   sequencesUsingClip,
   type ApplyOutcome,
   type CommandResult,
@@ -66,10 +67,12 @@ export {
 export {
   openDocument,
   type AnimaticaDocument,
+  type BuiltFramesSheetForApply,
   type DocumentProblem,
   type DocumentState,
   type ExternalStoreWriteResult,
   type OpenDocumentOptions,
+  type PendingFramesRebuild,
   type SaveState,
   type StoreProblem,
 } from "./document.js";

@@ -59,11 +59,11 @@ import {
   type SelectionTarget,
 } from "./scene-model.ts";
 import {
+  buildFramesSheet,
   keepPictureMakerVersion,
   loadExamplePosition,
   readStoredExamplePosition,
   readStoredSceneArtStyle,
-  rebuildFramesClip,
   removeExamplePosition,
   saveExamplePosition,
   saveStoredSceneArtStyle,
@@ -590,6 +590,7 @@ export function StudioProvider({
   const openFromStore = useCallback(async () => {
     const nextGen = generationRef.current + 1;
     generationRef.current = nextGen;
+    docRef.current?.dispose();
     endMoment();
     pictureBytesRef.current.clear();
     revokeThumbUrls();
@@ -597,7 +598,10 @@ export function StudioProvider({
     setPhase({ kind: "loading" });
     try {
       const opened = await openDocument(store, { autoSave: true });
-      if (generationRef.current !== nextGen) return;
+      if (generationRef.current !== nextGen) {
+        opened.dispose();
+        return;
+      }
       docRef.current = opened;
       const state = opened.read();
       const initialLayout: LayoutName =
@@ -665,7 +669,7 @@ export function StudioProvider({
         s.motion ?? null,
       ]);
     lastContentSigRef.current = contentSigOf(activeDoc.read());
-    return activeDoc.subscribe(() => {
+    const unsubscribe = activeDoc.subscribe(() => {
       const nextState = activeDoc.read();
       const nextSig = contentSigOf(nextState);
       const contentChanged = nextSig !== lastContentSigRef.current;
@@ -692,6 +696,10 @@ export function StudioProvider({
           : prev,
       );
     });
+    return () => {
+      unsubscribe();
+      activeDoc.dispose();
+    };
   }, [activeDoc]);
 
   const docState = phase.kind === "ready" ? phase.state : null;
@@ -2031,26 +2039,16 @@ export function StudioProvider({
       params: {
         readonly count: number;
         readonly size: number;
-        readonly fps?: number;
       },
     ): Promise<RebuildFramesResult> => {
       const doc = docRef.current;
       if (!doc) return { ok: false, message: "No scene is open." };
-      const res = await doc.commitExternalStoreWrite(
-        ({ revision, keepPictures }) =>
-          rebuildFramesClip({
-            revision,
-            clipId,
-            count: params.count,
-            size: params.size,
-            ...(params.fps !== undefined ? { fps: params.fps } : {}),
-            keepPictures,
-          }),
-      );
-      if (!res.ok) {
-        return { ok: false, message: res.message };
-      }
-      return { ok: true };
+      return doc.requestFramesRebuild({
+        clipId,
+        count: params.count,
+        size: params.size,
+        makeSheet: buildFramesSheet,
+      });
     },
     [],
   );

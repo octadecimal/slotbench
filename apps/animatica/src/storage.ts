@@ -4,6 +4,7 @@ import {
   type AddedPicture,
   type AddPicturesRequest,
   type AddPicturesResult,
+  type BuiltFramesSheetForApply,
   type FramesKind,
   type OpenedScene,
   type PictureFile,
@@ -227,6 +228,15 @@ function bytesToBase64(bytes: Uint8Array): string {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
   return btoa(binary);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
 }
 
 function normalizePictureFiles(
@@ -472,48 +482,69 @@ export const sceneStore: SceneStore = {
   },
 };
 
-export interface RebuildFramesClipRequest {
-  readonly revision: string;
-  readonly clipId: string;
+const builtFramesSheetSchema = z.union([
+  z.strictObject({
+    ok: z.literal(true),
+    sheetId: z.string(),
+    pngBase64: z.string().min(1),
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    count: z.number().int().positive(),
+    columns: z.number().int().positive(),
+    effectiveSize: z.number().int().positive(),
+    deliveryBytes: z.number().int().nonnegative(),
+    framesRecord: z.strictObject({
+      kind: FramesKindSchema,
+      subject: z.string(),
+      art: z.strictObject({ style: z.string() }),
+      seed: z.number().int(),
+      count: z.number().int().positive(),
+      size: z.number().int().positive(),
+      source: z.strictObject({
+        file: z.string(),
+        frames: z.number().int().positive(),
+        columns: z.number().int().positive(),
+        frameWidth: z.number().int().positive(),
+        frameHeight: z.number().int().positive(),
+        maxVisibleSide: z.number().int().positive(),
+      }),
+    }),
+  }),
+  refusedSchema,
+]);
+
+export interface BuildFramesSheetRequest {
+  readonly sheetId: string;
   readonly count: number;
   readonly size: number;
-  readonly fps?: number;
-  readonly keepPictures?: readonly string[];
 }
 
-export async function rebuildFramesClip(
-  request: RebuildFramesClipRequest,
-): Promise<AddPicturesResult> {
-  const body = {
-    revision: request.revision,
-    clipId: request.clipId,
-    count: request.count,
-    size: request.size,
-    ...(request.fps !== undefined ? { fps: request.fps } : {}),
-    ...(request.keepPictures !== undefined
-      ? { keepPictures: [...request.keepPictures] }
-      : {}),
-  };
+export async function buildFramesSheet(
+  request: BuildFramesSheetRequest,
+): Promise<BuiltFramesSheetForApply> {
   const parsed = parseServerAnswer(
-    addPicturesSchema,
+    builtFramesSheetSchema,
     await askJson(`${sceneStoreAddress}/frames/rebuild`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify({
+        sheetId: request.sheetId,
+        count: request.count,
+        size: request.size,
+      }),
     }),
   );
-  if (!parsed.ok) return toRefused(parsed);
+  if (!parsed.ok) {
+    return { ok: false, message: parsed.message };
+  }
   return {
     ok: true,
-    revision: parsed.revision,
-    added: parsed.added,
-    scene: parsed.scene,
-    motion: parsed.motion,
-    motionChecksum: parsed.motionChecksum,
-    pictureFiles: normalizePictureFiles(parsed.pictureFiles),
-    ...(parsed.framesRecords !== undefined
-      ? { framesRecords: parsed.framesRecords }
-      : {}),
+    sheetId: parsed.sheetId,
+    png: base64ToBytes(parsed.pngBase64),
+    count: parsed.count,
+    columns: parsed.columns,
+    effectiveSize: parsed.effectiveSize,
+    framesRecord: parsed.framesRecord,
   };
 }
 

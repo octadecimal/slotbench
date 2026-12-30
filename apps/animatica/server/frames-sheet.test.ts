@@ -332,8 +332,22 @@ describe("frames-sheet deterministic build, fades, and failure limits", () => {
       join(gameFolder, "scene", "art", `${initialSheetId}.png`),
     );
 
-    const openRevSchema = z.looseObject({ revision: z.string() });
-    const rebuildRespSchema = z.looseObject({
+    const openRevSchema = z.looseObject({
+      revision: z.string(),
+      motion: z.custom<MotionDocument>(
+        (v): v is MotionDocument => typeof v === "object" && v !== null,
+      ),
+    });
+    const buildRespSchema = z.looseObject({
+      ok: z.literal(true),
+      sheetId: z.string(),
+      pngBase64: z.string(),
+      count: z.number(),
+      columns: z.number(),
+      effectiveSize: z.number(),
+      framesRecord: z.record(z.string(), z.unknown()),
+    });
+    const addRespSchema = z.looseObject({
       ok: z.literal(true),
       revision: z.string(),
       motion: z.custom<MotionDocument>(
@@ -341,7 +355,8 @@ describe("frames-sheet deterministic build, fades, and failure limits", () => {
       ),
     });
 
-    // Server instance 1: change count 8 -> 5 and size 128 -> 64.
+    // Server instance 1: pure read-only build 8 -> 5 and size 128 -> 64, then apply via POST /scene-store/pictures.
+    let sheet5Id: string;
     const server1 = await startServer({ repository, gameFolder });
     try {
       const openResp = await ask(server1.port, { method: "GET" });
@@ -352,14 +367,73 @@ describe("frames-sheet deterministic build, fades, and failure limits", () => {
         method: "POST",
         path: "/scene-store/frames/rebuild",
         body: JSON.stringify({
-          revision: opened1.revision,
-          clipId: "coin",
+          sheetId: initialSheetId,
           count: 5,
           size: 64,
         }),
       });
       expect(r1.status, r1.body).toBe(200);
-      const body1 = rebuildRespSchema.parse(JSON.parse(r1.body));
+      const built1 = buildRespSchema.parse(JSON.parse(r1.body));
+      sheet5Id = built1.sheetId;
+
+      // Pure build touched NOTHING on disk or in the document.
+      const checkUnchanged = openRevSchema.parse(
+        JSON.parse((await ask(server1.port, { method: "GET" })).body),
+      );
+      expect(checkUnchanged.revision).toBe(opened1.revision);
+
+      // Apply via normal POST /scene-store/pictures save.
+      const apply1 = await ask(server1.port, {
+        method: "POST",
+        path: "/scene-store/pictures",
+        body: JSON.stringify({
+          revision: opened1.revision,
+          pictures: [
+            {
+              subject: { kind: "scene" },
+              pngBase64: built1.pngBase64,
+              deliveryFormat: "webp",
+              framesRecord: built1.framesRecord,
+            },
+          ],
+          motion: {
+            ...opened1.motion,
+            clips: opened1.motion.clips.map((c) => {
+              if (c.kind === "frames" && c.id === "coin") {
+                return {
+                  ...c,
+                  sheet: built1.sheetId,
+                  count: built1.count,
+                  columns: built1.columns,
+                  fps: 10,
+                };
+              }
+              if (
+                c.kind === "effect" &&
+                c.recipe.kind === "particles" &&
+                c.recipe.sprite.kind === "frames"
+              ) {
+                return {
+                  ...c,
+                  recipe: {
+                    ...c.recipe,
+                    sprite: {
+                      ...c.recipe.sprite,
+                      sheet: built1.sheetId,
+                      count: built1.count,
+                      columns: built1.columns,
+                      fps: 10,
+                    },
+                  },
+                };
+              }
+              return c;
+            }),
+          },
+        }),
+      });
+      expect(apply1.status, apply1.body).toBe(200);
+      const body1 = addRespSchema.parse(JSON.parse(apply1.body));
       const updatedCoin = body1.motion.clips.find(
         (c): c is Frames => c.id === "coin" && c.kind === "frames",
       );
@@ -377,7 +451,7 @@ describe("frames-sheet deterministic build, fades, and failure limits", () => {
       await server1.server.close();
     }
 
-    // Server instance 2 (fresh restart!): change back 5 -> 8 and 64 -> 128.
+    // Server instance 2 (fresh restart!): build back 5 -> 8 and 64 -> 128 and apply.
     const server2 = await startServer({ repository, gameFolder });
     try {
       const openResp = await ask(server2.port, { method: "GET" });
@@ -388,14 +462,33 @@ describe("frames-sheet deterministic build, fades, and failure limits", () => {
         method: "POST",
         path: "/scene-store/frames/rebuild",
         body: JSON.stringify({
-          revision: opened2.revision,
-          clipId: "coin",
+          sheetId: sheet5Id,
           count: 8,
           size: 128,
         }),
       });
-      expect(r2.status).toBe(200);
-      const body2 = rebuildRespSchema.parse(JSON.parse(r2.body));
+      expect(r2.status, r2.body).toBe(200);
+      const built2 = buildRespSchema.parse(JSON.parse(r2.body));
+      expect(built2.sheetId).toBe(initialSheetId);
+
+      const apply2 = await ask(server2.port, {
+        method: "POST",
+        path: "/scene-store/pictures",
+        body: JSON.stringify({
+          revision: opened2.revision,
+          pictures: [
+            {
+              subject: { kind: "scene" },
+              pngBase64: built2.pngBase64,
+              deliveryFormat: "webp",
+              framesRecord: built2.framesRecord,
+            },
+          ],
+          motion: initialMotion,
+        }),
+      });
+      expect(apply2.status, apply2.body).toBe(200);
+      const body2 = addRespSchema.parse(JSON.parse(apply2.body));
       const restoredCoin = body2.motion.clips.find(
         (c): c is Frames => c.id === "coin" && c.kind === "frames",
       );

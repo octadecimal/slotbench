@@ -194,20 +194,49 @@ describe("frames-rules", () => {
     const back800 = framesTimingForCount(at7, 8);
     expect(back800).toEqual({ count: 8, fps: 10, length: 800 });
 
-    // Clamped count/fps still satisfies length === round(count / fps * 1000).
-    const slow = { count: 6, fps: 6, length: 1000 };
-    const clampedDown = framesTimingForCount(slow, 4);
-    expect(clampedDown.fps).toBe(6);
-    expect(clampedDown.length).toBe(667);
-    expect(Math.round((clampedDown.count / clampedDown.fps) * 1000)).toBe(
-      clampedDown.length,
-    );
+    // Finding 10: Pictures NEVER changes length, even when exact fps goes below 6 or above 30.
+    const slow = { count: 8, fps: 6, length: framesLengthMs(8, 6) };
+    expect(slow.length).toBe(1333);
+    const at4 = framesTimingForCount(slow, 4);
+    expect(at4.length).toBe(1333);
+    expect(at4.fps).toBeCloseTo((4 * 1000) / 1333, 5);
+    expect(Math.round(at4.fps)).toBe(3);
+    const backSlow8 = framesTimingForCount(at4, 8);
+    expect(backSlow8.length).toBe(1333);
+    expect(backSlow8.fps).toBeCloseTo(6, 2);
+
+    // Step-by-step down and back (8 -> 7 -> 6 -> 5 -> 4 -> 5 -> 6 -> 7 -> 8) never drifts length.
+    let cur = slow;
+    for (const c of [7, 6, 5, 4, 5, 6, 7, 8]) {
+      cur = framesTimingForCount(cur, c);
+      expect(cur.length).toBe(1333);
+    }
+    expect(cur.count).toBe(8);
+    expect(cur.fps).toBeCloseTo(6, 2);
+
+    // Upper limit: 4 pictures at 30/s -> 12 pictures keeps length 133 ms (exact fps > 30) and returns cleanly.
+    const fast = { count: 4, fps: 30, length: framesLengthMs(4, 30) };
+    expect(fast.length).toBe(133);
+    const at12 = framesTimingForCount(fast, 12);
+    expect(at12.length).toBe(133);
+    expect(at12.fps).toBeCloseTo((12 * 1000) / 133, 5);
+    const backFast4 = framesTimingForCount(at12, 4);
+    expect(backFast4.length).toBe(133);
+    expect(backFast4.fps).toBeCloseTo((4 * 1000) / 133, 5);
+    expect(Math.round(backFast4.fps)).toBe(30);
 
     // Speed change keeps count and updates length.
     const faster = framesTimingForSpeed(start, 24);
     expect(faster).toEqual({ count: 8, fps: 24, length: 333 });
     const slower = framesTimingForSpeed(faster, 16);
     expect(slower).toEqual({ count: 8, fps: 16, length: 500 });
+  });
+
+  it("snaps starting/clamped size to the 8-px Size slider grid so the slider can always stand on it", () => {
+    expect(clampFramesSize(160, 46)).toBe(40);
+    expect(clampFramesSize(160, 46) % 8).toBe(0);
+    expect(clampFramesSize(64, 70)).toBe(64);
+    expect(clampFramesSize(320, 195)).toBe(192);
   });
 
   it("picks source frame indices from count alone, always including first and last", () => {
@@ -488,5 +517,169 @@ describe("frames-rules", () => {
       "fx2",
     ]);
     expect(doc.read().scene.animation?.pictures).toEqual([sheet1]);
+  });
+
+  it("Finding 6: keeps sibling frames clips and effects on one sheet equal in sheet, count, columns, speed, and length in one Undo step, and lists sibling frames clips in Used by", async () => {
+    const oldSheet = "animatica-scene-1111aaaa";
+    const newSheet = "animatica-scene-2222bbbb";
+    const first = makeFramesClip("first", "first coin", oldSheet, {
+      count: 8,
+      columns: 3,
+      fps: 16,
+      repeat: true,
+    });
+    const second = makeFramesClip("second", "second coin", oldSheet, {
+      count: 8,
+      columns: 3,
+      fps: 16,
+      repeat: true,
+    });
+    const fx = makeEffectUsingSheet("fx", "coin shower", oldSheet, 8, 3, 16);
+    const seq: MotionDocument["clips"][number] = {
+      kind: "sequence",
+      id: "seq",
+      name: "win seq",
+      length: 1000,
+      blocks: [
+        { id: "b1", clipId: "first", start: 0, length: 500 },
+        { id: "b2", clipId: "second", start: 500, length: 500 },
+      ],
+      markers: [],
+    };
+    const motion: MotionDocument = {
+      schemaVersion: 1,
+      rigs: [],
+      clips: [first, second, fx, seq],
+    };
+
+    const users = framesClipUsers(motion, first);
+    expect(users.map((u) => [u.clipId, u.kind])).toEqual([
+      ["second", "frames"],
+      ["fx", "effect"],
+      ["seq", "sequence"],
+    ]);
+
+    const pictureFiles: Record<string, PictureFile> = {
+      [oldSheet]: { file: `images/${oldSheet}.webp`, bytes: 10_000 },
+      [newSheet]: { file: `images/${newSheet}.webp`, bytes: 7_000 },
+    };
+    const baseScene: BuiltScene = {
+      ...makeBaseScene(),
+      animation: {
+        motion: "0".repeat(64),
+        pictures: [oldSheet],
+        fitted: [],
+      },
+    };
+    let rev = 1;
+    const store: SceneStore = {
+      open: () =>
+        Promise.resolve({
+          scene: baseScene,
+          motion,
+          motionChecksum: "0".repeat(64),
+          revision: `r${rev.toString()}`,
+          pictureFiles,
+        }),
+      readPicture: () => Promise.resolve(new Uint8Array()),
+      saveAnimations: (req) => {
+        rev += 1;
+        return Promise.resolve({
+          ok: true,
+          revision: `r${rev.toString()}`,
+          scene: req.motion
+            ? {
+                ...baseScene,
+                animation: {
+                  motion: "1".repeat(64),
+                  pictures: [...req.pictures],
+                  fitted: [...req.fitted],
+                },
+              }
+            : makeBaseScene(),
+          motion: req.motion,
+          motionChecksum: req.motion ? "1".repeat(64) : undefined,
+          pictureFiles,
+        });
+      },
+      addPictures: () =>
+        Promise.resolve({ ok: false, why: "refused", message: "unused" }),
+      replacePicture: () =>
+        Promise.resolve({ ok: false, why: "refused", message: "unused" }),
+    };
+
+    const doc = await openDocument(store, { autoSave: false });
+    const res = doc.run({
+      kind: "update-frames-clip",
+      clipId: "first",
+      sheet: newSheet,
+      count: 5,
+      columns: 3,
+      fps: 10,
+      length: 500,
+    });
+    expect(res).toEqual({ ok: true, changed: true });
+
+    const after = doc.read().motion;
+    const afterFirst = after?.clips.find((c) => c.id === "first");
+    const afterSecond = after?.clips.find((c) => c.id === "second");
+    const afterFx = after?.clips.find((c) => c.id === "fx");
+    const afterSeq = after?.clips.find((c) => c.id === "seq");
+    expect(afterFirst).toMatchObject({
+      sheet: newSheet,
+      count: 5,
+      columns: 3,
+      fps: 10,
+      length: 500,
+    });
+    expect(afterSecond).toMatchObject({
+      sheet: newSheet,
+      count: 5,
+      columns: 3,
+      fps: 10,
+      length: 500,
+    });
+    expect(
+      afterFx?.kind === "effect" && afterFx.recipe.kind === "particles"
+        ? afterFx.recipe.sprite
+        : undefined,
+    ).toEqual({
+      kind: "frames",
+      sheet: newSheet,
+      count: 5,
+      columns: 3,
+      fps: 10,
+    });
+    expect(
+      afterSeq?.kind === "sequence"
+        ? afterSeq.blocks.map((b) => b.clipId)
+        : undefined,
+    ).toEqual(["first", "second"]);
+
+    // One Undo restores both frames clips and the effect together.
+    expect(doc.undo()).toBe(true);
+    const undone = doc.read().motion;
+    expect(undone?.clips.find((c) => c.id === "first")).toMatchObject({
+      sheet: oldSheet,
+      count: 8,
+      fps: 16,
+    });
+    expect(undone?.clips.find((c) => c.id === "second")).toMatchObject({
+      sheet: oldSheet,
+      count: 8,
+      fps: 16,
+    });
+    const undoneFx = undone?.clips.find((c) => c.id === "fx");
+    expect(
+      undoneFx?.kind === "effect" && undoneFx.recipe.kind === "particles"
+        ? undoneFx.recipe.sprite
+        : undefined,
+    ).toEqual({
+      kind: "frames",
+      sheet: oldSheet,
+      count: 8,
+      columns: 3,
+      fps: 16,
+    });
   });
 });

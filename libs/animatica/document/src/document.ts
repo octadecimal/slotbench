@@ -20,7 +20,10 @@ import {
   type DocumentCommand,
   type SequenceUsage,
 } from "./commands.js";
-import type { FramesSheetRecord } from "./frames-rules.js";
+import {
+  framesTimingForCount,
+  type FramesSheetRecord,
+} from "./frames-rules.js";
 import {
   addedClipDifference,
   computeSizes,
@@ -34,6 +37,7 @@ import {
   replaceTargetVariant,
   type AddPicturesResult,
   type FittedEntry,
+  type NewFramesRecord,
   type NewPicture,
   type OpenedScene,
   type PictureFile,
@@ -62,6 +66,24 @@ export type StoreProblem = {
 
 export type DocumentProblem = MotionProblem | StoreProblem;
 
+export interface PendingFramesRebuild {
+  readonly clipId: string;
+  readonly targetCount: number;
+  readonly targetSize: number;
+}
+
+export type BuiltFramesSheetForApply =
+  | {
+      readonly ok: true;
+      readonly sheetId: string;
+      readonly png: Uint8Array;
+      readonly count: number;
+      readonly columns: number;
+      readonly effectiveSize: number;
+      readonly framesRecord: NewFramesRecord;
+    }
+  | { readonly ok: false; readonly message: string };
+
 export interface DocumentState {
   readonly scene: BuiltScene;
   readonly motion: MotionDocument | undefined;
@@ -81,6 +103,7 @@ export interface DocumentState {
   readonly problems: readonly DocumentProblem[];
   readonly pictureFiles: Readonly<Record<string, PictureFile>>;
   readonly framesRecords: Readonly<Record<string, FramesSheetRecord>>;
+  readonly pendingRebuilds: readonly PendingFramesRebuild[];
 }
 
 export interface OpenDocumentOptions {
@@ -115,6 +138,18 @@ export interface AnimaticaDocument {
   redo(): boolean;
   save(): Promise<SaveState>;
   addPictures(pictures: readonly NewPicture[]): Promise<AddPicturesResult>;
+  requestFramesRebuild(params: {
+    readonly clipId: string;
+    readonly count: number;
+    readonly size: number;
+    readonly makeSheet: (input: {
+      readonly sheetId: string;
+      readonly count: number;
+      readonly size: number;
+    }) => Promise<BuiltFramesSheetForApply>;
+  }): Promise<
+    { readonly ok: true } | { readonly ok: false; readonly message: string }
+  >;
   commitExternalStoreWrite(
     work: (ctx: {
       readonly revision: string;
@@ -133,7 +168,20 @@ export interface AnimaticaDocument {
   ): ClipDifference;
   sequencesUsingClip(clipId: string): readonly SequenceUsage[];
   reload(): Promise<SaveState>;
+  dispose(): void;
   keepPictures(): readonly string[];
+}
+
+interface InternalPendingRebuild {
+  readonly id: number;
+  readonly clipId: string;
+  readonly sheetId: string;
+  readonly baseCount: number;
+  readonly baseSize: number;
+  readonly targetCount: number;
+  readonly targetSize: number;
+  readonly atUndoLength: number;
+  readonly savedRedoStack: readonly HistoryEntry[];
 }
 
 interface Snapshot {
@@ -471,6 +519,22 @@ function createDocumentFromOpened(
         readonly message: string;
       }
     | undefined;
+  let disposed = false;
+  let nextPendingRebuildId = 0;
+  let pendingRebuilds: readonly InternalPendingRebuild[] = [];
+
+  const prunePendingRebuildsForCurrent = (): void => {
+    if (pendingRebuilds.length === 0) return;
+    const liveIds = new Set(
+      (current.motion?.clips ?? [])
+        .filter((c) => c.kind === "frames")
+        .map((c) => c.id),
+    );
+    const next = pendingRebuilds.filter((p) => liveIds.has(p.clipId));
+    if (next.length !== pendingRebuilds.length) {
+      pendingRebuilds = next;
+    }
+  };
   let inFlightCount = 0;
   let storeQueue: Promise<void> = Promise.resolve();
   let saveLoop: Promise<SaveState> | undefined;
@@ -564,7 +628,9 @@ function createDocumentFromOpened(
   };
 
   const computeSaveState = (): SaveState => {
-    if (inFlightCount > 0) return { status: "saving" };
+    if (inFlightCount > 0 || pendingRebuilds.length > 0) {
+      return { status: "saving" };
+    }
     if (saveFailure !== undefined) {
       return {
         status: "not-saved",
@@ -586,7 +652,7 @@ function createDocumentFromOpened(
     const snap = current;
     const rev = diskRevision;
     const saveState = computeSaveState();
-    const canUndo = undoStack.length > 0;
+    const canUndo = undoStack.length > 0 || pendingRebuilds.length > 0;
     const canRedo = redoStack.length > 0;
     const mError = diskMotionError;
     const gesture = activeGesture;
@@ -648,6 +714,11 @@ function createDocumentFromOpened(
       },
       pictureFiles: snap.pictureFiles,
       framesRecords: snap.framesRecords,
+      pendingRebuilds: pendingRebuilds.map((p) => ({
+        clipId: p.clipId,
+        targetCount: p.targetCount,
+        targetSize: p.targetSize,
+      })),
     };
   };
 
@@ -1073,6 +1144,7 @@ function createDocumentFromOpened(
     undoStack = [...undoStack, { before: current, after: nextSnapshot }];
     redoStack = [];
     current = nextSnapshot;
+    prunePendingRebuildsForCurrent();
     if (saveFailure?.why !== "changed-on-disk") {
       saveFailure = undefined;
     }
@@ -1085,11 +1157,19 @@ function createDocumentFromOpened(
     if (activeGesture !== undefined) {
       cancelGesture();
     }
+    const newestPending = pendingRebuilds.at(-1);
+    if (newestPending && newestPending.atUndoLength === undoStack.length) {
+      pendingRebuilds = pendingRebuilds.slice(0, -1);
+      redoStack = [];
+      publish();
+      return true;
+    }
     const entry = undoStack.at(-1);
     if (!entry) return false;
     undoStack = undoStack.slice(0, -1);
     redoStack = [...redoStack, entry];
     current = hydrateSnapshotChecksum(cloneSnapshot(entry.before));
+    prunePendingRebuildsForCurrent();
     if (saveFailure?.why !== "changed-on-disk") {
       saveFailure = undefined;
     }
@@ -1107,6 +1187,7 @@ function createDocumentFromOpened(
     redoStack = redoStack.slice(0, -1);
     undoStack = [...undoStack, entry];
     current = hydrateSnapshotChecksum(cloneSnapshot(entry.after));
+    prunePendingRebuildsForCurrent();
     if (saveFailure?.why !== "changed-on-disk") {
       saveFailure = undefined;
     }
@@ -1170,12 +1251,12 @@ function createDocumentFromOpened(
             rigs: [],
             clips: [],
           };
-          const mergedPictures = [
-            ...new Set([
-              ...(committed.scene.animation?.pictures ?? []),
-              ...addedIds,
-            ]),
-          ];
+          const prunedPictures = pruneAnimationPictures(
+            committed.scene,
+            committed.motion,
+            liveMotion,
+          );
+          const mergedPictures = [...new Set([...prunedPictures, ...addedIds])];
           const liveChecksum =
             checksumForMotion(liveMotion) ?? UNKNOWN_CHECKSUM;
           const nextScene: BuiltScene = {
@@ -1208,6 +1289,274 @@ function createDocumentFromOpened(
       const message = errorMessage(error);
       saveFailure = { why: "error", message };
       return { ok: false, why: "refused", message };
+    } finally {
+      inFlightCount -= 1;
+      publish();
+    }
+  };
+
+  const requestFramesRebuild = async (params: {
+    readonly clipId: string;
+    readonly count: number;
+    readonly size: number;
+    readonly makeSheet: (input: {
+      readonly sheetId: string;
+      readonly count: number;
+      readonly size: number;
+    }) => Promise<BuiltFramesSheetForApply>;
+  }): Promise<
+    { readonly ok: true } | { readonly ok: false; readonly message: string }
+  > => {
+    if (disposed) return { ok: true };
+    const committed = committedSnapshot();
+    const clip = committed.motion?.clips.find(
+      (c) => c.id === params.clipId && c.kind === "frames",
+    );
+    if (!clip || clip.kind !== "frames") {
+      return { ok: false, message: "That frames clip was not found." };
+    }
+    const record = committed.framesRecords[clip.sheet];
+    if (!record) {
+      return {
+        ok: false,
+        message:
+          "This clip's original pictures are missing, so only Speed can be changed.",
+      };
+    }
+
+    const existing = pendingRebuilds.find((p) => p.clipId === params.clipId);
+    const baseCount = existing ? existing.baseCount : clip.count;
+    const baseSize = existing ? existing.baseSize : record.size;
+    const savedRedoStack = existing ? existing.savedRedoStack : redoStack;
+
+    // Back to the starting value: nothing to do, no step.
+    if (params.count === baseCount && params.size === baseSize) {
+      if (existing) {
+        pendingRebuilds = pendingRebuilds.filter((p) => p.id !== existing.id);
+        if (
+          pendingRebuilds.length === 0 &&
+          undoStack.length === existing.atUndoLength
+        ) {
+          redoStack = [...savedRedoStack];
+        }
+        publish();
+      }
+      return { ok: true };
+    }
+
+    const entry: InternalPendingRebuild = {
+      id: ++nextPendingRebuildId,
+      clipId: params.clipId,
+      sheetId: clip.sheet,
+      baseCount,
+      baseSize,
+      targetCount: params.count,
+      targetSize: params.size,
+      atUndoLength: undoStack.length,
+      savedRedoStack,
+    };
+    pendingRebuilds = [
+      ...pendingRebuilds.filter((p) => p.clipId !== params.clipId),
+      entry,
+    ];
+    redoStack = [];
+    publish();
+
+    const isStillWanted = (): boolean =>
+      !disposed &&
+      pendingRebuilds.some((p) => p.id === entry.id) &&
+      committedSnapshot().motion?.clips.some(
+        (c) => c.id === entry.clipId && c.kind === "frames",
+      ) === true;
+
+    let built: BuiltFramesSheetForApply;
+    try {
+      built = await params.makeSheet({
+        sheetId: entry.sheetId,
+        count: entry.targetCount,
+        size: entry.targetSize,
+      });
+    } catch (error) {
+      if (pendingRebuilds.some((p) => p.id === entry.id)) {
+        pendingRebuilds = pendingRebuilds.filter((p) => p.id !== entry.id);
+        publish();
+      }
+      return { ok: false, message: errorMessage(error) };
+    }
+
+    if (!isStillWanted()) {
+      return { ok: true };
+    }
+    if (!built.ok) {
+      pendingRebuilds = pendingRebuilds.filter((p) => p.id !== entry.id);
+      publish();
+      return { ok: false, message: built.message };
+    }
+
+    inFlightCount += 1;
+    publish();
+    try {
+      return await enqueueStore(async () => {
+        if (!isStillWanted()) {
+          return { ok: true } as const;
+        }
+        if (!isSyncedWithDisk()) {
+          const ok = await reconcileDiskToCurrent();
+          if (!ok) {
+            pendingRebuilds = pendingRebuilds.filter((p) => p.id !== entry.id);
+            return {
+              ok: false,
+              message: saveFailure?.message ?? "Save failed.",
+            } as const;
+          }
+        }
+        if (!isStillWanted()) {
+          return { ok: true } as const;
+        }
+        const liveSnap = committedSnapshot();
+        const liveClip = liveSnap.motion?.clips.find(
+          (c) => c.id === entry.clipId && c.kind === "frames",
+        );
+        if (!liveClip || liveClip.kind !== "frames") {
+          pendingRebuilds = pendingRebuilds.filter((p) => p.id !== entry.id);
+          return { ok: true } as const;
+        }
+        const timing = framesTimingForCount(liveClip, built.count);
+        const cmdRes = applyCommand(
+          diskMotion,
+          {
+            kind: "update-frames-clip",
+            clipId: liveClip.id,
+            sheet: built.sheetId,
+            count: built.count,
+            columns: built.columns,
+            fps: timing.fps,
+            length: timing.length,
+          },
+          {
+            pictureFiles: {
+              ...liveSnap.pictureFiles,
+              [built.sheetId]: { file: "", bytes: 0 },
+            },
+          },
+        );
+        if (!cmdRes.ok) {
+          pendingRebuilds = pendingRebuilds.filter((p) => p.id !== entry.id);
+          return { ok: false, message: cmdRes.message } as const;
+        }
+
+        const result = await store.addPictures({
+          revision: diskRevision,
+          pictures: [
+            {
+              subject: { kind: "scene" },
+              png: built.png,
+              deliveryFormat: "webp",
+              framesRecord: built.framesRecord,
+            },
+          ],
+          motion: cmdRes.motion,
+          fitted: diskScene.animation?.fitted ?? [],
+          keepPictures: collectKeepPictures(),
+        });
+        if (!result.ok) {
+          if (result.why === "refused" && result.revision !== undefined) {
+            diskRevision = result.revision;
+          }
+          saveFailure = { why: result.why, message: result.message };
+          pendingRebuilds = pendingRebuilds.filter((p) => p.id !== entry.id);
+          return { ok: false, message: result.message } as const;
+        }
+
+        diskRevision = result.revision;
+        diskScene = cloneScene(result.scene);
+        diskMotion = cloneMotion(result.motion);
+        recordKnownChecksum(result.motion, result.motionChecksum);
+        diskMotionError = undefined;
+        saveFailure = undefined;
+
+        if (!isStillWanted()) {
+          if (!isSyncedWithDisk()) {
+            await reconcileDiskToCurrent();
+          }
+          return { ok: true } as const;
+        }
+
+        pendingRebuilds = pendingRebuilds.filter((p) => p.id !== entry.id);
+        applyStoreResult((committedNow) => {
+          const curClip = committedNow.motion?.clips.find(
+            (c) => c.id === entry.clipId && c.kind === "frames",
+          );
+          let nextMotion: MotionDocument | undefined = result.motion;
+          if (curClip && curClip.kind === "frames") {
+            const curTiming = framesTimingForCount(curClip, built.count);
+            const applied = applyCommand(
+              committedNow.motion,
+              {
+                kind: "update-frames-clip",
+                clipId: curClip.id,
+                sheet: built.sheetId,
+                count: built.count,
+                columns: built.columns,
+                fps: curTiming.fps,
+                length: curTiming.length,
+              },
+              {
+                pictureFiles: {
+                  ...committedNow.pictureFiles,
+                  ...result.pictureFiles,
+                },
+              },
+            );
+            if (applied.ok) {
+              nextMotion = applied.motion;
+            }
+          }
+          const prunedPictures = pruneAnimationPictures(
+            committedNow.scene,
+            committedNow.motion,
+            nextMotion,
+          );
+          const mergedPictures = [
+            ...new Set([...prunedPictures, built.sheetId]),
+          ];
+          const nextChecksum =
+            checksumForMotion(nextMotion) ??
+            result.motionChecksum ??
+            UNKNOWN_CHECKSUM;
+          const nextScene: BuiltScene = {
+            ...committedNow.scene,
+            animation: {
+              motion: nextChecksum,
+              pictures: mergedPictures,
+              fitted: [...(committedNow.scene.animation?.fitted ?? [])],
+            },
+          };
+          return {
+            scene: nextScene,
+            motion: cloneMotion(nextMotion),
+            motionChecksum: nextChecksum,
+            pictureFiles: {
+              ...committedNow.pictureFiles,
+              ...result.pictureFiles,
+            },
+            framesRecords:
+              result.framesRecords !== undefined
+                ? { ...committedNow.framesRecords, ...result.framesRecords }
+                : committedNow.framesRecords,
+          };
+        });
+
+        if (!isSyncedWithDisk()) {
+          await reconcileDiskToCurrent();
+        }
+        return { ok: true } as const;
+      });
+    } catch (error) {
+      const message = errorMessage(error);
+      saveFailure = { why: "error", message };
+      pendingRebuilds = pendingRebuilds.filter((p) => p.id !== entry.id);
+      return { ok: false, message };
     } finally {
       inFlightCount -= 1;
       publish();
@@ -1452,6 +1801,7 @@ function createDocumentFromOpened(
         saveFailure = undefined;
         undoStack = [];
         redoStack = [];
+        pendingRebuilds = [];
         activeGesture = undefined;
         currentSizesCache = undefined;
       });
@@ -1462,6 +1812,11 @@ function createDocumentFromOpened(
       publish();
     }
     return cachedState.saveState;
+  };
+
+  const dispose = (): void => {
+    disposed = true;
+    pendingRebuilds = [];
   };
 
   return {
@@ -1487,6 +1842,7 @@ function createDocumentFromOpened(
     redo,
     save,
     addPictures,
+    requestFramesRebuild,
     commitExternalStoreWrite,
     replacePicture,
     clipDifference(clip, extraPictureFiles) {
@@ -1502,6 +1858,7 @@ function createDocumentFromOpened(
       return sequencesUsingClip(current.motion, clipId);
     },
     reload,
+    dispose,
     keepPictures: collectKeepPictures,
   };
 }

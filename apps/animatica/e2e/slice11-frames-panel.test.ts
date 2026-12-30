@@ -359,4 +359,144 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
       await studio.close();
     }
   });
+
+  test("Finding 1: late rebuild never wins over return-to-start, Undo while pending, or clip removal; closing panel lets pending rebuild finish silently", async ({
+    page,
+  }) => {
+    const studio = await startSlice11Studio({
+      game: "sample",
+      withPictureMaker: false,
+      seedFrames: [{ id: "review-turn", name: "review", kind: "turn" }],
+    });
+    const guard = attachConsoleGuard(page);
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(studio.url);
+      await openScenePanel(page);
+      await page.locator(".crow .clip", { hasText: "review" }).click();
+      await expect(page.locator(".frames-panel")).toBeVisible();
+      await expect(page.locator("#o-count")).toHaveText("8");
+
+      const gate: {
+        release: (() => void) | null;
+        hold: boolean;
+        arrived: (() => void) | null;
+      } = { release: null, hold: false, arrived: null };
+      await page.route("**/scene-store/frames/rebuild", async (route) => {
+        if (!gate.hold) {
+          await route.continue();
+          return;
+        }
+        gate.hold = false;
+        const response = await route.fetch();
+        const body = await response.body();
+        const status = response.status();
+        const headers = response.headers();
+        await new Promise<void>((resolve) => {
+          gate.release = resolve;
+          const notify = gate.arrived;
+          gate.arrived = null;
+          notify?.();
+        });
+        await route.fulfill({ status, headers, body });
+      });
+
+      const armHold = (): Promise<void> =>
+        new Promise((resolve) => {
+          gate.hold = true;
+          gate.arrived = resolve;
+        });
+
+      const releaseHeld = () => {
+        const fn = gate.release;
+        gate.release = null;
+        fn?.();
+      };
+
+      // 1a. Start at 8 -> Left (7 held) -> Right (back to 8) -> release 7 -> stays 8 in UI and on disk.
+      const held1 = armHold();
+      await page.locator("#s-count").focus();
+      await page.keyboard.press("ArrowLeft");
+      await held1;
+      await page.keyboard.press("ArrowRight");
+      await expect(page.locator("#o-count")).toHaveText("8");
+      releaseHeld();
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+      await expect(page.locator("#o-count")).toHaveText("8");
+      const snap1a = await fetchSceneStore(page);
+      expect(
+        snap1a.motion?.clips.find((c) => c.id === "review-turn")?.count,
+      ).toBe(8);
+
+      // Commit 7 cleanly first so Undo stack has (8 -> 7).
+      await page.locator("#s-count").focus();
+      await page.keyboard.press("ArrowLeft");
+      await expect(page.locator("#o-count")).toHaveText("7");
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+      await expect
+        .poll(async () => {
+          const s = await fetchSceneStore(page);
+          return s.motion?.clips.find((c) => c.id === "review-turn")?.count;
+        })
+        .toBe(7);
+
+      // 1b. From 7 -> Left (6 held) -> Undo while 6 is held -> takes back ONLY 6 (stays at 7, not 8!), release 6 -> stays 7.
+      const held2 = armHold();
+      await page.locator("#s-count").focus();
+      await page.keyboard.press("ArrowLeft");
+      await held2;
+      await page.getByRole("button", { name: "Undo" }).click();
+      await expect(page.locator("#o-count")).toHaveText("7");
+      releaseHeld();
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+      await expect(page.locator("#o-count")).toHaveText("7");
+      const snap1b = await fetchSceneStore(page);
+      expect(
+        snap1b.motion?.clips.find((c) => c.id === "review-turn")?.count,
+      ).toBe(7);
+
+      // 1c. From 7 -> Left (6 held) -> Back -> stay on The scene -> release 6 -> updates silently without reopening panel.
+      const held3 = armHold();
+      await page.locator("#s-count").focus();
+      await page.keyboard.press("ArrowLeft");
+      await held3;
+      await page.getByRole("button", { name: "Back", exact: true }).click();
+      await expect(page.locator(".frames-panel")).toHaveCount(0);
+      releaseHeld();
+      await expect
+        .poll(async () => {
+          const s = await fetchSceneStore(page);
+          return s.motion?.clips.find((c) => c.id === "review-turn")?.count;
+        })
+        .toBe(6);
+      await expect(page.locator(".frames-panel")).toHaveCount(0);
+
+      // 1d. Reopen review (at 6) -> Left (5 held) -> Back -> Remove -> release 5 -> clip stays removed on screen and on disk!
+      await page.locator(".crow .clip", { hasText: "review" }).click();
+      await expect(page.locator("#o-count")).toHaveText("6");
+      const held4 = armHold();
+      await page.locator("#s-count").focus();
+      await page.keyboard.press("ArrowLeft");
+      await held4;
+      await page.getByRole("button", { name: "Back", exact: true }).click();
+      await page.getByRole("button", { name: "More for review" }).click();
+      await page.getByRole("menuitem", { name: "Remove" }).click();
+      await expect(
+        page.locator(".crow .clip", { hasText: "review" }),
+      ).toHaveCount(0);
+      releaseHeld();
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+      await expect(
+        page.locator(".crow .clip", { hasText: "review" }),
+      ).toHaveCount(0);
+      const snap1d = await fetchSceneStore(page);
+      expect(
+        snap1d.motion?.clips.find((c) => c.id === "review-turn"),
+      ).toBeUndefined();
+
+      guard.assertClean();
+    } finally {
+      await studio.close();
+    }
+  });
 });

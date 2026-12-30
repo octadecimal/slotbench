@@ -1,17 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   ANIMATICA_SOURCE_FILE_PATTERN,
-  applyCommand,
   FRAMES_COUNT_MAX,
   FRAMES_COUNT_MIN,
   FRAMES_SIZE_MAX,
   FRAMES_SIZE_MIN,
-  FRAMES_SPEED_MAX,
-  FRAMES_SPEED_MIN,
   FRAMES_SUBJECT_MAX_CHARS,
   FramesKindSchema,
-  framesLengthMs,
-  framesTimingForCount,
   makePictureId,
   SCENE_ART_FIELD_MAX_CHARS,
   type PictureSubject,
@@ -151,12 +146,9 @@ const replacePictureJsonSchema = z.strictObject({
 });
 
 const rebuildFramesJsonSchema = z.strictObject({
-  revision: z.string().min(1),
-  clipId: Id,
+  sheetId: Id,
   count: z.number().int().min(FRAMES_COUNT_MIN).max(FRAMES_COUNT_MAX),
   size: z.number().int().min(FRAMES_SIZE_MIN).max(FRAMES_SIZE_MAX),
-  fps: z.number().int().min(FRAMES_SPEED_MIN).max(FRAMES_SPEED_MAX).optional(),
-  keepPictures: z.array(Id).optional(),
 });
 
 const pmStartSchema = z.strictObject({
@@ -496,7 +488,7 @@ async function answer(
     return { kind: "json", status: refusalStatus(result.why), body: result };
   }
 
-  // Route 5: POST /scene-store/frames/rebuild (rebuilds a frames sheet from its saved source)
+  // Route 5: POST /scene-store/frames/rebuild (pure, read-only sheet build from saved source; touches nothing on disk)
   if (url === `${sceneStoreAddress}/frames/rebuild`) {
     if (request.method !== "POST") {
       return refused(405, "Rebuild a frames sheet with POST.");
@@ -515,93 +507,52 @@ async function answer(
     if (!parsed.success) {
       return refused(
         400,
-        "Send the revision, clipId, count and size, and nothing else.",
+        "Send the sheetId, count and size, and nothing else.",
       );
     }
-    const opened = await store.open();
-    if (opened.revision !== parsed.data.revision) {
-      return {
-        kind: "json",
-        status: 409,
-        body: {
-          ok: false,
-          why: "changed-on-disk",
-          message:
-            "The scene changed on disk while Animatica was open. Reload to see it.",
-        },
-      };
-    }
-    const clip = opened.motion?.clips.find(
-      (c) => c.id === parsed.data.clipId && c.kind === "frames",
-    );
-    if (!clip || clip.kind !== "frames") {
-      return refused(422, "That frames clip was not found.");
-    }
-    const source = await store.readFramesSource(clip.sheet);
+    const source = await store.readFramesSource(parsed.data.sheetId);
     if (!source) {
       return refused(
         422,
         "This clip's original pictures are missing, so only Speed can be changed.",
       );
     }
-    const timing =
-      parsed.data.count !== clip.count
-        ? framesTimingForCount(clip, parsed.data.count)
-        : {
-            count: clip.count,
-            fps: parsed.data.fps ?? clip.fps,
-            length: framesLengthMs(clip.count, parsed.data.fps ?? clip.fps),
-          };
     const built = await buildSheetFromSource({
       kind: source.record.kind,
       sourcePng: source.sourcePng,
       sourceMeta: source.record.source,
-      count: timing.count,
+      count: parsed.data.count,
       size: parsed.data.size,
-      fps: timing.fps,
+      fps: 1,
     });
     const nextSheetId = makePictureId(
       { kind: "scene" },
       sha256Buffer(built.storedPng),
     );
-    const updated = applyCommand(opened.motion, {
-      kind: "update-frames-clip",
-      clipId: clip.id,
-      sheet: nextSheetId,
-      count: built.count,
-      columns: built.columns,
-      fps: built.fps,
-      length: timing.length,
-    });
-    if (!updated.ok) {
-      return refused(422, updated.message);
-    }
-    const result = await store.addPictures({
-      revision: parsed.data.revision,
-      pictures: [
-        {
-          subject: { kind: "scene" },
-          png: built.storedPng,
-          deliveryFormat: "webp",
-          framesRecord: {
-            kind: source.record.kind,
-            subject: source.record.subject,
-            art: source.record.art,
-            seed: source.record.seed,
-            count: built.count,
-            size: built.effectiveSize,
-            source: source.record.source,
-          },
+    return {
+      kind: "json",
+      status: 200,
+      body: {
+        ok: true,
+        sheetId: nextSheetId,
+        pngBase64: built.storedPng.toString("base64"),
+        width: built.width,
+        height: built.height,
+        count: built.count,
+        columns: built.columns,
+        effectiveSize: built.effectiveSize,
+        deliveryBytes: built.deliveryWebp.byteLength,
+        framesRecord: {
+          kind: source.record.kind,
+          subject: source.record.subject,
+          art: source.record.art,
+          seed: source.record.seed,
+          count: built.count,
+          size: built.effectiveSize,
+          source: source.record.source,
         },
-      ],
-      motion: updated.motion,
-      fitted: opened.scene.animation?.fitted ?? [],
-      ...(parsed.data.keepPictures !== undefined
-        ? { keepPictures: parsed.data.keepPictures }
-        : {}),
-    });
-    if (result.ok) return { kind: "json", status: 200, body: result };
-    return { kind: "json", status: refusalStatus(result.why), body: result };
+      },
+    };
   }
 
   // Picture maker routes (all under the same Host/Origin/method/size/form checks)

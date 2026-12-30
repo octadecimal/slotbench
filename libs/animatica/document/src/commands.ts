@@ -1087,6 +1087,7 @@ export function applyCommand(
         count: updated.count,
         columns: updated.columns,
         fps: updated.fps,
+        length: updated.length,
       });
       if (sameJson(base, synced)) {
         return { ok: true, changed: false, motion: current };

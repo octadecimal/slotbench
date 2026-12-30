@@ -120,8 +120,8 @@ export function makeFramesSourceFileName(
 /**
  * Format invariant for frames clips:
  * `length` (ms) always equals the exact duration of `count` pictures at `fps` frames per second.
- * - Changing Pictures (`count`) keeps `length` fixed and adjusts `fps` (clamping `fps` to [6, 30] and recomputing `length` only if clamped).
- * - Changing Speed (`fps`) keeps `count` fixed and updates `length = framesLengthMs(count, fps)`.
+ * - Changing Pictures (`count`) NEVER changes `length`: `fps = (count * 1000) / length` exact (even below 6 or above 30).
+ * - Changing Speed (`fps`, clamped to the Speed slider's [6, 30]) NEVER changes `count` and updates `length = framesLengthMs(count, fps)`.
  */
 export function framesLengthMs(count: number, fps: number): number {
   return Math.round((count / fps) * 1000);
@@ -144,21 +144,10 @@ export function framesTimingForCount(
       ? current.length
       : framesLengthMs(current.count, current.fps);
   const rawFps = (count * 1000) / baseLength;
-  if (rawFps >= FRAMES_SPEED_MIN && rawFps <= FRAMES_SPEED_MAX) {
-    return {
-      count,
-      fps: Number(rawFps.toFixed(6)),
-      length: baseLength,
-    };
-  }
-  const clampedFps = Math.max(
-    FRAMES_SPEED_MIN,
-    Math.min(FRAMES_SPEED_MAX, rawFps),
-  );
   return {
     count,
-    fps: clampedFps,
-    length: framesLengthMs(count, clampedFps),
+    fps: Number(rawFps.toFixed(6)),
+    length: baseLength,
   };
 }
 
@@ -209,7 +198,7 @@ export function framesSizeSliderMax(maxVisibleSide: number): number {
   return Math.max(FRAMES_SIZE_MIN, stepped);
 }
 
-/** Effective stored longest visible side: clamped to [32, 320] and never larger than the source. */
+/** Effective stored longest visible side: snapped to the 8-px Size slider grid in [32, 320] and never larger than the source. */
 export function clampFramesSize(
   requestedSize: number,
   maxVisibleSide: number,
@@ -218,11 +207,16 @@ export function clampFramesSize(
     FRAMES_SIZE_MAX,
     Math.max(1, Math.floor(maxVisibleSide)),
   );
+  if (capped < FRAMES_SIZE_MIN) {
+    return capped;
+  }
+  const maxSlider = framesSizeSliderMax(capped);
   const clamped = Math.max(
     FRAMES_SIZE_MIN,
-    Math.min(FRAMES_SIZE_MAX, Math.round(requestedSize)),
+    Math.min(maxSlider, Math.round(requestedSize)),
   );
-  return Math.min(clamped, capped);
+  const stepped = Math.round(clamped / FRAMES_SIZE_STEP) * FRAMES_SIZE_STEP;
+  return Math.max(FRAMES_SIZE_MIN, Math.min(maxSlider, stepped));
 }
 
 /** Exact unpacked RGBA memory in a phone browser: width × height × 4 bytes. */
@@ -305,11 +299,11 @@ export function effectsUsingSheet(
 export interface FramesClipUser {
   readonly clipId: string;
   readonly name: string;
-  readonly kind: "effect" | "sequence";
+  readonly kind: "frames" | "effect" | "sequence";
   readonly count: number;
 }
 
-/** Every clip (effect or sequence) that uses a given frames clip or its sheet. */
+/** Every clip (other frames clip on the same sheet, effect, or sequence) that uses a given frames clip or its sheet. */
 export function framesClipUsers(
   motion: MotionDocument | undefined,
   clip: Frames,
@@ -318,6 +312,17 @@ export function framesClipUsers(
   const users: FramesClipUser[] = [];
   for (const other of motion.clips) {
     if (
+      other.kind === "frames" &&
+      other.id !== clip.id &&
+      other.sheet === clip.sheet
+    ) {
+      users.push({
+        clipId: other.id,
+        name: other.name,
+        kind: "frames",
+        count: 1,
+      });
+    } else if (
       other.kind === "effect" &&
       other.recipe.kind === "particles" &&
       other.recipe.sprite.kind === "frames" &&
@@ -355,8 +360,8 @@ export function repeatingFramesClips(
 }
 
 /**
- * Single rule in `@slotbench/animatica-document` for keeping every effect using a frames sheet
- * equal to the frames clip whenever sheet, count, columns, or speed changes.
+ * Single rule in `@slotbench/animatica-document` for keeping every frames clip and effect
+ * sharing a frames sheet equal whenever sheet, count, columns, speed, or length changes.
  */
 export function syncSheetInMotion(
   motion: MotionDocument,
@@ -366,11 +371,32 @@ export function syncSheetInMotion(
     readonly count: number;
     readonly columns: number;
     readonly fps: number;
+    readonly length: number;
   },
 ): MotionDocument {
   let changed = false;
   const clips: MotionDocument["clips"] = [];
   for (const clip of motion.clips) {
+    if (clip.kind === "frames" && clip.sheet === oldSheetId) {
+      if (
+        clip.sheet !== next.sheet ||
+        clip.count !== next.count ||
+        clip.columns !== next.columns ||
+        clip.fps !== next.fps ||
+        clip.length !== next.length
+      ) {
+        changed = true;
+        clips.push({
+          ...clip,
+          sheet: next.sheet,
+          count: next.count,
+          columns: next.columns,
+          fps: next.fps,
+          length: next.length,
+        });
+        continue;
+      }
+    }
     if (
       clip.kind === "effect" &&
       clip.recipe.kind === "particles" &&

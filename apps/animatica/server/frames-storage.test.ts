@@ -1,14 +1,20 @@
+import { createHash } from "node:crypto";
 import { access, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   FramesSheetRecordSchema,
   framesLengthMs,
+  makePictureId,
   openDocument,
   type NewFramesRecord,
 } from "@slotbench/animatica-document";
 import type { Frames, LiveEffect, MotionDocument } from "@slotbench/motion";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+
+function sha256Buffer(buf: Uint8Array): string {
+  return createHash("sha256").update(buf).digest("hex");
+}
 import {
   openSceneFolder,
   SimulatedStopError,
@@ -666,4 +672,192 @@ describe("frames source, record and WebP sheet in SceneFolderStore", () => {
       await verifyFolderConsistency(repository, gameFolder);
     }
   }, 30_000);
+
+  it("Finding 3: addPictures prunes superseded frames sheets from live scene.animation.pictures while keeping standalone art and undo-only files", async () => {
+    const { repository, gameFolder } = await makePocketLinesRepo({
+      withoutAnimation: true,
+    });
+    const store = await openSceneFolder(repository, gameFolder);
+    const opened = await store.open();
+
+    // Seed one unrelated standalone picture + initial 8-frame sheet.
+    const standalonePng = await makePng(64, 64, {
+      r: 20,
+      g: 120,
+      b: 220,
+      alpha: 1,
+    });
+    const sheet8Png = await makePng(192, 192, {
+      r: 240,
+      g: 180,
+      b: 40,
+      alpha: 1,
+    });
+    const sheet5Png = await makePng(128, 128, {
+      r: 220,
+      g: 150,
+      b: 30,
+      alpha: 1,
+    });
+    const sheet64Png = await makePng(96, 96, {
+      r: 200,
+      g: 130,
+      b: 20,
+      alpha: 1,
+    });
+    const sourcePng = await makePng(192, 192, {
+      r: 255,
+      g: 220,
+      b: 90,
+      alpha: 1,
+    });
+
+    const addStandalone = await store.addPictures({
+      revision: opened.revision,
+      pictures: [{ subject: { kind: "scene" }, png: standalonePng }],
+    });
+    expect(addStandalone.ok).toBe(true);
+    if (!addStandalone.ok) return;
+    const standaloneId = addStandalone.added[0]?.id ?? "";
+
+    const sheet8Id = makePictureId({ kind: "scene" }, sha256Buffer(sheet8Png));
+    const sheet5Id = makePictureId({ kind: "scene" }, sha256Buffer(sheet5Png));
+    const sheet64Id = makePictureId(
+      { kind: "scene" },
+      sha256Buffer(sheet64Png),
+    );
+    const makeMotion = (
+      sheet: string,
+      count: number,
+      fps: number,
+    ): MotionDocument => ({
+      schemaVersion: 1,
+      rigs: [],
+      clips: [
+        {
+          kind: "frames",
+          id: "burst",
+          name: "splash",
+          place: { kind: "reel", column: 1, row: 1 },
+          length: 500,
+          sheet,
+          count,
+          columns: 3,
+          fps,
+          repeat: false,
+        },
+      ],
+    });
+
+    const r1 = await store.addPictures({
+      revision: addStandalone.revision,
+      pictures: [
+        {
+          subject: { kind: "scene" },
+          png: sheet8Png,
+          deliveryFormat: "webp",
+          framesRecord: {
+            kind: "burst",
+            subject: "Honey splash",
+            art: { style: "Soft painting." },
+            seed: 1,
+            count: 8,
+            size: 160,
+            sourcePng,
+            source: {
+              frames: 1,
+              columns: 1,
+              frameWidth: 192,
+              frameHeight: 192,
+              maxVisibleSide: 192,
+            },
+          },
+        },
+      ],
+      motion: makeMotion(sheet8Id, 8, 16),
+    });
+    expect(r1.ok).toBe(true);
+    if (!r1.ok) return;
+    expect(r1.scene.animation?.pictures).toEqual([standaloneId, sheet8Id]);
+    const sourceFile = r1.framesRecords?.[sheet8Id]?.source.file;
+    expect(sourceFile).toBeDefined();
+
+    // Replace with smaller 5-frame sheet while keeping sheet8 for Undo.
+    const r2 = await store.addPictures({
+      revision: r1.revision,
+      pictures: [
+        {
+          subject: { kind: "scene" },
+          png: sheet5Png,
+          deliveryFormat: "webp",
+          framesRecord: {
+            kind: "burst",
+            subject: "Honey splash",
+            art: { style: "Soft painting." },
+            seed: 1,
+            count: 5,
+            size: 160,
+            source: {
+              ...(sourceFile !== undefined ? { file: sourceFile } : {}),
+              frames: 1,
+              columns: 1,
+              frameWidth: 192,
+              frameHeight: 192,
+              maxVisibleSide: 192,
+            },
+          },
+        },
+      ],
+      motion: makeMotion(sheet5Id, 5, 10),
+      keepPictures: [sheet8Id],
+    });
+    expect(r2.ok).toBe(true);
+    if (!r2.ok) return;
+    // Live scene names ONLY standalone + active sheet5 (never superseded sheet8).
+    expect(r2.scene.animation?.pictures).toEqual([standaloneId, sheet5Id]);
+    // Undo-only sheet8 still exists on disk because keepPictures named it.
+    expect(r2.pictureFiles[sheet8Id]).toBeDefined();
+
+    // Replace with smaller 64-px sheet while keeping sheet8 and sheet5 for Undo.
+    const r3 = await store.addPictures({
+      revision: r2.revision,
+      pictures: [
+        {
+          subject: { kind: "scene" },
+          png: sheet64Png,
+          deliveryFormat: "webp",
+          framesRecord: {
+            kind: "burst",
+            subject: "Honey splash",
+            art: { style: "Soft painting." },
+            seed: 1,
+            count: 5,
+            size: 64,
+            source: {
+              ...(sourceFile !== undefined ? { file: sourceFile } : {}),
+              frames: 1,
+              columns: 1,
+              frameWidth: 192,
+              frameHeight: 192,
+              maxVisibleSide: 192,
+            },
+          },
+        },
+      ],
+      motion: makeMotion(sheet64Id, 5, 10),
+      keepPictures: [sheet8Id, sheet5Id],
+    });
+    expect(r3.ok).toBe(true);
+    if (!r3.ok) return;
+    expect(r3.scene.animation?.pictures).toEqual([standaloneId, sheet64Id]);
+
+    // Restart and reopen: live scene still names ONLY standalone + sheet64.
+    const reopened = await (
+      await openSceneFolder(repository, gameFolder)
+    ).open();
+    expect(reopened.scene.animation?.pictures).toEqual([
+      standaloneId,
+      sheet64Id,
+    ]);
+  });
 });

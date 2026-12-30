@@ -8,6 +8,7 @@ import {
   makeFramesSourceFileName,
   makePictureId,
   motionPictureIds,
+  pruneAnimationPictures,
   referencedPictureIds,
   replaceTargetVariant,
   type AddedPicture,
@@ -2208,11 +2209,13 @@ export async function openSceneFolder(
             Buffer.from(nextMotionCompact, "utf8"),
           );
 
+          const prunedExisting = pruneAnimationPictures(
+            before.scene,
+            before.motion,
+            nextMotion,
+          );
           const nextPictureList = [
-            ...new Set([
-              ...(before.scene.animation?.pictures ?? []),
-              ...added.map((a) => a.id),
-            ]),
+            ...new Set([...prunedExisting, ...added.map((a) => a.id)]),
           ];
           const nextFitted = [
             ...(request.fitted ?? before.scene.animation?.fitted ?? []),
