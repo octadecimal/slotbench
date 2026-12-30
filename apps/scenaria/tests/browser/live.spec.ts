@@ -1616,3 +1616,42 @@ test('clicking a History entry as a background scene refresh starts still opens 
     await expect(page.getByText('Snapshot / Current')).toBeVisible();
   });
 });
+
+test('phone Refine cutout exposes compact brush controls when Inspector is collapsed at 360px and 390px', async ({ page }) => {
+  await withProject(page, async () => {
+    await button(page, 'Left lantern').click();
+    await button(page, 'Refine cutout').click();
+
+    for (const width of [390, 360]) {
+      await page.setViewportSize({ width, height: 844 });
+      const inspToggle = page.locator('[data-pane-toggle="Inspector"]');
+      await expect(inspToggle).toBeVisible();
+      if ((await inspToggle.getAttribute('aria-expanded')) === 'true') {
+        await page.locator('.workspace-inspector .workbench-collapse').click();
+      }
+      await expect(inspToggle).toHaveAttribute('aria-expanded', 'false');
+      const footer = page.locator('footer.workbench-footer');
+      await expect(footer).toBeVisible();
+      await expect(footer.getByRole('button', { name: 'Keep', exact: true })).toBeVisible();
+      await expect(footer.getByRole('button', { name: 'Remove', exact: true })).toBeVisible();
+      await expect(footer.getByRole('button', { name: 'Undo mark', exact: true })).toBeVisible();
+      await expect(footer.getByRole('button', { name: 'Refine marked area', exact: true })).toBeVisible();
+      await expect(footer.getByRole('button', { name: 'Done reviewing', exact: true })).toBeVisible();
+      const docOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+      expect(docOverflow).toBe(false);
+    }
+
+    // Paint a mark while collapsed, toggle Remove, and verify marks are preserved when reopening Inspector.
+    const footer = page.locator('footer.workbench-footer');
+    await footer.getByRole('button', { name: 'Remove', exact: true }).click();
+    const overlay = page.getByRole('img', { name: 'Mark source' });
+    const box = (await overlay.boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.5, { steps: 4 });
+    await page.mouse.up();
+    await expect(overlay.locator('polyline')).toHaveCount(1);
+    await expect(footer.getByRole('button', { name: 'Undo mark', exact: true })).toBeEnabled();
+    await expect(footer.getByRole('button', { name: 'Refine marked area', exact: true })).toBeEnabled();
+  });
+});

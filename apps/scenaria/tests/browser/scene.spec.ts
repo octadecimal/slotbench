@@ -980,3 +980,40 @@ test('layer rows align left without clipping and mark selection on the left', as
   const railIcon = (await page.locator('.workbench-rail[data-pane-rail="Chat"] svg').boundingBox())!;
   expect(railIcon.y).toBeLessThan(120);
 });
+
+test('dragging resize handle commits pending Inspector numeric input without cancelling', async ({ page }) => {
+  await button(page, 'Left lantern').click();
+  const scaleX = page.getByRole('spinbutton', { name: 'Scale X', exact: true });
+  await scaleX.click();
+  await scaleX.fill('1.15');
+
+  const resize = (await button(page, 'Resize selection').boundingBox())!;
+  await page.mouse.move(resize.x + resize.width / 2, resize.y + resize.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(resize.x + resize.width / 2 + 40, resize.y + resize.height / 2 + 40, { steps: 6 });
+  await page.mouse.up();
+
+  await expect(page.getByText('Drag cancelled. Try again.')).toHaveCount(0);
+  await expect(scaleX).not.toHaveValue('1.15');
+  await expect(button(page, 'Undo')).toBeEnabled();
+});
+
+test('scene editor resize handle expands touch target on phone without changing visible square', async ({ page }) => {
+  await button(page, 'Left lantern').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const inspToggle = page.locator('[data-pane-toggle="Inspector"]');
+  if ((await inspToggle.getAttribute('aria-expanded')) === 'true') {
+    await page.locator('.workspace-inspector .workbench-collapse').click();
+  }
+  const resize = button(page, 'Resize selection');
+  await expect(resize).toBeVisible();
+  const box = (await resize.boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(36);
+  expect(box.height).toBeGreaterThanOrEqual(36);
+  const visual = await resize.evaluate(el => {
+    const style = getComputedStyle(el, '::after');
+    return { width: parseFloat(style.width), height: parseFloat(style.height) };
+  });
+  expect(visual.width).toBe(12);
+  expect(visual.height).toBe(12);
+});

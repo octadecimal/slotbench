@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ConfirmPlan, type BuiltScene } from '../../../../libs/scenaria/contracts/index.ts';
 import { canChangePicture } from '../../../../libs/scenaria/scene/index.ts';
 import { MethodStatuses, SplitMethod, splitStageText } from '../../../../libs/scenaria/splits/saved.ts';
@@ -10,6 +10,7 @@ import { ConceptWait } from './ConceptWait.tsx';
 import { Frame } from './Frame.tsx';
 import { Chat, ChatHistory, controlJob, JobStatus } from './Jobs.tsx';
 import { Approval, conceptRequest, Created, denied, Draft, read, type Session } from './http.ts';
+import { UnsavedConcept } from './Editor.tsx';
 import { JobHttpError } from '../../../../libs/scenaria/job-client/index.ts';
 import { ProjectInfo } from './ProjectInfo.tsx';
 import { useProject } from './useProject.ts';
@@ -59,6 +60,22 @@ function ProjectReview({ session, signal, expire, status, tours, account, state,
   // Set when the artist leaves a stopped build to split the picture another way.
   const [rechoosing, rechoose] = useState<{ last: SplitMethod; conceptId: string }>();
   const [confirmations, setConfirmations] = useState(new Map<string, Confirmation>());
+  const unsavedConcept = useContext(UnsavedConcept);
+  const conceptDirty = !state.concepts.current && edits.size > 0;
+  useLayoutEffect(() => {
+    if (!unsavedConcept) return;
+    unsavedConcept.current = conceptDirty;
+    return () => { unsavedConcept.current = false; };
+  }, [conceptDirty, unsavedConcept]);
+  useEffect(() => {
+    if (!conceptDirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [conceptDirty]);
 
   // A committed save can arrive through the journal even if its HTTP reply was lost.
   useLayoutEffect(() => {
@@ -269,11 +286,18 @@ function ProjectReview({ session, signal, expire, status, tours, account, state,
         attempt = { plan: saved, requestId: crypto.randomUUID(), acknowledged: false };
         setConfirmations(new Map(confirmations).set(conceptId, attempt));
       }
-      const result = await read(base + '/confirm', Approval, signal, csrf, ConfirmPlan.parse({
-        requestId: attempt.requestId, conceptId, planRevision: saved.planRevision, source, method,
-      }));
-      if (!stillCurrent(saved, result.frozen.approval) || result.frozen.method !== method) throw new Error('Changed approval');
-      setConfirmations(new Map(confirmations).set(conceptId, { ...attempt, acknowledged: true }));
+      try {
+        const result = await read(base + '/confirm', Approval, signal, csrf, ConfirmPlan.parse({
+          requestId: attempt.requestId, conceptId, planRevision: saved.planRevision, source, method,
+        }));
+        if (!stillCurrent(saved, result.frozen.approval) || result.frozen.method !== method) throw new Error('Changed approval');
+        setConfirmations(new Map(confirmations).set(conceptId, { ...attempt, acknowledged: true }));
+      } catch (error) {
+        if (error instanceof JobHttpError && error.status === 400 && error.reason?.trim()) {
+          throw new BuildRefused(error.reason.trim());
+        }
+        throw error;
+      }
     });
     if (!done) throw new Error('Approval failed');
   }

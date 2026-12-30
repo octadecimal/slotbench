@@ -346,7 +346,10 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
         event.currentTarget.closest('.workbench')?.querySelector<HTMLElement>('.workbench-scene')?.focus({ preventScroll: true });
         apply();
       }}>Apply</Button>
-      <Button data-review-start disabled={applying} onClick={close}>Keep current scene</Button>
+      <Button data-review-start disabled={applying && !(controller.offline && controller.hasCandidate)} onClick={() => {
+        if (controller.offline && controller.hasCandidate) controller.abandonCandidate();
+        close();
+      }}>Keep current scene</Button>
     </div>
   </div>;
   return {

@@ -86,3 +86,87 @@ void test('stale, rejected and cross-account selections never supply an undo', a
   assert.equal(controller.scene.revisionId, 'v1');
   assert.equal(controller.canUndo, false);
 });
+
+void test('abandoning a failed apply reconciles server truth before resuming and ignores stale replies', async t => {
+  let saved = scene();
+  let openCalls = 0;
+  let openGate: PromiseWithResolvers<Response> | undefined;
+  const api = revisions(() => {
+    openCalls++;
+    if (openGate) return openGate.promise;
+    return promiseOf(() => Response.json({ scene: saved }));
+  });
+  let saveCalls = 0;
+  const session: Session = {
+    ownerId: 'artist',
+    current: () => 'artist',
+    subscribe: () => () => {},
+    api: {
+      ...api,
+      save(write) {
+        saveCalls++;
+        return promiseOf(() => {
+          assert.equal(write.path, '/commands');
+          throw new Error('HTTP 500');
+        });
+      },
+    },
+  };
+  const controller = new SceneController(saved, session, () => true);
+  const close = controller.connect();
+  t.after(close);
+  await t.waitFor(() => assert.ok(controller.ready));
+
+  // 1. Failed applyReviewed leaves controller offline with candidate pending.
+  const pendingApply = controller.applyReviewed('v1', {
+    target: 'left',
+    edit: { type: 'SetVisibility', visible: false },
+  });
+  assert.ok(pendingApply);
+  await t.waitFor(() => assert.ok(controller.offline));
+  assert.equal(saveCalls, 1);
+  assert.equal(controller.editable, false);
+
+  // 2. Abandoning retries must NOT assume unapplied: editable stays false while authoritative read is in flight or failing.
+  openGate = Promise.withResolvers<Response>();
+  controller.abandonCandidate();
+  const applyResult = await pendingApply;
+  assert.equal(applyResult, false);
+  assert.equal(controller.editable, false);
+
+  // Authoritative read fails -> stays non-editable & offline, and retry() retries ONLY the read, not save().
+  openGate.reject(new Error('Read failed'));
+  await t.waitFor(() => assert.ok(controller.offline));
+  assert.equal(controller.editable, false);
+  assert.equal(saveCalls, 1);
+
+  // Server actually had applied the change before the 500; authoritative read returns server truth.
+  saved = applyEdit(saved, {
+    commandId: 'server-landed',
+    expectedRevision: saved.revisionId,
+    target: 'left',
+    edit: { type: 'SetVisibility', visible: false },
+  }, { actor: 'artist', revisionId: 'v2-server' }).scene;
+  openGate = undefined;
+  const readsBeforeRetry = openCalls;
+  controller.retry();
+  await t.waitFor(() => assert.ok(controller.editable));
+  assert.ok(openCalls > readsBeforeRetry);
+  assert.equal(saveCalls, 1);
+  assert.equal(controller.scene.revisionId, 'v2-server');
+
+  // 3. Stale in-flight reply after abandonCandidate does not overwrite scene or undo stack.
+  const staleReply = Promise.withResolvers<{ scene: ReturnType<typeof scene>; inverse: { target: string; edit: { type: 'SetVisibility'; visible: boolean } } }>();
+  controller.applyCandidate('v2-server', () => staleReply.promise);
+  assert.equal(controller.editable, false);
+  controller.abandonCandidate();
+  assert.equal(controller.editable, false);
+  const undoBeforeStale = controller.edits;
+  staleReply.resolve({
+    scene: { ...saved, revisionId: 'stale-rev' },
+    inverse: { target: 'left', edit: { type: 'SetVisibility', visible: true } },
+  });
+  await t.waitFor(() => assert.ok(controller.editable));
+  assert.equal(controller.scene.revisionId, 'v2-server');
+  assert.equal(controller.edits, undoBeforeStale);
+});
