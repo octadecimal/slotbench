@@ -333,18 +333,33 @@ async function openStage(
 
   const textureProviders = new Set<() => readonly Texture[]>();
   const textReaders = new Set<() => string>();
-  const uploadTextures = (list: Iterable<Texture>) => {
-    if (stopped || renderer.context.isLost) return;
+  const maxTextureSize = (): number => {
+    if (stopped || renderer.context.isLost) return 4096;
+    try {
+      const gl = renderer.gl;
+      const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE) as unknown;
+      if (typeof limit === "number" && Number.isFinite(limit) && limit >= 64) {
+        return limit;
+      }
+    } catch {
+      // Fall back to a conservative texture limit when WebGL parameters cannot be queried.
+    }
+    return 4096;
+  };
+  const uploadTextures = (list: Iterable<Texture>): boolean => {
+    if (stopped || renderer.context.isLost) return false;
+    let allOk = true;
     const seen = new Set<Texture["source"]>();
     for (const tex of list) {
-      if (stopped || renderer.context.isLost) return;
+      if (stopped || renderer.context.isLost) return false;
       if (tex.destroyed || seen.has(tex.source)) continue;
       seen.add(tex.source);
       // Preloaded game textures stay resident across turns, looks, and long sessions.
       tex.source.autoGarbageCollect = false;
-      runSyncPreloadStep("Texture preload", () => {
+      const ok = runSyncPreloadStep("Texture preload", () => {
         try {
           renderer.texture.initSource(tex.source);
+          return true;
         } catch (error) {
           // Discard any half-initialized GPU texture entry so first real use retries cleanly.
           tex.source.unload();
@@ -352,7 +367,9 @@ async function openStage(
           throw error;
         }
       });
+      if (ok !== true) allOk = false;
     }
+    return allOk;
   };
   const gpuHooks: DrawnPartGpuHooks = {
     registerTextures(getTextures) {
@@ -362,6 +379,7 @@ async function openStage(
       };
     },
     uploadTextures,
+    maxTextureSize,
     registerText(read) {
       textReaders.add(read);
       return () => {

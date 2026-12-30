@@ -99,7 +99,8 @@ export interface DrawnPartGpuHooks {
   readonly registerTextures?: (
     getTextures: () => readonly Texture[],
   ) => () => void;
-  readonly uploadTextures?: (textures: readonly Texture[]) => void;
+  readonly uploadTextures?: (textures: readonly Texture[]) => boolean | void;
+  readonly maxTextureSize?: () => number;
   readonly registerText?: (read: () => string) => () => void;
 }
 
@@ -228,6 +229,9 @@ export class DrawnPart implements StagePart {
         size,
         color,
         side,
+        ...(this.#gpuHooks?.maxTextureSize && {
+          maxTextureSize: this.#gpuHooks.maxTextureSize(),
+        }),
         ...(this.#gpuHooks?.uploadTextures && {
           onTextureBuilt: this.#gpuHooks.uploadTextures,
         }),

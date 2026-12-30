@@ -77,7 +77,9 @@ describe("createDigitText", () => {
       size: 34,
       color: "#ffffff",
       side: 0.5,
-      onTextureBuilt: (textures) => builtCounts.push(textures.length),
+      onTextureBuilt: (textures) => {
+        builtCounts.push(textures.length);
+      },
     });
 
     layer.prepare("$1,234,567,890.00");
@@ -144,7 +146,9 @@ describe("createDigitText", () => {
       size: 34,
       color: "#ffffff",
       side: 0.5,
-      onTextureBuilt: (textures) => builtCounts.push(textures.length),
+      onTextureBuilt: (textures) => {
+        builtCounts.push(textures.length);
+      },
     });
 
     layer.prepare(sample, "bn-BD");
@@ -218,5 +222,166 @@ describe("createDigitText", () => {
     expect(layer.container.visible).toBe(true);
     expect(layer.size().width).toBeGreaterThanOrEqual(80);
     layer.destroy();
+  });
+
+  it("replaces the atlas across 60 currencies without exceeding texture limits, then renders USD cleanly", () => {
+    const builtWidths: number[] = [];
+    const ctx = {
+      font: "",
+      fillStyle: "",
+      textBaseline: "",
+      scale: vi.fn(),
+      save: vi.fn(),
+      beginPath: vi.fn(),
+      rect: vi.fn(),
+      clip: vi.fn(),
+      restore: vi.fn(),
+      fillText: vi.fn(),
+      clearRect: vi.fn(),
+      measureText: (text: string) => ({
+        width: [...text].length * 18,
+        actualBoundingBoxLeft: 0,
+        actualBoundingBoxRight: [...text].length * 18,
+        actualBoundingBoxAscent: 24,
+        actualBoundingBoxDescent: 6,
+        fontBoundingBoxAscent: 28,
+        fontBoundingBoxDescent: 8,
+      }),
+      getImageData: () => ({ data: new Uint8ClampedArray(18 * 48 * 4) }),
+    };
+    vi.stubGlobal("CanvasRenderingContext2D", { prototype: {} });
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ctx,
+      }),
+    });
+
+    const seenTextures: { destroyed: boolean; pixelWidth: number }[] = [];
+    const layer = createDigitText({
+      size: 34,
+      color: "#ffffff",
+      side: 0.5,
+      maxTextureSize: 4096,
+      onTextureBuilt: (textures) => {
+        for (const t of textures) {
+          const w = t.source.pixelWidth;
+          builtWidths.push(w);
+          seenTextures.push({
+            get destroyed() {
+              return t.destroyed;
+            },
+            pixelWidth: w,
+          });
+        }
+      },
+    });
+
+    for (let i = 0; i < 60; i++) {
+      const a = String.fromCharCode(65 + Math.floor(i / 26));
+      const b = String.fromCharCode(65 + (i % 26));
+      const c = String.fromCharCode(65 + ((i * 7 + 3) % 26));
+      const code = `${a}${b}${c}`;
+      layer.prepare(`${code}\u00a01,234,567,890.00`, "en-US");
+    }
+    // Every built atlas must stay compact (single currency), never accumulating past 4096 px.
+    expect(
+      Math.max(...builtWidths),
+      `max atlas pixel width across 60 currencies was ${Math.max(...builtWidths)}`,
+    ).toBeLessThanOrEqual(4096);
+    // Older atlases must be destroyed when replaced.
+    expect(seenTextures.slice(0, -1).every((t) => t.destroyed)).toBe(true);
+
+    // Switching back to USD must still render a visible, full-width amount.
+    layer.prepare("$1,234,567,890.00", "en-US");
+    layer.write("$123.45");
+    expect(layer.container.visible).toBe(true);
+    expect(layer.textures()).toHaveLength(1);
+    expect(layer.textures()[0]!.source.pixelWidth).toBeLessThanOrEqual(4096);
+    expect(layer.size().width).toBeGreaterThanOrEqual(7 * 14);
+    layer.destroy();
+  });
+
+  it("falls back to ordinary Pixi Text when atlas exceeds renderer maxTextureSize or upload fails, and survives mid-count currency swaps", () => {
+    const ctx = {
+      font: "",
+      fillStyle: "",
+      textBaseline: "",
+      scale: vi.fn(),
+      save: vi.fn(),
+      beginPath: vi.fn(),
+      rect: vi.fn(),
+      clip: vi.fn(),
+      restore: vi.fn(),
+      fillText: vi.fn(),
+      clearRect: vi.fn(),
+      measureText: (text: string) => ({
+        width: [...text].length * 18,
+        actualBoundingBoxLeft: 0,
+        actualBoundingBoxRight: [...text].length * 18,
+        actualBoundingBoxAscent: 24,
+        actualBoundingBoxDescent: 6,
+        fontBoundingBoxAscent: 28,
+        fontBoundingBoxDescent: 8,
+      }),
+      getImageData: () => ({ data: new Uint8ClampedArray(18 * 48 * 4) }),
+    };
+    vi.stubGlobal("CanvasRenderingContext2D", { prototype: {} });
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ctx,
+      }),
+    });
+
+    // 1. Renderer with small maxTextureSize (128 px) -> must not keep an oversized atlas, falls back to Text.
+    const smallLimit = createDigitText({
+      size: 34,
+      color: "#ffffff",
+      side: 0.5,
+      maxTextureSize: 128,
+    });
+    smallLimit.prepare("$1,234,567,890.00", "en-US");
+    expect(smallLimit.textures()).toHaveLength(0);
+    smallLimit.write("$123.45");
+    expect(smallLimit.container.visible).toBe(true);
+    expect(smallLimit.size().width).toBeGreaterThanOrEqual(7 * 14);
+    smallLimit.destroy();
+
+    // 2. Upload failure -> atlas is discarded and amount still draws via ordinary Text.
+    const uploadFail = createDigitText({
+      size: 34,
+      color: "#ffffff",
+      side: 0.5,
+      onTextureBuilt: () => false,
+    });
+    uploadFail.prepare("$1,234,567,890.00", "en-US");
+    expect(uploadFail.textures()).toHaveLength(0);
+    uploadFail.write("$45.67");
+    expect(uploadFail.container.visible).toBe(true);
+    expect(uploadFail.size().width).toBeGreaterThanOrEqual(6 * 14);
+    uploadFail.destroy();
+
+    // 3. Currency switch back and forth in the middle of a count keeps every step visible and clean.
+    const midCount = createDigitText({
+      size: 34,
+      color: "#ffffff",
+      side: 0.5,
+      maxTextureSize: 4096,
+    });
+    midCount.prepare("$1,234,567,890.00", "en-US");
+    midCount.write("$10.00");
+    midCount.prepare("1.234.567.890,00\u00a0€", "de-DE");
+    midCount.write("15,50\u00a0€");
+    expect(midCount.container.visible).toBe(true);
+    expect(midCount.size().width).toBeGreaterThanOrEqual(6 * 14);
+    midCount.prepare("$1,234,567,890.00", "en-US");
+    midCount.write("$25.00");
+    expect(midCount.container.visible).toBe(true);
+    expect(midCount.textures()).toHaveLength(1);
+    expect(midCount.size().width).toBeGreaterThanOrEqual(6 * 14);
+    midCount.destroy();
   });
 });

@@ -120,9 +120,11 @@ export function createDigitText(options: {
   readonly size: number;
   readonly color: string;
   readonly side: number;
-  readonly onTextureBuilt?: (textures: readonly Texture[]) => void;
+  readonly maxTextureSize?: number | undefined;
+  readonly onTextureBuilt?: (textures: readonly Texture[]) => boolean | void;
 }): DigitTextLayer {
   const { size, color, side, onTextureBuilt } = options;
+  const maxTextureSize = options.maxTextureSize ?? 4096;
   const style = new TextStyle({
     fontFamily: "system-ui, sans-serif",
     fontWeight: "bold",
@@ -149,7 +151,35 @@ export function createDigitText(options: {
   let lineHeight = size;
   let currentWidth = 1;
   let currentHeight = size;
+  let lastWords = "";
   let destroyed = false;
+
+  const clearAtlas = () => {
+    for (const sp of pool) {
+      sp.visible = false;
+      sp.texture = Texture.EMPTY;
+    }
+    inner.visible = false;
+    for (const entry of glyphs.values()) {
+      entry.texture?.destroy(false);
+    }
+    glyphs.clear();
+    knownTokens.clear();
+    kerning.clear();
+    atlasTexture?.destroy(true);
+    atlasTexture = undefined;
+  };
+
+  const sameTokenSet = (
+    a: ReadonlySet<string>,
+    b: ReadonlySet<string>,
+  ): boolean => {
+    if (a.size !== b.size) return false;
+    for (const item of a) {
+      if (!b.has(item)) return false;
+    }
+    return true;
+  };
 
   const ensureFallbackText = (): Text => {
     if (!fallbackText) {
@@ -233,11 +263,17 @@ export function createDigitText(options: {
     }
 
     const atlasW = Math.max(1, Math.ceil(totalAtlasW));
+    const pixelW = atlasW * atlasResolution;
+    const pixelH = (cellH + 1) * atlasResolution;
+    if (pixelW > maxTextureSize || pixelH > maxTextureSize) {
+      clearAtlas();
+      return;
+    }
     const canvas = document.createElement("canvas");
-    canvas.width = atlasW * atlasResolution;
+    canvas.width = pixelW;
     // Keep one transparent guard row below the glyph frames so linear sampling at the
     // bottom edge blends to zero instead of repeating the last row via CLAMP_TO_EDGE.
-    canvas.height = (cellH + 1) * atlasResolution;
+    canvas.height = pixelH;
     const ctx = canvas.getContext("2d");
     if (!ctx) {
       throw new Error("2D canvas context unavailable for digit atlas drawing.");
@@ -297,7 +333,28 @@ export function createDigitText(options: {
       throw error;
     }
 
-    // Commit only after every glyph texture is ready, then release the prior atlas.
+    if (onTextureBuilt) {
+      let uploaded: boolean | void;
+      try {
+        uploaded = onTextureBuilt([nextAtlasTexture]);
+      } catch (error) {
+        for (const sub of createdSubs) sub.destroy(false);
+        nextAtlasTexture.destroy(true);
+        throw error;
+      }
+      if (uploaded === false) {
+        for (const sub of createdSubs) sub.destroy(false);
+        nextAtlasTexture.destroy(true);
+        clearAtlas();
+        return;
+      }
+    }
+
+    // Commit only after every glyph texture is ready and uploaded, then release the prior atlas.
+    for (const sp of pool) {
+      sp.visible = false;
+      sp.texture = Texture.EMPTY;
+    }
     const oldAtlas = atlasTexture;
     const oldSubTextures = [...glyphs.values()]
       .map((g) => g.texture)
@@ -310,20 +367,15 @@ export function createDigitText(options: {
 
     for (const sub of oldSubTextures) sub.destroy(false);
     oldAtlas?.destroy(true);
-
-    onTextureBuilt?.([nextAtlasTexture]);
   };
 
-  const ensureTokens = (tokens: readonly string[]) => {
-    let added = false;
-    const next = new Set(knownTokens);
+  const replaceTokens = (tokens: readonly string[]) => {
+    const next = new Set<string>();
     for (const token of tokens) {
-      if (token !== "" && !next.has(token)) {
-        next.add(token);
-        added = true;
-      }
+      if (token !== "") next.add(token);
     }
-    if (added) rebuildAtlas(next);
+    if (atlasTexture && sameTokenSet(knownTokens, next)) return;
+    rebuildAtlas(next);
   };
 
   const collectSampleTokens = (sample: string, locale?: string): string[] => {
@@ -352,89 +404,100 @@ export function createDigitText(options: {
     container.visible = true;
   };
 
+  const renderWords = (words: string) => {
+    if (destroyed) return;
+    lastWords = words;
+    if (words === "") {
+      container.label = "";
+      container.visible = false;
+      inner.visible = false;
+      usingFallback = false;
+      for (const sp of pool) sp.visible = false;
+      if (fallbackText) fallbackText.visible = false;
+      return;
+    }
+    container.label = words;
+    if (complexScriptRe.test(words)) {
+      writeFallback(words);
+      return;
+    }
+    const parsed = parseAmountTokens(words);
+    const tokens: string[] = [];
+    if (parsed.prefix) tokens.push(parsed.prefix);
+    tokens.push(...parsed.numeric);
+    if (parsed.suffixSpace) tokens.push(parsed.suffixSpace);
+    if (parsed.suffixBody) tokens.push(parsed.suffixBody);
+
+    // Every sign must exist in the ready atlas; if anything is missing (e.g. preparation
+    // failed, texture limit exceeded, or an unseen sign arrived), draw the entire amount
+    // as ordinary Pixi Text.
+    if (
+      !atlasTexture ||
+      tokens.length === 0 ||
+      tokens.some((t) => t !== "" && !glyphs.has(t))
+    ) {
+      writeFallback(words);
+      return;
+    }
+
+    if (fallbackText) fallbackText.visible = false;
+    usingFallback = false;
+    inner.visible = true;
+
+    let x = 0;
+    let prevToken: string | undefined;
+    let used = 0;
+    for (const token of tokens) {
+      if (token === "") continue;
+      const entry = glyphs.get(token)!;
+      if (prevToken !== undefined) {
+        x += kerning.get(`${prevToken}\0${token}`) ?? 0;
+      }
+      if (entry.texture) {
+        let sprite = pool[used];
+        if (!sprite) {
+          sprite = new Sprite();
+          inner.addChild(sprite);
+          pool.push(sprite);
+        }
+        sprite.texture = entry.texture;
+        sprite.position.set(x - entry.left, -glyphPadTop);
+        sprite.visible = true;
+        used++;
+      }
+      x += entry.advance;
+      prevToken = token;
+    }
+    for (let i = used; i < pool.length; i++) {
+      pool[i]!.visible = false;
+    }
+    const measured = CanvasTextMetrics.measureText(words, style);
+    currentWidth = Math.max(1, measured.width > 0 ? measured.width : x);
+    currentHeight = Math.max(
+      1,
+      measured.height > 0 ? measured.height : lineHeight,
+    );
+    inner.position.set(
+      -side * Math.ceil(currentWidth),
+      -0.5 * Math.ceil(currentHeight),
+    );
+    container.visible = true;
+  };
+
   return {
     container,
     style,
     prepare(sample: string, locale?: string) {
-      if (destroyed || sample === "" || complexScriptRe.test(sample)) return;
-      ensureTokens(collectSampleTokens(sample, locale));
-    },
-    write(words: string) {
       if (destroyed) return;
-      if (words === "") {
-        container.label = "";
-        container.visible = false;
-        inner.visible = false;
-        usingFallback = false;
-        for (const sp of pool) sp.visible = false;
-        if (fallbackText) fallbackText.visible = false;
+      if (sample === "" || complexScriptRe.test(sample)) {
+        clearAtlas();
+        if (lastWords !== "") renderWords(lastWords);
         return;
       }
-      container.label = words;
-      if (complexScriptRe.test(words)) {
-        writeFallback(words);
-        return;
-      }
-      const parsed = parseAmountTokens(words);
-      const tokens: string[] = [];
-      if (parsed.prefix) tokens.push(parsed.prefix);
-      tokens.push(...parsed.numeric);
-      if (parsed.suffixSpace) tokens.push(parsed.suffixSpace);
-      if (parsed.suffixBody) tokens.push(parsed.suffixBody);
-
-      // Every sign must exist in the ready atlas; if anything is missing (e.g. preparation
-      // failed or an unseen sign arrived), draw the entire amount as ordinary Pixi Text.
-      if (
-        tokens.length === 0 ||
-        tokens.some((t) => t !== "" && !glyphs.has(t))
-      ) {
-        writeFallback(words);
-        return;
-      }
-
-      if (fallbackText) fallbackText.visible = false;
-      usingFallback = false;
-      inner.visible = true;
-
-      let x = 0;
-      let prevToken: string | undefined;
-      let used = 0;
-      for (const token of tokens) {
-        if (token === "") continue;
-        const entry = glyphs.get(token)!;
-        if (prevToken !== undefined) {
-          x += kerning.get(`${prevToken}\0${token}`) ?? 0;
-        }
-        if (entry.texture) {
-          let sprite = pool[used];
-          if (!sprite) {
-            sprite = new Sprite();
-            inner.addChild(sprite);
-            pool.push(sprite);
-          }
-          sprite.texture = entry.texture;
-          sprite.position.set(x - entry.left, -glyphPadTop);
-          sprite.visible = true;
-          used++;
-        }
-        x += entry.advance;
-        prevToken = token;
-      }
-      for (let i = used; i < pool.length; i++) {
-        pool[i]!.visible = false;
-      }
-      const measured = CanvasTextMetrics.measureText(words, style);
-      currentWidth = Math.max(1, measured.width > 0 ? measured.width : x);
-      currentHeight = Math.max(
-        1,
-        measured.height > 0 ? measured.height : lineHeight,
-      );
-      inner.position.set(
-        -side * Math.ceil(currentWidth),
-        -0.5 * Math.ceil(currentHeight),
-      );
-      container.visible = true;
+      replaceTokens(collectSampleTokens(sample, locale));
+      if (lastWords !== "") renderWords(lastWords);
     },
+    write: renderWords,
     size: () => {
       if (usingFallback && fallbackText && !fallbackText.destroyed) {
         return {
