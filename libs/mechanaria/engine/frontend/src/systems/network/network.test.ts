@@ -679,6 +679,45 @@ describe("a page that is loaded again", () => {
     expect(inMemory()).toEqual({ sessionId: id });
   });
 
+  it("asks for an open round twice a second, and less often while the server is away", async () => {
+    keep(asked);
+    const open1 = session(lastRound(pending, "request-1", "500"));
+    const away = "lost" as const;
+    const { begin, advance, clock, sent } = open(
+      session(),
+      session(),
+      ...[open1, open1, away, away, away, away],
+    );
+    await begin();
+    await advance(250);
+    const opened = clock.system.now();
+    const askedAt: number[] = [];
+    for (let passed = 0; passed < 15_000; passed += 50) {
+      const before = sent.length;
+      await advance(50);
+      if (sent.length > before) askedAt.push(clock.system.now() - opened);
+    }
+    expect(askedAt).toEqual([500, 1000, 1500, 2500, 4500, 8500, 12_500]);
+  });
+
+  it("says nothing of the late round once its end made the game spin again", async () => {
+    keep(asked);
+    const { begin, advance, engine, running, sent, log } = open(
+      session(),
+      session(),
+      session(lastRound(refused, "request-1", "500")),
+    );
+    await begin();
+    await advance(250);
+    engine.resumeAt = ({ outcome }) => {
+      void running.call("requestRound", { bet: "200" });
+      return log.push(`resumeAt ${outcome}`);
+    };
+    await advance(500);
+    expect(sent.at(-1)?.path).toBe("/api/spin");
+    expect(log).not.toContain("refused");
+  });
+
   it("ends the look when a later round followed the open one", async () => {
     keep(asked);
     const { begin, advance, sent, log } = open(
