@@ -310,13 +310,14 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     if (!editable || before || event.button !== 0) return;
     const isRing = event.target instanceof HTMLButtonElement && !!event.target.dataset.ring;
     const isLampBtn = event.target instanceof HTMLButtonElement && !!event.target.dataset.lamp;
-    if (!isRing && !isLampBtn && (event.target instanceof HTMLButtonElement
+    const isResize = event.target instanceof HTMLButtonElement && 'resize' in event.target.dataset;
+    if (!isRing && !isLampBtn && !isResize && (event.target instanceof HTMLButtonElement
       || (event.target instanceof Element && event.target.closest('[role="slider"]')))) return;
     const field = event.currentTarget.ownerDocument.activeElement;
     if (field instanceof HTMLInputElement && field.closest('.workspace-inspector')) {
       // Committing the draft can remove a warning and shift the board.
       // Keep the original scene point for canvas picking against the updated hit map.
-      if (!isRing && !isLampBtn) pickPoints.set(event.nativeEvent, point(event));
+      if (!isRing && !isLampBtn && !isResize) pickPoints.set(event.nativeEvent, point(event));
       flushSync(() => field.blur());
     }
   }
@@ -590,7 +591,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
                 if (top !== ground.top) edit({ target: background.id,
                   edit: { type: 'SetSceneGround', layout: 'landscape', ground: { ...ground, top } } });
               }} />}
-          {box && <div {...tour('selection')} className="scene-box" style={box}><button {...tour('resize')} aria-label="Resize selection" disabled={!editable}
+          {box && <div {...tour('selection')} className="scene-box" style={box}><button {...tour('resize')} data-resize="" aria-label="Resize selection" disabled={!editable}
             onKeyDown={event => {
               const direction = event.key === 'ArrowUp' ? 1 : event.key === 'ArrowDown' ? -1 : 0;
               if (!direction) return;

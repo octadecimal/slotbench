@@ -1091,7 +1091,22 @@ export function LiveScene({ controller, document, project, snapshot, status, tou
       } : inspection, inspector: <>
         {account.wholeGame && symbolsFlow.mode === 'scene' && element?.kind === 'reels' && !inspection && symbolsFlow.renderInspectorPanel()}
         {inspector}
-      </>, pending, reviewControls: symbolsFlow.mode === 'look' ? <></> : mode?.kind === 'splits' ? splits.controls : reviewControls, onReviewControlsReady: focusReviewControls,
+      </>, pending, reviewControls: symbolsFlow.mode === 'look' ? <></> : mode?.kind === 'splits' ? splits.controls : reviewControls,
+      maskActions: mode?.kind === 'mask' ? <div className="mask-footer-controls">
+        <div className="scene-row">
+          {(['keep', 'remove'] as const).map(name =>
+            <Button key={name} data-review-start={mode.edge && tool === name ? '' : undefined} aria-pressed={tool === name} onClick={() => choose(name)}>
+              {mode.edge?.fill ? name === 'keep' ? 'Fill' : 'Erase' : name === 'keep' ? 'Keep' : 'Remove'}
+            </Button>)}
+          <Button disabled={!marks.length || mode.drawing} onClick={() => paint(list => list.slice(0, -1))}>Undo mark</Button>
+        </div>
+        <div className="scene-row">
+          <Button aria-busy={busy} disabled={!ready || !marks.length || mode.drawing || submitted(mode)} tone="primary"
+            onClick={() => { void refine({ kind: 'mask', marks }); }}>{mode.edge?.fill ? 'Fill' : 'Refine'} marked area</Button>
+          <Button onClick={closeReview}>Done reviewing</Button>
+        </div>
+      </div> : undefined,
+      onReviewControlsReady: focusReviewControls,
       exitInspection: symbolsFlow.mode === 'look' ? () => symbolsFlow.setMode('scene') : shape.step ? shape.save : closeReview,
       exitLabel: symbolsFlow.mode === 'look' ? 'Back to the scene' : shape.step ? 'Save for later' : redesign ? 'Keep original' : pair ? 'Discard' : 'Done reviewing',
       exitInspectionOnEscape: symbolsFlow.mode !== 'look' && mode?.kind !== 'mask' && !shape.step, actionError: error,

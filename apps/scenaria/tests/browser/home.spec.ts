@@ -995,6 +995,120 @@ test('session recovery keeps other unsaved directions when reopening an unsubmit
   expect(row.concepts.current!.frozen.approval.grid.opening.x).toBe(64);
 });
 
+test('session recovery protects recoverable alternate-direction edits across approval until saved', async ({ page }) => {
+  await create(page, 'directions-dirty');
+  await button(page, 'Explore variations').click();
+  await button(page, 'Concept 2').click();
+  await button(page, 'Edit').click();
+  await page.getByRole('spinbutton', { name: 'X', exact: true }).fill('64');
+  await button(page, 'Concept 1').click();
+  await confirmBuild(page);
+  await expect(button(page, 'Edit plan')).toBeVisible();
+
+  const dirtyUnload = await page.evaluate(() => {
+    const ev = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  });
+  expect(dirtyUnload).toBe(true);
+
+  let prompted = false;
+  page.once('dialog', async dialog => {
+    prompted = true;
+    await dialog.dismiss();
+  });
+  await button(page, 'Sign out').click();
+  expect(prompted).toBe(true);
+
+  await button(page, 'Edit plan').click();
+  await button(page, 'Concept 2').click();
+  await confirmBuild(page);
+  await expect(button(page, 'Edit plan')).toBeVisible();
+
+  const cleanUnload = await page.evaluate(() => {
+    const ev = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  });
+  expect(cleanUnload).toBe(false);
+});
+
+test('session recovery protects alternate-direction edits across running, failed, blocked, cancelled builds until assembled or saved', async ({ page }) => {
+  const row = await create(page, 'build-dirty');
+  row.buildEnabled = true;
+  await button(page, 'Explore variations').click();
+  await button(page, 'Concept 2').click();
+  await button(page, 'Edit').click();
+  await page.getByRole('spinbutton', { name: 'X', exact: true }).fill('64');
+  await button(page, 'Concept 1').click();
+  await confirmBuild(page);
+  await expect.poll(() => row.concepts.current?.job?.state).toBe('queued');
+  await expect(page.getByRole('heading', { name: 'Building scene' })).toBeVisible();
+
+  const isUnloadProtected = () => page.evaluate(() => {
+    const ev = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  });
+
+  // Running/queued build still protects Concept 2.
+  expect(await isUnloadProtected()).toBe(true);
+
+  // Failed, blocked, and cancelled builds still allow Edit plan and protect Concept 2.
+  const headings = {
+    failed: 'Build failed',
+    blocked: 'Build blocked',
+    cancelled: 'Build cancelled',
+  } as const;
+  for (const state of ['failed', 'blocked', 'cancelled'] as const) {
+    const job = row.concepts.current!.job!;
+    job.state = state;
+    demo.publish(row, job);
+    await expect(page.getByRole('heading', { name: headings[state] })).toBeVisible();
+    await expect(button(page, 'Edit plan')).toBeVisible();
+    expect(await isUnloadProtected(), `unload protected when build ${state}`).toBe(true);
+  }
+
+  // Dismissing sign-out preserves the recoverable edit; Edit plan recovers it, and confirming clears dirty state.
+  let prompted = false;
+  page.once('dialog', async dialog => {
+    prompted = true;
+    await dialog.dismiss();
+  });
+  await button(page, 'Sign out').click();
+  expect(prompted).toBe(true);
+
+  await button(page, 'Edit plan').click();
+  await button(page, 'Concept 2').click();
+  await button(page, 'Edit').click();
+  await expect(page.getByRole('spinbutton', { name: 'X', exact: true })).toHaveValue('64');
+  await confirmBuild(page);
+  await expect.poll(() => row.concepts.current?.job?.state).toBe('queued');
+  await expect(page.getByRole('heading', { name: 'Building scene' })).toBeVisible();
+  await expect.poll(isUnloadProtected).toBe(false);
+  await button(page, 'Sign out').click();
+  await button(page, 'Sign in').waitFor({ state: 'visible' });
+
+  // Once a build assembles the scene, Concept Review recovery is impossible and protection clears.
+  const row2 = await create(page, 'build-assembled');
+  row2.buildEnabled = true;
+  await button(page, 'Explore variations').click();
+  await button(page, 'Concept 2').click();
+  await button(page, 'Edit').click();
+  await page.getByRole('spinbutton', { name: 'X', exact: true }).fill('64');
+  await button(page, 'Concept 1').click();
+  await confirmBuild(page);
+  await expect.poll(() => row2.concepts.current?.job?.state).toBe('queued');
+  await expect(page.getByRole('heading', { name: 'Building scene' })).toBeVisible();
+  expect(await isUnloadProtected()).toBe(true);
+  const job2 = row2.concepts.current!.job!;
+  job2.state = 'completed';
+  job2.result = { kind: 'build', revisionId: 'saved-revision', previews: [] };
+  demo.publish(row2, job2);
+  await expect(button(page, 'Edit plan')).toHaveCount(0);
+  await expect.poll(isUnloadProtected).toBe(false);
+});
+
 test('session recovery keeps an unfinished grid value on a same-direction conflict', async ({ page }) => {
   const row = await create(page, 'typing');
   await button(page, 'Edit').click();

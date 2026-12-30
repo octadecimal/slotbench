@@ -25,7 +25,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
     disableSceneTools?: boolean | undefined;
     /** Stays outside the toolbar, whose Tools menu hides its content when it closes. */
     dialog?: ReactNode;
-    reviewControls?: ReactNode; currentArtwork?: string | undefined; onReviewControlsReady?: () => void;
+    reviewControls?: ReactNode; maskActions?: ReactNode; currentArtwork?: string | undefined; onReviewControlsReady?: () => void;
     destination?: PaneDestination | undefined;
     keepChatDuringReview?: boolean;
     stripEdge?: boolean;
@@ -187,6 +187,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
           </div>}
           <span className="app-status" role="status">{status}</span>
           {offline && <Button onClick={controller.retry}>Retry</Button>}
+          {offline && controller.hasCandidate && <Button tone="quiet" onClick={() => controller.abandonCandidate()}>Cancel apply</Button>}
           {controls}
         </>}
         account={account}
@@ -240,7 +241,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
         inspectorAttention={conflict ? 'conflict' : history ? 'history' : inspection ? 'inspection' : undefined}
         inspectorFooter={inspection && production?.reviewControls}
         onReviewControlsReady={inspection ? production?.onReviewControlsReady : undefined}
-        sceneActions={inspection && production && (production.reviewControls ?? <Button onClick={() => {
+        sceneActions={inspection && production && (production.reviewControls ?? production.maskActions ?? <Button onClick={() => {
           production.exitInspection();
         }}>
           {production.exitLabel}

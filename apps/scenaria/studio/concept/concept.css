@@ -77,6 +77,29 @@
 .cr-region .cr-resize { width: 14px; height: 14px; right: -7px; bottom: -7px; cursor: nwse-resize; }
 .cr-region[data-active="true"] .cr-move { border: 2px solid var(--color-action); }
 .cr-region[data-active="true"] :is(span, .cr-resize) { background: var(--color-action); color: var(--color-action-ink); }
+@media (pointer: coarse), (max-width: 640px) {
+  .cr-region .button.cr-resize {
+    width: 44px;
+    height: 44px;
+    right: -22px;
+    bottom: -22px;
+    border: 0;
+    background: transparent;
+  }
+  .cr-region .button.cr-resize::after {
+    content: "";
+    position: absolute;
+    inset: 15px;
+    width: 14px;
+    height: 14px;
+    border: 1px solid white;
+    border-radius: 1px;
+    background: transparent;
+    box-sizing: border-box;
+  }
+  .cr-region[data-active="true"] .button.cr-resize { background: transparent; }
+  .cr-region[data-active="true"] .button.cr-resize::after { background: var(--color-action); }
+}
 .concept-review .app-location { flex: none; }
 .cr-confirm:not([open]) { display: none; }
 .cr-confirm::backdrop { background: var(--color-scrim); }
