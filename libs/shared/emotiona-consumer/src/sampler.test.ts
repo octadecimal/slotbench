@@ -14,6 +14,7 @@ import {
   computePoolStats,
   deriveSeedFromString,
   makeShare,
+  sha256Bytes,
   shareEquals,
   shareToNumber,
   verifyArchive,
@@ -623,5 +624,101 @@ describe("computePoolStats", () => {
       expect(shareEquals(bandMass, ONE_SHARE)).toBe(true);
       expect(bandRounds).toBe(stats.roundCount);
     }
+  });
+
+  it("computes capHitRate for policy-governed v4+ rounds that finish without hard-cap", () => {
+    // Verify golden v4 fixture reports positive capHitRate matching its capped rounds.
+    const v4 = loadRunFixture("run-v4-max-return.tar");
+    const v4Stats = computePoolStats(v4);
+    let expectedV4CapRate = ZERO_SHARE;
+    for (const row of v4.pool) {
+      const raw = row.rawAward ?? row.payout;
+      if (raw > row.payout || raw >= v4.allocation.identity.cap) {
+        expectedV4CapRate = addShare(expectedV4CapRate, row.weight);
+      }
+    }
+    expect(expectedV4CapRate.numerator).toBeGreaterThan(0n);
+    expect(shareEquals(v4Stats.capHitRate, expectedV4CapRate)).toBe(true);
+
+    // Synthetic policy-governed pool where every round ends with reason "finished" (no hard-cap).
+    const cap = 5n * WAGER_UNITS;
+    const synthetic = makeSyntheticRunArchive(
+      [
+        { ordinal: 0, payout: 0n, weight: makeShare(1, 4) },
+        { ordinal: 1, payout: 2n * WAGER_UNITS, weight: makeShare(1, 4) },
+        {
+          ordinal: 2,
+          payout: cap,
+          rawAward: 8n * WAGER_UNITS,
+          weight: makeShare(1, 4),
+        },
+        {
+          ordinal: 3,
+          payout: cap,
+          rawAward: cap,
+          weight: makeShare(1, 8),
+        },
+        { ordinal: 4, payout: cap, weight: makeShare(1, 8) },
+      ],
+      cap,
+    );
+    const stats = computePoolStats(synthetic);
+    // Ordinals 2 (rawAward > payout), 3 (rawAward === payout === cap), and 4 (fallback payout >= cap)
+    // contribute 1/4 + 1/8 + 1/8 = 1/2.
+    expect(shareEquals(stats.capHitRate, makeShare(1, 2))).toBe(true);
+  });
+
+  it("advances block counter across multi-block (>256-bit) seeded sampling streams", () => {
+    // Total weight 2^260 requires 33 bytes (> 1 SHA-256 block of 32 bytes), exercising block = 0 and block = 1.
+    // Because totalWeight is a power of 2, rejection sampling accepts on attempt 0 deterministically.
+    const totalWeight = 1n << 260n;
+    const archive = makeSyntheticRunArchive([
+      { ordinal: 0, payout: 0n, weight: makeShare(1n, totalWeight) },
+      {
+        ordinal: 1,
+        payout: 2n * WAGER_UNITS,
+        weight: makeShare(totalWeight - 1n, totalWeight),
+      },
+    ]);
+    const sampler = new PoolSampler(archive);
+    expect(sampler.totalWeight).toBe(totalWeight);
+
+    const seed = deriveSeedFromString("multi-block-stream-audit");
+    const counter = 42n;
+    const sampled = sampler.sampleBySeed(seed, counter);
+    expect(sampled.drawAttempts).toBe(1);
+
+    // Independently derive the 33-byte stream for attempt 0, block 0 and block 1 using SHA-256.
+    const domain = new TextEncoder().encode("emotiona-consumer-pool-v1\0");
+    const makeBlock = (blockIndex: number): Uint8Array => {
+      const input = new Uint8Array(domain.length + 32 + 8 + 4 + 4);
+      input.set(domain, 0);
+      input.set(seed, domain.length);
+      const view = new DataView(
+        input.buffer,
+        input.byteOffset + domain.length + 32,
+        16,
+      );
+      view.setBigUint64(0, counter, false);
+      view.setUint32(8, 0, false);
+      view.setUint32(12, blockIndex, false);
+      return sha256Bytes(input);
+    };
+
+    const block0 = makeBlock(0);
+    const block1 = makeBlock(1);
+    expect(block1[0]).not.toBe(block0[0]);
+
+    const expectedBytes = new Uint8Array(33);
+    expectedBytes.set(block0, 0);
+    expectedBytes[32] = block1[0]!;
+    // 260 bits = 32 * 8 + 4 bits -> top byte masked to 0x0f.
+    expectedBytes[0] = expectedBytes[0]! & 0x0f;
+
+    let expectedDraw = 0n;
+    for (const byte of expectedBytes) {
+      expectedDraw = (expectedDraw << 8n) | BigInt(byte);
+    }
+    expect(sampled.draw).toBe(expectedDraw);
   });
 });

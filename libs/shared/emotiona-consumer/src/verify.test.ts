@@ -1909,3 +1909,326 @@ describe("byte order marks", () => {
     );
   });
 });
+
+describe("in-bucket conditional weights and seed-stream binding", () => {
+  it("rejects tampered uniform and fitted per-row weights even when bucket sum is preserved", () => {
+    const shiftWeightBetweenTwoRows = (
+      rows: Record<string, unknown>[],
+      idxA: number,
+      idxB: number,
+    ) => {
+      const wA = rows[idxA]!["weight"] as {
+        numerator: string;
+        denominator: string;
+      };
+      const wB = rows[idxB]!["weight"] as {
+        numerator: string;
+        denominator: string;
+      };
+      const aNum = BigInt(wA.numerator);
+      const aDen = BigInt(wA.denominator);
+      const bNum = BigInt(wB.numerator);
+      const bDen = BigInt(wB.denominator);
+      const commonDen = aDen * bDen * 2n;
+      const aScaled = aNum * bDen * 2n;
+      const bScaled = bNum * aDen * 2n;
+      const nextA = makeShare(aScaled + 1n, commonDen);
+      const nextB = makeShare(bScaled - 1n, commonDen);
+      rows[idxA]!["weight"] = {
+        numerator: nextA.numerator.toString(),
+        denominator: nextA.denominator.toString(),
+      };
+      rows[idxB]!["weight"] = {
+        numerator: nextB.numerator.toString(),
+        denominator: nextB.denominator.toString(),
+      };
+    };
+
+    // 1. Uniform bucket (v2): shift mass between two rows in the same payout bucket.
+    const v2 = loadRunFixture("run-v2-core.tar");
+    const tamperedUniform = repackWithRecomputedDigests(v2, (_m, parts) => {
+      const rows = parseNdjson(parts[3]!.body);
+      const byPayout = new Map<string, number[]>();
+      rows.forEach((row, idx) => {
+        const key = String(row["payout"]);
+        const list = byPayout.get(key) ?? [];
+        list.push(idx);
+        byPayout.set(key, list);
+      });
+      const pair = [...byPayout.values()].find((list) => list.length >= 2);
+      if (pair === undefined) {
+        throw new Error("expected a uniform bucket with at least 2 rows");
+      }
+      shiftWeightBetweenTwoRows(rows, pair[0]!, pair[1]!);
+      parts[3]!.body = encodeNdjson(rows);
+    });
+    const uniformFailure = verifyFailure(tamperedUniform);
+    expect(uniformFailure.error.stage).toBe("distributionMath");
+    expect(uniformFailure.error.message).toMatch(
+      /pool row differs from frozen allocation and seed/,
+    );
+
+    // 2. Fitted bucket (v6): shift mass between two fitted rows in the same payout bucket.
+    const v6 = loadRunFixture("run-v6-fitted.tar");
+    const tamperedFitted = repackWithRecomputedDigests(v6, (_m, parts) => {
+      const targets = JSON.parse(decodeUtf8Strict(parts[2]!.body)) as Record<
+        string,
+        unknown
+      >;
+      const fits = targets["diversityFits"] as Record<
+        string,
+        { units: Record<string, number> }
+      >;
+      const fitEntry = Object.entries(fits).find(
+        ([, entry]) => Object.keys(entry.units).length >= 2,
+      );
+      if (fitEntry === undefined) {
+        throw new Error("expected a diversity fit bucket with at least 2 rows");
+      }
+      const [fitPayout, fitData] = fitEntry;
+      const ordinals = Object.keys(fitData.units).map((k) => Number(k));
+      const rows = parseNdjson(parts[3]!.body);
+      const idxA = rows.findIndex(
+        (r) =>
+          String(r["payout"]) === fitPayout && r["ordinal"] === ordinals[0],
+      );
+      const idxB = rows.findIndex(
+        (r) =>
+          String(r["payout"]) === fitPayout && r["ordinal"] === ordinals[1],
+      );
+      expect(idxA).toBeGreaterThanOrEqual(0);
+      expect(idxB).toBeGreaterThanOrEqual(0);
+      shiftWeightBetweenTwoRows(rows, idxA, idxB);
+      parts[3]!.body = encodeNdjson(rows);
+    });
+    const fittedFailure = verifyFailure(tamperedFitted);
+    expect(fittedFailure.error.stage).toBe("distributionMath");
+    expect(fittedFailure.error.message).toMatch(
+      /pool row differs from diversity fit weights/,
+    );
+  });
+
+  it("rejects a substituted seed detached from settings.seedPrefix and ordinal", () => {
+    const v2 = loadRunFixture("run-v2-core.tar");
+    // Flip both a prefix byte (0) and an ordinal-tail byte (31) independently so a
+    // verifier that only checks the 24-byte prefix cannot pass.
+    for (const byteIndex of [0, 31]) {
+      const tamperedSeed = repackWithRecomputedDigests(v2, (_m, parts) => {
+        const rows = parseNdjson(parts[3]!.body);
+        const rounds = parseNdjson(parts[4]!.body);
+        const seed = (rows[0]!["seed"] as number[]).slice();
+        seed[byteIndex] = (seed[byteIndex]! ^ 0x01) & 0xff;
+        rows[0]!["seed"] = seed;
+        rounds[0]!["seed"] = seed;
+        parts[3]!.body = encodeNdjson(rows);
+        parts[4]!.body = encodeNdjson(rounds);
+      });
+      const failure = verifyFailure(tamperedSeed);
+      expect(failure.error.stage).toBe("distributionMath");
+      expect(failure.error.message).toMatch(
+        /pool row seed disagrees with seedPrefix and ordinal/,
+      );
+    }
+  });
+});
+
+describe("v1 illustrative archive verification guards", () => {
+  it("rejects tampered manifest evidence, targets, pool duplicates, fabricated awards, and return mismatches", () => {
+    const v1 = loadFixture(V1_FIXTURE);
+    // Untampered repack passes, so each rejection below isolates one guard.
+    expect(verifyArchive(repackWithRecomputedDigests(v1, () => {})).ok).toBe(
+      true,
+    );
+
+    // 1. Tampered manifest.evidence.weightedReturn with intact pool and targets.
+    const badEvidence = repackWithRecomputedDigests(v1, (manifest) => {
+      const evidence = manifest["evidence"] as Record<string, unknown>;
+      evidence["weightedReturn"] = (
+        BigInt(String(evidence["weightedReturn"])) + 1n
+      ).toString();
+    });
+    const rEvidence = verifyFailure(badEvidence);
+    expect(rEvidence.error.stage).toBe("distributionMath");
+    expect(rEvidence.error.message).toMatch(
+      /manifest evidence disagrees with delivered records/,
+    );
+
+    // 2. Tampered targets.json payout weight with intact pool and manifest.evidence.
+    const badTargets = repackWithRecomputedDigests(v1, (_m, parts) => {
+      const targets = JSON.parse(decodeUtf8Strict(parts[2]!.body)) as Record<
+        string,
+        unknown
+      >;
+      const payouts = targets["payouts"] as Array<{
+        return: string;
+        weight: string;
+      }>;
+      payouts[0]!.weight = (BigInt(payouts[0]!.weight) + 1n).toString();
+      parts[2]!.body = encodeCanonicalJsonLine(targets as JsonObject);
+    });
+    const rTargets = verifyFailure(badTargets);
+    expect(rTargets.error.stage).toBe("distributionMath");
+    expect(rTargets.error.message).toMatch(
+      /illustrative target payouts disagree with delivered records/,
+    );
+
+    // 3. Duplicate seed in pool.ndjson.
+    const dupSeed = repackWithRecomputedDigests(v1, (_m, parts) => {
+      const rows = parseNdjson(parts[3]!.body);
+      expect(rows.length).toBeGreaterThanOrEqual(2);
+      rows[1]!["seed"] = rows[0]!["seed"];
+      parts[3]!.body = encodeNdjson(rows);
+    });
+    const rDup = verifyFailure(dupSeed);
+    expect(rDup.error.stage).toBe("canonicalJson");
+    expect(rDup.error.message).toMatch(/duplicate pool ID or seed/);
+
+    // 4. Fabricated win award amount in wins-evaluated not present in definition.json.
+    const fabricatedWin = repackWithRecomputedDigests(v1, (_m, parts) => {
+      const rounds = parseNdjson(parts[4]!.body);
+      const winRound = rounds.find((r) => {
+        const events = r["events"] as Array<{ payload: { kind: string } }>;
+        return events.some((e) => e.payload.kind === "award-applied");
+      });
+      if (winRound === undefined) {
+        throw new Error("expected a winning round in v1 fixture");
+      }
+      const events = winRound["events"] as Array<Record<string, unknown>>;
+      const evalEv = events.find(
+        (e) =>
+          (e["payload"] as Record<string, unknown>)["kind"] ===
+          "wins-evaluated",
+      )!;
+      const wins = (evalEv["payload"] as Record<string, unknown>)[
+        "wins"
+      ] as Array<Record<string, unknown>>;
+      wins[0]!["amount"] = (BigInt(String(wins[0]!["amount"])) + 1n).toString();
+      parts[4]!.body = encodeNdjson(rounds);
+    });
+    const rWin = verifyFailure(fabricatedWin);
+    expect(rWin.error.stage).toBe("eventLedger");
+    expect(rWin.error.message).toMatch(/invalid win reference/);
+
+    // 5. Pool return disagrees with round event ledger total while distribution math stays consistent.
+    const badReturn = repackWithRecomputedDigests(v1, (manifest, parts) => {
+      const rows = parseNdjson(parts[3]!.body);
+      const weight0 = BigInt(String(rows[0]!["weight"]));
+      const oldRet = BigInt(String(rows[0]!["return"]));
+      const newRet = oldRet + 1_000_000n;
+      rows[0]!["return"] = newRet.toString();
+
+      const payoutWeights = new Map<bigint, bigint>();
+      let totalWeight = 0n;
+      for (const row of rows) {
+        const ret = BigInt(String(row["return"]));
+        const w = BigInt(String(row["weight"]));
+        totalWeight += w;
+        payoutWeights.set(ret, (payoutWeights.get(ret) ?? 0n) + w);
+      }
+      const sorted = [...payoutWeights.entries()].sort((a, b) =>
+        a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0,
+      );
+      const hitWeight = totalWeight - (payoutWeights.get(0n) ?? 0n);
+      let weightedReturn = 0n;
+      for (const [p, w] of sorted) {
+        weightedReturn += p * w;
+      }
+      expect(weight0).toBeGreaterThan(0n);
+
+      const evidence = manifest["evidence"] as Record<string, unknown>;
+      evidence["totalWeight"] = totalWeight.toString();
+      evidence["hitWeight"] = hitWeight.toString();
+      evidence["weightedReturn"] = weightedReturn.toString();
+
+      const targets = JSON.parse(decodeUtf8Strict(parts[2]!.body)) as Record<
+        string,
+        unknown
+      >;
+      targets["payouts"] = sorted.map(([p, w]) => ({
+        return: p.toString(),
+        weight: w.toString(),
+      }));
+
+      parts[2]!.body = encodeCanonicalJsonLine(targets as JsonObject);
+      parts[3]!.body = encodeNdjson(rows);
+    });
+    const rReturn = verifyFailure(badReturn);
+    expect(rReturn.error.stage).toBe("eventLedger");
+    expect(rReturn.error.message).toMatch(/round return disagrees with pool/);
+  });
+});
+
+describe("maximumReturn event-ledger settlement guards", () => {
+  it("rejects hard-cap completion and rawAward sum mismatches on policy-governed rounds", () => {
+    const v4 = loadRunFixture("run-v4-max-return.tar");
+    const syncReplayEvidence = (parts: TarPart[]) => {
+      const replayPart = parts.find((p) => p.path === "replay-evidence.json");
+      if (replayPart !== undefined) {
+        const obj = JSON.parse(decodeUtf8Strict(replayPart.body)) as Record<
+          string,
+          unknown
+        >;
+        obj["eventsSha256"] = sha256Hex(parts[4]!.body);
+        replayPart.body = encodeCanonicalJsonLine(obj as JsonObject);
+      }
+    };
+
+    // Untampered repack passes, so each rejection below isolates one ledger guard.
+    expect(verifyArchive(repackWithRecomputedDigests(v4, () => {})).ok).toBe(
+      true,
+    );
+
+    // 1. Policy-governed round ending with reason "hard-cap" must be rejected.
+    const hardCapEnd = repackWithRecomputedDigests(v4, (_m, parts) => {
+      const rounds = parseNdjson(parts[4]!.body);
+      const events = rounds[0]!["events"] as Array<Record<string, unknown>>;
+      const completed = events[events.length - 1]!;
+      (completed["payload"] as Record<string, unknown>)["reason"] = "hard-cap";
+      parts[4]!.body = encodeNdjson(rounds);
+      syncReplayEvidence(parts);
+    });
+    const rHardCap = verifyFailure(hardCapEnd);
+    expect(rHardCap.error.stage).toBe("eventLedger");
+    expect(rHardCap.error.message).toMatch(
+      /policy-governed rounds cannot end with hard-cap/,
+    );
+
+    // 2. Round maximumReturn.rawAward disagreeing with sum of award-applied.requested.
+    const rawAwardMismatch = repackWithRecomputedDigests(v4, (_m, parts) => {
+      const rounds = parseNdjson(parts[4]!.body);
+      const cappedIdx = rounds.findIndex((r) => {
+        const mr = r["maximumReturn"] as
+          { rawAward: string; creditedAward: string } | undefined;
+        return (
+          mr !== undefined && BigInt(mr.rawAward) > BigInt(mr.creditedAward)
+        );
+      });
+      expect(cappedIdx).toBeGreaterThanOrEqual(0);
+      const round = rounds[cappedIdx]!;
+      const events = round["events"] as Array<Record<string, unknown>>;
+      // Bump `requested` on the last award-applied event (already clipped by cap, so
+      // `delta` and `runningTotal` remain identical while `rawAwardTotal` diverges).
+      const lastAward = [...events]
+        .reverse()
+        .find(
+          (ev) =>
+            (ev["payload"] as Record<string, unknown>)["kind"] ===
+            "award-applied",
+        );
+      if (lastAward === undefined) {
+        throw new Error("expected an award-applied event on capped round");
+      }
+      const payload = lastAward["payload"] as Record<string, unknown>;
+      payload["requested"] = (
+        BigInt(String(payload["requested"])) + 1n
+      ).toString();
+      parts[4]!.body = encodeNdjson(rounds);
+      syncReplayEvidence(parts);
+    });
+    const rRawAward = verifyFailure(rawAwardMismatch);
+    expect(rRawAward.error.stage).toBe("eventLedger");
+    expect(rRawAward.error.message).toMatch(
+      /sum of requested awards disagrees with maximumReturn\.rawAward/,
+    );
+  });
+});
