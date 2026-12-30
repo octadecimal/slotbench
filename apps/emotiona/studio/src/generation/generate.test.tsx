@@ -1,4 +1,5 @@
 import { generateActionState } from "./actions";
+import { composedMathTag } from "../round-contract/composed";
 import {
   act,
   fireEvent,
@@ -1918,5 +1919,151 @@ describe("Generate result status around a live search", () => {
     render(workspace());
     expect(current).toHaveBeenCalledTimes(1);
     current.mockRestore();
+  });
+
+  it("uses the run's own wager for saved and live RTP contribution, and shows no percentage while unknown", async () => {
+    const buySnapshot = [
+      composedMathTag,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      {
+        kind: "buy-bonus",
+        id: "buy-fs",
+        cost: "100000000",
+        featureModeId: "free-spins",
+      },
+    ];
+    const buyReport = {
+      snapshotHash: hash,
+      planHash: hash,
+      runHash: hash,
+      seedBudget: 100,
+      maxRetained: 100,
+      searched: 100,
+      retained: 10,
+      assignedRtp: 96,
+      missingKeys: 0,
+      missingProbability: 0,
+      saturated: false,
+      shortfalls: [],
+      retentionPolicy: "global-limit",
+      groups: [
+        {
+          id: "96000000",
+          rangeSlot: 1,
+          name: "96×",
+          minimum: 1,
+          retained: 10,
+          covered: 1,
+          chance: 100,
+          saturatedCount: 0,
+          saturated: false,
+          buckets: [
+            {
+              payout: 96_000_000n,
+              probability: 100,
+              saturated: false,
+              diversity: {
+                distinctSeeds: 10,
+                grids: 10,
+                patterns: 1,
+                experiences: 1,
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const run = {
+      id: "44444444-4444-4444-8444-444444444444",
+      inputDigest: hash,
+      resultDigest: hash,
+    };
+    vi.mocked(readLiveGeneration).mockReturnValue(null);
+    mockState.selection.current = run;
+    mockState.selection.report = buyReport as never;
+
+    let resolvePending: ((value: never) => void) | undefined;
+    const pendingInput = new Promise<never>((resolve) => {
+      resolvePending = resolve;
+    });
+    let rejectError!: (reason?: unknown) => void;
+    const rejectedInput = new Promise<never>((_, reject) => {
+      rejectError = reject;
+    });
+    const inputSpy = vi
+      .spyOn(generationClient, "readGenerationInput")
+      .mockReturnValueOnce(pendingInput)
+      .mockReturnValueOnce(rejectedInput)
+      .mockResolvedValue({
+        digest: run.inputDigest,
+        data: { snapshot: buySnapshot },
+      });
+
+    const rtpRow = () =>
+      screen.getAllByText("RTP contribution")[0]!.parentElement!;
+
+    try {
+      // Loading wager -> shows "—" (no percentage)
+      const loadingView = render(workspace());
+      expect(rtpRow()).toHaveTextContent("—");
+      expect(rtpRow()).not.toHaveTextContent("%");
+      await act(async () => {
+        resolvePending!({
+          digest: run.inputDigest,
+          data: { snapshot: buySnapshot },
+        } as never);
+        await pendingInput;
+      });
+      loadingView.unmount();
+
+      // Error / unknown wager -> settle rejection explicitly before asserting "—"
+      const unknownView = render(workspace());
+      await waitFor(() => expect(inputSpy).toHaveBeenCalledTimes(2));
+      await act(async () => {
+        rejectError(new Error("unavailable"));
+        await rejectedInput.catch(() => undefined);
+      });
+      expect(rtpRow()).toHaveTextContent("—");
+      expect(rtpRow()).not.toHaveTextContent("%");
+      unknownView.unmount();
+
+      // Resolved 100x Buy Bonus saved run viewed from 1x Base draft -> 96%, never 9,600%
+      const savedView = render(workspace());
+      await waitFor(() => {
+        expect(rtpRow()).toHaveTextContent("96%");
+        expect(rtpRow()).not.toHaveTextContent("9,600%");
+      });
+      savedView.unmount();
+
+      // Live running 100x Buy Bonus job viewed from 1x Base draft -> 96%, never 9,600%
+      mockState.selection.current = null;
+      mockState.selection.report = null;
+      vi.mocked(readLiveGeneration).mockReturnValue({
+        id: "55555555-5555-4555-8555-555555555555",
+        seconds: 60,
+        inputDigest: hash,
+      });
+      mockTerminalJob({
+        seedCount: 100,
+        maxRetained: 100,
+        retentionPolicy: "global-limit",
+        state: "running",
+        failure: null,
+        reportOverride: buyReport as never,
+      });
+      render(workspace());
+      await waitFor(() => {
+        expect(rtpRow()).toHaveTextContent("96%");
+        expect(rtpRow()).not.toHaveTextContent("9,600%");
+      });
+    } finally {
+      inputSpy.mockRestore();
+    }
   });
 });

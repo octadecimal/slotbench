@@ -3521,6 +3521,133 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
       expect(server.games.get(GAME_1)?.editor).toContain("Valid Gem");
     });
 
+    it("stops autosave on a permanent 4xx refusal, says this version isn't saved, and retries only on next edit or manual save", async () => {
+      vi.useFakeTimers();
+      const server = createMockGamesServer([makeGame(GAME_1, "My Slot")]);
+      server.setIntercept((op) => {
+        if (op.type !== "saveVersionedDraft") return undefined;
+        if (String(op.editor).includes("Invalid Gem")) {
+          return Response.json(
+            {
+              error: {
+                code: "invalid_game_request",
+                message: "Draft payload rejected by server.",
+                path: null,
+              },
+            },
+            { status: 400 },
+          );
+        }
+        return undefined;
+      });
+      const { draft, view } = renderHistory();
+      activeUnmount = view.unmount;
+      act(() => {
+        draft.edit("Bad edit", (value) => ({
+          ...value,
+          symbols: value.symbols.map((s, i) =>
+            i === 0 ? { ...s, name: "Invalid Gem" } : s,
+          ),
+        }));
+      });
+
+      // 1st autosave fails with 400 -> stops retrying, keeps work in editor, shows plain message
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(800);
+      });
+      expect(
+        server.operations.filter((op) => op.type === "saveVersionedDraft"),
+      ).toHaveLength(1);
+      expect(draft.dirty.get()).toBe(true);
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        /Draft payload rejected by server\..*isn’t saved/iu,
+      );
+
+      // Even after long waits and online event, autosave must NOT repeat the refused version
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(35_000);
+        window.dispatchEvent(new Event("online"));
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+      expect(
+        server.operations.filter((op) => op.type === "saveVersionedDraft"),
+      ).toHaveLength(1);
+      expect(draft.dirty.get()).toBe(true);
+    });
+
+    it("clears the refusal on manual save so a subsequent transient 503 still retries", async () => {
+      vi.useFakeTimers();
+      const server = createMockGamesServer([makeGame(GAME_1, "My Slot")]);
+      let phase: "400" | "503" | "200" = "400";
+      server.setIntercept((op) => {
+        if (op.type !== "saveVersionedDraft") return undefined;
+        if (phase === "400") {
+          return Response.json(
+            {
+              error: {
+                code: "invalid_game_request",
+                message: "Draft payload rejected by server.",
+                path: null,
+              },
+            },
+            { status: 400 },
+          );
+        }
+        if (phase === "503") {
+          return Response.json(
+            {
+              error: {
+                code: "internal_error",
+                message: "503 Service Unavailable",
+                path: null,
+              },
+            },
+            { status: 503 },
+          );
+        }
+        return undefined;
+      });
+      const { draft, view } = renderHistory();
+      activeUnmount = view.unmount;
+      act(() => {
+        draft.edit("Bad edit", (value) => ({
+          ...value,
+          symbols: value.symbols.map((s, i) =>
+            i === 0 ? { ...s, name: "Edited Gem" } : s,
+          ),
+        }));
+      });
+
+      // 1st autosave fails with 400
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(800);
+      });
+      expect(
+        server.operations.filter((op) => op.type === "saveVersionedDraft"),
+      ).toHaveLength(1);
+
+      // User presses Save manually -> hits transient 503 -> autosave must resume retrying
+      phase = "503";
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(
+        server.operations.filter((op) => op.type === "saveVersionedDraft"),
+      ).toHaveLength(2);
+
+      // Server recovers -> autosave retries and succeeds
+      phase = "200";
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+      expect(
+        server.operations.filter((op) => op.type === "saveVersionedDraft"),
+      ).toHaveLength(3);
+      expect(draft.dirty.get()).toBe(false);
+    });
+
     it("keeps a second replacement held when replaying an earlier failed replacement", async () => {
       const server = createMockGamesServer([makeGame(GAME_1, "My Slot")]);
       const replayGate = deferred<Response>();

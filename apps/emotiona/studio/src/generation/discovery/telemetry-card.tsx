@@ -34,7 +34,7 @@ export function TelemetryBentoCard({
   groups: GenerationReport["groups"];
   workerRate: number | null | undefined;
   milestoneTicks: readonly { draw: number; color: string }[];
-  wager?: bigint | undefined;
+  wager?: bigint | null | undefined;
 }) {
   const [metric, setMetric] = useState<DiscoveryCurveMetric>("retained");
   const washId = useId();
@@ -44,10 +44,12 @@ export function TelemetryBentoCard({
 
   const targetRtp = useMemo(
     () =>
-      groups.reduce(
-        (sum, group) => sum + groupRtpContribution(group, wager),
-        0,
-      ),
+      wager === null
+        ? null
+        : groups.reduce(
+            (sum, group) => sum + groupRtpContribution(group, wager),
+            0,
+          ),
     [groups, wager],
   );
   const hitRate = useMemo(
@@ -227,7 +229,9 @@ export function TelemetryBentoCard({
           <span className="ui-label">{isIdle ? "Target RTP" : "Speed"}</span>
           <strong>
             {isIdle
-              ? kpiPercent(targetRtp)
+              ? targetRtp === null
+                ? "—"
+                : kpiPercent(targetRtp)
               : workerRate && workerRate > 0
                 ? formatRate(workerRate)
                 : "—"}
@@ -278,7 +282,9 @@ export function TelemetryBentoCard({
           <div className="generation-preflight-bar">
             <div className="generation-split-labels">
               <span>RTP contribution</span>
-              <b className="generation-green">{kpiPercent(targetRtp)}</b>
+              <b className="generation-green">
+                {targetRtp === null ? "—" : kpiPercent(targetRtp)}
+              </b>
             </div>
             <div
               className="generation-split-bar generation-split-bar-tall"
@@ -287,7 +293,7 @@ export function TelemetryBentoCard({
               {groups
                 .map((item) => ({
                   id: item.id,
-                  rtp: groupRtpContribution(item, wager),
+                  rtp: groupRtpContribution(item, wager ?? baseWager),
                   color: vesselShade(item),
                 }))
                 .filter((item) => item.rtp > 0)
