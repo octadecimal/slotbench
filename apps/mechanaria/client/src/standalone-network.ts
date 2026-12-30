@@ -21,10 +21,13 @@ export interface TabStorage {
   setItem(key: string, value: string): void;
 }
 
+const MAX_KEPT_ANSWERS = 32;
+
 const tabStateSchema = z.strictObject({
   sessionId: z.string().regex(/^[A-Za-z0-9_-]{22,128}$/),
   balance: moneySchema,
   lastRound: z.unknown().optional(),
+  answers: z.array(z.unknown()).max(MAX_KEPT_ANSWERS).optional(),
 });
 
 interface SessionState {
@@ -95,21 +98,78 @@ export function createStandaloneResponder({
   const sampler = createWeightedSampler(data.weights);
   const storageKey = `mechanaria:standalone:${data.mathIdentity}`;
   const allowedBets = new Set(data.rules.betLevels);
+  const validRounds = new Set<string>([
+    ...data.rounds.map((r) => JSON.stringify(r)),
+    ...Object.values(data.recordedRounds ?? {}).map((r) => JSON.stringify(r)),
+  ]);
+  let storageWarned = false;
+  const warnStorageOnce = (error: unknown) => {
+    if (storageWarned) return;
+    storageWarned = true;
+    console.warn(
+      "Tab storage refused standalone session persistence; continuing in memory.",
+      error,
+    );
+  };
+
+  const checkStoredAnswer = (raw: unknown): RoundAnswer | undefined => {
+    const checked = checkRoundAnswer(raw);
+    if (!checked.ok) return undefined;
+    const answer = checked.value;
+    if (answer.outcome === "pending") return undefined;
+    if (!allowedBets.has(answer.bet)) return undefined;
+    if (
+      answer.outcome === "settled" &&
+      !validRounds.has(JSON.stringify(answer.round))
+    ) {
+      return undefined;
+    }
+    return answer;
+  };
+
+  const recordAnswer = (state: SessionState, answer: RoundAnswer) => {
+    state.answers.delete(answer.requestId);
+    state.answers.set(answer.requestId, answer);
+    while (state.answers.size > MAX_KEPT_ANSWERS) {
+      const oldest = state.answers.keys().next().value;
+      if (oldest === undefined) break;
+      state.answers.delete(oldest);
+    }
+  };
 
   const loadTabState = (): SessionState | undefined => {
+    let raw: string | null;
     try {
-      const raw = storage().getItem(storageKey);
-      if (raw === null) return undefined;
+      raw = storage().getItem(storageKey);
+    } catch (error) {
+      warnStorageOnce(error);
+      return undefined;
+    }
+    if (raw === null) return undefined;
+    try {
       const parsed = tabStateSchema.safeParse(JSON.parse(raw));
       if (!parsed.success) return undefined;
       let validatedLast: RoundAnswer | undefined;
       if (parsed.data.lastRound !== undefined) {
-        const checkedLast = checkRoundAnswer(parsed.data.lastRound);
-        if (!checkedLast.ok) return undefined;
-        validatedLast = checkedLast.value;
+        validatedLast = checkStoredAnswer(parsed.data.lastRound);
+        if (!validatedLast) return undefined;
       }
       const answers = new Map<string, RoundAnswer>();
-      if (validatedLast) answers.set(validatedLast.requestId, validatedLast);
+      if (parsed.data.answers !== undefined) {
+        for (const item of parsed.data.answers) {
+          const checked = checkStoredAnswer(item);
+          if (!checked) return undefined;
+          answers.set(checked.requestId, checked);
+        }
+      }
+      if (validatedLast && !answers.has(validatedLast.requestId)) {
+        answers.set(validatedLast.requestId, validatedLast);
+      }
+      while (answers.size > MAX_KEPT_ANSWERS) {
+        const oldest = answers.keys().next().value;
+        if (oldest === undefined) break;
+        answers.delete(oldest);
+      }
       return {
         sessionId: parsed.data.sessionId,
         balance: parsed.data.balance,
@@ -130,10 +190,12 @@ export function createStandaloneResponder({
           sessionId: state.sessionId,
           balance: state.balance,
           ...(state.lastRound !== undefined && { lastRound: state.lastRound }),
+          answers: [...state.answers.values()],
         }),
       );
-    } catch {
-      // Browser refused storage; keep playing in memory for this tab.
+    } catch (error) {
+      // Report once and keep playing in memory for this tab.
+      warnStorageOnce(error);
     }
   };
 
@@ -223,7 +285,7 @@ export function createStandaloneResponder({
         balance: state.balance,
       };
       state.lastRound = refused;
-      state.answers.set(requestId, refused);
+      recordAnswer(state, refused);
       if (persist) saveTabState(state);
       return refused;
     }
@@ -236,7 +298,7 @@ export function createStandaloneResponder({
         balance: state.balance,
       };
       state.lastRound = voided;
-      state.answers.set(requestId, voided);
+      recordAnswer(state, voided);
       if (persist) saveTabState(state);
       return voided;
     }
@@ -249,7 +311,7 @@ export function createStandaloneResponder({
         balance: state.balance,
       };
       state.lastRound = voided;
-      state.answers.set(requestId, voided);
+      recordAnswer(state, voided);
       if (persist) saveTabState(state);
       return voided;
     }
@@ -263,7 +325,7 @@ export function createStandaloneResponder({
     };
     state.balance = nextBalance;
     state.lastRound = settled;
-    state.answers.set(requestId, settled);
+    recordAnswer(state, settled);
     if (persist) saveTabState(state);
     return settled;
   };
