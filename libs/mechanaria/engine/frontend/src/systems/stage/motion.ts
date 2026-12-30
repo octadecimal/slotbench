@@ -796,29 +796,6 @@ export function createStageMotion(
     }
   };
 
-  const warmEffectPlaces = (entry: ScenePlayer) => {
-    if (destroyed || entry.playIds.size > 0) return;
-    const gameEffect = entry.motion.clips.find(
-      (clip) =>
-        (clip.kind === "effect" || clip.kind === "frames") &&
-        clip.place.kind === "game",
-    );
-    if (!gameEffect) return;
-    let played = 0;
-    for (let column = 0; column < entry.scene.grid.columns; column += 1) {
-      for (let row = 0; row < entry.scene.grid.rows; row += 1) {
-        const id = entry.player.play(gameEffect.name, 0, {
-          position: { column, row },
-        });
-        if (id !== undefined) played += 1;
-      }
-    }
-    if (played > 0) {
-      entry.player.draw(0);
-      entry.player.clear();
-    }
-  };
-
   const afterViewChange = (sceneId: string) => {
     if (destroyed) return;
     const entry = players.get(sceneId);
@@ -835,7 +812,6 @@ export function createStageMotion(
       ...(entry.built.lookId !== undefined && { look: entry.built.lookId }),
     };
     entry.player.update(entry.motion);
-    warmEffectPlaces(entry);
     captureBoundBands(entry);
     syncBoundBands(entry);
     changed();
@@ -1091,12 +1067,11 @@ export function createStageMotion(
         for (const tex of entry.player.prepareGlows(filters)) {
           textures.add(tex);
         }
-        warmEffectPlaces(entry);
       }
       if (!warmedMotionPaths) {
-        warmedMotionPaths = true;
         // Dry-run symbol rigs, particles, sequences, and frames on a detached container so
-        // the first real win does not pay first-use motion JIT or drawing setup costs.
+        // the first real win does not pay first-use motion JIT or drawing setup costs, and
+        // never play anything on the real on-screen player.
         for (const entry of players.values()) {
           if (entry.motion.clips.length === 0) continue;
           const scratchRoot = new Container();
@@ -1158,6 +1133,7 @@ export function createStageMotion(
             scratchRoot.destroy({ children: true });
           }
         }
+        warmedMotionPaths = true;
       }
       return { textures: [...textures], filters };
     },
