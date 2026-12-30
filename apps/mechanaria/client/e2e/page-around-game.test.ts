@@ -19,6 +19,10 @@ declare global {
     __resetBorderToBlobCount?: () => void;
     __delayNextToBlobMs?: number;
     __delayedToBlobSettled?: boolean;
+    __holdNextToBlob?: boolean;
+    __isToBlobHeld?: () => boolean;
+    __releaseHeldToBlob?: () => void;
+    __inFlightToBlobs?: () => number;
   }
 }
 
@@ -1152,5 +1156,171 @@ test.describe("page around a game", () => {
       await page.evaluate(() => window.__borderToBlobCount?.() ?? -1),
       "phone address-bar height change must not rebake borders",
     ).toBe(0);
+  });
+
+  test("borders handle a turn during loading and stop a mid-batch resize when a round begins", async ({
+    page,
+  }) => {
+    await startBackend(sampleWithPage, "loss,loss");
+    const url = await startClient(sampleWithPage, "s6-page");
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    await page.addInitScript(() => {
+      let count = 0;
+      let inFlight = 0;
+      let heldRelease: (() => void) | undefined;
+      window.__holdNextToBlob = true;
+      const toBlobDesc = Object.getOwnPropertyDescriptor(
+        HTMLCanvasElement.prototype,
+        "toBlob",
+      );
+      const origToBlob =
+        typeof toBlobDesc?.value === "function"
+          ? (toBlobDesc.value as (
+              this: HTMLCanvasElement,
+              cb: BlobCallback,
+              type?: string,
+              quality?: number,
+            ) => void)
+          : undefined;
+      HTMLCanvasElement.prototype.toBlob = function (
+        this: HTMLCanvasElement,
+        cb: BlobCallback,
+        type?: string,
+        quality?: number,
+      ) {
+        count += 1;
+        inFlight += 1;
+        const finish = (blob: Blob | null) => {
+          inFlight -= 1;
+          cb(blob);
+        };
+        if (window.__holdNextToBlob) {
+          window.__holdNextToBlob = false;
+          origToBlob?.call(
+            this,
+            (blob) => {
+              heldRelease = () => {
+                heldRelease = undefined;
+                finish(blob);
+              };
+            },
+            type,
+            quality,
+          );
+          return;
+        }
+        origToBlob?.call(this, finish, type, quality);
+      };
+      window.__borderToBlobCount = () => count;
+      window.__resetBorderToBlobCount = () => {
+        count = 0;
+      };
+      window.__isToBlobHeld = () => heldRelease !== undefined;
+      window.__releaseHeldToBlob = () => heldRelease?.();
+      window.__inFlightToBlobs = () => inFlight;
+    });
+
+    // Point 3: hold the first border bake while loading at 390x844, turn to 844x390, then release.
+    await page.goto(url);
+    await page.waitForFunction(() => window.__isToBlobHeld?.() === true, {
+      timeout: 10_000,
+    });
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.waitForFunction(
+      () => window.innerWidth === 844 && window.innerHeight === 390,
+    );
+    await page.evaluate(() => window.__releaseHeldToBlob?.());
+
+    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
+      timeout: 10_000,
+    });
+    await expect(page.locator(".sl")).toHaveCount(0);
+    await exposeGame(page);
+    await page.waitForFunction(() => (window.__inFlightToBlobs?.() ?? 0) === 0);
+
+    const afterLoadLayers = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLImageElement>("#ds-bg .ds-bg-layer")].map(
+        (img) => ({
+          look: img.dataset["look"],
+          w: img.naturalWidth,
+          h: img.naturalHeight,
+        }),
+      ),
+    );
+    expect(afterLoadLayers.length).toBeGreaterThanOrEqual(2);
+    for (const layer of afterLoadLayers) {
+      expect(
+        layer.w,
+        `layer ${layer.look} must open at turned landscape width 844 (got ${layer.w}x${layer.h})`,
+      ).toBe(844);
+      expect(
+        layer.h,
+        `layer ${layer.look} must open at turned landscape height 390 (got ${layer.w}x${layer.h})`,
+      ).toBe(390);
+    }
+
+    // Point 2: start an uncached resize (700x400), hold its first toBlob, start a spin,
+    // then release -> the second look must NOT bake during the round and no half-made set shows.
+    await page.evaluate(() => {
+      window.__resetBorderToBlobCount?.();
+      window.__holdNextToBlob = true;
+    });
+    await page.setViewportSize({ width: 700, height: 400 });
+    await page.waitForFunction(() => window.__isToBlobHeld?.() === true, {
+      timeout: 5_000,
+    });
+    expect(await page.evaluate(() => window.__borderToBlobCount?.())).toBe(1);
+
+    await page.keyboard.press("Space");
+    await page.waitForFunction(
+      () => window.__pageTestGame?.model.read("lifecycle") !== "idle",
+    );
+    await page.evaluate(() => window.__releaseHeldToBlob?.());
+    await page.waitForFunction(() => (window.__inFlightToBlobs?.() ?? 0) === 0);
+    // Let microtasks/frames after the held toBlob resolve so a buggy second bake would trigger.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+
+    expect(
+      await page.evaluate(() => window.__borderToBlobCount?.()),
+      "second look of an interrupted resize must not bake during a running round",
+    ).toBe(1);
+    const midRoundLayers = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLImageElement>("#ds-bg .ds-bg-layer")].map(
+        (img) => ({
+          look: img.dataset["look"],
+          w: img.naturalWidth,
+          h: img.naturalHeight,
+        }),
+      ),
+    );
+    for (const layer of midRoundLayers) {
+      expect(
+        layer.w,
+        `layer ${layer.look} must keep previous complete 844x390 border during round`,
+      ).toBe(844);
+    }
+
+    // Once the round finishes, the deferred 700x400 batch completes for BOTH layers.
+    await page.keyboard.press("Space");
+    await page.waitForFunction(
+      () => window.__pageTestGame?.model.read("lifecycle") === "idle",
+    );
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          [
+            ...document.querySelectorAll<HTMLImageElement>(
+              "#ds-bg .ds-bg-layer",
+            ),
+          ].map((img) => `${img.naturalWidth}x${img.naturalHeight}`),
+        ),
+      )
+      .toEqual(["700x400", "700x400"]);
   });
 });

@@ -107,6 +107,35 @@ export async function startPageBorders({
     });
   }
 
+  const listening = new AbortController();
+  const { signal } = listening;
+  let bitmapsReady = false;
+  let activeApply: Promise<void> | undefined;
+  let activeLook = NORMAL_LOOK;
+  let lastAppliedKey = "";
+  let lastAppliedW = 0;
+  let lastAppliedH = 0;
+  let lastAppliedLayout: "landscape" | "portrait" | undefined;
+  let roundActive = false;
+  let pendingBake = false;
+  let bakeToken = 0;
+  let stopped = false;
+
+  const currentViewport = () => ({
+    vw: Math.max(1, win?.innerWidth || page.documentElement.clientWidth || 1),
+    vh: Math.max(1, win?.innerHeight || page.documentElement.clientHeight || 1),
+    dpr: win?.devicePixelRatio || 1,
+  });
+
+  // Register listeners before any async load/bake work so a turn while loading is never missed.
+  const onResize = () => {
+    if (stopped || !bitmapsReady) return;
+    void bakeAllLooks();
+  };
+  win?.addEventListener("resize", onResize, { signal });
+  win?.addEventListener("orientationchange", onResize, { signal });
+  page.addEventListener("fullscreenchange", onResize, { signal });
+
   // Decode each distinct background image once so resizing never re-decodes bytes.
   const bitmaps = new Map<string, ImageBitmap>();
   const neededIds = new Set<string>();
@@ -120,21 +149,17 @@ export async function startPageBorders({
     [...neededIds].map(async (imageId) => {
       const bytes = assets.image(imageId);
       const bitmap = await createImageBitmap(new Blob([bytes]));
+      if (stopped) {
+        bitmap.close();
+        return;
+      }
       bitmaps.set(imageId, bitmap);
     }),
   );
+  bitmapsReady = true;
 
   const layers = new Map<string, HTMLImageElement>();
   const cache = new Map<string, CachedBorderSet>();
-  let activeLook = NORMAL_LOOK;
-  let lastAppliedKey = "";
-  let lastAppliedW = 0;
-  let lastAppliedH = 0;
-  let lastAppliedLayout: "landscape" | "portrait" | undefined;
-  let roundActive = false;
-  let pendingBake = false;
-  let bakeToken = 0;
-  let stopped = false;
 
   for (const lookId of lookLayouts.keys()) {
     const img = page.createElement("img");
@@ -399,10 +424,19 @@ export async function startPageBorders({
     const token = applyNow ? ++bakeToken : bakeToken;
     const bakedBySource = new Map<string, string>();
     const urls = new Map<string, string>();
+    const isStaleOrInterrupted = () =>
+      stopped || roundActive || (applyNow && token !== bakeToken);
+    const abortPartial = () => {
+      if (!stopped && roundActive && applyNow && token === bakeToken) {
+        pendingBake = true;
+      }
+      revokeSet(urls);
+      revokeSet(bakedBySource);
+    };
 
     for (const [lookId, pair] of lookLayouts) {
-      if (stopped || (applyNow && token !== bakeToken)) {
-        revokeSet(urls);
+      if (isStaleOrInterrupted()) {
+        abortPartial();
         return;
       }
       const src = findBackground(pair[layoutName]);
@@ -412,13 +446,17 @@ export async function startPageBorders({
       if (url === undefined) {
         const bitmap = bitmaps.get(src.imageId);
         url = bitmap ? await bakeOne(bitmap, src.tint, bw, bh) : "";
-        bakedBySource.set(sourceKey, url);
+        if (url) bakedBySource.set(sourceKey, url);
+        if (isStaleOrInterrupted()) {
+          abortPartial();
+          return;
+        }
       }
       if (url) urls.set(lookId, url);
     }
 
-    if (stopped || (applyNow && token !== bakeToken)) {
-      revokeSet(urls);
+    if (isStaleOrInterrupted()) {
+      abortPartial();
       return;
     }
 
@@ -433,31 +471,34 @@ export async function startPageBorders({
     }
   };
 
-  const currentViewport = () => ({
-    vw: Math.max(1, win?.innerWidth || page.documentElement.clientWidth || 1),
-    vh: Math.max(1, win?.innerHeight || page.documentElement.clientHeight || 1),
-    dpr: win?.devicePixelRatio || 1,
-  });
-
-  const bakeAllLooks = async () => {
+  const bakeAllLooks = () => {
     const { vw, vh, dpr } = currentViewport();
-    await bakeForDimensions(vw, vh, dpr, true);
+    const run = bakeForDimensions(vw, vh, dpr, true);
+    activeApply = run;
+    return run;
   };
 
   // Pre-bake both the current viewport and its turned orientation while loading so
-  // turning a phone during a round needs zero bakes.
-  const initial = currentViewport();
-  await bakeForDimensions(initial.vw, initial.vh, initial.dpr, true);
-  if (initial.vw !== initial.vh) {
-    await bakeForDimensions(initial.vh, initial.vw, initial.dpr, false);
+  // turning a phone during a round needs zero bakes. Re-check if the viewport turned
+  // while the first bake was in flight.
+  while (!stopped) {
+    const now = currentViewport();
+    await bakeAllLooks();
+    if (activeApply) await activeApply;
+    const after = currentViewport();
+    if (
+      after.vw === now.vw &&
+      after.vh === now.vh &&
+      lastAppliedW === after.vw &&
+      lastAppliedH === after.vh
+    ) {
+      if (after.vw !== after.vh) {
+        await bakeForDimensions(after.vh, after.vw, after.dpr, false);
+      }
+      const finalVp = currentViewport();
+      if (finalVp.vw === after.vw && finalVp.vh === after.vh) break;
+    }
   }
-
-  const onResize = () => {
-    void bakeAllLooks();
-  };
-  win?.addEventListener("resize", onResize);
-  win?.addEventListener("orientationchange", onResize);
-  page.addEventListener("fullscreenchange", onResize);
 
   return {
     setLook(look) {
@@ -481,9 +522,8 @@ export async function startPageBorders({
     stop() {
       if (stopped) return;
       stopped = true;
-      win?.removeEventListener("resize", onResize);
-      win?.removeEventListener("orientationchange", onResize);
-      page.removeEventListener("fullscreenchange", onResize);
+      bakeToken += 1;
+      listening.abort();
       for (const entry of cache.values()) revokeSet(entry.urls);
       cache.clear();
       for (const bitmap of bitmaps.values()) bitmap.close();
