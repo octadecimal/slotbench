@@ -65,6 +65,30 @@ describe("useFileShortcuts second Ctrl+S while saving", () => {
     expect(doc.read().file).toBe("saved");
   });
 
+  it("leaves an edit unsaved that was made after the last Ctrl+S", async () => {
+    const standIn = await openStandIn();
+    const { document: doc } = standIn.studio;
+    let saveCalls = 0;
+    let resolveFirst: ((saved: Saved) => void) | undefined;
+    standIn.storage.save = () => {
+      saveCalls += 1;
+      return new Promise((resolve) => {
+        resolveFirst = resolve;
+      });
+    };
+
+    render(<Harness file={doc} />);
+    expect(doc.run(setTime(100))).toEqual([]);
+    pressCtrlS();
+    pressCtrlS();
+    expect(doc.run(setTime(200))).toEqual([]);
+
+    resolveFirst?.({ saved: true, version: "2" });
+    await settle();
+    expect(saveCalls).toBe(1);
+    expect(doc.read().file).toBe("unsaved");
+  });
+
   it.each(["refused", "changed-on-disk"] as const)(
     "does not run a second save when the first save ends as %s",
     async (why) => {

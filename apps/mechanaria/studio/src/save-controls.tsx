@@ -71,7 +71,8 @@ function applyFocusedEdit() {
 
 export function useFileShortcuts(file: StudioDocument | undefined) {
   useEffect(() => {
-    let saveAgain = false;
+    /** What Ctrl+S asked to save while another save ran. A later edit was not asked for. */
+    let askedFor: ReturnType<StudioDocument["read"]>["game"] | undefined;
     let wasSaving = file?.read().file === "saving";
     const usesShortcut = (event: KeyboardEvent) =>
       event.ctrlKey !== event.metaKey && !event.altKey;
@@ -87,9 +88,9 @@ export function useFileShortcuts(file: StudioDocument | undefined) {
         applyFocusedEdit();
         const state = file.read();
         if (!state.reloading && state.file === "saving") {
-          saveAgain = true;
+          askedFor = state.game;
         } else {
-          saveAgain = false;
+          askedFor = undefined;
           saveFile(file);
         }
       }
@@ -120,9 +121,9 @@ export function useFileShortcuts(file: StudioDocument | undefined) {
         window.removeEventListener("beforeunload", warn);
       else window.addEventListener("beforeunload", warn);
       if (wasSaving && state.file !== "saving") {
-        const followUp = saveAgain;
-        saveAgain = false;
-        if (followUp && !state.reloading && state.file === "unsaved") {
+        const isAsked = askedFor === state.game;
+        askedFor = undefined;
+        if (isAsked && !state.reloading && state.file === "unsaved") {
           void file.save();
         }
       }
@@ -133,7 +134,7 @@ export function useFileShortcuts(file: StudioDocument | undefined) {
     window.addEventListener("keydown", save, true);
     window.addEventListener("keydown", undo);
     return () => {
-      saveAgain = false;
+      askedFor = undefined;
       unsubscribe?.();
       window.removeEventListener("beforeunload", warn);
       window.removeEventListener("keydown", undo);
