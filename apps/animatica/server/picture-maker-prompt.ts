@@ -119,9 +119,11 @@ export function buildFramesPrompt(
 
   const subjectSentence = /[.!?]$/.test(subject) ? subject : `${subject}.`;
   if (input.kind === "turn") {
-    // Look for literal lettering words and common requests for a different view.
+    // Look for lettering words, any digit ("a lucky 7") and common requests for a different view.
     const wantsText =
-      /\b(?:letter|letters|lettering|word|text|number|digit)\b/i.test(subject);
+      /\d|\b(?:letters?|lettering|words?|text|numbers?|digits?|seven)\b/i.test(
+        subject,
+      );
     const wantsOtherView =
       /\b(?:profile|overhead|three[- ]quarter|isometric|tilted|(?:side|back|rear|top|bottom) view|from (?:the )?(?:side|back|rear|top|bottom|above|below))\b/i.test(
         subject,

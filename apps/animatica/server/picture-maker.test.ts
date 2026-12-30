@@ -211,6 +211,18 @@ describe("buildFramesPrompt word-for-word", () => {
       "One object: coin with the letter A. Center it in a straight front view, fully visible with clear room around it on all sides. Isolate it on a plain flat cool gray background (#82898c), with no floor or cast shadow. Style: Flat shapes.",
     ],
     [
+      "a lucky 7",
+      "One object: a lucky 7. Center it in a straight front view, fully visible with clear room around it on all sides. Isolate it on a plain flat cool gray background (#82898c), with no floor or cast shadow. Style: Flat shapes.",
+    ],
+    [
+      "a red seven",
+      "One object: a red seven. Center it in a straight front view, fully visible with clear room around it on all sides. Isolate it on a plain flat cool gray background (#82898c), with no floor or cast shadow. Style: Flat shapes.",
+    ],
+    [
+      "a card with numbers",
+      "One object: a card with numbers. Center it in a straight front view, fully visible with clear room around it on all sides. Isolate it on a plain flat cool gray background (#82898c), with no floor or cast shadow. Style: Flat shapes.",
+    ],
+    [
       "the acorn from the side.",
       "One object: the acorn from the side. Center it, fully visible with clear room around it on all sides. Isolate it on a plain flat cool gray background (#82898c), with no floor or cast shadow. No letters or numbers, no text. Style: Flat shapes.",
     ],
