@@ -538,11 +538,21 @@ test('Keep current scene exits in one click after failed split apply and does no
     await page.getByRole('radio').last().check();
     await expect(button(page, 'Apply')).toBeEnabled();
 
-    await page.route('**/scene/commands', route => route.abort('failed'), { times: 1 });
+    let splitApplyAborts = 0;
+    await page.route('**/scene/commands', async route => {
+      if (route.request().method() === 'POST') {
+        splitApplyAborts++;
+        await route.abort('failed');
+        return;
+      }
+      await route.continue();
+    });
     await button(page, 'Apply').click();
+    await expect.poll(() => splitApplyAborts).toBeGreaterThanOrEqual(1);
     await expect(button(page, 'Cancel apply')).toBeVisible();
 
     await button(page, 'Keep current scene').click();
+    await page.unroute('**/scene/commands');
     await expect(page.locator('.split-boards')).toHaveCount(0);
     await expect(button(page, 'Cancel apply')).toHaveCount(0);
     await expect(page.locator('.workbench-bar .app-status')).toHaveText('Saved');
