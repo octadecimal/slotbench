@@ -1,7 +1,7 @@
 import { drawScene, isLamp, isSun, propContact, transformPoint } from '@slotbench/scene';
 import { SelectField } from '@slotbench/ui/field';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
-import type { BuiltScene, Element, Layout, Placement } from '../../../../libs/scenaria/contracts/index.ts';
+import type { BuiltScene, Element, Layout, Placement, SceneNight } from '../../../../libs/scenaria/contracts/index.ts';
 import { flameOnProp, lightKindOf, readSceneLight, tieSceneLight, type SetLightShadows } from '../../../../libs/scenaria/scene/lights.ts';
 import { Button, capturePointer, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import type { Artwork } from './Canvas.tsx';
@@ -11,7 +11,8 @@ import type { Change } from './revisions.ts';
 export type LightingDraft =
   | { direction: number; rise: number }
   | { ground: NonNullable<Layout['ground']> }
-  | { height: number; flameY?: number | undefined; lampScale?: number | undefined };
+  | { height: number; flameY?: number | undefined; lampScale?: number | undefined }
+  | { night: SceneNight | false };
 
 type Controls = {
   scene: BuiltScene; element?: Element | undefined; disabled: boolean; artwork: Artwork;
@@ -54,6 +55,129 @@ function groundRingFloorY(
   return parentFootY !== undefined && parentFootY > top && parentFootY > flameY
     ? Math.max(parentFootY, flameY + minSceneHeight)
     : Math.max(quarterGroundY, flameY + minSceneHeight);
+}
+
+const defaultNightTint = '#263666';
+
+export function SceneNightFields({ scene, disabled, edit, preview, draft }: {
+  scene: BuiltScene; disabled: boolean; edit: (change: Change) => true | undefined;
+  preview: (draft?: LightingDraft) => void; draft?: LightingDraft | undefined;
+}) {
+  const [localNight, setLocalNight] = useState<{ revision: string; value: SceneNight | false }>();
+  const dragging = useRef(false);
+  const background = scene.hierarchy.elements.find(node => node.kind === 'background');
+  const activeDraft = draft && 'night' in draft ? draft.night
+    : localNight?.revision === scene.revisionId ? localNight.value : undefined;
+  const night = activeDraft === false ? undefined : (activeDraft ?? scene.night);
+  const amountPct = Math.round((night?.amount ?? 0) * 100);
+  const reelsPct = Math.round((night?.reels ?? 0.5) * 100);
+  const tint = night?.tint ?? defaultNightTint;
+
+  const commitNight = (next: SceneNight | null) => {
+    setLocalNight(undefined);
+    preview();
+    if (!background) return;
+    const same = next === null
+      ? scene.night === undefined
+      : scene.night !== undefined
+        && scene.night.amount === next.amount
+        && scene.night.tint === next.tint
+        && scene.night.reels === next.reels;
+    if (!same) edit({ target: background.id, edit: { type: 'SetSceneNight', night: next } });
+  };
+
+  const updateSlide = (next: SceneNight | null) => {
+    if (dragging.current) {
+      const value = next ?? false;
+      setLocalNight({ revision: scene.revisionId, value });
+      preview({ night: value });
+    } else {
+      commitNight(next);
+    }
+  };
+
+  const endDrag = () => {
+    if (!dragging.current) return;
+    dragging.current = false;
+    if (localNight?.revision === scene.revisionId) {
+      commitNight(localNight.value === false ? null : localNight.value);
+    } else {
+      setLocalNight(undefined);
+      preview();
+    }
+  };
+
+  const hasLamp = scene.hierarchy.elements.some(isLamp);
+  const hasSun = scene.hierarchy.elements.some(isSun);
+  const props = scene.hierarchy.elements.filter(node => node.kind === 'prop');
+  const pieces = props.filter(node => !carries(scene, node));
+  const allLit = pieces.length > 0 && pieces.every(piece => Boolean(piece.lit));
+
+  return <fieldset className="scene-fields la-time" disabled={disabled}>
+    <strong>Night</strong>
+    <label className="wg-slide">
+      <span>Day to night<output>{amountPct ? amountPct + '%' : 'Day'}</output></span>
+      <input type="range" min={0} max={100} value={amountPct} aria-label="Day to night"
+        onPointerDown={() => { dragging.current = true; }}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        onLostPointerCapture={endDrag}
+        onChange={event => {
+          const pct = Number(event.target.value);
+          updateSlide(pct === 0 ? null : {
+            amount: pct / 100,
+            tint: night?.tint ?? defaultNightTint,
+            reels: night?.reels ?? 0.5,
+          });
+        }} />
+    </label>
+    {amountPct > 0 ? <>
+      <label className="wg-slide">
+        <span>Keep the reels bright<output>{reelsPct}%</output></span>
+        <input type="range" min={0} max={100} value={reelsPct} aria-label="Keep the reels bright"
+          onPointerDown={() => { dragging.current = true; }}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onLostPointerCapture={endDrag}
+          onChange={event => {
+            const pct = Number(event.target.value);
+            updateSlide({
+              amount: night?.amount ?? 1,
+              tint: night?.tint ?? defaultNightTint,
+              reels: pct / 100,
+            });
+          }} />
+      </label>
+      <label>Color of the night
+        <input type="color" value={tint}
+          onChange={event => commitNight({
+            amount: night?.amount ?? 1,
+            tint: event.target.value,
+            reels: night?.reels ?? 0.5,
+          })} />
+      </label>
+      {!hasLamp ? (
+        <p>Add a lamp, and it lights the dark.</p>
+      ) : pieces.length === 0 ? null : allLit ? (
+        <p>
+          The pieces cast soft shadows from the lamp.
+          {hasSun ? ' By day the sun casts them.' : ' By day they are hard. Add a sun, and it takes over by day.'}
+        </p>
+      ) : (
+        <div className="la-hint">
+          <p>The pieces keep the shadows from the picture.</p>
+          <Button size="small" tone="primary" onClick={() => {
+            edit({ target: pieces[0]!.id, edit: {
+              type: 'SetLightShadows', pieces: pieces.map(piece => ({ id: piece.id, amount: 1 })),
+            } });
+          }}>Soft shadows from the lamp</Button>
+        </div>
+      )}
+      <Button onClick={() => commitNight(null)}>Back to day</Button>
+    </> : (
+      <p>Darkens the scene and lets its lamp do the work. Your pictures stay as they are.</p>
+    )}
+  </fieldset>;
 }
 
 export function AddSceneLight({ scene, element, disabled, select, edit }: Controls) {

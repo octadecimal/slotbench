@@ -9,7 +9,7 @@ import { GridFitNotice } from './GridFitNotice.tsx';
 import { SceneController, type Session } from './controller.ts';
 import { Conflict, History } from './History.tsx';
 import { Inspector } from './Inspector.tsx';
-import { AddSceneLight, SceneLightingFields, type LightingDraft } from './Lighting.tsx';
+import { AddSceneLight, SceneLightingFields, SceneNightFields, type LightingDraft } from './Lighting.tsx';
 import type { Review } from './revisions.ts';
 import { tour } from '../tours/controls.ts';
 import './scene.css';
@@ -240,6 +240,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
               {sceneLighting && editable && <AddSceneLight {...lightingFields} />}
             </WorkbenchSection>
           </div>
+          {sceneLighting && !conflict && !history && !inspection && <SceneNightFields {...lightingFields} draft={draft} />}
           {conflict ? <Conflict controller={controller} />
             : history ? <History controller={controller} api={session.api} review={current} compare={compare} />
             : inspection ? production?.inspector

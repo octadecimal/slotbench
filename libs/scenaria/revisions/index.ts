@@ -606,9 +606,11 @@ function rejectNewLight(scene: BuiltScene) {
     throw new WholeGameDisabled('Cannot initialize a lit piece');
   }
   if (scene.layouts.landscape.ground || scene.layouts.portrait?.ground) throw new WholeGameDisabled('Cannot initialize ground');
+  if (scene.night !== undefined) throw new WholeGameDisabled('Cannot initialize night');
 }
 
 function affectsLight(scene: BuiltScene, target: string, edit: Edit) {
+  if (edit.type === 'SetSceneNight') return true;
   const elements = scene.hierarchy.elements;
   if (edit.type === 'SetLook' || edit.type === 'RemoveLook') {
     const next = edit.type === 'SetLook' ? edit.look : undefined;
@@ -642,6 +644,7 @@ function hasWholeGameParts(scene: BuiltScene) {
   return Boolean(
     scene.layouts.portrait
     || scene.layouts.landscape.ground
+    || scene.night !== undefined
     || scene.looks?.length
     || scene.symbols !== undefined
     || scene.grid.symbolScale !== undefined

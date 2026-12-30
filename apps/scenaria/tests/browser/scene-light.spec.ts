@@ -118,7 +118,82 @@ test('the synthetic measurement page reports times at phone width', async ({ pag
     }
     expect(await mipmaps()).toBe(sunPrepared);
     await expect(page.getByRole('alert')).toBeEmpty();
+
+    await page.getByRole('link', { name: 'Night' }).click();
+    await expect(page.locator('#preparation')).toHaveText(/^[\d.]+ ms$/);
+    const nightPrepared = await mipmaps();
+    expect(nightPrepared).toBeGreaterThan(0);
+    for (const id of ['preparation', 'lit', 'unlit', 'delta']) {
+      const output = page.locator('#' + id);
+      await expect(output).toHaveText(/^-?[\d.]+ ms$/, { timeout: 40_000 });
+      console.log(`scene night ${id} ${await output.textContent()}`);
+    }
+    await expect(page.getByRole('alert')).toBeEmpty();
   } finally {
     await server.close();
+  }
+});
+
+test('WebGL matches worker composite at night across hidden background, hidden reels, portrait, look, and sun+lamp', async ({ page }) => {
+  const fixture = (path: string) => new URL(import.meta.resolve('@slotbench/scene/fixtures/' + path));
+  const doc = BuiltScene.parse(JSON.parse(await readFile(fixture('scene-light.json'), 'utf8')));
+  const sunLamp = withDaylight(doc);
+  const images = Object.fromEntries([...syntheticLightImages(sunLamp)].map(([id, bytes]) => [id, Array.from(bytes)]));
+  const bgId = doc.hierarchy.elements.find(e => e.kind === 'background')!.id;
+  const reelsId = doc.hierarchy.elements.find(e => e.kind === 'reels')!.id;
+
+  const night = { amount: 1, tint: '#263666', reels: 0.5 };
+  const hiddenBg = structuredClone(doc);
+  hiddenBg.layouts.landscape.placements[bgId]!.visible = false;
+  const hiddenReels = structuredClone(doc);
+  hiddenReels.layouts.landscape.placements[reelsId]!.visible = false;
+
+  const nightCases = [
+    { name: 'full-night', scene: { ...doc, night }, options: undefined },
+    { name: 'half-night-sun-lamp', scene: { ...sunLamp, night: { amount: 0.5, tint: '#263666', reels: 0.5 } }, options: undefined },
+    { name: 'hidden-bg', scene: { ...hiddenBg, night }, options: undefined },
+    { name: 'hidden-reels', scene: { ...hiddenReels, night }, options: undefined },
+    { name: 'portrait-night', scene: { ...doc, night }, options: { layout: 'portrait' as const } },
+    { name: 'look-night', scene: { ...doc, night }, options: { look: 'evening' } },
+  ];
+
+  const { composite } = await import('../../../../libs/scenaria/scene/index.ts');
+  const imageMap = new Map(Object.entries(images).map(([id, bytes]) => [id, Uint8Array.from(bytes)]));
+  await page.addScriptTag({ content: await bundleRenderer() });
+  const results = await page.evaluate(async ({ cases, images }) => {
+    const canvas = document.createElement('canvas');
+    const renderer = await SceneRenderer.createSceneRenderer(canvas);
+    const maps = new Map(Object.entries(images).map(([id, bytes]) => [id, Uint8Array.from(bytes)]));
+    try {
+      return cases.map(({ scene, options }) => {
+        const view = SceneRenderer.sceneView(scene, undefined, 0, options);
+        renderer.render(view, maps);
+        const ctx = document.createElement('canvas').getContext('2d')!;
+        ctx.canvas.width = canvas.width;
+        ctx.canvas.height = canvas.height;
+        ctx.drawImage(canvas, 0, 0);
+        return Array.from(ctx.getImageData(0, 0, canvas.width, canvas.height).data);
+      });
+    } finally {
+      renderer.destroy();
+    }
+  }, { cases: nightCases, images });
+
+  for (const [index, { name, scene, options }] of nightCases.entries()) {
+    const drawn = drawScene(scene, 0, options);
+    const size = options?.layout === 'portrait' ? scene.layouts.portrait!.size : scene.layouts.landscape.size;
+    const expected = composite(size, drawn.sprites, imageMap, drawn.smooth);
+    let total = 0;
+    let max = 0;
+    for (let i = 0; i < expected.length; i += 4) {
+      const diffs = [0, 1, 2, 3].map(c => Math.abs(expected[i + c]! - results[index]![i + c]!));
+      const d = Math.max(...diffs);
+      total += diffs.reduce((a, b) => a + b, 0);
+      if (d > max && !drawn.sprites.some(s => nearEdge(s, (i / 4) % size.width + 0.5, Math.floor(i / 4 / size.width) + 0.5))) max = d;
+    }
+    const mean = total / expected.length;
+    console.log(`${name}: max interior channel ${max}, mean ${mean.toFixed(3)}`);
+    expect(max, name).toBeLessThanOrEqual(8);
+    expect(mean, name).toBeLessThanOrEqual(1);
   }
 });

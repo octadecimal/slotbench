@@ -1216,6 +1216,37 @@ test('direct standing-carrier drag cancels on remote lamp Height edit without st
       expect(afterResize.hierarchy.elements.find(isLamp)!.height).toBe(77);
       await layers.getByRole('button', { name: 'Lamp', exact: true }).click();
       await expect(heightField).toHaveValue('77');
+
+      // Night group: slider from Day to 100%, Keep the reels bright, Color of the night, Soft shadows from the lamp, Back to day, undo/redo.
+      const nightSlider = page.getByRole('slider', { name: 'Day to night' });
+      await expect(nightSlider).toBeVisible();
+      await expect(page.getByText('Darkens the scene and lets its lamp do the work. Your pictures stay as they are.')).toBeVisible();
+      await edit(() => nightSlider.fill('80'));
+      expect((await readScene()).night).toEqual({ amount: 0.8, tint: '#263666', reels: 0.5 });
+
+      const reelsSlider = page.getByRole('slider', { name: 'Keep the reels bright' });
+      await expect(reelsSlider).toHaveValue('50');
+      await edit(() => reelsSlider.fill('75'));
+      expect((await readScene()).night?.reels).toBe(0.75);
+
+      const nightColor = page.getByLabel('Color of the night');
+      await edit(() => nightColor.fill('#1a2b4c'));
+      expect((await readScene()).night?.tint).toBe('#1a2b4c');
+
+      const softShadowsBtn = page.getByRole('button', { name: 'Soft shadows from the lamp' });
+      await expect(softShadowsBtn).toBeVisible();
+      await edit(() => softShadowsBtn.click());
+      await expect(page.getByText('The pieces cast soft shadows from the lamp. By day they are hard. Add a sun, and it takes over by day.')).toBeVisible();
+
+      // Undo soft shadows -> button returns.
+      await edit(() => page.getByRole('button', { name: 'Undo' }).click());
+      await expect(softShadowsBtn).toBeVisible();
+
+      // Back to day removes night in one edit and undo restores it.
+      await edit(() => page.getByRole('button', { name: 'Back to day' }).click());
+      expect((await readScene()).night).toBeUndefined();
+      await edit(() => page.getByRole('button', { name: 'Undo' }).click());
+      expect((await readScene()).night).toEqual({ amount: 0.8, tint: '#1a2b4c', reels: 0.75 });
     });
   } finally {
     await context.close();

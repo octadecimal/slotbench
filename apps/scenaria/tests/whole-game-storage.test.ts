@@ -443,6 +443,10 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
     'looks[].light.tint': { kind: 'covered-by-parent' },
     'looks[].sun': { kind: 'covered-by-parent' },
     'looks[].sun.strength': { kind: 'covered-by-parent' },
+    night: { kind: 'covered-by-parent' },
+    'night.amount': { kind: 'covered-by-parent' },
+    'night.tint': { kind: 'covered-by-parent' },
+    'night.reels': { kind: 'covered-by-parent' },
     'animation.motion': { kind: 'kept-animation', mutate: t => { t.animation!.motion = 'c'.repeat(64); } },
     'animation.pictures': { kind: 'kept-animation', mutate: t => { t.animation!.pictures.push('p2'); } },
     'animation.fitted': { kind: 'kept-animation', mutate: t => { t.animation!.fitted = []; } },
@@ -1342,6 +1346,50 @@ void test('atomic carrier move persists, undoes, redoes, rejects with lighting o
   const recoveredDb = openDatabase(join(recovered, 'scenaria.sqlite'));
   try {
     assert.deepEqual(recoveredDb.read(tx => openScene(tx, scope)).scene, redone.scene);
+  } finally {
+    recoveredDb.close();
+  }
+});
+
+void test('SetSceneNight persists, rebases across concurrent piece move, rejects with lighting off, and recovers through backup', async t => {
+  const { db, dir, scope, initial } = await seedWholeGameDb(t);
+  const night = { amount: 0.75, tint: '#263666', reels: 0.5 };
+  const nightEdit = { type: 'SetSceneNight' as const, night };
+
+  assert.throws(() => db.write(tx => editScene(tx, scope, {
+    commandId: 'night-off', expectedRevision: initial.revisionId, target: 'bg', edit: nightEdit,
+  }, { actor: 'artist' }, { wholeGame: false, sceneLighting: true })), WholeGameDisabled);
+
+  assert.throws(() => db.write(tx => editScene(tx, scope, {
+    commandId: 'night-no-lighting', expectedRevision: initial.revisionId, target: 'bg', edit: nightEdit,
+  }, { actor: 'artist' }, { wholeGame: true, sceneLighting: false })), /wholeGame.*light|lighting/);
+
+  const moved = db.write(tx => editScene(tx, scope, {
+    commandId: 'move-piece', expectedRevision: initial.revisionId, target: 'host',
+    edit: { type: 'MoveElement', position: { x: 111, y: 122 } },
+  }, { actor: 'artist' }, { wholeGame: true, sceneLighting: true }));
+
+  const rebased = db.write(tx => editScene(tx, scope, {
+    commandId: 'night-rebase', expectedRevision: initial.revisionId, target: 'bg', edit: nightEdit,
+  }, { actor: 'artist' }, { wholeGame: true, sceneLighting: true }));
+  assert.equal(rebased.rebased, true);
+  assert.deepEqual(rebased.scene.night, night);
+  assert.deepEqual(rebased.scene.layouts.landscape.placements.host!.position, { x: 111, y: 122 });
+
+  const compared = db.read(tx => compareRevision(tx, scope, initial.revisionId, { wholeGame: true, sceneLighting: false }));
+  assert.equal(compared.changes, null);
+  assert.throws(() => db.write(tx => restore(tx, scope, {
+    commandId: 'restore-off', expectedRevision: rebased.scene.revisionId, revisionId: initial.revisionId,
+  }, { wholeGame: true, sceneLighting: false })), /night|lighting/i);
+
+  const remote = memoryStore();
+  const point = await backupPoint(dir, remote);
+  const recovered = mkdtempSync(join(tmpdir(), 'wg-6d-night-'));
+  t.after(() => rmSync(recovered, { recursive: true, force: true }));
+  await restorePoint(point, recovered, remote);
+  const recoveredDb = openDatabase(join(recovered, 'scenaria.sqlite'));
+  try {
+    assert.deepEqual(recoveredDb.read(tx => openScene(tx, scope)).scene, rebased.scene);
   } finally {
     recoveredDb.close();
   }

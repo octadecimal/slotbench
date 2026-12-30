@@ -2,13 +2,16 @@ import { shadowPictureSprites, prepareSceneDrawing } from '@slotbench/scene';
 import { createSceneRenderer } from '../../../../libs/scenaria/renderer/index.ts';
 import { benchmarkLightPosition, syntheticLightImages, syntheticScene, withDaylight } from './synthetic.ts';
 
-const daylight = new URLSearchParams(location.search).has('sun');
+const params = new URLSearchParams(location.search);
+const daylight = params.has('sun');
+const nightMode = params.has('night');
 const canvas = document.querySelector('canvas')!;
 const toggle = document.querySelector<HTMLButtonElement>('#toggle')!;
 const show = (id: string, value: number) => { document.getElementById(id)!.textContent = value.toFixed(2) + ' ms'; };
 
 async function measure() {
-  const scene = daylight ? withDaylight(syntheticScene(true)) : syntheticScene(true);
+  const baseScene = daylight ? withDaylight(syntheticScene(true)) : syntheticScene(true);
+  const scene = nightMode ? { ...baseScene, night: { amount: 1, tint: '#263666', reels: 0.5 } } : baseScene;
   const images = syntheticLightImages(scene);
   const draw = prepareSceneDrawing(scene);
   const renderer = await createSceneRenderer(canvas);

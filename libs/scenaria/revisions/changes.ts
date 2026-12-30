@@ -80,6 +80,9 @@ export function independent(scene: BuiltScene, a: Change, b: Change) {
     }
     return [target];
   };
+  if (a.edit.type === 'SetSceneNight' || b.edit.type === 'SetSceneNight') {
+    return a.edit.type !== b.edit.type;
+  }
   if (a.edit.type === 'SetSceneLight' || b.edit.type === 'SetSceneLight'
     || a.edit.type === 'SetLightShadows' || b.edit.type === 'SetLightShadows'
     || a.edit.type === 'SetSceneGround' || b.edit.type === 'SetSceneGround') {
@@ -307,6 +310,9 @@ export function checkLightRestore(from: BuiltScene, target: BuiltScene, equal: (
   if (!equal(from.layouts.landscape.ground, target.layouts.landscape.ground)
     || !equal(from.layouts.portrait?.ground, target.layouts.portrait?.ground)) {
     throw new SceneConflict('Cannot restore different ground');
+  }
+  if (!equal(from.night, target.night)) {
+    throw new SceneConflict('Cannot restore different night');
   }
   const oldElements = new Map(from.hierarchy.elements.map(e => [e.id, e]));
   const newElements = new Map(target.hierarchy.elements.map(e => [e.id, e]));
@@ -721,6 +727,9 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
     }
   }
   if (allowLighting) {
+    if (!equal(current.night, target.night)) {
+      changes.push({ target: bgId, edit: { type: 'SetSceneNight', night: target.night ?? null } });
+    }
     for (const layout of ['landscape', 'portrait'] as const) {
       const old = current.layouts[layout]?.ground;
       const next = target.layouts[layout];

@@ -277,6 +277,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
         const previous = before ? sceneView(before) : inspection?.before;
         const options = {
           ...(draft && 'direction' in draft && { sun: draft }),
+          ...(draft && 'night' in draft && { night: draft.night }),
           ...(groundDraft && { ground: groundDraft }),
           ...(heightDraft !== undefined && { height: heightDraft }),
         };

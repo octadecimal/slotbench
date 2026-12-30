@@ -70,7 +70,7 @@ function buildLayer(view: View, images: Images, texture: TextureLookup,
       throw new RangeError('Missing or incorrectly sized RGBA image ' + imageId);
     }
     const sourceId = item.kind === 'lightEffect' ? lightEffectSource(item) : undefined;
-    const source = sourceId === undefined ? (item.kind === 'lightEffect' ? null : undefined) : images.get(sourceId);
+    const source = sourceId === undefined ? (item.imageId === ':light:spot' ? null : undefined) : images.get(sourceId);
     const parent = inReels ? reels! : layer;
     const sprite = parent.addChild(new Sprite({ texture: texture(pixels, size, smooth, source), label: inReels ? imageId : elementId }));
     const matrix = new Matrix(m.a, m.b, m.c, m.d, m.tx, m.ty);

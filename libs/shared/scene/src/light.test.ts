@@ -185,3 +185,124 @@ it("gives the pool full strength at half its depth, caps halo at 2/3 reach, and 
   expect(previewHalo.transform.a * 64).toBeCloseTo(20, 6);
   expect(() => drawScene(doc, 0, { height: 0 })).toThrow(/height/i);
 });
+
+it("validates night, rejects it in frozen schema, and draws front/back multiply sheets", () => {
+  const doc = BuiltScene.parse({
+    ...base,
+    night: { amount: 1, tint: "#263666", reels: 0.5 },
+  });
+  expect(Frozen.safeParse(doc).success).toBe(false);
+  for (const bad of [
+    { amount: 0, tint: "#263666", reels: 0.5 },
+    { amount: 1.1, tint: "#263666", reels: 0.5 },
+    { amount: 0.5, tint: "blue", reels: 0.5 },
+    { amount: 0.5, tint: "#263666", reels: -0.1 },
+    { amount: 0.5, tint: "#263666", reels: 1.1 },
+  ]) {
+    expect(() => BuiltScene.parse({ ...base, night: bad })).toThrow();
+  }
+
+  const drawn = drawScene(doc);
+  expect(drawn.smooth).toBe(true);
+  const effects = drawn.sprites.filter((s) => s.kind === "lightEffect");
+  // No lamp -> only the front sheet, with multiply blend.
+  expect(effects).toHaveLength(1);
+  expect(effects[0]!.blend).toBe("multiply");
+  expect(drawn.sprites.at(-1)).toBe(effects[0]);
+
+  // lighting: false and night: false both omit the night sheets.
+  expect(
+    drawScene(doc, 0, { lighting: false }).sprites.some(
+      (s) => s.kind === "lightEffect",
+    ),
+  ).toBe(false);
+  expect(
+    drawScene(doc, 0, { night: false }).sprites.some(
+      (s) => s.kind === "lightEffect",
+    ),
+  ).toBe(false);
+
+  // With a lamp, both back sheet (after background) and front sheet (before halo) are drawn.
+  const lit = BuiltScene.parse({
+    ...scene(),
+    night: { amount: 1, tint: "#263666", reels: 0.5 },
+  });
+  const litDrawn = drawScene(lit);
+  const litEffects = litDrawn.sprites.filter((s) => s.kind === "lightEffect");
+  const multiplies = litEffects.filter((s) => s.blend === "multiply");
+  expect(multiplies).toHaveLength(2);
+  expect(litDrawn.sprites.at(-1)?.blend).toBe("screen");
+  expect(litDrawn.sprites.at(-2)).toBe(multiplies[1]);
+
+  // Out-of-range preview night options throw RangeError.
+  for (const bad of [
+    { amount: 0, tint: "#263666", reels: 0.5 },
+    { amount: 1.1, tint: "#263666", reels: 0.5 },
+    { amount: 0.5, tint: "bad", reels: 0.5 },
+    { amount: 0.5, tint: "#263666", reels: -0.1 },
+    { amount: 0.5, tint: "#263666", reels: 1.1 },
+  ]) {
+    expect(() => drawScene(doc, 0, { night: bad })).toThrow(RangeError);
+  }
+
+  // Night color with 0 channel, hidden background, hidden reels, portrait, and look.
+  const zeroTint = BuiltScene.parse({
+    ...scene(),
+    night: { amount: 1, tint: "#000033", reels: 0.5 },
+  });
+  const bgId = zeroTint.hierarchy.elements.find((e) => e.kind === "background")!.id;
+  const reelsId = zeroTint.hierarchy.elements.find((e) => e.kind === "reels")!.id;
+  const hiddenBg = structuredClone(zeroTint);
+  hiddenBg.layouts.landscape.placements[bgId]!.visible = false;
+  // Hidden background -> no back sheet, only front sheet.
+  expect(
+    drawScene(hiddenBg).sprites.filter(
+      (s) => s.kind === "lightEffect" && s.elementId === ":light:night",
+    ),
+  ).toHaveLength(1);
+
+  const hiddenReels = structuredClone(zeroTint);
+  hiddenReels.layouts.landscape.placements[reelsId]!.visible = false;
+  const frontHiddenReels = drawScene(hiddenReels).sprites.find(
+    (s) => s.kind === "lightEffect" && s.elementId === ":light:night" && s.imageId.includes('"front"'),
+  )!;
+  expect(frontHiddenReels.imageId).not.toContain('"reelsBox"');
+
+  // Sun + lamp handoff: at full night, sun shadows are gone; at half night both cast.
+  const sunAndLamp = BuiltScene.parse({
+    ...scene(),
+    hierarchy: {
+      ...scene().hierarchy,
+      roots: ["sun", ...scene().hierarchy.roots],
+      elements: [
+        ...scene().hierarchy.elements.map((e) =>
+          e.kind === "prop" && e.id !== "lamp" && !e.children.includes("lamp")
+            ? { ...e, lit: { amount: 1 } }
+            : e,
+        ),
+        { kind: "light", id: "sun", name: "Sun", sun: { direction: 90, rise: 45 } },
+      ],
+    },
+    layouts: {
+      ...scene().layouts,
+      landscape: {
+        ...scene().layouts.landscape,
+        placements: {
+          ...scene().layouts.landscape.placements,
+          sun: placement,
+        },
+      },
+    },
+    night: { amount: 1, tint: "#263666", reels: 0.5 },
+  });
+  const fullNightDrawn = drawScene(sunAndLamp);
+  // At full night, sun shadows are not drawn, and lit props still hide their painted shadows.
+  expect(fullNightDrawn.sprites.some((s) => s.kind === "shadow")).toBe(false);
+  // Lamp halo at full night has attenuated strength 0.8 - 0.25 = 0.55 * 0.6.
+  expect(fullNightDrawn.sprites.at(-1)?.opacity).toBeCloseTo(0.6 * 0.55, 6);
+  // Half night draws both sun and lamp shadows without exceeding unit weight sum > 1.13.
+  const halfNightDrawn = drawScene(sunAndLamp, 0, {
+    night: { amount: 0.5, tint: "#263666", reels: 0.5 },
+  });
+  expect(halfNightDrawn.sprites.filter((s) => s.kind === "lightEffect" && s.blend === "multiply").length).toBeGreaterThan(2);
+});

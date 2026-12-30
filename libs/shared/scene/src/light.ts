@@ -1,6 +1,6 @@
 import { type Matrix, type SceneNode, type Sprite } from "./drawing.js";
-import type { Dimensions, Point } from "./geometry.js";
-import type { isLamp, isSun, Layout, Look, Placement } from "./scene.js";
+import type { Dimensions, Point, Region } from "./geometry.js";
+import type { isLamp, isSun, Layout, Look, Placement, SceneNight } from "./scene.js";
 
 type Lamp = Extract<Parameters<typeof isLamp>[0], { reach: number }>;
 type Sun = Extract<Parameters<typeof isSun>[0], { sun: object }>;
@@ -127,12 +127,20 @@ export function sceneSun(
   };
 }
 
-function sunTint(share: number, weight = 1) {
+function rgbChannels(hex: string): [number, number, number] {
+  return [
+    Number.parseInt(hex.slice(1, 3), 16) / 255,
+    Number.parseInt(hex.slice(3, 5), 16) / 255,
+    Number.parseInt(hex.slice(5, 7), 16) / 255,
+  ];
+}
+
+function toHex(channels: readonly [number, number, number]) {
   return (
     "#" +
-    [0.48, 0.61, 0.77]
-      .map((channel) =>
-        Math.round(255 * (1 - share * (1 - channel)) ** weight)
+    channels
+      .map((c) =>
+        Math.round(clamp(c) * 255)
           .toString(16)
           .padStart(2, "0"),
       )
@@ -140,18 +148,218 @@ function sunTint(share: number, weight = 1) {
   );
 }
 
+function sunTint(share: number, weight = 1) {
+  return toHex([
+    (1 - share * (1 - 0.48)) ** weight,
+    (1 - share * (1 - 0.61)) ** weight,
+    (1 - share * (1 - 0.77)) ** weight,
+  ]);
+}
+
+type NightLampSpec = {
+  x: number;
+  y: number;
+  floorY: number;
+  depth: number;
+  top: number;
+  reach: number;
+  strength: number;
+  tint: string;
+  poolFade: number;
+};
+
+type NightSheetSpec = {
+  layer: "front" | "back";
+  columns: number;
+  rows: number;
+  width: number;
+  height: number;
+  amount: number;
+  tint: string;
+  reels: number;
+  lamp?: NightLampSpec | undefined;
+  reelsBox?: { transform: Matrix; opening: Region } | undefined;
+};
+
+function nightLightAt(
+  x: number,
+  y: number,
+  b: readonly [number, number, number],
+  layoutHeight: number,
+  lamp?: NightLampSpec,
+) {
+  if (!lamp) return { bg: b, piece: b };
+  const w = rgbChannels(lamp.tint).map((c) => 0.1 + 0.9 * c) as [
+    number,
+    number,
+    number,
+  ];
+  const dist = Math.hypot(x - lamp.x, y - lamp.y);
+  const pieceShare = 1 - fade(dist / (1.3 * lamp.reach));
+  const glowShare = 0.55 * (1 - fade(dist / (0.22 * lamp.reach)));
+  let groundShare = 0;
+  if (y > lamp.top && lamp.poolFade > 0) {
+    const r =
+      y >= lamp.floorY
+        ? lamp.reach * lamp.depth
+        : Math.min(lamp.reach * lamp.depth, lamp.floorY - lamp.top);
+    const d = Math.hypot((x - lamp.x) / lamp.reach, (y - lamp.floorY) / r);
+    groundShare =
+      fade((y - lamp.top) / (0.1 * layoutHeight)) *
+      (1 - fade(d / 1.3)) *
+      lamp.poolFade;
+  }
+  const bgShare = Math.max(groundShare, glowShare);
+  const pieceMaxShare = Math.max(pieceShare, groundShare, glowShare);
+  const bg: [number, number, number] = [
+    Math.min(1, b[0] + (1 - b[0]) * bgShare * lamp.strength * w[0]),
+    Math.min(1, b[1] + (1 - b[1]) * bgShare * lamp.strength * w[1]),
+    Math.min(1, b[2] + (1 - b[2]) * bgShare * lamp.strength * w[2]),
+  ];
+  const piece: [number, number, number] = [
+    Math.min(1, b[0] + (1 - b[0]) * pieceMaxShare * lamp.strength * w[0]),
+    Math.min(1, b[1] + (1 - b[1]) * pieceMaxShare * lamp.strength * w[1]),
+    Math.min(1, b[2] + (1 - b[2]) * pieceMaxShare * lamp.strength * w[2]),
+  ];
+  return { bg, piece };
+}
+
+const nightSheetIdPrefix = ":light:night:";
+const nightSheetCache = new Map<string, Uint8Array>();
+
+function renderNightSheet(spec: NightSheetSpec): Uint8Array {
+  const { layer, columns, rows, width, height, amount, tint, reels, lamp, reelsBox } =
+    spec;
+  const nightRgb = rgbChannels(tint);
+  const b: [number, number, number] = [
+    1 - amount * (1 - nightRgb[0]),
+    1 - amount * (1 - nightRgb[1]),
+    1 - amount * (1 - nightRgb[2]),
+  ];
+  let invReels:
+    | {
+        det: number;
+        m: Matrix;
+        opening: Region;
+        sx: number;
+        sy: number;
+        scale672: number;
+      }
+    | undefined;
+  if (layer === "front" && reels > 0 && reelsBox) {
+    const m = reelsBox.transform;
+    const det = m.a * m.d - m.b * m.c;
+    if (det && Number.isFinite(det)) {
+      invReels = {
+        det,
+        m,
+        opening: reelsBox.opening,
+        sx: Math.hypot(m.a, m.b),
+        sy: Math.hypot(m.c, m.d),
+        scale672: 672 / Math.min(width, height),
+      };
+    }
+  }
+  const rgba = new Uint8Array(columns * rows * 4);
+  for (let j = 0; j < rows; j++) {
+    const y = ((j + 0.5) / rows) * height;
+    for (let i = 0; i < columns; i++) {
+      const x = ((i + 0.5) / columns) * width;
+      const { bg, piece } = nightLightAt(x, y, b, height, lamp);
+      let r: number;
+      let g: number;
+      let bl: number;
+      if (layer === "back") {
+        r = piece[0] > 0 ? Math.min(1, bg[0] / piece[0]) : 1;
+        g = piece[1] > 0 ? Math.min(1, bg[1] / piece[1]) : 1;
+        bl = piece[2] > 0 ? Math.min(1, bg[2] / piece[2]) : 1;
+      } else {
+        r = piece[0];
+        g = piece[1];
+        bl = piece[2];
+        if (invReels) {
+          const { det, m, opening, sx, sy, scale672 } = invReels;
+          const dx = x - m.tx;
+          const dy = y - m.ty;
+          const u = (m.d * dx - m.c * dy) / det;
+          const v = (m.a * dy - m.b * dx) / det;
+          if (
+            u >= opening.x &&
+            u <= opening.x + opening.width &&
+            v >= opening.y &&
+            v <= opening.y + opening.height
+          ) {
+            const dist = Math.min(
+              (u - opening.x) * sx,
+              (opening.x + opening.width - u) * sx,
+              (v - opening.y) * sy,
+              (opening.y + opening.height - v) * sy,
+            );
+            const boost = reels * fade((dist * scale672 + 6) / 16);
+            r = r + (1 - r) * boost;
+            g = g + (1 - g) * boost;
+            bl = bl + (1 - bl) * boost;
+          }
+        }
+      }
+      const idx = (j * columns + i) * 4;
+      rgba[idx] = Math.round(clamp(r) * 255);
+      rgba[idx + 1] = Math.round(clamp(g) * 255);
+      rgba[idx + 2] = Math.round(clamp(bl) * 255);
+      rgba[idx + 3] = 255;
+    }
+  }
+  return rgba;
+}
+
+function nightSheetSprite(spec: NightSheetSpec): Sprite {
+  const { columns, rows, width, height } = spec;
+  return {
+    kind: "lightEffect",
+    elementId: ":light:night",
+    imageId: nightSheetIdPrefix + JSON.stringify(spec),
+    size: { width: columns, height: rows },
+    transform: {
+      a: width / columns,
+      b: 0,
+      c: 0,
+      d: height / rows,
+      tx: 0,
+      ty: 0,
+    },
+    opacity: 1,
+    tint: "#ffffff",
+    blend: "multiply",
+  };
+}
+
 export function drawLight(
   lamp: ReturnType<typeof sceneLight>,
   pieces: LitPiece[],
   sun?: ReturnType<typeof sceneSun>,
+  night?: {
+    night: SceneNight;
+    size: Dimensions;
+    hasBackground: boolean;
+    reelsBox?: { transform: Matrix; opening: Region } | undefined;
+  },
 ) {
   const ground: Sprite[] = [];
   let halo: Sprite | undefined;
+  let nightBack: Sprite | undefined;
+  let nightFront: Sprite | undefined;
+  const nightAmount = night?.night.amount ?? 0;
+  let nightLamp: NightLampSpec | undefined;
+  let nightBase: [number, number, number] | undefined;
+
   if (lamp) {
     const { id, x, y, floorY, depth, top, height, reach, strength, tint } =
       lamp;
     const poolEdge = Math.min(reach * depth, floorY - top);
-    if (poolEdge > 0) {
+    const poolFade = poolEdge > 0 ? fade(poolEdge / (0.5 * reach * depth)) : 0;
+    nightLamp = { x, y, floorY, depth, top, reach, strength, tint, poolFade };
+    const poolOpacity = strength * 0.36 * poolFade * (1 - nightAmount);
+    if (poolEdge > 0 && poolOpacity > 0) {
       ground.push(
         spot(
           id,
@@ -159,138 +367,246 @@ export function drawLight(
           floorY,
           reach * 2,
           poolEdge * 2,
-          strength * 0.36 * fade(poolEdge / (0.5 * reach * depth)),
+          poolOpacity,
           tint,
           "screen",
         ),
       );
     }
-    const diameter = Math.min((reach * 2) / 3, height * 4);
-    halo = spot(id, x, y, diameter, diameter, strength * 0.8, tint, "screen");
+    const diameter = Math.min(
+      ((reach * 2) / 3) * (1 - 0.6 * nightAmount),
+      height * 4,
+    );
+    const haloOpacity = strength * (0.8 - 0.25 * nightAmount);
+    if (diameter > 0 && haloOpacity > 0) {
+      halo = spot(id, x, y, diameter, diameter, haloOpacity, tint, "screen");
+    }
   }
-  const light = sun ?? lamp;
-  if (!light) return { ground, halo };
-  const { top, depth, strength } = light;
-  for (const { sprite, foot, elementId, amount } of pieces) {
-    if (!amount) continue;
-    const { size, transform: m, opacity, imageId } = sprite;
-    const frame = sprite.kind === "frame";
-    const dx = lamp && !sun ? foot.x - lamp.x : 0;
-    const dz = lamp && !sun ? (foot.y - lamp.floorY) / depth : 0;
-    const distance = Math.hypot(dx, dz);
-    const power =
-      lamp && !sun ? strength / (1 + (distance / lamp.reach) ** 2) : strength;
-    const h = size.height * Math.hypot(m.c, m.d);
-    const w = size.width * Math.hypot(m.a, m.b);
-    const distanceToHorizon = foot.y - top;
+  if (night) {
+    const { amount, tint, reels } = night.night;
+    const nightRgb = rgbChannels(tint);
+    nightBase = [
+      1 - amount * (1 - nightRgb[0]),
+      1 - amount * (1 - nightRgb[1]),
+      1 - amount * (1 - nightRgb[2]),
+    ];
+    const columns = Math.max(1, Math.round(night.size.width / 8));
+    const rows = Math.max(1, Math.round(night.size.height / 8));
+    if (night.hasBackground && nightLamp) {
+      nightBack = nightSheetSprite({
+        layer: "back",
+        columns,
+        rows,
+        width: night.size.width,
+        height: night.size.height,
+        amount,
+        tint,
+        reels: 0,
+        lamp: nightLamp,
+      });
+    }
+    nightFront = nightSheetSprite({
+      layer: "front",
+      columns,
+      rows,
+      width: night.size.width,
+      height: night.size.height,
+      amount,
+      tint,
+      reels,
+      ...(nightLamp && { lamp: nightLamp }),
+      ...(night.reelsBox && { reelsBox: night.reelsBox }),
+    });
+  }
 
-    if (distanceToHorizon > 0) {
-      const patchHeight = Math.min(w * depth * 0.16, distanceToHorizon * 2);
-      const patch =
-        amount * opacity * 0.78 * fade(distanceToHorizon / (w * depth * 0.08));
-      if (!frame)
-        ground.push(
-          spot(
-            elementId,
-            foot.x,
-            foot.y,
-            w * 0.55,
-            patchHeight,
-            sun ? 1 : patch,
-            sun ? sunTint(patch * strength) : black,
-            sun ? "multiply" : undefined,
-          ),
-        );
+  const sunStrength = sun ? sun.strength * (1 - nightAmount) : 0;
+  const lampShadowScale = night ? (sun ? nightAmount ** 0.7 : 1) : sun ? 0 : 1;
 
-      const near = lamp && !sun ? fade(distance / lamp.height) : 1;
-      const directionX = sun?.directionX ?? (distance ? dx / distance : 0);
-      const directionZ = sun?.directionZ ?? (distance ? dz / distance : 0);
-      const length =
-        h *
-        (sun?.length ?? Math.min(2.6, 0.45 + distance / lamp!.height / 6)) *
-        near;
-      const alpha =
-        amount *
-        (sun ? opacity * power : Math.min(0.92, opacity * power * near));
-      const softness = sun || frame ? 3 : 3 * clamp(distance / lamp!.reach);
-      const low = Math.floor(softness);
-      const fraction = softness - low;
-      const forward = fade((directionZ + 0.22) / 0.44);
+  const casters: Array<{ kind: "sun" | "lamp" }> = [];
+  if (sun && sunStrength > 0) casters.push({ kind: "sun" });
+  if (lamp && lampShadowScale > 0) casters.push({ kind: "lamp" });
 
-      // Project the world-space silhouette around its contact, then shorten it at the horizon.
-      for (const [sign, weight] of [
-        [-1, 1 - forward],
-        [1, forward],
-      ] as const) {
-        if (!weight || !alpha) continue;
-        const skew = (directionX * length) / h;
-        const flat =
-          sign * Math.max(0.12, (Math.abs(directionZ) * length * depth) / h);
-        const border = frame
-          ? 4 * framePadding(size)
-          : softnessRadius(size, 3) + mipBorder;
-        const back = Math.max(
-          0,
-          ...[-border, size.width + border].flatMap((u) =>
-            [-border, size.height + border].map(
-              (v) => flat * (m.b * u + m.d * v + m.ty - foot.y),
+  for (const caster of casters) {
+    const isSunCaster = caster.kind === "sun";
+    const top = isSunCaster ? sun!.top : lamp!.top;
+    const depth = isSunCaster ? sun!.depth : lamp!.depth;
+    const strength = isSunCaster ? sunStrength : lamp!.strength;
+
+    for (const { sprite, foot, elementId, amount } of pieces) {
+      if (!amount) continue;
+      const { size, transform: m, opacity, imageId } = sprite;
+      const frame = sprite.kind === "frame";
+      const dx = !isSunCaster ? foot.x - lamp!.x : 0;
+      const dz = !isSunCaster ? (foot.y - lamp!.floorY) / depth : 0;
+      const distance = Math.hypot(dx, dz);
+      const power = !isSunCaster
+        ? strength / (1 + (distance / lamp!.reach) ** 2)
+        : strength;
+      const h = size.height * Math.hypot(m.c, m.d);
+      const w = size.width * Math.hypot(m.a, m.b);
+      const distanceToHorizon = foot.y - top;
+
+      if (distanceToHorizon > 0) {
+        const patchHeight = Math.min(w * depth * 0.16, distanceToHorizon * 2);
+        const patch =
+          amount *
+          opacity *
+          0.78 *
+          fade(distanceToHorizon / (w * depth * 0.08)) *
+          (isSunCaster ? 1 : lampShadowScale);
+        if (!frame && patch > 0)
+          ground.push(
+            spot(
+              elementId,
+              foot.x,
+              foot.y,
+              w * 0.55,
+              patchHeight,
+              isSunCaster ? 1 : patch,
+              isSunCaster ? sunTint(patch * strength) : black,
+              isSunCaster ? "multiply" : undefined,
             ),
-          ),
-        );
-        const shorten = back > distanceToHorizon ? distanceToHorizon / back : 1;
-        const horizonFade = fade((shorten * Math.abs(flat)) / 0.12);
-        const shadowAlpha = sun
-          ? alpha * horizonFade
-          : (1 - (1 - alpha) ** weight) * horizonFade;
-        if (!shadowAlpha) continue;
-        const across = skew * shorten;
-        const down = flat * shorten;
-        const q: Matrix = {
-          a: m.a - across * m.b,
-          b: -down * m.b,
-          c: m.c - across * m.d,
-          d: -down * m.d,
-          tx: m.tx - across * (m.ty - foot.y),
-          ty: foot.y - down * (m.ty - foot.y),
-        };
-        for (const [step, mix] of [
-          [low, 1 - fraction],
-          [low + 1, fraction],
+          );
+
+        const near = !isSunCaster ? fade(distance / lamp!.height) : 1;
+        const directionX = isSunCaster
+          ? sun!.directionX
+          : distance
+            ? dx / distance
+            : 0;
+        const directionZ = isSunCaster
+          ? sun!.directionZ
+          : distance
+            ? dz / distance
+            : 0;
+        const length =
+          h *
+          (isSunCaster
+            ? sun!.length
+            : Math.min(2.6, 0.45 + distance / lamp!.height / 6)) *
+          near;
+        const alpha =
+          amount *
+          (isSunCaster
+            ? opacity * power
+            : Math.min(0.92, opacity * power * near));
+        const softness =
+          isSunCaster || frame ? 3 : 3 * clamp(distance / lamp!.reach);
+        const low = Math.floor(softness);
+        const fraction = softness - low;
+        const forward = fade((directionZ + 0.22) / 0.44);
+
+        const nightLampT =
+          !isSunCaster && night && nightBase
+            ? (() => {
+                const bgFoot = nightLightAt(
+                  foot.x,
+                  foot.y,
+                  nightBase,
+                  night.size.height,
+                  nightLamp,
+                ).bg;
+                return [
+                  bgFoot[0] > 0
+                    ? Math.min(1, (nightAmount * nightBase[0]) / bgFoot[0])
+                    : 1,
+                  bgFoot[1] > 0
+                    ? Math.min(1, (nightAmount * nightBase[1]) / bgFoot[1])
+                    : 1,
+                  bgFoot[2] > 0
+                    ? Math.min(1, (nightAmount * nightBase[2]) / bgFoot[2])
+                    : 1,
+                ] as const;
+              })()
+            : undefined;
+
+        // Project the world-space silhouette around its contact, then shorten it at the horizon.
+        for (const [sign, weight] of [
+          [-1, 1 - forward],
+          [1, forward],
         ] as const) {
-          if (!mix) continue;
-          const pad = frame
-            ? framePadding(size)
-            : softnessRadius(size, step) + mipBorder;
-          const picture = frame ? framePictureSize(size) : size;
-          const scaleX = size.width / picture.width;
-          const scaleY = size.height / picture.height;
-          ground.push({
-            kind: "lightEffect",
-            elementId,
-            imageId: frame
-              ? `:light:frame:${size.width}:${size.height}:${imageId}`
-              : lightPictureId(imageId, step, pad),
-            size: {
-              width: picture.width + 2 * pad,
-              height: picture.height + 2 * pad,
-            },
-            transform: {
-              a: q.a * scaleX,
-              b: q.b * scaleX,
-              c: q.c * scaleY,
-              d: q.d * scaleY,
-              tx: q.tx - (q.a * scaleX + q.c * scaleY) * pad,
-              ty: q.ty - (q.b * scaleX + q.d * scaleY) * pad,
-            },
-            tint: sun ? sunTint(shadowAlpha, weight) : black,
-            opacity: sun ? 1 : 1 - (1 - shadowAlpha) ** mix,
-            ...(sun && { blend: "multiply" as const }),
-          });
+          if (!weight || !alpha) continue;
+          const skew = (directionX * length) / h;
+          const flat =
+            sign * Math.max(0.12, (Math.abs(directionZ) * length * depth) / h);
+          const border = frame
+            ? 4 * framePadding(size)
+            : softnessRadius(size, 3) + mipBorder;
+          const back = Math.max(
+            0,
+            ...[-border, size.width + border].flatMap((u) =>
+              [-border, size.height + border].map(
+                (v) => flat * (m.b * u + m.d * v + m.ty - foot.y),
+              ),
+            ),
+          );
+          const shorten =
+            back > distanceToHorizon ? distanceToHorizon / back : 1;
+          const horizonFade = fade((shorten * Math.abs(flat)) / 0.12);
+          const shadowAlpha = isSunCaster
+            ? alpha * horizonFade
+            : nightLampT
+              ? alpha * horizonFade * lampShadowScale
+              : (1 - (1 - alpha) ** weight) * horizonFade * lampShadowScale;
+          if (!shadowAlpha) continue;
+          const across = skew * shorten;
+          const down = flat * shorten;
+          const q: Matrix = {
+            a: m.a - across * m.b,
+            b: -down * m.b,
+            c: m.c - across * m.d,
+            d: -down * m.d,
+            tx: m.tx - across * (m.ty - foot.y),
+            ty: foot.y - down * (m.ty - foot.y),
+          };
+          for (const [step, mix] of [
+            [low, 1 - fraction],
+            [low + 1, fraction],
+          ] as const) {
+            if (!mix) continue;
+            const pad = frame
+              ? framePadding(size)
+              : softnessRadius(size, step) + mipBorder;
+            const picture = frame ? framePictureSize(size) : size;
+            const scaleX = size.width / picture.width;
+            const scaleY = size.height / picture.height;
+            const shadowTint = isSunCaster
+              ? sunTint(shadowAlpha, weight)
+              : nightLampT
+                ? toHex([
+                    (1 - shadowAlpha * (1 - nightLampT[0])) ** (weight * mix),
+                    (1 - shadowAlpha * (1 - nightLampT[1])) ** (weight * mix),
+                    (1 - shadowAlpha * (1 - nightLampT[2])) ** (weight * mix),
+                  ])
+                : black;
+            ground.push({
+              kind: "lightEffect",
+              elementId,
+              imageId: frame
+                ? `:light:frame:${size.width}:${size.height}:${imageId}`
+                : lightPictureId(imageId, step, pad),
+              size: {
+                width: picture.width + 2 * pad,
+                height: picture.height + 2 * pad,
+              },
+              transform: {
+                a: q.a * scaleX,
+                b: q.b * scaleX,
+                c: q.c * scaleY,
+                d: q.d * scaleY,
+                tx: q.tx - (q.a * scaleX + q.c * scaleY) * pad,
+                ty: q.ty - (q.b * scaleX + q.d * scaleY) * pad,
+              },
+              tint: shadowTint,
+              opacity: isSunCaster || nightLampT ? 1 : 1 - (1 - shadowAlpha) ** mix,
+              ...((isSunCaster || nightLampT) && { blend: "multiply" as const }),
+            });
+          }
         }
       }
     }
   }
-  return { ground, halo };
+  return { ground, halo, nightBack, nightFront };
 }
 
 function lightPictureId(id: string, step: number, pad: number) {
@@ -422,6 +738,24 @@ export function lightEffectPixels(
   images: ReadonlyMap<string, Uint8Array>,
 ) {
   if (sprite.imageId === spotId) return softSpot;
+  if (sprite.imageId.startsWith(nightSheetIdPrefix)) {
+    let rgba = nightSheetCache.get(sprite.imageId);
+    if (rgba) {
+      nightSheetCache.delete(sprite.imageId);
+      nightSheetCache.set(sprite.imageId, rgba);
+      return rgba;
+    }
+    const spec = JSON.parse(
+      sprite.imageId.slice(nightSheetIdPrefix.length),
+    ) as NightSheetSpec;
+    rgba = renderNightSheet(spec);
+    if (nightSheetCache.size >= 16) {
+      const oldest = nightSheetCache.keys().next().value;
+      if (oldest !== undefined) nightSheetCache.delete(oldest);
+    }
+    nightSheetCache.set(sprite.imageId, rgba);
+    return rgba;
+  }
   const frame = frameId.exec(sprite.imageId);
   const match = /^:light:([0-3]):(\d+):(.+)$/.exec(sprite.imageId);
   const id = frame?.[3] ?? match?.[3];

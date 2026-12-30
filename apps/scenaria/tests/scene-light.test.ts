@@ -526,3 +526,56 @@ void test('pool fades smoothly without jumping across the horizon and preview he
   }
   assert.ok(darkSamples > 0 && litSamples > 0, `expected both dark (${darkSamples}) and lit (${litSamples}) samples`);
 });
+
+void test('night keeps sky dark above horizon, lights piece and ground near lamp, and refuses split/repair', async t => {
+  const scene = syntheticScene();
+  const images = syntheticLightImages(scene);
+  // Put lamp high above horizon (lamp world y = 79 - 54 = 25, top=62, floorY=85) on the left.
+  scene.layouts.landscape.placements['piece-3']!.position = { x: 80, y: 79 };
+  scene.hierarchy.elements.find(isLamp)!.height = 60;
+  const night = { amount: 1, tint: '#263666', reels: 0.5 };
+  const withNight = structuredClone({ ...scene, night });
+  const noLamp = structuredClone(withNight);
+  noLamp.hierarchy.roots = noLamp.hierarchy.roots.filter(id => id !== 'lamp');
+  noLamp.hierarchy.elements = noLamp.hierarchy.elements.map(e =>
+    'children' in e ? { ...e, children: e.children.filter(c => c !== 'lamp') } : e,
+  ).filter(e => e.id !== 'lamp');
+  if (noLamp.looks) noLamp.looks = noLamp.looks.map(({ light: _l, ...rest }) => rest);
+  delete noLamp.layouts.landscape.placements.lamp;
+  if (noLamp.layouts.portrait) delete noLamp.layouts.portrait.placements.lamp;
+
+  const { size } = scene.layouts.landscape;
+  const rgbaLamp = composite(size, drawScene(withNight).sprites, images, true);
+  const rgbaNoLamp = composite(size, drawScene(noLamp).sprites, images, true);
+
+  // Far from lamp in the sky (x=280, y=15, well above ground.top=60), sky matches no-lamp within 8/255.
+  const skyIdx = (15 * size.width + 280) * 4;
+  for (let c = 0; c < 3; c++) {
+    assert.ok(Math.abs(rgbaLamp[skyIdx + c]! - rgbaNoLamp[skyIdx + c]!) <= 8,
+      `sky channel ${c} should stay dark: lamp=${rgbaLamp[skyIdx + c]} vs noLamp=${rgbaNoLamp[skyIdx + c]}`);
+  }
+  // Ground under lamp is clearly lighter with the lamp than without.
+  const lampNode = drawScene(withNight).nodes.get('lamp')!;
+  const gx = Math.round(lampNode.world.tx);
+  const gy = Math.round(lampNode.world.ty + 60 * Math.hypot(lampNode.world.a, lampNode.world.b));
+  const groundIdx = (gy * size.width + gx) * 4;
+  const lumLamp = rgbaLamp[groundIdx]! + rgbaLamp[groundIdx + 1]! + rgbaLamp[groundIdx + 2]!;
+  const lumNoLamp = rgbaNoLamp[groundIdx]! + rgbaNoLamp[groundIdx + 1]! + rgbaNoLamp[groundIdx + 2]!;
+  assert.ok(lumLamp > lumNoLamp + 30, `ground under lamp (${lumLamp}) should be lighter than without lamp (${lumNoLamp})`);
+
+  // Day (night: false) matches scene without night byte-for-byte.
+  assert.deepEqual(
+    composite(size, drawScene(withNight, 0, { night: false }).sprites, images, true),
+    composite(size, drawScene(scene).sprites, images, true),
+  );
+
+  // Split again and split corrections refuse a scene with night by name.
+  const f = await splitSetup(t);
+  await f.until(() => f.job().state === 'completed');
+  const base = builtScene(f);
+  const scope = { projectId: f.projectId, ownerId: f.ownerId };
+  const nightScene = { ...base, night };
+  f.db.write(tx => tx.run('UPDATE scene_revisions SET document = ? WHERE scene = ?', JSON.stringify(nightScene), base.sceneId));
+  assert.throws(() => f.db.read(tx => markedLayers(tx, scope, { revisionId: nightScene.revisionId, layer: 'foreground' })), /night/);
+  assert.throws(() => f.db.write(tx => splitAgain(tx, f.project, { requestId: 'again-night', method: 'combined' }, true)), /night/);
+});
