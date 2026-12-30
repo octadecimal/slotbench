@@ -173,6 +173,13 @@ describe("made-game soft special win", () => {
     ];
 
     for (const [name, round] of cases) {
+      const signFaded: unknown[] = [];
+      const unlisten = app.stage.running.listen((event, data) => {
+        if (event !== "faded") return;
+        const el = data["element"] as
+          { readonly scene?: string; readonly element?: string } | undefined;
+        if (el?.element === "special-win") signFaded.push(data);
+      });
       const started = app.clock.system.now();
       app.engine.wait();
       app.engine.present(answerFor(round));
@@ -182,6 +189,7 @@ describe("made-game soft special win", () => {
         await settleMicrotasks();
         if (signOf(app).pose.visible) sawSignVisible = true;
         if (lookOf(app) !== null) sawSecondLook = true;
+        expect(signOf(app).pose.opacity, `${name} sign opacity`).toBe(1);
         if (app.read("lifecycle") === "idle") break;
         app.clock.advance(16);
       }
@@ -196,8 +204,11 @@ describe("made-game soft special win", () => {
       for (let t = 0; t < 1040; t += 16) {
         await advance(app, 16);
         expect(signOf(app).pose.visible, `${name} after idle`).toBe(false);
+        expect(signOf(app).pose.opacity, `${name} opacity after idle`).toBe(1);
         expect(lookOf(app), `${name} look after idle`).toBeNull();
       }
+      unlisten();
+      expect(signFaded, `${name} must never fade special-win`).toEqual([]);
       expect(app.clock.waiting(), `${name} waiting after settle`).toBe(0);
     }
     expect(app.failures).toEqual([]);
