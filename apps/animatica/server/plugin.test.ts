@@ -7,7 +7,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { request } from "node:http";
+import { createServer as createHttpServer, request } from "node:http";
 import { createServer as createPortProbe } from "node:net";
 import { networkInterfaces } from "node:os";
 import { basename, join, relative } from "node:path";
@@ -16,7 +16,8 @@ import type { MotionDocument } from "@slotbench/motion";
 import { build, createLogger, createServer, resolveConfig } from "vite";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
-import { LARGEST_BODY_BYTES, LONGEST_WAIT_MS } from "./endpoint.ts";
+import { endpoint, LARGEST_BODY_BYTES, LONGEST_WAIT_MS } from "./endpoint.ts";
+import { openSceneFolder } from "./scene-folder.ts";
 import { repository } from "./settings.ts";
 import {
   ask,
@@ -670,4 +671,42 @@ describe("server startup, ports, copies, fs allowlist, and build exclusion", () 
       expect(own.filter((id) => id.startsWith("server/"))).toEqual([]);
     },
   );
+
+  it("answers 404 without reporting for a missing picture and 500 with reporting for an unreadable one", async () => {
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const store = await openSceneFolder(repository, gameFolder);
+    const reported: Error[] = [];
+    const server = createHttpServer(
+      endpoint(store, (err) => {
+        reported.push(err);
+      }),
+    );
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    onTestFinished(
+      () => new Promise<void>((resolve) => server.close(() => resolve())),
+    );
+    const address = server.address();
+    if (!address || typeof address === "string") {
+      throw new Error("Expected TCP server address.");
+    }
+
+    const missing = await ask(address.port, {
+      method: "GET",
+      path: "/scene-store/pictures/nonexistent-pic-123",
+    });
+    expect(missing.status).toBe(404);
+    expect(reported).toEqual([]);
+
+    await mkdir(join(gameFolder, "scene", "art", "unreadable-pic.png"), {
+      recursive: true,
+    });
+    const unreadable = await ask(address.port, {
+      method: "GET",
+      path: "/scene-store/pictures/unreadable-pic",
+    });
+    expect(unreadable.status).toBe(500);
+    expect(reported).toHaveLength(1);
+  });
 });
