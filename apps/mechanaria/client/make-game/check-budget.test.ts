@@ -7,7 +7,11 @@ import {
   type Library,
 } from "mechanaria-engine-core/contract";
 import { clock } from "mechanaria-engine-core/systems/clock";
-import { stage } from "mechanaria-engine-core/systems/frontend/stage";
+import {
+  stage,
+  symbolGlowDimensions,
+} from "mechanaria-engine-core/systems/frontend/stage";
+import { readScene, restBoxes } from "mechanaria-engine-frontend/scene";
 import { readGameFolder } from "mechanaria-game-folder";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -977,6 +981,157 @@ describe("picture cost budget", () => {
       ).toBeGreaterThan(101.0);
       // 64 px max core + 2 * 10 px pad = 84 / 64 = 1.3125x the drawn winner width.
       expect(maxGlowWidth / maxWinnerWidth).toBeCloseTo(84 / 64, 4);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("matches stage-drawn width for every winner, glow, and outer-reel symbol in both layouts even when the winning symbol scale changes", async () => {
+    const root = await mkdtemp(join(tmpdir(), "mechanaria-budget-live-"));
+    try {
+      const input = join(root, "pictures");
+      await samplePictures(input);
+      const listPath = join(input, "pictures.json");
+      const list = picturesSchema.parse(
+        JSON.parse(await readFile(listPath, "utf8")),
+      );
+      await writeFile(
+        listPath,
+        JSON.stringify({ ...list, wins: { style: "symbols" } }),
+      );
+      const symbolsDir = join(root, "symbols");
+      await makeGame(input, symbolsDir);
+
+      const opened = await readGameFolder(symbolsDir);
+      const imageInfo = await readGameImageInfo(symbolsDir, opened.manifest);
+      const baseScene = scenesOf(opened)["pocket-table"]!;
+
+      // Enlarge `high-1` (the 5-of-a-kind winning symbol in Sample Six's big-win) from 0.84 to 1.05
+      // so resting cells (where only 1 of row 1's 5 cells is high-1) differ sharply from big-win.
+      const scaledDoc = structuredClone(baseScene.document);
+      for (const sym of scaledDoc.symbols ?? []) {
+        if (sym.id === "high-1") sym.scale = 1.05;
+      }
+      const scaledScene = readScene(scaledDoc);
+
+      for (const [tag, scene, expectedScale] of [
+        ["default-0.84", baseScene, 0.84],
+        ["scaled-1.05", scaledScene, 1.05],
+      ] as const) {
+        const result = await checkBudget({
+          game: opened.game,
+          scene,
+          rounds: opened.rounds,
+          math: opened.math,
+          imageInfo,
+        });
+        expect(result.problems, `${tag} budget problems`).toEqual([]);
+
+        const landReelsGrid = restBoxes(scene).get("reel-cells")!.grid;
+        for (const layoutName of ["landscape", "portrait"] as const) {
+          const layout =
+            layoutName === "portrait" && scene.portrait
+              ? scene.portrait
+              : scene;
+          const reelsWorld = layout.nodes.get("reel-cells")!.world;
+          const scaleX = Math.hypot(reelsWorld.a, reelsWorld.b);
+          const high1 = layout.symbols.get("high-1")!;
+          const high1Info = imageInfo.get(high1.symbol.id);
+          const dims = symbolGlowDimensions(
+            high1Info?.width ?? high1.symbol.width,
+            high1Info?.height ?? high1.symbol.height,
+          );
+          const glowPadFactor = dims.width / dims.coreWidth;
+
+          // Compute real opening bounds in world coords from layout.cells (never doubled safeArea).
+          const cellXs = layout.cells.flatMap((c) => [
+            c.transform.tx,
+            c.transform.tx + c.transform.a * c.size.width,
+          ]);
+          const openMinX = Math.min(...cellXs);
+          const openMaxX = Math.max(...cellXs);
+
+          // 1. At rest: outer reel 0 and outer reel 4 must not be chopped by a shifted opening.
+          const restMoment = result.moments.find(
+            (m) => m.layout === layoutName && m.moment === "rest",
+          )!;
+          const restSymbols = restMoment.layers.filter(
+            (l) => l.kind === "symbol",
+          );
+          expect(restSymbols).toHaveLength(15);
+          for (let col = 0; col < 5; col++) {
+            const symId = layout.grid.rest[col]![1]!;
+            const look = layout.symbols.get(symId)!;
+            const localW =
+              look.symbol.width *
+              Math.hypot(look.symbol.transform.a, look.symbol.transform.b);
+            const expectedW = localW * scaleX;
+            const actual = restSymbols[1 * 5 + col]!;
+            expect(
+              actual.box.width,
+              `${tag} ${layoutName} rest (reel ${col + 1}, row 2): width must match stage without opening chop`,
+            ).toBeCloseTo(expectedW, 1);
+          }
+
+          // 2. In big-win: all 5 row-1 cells show `high-1` winners with glows (both outer reels & middle).
+          const bigMoment = result.moments.find(
+            (m) => m.layout === layoutName && m.moment === "big-win",
+          )!;
+          const bigSymbols = bigMoment.layers.filter(
+            (l) => l.kind === "symbol",
+          );
+          const bigGlows = bigMoment.layers.filter((l) =>
+            l.name.startsWith("symbol-win-glow:"),
+          );
+          expect(bigSymbols).toHaveLength(15);
+          expect(bigGlows).toHaveLength(5);
+
+          const baseHigh1WorldW =
+            high1.symbol.width *
+            Math.hypot(high1.symbol.transform.a, high1.symbol.transform.b) *
+            scaleX;
+          // Infer the sampled peak frame's winner scale from the middle winner (reel 2, unclipped).
+          const middleWinnerW = bigSymbols[1 * 5 + 2]!.box.width;
+          const inferredWinnerScale = middleWinnerW / baseHigh1WorldW;
+          expect(
+            inferredWinnerScale,
+            `${tag} ${layoutName} big-win: middle winner scale must match active winner pulse (>1.018) at high-1 scale ${expectedScale}`,
+          ).toBeGreaterThan(1.018);
+          expect(inferredWinnerScale).toBeLessThan(1.035);
+
+          for (let col = 0; col < 5; col++) {
+            const cellLocal = landReelsGrid.cells[col]![1]!;
+            const cxLocal = cellLocal.x + cellLocal.width / 2;
+            const cxWorld =
+              reelsWorld.a * cxLocal +
+              reelsWorld.c * (cellLocal.y + cellLocal.height / 2) +
+              reelsWorld.tx;
+            const rawSymW = baseHigh1WorldW * inferredWinnerScale;
+            const clippedSymW =
+              Math.min(cxWorld + rawSymW / 2, openMaxX) -
+              Math.max(cxWorld - rawSymW / 2, openMinX);
+            const actualSym = bigSymbols[1 * 5 + col]!;
+            expect(
+              actualSym.name,
+              `${tag} ${layoutName} big-win reel ${col + 1}: must count live high-1 symbol, not resting symbol`,
+            ).toBe(`symbol:${high1.symbol.id}`);
+            expect(
+              actualSym.box.width,
+              `${tag} ${layoutName} big-win reel ${col + 1}: winner width must match stage`,
+            ).toBeCloseTo(clippedSymW, 1);
+
+            const rawGlowW = rawSymW * glowPadFactor;
+            const clippedGlowW =
+              Math.min(cxWorld + rawGlowW / 2, openMaxX) -
+              Math.max(cxWorld - rawGlowW / 2, openMinX);
+            const actualGlow = bigGlows[col]!;
+            expect(
+              actualGlow.box.width,
+              `${tag} ${layoutName} big-win reel ${col + 1}: glow width must match stage (outer & middle reels)`,
+            ).toBeCloseTo(clippedGlowW, 1);
+          }
+        }
+      }
     } finally {
       await rm(root, { recursive: true, force: true });
     }
