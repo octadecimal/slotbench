@@ -3098,7 +3098,17 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
   });
 
   describe("autosave recovery", () => {
+    const realSetTimeout = globalThis.setTimeout;
     let activeUnmount: (() => void) | undefined;
+
+    async function settleWithFakeTimers(predicate: () => boolean) {
+      for (let i = 0; i < 50; i += 1) {
+        if (predicate()) return;
+        await act(async () => {
+          await new Promise((resolve) => realSetTimeout(resolve, 10));
+        });
+      }
+    }
 
     afterEach(() => {
       activeUnmount?.();
@@ -3265,6 +3275,9 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(800);
       });
+      await settleWithFakeTimers(
+        () => server.games.get(GAME_1)?.draftVersion === 2,
+      );
       expect(server.games.get(GAME_1)?.draftVersion).toBe(2);
       expect(draft.dirty.get()).toBe(true);
 
@@ -3285,6 +3298,7 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1_500);
       });
+      await settleWithFakeTimers(() => !draft.dirty.get());
       expect(draft.dirty.get()).toBe(false);
       expect(server.games.get(GAME_1)?.draftVersion).toBe(3);
       expect(server.games.get(GAME_1)?.editor).toContain("Gem Two");
@@ -3327,6 +3341,17 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(800);
       });
+      await settleWithFakeTimers(
+        () =>
+          screen.queryByRole("button", {
+            name: "Compare with latest saved draft",
+          }) !== null,
+      );
+      expect(
+        screen.getByRole("button", {
+          name: "Compare with latest saved draft",
+        }),
+      ).toBeInTheDocument();
       expect(
         server.operations.filter((op) => op.type === "saveVersionedDraft"),
       ).toHaveLength(1);
