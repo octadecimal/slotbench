@@ -877,6 +877,8 @@ body {
 
 .moments-bar {
   grid-area: moments;
+  container-type: inline-size;
+  container-name: mbar;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -892,6 +894,10 @@ body {
   flex: none;
 }
 
+.moments-bar .moments-seg {
+  flex: 0 0 auto;
+}
+
 .moments-bar .moments-seg button {
   display: inline-flex;
   gap: 6px;
@@ -901,11 +907,29 @@ body {
   height: 26px;
   padding: 4px 12px;
   white-space: nowrap;
+  flex: 0 0 auto;
 }
 
 .moments-bar .moments-seg .ic {
   width: 14px;
   height: 14px;
+}
+
+@container mbar (max-width: 720px) {
+  .mnote {
+    display: none;
+  }
+}
+
+@container mbar (max-width: 560px) {
+  .eyebrow,
+  .moments-seg .ic {
+    display: none;
+  }
+
+  .moments-seg button {
+    padding: 4px 8px;
+  }
 }
 
 .mnote {
@@ -918,6 +942,11 @@ body {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+}
+
+.panel-body .note {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .pvnote {
@@ -950,6 +979,16 @@ body {
 
 .pvnote-short {
   display: none;
+}
+
+.clip.sug {
+  border-style: dashed;
+  border-color: var(--color-line-strong);
+  background: none;
+}
+
+.clip.sug:hover {
+  background: var(--color-raised);
 }
 
 .chip-mec {
@@ -1891,11 +1930,31 @@ body {
     height: auto;
     min-height: 36px;
     padding-inline: 2px;
+    font-size: 12px;
     flex: 1 1 auto;
+  }
+
+  .chip-mec {
+    font-size: 11px;
+    height: 20px;
+    line-height: 18px;
+    padding: 0 7px;
   }
 
   .moments-bar .moments-seg .ic {
     display: none;
+  }
+
+  .scene-toolbar:has(.pvnote) .elements-toggle .lng {
+    display: none;
+  }
+
+  .scene-toolbar:has(.pvnote) .elements-toggle {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    padding: 0;
+    justify-content: center;
   }
 
   .pvnote-long {
@@ -1903,17 +1962,35 @@ body {
   }
 
   .pvnote-short {
-    display: inline;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
     min-width: 0;
     overflow: hidden;
-    text-overflow: ellipsis;
+    line-height: 16px;
+    max-height: 32px;
+    white-space: normal;
+  }
+
+  .pvnote-name {
+    white-space: nowrap;
   }
 
   .pvnote {
     min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
+    padding: 3px 6px;
+    white-space: normal;
     line-height: 16px;
+    max-height: 38px;
+  }
+
+  .pvnote .dot {
+    display: none;
+  }
+
+  .panel-head .moment-again {
+    min-height: 36px;
+    height: 36px;
   }
 
   .moments-bar .button-icon {
@@ -1994,6 +2071,70 @@ body {
 
 /* Container-driven bar compaction: switch points derive from measured control widths + reserve. */
 @media (min-width: 761px) {
+  @container sbar (max-width: 660px) {
+    .pvnote-long .long {
+      display: none;
+    }
+  }
+
+  @container sbar (max-width: 560px) {
+    .pvnote-long {
+      display: none;
+    }
+
+    .pvnote-short {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      min-width: 0;
+      overflow: hidden;
+      line-height: 15px;
+      max-height: 30px;
+      white-space: normal;
+    }
+
+    .pvnote-name {
+      white-space: nowrap;
+    }
+
+    .pvnote {
+      padding: 3px 6px;
+      white-space: normal;
+      line-height: 15px;
+      max-height: 36px;
+    }
+
+    .pvnote .dot {
+      display: none;
+    }
+
+    .view-switch:where(:has(~ .pvnote)) .lng {
+      display: none;
+    }
+
+    .view-switch:where(:has(~ .pvnote)) .sht {
+      display: inline;
+    }
+
+    .view-switch:where(:has(~ .pvnote)).ui-segmented.ui-segmented > button {
+      padding: 4px 6px;
+      font-size: 12px;
+    }
+
+    .pvnote ~ .layout-switch .layout-icon {
+      display: block;
+    }
+
+    .pvnote ~ .layout-switch .layout-word {
+      display: none;
+    }
+
+    .pvnote ~ .layout-switch.ui-segmented.ui-segmented > button {
+      min-width: 30px;
+      padding: 4px 5px;
+    }
+  }
+
   /* With portrait + selection: collapse layout to icons below 595px content width (needs ~572px full). */
   @container sbar (max-width: 595px) {
     .layout-switch:where(:has(~ .selection-crumb)) .layout-icon {
@@ -2345,7 +2486,7 @@ body {
   width: 100%;
 }
 
-.fx-panel .chip-mec {
+.chip-mec {
   background: var(--color-mechanaria-soft);
   color: #c9beff;
 }

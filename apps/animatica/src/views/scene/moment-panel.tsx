@@ -1,4 +1,7 @@
-import { type MomentPlayRow } from "@slotbench/animatica-document";
+import {
+  momentRowIsLit,
+  type MomentPlayRow,
+} from "@slotbench/animatica-document";
 import { Button } from "@slotbench/ui/button";
 import { Chip } from "@slotbench/ui/chip";
 import { useEffect, useRef, useState } from "react";
@@ -8,43 +11,70 @@ import { useStudio } from "../../studio-context.tsx";
 export function MomentPanel() {
   const studio = useStudio();
   const whenRef = useRef<HTMLUListElement | null>(null);
+  const missingListRef = useRef<HTMLDivElement | null>(null);
   const [showAllMissing, setShowAllMissing] = useState(false);
 
   const plan = studio?.currentMomentPlan ?? null;
+  const playing = studio?.playing ?? false;
+  const momentDone = studio?.momentDone ?? false;
   const registerHighlight = studio?.registerMomentHighlightListener;
+  const planRef = useRef(plan);
+  planRef.current = plan;
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
+  const lastTimeMsRef = useRef(0);
 
   useEffect(() => {
     setShowAllMissing(false);
   }, [plan?.moment]);
 
   useEffect(() => {
+    const list = whenRef.current;
+    const currentPlan = planRef.current;
+    if (!list || !currentPlan) return;
+    const isIdle = currentPlan.moment === "idle";
+    const items = list.children;
+    for (let i = 0; i < currentPlan.playRows.length; i++) {
+      const li = items[i];
+      const row = currentPlan.playRows[i];
+      if (!(li instanceof HTMLElement) || !row) continue;
+      li.classList.toggle(
+        "on",
+        momentRowIsLit(row, lastTimeMsRef.current, isIdle, momentDone, playing),
+      );
+    }
+  }, [plan, playing, momentDone]);
+
+  useEffect(() => {
     if (!registerHighlight) return;
     let lastActiveKey = "";
     registerHighlight((timeMs, done) => {
+      lastTimeMsRef.current = timeMs;
       const list = whenRef.current;
-      if (!list) return;
-      const tSec = timeMs / 1000;
+      const currentPlan = planRef.current;
+      if (!list || !currentPlan) return;
+      const isIdle = currentPlan.moment === "idle";
+      const isPlaying = playingRef.current;
       let activeKey = "";
-      const items = list.children;
-      if (!done) {
-        for (let i = 0; i < items.length; i++) {
-          const li = items[i];
-          if (!(li instanceof HTMLElement)) continue;
-          const at = Number(li.dataset.at ?? "0");
-          const end = Number(li.dataset.end ?? "0");
-          if (tSec >= at && tSec < end) {
-            activeKey += `${at.toString()}:${end.toString()};`;
-          }
+      const rows = currentPlan.playRows;
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        if (!row) continue;
+        if (momentRowIsLit(row, timeMs, isIdle, done, isPlaying)) {
+          activeKey += `${String(i)};`;
         }
       }
       if (activeKey === lastActiveKey) return;
       lastActiveKey = activeKey;
-      for (let i = 0; i < items.length; i++) {
+      const items = list.children;
+      for (let i = 0; i < rows.length; i++) {
         const li = items[i];
-        if (!(li instanceof HTMLElement)) continue;
-        const at = Number(li.dataset.at ?? "0");
-        const end = Number(li.dataset.end ?? "0");
-        li.classList.toggle("on", !done && tSec >= at && tSec < end);
+        const row = rows[i];
+        if (!(li instanceof HTMLElement) || !row) continue;
+        li.classList.toggle(
+          "on",
+          momentRowIsLit(row, timeMs, isIdle, done, isPlaying),
+        );
       }
     });
     return () => {
@@ -86,6 +116,7 @@ export function MomentPanel() {
               type="button"
               variant="secondary"
               size="small"
+              className="moment-again"
               onClick={() => {
                 startMoment(plan.moment);
               }}
@@ -143,9 +174,7 @@ export function MomentPanel() {
               })}
             </ul>
           ) : (
-            <p className="note">
-              Nothing here has a clip for this moment yet.
-            </p>
+            <p className="note">Nothing here has a clip for this moment yet.</p>
           )}
           {plan.moment === "win" &&
           plan.usesGamePickedPlace &&
@@ -168,7 +197,7 @@ export function MomentPanel() {
           <section className="panel-sec">
             <div className="panel-sec-h">
               <h3>
-                {plan.missing.length === 1
+                {plan.moment === "big win"
                   ? "No clip yet"
                   : "No clip yet, so they stay still"}
               </h3>
@@ -179,7 +208,7 @@ export function MomentPanel() {
                 </b>
               ) : null}
             </div>
-            <div className="clips">
+            <div className="clips" ref={missingListRef}>
               {visibleMissing.map((miss) => {
                 const targetKey =
                   miss.target.kind === "scene"
@@ -190,9 +219,7 @@ export function MomentPanel() {
                   ? thumbnailUrl(item.thumbnailId)
                   : undefined;
                 const subjectName =
-                  miss.target.kind === "scene"
-                    ? "The scene"
-                    : miss.target.name;
+                  miss.target.kind === "scene" ? "The scene" : miss.target.name;
                 return (
                   <button
                     key={miss.key}
@@ -202,17 +229,13 @@ export function MomentPanel() {
                       if (miss.isSequenceCreate) {
                         createBigWinSequence();
                       } else {
-                        select(miss.target);
+                        select(miss.target, { focusHeading: true });
                       }
                     }}
                   >
                     <span className="pic" aria-hidden="true">
                       {thumbUrl ? (
-                        <img
-                          className="clip-thumb-img"
-                          src={thumbUrl}
-                          alt=""
-                        />
+                        <img className="clip-thumb-img" src={thumbUrl} alt="" />
                       ) : (
                         <StudioIcon
                           name={miss.isSequenceCreate ? "sequence" : "plus"}
@@ -238,6 +261,13 @@ export function MomentPanel() {
                   className="allm"
                   onClick={() => {
                     setShowAllMissing(true);
+                    requestAnimationFrame(() => {
+                      const rows =
+                        missingListRef.current?.querySelectorAll<HTMLButtonElement>(
+                          ".clip.sug",
+                        );
+                      rows?.[4]?.focus();
+                    });
                   }}
                 >
                   Show all {plan.missing.length.toString()}

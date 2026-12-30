@@ -6,6 +6,11 @@ import {
   loopStartFor,
   resolvePreviewMotion,
 } from "./live-picture.ts";
+import {
+  applyColumnSpin,
+  buildColumnSpinGeometry,
+  resetColumnSpin,
+} from "./moment-playback.ts";
 
 describe("countVisibleRigDrawings", () => {
   it("counts only visible moving rig containers and ignores resting and glow Sprites in the cell", () => {
@@ -180,5 +185,43 @@ describe("loopStartFor", () => {
       originAt: 0,
       startAt: 0,
     });
+  });
+});
+
+describe("applyColumnSpin shadows", () => {
+  it("moves shadowContainer and shadowWrapContainer identically with symbol slots and resets them on stop", () => {
+    const slot0 = { y: 0 };
+    const slot1 = { y: 0 };
+    const wrap = { y: 0, visible: false };
+    const shadow = { y: 0 };
+    const shadowWrap = { y: 0, visible: false };
+    const cols = buildColumnSpinGeometry(
+      [
+        {
+          key: "0,0",
+          container: slot0,
+          box: { x: 0, y: 100, width: 100, height: 100 },
+        },
+        {
+          key: "0,1",
+          container: slot1,
+          box: { x: 0, y: 210, width: 100, height: 100 },
+        },
+      ],
+      new Map([[0, wrap]]),
+      new Map([[0, shadow]]),
+      new Map([[0, shadowWrap]]),
+    );
+
+    applyColumnSpin(cols, 480, [1100]);
+    expect(slot0.y).toBeGreaterThan(0);
+    expect(shadow.y).toBe(slot0.y);
+    expect(shadowWrap.y).toBe(wrap.y);
+    expect(shadowWrap.visible).toBe(true);
+
+    resetColumnSpin(cols);
+    expect(shadow.y).toBe(0);
+    expect(shadowWrap.y).toBe(0);
+    expect(shadowWrap.visible).toBe(false);
   });
 });

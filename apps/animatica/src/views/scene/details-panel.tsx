@@ -77,16 +77,16 @@ export function DetailsPanel() {
         )
       : undefined;
 
-  if (studio.activeMoment !== null && !studio.solo) {
-    return <MomentPanel />;
-  }
-
   if (openEffectClip && openEffectClip.kind === "effect") {
     return <EffectPanel clip={openEffectClip} />;
   }
 
   if (openSequence) {
     return <SequencePanel sequence={openSequence} />;
+  }
+
+  if (!selectedItem && studio.activeMoment !== null && !studio.solo) {
+    return <MomentPanel />;
   }
 
   if (!selectedItem) {

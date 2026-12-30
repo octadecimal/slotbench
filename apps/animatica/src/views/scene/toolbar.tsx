@@ -116,8 +116,7 @@ export function SceneToolbar() {
             <span className="long"> · timing belongs to Mechanaria</span>
           </span>
           <span className="pvnote-short">
-            Preview:{" "}
-            <span className="pvnote-name">{activeMoment}</span>
+            Preview: <span className="pvnote-name">{activeMoment}</span>
             {momentDone ? ", finished" : ""}
           </span>
         </div>

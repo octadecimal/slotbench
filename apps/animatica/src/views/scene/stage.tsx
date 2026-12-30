@@ -225,7 +225,7 @@ export function SceneStage() {
   const showMarks =
     (studio?.showMarks ?? true) &&
     !studio?.openSequence &&
-    (!studio?.activeMoment || studio.activeMoment === "idle");
+    (studio?.activeMoment === null || studio?.momentDone === true);
 
   const layoutVisibleTags = useCallback(() => {
     const stageBox = stageBoxRef.current;
@@ -618,7 +618,11 @@ export function SceneStage() {
         ) : null}
         <div
           className={
-            showMarks && !openEffectClip ? "stage-hits" : "stage-hits nomarks"
+            showMarks &&
+            !openEffectClip &&
+            !(studio.activeMoment !== null && !studio.momentDone)
+              ? "stage-hits"
+              : "stage-hits nomarks"
           }
           hidden={studio.solo}
         >

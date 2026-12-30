@@ -25,6 +25,8 @@ export interface ColumnSpinGeometry {
   readonly cycleHeight: number;
   readonly slots: readonly ReelCellSlotGeometry[];
   readonly wrapContainer: { y: number; visible: boolean } | undefined;
+  readonly shadowContainer: SpinSlotContainer | undefined;
+  readonly shadowWrapContainer: { y: number; visible: boolean } | undefined;
 }
 
 export function buildColumnSpinGeometry(
@@ -34,6 +36,8 @@ export function buildColumnSpinGeometry(
     readonly box: PlaceBox;
   }[],
   wrapContainers?: ReadonlyMap<number, { y: number; visible: boolean }>,
+  shadowContainers?: ReadonlyMap<number, SpinSlotContainer>,
+  shadowWrapContainers?: ReadonlyMap<number, { y: number; visible: boolean }>,
 ): readonly ColumnSpinGeometry[] {
   const byCol = new Map<number, ReelCellSlotGeometry[]>();
   for (const slot of cellSlots) {
@@ -73,6 +77,8 @@ export function buildColumnSpinGeometry(
       cycleHeight,
       slots,
       wrapContainer: wrapContainers?.get(column),
+      shadowContainer: shadowContainers?.get(column),
+      shadowWrapContainer: shadowWrapContainers?.get(column),
     });
   }
   columns.sort((a, b) => a.column - b.column);
@@ -94,6 +100,13 @@ export function applyColumnSpin(
         col.wrapContainer.y = 0;
         col.wrapContainer.visible = false;
       }
+      if (col.shadowContainer) {
+        col.shadowContainer.y = 0;
+      }
+      if (col.shadowWrapContainer) {
+        col.shadowWrapContainer.y = 0;
+        col.shadowWrapContainer.visible = false;
+      }
       continue;
     }
     const q = Math.max(0, Math.min(1, elapsedMs / stopMs));
@@ -107,6 +120,13 @@ export function applyColumnSpin(
       col.wrapContainer.y = offset - col.cycleHeight;
       col.wrapContainer.visible = offset > 0;
     }
+    if (col.shadowContainer) {
+      col.shadowContainer.y = offset;
+    }
+    if (col.shadowWrapContainer) {
+      col.shadowWrapContainer.y = offset - col.cycleHeight;
+      col.shadowWrapContainer.visible = offset > 0;
+    }
   }
 }
 
@@ -118,6 +138,13 @@ export function resetColumnSpin(columns: readonly ColumnSpinGeometry[]): void {
     if (col.wrapContainer) {
       col.wrapContainer.y = 0;
       col.wrapContainer.visible = false;
+    }
+    if (col.shadowContainer) {
+      col.shadowContainer.y = 0;
+    }
+    if (col.shadowWrapContainer) {
+      col.shadowWrapContainer.y = 0;
+      col.shadowWrapContainer.visible = false;
     }
   }
 }

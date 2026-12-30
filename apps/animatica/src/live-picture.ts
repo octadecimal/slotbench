@@ -1,5 +1,7 @@
 import {
   clipPictureIds,
+  momentCellState,
+  momentIdleAllowed,
   momentPlan,
   motionPictureIds,
   sceneArtworkPictureIds,
@@ -560,6 +562,13 @@ export async function createLivePicture(
   let playing = options.playing;
   let soloTarget: SoloTarget = null;
   let activeSoloClip: ActiveSoloClip | undefined;
+  let savedSoloBeforeMoment:
+    | {
+        readonly wasPlaying: boolean;
+        readonly seqTimeMs: number | null;
+        readonly soloOffsetMs: number;
+      }
+    | undefined;
   let activeMomentState:
     | {
         readonly moment: PreviewMoment;
@@ -1099,6 +1108,24 @@ export async function createLivePicture(
           return { cell, cx: center.x, cy: center.y };
         });
 
+        const shadowContainers = new Map<number, Container>();
+        const shadowWrapContainers = new Map<number, Container>();
+        const getShadowColumn = (
+          colIdx: number,
+        ): { readonly col: Container; readonly wrap: Container } => {
+          let col = shadowContainers.get(colIdx);
+          let wrap = shadowWrapContainers.get(colIdx);
+          if (!col || !wrap) {
+            col = new Container();
+            wrap = new Container();
+            wrap.visible = false;
+            shadowBand.addChild(col, wrap);
+            shadowContainers.set(colIdx, col);
+            shadowWrapContainers.set(colIdx, wrap);
+          }
+          return { col, wrap };
+        };
+
         while (index < sprites.length) {
           const item = sprites[index];
           if (
@@ -1193,10 +1220,34 @@ export async function createLivePicture(
                 clip: item.clip,
               });
             }
+          } else if (item.kind === "symbolShadow") {
+            const center = transformPoint(item.transform, {
+              x: item.size.width / 2,
+              y: item.size.height / 2,
+            });
+            let matchedCol = cellCenters[0]?.cell.column;
+            let bestDist = Infinity;
+            for (const candidate of cellCenters) {
+              const dist = Math.hypot(
+                center.x - candidate.cx,
+                center.y - candidate.cy,
+              );
+              if (dist < bestDist) {
+                bestDist = dist;
+                matchedCol = candidate.cell.column;
+              }
+            }
+            if (matchedCol !== undefined) {
+              const { col, wrap } = getShadowColumn(matchedCol);
+              col.addChild(display);
+              const copy = makePixiSprite(item, tex);
+              wrap.addChild(copy);
+            } else {
+              shadowBand.addChild(display);
+            }
+            bandOtherChildren.push(display);
           } else {
-            (item.kind === "symbolShadow" ? shadowBand : symbolBand).addChild(
-              display,
-            );
+            symbolBand.addChild(display);
             bandOtherChildren.push(display);
           }
         }
@@ -1208,7 +1259,7 @@ export async function createLivePicture(
           if (!wrapCol) {
             wrapCol = new Container();
             wrapCol.visible = false;
-            maskedBand.addChild(wrapCol);
+            symbolBand.addChild(wrapCol);
             wrapContainers.set(colIdx, wrapCol);
           }
           const copy = new Sprite(slot.normalSprite.texture);
@@ -1221,7 +1272,12 @@ export async function createLivePicture(
           maskedBand,
           maskObject,
           winFrames,
-          columns: buildColumnSpinGeometry(bandCellSlots, wrapContainers),
+          columns: buildColumnSpinGeometry(
+            bandCellSlots,
+            wrapContainers,
+            shadowContainers,
+            shadowWrapContainers,
+          ),
           otherChildren: bandOtherChildren,
           cellSlots: bandCellSlots,
         };
@@ -1633,28 +1689,30 @@ export async function createLivePicture(
 
   function syncIdlesAt(timeMs: number) {
     if (!player) return;
-    const occupiedCells = sequenceOccupiedCellsAt(activeSoloClip, timeMs);
+    const momentActive = activeMomentState !== undefined;
+    const occupiedCells = momentActive
+      ? new Set<string>()
+      : sequenceOccupiedCellsAt(activeSoloClip, timeMs);
+    const cellSymbolByKey = new Map<string, string>();
+    for (const cell of drawnCells) {
+      cellSymbolByKey.set(
+        `${cell.column.toString()},${cell.row.toString()}`,
+        cell.symbol,
+      );
+    }
+    const momentElapsedMs = activeMomentState
+      ? Math.max(0, timeMs - activeMomentState.startClockMs)
+      : 0;
     if (activeMomentState && !activeMomentState.done) {
-      const elapsedMs = Math.max(0, timeMs - activeMomentState.startClockMs);
-      if (activeMomentState.moment === "spin") {
-        for (const cell of drawnCells) {
-          const stopMs = activeMomentState.plan.reelStopMs[cell.column] ?? 0;
-          if (elapsedMs < stopMs) {
-            occupiedCells.add(
-              `${cell.column.toString()},${cell.row.toString()}`,
-            );
-          }
-        }
-      }
-      for (const play of activeMomentState.plan.plays) {
-        if (
-          play.place !== undefined &&
-          elapsedMs >= play.startMs &&
-          elapsedMs < play.startMs + play.lengthMs
-        ) {
-          occupiedCells.add(
-            `${play.place.column.toString()},${play.place.row.toString()}`,
-          );
+      for (const cell of drawnCells) {
+        const state = momentCellState(
+          activeMomentState.plan,
+          momentElapsedMs,
+          { column: cell.column, row: cell.row, symbolId: cell.symbol },
+          false,
+        );
+        if (state.mode.kind !== "idle") {
+          occupiedCells.add(`${cell.column.toString()},${cell.row.toString()}`);
         }
       }
     }
@@ -1693,26 +1751,44 @@ export async function createLivePicture(
     }
     let forgot = false;
     for (const entry of idleSchedule) {
-      const cellOccupied =
-        entry.position !== undefined &&
-        occupiedCells.has(
-          `${entry.position.column.toString()},${entry.position.row.toString()}`,
+      const cellKey =
+        entry.position !== undefined
+          ? `${entry.position.column.toString()},${entry.position.row.toString()}`
+          : undefined;
+      const cellOccupied = cellKey !== undefined && occupiedCells.has(cellKey);
+      let momentDisallowed = false;
+      if (activeMomentState && !activeMomentState.done) {
+        const subject =
+          entry.target?.kind === "symbol" && entry.position !== undefined
+            ? ({
+                kind: "symbol",
+                id: entry.target.id,
+                position: entry.position,
+              } as const)
+            : entry.target?.kind === "element"
+              ? ({ kind: "element", id: entry.target.id } as const)
+              : ({ kind: "scene" } as const);
+        momentDisallowed = !momentIdleAllowed(
+          activeMomentState.plan,
+          momentElapsedMs,
+          subject,
+          entry.clip.id,
+          cellKey !== undefined ? cellSymbolByKey.get(cellKey) : undefined,
+          false,
         );
+      }
       if (
-        (activeSoloClip &&
+        (!momentActive &&
+          activeSoloClip &&
           activeSoloClip.targetKey === idleEntryTargetKey(entry)) ||
-        (activeMomentState &&
-          !activeMomentState.done &&
-          activeMomentState.suppressedTargetKeys.has(
-            idleEntryTargetKey(entry),
-          )) ||
+        momentDisallowed ||
         cellOccupied
       ) {
         if (entry.activeId !== undefined) {
           player.stop(entry.activeId);
           entry.activeId = undefined;
         }
-        if (cellOccupied && entry.target !== undefined) {
+        if ((cellOccupied || momentDisallowed) && entry.target !== undefined) {
           player.cut(entry.target, timeMs, entry.position, false);
         }
         continue;
@@ -1787,33 +1863,6 @@ export async function createLivePicture(
 
   const MOMENT_SEQUENCE_ID = "__moment__";
 
-  function momentSequenceFromPlan(plan: MomentPlan): Sequence {
-    return {
-      kind: "sequence",
-      id: MOMENT_SEQUENCE_ID,
-      name: MOMENT_SEQUENCE_ID,
-      length: plan.durationMs ?? 0,
-      markers: [],
-      blocks: plan.plays.map((entry, idx) => ({
-        id: `__moment_block_${String(idx)}`,
-        clipId: entry.clip.id,
-        start: entry.startMs,
-        length: entry.lengthMs,
-        ...(entry.place !== undefined
-          ? {
-              place: {
-                kind: "reel" as const,
-                column: entry.place.column,
-                row: entry.place.row,
-              },
-            }
-          : entry.target.kind === "element"
-            ? { place: { kind: "element" as const, id: entry.target.id } }
-            : {}),
-      })),
-    };
-  }
-
   function buildPreviewMotion(
     motion: MotionDocument,
     playableClipIds: ReadonlySet<string>,
@@ -1825,6 +1874,7 @@ export async function createLivePicture(
         clip.kind !== "sequence" &&
         isPlayableLeafForPlayer(clip, playableClipIds, safeRigTargets),
     );
+    const leafById = new Map(leafClips.map((c) => [c.id, c]));
     const safeSequences: Clip[] = [];
     for (const clip of motion.clips) {
       if (clip.kind !== "sequence") continue;
@@ -1837,27 +1887,71 @@ export async function createLivePicture(
       if (validBlocks.length === 0) continue;
       safeSequences.push({ ...clip, blocks: validBlocks });
     }
-    if (activeMomentState) {
-      const momentSeq = momentSequenceFromPlan(activeMomentState.plan);
-      const validBlocks = playableSequenceBlocks(
-        {
-          schemaVersion: motion.schemaVersion,
-          rigs: safeRigs,
-          clips: [...leafClips, momentSeq],
-        },
-        momentSeq,
-        playableClipIds,
-        safeRigTargets,
-      ).map((entry) => entry.block);
-      if (validBlocks.length > 0) {
-        safeSequences.push({ ...momentSeq, blocks: validBlocks });
+    const extraMomentClips: Clip[] = [];
+    if (
+      activeMomentState &&
+      !activeMomentState.done &&
+      activeMomentState.moment !== "idle"
+    ) {
+      const momentBlocks: Sequence["blocks"][number][] = [];
+      for (const [idx, entry] of activeMomentState.plan.plays.entries()) {
+        const orig = leafById.get(entry.clip.id);
+        if (!orig) continue;
+        const resolvedPlace: Place | undefined =
+          entry.place !== undefined
+            ? {
+                kind: "reel",
+                column: entry.place.column,
+                row: entry.place.row,
+              }
+            : entry.target.kind === "element"
+              ? { kind: "element", id: entry.target.id }
+              : orig.kind === "effect" || orig.kind === "frames"
+                ? orig.place.kind === "game"
+                  ? { kind: "reel", ...middleOfReels() }
+                  : orig.place
+                : undefined;
+        if (orig.kind === "effect" || orig.kind === "frames") {
+          const synthId = `__moment_fx_${String(idx)}__`;
+          extraMomentClips.push({
+            ...orig,
+            id: synthId,
+            name: synthId,
+            place: resolvedPlace ?? orig.place,
+          });
+          momentBlocks.push({
+            id: `__moment_block_${String(idx)}`,
+            clipId: synthId,
+            start: entry.startMs,
+            length: entry.lengthMs,
+            ...(resolvedPlace !== undefined ? { place: resolvedPlace } : {}),
+          });
+        } else {
+          momentBlocks.push({
+            id: `__moment_block_${String(idx)}`,
+            clipId: orig.id,
+            start: entry.startMs,
+            length: entry.lengthMs,
+            ...(resolvedPlace !== undefined ? { place: resolvedPlace } : {}),
+          });
+        }
+      }
+      if (momentBlocks.length > 0) {
+        safeSequences.push({
+          kind: "sequence",
+          id: MOMENT_SEQUENCE_ID,
+          name: MOMENT_SEQUENCE_ID,
+          length: activeMomentState.plan.durationMs ?? 0,
+          markers: [],
+          blocks: momentBlocks,
+        });
       }
     }
     return resolvePreviewMotion(
       {
         schemaVersion: motion.schemaVersion,
         rigs: safeRigs,
-        clips: [...leafClips, ...safeSequences],
+        clips: [...leafClips, ...extraMomentClips, ...safeSequences],
       },
       middleOfReels(),
       examplePositionFor,
@@ -1948,7 +2042,7 @@ export async function createLivePicture(
     if (!player) return;
     player.clear();
     for (const entry of idleSchedule) entry.activeId = undefined;
-    if (activeSoloClip) {
+    if (activeMomentState === undefined && activeSoloClip) {
       const prev = activeSoloClip;
       activeSoloClip = undefined;
       if (!Number.isFinite(prev.endAt) || prev.loop || clockMs < prev.endAt) {
@@ -1982,7 +2076,11 @@ export async function createLivePicture(
         onActiveClipChange?.(null);
       }
     }
-    if (activeMomentState && !activeMomentState.done) {
+    if (
+      activeMomentState &&
+      !activeMomentState.done &&
+      activeMomentState.moment !== "idle"
+    ) {
       const scheduled = scheduleMomentOnPlayer(
         activeMomentState.plan,
         activeMomentState.startClockMs,
@@ -2062,51 +2160,50 @@ export async function createLivePicture(
     }
 
     resetColumnSpin(reelsBandInfo.columns);
-    if ((moment === "win" || moment === "big win") && plan.hasReels) {
-      const winKeys = new Set(
-        plan.winningPlaces.map(
-          (p) => `${p.column.toString()},${p.row.toString()}`,
-        ),
+    let anyFramed = false;
+    for (const slot of reelsBandInfo.cellSlots) {
+      const [colStr, rowStr] = slot.key.split(",");
+      const column = Number(colStr);
+      const row = Number(rowStr);
+      const cellState = momentCellState(
+        plan,
+        elapsedMs,
+        { column, row, symbolId: slot.symbol },
+        activeMomentState.done,
       );
-      reelsBandInfo.winFrames.visible = winKeys.size > 0;
-      const winSymId = plan.winningSymbolId;
-      const winTexInfo =
-        winSymId !== undefined ? symbolRestTextures.get(winSymId) : undefined;
-      for (const slot of reelsBandInfo.cellSlots) {
-        const isWin = winKeys.has(slot.key);
-        slot.container.alpha = isWin ? 1 : 0.38;
-        if (isWin && winSymId !== undefined && slot.symbol !== winSymId && winTexInfo) {
-          let standIn = slot.standInSprites.get(winSymId);
-          if (!standIn) {
-            standIn = new Sprite(winTexInfo.texture);
-            standIn.setFromMatrix(slot.transform);
-            if (
-              winTexInfo.size.width > 0 &&
-              winTexInfo.size.height > 0 &&
-              (winTexInfo.size.width !== slot.size.width ||
-                winTexInfo.size.height !== slot.size.height)
-            ) {
-              standIn.scale.x *= slot.size.width / winTexInfo.size.width;
-              standIn.scale.y *= slot.size.height / winTexInfo.size.height;
-            }
-            slot.rest.addChild(standIn);
-            slot.standInSprites.set(winSymId, standIn);
+      if (cellState.framed) anyFramed = true;
+      slot.container.alpha = cellState.dimmed ? 0.38 : 1;
+      const desiredSym = cellState.symbolId;
+      const desiredTexInfo = symbolRestTextures.get(desiredSym);
+      if (desiredSym !== slot.symbol && desiredTexInfo) {
+        let standIn = slot.standInSprites.get(desiredSym);
+        if (!standIn) {
+          standIn = new Sprite(desiredTexInfo.texture);
+          standIn.setFromMatrix(slot.transform);
+          if (
+            desiredTexInfo.size.width > 0 &&
+            desiredTexInfo.size.height > 0 &&
+            (desiredTexInfo.size.width !== slot.size.width ||
+              desiredTexInfo.size.height !== slot.size.height)
+          ) {
+            standIn.scale.x *= slot.size.width / desiredTexInfo.size.width;
+            standIn.scale.y *= slot.size.height / desiredTexInfo.size.height;
           }
-          slot.normalSprite.visible = false;
-          for (const [id, sprite] of slot.standInSprites) {
-            sprite.visible = id === winSymId;
-          }
-        } else {
-          slot.normalSprite.visible = true;
-          for (const standIn of slot.standInSprites.values()) {
-            standIn.visible = false;
-          }
+          slot.rest.addChild(standIn);
+          slot.standInSprites.set(desiredSym, standIn);
+        }
+        slot.normalSprite.visible = false;
+        for (const [id, sprite] of slot.standInSprites) {
+          sprite.visible = id === desiredSym;
+        }
+      } else {
+        slot.normalSprite.visible = true;
+        for (const standIn of slot.standInSprites.values()) {
+          standIn.visible = false;
         }
       }
-      return;
     }
-
-    resetMomentVisuals();
+    reelsBandInfo.winFrames.visible = anyFramed;
   }
 
   function stopMomentPlaysOnPlayer() {
@@ -2129,7 +2226,10 @@ export async function createLivePicture(
     startClockMs: number,
   ): {
     activeIds: number[];
-    activeTargets: { readonly target: RigTarget; readonly position?: ReelPosition }[];
+    activeTargets: {
+      readonly target: RigTarget;
+      readonly position?: ReelPosition;
+    }[];
     suppressedTargetKeys: Set<string>;
   } {
     const activeIds: number[] = [];
@@ -2145,19 +2245,14 @@ export async function createLivePicture(
     const blendOpt = reduced ? { blend: 0 } : {};
 
     const resolvedMoment = previewMotion?.clips.find(
-      (c): c is Sequence => c.kind === "sequence" && c.id === MOMENT_SEQUENCE_ID,
+      (c): c is Sequence =>
+        c.kind === "sequence" && c.id === MOMENT_SEQUENCE_ID,
     );
     if (previewMotion && resolvedMoment) {
-      for (const { block, clip } of playableSequenceBlocks(
-        previewMotion,
-        resolvedMoment,
-      )) {
-        const subject = clipSubject(clip);
-        if (subject.kind === "scene") {
-          suppressedTargetKeys.add("scene");
-        } else if (subject.kind === "element") {
-          suppressedTargetKeys.add(`element:${subject.id}`);
-        }
+      const clipById = new Map(previewMotion.clips.map((c) => [c.id, c]));
+      for (const block of resolvedMoment.blocks) {
+        const clip = clipById.get(block.clipId);
+        if (!clip || clip.kind === "sequence") continue;
         const playStart = startClockMs + block.start;
         const lengthMs = block.length;
         const playEnd = playStart + lengthMs;
@@ -2185,7 +2280,6 @@ export async function createLivePicture(
           }
         } else {
           const id = player.play(clip.name, playStart, {
-            ...(pos !== undefined ? { position: pos } : {}),
             ...blendOpt,
           });
           if (id !== undefined) {
@@ -2576,6 +2670,18 @@ export async function createLivePicture(
     const prevSolo = activeSoloClip;
     activeSoloClip = undefined;
     previewMotion = undefined;
+    // Always recompute the active moment plan and win frames first (even with 0 clips).
+    if (activeMomentState && !activeMomentState.done) {
+      const nextPlan = momentPlan(
+        scene,
+        currentMotion,
+        currentLayout,
+        activeMomentState.moment,
+        { playableClipIds: currentPlayableClipIds },
+      );
+      activeMomentState.plan = nextPlan;
+      prepareWinFramesForPlan(nextPlan);
+    }
     if (currentMotion && currentPlayableClipIds.size > 0) {
       const nextPreview = buildPreviewMotion(
         currentMotion,
@@ -2589,7 +2695,16 @@ export async function createLivePicture(
           const prevClip = nextPreview.clips.find(
             (c) => c.id === prevSolo.clip.id,
           );
-          if (
+          if (activeMomentState !== undefined) {
+            // Preserve the open solo clip metadata without playing it while a moment runs.
+            if (prevClip) {
+              activeSoloClip = { ...prevSolo, clip: prevClip, activeIds: [] };
+            } else {
+              savedSoloBeforeMoment = undefined;
+              emitStatus();
+              onActiveClipChange?.(null);
+            }
+          } else if (
             !prevClip ||
             !startSoloClipOnPlayer(
               prevClip,
@@ -2602,18 +2717,13 @@ export async function createLivePicture(
             onActiveClipChange?.(null);
           }
         }
-        if (activeMomentState && !activeMomentState.done) {
-          const nextPlan = momentPlan(
-            scene,
-            currentMotion,
-            currentLayout,
-            activeMomentState.moment,
-            { playableClipIds: currentPlayableClipIds },
-          );
-          activeMomentState.plan = nextPlan;
-          prepareWinFramesForPlan(nextPlan);
+        if (
+          activeMomentState &&
+          !activeMomentState.done &&
+          activeMomentState.moment !== "idle"
+        ) {
           const scheduled = scheduleMomentOnPlayer(
-            nextPlan,
+            activeMomentState.plan,
             activeMomentState.startClockMs,
           );
           activeMomentState.activeIds = scheduled.activeIds;
@@ -2627,6 +2737,7 @@ export async function createLivePicture(
         onActiveClipChange?.(null);
       }
     } else if (prevSolo !== undefined) {
+      savedSoloBeforeMoment = undefined;
       emitStatus();
       onActiveClipChange?.(null);
     }
@@ -2678,19 +2789,25 @@ export async function createLivePicture(
     drawScheduled = false;
     if (destroyed || contextLost) return;
     const t0 = recordDuration ? performance.now() : 0;
-    if (activeMomentState && !activeMomentState.done) {
-      const elapsedMs = Math.max(0, clockMs - activeMomentState.startClockMs);
-      const durationMs = activeMomentState.plan.durationMs;
-      if (durationMs !== undefined && elapsedMs >= durationMs) {
-        activeMomentState.done = true;
-        stopMomentPlaysOnPlayer();
-        resetMomentVisuals();
-        syncIdlesAt(clockMs);
-        onMomentProgress?.(durationMs, true);
-        onMomentDone?.();
-      } else {
-        onMomentProgress?.(elapsedMs, false);
-        applyMomentVisuals(elapsedMs);
+    if (activeMomentState !== undefined) {
+      if (activeMomentState.moment === "idle") {
+        applyMomentVisuals(0);
+        onMomentProgress?.(clockMs, false);
+      } else if (!activeMomentState.done) {
+        const elapsedMs = Math.max(0, clockMs - activeMomentState.startClockMs);
+        const durationMs = activeMomentState.plan.durationMs;
+        if (durationMs !== undefined && elapsedMs >= durationMs) {
+          activeMomentState.done = true;
+          stopMomentPlaysOnPlayer();
+          resetMomentVisuals();
+          syncIdlesAt(clockMs);
+          onMomentProgress?.(durationMs, true);
+          onMomentDone?.();
+        } else {
+          syncIdlesAt(clockMs);
+          onMomentProgress?.(elapsedMs, false);
+          applyMomentVisuals(elapsedMs);
+        }
       }
     } else if (activeSoloClip?.clip.kind === "sequence" && player) {
       const period = activeSoloClip.clip.length + 500;
@@ -2975,10 +3092,7 @@ export async function createLivePicture(
       applySoloVisibility();
       applyScale();
       if (activeMomentState && !activeMomentState.done) {
-        const elapsedMs = Math.max(
-          0,
-          clockMs - activeMomentState.startClockMs,
-        );
+        const elapsedMs = Math.max(0, clockMs - activeMomentState.startClockMs);
         applyMomentVisuals(elapsedMs);
       }
       requestDraw();
@@ -2989,11 +3103,31 @@ export async function createLivePicture(
 
     setMoment(moment, restart = false) {
       if (destroyed) return;
-      if (moment === null || moment === "idle") {
+      if (moment === null) {
         if (activeMomentState) {
           stopMomentPlaysOnPlayer();
           activeMomentState = undefined;
           resetMomentVisuals();
+          const saved = savedSoloBeforeMoment;
+          savedSoloBeforeMoment = undefined;
+          if (saved && activeSoloClip) {
+            if (
+              activeSoloClip.clip.kind === "sequence" &&
+              saved.seqTimeMs !== null
+            ) {
+              activeSoloClip.startAt = clockMs - saved.seqTimeMs;
+            } else {
+              activeSoloClip.startAt = clockMs - saved.soloOffsetMs;
+              const dur =
+                activeSoloClip.clip.kind === "sequence"
+                  ? Infinity
+                  : clipEnd(activeSoloClip.clip);
+              activeSoloClip.endAt = Number.isFinite(dur)
+                ? activeSoloClip.startAt + dur
+                : Infinity;
+            }
+            playing = saved.wasPlaying;
+          }
           if (player && currentMotion && currentPlayableClipIds.size > 0) {
             const nextPreview = buildPreviewMotion(
               currentMotion,
@@ -3007,7 +3141,7 @@ export async function createLivePicture(
               syncIdlesAt(clockMs);
             }
           }
-          requestDraw();
+          renderNow(false);
           emitStatus();
           if (shouldRun()) scheduleNext();
           else stopLoop();
@@ -3026,12 +3160,24 @@ export async function createLivePicture(
         stopMomentPlaysOnPlayer();
         activeMomentState = undefined;
         resetMomentVisuals();
-      }
-      if (activeSoloClip && player) {
-        for (const id of activeSoloClip.activeIds) {
-          player.stop(id);
+      } else if (activeSoloClip) {
+        const seqTimeMs =
+          activeSoloClip.clip.kind === "sequence"
+            ? Math.max(0, clockMs - activeSoloClip.startAt) %
+              (activeSoloClip.clip.length + 500)
+            : null;
+        savedSoloBeforeMoment = {
+          wasPlaying: playing,
+          seqTimeMs,
+          soloOffsetMs: Math.max(0, clockMs - activeSoloClip.startAt),
+        };
+        if (player) {
+          for (const id of activeSoloClip.activeIds) {
+            player.stop(id);
+          }
+          activeSoloClip.activeIds.length = 0;
+          forgetAt(clockMs);
         }
-        activeSoloClip.activeIds.length = 0;
       }
       const plan = momentPlan(scene, currentMotion, currentLayout, moment, {
         playableClipIds: currentPlayableClipIds,
@@ -3055,15 +3201,17 @@ export async function createLivePicture(
         previewMotion = nextPreview;
         player.update(nextPreview);
       }
-      const scheduled = scheduleMomentOnPlayer(plan, startClockMs);
-      activeMomentState.activeIds = scheduled.activeIds;
-      activeMomentState.activeTargets = scheduled.activeTargets;
-      activeMomentState.suppressedTargetKeys = scheduled.suppressedTargetKeys;
+      if (moment !== "idle") {
+        const scheduled = scheduleMomentOnPlayer(plan, startClockMs);
+        activeMomentState.activeIds = scheduled.activeIds;
+        activeMomentState.activeTargets = scheduled.activeTargets;
+        activeMomentState.suppressedTargetKeys = scheduled.suppressedTargetKeys;
+      }
       if (player) {
         syncIdlesAt(clockMs);
       }
       applyMomentVisuals(0);
-      onMomentProgress?.(0, false);
+      onMomentProgress?.(moment === "idle" ? clockMs : 0, false);
       playing = true;
       requestDraw();
       emitStatus();
@@ -3073,6 +3221,7 @@ export async function createLivePicture(
 
     playClip(clipId, playOptions) {
       if (destroyed || !player || !previewMotion) return false;
+      savedSoloBeforeMoment = undefined;
       const clip = previewMotion.clips.find((c) => c.id === clipId);
       if (!clip) return false;
       if (!startSoloClipOnPlayer(clip, clockMs, playOptions?.loop ?? false)) {
@@ -3089,6 +3238,7 @@ export async function createLivePicture(
 
     mountSequence(clipId, timeMs, shouldPlay) {
       if (destroyed || !player || !previewMotion) return false;
+      savedSoloBeforeMoment = undefined;
       const clip = previewMotion.clips.find(
         (c) => c.id === clipId && c.kind === "sequence",
       );
@@ -3109,6 +3259,7 @@ export async function createLivePicture(
 
     stopClip() {
       if (destroyed || !activeSoloClip) return;
+      savedSoloBeforeMoment = undefined;
       clearActiveSoloClip(true, true);
       syncIdlesAt(clockMs);
       requestDraw();
@@ -3131,24 +3282,25 @@ export async function createLivePicture(
       const applyUpdate = () => {
         if (destroyed) return;
         let soloRemoved = false;
+        let nextMomentPlan: MomentPlan | undefined;
+        if (activeMomentState && !activeMomentState.done) {
+          const momentElapsedMs = Math.max(
+            0,
+            clockMs - activeMomentState.startClockMs,
+          );
+          stopMomentPlaysOnPlayer();
+          nextMomentPlan = momentPlan(
+            scene,
+            currentMotion,
+            currentLayout,
+            activeMomentState.moment,
+            { playableClipIds: currentPlayableClipIds },
+          );
+          activeMomentState.plan = nextMomentPlan;
+          activeMomentState.startClockMs = clockMs - momentElapsedMs;
+          prepareWinFramesForPlan(nextMomentPlan);
+        }
         if (player && currentMotion && currentPlayableClipIds.size > 0) {
-          let nextMomentPlan: MomentPlan | undefined;
-          if (activeMomentState && !activeMomentState.done) {
-            const momentElapsedMs = Math.max(
-              0,
-              clockMs - activeMomentState.startClockMs,
-            );
-            stopMomentPlaysOnPlayer();
-            nextMomentPlan = momentPlan(
-              scene,
-              currentMotion,
-              currentLayout,
-              activeMomentState.moment,
-              { playableClipIds: currentPlayableClipIds },
-            );
-            activeMomentState.plan = nextMomentPlan;
-            activeMomentState.startClockMs = clockMs - momentElapsedMs;
-          }
           const nextPreview = buildPreviewMotion(
             currentMotion,
             currentPlayableClipIds,
@@ -3161,6 +3313,7 @@ export async function createLivePicture(
             );
             if (!updated || isClipCertainlyStill(nextPreview, updated)) {
               activeSoloClip = undefined;
+              savedSoloBeforeMoment = undefined;
               soloRemoved = true;
             } else {
               const oldDur =
@@ -3183,23 +3336,13 @@ export async function createLivePicture(
             }
           }
           idleSchedule = buildIdleSchedule(nextPreview, currentPlayableIdleIds);
-          if (activeMomentState && !activeMomentState.done && nextMomentPlan) {
-            prepareWinFramesForPlan(nextMomentPlan);
-            const scheduled = scheduleMomentOnPlayer(
-              nextMomentPlan,
-              activeMomentState.startClockMs,
-            );
-            activeMomentState.activeIds = scheduled.activeIds;
-            activeMomentState.activeTargets = scheduled.activeTargets;
-            activeMomentState.suppressedTargetKeys =
-              scheduled.suppressedTargetKeys;
-          }
           settlePlayer();
         } else if (currentMotion && currentPlayableClipIds.size > 0) {
           const nextMotionScene = buildSceneGraph(currentLayout);
           mountPlayer(nextMotionScene);
         } else {
           clearActiveSoloClip(true, false);
+          savedSoloBeforeMoment = undefined;
           clearOpenEaseState();
           previewMotion = undefined;
           if (player) {
@@ -3242,7 +3385,7 @@ export async function createLivePicture(
       const prevClockMs = clockMs;
       clockMs = timeMs;
       const isSequence = activeSoloClip?.clip.kind === "sequence";
-      if (isSequence && activeSoloClip) {
+      if (activeMomentState === undefined && isSequence && activeSoloClip) {
         activeSoloClip.startAt = 0;
       }
       if (activeMomentState) {
@@ -3294,6 +3437,9 @@ export async function createLivePicture(
       if (!activeSoloClip || activeSoloClip.clip.kind !== "sequence") {
         return null;
       }
+      if (activeMomentState !== undefined && savedSoloBeforeMoment) {
+        return savedSoloBeforeMoment.seqTimeMs;
+      }
       const period = activeSoloClip.clip.length + 500;
       const elapsed = Math.max(0, clockMs - activeSoloClip.startAt);
       return elapsed % period;
@@ -3331,7 +3477,12 @@ export async function createLivePicture(
       const reelCellDrawnCount: Record<string, number> = {};
       for (const [key, slot] of currentReelCellSlots) {
         const restDrawn =
-          !slot.rest.destroyed && slot.rest.visible && slot.rest.renderable
+          !slot.rest.destroyed &&
+          slot.rest.visible &&
+          slot.rest.renderable &&
+          slot.rest.children.some(
+            (child) => !child.destroyed && child.visible && child.renderable,
+          )
             ? 1
             : 0;
         reelCellDrawnCount[key] = restDrawn + countVisibleRigsAtCell(key);

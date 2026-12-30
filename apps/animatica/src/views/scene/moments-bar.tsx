@@ -1,4 +1,7 @@
-import { PREVIEW_MOMENTS, type PreviewMoment } from "@slotbench/animatica-document";
+import {
+  PREVIEW_MOMENTS,
+  type PreviewMoment,
+} from "@slotbench/animatica-document";
 import { IconButton } from "@slotbench/ui/button";
 import { Segmented } from "@slotbench/ui/segmented";
 import { StudioIcon } from "../../icons.tsx";
@@ -33,7 +36,9 @@ export function MomentsBar() {
   } = studio;
   const isPlaying = canPlay && playing && !momentDone;
   const inClip =
-    openEffectId !== null || openSequence !== undefined || activeClipId !== null;
+    openEffectId !== null ||
+    openSequence !== undefined ||
+    activeClipId !== null;
   const currentValue: BarMomentValue =
     activeMoment ?? (inClip ? "clip" : "idle");
 
@@ -60,7 +65,9 @@ export function MomentsBar() {
           </>
         ),
         disabled,
-        ...(disabled ? { attributes: { title: "This scene has no reels" } } : {}),
+        ...(disabled
+          ? { attributes: { title: "This scene has no reels" } }
+          : {}),
       };
     }),
   ];
@@ -93,7 +100,9 @@ export function MomentsBar() {
         onChange={handleMomentClick}
         options={options}
       />
-      <p className="mnote">Only a preview. Mechanaria decides when clips play.</p>
+      <p className="mnote">
+        Only a preview. Mechanaria decides when clips play.
+      </p>
     </>
   );
 }

@@ -14,7 +14,12 @@ import {
   type SceneStore,
   type SequenceUsage,
 } from "@slotbench/animatica-document";
-import type { MotionDocument, Place, ReelPosition, Sequence } from "@slotbench/motion";
+import type {
+  MotionDocument,
+  Place,
+  ReelPosition,
+  Sequence,
+} from "@slotbench/motion";
 import { showToast, dismissToast } from "@slotbench/ui/toast";
 import {
   createContext,
@@ -64,6 +69,7 @@ export interface AnimaticaHarness {
   ) => Place | null;
   readonly seekSequence: (timeMs: number) => void;
   readonly getSequenceTimeMs: () => number | null;
+  readonly getDocumentJson: () => string | null;
   readonly runCommand: (command: DocumentCommand) => boolean;
   readonly reopenCount: () => number;
   readonly reopen: () => Promise<void>;
@@ -91,7 +97,10 @@ export interface StudioContextValue {
   readonly setLayout: (layout: LayoutName) => void;
   readonly selection: SelectionTarget | null;
   readonly selectedItem: SceneItem | undefined;
-  readonly select: (target: SelectionTarget | null) => void;
+  readonly select: (
+    target: SelectionTarget | null,
+    options?: { readonly playClipId?: string; readonly focusHeading?: boolean },
+  ) => void;
   readonly solo: boolean;
   readonly canSolo: boolean;
   readonly soloTarget: SoloTarget;
@@ -313,6 +322,9 @@ export function StudioProvider({
   const lastParticleCountRef = useRef(0);
   const openEffectIdRef = useRef<string | null>(null);
   openEffectIdRef.current = openEffectId;
+  const selectionRef = useRef<SelectionTarget | null>(null);
+  selectionRef.current = selection;
+  const playingBeforeMomentRef = useRef<boolean | null>(null);
   const examplePositionsRef = useRef<Readonly<Record<string, ReelPosition>>>(
     {},
   );
@@ -683,9 +695,17 @@ export function StudioProvider({
   }, []);
 
   const select = useCallback(
-    (next: SelectionTarget | null) => {
+    (
+      next: SelectionTarget | null,
+      options?: {
+        readonly playClipId?: string;
+        readonly focusHeading?: boolean;
+      },
+    ) => {
       setActiveMoment(null);
       setMomentDone(false);
+      playingBeforeMomentRef.current = null;
+      liveRef.current?.setMoment(null);
       const wasInView =
         openSequenceIdRef.current !== null || openEffectIdRef.current !== null;
       if (wasInView) {
@@ -694,15 +714,53 @@ export function StudioProvider({
       savedListScrollRef.current = null;
       pendingListScrollRestoreRef.current = null;
       setClipReturnTarget(null);
-      setSelection((prev) => {
-        if (sameSelection(prev, next)) return prev;
-        if (!wasInView) {
+      const changed = !sameSelection(selectionRef.current, next);
+      if (changed) {
+        selectionRef.current = next;
+        setSelection(next);
+      }
+      if (options?.playClipId) {
+        const clipId = options.playClipId;
+        activeClipIdRef.current = clipId;
+        setActiveClipId(clipId);
+        playingRef.current = true;
+        setPlaying(true);
+        if (liveRef.current) {
+          const started = liveRef.current.playClip(clipId);
+          if (!started) {
+            activeClipIdRef.current = null;
+            setActiveClipId(null);
+          }
+        }
+        requestAnimationFrame(() => {
+          const buttons = document.querySelectorAll<HTMLButtonElement>(
+            ".crow[data-clip-id] .clip",
+          );
+          for (const btn of buttons) {
+            const row = btn.closest<HTMLElement>(".crow[data-clip-id]");
+            if (row?.dataset.clipId === clipId) {
+              btn.focus();
+              return;
+            }
+          }
+          document
+            .querySelector<HTMLElement>(".details .panel-head h2")
+            ?.focus();
+        });
+      } else {
+        if (changed && !wasInView) {
           activeClipIdRef.current = null;
           liveRef.current?.stopClip();
           setActiveClipId(null);
         }
-        return next;
-      });
+        if (options?.focusHeading) {
+          requestAnimationFrame(() => {
+            document
+              .querySelector<HTMLElement>(".details .panel-head h2")
+              ?.focus();
+          });
+        }
+      }
       if (next === null) setSoloState(false);
       if (next !== null) onSelectItem?.();
     },
@@ -990,32 +1048,35 @@ export function StudioProvider({
       docState.motion,
       analysis.layout,
       activeMoment,
-      { playableClipIds: analysis.playableClipIds },
+      {
+        playableClipIds: analysis.playableClipIds,
+        resolveTargetName: (key, rawName) =>
+          analysis.itemByKey(key)?.name ?? rawName,
+      },
     );
   }, [activeMoment, analysis, docState]);
 
   const startMoment = useCallback((moment: PreviewMoment) => {
+    if (activeMomentRef.current === null) {
+      playingBeforeMomentRef.current = playingRef.current;
+    }
     setActiveMoment(moment);
     setMomentSeq((s) => s + 1);
     setMomentDone(false);
+    playingRef.current = true;
     setPlaying(true);
     liveRef.current?.setPlaying(true);
   }, []);
 
   const stopMoment = useCallback(() => {
+    const prevPlaying = playingBeforeMomentRef.current;
+    playingBeforeMomentRef.current = null;
     setActiveMoment(null);
     setMomentDone(false);
-    if (openEffectIdRef.current !== null) {
-      const effectId = openEffectIdRef.current;
-      activeClipIdRef.current = effectId;
-      setActiveClipId(effectId);
-      liveRef.current?.playClip(effectId, { loop: true });
-    } else if (openSequenceIdRef.current !== null) {
-      liveRef.current?.mountSequence(
-        openSequenceIdRef.current,
-        sequenceTimeMsRef.current,
-        playingRef.current,
-      );
+    liveRef.current?.setMoment(null);
+    if (prevPlaying !== null) {
+      playingRef.current = prevPlaying;
+      setPlaying(prevPlaying);
     }
   }, []);
 
@@ -1024,6 +1085,8 @@ export function StudioProvider({
     if (!doc) return;
     setActiveMoment(null);
     setMomentDone(false);
+    playingBeforeMomentRef.current = null;
+    liveRef.current?.setMoment(null);
     const currentMotion = doc.read().motion;
     const clipId = freeSequenceClipId(currentMotion);
     const name = freeBigWinSequenceName(currentMotion);
@@ -1042,6 +1105,7 @@ export function StudioProvider({
     (row: MomentPlayRow) => {
       setActiveMoment(null);
       setMomentDone(false);
+      playingBeforeMomentRef.current = null;
       liveRef.current?.setMoment(null);
       if (row.clip.kind === "sequence") {
         openSequenceView(row.clip.id);
@@ -1051,17 +1115,7 @@ export function StudioProvider({
         openEffect(row.clip.id);
         return;
       }
-      select(row.target);
-      activeClipIdRef.current = row.clip.id;
-      setActiveClipId(row.clip.id);
-      setPlaying(true);
-      if (liveRef.current) {
-        const started = liveRef.current.playClip(row.clip.id);
-        if (!started) {
-          activeClipIdRef.current = null;
-          setActiveClipId(null);
-        }
-      }
+      select(row.target, { playClipId: row.clip.id });
     },
     [openEffect, openSequenceView, select],
   );
@@ -1078,9 +1132,20 @@ export function StudioProvider({
   }, []);
 
   const reportMomentDone = useCallback(() => {
-    if (openSequenceIdRef.current !== null || activeClipIdRef.current !== null) {
+    if (
+      openEffectIdRef.current !== null ||
+      openSequenceIdRef.current !== null ||
+      activeClipIdRef.current !== null
+    ) {
+      const prevPlaying = playingBeforeMomentRef.current;
+      playingBeforeMomentRef.current = null;
       setActiveMoment(null);
       setMomentDone(false);
+      liveRef.current?.setMoment(null);
+      if (prevPlaying !== null) {
+        playingRef.current = prevPlaying;
+        setPlaying(prevPlaying);
+      }
     } else {
       setMomentDone(true);
     }
@@ -1571,6 +1636,15 @@ export function StudioProvider({
         liveRef.current?.seekSequence(timeMs);
       },
       getSequenceTimeMs: () => liveRef.current?.getSequenceTimeMs() ?? null,
+      getDocumentJson: () => {
+        const doc = docRef.current;
+        if (!doc) return null;
+        const current = doc.read();
+        return JSON.stringify({
+          scene: current.scene,
+          motion: current.motion,
+        });
+      },
       runCommand: (command) => {
         const doc = docRef.current;
         if (!doc) return false;
