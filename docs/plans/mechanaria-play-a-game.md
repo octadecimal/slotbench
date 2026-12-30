@@ -101,6 +101,7 @@ Its own style makes a game. So these are choices of each game and not of the eng
 | --- | --- | --- | --- |
 | How symbols land | `landing` | `same`: each symbol is squashed and springs back with its reel | `material`: each as what it is made of. `reel`: the whole reel springs, and its symbols stay still ([Slice 7](#slice-7-symbols-that-move-in-their-own-way)) |
 | What shows a win | `wins.style` | `boxes`, in one of three kinds and a color | `symbols`: no box, the winners light up and the rest steps back ([Slice 5e](#slice-5e-boxes-that-never-touch-and-wins-without-boxes)) |
+| The light of the scene | `hours` | none: one look, and a second one at a special win | several hours that pass by themselves, in a fixed order. A special win then only changes how bright things are ([the full screen plan](mechanaria-full-screen-demo.md#the-hours-of-a-day)) |
 | The look of the symbols | their pictures, by their part in the math | none | another set is six other files and one run of the command |
 
 - **Two more ways to show a win were tried and not chosen yet:** a line of light through the winners, and a figure that causes it. `wins.style` has room for them, and an unknown word is refused by name. Neither is built before a game asks for it.
@@ -113,6 +114,15 @@ In a later game the figure may cause what happens on the reels, for example chan
 - **A figure's clip is started by its name, at any moment of a round.** Its name and its start never depend on a win. That a win starts one is written in the game's round and not in the code.
 - **Four moments stay apart:** a symbol has landed, it was collected, it was changed, and the win is shown. No event stands for two of them. Today there are events for the first and the last. The other two come with the first game that needs them.
 - **A symbol in a cell can be exchanged while the reels rest,** without a spin. Nothing that Slices 6 to 8 build takes for granted that a cell keeps its landed symbol until the next spin. Which symbol it becomes is always in the math's record.
+
+### Light, life and a figure that notices
+
+This is the owner's direction for every game, since Dec 29, 2026: a light that changes and has its source in the scene, a world in which something happens without a spin, and a figure that notices it. The first game to have it is the one with the stone figure, and [its plan](mechanaria-full-screen-demo.md#a-world-that-lives) says how. For every game holds:
+
+- **The light and the events belong to no result.** They say nothing about a round, and the server knows nothing of them. The round is drawn first.
+- **They never celebrate a loss,** and nothing in the world answers one.
+- **They wait for the round and not the other way round.**
+- What they look like is made for each game. The first real game gets nothing of it here.
 
 ### One way to move
 
