@@ -18,9 +18,21 @@ import { useStudio } from "../../studio-context.tsx";
 import { buildMotionTrace } from "./movement-trace.ts";
 
 const HANDLE_HIT_RADIUS_PX = 24;
-const LABEL_FROM_WIDTH_PX = 62;
-const LABEL_UNTIL_WIDTH_PX = 28;
+const LINE_CLEARANCE_PX = 8;
 const LABEL_GAP_PX = 6;
+const EDGE_PAD_PX = 4;
+
+let loopLabelMeasureCtx: CanvasRenderingContext2D | null | undefined;
+function measureLoopLabelPx(text: string): number {
+  if (loopLabelMeasureCtx === undefined && typeof document !== "undefined") {
+    loopLabelMeasureCtx = document.createElement("canvas").getContext("2d");
+  }
+  if (loopLabelMeasureCtx) {
+    loopLabelMeasureCtx.font = "550 10px Inter, sans-serif";
+    return Math.ceil(loopLabelMeasureCtx.measureText(text).width);
+  }
+  return Math.ceil(text.length * 5.6);
+}
 
 const HANDLE_KEYS = new Set([
   "ArrowLeft",
@@ -42,63 +54,81 @@ function formatMovementSec(ms: number): string {
 }
 
 interface LabelPlacement {
-  readonly fromSide: "right" | "left";
-  readonly untilSide: "left" | "right";
-  readonly stackUntil: boolean;
+  readonly fromLeftPx: number;
+  readonly fromTopPx: number;
+  readonly untilLeftPx: number;
+  readonly untilTopPx: number;
 }
 
-function computeLoopLabelPlacement(
+export function computeLoopLabelPlacement(
   startMs: number,
   endMs: number,
   displayDurationMs: number,
   trackWidthPx: number,
 ): LabelPlacement {
   if (trackWidthPx <= 0 || displayDurationMs <= 0) {
-    return { fromSide: "right", untilSide: "left", stackUntil: false };
+    return {
+      fromLeftPx: LINE_CLEARANCE_PX,
+      fromTopPx: 2,
+      untilLeftPx: LINE_CLEARANCE_PX,
+      untilTopPx: 18,
+    };
   }
   const aX = (startMs / displayDurationMs) * trackWidthPx;
   const bX = (endMs / displayDurationMs) * trackWidthPx;
-  const offset = 5;
+  const fromW = measureLoopLabelPx("repeat from");
+  const untilW = measureLoopLabelPx("until");
 
-  const canFromRight = aX + offset + LABEL_FROM_WIDTH_PX <= trackWidthPx - 4;
-  const canFromLeft = aX - offset - LABEL_FROM_WIDTH_PX >= 4;
-  const canUntilLeft = bX - offset - LABEL_UNTIL_WIDTH_PX >= 4;
-  const canUntilRight = bX + offset + LABEL_UNTIL_WIDTH_PX <= trackWidthPx - 4;
-
-  let fromSide: "right" | "left" = canFromRight ? "right" : "left";
-  let untilSide: "left" | "right" = canUntilLeft ? "left" : "right";
-  let stackUntil = false;
-
-  const fromRange = (side: "right" | "left"): [number, number] =>
-    side === "right"
-      ? [aX + offset, aX + offset + LABEL_FROM_WIDTH_PX]
-      : [aX - offset - LABEL_FROM_WIDTH_PX, aX - offset];
-
-  const untilRange = (side: "left" | "right"): [number, number] =>
-    side === "left"
-      ? [bX - offset - LABEL_UNTIL_WIDTH_PX, bX - offset]
-      : [bX + offset, bX + offset + LABEL_UNTIL_WIDTH_PX];
-
-  const overlaps = (
-    [l1, r1]: [number, number],
-    [l2, r2]: [number, number],
-  ): boolean => l1 < r2 + LABEL_GAP_PX && r1 + LABEL_GAP_PX > l2;
-
-  if (overlaps(fromRange(fromSide), untilRange(untilSide))) {
-    if (fromSide === "right" && untilSide === "left") {
-      if (canUntilRight) {
-        untilSide = "right";
-      } else if (canFromLeft) {
-        fromSide = "left";
-      } else {
-        stackUntil = true;
-      }
-    } else {
-      stackUntil = true;
-    }
+  // 1. Between the lines when both fit with 6 px between them and to the lines.
+  if (
+    bX - aX >=
+    LINE_CLEARANCE_PX + fromW + LABEL_GAP_PX + untilW + LINE_CLEARANCE_PX
+  ) {
+    return {
+      fromLeftPx: aX + LINE_CLEARANCE_PX,
+      fromTopPx: 2,
+      untilLeftPx: bX - LINE_CLEARANCE_PX - untilW,
+      untilTopPx: 2,
+    };
   }
 
-  return { fromSide, untilSide, stackUntil };
+  // 2. Otherwise "repeat from" left of start line and "until" right of end line.
+  const fromFitsLeft = aX - LINE_CLEARANCE_PX - fromW >= EDGE_PAD_PX;
+  const untilFitsRight =
+    bX + LINE_CLEARANCE_PX + untilW <= trackWidthPx - EDGE_PAD_PX;
+
+  if (fromFitsLeft && untilFitsRight) {
+    return {
+      fromLeftPx: aX - LINE_CLEARANCE_PX - fromW,
+      fromTopPx: 2,
+      untilLeftPx: bX + LINE_CLEARANCE_PX,
+      untilTopPx: 2,
+    };
+  }
+
+  // 3. Where one finds no room there, both stand on the side that has room,
+  //    with "until" below "repeat from" (top: 18px), clear of both lines.
+  if (!fromFitsLeft) {
+    return {
+      fromLeftPx: Math.min(
+        bX + LINE_CLEARANCE_PX,
+        Math.max(EDGE_PAD_PX, trackWidthPx - EDGE_PAD_PX - fromW),
+      ),
+      fromTopPx: 2,
+      untilLeftPx: Math.min(
+        bX + LINE_CLEARANCE_PX,
+        Math.max(EDGE_PAD_PX, trackWidthPx - EDGE_PAD_PX - untilW),
+      ),
+      untilTopPx: 18,
+    };
+  }
+
+  return {
+    fromLeftPx: Math.max(EDGE_PAD_PX, aX - LINE_CLEARANCE_PX - fromW),
+    fromTopPx: 2,
+    untilLeftPx: Math.max(EDGE_PAD_PX, aX - LINE_CLEARANCE_PX - untilW),
+    untilTopPx: 18,
+  };
 }
 
 interface ActiveLoopDrag {
@@ -387,7 +417,14 @@ export function MovementStrip() {
     const distA = Math.abs(localX - aX);
     const distB = Math.abs(localX - bX);
     if (distA <= HANDLE_HIT_RADIUS_PX || distB <= HANDLE_HIT_RADIUS_PX) {
-      const nearest: "a" | "b" = distA <= distB ? "a" : "b";
+      const tied = Math.abs(distA - distB) < 1e-6;
+      const nearest: "a" | "b" = tied
+        ? loopEnd >= fullTimeMs
+          ? "a"
+          : "b"
+        : distA < distB
+          ? "a"
+          : "b";
       startHandleDrag(nearest, e);
     }
   };
@@ -567,7 +604,7 @@ export function MovementStrip() {
             />
             <button
               type="button"
-              className={`hd a label-${labelPlacement?.fromSide ?? "right"}`}
+              className="hd a"
               role="slider"
               aria-label="Repeat from"
               aria-valuemin={0}
@@ -579,11 +616,6 @@ export function MovementStrip() {
               style={{
                 left: `${((loopStart / displayDurationMs) * 100).toString()}%`,
               }}
-              onPointerDown={(e) => {
-                if (e.button !== 0) return;
-                e.stopPropagation();
-                startHandleDrag("a", e);
-              }}
               onKeyDown={(e) => {
                 handleSliderKeyDown("a", e);
               }}
@@ -593,14 +625,10 @@ export function MovementStrip() {
               onBlur={() => {
                 handleSliderBlur("a");
               }}
-            >
-              <span>repeat from</span>
-            </button>
+            />
             <button
               type="button"
-              className={`hd b label-${labelPlacement?.untilSide ?? "left"}${
-                labelPlacement?.stackUntil ? " label-stack" : ""
-              }`}
+              className="hd b"
               role="slider"
               aria-label="Repeat until"
               aria-valuemin={
@@ -613,11 +641,6 @@ export function MovementStrip() {
               style={{
                 left: `${((loopEnd / displayDurationMs) * 100).toString()}%`,
               }}
-              onPointerDown={(e) => {
-                if (e.button !== 0) return;
-                e.stopPropagation();
-                startHandleDrag("b", e);
-              }}
               onKeyDown={(e) => {
                 handleSliderKeyDown("b", e);
               }}
@@ -627,9 +650,31 @@ export function MovementStrip() {
               onBlur={() => {
                 handleSliderBlur("b");
               }}
-            >
-              <span>until</span>
-            </button>
+            />
+            {labelPlacement ? (
+              <>
+                <span
+                  className="loop-lbl loop-lbl-from"
+                  aria-hidden="true"
+                  style={{
+                    left: `${labelPlacement.fromLeftPx.toString()}px`,
+                    top: `${labelPlacement.fromTopPx.toString()}px`,
+                  }}
+                >
+                  repeat from
+                </span>
+                <span
+                  className="loop-lbl loop-lbl-until"
+                  aria-hidden="true"
+                  style={{
+                    left: `${labelPlacement.untilLeftPx.toString()}px`,
+                    top: `${labelPlacement.untilTopPx.toString()}px`,
+                  }}
+                >
+                  until
+                </span>
+              </>
+            ) : null}
           </>
         ) : null}
 

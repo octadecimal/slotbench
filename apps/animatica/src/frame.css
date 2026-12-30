@@ -2670,25 +2670,12 @@ body {
   outline-offset: 2px;
 }
 
-.mov-strip .hd span {
+.mov-strip .loop-lbl {
   position: absolute;
-  top: 2px;
   font: 550 10px / 14px var(--font-sans);
   color: var(--color-mark);
   white-space: nowrap;
   pointer-events: none;
-}
-
-.mov-strip .hd.label-right span {
-  left: 29px;
-}
-
-.mov-strip .hd.label-left span {
-  right: 29px;
-}
-
-.mov-strip .hd.label-stack span {
-  top: 18px;
 }
 
 .mov-strip .play {
