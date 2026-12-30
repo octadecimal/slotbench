@@ -2095,4 +2095,35 @@ describe("saving concurrency, conflicts, and picture undo", () => {
     expect(sizes.incomplete).toBe(true);
     expect(sizes.incompleteReasons).toContain(reason);
   });
+
+  it("closes an implicit gesture on a no-op command while keeping an explicit gesture open", async () => {
+    const baseScene = loadCleanScene();
+    const clip = makeEffectClip("fx-1", "Sparkle");
+    const mem = createMemoryStore(baseScene, {
+      motion: { schemaVersion: 1, rigs: [], clips: [clip] },
+    });
+    const doc = await openDocument(mem.store);
+
+    expect(
+      doc.run(
+        { kind: "rename-clip", clipId: "fx-1", name: "Sparkle" },
+        { gesture: "g1" },
+      ),
+    ).toEqual({ ok: true, changed: false });
+    expect(doc.hasActiveGesture()).toBe(false);
+    expect(doc.beginGesture("g2")).toBe(true);
+    doc.endGesture("g2");
+
+    expect(doc.beginGesture("g1")).toBe(true);
+    expect(
+      doc.run(
+        { kind: "rename-clip", clipId: "fx-1", name: "Sparkle" },
+        { gesture: "g1" },
+      ),
+    ).toEqual({ ok: true, changed: false });
+    expect(doc.hasActiveGesture()).toBe(true);
+    expect(doc.beginGesture("g2")).toBe(false);
+    doc.endGesture("g1");
+    expect(doc.hasActiveGesture()).toBe(false);
+  });
 });
