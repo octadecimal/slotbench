@@ -223,11 +223,14 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
   test("scene looks different at 20% and 180%, matches after Undo, holds pose, and loops from start", async ({
     page,
   }) => {
+    await page.clock.install();
     const bundle = loadBundle(sampleRoot);
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await page.clock.pauseAt(Date.now() + 10_000);
+    await page.clock.runFor(64);
 
     await openMovementClip(page, "Pip the fox", "cheer");
     await page.getByRole("radio", { name: "Solo" }).click();
