@@ -1294,15 +1294,21 @@ test.describe("wins in three sizes", () => {
       restShadow!.minY + (restShadow!.maxY - restShadow!.minY) * 0.5,
     );
     const [sr, sg, sb] = await samplePixel(page, shadowCenterX, shadowGroundY);
-    const [fr, fg, fb] = await samplePixel(
+    const [lr, lg, lb] = await samplePixel(
       page,
       Math.max(2, Math.floor(restShadow!.minX) - 6),
       shadowGroundY,
     );
+    const [rr, rg, rb] = await samplePixel(
+      page,
+      Math.min(figureView.width - 2, Math.ceil(restShadow!.maxX) + 6),
+      shadowGroundY,
+    );
+    const shadowSum = sr + sg + sb;
     expect(
-      fr + fg + fb - (sr + sg + sb),
-      "shadow stays visibly darker than adjacent floor while figure is in the air",
-    ).toBeGreaterThanOrEqual(15);
+      Math.min(lr + lg + lb, rr + rg + rb) - shadowSum,
+      "shadow stays visibly darker than both sides of the floor while figure is in the air",
+    ).toBeGreaterThanOrEqual(18);
 
     // Sample the figure shirt shifted upward during the jump so we verify no see-through gap.
     const [r, g, b] = await samplePixel(

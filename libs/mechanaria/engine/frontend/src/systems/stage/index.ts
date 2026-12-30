@@ -167,6 +167,8 @@ async function openStage(
   used.add(canvas);
   const renderer = await createRenderer(canvas);
   let stopped = false;
+  let disposeBuilt = () => {};
+  taken.push(() => disposeBuilt());
   taken.push(() => {
     stopped = true;
     renderer.destroy();
@@ -723,8 +725,10 @@ async function openStage(
   // Ends its motions, clips and idle loops, so that the clock can rest.
   taken.push(() => {
     stage.dispose?.();
-    for (const entry of built.values()) entry.built.dispose();
   });
+  disposeBuilt = () => {
+    for (const entry of built.values()) entry.built.dispose();
+  };
   stageReady = true;
   if (!renderer.context.isLost) {
     draw();
