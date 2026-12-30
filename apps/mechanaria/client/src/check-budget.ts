@@ -15,6 +15,7 @@ import {
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { toMinorUnits, type RecordedRound } from "mechanaria-engine-core/wire";
 import type { Matrix } from "@slotbench/scene";
+import { fitFrameBox } from "mechanaria-engine-frontend/motion";
 import type {
   Scene,
   SceneLayout,
@@ -768,8 +769,24 @@ function measureMomentLayers(args: {
       if (clip.kind === "frames") {
         const box = resolveClipBox(clip.place, pos);
         if (!box) return;
+        const sheetInfo = imageInfo?.get(clip.sheet);
+        const drawnBox =
+          sheetInfo && sheetInfo.width > 0 && sheetInfo.height > 0
+            ? fitFrameBox(
+                box,
+                sheetInfo.width / clip.columns,
+                sheetInfo.height / Math.ceil(clip.count / clip.columns),
+              )
+            : box;
         pushLayer(
-          makeLayer(`frames:${clip.name}`, "frames", box, canvasW, canvasH, 1),
+          makeLayer(
+            `frames:${clip.name}`,
+            "frames",
+            drawnBox,
+            canvasW,
+            canvasH,
+            1,
+          ),
         );
         return;
       }

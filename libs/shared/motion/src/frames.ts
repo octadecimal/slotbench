@@ -45,4 +45,4 @@ export type FramesMoment = {
   frame: number;
 };
 
-export { frameIndex, framesAt } from "./frames-sample.js";
+export { fitFrameBox, frameIndex, framesAt } from "./frames-sample.js";

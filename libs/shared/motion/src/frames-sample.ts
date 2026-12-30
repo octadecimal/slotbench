@@ -1,5 +1,17 @@
 import type { Frames, FramesMoment } from "./frames.js";
-import type { PlacedAt } from "./place.js";
+import type { PlaceBox, PlacedAt } from "./place.js";
+
+export function fitFrameBox(place: PlaceBox, w: number, h: number): PlaceBox {
+  const s = Math.min(place.width / w, place.height / h);
+  const width = w * s;
+  const height = h * s;
+  return {
+    x: place.x + (place.width - width) / 2,
+    y: place.y + (place.height - height) / 2,
+    width,
+    height,
+  };
+}
 
 export function frameIndex(
   { fps, count }: { fps: number; count: number },

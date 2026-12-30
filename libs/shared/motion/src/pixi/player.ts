@@ -580,17 +580,7 @@ export function playMotion(
     for (const entry of effects.sort((a, b) => compare(a.order, b.order))) {
       const { play, key, moment, order: at } = entry;
       const place = placeKey(moment.place);
-      let resolved = boxes.get(place);
-      if (!resolved) {
-        resolved = resolvePlace(
-          scene.layout,
-          moment.place,
-          undefined,
-          scene.view?.layout,
-          scene.view?.look,
-        );
-        boxes.set(place, resolved);
-      }
+      const resolved = resolveBox(moment.place, place);
       if (resolved.kind !== "placed") continue;
       const { box, elementId } = resolved;
       let visual = play.visuals.get(key);
@@ -668,32 +658,28 @@ export function playMotion(
 
   checkAll(motion);
   bindElements();
+  function resolveBox(place: PlacedAt, key = placeKey(place)) {
+    let resolved = boxes.get(key);
+    if (!resolved) {
+      resolved = resolvePlace(
+        scene.layout,
+        place,
+        undefined,
+        scene.view?.layout,
+        scene.view?.look,
+      );
+      boxes.set(key, resolved);
+    }
+    return resolved;
+  }
+
   function cacheReelBoxes() {
-    if (
-      !motion.clips.some(
-        (c) =>
-          (c.kind === "effect" || c.kind === "frames") &&
-          c.place.kind === "game",
-      )
-    )
+    if (!motion.clips.some((c) => "place" in c && c.place.kind === "game"))
       return;
     const { columns, rows } = scene.layout.grid;
     for (let column = 0; column < columns; column += 1) {
       for (let row = 0; row < rows; row += 1) {
-        const place: PlacedAt = { kind: "reel", column, row };
-        const key = placeKey(place);
-        if (!boxes.has(key)) {
-          boxes.set(
-            key,
-            resolvePlace(
-              scene.layout,
-              place,
-              undefined,
-              scene.view?.layout,
-              scene.view?.look,
-            ),
-          );
-        }
+        resolveBox({ kind: "reel", column, row });
       }
     }
   }

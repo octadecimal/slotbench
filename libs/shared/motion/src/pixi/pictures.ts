@@ -1,6 +1,7 @@
 import { Container, Rectangle, Sprite, Texture } from "pixi.js";
 import type { EffectMoment } from "../effect-moment.js";
 import type { FramesMoment } from "../frames.js";
+import { fitFrameBox } from "../frames-sample.js";
 import type { PlaceBox } from "../place.js";
 
 type Particles = Extract<EffectMoment["recipe"], { kind: "particles" }>;
@@ -40,12 +41,11 @@ export function frameDrawing(source: Texture, sheet: Sheet) {
   view.anchor.set(0.5);
   return {
     view,
-    draw(frame: number, { x, y, width, height }: PlaceBox) {
-      view.texture = frames[frame] ?? frames[0] ?? source;
-      view.position.set(x + width / 2, y + height / 2);
-      view.scale.set(
-        Math.min(width / view.texture.width, height / view.texture.height),
-      );
+    draw(frame: number, place: PlaceBox) {
+      const tex = (view.texture = frames[frame] ?? frames[0] ?? source);
+      const b = fitFrameBox(place, tex.width, tex.height);
+      view.position.set(b.x + b.width / 2, b.y + b.height / 2);
+      view.scale.set(b.width / tex.width);
     },
     destroy() {
       if (!view.destroyed) view.destroy();

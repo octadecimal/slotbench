@@ -824,16 +824,29 @@ describe("picture cost budget", () => {
       math: sampleSix.math,
       imageInfo: sampleSixInfo,
     });
-    const framesLayer = result.moments
+    const landFrames = result.moments
+      .filter((m) => m.layout === "landscape")
+      .flatMap((m) => m.layers)
+      .find((l) => l.name === `frames:${clipName}`);
+    const portFrames = result.moments
+      .filter((m) => m.layout === "portrait")
       .flatMap((m) => m.layers)
       .find((l) => l.name === `frames:${clipName}`);
     expect(
-      framesLayer,
-      "frames:screen-sheet layer must be recorded",
+      landFrames,
+      "landscape frames:screen-sheet layer must be recorded",
     ).toBeDefined();
     expect(
-      framesLayer!.coverage,
-      `screen-placed frames clip must cover 1.0x (100%), got ${framesLayer!.coverage}`,
-    ).toBeGreaterThan(0.95);
+      portFrames,
+      "portrait frames:screen-sheet layer must be recorded",
+    ).toBeDefined();
+    expect(
+      landFrames!.coverage,
+      `landscape 1200x675 frames clip must cover 1.0x (100%), got ${landFrames!.coverage}`,
+    ).toBeCloseTo(1, 2);
+    expect(
+      portFrames!.coverage,
+      `portrait 1200x675 frames clip keeps aspect ratio (33.75% of 600x1000), got ${(portFrames!.coverage * 100).toFixed(2)}%`,
+    ).toBeCloseTo(0.3375, 2);
   });
 });
