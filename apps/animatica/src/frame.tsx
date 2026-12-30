@@ -136,27 +136,8 @@ export function Frame({
     }
 
     if (railOpen) {
-      const align = () => {
-        const bar = document.querySelector(".top-bar")?.getBoundingClientRect();
-        const target =
-          railRef.current
-            ?.querySelector(".rail-row")
-            ?.getBoundingClientRect() ??
-          railRef.current?.getBoundingClientRect();
-        if (!bar || !target) return;
-        const delta = target.top - bar.height;
-        if (Math.abs(delta) > 0.5) {
-          window.scrollTo({
-            top: Math.max(0, window.scrollY + delta),
-            behavior: "instant",
-          });
-        }
-      };
-      align();
-      const raf = requestAnimationFrame(align);
-      return () => {
-        cancelAnimationFrame(raf);
-      };
+      window.scrollTo({ top: 0, behavior: "instant" });
+      return;
     }
 
     if (restoreScrollOnCloseRef.current && savedScrollYRef.current !== null) {
@@ -167,7 +148,6 @@ export function Frame({
     }
     savedScrollYRef.current = null;
     restoreScrollOnCloseRef.current = false;
-    return undefined;
   }, [railOpen]);
 
   const studio = useStudio();

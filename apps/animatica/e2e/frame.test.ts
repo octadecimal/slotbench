@@ -384,7 +384,7 @@ test("movement strip header lets description give way to zero before cutting nam
   }
 });
 
-test("Item I: Elements on a phone opens with its first row under the top bar and restores scroll on close without choice", async ({
+test("Item I: Elements on a phone scrolls to the top at once so top bar and first rows are visible, and restores scroll on close without choice", async ({
   browser,
 }) => {
   for (const [width, height] of [
@@ -405,26 +405,36 @@ test("Item I: Elements on a phone opens with its first row under the top bar and
       const rail = page.locator(".scene-rail");
       const firstRow = page.locator(".scene-rail .rail-row").first();
 
+      const checkVisibleAtTop = async () => {
+        const pos = await page.evaluate(() => {
+          const barEl = document.querySelector(".top-bar");
+          const rowEl = document.querySelector(".scene-rail .rail-row");
+          if (!barEl || !rowEl) throw new Error("Missing top-bar or rail-row");
+          const bar = barEl.getBoundingClientRect();
+          const row = rowEl.getBoundingClientRect();
+          return {
+            scrollY: window.scrollY,
+            innerHeight: window.innerHeight,
+            barTop: bar.top,
+            barBottom: bar.bottom,
+            rowTop: row.top,
+            rowBottom: row.bottom,
+          };
+        });
+        expect(pos.scrollY).toBe(0);
+        expect(pos.barTop).toBeGreaterThanOrEqual(0);
+        expect(pos.rowTop).toBeGreaterThanOrEqual(pos.barBottom - 0.5);
+        expect(pos.rowBottom).toBeLessThanOrEqual(pos.innerHeight);
+      };
+
       // 1. Not scrolled (scrollY === 0)
       await elementsBtn.tap();
       await expect(rail).toHaveAttribute("data-open", "true");
-      await page.waitForTimeout(50);
-      const unScrolledPos = await page.evaluate(() => {
-        const barEl = document.querySelector(".top-bar");
-        const rowEl = document.querySelector(".scene-rail .rail-row");
-        if (!barEl || !rowEl) throw new Error("Missing top-bar or rail-row");
-        return {
-          barHeight: barEl.getBoundingClientRect().height,
-          rowTop: rowEl.getBoundingClientRect().top,
-        };
-      });
-      expect(
-        Math.abs(unScrolledPos.rowTop - unScrolledPos.barHeight),
-      ).toBeLessThanOrEqual(2);
+      await checkVisibleAtTop();
 
       await elementsBtn.tap();
       await expect(rail).toHaveAttribute("data-open", "false");
-      expect(await page.evaluate(() => window.scrollY)).toBeLessThanOrEqual(2);
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
 
       // 2. Scrolled down
       await page.evaluate(() => {
@@ -435,19 +445,7 @@ test("Item I: Elements on a phone opens with its first row under the top bar and
 
       await elementsBtn.tap();
       await expect(rail).toHaveAttribute("data-open", "true");
-      await page.waitForTimeout(50);
-      const scrolledPos = await page.evaluate(() => {
-        const barEl = document.querySelector(".top-bar");
-        const rowEl = document.querySelector(".scene-rail .rail-row");
-        if (!barEl || !rowEl) throw new Error("Missing top-bar or rail-row");
-        return {
-          barHeight: barEl.getBoundingClientRect().height,
-          rowTop: rowEl.getBoundingClientRect().top,
-        };
-      });
-      expect(
-        Math.abs(scrolledPos.rowTop - scrolledPos.barHeight),
-      ).toBeLessThanOrEqual(2);
+      await checkVisibleAtTop();
 
       // Closing without a choice restores scroll position
       await elementsBtn.tap();
@@ -458,6 +456,7 @@ test("Item I: Elements on a phone opens with its first row under the top bar and
       // Choosing an element closes rail and selects the element
       await elementsBtn.tap();
       await expect(rail).toHaveAttribute("data-open", "true");
+      await checkVisibleAtTop();
       await firstRow.tap();
       await expect(rail).toHaveAttribute("data-open", "false");
       await expect(page.locator(".studio-frame")).toHaveClass(/has-selection/);
