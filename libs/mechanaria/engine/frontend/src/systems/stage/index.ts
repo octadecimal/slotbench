@@ -12,7 +12,6 @@ import {
   type SymbolClipHost,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import {
-  AlphaFilter,
   Container,
   Graphics,
   Mesh,
@@ -29,6 +28,7 @@ import { buildScene } from "./build-scene.ts";
 import { BoxLayer } from "./draw-boxes.ts";
 import type { CanvasCorners, DrawnPartGpuHooks } from "./drawn-part.ts";
 import type { StageMotion } from "./motion.ts";
+import { runPreloadStep, runSyncPreloadStep } from "./preload.ts";
 import {
   computeResolution,
   createSharpnessController,
@@ -60,6 +60,8 @@ export interface StageOptions {
   readonly maxFrameRate?: number | undefined;
   /** Optional sharpness limits per device class. */
   readonly maxSharpness?: MaxSharpness | undefined;
+  /** Maximum time to wait for an optional preload step before opening anyway. */
+  readonly preloadTimeoutMs?: number | undefined;
 }
 
 export interface PageStage extends StageRun {
@@ -87,6 +89,8 @@ export interface PageStage extends StageRun {
   readonly setSharpnessLocked: (locked: boolean) => void;
   /** Shared movement and draw meter for `?fps`, `?check`, and speed checks. */
   readonly meter: FrameMeter;
+  /** Visible text currently shown by stage text and digit layers. */
+  readonly texts: () => readonly string[];
   /**
    * Draws nothing more, and lets go of the images and the canvas. The browser does not
    * draw on that canvas again, so the next stage needs a new one.
@@ -133,6 +137,7 @@ async function openStage(
     afterDraw,
     maxFrameRate,
     maxSharpness,
+    preloadTimeoutMs,
   }: StageOptions,
   taken: (() => void)[],
 ): Promise<Omit<PageStage, "stop">> {
@@ -321,6 +326,7 @@ async function openStage(
   }
 
   const textureProviders = new Set<() => readonly Texture[]>();
+  const textReaders = new Set<() => string>();
   const uploadTextures = (list: Iterable<Texture>) => {
     if (stopped || renderer.context.isLost) return;
     const seen = new Set<Texture["source"]>();
@@ -329,7 +335,9 @@ async function openStage(
       seen.add(tex.source);
       // Preloaded game textures stay resident across turns, looks, and long sessions.
       tex.source.autoGarbageCollect = false;
-      renderer.texture.initSource(tex.source);
+      runSyncPreloadStep("Texture preload", () =>
+        renderer.texture.initSource(tex.source),
+      );
     }
   };
   const gpuHooks: DrawnPartGpuHooks = {
@@ -340,6 +348,12 @@ async function openStage(
       };
     },
     uploadTextures,
+    registerText(read) {
+      textReaders.add(read);
+      return () => {
+        textReaders.delete(read);
+      };
+    },
   };
 
   /**
@@ -351,7 +365,10 @@ async function openStage(
    */
   const prepareGpu = () => {
     if (stopped || renderer.context.isLost) return;
-    const motionPrepared = stageMotion?.prepare();
+    const motion = stageMotion;
+    const motionPrepared = motion
+      ? runSyncPreloadStep("Motion preload", () => motion.prepare())
+      : undefined;
     const visibleTextures: Texture[] = [];
     for (const [id, tex] of textures) {
       if (!emptyImages.has(id)) visibleTextures.push(tex);
@@ -363,14 +380,17 @@ async function openStage(
       ...(motionPrepared?.textures ?? []),
     ];
     for (const getTextures of textureProviders) {
-      allTextures.push(...getTextures());
+      const provided = runSyncPreloadStep("Layer texture preload", getTextures);
+      if (provided) allTextures.push(...provided);
     }
     uploadTextures(allTextures);
-    warmWinProgramsOffscreen(
-      renderer,
-      visibleTextures,
-      maskTextures,
-      motionPrepared?.filters ?? [],
+    runSyncPreloadStep("Shader preload", () =>
+      warmWinProgramsOffscreen(
+        renderer,
+        visibleTextures,
+        maskTextures,
+        motionPrepared?.filters ?? [],
+      ),
     );
   };
 
@@ -433,30 +453,34 @@ async function openStage(
         ...(scene.document.animation?.pictures ?? []),
         ...(scene.motion?.pictures ?? []),
       ]);
-      try {
-        await decodeExtra(extraIds, fetchOptional);
-        motionScenes[id] = scene;
-      } catch (error) {
-        console.warn(
-          `Animation disabled for scene "${id}": ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
+      const ok = await runPreloadStep(
+        `Animation disabled for scene "${id}"`,
+        async () => {
+          await decodeExtra(extraIds, fetchOptional);
+          return true;
+        },
+        { timeoutMs: preloadTimeoutMs },
+      );
+      if (ok) motionScenes[id] = scene;
     }
     if (Object.keys(motionScenes).length > 0) {
-      try {
-        const { createStageMotion } = await import("./motion.ts");
-        stageMotion = createStageMotion(
-          motionScenes,
-          built,
-          textures,
-          changed,
-          () => clock.now(),
-        );
-        taken.push(() => stageMotion?.destroy());
-      } catch (error) {
-        console.warn(
-          `Animation disabled: ${error instanceof Error ? error.message : String(error)}`,
-        );
+      const loadedMotion = await runPreloadStep(
+        "Animation disabled",
+        async () => {
+          const { createStageMotion } = await import("./motion.ts");
+          return createStageMotion(motionScenes, built, textures, changed, () =>
+            clock.now(),
+          );
+        },
+        { timeoutMs: preloadTimeoutMs },
+      );
+      if (loadedMotion) {
+        if (stopped) {
+          loadedMotion.destroy();
+        } else {
+          stageMotion = loadedMotion;
+          taken.push(() => stageMotion?.destroy());
+        }
       }
     }
   }
@@ -615,6 +639,14 @@ async function openStage(
       }
     },
     meter,
+    texts() {
+      const shown: string[] = [];
+      for (const read of textReaders) {
+        const value = read();
+        if (value !== "") shown.push(value);
+      }
+      return shown;
+    },
     corners(reference) {
       if (stopped || !("element" in reference)) return undefined;
       return built
@@ -704,7 +736,6 @@ function warmWinProgramsOffscreen(
       }
     }
   });
-  const alphaFilter = new AlphaFilter({ alpha: 0.75 });
   const warmText = new Text({
     text: "€999.00",
     resolution: 2,
@@ -747,15 +778,7 @@ function warmWinProgramsOffscreen(
       maskedContainer.addChild(maskGfx, maskedInner);
     }
 
-    // 3. Multi-part rig AlphaFilter
-    const alphaContainer = new Container();
-    const alphaChild = new Sprite(sampleTexture);
-    alphaChild.width = 16;
-    alphaChild.height = 16;
-    alphaContainer.addChild(alphaChild);
-    alphaContainer.filters = [alphaFilter];
-
-    // 4. Motion sheen/outline filter(s)
+    // 3. Motion filters (AlphaFilter for multi-part rigs, plus sheen/outline filters)
     for (const filter of motionFilters) {
       const sp = new Sprite(sampleTexture);
       sp.width = 16;
@@ -892,7 +915,6 @@ function warmWinProgramsOffscreen(
       normalSprite,
       addSprite,
       maskedContainer,
-      alphaContainer,
       boxLayer.container,
       unbatchedGfx,
       unbindMesh,
@@ -903,7 +925,6 @@ function warmWinProgramsOffscreen(
     // Detach shared motion filters before destroying temporary sprites so pooled filters stay intact.
     for (const sp of filteredSprites) sp.filters = [];
     boxLayer.destroy();
-    alphaFilter.destroy();
     warmText.destroy();
     scratch.destroy({ children: true });
     scratchRt.destroy(true);

@@ -22,6 +22,7 @@ import {
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { BoxLayer } from "./draw-boxes.ts";
 import { createDigitText } from "./digit-text.ts";
+import { runSyncPreloadStep } from "./preload.ts";
 import {
   CanvasTextMetrics,
   Container,
@@ -99,6 +100,7 @@ export interface DrawnPartGpuHooks {
     getTextures: () => readonly Texture[],
   ) => () => void;
   readonly uploadTextures?: (textures: readonly Texture[]) => void;
+  readonly registerText?: (read: () => string) => () => void;
 }
 
 /** An element or a reel that is drawn by a Pixi container. */
@@ -233,6 +235,9 @@ export class DrawnPart implements StagePart {
       const unregister = this.#gpuHooks?.registerTextures?.(() =>
         digitLayer.textures(),
       );
+      const unregisterText = this.#gpuHooks?.registerText?.(() =>
+        digitLayer.container.visible ? digitLayer.container.label : "",
+      );
       this.#attached.addChild(digitLayer.container);
       let destroyed = false;
       let factor = 1;
@@ -262,7 +267,9 @@ export class DrawnPart implements StagePart {
         },
         prepare: (sample) => {
           if (destroyed) throw removed("text");
-          digitLayer.prepare(sample);
+          runSyncPreloadStep("Digit atlas preload", () =>
+            digitLayer.prepare(sample),
+          );
         },
         maxScale: (words, room?: number | TextRoom) => {
           if (destroyed) throw removed("text");
@@ -306,6 +313,7 @@ export class DrawnPart implements StagePart {
           destroyed = true;
           leave?.();
           unregister?.();
+          unregisterText?.();
           digitLayer.destroy();
           this.#changed();
         },
@@ -338,6 +346,9 @@ export class DrawnPart implements StagePart {
       this.#changed();
     };
     const remove = this.#attach(text);
+    const unregisterText = this.#gpuHooks?.registerText?.(() =>
+      !text.destroyed && text.visible ? text.text : "",
+    );
     const leave = typeof within === "object" ? undefined : this.onLayout(fit);
     return {
       write: (words) => {
@@ -387,6 +398,7 @@ export class DrawnPart implements StagePart {
       },
       remove() {
         leave?.();
+        unregisterText?.();
         remove();
       },
     };
@@ -407,8 +419,10 @@ export class DrawnPart implements StagePart {
       },
       prepare: (shapes) => {
         if (destroyed) throw removed("drawing");
-        const prepared = layer.prepare(shapes);
-        if (prepared.length > 0) this.#gpuHooks?.uploadTextures?.(prepared);
+        runSyncPreloadStep("Win box preload", () => {
+          const prepared = layer.prepare(shapes);
+          if (prepared.length > 0) this.#gpuHooks?.uploadTextures?.(prepared);
+        });
       },
       remove: () => {
         if (destroyed) return;

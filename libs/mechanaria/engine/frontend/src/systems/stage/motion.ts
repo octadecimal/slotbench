@@ -20,6 +20,7 @@ import type {
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { createStageClips } from "mechanaria-engine-core/systems/frontend/stage/clips";
 import {
+  AlphaFilter,
   Container,
   Mesh,
   type Filter,
@@ -286,6 +287,7 @@ export function createStageMotion(
 ): StageMotion {
   const availableTextures = new Set<string>(textures.keys());
   const players = new Map<string, ScenePlayer>();
+  let alphaWarmFilter: AlphaFilter | undefined;
 
   for (const [sceneId, scene] of Object.entries(scenes)) {
     const motion = scene.motion?.document;
@@ -1056,6 +1058,10 @@ export function createStageMotion(
     prepare() {
       const textures = new Set<Texture>();
       const filters: Filter[] = [];
+      if (!alphaWarmFilter && typeof document !== "undefined") {
+        alphaWarmFilter = new AlphaFilter({ alpha: 0.75 });
+      }
+      if (alphaWarmFilter) filters.push(alphaWarmFilter);
       for (const entry of players.values()) {
         for (const tex of entry.player.prepareGlows(filters)) {
           textures.add(tex);
@@ -1066,6 +1072,8 @@ export function createStageMotion(
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      alphaWarmFilter?.destroy();
+      alphaWarmFilter = undefined;
       for (const entry of players.values()) {
         entry.unsubSlotChange();
         for (const cleanup of entry.liftedCleanup.values()) cleanup();

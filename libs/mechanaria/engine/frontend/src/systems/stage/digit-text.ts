@@ -397,10 +397,12 @@ export function createDigitText(options: {
     write(words: string) {
       if (destroyed) return;
       if (words === "") {
+        container.label = "";
         container.visible = false;
         for (const sp of pool) sp.visible = false;
         return;
       }
+      container.label = words;
       const tokens = visualTokensFor(words);
       // If any token is unseen (e.g. session changed before prepare), add all 10 digits + this string's tokens once.
       if (tokens.some((t) => t !== "" && !glyphs.has(t))) {

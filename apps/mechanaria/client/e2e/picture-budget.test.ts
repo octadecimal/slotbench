@@ -489,4 +489,105 @@ test.describe("picture budget and preload", () => {
     const afterFault = await readMeter(page);
     expect(afterFault.highSmoothingCalls).toHaveLength(1);
   });
+
+  test("opens when shader preload fails or an animation preload never answers, and still reports required failures", async ({
+    browser,
+  }) => {
+    await startGameServer(plFolder, "win,win");
+    const url = await clientUrl(plFolder, "pl");
+
+    // 1. Failing shader preload: throw once on the first framebuffer creation during warmup.
+    const ctxFail = await browser.newContext({ viewport: compactLand });
+    const pageFail = await ctxFail.newPage();
+    try {
+      const warnings: string[] = [];
+      pageFail.on("console", (msg) => {
+        if (msg.type() === "warning") warnings.push(msg.text());
+      });
+      await pageFail.addInitScript(() => {
+        let tripped = false;
+        const wrap = (
+          proto: WebGLRenderingContext | WebGL2RenderingContext,
+        ) => {
+          const orig: unknown = Object.getOwnPropertyDescriptor(
+            proto,
+            "createFramebuffer",
+          )?.value;
+          if (typeof orig !== "function") return;
+          Object.defineProperty(proto, "createFramebuffer", {
+            configurable: true,
+            writable: true,
+            value(this: WebGLRenderingContext): unknown {
+              if (!tripped) {
+                tripped = true;
+                throw new Error("injected preload framebuffer failure");
+              }
+              return Reflect.apply(orig, this, []);
+            },
+          });
+        };
+        wrap(WebGLRenderingContext.prototype);
+        if (typeof WebGL2RenderingContext !== "undefined") {
+          wrap(WebGL2RenderingContext.prototype);
+        }
+      });
+      await pageFail.goto(url);
+      const raiseFail = pageFail.getByRole("button", {
+        name: "Raise the bet",
+        exact: true,
+      });
+      await expect(raiseFail).toBeEnabled();
+      expect(warnings.some((w) => w.includes("Shader preload"))).toBe(true);
+      await startRound(pageFail);
+      await pageFail.keyboard.press("Space");
+      await expect(raiseFail).toBeEnabled({ timeout: 15_000 });
+    } finally {
+      await ctxFail.close();
+    }
+
+    // 2. Hanging optional preload: never answer the lazy motion module import.
+    const ctxHang = await browser.newContext({ viewport: compactLand });
+    const pageHang = await ctxHang.newPage();
+    let releaseHang: (() => void) | undefined;
+    try {
+      const warnings: string[] = [];
+      pageHang.on("console", (msg) => {
+        if (msg.type() === "warning") warnings.push(msg.text());
+      });
+      await pageHang.route(/stage\/motion\.ts/, async (route) => {
+        await new Promise<void>((resolve) => {
+          releaseHang = resolve;
+        });
+        await route.abort().catch(() => {});
+      });
+      await pageHang.goto(url);
+      const raiseHang = pageHang.getByRole("button", {
+        name: "Raise the bet",
+        exact: true,
+      });
+      await expect(raiseHang).toBeEnabled({ timeout: 15_000 });
+      expect(warnings.some((w) => w.includes("timed out"))).toBe(true);
+      await startRound(pageHang);
+      await pageHang.keyboard.press("Space");
+      await expect(raiseHang).toBeEnabled({ timeout: 15_000 });
+    } finally {
+      releaseHang?.();
+      await ctxHang.close();
+    }
+
+    // 3. Required image failure is still reported as a fatal startup error.
+    const ctxRealFail = await browser.newContext({ viewport: compactLand });
+    const pageRealFail = await ctxRealFail.newPage();
+    try {
+      await pageRealFail.route("**/images/table.png", (route) =>
+        route.fulfill({ status: 500, body: "broken" }),
+      );
+      await pageRealFail.goto(url);
+      await expect(pageRealFail.getByRole("alert")).toContainText(
+        "The game cannot start.",
+      );
+    } finally {
+      await ctxRealFail.close();
+    }
+  });
 });

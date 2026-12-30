@@ -179,6 +179,7 @@ export async function openGame(
   return {
     model,
     stage: stage.running,
+    texts: () => stage.texts(),
     corners: (ref: Parameters<typeof stage.corners>[0]) => stage.corners(ref),
     /** Closes the game. Another one needs a new canvas. */
     stop() {
