@@ -32,7 +32,7 @@ The move also gives the engine what every game needs around it: a loading screen
 - **One set of symbols for both layouts.** Today the two layouts of the demo show different boards and different symbols, painted into the background. A game has one set. So at least one of the layouts gets other symbols than it has now.
 - **A page that needs no server.** The demos are plain files on a web address. So the page can bring its rounds along and draw them itself, with play money.
 - **The drawings change only in a big win.** Smaller wins move the resting drawing. The owner liked whole drawings best for big moments, and small live movement for the rest.
-- **On Jan 9, 2027 the plan is checked.** If Slice 3 is not merged by then, or Slice 4 has no pictures, the demo keeps its page made by hand and loses the line.
+- **On Jan 9, 2027 the plan is checked.** If Slice 3 or the play plan's Slice 7a is not merged by then, or Slice 4 has no pictures, the demo keeps its page made by hand and loses the line.
 
 ## What the demo does
 
@@ -166,7 +166,7 @@ So the figure of a list and of the stage should stay open for one more kind besi
 - **Needed from the play plan:** Slices 5, 5a, 5c, 5d, 5b, 5e, 6, 8, 7 and 7a, in that order. Slices 7 and 7a became part of it when the owner chose how this game shows its symbols and wins (Decision 5).
 - **Slice 1 can start at once,** beside the play plan's Slice 5c, or right after it. It has to be merged before Slice 1a, which measures with it. Both change the stage, so the later one rebases.
 - **Slice 1a right after the play plan's Slice 5d,** which needs Slice 1, and before its Slices 5b and 6. So the budget counts the soft change of look too. Slice 5b repairs how pictures come back to the graphics card, and Slice 1a changes how they get there. So 5b comes second and does its work once.
-- **The play plan's Slices 6, 7 and 8 wait for** [the try-out of another game](mechanaria-play-a-game.md#the-try-out-of-the-first-real-game), and Slice 3 here waits for 6 and 8. So Slice 2 here and Slice 5e there go first, because they do not wait.
+- **Nothing here waits for** [the try-out of another game](mechanaria-play-a-game.md#the-try-out-of-the-first-real-game). The play plan's Slices 6, 7 and 8 start without it.
 - **Slice 2 after Slice 1a.** Sample Six passes the speed check only then. It needs nothing of the wins.
 - **Slice 3 after Slice 6 of the play plan,** because it adds a second rule beside the jump. **The play plan's Slice 7a after both Slice 3 and Slice 7,** because a symbol's light is the light that Slice 3 brings.
 - **Slice 4 last.** Its pictures can be made from now on, and need no code.
@@ -175,7 +175,7 @@ So the figure of a list and of the stage should stay open for one more kind besi
 | By | Merged |
 | --- | --- |
 | Jan 2 | play plan 5a and 5c; Slice 1; play plan 5d; Slice 1a; play plan 5b and 5e |
-| Jan 5 | Slice 2; play plan 6 and 8, for which the try-out is needed by Jan 2; the pictures are ready |
+| Jan 5 | Slice 2; play plan 6 and 8; the pictures are ready |
 | Jan 7 | play plan 7; Slice 3 |
 | Jan 9 | play plan 7a. Slice 4 can be looked at. The check of this plan |
 | Jan 12 | the owner has looked at it, and what they found is mended |
@@ -279,7 +279,7 @@ On Dec 28, twelve slices of Mechanaria were merged. So the code fits into this t
 - **The pull request shows only pictures drawn by code.** Captures and clips of the demo go to the owner outside the repository.
 - **Putting it online is no part of this.** That needs the owner's word for this page.
 
-**Verify** The page made by hand and this one side by side, in both layouts: at rest, in a spin, in tension, in the landing of each material, in each part of a big win, on the way back and in a losing round, as pictures and as one clip each. The symbols and wins are put beside the trial's page, where the owner chose them, and not beside the page made by hand. The coordinator names every difference before the owner looks. The owner says whether it looks and moves at least as well. If they say no, the demo stays as it is and loses the line. Two hundred rounds without an error, a picture missing or a loss that is celebrated. Both parts of the speed check pass in both layouts, and the owner's phone passes with `?check`: on [the owner's phone](#on-the-owners-phone) no half second shows fewer than 60 pictures a second. With a second set of six symbols, drawn by code, only the symbols' pictures, the shadows and glows made from them and their entries in the scene differ in the made folder, and every check passes again. The game's file, the math, the places on the reels and all other pictures are the same. The four measures of the reels' edge hold at ten moments of a spin. At 10 Mbit a second and 40 ms delay, the first picture comes at most 1 s later than in the page made by hand, and the report gives both sizes.
+**Verify** The page made by hand and this one side by side, in both layouts: at rest, in a spin, in tension, in the landing of each material, in each part of a big win, on the way back and in a losing round, as pictures and as one clip each. The symbols and wins are put beside the trial's page, where the owner chose them, and not beside the page made by hand. The coordinator names every difference before the owner looks. The owner says whether it looks and moves at least as well. If they say no, the demo stays as it is and loses the line. Two hundred rounds without an error, a picture missing or a loss that is celebrated. Both parts of the speed check pass in both layouts, and the owner's phone passes with `?check`: on [the owner's phone](#on-the-owners-phone) no half second shows fewer than 60 pictures a second. With a second set of six symbols, drawn by code, only the symbols' pictures, their lights and shadows, their entries in the scene, the motion document and the lists of files differ in the made folder, and every check passes again. The game's file, the math, the places on the reels and all other pictures are the same. The four measures of the reels' edge hold at ten moments of a spin. At 10 Mbit a second and 40 ms delay, the first picture comes at most 1 s later than in the page made by hand, and the report gives both sizes.
 
 ### The pictures of Slice 4
 
