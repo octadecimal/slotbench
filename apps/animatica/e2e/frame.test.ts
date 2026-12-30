@@ -383,3 +383,80 @@ test("movement strip header lets description give way to zero before cutting nam
     expect(metrics.bScroll).toBeGreaterThan(metrics.bClient);
   }
 });
+
+test("Item I: Elements on a phone opens with its first row under the top bar and restores scroll on close without choice", async ({
+  browser,
+}) => {
+  for (const [width, height] of [
+    [390, 844],
+    [360, 640],
+  ] as const) {
+    const context = await browser.newContext({
+      viewport: { width, height },
+      hasTouch: true,
+    });
+    const page = await context.newPage();
+    try {
+      await serveSample(page);
+      await page.goto("/");
+      await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+
+      const elementsBtn = page.locator(".elements-toggle");
+      const rail = page.locator(".scene-rail");
+      const firstRow = page.locator(".scene-rail .rail-row").first();
+
+      // 1. Not scrolled (scrollY === 0)
+      await elementsBtn.tap();
+      await expect(rail).toHaveAttribute("data-open", "true");
+      await page.waitForTimeout(50);
+      const unScrolledPos = await page.evaluate(() => {
+        const bar = document.querySelector(".top-bar")!.getBoundingClientRect();
+        const row = document
+          .querySelector(".scene-rail .rail-row")!
+          .getBoundingClientRect();
+        return { barHeight: bar.height, rowTop: row.top };
+      });
+      expect(
+        Math.abs(unScrolledPos.rowTop - unScrolledPos.barHeight),
+      ).toBeLessThanOrEqual(2);
+
+      await elementsBtn.tap();
+      await expect(rail).toHaveAttribute("data-open", "false");
+      expect(await page.evaluate(() => window.scrollY)).toBeLessThanOrEqual(2);
+
+      // 2. Scrolled down
+      await page.evaluate(() => window.scrollTo(0, 220));
+      const scrollBefore = await page.evaluate(() => window.scrollY);
+      expect(scrollBefore).toBeGreaterThan(100);
+
+      await elementsBtn.tap();
+      await expect(rail).toHaveAttribute("data-open", "true");
+      await page.waitForTimeout(50);
+      const scrolledPos = await page.evaluate(() => {
+        const bar = document.querySelector(".top-bar")!.getBoundingClientRect();
+        const row = document
+          .querySelector(".scene-rail .rail-row")!
+          .getBoundingClientRect();
+        return { barHeight: bar.height, rowTop: row.top };
+      });
+      expect(
+        Math.abs(scrolledPos.rowTop - scrolledPos.barHeight),
+      ).toBeLessThanOrEqual(2);
+
+      // Closing without a choice restores scroll position
+      await elementsBtn.tap();
+      await expect(rail).toHaveAttribute("data-open", "false");
+      const scrollAfterClose = await page.evaluate(() => window.scrollY);
+      expect(Math.abs(scrollAfterClose - scrollBefore)).toBeLessThanOrEqual(2);
+
+      // Choosing an element closes rail and selects the element
+      await elementsBtn.tap();
+      await expect(rail).toHaveAttribute("data-open", "true");
+      await firstRow.tap();
+      await expect(rail).toHaveAttribute("data-open", "false");
+      await expect(page.locator(".studio-frame")).toHaveClass(/has-selection/);
+    } finally {
+      await context.close();
+    }
+  }
+});
