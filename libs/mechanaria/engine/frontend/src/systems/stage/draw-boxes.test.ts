@@ -1845,4 +1845,130 @@ describe("BoxLayer", () => {
       layer.destroy();
     }
   });
+
+  it("keeps more than eight running-light and sheen textures alive in one draw call and detaches then destroys unused ones later", () => {
+    const layer = new BoxLayer(() => {});
+    try {
+      const makeLight = (i: number): Shape => {
+        const w = 2 + i * 0.25;
+        const h = 2;
+        const r = 0.2;
+        const per = roundedRectPerimeter(w, h, r);
+        const hex = `#${(0xffd000 + i * 17).toString(16).padStart(6, "0")}`;
+        return {
+          shape: "rectangle",
+          x: i * 10,
+          y: 0,
+          width: w,
+          height: h,
+          corner: r,
+          line: hex,
+          lineWidth: 1 + i * 0.1,
+          dash: [per * 0.2, per * 0.8],
+          dashOffset: -per * 0.1,
+          opacity: 0.9,
+          blend: "add",
+          shadow: { color: "#ffd34d", opacity: 1, blur: 2 + i * 0.2 },
+        };
+      };
+
+      const tenLights = Array.from({ length: 10 }, (_, i) => makeLight(i));
+      layer.draw(tenLights);
+      const visibleLightMeshes = layer.container.children.filter(
+        (c): c is Mesh => c instanceof Mesh && c.visible,
+      );
+      expect(visibleLightMeshes).toHaveLength(10);
+      const firstBatchTextures = visibleLightMeshes.map((m) => m.texture);
+      for (const [i, mesh] of visibleLightMeshes.entries()) {
+        expect(
+          mesh.texture.destroyed,
+          `running light mesh ${i} must not have its texture destroyed during the same draw()`,
+        ).toBe(false);
+        expect(
+          mesh.texture.source,
+          `running light mesh ${i} must keep a live texture source`,
+        ).not.toBeNull();
+        expect(mesh.texture.source.destroyed).toBe(false);
+      }
+      expect(layer.textures().length).toBe(10);
+
+      // In a later draw using only one light, excess unused textures above cap 8 are evicted,
+      // detached from hidden meshes, and destroyed.
+      layer.draw([tenLights[9]!]);
+      expect(layer.textures().length).toBeLessThanOrEqual(8);
+      expect(firstBatchTextures[0]!.destroyed).toBe(true);
+      expect(firstBatchTextures[1]!.destroyed).toBe(true);
+      for (const child of layer.container.children) {
+        if (child instanceof Mesh) {
+          expect(
+            child.texture.destroyed,
+            "no mesh (visible or hidden) may retain a destroyed light texture",
+          ).toBe(false);
+        }
+      }
+
+      // Repeated frames with new lights stay bounded (no growing store).
+      for (let i = 10; i < 30; i++) {
+        layer.draw([makeLight(i)]);
+      }
+      expect(layer.textures().length).toBeLessThanOrEqual(8);
+
+      // Same guarantee for more than eight distinct linear sheens in a single draw call.
+      const makeSheen = (i: number): Shape => ({
+        shape: "rectangle",
+        x: i * 20,
+        y: 20,
+        width: 40,
+        height: 40,
+        corner: 4,
+        opacity: 0.8,
+        blend: "add",
+        fill: {
+          kind: "linear",
+          x0: i * 20,
+          y0: 20,
+          x1: i * 20 + 40,
+          y1: 60,
+          stops: [
+            { offset: 0, color: "#ffffff", opacity: 0 },
+            {
+              offset: 0.25 + i * 0.04,
+              color: `#${(0xfff000 + i * 11).toString(16).padStart(6, "0")}`,
+              opacity: 1,
+            },
+            { offset: 1, color: "#ffffff", opacity: 0 },
+          ],
+        },
+      });
+      const tenSheens = Array.from({ length: 10 }, (_, i) => makeSheen(i));
+      layer.draw(tenSheens);
+      const visibleSheenMeshes = layer.container.children.filter(
+        (c): c is Mesh => c instanceof Mesh && c.visible,
+      );
+      expect(visibleSheenMeshes).toHaveLength(10);
+      const firstSheenTextures = visibleSheenMeshes.map((m) => m.texture);
+      for (const [i, mesh] of visibleSheenMeshes.entries()) {
+        expect(
+          mesh.texture.destroyed,
+          `sheen mesh ${i} must not have its texture destroyed during the same draw()`,
+        ).toBe(false);
+        expect(mesh.texture.source).not.toBeNull();
+        expect(mesh.texture.source.destroyed).toBe(false);
+      }
+
+      layer.draw([tenSheens[9]!]);
+      expect(firstSheenTextures[0]!.destroyed).toBe(true);
+      expect(firstSheenTextures[1]!.destroyed).toBe(true);
+      for (const child of layer.container.children) {
+        if (child instanceof Mesh) {
+          expect(
+            child.texture.destroyed,
+            "no mesh (visible or hidden) may retain a destroyed sheen texture",
+          ).toBe(false);
+        }
+      }
+    } finally {
+      layer.destroy();
+    }
+  });
 });

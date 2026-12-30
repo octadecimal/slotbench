@@ -285,6 +285,8 @@ export class BoxLayer {
     let zOrderDirty = false;
 
     const usedStampKeys = new Set<string>();
+    const usedLightKeys = new Set<string>();
+    const usedSheenKeys = new Set<string>();
     const simpleShapes: Shape[] = [];
     let normalOrder = 0;
     let additiveOrder = 0;
@@ -381,7 +383,13 @@ export class BoxLayer {
         shape.shadow &&
         typeof shape.line === "string"
       ) {
-        if (this.#drawLightMesh(shape, additiveZBase + ++additiveOrder)) {
+        if (
+          this.#drawLightMesh(
+            shape,
+            additiveZBase + ++additiveOrder,
+            usedLightKeys,
+          )
+        ) {
           zOrderDirty = true;
         }
         continue;
@@ -392,7 +400,13 @@ export class BoxLayer {
         typeof shape.fill === "object" &&
         shape.fill.kind === "linear"
       ) {
-        if (this.#drawSheenMesh(shape, additiveZBase + ++additiveOrder)) {
+        if (
+          this.#drawSheenMesh(
+            shape,
+            additiveZBase + ++additiveOrder,
+            usedSheenKeys,
+          )
+        ) {
           zOrderDirty = true;
         }
       }
@@ -495,6 +509,47 @@ export class BoxLayer {
         }
       }
     }
+
+    this.#evictMeshTextures(
+      this.#lightTextures,
+      8,
+      usedLightKeys,
+      this.#lightMeshes,
+    );
+    this.#evictMeshTextures(
+      this.#sheenTextures,
+      8,
+      usedSheenKeys,
+      this.#sheenMeshes,
+    );
+  }
+
+  #evictMeshTextures(
+    cache: Map<string, Texture>,
+    maxSize: number,
+    usedKeys: ReadonlySet<string>,
+    meshes: Pool<Mesh>,
+  ): void {
+    if (cache.size <= maxSize) return;
+    const inUse = new Set<Texture>();
+    for (const m of meshes.items) {
+      if (m.visible) inUse.add(m.texture);
+    }
+    const evicted: Texture[] = [];
+    for (const [key, texture] of cache) {
+      if (cache.size <= maxSize) break;
+      if (usedKeys.has(key) || inUse.has(texture)) continue;
+      evicted.push(texture);
+      cache.delete(key);
+    }
+    if (evicted.length === 0) return;
+    const evictedSet = new Set(evicted);
+    for (const m of meshes.items) {
+      if (evictedSet.has(m.texture)) m.texture = Texture.EMPTY;
+    }
+    for (const texture of evicted) {
+      texture.destroy(true);
+    }
   }
 
   /**
@@ -505,6 +560,8 @@ export class BoxLayer {
   prepare(shapes: readonly Shape[]): readonly Texture[] {
     if (this.#destroyed) return [];
     const prepared = new Set<Texture>();
+    const preparedLightKeys = new Set<string>();
+    const preparedSheenKeys = new Set<string>();
     for (const rawShape of shapes) {
       const shape = isSimpleShape(rawShape)
         ? (asSimpleStamp(rawShape as SimpleStampInput) ?? rawShape)
@@ -540,7 +597,7 @@ export class BoxLayer {
         shape.shadow &&
         typeof shape.line === "string"
       ) {
-        const tex = this.#getLightTexture(shape);
+        const tex = this.#getLightTexture(shape, preparedLightKeys);
         if (tex) prepared.add(tex);
         if (shape.width > 0 && shape.height > 0) {
           const r = Math.min(
@@ -565,10 +622,22 @@ export class BoxLayer {
         typeof shape.fill === "object" &&
         shape.fill.kind === "linear"
       ) {
-        const tex = this.#getSheenTexture(shape.fill.stops);
+        const tex = this.#getSheenTexture(shape.fill.stops, preparedSheenKeys);
         if (tex) prepared.add(tex);
       }
     }
+    this.#evictMeshTextures(
+      this.#lightTextures,
+      8,
+      preparedLightKeys,
+      this.#lightMeshes,
+    );
+    this.#evictMeshTextures(
+      this.#sheenTextures,
+      8,
+      preparedSheenKeys,
+      this.#sheenMeshes,
+    );
     return [...prepared];
   }
 
@@ -1305,6 +1374,7 @@ export class BoxLayer {
 
   #getLightTexture(
     shape: Extract<Shape, { shape: "rectangle" }>,
+    usedLightKeys?: Set<string>,
   ): Texture | undefined {
     const w = shape.width;
     const h = shape.height;
@@ -1330,27 +1400,30 @@ export class BoxLayer {
     const dashRatio = onLen / halfIn;
     const totalRatioOfHalf = totalLen / halfIn;
     const texKey = `${shape.line}:${shape.shadow.color}:${coreRatio.toFixed(3)}:${blurRatio.toFixed(3)}:${outRatio.toFixed(3)}:${dashRatio.toFixed(2)}:${totalRatioOfHalf.toFixed(2)}`;
+    usedLightKeys?.add(texKey);
     let texture = this.#lightTextures.get(texKey);
-    if (!texture) {
-      if (this.#lightTextures.size >= 8) {
-        for (const t of this.#lightTextures.values()) t.destroy(true);
-        this.#lightTextures.clear();
-      }
-      texture = buildLightTexture(
-        shape.line,
-        shape.shadow.color,
-        coreRatio,
-        blurRatio,
-        outRatio,
-        dashRatio,
-        totalRatioOfHalf,
-      );
+    if (texture) {
+      this.#lightTextures.delete(texKey);
       this.#lightTextures.set(texKey, texture);
+      return texture;
     }
+    texture = buildLightTexture(
+      shape.line,
+      shape.shadow.color,
+      coreRatio,
+      blurRatio,
+      outRatio,
+      dashRatio,
+      totalRatioOfHalf,
+    );
+    this.#lightTextures.set(texKey, texture);
     return texture;
   }
 
-  #getSheenTexture(stops: readonly ColorStop[]): Texture | undefined {
+  #getSheenTexture(
+    stops: readonly ColorStop[],
+    usedSheenKeys?: Set<string>,
+  ): Texture | undefined {
     const peakAlpha = stops.reduce(
       (max, s) => Math.max(max, s.opacity ?? 1),
       0,
@@ -1362,23 +1435,24 @@ export class BoxLayer {
           `${s.offset.toFixed(3)}:${s.color}:${((s.opacity ?? 1) / peakAlpha).toFixed(3)}`,
       )
       .join("|");
+    usedSheenKeys?.add(texKey);
     let texture = this.#sheenTextures.get(texKey);
-    if (!texture) {
-      if (this.#sheenTextures.size >= 8) {
-        for (const t of this.#sheenTextures.values()) t.destroy(true);
-        this.#sheenTextures.clear();
-      }
-      texture = buildSheenTexture(stops, peakAlpha);
+    if (texture) {
+      this.#sheenTextures.delete(texKey);
       this.#sheenTextures.set(texKey, texture);
+      return texture;
     }
+    texture = buildSheenTexture(stops, peakAlpha);
+    this.#sheenTextures.set(texKey, texture);
     return texture;
   }
 
   #drawLightMesh(
     shape: Extract<Shape, { shape: "rectangle" }>,
     wantedZ: number,
+    usedLightKeys?: Set<string>,
   ): boolean {
-    const texture = this.#getLightTexture(shape);
+    const texture = this.#getLightTexture(shape, usedLightKeys);
     if (!texture) return false;
     const w = shape.width;
     const h = shape.height;
@@ -1488,6 +1562,7 @@ export class BoxLayer {
   #drawSheenMesh(
     shape: Extract<Shape, { shape: "rectangle" }>,
     wantedZ: number,
+    usedSheenKeys?: Set<string>,
   ): boolean {
     const fill = shape.fill;
     if (typeof fill !== "object" || fill.kind !== "linear") return false;
@@ -1526,7 +1601,7 @@ export class BoxLayer {
       return false;
     }
 
-    const texture = this.#getSheenTexture(fill.stops);
+    const texture = this.#getSheenTexture(fill.stops, usedSheenKeys);
     if (!texture) return false;
 
     let added = false;
