@@ -55,20 +55,6 @@ export type FramesKind = z.infer<typeof FramesKindSchema>;
 export const ANIMATICA_SOURCE_FILE_PATTERN =
   /^animatica-source-[0-9a-f]{8,64}\.png$/;
 
-/**
- * Optional scene art description schema. A scene will later bring an optional `art`
- * field with these six keys (each up to 240 chars); this slice stores only `style`.
- */
-export const SceneArtSchema = z.strictObject({
-  style: z.string().trim().min(1).max(SCENE_ART_FIELD_MAX_CHARS),
-  line: z.string().trim().min(1).max(SCENE_ART_FIELD_MAX_CHARS).optional(),
-  form: z.string().trim().min(1).max(SCENE_ART_FIELD_MAX_CHARS).optional(),
-  material: z.string().trim().min(1).max(SCENE_ART_FIELD_MAX_CHARS).optional(),
-  light: z.string().trim().min(1).max(SCENE_ART_FIELD_MAX_CHARS).optional(),
-  colors: z.string().trim().min(1).max(SCENE_ART_FIELD_MAX_CHARS).optional(),
-});
-export type SceneArt = z.infer<typeof SceneArtSchema>;
-
 export const FramesSourceSchema = z
   .strictObject({
     file: z.string().regex(ANIMATICA_SOURCE_FILE_PATTERN),
@@ -231,9 +217,8 @@ export function framesPhoneMemoryBytes(width: number, height: number): number {
 
 /**
  * Single reader for how a scene is drawn:
- * 1. Future optional `scene.art` field if present on the scene object.
- * 2. The newest kept frames picture of this scene with a valid record.
- * 3. Optional fallback from browser storage.
+ * 1. The newest kept frames picture of this scene with a valid record.
+ * 2. Optional fallback from browser storage.
  */
 export function readSceneArtStyle(
   scene: BuiltScene,
@@ -241,24 +226,6 @@ export function readSceneArtStyle(
   motion: MotionDocument | undefined,
   storedFallback?: string,
 ): string | undefined {
-  const maybeArt: unknown = Reflect.get(scene, "art");
-  if (maybeArt !== undefined) {
-    const parsed = SceneArtSchema.safeParse(maybeArt);
-    if (parsed.success) {
-      const parts = [
-        parsed.data.style,
-        parsed.data.line,
-        parsed.data.form,
-        parsed.data.material,
-        parsed.data.light,
-        parsed.data.colors,
-      ].filter((part): part is string => part !== undefined && part.length > 0);
-      if (parts.length > 0) {
-        return parts.join(" ").slice(0, SCENE_ART_FIELD_MAX_CHARS);
-      }
-    }
-  }
-
   // Newest kept picture of this scene: scan frames clips from newest to oldest, then animation.pictures.
   const clips = motion?.clips ?? [];
   for (let i = clips.length - 1; i >= 0; i -= 1) {

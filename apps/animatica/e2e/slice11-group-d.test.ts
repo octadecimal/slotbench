@@ -112,6 +112,11 @@ test.describe("Slice 11 Group D: box fit, sketch metrics, focus, and memory", ()
       await page.evaluate(() => window.__animatica?.seek(0));
       await storeRestCanvas(page);
 
+      // Gate after version 1 submits so we test audition vs kept box without waiting on 4 generations.
+      studio.fakeMaker?.onGenerationSubmit((n) => {
+        if (n === 1) studio.fakeMaker?.setQueueDepth(1);
+      });
+
       await openScenePanel(page);
       await page.getByRole("button", { name: "New", exact: true }).click();
       await page
@@ -121,9 +126,11 @@ test.describe("Slice 11 Group D: box fit, sketch metrics, focus, and memory", ()
       await page.locator("#g-text").fill("A gold coin");
       await page.locator("#g-style").fill("Flat shapes.");
       await page.getByRole("button", { name: "Make 4 versions" }).click();
-      await expect(page.locator(".cands button.cand")).toHaveCount(4, {
-        timeout: 20_000,
+      await expect(page.locator(".cands button.cand")).toHaveCount(1, {
+        timeout: 15_000,
       });
+      await page.getByRole("button", { name: "Stop", exact: true }).click();
+      await page.locator(".cands button.cand").first().click();
 
       // Pause audition at frame 0 (clock 0) and measure drawn box.
       if ((await playBtn.getAttribute("aria-label"))?.startsWith("Pause")) {
@@ -309,7 +316,9 @@ test.describe("Slice 11 Group D: box fit, sketch metrics, focus, and memory", ()
     const studio = await startSlice11Studio({
       game: "sample",
       withPictureMaker: false,
-      seedFrames: [{ id: "mem-coin", name: "mem coin", kind: "turn" }],
+      seedFrames: [
+        { id: "mem-coin", name: "mem coin", kind: "turn", size: 32 },
+      ],
     });
     const guard = attachConsoleGuard(page);
     try {

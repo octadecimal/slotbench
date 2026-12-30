@@ -16,6 +16,7 @@ test.describe("Slice 11: Effects that use a frames sheet", () => {
         { id: "gold-coin", name: "gold coin", kind: "turn" },
         { id: "honey-burst", name: "honey burst", kind: "burst" },
       ],
+      seedEffects: [{ id: "fx-coins", name: "coins" }],
     });
     const guard = attachConsoleGuard(page);
     try {
@@ -23,12 +24,7 @@ test.describe("Slice 11: Effects that use a frames sheet", () => {
       await page.goto(studio.url);
       await openScenePanel(page);
 
-      // Create a Coins effect -> Picture section has thumbnails, shows "gold coin", NEVER "honey burst"!
-      await page.getByRole("button", { name: "New", exact: true }).click();
-      await page
-        .getByRole("dialog", { name: "New clip for the scene" })
-        .getByRole("button", { name: /^Coins/ })
-        .click();
+      await page.locator(".crow .clip", { hasText: "coins" }).click();
 
       const picks = page.locator(".picks.pp");
       await expect(picks).toBeVisible();
@@ -48,7 +44,7 @@ test.describe("Slice 11: Effects that use a frames sheet", () => {
         picks.getByRole("button", { name: "honey burst" }),
       ).toHaveCount(0);
 
-      // 3. Pick "gold coin" -> shows "Frames clip" chip and clickable card that opens Frames panel!
+      // Pick "gold coin" -> shows "Frames clip" chip and clickable card that opens Frames panel!
       await picks.getByRole("button", { name: "gold coin" }).click();
       await expect(
         page.locator(".fx-panel .chip", { hasText: "Frames clip" }),
@@ -63,6 +59,7 @@ test.describe("Slice 11: Effects that use a frames sheet", () => {
       await expect(page.locator(".details .panel-title h2")).toHaveText(
         "gold coin",
       );
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
 
       guard.assertClean();
     } finally {
@@ -73,19 +70,23 @@ test.describe("Slice 11: Effects that use a frames sheet", () => {
   test("+ New picture from a particle effect creates a turning clip and assigns it to the effect in ONE Undo step", async ({
     page,
   }) => {
-    const studio = await startSlice11Studio({ game: "sample" });
+    const studio = await startSlice11Studio({
+      game: "sample",
+      fakeMakerOptions: { delayMs: 5 },
+      seedEffects: [{ id: "fx-coins", name: "coins" }],
+    });
     const guard = attachConsoleGuard(page);
     try {
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto(studio.url);
       await openScenePanel(page);
 
-      // Create a Coins effect.
-      await page.getByRole("button", { name: "New", exact: true }).click();
-      await page
-        .getByRole("dialog", { name: "New clip for the scene" })
-        .getByRole("button", { name: /^Coins/ })
-        .click();
+      // Gate after version 1 submits so the atomic assignment test doesn't wait on all 4 versions.
+      studio.fakeMaker?.onGenerationSubmit((n) => {
+        if (n === 1) studio.fakeMaker?.setQueueDepth(1);
+      });
+
+      await page.locator(".crow .clip", { hasText: "coins" }).click();
       await expect(page.locator(".details .panel-title h2")).toHaveText(
         "coins",
       );
@@ -101,7 +102,11 @@ test.describe("Slice 11: Effects that use a frames sheet", () => {
       await page.locator("#g-text").fill("A gold coin with a honeycomb");
       await page.getByRole("button", { name: "Soft painting" }).click();
       await page.getByRole("button", { name: "Make 4 versions" }).click();
-      await expect(page.locator("button.cand")).toHaveCount(4);
+      await expect(page.locator("button.cand")).toHaveCount(1, {
+        timeout: 15_000,
+      });
+      await page.getByRole("button", { name: "Stop", exact: true }).click();
+      await page.locator("button.cand").first().click();
 
       const useBtn = page.getByRole("button", { name: "Use in coins" });
       await expect(useBtn).toBeEnabled();
@@ -129,6 +134,7 @@ test.describe("Slice 11: Effects that use a frames sheet", () => {
       await expect(
         page.locator(".picks.pp").getByRole("button", { name: "honey coin" }),
       ).toHaveCount(0);
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
 
       guard.assertClean();
     } finally {

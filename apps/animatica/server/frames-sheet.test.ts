@@ -8,7 +8,7 @@ import {
   pickSourceFrameIndices,
 } from "@slotbench/animatica-document";
 import type { Frames, LiveEffect, MotionDocument } from "@slotbench/motion";
-import type { PixelPicture } from "@slotbench/pictures";
+import { DELIVERY_WEBP_OPTIONS, type PixelPicture } from "@slotbench/pictures";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -715,5 +715,120 @@ describe("frames-sheet deterministic build, fades, and failure limits", () => {
     const meta = await sharp(burstSheet6.deliveryWebp).metadata();
     expect(meta.format).toBe("webp");
     expect(pickSourceFrameIndices(10, 6)).toEqual([0, 2, 4, 5, 7, 9]);
+  });
+
+  it("assembles burst WebP with distinct source frames, last-third fade in output alpha, and exact DELIVERY_WEBP_OPTIONS bytes", async () => {
+    // Build 12 deterministic frames: every frame has a central core plus a bright marker band
+    // at a distinct vertical y-position (moving downward from frame 0 to frame 11), all inside
+    // the inner safe zone away from the 8% outer edge fade.
+    const side = 96;
+    const frames: PixelPicture[] = Array.from({ length: 12 }, (_, f) => {
+      const data = new Uint8Array(side * side * 4);
+      // Black background (brightness = 0 -> transparent after extractBrightnessAlpha).
+      for (let i = 3; i < data.length; i += 4) data[i] = 255;
+      // Fixed central core (bright white) for clean alpha fade measurement across all frames.
+      for (let y = 44; y < 52; y += 1) {
+        for (let x = 44; x < 52; x += 1) {
+          const idx = (y * side + x) * 4;
+          data[idx] = 255;
+          data[idx + 1] = 255;
+          data[idx + 2] = 255;
+        }
+      }
+      // Distinct marker band at y = 14 + f * 5 (from y=14 on frame 0 down to y=69 on frame 11).
+      const bandY = 14 + f * 5;
+      for (let y = bandY; y < bandY + 6; y += 1) {
+        for (let x = 20; x < 38; x += 1) {
+          const idx = (y * side + x) * 4;
+          data[idx] = 255;
+          data[idx + 1] = 220;
+          data[idx + 2] = 120;
+        }
+      }
+      return { width: side, height: side, data };
+    });
+
+    const { sourcePng, sourceMeta } = await packBurstSource(frames);
+    const built = await buildSheetFromSource({
+      kind: "burst",
+      sourcePng,
+      sourceMeta,
+      count: 6,
+      size: 64,
+      fps: 12,
+    });
+
+    // Decode the delivered WebP directly (not helper outputs!).
+    const decoded = await sharp(built.deliveryWebp)
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    expect(decoded.info.width).toBe(built.width);
+    expect(decoded.info.height).toBe(built.height);
+
+    const cellW = built.cellWidth;
+    const cellH = built.cellHeight;
+    const cols = built.columns;
+
+    const cellStats = (frameIndex: number) => {
+      const col = frameIndex % cols;
+      const row = Math.floor(frameIndex / cols);
+      const x0 = col * cellW;
+      const y0 = row * cellH;
+      // Marker vertical centroid in the left strip of the cell (x in [0..40%]).
+      let markerWeightedY = 0;
+      let markerWeight = 0;
+      for (let y = 0; y < cellH; y += 1) {
+        for (let x = 0; x < Math.floor(cellW * 0.45); x += 1) {
+          const idx = ((y0 + y) * decoded.info.width + (x0 + x)) * 4;
+          const a = decoded.data[idx + 3] ?? 0;
+          if (a > 10) {
+            markerWeightedY += y * a;
+            markerWeight += a;
+          }
+        }
+      }
+      // Peak alpha anywhere in the cell (directly measures last-third temporal opacity fade: 1.0 vs 0.12).
+      let maxAlpha = 0;
+      for (let y = 0; y < cellH; y += 1) {
+        for (let x = 0; x < cellW; x += 1) {
+          const idx = ((y0 + y) * decoded.info.width + (x0 + x)) * 4;
+          const a = decoded.data[idx + 3] ?? 0;
+          if (a > maxAlpha) maxAlpha = a;
+        }
+      }
+      return {
+        markerY: markerWeight > 0 ? markerWeightedY / markerWeight : -1,
+        maxAlpha,
+      };
+    };
+
+    const first = cellStats(0);
+    const middle = cellStats(2);
+    const last = cellStats(5);
+
+    // 1. Distinct source frames selected: marker moves clearly downward from cell 0 -> cell 2 -> cell 5.
+    expect(first.markerY).toBeGreaterThanOrEqual(0);
+    expect(middle.markerY).toBeGreaterThan(first.markerY + 8);
+    expect(last.markerY).toBeGreaterThan(middle.markerY + 12);
+
+    // 2. Last-third temporal opacity fade actually reaches the assembled WebP output!
+    expect(first.maxAlpha).toBeGreaterThan(220);
+    expect(middle.maxAlpha).toBeGreaterThan(220);
+    expect(last.maxAlpha).toBeGreaterThan(15);
+    expect(last.maxAlpha).toBeLessThan(55);
+
+    // 3. Delivered WebP matches exact shared DELIVERY_WEBP_OPTIONS byte for byte!
+    const storedPixels = await decodePngToPixels(built.storedPng);
+    const expectedWebp = await sharp(Buffer.from(storedPixels.data), {
+      raw: {
+        width: storedPixels.width,
+        height: storedPixels.height,
+        channels: 4,
+      },
+    })
+      .webp(DELIVERY_WEBP_OPTIONS)
+      .toBuffer();
+    expect(built.deliveryWebp.equals(expectedWebp)).toBe(true);
   });
 });

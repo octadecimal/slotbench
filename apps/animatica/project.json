@@ -100,7 +100,13 @@
         "{workspaceRoot}/libs/mechanaria/games/pocket-lines/**/*",
         "{workspaceRoot}/apps/mechanaria/client/client-size.json"
       ],
-      "dependsOn": ["build"],
+      "dependsOn": [
+        "build",
+        {
+          "projects": ["emotiona-consumer"],
+          "target": "build"
+        }
+      ],
       "options": {
         "cwd": "{projectRoot}"
       }

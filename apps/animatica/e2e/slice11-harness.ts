@@ -10,12 +10,13 @@ import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { expect, type Page } from "@playwright/test";
 import {
+  createReadyEffect,
   FRAMES_DEFAULTS,
   framesLengthMs,
   makePictureId,
   type FramesKind,
 } from "@slotbench/animatica-document";
-import type { Frames, MotionDocument } from "@slotbench/motion";
+import type { Frames, LiveEffect, MotionDocument } from "@slotbench/motion";
 import type { PixelPicture } from "@slotbench/pictures";
 import sharp from "sharp";
 import { endpoint } from "../server/endpoint.ts";
@@ -155,6 +156,13 @@ export interface SeedFramesSpec {
   readonly id: string;
   readonly name: string;
   readonly kind: FramesKind;
+  readonly size?: number;
+}
+
+export interface SeedEffectSpec {
+  readonly id: string;
+  readonly name: string;
+  readonly framesClipId?: string;
 }
 
 export async function startSlice11Studio(options?: {
@@ -166,6 +174,7 @@ export async function startSlice11Studio(options?: {
     "store" | "origin"
   >;
   readonly seedFrames?: readonly SeedFramesSpec[];
+  readonly seedEffects?: readonly SeedEffectSpec[];
 }): Promise<Slice11ServerHandle> {
   const tempRoot = await mkdtemp(join(tmpdir(), "animatica-s11-e2e-"));
   const gameFolder = join(tempRoot, "game");
@@ -190,9 +199,28 @@ export async function startSlice11Studio(options?: {
   }
 
   const serverErrors: string[] = [];
+  const inFlightRequests = new Set<Promise<void>>();
   let server: Server | undefined;
   let pictureMaker: PictureMakerService | undefined;
   let boundPort = 0;
+
+  const drainServer = async () => {
+    if (!server) return;
+    const s = server;
+    server = undefined;
+    const closed = once(s, "close");
+    s.close();
+    // Wait for active HTTP handlers (e.g. an in-flight save) to finish before closing sockets or deleting tempRoot.
+    if (inFlightRequests.size > 0) {
+      await Promise.race([
+        Promise.allSettled([...inFlightRequests]),
+        new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+      ]);
+    }
+    s.closeIdleConnections();
+    s.closeAllConnections();
+    await closed;
+  };
 
   const startHttp = async (requestedPort: number) => {
     const store = await openSceneFolder(tempRoot, gameFolder);
@@ -200,7 +228,22 @@ export async function startSlice11Studio(options?: {
       for (const spec of options.seedFrames) {
         const opened = await store.open();
         const defaults = FRAMES_DEFAULTS[spec.kind];
-        const { sourcePng, sourceMeta, built } = await getSeedAssets(spec.kind);
+        const {
+          sourcePng,
+          sourceMeta,
+          built: defaultBuilt,
+        } = await getSeedAssets(spec.kind);
+        const built =
+          spec.size !== undefined && spec.size !== defaultBuilt.effectiveSize
+            ? await buildSheetFromSource({
+                kind: spec.kind,
+                sourcePng,
+                sourceMeta,
+                count: defaults.count,
+                size: spec.size,
+                fps: defaults.fps,
+              })
+            : defaultBuilt;
         const sheetId = makePictureId(
           { kind: "scene" },
           sha256Buffer(built.storedPng),
@@ -249,6 +292,61 @@ export async function startSlice11Studio(options?: {
         }
       }
     }
+    if (requestedPort === 0 && options?.seedEffects?.length) {
+      const opened = await store.open();
+      const existingClips = [...(opened.motion?.clips ?? [])];
+      const addedEffects: LiveEffect[] = [];
+      for (const spec of options.seedEffects) {
+        const base = createReadyEffect(
+          "coins",
+          spec.id,
+          spec.name,
+          opened.scene.layouts.landscape.size,
+        );
+        let effect: LiveEffect = base;
+        if (spec.framesClipId) {
+          const target = existingClips.find(
+            (c): c is Frames =>
+              c.kind === "frames" && c.id === spec.framesClipId,
+          );
+          if (!target) {
+            throw new Error(
+              `Seeded effect "${spec.id}" references missing frames clip "${spec.framesClipId}".`,
+            );
+          }
+          if (base.recipe.kind === "particles") {
+            effect = {
+              ...base,
+              recipe: {
+                ...base.recipe,
+                sprite: {
+                  kind: "frames",
+                  sheet: target.sheet,
+                  count: target.count,
+                  columns: target.columns,
+                  fps: target.fps,
+                },
+              },
+            };
+          }
+        }
+        addedEffects.push(effect);
+      }
+      const nextMotion: MotionDocument = {
+        schemaVersion: 1,
+        rigs: opened.motion?.rigs ?? [],
+        clips: [...existingClips, ...addedEffects],
+      };
+      const saved = await store.saveAnimations({
+        revision: opened.revision,
+        motion: nextMotion,
+        pictures: opened.scene.animation?.pictures ?? [],
+        fitted: opened.scene.animation?.fitted ?? [],
+      });
+      if (!saved.ok) {
+        throw new Error(`Failed to seed effects: ${saved.message}`);
+      }
+    }
     pictureMaker = createPictureMakerService({
       store,
       origin: fakeMaker?.origin,
@@ -267,6 +365,17 @@ export async function startSlice11Studio(options?: {
 
     const nextServer = createServer(
       (req: IncomingMessage, res: ServerResponse) => {
+        let done!: () => void;
+        const p = new Promise<void>((resolve) => {
+          done = resolve;
+        });
+        inFlightRequests.add(p);
+        const finish = () => {
+          inFlightRequests.delete(p);
+          done();
+        };
+        res.once("finish", finish);
+        res.once("close", finish);
         mw(req, res, () => {
           void serveDist(req, res);
         });
@@ -298,25 +407,13 @@ export async function startSlice11Studio(options?: {
     async restartServer() {
       pictureMaker?.dispose();
       pictureMaker = undefined;
-      if (server) {
-        const s = server;
-        server = undefined;
-        s.closeAllConnections();
-        s.close();
-        await once(s, "close");
-      }
+      await drainServer();
       await startHttp(boundPort);
     },
     async close() {
       pictureMaker?.dispose();
       pictureMaker = undefined;
-      if (server) {
-        const s = server;
-        server = undefined;
-        s.closeAllConnections();
-        s.close();
-        await once(s, "close");
-      }
+      await drainServer();
       if (fakeMaker) {
         await fakeMaker.close();
       }
@@ -373,6 +470,11 @@ export function attachConsoleGuard(page: Page): ConsoleGuard {
     if (res.status() >= 400) {
       failedRequests.push(`${res.status().toString()} ${res.url()}`);
     }
+  });
+  page.on("requestfailed", (req) => {
+    failedRequests.push(
+      `requestfailed ${req.method()} ${req.url()} (${req.failure()?.errorText ?? "failed"})`,
+    );
   });
 
   return {

@@ -269,7 +269,7 @@ describe("frames-rules", () => {
     expect(framesPhoneMemoryBytes(492, 328)).toBe(645_504);
   });
 
-  it("reads scene art through one function: scene.art > newest kept record > stored fallback", () => {
+  it("reads scene art through one function: newest kept record > stored fallback", () => {
     const base = makeBaseScene();
     const rec1 = makeRecord({ art: { style: "Older style" } });
     const rec2 = makeRecord({ art: { style: "Newest kept style" } });
@@ -298,23 +298,6 @@ describe("frames-rules", () => {
       "Browser fallback",
     );
     expect(readSceneArtStyle(base, {}, undefined, undefined)).toBeUndefined();
-
-    // Future optional scene.art takes priority with no other code changes.
-    const sceneWithArt = {
-      ...base,
-      art: {
-        style: "Painted storybook",
-        light: "warm lantern glow",
-      },
-    } as BuiltScene;
-    expect(
-      readSceneArtStyle(
-        sceneWithArt,
-        { "animatica-scene-22222222": rec2 },
-        motion,
-        "Browser fallback",
-      ),
-    ).toBe("Painted storybook warm lantern glow");
   });
 
   it("offers only repeating frames clips for effects and updates every effect sharing a sheet in one step", () => {

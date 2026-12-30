@@ -9,6 +9,15 @@ import {
 } from "./slice11-harness.ts";
 
 const sceneStoreSnapshotSchema = z.looseObject({
+  scene: z
+    .looseObject({
+      animation: z
+        .looseObject({
+          pictures: z.array(z.string()).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
   motion: z
     .looseObject({
       clips: z.array(
@@ -16,6 +25,8 @@ const sceneStoreSnapshotSchema = z.looseObject({
           id: z.string(),
           kind: z.string(),
           sheet: z.string().optional(),
+          count: z.number().optional(),
+          fps: z.number().optional(),
           recipe: z
             .looseObject({
               kind: z.string(),
@@ -68,6 +79,45 @@ async function fileExists(path: string): Promise<boolean> {
   }
 }
 
+async function installRebuildHoldGate(page: Page) {
+  const gate: {
+    release: (() => void) | null;
+    hold: boolean;
+    arrived: (() => void) | null;
+  } = { release: null, hold: false, arrived: null };
+  await page.route("**/scene-store/frames/rebuild", async (route) => {
+    if (!gate.hold) {
+      await route.continue();
+      return;
+    }
+    gate.hold = false;
+    const response = await route.fetch();
+    const body = await response.body();
+    const status = response.status();
+    const headers = response.headers();
+    await new Promise<void>((resolve) => {
+      gate.release = resolve;
+      const notify = gate.arrived;
+      gate.arrived = null;
+      notify?.();
+    });
+    await route.fulfill({ status, headers, body });
+  });
+  return {
+    armHold(): Promise<void> {
+      return new Promise((resolve) => {
+        gate.hold = true;
+        gate.arrived = resolve;
+      });
+    },
+    releaseHeld(): void {
+      const fn = gate.release;
+      gate.release = null;
+      fn?.();
+    },
+  };
+}
+
 test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () => {
   test("shows exact phone memory (W×H×4), active strip highlight, and Speed slider up to 30 a second", async ({
     page,
@@ -113,6 +163,7 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
       await fpsSlider.focus();
       await page.keyboard.press("End");
       await expect(page.locator("#o-fps")).toHaveText("30 a second");
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
 
       guard.assertClean();
     } finally {
@@ -120,7 +171,7 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
     }
   });
 
-  test("Pictures slider holds KB still during drag, updates on release, round-trips byte-for-byte, and undoes in 1 step", async ({
+  test("Pictures slider drag holds KB still during drag, updates on release, and undoes in 1 step", async ({
     page,
   }) => {
     const studio = await startSlice11Studio({
@@ -139,16 +190,7 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
       const initialKb = await page
         .locator(".details .panel-head .chip")
         .textContent();
-      const initialStore = await fetchSceneStore(page);
-      const initialSheetId =
-        initialStore.motion?.clips.find((c) => c.id === "seeded-coin")?.sheet ??
-        "";
-      const initialFile = initialStore.pictureFiles[initialSheetId]?.file ?? "";
-      const initialWebpBytes = await readFile(
-        join(studio.gameFolder, "assets", initialFile),
-      );
 
-      // Drag Pictures slider down: KB stands still while pointer is held!
       const countSlider = page.locator("#s-count");
       const box = await countSlider.boundingBox();
       if (!box) throw new Error("Missing Pictures slider box");
@@ -163,7 +205,6 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
       ).toBe(initialKb);
       await page.mouse.up();
 
-      // After release, real KB updates and strip count matches!
       const afterDragCount = Number(
         (await page.locator("#o-count").textContent())?.trim(),
       );
@@ -174,28 +215,95 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
       await expect(page.locator(".details .panel-head .chip")).not.toHaveText(
         initialKb ?? "",
       );
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
 
-      // Undo restores count 8 and original sheet byte-for-byte in ONE step!
+      // Undo restores count 8 and original sheet in ONE step!
       await page.getByRole("button", { name: "Undo", exact: true }).click();
       await expect(page.locator("#o-count")).toHaveText("8");
       await expect(page.locator(".details .panel-head .chip")).toHaveText(
         initialKb ?? "",
       );
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
 
-      // Keyboard round-trip 8 -> 7 -> 8 produces byte-for-byte identical WebP on disk!
+      guard.assertClean();
+    } finally {
+      await studio.close();
+    }
+  });
+
+  test("keyboard Pictures round-trip re-resolves active sheet on disk, drops superseded sheet from live pictures, and lowers total bytes", async ({
+    page,
+  }) => {
+    const studio = await startSlice11Studio({
+      game: "sample",
+      withPictureMaker: false,
+      seedFrames: [{ id: "seeded-coin", name: "coin turn", kind: "turn" }],
+    });
+    const guard = attachConsoleGuard(page);
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(studio.url);
+      await openScenePanel(page);
+      await page.locator(".crow .clip", { hasText: "coin turn" }).click();
+      await expect(page.locator(".frames-panel")).toBeVisible();
+
+      const initialStore = await fetchSceneStore(page);
+      const initialSheetId =
+        initialStore.motion?.clips.find((c) => c.id === "seeded-coin")?.sheet ??
+        "";
+      const initialFile = initialStore.pictureFiles[initialSheetId]?.file ?? "";
+      const initialBytes =
+        initialStore.pictureFiles[initialSheetId]?.bytes ?? 0;
+      const initialWebpBytes = await readFile(
+        join(studio.gameFolder, "assets", initialFile),
+      );
+      const liveBytesOf = (s: Awaited<ReturnType<typeof fetchSceneStore>>) =>
+        (s.scene?.animation?.pictures ?? []).reduce(
+          (sum, id) => sum + (s.pictureFiles[id]?.bytes ?? 0),
+          0,
+        );
+      const initialLiveBytes = liveBytesOf(initialStore);
+
+      const countSlider = page.locator("#s-count");
       await countSlider.focus();
       await page.keyboard.press("ArrowLeft");
       await expect(page.locator("#o-count")).toHaveText("7");
       await expect(page.locator(".frames-strip .frs > div")).toHaveCount(7);
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
 
+      // Re-resolve active sheet ID on disk: superseded sheet is no longer in live scene.animation.pictures,
+      // and total live animation bytes fell!
+      const shrunkStore = await fetchSceneStore(page);
+      const shrunkSheetId =
+        shrunkStore.motion?.clips.find((c) => c.id === "seeded-coin")?.sheet ??
+        "";
+      expect(shrunkSheetId).not.toBe(initialSheetId);
+      const shrunkPics = shrunkStore.scene?.animation?.pictures ?? [];
+      expect(shrunkPics).toContain(shrunkSheetId);
+      expect(shrunkPics).not.toContain(initialSheetId);
+      expect(shrunkStore.pictureFiles[shrunkSheetId]?.bytes ?? 0).toBeLessThan(
+        initialBytes,
+      );
+      expect(liveBytesOf(shrunkStore)).toBeLessThan(initialLiveBytes);
+
+      // Step back up to 8 -> re-resolved active sheet ID and file match initial WebP byte-for-byte!
       await page.keyboard.press("ArrowRight");
       await expect(page.locator("#o-count")).toHaveText("8");
       await expect(page.locator(".frames-strip .frs > div")).toHaveCount(8);
-      await expect(page.locator(".details .panel-head .chip")).toHaveText(
-        initialKb ?? "",
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+
+      const restoredStore = await fetchSceneStore(page);
+      const restoredSheetId =
+        restoredStore.motion?.clips.find((c) => c.id === "seeded-coin")
+          ?.sheet ?? "";
+      const restoredFile =
+        restoredStore.pictureFiles[restoredSheetId]?.file ?? "";
+      expect(restoredSheetId).toBe(initialSheetId);
+      expect(restoredStore.scene?.animation?.pictures ?? []).not.toContain(
+        shrunkSheetId,
       );
       const restoredWebpBytes = await readFile(
-        join(studio.gameFolder, "assets", initialFile),
+        join(studio.gameFolder, "assets", restoredFile),
       );
       expect(restoredWebpBytes.equals(initialWebpBytes)).toBe(true);
 
@@ -205,7 +313,7 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
     }
   });
 
-  test("recordless frames clip (sample coin-spin) disables Pictures & Size with a reason while Speed works", async ({
+  test("recordless frames clip (sample coin-spin) disables Pictures & Size with a reason while Speed saves to disk", async ({
     page,
   }) => {
     const studio = await startSlice11Studio({
@@ -230,6 +338,13 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
       await page.locator("#s-fps").focus();
       await page.keyboard.press("End");
       await expect(page.locator("#o-fps")).toHaveText("30 a second");
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+
+      const savedStore = await fetchSceneStore(page);
+      const savedCoin = savedStore.motion?.clips.find(
+        (c) => c.id === "coin-spin",
+      );
+      expect(savedCoin?.fps).toBe(30);
 
       guard.assertClean();
     } finally {
@@ -237,13 +352,17 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
     }
   });
 
-  test("sheet used by two effects: change reaches both, remove asks first & leaves effects playing, last removal drops files, Undo restores all", async ({
+  test("seeded sheet used by two effects lists both in Used by and propagates Speed changes to both", async ({
     page,
   }) => {
     const studio = await startSlice11Studio({
       game: "sample",
       withPictureMaker: false,
       seedFrames: [{ id: "seeded-coin", name: "coin turn", kind: "turn" }],
+      seedEffects: [
+        { id: "fx-coins-1", name: "coins", framesClipId: "seeded-coin" },
+        { id: "fx-coins-2", name: "coins 2", framesClipId: "seeded-coin" },
+      ],
     });
     const guard = attachConsoleGuard(page);
     try {
@@ -253,42 +372,18 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
       await page.locator(".crow .clip", { hasText: "coin turn" }).click();
       await expect(page.locator(".frames-panel")).toBeVisible();
 
-      // Capture sheet id + source filename.
-      const beforeEffects = await fetchSceneStore(page);
-      const framesClip = beforeEffects.motion?.clips.find(
-        (c) => c.id === "seeded-coin",
-      );
-      const sheetId = framesClip?.sheet ?? "";
-      const sourceFile =
-        beforeEffects.framesRecords?.[sheetId]?.source.file ?? "";
-      expect(sheetId).toMatch(/^animatica-/);
-      expect(sourceFile).toMatch(/^animatica-source-/);
-
-      // 2. Create two Coins effects and assign both to "coin turn".
-      await page.getByRole("button", { name: "Back", exact: true }).click();
-      for (let i = 0; i < 2; i += 1) {
-        await page.getByRole("button", { name: "New", exact: true }).click();
-        await page
-          .getByRole("dialog", { name: "New clip for the scene" })
-          .getByRole("button", { name: /^Coins/ })
-          .click();
-        await page
-          .locator(".picks.pp")
-          .getByRole("button", { name: "coin turn" })
-          .click();
-        await page.getByRole("button", { name: "Back", exact: true }).click();
-      }
-
-      // 3. Open "coin turn" -> "Used by" lists both effects + shared note!
-      await page.locator(".crow .clip", { hasText: "coin turn" }).click();
       await expect(page.locator(".frames-panel")).toContainText(
         "A change here shows in both. The pictures are sent once.",
       );
+      await expect(
+        page.locator(".frames-panel .clips", { hasText: "coins" }),
+      ).toContainText("coins 2");
 
-      // 4. Change Speed to 24 a second -> both effects receive fps = 24!
       await page.locator("#s-fps").focus();
       await page.keyboard.press("End");
       await expect(page.locator("#o-fps")).toHaveText("30 a second");
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+
       const synced = await fetchSceneStore(page);
       const fxFps = (synced.motion?.clips ?? [])
         .filter(
@@ -300,8 +395,38 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
         .map((c) => c.recipe?.sprite?.fps);
       expect(fxFps).toEqual([30, 30]);
 
-      // 5. Removing "coin turn" asks first and leaves both effects playing with the sheet!
-      await page.getByRole("button", { name: "Back", exact: true }).click();
+      guard.assertClean();
+    } finally {
+      await studio.close();
+    }
+  });
+
+  test("removing frames clip used by two effects asks first, keeps sheet while effects play, and Undo restores all after last removal", async ({
+    page,
+  }) => {
+    const studio = await startSlice11Studio({
+      game: "sample",
+      withPictureMaker: false,
+      seedFrames: [{ id: "seeded-coin", name: "coin turn", kind: "turn" }],
+      seedEffects: [
+        { id: "fx-coins-1", name: "coins", framesClipId: "seeded-coin" },
+        { id: "fx-coins-2", name: "coins 2", framesClipId: "seeded-coin" },
+      ],
+    });
+    const guard = attachConsoleGuard(page);
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(studio.url);
+      await openScenePanel(page);
+
+      const before = await fetchSceneStore(page);
+      const sheetId =
+        before.motion?.clips.find((c) => c.id === "seeded-coin")?.sheet ?? "";
+      const sourceFile = before.framesRecords?.[sheetId]?.source.file ?? "";
+      expect(sheetId).toMatch(/^animatica-/);
+      expect(sourceFile).toMatch(/^animatica-source-/);
+
+      // Removing "coin turn" asks first and leaves both effects playing with the sheet.
       await page.getByRole("button", { name: "More for coin turn" }).click();
       await page.getByRole("menuitem", { name: "Remove" }).click();
       const alertDialog = page.getByRole("alertdialog");
@@ -321,7 +446,7 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
         ),
       ).toBe(true);
 
-      // 6. Remove both remaining effects -> Undo brings everything back!
+      // Remove both effects -> Undo restores all three and keeps sheet, record, and source intact.
       for (const fxName of ["coins", "coins 2"]) {
         await page
           .getByRole("button", { name: `More for ${fxName}`, exact: true })
@@ -329,7 +454,7 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
         await page.getByRole("menuitem", { name: "Remove" }).click();
       }
       await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
-      // Undo still holds them in keepPictures during session? Check Undo brings everything back!
+
       const undoBtn = page
         .locator(".top-bar")
         .getByRole("button", { name: "Undo", exact: true });
@@ -360,7 +485,7 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
     }
   });
 
-  test("Finding 1: late rebuild never wins over return-to-start, Undo while pending, or clip removal; closing panel lets pending rebuild finish silently", async ({
+  test("Finding 1a: late rebuild never wins over return-to-start or Undo while pending", async ({
     page,
   }) => {
     const studio = await startSlice11Studio({
@@ -375,60 +500,23 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
       await openScenePanel(page);
       await page.locator(".crow .clip", { hasText: "review" }).click();
       await expect(page.locator(".frames-panel")).toBeVisible();
-      await expect(page.locator("#o-count")).toHaveText("8");
+      const gate = await installRebuildHoldGate(page);
 
-      const gate: {
-        release: (() => void) | null;
-        hold: boolean;
-        arrived: (() => void) | null;
-      } = { release: null, hold: false, arrived: null };
-      await page.route("**/scene-store/frames/rebuild", async (route) => {
-        if (!gate.hold) {
-          await route.continue();
-          return;
-        }
-        gate.hold = false;
-        const response = await route.fetch();
-        const body = await response.body();
-        const status = response.status();
-        const headers = response.headers();
-        await new Promise<void>((resolve) => {
-          gate.release = resolve;
-          const notify = gate.arrived;
-          gate.arrived = null;
-          notify?.();
-        });
-        await route.fulfill({ status, headers, body });
-      });
-
-      const armHold = (): Promise<void> =>
-        new Promise((resolve) => {
-          gate.hold = true;
-          gate.arrived = resolve;
-        });
-
-      const releaseHeld = () => {
-        const fn = gate.release;
-        gate.release = null;
-        fn?.();
-      };
-
-      // 1a. Start at 8 -> Left (7 held) -> Right (back to 8) -> release 7 -> stays 8 in UI and on disk.
-      const held1 = armHold();
+      // Start at 8 -> Left (7 held) -> Right (back to 8) -> release 7 -> stays 8 in UI and on disk.
+      const held1 = gate.armHold();
       await page.locator("#s-count").focus();
       await page.keyboard.press("ArrowLeft");
       await held1;
       await page.keyboard.press("ArrowRight");
       await expect(page.locator("#o-count")).toHaveText("8");
-      releaseHeld();
+      gate.releaseHeld();
       await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
-      await expect(page.locator("#o-count")).toHaveText("8");
       const snap1a = await fetchSceneStore(page);
       expect(
         snap1a.motion?.clips.find((c) => c.id === "review-turn")?.count,
       ).toBe(8);
 
-      // Commit 7 cleanly first so Undo stack has (8 -> 7).
+      // Commit 7 cleanly, then press Left (6 held) and Undo while 6 is pending -> takes back ONLY 6 (stays at 7!).
       await page.locator("#s-count").focus();
       await page.keyboard.press("ArrowLeft");
       await expect(page.locator("#o-count")).toHaveText("7");
@@ -440,58 +528,79 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
         })
         .toBe(7);
 
-      // 1b. From 7 -> Left (6 held) -> Undo while 6 is held -> takes back ONLY 6 (stays at 7, not 8!), release 6 -> stays 7.
-      const held2 = armHold();
+      const held2 = gate.armHold();
       await page.locator("#s-count").focus();
       await page.keyboard.press("ArrowLeft");
       await held2;
       await page.getByRole("button", { name: "Undo" }).click();
       await expect(page.locator("#o-count")).toHaveText("7");
-      releaseHeld();
+      gate.releaseHeld();
       await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
-      await expect(page.locator("#o-count")).toHaveText("7");
       const snap1b = await fetchSceneStore(page);
       expect(
         snap1b.motion?.clips.find((c) => c.id === "review-turn")?.count,
       ).toBe(7);
 
-      // 1c. From 7 -> Left (6 held) -> Back -> stay on The scene -> release 6 -> updates silently without reopening panel.
-      const held3 = armHold();
+      guard.assertClean();
+    } finally {
+      await studio.close();
+    }
+  });
+
+  test("Finding 1b: closing panel lets pending rebuild finish silently; removing clip drops late rebuild", async ({
+    page,
+  }) => {
+    const studio = await startSlice11Studio({
+      game: "sample",
+      withPictureMaker: false,
+      seedFrames: [{ id: "review-turn", name: "review", kind: "turn" }],
+    });
+    const guard = attachConsoleGuard(page);
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(studio.url);
+      await openScenePanel(page);
+      await page.locator(".crow .clip", { hasText: "review" }).click();
+      await expect(page.locator(".frames-panel")).toBeVisible();
+      const gate = await installRebuildHoldGate(page);
+
+      // Left (7 held) -> Back -> release 7 -> updates silently without reopening panel.
+      const held1 = gate.armHold();
       await page.locator("#s-count").focus();
       await page.keyboard.press("ArrowLeft");
-      await held3;
+      await held1;
       await page.getByRole("button", { name: "Back", exact: true }).click();
       await expect(page.locator(".frames-panel")).toHaveCount(0);
-      releaseHeld();
+      gate.releaseHeld();
       await expect
         .poll(async () => {
           const s = await fetchSceneStore(page);
           return s.motion?.clips.find((c) => c.id === "review-turn")?.count;
         })
-        .toBe(6);
+        .toBe(7);
       await expect(page.locator(".frames-panel")).toHaveCount(0);
 
-      // 1d. Reopen review (at 6) -> Left (5 held) -> Back -> Remove -> release 5 -> clip stays removed on screen and on disk!
+      // Reopen review (at 7) -> Left (6 held) -> Back -> Remove -> release 6 -> clip stays removed!
       await page.locator(".crow .clip", { hasText: "review" }).click();
-      await expect(page.locator("#o-count")).toHaveText("6");
-      const held4 = armHold();
+      await expect(page.locator("#o-count")).toHaveText("7");
+      const held2 = gate.armHold();
       await page.locator("#s-count").focus();
       await page.keyboard.press("ArrowLeft");
-      await held4;
+      await held2;
       await page.getByRole("button", { name: "Back", exact: true }).click();
       await page.getByRole("button", { name: "More for review" }).click();
       await page.getByRole("menuitem", { name: "Remove" }).click();
       await expect(
         page.locator(".crow .clip", { hasText: "review" }),
       ).toHaveCount(0);
-      releaseHeld();
+      gate.releaseHeld();
       await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
       await expect(
         page.locator(".crow .clip", { hasText: "review" }),
       ).toHaveCount(0);
-      const snap1d = await fetchSceneStore(page);
+      const snap2 = await fetchSceneStore(page);
       expect(
-        snap1d.motion?.clips.find((c) => c.id === "review-turn"),
+        snap2.motion?.clips.find((c) => c.id === "review-turn"),
       ).toBeUndefined();
 
       guard.assertClean();

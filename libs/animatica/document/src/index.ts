@@ -107,13 +107,11 @@ export {
   repeatingFramesClips,
   SCENE_ART_EXAMPLES,
   SCENE_ART_FIELD_MAX_CHARS,
-  SceneArtSchema,
   syncSheetInMotion,
   type FramesClipUser,
   type FramesKind,
   type FramesSheetRecord,
   type FramesSourceMeta,
-  type SceneArt,
 } from "./frames-rules.js";
 export {
   isIdleClipName,

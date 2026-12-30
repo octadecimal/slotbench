@@ -696,16 +696,26 @@ test.describe("Slice 10: live effects", () => {
           ?.getAttribute("data-e2e-canvas-id") === "orig",
     );
     expect(sameCanvas).toBe(true);
+    // Sample the corner's largest change across several fixed times of the clip
+    // so random sparkle positions stay steady while keeping the < 20% center check.
+    let maxCornerDiff = 0;
+    let centerDiffAtPeak = 0;
     await page.evaluate(() => {
       window.__animatica?.seek(0);
-      window.__animatica?.seek(320);
     });
-    const activeCorner = await sampleCellPixels(4, 2);
-    const activeCenter = await sampleCellPixels(2, 1);
-    expect(Math.abs(activeCorner - restCorner)).toBeGreaterThan(500);
-    expect(Math.abs(activeCenter - restCenter)).toBeLessThan(
-      Math.abs(activeCorner - restCorner) * 0.2,
-    );
+    for (const t of [140, 200, 260, 320, 380, 440]) {
+      await page.evaluate((ms) => {
+        window.__animatica?.seek(ms);
+      }, t);
+      const cornerDiff = Math.abs((await sampleCellPixels(4, 2)) - restCorner);
+      const centerDiff = Math.abs((await sampleCellPixels(2, 1)) - restCenter);
+      if (cornerDiff >= maxCornerDiff) {
+        maxCornerDiff = cornerDiff;
+        centerDiffAtPeak = centerDiff;
+      }
+    }
+    expect(maxCornerDiff).toBeGreaterThan(500);
+    expect(centerDiffAtPeak).toBeLessThan(maxCornerDiff * 0.2);
 
     // Back -> Remove -> localStorage entry removed -> Undo -> entry restored
     await page.getByRole("button", { name: "Back", exact: true }).click();

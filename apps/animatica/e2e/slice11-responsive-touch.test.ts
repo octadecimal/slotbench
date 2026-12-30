@@ -78,7 +78,7 @@ async function checkPanelGeometry(
 }
 
 test.describe("Slice 11: Responsive sweep, touch gestures, and reduced motion", () => {
-  test("landmarks (1440, 1024, 800, 768, 390, 360) and 1-px steps keep Speed '30 a second' unclipped and all controls inside their panels", async ({
+  test("landmarks (1440, 1024, 800, 768, 390, 360) keep Speed '30 a second' unclipped and all controls inside their panels", async ({
     page,
   }) => {
     const studio = await startSlice11Studio({
@@ -96,8 +96,8 @@ test.describe("Slice 11: Responsive sweep, touch gestures, and reduced motion", 
       await page.locator("#s-fps").focus();
       await page.keyboard.press("End");
       await expect(page.locator("#o-fps")).toHaveText("30 a second");
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
 
-      // Check landmarks and critical 1-px transition widths across desktop, tablet, and phone.
       const sweepWidths = [
         1440, 1241, 1240, 1239, 1024, 800, 768, 761, 760, 759, 390, 389, 361,
         360,
@@ -139,7 +139,7 @@ test.describe("Slice 11: Responsive sweep, touch gestures, and reduced motion", 
     }
   });
 
-  test("full 1-px step sweep from 1440 down to 360 on Frames panel with '30 a second'", async ({
+  test("real same-origin iframe 1-px sweep from 1440 down to 360 keeps controls inside panel and '30 a second' unclipped", async ({
     page,
   }) => {
     const studio = await startSlice11Studio({
@@ -148,49 +148,84 @@ test.describe("Slice 11: Responsive sweep, touch gestures, and reduced motion", 
     });
     const guard = attachConsoleGuard(page);
     try {
-      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.setViewportSize({ width: 1500, height: 960 });
       await page.goto(studio.url);
-      await openScenePanel(page);
-      await page.locator(".crow .clip", { hasText: "coin spin" }).click();
-      await expect(page.locator(".frames-panel")).toBeVisible();
-      await page.locator("#s-fps").focus();
+      await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+
+      // Host the real app in a same-origin iframe whose actual viewport width sweeps 1440 -> 360 by 1 px.
+      await page.setContent(
+        `<!doctype html><html><body style="margin:0;background:#0f0f0e"><iframe id="sweep" src="${studio.url}" style="border:0;width:1440px;height:900px;display:block"></iframe></body></html>`,
+      );
+      const frame = page.frameLocator("#sweep");
+      await expect(frame.locator(".stage-canvas canvas")).toBeVisible();
+      await frame
+        .getByRole("navigation", { name: "Scene elements" })
+        .getByRole("button", { name: /^The scene/ })
+        .click();
+      await frame.locator(".crow .clip", { hasText: "coin spin" }).click();
+      await expect(frame.locator(".frames-panel")).toBeVisible();
+      await frame.locator("#s-fps").focus();
       await page.keyboard.press("End");
-      await expect(page.locator("#o-fps")).toHaveText("30 a second");
+      await expect(frame.locator("#o-fps")).toHaveText("30 a second");
+      await expect(frame.locator(".top-bar .saved")).toHaveText("Saved");
 
-      // Every single 1-px step between 1440 and 360 via CSS container/body width check + real viewport checks.
-      const failures = await page.evaluate(() => {
-        const bad: string[] = [];
-        const panel = document.querySelector<HTMLElement>(".details");
-        const fpsOut = document.querySelector<HTMLElement>("#o-fps");
-        if (!panel || !fpsOut) return ["missing panel or #o-fps"];
-        const originalWidth = panel.style.width;
-        const originalMaxWidth = panel.style.maxWidth;
-        // Sweep panel widths covering desktop (348), mid (320), tablet, and phone (360..760).
-        for (let w = 360; w <= 760; w += 1) {
-          panel.style.width = `${w.toString()}px`;
-          panel.style.maxWidth = `${w.toString()}px`;
-          if (fpsOut.scrollWidth > fpsOut.clientWidth + 1) {
-            bad.push(`panel w=${w.toString()}: #o-fps clipped`);
-          }
+      const sweepResult = await page.evaluate(() => {
+        const iframe = document.querySelector<HTMLIFrameElement>("#sweep");
+        const win = iframe?.contentWindow;
+        const doc = iframe?.contentDocument;
+        if (!iframe || !win || !doc) {
+          return { checked: 0, bad: ["missing iframe window/document"] };
         }
-        panel.style.width = originalWidth;
-        panel.style.maxWidth = originalMaxWidth;
-        return bad;
+        const bad: string[] = [];
+        let checked = 0;
+        for (let w = 1440; w >= 360; w -= 1) {
+          iframe.style.width = `${w.toString()}px`;
+          iframe.style.height = w <= 760 ? "844px" : "900px";
+          // Trigger layout at the real iframe viewport width.
+          const innerW = win.innerWidth;
+          if (innerW !== w) {
+            bad.push(`w=${w.toString()}: innerWidth=${innerW.toString()}`);
+            break;
+          }
+          const panel = doc.querySelector<HTMLElement>(".details");
+          const fpsOut = doc.querySelector<HTMLElement>("#o-fps");
+          if (!panel || !fpsOut) {
+            bad.push(`w=${w.toString()}: missing panel or #o-fps`);
+            break;
+          }
+          if (
+            doc.documentElement.scrollWidth >
+            doc.documentElement.clientWidth + 1
+          ) {
+            bad.push(`w=${w.toString()}: horizontal overflow`);
+          }
+          if (fpsOut.scrollWidth > fpsOut.clientWidth + 1) {
+            bad.push(
+              `w=${w.toString()}: #o-fps clipped (${fpsOut.scrollWidth.toString()}>${fpsOut.clientWidth.toString()})`,
+            );
+          }
+          const panelRect = panel.getBoundingClientRect();
+          for (const el of panel.querySelectorAll<HTMLElement>(
+            "button, input, output, .chip",
+          )) {
+            const cs = win.getComputedStyle(el);
+            if (cs.display === "none" || cs.visibility === "hidden") continue;
+            const r = el.getBoundingClientRect();
+            if (r.width === 0 || r.height === 0) continue;
+            if (r.left < panelRect.left - 2 || r.right > panelRect.right + 2) {
+              bad.push(
+                `w=${w.toString()}: ${el.tagName}.${el.className || el.id} outside panel`,
+              );
+              break;
+            }
+          }
+          checked += 1;
+          if (bad.length >= 5) break;
+        }
+        return { checked, bad };
       });
-      expect(failures).toEqual([]);
-
-      // Verify exact real viewport widths at every key responsive breakpoint.
-      for (const w of [360, 390, 760, 768, 1240, 1440]) {
-        await page.setViewportSize({ width: w, height: w <= 760 ? 844 : 900 });
-        const check = await checkPanelGeometry(page, w, {
-          expectSpeedText: "30 a second",
-        });
-        expect(check.overflowX, `overflow at ${w.toString()}`).toBe(false);
-        expect(check.outOfPanel, `outOfPanel at ${w.toString()}`).toEqual([]);
-        expect(check.speedClipped, `speedClipped at ${w.toString()}`).toBe(
-          false,
-        );
-      }
+      expect(sweepResult.checked).toBe(1081);
+      expect(sweepResult.bad).toEqual([]);
 
       guard.assertClean();
     } finally {
@@ -219,7 +254,6 @@ test.describe("Slice 11: Responsive sweep, touch gestures, and reduced motion", 
       await page.locator(".crow .clip", { hasText: "coin turn" }).click();
       await expect(page.locator(".frames-panel")).toBeVisible();
 
-      // Verify touch target heights on phone (>= 36px for pick/small buttons, >= 44px for slider rows).
       const rowHeight = await page
         .locator(".frames-panel .f")
         .first()
@@ -255,10 +289,12 @@ test.describe("Slice 11: Responsive sweep, touch gestures, and reduced motion", 
         await page.locator("#o-fps").textContent()
       )?.trim();
       expect(speedAfterDrag).not.toBe("16 a second");
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
 
       // 1 Undo restores 16 a second!
       await page.getByRole("button", { name: "Undo", exact: true }).click();
       await expect(page.locator("#o-fps")).toHaveText("16 a second");
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
 
       // 2. Two fingers on two sliders (Finger 1 on Pictures, Finger 2 on Speed) -> Finger 2 is deaf; touchCancel reverts both!
       const countPos = await centerOf("#s-count");
@@ -271,6 +307,14 @@ test.describe("Slice 11: Responsive sweep, touch gestures, and reduced motion", 
         type: "touchMove",
         touchPoints: [{ x: countPos.x - 45, y: countPos.y, id: 1 }],
       });
+      const countAfterFinger1 = (
+        await page.locator("#o-count").textContent()
+      )?.trim();
+      const fpsAfterFinger1 = (
+        await page.locator("#o-fps").textContent()
+      )?.trim();
+      expect(countAfterFinger1).not.toBe("8");
+
       await cdp.send("Input.dispatchTouchEvent", {
         type: "touchStart",
         touchPoints: [
@@ -285,10 +329,12 @@ test.describe("Slice 11: Responsive sweep, touch gestures, and reduced motion", 
           { x: fpsPos2.x + 55, y: fpsPos2.y, id: 2 },
         ],
       });
-      // Second finger on Speed had zero effect!
-      await expect(page.locator("#o-fps")).toHaveText("16 a second");
+      // Second finger on Speed is ignored while first finger holds Pictures!
+      await expect(page.locator("#o-fps")).toHaveText(fpsAfterFinger1 ?? "");
+      await expect(page.locator("#o-count")).toHaveText(
+        countAfterFinger1 ?? "",
+      );
 
-      // Finger leaves screen / touchCancel -> Pictures reverts to 8 cleanly with 0 rebuild!
       await cdp.send("Input.dispatchTouchEvent", {
         type: "touchCancel",
         touchPoints: [],
