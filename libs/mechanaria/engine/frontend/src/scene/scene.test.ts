@@ -738,4 +738,11 @@ it("refuses a scene light even when it is off in landscape and on in portrait", 
       },
     }),
   ).toThrow('Mechanaria cannot draw scene light "lamp"');
+
+  expect(() =>
+    readScene({
+      ...source,
+      night: { amount: 1, tint: "#263666", reels: 0.5 },
+    }),
+  ).toThrow("Mechanaria cannot draw scene night");
 });

@@ -249,7 +249,11 @@ schema rejects `carrier`. Slice 6c updates the shared lamp pool fade and halo
 cap, adds the ground ring UI, and extends `SetSceneLight` `carrier` with
 optional `position` and `layout` for atomic hanging-carrier drags without
 changing `BuiltScene`; demo-only histories or backups containing
-`carrier.position` require Slice 6c to replay or restore. The lighting editor
+`carrier.position` require Slice 6c to replay or restore. Slice 6d adds the
+optional `night` field (`amount`, `tint`, `reels`) as the last field of
+`BuiltScene` and the `SetSceneNight` edit command (guarded by `wholeGame` and
+`sceneLighting`); scenes or histories containing `night` or `SetSceneNight`
+require Slice 6d to read, replay, or restore. The lighting editor
 is enabled in the isolated demonstration only. The check on a physical phone
 belongs to Slice 10 of the
 [shared scene format](../../../docs/plans/shared-scene-format.md#slice-10-mechanaria-shows-the-light),

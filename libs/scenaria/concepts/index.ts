@@ -262,6 +262,7 @@ export function splitAgain(tx: Transaction, { projectId, sceneId }: Project, { r
     const scene = row && BuiltScene.parse(JSON.parse(String(row.document)));
     const lights = scene?.hierarchy.elements.filter(e => e.kind === 'light');
     if (lights?.length) throw new SplitRefused(`This scene has a light (${lights.map(e => e.id).join(', ')}), so its concept can’t be split again.`);
+    if (scene?.night !== undefined) throw new SplitRefused('This scene has a night, so its concept can’t be split again.');
     if (scene && !shownSplit(scene, {})) {
       throw new SplitRefused('This scene has parts made for the layers on screen, so its concept can’t be split again.');
     }

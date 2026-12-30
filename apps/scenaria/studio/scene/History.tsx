@@ -22,6 +22,9 @@ function describe(scene: BuiltScene, { target, edit }: Change) {
     case 'SwapSplit': return 'Every layer · Use another split of the picture';
     case 'ReorderElement': return label + 'Front to back · ' + edit.siblings.map(name).join(', ');
     case 'SetSceneLight': return label + (edit.light ? (edit.light.parent ? 'Tie to ' + name(edit.light.parent) : 'Update light') : 'Remove light');
+    case 'SetLightShadows': return label + 'Light shadows';
+    case 'SetSceneGround': return label + (edit.ground ? 'Set ground' : 'Reset ground');
+    case 'SetSceneNight': return label + (edit.night ? `Night ${Math.round(edit.night.amount * 100)}%` : 'Back to day');
   }
 }
 
