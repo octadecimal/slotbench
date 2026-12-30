@@ -1250,9 +1250,9 @@ export function StudioProvider({
 
   const openMovement = useCallback(
     (clipId: string) => {
-      const clip = docState?.motion?.clips.find(
-        (c) => c.id === clipId && c.kind === "movement",
-      );
+      const clip = docRef.current
+        ?.read()
+        .motion?.clips.find((c) => c.id === clipId && c.kind === "movement");
       if (!clip || clip.kind !== "movement") return;
       endMoment();
       rememberListScroll(clipId);
@@ -1298,9 +1298,9 @@ export function StudioProvider({
 
   const openFrames = useCallback(
     (clipId: string) => {
-      const clip = docState?.motion?.clips.find(
-        (c) => c.id === clipId && c.kind === "frames",
-      );
+      const clip = docRef.current
+        ?.read()
+        .motion?.clips.find((c) => c.id === clipId && c.kind === "frames");
       if (!clip || clip.kind !== "frames") return;
       endMoment();
       rememberListScroll(clipId);

@@ -30,8 +30,8 @@ export function FramesPanel({ clip }: { readonly clip: Frames }) {
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const [pendingCount, setPendingCount] = useState<number | null>(null);
   const [pendingSize, setPendingSize] = useState<number | null>(null);
-  const [rebuilding, setRebuilding] = useState(false);
   const [rebuildError, setRebuildError] = useState<string | null>(null);
+  const rebuildGenRef = useRef(0);
 
   const pendingCountRef = useRef<number | null>(null);
   pendingCountRef.current = pendingCount;
@@ -53,12 +53,13 @@ export function FramesPanel({ clip }: { readonly clip: Frames }) {
       setPendingSize(null);
       return;
     }
-    setRebuilding(true);
+    rebuildGenRef.current += 1;
+    const myGen = rebuildGenRef.current;
     setRebuildError(null);
     void studio
       .rebuildFrames(clip.id, { count: nextCount, size: nextSize })
       .then((res) => {
-        setRebuilding(false);
+        if (myGen !== rebuildGenRef.current) return;
         setPendingCount(null);
         setPendingSize(null);
         if (!res.ok) {
@@ -238,7 +239,7 @@ export function FramesPanel({ clip }: { readonly clip: Frames }) {
               max={FRAMES_COUNT_MAX}
               step={1}
               value={displayCount}
-              disabled={!hasRecord || rebuilding}
+              disabled={!hasRecord}
               title={!hasRecord ? noRecordReason : undefined}
               onChange={(e) => {
                 handleCountChange(
@@ -284,7 +285,7 @@ export function FramesPanel({ clip }: { readonly clip: Frames }) {
               max={maxSize}
               step={FRAMES_SIZE_STEP}
               value={displaySize}
-              disabled={!hasRecord || rebuilding}
+              disabled={!hasRecord}
               title={!hasRecord ? noRecordReason : undefined}
               onChange={(e) => {
                 handleSizeChange(

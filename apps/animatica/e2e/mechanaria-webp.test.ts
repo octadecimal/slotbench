@@ -462,149 +462,161 @@ async function decodeCanvasRgba(png: Buffer): Promise<{
 }
 
 test.describe("Mechanaria real-client WebP frames proof & publish exclusion", () => {
-  test("publishes WebP sheet without source/record and draws it identically to PNG in Mechanaria's real client", async ({
-    browser,
-  }) => {
-    const tempRoot = await mkdtemp(join(tmpdir(), "animatica-mec-webp-"));
-    try {
-      const cutout = makeDistinctCoinCutout(192);
-      const { sourcePng, sourceMeta } = await packTurnSource(cutout);
-      const built = await buildSheetFromSource({
-        kind: "turn",
+  let tempRoot = "";
+  let webpPrep: Awaited<ReturnType<typeof prepareGameWithFramesSheet>>;
+  let pngPrep: Awaited<ReturnType<typeof prepareGameWithFramesSheet>>;
+
+  test.beforeAll(async () => {
+    tempRoot = await mkdtemp(join(tmpdir(), "animatica-mec-webp-"));
+    const cutout = makeDistinctCoinCutout(192);
+    const { sourcePng, sourceMeta } = await packTurnSource(cutout);
+    const built = await buildSheetFromSource({
+      kind: "turn",
+      sourcePng,
+      sourceMeta,
+      count: 8,
+      size: 160,
+      fps: 16,
+    });
+
+    [webpPrep, pngPrep] = await Promise.all([
+      prepareGameWithFramesSheet(
+        tempRoot,
+        "webp",
+        built.storedPng,
         sourcePng,
         sourceMeta,
-        count: 8,
-        size: 160,
-        fps: 16,
-      });
+      ),
+      prepareGameWithFramesSheet(
+        tempRoot,
+        "png",
+        built.storedPng,
+        sourcePng,
+        sourceMeta,
+      ),
+    ]);
+  });
 
-      const [webpPrep, pngPrep] = await Promise.all([
-        prepareGameWithFramesSheet(
-          tempRoot,
-          "webp",
-          built.storedPng,
-          sourcePng,
-          sourceMeta,
-        ),
-        prepareGameWithFramesSheet(
-          tempRoot,
-          "png",
-          built.storedPng,
-          sourcePng,
-          sourceMeta,
-        ),
+  test.afterAll(async () => {
+    if (tempRoot) {
+      await rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("publishing a game includes the WebP sheet and leaves out source PNG and JSON record", async () => {
+    const publishedFiles = await listFilesRecursive(webpPrep.publishedDir);
+    expect(
+      publishedFiles.some((f) => f.endsWith(`${webpPrep.sheetId}.webp`)),
+    ).toBe(true);
+    expect(publishedFiles.some((f) => f.includes("scene/art"))).toBe(false);
+    expect(publishedFiles.some((f) => f.includes("animatica-source"))).toBe(
+      false,
+    );
+    expect(
+      publishedFiles.some((f) => f.includes(`${webpPrep.sheetId}.json`)),
+    ).toBe(false);
+    expect(webpPrep.sourceFile).toMatch(/^animatica-source-/);
+    expect(publishedFiles.some((f) => f.includes(webpPrep.sourceFile))).toBe(
+      false,
+    );
+  });
+
+  test("draws WebP frames sheet identically to PNG in Mechanaria's real client", async ({
+    browser,
+  }) => {
+    const webpApiPort = await findFreePort();
+    const pngApiPort = await findFreePort();
+    const webpData = join(tempRoot, "data-webp");
+    const pngData = join(tempRoot, "data-png");
+    await mkdir(webpData, { recursive: true });
+    await mkdir(pngData, { recursive: true });
+
+    const [webpApi, pngApi] = await Promise.all([
+      startMechanariaGameServer(webpPrep.gameFolder, webpData, webpApiPort),
+      startMechanariaGameServer(pngPrep.gameFolder, pngData, pngApiPort),
+    ]);
+    const [webpHttp, pngHttp] = await Promise.all([
+      startPublishedStaticServer(webpPrep.publishedDir, webpApiPort),
+      startPublishedStaticServer(pngPrep.publishedDir, pngApiPort),
+    ]);
+
+    const ctx1 = await browser.newContext();
+    const ctx2 = await browser.newContext();
+    try {
+      const [page1, page2] = await Promise.all([
+        ctx1.newPage(),
+        ctx2.newPage(),
       ]);
-
-      // 1. Publishing proof: WebP sheet IS published; source PNG and JSON record are NOT!
-      const publishedFiles = await listFilesRecursive(webpPrep.publishedDir);
-      expect(
-        publishedFiles.some((f) => f.endsWith(`${webpPrep.sheetId}.webp`)),
-      ).toBe(true);
-      expect(publishedFiles.some((f) => f.includes("scene/art"))).toBe(false);
-      expect(publishedFiles.some((f) => f.includes("animatica-source"))).toBe(
-        false,
-      );
-      expect(
-        publishedFiles.some((f) => f.includes(`${webpPrep.sheetId}.json`)),
-      ).toBe(false);
-      expect(webpPrep.sourceFile).toMatch(/^animatica-source-/);
-      expect(publishedFiles.some((f) => f.includes(webpPrep.sourceFile))).toBe(
-        false,
-      );
-
-      // 2. Real browser proof in Mechanaria's client: WebP vs PNG!
-      const webpApiPort = await findFreePort();
-      const pngApiPort = await findFreePort();
-      const webpData = join(tempRoot, "data-webp");
-      const pngData = join(tempRoot, "data-png");
-      await mkdir(webpData, { recursive: true });
-      await mkdir(pngData, { recursive: true });
-
-      const [webpApi, pngApi] = await Promise.all([
-        startMechanariaGameServer(webpPrep.gameFolder, webpData, webpApiPort),
-        startMechanariaGameServer(pngPrep.gameFolder, pngData, pngApiPort),
-      ]);
-      const [webpHttp, pngHttp] = await Promise.all([
-        startPublishedStaticServer(webpPrep.publishedDir, webpApiPort),
-        startPublishedStaticServer(pngPrep.publishedDir, pngApiPort),
-      ]);
-
-      const ctx1 = await browser.newContext();
-      const ctx2 = await browser.newContext();
-      try {
-        const page1 = await ctx1.newPage();
-        const webpRun = await captureMechanariaWinFrame(
+      const [webpRun, pngRun] = await Promise.all([
+        captureMechanariaWinFrame(
           page1,
           webpHttp.url,
           `${webpPrep.sheetId}.webp`,
           "image/webp",
-        );
-        const page2 = await ctx2.newPage();
-        const pngRun = await captureMechanariaWinFrame(
+        ),
+        captureMechanariaWinFrame(
           page2,
           pngHttp.url,
           `${pngPrep.sheetId}.png`,
           "image/png",
-        );
+        ),
+      ]);
 
-        expect(webpRun.errors).toEqual([]);
-        expect(webpRun.failedRequests).toEqual([]);
-        expect(pngRun.errors).toEqual([]);
-        expect(pngRun.failedRequests).toEqual([]);
+      expect(webpRun.errors).toEqual([]);
+      expect(webpRun.failedRequests).toEqual([]);
+      expect(pngRun.errors).toEqual([]);
+      expect(pngRun.failedRequests).toEqual([]);
 
-        const webpRest = await decodeCanvasRgba(webpRun.restCanvas);
-        const webpWin = await decodeCanvasRgba(webpRun.winCanvas);
-        const pngWin = await decodeCanvasRgba(pngRun.winCanvas);
+      const webpRest = await decodeCanvasRgba(webpRun.restCanvas);
+      const webpWin = await decodeCanvasRgba(webpRun.winCanvas);
+      const pngWin = await decodeCanvasRgba(pngRun.winCanvas);
 
-        expect(webpWin.width).toBe(pngWin.width);
-        expect(webpWin.height).toBe(pngWin.height);
+      expect(webpWin.width).toBe(pngWin.width);
+      expect(webpWin.height).toBe(pngWin.height);
 
-        // Verify the bright magenta/cyan frames sheet actually painted on the winning frame (vs rest)!
-        let drawnMagentaOrCyan = 0;
-        for (let i = 0; i < webpWin.data.length; i += 4) {
-          const r = webpWin.data[i] ?? 0;
-          const g = webpWin.data[i + 1] ?? 0;
-          const b = webpWin.data[i + 2] ?? 0;
-          const rr = webpRest.data[i] ?? 0;
-          const rg = webpRest.data[i + 1] ?? 0;
-          const rb = webpRest.data[i + 2] ?? 0;
-          const changed =
-            Math.abs(r - rr) + Math.abs(g - rg) + Math.abs(b - rb) > 60;
-          const isCoinColor =
-            (r > 180 && b > 150 && g < 110) || (b > 180 && g > 180 && r < 110);
-          if (changed && isCoinColor) drawnMagentaOrCyan += 1;
-        }
-        expect(drawnMagentaOrCyan).toBeGreaterThan(200);
-
-        // Compare WebP rendered frame against PNG rendered frame pixel-for-pixel.
-        let totalAbsDiff = 0;
-        let closePixels = 0;
-        const pixelCount = webpWin.width * webpWin.height;
-        for (let i = 0; i < webpWin.data.length; i += 4) {
-          const dr = Math.abs((webpWin.data[i] ?? 0) - (pngWin.data[i] ?? 0));
-          const dg = Math.abs(
-            (webpWin.data[i + 1] ?? 0) - (pngWin.data[i + 1] ?? 0),
-          );
-          const db = Math.abs(
-            (webpWin.data[i + 2] ?? 0) - (pngWin.data[i + 2] ?? 0),
-          );
-          totalAbsDiff += (dr + dg + db) / 3;
-          if (Math.max(dr, dg, db) <= 20) closePixels += 1;
-        }
-        const meanChannelDiff = totalAbsDiff / pixelCount;
-        const closeShare = closePixels / pixelCount;
-        expect(meanChannelDiff).toBeLessThan(3);
-        expect(closeShare).toBeGreaterThan(0.98);
-      } finally {
-        await ctx1.close();
-        await ctx2.close();
-        await webpHttp.close();
-        await pngHttp.close();
-        await webpApi.close();
-        await pngApi.close();
+      // Verify the bright magenta/cyan frames sheet actually painted on the winning frame (vs rest)!
+      let drawnMagentaOrCyan = 0;
+      for (let i = 0; i < webpWin.data.length; i += 4) {
+        const r = webpWin.data[i] ?? 0;
+        const g = webpWin.data[i + 1] ?? 0;
+        const b = webpWin.data[i + 2] ?? 0;
+        const rr = webpRest.data[i] ?? 0;
+        const rg = webpRest.data[i + 1] ?? 0;
+        const rb = webpRest.data[i + 2] ?? 0;
+        const changed =
+          Math.abs(r - rr) + Math.abs(g - rg) + Math.abs(b - rb) > 60;
+        const isCoinColor =
+          (r > 180 && b > 150 && g < 110) || (b > 180 && g > 180 && r < 110);
+        if (changed && isCoinColor) drawnMagentaOrCyan += 1;
       }
+      expect(drawnMagentaOrCyan).toBeGreaterThan(200);
+
+      // Compare WebP rendered frame against PNG rendered frame pixel-for-pixel.
+      let totalAbsDiff = 0;
+      let closePixels = 0;
+      const pixelCount = webpWin.width * webpWin.height;
+      for (let i = 0; i < webpWin.data.length; i += 4) {
+        const dr = Math.abs((webpWin.data[i] ?? 0) - (pngWin.data[i] ?? 0));
+        const dg = Math.abs(
+          (webpWin.data[i + 1] ?? 0) - (pngWin.data[i + 1] ?? 0),
+        );
+        const db = Math.abs(
+          (webpWin.data[i + 2] ?? 0) - (pngWin.data[i + 2] ?? 0),
+        );
+        totalAbsDiff += (dr + dg + db) / 3;
+        if (Math.max(dr, dg, db) <= 20) closePixels += 1;
+      }
+      const meanChannelDiff = totalAbsDiff / pixelCount;
+      const closeShare = closePixels / pixelCount;
+      expect(meanChannelDiff).toBeLessThan(3);
+      expect(closeShare).toBeGreaterThan(0.98);
     } finally {
-      await rm(tempRoot, { recursive: true, force: true });
+      await ctx1.close();
+      await ctx2.close();
+      await webpHttp.close();
+      await pngHttp.close();
+      await webpApi.close();
+      await pngApi.close();
     }
   });
 });

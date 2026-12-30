@@ -156,14 +156,20 @@ export function MakeFramesPanel({
         setRestartedBanner(true);
       }
       const run = next.run;
+      const matchesTarget =
+        run !== null &&
+        run.kind === kind &&
+        (run.forEffectId ?? undefined) === target.forEffectId;
       const ownRun =
         run !== null &&
-        (knownRunIdRef.current === run.runId ||
-          (knownRunIdRef.current === undefined &&
+        (knownRunIdRef.current === run.runId
+          ? run.status === "running" ||
+            run.status === "waiting-queue" ||
+            matchesTarget
+          : knownRunIdRef.current === undefined &&
             run.status !== "running" &&
             run.status !== "waiting-queue" &&
-            run.kind === kind &&
-            (run.forEffectId ?? undefined) === target.forEffectId));
+            matchesTarget);
       if (ownRun) {
         if (knownRunIdRef.current !== run.runId) {
           knownRunIdRef.current = run.runId;
@@ -207,14 +213,20 @@ export function MakeFramesPanel({
 
   // Determine whether the server currently holds our run or another tab's busy run.
   const serverRun = pmState?.run ?? null;
+  const serverRunMatchesTarget =
+    serverRun !== null &&
+    serverRun.kind === kind &&
+    (serverRun.forEffectId ?? undefined) === target.forEffectId;
   const isOwnRun =
     serverRun !== null &&
-    (knownRunId === serverRun.runId ||
-      (knownRunId === undefined &&
+    (knownRunId === serverRun.runId
+      ? serverRun.status === "running" ||
+        serverRun.status === "waiting-queue" ||
+        serverRunMatchesTarget
+      : knownRunId === undefined &&
         serverRun.status !== "running" &&
         serverRun.status !== "waiting-queue" &&
-        serverRun.kind === kind &&
-        (serverRun.forEffectId ?? undefined) === target.forEffectId));
+        serverRunMatchesTarget);
 
   const ownRun: PictureMakerRunView | null = isOwnRun ? serverRun : null;
   const otherTabBusy =

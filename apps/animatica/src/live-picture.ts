@@ -692,6 +692,17 @@ export async function createLivePicture(
   let playing = options.playing;
   let soloTarget: SoloTarget = null;
   let activeSoloClip: ActiveSoloClip | undefined;
+  let unloadedLoadsInFlight = 0;
+  let pendingPlayClip:
+    | {
+        readonly clipId: string;
+        readonly playOptions?: {
+          readonly loop?: boolean;
+          readonly timeMs?: number;
+          readonly playing?: boolean;
+        };
+      }
+    | undefined;
   let pausedSoloAnchor:
     | {
         readonly clipId: string;
@@ -3587,9 +3598,19 @@ export async function createLivePicture(
     },
 
     playClip(clipId, playOptions) {
-      if (destroyed || !player || !previewMotion) return false;
-      const clip = previewMotion.clips.find((c) => c.id === clipId);
-      if (!clip) return false;
+      if (destroyed) return false;
+      const clip = previewMotion?.clips.find((c) => c.id === clipId);
+      if (!player || !previewMotion || !clip) {
+        if (unloadedLoadsInFlight > 0) {
+          pendingPlayClip = {
+            clipId,
+            ...(playOptions !== undefined ? { playOptions } : {}),
+          };
+          return true;
+        }
+        return false;
+      }
+      pendingPlayClip = undefined;
       const loop = playOptions?.loop ?? false;
       const rawTimeMs =
         playOptions?.timeMs !== undefined && Number.isFinite(playOptions.timeMs)
@@ -3645,6 +3666,7 @@ export async function createLivePicture(
 
     stopClip(stopOptions) {
       if (destroyed) return;
+      pendingPlayClip = undefined;
       if (
         stopOptions?.saveTime &&
         activeSoloClip &&
@@ -3806,13 +3828,38 @@ export async function createLivePicture(
         if (soloRemoved) {
           onActiveClipChange?.(null);
         }
+        if (pendingPlayClip && player && previewMotion) {
+          const pending = pendingPlayClip;
+          const pendingClip = previewMotion.clips.find(
+            (c) => c.id === pending.clipId,
+          );
+          if (pendingClip) {
+            pendingPlayClip = undefined;
+            const loop = pending.playOptions?.loop ?? false;
+            const rawTimeMs =
+              pending.playOptions?.timeMs !== undefined &&
+              Number.isFinite(pending.playOptions.timeMs)
+                ? Math.max(0, pending.playOptions.timeMs)
+                : 0;
+            const effective = effectiveSavedProgressMs(pendingClip, rawTimeMs);
+            const startAt = clockMs - effective;
+            if (startSoloClipOnPlayer(pendingClip, startAt, loop, startAt)) {
+              const nextPlaying = pending.playOptions?.playing ?? true;
+              if (activeSoloClip) {
+                restoreSoloTiming(activeSoloClip, effective, clockMs);
+              }
+              playing = nextPlaying;
+              setPausedAnchorFromSaved(pendingClip, nextPlaying, rawTimeMs);
+            }
+          }
+        }
         requestDraw();
         emitStatus();
         if (shouldRun()) scheduleNext();
         else stopLoop();
       };
 
-      // If newly playable clips reference pictures not decoded yet (e.g. after repair), load them.
+      // If newly playable clips reference pictures not decoded yet (e.g. after repair or new sheet), load them.
       if (nextMotion) {
         const needed = collectRequiredPictureIds(scene, nextMotion);
         let hasUnloaded = false;
@@ -3823,7 +3870,9 @@ export async function createLivePicture(
           }
         }
         if (hasUnloaded) {
-          void ensurePicturesLoaded(nextMotion).then(() => {
+          unloadedLoadsInFlight += 1;
+          void ensurePicturesLoaded(nextMotion).finally(() => {
+            unloadedLoadsInFlight = Math.max(0, unloadedLoadsInFlight - 1);
             applyUpdate();
           });
           return;

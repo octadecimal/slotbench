@@ -4459,7 +4459,8 @@ button.cand:hover {
     grid-template-columns: repeat(4, 1fr);
   }
 
-  .picks button {
+  .picks button,
+  .fx-panel .picks.pp button {
     height: 36px;
   }
 
