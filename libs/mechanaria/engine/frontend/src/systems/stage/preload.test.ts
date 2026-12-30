@@ -1,9 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { BuiltScene } from "@slotbench/scene";
+import { readScene } from "../../scene/index.ts";
 import {
   preloadOptionalResource,
   runPreloadStep,
   runSyncPreloadStep,
 } from "./preload.ts";
+import { loadTextures } from "./textures.ts";
 
 describe("runPreloadStep", () => {
   it("returns the resolved value when a preload step succeeds", async () => {
@@ -87,6 +90,32 @@ describe("runPreloadStep", () => {
       await Promise.resolve();
       expect(sawCancelled).toBe(true);
       expect(onLate).toHaveBeenCalledWith("late-resource");
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("emits no second warning when a timed-out preload step later rejects", async () => {
+    vi.useFakeTimers();
+    try {
+      const warn = vi.fn();
+      let rejectLate!: (reason: Error) => void;
+      const pending = runPreloadStep(
+        "late-failing preload",
+        () =>
+          new Promise<string>((_, reject) => {
+            rejectLate = reject;
+          }),
+        { timeoutMs: 150, warn },
+      );
+      await vi.advanceTimersByTimeAsync(150);
+      await expect(pending).resolves.toBeUndefined();
+      expect(warn).toHaveBeenCalledTimes(1);
+
+      rejectLate(new Error("late network failure"));
+      await Promise.resolve();
+      await Promise.resolve();
       expect(warn).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
@@ -181,5 +210,196 @@ describe("runSyncPreloadStep", () => {
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0]?.[0]).toContain("shader warmup");
     expect(warn.mock.calls[0]?.[0]).toContain("context error");
+  });
+});
+
+describe("decodeExtra late bitmap cleanup and shared deadline", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("closes all 5 opened bitmaps (3 required + 2 late extra) on timeout or close()", async () => {
+    let opened = 0;
+    let closed = 0;
+    vi.stubGlobal("createImageBitmap", () => {
+      opened += 1;
+      return Promise.resolve({
+        width: 100,
+        height: 100,
+        close() {
+          closed += 1;
+        },
+      });
+    });
+
+    const place = {
+      position: { x: 0, y: 0 },
+      scaleX: 1,
+      scaleY: 1,
+      rotation: 0,
+      visible: true,
+      opacity: 1,
+    };
+    const variant = (id: string) => ({
+      id,
+      assetId: id,
+      sourceId: id,
+      crop: {
+        source: { width: 100, height: 100 },
+        region: { x: 0, y: 0, width: 100, height: 100 },
+        output: { width: 100, height: 100 },
+      },
+      pivot: { x: 0, y: 0 },
+    });
+    const doc = BuiltScene.parse({
+      projectId: "p",
+      sceneId: "s",
+      state: "built",
+      schemaVersion: 1,
+      revisionId: "1",
+      hierarchy: {
+        roots: ["reels", "prop1", "bg"],
+        elements: [
+          {
+            id: "bg",
+            name: "bg",
+            kind: "background",
+            assetId: "bg",
+            variantId: "bg",
+          },
+          {
+            id: "prop1",
+            name: "prop1",
+            kind: "prop",
+            assetId: "p1",
+            variantId: "p1",
+            children: ["p1-art"],
+          },
+          { id: "p1-art", name: "artwork", kind: "artwork" },
+          { id: "reels", name: "cells", kind: "reels" },
+        ],
+      },
+      layouts: {
+        landscape: {
+          size: { width: 100, height: 100 },
+          safeArea: { x: 0, y: 0, width: 100, height: 100 },
+          placements: {
+            bg: place,
+            prop1: place,
+            "p1-art": place,
+            reels: place,
+          },
+        },
+      },
+      grid: {
+        opening: { x: 0, y: 0, width: 100, height: 100 },
+        columns: 1,
+        rows: 1,
+        symbols: ["s1"],
+      },
+      symbols: [
+        { id: "s1", name: "s1", assetId: "s1", variantId: "s1", scale: 1 },
+      ],
+      variants: [variant("bg"), variant("p1"), variant("s1")],
+    });
+    const scene = readScene(doc);
+    const bytesById = new Map<string, Uint8Array<ArrayBuffer>>([
+      ["bg", new Uint8Array([1])],
+      ["p1", new Uint8Array([2])],
+      ["s1", new Uint8Array([3])],
+      ["extra-1", new Uint8Array([4])],
+      ["extra-2", new Uint8Array([5])],
+    ]);
+    const loaded = await loadTextures([scene], {
+      image: (id) => bytesById.get(id)!,
+      sound: () => new Uint8Array(),
+    });
+    expect(opened).toBe(3);
+
+    let releaseSecond!: (bytes: Uint8Array<ArrayBuffer>) => void;
+    let secondStarted!: () => void;
+    const waitSecondStarted = new Promise<void>((resolve) => {
+      secondStarted = resolve;
+    });
+    let cancelled = false;
+    const extraPromise = loaded.decodeExtra(
+      ["extra-1", "extra-2"],
+      (id) =>
+        id === "extra-1"
+          ? Promise.resolve(bytesById.get(id)!)
+          : new Promise<Uint8Array<ArrayBuffer>>((resolve) => {
+              releaseSecond = resolve;
+              secondStarted();
+            }),
+      () => cancelled,
+    );
+    await waitSecondStarted;
+    // Simulate timeout while extra-2 is still fetching (extra-1 already decoded -> 4 opened).
+    cancelled = true;
+    releaseSecond(bytesById.get("extra-2")!);
+    await extraPromise;
+    expect(loaded.textures.has("extra-1")).toBe(false);
+    expect(loaded.textures.has("extra-2")).toBe(false);
+    expect(opened).toBe(4);
+    expect(closed).toBe(1);
+
+    // Now test close() arriving while extra-2 is mid-decode (opens 5th bitmap, closes all 5).
+    let releaseDecode!: () => void;
+    const waitFifth = new Promise<void>((resolve) => {
+      const origCreate = globalThis.createImageBitmap;
+      vi.stubGlobal(
+        "createImageBitmap",
+        async (...args: Parameters<typeof origCreate>) => {
+          const bmp = await origCreate(...args);
+          resolve();
+          await new Promise<void>((r) => {
+            releaseDecode = r;
+          });
+          return bmp;
+        },
+      );
+    });
+    const secondRun = loaded.decodeExtra(
+      ["extra-2"],
+      (id) => Promise.resolve(bytesById.get(id)!),
+      () => false,
+    );
+    await waitFifth;
+    loaded.close();
+    releaseDecode();
+    await secondRun;
+    expect(opened).toBe(5);
+    expect(closed).toBe(5);
+  });
+
+  it("shares one deadline across parallel optional steps instead of multiplying per scene", async () => {
+    vi.useFakeTimers();
+    try {
+      const warn = vi.fn();
+      const budgetMs = 200;
+      const deadline = Date.now() + budgetMs;
+      const remaining = () => Math.max(0, deadline - Date.now());
+      const start = Date.now();
+      const all = Promise.all([
+        runPreloadStep("scene-1", () => new Promise<void>(() => {}), {
+          timeoutMs: remaining(),
+          warn,
+        }),
+        runPreloadStep("scene-2", () => new Promise<void>(() => {}), {
+          timeoutMs: remaining(),
+          warn,
+        }),
+        runPreloadStep("motion", () => new Promise<void>(() => {}), {
+          timeoutMs: remaining(),
+          warn,
+        }),
+      ]);
+      await vi.advanceTimersByTimeAsync(budgetMs);
+      await all;
+      expect(Date.now() - start).toBe(budgetMs);
+      expect(warn).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

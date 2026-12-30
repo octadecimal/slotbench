@@ -29,7 +29,7 @@ import { BoxLayer } from "./draw-boxes.ts";
 import type { CanvasCorners, DrawnPartGpuHooks } from "./drawn-part.ts";
 import type { StageMotion } from "./motion.ts";
 import {
-  preloadOptionalResource,
+  defaultPreloadTimeoutMs,
   runPreloadStep,
   runSyncPreloadStep,
 } from "./preload.ts";
@@ -163,6 +163,7 @@ async function openStage(
   const root = new Container();
 
   let stageMotion: StageMotion | undefined;
+  let stageReady = false;
   let waiting = false;
   let drawing = false;
   let dirtyWhileHidden = false;
@@ -204,7 +205,8 @@ async function openStage(
     );
   }
   const applyResolutionForStep = () => {
-    if (stopped || lastWidth <= 0 || lastHeight <= 0) return;
+    if (stopped || renderer.context.isLost || lastWidth <= 0 || lastHeight <= 0)
+      return;
     currentResolution = computeResolution({
       width: lastWidth,
       height: lastHeight,
@@ -256,7 +258,7 @@ async function openStage(
     cancelDraw = undefined;
     const drawTime = time ?? stepTime;
     stepTime = undefined;
-    if (stopped) return;
+    if (stopped || renderer.context.isLost) return;
     if (isHidden()) {
       dirtyWhileHidden = true;
       return;
@@ -297,7 +299,7 @@ async function openStage(
   // Changes outside a frame coalesce into one microtask so they draw once before the next
   // paint (and without needing time to advance when tests hold the clock).
   const changed = (at?: number) => {
-    if (stopped || drawing) return;
+    if (stopped || drawing || renderer.context.isLost) return;
     if (at !== undefined) stepTime = at;
     if (isHidden()) {
       dirtyWhileHidden = true;
@@ -335,13 +337,21 @@ async function openStage(
     if (stopped || renderer.context.isLost) return;
     const seen = new Set<Texture["source"]>();
     for (const tex of list) {
+      if (stopped || renderer.context.isLost) return;
       if (tex.destroyed || seen.has(tex.source)) continue;
       seen.add(tex.source);
       // Preloaded game textures stay resident across turns, looks, and long sessions.
       tex.source.autoGarbageCollect = false;
-      runSyncPreloadStep("Texture preload", () =>
-        renderer.texture.initSource(tex.source),
-      );
+      runSyncPreloadStep("Texture preload", () => {
+        try {
+          renderer.texture.initSource(tex.source);
+        } catch (error) {
+          // Discard any half-initialized GPU texture entry so first real use retries cleanly.
+          tex.source.unload();
+          renderer.texture.resetState();
+          throw error;
+        }
+      });
     }
   };
   const gpuHooks: DrawnPartGpuHooks = {
@@ -403,8 +413,10 @@ async function openStage(
   const onContextRestored = () => {
     if (stopped || renderer.context.isLost) return;
     renderer.texture.resetState();
+    if (!stageReady) return;
     prepareGpu();
-    changed();
+    lastWidth = -1;
+    draw();
   };
   canvas.addEventListener("webglcontextrestored", onContextRestored);
   taken.push(() =>
@@ -443,48 +455,69 @@ async function openStage(
   );
 
   // Only load animation pictures and the motion player when a scene carries validated
-  // animations. Every animation-only resource and the player import sit in one `try`:
-  // any failure warns once naming what failed and leaves that scene resting.
+  // animations. All optional steps run in parallel under one shared deadline so loading
+  // never waits longer than the budget and late arrivals are discarded cleanly.
   const animatedEntries = Object.entries(scenes).filter(
     ([, scene]) => scene.motion !== undefined,
   );
   if (animatedEntries.length > 0) {
     const fetchOptional =
       loadImage ?? ((id: string) => Promise.resolve(assets.image(id)));
-    const motionScenes: Record<string, Scene> = {};
-    for (const [id, scene] of animatedEntries) {
-      const extraIds = new Set<string>([
-        ...(scene.document.animation?.pictures ?? []),
-        ...(scene.motion?.pictures ?? []),
-      ]);
-      const ok = await runPreloadStep(
-        `Animation disabled for scene "${id}"`,
-        async (signal) => {
-          await decodeExtra(
-            extraIds,
-            fetchOptional,
-            () => signal.cancelled || stopped,
+    const budgetMs = preloadTimeoutMs ?? defaultPreloadTimeoutMs;
+    const deadline = Date.now() + budgetMs;
+    const remainingMs = () => Math.max(0, deadline - Date.now());
+    const [sceneResults, motionModule] = await Promise.all([
+      Promise.all(
+        animatedEntries.map(async ([id, scene]) => {
+          const extraIds = new Set<string>([
+            ...(scene.document.animation?.pictures ?? []),
+            ...(scene.motion?.pictures ?? []),
+          ]);
+          const ok = await runPreloadStep(
+            `Animation disabled for scene "${id}"`,
+            async (signal) => {
+              await decodeExtra(
+                extraIds,
+                fetchOptional,
+                () => signal.cancelled || stopped,
+              );
+              return !signal.cancelled && !stopped;
+            },
+            { timeoutMs: remainingMs() },
           );
-          return !signal.cancelled && !stopped;
+          return ok && !stopped ? ([id, scene] as const) : undefined;
+        }),
+      ),
+      runPreloadStep(
+        "Animation disabled",
+        async (signal) => {
+          const mod = await import("./motion.ts");
+          return signal.cancelled || stopped ? undefined : mod;
         },
-        { timeoutMs: preloadTimeoutMs },
-      );
-      if (ok && !stopped) motionScenes[id] = scene;
+        { timeoutMs: remainingMs() },
+      ),
+    ]);
+    const motionScenes: Record<string, Scene> = {};
+    for (const item of sceneResults) {
+      if (item) motionScenes[item[0]] = item[1];
     }
-    if (Object.keys(motionScenes).length > 0 && !stopped) {
-      const loadedMotion = await preloadOptionalResource({
-        label: "Animation disabled",
-        load: () => import("./motion.ts"),
-        create: ({ createStageMotion }) =>
-          createStageMotion(motionScenes, built, textures, changed, () =>
-            clock.now(),
-          ),
-        isStopped: () => stopped,
-        timeoutMs: preloadTimeoutMs,
-      });
-      if (loadedMotion) {
-        stageMotion = loadedMotion;
-        taken.push(() => stageMotion?.destroy());
+    if (motionModule && Object.keys(motionScenes).length > 0 && !stopped) {
+      const created = runSyncPreloadStep("Animation disabled", () =>
+        motionModule.createStageMotion(
+          motionScenes,
+          built,
+          textures,
+          changed,
+          () => clock.now(),
+        ),
+      );
+      if (created) {
+        if (stopped) {
+          created.destroy();
+        } else {
+          stageMotion = created;
+          taken.push(() => stageMotion?.destroy());
+        }
       }
     }
   }
@@ -540,6 +573,10 @@ async function openStage(
       step: 0,
     });
     // A canvas that is not shown has no size, and WebGL needs one.
+    if (renderer.context.isLost) {
+      lastWidth = -1;
+      return;
+    }
     renderer.resize(Math.max(1, width), Math.max(1, height), currentResolution);
     for (const { built } of turned) built.layoutChanged();
   };
@@ -624,6 +661,10 @@ async function openStage(
     stage.dispose?.();
     for (const entry of built.values()) entry.built.dispose();
   });
+  stageReady = true;
+  if (!renderer.context.isLost) {
+    draw();
+  }
 
   return {
     ...stage,
@@ -924,7 +965,9 @@ function warmWinProgramsOffscreen(
       unbindMesh,
       warmText,
     );
-    renderer.render({ container: scratch, target: scratchRt });
+    if (!renderer.context.isLost) {
+      renderer.render({ container: scratch, target: scratchRt });
+    }
   } finally {
     // Detach shared motion filters before destroying temporary sprites so pooled filters stay intact.
     for (const sp of filteredSprites) sp.filters = [];

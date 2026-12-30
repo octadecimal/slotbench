@@ -35,6 +35,7 @@ declare global {
       readonly compareDigits: () => readonly DigitCompareRow[];
       readonly countUpDigits: (steps: number) => void;
       readonly checkPlainBoxCorners: () => PlainCornerCheck;
+      readonly sampleHeroPixel: () => readonly [number, number, number, number];
     };
   }
 }
@@ -388,6 +389,35 @@ async function main() {
       ? await loadSceneMotion(baseScene, allClipsMotion)
       : baseScene;
 
+  if (mode === "upload-fail") {
+    // Inject a single texImage2D failure on the 120x120 hero image during preload upload.
+    let failedOnce = false;
+    const wrap = (proto: WebGLRenderingContext | WebGL2RenderingContext) => {
+      const orig: unknown = Object.getOwnPropertyDescriptor(
+        proto,
+        "texImage2D",
+      )?.value;
+      if (typeof orig !== "function") return;
+      Object.defineProperty(proto, "texImage2D", {
+        configurable: true,
+        writable: true,
+        value(this: WebGLRenderingContext, ...args: unknown[]): unknown {
+          const src = args[args.length - 1] as
+            { width?: number; height?: number } | undefined;
+          if (!failedOnce && src && src.width === 120 && src.height === 120) {
+            failedOnce = true;
+            throw new Error("injected single texImage2D preload failure");
+          }
+          return Reflect.apply(orig, this, args);
+        },
+      });
+    };
+    wrap(WebGLRenderingContext.prototype);
+    if (typeof WebGL2RenderingContext !== "undefined") {
+      wrap(WebGL2RenderingContext.prototype);
+    }
+  }
+
   const clock = createStandInClock();
   const stage = await createStage({
     canvas,
@@ -611,6 +641,18 @@ async function main() {
         }
       }
       return { fullCount, partialCount, cornerPixels };
+    },
+    sampleHeroPixel() {
+      el.show(false);
+      stage.draw();
+      const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+      if (!gl) throw new Error("No WebGL context.");
+      const h = canvas.height;
+      const px = new Uint8Array(4);
+      // Hero (120x120, #3366aa) is placed at (40, 60) -> center (100, 120) in CSS y-down.
+      gl.readPixels(100, h - 1 - 120, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      el.show(true);
+      return [px[0]!, px[1]!, px[2]!, px[3]!] as const;
     },
   };
 

@@ -197,16 +197,21 @@ async function decode(bytes: Uint8Array<ArrayBuffer>) {
     premultiplyAlpha: "premultiply",
     colorSpaceConversion: "none",
   });
-  const empty = isEmptyBitmap(resource, bytes);
-  const texture = new Texture({
-    source: new ImageSource({
-      resource,
-      alphaMode: "premultiplied-alpha",
-      // For a window that is much smaller than the scene.
-      autoGenerateMipmaps: true,
-    }),
-  });
-  return { texture, empty };
+  try {
+    const empty = isEmptyBitmap(resource, bytes);
+    const texture = new Texture({
+      source: new ImageSource({
+        resource,
+        alphaMode: "premultiplied-alpha",
+        // For a window that is much smaller than the scene.
+        autoGenerateMipmaps: true,
+      }),
+    });
+    return { texture, empty };
+  } catch (error) {
+    resource.close();
+    throw error;
+  }
 }
 
 async function decodeMask(

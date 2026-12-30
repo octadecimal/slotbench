@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import sharp from "sharp";
 import { createServer as vite, type ViteDevServer } from "vite";
 import { copyGame } from "./game-folder.ts";
 import type {} from "./pages/picture-budget.ts";
@@ -311,6 +312,169 @@ test.describe("picture budget and preload", () => {
       (u) => u.sourceKind !== "HTMLCanvas" && u.sourceKind !== "null",
     );
     expect(nonLabelUploads, "non-label uploads after restore").toEqual([]);
+  });
+
+  test("context lost during each loading step and restored draws whole with zero program errors", async ({
+    browser,
+  }) => {
+    await startGameServer(plFolder, "loss");
+    const url = await clientUrl(plFolder, "pl");
+
+    const runStep = async (
+      step: "decode-extra" | "motion-import" | "prepare-gpu",
+    ) => {
+      const context = await browser.newContext({ viewport: compactLand });
+      const page = await context.newPage();
+      try {
+        const errors: string[] = [];
+        page.on("pageerror", (e) => errors.push(e.message));
+        page.on("console", (msg) => {
+          if (msg.type() === "error") errors.push(msg.text());
+        });
+        await page.addInitScript((mode: string) => {
+          const origDesc = Object.getOwnPropertyDescriptor(
+            HTMLCanvasElement.prototype,
+            "getContext",
+          );
+          const orig: unknown = origDesc?.value;
+          if (typeof orig !== "function") return;
+          Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
+            configurable: true,
+            writable: true,
+            value(
+              this: HTMLCanvasElement,
+              type: string,
+              attrs?: unknown,
+            ): unknown {
+              const ctx: unknown = Reflect.apply(orig, this, [type, attrs]);
+              if (
+                (type === "webgl2" || type === "webgl") &&
+                this.isConnected &&
+                (ctx instanceof WebGLRenderingContext ||
+                  (typeof WebGL2RenderingContext !== "undefined" &&
+                    ctx instanceof WebGL2RenderingContext))
+              ) {
+                window.__gameGl = ctx;
+                if (mode === "prepare-gpu") {
+                  // Lose context right after the first texture upload during prepareGpu().
+                  const origTex = ctx.texImage2D.bind(ctx);
+                  let tripped = false;
+                  ctx.texImage2D = function (...args: unknown[]) {
+                    const out = Reflect.apply(origTex, ctx, args);
+                    if (!tripped) {
+                      tripped = true;
+                      ctx.getExtension("WEBGL_lose_context")?.loseContext();
+                    }
+                    return out;
+                  } as typeof ctx.texImage2D;
+                }
+              }
+              return ctx;
+            },
+          });
+        }, step);
+
+        let hitGate!: () => void;
+        const hit = new Promise<void>((resolve) => {
+          hitGate = resolve;
+        });
+        let release!: () => void;
+        const released = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        if (step === "motion-import" || step === "decode-extra") {
+          const pattern =
+            step === "motion-import"
+              ? /stage\/motion\.ts/
+              : /\/assets\/.*\.png/;
+          let intercepted = false;
+          await page.route(pattern, async (route) => {
+            if (!intercepted) {
+              intercepted = true;
+              hitGate();
+              await released;
+            }
+            await route.continue();
+          });
+        }
+
+        await page.goto(url, { waitUntil: "commit" });
+        if (step === "motion-import" || step === "decode-extra") {
+          await hit;
+          await page.evaluate(() => {
+            window.__gameGl?.getExtension("WEBGL_lose_context")?.loseContext();
+          });
+          release();
+        }
+        await new Promise((r) => setTimeout(r, 650));
+        await page.evaluate(() => {
+          window.__gameGl?.getExtension("WEBGL_lose_context")?.restoreContext();
+        });
+        await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
+          timeout: 15_000,
+        });
+        await new Promise((r) => setTimeout(r, 150));
+
+        const shot = await page.screenshot();
+        const { data, info } = await sharp(shot)
+          .resize(48, 27)
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        let nonEmpty = 0;
+        for (let i = 0; i < data.length; i += info.channels) {
+          if (data[i]! > 20 || data[i + 1]! > 20 || data[i + 2]! > 20) {
+            nonEmpty++;
+          }
+        }
+        expect(
+          errors,
+          `step=${step} console/page errors: ${errors.join("\n")}`,
+        ).toEqual([]);
+        expect(
+          nonEmpty,
+          `step=${step} restored canvas must not be blank`,
+        ).toBeGreaterThan(200);
+      } finally {
+        await context.close();
+      }
+    };
+
+    await runStep("decode-extra");
+    await runStep("motion-import");
+    await runStep("prepare-gpu");
+  });
+
+  test("single failed texture upload during preload is discarded so first use draws the picture whole", async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "warning") warnings.push(msg.text());
+    });
+    await page.setViewportSize({ width: 400, height: 240 });
+    await page.goto("/e2e/pages/picture-budget.html?mode=upload-fail");
+    await expect
+      .poll(() => {
+        if (errors.length) throw new Error(errors.join("\n"));
+        return page.title();
+      })
+      .toBe("Ready");
+
+    expect(
+      warnings.some((w) => w.includes("Texture preload")),
+      `expected preload warning, got: ${warnings.join(" | ")}`,
+    ).toBe(true);
+    const [r, g, b, a] = await page.evaluate(() =>
+      window.pictureBudgetProof.sampleHeroPixel(),
+    );
+    // Hero is #3366aa (51, 102, 170). If Pixi kept the half-initialized texture it renders black/bg.
+    expect(a, "hero alpha").toBeGreaterThan(200);
+    expect(
+      b - r,
+      `hero blue pixel expected (~51,102,170), got (${r},${g},${b},${a})`,
+    ).toBeGreaterThan(80);
   });
 
   test("unseen warmup shows nothing and plays no sound during slow load with viewport turn, and a failed picture shows error instead of a hole", async ({
