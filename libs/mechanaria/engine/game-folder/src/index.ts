@@ -74,6 +74,8 @@ function fingerprint(parts: readonly Buffer[]) {
   return hash.digest("hex");
 }
 
+export { prepareStandaloneData, type OpenedGameFolder } from "./standalone.ts";
+
 /** Checks a game before anything serves it, and takes a snapshot of its public files. */
 export async function readGameFolder(folder: string) {
   const root = await realpath(folder);

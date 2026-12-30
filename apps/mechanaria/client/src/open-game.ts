@@ -13,6 +13,7 @@ import type { PageBorders } from "./page-borders.ts";
 import type { PageChrome } from "./page-chrome.ts";
 import type { PageLoader } from "./page-loading.ts";
 import { registry } from "./registry.ts";
+import type { StandaloneResponder } from "./standalone-network.ts";
 import { showFailure, startSystems } from "./start-systems.ts";
 import { showStatus } from "./status-line.ts";
 
@@ -93,6 +94,10 @@ export async function openGame(
 
   let borders: PageBorders | undefined;
   let chrome: PageChrome | undefined;
+  let standaloneResponder: StandaloneResponder | undefined;
+  const standaloneHref = page.querySelector<HTMLMetaElement>(
+    'meta[name="mechanaria-standalone"]',
+  )?.content;
   let stageRef: PageStage | undefined;
   let lastBorderLook: string | null = null;
   const primarySceneId = Array.isArray(game.stage)
@@ -109,8 +114,17 @@ export async function openGame(
     }
   };
 
+  let requestedCheckRound: string | undefined;
   let systems;
   try {
+    const standalonePromise = standaloneHref
+      ? import("./standalone-network.ts").then(async (mod) => ({
+          mod,
+          data: await mod.loadStandaloneData(
+            new URL(standaloneHref, page.baseURI).href,
+          ),
+        }))
+      : undefined;
     systems = await startSystems(page, files, {
       bank: game.sounds,
       onStage: game.stage,
@@ -119,6 +133,14 @@ export async function openGame(
       ...(loader && { onProgress: (value) => loader.progress(value) }),
       ...(features.borders && { afterDraw: syncBorderLook }),
     });
+    if (standalonePromise) {
+      const { mod, data } = await standalonePromise;
+      standaloneResponder = mod.createStandaloneResponder({
+        data,
+        storage: () => sessionStorage,
+        checkRoundName: () => requestedCheckRound,
+      });
+    }
     stageRef = systems.stage;
     if (features.borders) {
       const { startPageBorders } = await import("./page-borders.ts");
@@ -143,6 +165,7 @@ export async function openGame(
     borders?.stop();
     chrome?.stop();
     if (loader) loader.fail();
+    else if (standaloneHref) showFailure(page, error);
     throw error;
   }
 
@@ -156,7 +179,6 @@ export async function openGame(
       ephemeralStore.set(key, value);
     },
   };
-  let requestedCheckRound: string | undefined;
   let checkUnsupportedError: Error | undefined;
   const checkUnsupportedListeners = new Set<(error: Error) => void>();
   const notifyCheckUnsupported = (error: Error) => {
@@ -180,6 +202,10 @@ export async function openGame(
     storage: () =>
       wantsCheck || wantsProbe ? ephemeralMemory : sessionStorage,
     report,
+    ...(standaloneResponder && {
+      get: standaloneResponder.get,
+      post: standaloneResponder.post,
+    }),
     ...(useCheckEndpoints && {
       check: {
         roundName: () => requestedCheckRound,
@@ -260,6 +286,9 @@ export async function openGame(
             requestedCheckRound = roundName;
           },
           triggerSpin: input.triggerSpin,
+          ...(standaloneResponder && {
+            fetchPlan: standaloneResponder.fetchCheckPlan,
+          }),
           onCheckUnsupported,
         }),
       );

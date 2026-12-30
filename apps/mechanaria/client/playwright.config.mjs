@@ -15,7 +15,11 @@ const withServer = [
   "**/page-icon.test.ts",
 ];
 // Each of these starts a page and a server of its own, on per-worker ports.
-const folderTests = ["**/folder-play.test.ts", "**/page-around-game.test.ts"];
+const folderTests = [
+  "**/folder-play.test.ts",
+  "**/page-around-game.test.ts",
+  "**/standalone-page.test.ts",
+];
 const winTests = ["**/win-sizes.test.ts"];
 const boxTests = ["**/win-boxes.test.ts", "**/picture-budget.test.ts"];
 // The tests that skip a win and those of a quiet round are a group of their own, so that every

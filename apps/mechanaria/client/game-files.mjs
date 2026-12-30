@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { readFile, realpath } from "node:fs/promises";
 import { dirname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -5,7 +6,9 @@ import { gzipSync } from "node:zlib";
 import { check, mustPass } from "mechanaria-engine-core/contract";
 import { checkPage, pageFeatures } from "mechanaria-engine-core/document";
 import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
-import { readGameFolder } from "mechanaria-game-folder";
+import { checkStandaloneData } from "mechanaria-engine-core/wire";
+import { prepareStandaloneData, readGameFolder } from "mechanaria-game-folder";
+import sharp from "sharp";
 import { z } from "zod";
 import { checkFrontend } from "./src/check-frontend.ts";
 
@@ -151,6 +154,16 @@ async function builtFiles(out) {
   } catch (error) {
     if (!(error instanceof Error && error.code === "ENOENT")) throw error;
   }
+  try {
+    const standaloneBytes = await read("standalone.json");
+    mustPass(
+      "The standalone game data",
+      checkStandaloneData(JSON.parse(standaloneBytes.toString("utf8"))),
+    );
+    paths.add("standalone.json");
+  } catch (error) {
+    if (!(error instanceof Error && error.code === "ENOENT")) throw error;
+  }
   const sceneJson = JSON.parse(await read("scene/scene.json"));
   const requiredImageIds = new Set();
   for (const variant of sceneJson?.variants ?? []) {
@@ -249,8 +262,46 @@ async function builtFiles(out) {
   return new Map(entries);
 }
 
-export async function gameFiles({ folder, preview }) {
+/** Converts emitted PNG images to WebP for standalone builds, keeping masks lossless. */
+async function convertFilesToWebp(opened) {
+  const out = new Map(opened.files);
+  const manifest = JSON.parse(JSON.stringify(opened.manifest));
+  const converted = new Map();
+  for (const entry of Object.values(manifest.images)) {
+    for (const level of entry.levels) {
+      if (!level.file.endsWith(".png")) continue;
+      const oldName = `assets/${level.file}`;
+      const newRel = `${level.file.slice(0, -4)}.webp`;
+      const newName = `assets/${newRel}`;
+      let webpBytes = converted.get(oldName);
+      if (!webpBytes) {
+        const pngBytes = out.get(oldName);
+        if (!pngBytes) continue;
+        const isMaskOrTiny =
+          /(?:^|\/)(?:.*-mask|clear)\.png$/i.test(level.file) ||
+          pngBytes.byteLength <= 4096;
+        webpBytes = await sharp(pngBytes)
+          .webp(
+            isMaskOrTiny
+              ? { lossless: true, effort: 4 }
+              : { quality: 90, alphaQuality: 100, effort: 4 },
+          )
+          .toBuffer();
+        converted.set(oldName, webpBytes);
+        out.delete(oldName);
+        out.set(newName, webpBytes);
+      }
+      level.file = newRel;
+    }
+  }
+  out.set("assets/manifest.json", Buffer.from(JSON.stringify(manifest)));
+  return out;
+}
+
+export async function gameFiles({ folder, preview, standalone = false }) {
   const opened = preview ? undefined : await readGameFolder(folder ?? pocket);
+  let standaloneBytes;
+  let bundledFiles;
   if (opened) {
     const { errors } = checkFrontend(opened);
     if (errors.length)
@@ -259,11 +310,19 @@ export async function gameFiles({ folder, preview }) {
           .map(({ at, message }) => `game.json ${at}: ${message}`)
           .join("\n"),
       );
+    if (standalone) {
+      const standaloneData = prepareStandaloneData(opened);
+      standaloneBytes = Buffer.from(JSON.stringify(standaloneData));
+      bundledFiles = await convertFilesToWebp(opened);
+      bundledFiles.set("standalone.json", standaloneBytes);
+    } else {
+      bundledFiles = opened.files;
+    }
   }
   return {
     name: "mechanaria-game-files",
     async configureServer(server) {
-      mount(server, "/game/", opened.files);
+      mount(server, "/game/", bundledFiles);
       const fixed =
         folder === undefined ? opened : await readGameFolder(pocket);
       mount(server, "/e2e/pocket-lines/", fixed.files);
@@ -277,6 +336,7 @@ export async function gameFiles({ folder, preview }) {
       const preloaded = [
         ...publicDocs,
         ...(opened.files.has("page.json") ? ["page.json"] : []),
+        ...(standalone ? ["standalone.json"] : []),
         ...[...opened.files.keys()].filter((file) =>
           /^scene\/motion-[0-9a-f]{8}\.json$/.test(file),
         ),
@@ -300,6 +360,27 @@ export async function gameFiles({ folder, preview }) {
             attrs: { name: "mechanaria-game", content: opened.fingerprint },
             injectTo: "head",
           },
+          ...(standalone
+            ? [
+                {
+                  tag: "meta",
+                  attrs: {
+                    name: "mechanaria-standalone",
+                    content: "./game/standalone.json",
+                  },
+                  injectTo: "head",
+                },
+                ...(features.noIndex
+                  ? [
+                      {
+                        tag: "meta",
+                        attrs: { name: "robots", content: "noindex" },
+                        injectTo: "head",
+                      },
+                    ]
+                  : []),
+              ]
+            : []),
           ...(features.loading
             ? [
                 {
@@ -337,7 +418,7 @@ export async function gameFiles({ folder, preview }) {
       ];
     },
     generateBundle() {
-      for (const [file, source] of opened.files) {
+      for (const [file, source] of bundledFiles) {
         this.emitFile({ type: "asset", fileName: `game/${file}`, source });
       }
     },

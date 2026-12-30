@@ -19,9 +19,14 @@ export function requireDefaultGame() {
   }
 }
 
-export async function clientConfig({ folder, output, preview = false } = {}) {
+export async function clientConfig({
+  folder,
+  output,
+  preview = false,
+  standalone = false,
+} = {}) {
   const serverPort = process.env.MECHANARIA_SERVER_PORT ?? 8180;
-  const files = await gameFiles({ folder, preview });
+  const files = await gameFiles({ folder, preview, standalone });
   // An explicitly opened source folder is served only through the checked snapshot.
   const source =
     folder &&
@@ -38,9 +43,10 @@ export async function clientConfig({ folder, output, preview = false } = {}) {
     build: {
       ...(output && { outDir: output, emptyOutDir: false }),
       rolldownOptions: {
-        input: ["index.html", "workbench.html"].map((file) =>
-          resolve(import.meta.dirname, file),
-        ),
+        input: (standalone
+          ? ["index.html"]
+          : ["index.html", "workbench.html"]
+        ).map((file) => resolve(import.meta.dirname, file)),
         treeshake: {
           moduleSideEffects(id) {
             return !/[\\/]libs[\\/]mechanaria[\\/]engine[\\/]core[\\/]/.test(
@@ -56,7 +62,7 @@ export async function clientConfig({ folder, output, preview = false } = {}) {
                 name: "engine",
                 test(id) {
                   if (
-                    /[\\/]libs[\\/](shared[\\/]motion|mechanaria[\\/]engine[\\/](frontend[\\/]src[\\/](motion[\\/]|systems[\\/]stage[\\/](motion|yardstick))|core[\\/]src[\\/]systems[\\/]frontend[\\/]stage[\\/]clips[\\/]))/.test(
+                    /[\\/]libs[\\/](shared[\\/]motion|mechanaria[\\/]engine[\\/](frontend[\\/]src[\\/](motion[\\/]|systems[\\/]stage[\\/](motion|yardstick))|core[\\/]src[\\/](systems[\\/]frontend[\\/]stage[\\/]clips[\\/]|wire[\\/](weighted-draw|standalone|check-plan)\.ts)))/.test(
                       id,
                     )
                   ) {
