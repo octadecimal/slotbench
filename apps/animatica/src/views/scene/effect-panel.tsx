@@ -294,6 +294,9 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
   ): boolean => {
     const session = baseSessionRef.current;
     if (!session) return false;
+    if (sliderId === undefined && studio.hasActiveGesture()) {
+      return false;
+    }
     const commitPatch = (gestureOwner: string | undefined) => {
       const nextValues: EffectControlValues = { ...session.values, ...patch };
       const nextClip = buildEffectFromBase(session.base, nextValues);
@@ -316,6 +319,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
   };
 
   const changePlace = (nextPlace: Place) => {
+    if (studio.hasActiveGesture()) return;
     setPickingMode(null);
     const nextClip = changeEffectPlace(clip, nextPlace, landscapeWidth);
     runCommand({
@@ -643,7 +647,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 stretchRange={false}
                 disabledReason={controls.disabled.amount}
                 onChange={(v) => applyValues({ amount: v }, "amount")}
-                {...sliderHandlers("amount")}
+                {...sliderHandlers("amount", controls.amount.toString())}
               />
               {controls.atLimit ? (
                 <p className="note warnn">
@@ -665,7 +669,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                   unit="%"
                   disabledReason={controls.disabled.speed}
                   onChange={(v) => applyValues({ speedPct: v }, "speed")}
-                  {...sliderHandlers("speed")}
+                  {...sliderHandlers("speed", controls.speedPct.toString())}
                 />
               ) : null}
 
@@ -679,7 +683,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 unit="%"
                 disabledReason={controls.disabled.width}
                 onChange={(v) => applyValues({ widthPct: v }, "width")}
-                {...sliderHandlers("width")}
+                {...sliderHandlers("width", controls.widthPct.toString())}
               />
 
               {!controls.rising && controls.emissionKind === "stream" ? (
@@ -693,7 +697,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                   unit="%"
                   disabledReason={controls.disabled.spin}
                   onChange={(v) => applyValues({ spinPct: v }, "spin")}
-                  {...sliderHandlers("spin")}
+                  {...sliderHandlers("spin", controls.spinPct.toString())}
                 />
               ) : null}
 
@@ -707,7 +711,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 unit="%"
                 disabledReason={controls.disabled.size}
                 onChange={(v) => applyValues({ sizePct: v }, "size")}
-                {...sliderHandlers("size")}
+                {...sliderHandlers("size", controls.sizePct.toString())}
               />
 
               {!showPictureSection ? (
@@ -733,7 +737,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 unit="°"
                 disabledReason={controls.disabled.angle}
                 onChange={(v) => applyValues({ angleDeg: v }, "angle")}
-                {...sliderHandlers("angle")}
+                {...sliderHandlers("angle", controls.angleDeg.toString())}
               />
               <EffectSlider
                 id="fx-swidth"
@@ -747,7 +751,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 onChange={(v) =>
                   applyValues({ sheenWidthPct: v }, "sheen-width")
                 }
-                {...sliderHandlers("sheen-width")}
+                {...sliderHandlers("sheen-width", controls.widthPct.toString())}
               />
               <EffectSlider
                 id="fx-strength"
@@ -758,7 +762,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 step={5}
                 unit="%"
                 onChange={(v) => applyValues({ strengthPct: v }, "strength")}
-                {...sliderHandlers("strength")}
+                {...sliderHandlers("strength", controls.strengthPct.toString())}
               />
               <EffectSlider
                 id="fx-every"
@@ -771,7 +775,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 display={controls.everySec.toFixed(1)}
                 disabledReason={controls.disabled.every}
                 onChange={(v) => applyValues({ everySec: v }, "every")}
-                {...sliderHandlers("every")}
+                {...sliderHandlers("every", controls.everySec.toString())}
               />
               <ColorRow
                 color={controls.color}
@@ -794,7 +798,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 unit=" px"
                 disabledReason={controls.disabled.reach}
                 onChange={(v) => applyValues({ reachPx: v }, "reach")}
-                {...sliderHandlers("reach")}
+                {...sliderHandlers("reach", controls.reachPx.toString())}
               />
               <EffectSlider
                 id="fx-strength"
@@ -805,7 +809,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 step={5}
                 unit="%"
                 onChange={(v) => applyValues({ strengthPct: v }, "strength")}
-                {...sliderHandlers("strength")}
+                {...sliderHandlers("strength", controls.strengthPct.toString())}
               />
               <ColorRow
                 color={controls.color}
@@ -865,7 +869,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
               onChange={(v) =>
                 applyValues({ lastsMs: Math.round(v * 1000) }, "lasts")
               }
-              {...sliderHandlers("lasts")}
+              {...sliderHandlers("lasts", controls.lastsSec.toString())}
             />
           ) : null}
 

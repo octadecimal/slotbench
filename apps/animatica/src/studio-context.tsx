@@ -31,6 +31,7 @@ import type {
   SoloTarget,
 } from "./live-picture.ts";
 import { OpeningScreen, type OpeningErrorKind } from "./opening-screen.tsx";
+import { cancelActivePageGesture } from "./views/scene/use-slider-gesture.ts";
 import {
   analyzeScene,
   sameSelection,
@@ -116,6 +117,7 @@ export interface StudioContextValue {
   readonly runCommand: (command: DocumentCommand) => CommandResult;
   readonly beginGesture: (owner: string) => boolean;
   readonly hasActiveGesture: () => boolean;
+  readonly activeGestureOwner: () => string | undefined;
   readonly runGestureCommand: (
     command: DocumentCommand,
     gesture: string,
@@ -1083,15 +1085,15 @@ export function StudioProvider({
   useEffect(() => {
     const onCaptureEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (docRef.current?.hasActiveGesture()) {
+      if (cancelActivePageGesture(true) || docRef.current?.hasActiveGesture()) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        docRef.current.cancelGesture();
+        docRef.current?.cancelGesture();
       }
     };
     const onWindowBlur = () => {
-      if (docRef.current?.hasActiveGesture()) {
-        docRef.current.cancelGesture();
+      if (cancelActivePageGesture(true) || docRef.current?.hasActiveGesture()) {
+        docRef.current?.cancelGesture();
       }
     };
     window.addEventListener("keydown", onCaptureEscape, true);
@@ -1265,6 +1267,9 @@ export function StudioProvider({
   const runCommand = useCallback((command: DocumentCommand): CommandResult => {
     const doc = docRef.current;
     if (!doc) return { ok: false, message: "No scene is open." };
+    if (doc.hasActiveGesture()) {
+      return { ok: true, changed: false };
+    }
     return doc.run(command);
   }, []);
 
@@ -1274,6 +1279,10 @@ export function StudioProvider({
 
   const hasActiveGesture = useCallback((): boolean => {
     return docRef.current?.hasActiveGesture() ?? false;
+  }, []);
+
+  const activeGestureOwner = useCallback((): string | undefined => {
+    return docRef.current?.activeGestureOwner();
   }, []);
 
   const runGestureCommand = useCallback(
@@ -1616,6 +1625,7 @@ export function StudioProvider({
       runCommand,
       beginGesture,
       hasActiveGesture,
+      activeGestureOwner,
       runGestureCommand,
       endGesture,
       cancelGesture,
@@ -1663,6 +1673,7 @@ export function StudioProvider({
     };
   }, [
     activeClipId,
+    activeGestureOwner,
     analysis,
     beginGesture,
     canSolo,

@@ -94,6 +94,7 @@ export interface AnimaticaDocument {
   ): CommandResult;
   beginGesture(owner: string): boolean;
   hasActiveGesture(): boolean;
+  activeGestureOwner(): string | undefined;
   endGesture(owner?: string): void;
   cancelGesture(owner?: string): void;
   undo(): boolean;
@@ -1355,6 +1356,9 @@ function createDocumentFromOpened(
     beginGesture,
     hasActiveGesture() {
       return activeGesture !== undefined;
+    },
+    activeGestureOwner() {
+      return activeGesture?.owner;
     },
     endGesture,
     cancelGesture,

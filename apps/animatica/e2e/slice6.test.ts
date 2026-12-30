@@ -2145,4 +2145,530 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     expect(await page.locator("#s-b-len").inputValue()).toBe(lenBefore);
     expect(putCount).toBe(putsSeq);
   });
+
+  test("same-slider second finger on Strength ignores second contact, lets first continue, and touchCancel resets thumb for next ArrowRight (105% not 145%)", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const savedMotions: (MotionDocument | undefined)[] = [];
+    await mountMockStore(page, {
+      ...bundle,
+      title: "Starlight Meadow",
+      onPut(body) {
+        savedMotions.push(body.motion);
+      },
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await openMovementClip(page, "Pip the fox", "idle");
+    await pauseIfPlaying(page);
+
+    const cdp = await page.context().newCDPSession(page);
+    const thumbOf = async (selector: string) =>
+      page.locator(selector).evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        if (el instanceof HTMLInputElement && el.type === "range") {
+          const min = Number(el.min);
+          const max = Number(el.max);
+          const val = Number(el.value);
+          const frac = max > min ? (val - min) / (max - min) : 0.5;
+          const thumbHalf = 9;
+          return {
+            x: r.left + thumbHalf + frac * Math.max(0, r.width - thumbHalf * 2),
+            y: r.top + r.height / 2,
+            left: r.left,
+            width: r.width,
+          };
+        }
+        return {
+          x: r.left + r.width / 2,
+          y: r.top + r.height / 2,
+          left: r.left,
+          width: r.width,
+        };
+      });
+
+    // 1. Finger 1 moves Strength 100 -> ~140%, Finger 2 on SAME slider moves left -> blocked;
+    //    Finger 2 lifts -> Finger 1 continues right -> saves Finger 1 value.
+    const t0 = await thumbOf("#s-strength");
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: t0.x, y: t0.y, id: 1 }],
+    });
+    const x1Mid = t0.x + 48;
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: x1Mid, y: t0.y, id: 1 }],
+    });
+    const afterF1 = Number(await page.locator("#s-strength").inputValue());
+    expect(afterF1).toBeGreaterThan(120);
+
+    // Put finger 2 on the SAME slider left of start and drag left
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [
+        { x: x1Mid, y: t0.y, id: 1 },
+        { x: t0.x - 24, y: t0.y, id: 2 },
+      ],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [
+        { x: x1Mid, y: t0.y, id: 1 },
+        { x: t0.x - 45, y: t0.y, id: 2 },
+      ],
+    });
+    expect(await page.locator("#s-strength").inputValue()).toBe(
+      afterF1.toString(),
+    );
+    await expect(page.locator('output[for="s-strength"]')).toHaveText(
+      `${afterF1.toString()}%`,
+    );
+
+    // Lift finger 2 FIRST (in CDP, touchEnd with [id:2] releases finger 2 while finger 1 stays down)
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [{ x: t0.x - 45, y: t0.y, id: 2 }],
+    });
+    const x1Final = x1Mid + 24;
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: x1Final, y: t0.y, id: 1 }],
+    });
+    const putsBeforeEnd = savedMotions.length;
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    await expect.poll(() => savedMotions.length).toBe(putsBeforeEnd + 1);
+    const finalPct = Number(await page.locator("#s-strength").inputValue());
+    expect(finalPct).toBeGreaterThan(afterF1);
+    await expect(page.locator('output[for="s-strength"]')).toHaveText(
+      `${finalPct.toString()}%`,
+    );
+    const savedClip1 = savedMotions
+      .at(-1)
+      ?.clips.find((c) => c.id === "guardian-idle" && c.kind === "movement");
+    expect(
+      savedClip1?.kind === "movement"
+        ? Math.round(savedClip1.strength * 100)
+        : 0,
+    ).toBe(finalPct);
+
+    // Undo back to 100%
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
+    await expect.poll(() => savedMotions.length).toBe(putsBeforeEnd + 2);
+
+    // 2. Repeat from 100%: Finger 1 drags to ~140%, Finger 2 on SAME slider, touchCancel BOTH ->
+    //    0 writes, thumb + output + stored value all return to 100%, next ArrowRight saves 105% (not 145%).
+    const putsBeforeCancel = savedMotions.length;
+    const t1 = await thumbOf("#s-strength");
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: t1.x, y: t1.y, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: t1.x + 48, y: t1.y, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [
+        { x: t1.x + 48, y: t1.y, id: 1 },
+        { x: t1.x - 24, y: t1.y, id: 2 },
+      ],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [
+        { x: t1.x + 48, y: t1.y, id: 1 },
+        { x: t1.x - 45, y: t1.y, id: 2 },
+      ],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchCancel",
+      touchPoints: [],
+    });
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
+    expect(await page.locator("#s-strength").inputValue()).toBe("100");
+    expect(savedMotions.length).toBe(putsBeforeCancel);
+
+    await page.locator("#s-strength").focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("105%");
+    expect(await page.locator("#s-strength").inputValue()).toBe("105");
+    await expect.poll(() => savedMotions.length).toBe(putsBeforeCancel + 1);
+    const savedClip2 = savedMotions
+      .at(-1)
+      ?.clips.find((c) => c.id === "guardian-idle" && c.kind === "movement");
+    expect(
+      savedClip2?.kind === "movement"
+        ? Math.round(savedClip2.strength * 100)
+        : 0,
+    ).toBe(105);
+  });
+
+  test("same-slider second finger on sequence Starts ignores second contact even after finger 1 lifts first", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const savedMotions: (MotionDocument | undefined)[] = [];
+    await mountMockStore(page, {
+      ...bundle,
+      title: "Starlight Meadow",
+      onPut(body) {
+        savedMotions.push(body.motion);
+      },
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+
+    await page.getByRole("button", { name: "Elements" }).click();
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /The scene/i })
+      .click();
+    await page
+      .locator(".details .clip")
+      .filter({ hasText: /big win/i })
+      .first()
+      .click();
+    await expect(page.locator(".seq-strip")).toBeVisible();
+    await pauseIfPlaying(page);
+    await page
+      .locator(".seq-strip .blk")
+      .filter({ hasText: /win/i })
+      .first()
+      .click();
+    await expect(page.locator("#s-b-at")).toBeVisible();
+    await page.locator("#s-b-at").scrollIntoViewIfNeeded();
+
+    const cdp = await page.context().newCDPSession(page);
+    const sliderGeom = await page.locator("#s-b-at").evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      if (!(el instanceof HTMLInputElement)) {
+        throw new Error("Expected input");
+      }
+      const min = Number(el.min);
+      const max = Number(el.max);
+      const val = Number(el.value);
+      const frac = max > min ? (val - min) / (max - min) : 0;
+      const thumbHalf = 9;
+      return {
+        x: r.left + thumbHalf + frac * Math.max(0, r.width - thumbHalf * 2),
+        y: r.top + r.height / 2,
+        rightX: r.right - 16,
+      };
+    });
+
+    // Finger 1 moves Starts right, Finger 2 grabs far right on SAME slider
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: sliderGeom.x, y: sliderGeom.y, id: 1 }],
+    });
+    const f1X = sliderGeom.x + 42;
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: f1X, y: sliderGeom.y, id: 1 }],
+    });
+    const valAfterF1 = Number(await page.locator("#s-b-at").inputValue());
+    expect(valAfterF1).toBeGreaterThan(0);
+
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [
+        { x: f1X, y: sliderGeom.y, id: 1 },
+        { x: sliderGeom.rightX - 24, y: sliderGeom.y, id: 2 },
+      ],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [
+        { x: f1X, y: sliderGeom.y, id: 1 },
+        { x: sliderGeom.rightX, y: sliderGeom.y, id: 2 },
+      ],
+    });
+    expect(await page.locator("#s-b-at").inputValue()).toBe(
+      valAfterF1.toString(),
+    );
+
+    // Lift finger 1 FIRST (in CDP, touchEnd with [id:1] releases finger 1 while finger 2 stays down) ->
+    // commits valAfterF1; finger 2 moves and lifts -> stays deaf!
+    const putsBeforeF1Up = savedMotions.length;
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [{ x: f1X, y: sliderGeom.y, id: 1 }],
+    });
+    await expect.poll(() => savedMotions.length).toBe(putsBeforeF1Up + 1);
+    const putsAfterF1Up = savedMotions.length;
+
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: sliderGeom.rightX - 10, y: sliderGeom.y, id: 2 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+
+    expect(savedMotions.length).toBe(putsAfterF1Up);
+    expect(await page.locator("#s-b-at").inputValue()).toBe(
+      valAfterF1.toString(),
+    );
+    const savedSeq = savedMotions
+      .at(-1)
+      ?.clips.find(
+        (c) => c.kind === "sequence" && c.name.toLowerCase() === "big win",
+      );
+    const savedCrownBlock =
+      savedSeq?.kind === "sequence"
+        ? savedSeq.blocks.find((b) => b.id === "b-crown")
+        : undefined;
+    expect(savedCrownBlock?.start).toBe(valAfterF1);
+
+    // Next ArrowRight steps cleanly by +50 ms from valAfterF1
+    await page.locator("#s-b-at").focus();
+    await page.keyboard.press("ArrowRight");
+    const afterKey = valAfterF1 + 50;
+    expect(Number(await page.locator("#s-b-at").inputValue())).toBe(afterKey);
+    await expect.poll(() => savedMotions.length).toBe(putsAfterF1Up + 1);
+
+    // Repeat with touchCancel: both contacts cancel -> 0 PUTs, thumb + output + stored stay at afterKey,
+    // and next ArrowRight steps by +50 ms from afterKey (not from finger 1's cancelled drag).
+    const putsBeforeCancel = savedMotions.length;
+    const g2 = await page.locator("#s-b-at").evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      if (!(el instanceof HTMLInputElement)) throw new Error("Expected input");
+      const min = Number(el.min);
+      const max = Number(el.max);
+      const val = Number(el.value);
+      const frac = max > min ? (val - min) / (max - min) : 0;
+      const thumbHalf = 9;
+      return {
+        x: r.left + thumbHalf + frac * Math.max(0, r.width - thumbHalf * 2),
+        y: r.top + r.height / 2,
+        rightX: r.right - 16,
+      };
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: g2.x, y: g2.y, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: g2.x + 42, y: g2.y, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [
+        { x: g2.x + 42, y: g2.y, id: 1 },
+        { x: g2.rightX - 16, y: g2.y, id: 2 },
+      ],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [
+        { x: g2.x + 42, y: g2.y, id: 1 },
+        { x: g2.rightX, y: g2.y, id: 2 },
+      ],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchCancel",
+      touchPoints: [],
+    });
+    expect(savedMotions.length).toBe(putsBeforeCancel);
+    expect(Number(await page.locator("#s-b-at").inputValue())).toBe(afterKey);
+    await page.locator("#s-b-at").focus();
+    await page.keyboard.press("ArrowRight");
+    expect(Number(await page.locator("#s-b-at").inputValue())).toBe(
+      afterKey + 50,
+    );
+  });
+
+  test("Undo during held key when control disappears unlocks next press without Escape on Repeat from (cheer) and new sequence block Starts", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+
+    const cdp = await page.context().newCDPSession(page);
+
+    // 1. Movement: Pip -> cheer -> Repeat on -> hold Right on Repeat from -> Ctrl+Z -> release Right ->
+    //    Strength ArrowRight and touch drag work immediately without Escape!
+    await openMovementClip(page, "Pip the fox", "cheer");
+    await pauseIfPlaying(page);
+    await page.locator(".mov-panel button[role='switch']").click();
+    const handleA = page.locator(".mov-strip .hd.a");
+    await expect(handleA).toBeVisible();
+    await handleA.focus();
+    await page.keyboard.down("ArrowRight");
+    await page.keyboard.press("Control+z");
+    await page.keyboard.up("ArrowRight");
+    await expect(handleA).toHaveCount(0);
+
+    await page.locator("#s-strength").focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("105%");
+
+    // 2. Sequence: big win -> Add clip -> cheer -> hold Right on Starts -> Ctrl+Z -> release Right ->
+    //    Whole sequence Lasts + remaining block Starts (key & real touch) work without Escape!
+    await page.locator(".panel-back").click();
+    await page.getByRole("button", { name: "Elements" }).click();
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /The scene/i })
+      .click();
+    await page
+      .locator(".details .clip")
+      .filter({ hasText: /big win/i })
+      .first()
+      .click();
+    await expect(page.locator(".seq-strip")).toBeVisible();
+    await pauseIfPlaying(page);
+
+    await page.getByRole("button", { name: "Add clip" }).click();
+    await page
+      .locator('[role="dialog"] button, .add-clip-sheet button, .picker button')
+      .filter({ hasText: /cheer/i })
+      .first()
+      .click();
+    await expect(page.locator("#s-b-at")).toBeVisible();
+    await page.locator("#s-b-at").focus();
+    await page.keyboard.down("ArrowRight");
+    await page.keyboard.press("Control+z");
+    await page.keyboard.up("ArrowRight");
+
+    // Whole sequence -> Lasts works immediately with ArrowRight
+    const seqLenBefore = Number(await page.locator("#s-q-len").inputValue());
+    await page.locator("#s-q-len").focus();
+    await page.keyboard.press("ArrowRight");
+    expect(Number(await page.locator("#s-q-len").inputValue())).toBeGreaterThan(
+      seqLenBefore,
+    );
+
+    // First remaining block -> Starts works with ArrowRight and real touch drag without Escape
+    await page.locator(".seq-strip .blk").first().click();
+    await expect(page.locator("#s-b-at")).toBeVisible();
+    const bAtBefore = Number(await page.locator("#s-b-at").inputValue());
+    await page.locator("#s-b-at").focus();
+    await page.keyboard.press("ArrowRight");
+    const bAtAfterKey = Number(await page.locator("#s-b-at").inputValue());
+    expect(bAtAfterKey).toBeGreaterThan(bAtBefore);
+
+    const bAtBox = await page.locator("#s-b-at").boundingBox();
+    if (!bAtBox) throw new Error("Missing #s-b-at box");
+    const sx = bAtBox.x + 24;
+    const sy = bAtBox.y + bAtBox.height / 2;
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: sx, y: sy, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: sx + 70, y: sy, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    expect(Number(await page.locator("#s-b-at").inputValue())).toBeGreaterThan(
+      bAtAfterKey,
+    );
+  });
+
+  test("other commands (Color, Feel, Repeat) do nothing while a slider drag is held across effect and movement panels", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    let putCount = 0;
+    await mountMockStore(page, {
+      ...bundle,
+      title: "Starlight Meadow",
+      onPut() {
+        putCount += 1;
+      },
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // 1. Effect panel (sheen): hold mouse drag on Angle -> press Cream color button -> 0 PUTs; Escape reverts both
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /The scene/i })
+      .click();
+    await page
+      .locator(".details .clip")
+      .filter({ hasText: /sheen/i })
+      .first()
+      .click();
+    await expect(page.locator(".fx-panel")).toBeVisible();
+    await pauseIfPlaying(page);
+
+    const angleBefore = await page.locator("#fx-angle").inputValue();
+    const colorBefore = await page
+      .locator(".fx-panel .color-word")
+      .textContent();
+    const angleBox = await page.locator("#fx-angle").boundingBox();
+    if (!angleBox) throw new Error("Missing #fx-angle box");
+    const putsFx = putCount;
+    await page.mouse.move(
+      angleBox.x + angleBox.width / 2,
+      angleBox.y + angleBox.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      angleBox.x + angleBox.width / 2 + 40,
+      angleBox.y + angleBox.height / 2,
+    );
+    // Activate Cream color preset via keyboard while mouse holds Angle
+    await page.getByRole("radio", { name: "Cream" }).focus();
+    await page.keyboard.press("Space");
+    expect(putCount).toBe(putsFx);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    expect(putCount).toBe(putsFx);
+    expect(await page.locator("#fx-angle").inputValue()).toBe(angleBefore);
+    await expect(page.locator(".fx-panel .color-word")).toHaveText(
+      colorBefore ?? "",
+    );
+
+    // 2. Movement panel (Pip -> idle): hold real touch on Strength -> click Soft & Repeat -> 0 PUTs & unchanged
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openMovementClip(page, "Pip the fox", "idle");
+    await pauseIfPlaying(page);
+    const cdp = await page.context().newCDPSession(page);
+    const strBox = await page.locator("#s-strength").boundingBox();
+    if (!strBox) throw new Error("Missing #s-strength box");
+    const sx = strBox.x + strBox.width / 2;
+    const sy = strBox.y + strBox.height / 2;
+    const putsMov = putCount;
+
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: sx, y: sy, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: sx + 48, y: sy, id: 1 }],
+    });
+    await page.getByRole("button", { name: "Soft" }).click();
+    await page.locator(".mov-panel button[role='switch']").click();
+    expect(putCount).toBe(putsMov);
+    await expect(page.getByRole("button", { name: "Soft" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    await expect(
+      page.locator(".mov-panel button[role='switch']"),
+    ).toHaveAttribute("aria-checked", "true");
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchCancel",
+      touchPoints: [],
+    });
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
+    expect(putCount).toBe(putsMov);
+  });
 });
