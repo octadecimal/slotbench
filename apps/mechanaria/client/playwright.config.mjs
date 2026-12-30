@@ -4,24 +4,24 @@ import { defineConfig, devices } from "@playwright/test";
 const port = process.env.MECHANARIA_CLIENT_E2E_PORT ?? "5274";
 // Where the tests of a round start the server. They read it here too.
 process.env.MECHANARIA_SERVER_E2E_PORT ??= "5275";
-// These start a real server, all on that one port, so they run one after the other.
+// These start a real server, most of them on that one port, so they run one after the other.
 const withServer = [
   "**/round.test.ts",
   "**/round-turn.test.ts",
   "**/game-match.test.ts",
   "**/round-symbols.test.ts",
   "**/symbol-motion.test.ts",
-];
-// Each of these starts a page and a server of its own, on per-worker ports.
-const folderTests = [
-  "**/folder-play.test.ts",
   "**/special-win.test.ts",
   "**/page-icon.test.ts",
 ];
+// Each of these starts a page and a server of its own, on per-worker ports.
+const folderTests = ["**/folder-play.test.ts"];
 const winTests = ["**/win-sizes.test.ts"];
 const boxTests = ["**/win-boxes.test.ts"];
-// The same file has the tests that skip a win. They are a group of their own, so that both stay short in CI.
+// The tests that skip a win and those of a quiet round are a group of their own, so that every
+// group stays short in CI.
 const skipTests = /skips cleanly at/;
+const quietTests = /quiet rounds in the browser/;
 const url = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
@@ -48,7 +48,12 @@ export default defineConfig({
       testIgnore: [...withServer, ...folderTests, ...winTests, ...boxTests],
     },
     { name: "server", testMatch: withServer, workers: 1 },
-    { name: "folder", testMatch: folderTests, workers: 2 },
+    {
+      name: "folder",
+      testMatch: folderTests,
+      grepInvert: quietTests,
+      workers: 2,
+    },
     { name: "wins", testMatch: winTests, workers: 1, timeout: 180_000 },
     {
       name: "boxes",
@@ -56,7 +61,12 @@ export default defineConfig({
       grepInvert: skipTests,
       workers: 1,
     },
-    { name: "skips", testMatch: boxTests, grep: skipTests, workers: 1 },
+    {
+      name: "skips",
+      testMatch: [...boxTests, ...folderTests],
+      grep: [skipTests, quietTests],
+      workers: 1,
+    },
   ],
   webServer: {
     command: "vite",
