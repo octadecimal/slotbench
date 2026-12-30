@@ -40,12 +40,14 @@ async function storeRestCanvas(page: Page): Promise<void> {
   });
 }
 
-async function diffBoxFromRest(page: Page): Promise<{
+interface DrawnBox {
   readonly minX: number;
   readonly minY: number;
   readonly width: number;
   readonly height: number;
-} | null> {
+}
+
+async function diffBoxFromRest(page: Page): Promise<DrawnBox | null> {
   return page.evaluate(() => {
     const raw: unknown = Reflect.get(window, "__slice11RestSnap");
     if (
@@ -100,6 +102,45 @@ async function diffBoxFromRest(page: Page): Promise<{
       height: maxY - minY + 1,
     };
   });
+}
+
+/**
+ * Pauses the scene at time 0 and reports whether it holds there. A new clip starts playing once
+ * its sheet has loaded, which can be after a single press on Pause, so callers poll this.
+ */
+async function pausedAtStart(page: Page): Promise<boolean> {
+  const playing = await page.evaluate(
+    () => window.__animatica?.getLiveStats()?.playing ?? true,
+  );
+  if (playing) {
+    const pause = page.getByRole("button", {
+      name: "Pause everything",
+      exact: true,
+    });
+    // Pressed by keyboard, because a passing message can cover the button for 6 s.
+    if ((await pause.count()) > 0) await pause.press("Enter");
+    return false;
+  }
+  await page.evaluate(() => window.__animatica?.seek(0));
+  return true;
+}
+
+/** Waits until the only thing that differs from the stored rest picture is the new clip, paused at time 0. */
+async function pausedBoxFromRest(page: Page): Promise<DrawnBox> {
+  const boxes: DrawnBox[] = [];
+  await expect
+    .poll(async () => {
+      if (!(await pausedAtStart(page))) return false;
+      const measured = await diffBoxFromRest(page);
+      // Playback that began while measuring makes the measurement worthless.
+      if (measured === null || !(await pausedAtStart(page))) return false;
+      boxes.push(measured);
+      return true;
+    })
+    .toBe(true);
+  const box = boxes.at(-1);
+  if (box === undefined) throw new Error("The new clip was never drawn.");
+  return box;
 }
 
 test.describe("Slice 11 Group D: box fit, sketch metrics, focus, and memory", () => {
@@ -167,18 +208,7 @@ test.describe("Slice 11 Group D: box fit, sketch metrics, focus, and memory", ()
       await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
       // Pause at rest to capture clean reference pixels.
-      const playBtn = page.getByRole("button", {
-        name: /^(Pause|Play) everything$/,
-      });
-      const pauseIfPlaying = async () => {
-        if ((await playBtn.getAttribute("aria-label"))?.startsWith("Pause")) {
-          // Activate via keyboard so a transient status toast never blocks pointer hits for 6 s.
-          await playBtn.focus();
-          await page.keyboard.press("Enter");
-        }
-      };
-      await pauseIfPlaying();
-      await page.evaluate(() => window.__animatica?.seek(0));
+      await expect.poll(() => pausedAtStart(page)).toBe(true);
       await storeRestCanvas(page);
 
       await prepareReadyVersion;
@@ -203,43 +233,22 @@ test.describe("Slice 11 Group D: box fit, sketch metrics, focus, and memory", ()
         .toBe(true);
       await page.locator(".cands button.cand").first().click();
 
-      // Pause audition at frame 0 (clock 0) and wait until the audition sheet has drawn before measuring.
-      await pauseIfPlaying();
-      await expect
-        .poll(async () => {
-          await page.evaluate(() => window.__animatica?.seek(0));
-          return diffBoxFromRest(page);
-        })
-        .not.toBeNull();
-      const auditionBox = await diffBoxFromRest(page);
-      expect(auditionBox).not.toBeNull();
+      const auditionBox = await pausedBoxFromRest(page);
 
       // Keep version -> opens Frames panel -> pause at frame 0 and measure drawn box.
       await page.getByRole("button", { name: "Use this version" }).click();
       await expect(page.locator(".frames-panel")).toBeVisible();
-      await pauseIfPlaying();
-      await expect
-        .poll(async () => {
-          await page.evaluate(() => window.__animatica?.seek(0));
-          return diffBoxFromRest(page);
-        })
-        .not.toBeNull();
-      const keptBox = await diffBoxFromRest(page);
-      expect(keptBox).not.toBeNull();
+      const keptBox = await pausedBoxFromRest(page);
 
       // Same place and same drawn box (within 6 px rounding).
-      expect(
-        Math.abs((auditionBox?.minX ?? 0) - (keptBox?.minX ?? 0)),
-      ).toBeLessThanOrEqual(6);
-      expect(
-        Math.abs((auditionBox?.minY ?? 0) - (keptBox?.minY ?? 0)),
-      ).toBeLessThanOrEqual(6);
-      expect(
-        Math.abs((auditionBox?.width ?? 0) - (keptBox?.width ?? 0)),
-      ).toBeLessThanOrEqual(6);
-      expect(
-        Math.abs((auditionBox?.height ?? 0) - (keptBox?.height ?? 0)),
-      ).toBeLessThanOrEqual(6);
+      expect(Math.abs(auditionBox.minX - keptBox.minX)).toBeLessThanOrEqual(6);
+      expect(Math.abs(auditionBox.minY - keptBox.minY)).toBeLessThanOrEqual(6);
+      expect(Math.abs(auditionBox.width - keptBox.width)).toBeLessThanOrEqual(
+        6,
+      );
+      expect(Math.abs(auditionBox.height - keptBox.height)).toBeLessThanOrEqual(
+        6,
+      );
 
       guard.assertClean();
     } finally {
