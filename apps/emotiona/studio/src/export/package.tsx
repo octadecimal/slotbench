@@ -82,7 +82,8 @@ export function packageFiles(
         checkpointSha256: review.checkpointSha256,
       },
     });
-  if (options.visualKit && review.visualKitAvailable)
+  const includeVisualKit = options.visualKit && review.visualKitAvailable;
+  if (includeVisualKit)
     files.push({
       name: "visual-kit.json",
       optional: true,
@@ -94,7 +95,7 @@ export function packageFiles(
     version:
       eventCapabilities === null
         ? null
-        : options.visualKit
+        : includeVisualKit
           ? 9
           : review.retentionPolicy === "per-bucket"
             ? 8

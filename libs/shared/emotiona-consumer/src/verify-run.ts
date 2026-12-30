@@ -2551,7 +2551,11 @@ export function verifyRunArchive(
           );
         }
       } else if (mr.policy.kind === "natural-limit") {
-        if (mr.clipped !== 0 || mr.excluded !== 0) {
+        if (
+          mr.clipped !== 0 ||
+          mr.excluded !== 0 ||
+          mr.rawMaximum !== mr.creditedMaximum
+        ) {
           throw new Error("invalid maximumReturn statistics for natural-limit");
         }
       } else if (mr.policy.kind === "pool-exclusion") {

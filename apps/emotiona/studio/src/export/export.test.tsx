@@ -915,6 +915,234 @@ describe("Export single right-rail, Readiness split, Package cards, and SVG Roun
     localStorage.clear();
   });
 
+  it("drops a chosen visual kit when a recheck says it is no longer available", async () => {
+    const user = userEvent.setup();
+    mocks.selection = {
+      owner: "test",
+      current: sampleRun,
+      report: null,
+      saved: [sampleRun],
+      select: vi.fn(),
+      remember: vi.fn(),
+    };
+    mocks.downloadPackage.mockResolvedValue(undefined);
+    mocks.reviewRun.mockResolvedValue(
+      makeReadiness({ visualKitAvailable: true, visualKitAssetCount: 4 }),
+    );
+    const runs = createDraftRuns();
+    const otherRunA = "11111111111111111111111111111111";
+    const otherRunB = "22222222222222222222222222222222";
+    await runs.track(otherRunA, () => Promise.resolve());
+    renderExportShell(undefined, undefined, ({ children }) => (
+      <DraftRunsProvider value={runs}>{children}</DraftRunsProvider>
+    ));
+
+    // Switch to Package view and choose the visual kit while available.
+    expect(
+      await screen.findByRole("checkbox", { name: "Visual kit" }),
+    ).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Package" }));
+    const files = screen.getByRole("group", { name: "Package files" });
+    await user.click(
+      within(
+        screen.getByRole("tablist", { name: "Export inspector view" }),
+      ).getByRole("tab", { name: "Package" }),
+    );
+    await user.click(screen.getByRole("checkbox", { name: "Visual kit" }));
+    expect(screen.getByRole("checkbox", { name: "Visual kit" })).toBeChecked();
+    expect(within(files).getByText("visual-kit.json")).toBeVisible();
+    expect(screen.getByText(/"version": 9/u)).toBeVisible();
+
+    // Recheck returns without a visual kit: checkbox, file list, preview, and download must agree.
+    mocks.reviewRun.mockResolvedValue(
+      makeReadiness({ visualKitAvailable: false, visualKitAssetCount: 0 }),
+    );
+    act(() => {
+      runs.claim("test", "game", (_gameId, ids) =>
+        Promise.resolve(new Map(ids.map((id) => [id, "linked" as const]))),
+      );
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("checkbox", { name: "Visual kit" }),
+      ).not.toBeChecked(),
+    );
+    expect(screen.getByRole("checkbox", { name: "Visual kit" })).toBeDisabled();
+    expect(
+      screen.getByRole("checkbox", { name: "Visual kit" }),
+    ).not.toBeChecked();
+    expect(within(files).queryByText("visual-kit.json")).toBeNull();
+    expect(screen.queryByText(/"version": 9/u)).toBeNull();
+    expect(screen.getByText(/"version": 8/u)).toBeVisible();
+
+    await user.click(
+      screen.getByRole("button", { name: "Verify and download" }),
+    );
+    await waitFor(() =>
+      expect(mocks.downloadPackage).toHaveBeenCalledWith(
+        sampleRun,
+        "test",
+        "verified",
+        { mathReport: true, replayEvidence: true, visualKit: false },
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(await screen.findByText("Package download started")).toBeVisible();
+
+    // A later recheck with a visual kit available again must not resurrect the cleared choice.
+    mocks.reviewRun.mockResolvedValue(
+      makeReadiness({ visualKitAvailable: true, visualKitAssetCount: 4 }),
+    );
+    await act(async () => {
+      await runs.track(otherRunB, () => Promise.resolve());
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("checkbox", { name: "Visual kit" }),
+      ).toBeEnabled(),
+    );
+    expect(
+      screen.getByRole("checkbox", { name: "Visual kit" }),
+    ).not.toBeChecked();
+    expect(within(files).queryByText("visual-kit.json")).toBeNull();
+    expect(screen.queryByText(/"version": 9/u)).toBeNull();
+    expect(screen.getByText(/"version": 8/u)).toBeVisible();
+    localStorage.clear();
+  });
+
+  it("cancels an in-flight visual kit save or download when a recheck drops availability", async () => {
+    const user = userEvent.setup();
+    mocks.selection = {
+      owner: "test",
+      current: sampleRun,
+      report: null,
+      saved: [sampleRun],
+      select: vi.fn(),
+      remember: vi.fn(),
+    };
+
+    // Case 1: availability disappears while a Save and download is waiting for save().
+    let finishSave: ((outcome: "saved" | "failed") => void) | undefined;
+    const save = vi.fn(
+      () =>
+        new Promise<"saved" | "failed">((resolve) => {
+          finishSave = resolve;
+        }),
+    );
+    mocks.downloadPackage.mockResolvedValue(undefined);
+    mocks.reviewRun.mockResolvedValue(
+      makeReadiness({ visualKitAvailable: true, visualKitAssetCount: 4 }),
+    );
+    const saveRuns = createDraftRuns();
+    await saveRuns.track("33333333333333333333333333333333", () =>
+      Promise.resolve(),
+    );
+    const { unmount } = renderExportShell(
+      vi.fn(),
+      undefined,
+      ({ children }) => (
+        <DraftRunsProvider value={saveRuns}>{children}</DraftRunsProvider>
+      ),
+      <FakeSave save={save} />,
+    );
+    const saveKit = await screen.findByRole("checkbox", { name: "Visual kit" });
+    await user.click(saveKit);
+    expect(saveKit).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Save and download" }));
+    expect(save).toHaveBeenCalledOnce();
+
+    mocks.reviewRun.mockResolvedValue(
+      makeReadiness({ visualKitAvailable: false, visualKitAssetCount: 0 }),
+    );
+    act(() => {
+      saveRuns.claim("test", "game", (_gameId, ids) =>
+        Promise.resolve(new Map(ids.map((id) => [id, "linked" as const]))),
+      );
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("checkbox", { name: "Visual kit" }),
+      ).not.toBeChecked(),
+    );
+    expect(screen.getByRole("checkbox", { name: "Visual kit" })).toBeDisabled();
+    await act(async () => {
+      finishSave?.("saved");
+      await Promise.resolve();
+    });
+    expect(mocks.downloadPackage).not.toHaveBeenCalled();
+    expect(screen.queryByText("Package download started")).toBeNull();
+    unmount();
+
+    // Case 2: availability disappears while downloadPackage() is in flight.
+    let capturedSignal: AbortSignal | undefined;
+    let finishDownload: (() => void) | undefined;
+    mocks.downloadPackage.mockImplementationOnce(
+      (
+        _run: unknown,
+        _owner: unknown,
+        _kind: unknown,
+        _options: unknown,
+        signal: AbortSignal,
+      ) => {
+        capturedSignal = signal;
+        return new Promise<void>((resolve) => {
+          finishDownload = resolve;
+        });
+      },
+    );
+    mocks.reviewRun.mockResolvedValue(
+      makeReadiness({ visualKitAvailable: true, visualKitAssetCount: 4 }),
+    );
+    const dlRuns = createDraftRuns();
+    await dlRuns.track("44444444444444444444444444444444", () =>
+      Promise.resolve(),
+    );
+    renderExportShell(undefined, undefined, ({ children }) => (
+      <DraftRunsProvider value={dlRuns}>{children}</DraftRunsProvider>
+    ));
+    const dlKit = await screen.findByRole("checkbox", { name: "Visual kit" });
+    await user.click(dlKit);
+    await user.click(
+      screen.getByRole("button", { name: "Verify and download" }),
+    );
+    await waitFor(() => expect(capturedSignal).toBeDefined());
+    expect(capturedSignal?.aborted).toBe(false);
+
+    mocks.reviewRun.mockResolvedValue(
+      makeReadiness({ visualKitAvailable: false, visualKitAssetCount: 0 }),
+    );
+    act(() => {
+      dlRuns.claim("test", "game", (_gameId, ids) =>
+        Promise.resolve(new Map(ids.map((id) => [id, "linked" as const]))),
+      );
+    });
+    await waitFor(() => expect(capturedSignal?.aborted).toBe(true));
+
+    // Late resolution of the cancelled request must not report the obsolete package as downloaded.
+    await act(async () => {
+      finishDownload?.();
+      await Promise.resolve();
+    });
+    expect(screen.queryByText("Package download started")).toBeNull();
+    const retry = screen.getByRole("button", { name: "Verify and download" });
+    expect(retry).toBeEnabled();
+
+    // Pressing download again sends visualKit: false and completes cleanly.
+    mocks.downloadPackage.mockResolvedValueOnce(undefined);
+    await user.click(retry);
+    await waitFor(() =>
+      expect(mocks.downloadPackage).toHaveBeenLastCalledWith(
+        sampleRun,
+        "test",
+        "verified",
+        { mathReport: true, replayEvidence: true, visualKit: false },
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(await screen.findByText("Package download started")).toBeVisible();
+    localStorage.clear();
+  });
+
   it("themes the Round Replay grid from the draft's theme kit only when one is set", async () => {
     const user = userEvent.setup();
     mocks.selection = {
