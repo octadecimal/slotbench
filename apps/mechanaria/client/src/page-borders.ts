@@ -15,6 +15,7 @@ const NORMAL_LOOK = "";
 const MAX_BORDER_DPR = 1.5;
 const MAX_CACHED_SIZES = 8;
 const ADDRESS_BAR_TOLERANCE_PX = 120;
+const MAX_INITIAL_BAKE_TRIES = 6;
 
 interface BackgroundSource {
   readonly imageId: string;
@@ -369,6 +370,16 @@ export async function startPageBorders({
     }
   };
 
+  const bordersFitViewport = (vw: number, vh: number): boolean => {
+    const layoutName: "landscape" | "portrait" =
+      vh > vw ? "portrait" : "landscape";
+    return (
+      lastAppliedLayout === layoutName &&
+      lastAppliedW === vw &&
+      Math.abs(vh - lastAppliedH) <= ADDRESS_BAR_TOLERANCE_PX
+    );
+  };
+
   const bakeForDimensions = async (
     vw: number,
     vh: number,
@@ -386,11 +397,7 @@ export async function startPageBorders({
     if (applyNow) {
       // Ignore phone address-bar height changes (same width & orientation, <= 120 px height),
       // while still advancing bakeToken so any in-flight bake from another size is cancelled.
-      if (
-        lastAppliedLayout === layoutName &&
-        lastAppliedW === vw &&
-        Math.abs(vh - lastAppliedH) <= ADDRESS_BAR_TOLERANCE_PX
-      ) {
+      if (bordersFitViewport(vw, vh)) {
         bakeToken += 1;
         pendingBake = false;
         return;
@@ -479,24 +486,22 @@ export async function startPageBorders({
   };
 
   // Pre-bake both the current viewport and its turned orientation while loading so
-  // turning a phone during a round needs zero bakes. Re-check if the viewport turned
-  // while the first bake was in flight.
-  while (!stopped) {
-    const now = currentViewport();
+  // turning a phone during a round needs zero bakes. Re-check with the same fit check
+  // as address-bar tolerance, and bound retries so loading can never freeze.
+  for (
+    let attempt = 0;
+    !stopped && attempt < MAX_INITIAL_BAKE_TRIES;
+    attempt += 1
+  ) {
     await bakeAllLooks();
     if (activeApply) await activeApply;
     const after = currentViewport();
-    if (
-      after.vw === now.vw &&
-      after.vh === now.vh &&
-      lastAppliedW === after.vw &&
-      lastAppliedH === after.vh
-    ) {
+    if (bordersFitViewport(after.vw, after.vh)) {
       if (after.vw !== after.vh) {
         await bakeForDimensions(after.vh, after.vw, after.dpr, false);
       }
       const finalVp = currentViewport();
-      if (finalVp.vw === after.vw && finalVp.vh === after.vh) break;
+      if (bordersFitViewport(finalVp.vw, finalVp.vh)) break;
     }
   }
 

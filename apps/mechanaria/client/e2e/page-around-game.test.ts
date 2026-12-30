@@ -1695,6 +1695,85 @@ test.describe("page around a game", () => {
       .toEqual(["700x400", "700x400"]);
   });
 
+  test("borders finish loading when viewport height shrinks within address-bar tolerance while turned borders bake", async ({
+    page,
+  }) => {
+    await startBackend(sampleWithPage, "loss");
+    const url = await startClient(sampleWithPage, "s6-page");
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    // Hold the 3rd toBlob (first turned-layout border after the 2 portrait looks finish).
+    await page.addInitScript(() => {
+      let count = 0;
+      let heldRelease: (() => void) | undefined;
+      const toBlobDesc = Object.getOwnPropertyDescriptor(
+        HTMLCanvasElement.prototype,
+        "toBlob",
+      );
+      const origToBlob =
+        typeof toBlobDesc?.value === "function"
+          ? (toBlobDesc.value as (
+              this: HTMLCanvasElement,
+              cb: BlobCallback,
+              type?: string,
+              quality?: number,
+            ) => void)
+          : undefined;
+      HTMLCanvasElement.prototype.toBlob = function (
+        this: HTMLCanvasElement,
+        cb: BlobCallback,
+        type?: string,
+        quality?: number,
+      ) {
+        count += 1;
+        if (count === 3) {
+          origToBlob?.call(
+            this,
+            (blob) => {
+              heldRelease = () => {
+                heldRelease = undefined;
+                cb(blob);
+              };
+            },
+            type,
+            quality,
+          );
+          return;
+        }
+        origToBlob?.call(this, cb, type, quality);
+      };
+      window.__isToBlobHeld = () => heldRelease !== undefined;
+      window.__releaseHeldToBlob = () => heldRelease?.();
+    });
+
+    await page.goto(url);
+    await page.waitForFunction(() => window.__isToBlobHeld?.() === true, {
+      timeout: 10_000,
+    });
+    // Shrink viewport height by 44 px (within 120 px address-bar tolerance) while turned borders bake.
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.waitForFunction(() => window.innerHeight === 800);
+    await page.evaluate(() => window.__releaseHeldToBlob?.());
+
+    await expect(
+      page.locator(".sl"),
+      "loading must not hang when height shrinks within address-bar tolerance while turned borders bake",
+    ).toHaveCount(0, { timeout: 6_000 });
+    await expect(
+      page.getByRole("button", { name: "Spin", exact: true }),
+    ).toBeEnabled({ timeout: 5_000 });
+    const layers = await page.evaluate(() =>
+      [
+        ...document.querySelectorAll<HTMLImageElement>("#ds-bg .ds-bg-layer"),
+      ].map((img) => ({ w: img.naturalWidth, h: img.naturalHeight })),
+    );
+    expect(layers.length).toBeGreaterThanOrEqual(2);
+    for (const layer of layers) {
+      expect(layer.w).toBe(390);
+      expect(layer.h).toBe(844);
+    }
+  });
+
   test("loading stays up and blocks spins if WebGL is lost while borders bake until a restored picture draws", async ({
     page,
   }) => {

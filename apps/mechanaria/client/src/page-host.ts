@@ -19,6 +19,7 @@ const report = (failure: unknown) => console.error(failure);
 const CHOSEN_ROUND_NOTE =
   "The round buttons play an ordinary round with a chosen result.";
 const FIRST_DRAW_TIMEOUT_MS = 10_000;
+const MAX_LOADER_START_TRIES = 6;
 
 function createGuardedStorage(getRaw: () => TabStorage): TabStorage {
   const memory = new Map<string, string>();
@@ -579,7 +580,11 @@ export async function openPageGame(
       const activeLoader = loader;
       void (async () => {
         try {
-          while (!stopped) {
+          for (
+            let attempt = 0;
+            !stopped && attempt < MAX_LOADER_START_TRIES;
+            attempt += 1
+          ) {
             await waitForFirstDraw(FIRST_DRAW_TIMEOUT_MS);
             if (stopped) return;
             await nextPaint(page, signal);
@@ -593,11 +598,11 @@ export async function openPageGame(
             }, isStageReady);
             if (stopped) return;
             if (!completed) {
-              // Graphics were lost right before fade started; loop and wait for a live restored draw.
+              // Graphics were lost before fade completed; retry once a live draw returns.
               continue;
             }
             if (!isStageReady()) {
-              // Graphics were lost mid-fade; wait for a live restored draw before accepting spins.
+              // Graphics were lost right as fade completed; wait for a live restored draw.
               await waitForFirstDraw(FIRST_DRAW_TIMEOUT_MS);
               if (stopped) return;
             }
@@ -610,6 +615,9 @@ export async function openPageGame(
             }
             startOverlays();
             return;
+          }
+          if (!stopped) {
+            throw new Error("The stage did not draw a first picture in time.");
           }
         } catch (error: unknown) {
           if (!stopped) failStartup(error);
