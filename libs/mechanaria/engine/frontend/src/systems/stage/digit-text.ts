@@ -346,9 +346,9 @@ export function createDigitText(options: {
     text.text = words;
     text.visible = true;
     usingFallback = true;
-    const measured = CanvasTextMetrics.measureText(words, style);
-    currentWidth = Math.max(1, measured.width || text.width);
-    currentHeight = Math.max(1, measured.height || text.height);
+    text.scale.set(1);
+    currentWidth = Math.max(1, text.width);
+    currentHeight = Math.max(1, text.height);
     container.visible = true;
   };
 
@@ -437,13 +437,9 @@ export function createDigitText(options: {
     },
     size: () => {
       if (usingFallback && fallbackText && !fallbackText.destroyed) {
-        const measured = CanvasTextMetrics.measureText(
-          fallbackText.text,
-          style,
-        );
         return {
-          width: Math.max(1, measured.width || fallbackText.width),
-          height: Math.max(1, measured.height || fallbackText.height),
+          width: Math.max(1, fallbackText.width),
+          height: Math.max(1, fallbackText.height),
         };
       }
       return { width: currentWidth, height: currentHeight };

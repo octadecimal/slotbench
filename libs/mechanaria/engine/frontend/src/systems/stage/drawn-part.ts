@@ -306,7 +306,7 @@ export class DrawnPart implements StagePart {
             limits.push(height / h);
           }
           const allowed = Math.min(...limits);
-          return fitScale > 0 ? Math.max(1, allowed / fitScale) : 1;
+          return fitScale > 0 ? Math.max(0.5, allowed / fitScale) : 1;
         },
         remove: () => {
           if (destroyed) return;
@@ -394,7 +394,7 @@ export class DrawnPart implements StagePart {
           limits.push(height / h);
         }
         const allowed = Math.min(...limits);
-        return fitScale > 0 ? Math.max(1, allowed / fitScale) : 1;
+        return fitScale > 0 ? Math.max(0.5, allowed / fitScale) : 1;
       },
       remove() {
         leave?.();
