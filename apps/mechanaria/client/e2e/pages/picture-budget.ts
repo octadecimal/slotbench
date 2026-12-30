@@ -458,6 +458,8 @@ async function main() {
     assets,
     scenes: { proof: scene },
     onStage: ["proof"],
+    // Allow density-3 browser tests to actually draw at 3 instead of clamping to 2.5.
+    maxSharpness: { phone: 3, desktop: 3 },
     loadImage: async (id: string) => {
       if (window.__decodeExtraGate) {
         await window.__decodeExtraGate.onHit(id);
@@ -674,14 +676,22 @@ async function main() {
         digits: true,
       });
       staleNode.prepare?.("$1,234,567,890.00", "en-US");
-      // Verify the atlas is used (count-up writes zero HTMLCanvas uploads).
+      // Verify the atlas is used (count-up writes zero HTMLCanvas uploads via either
+      // texImage2D or texSubImage2D, which Pixi Text uses for pooled Po2 textures).
       let staleCanvasUploads = 0;
       const origTexImageForStale = gl.texImage2D.bind(gl);
+      const origTexSubImageForStale = gl.texSubImage2D.bind(gl);
       gl.texImage2D = function (...args: unknown[]) {
         if (args.some((a) => a instanceof HTMLCanvasElement)) {
           staleCanvasUploads++;
         }
         Reflect.apply(origTexImageForStale, gl, args);
+      };
+      gl.texSubImage2D = function (...args: unknown[]) {
+        if (args.some((a) => a instanceof HTMLCanvasElement)) {
+          staleCanvasUploads++;
+        }
+        Reflect.apply(origTexSubImageForStale, gl, args);
       };
       let cap1: ReturnType<typeof captureBox>;
       try {
@@ -691,6 +701,7 @@ async function main() {
         stage.draw();
       } finally {
         gl.texImage2D = origTexImageForStale;
+        gl.texSubImage2D = origTexSubImageForStale;
         staleNode.remove();
       }
       rows.push(compareRow("stale-error-cleared $1,234.56", "$1,234.56", cap1));

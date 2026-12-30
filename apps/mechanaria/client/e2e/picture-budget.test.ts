@@ -32,6 +32,7 @@ declare global {
   interface Window {
     __gameGl?: WebGLRenderingContext | WebGL2RenderingContext;
     __loseExt?: WEBGL_lose_context | null;
+    __prepareGpuCutAt?: number;
     __notifyDecodeExtra?: () => Promise<void>;
     __visibleCanvasAudit?: {
       readonly flush: () => void;
@@ -774,11 +775,19 @@ test.describe("picture budget and preload", () => {
                 if (mode === "prepare-gpu") {
                   const origTex = ctx.texImage2D.bind(ctx);
                   let tripped = false;
+                  let bitmapUploads = 0;
                   ctx.texImage2D = function (...args: unknown[]) {
                     Reflect.apply(origTex, ctx, args);
-                    if (!tripped) {
-                      tripped = true;
-                      window.__loseExt?.loseContext();
+                    const isGameBitmap =
+                      typeof ImageBitmap !== "undefined" &&
+                      args.some((a) => a instanceof ImageBitmap);
+                    if (!tripped && isGameBitmap) {
+                      bitmapUploads += 1;
+                      if (bitmapUploads >= 2) {
+                        tripped = true;
+                        window.__prepareGpuCutAt = bitmapUploads;
+                        window.__loseExt?.loseContext();
+                      }
                     }
                   };
                 }
@@ -826,6 +835,10 @@ test.describe("picture budget and preload", () => {
               timeout: 15_000,
             })
             .toBe(true);
+          expect(
+            await page.evaluate(() => window.__prepareGpuCutAt ?? 0),
+            "prepare-gpu must cut in while uploading the game's ImageBitmap textures",
+          ).toBeGreaterThanOrEqual(2);
         }
 
         await new Promise((r) => setTimeout(r, 650));
@@ -854,6 +867,149 @@ test.describe("picture budget and preload", () => {
 
     await runGameStep("motion-import");
     await runGameStep("prepare-gpu");
+  });
+
+  test("ready digits rebuild after graphics loss during motion import so two largest wins upload no more than a clean start", async ({
+    browser,
+  }) => {
+    await startGameServer(
+      plFolder,
+      "largest-win,largest-win,largest-win,largest-win",
+    );
+    const url = await clientUrl(plFolder, "pl");
+
+    // 1. Baseline upload count for two largest wins after a clean start.
+    const cleanCtx = await browser.newContext({ viewport: compactLand });
+    const cleanPage = await cleanCtx.newPage();
+    let cleanUploads: number;
+    try {
+      await cleanPage.clock.install();
+      await installWebGLMeter(cleanPage);
+      await cleanPage.goto(url);
+      await expect(cleanPage.getByRole("button", { name: "Spin" })).toBeEnabled(
+        { timeout: 15_000 },
+      );
+      await holdTime(cleanPage);
+      await drawLess(cleanPage);
+      await resetMeter(cleanPage);
+      await playFastRound(cleanPage);
+      await playFastRound(cleanPage);
+      const cleanSnap = await readMeter(cleanPage);
+      cleanUploads = cleanSnap.uploads.length;
+    } finally {
+      await cleanCtx.close();
+    }
+
+    // 2. Lose graphics during motion.ts import, restore 650 ms later, then play two largest wins.
+    const ctx = await browser.newContext({ viewport: compactLand });
+    const page = await ctx.newPage();
+    try {
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      page.on("console", (msg) => {
+        if (
+          msg.type() === "error" &&
+          !/context\s+lost|WEBGL_lose_context/i.test(msg.text())
+        ) {
+          errors.push(msg.text());
+        }
+      });
+      await installWebGLMeter(page);
+      await page.addInitScript(() => {
+        const origDesc = Object.getOwnPropertyDescriptor(
+          HTMLCanvasElement.prototype,
+          "getContext",
+        );
+        const orig: unknown = origDesc?.value;
+        if (typeof orig !== "function") return;
+        Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
+          configurable: true,
+          writable: true,
+          value(
+            this: HTMLCanvasElement,
+            type: string,
+            attrs?: unknown,
+          ): unknown {
+            const gl: unknown = Reflect.apply(orig, this, [type, attrs]);
+            if (
+              (type === "webgl2" || type === "webgl") &&
+              this.isConnected &&
+              (gl instanceof WebGLRenderingContext ||
+                (typeof WebGL2RenderingContext !== "undefined" &&
+                  gl instanceof WebGL2RenderingContext))
+            ) {
+              window.__gameGl = gl;
+              if (!window.__loseExt) {
+                window.__loseExt = gl.getExtension("WEBGL_lose_context");
+              }
+            }
+            return gl;
+          },
+        });
+      });
+
+      let hitGate!: () => void;
+      const hit = new Promise<void>((resolve) => {
+        hitGate = resolve;
+      });
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let intercepted = false;
+      await page.route(/stage\/motion\.ts/, async (route) => {
+        if (!intercepted) {
+          intercepted = true;
+          hitGate();
+          await released;
+        }
+        await route.continue();
+      });
+
+      await page.clock.install();
+      await page.goto(url, { waitUntil: "commit" });
+      await hit;
+      const lostOk = await page.evaluate(() => {
+        if (!window.__gameGl || !window.__loseExt) return false;
+        window.__loseExt.loseContext();
+        return window.__gameGl.isContextLost();
+      });
+      expect(lostOk, "must lose live WebGL context during motion import").toBe(
+        true,
+      );
+      release();
+
+      // Wait 650 ms while graphics are lost so modules initialize during the loss.
+      await new Promise((r) => setTimeout(r, 650));
+      await page.evaluate(() => {
+        window.__loseExt?.restoreContext();
+      });
+      await expect
+        .poll(() => page.evaluate(() => window.__gameGl?.isContextLost()), {
+          timeout: 15_000,
+        })
+        .toBe(false);
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
+        timeout: 15_000,
+      });
+
+      await holdTime(page);
+      await drawLess(page);
+      await resetMeter(page);
+      await playFastRound(page);
+      await playFastRound(page);
+
+      const restoredSnap = await readMeter(page);
+      expect(errors).toEqual([]);
+      expect(restoredSnap.shadersCompiled, "shaders after restore").toBe(0);
+      expect(restoredSnap.programsLinked, "programs after restore").toBe(0);
+      expect(
+        restoredSnap.uploads.length,
+        `two largest wins after motion-import context loss uploaded ${restoredSnap.uploads.length} pictures vs clean start ${cleanUploads}`,
+      ).toBeLessThanOrEqual(cleanUploads);
+    } finally {
+      await ctx.close();
+    }
   });
 
   test("single failed texture upload during preload is discarded so first use draws the picture whole", async ({
@@ -1489,6 +1645,10 @@ test.describe("picture budget and preload", () => {
           window.pictureBudgetProof.checkMergedOpenings(),
         );
         for (const r of merged) {
+          expect(
+            r.dpr,
+            `${r.name} requested density ${dpr} must actually draw at ${dpr}`,
+          ).toBe(dpr);
           expect(
             r.tooDarkCount,
             `${r.name} @dpr=${r.dpr}: ${r.tooDarkCount} pixels darker than sheet=${r.sheetRed} (minRed=${r.minRed})`,

@@ -512,28 +512,26 @@ test("turn, lost graphics, snap, stop, and 200 rounds leave no second picture or
     proof.advance(320);
     await out;
     const after = proof.canvasPixels().data;
-    // Exclude bottom-right spin button area (known Slice 5b fault) from pixel diff.
-    let maxOutsideSpin = 0;
+    let maxDiff = 0;
     for (let y = 0; y < c.height; y++) {
       for (let x = 0; x < c.width; x++) {
-        if (x >= c.width * 0.65 && y >= c.height * 0.78) continue;
         const o = (y * c.width + x) * 4;
         for (let ch = 0; ch < 3; ch++) {
           const d = Math.abs(after[o + ch]! - normalRef[o + ch]!);
-          if (d > maxOutsideSpin) maxOutsideSpin = d;
+          if (d > maxDiff) maxDiff = d;
         }
       }
     }
     return {
       movingBeforeLoss,
       lost,
-      maxOutsideSpin,
+      maxDiff,
       waiting: proof.waitingListeners(),
     };
   });
   expect(lostResult.movingBeforeLoss).toBe(true);
   expect(lostResult.lost).toBe(true);
-  expect(lostResult.maxOutsideSpin).toBeLessThanOrEqual(2);
+  expect(lostResult.maxDiff).toBeLessThanOrEqual(2);
   expect(lostResult.waiting).toBe(0);
 
   // 3. Snap mid-transition settles immediately with zero waiting listeners
