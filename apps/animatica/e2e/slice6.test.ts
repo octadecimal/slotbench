@@ -363,6 +363,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     page,
   }) => {
     const bundle = loadBundle(sampleRoot);
+    await page.clock.install();
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
@@ -389,9 +390,12 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await lenSlider.focus();
     await page.keyboard.press("ArrowRight");
 
-    // Back to big win (no corrective seek: sequence must stay near 650 ms on its own)
+    // Back to big win (no corrective seek: sequence must stay near 650 ms on its own).
+    // The test drives the clock: the sequence plays on, however slow the computer is.
+    await page.clock.pauseAt(Date.now() + 1000);
     await page.getByRole("button", { name: /Back to big win/i }).click();
     await expect(page.locator(".seq-strip")).toBeVisible();
+    await page.clock.runFor(48);
     const seqTime = await page.evaluate(() =>
       window.__animatica?.getSequenceTimeMs(),
     );
@@ -399,7 +403,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await expect(firstMovementBlock).toHaveAttribute("aria-pressed", "true");
     expect(seqTime).not.toBeNull();
     expect(seqTime ?? 0).toBeGreaterThanOrEqual(650);
-    expect(seqTime ?? 0).toBeLessThan(1200);
+    expect(seqTime ?? 0).toBeLessThanOrEqual(750);
     const stageShotAfter = await page.locator(".stage").screenshot();
     expect(Buffer.compare(stageShotBefore, stageShotAfter)).not.toBe(0);
   });
@@ -2683,6 +2687,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
           clips: bundle.motion.clips.filter((c) => c.id === "guardian-idle"),
         }
       : undefined;
+    await page.clock.install();
     await mountMockStore(page, {
       ...bundle,
       motion: singleIdleMotion,
@@ -2693,6 +2698,8 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
 
     await openMovementClip(page, "Pip the fox", "idle");
     await pauseIfPlaying(page);
+    // Spin ends on its own and brings this clip back, so the test drives the clock.
+    await page.clock.pauseAt(Date.now() + 1000);
     const startAt = await page.evaluate(
       () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? 0,
     );
@@ -2720,20 +2727,17 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
       .click();
     await expect(page.locator(".mov-panel")).toBeVisible();
     await expect(page.locator(".pvnote")).toBeVisible();
-    await expect
-      .poll(async () =>
-        Buffer.compare(
-          shotBefore,
-          await page.locator(".stage canvas").screenshot(),
-        ),
-      )
-      .not.toBe(0);
+    await page.clock.runFor(400);
+    const shotDuringSpin = await page.locator(".stage canvas").screenshot();
+    expect(Buffer.compare(shotBefore, shotDuringSpin)).not.toBe(0);
+    await expect(page.locator(".pvnote")).toBeVisible();
     expect(
       await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
     ).toBeCloseTo(700, 0);
 
     // Back to "This clip": exact same time, exact same canvas picture & mesh X, paused, Play button ready
     await thisClipBtn.click();
+    await page.clock.runFor(32);
     await expect(page.locator(".pvnote")).toHaveCount(0);
     await expect(thisClipBtn).toHaveAttribute("aria-checked", "true");
     expect(
