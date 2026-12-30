@@ -334,8 +334,7 @@ export function StudioProvider({
   openEffectIdRef.current = openEffectId;
   const openMovementIdRef = useRef<string | null>(null);
   openMovementIdRef.current = openMovementId;
-  const prevOpenMovementForPlayRef = useRef<string | null>(null);
-  const prevOpenForPlayRef = prevOpenMovementForPlayRef;
+  const prevOpenForPlayRef = useRef<string | null>(null);
   const selectionRef = useRef<SelectionTarget | null>(null);
   selectionRef.current = selection;
   const playingBeforeMomentRef = useRef<boolean | null>(null);
