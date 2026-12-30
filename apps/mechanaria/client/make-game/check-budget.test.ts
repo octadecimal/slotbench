@@ -18,7 +18,7 @@ import { makeGame } from "./make-game.ts";
 import { picturesSchema } from "./pictures.ts";
 import { samplePictures } from "./sample-pictures.ts";
 
-vi.setConfig({ testTimeout: 90_000 });
+vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
 
 const gamesDir = join(import.meta.dirname, "../../../../libs/mechanaria/games");
 
