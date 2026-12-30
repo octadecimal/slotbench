@@ -1641,20 +1641,27 @@ test('phone Refine cutout exposes compact brush controls when Inspector is colla
       const docOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
       expect(docOverflow).toBe(false);
 
-      // Zero-inset padding stays 10px and phone overlay footer includes env(safe-area-inset-bottom, 0px).
+      // Zero-inset padding stays 10px; nonzero bottom safe area keeps all rows above the inset.
       const zeroPad = await footer.evaluate(el => parseFloat(getComputedStyle(el).paddingBottom));
       expect(zeroPad).toBe(10);
-      const hasSafeAreaRule = await page.evaluate(() => {
-        for (const sheet of document.styleSheets) {
-          for (const rule of sheet.cssRules) {
-            if (rule instanceof CSSStyleRule && rule.selectorText === '.workbench > .workbench-footer') {
-              if (rule.style.paddingBottom.includes('env(safe-area-inset-bottom')) return true;
-            }
-          }
+      const cdp = await page.context().newCDPSession(page);
+      try {
+        await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 34 } });
+        const safePad = await footer.evaluate(el => parseFloat(getComputedStyle(el).paddingBottom));
+        expect(safePad).toBe(44);
+        const buttonBoxes = await footer.locator('button').evaluateAll(els =>
+          els.map(el => {
+            const r = el.getBoundingClientRect();
+            return { text: el.textContent?.trim(), bottom: r.bottom };
+          }),
+        );
+        for (const item of buttonBoxes) {
+          expect(item.bottom, `${item.text} at ${width}px above 34px safe area`).toBeLessThanOrEqual(height - 34);
         }
-        return false;
-      });
-      expect(hasSafeAreaRule).toBe(true);
+      } finally {
+        await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 0 } });
+        await cdp.detach();
+      }
     }
 
     // Paint a mark while collapsed, toggle Remove, and verify marks are preserved across opening AND closing Inspector.
