@@ -29,6 +29,7 @@ import {
 import { StudioIcon } from "../../icons.tsx";
 import { useStudio } from "../../studio-context.tsx";
 import { formatClipRowKb } from "./format-sizes.ts";
+import { useSliderGesture } from "./use-slider-gesture.ts";
 
 function placeToValue(place: Place): string {
   switch (place.kind) {
@@ -60,17 +61,6 @@ function valueToPlace(value: string): Place | undefined {
   return undefined;
 }
 
-const SLIDER_KEYS = new Set([
-  "ArrowLeft",
-  "ArrowRight",
-  "ArrowUp",
-  "ArrowDown",
-  "Home",
-  "End",
-  "PageUp",
-  "PageDown",
-]);
-
 function EffectSlider({
   id,
   label,
@@ -100,7 +90,7 @@ function EffectSlider({
   readonly display?: string;
   readonly stretchRange?: boolean;
   readonly disabledReason?: string | undefined;
-  readonly onChange: (next: number) => void;
+  readonly onChange: (next: number) => boolean;
   readonly onPointerDown: (e: ReactPointerEvent<HTMLInputElement>) => void;
   readonly onPointerUp: (e: ReactPointerEvent<HTMLInputElement>) => void;
   readonly onLostPointerCapture: (
@@ -141,7 +131,9 @@ function EffectSlider({
           disabled={disabledReason !== undefined}
           title={disabledReason}
           onChange={(e) => {
-            onChange(Number(e.currentTarget.value));
+            if (!onChange(Number(e.currentTarget.value))) {
+              e.currentTarget.value = value.toString();
+            }
           }}
           onPointerDown={onPointerDown}
           onPointerUp={onPointerUp}
@@ -216,35 +208,11 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
     values: EffectControlValues;
     lastEmittedJson: string;
   } | null>(null);
-  const sliderGestureRef = useRef<{
-    readonly owner: string;
-    readonly sliderId: string;
-    readonly mode: "pointer" | "key";
-    readonly pointerId?: number;
-    readonly key?: string;
-  } | null>(null);
-
-  useEffect(() => {
-    if (!studio) return;
-    const onPointerUp = (e: PointerEvent) => {
-      const g = sliderGestureRef.current;
-      if (!g || g.mode !== "pointer" || g.pointerId !== e.pointerId) return;
-      sliderGestureRef.current = null;
-      studio.endGesture(g.owner);
-    };
-    const onPointerCancel = (e: PointerEvent) => {
-      const g = sliderGestureRef.current;
-      if (!g || g.mode !== "pointer" || g.pointerId !== e.pointerId) return;
-      sliderGestureRef.current = null;
-      studio.cancelGesture(g.owner);
-    };
-    window.addEventListener("pointerup", onPointerUp, true);
-    window.addEventListener("pointercancel", onPointerCancel, true);
-    return () => {
-      window.removeEventListener("pointerup", onPointerUp, true);
-      window.removeEventListener("pointercancel", onPointerCancel, true);
-    };
-  }, [studio]);
+  const { sliderHandlers, applySliderChange } = useSliderGesture(
+    "effect",
+    clip.id,
+    studio,
+  );
 
   if (rememberedClipId !== clip.id) {
     setRememberedClipId(clip.id);
@@ -301,11 +269,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
     examplePositionFor,
     setExamplePositionFor,
     runCommand,
-    beginGesture,
-    hasActiveGesture,
     runGestureCommand,
-    endGesture,
-    cancelGesture,
     pictureErrors,
   } = studio;
 
@@ -324,154 +288,31 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
     ? "not known"
     : formatClipRowKb(sizeEntry.recipeBytes).text;
 
-  const handleSliderPointerDown = (
-    sliderId: string,
-    e: ReactPointerEvent<HTMLInputElement>,
-  ) => {
-    if (e.button !== 0) return;
-    if (hasActiveGesture()) {
-      e.preventDefault();
-      return;
-    }
-    const owner = `effect:${clip.id}:ptr:${sliderId}:${e.pointerId.toString()}`;
-    if (beginGesture(owner)) {
-      sliderGestureRef.current = {
-        owner,
-        sliderId,
-        mode: "pointer",
-        pointerId: e.pointerId,
-      };
-    }
-  };
-
-  const handleSliderPointerUp = (
-    sliderId: string,
-    e: ReactPointerEvent<HTMLInputElement>,
-  ) => {
-    const g = sliderGestureRef.current;
-    if (
-      g &&
-      g.mode === "pointer" &&
-      g.sliderId === sliderId &&
-      g.pointerId === e.pointerId
-    ) {
-      sliderGestureRef.current = null;
-      endGesture(g.owner);
-    }
-  };
-
-  const handleSliderLostPointerCapture = (
-    sliderId: string,
-    e: ReactPointerEvent<HTMLInputElement>,
-  ) => {
-    const g = sliderGestureRef.current;
-    if (
-      g &&
-      g.mode === "pointer" &&
-      g.sliderId === sliderId &&
-      g.pointerId === e.pointerId
-    ) {
-      sliderGestureRef.current = null;
-      cancelGesture(g.owner);
-    }
-  };
-
-  const handleSliderKeyDown = (
-    sliderId: string,
-    e: ReactKeyboardEvent<HTMLInputElement>,
-  ) => {
-    if (!SLIDER_KEYS.has(e.key)) return;
-    if (!e.repeat) {
-      if (hasActiveGesture()) {
-        e.preventDefault();
-        return;
-      }
-      const owner = `effect:${clip.id}:key:${sliderId}:${e.key}`;
-      if (beginGesture(owner)) {
-        sliderGestureRef.current = {
-          owner,
-          sliderId,
-          mode: "key",
-          key: e.key,
-        };
-      }
-    } else {
-      const g = sliderGestureRef.current;
-      if (
-        !g ||
-        g.mode !== "key" ||
-        g.sliderId !== sliderId ||
-        g.key !== e.key
-      ) {
-        e.preventDefault();
-      }
-    }
-  };
-
-  const handleSliderKeyUp = (
-    sliderId: string,
-    e: ReactKeyboardEvent<HTMLInputElement>,
-  ) => {
-    const g = sliderGestureRef.current;
-    if (g && g.mode === "key" && g.sliderId === sliderId && g.key === e.key) {
-      sliderGestureRef.current = null;
-      endGesture(g.owner);
-    }
-  };
-
-  const handleSliderBlur = (sliderId: string) => {
-    const g = sliderGestureRef.current;
-    if (g && g.sliderId === sliderId) {
-      sliderGestureRef.current = null;
-      endGesture(g.owner);
-    }
-  };
-
-  const sliderHandlers = (sliderId: string) => ({
-    onPointerDown: (e: ReactPointerEvent<HTMLInputElement>) => {
-      handleSliderPointerDown(sliderId, e);
-    },
-    onPointerUp: (e: ReactPointerEvent<HTMLInputElement>) => {
-      handleSliderPointerUp(sliderId, e);
-    },
-    onLostPointerCapture: (e: ReactPointerEvent<HTMLInputElement>) => {
-      handleSliderLostPointerCapture(sliderId, e);
-    },
-    onKeyDown: (e: ReactKeyboardEvent<HTMLInputElement>) => {
-      handleSliderKeyDown(sliderId, e);
-    },
-    onKeyUp: (e: ReactKeyboardEvent<HTMLInputElement>) => {
-      handleSliderKeyUp(sliderId, e);
-    },
-    onBlur: () => {
-      handleSliderBlur(sliderId);
-    },
-  });
-
-  const applyValues = (patch: EffectControlValues, sliderId?: string) => {
+  const applyValues = (
+    patch: EffectControlValues,
+    sliderId?: string,
+  ): boolean => {
     const session = baseSessionRef.current;
-    if (!session) return;
-    if (sliderId !== undefined) {
-      const g = sliderGestureRef.current;
-      if (g && g.sliderId === sliderId) {
-        if (!hasActiveGesture()) return;
-        const nextValues: EffectControlValues = { ...session.values, ...patch };
-        const nextClip = buildEffectFromBase(session.base, nextValues);
-        session.values = nextValues;
-        session.lastEmittedJson = JSON.stringify(nextClip);
+    if (!session) return false;
+    const commitPatch = (gestureOwner: string | undefined) => {
+      const nextValues: EffectControlValues = { ...session.values, ...patch };
+      const nextClip = buildEffectFromBase(session.base, nextValues);
+      session.values = nextValues;
+      session.lastEmittedJson = JSON.stringify(nextClip);
+      if (gestureOwner !== undefined) {
         runGestureCommand(
           { kind: "change-clip", clipId: clip.id, clip: nextClip },
-          g.owner,
+          gestureOwner,
         );
-        return;
+      } else {
+        runCommand({ kind: "change-clip", clipId: clip.id, clip: nextClip });
       }
-      if (hasActiveGesture()) return;
+    };
+    if (sliderId !== undefined) {
+      return applySliderChange(sliderId, commitPatch);
     }
-    const nextValues: EffectControlValues = { ...session.values, ...patch };
-    const nextClip = buildEffectFromBase(session.base, nextValues);
-    session.values = nextValues;
-    session.lastEmittedJson = JSON.stringify(nextClip);
-    runCommand({ kind: "change-clip", clipId: clip.id, clip: nextClip });
+    commitPatch(undefined);
+    return true;
   };
 
   const changePlace = (nextPlace: Place) => {
@@ -801,9 +642,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 unit={controls.emissionKind === "stream" ? " a sec." : ""}
                 stretchRange={false}
                 disabledReason={controls.disabled.amount}
-                onChange={(v) => {
-                  applyValues({ amount: v }, "amount");
-                }}
+                onChange={(v) => applyValues({ amount: v }, "amount")}
                 {...sliderHandlers("amount")}
               />
               {controls.atLimit ? (
@@ -825,9 +664,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                   step={5}
                   unit="%"
                   disabledReason={controls.disabled.speed}
-                  onChange={(v) => {
-                    applyValues({ speedPct: v }, "speed");
-                  }}
+                  onChange={(v) => applyValues({ speedPct: v }, "speed")}
                   {...sliderHandlers("speed")}
                 />
               ) : null}
@@ -841,9 +678,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 step={5}
                 unit="%"
                 disabledReason={controls.disabled.width}
-                onChange={(v) => {
-                  applyValues({ widthPct: v }, "width");
-                }}
+                onChange={(v) => applyValues({ widthPct: v }, "width")}
                 {...sliderHandlers("width")}
               />
 
@@ -857,9 +692,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                   step={5}
                   unit="%"
                   disabledReason={controls.disabled.spin}
-                  onChange={(v) => {
-                    applyValues({ spinPct: v }, "spin");
-                  }}
+                  onChange={(v) => applyValues({ spinPct: v }, "spin")}
                   {...sliderHandlers("spin")}
                 />
               ) : null}
@@ -873,9 +706,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 step={5}
                 unit="%"
                 disabledReason={controls.disabled.size}
-                onChange={(v) => {
-                  applyValues({ sizePct: v }, "size");
-                }}
+                onChange={(v) => applyValues({ sizePct: v }, "size")}
                 {...sliderHandlers("size")}
               />
 
@@ -901,9 +732,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 step={1}
                 unit="°"
                 disabledReason={controls.disabled.angle}
-                onChange={(v) => {
-                  applyValues({ angleDeg: v }, "angle");
-                }}
+                onChange={(v) => applyValues({ angleDeg: v }, "angle")}
                 {...sliderHandlers("angle")}
               />
               <EffectSlider
@@ -915,9 +744,9 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 step={1}
                 unit="%"
                 disabledReason={controls.disabled.width}
-                onChange={(v) => {
-                  applyValues({ sheenWidthPct: v }, "sheen-width");
-                }}
+                onChange={(v) =>
+                  applyValues({ sheenWidthPct: v }, "sheen-width")
+                }
                 {...sliderHandlers("sheen-width")}
               />
               <EffectSlider
@@ -928,9 +757,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 max={100}
                 step={5}
                 unit="%"
-                onChange={(v) => {
-                  applyValues({ strengthPct: v }, "strength");
-                }}
+                onChange={(v) => applyValues({ strengthPct: v }, "strength")}
                 {...sliderHandlers("strength")}
               />
               <EffectSlider
@@ -943,9 +770,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 unit=" s"
                 display={controls.everySec.toFixed(1)}
                 disabledReason={controls.disabled.every}
-                onChange={(v) => {
-                  applyValues({ everySec: v }, "every");
-                }}
+                onChange={(v) => applyValues({ everySec: v }, "every")}
                 {...sliderHandlers("every")}
               />
               <ColorRow
@@ -968,9 +793,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 step={1}
                 unit=" px"
                 disabledReason={controls.disabled.reach}
-                onChange={(v) => {
-                  applyValues({ reachPx: v }, "reach");
-                }}
+                onChange={(v) => applyValues({ reachPx: v }, "reach")}
                 {...sliderHandlers("reach")}
               />
               <EffectSlider
@@ -981,9 +804,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 max={100}
                 step={5}
                 unit="%"
-                onChange={(v) => {
-                  applyValues({ strengthPct: v }, "strength");
-                }}
+                onChange={(v) => applyValues({ strengthPct: v }, "strength")}
                 {...sliderHandlers("strength")}
               />
               <ColorRow
@@ -1041,9 +862,9 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
               display={controls.lastsSec.toFixed(1)}
               stretchRange={false}
               disabledReason={controls.disabled.lasts}
-              onChange={(v) => {
-                applyValues({ lastsMs: Math.round(v * 1000) }, "lasts");
-              }}
+              onChange={(v) =>
+                applyValues({ lastsMs: Math.round(v * 1000) }, "lasts")
+              }
               {...sliderHandlers("lasts")}
             />
           ) : null}

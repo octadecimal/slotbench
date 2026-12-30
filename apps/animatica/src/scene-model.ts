@@ -887,18 +887,24 @@ function matrixBox(size: { width: number; height: number }, transform: Matrix) {
 }
 
 interface RestSceneCache {
-  readonly sceneId: BuiltScene["sceneId"];
-  readonly hierarchy: BuiltScene["hierarchy"];
-  readonly layouts: BuiltScene["layouts"];
-  readonly variants: BuiltScene["variants"];
-  readonly grid: BuiltScene["grid"];
-  readonly looks: BuiltScene["looks"];
+  readonly scene: BuiltScene;
   readonly layout: LayoutName;
   readonly shownPictures: ReadonlyMap<string, string>;
   readonly drawn: ReturnType<typeof drawScene>;
 }
 
 let restSceneCache: RestSceneCache | undefined;
+
+function sameSceneWithoutAnimation(a: BuiltScene, b: BuiltScene): boolean {
+  const keysA = Object.keys(a).filter((k) => k !== "animation");
+  const keysB = Object.keys(b).filter((k) => k !== "animation");
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (!Object.hasOwn(b, key)) return false;
+    if (Reflect.get(a, key) !== Reflect.get(b, key)) return false;
+  }
+  return true;
+}
 
 function restSceneDrawing(
   scene: BuiltScene,
@@ -911,24 +917,14 @@ function restSceneDrawing(
   if (
     restSceneCache !== undefined &&
     restSceneCache.layout === layout &&
-    restSceneCache.sceneId === scene.sceneId &&
-    restSceneCache.hierarchy === scene.hierarchy &&
-    restSceneCache.layouts === scene.layouts &&
-    restSceneCache.variants === scene.variants &&
-    restSceneCache.grid === scene.grid &&
-    restSceneCache.looks === scene.looks
+    sameSceneWithoutAnimation(restSceneCache.scene, scene)
   ) {
     return restSceneCache;
   }
   const shownPictures = scenePictures(drawableScene, layout);
   const drawn = drawScene(drawableScene, 0, { layout, lighting: false });
   restSceneCache = {
-    sceneId: scene.sceneId,
-    hierarchy: scene.hierarchy,
-    layouts: scene.layouts,
-    variants: scene.variants,
-    grid: scene.grid,
-    looks: scene.looks,
+    scene,
     layout,
     shownPictures,
     drawn,

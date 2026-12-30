@@ -294,29 +294,34 @@ describe("buildMotionTrace", () => {
     expect(zeroTrace.legend).toBe("");
     expect(zeroTrace.thickPoints).toBe("0.0,34.0 1000.0,34.0");
 
-    // Closely spaced keys are sampled
-    const closeKeys: Movement = {
-      kind: "movement",
-      id: "close-keys",
-      name: "spike",
-      target: rig.target,
-      length: 600000,
-      strength: 1,
-      hold: 0,
-      easing: "even",
-      whole: [
-        { at: 0, pose: [0, 0, 0, 1, 1] },
-        { at: 0.501, pose: [0, 0, 0, 1, 1] },
-        { at: 0.502, pose: [0, -30, 0, 1, 1] },
-        { at: 0.503, pose: [0, 0, 0, 1, 1] },
-        { at: 1, pose: [0, 0, 0, 1, 1] },
-      ],
-      bones: [],
-    };
-    const closePts = parsePoints(
-      buildMotionTrace(closeKeys, rig, 600000).thickPoints,
-    );
-    expect(Math.min(...closePts.map((p) => p.y))).toBeLessThan(25);
+    // Closely spaced keys are sampled under all four feels (even, soft, snappy, bouncy)
+    for (const feel of ["even", "soft", "snappy", "bouncy"] as const) {
+      const closeKeys: Movement = {
+        kind: "movement",
+        id: `close-keys-${feel}`,
+        name: "spike",
+        target: rig.target,
+        length: 600000,
+        strength: 1,
+        hold: 0,
+        easing: feel,
+        whole: [
+          { at: 0, pose: [0, 0, 0, 1, 1] },
+          { at: 0.351, pose: [0, 0, 0, 1, 1] },
+          { at: 0.352, pose: [0, -30, 0, 1, 1] },
+          { at: 0.353, pose: [0, 0, 0, 1, 1] },
+          { at: 1, pose: [0, 0, 0, 1, 1] },
+        ],
+        bones: [],
+      };
+      const closePts = parsePoints(
+        buildMotionTrace(closeKeys, rig, 600000).thickPoints,
+      );
+      expect(
+        Math.min(...closePts.map((p) => p.y)),
+        `short key under feel "${feel}" should appear in thick trace`,
+      ).toBeLessThan(25);
+    }
 
     // 0 -> 2pi rotation is monotonic without wraparound jump
     const fullTurn: Movement = {

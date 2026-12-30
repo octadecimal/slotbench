@@ -61,6 +61,7 @@ export interface AnimaticaHarness {
   ) => Place | null;
   readonly seekSequence: (timeMs: number) => void;
   readonly getSequenceTimeMs: () => number | null;
+  readonly getMovementTimeMs: () => number | null;
   readonly getMotionTraceBuildCount: () => number;
   readonly runCommand: (command: DocumentCommand) => boolean;
   readonly reopenCount: () => number;
@@ -1563,6 +1564,7 @@ export function StudioProvider({
         liveRef.current?.seekSequence(timeMs);
       },
       getSequenceTimeMs: () => liveRef.current?.getSequenceTimeMs() ?? null,
+      getMovementTimeMs: () => liveRef.current?.getMovementTimeMs() ?? null,
       getMotionTraceBuildCount,
       runCommand: (command) => {
         const doc = docRef.current;

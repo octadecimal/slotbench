@@ -11,11 +11,11 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useStudio } from "../../studio-context.tsx";
 import { buildMotionTrace } from "./movement-trace.ts";
+import { useSliderGesture } from "./use-slider-gesture.ts";
 
 const HANDLE_HIT_RADIUS_PX = 24;
 const LINE_CLEARANCE_PX = 8;
@@ -34,23 +34,30 @@ function measureLoopLabelPx(text: string): number {
   return Math.ceil(text.length * 5.6);
 }
 
-const HANDLE_KEYS = new Set([
-  "ArrowLeft",
-  "ArrowRight",
-  "ArrowUp",
-  "ArrowDown",
-  "Home",
-  "End",
-  "PageUp",
-  "PageDown",
-]);
-
 function formatMovementSec(ms: number): string {
   const roundedTenths = Math.round(ms / 100) * 100;
   if (Math.abs(ms - roundedTenths) < 0.5) {
     return (roundedTenths / 1000).toFixed(1);
   }
   return Number((ms / 1000).toFixed(3)).toString();
+}
+
+function sameTraceFields(
+  a: Movement | undefined,
+  b: Movement | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.id === b.id &&
+    a.length === b.length &&
+    a.hold === b.hold &&
+    a.strength === b.strength &&
+    a.easing === b.easing &&
+    a.whole === b.whole &&
+    a.bones === b.bones &&
+    a.pictures === b.pictures
+  );
 }
 
 interface LabelPlacement {
@@ -131,16 +138,6 @@ export function computeLoopLabelPlacement(
   };
 }
 
-interface ActiveLoopDrag {
-  readonly handle: "a" | "b";
-  readonly pointerId: number;
-  readonly startX: number;
-  readonly startValueMs: number;
-  readonly trackWidth: number;
-  readonly displayDurationMs: number;
-  readonly owner: string;
-}
-
 export function MovementStrip() {
   const studio = useStudio();
   const openMovementId = studio?.openMovementId ?? null;
@@ -151,28 +148,24 @@ export function MovementStrip() {
         )
       : undefined;
   const movement = clip?.kind === "movement" ? clip : undefined;
+  const { beginPointerDrag, keyControlHandlers } = useSliderGesture(
+    "movement",
+    movement?.id ?? "",
+    studio,
+  );
 
   const trackRef = useRef<HTMLDivElement | null>(null);
   const playheadRef = useRef<HTMLDivElement | null>(null);
-  const dragRef = useRef<ActiveLoopDrag | null>(null);
-  const keyGestureRef = useRef<{
-    readonly handle: "a" | "b";
-    readonly owner: string;
-    readonly key: string;
-  } | null>(null);
-  const cancelledKeyRef = useRef<string | null>(null);
   const [trackWidthPx, setTrackWidthPx] = useState(0);
 
-  // Track Undo depth while this clip is open so the dashed line belongs to
-  // the last finished step (removed on Undo, restored on Redo).
+  // Show the clip before the last finished step or Redo; nothing directly after
+  // opening the clip or directly after Undo (no permanent lower bound on depth).
   const undoTrackRef = useRef<{
     clipId: string | null;
-    minUndoDepth: number;
     lastUndoDepth: number;
     showDashed: boolean;
   }>({
     clipId: null,
-    minUndoDepth: 0,
     lastUndoDepth: 0,
     showDashed: false,
   });
@@ -193,14 +186,12 @@ export function MovementStrip() {
   if (undoTrackRef.current.clipId !== openMovementId) {
     undoTrackRef.current = {
       clipId: openMovementId,
-      minUndoDepth: undoDepth,
       lastUndoDepth: undoDepth,
       showDashed: false,
     };
   } else if (undoDepth !== undoTrackRef.current.lastUndoDepth) {
     undoTrackRef.current.showDashed =
-      undoDepth > undoTrackRef.current.lastUndoDepth &&
-      undoDepth > undoTrackRef.current.minUndoDepth;
+      undoDepth > undoTrackRef.current.lastUndoDepth;
     undoTrackRef.current.lastUndoDepth = undoDepth;
   }
 
@@ -219,11 +210,8 @@ export function MovementStrip() {
       )
     : undefined;
 
-  const fullTimeMs = movement ? movement.length + movement.hold : 0;
-  const prevFullTimeMs = prevClip ? prevClip.length + prevClip.hold : 0;
-  const displayDurationMs = Math.max(1, fullTimeMs, prevFullTimeMs);
-
-  // Throttle trace recomputation to at most once per animation frame during a drag.
+  // Throttle active clip snapshot to at most once per animation frame during a drag
+  // so both the motion line and its time scale come from the same moment.
   const [renderedClip, setRenderedClip] = useState<Movement | undefined>(
     movement,
   );
@@ -256,36 +244,46 @@ export function MovementStrip() {
     };
   }, []);
 
-  const activeTraceClip = renderedClip ?? movement;
-  const traceClipRef = useRef<Movement | undefined>(activeTraceClip);
-  if (
-    activeTraceClip === undefined ||
-    traceClipRef.current === undefined ||
-    activeTraceClip.id !== traceClipRef.current.id ||
-    activeTraceClip.length !== traceClipRef.current.length ||
-    activeTraceClip.hold !== traceClipRef.current.hold ||
-    activeTraceClip.strength !== traceClipRef.current.strength ||
-    activeTraceClip.easing !== traceClipRef.current.easing ||
-    activeTraceClip.whole !== traceClipRef.current.whole ||
-    activeTraceClip.bones !== traceClipRef.current.bones ||
-    activeTraceClip.pictures !== traceClipRef.current.pictures
-  ) {
-    traceClipRef.current = activeTraceClip;
+  const displayClip =
+    renderedClip && movement && renderedClip.id === movement.id
+      ? renderedClip
+      : movement;
+
+  const traceClipRef = useRef<Movement | undefined>(displayClip);
+  if (!sameTraceFields(displayClip, traceClipRef.current)) {
+    traceClipRef.current = displayClip;
   }
   const traceSourceClip = traceClipRef.current;
 
+  const prevSourceRef = useRef<Movement | undefined>(prevClip);
+  if (!sameTraceFields(prevClip, prevSourceRef.current)) {
+    prevSourceRef.current = prevClip;
+  }
+  const prevSourceClip = prevSourceRef.current;
+
+  const activeFullTimeMs = traceSourceClip
+    ? traceSourceClip.length + traceSourceClip.hold
+    : 0;
+  const prevFullTimeMs = prevSourceClip
+    ? prevSourceClip.length + prevSourceClip.hold
+    : 0;
+  const displayDurationMs = Math.max(1, activeFullTimeMs, prevFullTimeMs);
+
+  // Each trace is built once on its own timeline [0, fullTime] and scaled onto displayDurationMs in SVG.
   const trace = useMemo(
     () =>
       traceSourceClip
-        ? buildMotionTrace(traceSourceClip, rig, displayDurationMs)
+        ? buildMotionTrace(traceSourceClip, rig, activeFullTimeMs)
         : null,
-    [traceSourceClip, displayDurationMs, rig],
+    [activeFullTimeMs, rig, traceSourceClip],
   );
 
   const prevTrace = useMemo(
     () =>
-      prevClip ? buildMotionTrace(prevClip, rig, displayDurationMs) : null,
-    [displayDurationMs, prevClip, rig],
+      prevSourceClip
+        ? buildMotionTrace(prevSourceClip, rig, prevFullTimeMs)
+        : null,
+    [prevFullTimeMs, prevSourceClip, rig],
   );
 
   const trackWidthRef = useRef(0);
@@ -338,128 +336,21 @@ export function MovementStrip() {
     };
   }, [hasMovement, studio]);
 
-  // Global pointer listeners for smooth loop handle dragging outside the track.
-  useEffect(() => {
-    if (!studio || !movement) return;
-    const onPointerMove = (e: PointerEvent) => {
-      const drag = dragRef.current;
-      if (!drag || drag.pointerId !== e.pointerId) return;
-      if (!studio.hasActiveGesture()) {
-        dragRef.current = null;
-        return;
-      }
-      const deltaMs =
-        drag.trackWidth > 0
-          ? ((e.clientX - drag.startX) / drag.trackWidth) *
-            drag.displayDurationMs
-          : 0;
-      const rawMs = drag.startValueMs + deltaMs;
-      const curLoop = movement.loop;
-      if (!curLoop) return;
-      const curFull = movement.length + movement.hold;
-      const curEnd = Math.min(curLoop.end, curFull);
-      const nextLoop =
-        drag.handle === "a"
-          ? {
-              start:
-                clampMovementLoopStartMs(rawMs, curEnd) ===
-                clampMovementLoopStartMs(drag.startValueMs, curEnd)
-                  ? drag.startValueMs
-                  : clampMovementLoopStartMs(rawMs, curEnd),
-              end: curEnd,
-            }
-          : {
-              start: curLoop.start,
-              end:
-                clampMovementLoopEndMs(rawMs, curLoop.start, curFull) ===
-                clampMovementLoopEndMs(
-                  drag.startValueMs,
-                  curLoop.start,
-                  curFull,
-                )
-                  ? drag.startValueMs
-                  : clampMovementLoopEndMs(rawMs, curLoop.start, curFull),
-            };
-      studio.runGestureCommand(
-        {
-          kind: "set-movement-loop",
-          clipId: movement.id,
-          loop: nextLoop,
-        },
-        drag.owner,
-      );
-    };
-    const onPointerUp = (e: PointerEvent) => {
-      const drag = dragRef.current;
-      if (!drag || drag.pointerId !== e.pointerId) return;
-      dragRef.current = null;
-      if (!studio.hasActiveGesture()) return;
-      studio.endGesture(drag.owner);
-    };
-    const onPointerCancel = (e: PointerEvent) => {
-      const drag = dragRef.current;
-      if (!drag || drag.pointerId !== e.pointerId) return;
-      dragRef.current = null;
-      studio.cancelGesture(drag.owner);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      const drag = dragRef.current;
-      if (drag) {
-        dragRef.current = null;
-        studio.cancelGesture(drag.owner);
-        e.preventDefault();
-        e.stopPropagation();
-        return;
-      }
-      const keyG = keyGestureRef.current;
-      if (keyG) {
-        cancelledKeyRef.current = keyG.key;
-        keyGestureRef.current = null;
-        studio.cancelGesture(keyG.owner);
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    };
-    const onWindowBlur = () => {
-      const drag = dragRef.current;
-      if (drag) {
-        dragRef.current = null;
-        studio.cancelGesture(drag.owner);
-      }
-      const keyG = keyGestureRef.current;
-      if (keyG) {
-        cancelledKeyRef.current = keyG.key;
-        keyGestureRef.current = null;
-        studio.cancelGesture(keyG.owner);
-      }
-    };
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp, true);
-    window.addEventListener("pointercancel", onPointerCancel, true);
-    window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("blur", onWindowBlur);
-    return () => {
-      window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerup", onPointerUp, true);
-      window.removeEventListener("pointercancel", onPointerCancel, true);
-      window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("blur", onWindowBlur);
-    };
-  }, [movement, studio]);
-
   if (!studio || !movement || !trace) return null;
 
+  const fullTimeMs = movement.length + movement.hold;
   const isLooping = movementLoops(movement);
   const loopStart = movement.loop?.start ?? 0;
   const loopEnd = movement.loop
     ? Math.min(movement.loop.end, fullTimeMs)
     : fullTimeMs;
+  const visualLoopEnd = Math.min(loopEnd, activeFullTimeMs);
+  const visualLoopStart = Math.min(loopStart, visualLoopEnd);
 
   const labelPlacement = isLooping
     ? computeLoopLabelPlacement(
-        loopStart,
-        loopEnd,
+        visualLoopStart,
+        visualLoopEnd,
         displayDurationMs,
         trackWidthPx,
       )
@@ -470,19 +361,53 @@ export function MovementStrip() {
     e: ReactPointerEvent<HTMLElement>,
   ) => {
     const track = trackRef.current;
-    if (!track || !isLooping) return;
-    const owner = `movement-loop:${movement.id}:${handle}:${e.pointerId.toString()}`;
-    if (!studio.beginGesture(owner)) return;
-    e.preventDefault();
-    dragRef.current = {
-      handle,
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startValueMs: handle === "a" ? loopStart : loopEnd,
-      trackWidth: track.clientWidth,
-      displayDurationMs,
-      owner,
-    };
+    const storedLoop = committedClip?.loop ?? movement.loop;
+    if (!track || !isLooping || !storedLoop) return;
+    const startX = e.clientX;
+    const startTrackWidth = track.clientWidth;
+    const startDisplayDurationMs = displayDurationMs;
+    const startFullTimeMs = fullTimeMs;
+    const storedStart = storedLoop.start;
+    const storedEnd = storedLoop.end;
+    const visualEnd = Math.min(storedEnd, startFullTimeMs);
+    const startVisualMs = handle === "a" ? storedStart : visualEnd;
+    const clipId = movement.id;
+
+    beginPointerDrag(`loop-${handle}`, e, track, (moveEvent) => {
+      const deltaMs =
+        startTrackWidth > 0
+          ? ((moveEvent.clientX - startX) / startTrackWidth) *
+            startDisplayDurationMs
+          : 0;
+      const rawMs = startVisualMs + deltaMs;
+      if (handle === "a") {
+        const clamped = clampMovementLoopStartMs(rawMs, visualEnd);
+        const atStart =
+          clamped === clampMovementLoopStartMs(startVisualMs, visualEnd);
+        return {
+          kind: "set-movement-loop",
+          clipId,
+          loop: atStart
+            ? { start: storedStart, end: storedEnd }
+            : { start: clamped, end: visualEnd },
+        };
+      }
+      const clamped = clampMovementLoopEndMs(
+        rawMs,
+        storedStart,
+        startFullTimeMs,
+      );
+      const atStart =
+        clamped ===
+        clampMovementLoopEndMs(startVisualMs, storedStart, startFullTimeMs);
+      return {
+        kind: "set-movement-loop",
+        clipId,
+        loop: atStart
+          ? { start: storedStart, end: storedEnd }
+          : { start: storedStart, end: clamped },
+      };
+    });
   };
 
   const handleTrackPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -509,102 +434,64 @@ export function MovementStrip() {
     }
   };
 
-  const handleSliderKeyDown = (
-    handle: "a" | "b",
-    e: ReactKeyboardEvent<HTMLButtonElement>,
-  ) => {
-    if (!HANDLE_KEYS.has(e.key) || !isLooping) return;
-    e.preventDefault();
-    if (e.repeat) {
-      if (cancelledKeyRef.current === e.key) return;
-      const g = keyGestureRef.current;
-      if (!g || g.handle !== handle || g.key !== e.key) return;
-      if (!studio.hasActiveGesture()) {
-        cancelledKeyRef.current = e.key;
-        keyGestureRef.current = null;
-        return;
+  const loopKeyHandlers = (handle: "a" | "b") =>
+    keyControlHandlers(`loop-${handle}`, (key) => {
+      if (!isLooping) return null;
+      const step =
+        key === "PageUp" || key === "PageDown"
+          ? MOVEMENT_LOOP_STEP_MS * 5
+          : MOVEMENT_LOOP_STEP_MS;
+      const curVal = handle === "a" ? loopStart : loopEnd;
+      let nextVal = curVal;
+      if (key === "ArrowLeft" || key === "ArrowDown" || key === "PageDown") {
+        nextVal = curVal - step;
+      } else if (
+        key === "ArrowRight" ||
+        key === "ArrowUp" ||
+        key === "PageUp"
+      ) {
+        nextVal = curVal + step;
+      } else if (key === "Home") {
+        nextVal = 0;
+      } else if (key === "End") {
+        nextVal = fullTimeMs;
       }
-    } else {
-      if (cancelledKeyRef.current === e.key) {
-        cancelledKeyRef.current = null;
+      const storedLoop = committedClip?.loop;
+      const nextLoop =
+        handle === "a"
+          ? {
+              start: clampMovementLoopStartMs(nextVal, loopEnd),
+              end: loopEnd,
+            }
+          : {
+              start: loopStart,
+              end: clampMovementLoopEndMs(nextVal, loopStart, fullTimeMs),
+            };
+      if (
+        storedLoop &&
+        nextLoop.start === storedLoop.start &&
+        nextLoop.end === Math.min(storedLoop.end, fullTimeMs)
+      ) {
+        return {
+          kind: "set-movement-loop",
+          clipId: movement.id,
+          loop: { start: storedLoop.start, end: storedLoop.end },
+        };
       }
-      const owner = `movement-loop-key:${movement.id}:${handle}:${e.key}`;
-      if (!studio.beginGesture(owner)) return;
-      keyGestureRef.current = { handle, owner, key: e.key };
-    }
-    const g = keyGestureRef.current;
-    if (!g || g.handle !== handle) return;
-    const activeOwner = g.owner;
-    const step =
-      e.key === "PageUp" || e.key === "PageDown"
-        ? MOVEMENT_LOOP_STEP_MS * 5
-        : MOVEMENT_LOOP_STEP_MS;
-    const curVal = handle === "a" ? loopStart : loopEnd;
-    let nextVal = curVal;
-    if (
-      e.key === "ArrowLeft" ||
-      e.key === "ArrowDown" ||
-      e.key === "PageDown"
-    ) {
-      nextVal = curVal - step;
-    } else if (
-      e.key === "ArrowRight" ||
-      e.key === "ArrowUp" ||
-      e.key === "PageUp"
-    ) {
-      nextVal = curVal + step;
-    } else if (e.key === "Home") {
-      nextVal = 0;
-    } else if (e.key === "End") {
-      nextVal = fullTimeMs;
-    }
-    const nextLoop =
-      handle === "a"
-        ? {
-            start: clampMovementLoopStartMs(nextVal, loopEnd),
-            end: loopEnd,
-          }
-        : {
-            start: loopStart,
-            end: clampMovementLoopEndMs(nextVal, loopStart, fullTimeMs),
-          };
-    studio.runGestureCommand(
-      {
+      return {
         kind: "set-movement-loop",
         clipId: movement.id,
         loop: nextLoop,
-      },
-      activeOwner,
-    );
-  };
+      };
+    });
 
-  const handleSliderKeyUp = (
-    handle: "a" | "b",
-    e: ReactKeyboardEvent<HTMLButtonElement>,
-  ) => {
-    if (cancelledKeyRef.current === e.key) {
-      cancelledKeyRef.current = null;
-      return;
-    }
-    const g = keyGestureRef.current;
-    if (g && g.handle === handle && g.key === e.key) {
-      keyGestureRef.current = null;
-      studio.endGesture(g.owner);
-    }
-  };
-
-  const handleSliderBlur = (handle: "a" | "b") => {
-    const g = keyGestureRef.current;
-    if (g && g.handle === handle) {
-      keyGestureRef.current = null;
-      studio.endGesture(g.owner);
-    }
-  };
+  const activeScaleX = activeFullTimeMs / displayDurationMs;
+  const prevScaleX = prevFullTimeMs / displayDurationMs;
 
   const showPrevThin =
     prevTrace &&
     prevTrace.thinPoints &&
-    prevTrace.thinPoints !== trace.thinPoints;
+    (prevTrace.thinPoints !== trace.thinPoints || prevScaleX !== activeScaleX);
 
   return (
     <div className="mov-strip">
@@ -637,52 +524,70 @@ export function MovementStrip() {
           preserveAspectRatio="none"
           aria-hidden="true"
         >
-          {prevTrace && prevTrace.thickPoints ? (
-            <polyline
-              points={prevTrace.thickPoints}
-              fill="none"
-              style={{ stroke: "var(--color-locked)" }}
-              strokeWidth="1.5"
-              strokeDasharray="5 4"
-              vectorEffect="non-scaling-stroke"
-            />
+          {prevTrace ? (
+            <g
+              transform={
+                prevScaleX < 1
+                  ? `scale(${prevScaleX.toFixed(6)}, 1)`
+                  : undefined
+              }
+            >
+              {prevTrace.thickPoints ? (
+                <polyline
+                  points={prevTrace.thickPoints}
+                  fill="none"
+                  style={{ stroke: "var(--color-locked)" }}
+                  strokeWidth="1.5"
+                  strokeDasharray="5 4"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ) : null}
+              {showPrevThin ? (
+                <polyline
+                  points={prevTrace.thinPoints}
+                  fill="none"
+                  style={{ stroke: "var(--color-locked)" }}
+                  strokeWidth="1.2"
+                  strokeDasharray="3 3"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ) : null}
+            </g>
           ) : null}
-          {showPrevThin ? (
-            <polyline
-              points={prevTrace.thinPoints}
-              fill="none"
-              style={{ stroke: "var(--color-locked)" }}
-              strokeWidth="1.2"
-              strokeDasharray="3 3"
-              vectorEffect="non-scaling-stroke"
-            />
-          ) : null}
-          {trace.thinPoints ? (
-            <polyline
-              points={trace.thinPoints}
-              fill="none"
-              style={{ stroke: "var(--tint)" }}
-              strokeWidth="1.2"
-              vectorEffect="non-scaling-stroke"
-            />
-          ) : null}
-          {trace.thickPoints ? (
-            <polyline
-              points={trace.thickPoints}
-              fill="none"
-              style={{ stroke: "var(--color-foreground)" }}
-              strokeWidth="2"
-              vectorEffect="non-scaling-stroke"
-            />
-          ) : null}
+          <g
+            transform={
+              activeScaleX < 1
+                ? `scale(${activeScaleX.toFixed(6)}, 1)`
+                : undefined
+            }
+          >
+            {trace.thinPoints ? (
+              <polyline
+                points={trace.thinPoints}
+                fill="none"
+                style={{ stroke: "var(--tint)" }}
+                strokeWidth="1.2"
+                vectorEffect="non-scaling-stroke"
+              />
+            ) : null}
+            {trace.thickPoints ? (
+              <polyline
+                points={trace.thickPoints}
+                fill="none"
+                style={{ stroke: "var(--color-foreground)" }}
+                strokeWidth="2"
+                vectorEffect="non-scaling-stroke"
+              />
+            ) : null}
+          </g>
         </svg>
 
-        {movement.hold > 0 ? (
+        {displayClip && displayClip.hold > 0 ? (
           <div
             className="holdr"
             style={{
-              left: `${((movement.length / displayDurationMs) * 100).toString()}%`,
-              width: `${((movement.hold / displayDurationMs) * 100).toString()}%`,
+              left: `${((displayClip.length / displayDurationMs) * 100).toString()}%`,
+              width: `${((displayClip.hold / displayDurationMs) * 100).toString()}%`,
             }}
           >
             held
@@ -694,8 +599,8 @@ export function MovementStrip() {
             <div
               className="loopr"
               style={{
-                left: `${((loopStart / displayDurationMs) * 100).toString()}%`,
-                width: `${(((loopEnd - loopStart) / displayDurationMs) * 100).toString()}%`,
+                left: `${((visualLoopStart / displayDurationMs) * 100).toString()}%`,
+                width: `${(((visualLoopEnd - visualLoopStart) / displayDurationMs) * 100).toString()}%`,
               }}
             />
             <button
@@ -710,17 +615,9 @@ export function MovementStrip() {
               aria-valuenow={loopStart / 1000}
               aria-valuetext={`${formatMovementSec(loopStart)} seconds`}
               style={{
-                left: `${((loopStart / displayDurationMs) * 100).toString()}%`,
+                left: `${((visualLoopStart / displayDurationMs) * 100).toString()}%`,
               }}
-              onKeyDown={(e) => {
-                handleSliderKeyDown("a", e);
-              }}
-              onKeyUp={(e) => {
-                handleSliderKeyUp("a", e);
-              }}
-              onBlur={() => {
-                handleSliderBlur("a");
-              }}
+              {...loopKeyHandlers("a")}
             />
             <button
               type="button"
@@ -735,17 +632,9 @@ export function MovementStrip() {
               aria-valuenow={loopEnd / 1000}
               aria-valuetext={`${formatMovementSec(loopEnd)} seconds`}
               style={{
-                left: `${((loopEnd / displayDurationMs) * 100).toString()}%`,
+                left: `${((visualLoopEnd / displayDurationMs) * 100).toString()}%`,
               }}
-              onKeyDown={(e) => {
-                handleSliderKeyDown("b", e);
-              }}
-              onKeyUp={(e) => {
-                handleSliderKeyUp("b", e);
-              }}
-              onBlur={() => {
-                handleSliderBlur("b");
-              }}
+              {...loopKeyHandlers("b")}
             />
             {labelPlacement ? (
               <>

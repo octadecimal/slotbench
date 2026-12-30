@@ -660,4 +660,34 @@ describe("movement commands and loop rules", () => {
       motionGzipBytes(doc.read().motion),
     );
   });
+
+  it("restores an out-of-range stored loop verbatim when Length returns to baseline in one gesture", async () => {
+    const { doc } = await openWithMovement({
+      length: 2800,
+      hold: 0,
+      loop: { start: 600, end: 3500 },
+    });
+    const initialBytes = bytesOf(doc);
+
+    doc.beginGesture("len-stored-loop");
+    expect(
+      doc.run(
+        { kind: "set-movement-length", clipId: "clip-win", length: 2000 },
+        { gesture: "len-stored-loop" },
+      ).ok,
+    ).toBe(true);
+    expect(getMovement(doc).loop).toEqual({ start: 600, end: 2000 });
+    expect(
+      doc.run(
+        { kind: "set-movement-length", clipId: "clip-win", length: 2800 },
+        { gesture: "len-stored-loop" },
+      ).ok,
+    ).toBe(true);
+    expect(getMovement(doc).loop).toEqual({ start: 600, end: 3500 });
+    doc.endGesture("len-stored-loop");
+
+    expect(getMovement(doc).loop).toEqual({ start: 600, end: 3500 });
+    expect(bytesOf(doc)).toBe(initialBytes);
+    expect(doc.read().canUndo).toBe(false);
+  });
 });

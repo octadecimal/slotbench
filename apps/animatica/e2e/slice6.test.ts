@@ -389,18 +389,17 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await lenSlider.focus();
     await page.keyboard.press("ArrowRight");
 
-    // Back to big win
+    // Back to big win (no corrective seek: sequence must stay near 650 ms on its own)
     await page.getByRole("button", { name: /Back to big win/i }).click();
     await expect(page.locator(".seq-strip")).toBeVisible();
-    await pauseIfPlaying(page);
-    await page.evaluate(() => window.__animatica?.seekSequence(650));
-    await expect(firstMovementBlock).toHaveAttribute("aria-pressed", "true");
     const seqTime = await page.evaluate(() =>
       window.__animatica?.getSequenceTimeMs(),
     );
+    await pauseIfPlaying(page);
+    await expect(firstMovementBlock).toHaveAttribute("aria-pressed", "true");
     expect(seqTime).not.toBeNull();
     expect(seqTime ?? 0).toBeGreaterThanOrEqual(650);
-    expect(seqTime ?? 0).toBeLessThan(750);
+    expect(seqTime ?? 0).toBeLessThan(1200);
     const stageShotAfter = await page.locator(".stage").screenshot();
     expect(Buffer.compare(stageShotBefore, stageShotAfter)).not.toBe(0);
   });
@@ -750,6 +749,100 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     expect(strengthStats.deltaBuilds).toBeLessThanOrEqual(
       Math.max(1, strengthStats.deltaDraws),
     );
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  });
+
+  test("measures 4x CPU phone drag frame time for Length", async ({ page }) => {
+    const bundle = loadBundle(sampleRoot);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await openMovementClip(page, "Pip the fox", "idle");
+
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+
+    const measureRealDrag = async (
+      label: string,
+      startX: number,
+      startY: number,
+      deltaX: number,
+    ) => {
+      const before = await page.evaluate(() => ({
+        builds: window.__animatica?.getMotionTraceBuildCount() ?? 0,
+        draws: window.__animatica?.getLiveStats()?.drawCount ?? 0,
+      }));
+      await page.evaluate(() => {
+        const stamps: number[] = [];
+        Reflect.set(window, "__rafActive", true);
+        Reflect.set(window, "__rafStamps", stamps);
+        const tick = (t: number) => {
+          stamps.push(t);
+          if (Reflect.get(window, "__rafActive") === true) {
+            requestAnimationFrame(tick);
+          }
+        };
+        requestAnimationFrame(tick);
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: startX, y: startY, id: 1 }],
+      });
+      for (let i = 1; i <= 24; i += 1) {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x: startX + (deltaX * i) / 24, y: startY, id: 1 }],
+        });
+        await page.evaluate(
+          () =>
+            new Promise<void>((r) => {
+              requestAnimationFrame(() => {
+                r();
+              });
+            }),
+        );
+      }
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      const stats = await page.evaluate(() => {
+        Reflect.set(window, "__rafActive", false);
+        const rawStamps: unknown = Reflect.get(window, "__rafStamps");
+        const stamps = Array.isArray(rawStamps)
+          ? rawStamps.filter((v): v is number => typeof v === "number")
+          : [];
+        const intervals: number[] = [];
+        for (let i = 1; i < stamps.length; i += 1) {
+          const cur = stamps[i];
+          const prev = stamps[i - 1];
+          if (cur !== undefined && prev !== undefined) {
+            intervals.push(cur - prev);
+          }
+        }
+        const sorted = [...intervals].sort((a, b) => a - b);
+        const mean =
+          intervals.reduce((a, b) => a + b, 0) / Math.max(1, intervals.length);
+        const p95 =
+          sorted[
+            Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))
+          ] ?? 0;
+        const max = sorted[sorted.length - 1] ?? 0;
+        return {
+          mean,
+          p95,
+          max,
+          builds: window.__animatica?.getMotionTraceBuildCount() ?? 0,
+          draws: window.__animatica?.getLiveStats()?.drawCount ?? 0,
+        };
+      });
+      const deltaBuilds = stats.builds - before.builds;
+      const deltaDraws = stats.draws - before.draws;
+      console.log(
+        `[4x CPU phone drag ${label}] mean=${stats.mean.toFixed(2)}ms p95=${stats.p95.toFixed(2)}ms max=${stats.max.toFixed(2)}ms builds=${deltaBuilds.toString()} draws=${deltaDraws.toString()}`,
+      );
+      return { deltaBuilds, deltaDraws };
+    };
 
     const lenBox = await page.locator("#s-len").boundingBox();
     if (!lenBox) throw new Error("Missing length slider box");
@@ -762,19 +855,98 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     expect(lenStats.deltaBuilds).toBeLessThanOrEqual(
       Math.max(1, lenStats.deltaDraws),
     );
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  });
 
+  test("measures 4x CPU phone drag frame time for LoopEnd", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await openMovementClip(page, "Pip the fox", "idle");
+
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
     const hdABox = await page.locator(".mov-strip .hd.a").boundingBox();
     if (!hdABox) throw new Error("Missing hd.a box");
-    const loopStats = await measureRealDrag(
-      "LoopEnd",
-      hdABox.x + hdABox.width / 2,
-      hdABox.y + hdABox.height / 2,
-      48,
-    );
-    expect(loopStats.deltaBuilds).toBeLessThanOrEqual(
-      Math.max(1, loopStats.deltaDraws),
-    );
+    const startX = hdABox.x + hdABox.width / 2;
+    const startY = hdABox.y + hdABox.height / 2;
 
+    const before = await page.evaluate(() => ({
+      builds: window.__animatica?.getMotionTraceBuildCount() ?? 0,
+      draws: window.__animatica?.getLiveStats()?.drawCount ?? 0,
+    }));
+    await page.evaluate(() => {
+      const stamps: number[] = [];
+      Reflect.set(window, "__rafActive", true);
+      Reflect.set(window, "__rafStamps", stamps);
+      const tick = (t: number) => {
+        stamps.push(t);
+        if (Reflect.get(window, "__rafActive") === true) {
+          requestAnimationFrame(tick);
+        }
+      };
+      requestAnimationFrame(tick);
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: startX, y: startY, id: 1 }],
+    });
+    for (let i = 1; i <= 24; i += 1) {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: startX + (48 * i) / 24, y: startY, id: 1 }],
+      });
+      await page.evaluate(
+        () =>
+          new Promise<void>((r) => {
+            requestAnimationFrame(() => {
+              r();
+            });
+          }),
+      );
+    }
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    const stats = await page.evaluate(() => {
+      Reflect.set(window, "__rafActive", false);
+      const rawStamps: unknown = Reflect.get(window, "__rafStamps");
+      const stamps = Array.isArray(rawStamps)
+        ? rawStamps.filter((v): v is number => typeof v === "number")
+        : [];
+      const intervals: number[] = [];
+      for (let i = 1; i < stamps.length; i += 1) {
+        const cur = stamps[i];
+        const prev = stamps[i - 1];
+        if (cur !== undefined && prev !== undefined) {
+          intervals.push(cur - prev);
+        }
+      }
+      const sorted = [...intervals].sort((a, b) => a - b);
+      const mean =
+        intervals.reduce((a, b) => a + b, 0) / Math.max(1, intervals.length);
+      const p95 =
+        sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ??
+        0;
+      const max = sorted[sorted.length - 1] ?? 0;
+      return {
+        mean,
+        p95,
+        max,
+        builds: window.__animatica?.getMotionTraceBuildCount() ?? 0,
+        draws: window.__animatica?.getLiveStats()?.drawCount ?? 0,
+      };
+    });
+    const deltaBuilds = stats.builds - before.builds;
+    const deltaDraws = stats.draws - before.draws;
+    console.log(
+      `[4x CPU phone drag LoopEnd] mean=${stats.mean.toFixed(2)}ms p95=${stats.p95.toFixed(2)}ms max=${stats.max.toFixed(2)}ms builds=${deltaBuilds.toString()} draws=${deltaDraws.toString()}`,
+    );
+    expect(deltaBuilds).toBeLessThanOrEqual(Math.max(1, deltaDraws));
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
   });
 
@@ -909,11 +1081,75 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     for (const offset of [-16, -8, 0, 8, 16]) {
       // Left edge: a at 0, b at 2800 -> drag a right
       await testTouchOffset("a", 0, 2800, offset, 28);
-      // Middle: a at 800, b at 1800 -> drag a right, drag b left
-      await testTouchOffset("a", 800, 1800, offset, 28);
-      await testTouchOffset("b", 800, 1800, offset, -28);
       // Right edge: a at 0, b at 2800 -> drag b left
       await testTouchOffset("b", 0, 2800, offset, -28);
+    }
+  });
+
+  test("phone touch hit-testing at -16..+16 px on loop handles in the middle", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 360, height: 844 });
+    await page.goto("/");
+
+    await openMovementClip(page, "Pip the fox", "idle");
+    const cdp = await page.context().newCDPSession(page);
+    const trackBox = await page.locator(".mov-strip .track").boundingBox();
+    if (!trackBox) throw new Error("Missing .mov-strip .track");
+    const y = trackBox.y + trackBox.height / 2;
+
+    const testTouchOffset = async (
+      target: "a" | "b",
+      offsetPx: number,
+      dragDeltaPx: number,
+    ) => {
+      await page.evaluate(() => {
+        window.__animatica?.runCommand({
+          kind: "set-movement-loop",
+          clipId: "guardian-idle",
+          loop: { start: 800, end: 1800 },
+        });
+      });
+
+      const handleA = page.locator(".mov-strip .hd.a");
+      const handleB = page.locator(".mov-strip .hd.b");
+      const beforeA = Number(await handleA.getAttribute("aria-valuenow"));
+      const beforeB = Number(await handleB.getAttribute("aria-valuenow"));
+
+      const lineBox = await (target === "a" ? handleA : handleB).boundingBox();
+      if (!lineBox) throw new Error(`Missing handle ${target}`);
+      const lineX = lineBox.x + lineBox.width / 2;
+      const startX = Math.max(1, Math.min(359, lineX + offsetPx));
+
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: startX, y, id: 1 }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: startX + dragDeltaPx, y, id: 1 }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+
+      const afterA = Number(await handleA.getAttribute("aria-valuenow"));
+      const afterB = Number(await handleB.getAttribute("aria-valuenow"));
+      if (target === "a") {
+        expect(afterA).not.toBe(beforeA);
+        expect(afterB).toBe(beforeB);
+      } else {
+        expect(afterB).not.toBe(beforeB);
+        expect(afterA).toBe(beforeA);
+      }
+    };
+
+    for (const offset of [-16, -8, 0, 8, 16]) {
+      await testTouchOffset("a", offset, 28);
+      await testTouchOffset("b", offset, -28);
     }
   });
 
@@ -1169,58 +1405,207 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     expect(savedMotions.length).toBe(putsBeforeTab + 1);
     await page.getByRole("button", { name: "Undo" }).click();
     await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
+    expect(consoleIssues).toEqual([]);
+  });
 
-    // Blocker 8: 100 -> 105 -> 110 -> 105 shows 110 dashed, Undo takes line away, Redo brings it back
+  test("dashed comparison line matches exact points across repeated values, Undo, and Redo", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await openMovementClip(page, "Pip the fox", "idle");
+
+    const strSlider = page.locator("#s-strength");
+    const dashedPoly = page.locator(
+      ".mov-strip svg.tr polyline[stroke-dasharray='5 4']",
+    );
+
+    // 100 -> 105 -> 110 -> 105 shows exact 110 dashed points, Undo clears, Redo restores
     await strSlider.focus();
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("ArrowRight");
     await expect(page.locator('output[for="s-strength"]')).toHaveText("110%");
+    const activeAt110Points = await page
+      .locator('.mov-strip svg.tr polyline[stroke-width="2"]')
+      .getAttribute("points");
     await page.keyboard.press("ArrowLeft");
     await expect(page.locator('output[for="s-strength"]')).toHaveText("105%");
-    const dashedAfter105 = await page
-      .locator(".mov-strip svg.tr polyline[stroke-dasharray='5 4']")
-      .count();
-    expect(dashedAfter105).toBeGreaterThan(0);
+    await expect(dashedPoly).toHaveCount(1);
+    const dashedAt105Points = await dashedPoly.getAttribute("points");
+    expect(dashedAt105Points).toBe(activeAt110Points);
+    const activeAt105Points = await page
+      .locator('.mov-strip svg.tr polyline[stroke-width="2"]')
+      .getAttribute("points");
+    expect(dashedAt105Points).not.toBe(activeAt105Points);
     await page.getByRole("button", { name: "Undo" }).click();
-    const dashedAfterUndo = await page
-      .locator(".mov-strip svg.tr polyline[stroke-dasharray='5 4']")
-      .count();
-    expect(dashedAfterUndo).toBe(0);
+    await expect(dashedPoly).toHaveCount(0);
     await page.getByRole("button", { name: "Redo" }).click();
-    const dashedAfterRedo = await page
-      .locator(".mov-strip svg.tr polyline[stroke-dasharray='5 4']")
-      .count();
-    expect(dashedAfterRedo).toBeGreaterThan(0);
+    await expect(dashedPoly).toHaveCount(1);
+    expect(await dashedPoly.getAttribute("points")).toBe(activeAt110Points);
+  });
 
-    // Blocker 4: Length change preserves clip phase (700 ms before == 700 ms after while paused)
-    await pauseIfPlaying(page);
-    const startAt = await page.evaluate(
-      () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? 0,
+  test("dashed comparison line reappears cleanly after reopening and undoing below initial depth", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await openMovementClip(page, "Pip the fox", "idle");
+
+    const strSlider = page.locator("#s-strength");
+    const dashedPoly = page.locator(
+      ".mov-strip svg.tr polyline[stroke-dasharray='5 4']",
     );
-    await page.evaluate((s) => window.__animatica?.seek(s + 6300), startAt);
-    const playBefore = await page
-      .locator(".mov-strip .play")
-      .evaluate((el) => el.style.transform);
+    const pointsAt100 = await page
+      .locator('.mov-strip svg.tr polyline[stroke-width="2"]')
+      .getAttribute("points");
+
+    await strSlider.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("105%");
+
+    // Reopen clip -> Undo below initial depth -> Redo & new edit both show exact 100% dashed points
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".mov-panel")).toBeHidden();
+    await page
+      .locator('.crow[data-clip-id="guardian-idle"] button.clip')
+      .click();
+    await expect(page.locator(".mov-panel")).toBeVisible();
+    await expect(dashedPoly).toHaveCount(0);
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
+    await expect(dashedPoly).toHaveCount(0);
+    await page.getByRole("button", { name: "Redo" }).click();
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("105%");
+    await expect(dashedPoly).toHaveCount(1);
+    expect(await dashedPoly.getAttribute("points")).toBe(pointsAt100);
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(dashedPoly).toHaveCount(0);
+    await strSlider.focus();
+    await page.keyboard.press("ArrowLeft");
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("95%");
+    await expect(dashedPoly).toHaveCount(1);
+    expect(await dashedPoly.getAttribute("points")).toBe(pointsAt100);
+  });
+
+  test("phase stays at 700 ms after 6300 ms across Length, Hold, and Undo/Redo", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await openMovementClip(page, "Pip the fox", "idle");
+
+    await pauseIfPlaying(page);
+    const seekTo6300 = async () => {
+      const startAt = await page.evaluate(
+        () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? 0,
+      );
+      await page.evaluate((s) => window.__animatica?.seek(s + 6300), startAt);
+    };
+    const readMovementMs = () =>
+      page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1);
+
+    await seekTo6300();
+    expect(await readMovementMs()).toBeCloseTo(700, 0);
+
+    // Length + Undo + Redo
     const lenSlider = page.locator("#s-len");
     await lenSlider.focus();
     await page.keyboard.press("ArrowRight");
-    const playAfter = await page
-      .locator(".mov-strip .play")
-      .evaluate((el) => el.style.transform);
-    // 700ms on 2800ms vs 2900ms: check getMovementTimeMs() stayed 700ms
-    expect(playBefore).not.toBe("");
-    expect(playAfter).not.toBe("");
-    const lenPxRatio = await page.evaluate(() => {
-      const ph = document.querySelector<HTMLElement>(".mov-strip .play");
-      const tr = document.querySelector<HTMLElement>(".mov-strip .track");
-      if (!ph || !tr) return -1;
-      const m = /translateX\(([^)]+)px\)/.exec(ph.style.transform);
-      return m ? (Number(m[1]) / tr.clientWidth) * 2900 : -1;
-    });
-    expect(lenPxRatio).toBeCloseTo(700, 0);
+    expect(await readMovementMs()).toBeCloseTo(700, 0);
+    await page.getByRole("button", { name: "Undo" }).click();
+    expect(await readMovementMs()).toBeCloseTo(700, 0);
+    await page.getByRole("button", { name: "Redo" }).click();
+    expect(await readMovementMs()).toBeCloseTo(700, 0);
+    await page.getByRole("button", { name: "Undo" }).click();
 
-    // Blocker 6: 1500..1700 of 4000 at 390 wide: touching exact center of start moves start
+    // Hold + Undo + Redo (re-seek to 6300 ms elapsed)
+    await seekTo6300();
+    expect(await readMovementMs()).toBeCloseTo(700, 0);
+    const holdSlider = page.locator("#s-hold");
+    await holdSlider.focus();
+    await page.keyboard.press("ArrowRight");
+    expect(await readMovementMs()).toBeCloseTo(700, 0);
+    await page.getByRole("button", { name: "Undo" }).click();
+    expect(await readMovementMs()).toBeCloseTo(700, 0);
+    await page.getByRole("button", { name: "Redo" }).click();
+    expect(await readMovementMs()).toBeCloseTo(700, 0);
+  });
+
+  test("phase stays at 700 ms after 6300 ms across Loop start, Loop end, Repeat, and Undo/Redo", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await openMovementClip(page, "Pip the fox", "idle");
+    const handleA = page.locator(".mov-strip .hd.a");
+    const handleB = page.locator(".mov-strip .hd.b");
+
+    await pauseIfPlaying(page);
+    const seekTo6300 = async () => {
+      const startAt = await page.evaluate(
+        () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? 0,
+      );
+      await page.evaluate((s) => window.__animatica?.seek(s + 6300), startAt);
+    };
+    const readMovementMs = () =>
+      page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1);
+
+    // Loop start + Undo + Redo
+    await seekTo6300();
+    expect(await readMovementMs()).toBeCloseTo(700, 0);
+    await handleA.focus();
+    await page.keyboard.press("ArrowRight");
+    expect(await readMovementMs()).toBeCloseTo(700, 0);
+    await page.getByRole("button", { name: "Undo" }).click();
+    expect(await readMovementMs()).toBeCloseTo(700, 0);
+    await page.getByRole("button", { name: "Redo" }).click();
+    expect(await readMovementMs()).toBeCloseTo(700, 0);
+    await page.getByRole("button", { name: "Undo" }).click();
+
+    // Loop end + Undo + Redo
+    await seekTo6300();
+    expect(await readMovementMs()).toBeCloseTo(700, 0);
+    await handleB.focus();
+    await page.keyboard.press("ArrowLeft");
+    expect(await readMovementMs()).toBeCloseTo(700, 0);
+    await page.getByRole("button", { name: "Undo" }).click();
+    expect(await readMovementMs()).toBeCloseTo(700, 0);
+    await page.getByRole("button", { name: "Redo" }).click();
+    expect(await readMovementMs()).toBeCloseTo(700, 0);
+    await page.getByRole("button", { name: "Undo" }).click();
+
+    // Repeat off -> Repeat on -> Undo -> Redo
+    await seekTo6300();
+    expect(await readMovementMs()).toBeCloseTo(700, 0);
+    const repeatSwitch = page.locator(".mov-panel button[role='switch']");
+    await repeatSwitch.click();
+    expect(await readMovementMs()).toBeCloseTo(700, 0);
+    await repeatSwitch.click();
+    expect(await readMovementMs()).toBeCloseTo(700, 0);
+    await page.getByRole("button", { name: "Undo" }).click();
+    expect(await readMovementMs()).toBeCloseTo(700, 0);
+    await page.getByRole("button", { name: "Redo" }).click();
+    expect(await readMovementMs()).toBeCloseTo(700, 0);
+  });
+
+  test("touching exact center of loop start on 1500..1700 of 4000 at 390 wide picks start", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await openMovementClip(page, "Pip the fox", "idle");
+    const handleA = page.locator(".mov-strip .hd.a");
+
     await page.evaluate(() => {
       window.__animatica?.runCommand({
         kind: "set-movement-length",
@@ -1268,7 +1653,496 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
       "aria-valuenow",
       "1.7",
     );
+  });
 
-    expect(consoleIssues).toEqual([]);
+  test("second finger is deaf on sliders and loop ends, snaps back DOM value, and touchCancel writes nothing", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    let putCount = 0;
+    await mountMockStore(page, {
+      ...bundle,
+      title: "Starlight Meadow",
+      onPut() {
+        putCount += 1;
+      },
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await openMovementClip(page, "Pip the fox", "idle");
+    await pauseIfPlaying(page);
+
+    const cdp = await page.context().newCDPSession(page);
+    const centerOf = async (selector: string) => {
+      const box = await page.locator(selector).boundingBox();
+      if (!box) throw new Error(`Missing box for ${selector}`);
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+
+    // 1. Finger 1 on Strength, Finger 2 on Length -> touchCancel both -> 0 PUTs, both revert
+    const strC = await centerOf("#s-strength");
+    const lenC = await centerOf("#s-len");
+    const puts0 = putCount;
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: strC.x, y: strC.y, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: strC.x + 49, y: strC.y, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [
+        { x: strC.x + 49, y: strC.y, id: 1 },
+        { x: lenC.x, y: lenC.y, id: 2 },
+      ],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [
+        { x: strC.x + 49, y: strC.y, id: 1 },
+        { x: lenC.x - 45, y: lenC.y, id: 2 },
+      ],
+    });
+    expect(await page.locator("#s-len").inputValue()).toBe("2800");
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchCancel",
+      touchPoints: [],
+    });
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
+    await expect(page.locator('output[for="s-len"]')).toHaveText("2.8 s");
+    expect(await page.locator("#s-len").inputValue()).toBe("2800");
+    expect(putCount).toBe(puts0);
+
+    // 2. Finger 1 on Loop start, Finger 2 on Strength -> touchCancel -> 0 PUTs, Strength stays 100%
+    const aC = await centerOf(".mov-strip .hd.a");
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: aC.x, y: aC.y, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: aC.x + 40, y: aC.y, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [
+        { x: aC.x + 40, y: aC.y, id: 1 },
+        { x: strC.x, y: strC.y, id: 2 },
+      ],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [
+        { x: aC.x + 40, y: aC.y, id: 1 },
+        { x: strC.x - 45, y: strC.y, id: 2 },
+      ],
+    });
+    expect(await page.locator("#s-strength").inputValue()).toBe("100");
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchCancel",
+      touchPoints: [],
+    });
+    await expect(page.locator(".mov-strip .hd.a")).toHaveAttribute(
+      "aria-valuenow",
+      "0",
+    );
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
+    expect(putCount).toBe(puts0);
+
+    // 3. Finger 1 on Loop end, Finger 2 on Length -> Finger 1 lifts while Finger 2 still moves -> Length stays deaf!
+    const bC = await centerOf(".mov-strip .hd.b");
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: bC.x, y: bC.y, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: bC.x - 36, y: bC.y, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [
+        { x: bC.x - 36, y: bC.y, id: 1 },
+        { x: lenC.x, y: lenC.y, id: 2 },
+      ],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [{ x: bC.x - 36, y: bC.y, id: 1 }],
+    });
+    await expect.poll(() => putCount).toBe(puts0 + 1);
+    const putsAfterB = putCount;
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: lenC.x - 45, y: lenC.y, id: 2 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    await expect(page.locator('output[for="s-len"]')).toHaveText("2.8 s");
+    expect(await page.locator("#s-len").inputValue()).toBe("2800");
+    expect(putCount).toBe(putsAfterB);
+  });
+
+  test("lost pointer capture rolls back both loop ends and sliders with zero writes", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    let putCount = 0;
+    await mountMockStore(page, {
+      ...bundle,
+      title: "Starlight Meadow",
+      onPut() {
+        putCount += 1;
+      },
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await openMovementClip(page, "Pip the fox", "idle");
+    await pauseIfPlaying(page);
+
+    const cdp = await page.context().newCDPSession(page);
+    await page.evaluate(() => {
+      window.addEventListener(
+        "pointerdown",
+        (e) => {
+          Reflect.set(window, "__lastPointerId", e.pointerId);
+        },
+        true,
+      );
+    });
+
+    const stealCaptureDrag = async (
+      targetSelector: string,
+      thiefSelector: string,
+      delta1: number,
+      delta2: number,
+    ) => {
+      const box = await page.locator(targetSelector).boundingBox();
+      if (!box) throw new Error(`Missing box for ${targetSelector}`);
+      const cx = box.x + box.width / 2;
+      const cy = box.y + box.height / 2;
+      const putsBefore = putCount;
+
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: cx, y: cy, id: 1 }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: cx + delta1, y: cy, id: 1 }],
+      });
+      await page.evaluate((thief) => {
+        const pid: unknown = Reflect.get(window, "__lastPointerId");
+        const el = document.querySelector(thief);
+        if (typeof pid === "number" && el instanceof Element) {
+          el.setPointerCapture(pid);
+        }
+      }, thiefSelector);
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: cx + delta2, y: cy, id: 1 }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      expect(putCount).toBe(putsBefore);
+    };
+
+    // Both loop handles + two sliders (Strength & Length)
+    await stealCaptureDrag(".mov-strip .hd.a", "#s-len", 36, 76);
+    await expect(page.locator(".mov-strip .hd.a")).toHaveAttribute(
+      "aria-valuenow",
+      "0",
+    );
+
+    await stealCaptureDrag(".mov-strip .hd.b", "#s-len", -36, -76);
+    await expect(page.locator(".mov-strip .hd.b")).toHaveAttribute(
+      "aria-valuenow",
+      "2.8",
+    );
+
+    await stealCaptureDrag("#s-strength", "#s-len", 36, 72);
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
+
+    await stealCaptureDrag("#s-len", "#s-strength", 36, 72);
+    await expect(page.locator('output[for="s-len"]')).toHaveText("2.8 s");
+  });
+
+  test("stored out-of-range loop 600..3500 on 2800ms clip returns exact bytes on both ends, and per-frame trace builds stay <= 1", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const modifiedMotion: MotionDocument | undefined = bundle.motion
+      ? {
+          ...bundle.motion,
+          clips: bundle.motion.clips.map((c) =>
+            c.id === "guardian-idle" && c.kind === "movement"
+              ? { ...c, length: 2800, hold: 0, loop: { start: 600, end: 3500 } }
+              : c,
+          ),
+        }
+      : undefined;
+    let putCount = 0;
+    await mountMockStore(page, {
+      ...bundle,
+      motion: modifiedMotion,
+      title: "Starlight Meadow",
+      onPut() {
+        putCount += 1;
+      },
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await openMovementClip(page, "Pip the fox", "idle");
+    await pauseIfPlaying(page);
+
+    const cdp = await page.context().newCDPSession(page);
+    const touchDragOutAndBack = async (selector: string, dx: number) => {
+      const target = await page.locator(selector).evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        if (el instanceof HTMLInputElement && el.type === "range") {
+          const min = Number(el.min);
+          const max = Number(el.max);
+          const val = Number(el.value);
+          const frac = max > min ? (val - min) / (max - min) : 0.5;
+          const thumbHalf = 9;
+          return {
+            cx:
+              r.left + thumbHalf + frac * Math.max(0, r.width - thumbHalf * 2),
+            cy: r.top + r.height / 2,
+          };
+        }
+        return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+      });
+      const putsBefore = putCount;
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: target.cx, y: target.cy, id: 1 }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: target.cx + dx, y: target.cy, id: 1 }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: target.cx, y: target.cy, id: 1 }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
+      expect(putCount).toBe(putsBefore);
+      await expect(
+        page.locator(".mov-strip svg.tr polyline[stroke-dasharray='5 4']"),
+      ).toHaveCount(0);
+    };
+
+    // Blocker 3: both loop ends + two sliders return to exact starting clip with 0 writes and no dashed line
+    await touchDragOutAndBack(".mov-strip .hd.a", -44);
+    await touchDragOutAndBack(".mov-strip .hd.b", -44);
+    await touchDragOutAndBack("#s-strength", 44);
+    await touchDragOutAndBack("#s-len", 44);
+
+    // Blocker 6: per-frame motion trace build count <= 1 per RAF frame on Length drag (dashed builds at most 1)
+    const lenBox = await page.locator("#s-len").boundingBox();
+    if (!lenBox) throw new Error("Missing #s-len");
+    const lx = lenBox.x + lenBox.width / 2;
+    const ly = lenBox.y + lenBox.height / 2;
+
+    await page.evaluate(() => {
+      const start = window.__animatica?.getMotionTraceBuildCount() ?? 0;
+      const perFrame: number[] = [];
+      let prev = start;
+      Reflect.set(window, "__traceRecActive", true);
+      Reflect.set(window, "__tracePerFrame", perFrame);
+      const step = () => {
+        const cur = window.__animatica?.getMotionTraceBuildCount() ?? prev;
+        if (cur > prev) perFrame.push(cur - prev);
+        prev = cur;
+        if (Reflect.get(window, "__traceRecActive") === true) {
+          requestAnimationFrame(step);
+        }
+      };
+      requestAnimationFrame(step);
+    });
+
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: lx, y: ly, id: 1 }],
+    });
+    // Wait one frame for the single dashed-line build on gesture start
+    await page.evaluate(
+      () =>
+        new Promise<void>((r) => {
+          requestAnimationFrame(() => {
+            r();
+          });
+        }),
+    );
+    await page.evaluate(() => {
+      const arr: unknown = Reflect.get(window, "__tracePerFrame");
+      if (Array.isArray(arr)) arr.length = 0;
+    });
+    for (let i = 1; i <= 12; i += 1) {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: lx + (55 * i) / 12, y: ly, id: 1 }],
+      });
+      await page.evaluate(
+        () =>
+          new Promise<void>((r) => {
+            requestAnimationFrame(() => {
+              r();
+            });
+          }),
+      );
+    }
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    await page.evaluate(
+      () =>
+        new Promise<void>((r) => {
+          requestAnimationFrame(() => {
+            r();
+          });
+        }),
+    );
+
+    const perFrameBuilds = await page.evaluate(() => {
+      Reflect.set(window, "__traceRecActive", false);
+      const raw: unknown = Reflect.get(window, "__tracePerFrame");
+      return Array.isArray(raw)
+        ? raw.filter((v): v is number => typeof v === "number")
+        : [];
+    });
+    expect(perFrameBuilds.length).toBeGreaterThan(0);
+    expect(Math.max(...perFrameBuilds)).toBeLessThanOrEqual(1);
+  });
+
+  test("second finger stays deaf on effect and sequence panel sliders with real touch", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    let putCount = 0;
+    await mountMockStore(page, {
+      ...bundle,
+      title: "Starlight Meadow",
+      onPut() {
+        putCount += 1;
+      },
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+
+    const cdp = await page.context().newCDPSession(page);
+    const centerOf = async (selector: string) => {
+      const box = await page.locator(selector).boundingBox();
+      if (!box) throw new Error(`Missing box for ${selector}`);
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+
+    // Effect panel (sheen: angle + width)
+    await page.getByRole("button", { name: "Elements" }).click();
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /The scene/i })
+      .click();
+    await page
+      .locator(".details .clip")
+      .filter({ hasText: /sheen/i })
+      .first()
+      .click();
+    await expect(page.locator(".fx-panel")).toBeVisible();
+    await pauseIfPlaying(page);
+    const angleBefore = await page.locator("#fx-angle").inputValue();
+    const widthBefore = await page.locator("#fx-swidth").inputValue();
+    const aC = await centerOf("#fx-angle");
+    const wC = await centerOf("#fx-swidth");
+    const putsFx = putCount;
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: aC.x, y: aC.y, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: aC.x + 35, y: aC.y, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [
+        { x: aC.x + 35, y: aC.y, id: 1 },
+        { x: wC.x, y: wC.y, id: 2 },
+      ],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [
+        { x: aC.x + 35, y: aC.y, id: 1 },
+        { x: wC.x + 40, y: wC.y, id: 2 },
+      ],
+    });
+    expect(await page.locator("#fx-swidth").inputValue()).toBe(widthBefore);
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchCancel",
+      touchPoints: [],
+    });
+    expect(await page.locator("#fx-angle").inputValue()).toBe(angleBefore);
+    expect(await page.locator("#fx-swidth").inputValue()).toBe(widthBefore);
+    expect(putCount).toBe(putsFx);
+
+    // Sequence panel (big win: block starts + lasts)
+    await page.locator(".panel-back").click();
+    await page
+      .locator(".details .clip")
+      .filter({ hasText: /big win/i })
+      .first()
+      .click();
+    await expect(page.locator(".seq-strip")).toBeVisible();
+    await pauseIfPlaying(page);
+    await page.locator(".seq-strip .blk").first().click();
+    await expect(page.locator("#s-b-at")).toBeVisible();
+    const atBefore = await page.locator("#s-b-at").inputValue();
+    const lenBefore = await page.locator("#s-b-len").inputValue();
+    const atC = await centerOf("#s-b-at");
+    const lenC = await centerOf("#s-b-len");
+    const putsSeq = putCount;
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: atC.x, y: atC.y, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x: atC.x + 35, y: atC.y, id: 1 }],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [
+        { x: atC.x + 35, y: atC.y, id: 1 },
+        { x: lenC.x, y: lenC.y, id: 2 },
+      ],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [
+        { x: atC.x + 35, y: atC.y, id: 1 },
+        { x: lenC.x + 35, y: lenC.y, id: 2 },
+      ],
+    });
+    expect(await page.locator("#s-b-len").inputValue()).toBe(lenBefore);
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchCancel",
+      touchPoints: [],
+    });
+    expect(await page.locator("#s-b-at").inputValue()).toBe(atBefore);
+    expect(await page.locator("#s-b-len").inputValue()).toBe(lenBefore);
+    expect(putCount).toBe(putsSeq);
   });
 });

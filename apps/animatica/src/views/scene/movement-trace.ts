@@ -244,12 +244,87 @@ function sampleChannelSeries(
   return values;
 }
 
+function easingValue(feel: Movement["easing"], raw: number): number {
+  switch (feel) {
+    case "even":
+      return raw;
+    case "soft":
+      return raw * raw * (3 - 2 * raw);
+    case "snappy":
+      return 1 - (1 - raw) ** 2.4;
+    case "bouncy":
+      return Math.min(
+        1,
+        Math.max(0, raw + Math.sin(raw * Math.PI * 4) * 0.07 * (1 - raw)),
+      );
+  }
+}
+
+/**
+ * Returns every normalized timeline fraction `raw in [0, 1]` where
+ * `easing[feel](raw) === targetAt` so short keys are hit under every feel.
+ */
+function rawFractionsForEasedAt(
+  feel: Movement["easing"],
+  targetAt: number,
+): number[] {
+  if (targetAt <= 0) return [0];
+  if (targetAt >= 1) return [1];
+  if (feel === "even") return [targetAt];
+  if (feel === "snappy") return [1 - (1 - targetAt) ** (1 / 2.4)];
+  if (feel === "soft") {
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 32; i += 1) {
+      const mid = (lo + hi) * 0.5;
+      if (easingValue("soft", mid) < targetAt) lo = mid;
+      else hi = mid;
+    }
+    return [(lo + hi) * 0.5];
+  }
+  const roots: number[] = [];
+  const steps = 64;
+  for (let i = 0; i < steps; i += 1) {
+    const a = i / steps;
+    const b = (i + 1) / steps;
+    const fa = easingValue("bouncy", a) - targetAt;
+    const fb = easingValue("bouncy", b) - targetAt;
+    if (fa === 0) {
+      roots.push(a);
+      continue;
+    }
+    if ((fa < 0 && fb >= 0) || (fa > 0 && fb <= 0)) {
+      let lo = a;
+      let hi = b;
+      let flo = fa;
+      for (let j = 0; j < 28; j += 1) {
+        const mid = (lo + hi) * 0.5;
+        const fmid = easingValue("bouncy", mid) - targetAt;
+        if ((flo <= 0 && fmid <= 0) || (flo >= 0 && fmid >= 0)) {
+          lo = mid;
+          flo = fmid;
+        } else {
+          hi = mid;
+        }
+      }
+      roots.push((lo + hi) * 0.5);
+    }
+  }
+  return roots;
+}
+
 function channelKeyTimesMs(clip: Movement, channel: TraceChannel): number[] {
   const keys =
     channel.kind === "whole"
       ? (clip.whole ?? [])
       : (clip.bones.find((b) => b.boneId === channel.boneId)?.keys ?? []);
-  return keys.map((k) => k.at * clip.length);
+  const times: number[] = [];
+  for (const k of keys) {
+    for (const raw of rawFractionsForEasedAt(clip.easing, k.at)) {
+      times.push(raw * clip.length);
+    }
+  }
+  return times;
 }
 
 function collectSampleTimes(
