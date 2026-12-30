@@ -109,6 +109,14 @@ export function MakeFramesPanel({
 }) {
   const studio = useStudio();
   const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const stopBtnRef = useRef<HTMLButtonElement | null>(null);
+  const resumeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const stoppedBoxRef = useRef<HTMLDivElement | null>(null);
+  const statusHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const firstReadyCandRef = useRef<HTMLButtonElement | null>(null);
+  const styleInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const pendingFocusRef = useRef<"stop" | "stopped" | "style" | null>(null);
+  const prevWaitingRef = useRef(false);
   const kind = target.kind;
   const copy = KIND_COPY[kind];
   const sceneTitle = studio?.docState.title ?? "";
@@ -186,11 +194,12 @@ export function MakeFramesPanel({
           if (prev !== null && run.versions[prev]?.status === "ready") {
             return prev;
           }
-          if (run.status === "ready" || run.status === "stopped") {
+          // Finding 14: a stopped set NEVER chooses a version by itself.
+          if (run.status === "ready") {
             const firstReady = run.versions.find((v) => v.status === "ready");
             return firstReady ? firstReady.index : null;
           }
-          return prev;
+          return null;
         });
       }
     },
@@ -315,6 +324,46 @@ export function MakeFramesPanel({
     };
   }, [setCandidatePreview]);
 
+  // Finding 14: keep focus on what takes a disappearing control's place, never dropping to BODY
+  // and never stealing focus away while the person is working elsewhere.
+  useEffect(() => {
+    const active = document.activeElement;
+    const lostToBody = active === null || active === document.body;
+    const pending = pendingFocusRef.current;
+
+    if (pending === "style" && editingStyle && styleInputRef.current) {
+      pendingFocusRef.current = null;
+      styleInputRef.current.focus({ preventScroll: true });
+    } else if (pending === "stop" && isWaiting) {
+      pendingFocusRef.current = null;
+      (
+        stopBtnRef.current ??
+        statusHeadingRef.current ??
+        headingRef.current
+      )?.focus({ preventScroll: true });
+    } else if (pending === "stopped" && isStopped) {
+      pendingFocusRef.current = null;
+      (
+        resumeBtnRef.current ??
+        stoppedBoxRef.current ??
+        firstReadyCandRef.current ??
+        headingRef.current
+      )?.focus({ preventScroll: true });
+    } else if (prevWaitingRef.current && !isWaiting && lostToBody) {
+      (
+        firstReadyCandRef.current ??
+        resumeBtnRef.current ??
+        stoppedBoxRef.current ??
+        headingRef.current
+      )?.focus({ preventScroll: true });
+    } else if (submitting && lostToBody) {
+      (statusHeadingRef.current ?? headingRef.current)?.focus({
+        preventScroll: true,
+      });
+    }
+    prevWaitingRef.current = isWaiting;
+  }, [editingStyle, isStopped, isWaiting, ownRun?.status, submitting]);
+
   if (!studio) return null;
 
   const { docState, closeMakeFrames, keepCandidateVersion, saveSceneArtStyle } =
@@ -336,10 +385,12 @@ export function MakeFramesPanel({
     if (!canSubmit) return;
     setActionError(null);
     setRestartedBanner(false);
+    pendingFocusRef.current = "stop";
     setSubmitting(true);
     setSelectedIndex(null);
     saveSceneArtStyle(effectiveStyle);
     setEditingStyle(false);
+    headingRef.current?.focus({ preventScroll: true });
     try {
       const res = await startPictureMaker({
         kind,
@@ -378,6 +429,7 @@ export function MakeFramesPanel({
   const handleStop = async () => {
     if (!ownRun) return;
     setActionError(null);
+    pendingFocusRef.current = "stopped";
     const res = await stopPictureMaker(ownRun.runId);
     if (res.ok) {
       setPmState((prev) => (prev ? { ...prev, run: res.run } : null));
@@ -387,12 +439,15 @@ export function MakeFramesPanel({
   const handleResume = async () => {
     if (!ownRun) return;
     setActionError(null);
+    pendingFocusRef.current = "stop";
     const res = await resumePictureMaker(ownRun.runId);
     if (res.ok) {
       setPmState((prev) => (prev ? { ...prev, run: res.run } : null));
     } else if (res.why === "away") {
+      pendingFocusRef.current = null;
       void pollState();
     } else {
+      pendingFocusRef.current = null;
       setActionError(res.message);
     }
   };
@@ -400,10 +455,12 @@ export function MakeFramesPanel({
   const handleRetry = async (index: number) => {
     if (!ownRun) return;
     setActionError(null);
+    pendingFocusRef.current = "stop";
     const res = await retryPictureMakerVersion(ownRun.runId, index);
     if (res.ok) {
       setPmState((prev) => (prev ? { ...prev, run: res.run } : null));
     } else {
+      pendingFocusRef.current = null;
       setActionError(res.message);
     }
   };
@@ -553,6 +610,7 @@ export function MakeFramesPanel({
                     How is this scene drawn?
                   </span>
                   <textarea
+                    ref={styleInputRef}
                     className="field"
                     id="g-style"
                     rows={2}
@@ -588,6 +646,7 @@ export function MakeFramesPanel({
                   type="button"
                   size="small"
                   onClick={() => {
+                    pendingFocusRef.current = "style";
                     setStyleInput(effectiveStyle);
                     setEditingStyle(true);
                   }}
@@ -632,6 +691,7 @@ export function MakeFramesPanel({
               </Button>
               {isWaiting && ownRun ? (
                 <Button
+                  ref={stopBtnRef}
                   type="button"
                   onClick={() => {
                     void handleStop();
@@ -657,7 +717,9 @@ export function MakeFramesPanel({
         {showCandidatesSection ? (
           <section className="panel-sec">
             <div className="panel-sec-h">
-              <h3>{sectionHeading}</h3>
+              <h3 ref={statusHeadingRef} tabIndex={-1}>
+                {sectionHeading}
+              </h3>
               <span className="spacer" />
               {isWaiting && !isHostBusy && remainingCount > 0 ? (
                 <span role="status">
@@ -674,7 +736,12 @@ export function MakeFramesPanel({
             ) : null}
 
             {isStopped ? (
-              <div className="warnbox" style={{ marginBottom: "8px" }}>
+              <div
+                ref={stoppedBoxRef}
+                tabIndex={-1}
+                className="warnbox"
+                style={{ marginBottom: "8px" }}
+              >
                 {ownRun?.stopReason === "user" ? (
                   <>
                     <b>Stopped.</b> What was ready is kept.
@@ -687,6 +754,7 @@ export function MakeFramesPanel({
                 )}
                 {ownRun && remainingCount > 0 ? (
                   <Button
+                    ref={resumeBtnRef}
                     type="button"
                     size="small"
                     variant="secondary"
@@ -702,90 +770,98 @@ export function MakeFramesPanel({
             ) : null}
 
             <div className="cands">
-              {versions.map((v, i) => {
-                if (v.status === "ready") {
-                  const active = selectedIndex === i;
-                  return (
-                    <button
-                      key={i}
-                      type="button"
-                      className="cand"
-                      aria-pressed={active}
-                      onClick={() => {
-                        setSelectedIndex(i);
-                      }}
-                    >
-                      <span className="pic" data-on="Playing in the scene">
-                        <CandidateSheetThumb version={v} />
-                      </span>
-                      <span className="cap">
-                        <b>Version {(i + 1).toString()}</b>
-                        <span className="muted">
-                          {(v.count ?? 0).toString()} pictures · adds{" "}
-                          {v.bytes !== undefined
-                            ? formatKb(v.bytes)
-                            : "not known"}
+              {(() => {
+                const firstReadyIdx = versions.findIndex(
+                  (item) => item.status === "ready",
+                );
+                return versions.map((v, i) => {
+                  if (v.status === "ready") {
+                    const active = selectedIndex === i;
+                    return (
+                      <button
+                        key={i}
+                        ref={
+                          i === firstReadyIdx ? firstReadyCandRef : undefined
+                        }
+                        type="button"
+                        className="cand"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setSelectedIndex(i);
+                        }}
+                      >
+                        <span className="pic" data-on="Playing in the scene">
+                          <CandidateSheetThumb version={v} />
                         </span>
-                      </span>
-                    </button>
-                  );
-                }
-                if (v.status === "failed") {
-                  return (
-                    <div key={i} className="cand fail">
-                      <div className="pic" aria-hidden="true">
-                        <StudioIcon name="warn" className="ic" />
-                      </div>
-                      <div className="cap">
-                        <b className="bad">
+                        <span className="cap">
+                          <b>Version {(i + 1).toString()}</b>
+                          <span className="muted">
+                            {(v.count ?? 0).toString()} pictures · adds{" "}
+                            {v.bytes !== undefined
+                              ? formatKb(v.bytes)
+                              : "not known"}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  }
+                  if (v.status === "failed") {
+                    return (
+                      <div key={i} className="cand fail">
+                        <div className="pic" aria-hidden="true">
                           <StudioIcon name="warn" className="ic" />
-                          Didn’t work
+                        </div>
+                        <div className="cap">
+                          <b className="bad">
+                            <StudioIcon name="warn" className="ic" />
+                            Didn’t work
+                          </b>
+                          <span className="muted">
+                            {v.error ?? copy.fallbackBad}
+                          </span>
+                          <Button
+                            type="button"
+                            size="small"
+                            variant="secondary"
+                            className="make-retry-btn"
+                            disabled={isWaiting}
+                            onClick={() => {
+                              void handleRetry(i);
+                            }}
+                          >
+                            Try again
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div
+                      key={i}
+                      className="cand"
+                      aria-label={`Version ${(i + 1).toString()}, ${isStopped ? "not made" : "not ready"}`}
+                    >
+                      <div
+                        className={`pic ${isStopped || isHostBusy ? "none" : "skel"}`}
+                      />
+                      <div className="cap">
+                        <b>
+                          {isStopped
+                            ? "Not made"
+                            : isHostBusy
+                              ? "Waiting"
+                              : v.status === "working"
+                                ? "Being drawn"
+                                : "Waiting its turn"}
                         </b>
                         <span className="muted">
-                          {v.error ?? copy.fallbackBad}
+                          Version {(i + 1).toString()}
                         </span>
-                        <Button
-                          type="button"
-                          size="small"
-                          variant="secondary"
-                          className="make-retry-btn"
-                          disabled={isWaiting}
-                          onClick={() => {
-                            void handleRetry(i);
-                          }}
-                        >
-                          Try again
-                        </Button>
                       </div>
                     </div>
                   );
-                }
-                return (
-                  <div
-                    key={i}
-                    className="cand"
-                    aria-label={`Version ${(i + 1).toString()}, ${isStopped ? "not made" : "not ready"}`}
-                  >
-                    <div
-                      className={`pic ${isStopped || isHostBusy ? "none" : "skel"}`}
-                    />
-                    <div className="cap">
-                      <b>
-                        {isStopped
-                          ? "Not made"
-                          : isHostBusy
-                            ? "Waiting"
-                            : v.status === "working"
-                              ? "Being drawn"
-                              : "Waiting its turn"}
-                      </b>
-                      <span className="muted">
-                        Version {(i + 1).toString()}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
+                });
+              })()}
             </div>
           </section>
         ) : (

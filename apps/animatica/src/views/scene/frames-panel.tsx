@@ -222,7 +222,7 @@ export function FramesPanel({ clip }: { readonly clip: Frames }) {
           </span>
         </div>
         <p className="panel-sub">
-          The scene · Frames. A few small pictures, shown in order.
+          The scene · Frames. A few pictures shown one after another.
         </p>
       </div>
 

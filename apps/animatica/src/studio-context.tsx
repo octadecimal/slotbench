@@ -150,6 +150,10 @@ export interface StudioContextValue {
   readonly openFramesId: string | null;
   readonly openFrames: (clipId: string) => void;
   readonly closeFrames: () => void;
+  readonly consumePendingReturnFocus: () =>
+    | { readonly kind: "clip"; readonly clipId: string }
+    | { readonly kind: "new" }
+    | null;
   readonly getFramesFrameIndex: () => number | null;
   readonly makeFramesTarget: MakeFramesTarget | null;
   readonly openMakeFrames: (
@@ -511,6 +515,16 @@ export function StudioProvider({
   openMovementIdRef.current = openMovementId;
   const openFramesIdRef = useRef<string | null>(null);
   openFramesIdRef.current = openFramesId;
+  const pendingReturnFocusRef = useRef<
+    | { readonly kind: "clip"; readonly clipId: string }
+    | { readonly kind: "new" }
+    | null
+  >(null);
+  const consumePendingReturnFocus = useCallback(() => {
+    const val = pendingReturnFocusRef.current;
+    pendingReturnFocusRef.current = null;
+    return val;
+  }, []);
   const makeFramesTargetRef = useRef<MakeFramesTarget | null>(null);
   makeFramesTargetRef.current = makeFramesTarget;
   const candidatePreviewRef = useRef<CandidateFramesPreview | null>(null);
@@ -1349,6 +1363,9 @@ export function StudioProvider({
   );
 
   const closeFrames = useCallback(() => {
+    const closedId = openFramesIdRef.current;
+    pendingReturnFocusRef.current =
+      closedId !== null ? { kind: "clip", clipId: closedId } : { kind: "new" };
     pendingListScrollRestoreRef.current = savedListScrollRef.current;
     leaveOpenViews();
     setSelection({ kind: "scene" });
@@ -1397,6 +1414,7 @@ export function StudioProvider({
 
   const closeMakeFrames = useCallback(() => {
     const target = makeFramesTargetRef.current;
+    pendingReturnFocusRef.current = { kind: "new" };
     leaveOpenViews();
     if (target?.forEffectId) {
       const fx = docRef.current
@@ -1405,6 +1423,7 @@ export function StudioProvider({
           (c) => c.id === target.forEffectId && c.kind === "effect",
         );
       if (fx) {
+        pendingReturnFocusRef.current = null;
         openEffect(fx.id);
         return;
       }
@@ -1780,6 +1799,7 @@ export function StudioProvider({
     clipReturnTarget,
     closeEffect,
     closeFrames,
+    consumePendingReturnFocus,
     closeMakeFrames,
     closeMovement,
     closeSequenceView,
@@ -2514,6 +2534,7 @@ export function StudioProvider({
       openFramesId,
       openFrames,
       closeFrames,
+      consumePendingReturnFocus,
       getFramesFrameIndex,
       makeFramesTarget,
       openMakeFrames,
@@ -2606,6 +2627,7 @@ export function StudioProvider({
     clipReturnTarget,
     closeEffect,
     closeFrames,
+    consumePendingReturnFocus,
     closeMakeFrames,
     closeMovement,
     closeSequenceView,

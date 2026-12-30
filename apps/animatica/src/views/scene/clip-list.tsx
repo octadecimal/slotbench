@@ -239,9 +239,31 @@ export function ClipList({
   const newButtonRef = useRef<HTMLButtonElement | null>(null);
   const newDialogRef = useRef<HTMLDivElement | null>(null);
   const moreButtonsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const clipButtonsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const renameRowRef = useRef<HTMLDivElement | null>(null);
   const pendingFocusAfterCloseRef = useRef<FocusTarget | null>(null);
+
+  // Finding 14: restore focus to the clip's row or "New" button when returning from Frames or MakeFrames.
+  useEffect(() => {
+    const target = studio?.consumePendingReturnFocus();
+    if (!target) return;
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active !== null && active !== document.body) return;
+      if (target.kind === "clip") {
+        (
+          clipButtonsRef.current.get(target.clipId) ??
+          newButtonRef.current ??
+          panelHeadingRef.current
+        )?.focus({ preventScroll: true });
+      } else {
+        (newButtonRef.current ?? panelHeadingRef.current)?.focus({
+          preventScroll: true,
+        });
+      }
+    });
+  }, [panelHeadingRef, studio]);
 
   const selectedKey = selectedItem.key;
   useEffect(() => {
@@ -812,6 +834,10 @@ export function ClipList({
             return (
               <div className="crow" key={clip.id} data-clip-id={clip.id}>
                 <button
+                  ref={(el) => {
+                    if (el) clipButtonsRef.current.set(clip.id, el);
+                    else clipButtonsRef.current.delete(clip.id);
+                  }}
                   type="button"
                   className="clip"
                   aria-pressed={

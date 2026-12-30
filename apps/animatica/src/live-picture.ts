@@ -11,6 +11,8 @@ import {
 import {
   clipEnd,
   clipSubject,
+  fitFrameBox,
+  resolvePlace,
   scenePictures,
   type Clip,
   type MotionDocument,
@@ -125,6 +127,8 @@ export interface LivePictureStats {
   readonly frameIntervalsMs: readonly number[];
   readonly drawDurationsMs: readonly number[];
   readonly frontChildren: number;
+  readonly heldTextureCount: number;
+  readonly heldBitmapCount: number;
   readonly elementMeshX: Readonly<
     Record<string, { readonly atRest: boolean; readonly x: number | null }>
   >;
@@ -351,7 +355,6 @@ function collectRequiredPictureIds(
   motion: MotionDocument | undefined,
 ): Set<string> {
   const ids = sceneArtworkPictureIds(scene);
-  for (const id of scene.animation?.pictures ?? []) ids.add(id);
   for (const id of motionPictureIds(motion)) ids.add(id);
   return ids;
 }
@@ -734,6 +737,7 @@ export async function createLivePicture(
   let currentElementSlots = new Map<string, ElementSlot>();
   let currentFronts: readonly Container[] = [];
   let destroyed = false;
+  const isDestroyed = (): boolean => destroyed;
   let contextLost = false;
   let lastReportedParticles = -1;
   let lastDrawnParticles = 0;
@@ -839,6 +843,26 @@ export async function createLivePicture(
     pickCanvas = undefined;
   };
 
+  const pruneUnusedTextures = (motion: MotionDocument | undefined) => {
+    const needed = collectRequiredPictureIds(scene, motion);
+    for (const id of [...textures.keys()]) {
+      if (needed.has(id)) continue;
+      const tex = textures.get(id);
+      textures.delete(id);
+      if (tex && !tex.destroyed) tex.destroy(true);
+      const bmp = bitmapByImageId.get(id);
+      if (bmp) {
+        bitmapByImageId.delete(id);
+        bmp.close();
+        const idx = bitmaps.indexOf(bmp);
+        if (idx !== -1) bitmaps.splice(idx, 1);
+      }
+      alphaCache.delete(id);
+      rawBytesCache.delete(id);
+      rawRgbaCache.delete(id);
+    }
+  };
+
   // Load every referenced picture once; one bad picture costs only itself and is recorded.
   const ensurePicturesLoaded = async (motion: MotionDocument | undefined) => {
     const ids = collectRequiredPictureIds(scene, motion);
@@ -849,8 +873,9 @@ export async function createLivePicture(
       missing.map(async (id) => {
         try {
           const bytes = await loadPicture(id);
-          rawBytesCache.set(id, bytes);
+          if (destroyed) return;
           if (id === scene.grid.maskId) {
+            rawBytesCache.set(id, bytes);
             // The reel mask is decoded and size-checked by buildMaskTexture below.
             return;
           }
@@ -859,11 +884,30 @@ export async function createLivePicture(
             smooth,
             expectedVariantSize.get(id),
           );
+          if (
+            isDestroyed() ||
+            !collectRequiredPictureIds(scene, currentMotion).has(id)
+          ) {
+            texture.destroy(true);
+            bitmap.close();
+            return;
+          }
+          const prevTex = textures.get(id);
+          if (prevTex && prevTex !== texture && !prevTex.destroyed) {
+            prevTex.destroy(true);
+          }
+          const prevBmp = bitmapByImageId.get(id);
+          if (prevBmp && prevBmp !== bitmap) {
+            prevBmp.close();
+            const idx = bitmaps.indexOf(prevBmp);
+            if (idx !== -1) bitmaps.splice(idx, 1);
+          }
+          rawBytesCache.set(id, bytes);
           textures.set(id, texture);
           bitmapByImageId.set(id, bitmap);
           bitmaps.push(bitmap);
         } catch {
-          recordPictureError(id);
+          if (!destroyed) recordPictureError(id);
         }
       }),
     );
@@ -2590,15 +2634,38 @@ export async function createLivePicture(
     if (sprite.parent !== screenFrontRef) {
       screenFrontRef.addChild(sprite);
     }
+    // Finding 11: fit candidate into the exact same middle reel cell box via resolvePlace + fitFrameBox
+    // as @slotbench/motion's frameDrawing uses after "Use this version" (zero size change on keep).
     const layoutSize = activeLayoutSize(scene, currentLayout);
-    sprite.position.set(layoutSize.width / 2, layoutSize.height / 2);
+    const defaultPlace: Place = {
+      kind: "reel",
+      column: Math.floor(scene.grid.columns / 2),
+      row: Math.floor(scene.grid.rows / 2),
+    };
+    const resolved = resolvePlace(
+      scene,
+      defaultPlace,
+      undefined,
+      currentLayout,
+      currentLook,
+    );
+    const targetBox =
+      resolved.kind === "placed"
+        ? resolved.box
+        : { x: 0, y: 0, width: layoutSize.width, height: layoutSize.height };
+    const fitToBox = (tex: Texture) => {
+      sprite.texture = tex;
+      const b = fitFrameBox(targetBox, tex.width, tex.height);
+      sprite.position.set(b.x + b.width / 2, b.y + b.height / 2);
+      sprite.scale.set(b.width / Math.max(1, tex.width));
+    };
     const elapsedMs = Math.max(0, clockMs - candidateStartAtMs);
     const durationMs = (spec.count / Math.max(1, spec.fps)) * 1000;
     if (spec.repeat) {
       const idx =
         Math.floor((elapsedMs / 1000) * spec.fps) % Math.max(1, spec.count);
       const tex = frameTextures[idx] ?? frameTextures[0];
-      if (tex) sprite.texture = tex;
+      if (tex) fitToBox(tex);
       sprite.visible = true;
     } else {
       const roundMs = durationMs + SOLO_LOOP_PAUSE_MS;
@@ -2611,7 +2678,7 @@ export async function createLivePicture(
           Math.floor((pos / 1000) * spec.fps),
         );
         const tex = frameTextures[idx] ?? frameTextures[0];
-        if (tex) sprite.texture = tex;
+        if (tex) fitToBox(tex);
         sprite.visible = true;
       }
     }
@@ -3853,6 +3920,7 @@ export async function createLivePicture(
             }
           }
         }
+        pruneUnusedTextures(currentMotion);
         requestDraw();
         emitStatus();
         if (shouldRun()) scheduleNext();
@@ -4140,6 +4208,8 @@ export async function createLivePicture(
         frameIntervalsMs: [...frameIntervalsMs],
         drawDurationsMs: [...drawDurationsMs],
         frontChildren,
+        heldTextureCount: textures.size,
+        heldBitmapCount: bitmapByImageId.size,
         elementMeshX,
         reelCellDrawnCount,
       };

@@ -199,7 +199,11 @@ export function framesSizeSliderMax(maxVisibleSide: number): number {
   return Math.max(FRAMES_SIZE_MIN, stepped);
 }
 
-/** Effective stored longest visible side: snapped to the 8-px Size slider grid in [32, 320] and never larger than the source. */
+/**
+ * Effective stored longest visible side in pixels: snapped to the 8-px Size slider grid in [32, 320]
+ * and never larger than the source. The place on the screen decides how large a clip is drawn;
+ * Size decides how many pixels its pictures have (sharpness and download size).
+ */
 export function clampFramesSize(
   requestedSize: number,
   maxVisibleSide: number,
